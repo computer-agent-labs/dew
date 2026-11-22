@@ -1,0 +1,111 @@
+import Foundation
+
+/// A page and its subpages, in the list: the subpages sit right after their page, together, with
+/// nothing else between them, in its section and folder. The sidebar reads families off the order (a subpage shows under
+/// the nearest page of its own above it), so a page's parent and its place change together, here, by identity: an
+/// index taken before the list changed lands wherever that index is now, maybe inside another page's subpages.
+extension Workspace {
+  /// The last page of `tab`'s run: its last subpage in the list (not `excluding`, not one closed with Undo still
+  /// offered: it shows nowhere, and comes back by its neighbours), else itself.
+  public func runEnd(of tab: BrowserTab, excluding: BrowserTab? = nil) -> BrowserTab {
+    tabs.last { $0.parent === tab && $0 !== excluding && !$0.liveState.pendingDeletion } ?? tab
+  }
+
+  /// Moves `tab` and its subpages, as one block in their order, right after `anchor`, or right before it (`above`).
+  /// With no anchor (or one in the block, or not in this list), to the list's end. `tab` may come from another
+  /// workspace or from out of any.
+  public func place(_ tab: BrowserTab, after anchor: BrowserTab?, above: Bool = false) {
+    let block = [tab] + tabs.filter { $0.parent === tab }
+    let anchor = anchor.flatMap { a in block.contains { $0 === a } ? nil : a }
+    var previous: BrowserTab?
+    for page in block {
+      let rest = tabs.filter { $0 !== page }
+      let at: Int
+      if let previous, let i = rest.firstIndex(where: { $0 === previous }) {
+        at = i + 1
+      } else if let anchor, let i = rest.firstIndex(where: { $0 === anchor }) {
+        at = above ? i : i + 1
+      } else {
+        at = rest.count
+      }
+      // Already there: left alone (no new sort key, nothing to sync).
+      if tabs.firstIndex(where: { $0 === page }) != at || page.workspace !== self { insertIntoTabs(page, at: at) }
+      previous = page
+    }
+  }
+
+  /// `tab`, a subpage, a page of its own: right after its parent's run, where it is when it was the run's last.
+  public func detach(_ tab: BrowserTab) {
+    guard let parent = tab.parent else { return }
+    let end = runEnd(of: parent, excluding: tab)
+    tab.parent = nil
+    if tabs.contains(where: { $0 === tab }) { place(tab, after: end) }
+  }
+
+  /// `tab` (a page of its own) a subpage of `parent` (a page of its own): in its run, right after `anchor` (the parent
+  /// itself for the first place, or one of its subpages), else at the run's end. Its own subpages move with it, right
+  /// after it (the caller makes them its new parent's, as subpages nest one level).
+  public func attach(_ tab: BrowserTab, to parent: BrowserTab, after anchor: BrowserTab? = nil) {
+    let spot = anchor.flatMap { $0 === parent || ($0.parent === parent && $0 !== tab) ? $0 : nil }
+      ?? runEnd(of: parent, excluding: tab)
+    tab.parent = parent
+    place(tab, after: spot)
+  }
+
+  /// Puts `tab` (back) in its place by its neighbours (`PageSpot`): under its parent or among its section's pages of
+  /// their own, right after the one that was above it, else right before the one below, else first or last as it was.
+  /// Only neighbours still its siblings count (here, in its section, with the same parent). A subpage back as a page of
+  /// its own (its parent can't take it back) goes right after its parent's run, or where its parent was when that's gone.
+  public func put(_ tab: BrowserTab, at spot: PageSpot) {
+    let here: (BrowserTab) -> Bool = { $0 !== tab && $0.workspace === self && !$0.liveState.pendingDeletion }
+    let section: (BrowserTab) -> Bool = { $0.displayInSideView == tab.displayInSideView }
+    if tab.parent == nil, let was = spot.parent {
+      if here(was) { return place(tab, after: runEnd(of: was.parent ?? was, excluding: tab)) }
+      if let parentSpot = spot.parentSpot.first { return put(tab, at: parentSpot) }
+    }
+    let sibling: (BrowserTab?) -> BrowserTab? = { page in
+      page.flatMap { here($0) && $0.parent === tab.parent && section($0) ? $0 : nil }
+    }
+    if let above = sibling(spot.above) {
+      place(tab, after: tab.parent == nil ? runEnd(of: above, excluding: tab) : above)
+    } else if let below = sibling(spot.below) {
+      place(tab, after: below, above: true)
+    } else if let parent = tab.parent {
+      place(tab, after: spot.first ? parent : runEnd(of: parent, excluding: tab))
+    } else {
+      let roots = tabs.filter { here($0) && $0.parent == nil && section($0) }
+      if spot.first, let top = roots.first {
+        place(tab, after: top, above: true)
+      } else {
+        place(tab, after: roots.last.map { runEnd(of: $0, excluding: tab) })
+      }
+    }
+  }
+}
+
+/// Where a page stands among its siblings, by its neighbours: its parent's subpages (in its section), or its section's
+/// pages of their own. For putting it back later (`Workspace.put`), whatever changed in the list meanwhile.
+@MainActor
+public struct PageSpot {
+  public private(set) weak var parent: BrowserTab?
+  weak var above: BrowserTab?
+  weak var below: BrowserTab?
+  var first: Bool
+  /// For a subpage, its parent's own spot (one at most): where it comes back as a page of its own when its parent is
+  /// gone.
+  private(set) var parentSpot: [PageSpot] = []
+
+  public init(of tab: BrowserTab, in workspace: Workspace) {
+    let parent = tab.parent
+    let siblings = workspace.tabs.filter {
+      $0.parent === parent && !$0.liveState.pendingDeletion
+        && $0.displayInSideView == tab.displayInSideView
+    }
+    let at = siblings.firstIndex { $0 === tab }
+    self.parent = parent
+    above = at.flatMap { siblings[safe: $0 - 1] }
+    below = at.flatMap { siblings[safe: $0 + 1] }
+    first = at == 0
+    if let parent, parent.parent == nil { parentSpot = [PageSpot(of: parent, in: workspace)] }
+  }
+}

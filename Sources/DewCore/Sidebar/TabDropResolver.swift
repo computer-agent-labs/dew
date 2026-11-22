@@ -197,7 +197,8 @@ public enum TabDropResolver {
       for child in tab.childTabs { child.parent = realParent }
     } else {
       var moveAbove = true
-      if !slot.above || (overTab.isSubTab && !overTab.displayInSideView) {
+      // Unindented above a subpage (Side's too): after its family, never between a page and its subpages.
+      if !slot.above || overTab.isSubTab {
         if let next = list.dropFirst(overIndex + 1).first(where: { !$0.isSubTab && $0 !== tab && !excluded($0) }) {
           overTab = next
         } else {

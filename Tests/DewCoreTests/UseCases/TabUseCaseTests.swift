@@ -19,78 +19,83 @@ final class MoveTabUseCaseTests: XCTestCase {
     Fixture.tab("https://\(host)", in: workspace, parent: parent)
   }
 
-  /// Mirrors `moveTab(_:to:)` + the wrapper's reparent application.
+  /// As `BrowserActions` applies a plan (`Workspace.place`).
   private func apply(_ plan: MoveTabUseCase.Plan) {
-    if let reparent = plan.reparent { reparent.tab.parent = reparent.newParent }
-    for move in plan.moves {
-      let i = min(max(0, move.toIndex), workspace.tabsArray.count - 1)
-      workspace.removeFromTabs(move.tab)
-      workspace.insertIntoTabs(move.tab, at: i)
-    }
+    workspace.place(plan.tab, after: plan.anchor, above: plan.above)
   }
 
   func testMoveUp_swapsWithTabAbove() throws {
     let a = tab("a"); let b = tab("b"); let c = tab("c")
-    apply(try XCTUnwrap(MoveTabUseCase.planMoveUp(b, ignoreChildren: false)))
+    apply(try XCTUnwrap(MoveTabUseCase.planMoveUp(b)))
     XCTAssertEqual(workspace.tabsArray, [b, a, c])
   }
 
   func testMoveDown_swapsWithTabBelow() throws {
     let a = tab("a"); let b = tab("b"); let c = tab("c")
-    apply(try XCTUnwrap(MoveTabUseCase.planMoveDown(b, ignoreChildren: false)))
+    apply(try XCTUnwrap(MoveTabUseCase.planMoveDown(b)))
     XCTAssertEqual(workspace.tabsArray, [a, c, b])
   }
 
   func testMoveUp_firstTab_isNoOp() {
     let a = tab("a"); tab("b")
-    XCTAssertNil(MoveTabUseCase.planMoveUp(a, ignoreChildren: false))
+    XCTAssertNil(MoveTabUseCase.planMoveUp(a))
   }
 
   func testMoveDown_lastTab_isNoOp() {
     tab("a"); let b = tab("b")
-    XCTAssertNil(MoveTabUseCase.planMoveDown(b, ignoreChildren: false))
+    XCTAssertNil(MoveTabUseCase.planMoveDown(b))
   }
 
   func testMoveUp_carriesChildrenWithTheParent() throws {
     let a = tab("a"); let b = tab("b"); let b1 = tab("b1", parent: b)
-    apply(try XCTUnwrap(MoveTabUseCase.planMoveUp(b, ignoreChildren: false)))
+    apply(try XCTUnwrap(MoveTabUseCase.planMoveUp(b)))
     XCTAssertEqual(workspace.tabsArray, [b, b1, a])
   }
 
   func testMoveDown_carriesChildrenBelowTheNextTab() throws {
     let a = tab("a"); let b = tab("b"); let b1 = tab("b1", parent: b); let c = tab("c")
-    apply(try XCTUnwrap(MoveTabUseCase.planMoveDown(b, ignoreChildren: false)))
+    apply(try XCTUnwrap(MoveTabUseCase.planMoveDown(b)))
     XCTAssertEqual(workspace.tabsArray, [a, c, b, b1])
   }
 
-  func testMoveUp_ignoreChildren_promotesChildlessSubtabToTopLevel() throws {
-    let a = tab("a")
-    let a1 = tab("a1", parent: a)
-    let plan = try XCTUnwrap(MoveTabUseCase.planMoveUp(a1, ignoreChildren: true))
-    let reparent = try XCTUnwrap(plan.reparent)
-    XCTAssertEqual(reparent.tab, a1)
-    XCTAssertNil(reparent.newParent)
-  }
-
-  private func applyMoves(_ moves: [(tab: BrowserTab, toIndex: Int)]) {
-    apply(MoveTabUseCase.Plan(reparent: nil, moves: moves))
+  /// A page of the other section inside a run (a subpage sent to Side left it there): a move by index plus a count of
+  /// subpages put the block inside another page's run, or left a subpage behind.
+  func testMovesKeepSubpagesTogetherPastAPageOfTheOtherSection() throws {
+    func sentToSide(_ tab: BrowserTab) { tab.parent = nil; tab.displayInSideView = true }
+    // ⌥K past a page whose run has a side page in it.
+    let t = tab("t"); let x = tab("x"); let x0 = tab("x0", parent: x); tab("x1", parent: x)
+    sentToSide(x0)
+    apply(try XCTUnwrap(MoveTabUseCase.planMoveDown(t)))
+    assertRuns(workspace, "⌥K t past x")
+    // ⌥J with a side page in its own run.
+    workspace.tabs.forEach { workspace.removeFromTabs($0) }
+    tab("y"); let u = tab("u"); let u0 = tab("u0", parent: u); tab("u1", parent: u)
+    sentToSide(u0)
+    apply(try XCTUnwrap(MoveTabUseCase.planMoveUp(u)))
+    assertRuns(workspace, "⌥J u")
+    // Dragged down with a side page in its own run.
+    workspace.tabs.forEach { workspace.removeFromTabs($0) }
+    let v = tab("v"); let v0 = tab("v0", parent: v); tab("v1", parent: v); tab("a"); let b = tab("b")
+    sentToSide(v0)
+    apply(try XCTUnwrap(MoveTabUseCase.plan(moving: v, relativeTo: b, isAbove: true, in: workspace)))
+    assertRuns(workspace, "v dragged above b")
   }
 
   func testPlanRelative_movingAboveALaterTab() throws {
     let a = tab("a"); let b = tab("b"); let c = tab("c")
-    applyMoves(try XCTUnwrap(MoveTabUseCase.plan(moving: a, relativeTo: c, isAbove: true, in: workspace)))
+    apply(try XCTUnwrap(MoveTabUseCase.plan(moving: a, relativeTo: c, isAbove: true, in: workspace)))
     XCTAssertEqual(workspace.tabsArray, [b, a, c])
   }
 
   func testPlanRelative_movingBelowAnEarlierTab() throws {
     let a = tab("a"); let b = tab("b"); let c = tab("c")
-    applyMoves(try XCTUnwrap(MoveTabUseCase.plan(moving: c, relativeTo: a, isAbove: false, in: workspace)))
+    apply(try XCTUnwrap(MoveTabUseCase.plan(moving: c, relativeTo: a, isAbove: false, in: workspace)))
     XCTAssertEqual(workspace.tabsArray, [a, c, b])
   }
 
   func testPlanRelative_carriesSubtree() throws {
     let a = tab("a"); let b = tab("b"); let b1 = tab("b1", parent: b); let c = tab("c")
-    applyMoves(try XCTUnwrap(MoveTabUseCase.plan(moving: b, relativeTo: c, isAbove: false, in: workspace)))
+    apply(try XCTUnwrap(MoveTabUseCase.plan(moving: b, relativeTo: c, isAbove: false, in: workspace)))
     XCTAssertEqual(workspace.tabsArray, [a, c, b, b1])
   }
 
@@ -100,10 +105,10 @@ final class MoveTabUseCaseTests: XCTestCase {
     XCTAssertNil(MoveTabUseCase.plan(moving: orphan, relativeTo: a, isAbove: true, in: workspace))
   }
 
-  func testPlanRelative_sameTab_isEmptyNoOp() throws {
-    let a = tab("a"); tab("b")
-    let moves = try XCTUnwrap(MoveTabUseCase.plan(moving: a, relativeTo: a, isAbove: true, in: workspace))
-    XCTAssertTrue(moves.isEmpty)
+  func testPlanRelative_sameTabOrItsSubpage_isNil() {
+    let a = tab("a"); let a1 = tab("a1", parent: a)
+    XCTAssertNil(MoveTabUseCase.plan(moving: a, relativeTo: a, isAbove: true, in: workspace))
+    XCTAssertNil(MoveTabUseCase.plan(moving: a, relativeTo: a1, isAbove: false, in: workspace))
   }
 }
 
@@ -142,16 +147,19 @@ final class SubtabUseCaseTests: XCTestCase {
     XCTAssertNil(SubtabUseCase.attachmentParent(for: a1))
   }
 
-  func testPromotionTarget_landsAfterParentsChildren() throws {
-    let a = tab("a"); let a1 = tab("a1", parent: a); tab("b")
-    let target = try XCTUnwrap(SubtabUseCase.promotionTarget(for: a1))
-    XCTAssertEqual(target.newIndex, 1)
-    XCTAssertEqual(target.parentDeltaIndex, 1)
+  func testDetach_landsAfterItsParentsOtherSubpages() {
+    let a = tab("a"); let a1 = tab("a1", parent: a); tab("a2", parent: a); tab("b")
+    workspace.detach(a1)
+    XCTAssertEqual(workspace.tabsArray.map { $0.url?.host() ?? "" }, ["a", "a2", "a1", "b"])
+    XCTAssertNil(a1.parent)
   }
 
-  func testPromotionTarget_topLevelTab_isNil() {
-    let a = tab("a")
-    XCTAssertNil(SubtabUseCase.promotionTarget(for: a))
+  /// ⌥← with a page of the other section in the run (a subpage sent to Side): out past the run, not into its middle.
+  func testDetach_withAPageOfTheOtherSectionInTheRun() {
+    let p = tab("p"); let p0 = tab("p0", parent: p); let p1 = tab("p1", parent: p); tab("p2", parent: p)
+    p0.parent = nil; p0.displayInSideView = true
+    workspace.detach(p1)
+    assertRuns(workspace, "⌥← p1")
   }
 }
 
@@ -241,37 +249,39 @@ final class TabRemovalUseCaseTests: XCTestCase {
     XCTAssertEqual(TabRemovalUseCase.orderedChildren(of: parent, in: workspace), [child])
   }
 
-  func testUndoRestoreIndex_withoutParent_isTheOriginalSlot() {
-    tab("a"); let b = tab("b"); tab("c")
-    let index = removeForUndo(b)
-    XCTAssertEqual(TabRemovalUseCase.undoRestoreIndex(for: b, in: workspace, removedIndex: index, parentDeltaIndex: nil), 1)
-  }
-
-  func testUndoRestoreIndex_withoutParent_clampsToTheShrunkList() {
-    tab("a"); let b = tab("b")
-    let index = removeForUndo(b)
-    XCTAssertEqual(index, 1)
-    workspace.tabsArray.forEach { workspace.removeFromTabs($0) }
-    XCTAssertEqual(TabRemovalUseCase.undoRestoreIndex(for: b, in: workspace, removedIndex: index, parentDeltaIndex: nil), 0)
-  }
-
-  func testUndoRestoreIndex_withLiveParent_clampsDeltaPastSurvivingChildren() {
-    let parent = tab("parent")
-    tab("sibling", parent: parent)
-    let removed = tab("removed", parent: parent)
-    let delta = workspace.tabsArray.firstIndex(of: removed)! - workspace.tabsArray.firstIndex(of: parent)!
-    _ = removeForUndo(removed)
-    XCTAssertEqual(TabRemovalUseCase.undoRestoreIndex(for: removed, in: workspace, removedIndex: 2, parentDeltaIndex: delta), 2)
-    XCTAssertEqual(removed.parent, parent)
+  /// A page back by its neighbours (`PageSpot`): right after the one that was above it, wherever that is now; a subpage
+  /// under its parent after the sibling above it; a subpage whose parent is gone, where its parent was.
+  func testPutBackByNeighbours() {
+    let y = tab("y"); tab("y1", parent: y); let r = tab("r"); let z = tab("z")
+    var spot = PageSpot(of: r, in: workspace)
+    workspace.removeFromTabs(r)
+    workspace.insertIntoTabs(tab("n"), at: 0)
+    workspace.put(r, at: spot)
+    XCTAssertEqual(titles, ["n", "y", "y1", "r", "z"], "after y's run, not at its old index (inside it now)")
+    // Its page above gone too: before the one below.
+    workspace.removeFromTabs(r); workspace.removeFromTabs(y)
+    workspace.put(r, at: spot)
+    XCTAssertEqual(Array(titles.suffix(2)), ["r", "z"])
+    // A subpage, its page gone: where its page was.
+    workspace.tabs.forEach { workspace.removeFromTabs($0) }
+    let p = tab("p"); tab("s1", parent: p); let s2 = tab("s2", parent: p); let q = tab("q"); tab("q1", parent: q); tab("q2", parent: q)
+    spot = PageSpot(of: s2, in: workspace)
+    workspace.removeFromTabs(s2)
+    p.liveState.pendingDeletion = true; workspace.removeFromTabs(p); workspace.removeFromTabs(workspace.tabs[0])
+    s2.parent = nil
+    workspace.put(s2, at: spot)
+    XCTAssertEqual(titles, ["s2", "q", "q1", "q2"])
+    _ = z
   }
 
   func testRestoreSubtree_restoresTabAndChildrenInOrder() {
     let removed = tab("removed")
+    let spot = PageSpot(of: removed, in: workspace)
     let childA = tab("childA", parent: removed)
     let childB = tab("childB", parent: removed)
     tab("survivor")
     [childA, childB, removed].forEach { _ = removeForUndo($0) }
-    TabRemovalUseCase.restoreSubtree([childA, childB], removed: [childA, childB], and: removed, in: workspace, at: 0)
+    TabRemovalUseCase.restoreSubtree([childA, childB], removed: [childA, childB], and: removed, in: workspace, at: spot)
     XCTAssertEqual(titles, ["removed", "childA", "childB", "survivor"])
     XCTAssertFalse(removed.liveState.pendingDeletion)
     XCTAssertFalse(childA.liveState.pendingDeletion)
@@ -280,22 +290,40 @@ final class TabRemovalUseCaseTests: XCTestCase {
 
   func testRestoreSubtree_reattachesLockedChildAsSubtabWithoutUndeleting() {
     let removed = tab("removed")
+    let spot = PageSpot(of: removed, in: workspace)
     let lockedChild = tab("locked", parent: removed)
     lockedChild.locked = true
     lockedChild.parent = nil
     _ = removeForUndo(removed)
-    TabRemovalUseCase.restoreSubtree([lockedChild], removed: [], and: removed, in: workspace, at: 0)
+    TabRemovalUseCase.restoreSubtree([lockedChild], removed: [], and: removed, in: workspace, at: spot)
     XCTAssertEqual(lockedChild.parent, removed)
     XCTAssertEqual(titles.first, "removed")
     XCTAssertTrue(workspace.tabsArray.contains(lockedChild))
   }
 
+  /// A detached subpage given subpages of its own since, or gone to the other section, stays a page of its own:
+  /// subpages nest one level, in their page's section.
+  func testRestoreSubtree_leavesADetachedChildWithSubpagesOrInTheOtherSection() {
+    let removed = tab("removed")
+    let spot = PageSpot(of: removed, in: workspace)
+    let a = tab("a", parent: removed); a.locked = true; a.parent = nil
+    let b = tab("b", parent: removed); b.locked = true; b.parent = nil
+    tab("a1", parent: a)
+    b.displayInSideView = true
+    _ = removeForUndo(removed)
+    TabRemovalUseCase.restoreSubtree([a, b], removed: [], and: removed, in: workspace, at: spot)
+    XCTAssertNil(a.parent)
+    XCTAssertNil(b.parent)
+    assertRuns(workspace, "undo of a close, its detached subpages changed since")
+  }
+
   /// A Side page's Side subpages went with it: they are pages again, not left pending deletion in the list.
   func testRestoreSubtree_restoresSideChildrenThatWentWithTheirPage() {
     let removed = tab("removed"); removed.displayInSideView = true
+    let spot = PageSpot(of: removed, in: workspace)
     let child = tab("child", parent: removed); child.displayInSideView = true
     [child, removed].forEach { _ = removeForUndo($0) }
-    TabRemovalUseCase.restoreSubtree([child], removed: [child], and: removed, in: workspace, at: 0)
+    TabRemovalUseCase.restoreSubtree([child], removed: [child], and: removed, in: workspace, at: spot)
     XCTAssertEqual(titles, ["removed", "child"])
     XCTAssertFalse(child.liveState.pendingDeletion)
     XCTAssertEqual(child.parent, removed)
@@ -304,12 +332,13 @@ final class TabRemovalUseCaseTests: XCTestCase {
   /// A child that was only detached and has been marked as done since stays done.
   func testRestoreSubtree_leavesADetachedChildClosedSinceWhereItIs() {
     let removed = tab("removed")
+    let spot = PageSpot(of: removed, in: workspace)
     let lockedChild = tab("locked", parent: removed)
     lockedChild.locked = true
     lockedChild.parent = nil
     _ = removeForUndo(removed)
     _ = removeForUndo(lockedChild)
-    TabRemovalUseCase.restoreSubtree([lockedChild], removed: [], and: removed, in: workspace, at: 0)
+    TabRemovalUseCase.restoreSubtree([lockedChild], removed: [], and: removed, in: workspace, at: spot)
     XCTAssertEqual(titles, ["removed"])
     XCTAssertTrue(lockedChild.liveState.pendingDeletion)
   }

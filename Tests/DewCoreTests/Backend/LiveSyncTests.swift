@@ -416,6 +416,30 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     try await exchange()
     XCTAssertEqual(b.workspace("Work")?.tabs.map(\.title), ["2", "1", "1a"])
     XCTAssertEqual(work.tabs.map(\.title), ["2", "1", "1a"])
+
+    // Both Macs at once: A sends page 1 to Side while B opens a subpage under it in Main. Neither Mac shows a Main
+    // subpage of a Side page (it would show under page 2): it's a page of its own, as loading leaves it.
+    let bWork = try XCTUnwrap(b.workspace("Work"))
+    let bOne = try XCTUnwrap(b.page("1"))
+    one.displayInSideView = true
+    work.tabs.first { $0.title == "1a" }?.displayInSideView = true
+    Fixture.tab("https://example.com/1b", title: "1b", in: bWork, parent: bOne)
+    try await exchange()
+    try await a.round()
+    assertRuns(work, "A, page 1 sent to Side as B opened 1b under it")
+    assertRuns(bWork, "B, page 1 sent to Side as B opened 1b under it")
+
+    // A moves page 2's family to another workspace while B opens a subpage under it: B's isn't left with its page
+    // in another workspace.
+    let bTwo = try XCTUnwrap(b.page("2"))
+    let away = Fixture.workspace("Away", in: a.library)
+    let twoA = Fixture.tab("https://example.com/2a", title: "2a", in: work, parent: two)
+    try await exchange()
+    away.insertIntoTabs(two, at: 0)
+    away.insertIntoTabs(twoA, at: 1)
+    Fixture.tab("https://example.com/2b", title: "2b", in: bWork, parent: bTwo)
+    try await exchange()
+    assertRuns(bWork, "B, page 2 moved away as B opened 2b under it")
   }
 
   func testPrivateWorkspacesNeverGoUpAndArentTouched() async throws {
