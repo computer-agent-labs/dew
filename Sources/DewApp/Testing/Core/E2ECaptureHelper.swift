@@ -9,7 +9,8 @@ import AppKit
 /// of 36 Workspaces sheet openings, and none with the sampler off. Another process has its own connection, so its
 /// captures never hold a lock the app's commit needs.
 ///
-/// The helper runs the sampler's own capture loop (`E2EScreenSampler.captureLoop`) and sends each sample back over a pipe:
+/// The helper runs the sampler's own capture loop (`E2EScreenSampler.captureLoop`), two at once on the same window, and
+/// sends each sample back over a pipe:
 /// times, colours, cells and thumbnails as the loop made them, and a kept image's pixels with its layout and colour space,
 /// so a sample reads the same as one taken in the app. macOS holds the app responsible for its child, so the helper's
 /// captures use the app's Screen Recording grant; without one it says so at once (no prompt: it only asks
@@ -178,25 +179,39 @@ enum E2ECaptureHelper {
       return (entry?[kCGWindowOwnerPID as String] as? Int).map { pid_t($0) }
     }
 
+    /// Capture loops per session. The window server answers another process about once a displayed frame per loop and
+    /// lets about two captures a frame through in all (a third loop adds none): two keep captures less than a frame apart,
+    /// as the scroll scores need (`WorkspaceOverviewSpeedSuite.seesEveryFrame`).
+    static let loops = 2
+
     private static func start(id: UInt32, window: UInt32, region: CGRect, keepsImages: Bool, grid: Int, thumbnails: Bool) {
       var answer = Writer()
       answer.u32(id)
       guard owner(of: window) == parent else { return send(.refused, answer.data) }
-      let thread = Thread {
-        E2EScreenSampler.captureLoop(region: region, windowID: window, keepsImages: keepsImages, grid: grid, thumbnails: thumbnails,
-                                     isStopped: { sessions.withLock { stopped.contains(id) } }) { sample in
-          var w = Writer()
-          w.u32(id)
-          encode(sample, into: &w)
-          send(.sample, w.data)
+      let kept = E2EScreenSampler.KeptFrames()
+      let done = DispatchGroup()
+      for _ in 0..<loops {
+        done.enter()
+        let thread = Thread {
+          E2EScreenSampler.captureLoop(region: region, windowID: window, keepsImages: keepsImages, grid: grid, thumbnails: thumbnails,
+                                       kept: kept, isStopped: { sessions.withLock { stopped.contains(id) } }) { sample in
+            var w = Writer()
+            w.u32(id)
+            encode(sample, into: &w)
+            send(.sample, w.data)
+          }
+          done.leave()
         }
+        thread.qualityOfService = .userInteractive
+        thread.start()
+      }
+      // Once both loops are done (each sends its samples before it returns): no sample of the session follows.
+      done.notify(queue: .global(qos: .userInteractive)) {
         sessions.withLock { _ = stopped.remove(id) }
         var w = Writer()
         w.u32(id)
         send(.stopped, w.data)
       }
-      thread.qualityOfService = .userInteractive
-      thread.start()
       send(.started, answer.data)
     }
 
