@@ -1,4 +1,5 @@
 import AppKit
+import DewCore
 import ObjectiveC
 
 /// Background mode (`--e2e-background`): global event monitors (`NSEvent.addGlobalMonitorForEvents`) hear nothing.
@@ -16,7 +17,7 @@ enum E2EBackgroundGlobalMonitors {
   private(set) static var installed = false
 
   static func install() {
-    guard E2EBackground.enabled, !installed else { return }
+    guard TestLaunch.isBackground, !installed else { return }
     guard let original = class_getClassMethod(NSEvent.self, NSSelectorFromString("addGlobalMonitorForEventsMatchingMask:handler:")),
           let replacement = class_getClassMethod(NSEvent.self, #selector(NSEvent.e2eBackground_addGlobalMonitor(matching:handler:))) else {
       E2EBackground.log("global monitors: no +[NSEvent addGlobalMonitorForEventsMatchingMask:handler:], left as it is")
