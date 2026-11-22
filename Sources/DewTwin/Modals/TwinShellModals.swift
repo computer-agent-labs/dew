@@ -634,8 +634,8 @@ final class TwinPeek: NSView {
   private func popOut() {
     let source = app.library.tab(withID: sourceTabID)
     presenter.dismissPopup(browserID: handle.id)
-    // From a mini-window's Peek the page pops out without taking the main window's selection (`select: !inMiniWindow`).
-    if let tab = app.runtime.adoptPopup(handle, inSide: false, asChildOf: source, select: !inMiniWindow) {
+    // Pop out never changes what the main window shows (`TabRuntime.adoptPopup`): the page shows in its mini-window only.
+    if let tab = app.runtime.adoptPopup(handle, inSide: false, asChildOf: source) {
       app.effects.openMiniWindows(for: [tab])
     }
     app.updateMouseShield()

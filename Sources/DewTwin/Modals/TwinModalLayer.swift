@@ -631,10 +631,21 @@ enum TwinModalStub {
 /// dialog card (`TwinPromptCard`) with the modal's copy and buttons.
 @MainActor
 enum TwinCommandDialogs {
-  static func buttons(_ buttons: [ModalButton]) -> [TwinPromptCard.Button] {
+  /// `modals`: the window's (`ModalActionButtonView`'s `commandEnvironment`). A Cancel that closes the modal is a cancel as
+  /// Esc is: back to the mini-window it was opened from (`ModalCenter.cancelling`).
+  static func buttons(_ buttons: [ModalButton], modals: ModalCenter?) -> [TwinPromptCard.Button] {
     buttons.map { button in
-      TwinPromptCard.Button(title: button.title, role: button.style, keys: button.keyboardShortcuts, shortcutEnabled: button.shortcutEnabled,
-                            icon: button.icon, alsoTagged: "modal.button.\(button.title)", action: button.action)
+      let action: @MainActor () -> Void
+      if button.style == .cancelAction, let modals {
+        action = { @MainActor [weak modals] in
+          guard let modals else { return button.action() }
+          modals.cancelling { button.action() }
+        }
+      } else {
+        action = button.action
+      }
+      return TwinPromptCard.Button(title: button.title, role: button.style, keys: button.keyboardShortcuts, shortcutEnabled: button.shortcutEnabled,
+                                   icon: button.icon, alsoTagged: "modal.button.\(button.title)", action: action)
     }
   }
 
@@ -651,7 +662,7 @@ enum TwinCommandDialogs {
 
   static func backendStub(title: String, icon: IconSpec, text: String, env: CommandEnvironment, app: AppState) -> NSView {
     TwinPromptCard(app: app, title: title, iconSpec: icon, text: text,
-                   buttons: buttons([ModalButton(title: "Got it!", style: .mainAction) { [env] in env.modals.dismiss() }]), identifier: "modal.dialog")
+                   buttons: buttons([ModalButton(title: "Got it!", style: .mainAction) { [env] in env.modals.dismiss() }], modals: env.modals), identifier: "modal.dialog")
   }
 
   static let backendReason = "This needs the Dew backend and isn't in this build."
@@ -710,7 +721,7 @@ enum TwinCommandDialogs {
     let view = TwinPromptCard(app: app, title: "How should we call you?", iconSpec: .symbol("hand.wave.fill"),
                               text: "Your Dew account doesn’t have a name yet. It shows in Settings › Account and in Dew Agent.",
                               buttons: buttons([ModalButton(title: "Done", style: .mainAction) { save() },
-                                                ModalButton(title: "Later", style: .cancelAction) { [env] in env.modals.dismiss() }]),
+                                                ModalButton(title: "Later", style: .cancelAction) { [env] in env.modals.dismiss() }], modals: env.modals),
                               content: stack, identifier: "modal.dialog")
     card = view
     DispatchQueue.main.async { field.focus() }
@@ -723,17 +734,17 @@ enum TwinCommandDialogs {
       if operation.large {
         // `style: .wide`.
         return TwinWideDialog(app: app, title: operation.presentedTitle, iconSpec: operation.presentedIcon, text: operation.message,
-                              buttons: buttons(operation.presentedButtons { [env] in env.modals.dismiss() }), identifier: "modal.dialog")
+                              buttons: buttons(operation.presentedButtons { [env] in env.modals.dismiss() }, modals: env.modals), identifier: "modal.dialog")
       }
       return TwinPromptCard(app: app, title: operation.presentedTitle, iconSpec: operation.presentedIcon, text: operation.message,
-                            buttons: buttons(operation.presentedButtons { [env] in env.modals.dismiss() }), identifier: "modal.dialog")
+                            buttons: buttons(operation.presentedButtons { [env] in env.modals.dismiss() }, modals: env.modals), identifier: "modal.dialog")
     case .modalAlert(let content, let large):
       if large {
         return TwinWideDialog(app: app, title: content.title, iconSpec: content.icon, iconFlipped: content.horizontalFlipIcon, text: content.text,
-                              buttons: buttons(content.buttons), identifier: "modal.dialog")
+                              buttons: buttons(content.buttons, modals: env.modals), identifier: "modal.dialog")
       }
       return TwinPromptCard(app: app, title: content.title, iconSpec: content.icon, iconFlipped: content.horizontalFlipIcon, text: content.text,
-                            buttons: buttons(content.buttons), identifier: "modal.dialog")
+                            buttons: buttons(content.buttons, modals: env.modals), identifier: "modal.dialog")
     // `BackendStubModalView`s, as today's: the screen's title and icon, why it isn't here, Got it!.
     case .moveLinkRules(let workspaceID):
       return TwinMoveLinkRulesModal(app: app, env: env, workspaceID: workspaceID)
@@ -775,20 +786,20 @@ enum TwinCommandDialogs {
                                 env.modals.dismiss()
                               },
                               ModalButton(title: "Cancel", style: .cancelAction) { [env] in env.modals.dismiss() },
-                            ]), identifier: "modal.dialog")
+                            ], modals: env.modals), identifier: "modal.dialog")
     case .displayCapturePermissionPrompt(let host, let share, let deny):
       return TwinPromptCard(app: app, title: "Share your screen?", iconSpec: .symbol("rectangle.inset.filled.on.rectangle"),
                             text: "\(host) is requesting to share your screen", buttons: buttons([
                               ModalButton(title: share.title, style: .mainAction, action: share.injecting { [env] in env.modals.dismiss() }.action),
                               ModalButton(title: deny.title, style: .cancelAction, action: deny.injecting { [env] in env.modals.dismiss() }.action),
-                            ]), identifier: "modal.dialog")
+                            ], modals: env.modals), identifier: "modal.dialog")
     case .deleteWorkspace(let selection):
       let copy = AlertCatalogue.deleteWorkspace(selection, context: env.context)
       return TwinPromptCard(app: app, title: "Are you sure?", iconSpec: .symbol("trash.fill"), iconColor: .mildDanger, text: copy.text,
                             buttons: buttons([
                               ModalButton(title: copy.mainTitle, style: .mildDanger) { [env] in deleteWorkspaces(selection, env: env) },
                               ModalButton(title: "Cancel", style: .cancelAction) { [env] in env.modals.present(.archivedWorkspaces) },
-                            ]), identifier: "modal.dialog")
+                            ], modals: env.modals), identifier: "modal.dialog")
     default:
       return nil
     }

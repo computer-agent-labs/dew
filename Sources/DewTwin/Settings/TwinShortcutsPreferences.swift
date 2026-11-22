@@ -646,7 +646,7 @@ final class TwinShortcutRemapRow: NSView {
     revert.action = { store.resetToDefault(command.id) }
     addSubview(revert)
     for (index, shortcut) in slots(env).enumerated() {
-      let box = KeyBox(row: self, shortcut: shortcut, store: store, accent: page.palette.accent, palette: page.palette)
+      let box = KeyBox(row: self, shortcut: shortcut, store: store, accent: page.palette.accent, palette: page.palette, app: page.app)
       boxes.append(box)
       addSubview(box)
       E2EViewFramesTwin.tag(box, "preferences.shortcuts.keys.\(command.id.rawValue).\(index)")  // `.e2eFrame` on its keys
@@ -805,9 +805,14 @@ final class TwinShortcutRemapRow: NSView {
     let shortcut: Shortcut?
     private let edge = TwinStillShapeLayer()
     private var caps: [CALayer] = []
-    /// Read when the box is made (its row is made again on a change): the keys and whether they're switched off.
+    /// Read when the box is made (its row is made again on a change): the keys and why they're switched off (nil: they
+    /// work). A key that's off is the same chip, its keys at 40 % and its fill halved, and says why on hover and to
+    /// VoiceOver (`ShortcutStore.offReason`; 2026-11-20).
     private let keycaps: [String]
-    private let disabled: Bool
+    private let offReason: String?
+    private var off: Bool { offReason != nil }
+    /// The reason's tooltip, on an off key only (today's `dewToolTip([DewToolTip(offReason)])`).
+    private var offTip: TwinToolTip?
     /// The accent as the page last read it (`recolour`: a new one recolours the box where it is).
     var accent: NSColor { didSet { if accent != oldValue { needsLayout = true } } }
     private weak var palette: Palette?
@@ -815,11 +820,11 @@ final class TwinShortcutRemapRow: NSView {
     private var drawnCaps: [TwinKeycap.Drawn] = []
     private var drawnFor: (appearance: NSAppearance.Name, scale: CGFloat)?
 
-    init(row: TwinShortcutRemapRow, shortcut: Shortcut?, store: ShortcutStore, accent: NSColor, palette: Palette) {
+    init(row: TwinShortcutRemapRow, shortcut: Shortcut?, store: ShortcutStore, accent: NSColor, palette: Palette, app: AppState) {
       self.row = row
       self.shortcut = shortcut
       keycaps = shortcut.map { store.keycaps(for: $0) } ?? []
-      disabled = shortcut.map { store.isDisabled($0) } ?? false
+      offReason = shortcut.flatMap { store.offReason($0) }
       self.accent = accent
       self.palette = palette
       super.init(frame: .zero)
@@ -832,6 +837,10 @@ final class TwinShortcutRemapRow: NSView {
       // Its keys read as `KeycapText` says them ("shift command K"), not as anonymous pictures.
       setAccessibilityElement(true)
       setAccessibilityRole(.staticText)
+      if let offReason {
+        setAccessibilityHelp(offReason)
+        offTip = TwinToolTip(on: self, app: app) { [DewToolTip(offReason)] }
+      }
     }
 
     @available(*, unavailable)
@@ -854,9 +863,8 @@ final class TwinShortcutRemapRow: NSView {
       let appearance = effectiveAppearance
       drawnFor = (appearance.name, scale)
       guard shortcut != nil else { drawnCaps = []; return [] }
-      // Disabled: plain caps; else one tight line, "⇧⌘K" as a menu sets it (`KeycapText`), not a square cap per key.
-      let style: TwinKeycap.Style = disabled ? .plain : .text
-      drawnCaps = TwinKeycap.row(keycaps, size: 16, style: style, palette: palette, appearance: appearance, scale: scale)
+      // One tight line, "⇧⌘K" as a menu sets it (`KeycapText`), not a square cap per key; an off key's too, dimmed.
+      drawnCaps = TwinKeycap.row(keycaps, size: 16, style: .text, palette: palette, appearance: appearance, scale: scale)
       return drawnCaps
     }
 
@@ -881,14 +889,15 @@ final class TwinShortcutRemapRow: NSView {
       super.layout()
       guard let row else { return }
       let appearance = effectiveAppearance
-      let fill = row.isRecording(shortcut) ? accent.opacity(0.3) : row.active ? accent.opacity(0.15) : NSColor.labelColor.opacity(0.07)
+      let fill = row.isRecording(shortcut) ? accent.opacity(0.3) : row.active ? accent.opacity(off ? 0.08 : 0.15)
+        : NSColor.labelColor.opacity(off ? 0.035 : 0.07)
       layer?.backgroundColor = fill.cgColor(in: appearance)
       edge.frame = bounds
       edge.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 5.5)
       edge.strokeColor = (row.isConflicting(shortcut) ? NSColor.alert.opacity(0.7) : .clear).cgColor(in: appearance)
       for cap in caps { cap.removeFromSuperlayer() }
       caps = []
-      let spoken = shortcut == nil ? "" : TwinKeycap.spokenKeys(keycaps)
+      let spoken = shortcut == nil ? "" : TwinKeycap.spokenKeys(keycaps) + (off ? ", off" : "")
       // (An empty slot isn't a stop for VoiceOver.)
       setAccessibilityElement(!spoken.isEmpty)
       setAccessibilityLabel(spoken)
@@ -900,6 +909,7 @@ final class TwinShortcutRemapRow: NSView {
         let l = TwinStillLayer()
         l.contents = cap.image
         l.contentsScale = scale
+        l.opacity = off ? 0.4 : 1  // `.opacity(0.4)` on an off key's `KeycapText`
         // On the pixel grid, as SwiftUI snaps the centred keys.
         let ox = (x * scale).rounded() / scale, oy = ((bounds.height - cap.layout.height) / 2 * scale).rounded() / scale
         l.frame = CGRect(x: ox - cap.margin, y: oy - cap.margin,

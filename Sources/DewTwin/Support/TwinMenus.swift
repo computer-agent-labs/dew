@@ -143,12 +143,8 @@ enum TwinTabRowMenu {
     items.append(.divider)
     items.append(.button("Rename", systemImage: "character.cursor.ibeam") { app.sidebar.renamingTabID = tab.id })
     if isSelectMode {
-      items.append(.button("Indent", systemImage: "chevron.right") {
-        for t in selectionOrTab where !t.isSubTab { app.actions.makeSubtab(t, canUndo: false) }
-      })
-      items.append(.button("Remove indents", systemImage: "chevron.left") {
-        for t in selectionOrTab where t.isSubTab { app.actions.removeSubtab(t, canUndo: false) }
-      })
+      items.append(.button("Indent", systemImage: "chevron.right") { app.actions.indentPages(selectionOrTab, indent: true) })
+      items.append(.button("Remove indents", systemImage: "chevron.left") { app.actions.indentPages(selectionOrTab, indent: false) })
     } else if tab.isSubTab {
       items.append(.button("Remove indent", systemImage: "chevron.left") { app.actions.removeSubtab(tab) })
     } else {
@@ -174,8 +170,8 @@ enum TwinTabRowMenu {
     items.append(.divider)
     items.append(.button(tab.displayInSideView ? "Shift to Main area" : "Shift to Side page",
                          systemImage: tab.displayInSideView ? "rectangle.lefthalf.inset.fill" : "rectangle.righthalf.inset.fill") {
-      let toSide = !tab.displayInSideView
-      for t in roots where t.displayInSideView != toSide { app.actions.toggleTabInSideView(t) }
+      // One Undo for them all.
+      app.actions.sendPagesAcross(roots, toSide: !tab.displayInSideView)
     })
     if tab.liveState.miniWindowID != nil {
       items.append(.button("Return to main window", systemImage: "pip.exit") { app.effects.returnFromMiniWindow(tab) })

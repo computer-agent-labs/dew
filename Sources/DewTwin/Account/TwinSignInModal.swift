@@ -455,7 +455,7 @@ final class TwinSignInModal: TwinG3Modal {
     let dismissLink: () -> Void = { [weak self] in
       account.resetSignIn()
       guard let self else { return }
-      if let close = self.close { close() } else if !account.isSignedIn || self.env.modals.modal == .signIn { self.env.modals.dismiss() }
+      if let close = self.close { close() } else if !account.isSignedIn || self.env.modals.modal == .signIn { self.env.modals.dismissCancelled() }
     }
     let cancel = TwinSignInModalButton(app: app, role: .cancelAction, title: "Cancel", action: dismissLink)
     cancel.tag("signin.cancelLink")

@@ -206,7 +206,7 @@ final class TwinSplitHome: NSView {
       Row(app: app, icon: "rectangle.righthalf.inset.fill.arrow.right", title: "Send page to side", keys: { app.keycaps(.sendToSideView) },
           id: "sideView.home.sendToSide") { [weak app] in
         guard let app, let tab = app.currentWorkspace?.primaryTab else { return }
-        app.actions.toggleTabInSideView(tab)
+        app.actions.sendPagesAcross([tab], toSide: true)
       },
     ]
     for row in rows { addSubview(row) }

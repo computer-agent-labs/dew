@@ -50,7 +50,8 @@ final class TwinPreferences: NSView {
     outline.lineWidth = 1
     outline.zPosition = 5
     layer?.addSublayer(outline)
-    close.action = { [weak env] in env?.modals.dismiss() }
+    // A cancel, as Esc is: back to the mini-window Settings was opened from (`ModalCenter.dismissCancelled`).
+    close.action = { [weak env] in env?.modals.dismissCancelled() }
     addSubview(close)
     title.font = .systemFont(ofSize: 15, weight: .semibold)
     addSubview(title)
@@ -361,7 +362,7 @@ final class TwinPreferences: NSView {
 
   /// A confirmation over Settings in the app's alert look (`ModalDialogView`, skinny or wide), each button closing it.
   private func dialogCard(_ operation: SensitiveOperation, close: @escaping () -> Void) -> NSView {
-    let buttons = TwinCommandDialogs.buttons(operation.presentedButtons { close() })
+    let buttons = TwinCommandDialogs.buttons(operation.presentedButtons { close() }, modals: env.modals)
     if operation.large {
       return TwinWideDialog(app: app, title: operation.presentedTitle, iconSpec: operation.presentedIcon, text: operation.message,
                             buttons: buttons, identifier: "modal.dialog")
