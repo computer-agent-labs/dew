@@ -2511,7 +2511,7 @@ enum DemoContent {
     guard let event = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: down ? .option : [], timestamp: ProcessInfo.processInfo.systemUptime,
                                        windowNumber: NSApp.keyWindow?.windowNumber ?? 0, context: nil, characters: "", charactersIgnoringModifiers: "",
                                        isARepeat: false, keyCode: 58) else { return }
-    NSApp.postEvent(event, atStart: false)
+    WindowInput.dispatch(event, via: .post)   // posted, as before; background mode's ⌥ follows it (E2EVirtualPointer)
   }
 
   static func clearShelves(app: AppState) {

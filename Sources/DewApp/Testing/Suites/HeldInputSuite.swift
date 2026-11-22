@@ -30,11 +30,20 @@ final class HeldInputSuites: E2ESuiteProvider {
       }
 
       // A background Dew reads the test's own modifiers (E2EVirtualPointer), not a ⌘ held for the whole Mac: a foreground
-      // run's beside it turned a background test's link click into a ⌘-click. Background mode only; ⌘ is let go however
-      // it ends (a background run's leftover check leaves the Mac's keys to the person).
+      // run's beside it turned a background test's link click into a ⌘-click. Background mode only.
+      // It presses a real ⌘ for the whole Mac: run it only on a test host with no foreground run beside it and nobody
+      // using the Mac. Its ⌘-up comes at the end and in a defer, but nothing lets go if Dew crashes or is killed between
+      // the two (a background run's leftover check leaves the Mac's keys alone: they're the person's), and a stuck ⌘
+      // would turn the foreground run's or the person's clicks into ⌘-clicks. It refuses (ENV) when another Dew is the
+      // app in front: a foreground run going beside it.
       s.test("background: a ⌘ held for the whole Mac isn't a background Dew's", timeout: 15) { ctx in
         guard E2EBackground.enabled else { try ctx.skip("background mode only") }
         guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: can't press ⌘ for the Mac") }
+        if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+           front.bundleIdentifier?.hasPrefix("com.dewbrowser.") == true {
+          throw E2EEnvBlocked(description: "another Dew (\(front.bundleIdentifier ?? "?"), pid \(front.processIdentifier)) is the app in front, "
+                              + "a foreground run beside this one: a ⌘ held for the whole Mac would reach it")
+        }
         let source = CGEventSource(stateID: .hidSystemState)
         func command(_ down: Bool) {
           let event = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: down)
