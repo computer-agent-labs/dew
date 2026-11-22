@@ -31,6 +31,9 @@ enum E2EHeldModifiers {
     if !inApp.isEmpty {
       lines.append("modifier key left held after \(test): \(symbols(inApp)) in the app (a flagsChanged down with no up); let go")
     }
+    // Background mode's mouse buttons (`E2EVirtualPointer`): a posted down with no up still reads as held.
+    let buttons = E2EVirtualPointer.releaseButtons()
+    if buttons != 0 { lines.append("mouse button left held after \(test): buttons 0x\(String(buttons, radix: 16)) (a posted down with no up); let go") }
     // Posted events are handled on a later run-loop pass: let them land before the next step.
     if drags > 0 || !inApp.isEmpty { await WindowInput.settle() }
 

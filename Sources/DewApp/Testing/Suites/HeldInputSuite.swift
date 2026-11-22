@@ -9,7 +9,7 @@ import DewCore
 final class HeldInputSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("held-input", explicitOnly: true) { s in
-      s.summary = "A test that fails or times out with ⌘ down leaves nothing held for the next test."
+      s.summary = "A test that fails or times out with ⌘ down leaves nothing held for the next test; a background Dew doesn't read the Mac's ⌘."
 
       let failing = "fails on purpose with ⌘ held down"
       s.test(failing, timeout: 20, requires: [.foreground], expectsFailure: true) { ctx in
@@ -27,6 +27,34 @@ final class HeldInputSuites: E2ESuiteProvider {
       }
       s.test("the next test sees no modifier held after a timeout", timeout: 10, requires: [.foreground]) { ctx in
         try Self.expectNothingHeld(ctx, after: timingOut)
+      }
+
+      // A background Dew reads the test's own modifiers (E2EVirtualPointer), not a ⌘ held for the whole Mac: a foreground
+      // run's beside it turned a background test's link click into a ⌘-click. Background mode only; ⌘ is let go however
+      // it ends (a background run's leftover check leaves the Mac's keys to the person).
+      s.test("background: a ⌘ held for the whole Mac isn't a background Dew's", timeout: 15) { ctx in
+        guard E2EBackground.enabled else { try ctx.skip("background mode only") }
+        guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: can't press ⌘ for the Mac") }
+        let source = CGEventSource(stateID: .hidSystemState)
+        func command(_ down: Bool) {
+          let event = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: down)
+          event?.flags = down ? .maskCommand : []
+          event?.post(tap: .cghidEventTap)
+        }
+        command(true)
+        defer { command(false) }
+        let deadline = Date().addingTimeInterval(2)
+        while !Self.commandHeld(), Date() < deadline { await ctx.sleep(0.05) }
+        guard Self.commandHeld() else {
+          throw E2EEnvBlocked(description: "a posted ⌘ down didn't reach the Mac's key state (\(Self.hex(E2EHeldModifiers.systemFlags())))")
+        }
+        ctx.log("⌘ down for the Mac: \(Self.hex(E2EHeldModifiers.systemFlags()))")
+        ctx.expect(!NSEvent.modifierFlags.contains(.command), "Dew's NSEvent.modifierFlags doesn't have the Mac's ⌘",
+                   "0x\(String(NSEvent.modifierFlags.rawValue, radix: 16))")
+        command(false)
+        let up = Date().addingTimeInterval(2)
+        while Self.commandHeld(), Date() < up { await ctx.sleep(0.05) }
+        ctx.expect(!Self.commandHeld(), "and the Mac's ⌘ is let go after", Self.hex(E2EHeldModifiers.systemFlags()))
       }
     }]
   }

@@ -333,6 +333,26 @@ final class SelfTestSuites: E2ESuiteProvider {
         ctx.expect(cons.contains { $0.hasPrefix("lost") }, "conservation detects lost tabs", "\(cons)")
       }
 
+      // Background mode: the Mac-wide modifier keys and mouse buttons Dew reads (`NSEvent.modifierFlags`,
+      // `NSEvent.pressedMouseButtons`) are what the test's own posted events hold (E2EVirtualPointer). A real ⌘ held for
+      // the whole Mac not reaching them is `held-input/background: …` (explicit: it presses ⌘ for the Mac).
+      s.test("background: Dew's modifier and mouse-button reads are the test's own posted keys and buttons") { ctx in
+        guard E2EBackground.enabled else { try ctx.skip("background mode only") }
+        let w = try await ctx.testWindow("background modifiers", foreground: false)
+        let four: NSEvent.ModifierFlags = [.command, .shift, .option, .control]
+        E2EInput.modifierTransitions([.command, .option], down: true, in: w)
+        ctx.expect(NSEvent.modifierFlags.intersection(four) == [.command, .option], "the test's ⌘⌥ down are held",
+                   "0x\(String(NSEvent.modifierFlags.rawValue, radix: 16))")
+        E2EInput.modifierTransitions([.command, .option], down: false, in: w)
+        ctx.expect(NSEvent.modifierFlags.intersection(four).isEmpty, "and let go with their ups")
+        let point = NSPoint(x: 40, y: 40)
+        if let down = E2EInput.mouseEvent(.leftMouseDown, at: point, in: w) { E2EInput.dispatch(down) }
+        ctx.expect(NSEvent.pressedMouseButtons == 1, "the test's left mouse down holds the left button", "\(NSEvent.pressedMouseButtons)")
+        if let up = E2EInput.mouseEvent(.leftMouseUp, at: point, in: w) { E2EInput.dispatch(up) }
+        ctx.expect(NSEvent.pressedMouseButtons == 0, "and its up lets go", "\(NSEvent.pressedMouseButtons)")
+        await E2EInput.settle(0.1)
+      }
+
       // Background mode: a non-activating panel made key is key inside Dew but leaves the Mac's keyboard with the app in
       // front (E2EBackgroundKeyFocus). Fails when a macOS update moves AppKit's key-focus steal past the replacement, or
       // takes away the calls the check asks (the window server, LaunchServices) (the check would be off).

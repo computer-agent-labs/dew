@@ -16,7 +16,12 @@ import ObjectiveC
 /// not occluded to the app's own code (the test desktop stands for the desktop in front; Chromium still gets the real
 /// answer, `calledFromChromium`). Product code runs unchanged: it gets the same calls and events
 /// a person's pointer would give it. Before a test posts a mouse event the pointer is nowhere (off every screen). Real
-/// runs are untouched. Limits: the tracking-area events go straight to the areas' owners (no local
+/// runs are untouched.
+///
+/// The Mac-wide modifier keys and mouse buttons (`NSEvent.modifierFlags`, `NSEvent.pressedMouseButtons`) are the
+/// test's too: what its own posted events hold down (`flagsChanged`, mouse downs without their ups yet). The real ones are
+/// the person's, or a foreground run's beside it: its held ⌘ turned a background test's link click into a ⌘-click, and
+/// its drag's held button looked like the background test's own. Limits: the tracking-area events go straight to the areas' owners (no local
 /// monitor sees them, `NSApp.currentEvent` isn't them), carry no `userData`, and `.assumeInside` isn't honoured.
 @MainActor
 enum E2EVirtualPointer {
@@ -35,6 +40,38 @@ enum E2EVirtualPointer {
              #selector(NSWindow.e2ePointer_windowNumber(at:belowWindowWithWindowNumber:)), classMethod: true)
     exchange(NSWindow.self, #selector(getter: NSWindow.occlusionState), #selector(getter: NSWindow.e2ePointer_occlusionState),
              classMethod: false)
+    // By name: NSEvent has `modifierFlags` as an instance property too (the event's own, left alone).
+    exchange(NSEvent.self, NSSelectorFromString("modifierFlags"), #selector(getter: NSEvent.e2ePointer_modifierFlags), classMethod: true)
+    exchange(NSEvent.self, #selector(getter: NSEvent.pressedMouseButtons), #selector(getter: NSEvent.e2ePointer_pressedMouseButtons),
+             classMethod: true)
+  }
+
+  // MARK: Held keys and buttons
+
+  /// The modifier keys the test's posted `flagsChanged` events hold (the four: ⌘ ⇧ ⌥ ⌃).
+  nonisolated(unsafe) static var modifiers: NSEvent.ModifierFlags = []
+  /// The mouse buttons its posted mouse downs hold, as `NSEvent.pressedMouseButtons` counts them (bit n: button n).
+  nonisolated(unsafe) static var buttons = 0
+
+  private static func hold(_ event: NSEvent) {
+    switch event.type {
+    case .flagsChanged: modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+    case .leftMouseDown: buttons |= 1
+    case .leftMouseUp: buttons &= ~1
+    case .rightMouseDown: buttons |= 1 << 1
+    case .rightMouseUp: buttons &= ~(1 << 1)
+    case .otherMouseDown: buttons |= 1 << min(event.buttonNumber, 31)
+    case .otherMouseUp: buttons &= ~(1 << min(event.buttonNumber, 31))
+    default: break
+    }
+  }
+
+  /// After a test: buttons its posted downs left held (a test that failed mid-click or mid-drag), let go, so the next
+  /// test doesn't start with them. Returns the ones that were.
+  @discardableResult
+  static func releaseButtons() -> Int {
+    defer { buttons = 0 }
+    return buttons
   }
 
   // MARK: Moves
@@ -42,7 +79,9 @@ enum E2EVirtualPointer {
   /// A mouse event the test is about to post: the pointer goes to its location, and the tracking areas there get what
   /// AppKit sends for a real pointer's move.
   static func track(_ event: NSEvent) {
-    guard E2EBackground.enabled, pointerTypes.contains(event.type),
+    guard E2EBackground.enabled else { return }
+    hold(event)
+    guard pointerTypes.contains(event.type),
           let window = NSApp.window(withWindowNumber: event.windowNumber) else { return }
     location = window.convertPoint(toScreen: event.locationInWindow)
     updateTrackingAreas(for: event)
@@ -196,4 +235,6 @@ extension NSWindow {
 
 extension NSEvent {
   @objc fileprivate nonisolated class var e2ePointer_mouseLocation: NSPoint { E2EVirtualPointer.location }
+  @objc fileprivate nonisolated class var e2ePointer_modifierFlags: NSEvent.ModifierFlags { E2EVirtualPointer.modifiers }
+  @objc fileprivate nonisolated class var e2ePointer_pressedMouseButtons: Int { E2EVirtualPointer.buttons }
 }
