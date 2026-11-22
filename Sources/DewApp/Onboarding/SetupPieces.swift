@@ -78,7 +78,10 @@ struct SetupTitle: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(title).font(DewFont.display(32, weight: .bold)).foregroundStyle(.primary).lineLimit(1).fixedSize()
-      Text(subtitle).font(.system(size: 13.5)).foregroundStyle(.secondary).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+      // An empty one isn't drawn (no explainer line under a step's title unless it's needed).
+      if !subtitle.isEmpty {
+        Text(subtitle).font(.system(size: 13.5)).foregroundStyle(.secondary).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+      }
     }
   }
 }
