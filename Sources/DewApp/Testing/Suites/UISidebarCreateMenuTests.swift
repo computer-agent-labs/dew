@@ -39,39 +39,51 @@ extension UISuites {
         await ctx.sleep(0.35)
       }
 
+      // Another app's window taking the keyboard (a background run's Dew opening its own menu beside this one) makes the
+      // window server send Dew a key-focus event (type 21), and AppKit answers it by setting the arrow outright, whatever
+      // is under the pointer. A person sees the hand again once Dew has the keyboard back; a background run's window takes
+      // it without Dew ever losing the front, so only the next pointer move puts the hand back. Watched from before the
+      // menu opens, so the menu's own window taking the keyboard is always seen as Dew's (`KeyFocusWatch`).
+      let watch = E2EBackground.enabled ? nil : KeyFocusWatch()
+      defer { watch?.stop() }
+      let clicked = ProcessInfo.processInfo.systemUptime
       try await open()
       ctx.expect(app.layout.showingLeftPanelPopover, "it holds a floating sidebar open")
       // The pointer still on the "×" with the menu open: still the hand (`HeldPointingHand`). Dew's own cursor only
       // (`NSCursor.current`): the Mac's (`currentSystem`) is whatever app last set it, a background run's Dew beside this
       // one included.
-      if !E2EBackground.enabled {
+      if let watch {
         let hand = NSCursor.pointingHand.image.tiffRepresentation
         @MainActor func handShown() -> Bool {
           NSCursor.current === NSCursor.pointingHand || NSCursor.current.image.tiffRepresentation == hand
         }
         @MainActor func shown() -> String { handShown() ? "the hand" : NSCursor.current === NSCursor.arrow ? "the arrow" : "\(NSCursor.current)" }
-        ctx.expect(handShown(), "the hand stays over the × once the menu is open", "current \(shown())")
-        // Another app's window taking the keyboard (a background run's Dew opening its own menu beside this one) makes
-        // the window server send Dew a key-focus event (type 21, no window), and AppKit answers it by setting the arrow
-        // outright, whatever is under the pointer. A person sees the hand again once Dew has the keyboard back; a
-        // background run's window takes it without Dew ever losing the front, so only the next pointer move puts the
-        // hand back. That reset is noted, and the pointer comes onto the "×" again before the hand is checked again,
-        // until a wait goes by with none (that run's menu tests take a few seconds); none in 10 s is ENV. The menu's own
-        // window taking or giving up the keyboard is Dew's: no retry for that.
-        let tries = Date()
-        var again = false
-        while await outsideKeyFocusReset(during: {
-          if again { await E2EInput.hover(to: NSPoint(x: plus.midX, y: plus.midY), in: w) }
-          await ctx.sleep(again ? 0.9 : 0.6)
-        }) {
-          guard Date().timeIntervalSince(tries) < 10 else {
-            throw E2EEnvBlocked(description: "another app's window took the keyboard in every wait for 10 s: the hand can't be checked")
+        // The hand after `wait`, checked once no reset from outside came since `start` (the click for the first check):
+        // after one, the pointer comes onto the "×" again and the hand is checked after another wait, until one goes by
+        // with none (that run's menu tests take a few seconds). None quiet in 10 s is ENV, or a failure once a check has
+        // already failed (ENV would hide it).
+        @MainActor func expectHand(_ description: String, since start: TimeInterval, after wait: TimeInterval) async throws {
+          let tries = Date()
+          var start = start
+          await ctx.sleep(wait)
+          while watch.outsideResets(since: start) > 0 {
+            guard Date().timeIntervalSince(tries) < 10 else {
+              guard ctx.assertions.allSatisfy(\.passed) else {
+                throw E2EFailure(description: "\(description): another app's window took the keyboard in every wait for 10 s, "
+                                 + "after an earlier failure")
+              }
+              throw E2EEnvBlocked(description: "another app's window took the keyboard in every wait for 10 s: the hand can't be checked")
+            }
+            ctx.log("\(description): another app's window took the keyboard (a key-focus event, no Dew window changing key within "
+                    + "0.5 s): the pointer onto the × again")
+            start = ProcessInfo.processInfo.systemUptime
+            await E2EInput.hover(to: NSPoint(x: plus.midX, y: plus.midY), in: w)
+            await ctx.sleep(0.9)
           }
-          ctx.log("another app's window took the keyboard during the check (key-focus event, no Dew window changed key): "
-                  + "the pointer onto the × again")
-          again = true
+          ctx.expect(handShown(), description, "current \(shown())")
         }
-        ctx.expect(handShown(), "and a moment later", "current \(shown())")
+        try await expectHand("the hand stays over the × once the menu is open", since: clicked, after: 0)
+        try await expectHand("and a moment later", since: ProcessInfo.processInfo.systemUptime, after: 0.6)
         // Off the "×" onto the bare bar between the corners, the menu still open: the arrow again.
         await E2EInput.hover(to: NSPoint(x: (allWorkspaces.maxX + plus.minX) / 2, y: plus.midY), in: w)
         await ctx.sleep(0.3)
@@ -606,23 +618,36 @@ extension UISuites {
   }
 }
 
-/// Whether, during `body`, the window server told Dew that the keyboard went to another app's window: its key-focus
-/// event (type 21, which AppKit answers by setting the arrow outright) with no window of Dew's taking or giving up the
-/// keyboard meanwhile. Dew's own key changes bring that event too, and they count as Dew's.
-@MainActor private func outsideKeyFocusReset(during body: () async -> Void) async -> Bool {
-  @MainActor final class Seen { var keyFocus = false, dewKeyChange = false }
-  let seen = Seen()
-  let monitor = NSEvent.addLocalMonitorForEvents(matching: .any) { event in
-    if event.type.rawValue == 21, event.windowNumber == 0 { MainActor.assumeIsolated { seen.keyFocus = true } }
-    return event
-  }
-  let observers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map {
-    NotificationCenter.default.addObserver(forName: $0, object: nil, queue: .main) { _ in
-      MainActor.assumeIsolated { seen.dewKeyChange = true }
+/// The window server's key-focus events (type 21: Dew lost or got the keyboard, which AppKit answers by setting the
+/// arrow) and Dew's own windows taking or giving up the keyboard, by time, from `init` to `stop`.
+@MainActor private final class KeyFocusWatch {
+  private var keyFocus: [TimeInterval] = []
+  private var dewKeyChanges: [TimeInterval] = []
+  private var monitor: Any?
+  private var observers: [NSObjectProtocol] = []
+
+  init() {
+    monitor = NSEvent.addLocalMonitorForEvents(matching: .any) { [weak self] event in
+      if event.type.rawValue == 21 { MainActor.assumeIsolated { self?.keyFocus.append(ProcessInfo.processInfo.systemUptime) } }
+      return event
+    }
+    observers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map {
+      NotificationCenter.default.addObserver(forName: $0, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.dewKeyChanges.append(ProcessInfo.processInfo.systemUptime) }
+      }
     }
   }
-  await body()
-  monitor.map(NSEvent.removeMonitor)
-  observers.forEach(NotificationCenter.default.removeObserver)
-  return seen.keyFocus && !seen.dewKeyChange
+
+  func stop() {
+    monitor.map(NSEvent.removeMonitor)
+    monitor = nil
+    observers.forEach(NotificationCenter.default.removeObserver)
+    observers = []
+  }
+
+  /// Key-focus events since `start` with no window of Dew's taking or giving up the keyboard within 0.5 s of them:
+  /// another app's window taking it. Dew's own key changes bring that event too, and count as Dew's.
+  func outsideResets(since start: TimeInterval) -> Int {
+    keyFocus.filter { t in t >= start && !dewKeyChanges.contains { abs($0 - t) <= 0.5 } }.count
+  }
 }
