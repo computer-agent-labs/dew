@@ -315,9 +315,10 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
       frameView.layer?.backgroundColor = app.palette.background.opacity(opacity).cgColor(in: frameView.effectiveAppearance)
     }
     // The keyboard: the popover's window takes it as it shows (on the next turn, as Folder Peek's does).
-    DispatchQueue.main.async { [weak menu] in
+    DispatchQueue.main.async { [weak menu, weak popover] in
       guard let menu, let window = menu.window else { return }
-      window.makeKey()
+      // Key: only when the popover took the keyboard as it showed (`PanelKeyboard`).
+      if popover?.tookKeyboard == true, !window.isKeyWindow { window.makeKey() }
       window.makeFirstResponder(menu)
     }
   }

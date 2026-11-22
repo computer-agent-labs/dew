@@ -80,7 +80,9 @@ PANEL_NEEDLES = ("DewPopover", "dewPopover(", "QuickSearchPanel", "QuickSearchNS
 MAKE_KEY = re.compile(r"\bmakeKey(\(\)|AndOrderFront\(|Window\(\))")
 KEY_MARK = "// Key: "
 KEY_DECIDED = "PanelKeyboard decided"
-KEY_DECIDED_FILES = ("DewCore/UI/Popover/DewPopover.swift", "DewApp/Window/QuickSearch.swift", "DewApp/Sidebar/FolderPeek+SwiftUI.swift")
+KEY_DECIDED_FILES = ("DewCore/UI/Popover/DewPopover.swift", "DewApp/Window/QuickSearch.swift", "DewApp/Sidebar/FolderPeek+SwiftUI.swift",
+                     # the AppKit twin's own popover and folder peek (the same panels)
+                     "DewTwin/Support/DewPopover+Twin.swift", "DewTwin/Sidebar/TwinFolderPeek.swift")
 
 
 def code_of(line):

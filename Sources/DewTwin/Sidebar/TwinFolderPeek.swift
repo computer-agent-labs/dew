@@ -129,7 +129,8 @@ final class TwinFolderPeekPresenter {
     watchPointer()
     let animates = app.preferences.enableAnimations
     parent.addChildPanel(window, ordered: .above)
-    window.makeKey()
+    // Key: PanelKeyboard decided. An agent's never opens one (it opens on the pointer resting, with Dew in front).
+    if PanelKeyboard.decide(opener: parent, personAsked: false) == .take { window.makeKey() }
     bubble.focus()
     // Fades in over 0.12 s: the bubble's layer (the window's whole content), in Core Animation.
     if animates { Self.fade(bubble, to: 1, duration: Motion.duration(0.12)) }
@@ -244,6 +245,7 @@ final class TwinFolderPeekPresenter {
     self.window = nil
     let parent = window.parent
     parent?.removeChildWindow(window)
+    // Key: it had the keyboard, so its parent keeps it in Dew.
     if window.isKeyWindow { parent?.makeKey() }
     guard animated, let content = window.contentView else {
       window.orderOut(nil)

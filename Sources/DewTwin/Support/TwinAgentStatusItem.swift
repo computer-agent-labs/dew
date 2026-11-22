@@ -58,7 +58,8 @@ final class AgentStatusItem: NSObject {
       popover?.contentSize = size
     }
     popover.contentViewController = controller
-    popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    // The person's click on the menu-bar icon, over whatever app is in front: it takes the keyboard.
+    popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY, personAsked: true)
     self.popover = popover
   }
 }

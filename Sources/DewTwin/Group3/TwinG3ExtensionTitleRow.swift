@@ -656,7 +656,9 @@ final class TwinExtensionOverflowButton: NSView {
 }
 
 /// The greyed icon of a just-installed extension (`NewExtensionGhost`, 80 % grey at 50 %) anchoring "New extension!"
-/// beside the title row, once the sidebar is on screen (0.4 s after). A click pins it and opens its popup.
+/// beside the title row, once the sidebar is on screen (0.4 s after). Not while Dew is behind another app: it would take
+/// the person's keyboard there (`PanelKeyboard`); it waits, and greets them when they come back to Dew. A click pins it
+/// and opens its popup.
 @MainActor
 final class TwinExtensionGhost: NSView, NSPopoverDelegate {
   let info: ExtensionInfo
@@ -710,8 +712,10 @@ final class TwinExtensionGhost: NSView, NSPopoverDelegate {
     sidebarChanged()
   }
 
+  /// `.task(id: [sidebarShown, front.isFront])`: the sidebar's check and whether Dew is in front (`PanelKeyboard.FrontApp`).
   private func watchSidebar() {
-    sidebarWatch = TwinObservation(value: { [weak self] in self?.sidebarShown() }, changed: { [weak self] _ in self?.sidebarChanged() })
+    sidebarWatch = TwinObservation(value: { [weak self] in [self?.sidebarShown() ?? false, PanelKeyboard.FrontApp.shared.isFront] },
+                                   changed: { [weak self] _ in self?.sidebarChanged() })
   }
 
   /// The row's check changed under it: watch what it reads now (a show already wanted or scheduled goes on as it was).
@@ -720,7 +724,7 @@ final class TwinExtensionGhost: NSView, NSPopoverDelegate {
     watchSidebar()
   }
 
-  /// `.popover(isPresented: presented && sidebarShown)` and `.task(id: sidebarShown)`.
+  /// `.popover(isPresented: presented && sidebarShown)` and `.task(id: [sidebarShown, front.isFront])`.
   private func sidebarChanged() {
     guard window != nil else { return }
     if sidebarShown() {
@@ -730,12 +734,12 @@ final class TwinExtensionGhost: NSView, NSPopoverDelegate {
     }
   }
 
-  /// `.task(id: sidebarShown)`: wanted 0.4 s after the sidebar is on screen.
+  /// `.task(id: [sidebarShown, front.isFront])`: wanted 0.4 s after the sidebar is on screen with Dew in front.
   private func schedule() {
     timer?.cancel()
-    guard sidebarShown(), !presented else { return }
+    guard sidebarShown(), PanelKeyboard.FrontApp.shared.isFront, !presented else { return }
     let work = DispatchWorkItem { [weak self] in
-      guard let self, self.window != nil, self.popover == nil, self.sidebarShown() else { return }
+      guard let self, self.window != nil, self.popover == nil, self.sidebarShown(), PanelKeyboard.FrontApp.shared.isFront else { return }
       self.presented = true
       self.present()
     }
