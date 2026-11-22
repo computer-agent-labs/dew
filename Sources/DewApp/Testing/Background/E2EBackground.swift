@@ -95,7 +95,17 @@ enum E2EBackground {
   private typealias CopySpacesForWindows = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
   nonisolated(unsafe) private static var spacesOf: ((Int) -> [UInt64])?
   /// Original opacity / mouse handling of windows kept invisible until they are on the test desktop.
-  nonisolated(unsafe) private static var hidden: [ObjectIdentifier: (alpha: CGFloat, ignoresMouse: Bool, deadline: DispatchTime?)] = [:]
+  @MainActor private final class HiddenWindow {
+    var alpha: CGFloat
+    let ignoresMouse: Bool
+    var deadline: DispatchTime?
+
+    init(_ window: NSWindow) {
+      alpha = window.alphaValue
+      ignoresMouse = window.ignoresMouseEvents
+    }
+  }
+  @MainActor private static let hidden = NSMapTable<NSWindow, HiddenWindow>.weakToStrongObjects()
   nonisolated(unsafe) private static var move: ((Int) -> Void)?
   nonisolated(unsafe) private static var activeSpace: (() -> UInt64)?
   nonisolated(unsafe) private static var moved = Set<Int>()
@@ -165,8 +175,7 @@ enum E2EBackground {
     Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
       MainActor.assumeIsolated {
         for w in NSApp.windows where w.isVisible && w.windowNumber > 0 {
-          let id = ObjectIdentifier(w)
-          if hidden[id] != nil { continue }  // already hidden, waiting to arrive (restoreWhenOnTestDesktop)
+          if hidden.object(forKey: w) != nil { continue }  // already hidden, waiting to arrive (restoreWhenOnTestDesktop)
           if moved.contains(w.windowNumber) && w.alphaValue == 0 { continue }  // transparent and already moved
           if onTestDesktop(w) { moved.insert(w.windowNumber); continue }
           if w.alphaValue == 0 {
@@ -210,23 +219,24 @@ enum E2EBackground {
   }
 
   /// Setter hook: while `window` waits to arrive on the test desktop, remember the requested alpha instead.
-  fileprivate static func interceptAlpha(_ window: NSWindow, _ alpha: CGFloat) -> Bool {
-    let id = ObjectIdentifier(window)
-    guard !applyingSaved, var saved = hidden[id] else { return false }
+  @MainActor fileprivate static func interceptAlpha(_ window: NSWindow, _ alpha: CGFloat) -> Bool {
+    guard !applyingSaved, let saved = hidden.object(forKey: window) else { return false }
     saved.alpha = alpha
-    hidden[id] = saved
     return true
   }
 
   nonisolated(unsafe) private static var applyingSaved = false
 
-  private static func hide(_ window: NSWindow) {
-    let id = ObjectIdentifier(window)
-    if hidden[id] == nil { hidden[id] = (window.alphaValue, window.ignoresMouseEvents, nil) }
+  @MainActor private static func hide(_ window: NSWindow) {
+    if hidden.object(forKey: window) == nil { hidden.setObject(HiddenWindow(window), forKey: window) }
     applyingSaved = true  // our own 0 must not replace the remembered alpha
     window.alphaValue = 0
     applyingSaved = false
-    window.ignoresMouseEvents = true
+    if let display = E2EHiddenDisplay.current {
+      display.makeClickThrough(window)
+    } else {
+      window.ignoresMouseEvents = true
+    }
   }
 
   nonisolated(unsafe) private static var ordering = Set<ObjectIdentifier>()
@@ -244,7 +254,7 @@ enum E2EBackground {
       orderIn()
       CATransaction.flush()
       let deadline = DispatchTime.now() + display.proofSeconds
-      hidden[id]?.deadline = deadline
+      hidden.object(forKey: window)?.deadline = deadline
       revealOnHiddenDisplay(window, display: display, deadline: deadline)
       return
     }
@@ -261,24 +271,19 @@ enum E2EBackground {
   }
 
   @MainActor private static func revealOnHiddenDisplay(_ window: NSWindow, display: E2EHiddenDisplay, deadline: DispatchTime) {
-    let id = ObjectIdentifier(window)
-    guard let saved = hidden[id], saved.deadline == deadline else { return }
+    guard let saved = hidden.object(forKey: window), saved.deadline == deadline else { return }
     if window.isVisible, display.mayReveal(window) {
-      hidden[id] = nil
+      hidden.removeObject(forKey: window)
       window.alphaValue = saved.alpha
-      // Background tests post only app-local input. Physical clicks must pass through.
-      window.ignoresMouseEvents = true
       return
     }
     // A panel can be ordered at zero size. Start the proof interval once it has something to show.
     let nextDeadline = window.frame.isEmpty ? DispatchTime.now() + display.proofSeconds : deadline
     guard DispatchTime.now() < nextDeadline else { display.stop("ordered window did not reach the dedicated display") }
-    hidden[id]?.deadline = nextDeadline
+    saved.deadline = nextDeadline
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak window] in
       MainActor.assumeIsolated {
-        guard hidden[id]?.deadline == nextDeadline else { return }
-        guard let window else { hidden[id] = nil; return }
-        guard window.isVisible else { return }  // A new order-in gets a fresh proof interval.
+        guard let window, window.isVisible else { return }  // A new order-in gets a fresh proof interval.
         revealOnHiddenDisplay(window, display: display, deadline: nextDeadline)
       }
     }
@@ -286,13 +291,12 @@ enum E2EBackground {
 
   /// Restores opacity / mouse handling once the window is on the test desktop (checked with the window server). Until
   /// then it stays invisible and click-through; the move is retried every 100 ms.
-  private static func restoreWhenOnTestDesktop(_ window: NSWindow, attempt: Int) {
-    let id = ObjectIdentifier(window)
-    guard let saved = hidden[id] else { return }
+  @MainActor private static func restoreWhenOnTestDesktop(_ window: NSWindow, attempt: Int) {
+    guard let saved = hidden.object(forKey: window) else { return }
     if window.windowNumber > 0, onTestDesktop(window) {
       log("restore (attempt \(attempt)) alpha→\(saved.alpha): \(describe(window))")
       moved.insert(window.windowNumber)
-      hidden[id] = nil
+      hidden.removeObject(forKey: window)
       window.alphaValue = saved.alpha
       window.ignoresMouseEvents = saved.ignoresMouse
       return
@@ -300,8 +304,7 @@ enum E2EBackground {
     if attempt % 10 == 9 { move?(window.windowNumber) }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak window] in
       MainActor.assumeIsolated {
-        guard let window else { hidden[id] = nil; return }
-        if !window.isVisible { return }  // ordered out meanwhile: the next order-in handles it (still hidden)
+        guard let window, window.isVisible else { return }  // ordered out meanwhile: the next order-in handles it
         restoreWhenOnTestDesktop(window, attempt: attempt + 1)
       }
     }
@@ -366,7 +369,7 @@ extension NSWindow {
     E2EBackground.showOnTestDesktop(child) { e2eBackground_addChildWindow(child, ordered: place) }
   }
 
-  @objc fileprivate func e2eBackground_setAlphaValue(_ alpha: CGFloat) {
+  @MainActor @objc fileprivate func e2eBackground_setAlphaValue(_ alpha: CGFloat) {
     if E2EBackground.interceptAlpha(self, alpha) { return e2eBackground_setAlphaValue(0) }
     e2eBackground_setAlphaValue(alpha)
   }

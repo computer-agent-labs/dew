@@ -105,8 +105,8 @@ until take_turn "$@"; do
   sleep "$POLL"
 done
 
+refuse_if_paused
 if [[ ${DEW_E2E_DISPLAY_EVIDENCE_DIR:-} == /* ]]; then
-  refuse_if_paused
   printf 'wait_s=%s blocked=%s\n' "$(( said ? SECONDS - start : 0 ))" "$said" > "$DEW_E2E_DISPLAY_EVIDENCE_DIR/gui-admission"
 fi
 caffeinate -dimsu -w $$ &

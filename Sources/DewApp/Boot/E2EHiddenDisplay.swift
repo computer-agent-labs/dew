@@ -15,6 +15,7 @@ final class E2EHiddenDisplay {
   private let primary: CGDirectDisplayID
   private let output: URL
   private let bundlePrefix = Bundle.main.bundleURL.resolvingSymlinksInPath().path + "/Contents/"
+  private let mousePolicy = NSMapTable<NSWindow, NSNumber>.weakToStrongObjects()
   let proofSeconds: TimeInterval
   private var shown = false
   private var stopping = false
@@ -91,11 +92,12 @@ final class E2EHiddenDisplay {
       (#selector(NSWindow.setFrame(_:display:animate:)), #selector(NSWindow.hiddenDisplay_setFrame(_:display:animate:))),
       (#selector(NSWindow.setFrameOrigin(_:)), #selector(NSWindow.hiddenDisplay_setFrameOrigin(_:))),
       (#selector(NSWindow.setFrameTopLeftPoint(_:)), #selector(NSWindow.hiddenDisplay_setFrameTopLeftPoint(_:))),
+      (#selector(setter: NSWindow.ignoresMouseEvents), #selector(NSWindow.hiddenDisplay_setIgnoresMouseEvents(_:))),
     ]
     for (original, replacement) in pairs {
       guard let a = class_getInstanceMethod(NSWindow.self, original),
             let b = class_getInstanceMethod(NSWindow.self, replacement) else {
-        refuse("window frame hooks unavailable")
+        refuse("window isolation hooks unavailable")
       }
       method_exchangeImplementations(a, b)
     }
@@ -140,9 +142,25 @@ final class E2EHiddenDisplay {
     if window.frame.origin != target.origin { window.setFrameOrigin(target.origin) }
   }
 
+  /// Hardware input passes through. The virtual pointer still follows the app's own mouse policy.
+  func makeClickThrough(_ window: NSWindow) {
+    if mousePolicy.object(forKey: window) == nil {
+      rememberMousePolicy(window.ignoresMouseEvents, for: window)
+    }
+    window.hiddenDisplay_setIgnoresMouseEvents(true)
+  }
+
+  fileprivate func rememberMousePolicy(_ ignores: Bool, for window: NSWindow) {
+    mousePolicy.setObject(NSNumber(value: ignores), forKey: window)
+  }
+
+  func ignoresVirtualMouseEvents(_ window: NSWindow) -> Bool {
+    mousePolicy.object(forKey: window)?.boolValue ?? window.ignoresMouseEvents
+  }
+
   /// A hidden window is revealed only when both coordinate systems locate it on the dedicated display.
   func mayReveal(_ window: NSWindow) -> Bool {
-    guard window.windowNumber > 0, window.isOnActiveSpace, frame.contains(window.frame),
+    guard window.windowNumber > 0, window.ignoresMouseEvents, window.isOnActiveSpace, frame.contains(window.frame),
           let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(window.windowNumber)) as? [[String: Any]],
           let entry = info.first(where: { ($0[kCGWindowNumber as String] as? NSNumber)?.intValue == window.windowNumber }),
           (entry[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == getpid(),
@@ -170,6 +188,9 @@ final class E2EHiddenDisplay {
     }
     if NSApp.windows.contains(where: { $0.isVisible && $0.alphaValue > 0 && !frame.contains($0.frame) }) {
       stop("an AppKit window moved outside the dedicated display")
+    }
+    if NSApp.windows.contains(where: { $0.isVisible && $0.alphaValue > 0 && !$0.ignoresMouseEvents }) {
+      stop("a background window accepted physical pointer input")
     }
     guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] else { stop("WindowServer window bounds unavailable") }
@@ -210,6 +231,11 @@ final class E2EHiddenDisplay {
 
 
 extension NSWindow {
+  @MainActor @objc fileprivate func hiddenDisplay_setIgnoresMouseEvents(_ ignores: Bool) {
+    E2EHiddenDisplay.current?.rememberMousePolicy(ignores, for: self)
+    hiddenDisplay_setIgnoresMouseEvents(true)
+  }
+
   @MainActor @objc fileprivate func hiddenDisplay_setFrame(_ frame: CGRect, display: Bool) {
     hiddenDisplay_setFrame(E2EHiddenDisplay.current?.fitted(frame) ?? frame, display: display)
   }

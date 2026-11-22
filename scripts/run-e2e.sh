@@ -198,10 +198,15 @@ if [[ -n ${DEW_E2E_HIDDEN_DISPLAY:-} ]]; then
     log "background test waits: the display canary needs a sealed bare app and a reviewed background spec"
     exit 75
   fi
+  APP_OVERRIDE="${APP_OVERRIDE:A}"
   app_plist="$APP_OVERRIDE/Contents/Info.plist"
   if [[ $(/usr/libexec/PlistBuddy -c 'Print :DewE2EHiddenDisplayVersion' "$app_plist" 2>/dev/null) != 1 ||
         $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_plist" 2>/dev/null) != com.dewbrowser.macos.dev.hiddendisplay ]]; then
     log "background test waits: app does not implement the display guard or has the wrong bundle ID"
+    exit 75
+  fi
+  if (( ${#PHASE_ARGS} )) && ! /usr/bin/codesign --verify --deep --strict "$APP_OVERRIDE"; then
+    log "background test waits: background app signature does not seal the bundle"
     exit 75
   fi
 fi
