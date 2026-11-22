@@ -134,17 +134,14 @@ final class HintPresenter {
   @ObservationIgnored private var endedEpoch = 0
   @ObservationIgnored private var observers: [NSObjectProtocol] = []
   @ObservationIgnored private var inFullScreenTransition = false
-  /// The last card's payoff (no pulse): once it has come in, the card is pressed in and springs back as Lazy Search's
-  /// bar does when Tab takes it into a mode (one per `finalePresses`). Gone with "Start browsing", the window gets the
-  /// intro's band of light (`TourFinaleSweep`, one per `finaleSweep`), the one that crosses the card after Get started,
-  /// in neutral white.
+  /// The last card's payoff: it comes in as every card does, with no press or pulse (2026-11-22); gone with
+  /// "Start browsing", the window gets the intro's band of light (`TourFinaleSweep`, one per `finaleSweep`), the one
+  /// that crosses the card after Get started, in neutral white.
   /// When the last tour card went (uptime), and the wait before the next comes in (`tourRest`).
   @ObservationIgnored private var tourGoneAt: TimeInterval?
   @ObservationIgnored private var restWait: Task<Void, Never>?
   /// The rest between two tour cards (s): long enough to see one go before the next comes.
   static let tourRest: TimeInterval = 0.35
-  private(set) var finalePressed = false
-  private(set) var finalePresses = 0
   private(set) var finaleSweep = 0
 
   private var isLeaving: Bool { stage == .leaving || stage == .mastered || stage == .home }
@@ -288,30 +285,12 @@ final class HintPresenter {
       stage = .shown
       return
     }
-    if next.isFinale, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { pressFinale() }
     // The card is drawn once as it starts (larger, clear), then comes in.
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(30))
       guard let self, self.stage == .hidden else { return }
       // motion: the tip cards' timing is tuned by hand (card, then circle, then arrow), and paced by the tour's own waits
       withAnimation(HintStageEffect.animation(to: .shown)) { self.stage = .shown }
-    }
-  }
-
-  /// The last card, once in: pressed in and let go as Lazy Search's bar is when Tab takes it into a mode
-  /// (`LazySearchView.bounceIntoMode`: in over a tenth of a second, as a key goes down, then out on a lively spring).
-  private func pressFinale() {
-    Task { @MainActor [weak self] in
-      // In, and still for a moment.
-      try? await Task.sleep(for: .milliseconds(TourFinalePress.after))
-      guard let self, self.stage == .shown, self.content?.isFinale == true else { return }
-      self.finalePresses += 1
-      // motion: Lazy Search's press when Tab takes it into a mode (`bounceIntoMode`), the keypress effect
-      withAnimation(Motion.scaled(.easeOut(duration: 0.1))) { self.finalePressed = true }
-      try? await Task.sleep(for: .seconds(Motion.duration(0.1)))
-      guard self.content?.isFinale == true else { return }
-      // motion: Lazy Search's press when Tab takes it into a mode (`bounceIntoMode`), the keypress effect
-      withAnimation(Motion.scaled(.spring(response: 0.2, dampingFraction: 0.3))) { self.finalePressed = false }
     }
   }
 
@@ -511,7 +490,6 @@ final class HintPresenter {
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { [weak self] size in self?.cardLaidOut(size, content, side: side) }
         .frame(width: placement.card.width, height: placement.card.height, alignment: .topLeading)
         .modifier(HintStageEffect(stage: stage, home: placement.home))
-        .scaleEffect(finalePressed ? TourFinalePress.scale : 1)
         .padding(EdgeInsets(top: room.top, leading: room.left, bottom: room.bottom, trailing: room.right))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading),
       app: app)
@@ -764,7 +742,6 @@ final class HintPresenter {
   private func takeDown(looksAgain: Bool = true) {
     exit = nil
     if content?.isTour == true { tourGoneAt = ProcessInfo.processInfo.systemUptime }
-    finalePressed = false
     stopTicker()
     for observer in observers { NotificationCenter.default.removeObserver(observer) }
     observers = []

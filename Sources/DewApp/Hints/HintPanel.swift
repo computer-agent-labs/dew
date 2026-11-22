@@ -255,7 +255,7 @@ enum HintCardLayout {
   }
 
   /// No control to point at (the tour's last card): centred low over the page.
-  /// The walkthrough's last card: in the middle of the page (its payoff, `TourFinalePress`), inside `b`.
+  /// The walkthrough's last card: in the middle of the page (its payoff, `TourFinale.swift`), inside `b`.
   static func centred(body: CGSize, bounds b: CGRect, page: CGRect) -> HintPlacement {
     let area = page.width >= body.width && page.height >= body.height ? page : b
     let x = max(min(area.midX - body.width / 2, b.maxX - body.width), b.minX)

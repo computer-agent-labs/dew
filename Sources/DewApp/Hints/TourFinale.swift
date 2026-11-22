@@ -1,16 +1,10 @@
 import DewCore
 import SwiftUI
 
-// The walkthrough's last card, its payoff. Once the card is in, it's pressed in and springs back as Lazy Search's bar
-// does when Tab takes it into a mode (`LazySearchView.bounceIntoMode`, `HintPresenter.pressFinale`), with no halo. Gone
-// with "Start browsing", the intro's band of light crosses the window (`TourFinaleSweep`), drawn in the main window
-// over the page and taking no clicks. Reduce Motion or animations off: the card as it is.
-
-/// The press: when it comes, after the card has started in (ms), and how far in it goes (Lazy Search's 1.5 %).
-enum TourFinalePress {
-  static let after = 380
-  static let scale: CGFloat = 0.985
-}
+// The walkthrough's last card, its payoff (the shimmer always neutral, never the accent, and no pulse or press on the
+// card). The card comes in as every card does. Gone with "Start browsing", the intro's band of light crosses the window
+// (`TourFinaleSweep`), drawn in the main window over the page and taking no clicks. Reduce Motion or animations off:
+// none.
 
 /// The intro's band of light after Get started (`IntroTiming.band`, crossing the sign-in card): a soft band, tilted
 /// 20°, across the whole window from left to right in 0.8 s, at an even pace. Always neutral, never the accent (the
