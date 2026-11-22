@@ -17,22 +17,27 @@ extension Workspace {
   /// a drop's anchor is where it shows, inside a run on purpose (an indented drop places the page before setting its
   /// parent), so plain placement leaves it there.
   public func place(_ tab: BrowserTab, after anchor: BrowserTab?, above: Bool = false, atFamilyEdge: Bool = false) {
-    let block = [tab] + tabs.filter { $0.parent === tab }
+    // (One pass over the list per page: a big family moved, closed or put back is one move per page, not a copy of the
+    // list and a search in it for each.)
+    let block = tab.children.isEmpty ? [tab] : [tab] + tabs.filter { $0.parent === tab }
     let anchor = anchor.flatMap { a in block.contains { $0 === a } ? nil : a }
-    var previous: BrowserTab?
+    var previous: Int?
     for page in block {
-      let rest = tabs.filter { $0 !== page }
+      let current = tabs.firstIndex { $0 === page }
+      // An index in the list without `page` (where `insertIntoTabs` takes it).
+      let without: (Int) -> Int = { i in current.map { $0 < i ? i - 1 : i } ?? i }
       let at: Int
-      if let previous, let i = rest.firstIndex(where: { $0 === previous }) {
-        at = i + 1
-      } else if let anchor, let i = rest.firstIndex(where: { $0 === anchor }) {
-        at = atFamilyEdge ? familyEdge(above ? i : i + 1, in: rest, for: page) : above ? i : i + 1
+      if let previous {
+        at = without(previous) + 1
+      } else if let anchor, let i = tabs.firstIndex(where: { $0 === anchor }) {
+        let spot = above ? without(i) : without(i) + 1
+        at = atFamilyEdge ? familyEdge(spot, in: tabs.filter { $0 !== page }, for: page) : spot
       } else {
-        at = rest.count
+        at = tabs.count - (current == nil ? 0 : 1)
       }
       // Already there: left alone (no new sort key, nothing to sync).
-      if tabs.firstIndex(where: { $0 === page }) != at || page.workspace !== self { insertIntoTabs(page, at: at) }
-      previous = page
+      if current != at || page.workspace !== self { insertIntoTabs(page, at: at) }
+      previous = at
     }
   }
 
@@ -46,8 +51,9 @@ extension Workspace {
       $0.displayInSideView == tab.displayInSideView && !$0.liveState.pendingDeletion
     }
     guard let next = rest[index...].first(where: mine), let parent = next.parent,
-          let start = rest.firstIndex(where: { $0 === parent }), start < index,
-          let end = rest.firstIndex(where: { $0 === runEnd(of: parent) }), end >= index else { return index }
+          let start = rest.firstIndex(where: { $0 === parent }), start < index else { return index }
+    let last = runEnd(of: parent)
+    guard let end = rest.firstIndex(where: { $0 === last }), end >= index else { return index }
     return end + 1
   }
 
