@@ -1,4 +1,5 @@
 import AppKit
+import DewCore
 import ObjectiveC
 
 /// Background mode: a Dew panel taking key leaves the Mac's keyboard with the app in front.
@@ -36,7 +37,7 @@ enum E2EBackgroundKeyFocus {
     guard !installed, installProblem == nil, !watching else { return }
     watch()
     // The self-check's own check: with the replacement left out, its self-test and the runner must fail.
-    if ProcessInfo.processInfo.arguments.contains("--e2e-background-keep-key-focus-steal") {
+    if TestLaunch.has("e2e-background-keep-key-focus-steal") {
       installProblem = "left out (--e2e-background-keep-key-focus-steal)"
       return
     }
