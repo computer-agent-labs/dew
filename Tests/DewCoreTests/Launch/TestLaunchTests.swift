@@ -24,5 +24,7 @@ final class TestLaunchTests: XCTestCase {
     XCTAssertTrue(TestLaunch.has("e2e-frames=off", in: arguments))
     XCTAssertEqual(TestLaunch.value("ui-date", in: arguments), "2026-11-22")
     XCTAssertNil(TestLaunch.value("e2e-space", in: arguments))
+    XCTAssertNil(TestLaunch.value("ui-date", in: ["Dew", "--ui-date="]), "an empty value is none, as LaunchOptions reads it")
   }
+
 }

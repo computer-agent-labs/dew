@@ -151,7 +151,11 @@ class LintTests(unittest.TestCase):
     def test_a_test_switch_read_outside_testlaunch_fails(self):
         for code in ('let bg = ProcessInfo.processInfo.arguments.contains("--e2e-background")',
                      'args.contains { $0.hasPrefix("--ui-") }', 'let s = "selftest-env"', 'run("perf-switch")',
-                     'let x = CommandLine.arguments.contains("--" + "e2e")'):
+                     'let x = CommandLine.arguments.contains("--" + "e2e")',
+                     # Dashless, as LaunchOptions.parse hands them on.
+                     'case "e2e-output": o.out = value', 'case "use-mock-keychain", "e2e": o.e = true',
+                     'if let s = options.passthroughSwitches["ui-import-browser"].flatMap({ $0 }) {',
+                     'quit: options.passthroughSwitches.keys.contains("ui-import-browser-quit"))'):
             with self.subTest(code=code):
                 self.assertEqual(self.findings("DewCore/A.swift", f"enum A {{\n  {code}\n}}\n"), [(2, code)])
 
@@ -163,7 +167,11 @@ class LintTests(unittest.TestCase):
                 self.assertEqual(self.findings(rel, code), [])
         self.assertEqual(self.findings("DewApp/A.swift", '/// `--e2e-background`, as "--e2e" says\n'
                                                          'let a = TestLaunch.isBackground  // not "--e2e-background"\n'
-                                                         'let b = ProcessInfo.processInfo.arguments.contains("--no-flight-recorder")\n'), [])
+                                                         'let b = ProcessInfo.processInfo.arguments.contains("--no-flight-recorder")\n'
+                                                         'let c = ProcessInfo.processInfo.arguments.count  // performance\n'
+                                                         'let d = TestLaunch.value("ui-import-browser")\n'
+                                                         'case "use-mock-keychain": o.k = true\n'
+                                                         'case TestLaunch.Parsed.suite: o.s = value\n'), [])
 
     def test_reading_too_little_fails(self):
         for i in range(3):

@@ -25,8 +25,9 @@
 5. The test harness's launch switches are read only through `TestLaunch` (Sources/DewCore/Launch/TestLaunch.swift),
    which a build without the harness turns into constants. Outside Sources/DewApp/Testing, that file and the harness
    files still kept elsewhere (HARNESS_FILES), no code has a `"--e2e…"`, `"--ui-…"`, `"selftest-…"` or `"perf-…"` string,
-   and no line reading the process's arguments (`ProcessInfo.processInfo.arguments`, `CommandLine.arguments`) names
-   e2e, ui-, selftest or perf.
+   no line reading the process's arguments (`ProcessInfo.processInfo.arguments`, `CommandLine.arguments`) has a string
+   starting e2e, ui-, selftest or perf, and none reads one dashless the way `LaunchOptions.parse` hands it on: a
+   `case "e2e…"` / `case "ui-…"`, or `passthroughSwitches["e2e…"]` / `["ui-…"]` / `.keys.contains("ui-…")`.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -107,7 +108,9 @@ def code_of(line):
 # 5. Test switches.
 TEST_SWITCH = re.compile(r'"(--e2e|--ui-|selftest-|perf-)')
 ARGUMENT_READ = re.compile(r"ProcessInfo\.processInfo\.arguments|CommandLine\.arguments")
-ARGUMENT_TEST = re.compile(r"e2e|ui-|selftest|perf", re.IGNORECASE)
+ARGUMENT_TEST = re.compile(r'"(--)?(e2e|ui-|selftest|perf)')
+# The parser's switch names come without the `--`.
+DASHLESS_SWITCH = re.compile(r'(\bcase\b[^:]*?|passthroughSwitches(\.keys\.contains\(|\[)\s*)"(e2e|ui-)')
 SWITCH_ALLOWED = re.compile(r"^DewApp/Testing/|^DewCore/Launch/TestLaunch\.swift$")
 # Harness code that still lives outside Testing/ until it moves there.
 HARNESS_FILES = re.compile(r"^DewApp/(CommandBar|Autofill)/E2E/|^DewApp/Boot/(E2EBackground|E2EVirtualPointer)\.swift$"
@@ -244,7 +247,8 @@ def test_switches(rel, lines):
     found = []
     for i, line in enumerate(lines):
         code = code_of(line).strip(WHITESPACES)
-        if TEST_SWITCH.search(code) or (ARGUMENT_READ.search(code) and ARGUMENT_TEST.search(code)):
+        if (TEST_SWITCH.search(code) or DASHLESS_SWITCH.search(code)
+                or (ARGUMENT_READ.search(code) and ARGUMENT_TEST.search(code))):
             found.append((rel, i + 1, line.strip(WHITESPACES), "a test harness switch read outside `TestLaunch`: ask "
                           "`TestLaunch` (Sources/DewCore/Launch/TestLaunch.swift), which a build without the harness folds"))
     return found

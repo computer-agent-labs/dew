@@ -33,7 +33,12 @@ struct LaunchOptions: Sendable {
     set { parsedE2ESuite = newValue }
   }
   private var parsedE2ESuite: String?
-  var e2eOutput: URL?
+  /// Where an E2E run writes its results and markers (`--e2e-output=<dir>`). Nil in a build without the harness.
+  var e2eOutput: URL? {
+    get { TestLaunch.isCompiled ? parsedE2EOutput : nil }
+    set { parsedE2EOutput = newValue }
+  }
+  private var parsedE2EOutput: URL?
   /// Base URL of the local fixture server for E2E (`--fixtures-url=http://127.0.0.1:8765`).
   var fixturesURL: URL?
   /// Unpacked extensions to load at startup (`--load-extension=a,b`).
@@ -73,9 +78,9 @@ struct LaunchOptions: Sendable {
       case "remote-debugging-port": o.remoteDebuggingPort = value.flatMap(Int.init)
       case "user-data-dir": o.userDataDirectory = value.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
       case "mock-engine": o.mockEngine = true
-      case "engine-harness": o.engineHarness = true
-      case "e2e": o.e2eSuite = value ?? "all"
-      case "e2e-output": o.e2eOutput = value.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+      case TestLaunch.Parsed.engineHarness: o.engineHarness = true
+      case TestLaunch.Parsed.suite: o.e2eSuite = value ?? "all"
+      case TestLaunch.Parsed.output: o.e2eOutput = value.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
       case "fixtures-url": o.fixturesURL = value.flatMap(URL.init(string:))
       case "load-extension": o.unpackedExtensions += (value ?? "").split(separator: ",").map { URL(fileURLWithPath: String($0)) }
       case "reset-state": o.resetState = true

@@ -36,10 +36,10 @@ public enum TestLaunch {
     arguments.contains("--" + name)
   }
 
-  /// The value of the first `--<name>=<value>`.
+  /// The value of the first `--<name>=<value>`; nil for an empty one, as `LaunchOptions.parse` reads it.
   public static func value(_ name: String, in arguments: [String] = TestLaunch.arguments) -> String? {
     let prefix = "--\(name)="
-    return arguments.first { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
+    return arguments.first { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }.flatMap { $0.isEmpty ? nil : $0 }
   }
 
   /// Background mode (`--e2e-background`): the run never activates Dew and keeps its windows off the person's desktop.
@@ -60,6 +60,17 @@ public enum TestLaunch {
   @inlinable public static var backgroundSpace: UInt64? { nil }
   @inlinable public static var framesOff: Bool { false }
 #endif
+
+  /// The harness switches `LaunchOptions.parse` reads by name, without the leading `--`. A build without the harness
+  /// still parses them, but `LaunchOptions` answers nil or false for them (`isCompiled`).
+  public enum Parsed {
+    /// `--e2e[=<suite>]`: the suite to run (`LaunchOptions.e2eSuite`).
+    public static let suite = "e2e"
+    /// `--e2e-output=<dir>`: where the run writes its results and markers (`LaunchOptions.e2eOutput`).
+    public static let output = "e2e-output"
+    /// `--engine-harness`: the bare engine window (`LaunchOptions.engineHarness`).
+    public static let engineHarness = "engine-harness"
+  }
 }
 
 /// The switches dev copies and the release gate's test copies launch with: in every build. Each says which bundle ids
