@@ -1036,18 +1036,21 @@ public final class BrowserActions {
 
   /// ⇧→ / ⇧← : send the page to the split screen or back to main.
   ///
-  /// `roundTrip` (⇧→ / ⇧←, Move to Side or Main; not a drag, which puts the page where it's dropped): the move notes
-  /// what it changes (`SideTrip`), and the next one on the page puts that back, as far as it still makes sense: the
-  /// page under its parent again, between the same neighbours there or in its folder; the page the other pane showed;
-  /// the split screen closed again when nothing is left in it; the subpages it opened collapsed again. Any other move
-  /// forgets it. ⌘Z undoes a round-trip move the person made, with no toast: the undo of ⇧→ is the ⇧← that puts it
-  /// back, and the other way; `stackUndo` joins it to the step before (a selection sent together, one step). The undo's
-  /// own move registers none (`canUndo`), so ⌘Z again doesn't redo it.
+  /// `roundTrip` (⇧→ / ⇧←, Move to Side or Main; not a drag, which puts the page where it's dropped): the move notes what
+  /// it changes (`SideTrip`), and the next one on the page puts that back, as far as it still makes sense: the page
+  /// under its parent again, between the same neighbours there or in its folder; the page the other pane showed; the
+  /// split screen closed again when nothing is left in it; the subpages it opened collapsed again. Any other move
+  /// forgets it. ⌘Z undoes a round-trip move the person made, with no toast: the undo of ⇧→ is the ⇧← that
+  /// puts it back, and the other way; `stackUndo` joins it to the step before (a selection sent together, one step).
+  /// The undo's own move registers none (`undoing`), so ⌘Z again doesn't redo it. ⌘Z of a ⇧→ that opened the split
+  /// screen closes it again whatever Side holds, with Side back on the page it showed: ⌘Z puts the
+  /// layout back too, while a plain ⇧← closes it only with Side empty, since the trip has no timer and ⇧← never
+  /// changes the layout otherwise.
   public func toggleTabInSideView(_ tab: BrowserTab, ignoreChildren: Bool = false, userInitiated: Bool = true,
-                                  roundTrip: Bool = false, stackUndo: Bool = false, canUndo: Bool = true) {
+                                  roundTrip: Bool = false, stackUndo: Bool = false, undoing: Bool = false) {
     guard let workspace = tab.workspace else { return }
     defer {
-      if roundTrip, userInitiated, canUndo { registerSideTripUndo(of: tab, ignoreChildren: ignoreChildren, stack: stackUndo) }
+      if roundTrip, userInitiated, !undoing { registerSideTripUndo(of: tab, ignoreChildren: ignoreChildren, stack: stackUndo) }
     }
     let back = tab.liveState.sideTrip.flatMap { roundTrip && $0.toSide == tab.displayInSideView ? $0 : nil }
     tab.liveState.sideTrip = roundTrip ? sideTrip(of: tab, in: workspace) : nil
@@ -1082,8 +1085,9 @@ public final class BrowserActions {
     if tab.displayInSideView {
       fx.setSplitScreen(open: true)
     } else if let panel = back?.panel, panel != RightPanelShown(showing: true, view: .sideWebView),
-              library.currentWorkspace === workspace, !workspace.secondaryTabs.contains(where: { !$0.liveState.pendingDeletion }) {
-      // The split screen ⇧→ opened closes again (or shows what it showed), with nothing left in it.
+              library.currentWorkspace === workspace,
+              undoing || !workspace.secondaryTabs.contains(where: { !$0.liveState.pendingDeletion }) {
+      // The split screen ⇧→ opened closes again (or shows what it showed): with nothing left in it, or on ⌘Z.
       fx.restoreRightPanel(panel)
     } else if workspace.secondaryTab == nil {
       fx.showSideHome()
@@ -1096,7 +1100,7 @@ public final class BrowserActions {
     let toSide = tab.displayInSideView
     fx.registerUndo(title: toSide ? "Sent page to side" : "Sent side page to main", stack: stack, undo: { [weak self, weak tab] in
       guard let self, let tab, tab.workspace != nil, !tab.liveState.pendingDeletion, tab.displayInSideView == toSide else { return }
-      self.toggleTabInSideView(tab, ignoreChildren: ignoreChildren, roundTrip: true, canUndo: false)
+      self.toggleTabInSideView(tab, ignoreChildren: ignoreChildren, roundTrip: true, undoing: true)
     }, cleanup: nil)
   }
 

@@ -488,6 +488,20 @@ final class TabDragRulesTests: XCTestCase {
     let before = effects.undoStack.count
     actions.toggleTabInSideView(a)
     XCTAssertEqual(effects.undoStack.count, before)
+    // Split screen closed while Side still has a: ⌘Z of the ⇧→ that opened it closes it again, Side back on a.
+    let b = tab("b")
+    effects.restoreRightPanel(RightPanelShown(showing: false, view: .sideWebView))
+    actions.toggleTabInSideView(b, roundTrip: true)
+    XCTAssertEqual(effects.splitScreenOpen, true)
+    effects.performUndo()
+    XCTAssertFalse(b.displayInSideView)
+    XCTAssertEqual(effects.splitScreenOpen, false, "⌘Z puts the layout back, whatever Side holds")
+    XCTAssertTrue(ws.secondaryTab === a, "Side shows the page it showed")
+    // The same with ⇧← instead of ⌘Z: it stays open on a, since Side isn't empty.
+    actions.toggleTabInSideView(b, roundTrip: true)
+    actions.toggleTabInSideView(b, roundTrip: true)
+    XCTAssertEqual(effects.splitScreenOpen, true, "⇧← closes it only with Side empty")
+    XCTAssertTrue(ws.secondaryTab === a)
   }
 
   func testDropOnWorkspaceTileMovesRootsWithChildrenAndIsUndoable() {
