@@ -39,6 +39,7 @@ private struct ToastCardView: View {
   let toast: Toast
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  @Environment(\.colorSchemeContrast) private var contrast
 
   private var iconColor: Color {
     switch toast.iconColorRole {
@@ -102,7 +103,17 @@ private struct ToastCardView: View {
               .font(.body)
               .foregroundStyle(.secondary)
           }
-          ContentKeyCapRow(keys: toast.keys, size: 20, style: .secondary, spacing: 3)
+          if toast.glassKeys {
+            HStack(spacing: 3) {
+              ForEach(Array(toast.keys.enumerated()), id: \.offset) { _, key in
+                HintGlassKey(key: key, height: 18, tint: palette.accent, more: contrast == .increased)
+              }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(toast.keys.joined(separator: " "))
+          } else {
+            ContentKeyCapRow(keys: toast.keys, size: 20, style: .secondary, spacing: 3)
+          }
         }
         .padding(.leading, 30)
         .e2eFrame("toast.keys.\(toast.id)")

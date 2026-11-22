@@ -946,7 +946,7 @@ final class HintSystem {
                             onDismiss: @escaping @MainActor @Sendable () -> Void) -> Toast {
     let line = HintText.toastLine(text, keys: keys, glyphs: glyphs)
     return Toast(id: id, title: copy.title, text: line.text, icon: copy.icon, iconColorRole: .accent, sticky: true,
-                 showsDismissButton: true, keys: keys, keysLabel: line.keysLabel, onDismiss: onDismiss)
+                 showsDismissButton: true, keys: keys, keysLabel: line.keysLabel, glassKeys: true, onDismiss: onDismiss)
   }
 
   /// UI scenarios only: a compact hint's toast with the catalogue's words, with no chance, pacing or ledger behind it.
