@@ -1399,7 +1399,7 @@ final class BrowserActionsTests: XCTestCase {
   }
 
   /// ⌥→ then the ⌥← that reverses it, within the window: no step. After 6 s, or when ⌥← doesn't reverse it (the page's
-  /// subpages stayed with the page above), both stay.
+  /// subpages stayed with the page above), both stay. ⇧→ / ⇧← the same way.
   func testIndentThenItsReverseLeavesNoStep() {
     tab("p"); let t = tab("t"); tab("q")
     actions.makeSubtab(t); wait(2)
@@ -1426,6 +1426,48 @@ final class BrowserActionsTests: XCTestCase {
     effects.performUndo(); effects.performUndo()
     XCTAssertEqual(order, start)
     XCTAssertTrue(t1.parent === t)
+
+    // ⇧→ then ⇧← within the window: no step, the split screen ⇧→ opened closed again. After 6 s, two steps.
+    let x = tab("x"); let y = tab("y")
+    let layout = order
+    effects.panel = RightPanelShown(showing: false, view: .sideWebView)
+    actions.setPrimary(x, in: ws)
+    wait(10)
+    actions.sendPagesAcross([x], toSide: true); wait(2)
+    XCTAssertTrue(x.displayInSideView && effects.panel?.showing == true)
+    XCTAssertEqual(effects.undoStack.count, 1)
+    actions.sendPagesAcross([x], toSide: false)
+    XCTAssertEqual(order, layout)
+    XCTAssertEqual(effects.panel?.showing, false)
+    XCTAssertTrue(effects.undoStack.isEmpty, "⇧→ then ⇧← within 5 s: no step")
+    wait(10)
+    actions.sendPagesAcross([x], toSide: true); wait(6)
+    actions.sendPagesAcross([x], toSide: false)
+    XCTAssertEqual(effects.undoStack.count, 2, "past the window: both stay")
+    effects.performUndo()
+    XCTAssertTrue(x.displayInSideView)
+    effects.performUndo()
+    XCTAssertFalse(x.displayInSideView)
+    XCTAssertEqual(order, layout)
+    // A selection sent and sent back, Main ending on the page it showed: its step comes off whole.
+    wait(10)
+    actions.sendPagesAcross([x, y], toSide: true); wait(1)
+    actions.sendPagesAcross([y, x], toSide: false)
+    XCTAssertEqual(order, layout)
+    XCTAssertTrue(effects.undoStack.isEmpty, "both selection steps off, stacked pages included")
+    // ⇧→ then a drag back: not the same kind of step, both stay. And the drag to Side by its drop area is one step, with
+    // none of ⇧→'s inside it.
+    wait(10)
+    actions.sendPagesAcross([x], toSide: true); wait(1)
+    TabDropResolver.dropOnSection(.main, session: TabDragSession(draggingTab: x), actions: actions)
+    XCTAssertEqual(effects.undoStack.count, 2)
+    effects.performUndo(); effects.performUndo()
+    XCTAssertEqual(order, layout)
+    wait(10)
+    TabDropResolver.dropOnSection(.side, session: TabDragSession(draggingTab: x), actions: actions)
+    XCTAssertEqual(effects.undoStack.map(\.title), [BrowserActions.pageMovedTitle], "a drag to Side: one step")
+    effects.performUndo()
+    XCTAssertFalse(x.displayInSideView)
   }
 
   /// ⌥J on one page, ⌥K on another: two steps. And a run ends at anything undoable in between, an Undo too.

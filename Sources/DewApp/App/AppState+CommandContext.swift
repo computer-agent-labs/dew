@@ -290,6 +290,9 @@ extension AppState: CommandContext {
   }
 
   func movePages(_ tabIDs: [UUID], up: Bool) { actions.movePages(tabIDs.compactMap(findTab), up: up) }
+  func sendPagesAcross(_ tabIDs: [UUID], toSide: Bool) {
+    actions.sendPagesAcross(tabIDs.compactMap(findTab), toSide: toSide)
+  }
   func makeSubtab(_ tabID: UUID) { findTab(tabID).map { actions.makeSubtab($0) } }
 
   var canMakeNewFolder: Bool { currentWorkspace.map(actions.canMakeNewFolder(in:)) ?? false }

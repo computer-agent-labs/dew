@@ -935,7 +935,7 @@ public final class LazySearchModel {
       }
     } else if side {
       if tab.workspaceID == destinationWorkspaceID {
-        if tab.isInSideView { ctx.goToTab(id) } else { ctx.toggleTabInSideView(id) }
+        if tab.isInSideView { ctx.goToTab(id) } else { ctx.sendPagesAcross([id], toSide: true) }
       } else if let url = tab.url, mayOpenAddress {
         ctx.createTab(url: url, options: TabOpenOptions(inSide: true, switchToTab: true, createLast: createLastTab,
                                                         workspaceID: targetWorkspaceID))

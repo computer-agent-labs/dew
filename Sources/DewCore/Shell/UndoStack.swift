@@ -103,11 +103,12 @@ public final class UndoStack {
     return title
   }
 
-  /// Takes the most recent action off without running its undo or cleanup (a keyboard move that put the pages back
-  /// where it started: `BrowserActions.keyboardMove`). Counts as a change.
+  /// Takes the most recent step off (the top action and those stacked under it, as `undo` would run) without running
+  /// their undo or cleanup (a move that put everything back where its step started: `BrowserActions.keyboardMove`,
+  /// `undoableDrop`, `sendPagesAcross`). Counts as a change.
   public func removeLast() {
-    guard !actions.isEmpty else { return }
-    actions.removeLast()
+    guard var action = actions.popLast() else { return }
+    while action.stackUndo, let next = actions.popLast() { action = next }
     changeCount += 1
   }
 

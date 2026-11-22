@@ -84,6 +84,9 @@ public protocol CommandContext: AnyObject {
   /// Move a tab between the main list and the split-screen list (⇧→ / ⇧←, undoable). `stackUndo` merges with the
   /// previous undo step (multi-select).
   func toggleTabInSideView(_ tabID: UUID, stackUndo: Bool)
+  /// ⇧→ / ⇧← (Send page to side / main) on these pages, those not on that side already, in this order: one undo step,
+  /// which the exact reverse within a few seconds takes off (`BrowserActions.sendPagesAcross`).
+  func sendPagesAcross(_ tabIDs: [UUID], toSide: Bool)
   /// Mark as done. `stackUndo` merges with the previous undo step (multi-select).
   func closeTab(_ tabID: UUID, source: ActionOrigin, stackUndo: Bool, userInitiated: Bool, canUndo: Bool)
   /// An unused New Page is given up (Esc on its command bar): it goes as one left for another page does, without an
@@ -433,6 +436,13 @@ public enum BackendAction: String, Sendable {
 
 public extension CommandContext {
   func toggleTabInSideView(_ tabID: UUID) { toggleTabInSideView(tabID, stackUndo: false) }
+  /// One step for them all: the first that moves starts it.
+  func sendPagesAcross(_ tabIDs: [UUID], toSide: Bool) {
+    let before = undoChangeCount
+    for id in tabIDs where tab(id)?.isInSideView == !toSide {
+      toggleTabInSideView(id, stackUndo: undoChangeCount > before)
+    }
+  }
 }
 
 public extension CommandContext {

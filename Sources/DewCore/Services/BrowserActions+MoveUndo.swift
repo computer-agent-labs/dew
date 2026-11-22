@@ -10,9 +10,11 @@ import Foundation
 /// - a move that leaves everything as it was before the step it follows (⌥J ×10 then ⌥K ×10, ⌥→ then the ⌥← that
 ///   reverses it) takes that step off the stack: ⌘Z goes to what came before;
 /// - otherwise (⌥← that doesn't reverse ⌥→, a pause past the window) each is a step of its own.
+/// ⇧→ / ⇧← (`sendPagesAcross`) keep their own step (`toggleTabInSideView`'s, one for a selection), never joined; the exact
+/// reverse within the window takes it off as above (the same rule as ⌥→ / ⌥←).
 /// A drop is one step of its own, except that a drop putting everything back as it was before the drop step just before
-/// it (within the window, nothing undoable in between) takes that step off the same way. Drops never join each other,
-/// and a drop never joins or takes off a keyboard move's step, nor the other way round.
+/// it (within the window, nothing undoable in between) takes that step off the same way: drags cancel too. Drops never
+/// join each other, and a drop never joins or takes off a keyboard move's step, nor the other way round.
 extension BrowserActions {
   public static let pageMovedTitle = "Page moved"
   /// How long after a keyboard move the next one on the same pages still joins its step (counted from the last press),
@@ -20,9 +22,9 @@ extension BrowserActions {
   public static let moveMergeWindow: TimeInterval = 5
 
   /// The kinds of move whose steps join or come off (`keyboardMove`, `undoableDrop`).
-  enum MoveKind { case reorder, indent, drop }
+  enum MoveKind { case reorder, indent, sideTrip, drop }
 
-  /// The last keyboard move's or drop's step (`keyboardMove`, `undoableDrop`).
+  /// The last keyboard move's or drop's step (`keyboardMove`, `sendPagesAcross`, `undoableDrop`).
   struct MoveStep {
     let kind: MoveKind
     let pages: Set<UUID>
@@ -85,8 +87,8 @@ extension BrowserActions {
     let snapshot = PageMoveSnapshot(workspace, actions: self)
     mutingUndo(move)
     guard snapshot.changed else { return }
-    if var last = stepJustBefore(in: workspace, countBefore: countBefore, now: now), last.kind != .drop,
-       last.pages == key {
+    if var last = stepJustBefore(in: workspace, countBefore: countBefore, now: now),
+       last.kind == .reorder || last.kind == .indent, last.pages == key {
       if last.snapshot.isAsBefore(using: self) {
         // Back where the step started: no step at all.
         fx.removeLastUndo()
@@ -111,6 +113,32 @@ extension BrowserActions {
     guard let last = moveStep, last.snapshot.workspace === workspace, let countBefore, last.changeCount == countBefore,
           now.timeIntervalSince(last.time) <= Self.moveMergeWindow else { return nil }
     return last
+  }
+
+  /// ⇧→ / ⇧← made by the person on `pages` (those not in that section already, in this order: a subpage that went with
+  /// its page is skipped): `toggleTabInSideView`'s round trip and its own Undo, one step for all of them. When they put
+  /// everything back as it was before the ⇧→ / ⇧← step just before (split screen included), within the window and with
+  /// nothing undoable in between, both steps come off. Never joined to another step.
+  public func sendPagesAcross(_ pages: [BrowserTab], toSide: Bool) {
+    guard let workspace = pages.first?.workspace else { return }
+    let now = clock()
+    let countBefore = fx.undoChangeCount
+    let snapshot = undoMuted == 0 ? PageMoveSnapshot(workspace, actions: self) : nil
+    var sent = false
+    for page in pages where page.workspace != nil && page.displayInSideView != toSide {
+      toggleTabInSideView(page, roundTrip: true, stackUndo: sent)
+      sent = true
+    }
+    guard sent, let snapshot, let countBefore, fx.undoChangeCount != countBefore else { return }
+    if let last = stepJustBefore(in: workspace, countBefore: countBefore, now: now), last.kind == .sideTrip,
+       last.snapshot.isAsBefore(using: self) {
+      fx.removeLastUndo()
+      fx.removeLastUndo()
+      moveStep = nil
+      return
+    }
+    let key = Set(pages.map(\.id))
+    moveStep = fx.undoChangeCount.map { MoveStep(kind: .sideTrip, pages: key, changeCount: $0, time: now, snapshot: snapshot) }
   }
 
   /// The row menu's Indent / Remove indents on a selection: one step for all of them.

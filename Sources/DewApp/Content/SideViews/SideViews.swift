@@ -40,7 +40,7 @@ struct SplitScreenHomeView: View {
       }
       actionRow(icon: "rectangle.righthalf.inset.fill.arrow.right", title: "Send page to side", shortcuts: app.keycaps(.sendToSideView),
                id: "sideView.home.sendToSide") {
-        if let tab = app.currentWorkspace?.primaryTab { app.actions.toggleTabInSideView(tab, roundTrip: true) }
+        if let tab = app.currentWorkspace?.primaryTab { app.actions.sendPagesAcross([tab], toSide: true) }
       }
 
       Spacer(minLength: 0)

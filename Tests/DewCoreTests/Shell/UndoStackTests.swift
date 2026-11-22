@@ -72,6 +72,11 @@ final class UndoStackTests: XCTestCase {
     XCTAssertEqual(stack.actions.last?.title, "107")
     XCTAssertEqual(log.count, calls, "neither its undo nor its cleanup")
     XCTAssertEqual(stack.changeCount, 112)
+    // A step of stacked actions (a selection's ⇧→) comes off whole.
+    stack.push(title: "a", undo: {})
+    stack.push(title: "b", stackUndo: true, undo: {})
+    stack.removeLast()
+    XCTAssertEqual(stack.actions.last?.title, "107")
   }
 
   func testCleanupRunsWhenActionLeavesTheMostRecentFive() {

@@ -495,14 +495,11 @@ extension Commands {
         inv.withSelectionTarget(.primaryTab) { target in
           switch target {
           case .selection(let ids):
-            // One Undo for the pages sent: the first that moves starts it.
-            let before = inv.context.undoChangeCount
-            for id in ids where inv.context.tab(id)?.isInSideView == false {
-              inv.context.toggleTabInSideView(id, stackUndo: inv.context.undoChangeCount > before)
-            }
+            // One Undo for the pages sent.
+            inv.context.sendPagesAcross(ids, toSide: true)
             inv.context.selectedTabIDs = []
           case .tab(let id):
-            inv.context.toggleTabInSideView(id)
+            inv.context.sendPagesAcross([id], toSide: true)
           }
         }
       },
@@ -515,14 +512,11 @@ extension Commands {
         inv.withSelectionTarget(.secondaryTab) { target in
           switch target {
           case .selection(let ids):
-            let before = inv.context.undoChangeCount
-            for id in ids where inv.context.tab(id)?.isInSideView == true {
-              inv.context.toggleTabInSideView(id, stackUndo: inv.context.undoChangeCount > before)
-            }
+            inv.context.sendPagesAcross(ids, toSide: false)
             inv.context.selectedTabIDs = []
           case .tab(let id):
             guard panelShowing else { return }
-            inv.context.toggleTabInSideView(id)
+            inv.context.sendPagesAcross([id], toSide: false)
           }
         }
       },

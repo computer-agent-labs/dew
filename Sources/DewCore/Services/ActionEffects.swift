@@ -224,9 +224,10 @@ public final class RecordingEffects: ActionEffects {
   /// As `UndoStack.changeCount`: up with every step registered and every undo.
   public private(set) var changeCount = 0
   public var undoChangeCount: Int? { changeCount }
+  /// As `UndoStack.removeLast`: the top step, with the ones stacked under it.
   public func removeLastUndo() {
-    guard !undoStack.isEmpty else { return }
-    undoStack.removeLast()
+    guard var last = undoStack.popLast() else { return }
+    while last.stack, let next = undoStack.popLast() { last = next }
     changeCount += 1
   }
   public func present(confirmation: ConfirmationRequest) { confirmations.append(confirmation) }

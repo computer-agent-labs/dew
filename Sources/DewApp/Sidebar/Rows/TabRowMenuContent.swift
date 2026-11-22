@@ -80,13 +80,8 @@ struct TabRowMenuContent: View {
     // sub-pages: a selected sub-page listed before its parent (an upward ⇧-click range) would leave it, and a page already
     // on that side stays.
     Button {
-      let toSide = !tab.displayInSideView
       // One Undo for them all.
-      var stack = false
-      for t in roots where t.displayInSideView != toSide {
-        app.actions.toggleTabInSideView(t, roundTrip: true, stackUndo: stack)
-        stack = true
-      }
+      app.actions.sendPagesAcross(roots, toSide: !tab.displayInSideView)
     } label: {
       Label(tab.displayInSideView ? "Shift to Main area" : "Shift to Side page",
             systemImage: tab.displayInSideView ? "rectangle.lefthalf.inset.fill" : "rectangle.righthalf.inset.fill")
