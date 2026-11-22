@@ -10,18 +10,21 @@ import Foundation
 /// - a move that leaves everything as it was before the step it follows (⌥J ×10 then ⌥K ×10, ⌥→ then the ⌥← that
 ///   reverses it) takes that step off the stack: ⌘Z goes to what came before;
 /// - otherwise (⌥← that doesn't reverse ⌥→, a pause past the window) each is a step of its own.
-/// A drop is always one step of its own.
+/// A drop is one step of its own, except that a drop putting everything back as it was before the drop step just before
+/// it (within the window, nothing undoable in between) takes that step off the same way. Drops never join each other,
+/// and a drop never joins or takes off a keyboard move's step, nor the other way round.
 extension BrowserActions {
   public static let pageMovedTitle = "Page moved"
-  /// How long after a keyboard move the next one on the same pages still joins its step (counted from the last press).
+  /// How long after a keyboard move the next one on the same pages still joins its step (counted from the last press),
+  /// and after a drop the drop that reverses it still takes its step off.
   public static let moveMergeWindow: TimeInterval = 5
 
-  /// The kinds of keyboard move whose steps join (`keyboardMove`).
-  enum KeyboardMove { case reorder, indent }
+  /// The kinds of move whose steps join or come off (`keyboardMove`, `undoableDrop`).
+  enum MoveKind { case reorder, indent, drop }
 
-  /// The last keyboard move's step (`keyboardMove`).
+  /// The last keyboard move's or drop's step (`keyboardMove`, `undoableDrop`).
   struct MoveStep {
-    let kind: KeyboardMove
+    let kind: MoveKind
     let pages: Set<UUID>
     /// The undo stack's `changeCount` right after the step was registered: the same at the next move means nothing
     /// else was registered or undone since.
@@ -44,6 +47,27 @@ extension BrowserActions {
     return result
   }
 
+  /// A page drop in the sidebar: one step as `undoableMove`, or none when it puts everything back as it was before the
+  /// drop step just before it (see above).
+  @discardableResult
+  public func undoableDrop<T>(in workspace: Workspace, _ drop: () -> T) -> T {
+    guard undoMuted == 0 else { return drop() }
+    let now = clock()
+    let countBefore = fx.undoChangeCount
+    let snapshot = PageMoveSnapshot(workspace, actions: self)
+    let result = mutingUndo(drop)
+    guard snapshot.changed else { return result }
+    if let last = stepJustBefore(in: workspace, countBefore: countBefore, now: now), last.kind == .drop,
+       last.snapshot.isAsBefore {
+      fx.removeLastUndo()
+      moveStep = nil
+      return result
+    }
+    registerMoveUndo(snapshot, title: Self.pageMovedTitle)
+    moveStep = fx.undoChangeCount.map { MoveStep(kind: .drop, pages: [], changeCount: $0, time: now, snapshot: snapshot) }
+    return result
+  }
+
   /// ⌥J / ⌥K (Move page down / up, a side page's too) on `pages`, in the order given (the command sorts a selection so
   /// it doesn't reshuffle).
   public func movePages(_ pages: [BrowserTab], up: Bool) {
@@ -53,7 +77,7 @@ extension BrowserActions {
   }
 
   /// One keyboard move on `pages`: a step of its own, joined to the step before or taking it off (see above).
-  func keyboardMove(_ kind: KeyboardMove, pages: [BrowserTab], title: String, _ move: () -> Void) {
+  func keyboardMove(_ kind: MoveKind, pages: [BrowserTab], title: String, _ move: () -> Void) {
     guard undoMuted == 0, let workspace = pages.first?.workspace else { return move() }
     let key = Set(pages.map(\.id))
     let now = clock()
@@ -61,8 +85,8 @@ extension BrowserActions {
     let snapshot = PageMoveSnapshot(workspace, actions: self)
     mutingUndo(move)
     guard snapshot.changed else { return }
-    if var last = moveStep, last.pages == key, last.snapshot.workspace === workspace, let countBefore,
-       last.changeCount == countBefore, now.timeIntervalSince(last.time) <= Self.moveMergeWindow {
+    if var last = stepJustBefore(in: workspace, countBefore: countBefore, now: now), last.kind != .drop,
+       last.pages == key {
       if last.snapshot.isAsBefore {
         // Back where the step started: no step at all.
         fx.removeLastUndo()
@@ -79,6 +103,14 @@ extension BrowserActions {
     }
     registerMoveUndo(snapshot, title: title)
     moveStep = fx.undoChangeCount.map { MoveStep(kind: kind, pages: key, changeCount: $0, time: now, snapshot: snapshot) }
+  }
+
+  /// The last move's step when a move in `workspace` at `now`, with the undo stack at `countBefore` before it, follows
+  /// it: nothing undoable registered or undone since, and within the window of its last move.
+  private func stepJustBefore(in workspace: Workspace, countBefore: Int?, now: Date) -> MoveStep? {
+    guard let last = moveStep, last.snapshot.workspace === workspace, let countBefore, last.changeCount == countBefore,
+          now.timeIntervalSince(last.time) <= Self.moveMergeWindow else { return nil }
+    return last
   }
 
   /// The row menu's Indent / Remove indents on a selection: one step for all of them.

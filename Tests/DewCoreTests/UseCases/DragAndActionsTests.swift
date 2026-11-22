@@ -1325,7 +1325,8 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(effects.undoStack.isEmpty)
   }
 
-  /// ⌥J ×10 then ⌥K ×10, 3 s apart: everything as it was, so no step; ⌘Z goes to the step before.
+  /// ⌥J ×10 then ⌥K ×10, 3 s apart: everything as it was, so no step; ⌘Z goes to the step before. The same for a drop
+  /// and the drop straight back.
   func testMovesThatEndWhereTheirStepStartedLeaveNoStep() {
     let pages = (0..<11).map { tab("p\($0)") }
     let before = order
@@ -1335,6 +1336,52 @@ final class BrowserActionsTests: XCTestCase {
     for _ in 0..<10 { actions.movePages([pages[0]], up: true); wait(3) }
     XCTAssertEqual(effects.undoStack.count, 1, "only p10's move is left")
     effects.performUndo()
+    XCTAssertEqual(order, before)
+
+    let p0 = pages[0], p1 = pages[1], p2 = pages[2]
+    func drag(_ page: BrowserTab, over: BrowserTab, above: Bool) {
+      let s = TabDragSession(draggingTab: page)
+      s.updateVertical(over: over, fractionY: above ? 0.2 : 0.8)
+      TabDropResolver.dropOnList(s, actions: actions)
+    }
+    func undoAll() { while !effects.undoStack.isEmpty { effects.performUndo() } }
+    // Dragged under p2, then straight back within the window: no step.
+    wait(10)
+    drag(p0, over: p2, above: false); wait(2)
+    XCTAssertEqual(Array(order.prefix(3)), ["p1", "p2", "p0"])
+    drag(p0, over: p1, above: true)
+    XCTAssertEqual(order, before)
+    XCTAssertTrue(effects.undoStack.isEmpty, "a drop straight back takes the drop's step off")
+    // Back after the window: two steps.
+    wait(10)
+    drag(p0, over: p2, above: false); wait(6)
+    drag(p0, over: p1, above: true)
+    XCTAssertEqual(effects.undoStack.count, 2, "past the window: both stay")
+    effects.performUndo()
+    XCTAssertEqual(Array(order.prefix(3)), ["p1", "p2", "p0"])
+    effects.performUndo()
+    XCTAssertEqual(order, before)
+    // Back to another spot within the window: two steps (drops never join).
+    wait(10)
+    drag(p0, over: p2, above: false); wait(1)
+    drag(p0, over: p2, above: true)
+    XCTAssertEqual(Array(order.prefix(3)), ["p1", "p0", "p2"])
+    XCTAssertEqual(effects.undoStack.count, 2, "not where it started: both stay")
+    undoAll()
+    XCTAssertEqual(order, before)
+    // A drop never takes off a keyboard move's step, nor ⌥J / ⌥K a drop's.
+    wait(10)
+    actions.movePages([p0], up: false); wait(1)
+    drag(p0, over: p1, above: true)
+    XCTAssertEqual(order, before)
+    XCTAssertEqual(effects.undoStack.count, 2)
+    undoAll()
+    wait(10)
+    drag(p0, over: p1, above: false); wait(1)
+    actions.movePages([p0], up: true)
+    XCTAssertEqual(order, before)
+    XCTAssertEqual(effects.undoStack.count, 2)
+    undoAll()
     XCTAssertEqual(order, before)
   }
 

@@ -36,12 +36,12 @@ public enum TabDropResolver {
 
   /// A drop is one Undo, with no toast (every page move is undoable; toasts only for what takes a page
   /// out of view): the pages' order, sections, parents, folders and locks, and which page each pane showed, as they were
-  /// (`BrowserActions.undoableMove`). What the drop runs through registers nothing of its own (⇧→ for a drop to Side, a
-  /// lock across the hairline). Not around a divider's drop or a folder merged into another: those register their own
+  /// (`BrowserActions.undoableDrop`; a drop straight back takes the step off). What the drop runs through registers
+  /// nothing of its own (⇧→ for a drop to Side, a lock across the hairline). Not around a divider's drop or a folder merged into another: those register their own
   /// (`BrowserActions.moveDivider`, `mergeFolder`), and a folder they make or remove is theirs to undo.
   private static func undoableDrop(_ session: TabDragSession, _ actions: BrowserActions, _ drop: () -> Outcome) -> Outcome {
     guard let workspace = session.draggingTab.workspace else { return drop() }
-    return actions.undoableMove(in: workspace, drop)
+    return actions.undoableDrop(in: workspace, drop)
   }
 
   private static func dropPages(_ session: TabDragSession, actions: BrowserActions) -> Outcome {
