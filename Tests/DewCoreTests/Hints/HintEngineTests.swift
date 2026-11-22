@@ -1189,9 +1189,6 @@ final class HintEngineTests: XCTestCase {
     // With the row, the row and the hop are one card: it names the ⋯ too.
     XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh, row: true).title, "Workspaces")
     XCTAssertTrue(TourScript.copy(.workspaces, cohort: .fresh, row: true).body.contains("{more}"))
-    // Side's part only where Two things at once doesn't run (a narrow window).
-    XCTAssertEqual((0..<TourStep.sidebarParts(locked: true, side: false)).map { TourScript.sidebarPart($0, side: false).anchor },
-                   [.sidebarLocked, .sidebarPages])
     XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh).title, "Workspaces")
     XCTAssertEqual(TourScript.copy(.sidebar, cohort: .fresh).anchor, .sidebarParts)
     XCTAssertTrue(TourScript.copy(.workspaceRow, cohort: .fresh).body.contains("{more}"), "the workspace's settings are named, by their icon")

@@ -1274,7 +1274,7 @@ extension UISuites {
         }
         // The sidebar's parts come one at a time: "Next" goes on to the next part first, the step goes after the last.
         if step == .sidebar {
-          for part in 1..<TourStep.sidebarParts(locked: LockedSection.isEnabled, side: w.frame.width < 1000) {
+          for part in 1..<TourStep.sidebarParts(locked: LockedSection.isEnabled) {
             let title = hints.tourCard?.title
             try await clickOnCard(ctx, hints, w, "tour.card.showMe")
             try await wait(ctx, hints, "Next went on to the sidebar's part \(part + 1)") {
@@ -1998,10 +1998,9 @@ extension UISuites {
   }
 }
 
-/// Each of the sidebar's cards has a dot of its own: the steps after it count them. (Its Side part only in a window too
-/// narrow for Two things at once.)
+/// Each of the sidebar's cards has a dot of its own: the steps after it count them.
 @MainActor private func sidebarExtraDots(_ w: NSWindow) -> Int {
-  HintLook.sidebarOneAtATime ? TourStep.sidebarParts(locked: LockedSection.isEnabled, side: w.frame.width < 1000) - 1 : 0
+  HintLook.sidebarOneAtATime ? TourStep.sidebarParts(locked: LockedSection.isEnabled) - 1 : 0
 }
 
 /// A tour card's "Turn on AI" opens Settings at AI, the card aside: AI is turned on there, as

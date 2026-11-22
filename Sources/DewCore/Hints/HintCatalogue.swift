@@ -302,7 +302,7 @@ public enum TourStep: String, Codable, Sendable, CaseIterable {
 
   /// How many cards the sidebar step has when it shows its parts one at a time (`TourScript.sidebarPart`). `locked`: the
   /// sidebar has its Locked section (Classic sidebar off); without it (a new account's sidebar) Pages and Side.
-  public static func sidebarParts(locked: Bool, side: Bool = true) -> Int { TourScript.sidebarPartList(locked: locked, side: side).count }
+  public static func sidebarParts(locked: Bool) -> Int { TourScript.sidebarPartList(locked: locked).count }
 
   /// A step a ledger kept that this build doesn't have (a tour caught mid-way by an update that changed the steps)
   /// reads as the last card: never a failed read of everything that was learned.
@@ -360,15 +360,14 @@ public enum TourScript {
 
   /// `dewAgent`: Ask Dew is on (Settings › AI); off, the tour has no Dew Agent step and its last card doesn't name it.
   /// `row`: the workspaces are a row that opens from the workspace's name (Classic sidebar off), not a column.
-  /// The words say what each thing is for, then what to do.
-  /// The sidebar step one part at a time: part `index` of `TourStep.sidebarParts`, top to bottom, each ringing its own
-  /// drop area. The areas keep their usual words ("Drop here to lock"); the card says what the part is for. `locked`:
-  /// the sidebar has its Locked section; without it (Classic sidebar on, as a new account starts) the step is Pages and
-  /// Side (found 2026-11-18 on a fresh account: the step was left out there).
-  /// `side`: the Side part too. Where Two things at once runs it teaches the side hands-on, so the part is left out
-  /// there; a narrow window has no Two things at once, and keeps it.
-  public static func sidebarPart(_ index: Int, locked: Bool = true, side: Bool = true) -> TourCopy {
-    let parts = sidebarPartList(locked: locked, side: side)
+  /// The words say what each thing is for, then what to do: descriptive, never verbose.
+  /// The sidebar step one part at a time, each ringed in turn as the person clicks through: part `index` of
+  /// `TourStep.sidebarParts`, top to bottom, each ringing its own drop area. The areas keep their usual words ("Drop
+  /// here to lock"); the card says what the part is for. `locked`: the sidebar has its Locked section; without it
+  /// (Classic sidebar on, as a new account starts) the step is Pages and Side, so a fresh account still gets the step.
+  /// Side is always one of them, Two things at once or not.
+  public static func sidebarPart(_ index: Int, locked: Bool = true) -> TourCopy {
+    let parts = sidebarPartList(locked: locked)
     let at = min(max(index, 0), parts.count - 1)
     var (title, body, anchor) = parts[at]
     // The tour's first card says where they are, before its first ask (setup ends and the tour starts in a workspace
@@ -377,14 +376,14 @@ public enum TourScript {
     return TourCopy(subtitle: "", title: title, body: body, bodyWithoutKey: body, command: nil, anchor: anchor)
   }
 
-  static func sidebarPartList(locked: Bool, side: Bool = true) -> [(String, String, HintAnchorID)] {
+  static func sidebarPartList(locked: Bool) -> [(String, String, HintAnchorID)] {
     let all: [(String, String, HintAnchorID)] = [
       ("Locked pages", "Drag a page here to lock it. Clear never closes a locked page.", .sidebarLocked),
       // (Its ✓ is taught on the practice page's row, in Done: the area this card rings is empty.)
       ("Pages", "Switch between your open pages here.", .sidebarPages),
       ("Side", "Drop a page here to see it next to the one you're on.", .sidebarSide),
     ]
-    return all.filter { (locked || $0.2 != .sidebarLocked) && (side || $0.2 != .sidebarSide) }
+    return all.filter { locked || $0.2 != .sidebarLocked }
   }
 
   /// `setup`: what Set Up with Dew would sort, for its card ("your 214 pages and 1,300 bookmarks").

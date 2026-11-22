@@ -1186,7 +1186,7 @@ final class HintSystem {
       stepDone(.done, said: result(of: .done))
     case .sidebar:
       // Nothing to do here but read: its button is "Next". One part at a time, "Next" goes on to the next part first.
-      if HintLook.sidebarOneAtATime, tour.sidebarPart + 1 < TourStep.sidebarParts(locked: LockedSection.isEnabled, side: tourTeachesSide) {
+      if HintLook.sidebarOneAtATime, tour.sidebarPart + 1 < TourStep.sidebarParts(locked: LockedSection.isEnabled) {
         self.tour?.sidebarPart += 1
         refreshTour()
       } else {
@@ -1704,7 +1704,7 @@ final class HintSystem {
   /// a time.
   private func tourCopy(_ step: TourStep, cohort: TourCohort, app: AppState?) -> TourCopy {
     if step == .sidebar, HintLook.sidebarOneAtATime {
-      return TourScript.sidebarPart(scenarioSidebarPart ?? tour?.sidebarPart ?? 0, locked: LockedSection.isEnabled, side: tourTeachesSide)
+      return TourScript.sidebarPart(scenarioSidebarPart ?? tour?.sidebarPart ?? 0, locked: LockedSection.isEnabled)
     }
     // Set Up with Dew's card names what it would sort, as it is now.
     let setup = step == .dewAgentSetup ? app.map { SetupCounts(library: $0.library) } : nil
@@ -1818,13 +1818,6 @@ final class HintSystem {
 
   /// The workspaces are a row that opens from the workspace's name in this window (Classic sidebar off).
   private func rowIsOn(_ app: AppState) -> Bool { app.workspaceRow?.isOn == true }
-
-  /// The sidebar step has its Side part: only where Two things at once is left out (a narrow window), since that step
-  /// teaches the side hands-on.
-  private var tourTeachesSide: Bool {
-    if let out = tour?.leftOut { return out.contains(.split) }
-    return keyApp.map { !splitFits($0) } ?? true
-  }
 
   /// A window wide enough for two pages side by side (the `split` hint's rule).
   private func splitFits(_ app: AppState) -> Bool { (app.window?.frame.width ?? 0) >= 1000 }
@@ -1955,7 +1948,7 @@ final class HintSystem {
     // The dots count the steps that run, and each of the sidebar's cards (one part at a time) has its own
     // (moment 12: three Nexts and the dot never moved).
     let steps = tourSteps(including: step)
-    let parts = HintLook.sidebarOneAtATime && steps.contains(.sidebar) ? TourStep.sidebarParts(locked: LockedSection.isEnabled, side: tourTeachesSide) : 1
+    let parts = HintLook.sidebarOneAtATime && steps.contains(.sidebar) ? TourStep.sidebarParts(locked: LockedSection.isEnabled) : 1
     let part = min(scenarioSidebarPart ?? tour?.sidebarPart ?? 0, parts - 1)
     let position = steps.firstIndex(of: step).map { $0 + 1 } ?? 0
     let afterSidebar = steps.firstIndex(of: .sidebar).map { position > $0 + 1 } ?? false
