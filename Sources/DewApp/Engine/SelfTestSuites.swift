@@ -308,7 +308,7 @@ extension SelfTestRunner {
     let hostFS = harness.window.styleMask.contains(.fullScreen)
     let fsStateOK = fsOn && fsElement == "true" && !hostFS
     let fsDetail = "req=\(fsr ?? "nil") state=\(f.handle.state.isFullscreen) element=\(fsElement ?? "nil") hostFS=\(hostFS)"
-    if E2EBackground.enabled {
+    if TestLaunch.isBackground {
       check("html-fullscreen-state-without-native-space", fsStateOK, fsDetail)
       envBlocked("html-fullscreen-app-driven", "background mode: the ghost window is intentionally on the test desktop, not the active Space")
     } else {
@@ -1481,7 +1481,7 @@ extension SelfTestRunner {
     let started = await eval(t.handle, "startVideo()", gesture: true)
     let hasVideo = await waitUntil(4) { t.handle.state.hasVideo }
     check("video-detected", started == "\"playing\"" && hasVideo, "start=\(started ?? "nil") hasVideo=\(t.handle.state.hasVideo)")
-    if E2EBackground.enabled {
+    if TestLaunch.isBackground {
       // Chrome's video PiP window joins every Space: it would appear on the user's desktop.
       envBlocked("video-pip-enter", "background mode (--e2e-background): Picture-in-Picture windows appear on every desktop")
       envBlocked("video-pip-exit", "background mode (--e2e-background)")

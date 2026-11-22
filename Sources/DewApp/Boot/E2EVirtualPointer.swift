@@ -1,4 +1,5 @@
 import AppKit
+import DewCore
 import ObjectiveC
 
 /// Background mode's pointer (`--e2e-background`), so tests that hover and scroll run without the Mac's screen.
@@ -34,7 +35,7 @@ enum E2EVirtualPointer {
   private static var isInstalled = false
 
   static func install() {
-    guard E2EBackground.enabled, !isInstalled else { return }
+    guard TestLaunch.isBackground, !isInstalled else { return }
     isInstalled = true
     exchange(NSWindow.self, #selector(getter: NSWindow.mouseLocationOutsideOfEventStream),
              #selector(getter: NSWindow.e2ePointer_mouseLocationOutsideOfEventStream), classMethod: false)
@@ -100,7 +101,7 @@ enum E2EVirtualPointer {
   /// A mouse event the test is about to post: the pointer goes to its location, and the tracking areas there get what
   /// AppKit sends for a real pointer's move.
   static func track(_ event: NSEvent) {
-    guard E2EBackground.enabled else { return }
+    guard TestLaunch.isBackground else { return }
     hold(event)
     guard pointerTypes.contains(event.type),
           let window = NSApp.window(withWindowNumber: event.windowNumber) else { return }
