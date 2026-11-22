@@ -203,7 +203,8 @@ enum HintCardLayout {
       // Inside the page's card when it has the room (Dew Agent's button is at the bar's far end: its card would hang flush
       // with the window's edge otherwise).
       let x = max(min(target.midX - body.width / 2, inside.maxX - body.width), inside.minX)
-      let y = below ? target.maxY + vgap : target.minY - vgap - body.height
+      // Inside the window when it fits neither way (a short window: review of the 340 pt card, 2026-11-22).
+      let y = min(max(below ? target.maxY + vgap : target.minY - vgap - body.height, inside.minY), max(inside.minY, inside.maxY - body.height))
       // Nearly under the control: the line leaves from right over it, on the flat part of the card's edge, so it is
       // one stroke.
       var startX = x + body.width / 2

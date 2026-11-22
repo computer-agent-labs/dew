@@ -101,7 +101,7 @@ struct HintCardView: View {
     VStack(alignment: .leading, spacing: 12) {
       VStack(alignment: .leading, spacing: 6) {
         header(ink, mastered: celebrating)
-        HintBodyText(parts: model.bodyParts, ink: ink.body)
+        HintBodyText(parts: model.bodyParts, ink: ink.body, size: 14)
       }
       if celebrating, !HintLook.showsGlyph() {
         // Just done: the ✓ stands where "Got it!" was (with no glyph beside the title there is no disc for it there,
@@ -335,7 +335,6 @@ struct HintCardSurface: View {
 
   var body: some View {
     let solid = reduceTransparency || !LiquidGlass.isAvailable
-    let dark = colorScheme == .dark
     ZStack {
       if !solid {
         ZStack {
@@ -353,12 +352,9 @@ struct HintCardSurface: View {
         .opacity(stage == .hidden ? 0 : 1)
         .animation(nil, value: stage)
       }
-      // The glass's fill (`FrameGlass` puts it inside the glass; over it, it is the same picture).
-      // As much as the frame's and the toasts' have (not a card's own 80 %).
-      // Solid: over the sidebar's rows (Workspaces) or a busy page the words came through the frame's lighter fill
-      // (2026-11-22).
-      let fill = max((dark || palette.incognito ? nil : HintLook.lightFill.map(Double.init)) ?? palette.frameGlassFillOpacity(dark: dark), 1)
-      shape.fill(palette.background.opacity(solid ? 1 : fill))
+      // The fill, solid over the glass: with the frame's lighter fill (the 2026-11-11 rule) the sidebar's rows
+      // (Workspaces) and busy pages came through the words (2026-11-22).
+      shape.fill(palette.background)
         .modifier(HintEmboss(shape: shape))
         .modifier(HintAppears(stage: stage))
     }

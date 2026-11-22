@@ -37,7 +37,7 @@ import Foundation
 //   -hintQuiet now|light|small         the quiet action ("Skip tour", "Later") 13 pt medium at 62 % / 13 pt regular at
 //                                      60 % / 12 pt medium at 55 %
 //   -hintTourTitle <pt>   -hintPadding <pt>   -hintWidth <pt>   -hintGaps now|airy
-//   -hintRingWidth <pt>   -hintLineOpacity <0…1>   -hintRingFill on|off   -hintFill <0…1> (the glass's fill, light)
+//   -hintRingWidth <pt>   -hintLineOpacity <0…1>   -hintRingFill on|off
 
 /// The cards' checks: the UI scenarios (a card put up with no Tips behind it) and the hooks they read (more room round
 /// a card, what the panel handed on, what VoiceOver was told). A debug build in an automated run only. In a published
@@ -96,7 +96,6 @@ enum HintLook {
   static let lineOpacity: CGFloat = number("-hintLineOpacity") ?? 1
   static let ringFill = argument("-hintRingFill") == "on"
   /// How much of the frame's colour fills the card's glass in a light window; nil: the frame's own (`HintCardSurface`).
-  static let lightFill: CGFloat? = number("-hintFill")
   /// UI scenarios: which catalogue hint `hintcard` shows (`-hintScenarioHint just-ask`; a compact one shows as its
   /// toast), so every hint can be looked at as it is drawn.
   static let scenarioHint: HintID? = argument("-hintScenarioHint").map { HintID(rawValue: $0) }
