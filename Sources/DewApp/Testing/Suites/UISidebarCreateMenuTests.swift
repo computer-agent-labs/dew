@@ -80,6 +80,7 @@ extension UISuites {
             await E2EInput.hover(to: NSPoint(x: plus.midX, y: plus.midY), in: w)
             await ctx.sleep(0.9)
           }
+          ctx.log("\(description): \(watch.timeline(since: clicked))")
           ctx.expect(handShown(), description, "current \(shown())")
         }
         try await expectHand("the hand stays over the × once the menu is open", since: clicked, after: 0)
@@ -643,6 +644,12 @@ extension UISuites {
     monitor = nil
     observers.forEach(NotificationCenter.default.removeObserver)
     observers = []
+  }
+
+  /// When each came, in ms after `origin`: for the log.
+  func timeline(since origin: TimeInterval) -> String {
+    let ms = { (times: [TimeInterval]) in times.map { "\(Int((($0 - origin) * 1000).rounded()))" }.joined(separator: ", ") }
+    return "key-focus events at [\(ms(keyFocus))] ms, Dew key changes at [\(ms(dewKeyChanges))] ms after the click"
   }
 
   /// Key-focus events since `start` with no window of Dew's taking or giving up the keyboard within 0.5 s of them:
