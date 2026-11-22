@@ -49,6 +49,8 @@ enum HintCardMetrics {
   static var padding: CGFloat { HintLook.padding }
   /// A card's text column.
   static var textWidth: CGFloat { width - 2 * padding }
+  /// A card's text column where the card has to fit the sidebar (the tour's Workspaces, under the row).
+  static var narrowTextWidth: CGFloat { min(width, 300) - 2 * padding }
   /// A card with a line keeps 40 pt from what it points at.
   static let apart: CGFloat = 40
   /// The line: straight when the card and the control are nearly level, else two rounded corners of this radius.

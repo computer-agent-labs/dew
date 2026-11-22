@@ -124,7 +124,8 @@ struct TourCardView: View {
         }
       }
     }
-    .frame(width: HintCardMetrics.textWidth, alignment: .leading)
+    // Workspaces sits in the sidebar under the row: no wider than the sidebar (2026-11-22).
+    .frame(width: model.step == .workspaces ? HintCardMetrics.narrowTextWidth : HintCardMetrics.textWidth, alignment: .leading)
     .padding(HintCardMetrics.padding)
     .padding(side.map { Edge.Set($0) } ?? [], HintCardMetrics.tipLength)
     // The words come in over the glass, which is there from the first frame (`HintCardSurface`).
@@ -163,7 +164,7 @@ struct TourStepDots: View {
   private func fill(_ i: Int, _ style: HintLook.DotStyle) -> Color {
     switch style {
     case .now: i == index ? colour : Color.primary.opacity(i < index ? 0.35 : 0.14)
-    case .two, .small, .count: i == index ? colour : Color.primary.opacity(0.25)
+    case .two, .small, .count: i == index ? colour : Color.primary.opacity(0.35)
     case .neutral: i == index ? Color.primary.opacity(0.7) : Color.primary.opacity(0.2)
     }
   }
@@ -171,8 +172,8 @@ struct TourStepDots: View {
   var body: some View {
     let style = HintLook.dotStyle
     // The dot's size, the current one's width, and the gap between them.
-    let dot: CGFloat = style == .small ? 4 : style == .two ? 5 : 6
-    let pill: CGFloat = style == .small ? 12 : style == .two ? 16 : 18
+    let dot: CGFloat = style == .small ? 5 : style == .two ? 5 : 6
+    let pill: CGFloat = style == .small ? 14 : style == .two ? 16 : 18
     HStack(spacing: style == .now ? 5 : 6) {
       if style == .count {
         // One bar in the step's colour, and the count in words.

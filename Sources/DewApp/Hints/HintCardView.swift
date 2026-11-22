@@ -45,7 +45,7 @@ struct HintInk {
     let colour = colour ?? palette.accent
     return HintInk(title: .primary, body: Color.primary.opacity(increasedContrast ? 1 : 0.8), mainFill: colour,
                    mainLabel: onAccentFill(palette, on: colour, increasedContrast: increasedContrast),
-                   quietLabel: Color.primary.opacity(increasedContrast ? 1 : 0.62),
+                   quietLabel: Color.primary.opacity(increasedContrast ? 1 : 0.7),
                    discInk: colour.readable(on: palette.background, minimum: increasedContrast ? 7 : 3))
   }
 
@@ -345,9 +345,9 @@ struct HintCardSurface: View {
       }
       // The glass's fill (`FrameGlass` puts it inside the glass; over it, it is the same picture).
       // As much as the frame's and the toasts' have (not a card's own 80 %).
-      // At least 92 %: over the sidebar's rows (Workspaces) or a busy page the words came through the frame's lighter
+      // At least 98 %: over the sidebar's rows (Workspaces) or a busy page the words came through the frame's lighter
       // fill (2026-11-22).
-      let fill = max((dark || palette.incognito ? nil : HintLook.lightFill.map(Double.init)) ?? palette.frameGlassFillOpacity(dark: dark), 0.92)
+      let fill = max((dark || palette.incognito ? nil : HintLook.lightFill.map(Double.init)) ?? palette.frameGlassFillOpacity(dark: dark), 0.98)
       shape.fill(palette.background.opacity(solid ? 1 : fill))
         .modifier(HintEmboss(shape: shape))
         .modifier(HintAppears(stage: stage))
