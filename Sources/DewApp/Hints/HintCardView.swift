@@ -355,9 +355,9 @@ struct HintCardSurface: View {
       }
       // The glass's fill (`FrameGlass` puts it inside the glass; over it, it is the same picture).
       // As much as the frame's and the toasts' have (not a card's own 80 %).
-      // At least 98 %: over the sidebar's rows (Workspaces) or a busy page the words came through the frame's lighter
-      // fill (2026-11-22).
-      let fill = max((dark || palette.incognito ? nil : HintLook.lightFill.map(Double.init)) ?? palette.frameGlassFillOpacity(dark: dark), 0.98)
+      // Solid: over the sidebar's rows (Workspaces) or a busy page the words came through the frame's lighter fill
+      // (2026-11-22).
+      let fill = max((dark || palette.incognito ? nil : HintLook.lightFill.map(Double.init)) ?? palette.frameGlassFillOpacity(dark: dark), 1)
       shape.fill(palette.background.opacity(solid ? 1 : fill))
         .modifier(HintEmboss(shape: shape))
         .modifier(HintAppears(stage: stage))

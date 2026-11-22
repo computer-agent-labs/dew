@@ -147,9 +147,9 @@ struct TourResultLine: View {
 
   var body: some View {
     Label(text, systemImage: "checkmark.circle.fill")
-      .font(.system(size: 14, weight: .semibold))
+      .font(.system(size: 14, weight: .medium))
       .foregroundStyle(colour.readable(on: palette.background, minimum: contrast == .increased ? 7 : Contrast.text))
-      .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+      .frame(maxWidth: .infinity, minHeight: HintButtonStyle.height, alignment: .leading)
       .accessibilityIdentifier("tour.card.result")
   }
 }
@@ -172,8 +172,8 @@ struct TourStepDots: View {
   var body: some View {
     let style = HintLook.dotStyle
     // The dot's size, the current one's width, and the gap between them.
-    let dot: CGFloat = style == .small ? 6 : style == .two ? 5 : 6
-    let pill: CGFloat = style == .small ? 18 : style == .two ? 16 : 18
+    let dot: CGFloat = style == .small ? 7 : style == .two ? 5 : 6
+    let pill: CGFloat = style == .small ? 24 : style == .two ? 16 : 18
     HStack(spacing: style == .now ? 5 : 6) {
       if style == .count {
         // One bar in the step's colour, and the count in words.
