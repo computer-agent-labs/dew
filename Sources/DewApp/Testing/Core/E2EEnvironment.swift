@@ -73,8 +73,9 @@ final class E2EEnvironment {
 
   /// Opens a stretch when Dew is the frontmost app now (background mode).
   func noteBackgroundActive() {
-    // `NSApp.isActive`, not the frontmost app, which updates later (`appResigned`).
-    guard E2EBackground.enabled, backgroundActive.last.map({ $0.endNs != nil }) ?? true, NSApp.isActive else { return }
+    // macOS's own answer (`realIsActive`: not what `--e2e-screenshots-appear-active` makes Dew's reads say), not the
+    // frontmost app, which updates later (`appResigned`).
+    guard E2EBackground.enabled, backgroundActive.last.map({ $0.endNs != nil }) ?? true, E2EScreenshotsAppearActive.realIsActive else { return }
     backgroundActive.append((e2eNowNs(), nil))
   }
 

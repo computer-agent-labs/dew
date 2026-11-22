@@ -57,9 +57,10 @@ final class E2EBackgroundFront {
   /// The real one: AppKit and the Finder.
   static func live() -> E2EBackgroundFront {
     E2EBackgroundFront(Actions(
-      // `NSApp.isActive`, not the frontmost app: that updates later, and could still name the app before Dew.
-      isFrontmost: { NSApp.isActive },
-      isActive: { NSApp.isActive },
+      // macOS's own answer, not the frontmost app (it updates later, and could still name the app before Dew), and not
+      // what a screenshot run's `--e2e-screenshots-appear-active` makes Dew's own reads say (`realIsActive`).
+      isFrontmost: { E2EScreenshotsAppearActive.realIsActive },
+      isActive: { E2EScreenshotsAppearActive.realIsActive },
       activateFinder: {
         guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder")
           .first(where: { !$0.isTerminated }) else { return false }
