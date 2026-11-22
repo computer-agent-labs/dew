@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Dew performance run: Release build, production GPU mode (no --in-process-gpu), CEF source build idle,
+# Dew performance run: ReleaseE2E build (Release with the test harness compiled in), production GPU mode (no --in-process-gpu), CEF source build idle,
 # N measured launches (default 3) each preceded by a seed launch on a fresh profile. Aggregates median / p95 per
 # metric into artifacts/perf/<ts>.json + <ts>.md (and artifacts/perf/latest.*).
 #
@@ -61,7 +61,7 @@ profile_suite_cleanup() {   # the defaults suite the app keyed by the copy's pat
   done
 }
 
-RUNS=""; BUILD=1; CONFIG=Release; MOCK=0; TIMEOUT=""; ONLY=""; PHASE=""; REALWORLD=0; CHURN=""; RW_PROFILE=""; SCALE_ONLY=0; FUNCTIONAL=0
+RUNS=""; BUILD=1; CONFIG=ReleaseE2E; MOCK=0; TIMEOUT=""; ONLY=""; PHASE=""; REALWORLD=0; CHURN=""; RW_PROFILE=""; SCALE_ONLY=0; FUNCTIONAL=0
 CUSTOM_STEPS=""; APP_ARGS=""; COPY_SQL=""
 while (( $# )); do
   case "$1" in
