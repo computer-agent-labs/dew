@@ -184,13 +184,20 @@ enum HintCardLayout {
     // below, where the card is closer to its control's own width. `drop`: a card beside its control sits this much
     // lower than level, so the marker's line swooshes down into it instead of running flat. `keepsToPage` false: the
     // card may go over the sidebar (Hop's, right under the open workspace row).
-    let gap = baseGap + extra, vgap = m.apart + extra / 2
+    var gap = baseGap + extra
+    let vgap = m.apart + extra / 2
     let target = a.insetBy(dx: -m.ringOutset, dy: -m.ringOutset)
     let ringRadius = radius + m.ringOutset
     // The card keeps inside the page's card when that has the room.
     let area = page.insetBy(dx: 24, dy: 24).intersection(b)
     let onPage = keepsToPage && area.width >= body.width && area.height >= body.height
     let inside = onPage ? area : b
+    // Beside it with a shorter bridge before above or below it (a window at its smallest, where the vertical fallback
+    // would lay the 340 pt card over its control).
+    func sideFits(_ gap: CGFloat) -> Bool {
+      max(target.maxX + gap, onPage ? page.minX + gap : b.minX) + body.width <= b.maxX || target.minX - gap - body.width >= b.minX
+    }
+    if prefers != .below, !sideFits(gap), sideFits(m.plainGap) { gap = m.plainGap }
     let trailingX = max(target.maxX + gap, onPage ? page.minX + gap : b.minX)
     let fitsTrailing = trailingX + body.width <= b.maxX
     let fitsLeading = target.minX - gap - body.width >= b.minX
