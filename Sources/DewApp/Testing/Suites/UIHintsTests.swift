@@ -1305,8 +1305,8 @@ extension UISuites {
       try await wait(ctx, hints, "the last card is on screen with Done") { hints.tourCard?.hidden == false && onCard(w, "tour.card.finish") != nil }
       try await ctx.waitUntil("with no Show me and nothing to skip", timeout: 3) { onCard(w, "tour.card.showMe") == nil && onCard(w, "tour.card.skip") == nil }
       // Its payoff (`TourFinale.swift`), in the middle of the page: once in, the card is pressed in and springs back as a
-      // key cap does while one halo of light spreads behind it and fades; gone with Start browsing, the intro's band of
-      // light crosses the window. Frames through both (the window and the card laid as the window server lays them).
+      // key cap does, with no halo; gone with Start browsing, the intro's band of light, neutral white, crosses the
+      // window. Frames through both (the window and the card laid as the window server lays them).
       let panel = try ctx.unwrap(cardPanel(w), "the last card's panel")
       let card = panel.frame
       ctx.expect(abs(card.midY - w.frame.midY) < w.frame.height * 0.2, "the last card sits around the middle, not low", "\(card) in \(w.frame)")
@@ -1337,10 +1337,10 @@ extension UISuites {
         keep("tour-finale-\(i)")
       }
       if moves {
-        ctx.expect(presenter.finalePulse > 0, "the card was pressed and its halo spread")
+        ctx.expect(presenter.finalePresses > 0, "the card was pressed")
       } else {
         ctx.log("animations off or Reduce Motion: the card as it is")
-        ctx.expectEqual(presenter.finalePulse, 0, "no press, no halo")
+        ctx.expectEqual(presenter.finalePresses, 0, "no press")
       }
       ctx.expect(!presenter.finalePressed && panel.alphaValue == 1, "the card at rest")
       let sweeps = presenter.finaleSweep
