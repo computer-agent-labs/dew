@@ -1051,6 +1051,8 @@ final class UISuites: E2ESuiteProvider {
       addPeekTests(s)
       // Peek in a mini-window: only close and pop out (UIPeekMiniWindowTests.swift)
       addPeekMiniWindowTests(s)
+      // MARK: A pop-up popped out from a mini-window's page leaves the main window alone (UIMiniWindowPopupPopOutTests.swift)
+      addMiniWindowPopupPopOutTests(s)
 
       // MARK: The dew command line tool, run as a user or agent runs it (UIDewCommandLineTests.swift)
       addDewCommandLineTests(s)

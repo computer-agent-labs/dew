@@ -953,6 +953,45 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertFalse(ws.tabs.contains(tab), "window.close() from a page marks its tab done")
   }
 
+  /// A pop-up popped out from a page shown in a mini-window (its card's button or command, `select` left on) is the
+  /// page's subpage and leaves the main window alone: Main and Side keep their pages, the split screen isn't opened and
+  /// the focus stays, also as the mini-windows' pages take the keyboard. A Main page and a Side page. (It became the main
+  /// window's shown page, and a mini-window page's focus moved the main window's to its section.) Sent to the side from
+  /// there, it's still Side's page, as that button is for.
+  func testAPopupPoppedOutFromAMiniWindowsPageLeavesTheMainWindowAlone() async throws {
+    for inSide in [false, true] {
+      let shown = openTab("https://shown.test")
+      let source = actions.createTab(in: ws, url: URL(string: "https://app.test")!, displayInSideView: inSide)!
+      runtime.ensureBrowser(for: source)
+      source.liveState.miniWindowID = UUID()
+      let (primary, secondary, focused) = (ws.primaryTab, ws.secondaryTab, ws.liveState.focusedOn)
+      mock(source).simulateWindowOpen(url: URL(string: "https://p.test")!, disposition: .newPopup,
+                                      features: PopupFeatures(width: 400, height: 500, isPopup: true))
+      await nextTurn()
+      let popup = try XCTUnwrap(runtime.popupHandle(for: source), "inSide \(inSide)")
+      let tab = try XCTUnwrap(runtime.adoptPopup(popup, inSide: false, asChildOf: source))
+      // Its own mini-window opens and its page takes the keyboard there; a click into the first mini-window's page too.
+      tab.liveState.miniWindowID = UUID()
+      mock(tab).focusChanged(true)
+      mock(source).focusChanged(true)
+      XCTAssertTrue(tab.parent === source, "inSide \(inSide): the page's subpage")
+      XCTAssertTrue(ws.primaryTab === primary && primary === shown, "inSide \(inSide): Main keeps its page")
+      XCTAssertTrue(ws.secondaryTab === secondary, "inSide \(inSide): Side keeps its page")
+      XCTAssertNil(effects.splitScreenOpen, "inSide \(inSide): the split screen isn't opened")
+      XCTAssertEqual(ws.liveState.focusedOn, focused, "inSide \(inSide): the focus stays")
+    }
+    // "Open as side page" from a mini-window's pop-up still shows it in the main window's Side, with the split screen.
+    let source = actions.createTab(in: ws, url: URL(string: "https://app.test/side")!)!
+    runtime.ensureBrowser(for: source)
+    source.liveState.miniWindowID = UUID()
+    mock(source).simulateWindowOpen(url: URL(string: "https://p.test/side")!, disposition: .newPopup,
+                                    features: PopupFeatures(width: 400, height: 500, isPopup: true))
+    await nextTurn()
+    let sent = try XCTUnwrap(runtime.adoptPopup(try XCTUnwrap(runtime.popupHandle(for: source)), inSide: true, asChildOf: nil))
+    XCTAssertTrue(sent.displayInSideView && ws.secondaryTab === sent, "sent to the side: Side shows it")
+    XCTAssertEqual(effects.splitScreenOpen, true, "in the split screen")
+  }
+
   func testPopupCanBeSentToSide() async {
     let source = openTab("https://a.com")
     mock(source).simulateWindowOpen(url: URL(string: "https://p.com")!, disposition: .newPopup, features: PopupFeatures(width: 1, height: 1, isPopup: true))

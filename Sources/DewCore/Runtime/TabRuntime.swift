@@ -779,8 +779,8 @@ public final class TabRuntime {
   /// do, `destination(forPagesOf:)`, signed in; sent to the side, that workspace is switched to). `inParentsPane`: in
   /// `parent`'s pane, the split screen's when it's there (a kept Peek, as its page's links).
   @discardableResult
-  /// - Parameter select: the new page is switched to in its workspace when that's the current one (false: a Peek in a
-  ///   mini-window popped out to a mini-window of its own leaves the main window's page as it was).
+  /// - Parameter select: the new page is switched to in its workspace when that's the current one (false: a Dew Agent
+  ///   worker's page's pop-up, taken in behind). Never when popped out from a page in a mini-window (below).
   public func adoptPopup(_ popup: any BrowserHandle, inSide: Bool, asChildOf parent: BrowserTab?, inParentsPane: Bool = false,
                          select: Bool = true) -> BrowserTab? {
     let id = registeredID(of: popup)
@@ -790,6 +790,10 @@ public final class TabRuntime {
     popupHandles[id] = nil
     let source = findTab(sourceID)
     source?.liveState.forgetPopup(id)
+    // Popped out from a page shown in a mini-window (a Peek or a pop-up's card there, to a mini-window of its own): the
+    // main window's panes, split screen and focus stay as they were (as a Peek there already did).
+    // Sent to the side from there ("Open as side page"), it's still shown in the main window's Side: that's what it's for.
+    let select = select && (inSide || source?.liveState.miniWindowID == nil)
     let url = popup.state.url ?? URL(string: "about:blank")!
     // Another workspace is switched to only once the page has the popup's browser (`openChildTab`).
     guard let workspace = destination(forPagesOf: source),
@@ -2268,7 +2272,9 @@ public final class TabRuntime {
       library.currentWorkspace?.liveState.focusedOn = .primary
       return
     }
-    guard let ws = tab.workspace else { return }
+    // A page in a mini-window is in neither of the main window's panes: its focus (a click into it, a pop-up popped out
+    // there taking the keyboard in its own mini-window) leaves the pane the main window's keyboard goes to.
+    guard let ws = tab.workspace, tab.liveState.miniWindowID == nil else { return }
     ws.liveState.focusedOn = tab.displayInSideView ? .secondary : .primary
   }
 

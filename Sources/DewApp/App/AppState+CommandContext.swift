@@ -932,7 +932,7 @@ extension AppState: CommandContext {
       refreshDisplayedTabs(immediately: true)
     case .sendToMiniWindow:
       modals.dismissPopup(browserID: handle.id)
-      if let tab = runtime.adoptPopup(handle, inSide: false, asChildOf: findTab(sourceID), select: !peekInMiniWindow) {
+      if let tab = runtime.adoptPopup(handle, inSide: false, asChildOf: findTab(sourceID)) {
         effects.openMiniWindows(for: [tab])
       }
     }

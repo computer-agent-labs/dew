@@ -686,7 +686,7 @@ struct PeekModalContainer: View {
   private func popOut() {
     let source = app.library.tab(withID: sourceTabID)
     presenter.dismissPopup(browserID: handle.id)
-    if let tab = app.runtime.adoptPopup(handle, inSide: false, asChildOf: source, select: !inMiniWindow) {
+    if let tab = app.runtime.adoptPopup(handle, inSide: false, asChildOf: source) {
       app.effects.openMiniWindows(for: [tab])
     }
     app.updateMouseShield()
