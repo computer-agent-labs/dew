@@ -91,7 +91,7 @@ struct TourCardView: View {
               .accessibilityHidden(true)
           }
         }
-        HintBodyText(parts: model.bodyParts, ink: ink.body, keyFill: colour)
+        HintBodyText(parts: model.bodyParts, ink: ink.body, keyFill: colour, size: 14)
       }
       HStack(spacing: 12) {
         if showsDots, HintLook.dots == .footer { dots }

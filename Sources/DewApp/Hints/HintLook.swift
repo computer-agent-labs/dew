@@ -82,8 +82,8 @@ enum HintLook {
   static let glyph: Glyph = argument("-hintGlyph").flatMap(Glyph.init) ?? Glyph.none
   static let subtitle: Subtitle = argument("-hintSubtitle").flatMap(Subtitle.init) ?? Subtitle.none
   /// Solid accent, as Dew's key caps are in toasts and tooltips (neutral grey can read as disabled).
-  static let keycap: Keycap = argument("-hintKeycap").flatMap(Keycap.init) ?? .solid
-  static let stepColour: StepColour = argument("-hintStepColour").flatMap(StepColour.init) ?? .steps
+  static let keycap: Keycap = argument("-hintKeycap").flatMap(Keycap.init) ?? .neutral
+  static let stepColour: StepColour = argument("-hintStepColour").flatMap(StepColour.init) ?? .accent
   static let dots: Dots = argument("-hintDots").flatMap(Dots.init) ?? .top
   static let gaps: Gaps = argument("-hintGaps").flatMap(Gaps.init) ?? .airy
   static let dotStyle: DotStyle = argument("-hintDotStyle").flatMap(DotStyle.init) ?? .small
@@ -91,7 +91,7 @@ enum HintLook {
   static let quiet: Quiet = argument("-hintQuiet").flatMap(Quiet.init) ?? .light
   static let tourTitle: CGFloat = number("-hintTourTitle") ?? 22
   static let padding: CGFloat = number("-hintPadding") ?? 20
-  static let width: CGFloat = number("-hintWidth") ?? 300
+  static let width: CGFloat = number("-hintWidth") ?? 340
   static let ringWidth: CGFloat = number("-hintRingWidth") ?? 1
   static let lineOpacity: CGFloat = number("-hintLineOpacity") ?? 1
   static let ringFill = argument("-hintRingFill") == "on"

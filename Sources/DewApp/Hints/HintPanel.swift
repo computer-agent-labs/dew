@@ -20,7 +20,7 @@ enum HintCardTip: Equatable {
 }
 
 enum HintCardMetrics {
-  static let cornerRadius: CGFloat = 11
+  static let cornerRadius: CGFloat = 14
   /// A continuous corner has barely bent this far from its end (the card’s continuous corner): a tip's foot can
   /// stand there.
   static var cornerFlat: CGFloat { cornerRadius * 0.8 }

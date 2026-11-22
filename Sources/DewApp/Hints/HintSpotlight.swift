@@ -346,7 +346,17 @@ struct HandCircle {
       // it reached up over the window's buttons. A corner may touch the line then; a hand's oval does that too.)
       ry = min(max(h / pow(max(0.05, 0.94 - across), 1 / roundness), h + 6), h + max(10, h * 0.5))
     }
-    center = CGPoint(x: midX, y: rect.midY)
+    // And inside it top to bottom (round the top bar's search and Dew Agent buttons the ring ran
+    // off the window's top edge): a side that would run off it comes in, the middle moves down or up by half as much, and
+    // never so flat that the control's corners poke out; then the middle moves the rest of the way.
+    let vMargin = 3 + Self.width / 2
+    var midY = rect.midY
+    let overTop = (bounds.minY + vMargin) - (midY - ry), overBottom = (midY + ry) - (bounds.maxY - vMargin)
+    if overTop > 0 { ry -= overTop / 2; midY += overTop / 2 }
+    if overBottom > 0 { ry -= overBottom / 2; midY -= overBottom / 2 }
+    ry = max(ry, h + 3)
+    midY = min(max(midY, bounds.minY + vMargin + ry), bounds.maxY - vMargin - ry)
+    center = CGPoint(x: midX, y: midY)
     self.rx = rx
     self.ry = ry
     inset = min(max(rx, ry) * 0.05, 4.5)

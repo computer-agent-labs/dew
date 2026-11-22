@@ -1652,7 +1652,8 @@ extension UISuites {
         hints.tourCard.map { !$0.hidden } == true && cardPanel(w) != nil && !cardButtons(w).isEmpty
       }
       if !up { ctx.log("FILM \(film.variant): no card with buttons on screen after 6 s (step \(hints.tourStep?.rawValue ?? "none"), hidden \(hints.tourCard?.hidden.description ?? "no card"))") }
-      await ctx.sleep(0.9)
+      // Long enough for its line, ring and arrowhead to be drawn (they come after the card has settled).
+      await ctx.sleep(1.8)
       film.n += 1
       let step = hints.tourCard?.step.rawValue ?? hints.tourStep?.rawValue ?? "none"
       let name = String(format: "%@-%02d-%@-settled", film.variant, film.n, step)

@@ -344,8 +344,10 @@ struct HintCardSurface: View {
         .animation(nil, value: stage)
       }
       // The glass's fill (`FrameGlass` puts it inside the glass; over it, it is the same picture).
-      // As much as the frame's and the toasts' have: a card's own 80 % would be inconsistent.
-      let fill = (dark || palette.incognito ? nil : HintLook.lightFill.map(Double.init)) ?? palette.frameGlassFillOpacity(dark: dark)
+      // As much as the frame's and the toasts' have (not a card's own 80 %).
+      // At least 92 %: over the sidebar's rows (Workspaces) or a busy page the words came through the frame's lighter
+      // fill (2026-11-22).
+      let fill = max((dark || palette.incognito ? nil : HintLook.lightFill.map(Double.init)) ?? palette.frameGlassFillOpacity(dark: dark), 0.92)
       shape.fill(palette.background.opacity(solid ? 1 : fill))
         .modifier(HintEmboss(shape: shape))
         .modifier(HintAppears(stage: stage))
@@ -675,7 +677,7 @@ struct HintFlow: Layout {
 /// A card's main button, the setup's main action in small (`SignInCardButtonStyle` `action`): as wide as its words,
 /// flat in the card's colour, pressed a touch smaller. Flat fills: no gradients and no glow (rule).
 struct HintButtonStyle: ButtonStyle {
-  static let height: CGFloat = 30
+  static let height: CGFloat = 34
   var fill: Color
   var label: Color
 
@@ -690,7 +692,7 @@ private struct HintButtonBody: View {
   @State private var hovering = false
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
     configuration.label
       .font(.system(size: 13, weight: .semibold))
       .foregroundStyle(style.label)
@@ -728,7 +730,7 @@ private struct HintLinkBody: View {
   @State private var hovering = false
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
     configuration.label
       .font(.system(size: size, weight: weight))
       .foregroundStyle(colour)
