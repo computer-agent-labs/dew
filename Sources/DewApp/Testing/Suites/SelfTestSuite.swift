@@ -300,6 +300,43 @@ final class SelfTestSuites: E2ESuiteProvider {
         ctx.expect(cons.contains { $0.hasPrefix("lost") }, "conservation detects lost tabs", "\(cons)")
       }
 
+      // Background mode: a non-activating panel made key is key inside Dew but leaves the Mac's keyboard with the app in
+      // front (E2EBackgroundKeyFocus). Fails when a macOS update moves AppKit's key-focus steal past the replacement.
+      s.test("background: a panel taking key leaves the Mac's keyboard with the app in front") { ctx in
+        guard E2EBackground.enabled else { try ctx.skip("background mode only") }
+        guard let front = E2EBackgroundKeyFocus.otherFrontApp else {
+          throw E2EEnvBlocked(description: "Dew is the app in front: there's no other app's keyboard to keep")
+        }
+        guard E2EBackgroundKeyFocus.macKeyboardIsDew() == false else {
+          throw E2EEnvBlocked(description: "the window server can't be asked who has the keyboard, or Dew had it already")
+        }
+        let panel = NSPanel(contentRect: NSRect(x: 200, y: 200, width: 260, height: 120),
+                            styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        let field = NSTextField(frame: NSRect(x: 20, y: 40, width: 220, height: 24))
+        panel.contentView?.addSubview(field)
+        let asked = E2EBackgroundKeyFocus.intercepted
+        panel.makeKeyAndOrderFront(nil)
+        defer { panel.orderOut(nil) }
+        try await ctx.waitUntil("the panel is key inside Dew", timeout: 5) { panel.isKeyWindow }
+        panel.makeFirstResponder(field)
+        await ctx.sleep(0.3)
+        let frontName = front.bundleIdentifier ?? "pid \(front.processIdentifier)"
+        ctx.expect(E2EBackgroundKeyFocus.intercepted > asked, "AppKit asked for the Mac's keyboard through the replaced call",
+                   "\(E2EBackgroundKeyFocus.intercepted - asked) asks")
+        let keyboard = E2EBackgroundKeyFocus.macKeyboardIsDew()
+        ctx.expect(keyboard == false, "the Mac's keyboard stays with \(frontName)", "Dew has it: \(keyboard.map(String.init) ?? "can't ask")")
+        await E2EInput.type("ok", in: panel)
+        try await ctx.waitUntil("keys the run sends still reach the panel's field", timeout: 3) { field.stringValue == "ok" }
+        panel.orderOut(nil)
+        try await ctx.waitUntil("hidden, the panel isn't key", timeout: 3) { !panel.isKeyWindow }
+        await ctx.sleep(0.2)
+        ctx.expect(!E2EScreenshotsAppearActive.realIsActive, "and Dew doesn't stay the active app after it")
+        ctx.expect(E2EBackgroundKeyFocus.macKeyboardIsDew() == false, "nor has the Mac's keyboard")
+        ctx.expect(E2EBackgroundKeyFocus.installProblem == nil, "the key-focus replacement is in place",
+                   E2EBackgroundKeyFocus.installProblem ?? "")
+      }
+
       // Background mode keeps Dew in the background when macOS hands it the front (E2EBackgroundFront): the Finder takes
       // it from Dew, once; no Finder (or it's relaunching) → one deactivate; still active → left, logged; no loop.
       s.test("background: macOS handing Dew the front gets it back once (the Finder, else a deactivate), never in a loop") { ctx in

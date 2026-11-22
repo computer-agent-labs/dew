@@ -195,6 +195,7 @@ final class E2ERunner {
     let lostBefore = lostClicks
     let focusBefore = environment.focusIntervals.count
     let inactiveBefore = environment.ranInactive
+    let keyFocusAsksBefore = E2EBackgroundKeyFocus.intercepted
     environment.noteBackgroundActive()   // active already as it starts (background mode)
     let coveredBefore = WindowInput.coveredSpots.count
     let windowsBefore = E2ELeftoverWindows.open()
@@ -212,6 +213,16 @@ final class E2ERunner {
     for line in await E2EHeldModifiers.releaseLeftovers(after: "\(suite.name)/\(test.name)", outputDirectory: outputDirectory) { ctx.log("⚠︎ \(line)") }
     let cleanupOutcome = await withTimeout(30, { await ctx.runCleanups() })
     if lostClicks > lostBefore { ctx.metric("input.lost_clicks", Double(lostClicks - lostBefore), unit: "count") }
+    // Background mode: one of Dew's panels took the Mac's keyboard from the app in front (E2EBackgroundKeyFocus): the
+    // user's typing went to this run. A failure of the test it happened in, whatever the test checked.
+    if E2EBackground.enabled {
+      if E2EBackgroundKeyFocus.intercepted > keyFocusAsksBefore {
+        ctx.metric("background.key_focus_asks", Double(E2EBackgroundKeyFocus.intercepted - keyFocusAsksBefore), unit: "count")
+      }
+      for leak in E2EBackgroundKeyFocus.drainLeaks() {
+        ctx.expect(false, "background mode: Dew's windows leave the Mac's keyboard with the app in front", leak)
+      }
+    }
     let ghostKeys = environment.ghostKeyEvents.count - ghostBefore
     if ghostKeys > 0 {
       let classes = environment.ghostKeyEvents.suffix(ghostKeys).map(\.className)

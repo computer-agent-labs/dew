@@ -123,6 +123,7 @@ enum E2EBackground {
       method_exchangeImplementations(a, b)
     }
     installPrivatePasteboards()
+    E2EBackgroundKeyFocus.install()   // a panel taking key leaves the Mac's keyboard with the app in front
     if !E2EBackgroundFront.keepsFront {
       let front = E2EBackgroundFront.live()
       self.front = front
