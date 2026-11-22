@@ -128,7 +128,7 @@ MainActor.assumeIsolated {
   // Which panels may take the Mac's keyboard (`PanelKeyboard`): an agent's input isn't the person's, and a background
   // test run counts as Dew in front (its posted input is the test's "person"; the rule's own tests put Dew behind).
   PanelKeyboard.isAgentsEvent = { WindowInput.isAgents($0) }
-  if E2EBackground.enabled { PanelKeyboard.frontOverride = true }
+  if TestLaunch.isBackground { PanelKeyboard.frontOverride = true }
   _ = PanelKeyboard.FrontApp.shared
   LaunchMarks.mark("main.start")
   let profile = launchOptions.resolvedUserDataDirectory
