@@ -1303,7 +1303,11 @@ extension UISuites {
         let shown = DewPopover()
         shown.animates = false
         shown.behavior = .applicationDefined
-        shown.contentViewController = NSHostingController(rootView: Color.clear.frame(width: 160, height: 80))
+        // A blank 160 x 80 content (AppKit: this file is SwiftUI-free so the AppKit twin runs it too).
+        let blank = NSViewController()
+        blank.view = NSView(frame: NSRect(x: 0, y: 0, width: 160, height: 80))
+        shown.contentViewController = blank
+        shown.contentSize = NSSize(width: 160, height: 80)
         shown.show(relativeTo: NSRect(x: 60, y: 60, width: 20, height: 20), of: content, preferredEdge: .minY)
         ctx.onCleanup { shown.closeNow() }
         let window = try ctx.unwrap(shown.window, "the popover's window")
