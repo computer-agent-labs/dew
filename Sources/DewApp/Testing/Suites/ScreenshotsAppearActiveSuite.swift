@@ -1,6 +1,8 @@
 import AppKit
 import DewCore
-import SwiftUI
+
+// Its SwiftUI half (the controlActiveState probe) is ScreenshotsAppearActiveSuite+SwiftUI.swift, the twin's
+// ScreenshotsAppearActiveSuite+Twin.swift: kept apart so the AppKit twin compiles the suite.
 
 /// `--e2e-screenshots-appear-active` (`E2EScreenshotsAppearActive`): the same captures in front and in background mode,
 /// to compare (explicit: `screenshots-appear-active/front*` in a foreground run, `…/background*` in background mode,
@@ -37,15 +39,13 @@ final class ScreenshotsAppearActiveSuites: E2ESuiteProvider {
   }
 }
 
-/// What SwiftUI hands a view as its `controlActiveState`.
-private final class ActiveStateBox { var state: ControlActiveState? }
-private struct ActiveStateReader: View {
-  let box: ActiveStateBox
-  @Environment(\.controlActiveState) private var state
-  var body: some View {
-    box.state = state
-    return Color.clear.frame(width: 4, height: 4)
-  }
+/// What a window's views are handed as "in front" (`SelfTestSuites.activeStateProbe(in:)`): SwiftUI's
+/// `controlActiveState` in today's app; `isKey` nil where no SwiftUI view reads one (the AppKit twin).
+@MainActor
+struct ActiveStateProbe {
+  let isKey: () -> Bool?
+  let described: () -> String
+  let remove: () -> Void
 }
 
 extension SelfTestSuites {
@@ -55,19 +55,15 @@ extension SelfTestSuites {
     s.test("background: --e2e-screenshots-appear-active makes Dew draw as in front (the window made key is the key one), and only with it", requires: [.shellDriver]) { ctx in
       if !E2EBackground.enabled { try ctx.skip("background mode only (in front, Dew is active either way)") }
       let (_, w) = try await ctx.shell()
-      let box = ActiveStateBox()
-      let host = NSHostingView(rootView: ActiveStateReader(box: box).e2eAppearsActive())
-      host.frame = NSRect(x: 0, y: 0, width: 4, height: 4)
-      try ctx.unwrap(w.contentView, "content view").addSubview(host)
-      defer { host.removeFromSuperview() }
-      host.layoutSubtreeIfNeeded()
+      let probe = try Self.activeStateProbe(in: ctx.unwrap(w.contentView, "content view"))
+      defer { probe.remove() }
       await ctx.sleep(0.3)
-      ctx.log("appear active \(E2EScreenshotsAppearActive.enabled): active \(NSApp.isActive) (really \(E2EScreenshotsAppearActive.realIsActive)), key \(w.isKeyWindow), SwiftUI \(String(describing: box.state))")
+      ctx.log("appear active \(E2EScreenshotsAppearActive.enabled): active \(NSApp.isActive) (really \(E2EScreenshotsAppearActive.realIsActive)), key \(w.isKeyWindow), SwiftUI \(probe.described())")
       ctx.expect(!E2EScreenshotsAppearActive.realIsActive, "macOS doesn't have Dew active (background mode)")
       if E2EScreenshotsAppearActive.enabled {
         ctx.expect(NSApp.isActive, "Dew reads itself active")
         ctx.expect(w.isKeyWindow, "its front window is the key one")
-        ctx.expect(box.state == .key, "SwiftUI's controlActiveState is .key", String(describing: box.state))
+        if let isKey = probe.isKey() { ctx.expect(isKey, "SwiftUI's controlActiveState is .key", probe.described()) }
         // A second window made key (as the run does: `makeKeyAndOrderFront`) is the key one; the first isn't any more.
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
         let windows = try ctx.unwrap(app.services.windows, "windows")
@@ -95,7 +91,7 @@ extension SelfTestSuites {
         w.makeKeyAndOrderFront(nil)
       } else {
         ctx.expect(!NSApp.isActive && !w.isKeyWindow, "without the switch: not active, its window not key")
-        ctx.expect(box.state != .key, "without the switch: SwiftUI's controlActiveState isn't .key", String(describing: box.state))
+        if let isKey = probe.isKey() { ctx.expect(!isKey, "without the switch: SwiftUI's controlActiveState isn't .key", probe.described()) }
       }
     }
   }
