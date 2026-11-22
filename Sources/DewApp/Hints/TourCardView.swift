@@ -100,7 +100,7 @@ struct TourCardView: View {
           TourResultLine(text: result, colour: colour)
         } else if model.step == .finale {
           // (Return and Esc too, while it's up: `HintSystem.finaleKeys`.)
-          HintActions(main: .init(title: "Start browsing", id: "tour.card.finish", perform: finish), ink: ink)
+          HintActions(main: .init(title: "Start browsing", id: "tour.card.finish", perform: finish), ink: ink, wide: true)
         } else if model.step == .dewAgentSetup {
           // Theirs to answer: no Show me, and no Skip tour (Not now is the way past it). The way on is the prompt in
           // Dew Agent's list the card points at; with AI off, "Turn on AI" first.

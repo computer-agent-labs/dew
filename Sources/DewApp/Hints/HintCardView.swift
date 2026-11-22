@@ -228,6 +228,8 @@ struct HintActions: View {
   let ink: HintInk
   /// Both actions at the row's right (the tour's dots are at its left then): `HintLook.footer`.
   var grouped = false
+  /// One main action across the whole row, with no quiet one (the tour's last card).
+  var wide = false
   @Environment(\.colorSchemeContrast) private var contrast
 
   /// The quiet action's ink and type (`HintLook.quiet`).
@@ -244,6 +246,14 @@ struct HintActions: View {
   }
 
   var body: some View {
+    if wide, quiet == nil {
+      mainButton
+    } else {
+      row
+    }
+  }
+
+  private var row: some View {
     HStack(spacing: grouped ? 16 : 12) {
       if grouped {
         Spacer(minLength: 0)
@@ -270,7 +280,7 @@ struct HintActions: View {
   @ViewBuilder private var mainButton: some View {
     if let main {
       Button(action: main.perform) { Text(main.title).lineLimit(1) }
-        .buttonStyle(HintButtonStyle(fill: ink.mainFill, label: ink.mainLabel))
+        .buttonStyle(HintButtonStyle(fill: ink.mainFill, label: ink.mainLabel, wide: wide))
         .accessibilityIdentifier(main.id)
         .e2eFrame(main.id)
     }
@@ -463,6 +473,17 @@ struct HintBodyText: View {
     func add(_ piece: Piece) {
       if joins, !runs.isEmpty { runs[runs.count - 1].append(piece) } else { runs.append([piece]) }
     }
+    // Key caps and a control's icon stay on the line with the word before them ("press ⌘↑", "its ⋯"), unless that
+    // word ends a sentence (a line that began with a key cap read as ragged, and left
+    // "edit it." alone on the last line).
+    func addKeeping(_ piece: Piece) {
+      if !joins, let last = runs.last, !Self.endsSentence(last), case .word = last.last {
+        runs[runs.count - 1].append(.word(" "))
+        runs[runs.count - 1].append(piece)
+      } else {
+        add(piece)
+      }
+    }
     for part in parts {
       switch part {
       case .text(let text):
@@ -485,10 +506,10 @@ struct HintBodyText: View {
         joins = !text.hasSuffix(" ")
       case .keys(let keys):
         guard !keys.isEmpty else { continue }
-        add(.keys(keys))
+        addKeeping(.keys(keys))
         joins = true
       case .icon(let name):
-        add(.icon(name))
+        addKeeping(.icon(name))
         joins = true
       }
     }
@@ -678,8 +699,11 @@ struct HintFlow: Layout {
 /// flat in the card's colour, pressed a touch smaller. Flat fills: no gradients and no glow (rule).
 struct HintButtonStyle: ButtonStyle {
   static let height: CGFloat = 34
+  /// The last card's one action, across the card as the setup's Continue (2026-11-22).
+  static let wideHeight: CGFloat = 40
   var fill: Color
   var label: Color
+  var wide = false
 
   func makeBody(configuration: Configuration) -> some View {
     HintButtonBody(configuration: configuration, style: self)
@@ -697,7 +721,8 @@ private struct HintButtonBody: View {
       .font(.system(size: 13, weight: .semibold))
       .foregroundStyle(style.label)
       .padding(.horizontal, 16)
-      .frame(height: HintButtonStyle.height)
+      .frame(maxWidth: style.wide ? .infinity : nil)
+      .frame(height: style.wide ? HintButtonStyle.wideHeight : HintButtonStyle.height)
       .background {
         // Flat: no shadow in the button's colour.
         shape.fill(style.fill).opacity(hovering || configuration.isPressed ? 0.9 : 1)
