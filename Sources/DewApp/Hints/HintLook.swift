@@ -27,7 +27,7 @@ import Foundation
 //   -hintGlyph disc|none|finale|bare   the glyph's disc at the top right / none / on the last card only / the glyph
 //                                      with no disc
 //   -hintSubtitle accent|grey|none     the tour's small line in the step's colour / the setup's grey / none
-//   -hintKeycap solid|tint|neutral     key caps filled with the card's colour / a 15 % tint with coloured ink / neutral
+//   -hintKeycap glass|solid|tint|neutral  key caps of tinted glass / filled with the card's colour / a 15 % tint / neutral
 //   -hintStepColour steps|accent       a colour per step / the accent on every step
 //   -hintDots top|footer               the step dots over the title / at the last row's left
 //   -hintDotStyle now|two|small|neutral|count  done dots darker than the ones to come / one tone for both / that,
@@ -62,7 +62,7 @@ enum HintLook {
   enum Route: String { case corners, curve }
   enum Glyph: String { case disc, none, finale, bare }
   enum Subtitle: String { case accent, grey, none }
-  enum Keycap: String { case solid, tint, neutral }
+  enum Keycap: String { case glass, solid, tint, neutral }
   enum StepColour: String { case steps, accent }
   enum Dots: String { case top, footer }
   enum Gaps: String { case now, airy }
@@ -81,8 +81,8 @@ enum HintLook {
   static let route: Route = argument("-hintRoute").flatMap(Route.init) ?? .corners
   static let glyph: Glyph = argument("-hintGlyph").flatMap(Glyph.init) ?? Glyph.none
   static let subtitle: Subtitle = argument("-hintSubtitle").flatMap(Subtitle.init) ?? Subtitle.none
-  /// Solid accent, as Dew's key caps are in toasts and tooltips (neutral grey can read as disabled).
-  static let keycap: Keycap = argument("-hintKeycap").flatMap(Keycap.init) ?? .neutral
+  /// Lazy Search's glass keys, tinted with the accent. Before: neutral, solid (2026-11-11).
+  static let keycap: Keycap = argument("-hintKeycap").flatMap(Keycap.init) ?? .glass
   static let stepColour: StepColour = argument("-hintStepColour").flatMap(StepColour.init) ?? .accent
   static let dots: Dots = argument("-hintDots").flatMap(Dots.init) ?? .top
   static let gaps: Gaps = argument("-hintGaps").flatMap(Gaps.init) ?? .airy

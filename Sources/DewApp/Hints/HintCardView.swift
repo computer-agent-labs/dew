@@ -534,7 +534,7 @@ struct HintBodyText: View {
             case .word(let word):
               Text(word).font(font).foregroundStyle(ink).fixedSize()
             case .keys(let keys):
-              HStack(spacing: 0) {
+              HStack(spacing: HintLook.keycap == .glass ? 3 : 0) {
                 ForEach(Array(keys.enumerated()), id: \.offset) { _, key in
                   HintKeyCap(key: key, size: size + 5, colour: keyFill)
                 }
@@ -575,6 +575,8 @@ struct HintKeyCap: View {
   var body: some View {
     let colour = colour ?? palette.accent
     switch HintLook.keycap {
+    case .glass:
+      HintGlassKey(key: key, height: size, tint: colour, more: contrast == .increased)
     case .solid:
       DewKeyCap(key: key, size: size, fill: colour)
     case .tint:
@@ -585,6 +587,58 @@ struct HintKeyCap: View {
       DewKeyCap(key: key, size: size, fill: Color.primary.opacity(more ? 0.14 : 0.08), ink: Color.primary.opacity(more ? 1 : 0.85),
                    hairline: Color.primary.opacity(more ? 0.45 : 0.14))
     }
+  }
+}
+
+/// A key of Lazy Search's glass (`BarKeycap`: lit from above, embossed as the selected page row, its side showing under
+/// it), tinted with the card's colour. The same room round the glyph on all four sides, measured on what shows of it (a
+/// letter's cap height, not its line), so it's square for a letter; and its face is centred on the line, so a line
+/// through the middle of the words runs through the middle of the key. The side is drawn under the face and takes no
+/// room, so it never moves the face off that line.
+struct HintGlassKey: View {
+  let key: String
+  /// The face's height.
+  let height: CGFloat
+  let tint: Color
+  var more = false
+  @Environment(\.colorScheme) private var colorScheme
+
+  /// How much of the key's side shows under its face.
+  private static let travel: CGFloat = 2
+
+  var body: some View {
+    let dark = colorScheme == .dark
+    let glyph = (height * 0.58).rounded()
+    // What shows of a letter: its cap height (an SF Symbol of the same size stands about as tall).
+    let shown = NSFont.systemFont(ofSize: glyph, weight: .semibold).capHeight
+    let room = ((height - shown) / 2 * 2).rounded() / 2
+    let radius = (height * 0.28).rounded()
+    let face = RoundedRectangle(cornerRadius: radius, style: .continuous)
+    Group {
+      switch KeyGlyph.face(for: key) {
+      case .symbol(let symbol):
+        Image(systemName: symbol).font(.system(size: glyph, weight: .semibold))
+      case .text(let text):
+        Text(text).font(.system(size: glyph, weight: .semibold, design: .rounded)).fixedSize()
+      }
+    }
+    .foregroundStyle(Color.primary.opacity(more ? 1 : 0.88))
+    .frame(height: shown)
+    .padding(room)
+    .frame(minWidth: shown + room * 2)
+    .background {
+      face.fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.17 : 0.95), Color.white.opacity(dark ? 0.06 : 0.55)],
+                               startPoint: .top, endPoint: .bottom))
+        .overlay { face.fill(tint.opacity(dark ? 0.55 : 0.45)) }
+        .overlay { face.strokeBorder(Color.primary.opacity(more ? 0.4 : dark ? 0.1 : 0.08), lineWidth: more ? 1 : 0.5) }
+        .embossed(cornerRadius: radius)
+        .background {
+          RoundedRectangle(cornerRadius: radius + 0.5, style: .continuous)
+            .fill(Color.black.opacity(dark ? 0.4 : 0.14))
+            .offset(y: Self.travel)
+        }
+    }
+    .fixedSize()
   }
 }
 
