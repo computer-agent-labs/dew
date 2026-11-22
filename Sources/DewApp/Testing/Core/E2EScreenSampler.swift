@@ -72,9 +72,6 @@ final class E2EScreenSampler: @unchecked Sendable {
   private var helper: (client: E2ECaptureHelper.Client, id: UInt32)?
   /// The helper didn't start this sampler's session: its samples, late ones too, aren't kept (under `lock`).
   private var helperDropped = false
-  /// What went wrong in the capture helper while this sampler ran (it ended, or didn't answer), once stopped; also in
-  /// the test's log. Its samples stop early.
-  private(set) var helperProblem: String?
   /// The captures run in the capture helper's process, not the app's.
   var inHelper: Bool { helper != nil }
 
@@ -118,7 +115,7 @@ final class E2EScreenSampler: @unchecked Sendable {
   /// The samples so far, oldest first; the thread is done once this returns.
   func stop() -> [Sample] {
     if let helper {
-      if let problem = helper.client.stop(helper.id) { lock.withLock { helperProblem = problem } }
+      helper.client.stop(helper.id)
     } else if !lock.withLock({ stopped }) {
       lock.withLock { stopped = true }
       finished.wait()

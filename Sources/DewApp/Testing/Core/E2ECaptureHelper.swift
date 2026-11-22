@@ -358,11 +358,10 @@ enum E2ECaptureHelper {
       return .started(id)
     }
 
-    /// Ends a session; once this returns every sample it took has been handed over. Returns what went wrong, if the
-    /// helper ended or didn't answer while it ran (also in the test's log): its samples stop early.
-    @discardableResult
-    func stop(_ id: UInt32) -> String? {
-      guard let session = lock.withLock({ sessions[id] }) else { return nil }
+    /// Ends a session; once this returns every sample it took has been handed over. If the helper ended or didn't answer
+    /// while it ran, its samples stop early: that goes in the test's log.
+    func stop(_ id: UInt32) {
+      guard let session = lock.withLock({ sessions[id] }) else { return }
       var problem: String?
       if send("stop \(id)\n"), session.stopped.wait(timeout: .now() + 10) == .timedOut {
         problem = "the capture helper didn't confirm a sampler's stop in 10 s"
@@ -372,7 +371,6 @@ enum E2ECaptureHelper {
         if problem == nil { problem = session.endedEarly }
       }
       if let problem { E2ECaptureHelper.note("\(problem): that sampler's samples stop early") }
-      return problem
     }
 
     private func send(_ line: String) -> Bool {

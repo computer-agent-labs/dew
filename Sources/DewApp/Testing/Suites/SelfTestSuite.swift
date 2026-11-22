@@ -220,7 +220,10 @@ final class SelfTestSuites: E2ESuiteProvider {
         if helperUp { ctx.expect(sampler.inHelper, "the screen sampler captures in the capture helper") }
         _ = await ctx.poll(timeout: 3) { sampler.snapshot.count >= 3 }
         let samples = sampler.stop()
-        let kept = try ctx.unwrap(samples.first?.image, "the sampler kept its first capture")
+        // The first sample with an image: of the helper's two loops, the one that finishes first keeps it, which needn't be
+        // the earliest capture.
+        let first = try ctx.unwrap(samples.first { $0.image != nil }, "the sampler kept a capture")
+        let kept = first.image!
         ctx.expect(samples.allSatisfy { $0.cells.count == 4 * 4 * 3 && $0.thumb != nil }, "every sample has its cells and thumbnail")
         for (v, (_, name)) in zip(views, colors) {
           let inApp = E2ECapture.pixel(in: v, at: NSPoint(x: 80, y: 80), image: img)
@@ -229,7 +232,7 @@ final class SelfTestSuites: E2ESuiteProvider {
                      "\(name) square: the sampler's pixel is the in-app capture's", "sampler \(sampled?.description ?? "nil"), in app \(inApp?.description ?? "nil")")
         }
         let mean = try ctx.unwrap(E2EScreenSampler.mean(of: kept, part: whole, of: whole, at: 0), "mean of the kept image")
-        ctx.expect(mean.distance(to: samples[0]) < 0.5, "the sample's mean colour is its kept image's", "\(mean) vs \(samples[0])")
+        ctx.expect(mean.distance(to: first) < 0.5, "the sample's mean colour is its kept image's", "\(mean) vs \(first)")
         // The helper captures only this app's windows: another process's window (the Dock's, the menu bar's) is refused,
         // and the helper stays up for the app's own.
         if let client = E2ECaptureHelper.client() {
