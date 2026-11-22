@@ -13,8 +13,10 @@ extension Workspace {
 
   /// Moves `tab` and its subpages, as one block in their order, right after `anchor`, or right before it (`above`).
   /// With no anchor (or one in the block, or not in this list), to the list's end. `tab` may come from another
-  /// workspace or from out of any.
-  public func place(_ tab: BrowserTab, after anchor: BrowserTab?, above: Bool = false) {
+  /// workspace or from out of any. `atFamilyEdge`: for an anchor that may be in another section than `tab` (`familyEdge`);
+  /// a drop's anchor is where it shows, inside a run on purpose (an indented drop places the page before setting its
+  /// parent), so plain placement leaves it there.
+  public func place(_ tab: BrowserTab, after anchor: BrowserTab?, above: Bool = false, atFamilyEdge: Bool = false) {
     let block = [tab] + tabs.filter { $0.parent === tab }
     let anchor = anchor.flatMap { a in block.contains { $0 === a } ? nil : a }
     var previous: BrowserTab?
@@ -24,7 +26,7 @@ extension Workspace {
       if let previous, let i = rest.firstIndex(where: { $0 === previous }) {
         at = i + 1
       } else if let anchor, let i = rest.firstIndex(where: { $0 === anchor }) {
-        at = familyEdge(above ? i : i + 1, in: rest, for: page)
+        at = atFamilyEdge ? familyEdge(above ? i : i + 1, in: rest, for: page) : above ? i : i + 1
       } else {
         at = rest.count
       }
@@ -54,7 +56,8 @@ extension Workspace {
     guard let parent = tab.parent else { return }
     let end = runEnd(of: parent, excluding: tab)
     tab.parent = nil
-    if tabs.contains(where: { $0 === tab }) { place(tab, after: end) }
+    // Its section may have changed (⇧→, a drop to the other section) and its parent's run isn't in it then.
+    if tabs.contains(where: { $0 === tab }) { place(tab, after: end, atFamilyEdge: true) }
   }
 
   /// `tab` (a page of its own) a subpage of `parent` (a page of its own): in its run, right after `anchor` (the parent
@@ -75,7 +78,8 @@ extension Workspace {
     let here: (BrowserTab) -> Bool = { $0 !== tab && $0.workspace === self && !$0.liveState.pendingDeletion }
     let section: (BrowserTab) -> Bool = { $0.displayInSideView == tab.displayInSideView }
     if tab.parent == nil, let was = spot.parent {
-      if here(was) { return place(tab, after: runEnd(of: was.parent ?? was, excluding: tab)) }
+      // Its parent may be in another section now (moved): its run doesn't say where this section's families are.
+      if here(was) { return place(tab, after: runEnd(of: was.parent ?? was, excluding: tab), atFamilyEdge: true) }
       if let parentSpot = spot.parentSpot.first { return put(tab, at: parentSpot) }
     }
     let sibling: (BrowserTab?) -> BrowserTab? = { page in

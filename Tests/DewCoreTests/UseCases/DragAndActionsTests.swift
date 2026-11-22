@@ -512,6 +512,13 @@ final class TabDragRulesTests: XCTestCase {
       Fixture.tab("https://\(n).com", title: n, in: ws, parent: parent)
     }
     let newPage = { _ = self.actions.createTab(in: self.ws, url: URL(string: "https://n.com")!, placement: .sectionTop, title: "n") }
+    /// A drag let go over the top of `over`, indented or not.
+    func drop(_ page: BrowserTab, over: BrowserTab, indented: Bool) {
+      let drag = TabDragSession(draggingTab: page)
+      drag.updateVertical(over: over, fractionY: 0.1)
+      drag.updateHorizontal(fractionX: indented ? 0.9 : 0.1)
+      TabDropResolver.dropOnList(drag, actions: actions)
+    }
     let rows: [(String, () -> Void)] = [
       ("⇧→ a subpage, its trip forgotten (a relaunch), then ⇧←", {
         let p = t("p"); t("c1", p); let c2 = t("c2", p); t("c3", p); t("x")
@@ -536,6 +543,29 @@ final class TabDragRulesTests: XCTestCase {
         drag.updateVertical(over: s2, fractionY: 0.1)
         drag.updateHorizontal(fractionX: 0.1)
         TabDropResolver.dropOnList(drag, actions: self.actions)
+      }),
+      ("a page dropped indented into the middle of a run", {
+        let a = t("a"); t("a1", a); let a2 = t("a2", a); let c = t("c")
+        drop(c, over: a2, indented: true)
+        XCTAssertEqual(self.ws.primaryTabs.map(\.title), ["a", "a1", "c", "a2"], "where it showed")
+        XCTAssertTrue(c.parent === a)
+      }),
+      ("a subpage dragged indented above its first sibling", {
+        let p = t("p"); let p1 = t("p1", p); let p2 = t("p2", p); t("q")
+        drop(p2, over: p1, indented: true)
+        XCTAssertEqual(self.ws.primaryTabs.map(\.title), ["p", "p2", "p1", "q"], "the subpages reordered")
+      }),
+      ("a Main page dropped above a Side page, a Main page's run around it in the list", {
+        let a = t("a"); let s1 = t("s1"); t("a1", a); let x = t("x")
+        s1.displayInSideView = true
+        drop(x, over: s1, indented: false)
+        XCTAssertEqual(self.ws.secondaryTabs.map(\.title), ["x", "s1"], "where it showed")
+      }),
+      ("a Side page dropped above a Main page, a Side page's run around it in the list", {
+        let s0 = t("s"); let r = t("r"); t("s1", s0); t("r1", r); let x = t("x")
+        for page in [s0, x] + s0.childTabs { page.displayInSideView = true }
+        drop(x, over: r, indented: false)
+        XCTAssertEqual(self.ws.primaryTabs.map(\.title), ["x", "r", "r1"], "where it showed, r's subpage still after it")
       }),
       ("a subpage dragged to Side and back, no trip either way", {
         let p = t("p"); t("c1", p); let c2 = t("c2", p); t("c3", p); t("x")
