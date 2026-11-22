@@ -172,8 +172,8 @@ struct TourStepDots: View {
   var body: some View {
     let style = HintLook.dotStyle
     // The dot's size, the current one's width, and the gap between them.
-    let dot: CGFloat = style == .small ? 5 : style == .two ? 5 : 6
-    let pill: CGFloat = style == .small ? 14 : style == .two ? 16 : 18
+    let dot: CGFloat = style == .small ? 6 : style == .two ? 5 : 6
+    let pill: CGFloat = style == .small ? 18 : style == .two ? 16 : 18
     HStack(spacing: style == .now ? 5 : 6) {
       if style == .count {
         // One bar in the step's colour, and the count in words.

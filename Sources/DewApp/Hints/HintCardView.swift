@@ -716,7 +716,7 @@ private struct HintButtonBody: View {
   @State private var hovering = false
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
     configuration.label
       .font(.system(size: 13, weight: .semibold))
       .foregroundStyle(style.label)
@@ -755,7 +755,7 @@ private struct HintLinkBody: View {
   @State private var hovering = false
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
     configuration.label
       .font(.system(size: size, weight: weight))
       .foregroundStyle(colour)

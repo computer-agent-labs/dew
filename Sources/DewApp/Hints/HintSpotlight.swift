@@ -344,7 +344,9 @@ struct HandCircle {
       let across = pow(min(w / max(rx, 1), 0.97), roundness)
       // (No taller than half the control's height again: round the applets' box, pressed narrower by the window's edge,
       // it reached up over the window's buttons. A corner may touch the line then; a hand's oval does that too.)
-      ry = min(max(h / pow(max(0.05, 0.94 - across), 1 / roundness), h + 6), h + max(10, h * 0.5))
+      // (And no more than 8 pt over a row: round Dew Agent's "Set up my browser" it cut through the "Examples" heading
+      // above, 2026-11-22.)
+      ry = min(max(h / pow(max(0.05, 0.94 - across), 1 / roundness), h + 6), h + 8)
     }
     // And inside it top to bottom (round the top bar's search and Dew Agent buttons the ring ran
     // off the window's top edge): a side that would run off it comes in, the middle moves down or up by half as much, and
