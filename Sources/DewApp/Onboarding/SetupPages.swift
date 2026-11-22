@@ -87,7 +87,7 @@ private struct ImportPickColumn: View {
   var body: some View {
     let sources = system.sources
     let picked = system.selectedBrowser
-    SetupColumn(header: header, title: "Bring it all over", subtitle: "Tabs, passwords and history, as you had them.",
+    SetupColumn(header: header, title: "Bring it all over", subtitle: "",
                 primary: SetupPrimaryButton(title: picked.map { "Continue with \($0.displayName)" } ?? "Continue") {
                   if picked == nil { system.startFresh() } else { Task { await system.showWhatComesOver() } }
                 },
@@ -183,7 +183,7 @@ private struct ImportWhatColumn: View {
   var body: some View {
     let rows = system.importRows
     SetupColumn(header: header, title: done ? "All moved in" : "What comes over",
-                subtitle: done ? "Right where you had it." : "Untick anything you’d rather leave in \(sourceName).",
+                subtitle: "",
                 primary: primary) {
       VStack(alignment: .leading, spacing: 14) {
         profiles
@@ -239,7 +239,7 @@ private struct ImportWhatColumn: View {
           Text(verbatim: profile.name).font(.system(size: 12.5, weight: .semibold))
           if on {
             Image(systemName: "arrow.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.tertiary)
-            (destination.map { Text(verbatim: $0) } ?? Text("Its own profile")).font(.system(size: 12.5)).foregroundStyle(.secondary)
+            (destination.map { Text(verbatim: $0) } ?? Text("New profile")).font(.system(size: 12.5)).foregroundStyle(.secondary)
           }
         }
         .lineLimit(1)
@@ -369,7 +369,7 @@ private struct ImportWhatColumn: View {
           .e2eFrame("setup.importWaiting")
       } else if flow.access == .waitingForFullDiskAccess {
         SetupPromptCallout(icon: "lock.shield.fill", title: "Waiting for Full Disk Access",
-                           detail: "Drag Dew into the list that opened, then turn it on",
+                           detail: "Drag Dew into the list that opened, then turn it on.",
                            actions: waitActions(flow, settings: .fullDiskAccess))
           .e2eFrame("setup.importWaiting")
       } else if done {
@@ -379,15 +379,15 @@ private struct ImportWhatColumn: View {
         switch prompt {
         case .keychain:
           SetupPromptCallout(icon: "key.fill", title: "Your Mac will ask for your password",
-                             detail: "The one you unlock it with. Then click **Allow**")
+                             detail: "The one you unlock it with. Then click **Allow**.")
             .e2eFrame("setup.importHeadsUp")
         case .browserData:
           SetupPromptCallout(icon: "lock.fill", title: "Let Dew read \(browser.displayName)’s data",
-                             detail: "Choose **Authorize** in the window that opens")
+                             detail: "Click **Authorize** in the window that opens.")
             .e2eFrame("setup.importHeadsUp")
         case .fullDiskAccess:
           SetupPromptCallout(icon: "lock.shield.fill", title: "Let Dew read \(browser.displayName)",
-                             detail: "Choose **Authorize** in the window that opens")
+                             detail: "Click **Authorize** in the window that opens.")
             .e2eFrame("setup.importHeadsUp")
         }
       }
@@ -427,7 +427,7 @@ private struct PickAppsColumn: View {
   var body: some View {
     // The picks not yet in the sidebar: back on this page (or after a relaunch), the ones already added aren't counted.
     let adding = system.newPickCount
-    SetupColumn(header: header, title: "Pick your apps", subtitle: "One click away, at the top of your sidebar.",
+    SetupColumn(header: header, title: "Pick your apps", subtitle: "",
                 primary: SetupPrimaryButton(title: adding == 0 ? "Continue" : "Add \(adding) app\(adding == 1 ? "" : "s")") {
                   Task { await system.model.next() }
                 },
@@ -446,7 +446,7 @@ private struct PickAppsColumn: View {
     let picked = system.pickedApps.count
     let left = system.appletPlaces - picked
     let places = system.appletPlaces
-    if picked == 0 { return places == 0 ? "Your applets are full" : "Room for \(places) app\(places == 1 ? "" : "s")" }
+    if picked == 0 { return places == 0 ? "No app slots left" : "Pick up to \(places) app\(places == 1 ? "" : "s")" }
     return left > 0 ? "\(picked) picked · room for \(left) more" : "\(picked) picked · that’s all of them"
   }
 
@@ -483,7 +483,7 @@ private struct LookColumn: View {
   let header: SetupStepHeader
 
   var body: some View {
-    SetupColumn(header: header, title: "Pick your look", subtitle: "Change it any time in Settings.",
+    SetupColumn(header: header, title: "Pick your look", subtitle: "",
                 primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
       VStack(spacing: 10) {
         HStack(spacing: 10) {
@@ -539,7 +539,7 @@ private struct LookColumn: View {
             Text(ColorSchemeSetting.custom.title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.primary)
             if on { SetupRadio(on: true, size: 16) }
           }
-          Text(on ? "Your colours. Click to change them" : "Your own colours and light")
+          Text(on ? "Your colors. Click to edit" : "Custom colors, light or dark")
             .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         Spacer(minLength: 0)
@@ -609,7 +609,7 @@ private struct AppIconColumn: View {
   @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
-    SetupColumn(header: header, title: "Pick your icon", subtitle: "How Dew looks in your Dock. Change it any time in Settings.",
+    SetupColumn(header: header, title: "Pick your icon", subtitle: "",
                 primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
       LazyVGrid(columns: Array(repeating: GridItem(.fixed(96), spacing: 11), count: 3), alignment: .leading, spacing: 11) {
         ForEach(AppIconController.Choice.allCases, id: \.self) { tile($0) }
@@ -650,7 +650,7 @@ private struct DefaultBrowserColumn: View {
   var body: some View {
     let already = system.dewIsDefault
     SetupColumn(header: header, title: "Make it the default",
-                subtitle: already ? "Dew opens your links already." : "Links from Mail and Slack open in Dew.",
+                subtitle: already ? "Dew is already your default." : "Links from Mail, Slack, and other apps will open in Dew.",
                 primary: SetupPrimaryButton(title: already ? "Continue" : system.askingForDefault ? "Waiting for your Mac…" : "Make Dew my default") {
                   Task { await system.model.next() }
                 },
@@ -686,10 +686,10 @@ private struct DefaultBrowserColumn: View {
         // 15 pt above the button, as on the import's step.
         if system.defaultDeclined && !already {
           SetupPromptCallout(icon: "exclamationmark", title: "Dew isn’t your default yet",
-                             detail: "Try again, or pick it later in System Settings › Desktop & Dock")
+                             detail: "Try again, or pick it later in System Settings › Desktop & Dock.")
             .padding(.bottom, 5)
         } else if !already {
-          SetupPromptCallout(icon: "cursorarrow", title: "Your Mac will ask you to confirm", detail: "Then click **Use “Dew”**")
+          SetupPromptCallout(icon: "cursorarrow", title: "Your Mac will ask you to confirm", detail: "Then click **Use “Dew”**.")
             .padding(.bottom, 5)
         }
       }
@@ -717,7 +717,7 @@ private struct WelcomeColumn: View {
         .overlay(alignment: .topTrailing) { SignInSpark(size: 50) }
         .padding(.top, 40)
         .e2eFrame("setup.welcomeTitle")
-      Text("Welcome home. Here’s your member card.").font(.system(size: 13.5)).foregroundStyle(.secondary).padding(.top, 14)
+      Text("Welcome home.").font(.system(size: 13.5)).foregroundStyle(.secondary).padding(.top, 14)
       Spacer()
       if system.offersKeepInDock {
         Button { system.keepInDock.toggle() } label: {

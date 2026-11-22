@@ -270,10 +270,10 @@ extension DewAccountSuites {
         ctx.expect(SetupRowDetail.fits(group.detail), "\"\(group.detail)\" fits its row")
       }
       // And every row's line, at its size: none is cut (a long browser name says "imported" instead).
-      for line in ["Blocks ads and trackers", "Shows ads"] {
+      for line in ["Blocks ads and trackers", "Shows ads", "On · tune each in Settings", "Off across Dew", "Ask questions or run tasks"] {
         ctx.expect(SetupRowDetail.fits(line), "\"\(line)\" fits its row")
       }
-      for line in ["Dew Keychain, synced", "Not filled in", "Dew Keychain · 214 from Arc", "Dew Keychain · 2,145 imported"] {
+      for line in ["Dew Keychain, synced", "Dew autofill off", "Dew Keychain · 214 from Arc", "Dew Keychain · 2,145 imported"] {
         ctx.expect(SetupRowDetail.fits(line, chevron: true), "\"\(line)\" fits the passwords row")
       }
       ctx.expect(!SetupRowDetail.fits("Dew Keychain · 2,145 from ChatGPT Atlas", chevron: true),

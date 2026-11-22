@@ -147,7 +147,7 @@ public enum HintCatalogue {
       trigger: .count(.cameBackToDew, atLeast: 1, within: .seconds(60)),
       mastery: [.searchedFromAnyApp], command: .searchFromAnyApp, byUse: 30 * 60,
       copy: HintCopy(icon: "magnifyingglass", title: "Stay where you are",
-                     body: "Press {keys} in any app and Lazy Search comes to you.")),
+                     body: "Use Lazy Search without leaving your current app. Press {keys} from anywhere.")),
     // A third workspace made, or gone to: every workspace and its pages in one sheet. It points at the All workspaces
     // button. Crucial: by three hours of use, for someone with three or more.
     HintDefinition(
@@ -157,15 +157,15 @@ public enum HintCatalogue {
       netNeeds: .stat(.workspaces, atLeast: 3),
       copy: HintCopy(icon: "rectangle.3.group.fill", title: "The bird's-eye view",
                      body: "See every workspace and its pages at once: {keys}.",
-                     bodyWithoutKey: "Click All workspaces to see every workspace and its pages.")),
+                     bodyWithoutKey: "See every workspace and its pages at once: click All workspaces.")),
     // A page they keep coming back to (`HintSignal.keptPageRevisited`). Crucial: by an hour of use.
     HintDefinition(
       id: .lock, priority: 4, style: .card, anchor: .activePageRow, on: [.keptPageRevisited],
       trigger: .count(.keptPageRevisited, atLeast: 1, within: .session),
       mastery: [.pageLocked], command: .lockMainPage, byUse: 3600, netNeeds: .stat(.pagesInWorkspace, atLeast: 3),
       copy: HintCopy(icon: "lock.fill", title: "My precious 💍",
-                     body: "Lock this page with {keys}. It stays open, even when you Clear.",
-                     bodyWithoutKey: "Lock this page and it stays open, even when you Clear.")),
+                     body: "Keep this page open, even when you Clear. Press {keys} to lock it.",
+                     bodyWithoutKey: "Lock this page to keep it open, even when you Clear.")),
     // The page list no longer fits the sidebar: a folder when a site has three loose pages or more, then the broom,
     // then Clear.
     HintDefinition(
@@ -173,34 +173,34 @@ public enum HintCatalogue {
       trigger: .all([.stat(.pageListOverflows, atLeast: 1), .stat(.pagesOfOneSite, atLeast: 3)]),
       mastery: [.folderMade],
       copy: HintCopy(icon: "folder.fill", title: "Keep them together",
-                     body: "One folder for this site's pages: right-click one, pick Turn into Folder, drag the rest in.")),
+                     body: "Group a site's pages in a folder. Right-click one, pick Turn into Folder, and drag the rest in.")),
     // Tidy asks Dew (it sends the pages' titles and addresses): the hint says so, and never starts it.
     HintDefinition(
       id: .tidy, priority: 3, style: .card, anchor: .tidyBroom, on: [.pageOpened],
       trigger: .all([.stat(.pageListOverflows, atLeast: 1), .flag(.dewAgentOn)]),
       mastery: [.tidyUsed, .workspaceCleared],
       copy: HintCopy(icon: "sparkles", title: "A little breathing room",
-                     body: "The broom asks Dew to sort your pages into groups. One undo puts them back.")),
+                     body: "Let Dew Agent sort your pages into groups with the broom. One undo puts everything back.")),
     // Crucial: by two hours of use, in a workspace with enough pages for it to mean something.
     HintDefinition(
       id: .clear, priority: 2, style: .card, anchor: .clearButton, on: [.pageOpened],
       trigger: .stat(.pageListOverflows, atLeast: 1),
       mastery: [.workspaceCleared], byUse: 2 * 3600, netNeeds: .stat(.unlockedPagesInWorkspace, atLeast: 6),
       copy: HintCopy(icon: "tornado", title: "Clean slate",
-                     body: "Clear closes pages in this workspace and keeps locked pages. You can undo it.")),
+                     body: "Clear closes pages in this workspace, keeping locked ones safe. You can undo it.")),
     // The third link opened as a page of its own in one sitting.
     HintDefinition(
       id: .peek, priority: 3, style: .compact, on: [.linkOpenedPage],
       trigger: .count(.linkOpenedPage, atLeast: 3, within: .session),
       mastery: [.peekOpened],
       copy: HintCopy(icon: "eye.fill", title: "Just a peek",
-                     body: "⌘⌥-click a link to peek at it without leaving this page.")),
+                     body: "Preview a link without leaving your page: ⌘⌥-click it.")),
     // A video with sound just began: not held back by it (it's a toast, never over the page).
     HintDefinition(
       id: .popOut, priority: 3, style: .compact, on: [.videoStarted],
       trigger: .count(.videoStarted, atLeast: 1, within: .session),
       masteryCommands: [.toggleMainPagePopOut, .toggleSidePagePopOut], command: .toggleMainPagePopOut, ignores: [.media],
-      copy: HintCopy(icon: "pip.fill", title: "Pocket-sized", body: "This video can float while you work: {keys}.")),
+      copy: HintCopy(icon: "pip.fill", title: "Pocket-sized", body: "Keep watching while you work. Pop this page into a mini-window: {keys}.")),
     // A page carried to another workspace by hand: a rule can do that.
     HintDefinition(
       id: .sendHome, priority: 2, style: .compact, on: [.pageMovedToWorkspace],
@@ -213,55 +213,55 @@ public enum HintCatalogue {
       id: .history, priority: 2, style: .compact, on: [.lookedLost],
       trigger: .count(.lookedLost, atLeast: 1, within: .session),
       masteryCommands: [.lazySearchHistory], command: .lazySearchHistory,
-      copy: HintCopy(icon: "clock.arrow.circlepath", title: "Time machine", body: "Everything you've opened, by day: {keys}.")),
+      copy: HintCopy(icon: "clock.arrow.circlepath", title: "Time machine", body: "Find any page you've opened, by day: {keys}.")),
     HintDefinition(
       id: .boomerang, priority: 2, style: .compact, on: [.flipBetweenTwoPages],
       trigger: .count(.flipBetweenTwoPages, atLeast: 1, within: .seconds(120)),
       masteryCommands: [.previousLastAccessedPage], masteryCount: 2, command: .previousLastAccessedPage,
-      copy: HintCopy(icon: "arrow.uturn.backward", title: "Boomerang", body: "Back to the page you just left: {keys}.")),
+      copy: HintCopy(icon: "arrow.uturn.backward", title: "Boomerang", body: "Jump back to the page you just left: {keys}.")),
     // The sidebar shown or hidden by hand.
     HintDefinition(
       id: .focus, priority: 1, style: .compact, onCommands: [.toggleLeftPanel],
       masteryCommands: [.focusMode], command: .focusMode,
-      copy: HintCopy(icon: "rectangle.inset.filled", title: "Just the page", body: "Nothing but the page: {keys}.")),
+      copy: HintCopy(icon: "rectangle.inset.filled", title: "Just the page", body: "Hide the sidebar and top bar: {keys}.")),
     HintDefinition(
       id: .cheatSheet, priority: 1, style: .compact, on: [.commandByKey],
       trigger: .stat(.distinctKeyCommands, atLeast: 6),
       mastery: [.cheatSheetOpened], command: .toggleCheatSheet,
-      copy: HintCopy(icon: "command.circle.fill", title: "Run even faster", body: "Every shortcut, in one place: {keys}.")),
+      copy: HintCopy(icon: "command.circle.fill", title: "Run even faster", body: "See every shortcut in one place: {keys}.")),
     // MARK: The tour's steps again (only for someone who didn't take the tour to its end)
     HintDefinition(
       id: .doneKey, priority: 3, style: .compact, on: [.doneByPointer],
       trigger: .count(.doneByPointer, atLeast: 3, within: .session),
       mastery: [.doneByKey], masteryCount: 2, command: .doneMainPage, repeatsTour: true,
-      copy: HintCopy(icon: "checkmark", title: "Like a to-do list", body: "Mark pages as done faster: {keys}.")),
+      copy: HintCopy(icon: "checkmark", title: "Like a to-do list", body: "Mark pages as done from your keyboard: {keys}.")),
     HintDefinition(
       id: .findPage, priority: 3, style: .card, anchor: .lazySearchButton, on: [.switchByPointer],
       trigger: .all([.count(.switchByPointer, atLeast: 5, within: .seconds(180)), .stat(.pagesInWorkspace, atLeast: 12)]),
       mastery: [.foundPageInLazySearch], masteryCount: 2, command: .lazySearch, repeatsTour: true,
-      copy: HintCopy(icon: "magnifyingglass", title: "Stay Lazy", body: "Press {keys} and type a page's name to jump right to it.",
-                     bodyWithoutKey: "Click Lazy Search and type a page's name to jump right to it.")),
+      copy: HintCopy(icon: "magnifyingglass", title: "Stay Lazy", body: "Jump straight to any open page by name. Press {keys} and start typing.",
+                     bodyWithoutKey: "Jump straight to any open page by name. Click Lazy Search and start typing.")),
     HintDefinition(
       id: .workspace, priority: 2, style: .card, anchor: .workspaceRow, on: [.pageOpened],
       trigger: .all([.stat(.pagesInWorkspace, atLeast: 20), .statAtMost(.workspaces, 1)]),
       mastery: [.workspaceCreated, .workspaceSwitched], command: .createWorkspace, repeatsTour: true,
       copy: HintCopy(icon: "rectangle.3.group", title: "Room for another project",
-                     body: "Give each project its own workspace with {keys}. Its pages stay with it.",
-                     bodyWithoutKey: "Give each project its own workspace. Its pages stay with it.")),
+                     body: "Keep each project's pages separate in its own workspace. Press {keys} to start one.",
+                     bodyWithoutKey: "Keep each project's pages separate in its own workspace.")),
     HintDefinition(
       id: .split, priority: 1, style: .card, anchor: .activePageRow, on: [.flipBetweenTwoPages],
       trigger: .all([.count(.flipBetweenTwoPages, atLeast: 1, within: .seconds(120)), .stat(.windowWidth, atLeast: 1000)]),
       mastery: [.sideOpened], command: .sendToSideView, repeatsTour: true,
       copy: HintCopy(icon: "rectangle.righthalf.inset.filled", title: "Two things at once",
-                     body: "See both pages at once: press {keys}, or drag this one to the right side.",
-                     bodyWithoutKey: "See both pages at once: drag this one to the right side.")),
+                     body: "See both pages side by side: press {keys}, or drag this one to the right side.",
+                     bodyWithoutKey: "See both pages side by side: drag this one to the right side.")),
     // MARK: Per command (offered by `HintEvent.shortcutChance`, never by a signal)
     HintDefinition(
       id: .shortcut, priority: 1, style: .compact, showsWhenReduced: false,
       copy: HintCopy(icon: "keyboard.fill", title: "Next time, the shortcut!", body: "{keys}")),
     HintDefinition(
       id: .dewWay, priority: 1, style: .compact, showsWhenReduced: false,
-      copy: HintCopy(icon: "keyboard.fill", title: "Next time, the Dew way!", body: "Hit {keys}")),
+      copy: HintCopy(icon: "keyboard.fill", title: "Next time, the Dew way!", body: "Try {keys}")),
   ]
 
   public static func definition(_ id: HintID, in catalogue: [HintDefinition] = all) -> HintDefinition? {
@@ -378,10 +378,10 @@ public enum TourScript {
 
   static func sidebarPartList(locked: Bool) -> [(String, String, HintAnchorID)] {
     let all: [(String, String, HintAnchorID)] = [
-      ("Locked pages", "Drag a page here to lock it. Clear never closes a locked page.", .sidebarLocked),
+      ("Locked pages", "Keep key pages open, even when you Clear. Drag a page here to lock it.", .sidebarLocked),
       // (Its ✓ is taught on the practice page's row, in Done: the area this card rings is empty.)
-      ("Pages", "Switch between your open pages here.", .sidebarPages),
-      ("Side", "Drop a page here to see it next to the one you're on.", .sidebarSide),
+      ("Pages", "Your open pages live here like a to-do list. Each page stays here until you're done with it.", .sidebarPages),
+      ("Side", "Open a second page next to the one you're on. Drop any page here.", .sidebarSide),
     ]
     return all.filter { locked || $0.2 != .sidebarLocked }
   }
@@ -394,21 +394,20 @@ public enum TourScript {
       return TourCopy(subtitle: "", title: "A place for everything", body: body, bodyWithoutKey: body,
                       command: nil, anchor: .sidebarParts)
     case .lazySearch:
-      let what = "One box finds any page, site or command."
+      let what = "Jump to any page, site, or command in one place."
       return TourCopy(subtitle: "", title: "Lazy Search",
-                      body: "\(what) Press {keys}, type “page two” and pick it.",
-                      bodyWithoutKey: "\(what) Click Lazy Search, type “page two” and pick it.",
+                      body: "\(what) Press {keys}, type “page two”, and pick it.",
+                      bodyWithoutKey: "\(what) Click Lazy Search, type “page two”, and pick it.",
                       inLazySearch: "Type “page two” and pick it", command: .lazySearch, anchor: .lazySearchButton)
     case .done:
-      // (Pages: mark them as done with the tick.)
-      let what = "Mark a page as done when you're finished, and it leaves your list."
+      let what = "When you finish a page, mark it as done to take it off your list."
       return TourCopy(subtitle: "", title: "Done",
                       body: "\(what) Press {keys}, or click its {done}.", bodyWithoutKey: "\(what) Click its {done}.",
                       command: .doneMainPage, anchor: .practiceDoneButton)
     case .workspaceRow:
       let body = cohort == .imported
-        ? "Your spaces came over as workspaces, one per project. Hover or click the name to see them all. Click a {more} to edit one."
-        : "Give each project its own workspace. Hover or click the name to see them all. Click a {more} to edit one."
+        ? "Your spaces came over as workspaces, one per project. Hover or click the name to see them all. Click {more} on one to edit it."
+        : "Give each project its own workspace. Hover or click the name to see them all. Click {more} on one to edit it."
       return TourCopy(subtitle: "", title: "Workspaces", body: body, bodyWithoutKey: body,
                       command: nil, anchor: .workspaceRow)
     case .workspaces:
@@ -455,7 +454,7 @@ public enum TourScript {
       return TourCopy(subtitle: "", title: "Ask Dew",
                       body: "\(what) Press {keys} to open it.",
                       bodyWithoutKey: "\(what) Click Dew Agent up here.",
-                      bodyWithoutControl: "\(what) Type “Ask Dew” in Lazy Search.",
+                      bodyWithoutControl: "\(what) Open Lazy Search and type “Ask Dew”.",
                       command: .toggleAssistant, anchor: .dewAgentButton)
     case .dewAgentSetup:
       // Their pages and bookmarks, sorted by Dew Agent, by their live counts; what it reads, said before it starts: it
@@ -471,8 +470,8 @@ public enum TourScript {
     case .finale:
       // What stays with them: tips that come when they fit, and asking. (Where Ask Dew is off: Lazy Search.)
       let body = dewAgent
-        ? "The Playground goes away now. Dew will show you new tricks as you go. Stuck? Ask Dew."
-        : "The Playground goes away now. Dew will show you new tricks as you go. Lazy Search has every command."
+        ? "The Playground closes now. Dew will share new tips as you go. Ask Dew any time."
+        : "The Playground closes now. Dew will share new tips as you go. Lazy Search has every command."
       return TourCopy(subtitle: "", title: "You're all set!", body: body, bodyWithoutKey: body)
     }
   }

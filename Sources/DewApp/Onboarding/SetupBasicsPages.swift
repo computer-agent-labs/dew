@@ -21,7 +21,7 @@ struct SearchColumn: View {
 
   var body: some View {
     let settings = system.settings
-    SetupColumn(header: header, title: "Search your way", subtitle: "What you type in Lazy Search goes here.",
+    SetupColumn(header: header, title: "Search your way", subtitle: "",
                 primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
       LazyVGrid(columns: Array(repeating: GridItem(.fixed(SetupWideTile.width), spacing: SetupWideTile.spacing), count: 2),
                 spacing: SetupWideTile.spacing) {
@@ -44,17 +44,17 @@ struct AIColumn: View {
 
   /// What each of Settings › AI's groups does, in a line.
   static let groups: [(symbol: String, title: String, detail: String)] = [
-    ("bubble.left.and.text.bubble.right", "Dew Agent", "Chat about a page or selection"),
+    ("bubble.left.and.text.bubble.right", "Dew Agent", "Ask questions or run tasks"),
     ("text.magnifyingglass", "Reading", "Previews, summaries, rewording"),
     ("folder", "Organizing", "Names and tidies your pages"),
   ]
 
   var body: some View {
     let on = system.aiOn
-    SetupColumn(header: header, title: "AI, your call", subtitle: "Each feature has its own switch in Settings.",
+    SetupColumn(header: header, title: "AI, your call", subtitle: "",
                 primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
       VStack(alignment: .leading, spacing: 0) {
-        SetupSettingRow(id: "setup.basics.ai", title: "AI features", detail: on ? "On" : "Off", toggle: on,
+        SetupSettingRow(id: "setup.basics.ai", title: "AI features", detail: on ? "On · tune each in Settings" : "Off across Dew", toggle: on,
                         action: { system.setAI(!on) }) {
           Image(systemName: "sparkles").font(.system(size: 17, weight: .medium))
             .foregroundStyle(on ? SetupColors.grape : .secondary)
@@ -135,7 +135,7 @@ struct BrowsingColumn: View {
   let header: SetupStepHeader
 
   var body: some View {
-    SetupColumn(header: header, title: "Browse in peace", subtitle: "Good to go as is. Change them in Settings.",
+    SetupColumn(header: header, title: "Browse in peace", subtitle: "",
                 primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
       VStack(alignment: .leading, spacing: 0) {
         adBlocker
@@ -235,8 +235,8 @@ private struct SetupPasswordsRow: View {
         return SetupRowDetail.fits(from, chevron: true) ? from : "Dew Keychain · \(imported.count) imported"
       }
       return "Dew Keychain, synced"
-    case ExtensionDefaults.off: return "Not filled in"
-    default: return name ?? "An extension"
+    case ExtensionDefaults.off: return "Dew autofill off"
+    default: return name ?? "Extension"
     }
   }
 }

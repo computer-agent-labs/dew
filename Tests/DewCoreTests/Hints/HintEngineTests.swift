@@ -1181,7 +1181,7 @@ final class HintEngineTests: XCTestCase {
         }
       }
     }
-    XCTAssertTrue(TourScript.copy(.finale, cohort: .fresh).body.hasSuffix("Stuck? Ask Dew."))
+    XCTAssertTrue(TourScript.copy(.finale, cohort: .fresh).body.hasSuffix("Ask Dew any time."))
     // What Dew Agent is for, said on its card (2026-11-17): how to do something, a change, a task.
     for word in ["how", "change", "done for you"] { XCTAssertTrue(TourScript.copy(.askDew, cohort: .fresh).body.contains(word), word) }
     // With the workspace row the Workspaces step is two cards: open the row, then move between them.
