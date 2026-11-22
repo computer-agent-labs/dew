@@ -193,11 +193,13 @@ enum HintCardLayout {
     let onPage = keepsToPage && area.width >= body.width && area.height >= body.height
     let inside = onPage ? area : b
     // Beside it with a shorter bridge before above or below it (a window at its smallest, where the vertical fallback
-    // would lay the 340 pt card over its control).
+    // would lay the 340 pt card over its control): 24 pt, the Workspaces card's, which still has
+    // room for the marker's arrowhead outside the card.
     func sideFits(_ gap: CGFloat) -> Bool {
       max(target.maxX + gap, onPage ? page.minX + gap : b.minX) + body.width <= b.maxX || target.minX - gap - body.width >= b.minX
     }
-    if prefers != .below, !sideFits(gap), sideFits(m.plainGap) { gap = m.plainGap }
+    let shortBridge: CGFloat = 24
+    if prefers != .below, gap > shortBridge, !sideFits(gap), sideFits(shortBridge) { gap = shortBridge }
     let trailingX = max(target.maxX + gap, onPage ? page.minX + gap : b.minX)
     let fitsTrailing = trailingX + body.width <= b.maxX
     let fitsLeading = target.minX - gap - body.width >= b.minX
