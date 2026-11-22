@@ -331,7 +331,9 @@ struct HandCircle {
     let (w, h) = (rect.width / 2, rect.height / 2)
     let wide = rect.width > rect.height * 2.2
     roundness = wide ? 2.6 : 2
-    var rx = wide ? w + max(10, rect.width * 0.08) : w + max(8, rect.width * 0.3)
+    // (A small control's ring hugs it: round Dew Agent's ✦ in the top bar a wider one cut the icon beside it, design round
+    // 5, 2026-11-22.)
+    var rx = wide ? w + max(10, rect.width * 0.08) : w + max(6, rect.width * 0.2)
     // Inside `bounds`: a side that would run off it comes in, and the middle moves over by half as much.
     let margin = 3 + Self.width / 2 + rx * Self.egg
     var midX = rect.midX
@@ -339,7 +341,7 @@ struct HandCircle {
     if overLeft > 0 { rx -= overLeft / 2; midX += overLeft / 2 }
     if overRight > 0 { rx -= overRight / 2; midX -= overRight / 2 }
     // Tall enough that the control's corners stay inside (with a little to spare), for the width it has.
-    var ry = h + max(8, rect.height * 0.3)
+    var ry = wide ? h + max(8, rect.height * 0.3) : h + max(6, rect.height * 0.2)
     if wide {
       let across = pow(min(w / max(rx, 1), 0.97), roundness)
       // (No taller than half the control's height again: round the applets' box, pressed narrower by the window's edge,
