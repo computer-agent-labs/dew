@@ -83,40 +83,33 @@ public enum TabRemovalUseCase {
     }.sorted { $0.0 < $1.0 }.map { $0.1 }
   }
 
-  /// Where an undone removal re-inserts the tab, computed at undo time.
-  public static func undoRestoreIndex(for tab: BrowserTab, in workspace: Workspace, removedIndex: Int, parentDeltaIndex: Int?) -> Int {
-    var newIndex: Int
-    if let parent = tab.parent, let parentDeltaIndex, let parentIndex = workspace.tabsArray.firstIndex(of: parent) {
-      let survivors = parent.childTabs.filter { !$0.liveState.pendingDeletion }.count
-      newIndex = parentIndex + min(survivors + 1, parentDeltaIndex)
-    } else {
-      newIndex = removedIndex
-    }
-    return min(max(0, newIndex), workspace.tabsArray.count)
-  }
-
-  /// Re-inserts the captured subtree (reversed, so order survives insertion at one index) and the tab. `removed` are the
-  /// children that went with the page (`BrowserActions.removingTab`: the unlocked ones of its pane): they are pages
-  /// again. The others were only detached (the other pane's, locked ones): they're re-attached while they are still
-  /// loose pages of this workspace; one marked as done, moved to another workspace or made another page's subpage since
-  /// stays where it is (an undo out of order, Reopen closed page, would take that later move back). Which is
-  /// which was read off the child ("in Side or locked: detached"), so a Side page's Side subpages came back still
+  /// Puts the page back where it was by its neighbours (`Workspace.put`), then the captured subtree right after it, in
+  /// order. `removed` are the children that went with the page (`BrowserActions.removingTab`: the unlocked ones of its
+  /// pane): they are pages again. The others were only detached (the other pane's, locked ones): they're re-attached
+  /// while they are still loose pages of this workspace in the page's section with no subpages of their own, and the
+  /// page is a page of its own; one marked as done,
+  /// moved to another workspace or to the other section, made another page's subpage or given subpages since stays
+  /// where it is (an undo out of order, Reopen closed page, would take that later move back, or nest two levels). Which
+  /// is which was read off the child ("in Side or locked: detached"), so a Side page's Side subpages came back still
   /// pending deletion, in the list but with no browser to load.
   public static func restoreSubtree(_ children: [BrowserTab], removed: [BrowserTab], and tab: BrowserTab, in workspace: Workspace,
-                                    at newIndex: Int) {
-    for child in children.reversed() {
-      guard removed.contains(where: { $0 === child }) else {
-        guard !child.liveState.pendingDeletion, child.workspace === workspace, child.parent == nil else { continue }
-        workspace.removeFromTabs(child)
-        workspace.insertIntoTabs(child, at: newIndex)
-        child.parent = tab
+                                    at spot: PageSpot) {
+    tab.liveState.pendingDeletion = false
+    workspace.put(tab, at: spot)
+    var last = tab
+    for child in children {
+      if removed.contains(where: { $0 === child }) {
+        child.liveState.pendingDeletion = false
+        workspace.place(child, after: last)
+        last = child
         continue
       }
-      child.liveState.pendingDeletion = false
-      workspace.insertIntoTabs(child, at: newIndex)
+      guard !child.liveState.pendingDeletion, child.workspace === workspace, child.parent == nil,
+            tab.parent == nil, child.displayInSideView == tab.displayInSideView,
+            !child.childTabs.contains(where: { !$0.liveState.pendingDeletion }) else { continue }
+      workspace.attach(child, to: tab, after: last)
+      last = child
     }
-    tab.liveState.pendingDeletion = false
-    workspace.insertIntoTabs(tab, at: newIndex)
   }
 }
 

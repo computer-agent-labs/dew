@@ -11,7 +11,12 @@ extension UISuites {
 
     s.test("extensions: an update asking for new permissions turns the extension off in Dew's own UI — a toast, its tile says \"Needs your OK\", a click shows Dew's prompt with what it asks for, and Allow turns it on with no Chrome window; its own request to be removed is Dew's prompt too",
            timeout: 180, requires: shell) { ctx in
-      let (_, w) = try await ctx.shell()
+      let (d, w) = try await ctx.shell()
+      // A page of its own, shown: the popup steps open the extension's popup on the active page (`togglePopup` says "Open
+      // a page first" without one). Left to earlier tests, it failed whenever the run before it left no page open.
+      let page = try await ctx.workspace(d, "Extension permissions", tree: [("page", [])])
+      await d.e2eSelectTab(id: page["page"])
+      _ = try await ctx.readyBrowser(d, w, page["page"])
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let system = try ctx.unwrap(app.commandSystem, "command system")
       let extensions = try ctx.unwrap(system.extensions, "extensions system")

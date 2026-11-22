@@ -192,7 +192,15 @@ final class QuickSearchPanel {
 
   /// Shows the panel on the screen with the pointer, with a fresh bar. Keys typed right after ⌥⌘N go to its field: the
   /// bar is presented, laid out and focused before the panel shows, not on a later pass (the "ttp://" loss).
-  func show(app: AppState, system: CommandSystem) {
+  /// It shows only where `PanelKeyboard` lets it take the keyboard: `personAsked` for ⌥⌘N; the command bar's row runs
+  /// with Dew in front; an agent's `dew run` with Dew behind is refused.
+  func show(app: AppState, system: CommandSystem, personAsked: Bool) {
+    // A bar without the keyboard is no use (and it closes only as it loses the keyboard): it shows only to take it.
+    switch PanelKeyboard.decide(opener: nil, personAsked: personAsked) {
+    case .take: break
+    case .refuse: PanelKeyboard.refuse("Quick Search"); return
+    case .showWithout: return
+    }
     self.system = system
     session += 1
     barSize = nil
@@ -224,6 +232,7 @@ final class QuickSearchPanel {
     fit(barSize ?? CGSize(width: Self.barWidth, height: Self.fieldHeight), in: visible)
     hosting.layoutSubtreeIfNeeded()
     panel.orderFrontRegardless()
+    // Key: PanelKeyboard decided (above).
     panel.makeKey()
     if let field = CommandBarFieldRegistry.field, field.window === panel { field.takeKeyboardFocus() }
   }

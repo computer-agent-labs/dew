@@ -136,7 +136,8 @@ final class DewBatchTests: XCTestCase {
   }
 
   func testWhatNeedsThePersonStopsEvenWithKeepGoing() {
-    for code: Int32 in [4, 5, 7, 8, 10, 12, 14, 15] { XCTAssertTrue(DewBatch.stops(after: code, keepGoing: true), "exit \(code)") }
+    for code: Int32 in [4, 5, 7, 8, 10, 12, 14, 15, 18] { XCTAssertTrue(DewBatch.stops(after: code, keepGoing: true), "exit \(code)") }
+    XCTAssertFalse(DewBatch.stops(after: 17, keepGoing: true), "a menu refused: the agent can pick from it or run its command")
     XCTAssertFalse(DewBatch.exitsThatStop.contains(9), "no command gives 9")
     XCTAssertFalse(DewBatch.stops(after: 13, keepGoing: true), "nothing new picked isn't the person's answer")
     XCTAssertFalse(DewBatch.stops(after: 11, keepGoing: true), "Can't is the person's answer, given: what comes next is the agent's call")

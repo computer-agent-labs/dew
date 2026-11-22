@@ -20,7 +20,7 @@ import DewCore
 ///   from a fresh showing, one pass out (cards fill as they come) and one back (all filled), alternately from the first
 ///   and the last workspace; extras at 4,000 pt/s, starting 50 ms after the open, reversing early, and → / ← walked and
 ///   held. Recorded: the main thread's frame pacing (a display link, `E2EFrameTimer`), on-screen frames over a band at
-///   the cards' names (scored only where the captures are at least twice as frequent as the display's refresh), each
+///   the cards' names (scored only where 9 in 10 captures come less than a refresh apart: `seesEveryFrame`), each
 ///   card's time from entering the view to its first page row being in it (on the view, not a flag), cards built,
 ///   card bodies evaluated and hover changes; the sidebar's page list scrolled at the same pace is the reference.
 /// Rounds per case: `DEW_WSO_ROUNDS` (default 10). Run in front: `scripts/run-e2e.sh 'wso-speed'`.
@@ -485,14 +485,13 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
           let refresh = timer.refreshMs / 1000
           let moving = samples.filter { $0.time >= t0 && $0.time <= t0 + drove }
           if moving.count > 2 {
-            let spacing = (moving.last!.time - moving.first!.time) / Double(moving.count - 1)
             var changes: [TimeInterval] = []
             for (a, b) in zip(moving, moving.dropFirst()) where (E2EScreenSampler.changedFraction(a.thumb, b.thumb, threshold: 3) ?? 0) > 0 {
               changes.append(b.time)
             }
             let gaps = zip(changes, changes.dropFirst()).map { ($1 - $0) * 1000 }
             let slots = max(1, (moving.last!.time - moving.first!.time) / refresh)
-            motion.onScreen = (Double(changes.count) / slots, gaps.max() ?? 0, spacing <= refresh / 2)
+            motion.onScreen = (Double(changes.count) / slots, gaps.max() ?? 0, Self.seesEveryFrame(moving, refresh: refresh))
           }
           return motion
         }
@@ -512,7 +511,7 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
           ctx.metric("\(name).longest_frame_holds", samples: motions.map { Double($0.longestHolds) }, unit: "count")
           let valid = motions.compactMap { $0.onScreen }.filter { $0.valid }
           if valid.isEmpty {
-            ctx.log("\(name): on-screen frames below the rig's floor (captures not twice as frequent as the refresh)")
+            ctx.log("\(name): on-screen frames below the rig's floor (1 in 10 captures or more came a refresh or longer apart)")
           } else {
             ctx.metric("\(name).on_screen_new_frame_share", samples: valid.map { $0.share }, unit: "ratio")
             ctx.metric("\(name).on_screen_longest_gap_ms", samples: valid.map { $0.longestGap })
@@ -699,13 +698,12 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
             let refresh = timer.refreshMs / 1000
             let moving = samples.filter { $0.time >= t0 && $0.time <= t0 + drove }
             if moving.count > 2 {
-              let spacing = (moving.last!.time - moving.first!.time) / Double(moving.count - 1)
               var changes: [TimeInterval] = []
               for (a, b) in zip(moving, moving.dropFirst()) where (E2EScreenSampler.changedFraction(a.thumb, b.thumb, threshold: 3) ?? 0) > 0 {
                 changes.append(b.time)
               }
               let gaps = zip(changes, changes.dropFirst()).map { ($1 - $0) * 1000 }
-              motion.onScreen = (Double(changes.count) / max(1, (moving.last!.time - moving.first!.time) / refresh), gaps.max() ?? 0, spacing <= refresh / 2)
+              motion.onScreen = (Double(changes.count) / max(1, (moving.last!.time - moving.first!.time) / refresh), gaps.max() ?? 0, Self.seesEveryFrame(moving, refresh: refresh))
             }
             motions.append(motion)
           }
@@ -716,6 +714,14 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
         ctx.expect(failed.isEmpty, "every round measured", failed.prefix(12).joined(separator: " | "))
       }
     }
+  }
+
+  /// Whether captures this close together score the on-screen frames: every displayed frame must be seen by at least one
+  /// capture, so 9 in 10 of them come less than a refresh apart (the capture helper's two loops: about two a frame).
+  static func seesEveryFrame(_ samples: [E2EScreenSampler.Sample], refresh: TimeInterval) -> Bool {
+    let spacing = zip(samples.dropFirst(), samples).map { $0.time - $1.time }.sorted()
+    guard !spacing.isEmpty else { return false }
+    return spacing[min(spacing.count - 1, spacing.count * 9 / 10)] < refresh
   }
 
   /// 21 workspaces in `sizes` with `perf-rw-seed`'s rules (`RealWorldSuites.seedPages`): the last one incognito; in the

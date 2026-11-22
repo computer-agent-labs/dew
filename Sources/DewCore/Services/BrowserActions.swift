@@ -581,10 +581,9 @@ public final class BrowserActions {
         .first { $0.isFreshNewPage && $0.parent == nil && !$0.locked && (inSide || FolderLayout.folder(of: $0) == nil) }
       : (inSide ? workspace.secondaryTabs : workspace.primaryTabs).first(where: \.isFreshNewPage)
     if let existing, LockedSection.isEnabled {
-      let top = CreateTabUseCase.insertionIndex(for: existing, in: workspace, belowTab: nil, placement: .sectionTop)
-      if let index = workspace.tabs.firstIndex(of: existing), index != top, index + 1 != top {
-        workspace.insertIntoTabs(existing, at: top > index ? top - 1 : top)
-      }
+      // Right above the page at the section's top (left alone when it's there already).
+      let at = CreateTabUseCase.sectionTopIndex(inSide: inSide, in: workspace, excluding: { $0 === existing })
+      workspace.place(existing, after: workspace.tabs[min(at, workspace.tabs.count)...].first { $0 !== existing }, above: true)
     }
     let tab = existing ?? createTab(in: workspace, url: BrowserTab.newPageURL, switchToTab: false, displayInSideView: inSide, placement: .sectionTop)
     // A New Page taken again by ⌘T or the button has no way back from Quick: only Q's has (`openQuick` sets it after).
@@ -661,6 +660,8 @@ public final class BrowserActions {
     if userInitiated, !workspace.isPrivate { Analytics.capture(.pageClosed) }
     let primary = !tab.displayInSideView
     let children = TabRemovalUseCase.orderedChildren(of: tab, in: workspace)
+    // Where it was, by its neighbours, for its Undo (`PageSpot`).
+    let spot = PageSpot(of: tab, in: workspace)
 
     var removedChildren: [BrowserTab] = []
     for child in children {
@@ -679,8 +680,7 @@ public final class BrowserActions {
     if tab === (primary ? workspace.primaryTab : workspace.secondaryTab) {
       goToSubsequentTabAfterRemoving(tab, action: .remove)
     }
-    guard let index = workspace.tabsArray.firstIndex(of: tab) else { return false }
-    let parentDeltaIndex: Int? = tab.parent.flatMap { p in workspace.tabsArray.firstIndex(of: p).map { index - $0 } }
+    guard workspace.tabs.contains(where: { $0 === tab }) else { return false }
 
     tab.liveState.pendingDeletion = true
     workspace.selectionRemove(tab)
@@ -713,15 +713,17 @@ public final class BrowserActions {
         // into the archive, where nothing shows it and `goToTab` won't go.
         self.unarchiveWorkspace(workspace)
       }
-      // Its parent gone from this list since (marked as done, moved to another workspace), in the other section
-      // (a subpage sits in its parent's section) or a subpage itself now: it comes back as a page of its own, where it
-      // was, not as a subpage across two workspaces or sections, or two levels deep.
+      // Its parent gone from this list since (marked as done, moved to another workspace), in the other section (a
+      // subpage sits in its parent's section) or a subpage itself now: it comes back as a page of its own, right after
+      // that page's subpages (or where that page was), not as a subpage across two workspaces or sections, or two levels
+      // deep.
       if let parent = tab.parent, parent.liveState.pendingDeletion || parent.workspace !== workspace || parent.parent != nil
           || parent.displayInSideView != tab.displayInSideView {
         tab.parent = nil
       }
-      let newIndex = TabRemovalUseCase.undoRestoreIndex(for: tab, in: workspace, removedIndex: index, parentDeltaIndex: parentDeltaIndex)
-      TabRemovalUseCase.restoreSubtree(children, removed: removed, and: tab, in: workspace, at: newIndex)
+      // Back by its neighbours, not its old index: pages opened, moved or closed since without an Undo step of their
+      // own (⌘T, a link, Reopen closed page out of order) moved what that index points at.
+      TabRemovalUseCase.restoreSubtree(children, removed: removed, and: tab, in: workspace, at: spot)
       // (A detached subpage marked as done since stays done, and in Recent Pages.)
       self.noteReopened([tab] + children.filter { !$0.liveState.pendingDeletion })
       self.goToTab(tab)
@@ -888,19 +890,17 @@ public final class BrowserActions {
     workspace.insertIntoTabs(tab, at: i)
   }
 
-  public func moveTabUp(_ tab: BrowserTab, ignoreChildren: Bool = false) {
-    if !ignoreChildren, applyFolderMove(of: tab, up: true) { return }
-    guard let plan = MoveTabUseCase.planMoveUp(tab, ignoreChildren: ignoreChildren) else { return }
-    if let r = plan.reparent { r.tab.parent = r.newParent }
-    for m in plan.moves { moveTab(m.tab, to: m.toIndex) }
+  public func moveTabUp(_ tab: BrowserTab) {
+    if applyFolderMove(of: tab, up: true) { return }
+    guard let plan = MoveTabUseCase.planMoveUp(tab) else { return }
+    tab.workspace?.place(plan.tab, after: plan.anchor, above: plan.above)
     reorderForLockedList(tab, activelyFix: true)
   }
 
-  public func moveTabDown(_ tab: BrowserTab, ignoreChildren: Bool = false) {
-    if !ignoreChildren, applyFolderMove(of: tab, up: false) { return }
-    guard let plan = MoveTabUseCase.planMoveDown(tab, ignoreChildren: ignoreChildren) else { return }
-    if let r = plan.reparent { r.tab.parent = r.newParent }
-    for m in plan.moves { moveTab(m.tab, to: m.toIndex) }
+  public func moveTabDown(_ tab: BrowserTab) {
+    if applyFolderMove(of: tab, up: false) { return }
+    guard let plan = MoveTabUseCase.planMoveDown(tab) else { return }
+    tab.workspace?.place(plan.tab, after: plan.anchor, above: plan.above)
     reorderForLockedList(tab, activelyFix: true)
   }
 
@@ -968,7 +968,7 @@ public final class BrowserActions {
   /// moves and keeps its section, whatever `other`'s is.
   public func moveTab(_ tab: BrowserTab, relativeTo other: BrowserTab, isAbove: Bool = true, updateSection: Bool = true) {
     guard tab !== other, let workspace = tab.workspace else { return }
-    guard let moves = MoveTabUseCase.plan(moving: tab, relativeTo: other, isAbove: isAbove, in: workspace) else { return }
+    guard let plan = MoveTabUseCase.plan(moving: tab, relativeTo: other, isAbove: isAbove, in: workspace) else { return }
     // Into the Side section with its subpages, as ⇧→: Main gives up whichever of them it shows, picked from where they
     // were, before they move.
     let toSide = updateSection && !tab.displayInSideView && other.displayInSideView
@@ -981,7 +981,7 @@ public final class BrowserActions {
     if shownInSide { sideEmptied = sideLetsGo(of: tab, withSubpages: true, in: workspace) }
     // Dragged to the other section: a ⇧→ / ⇧← before it has nothing left to put back.
     if toSide || toMain { tab.liveState.sideTrip = nil }
-    for m in moves { moveTab(m.tab, to: m.toIndex) }
+    workspace.place(plan.tab, after: plan.anchor, above: plan.above)
 
     if updateSection {
       if shownInMain {
@@ -1010,8 +1010,9 @@ public final class BrowserActions {
   }
 
   private func indent(_ tab: BrowserTab) {
-    guard let parent = SubtabUseCase.attachmentParent(for: tab) else { return }
-    tab.parent = parent
+    guard let parent = SubtabUseCase.attachmentParent(for: tab), let workspace = tab.workspace else { return }
+    // At the end of its run, where it already shows (`Workspace.attach`).
+    workspace.attach(tab, to: parent)
     reorderForLockedList(tab)
     for child in tab.childTabs where !child.liveState.pendingDeletion {
       child.parent = parent
@@ -1026,9 +1027,9 @@ public final class BrowserActions {
   }
 
   private func outdent(_ tab: BrowserTab) {
-    guard tab.parent != nil, let target = SubtabUseCase.promotionTarget(for: tab) else { return }
-    tab.parent = nil
-    moveTab(tab, to: target.newIndex)
+    guard tab.parent != nil, let workspace = tab.workspace else { return }
+    // Right after its parent's other subpages (`Workspace.detach`).
+    workspace.detach(tab)
     // An unlocked subpage of a locked page, now a page of its own: under the hairline, out of a locked folder
     // (`LockedSection`).
     leaveFolderAcrossHairline(tab)
@@ -1069,7 +1070,8 @@ public final class BrowserActions {
     }
     if let parent = tab.parent {
       if parent.collapseChildren { parent.collapseChildren = false }
-      tab.parent = nil
+      // Out of its parent's run as it leaves it, or it would part the subpages after it (`Workspace.detach`).
+      workspace.detach(tab)
     }
     // Its subpages go with it, which forgets a trip of their own (`SideTrip`).
     if !ignoreChildren {
@@ -1278,6 +1280,8 @@ public final class BrowserActions {
     }
     guard let index = source.tabsArray.firstIndex(of: tab) else { return }
     let parent = tab.parent
+    // Where it was, by its neighbours, for its Undo (`PageSpot`).
+    let spot = PageSpot(of: tab, in: source)
     let children = tab.childTabs.filter { !$0.liveState.pendingDeletion }
       .compactMap { c in source.tabsArray.firstIndex(of: c).map { ($0, c) } }
       .sorted { $0.0 < $1.0 }.map(\.1)
@@ -1323,13 +1327,22 @@ public final class BrowserActions {
         return self.refuseUndoAcrossBoundary(into: source)
       }
       if !self.library.contains(source) { self.restoreDeletedWorkspace(source, at: self.library.regularVisibleWorkspaces.count) }
+      // Back by its neighbours, not its old index (the source may have changed meanwhile without an Undo step of its
+      // own), under its parent again only while that's still a page of its own there, in its section, and the page has
+      // no subpages with it (subpages nest one level).
+      let movedChildren = children.filter { !$0.displayInSideView }
+      if let parent, parent.workspace === source, !parent.liveState.pendingDeletion, parent.parent == nil,
+         parent.displayInSideView == tab.displayInSideView, movedChildren.isEmpty {
+        tab.parent = parent
+      }
       target.removeFromTabs(tab)
-      source.insertIntoTabs(tab, at: index)
-      tab.parent = parent
-      for (offset, child) in children.enumerated() where !child.displayInSideView {
+      source.put(tab, at: spot)
+      var last = tab
+      for child in movedChildren {
         target.removeFromTabs(child)
-        source.insertIntoTabs(child, at: index + 1 + offset)
         child.parent = tab
+        source.place(child, after: last)
+        last = child
       }
       if let membership { tab.setMembership(membership) }
       for (page, locked, lockedURL) in held where page.workspace === source {

@@ -211,6 +211,39 @@ final class SelfTestSuites: E2ESuiteProvider {
           let expected = E2ECapture.Pixel(r: Int(sc.redComponent * 255), g: Int(sc.greenComponent * 255), b: Int(sc.blueComponent * 255))
           ctx.expect(p.map { $0.close(to: expected, tolerance: 40) } ?? false, "\(name) square pixel", "got \(p?.description ?? "nil") want \(expected)")
         }
+        // The screen sampler, in the capture helper where it can capture (`E2ECaptureHelper`): the same pixels as the
+        // capture above, in its kept image, its mean colour and its thumbnail.
+        let whole = NSRect(origin: .zero, size: w.frame.size)
+        let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: whole, keepsImages: true, grid: 4, thumbnails: true), "screen sampler")
+        let helperUp = E2ECaptureHelper.client() != nil
+        ctx.log("screen sampler: captures \(sampler.inHelper ? "in the capture helper" : "in the app")")
+        if helperUp { ctx.expect(sampler.inHelper, "the screen sampler captures in the capture helper") }
+        _ = await ctx.poll(timeout: 3) { sampler.snapshot.count >= 3 }
+        let samples = sampler.stop()
+        // The first sample with an image: of the helper's two loops, the one that finishes first keeps it, which needn't be
+        // the earliest capture.
+        let first = try ctx.unwrap(samples.first { $0.image != nil }, "the sampler kept a capture")
+        let kept = first.image!
+        ctx.expect(samples.allSatisfy { $0.cells.count == 4 * 4 * 3 && $0.thumb != nil }, "every sample has its cells and thumbnail")
+        for (v, (_, name)) in zip(views, colors) {
+          let inApp = E2ECapture.pixel(in: v, at: NSPoint(x: 80, y: 80), image: img)
+          let sampled = E2ECapture.pixel(in: v, at: NSPoint(x: 80, y: 80), image: kept)
+          ctx.expect(inApp != nil && sampled.map { $0.close(to: inApp!, tolerance: 2) } == true,
+                     "\(name) square: the sampler's pixel is the in-app capture's", "sampler \(sampled?.description ?? "nil"), in app \(inApp?.description ?? "nil")")
+        }
+        let mean = try ctx.unwrap(E2EScreenSampler.mean(of: kept, part: whole, of: whole, at: 0), "mean of the kept image")
+        ctx.expect(mean.distance(to: first) < 0.5, "the sample's mean colour is its kept image's", "\(mean) vs \(first)")
+        // The helper captures only this app's windows: another process's window (the Dock's, the menu bar's) is refused,
+        // and the helper stays up for the app's own.
+        if let client = E2ECaptureHelper.client() {
+          let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+          let other = windows.first { ($0[kCGWindowOwnerPID as String] as? Int).map { $0 != Int(getpid()) } ?? false }
+          let otherID = try ctx.unwrap(other?[kCGWindowNumber as String] as? Int, "an on-screen window of another process")
+          let answer = client.start(windowID: UInt32(otherID), region: CGRect(x: 0, y: 0, width: 64, height: 64), keepsImages: false,
+                                    grid: 0, thumbnails: false, notesRefusal: false, onSample: { _ in })
+          ctx.expect(answer == .refused, "the capture helper refuses another process's window", "\(answer)")
+          ctx.expect(E2ECaptureHelper.client() != nil, "the capture helper is still up after a refusal")
+        }
       }
 
       s.test("timing: frame timer, signposts, monotonic measure") { ctx in
@@ -298,6 +331,26 @@ final class SelfTestSuites: E2ESuiteProvider {
         ctx.expect(dup.contains { $0.rule == "unique" }, "detects a tab in two workspaces")
         let cons = E2ETabInvariants.conservation(before: [good], after: [E2EWorkspaceSnapshot(id: "w", title: "W", tabs: [t("a"), t("b", "a")])])
         ctx.expect(cons.contains { $0.hasPrefix("lost") }, "conservation detects lost tabs", "\(cons)")
+      }
+
+      // Background mode: the Mac-wide modifier keys and mouse buttons Dew reads (`NSEvent.modifierFlags`,
+      // `NSEvent.pressedMouseButtons`) are what the test's own posted events hold (E2EVirtualPointer). A real ⌘ held for
+      // the whole Mac not reaching them is `held-input/background: …` (explicit: it presses ⌘ for the Mac).
+      s.test("background: Dew's modifier and mouse-button reads are the test's own posted keys and buttons") { ctx in
+        guard E2EBackground.enabled else { try ctx.skip("background mode only") }
+        let w = try await ctx.testWindow("background modifiers", foreground: false)
+        let four: NSEvent.ModifierFlags = [.command, .shift, .option, .control]
+        E2EInput.modifierTransitions([.command, .option], down: true, in: w)
+        ctx.expect(NSEvent.modifierFlags.intersection(four) == [.command, .option], "the test's ⌘⌥ down are held",
+                   "0x\(String(NSEvent.modifierFlags.rawValue, radix: 16))")
+        E2EInput.modifierTransitions([.command, .option], down: false, in: w)
+        ctx.expect(NSEvent.modifierFlags.intersection(four).isEmpty, "and let go with their ups")
+        let point = NSPoint(x: 40, y: 40)
+        if let down = E2EInput.mouseEvent(.leftMouseDown, at: point, in: w) { E2EInput.dispatch(down) }
+        ctx.expect(NSEvent.pressedMouseButtons == 1, "the test's left mouse down holds the left button", "\(NSEvent.pressedMouseButtons)")
+        if let up = E2EInput.mouseEvent(.leftMouseUp, at: point, in: w) { E2EInput.dispatch(up) }
+        ctx.expect(NSEvent.pressedMouseButtons == 0, "and its up lets go", "\(NSEvent.pressedMouseButtons)")
+        await E2EInput.settle(0.1)
       }
 
       // Background mode: a non-activating panel made key is key inside Dew but leaves the Mac's keyboard with the app in

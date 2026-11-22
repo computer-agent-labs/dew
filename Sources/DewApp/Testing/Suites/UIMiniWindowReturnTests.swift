@@ -206,7 +206,7 @@ extension UISuites {
       try await ctx.waitUntil("another app is in front", timeout: 5) { !NSApp.isActive }
       try await ctx.waitUntil("the main window is covered", timeout: 3) { !w.occlusionState.contains(.visible) }
       await ctx.sleep(0.5)
-      delegate.showQuickSearch()
+      delegate.showQuickSearch(personAsked: true)
       try await ctx.waitUntil("the bar has the keyboard", timeout: 3) {
         delegate.quickSearch.window?.isKeyWindow == true && delegate.quickSearch.window?.firstResponder is NSTextView
       }

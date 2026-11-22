@@ -1240,6 +1240,106 @@ extension UISuites {
       }
     }
 
+    // Panels and the keyboard (`PanelKeyboard`): a popover or Quick Search made key while Dew is behind takes the Mac's
+    // keyboard from the app in front. An agent's command that would open one then is refused (exit 18) and nothing
+    // opens; with Dew in front it opens as before; ⌥⌘N still takes typing over another app. A background run counts as
+    // Dew in front by default: this test puts it behind (`frontOverride`).
+    s.test("dew cli: with Dew behind, dew run opening a popover or Quick Search exits 18 and opens nothing; in front it opens; ⌥⌘N still types",
+           timeout: 90, requires: [.shellDriver]) { [self] ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      let content = try ctx.unwrap(w.contentView, "the window's content")
+      let id = await d.e2eCreateWorkspace(title: "E2E keyboard \(Int.random(in: 100...999))")
+      ctx.onLateCleanup { await d.e2eDeleteWorkspace(id: id) }
+      await d.e2eSelectWorkspace(id: id)
+      try await ctx.waitUntil("the workspace is current", timeout: 3) { d.e2eCurrentWorkspaceID() == id }
+      let ws = try ctx.unwrap(app.library.workspace(withID: UUID(uuidString: id) ?? UUID()), "the workspace")
+      // Dew's popovers' windows are named so (`DewPopoverWindow`, the tests find them by that); not their shadows'.
+      @MainActor func popover() -> NSWindow? {
+        NSApp.windows.first { String(describing: type(of: $0)) == "DewPopoverWindow" && $0.isVisible }
+      }
+      let saved = PanelKeyboard.frontOverride
+      ctx.onCleanup {
+        PanelKeyboard.frontOverride = saved
+        ws.liveState.editingAttribute = nil
+        delegate.quickSearch.hide()
+      }
+      // One left open by an earlier test would hold the keyboard, and read as opened here.
+      try await ctx.waitUntil("no popover left open from before", timeout: 3) { popover() == nil }
+      PanelKeyboard.frontOverride = false
+      try await ctx.waitUntil("Dew is behind for the rule", timeout: 2) { !PanelKeyboard.FrontApp.shared.isFront }
+      // The check: a menu Dew opens in the background shows up as Dew taking the keyboard.
+      try await Self.expectKeyboardCheckWorks(ctx, in: content)
+
+      try await ctx.step("behind: dew run editWorkspaceSettings exits 18, its settings don't open") {
+        let start = Date()
+        let result = await dew("run", "editWorkspaceSettings")
+        ctx.expectEqual(result.status, PanelKeyboard.refusalExitCode, "exit 18: \(result.stderr)")
+        ctx.expect(result.stderr.contains("would take the person's keyboard") && result.stderr.contains("bring Dew forward"),
+                   "it says why and how to go on", result.stderr)
+        ctx.expectEqual((result.json as? [String: Any])?["refused"] as? String, "keyboard", "--json says so")
+        try await ctx.waitUntil("its settings aren't left asked for", timeout: 2) { ws.liveState.editingAttribute == nil }
+        ctx.expect(popover() == nil, "no popover")
+        ctx.expectEqual(await Self.keyboard(since: start)?.taken, 0, "nothing took the keyboard")
+      }
+
+      try await ctx.step("behind: dew run searchFromAnyApp exits 18, Quick Search doesn't show") {
+        let start = Date()
+        let result = await dew("run", "searchFromAnyApp")
+        ctx.expectEqual(result.status, PanelKeyboard.refusalExitCode, "exit 18: \(result.stderr)")
+        ctx.expect(result.stderr.contains("Quick Search"), "it names Quick Search", result.stderr)
+        ctx.expect(!delegate.quickSearch.isShown, "Quick Search isn't shown")
+        ctx.expectEqual(await Self.keyboard(since: start)?.taken, 0, "nothing took the keyboard")
+      }
+
+      // An agent's click on a popover already showing without the keyboard (one this rule showed so, or the translator
+      // mid-translation with Dew behind): `dew ui click` sends it to the browser window by its number, so AppKit doesn't
+      // hand it to the popover's window, which would make it key and take the keyboard.
+      try await ctx.step("behind: dew ui click on a popover showing without the keyboard doesn't make it key") {
+        let shown = DewPopover()
+        shown.animates = false
+        shown.behavior = .applicationDefined
+        shown.contentViewController = NSHostingController(rootView: Color.clear.frame(width: 160, height: 80))
+        shown.show(relativeTo: NSRect(x: 60, y: 60, width: 20, height: 20), of: content, preferredEdge: .minY)
+        ctx.onCleanup { shown.closeNow() }
+        let window = try ctx.unwrap(shown.window, "the popover's window")
+        ctx.expect(shown.isShown && !shown.tookKeyboard && !window.isKeyWindow, "shown without the keyboard")
+        let center = w.convertPoint(fromScreen: NSPoint(x: window.frame.midX, y: window.frame.midY))
+        let point = "\(Int(center.x)),\(Int(w.frame.height - center.y))"
+        let start = Date()
+        let result = await dew("ui", "click", point)
+        ctx.log("dew ui click \(point) on the popover: \(result.status) \(result.stderr)")
+        await ctx.sleep(0.3)
+        ctx.expect(!window.isKeyWindow, "the popover didn't become key")
+        ctx.expectEqual(await Self.keyboard(since: start)?.taken, 0, "nothing took the keyboard")
+        shown.closeNow()
+      }
+
+      try await ctx.step("⌥⌘N with Dew behind: Quick Search takes typing") {
+        delegate.showQuickSearch(personAsked: true)
+        let panel = try ctx.unwrap(delegate.quickSearch.window, "the panel")
+        try await ctx.waitUntil("the bar has the keyboard", timeout: 3) {
+          delegate.quickSearch.isShown && panel.isKeyWindow && panel.firstResponder is NSTextView
+        }
+        await E2EInput.type("dew", in: panel)
+        ctx.expectEqual(system.currentLazySearchModel?.searchText ?? "", "dew", "typed into its field")
+        delegate.quickSearch.hide()
+      }
+
+      try await ctx.step("in front: dew run editWorkspaceSettings opens them, with the keyboard") {
+        PanelKeyboard.frontOverride = true
+        let result = await dew("run", "editWorkspaceSettings")
+        ctx.expectEqual(result.status, 0, "exit 0: \(result.stderr)")
+        try await ctx.waitUntil("the settings popover is open, with the keyboard", timeout: 3) { popover()?.isKeyWindow == true }
+        ws.liveState.editingAttribute = nil
+        try await ctx.waitUntil("closed", timeout: 3) { popover() == nil }
+      }
+    }
+
     // A Dew in the background must not take the keyboard from the app in front: a menu a `dew ui click` opens has the
     // keyboard whichever app is active (WindowServer's StealKeyFocus).
     s.test("dew cli: ui click and ui key open no menu with Dew in the background, so the app in front keeps the keyboard",

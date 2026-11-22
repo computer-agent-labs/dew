@@ -57,7 +57,11 @@ public struct CreateTabUseCase {
 
       if rootParent == belowTab {
         belowTab = nil
-      } else if request.lastCreatedBy == belowTab, let lastCreated = request.lastCreated {
+      } else if request.lastCreatedBy == belowTab, let lastCreated = request.lastCreated, lastCreated.parent === rootParent,
+                lastCreated.workspace === request.workspace, !lastCreated.liveState.pendingDeletion,
+                lastCreated.displayInSideView == request.displayInSideView {
+        // After the page it opened last, while that one is still a subpage of the same page (not moved under another
+        // page, made a page of its own or closed since): else right after the page it's opened from.
         belowTab = lastCreated
       }
 
@@ -82,8 +86,9 @@ public struct CreateTabUseCase {
     if let parent = newTab.parent {
       if let belowTab, let rootIndex = tabsArray.firstIndex(of: belowTab) {
         index = rootIndex + 1
-      } else if let parentIndex = tabsArray.firstIndex(of: parent) {
-        index = parentIndex + parent.childTabs.filter { !$0.liveState.pendingDeletion }.count
+      } else if tabsArray.contains(parent), let end = tabsArray.firstIndex(of: workspace.runEnd(of: parent, excluding: newTab)) {
+        // After its run's last page (by identity: a count from the parent's index assumed nothing else sat in it).
+        index = end + 1
       } else {
         index = 0
       }
@@ -94,25 +99,29 @@ public struct CreateTabUseCase {
       if placement == .nextToOpener, !newTab.displayInSideView, let opener, LockedSection.contains(opener) { placement = .sectionTop }
       switch placement {
       case .sectionTop:
-        if newTab.displayInSideView {
-          // Right under the New Side Page button: before the first side page under the split screen's line, else
-          // after its last page.
-          let side = tabsArray.indices.filter { tabsArray[$0].displayInSideView }
-          index = side.first { !LockedSection.contains(tabsArray[$0]) } ?? side.last.map { $0 + 1 } ?? tabsArray.count
-        } else {
-          index = LockedSection.boundaryIndex(in: workspace)
-        }
+        index = sectionTopIndex(inSide: newTab.displayInSideView, in: workspace)
       case .nextToOpener, .end:
         var rootTab: BrowserTab? = placement == .end ? tabsArray.last : opener
         while let parent = rootTab?.parent { rootTab = parent }
-        if let rootTab, let rootTabIndex = tabsArray.firstIndex(of: rootTab) {
-          index = rootTabIndex + rootTab.childTabs.filter { !$0.liveState.pendingDeletion }.count + 1
+        if let rootTab, tabsArray.contains(rootTab), let end = tabsArray.firstIndex(of: workspace.runEnd(of: rootTab)) {
+          index = end + 1
         } else {
           index = 0
         }
       }
     }
     return min(index, tabsArray.count)
+  }
+
+  /// The top of Main or Side, where a new page goes with the Locked section on: first under the hairline in Main;
+  /// right under the New Side Page button in Side, before the first side page under the split screen's line, else
+  /// after its last page. Leaving out `excluded` (a page being put back, `Workspace.put`).
+  static func sectionTopIndex(inSide: Bool, in workspace: Workspace,
+                              excluding excluded: (BrowserTab) -> Bool = { _ in false }) -> Int {
+    let tabsArray = workspace.tabsArray
+    guard inSide else { return LockedSection.boundaryIndex(in: workspace, excluding: excluded) }
+    let side = tabsArray.indices.filter { tabsArray[$0].displayInSideView && !excluded(tabsArray[$0]) }
+    return side.first { !LockedSection.contains(tabsArray[$0]) } ?? side.last.map { $0 + 1 } ?? tabsArray.count
   }
 
   /// Where a new page goes with Classic sidebar on, as before the Locked section: a New Page (`createLastTab`) after the
@@ -129,8 +138,9 @@ public struct CreateTabUseCase {
           : belowTab,
          let rootIndex = tabsArray.firstIndex(of: rootTab) {
         index = rootIndex + 1
-      } else if let parentIndex = tabsArray.firstIndex(of: parent) {
-        index = parentIndex + parent.childTabs.filter { !$0.liveState.pendingDeletion }.count
+      } else if tabsArray.contains(parent), let end = tabsArray.firstIndex(of: workspace.runEnd(of: parent, excluding: newTab)) {
+        // After its run's last page (by identity: a count from the parent's index assumed nothing else sat in it).
+        index = end + 1
       } else {
         index = 0
       }
@@ -142,8 +152,8 @@ public struct CreateTabUseCase {
             ? tabsArray.last { $0.parent == nil && $0.locked }
             : topTab
         while let parent = rootTab?.parent { rootTab = parent }
-        if let rootTab, let rootTabIndex = tabsArray.firstIndex(of: rootTab) {
-          index = rootTabIndex + rootTab.childTabs.filter { !$0.liveState.pendingDeletion }.count + 1
+        if let rootTab, tabsArray.contains(rootTab), let end = tabsArray.firstIndex(of: workspace.runEnd(of: rootTab)) {
+          index = end + 1
         } else {
           index = 0
         }

@@ -148,16 +148,22 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
 
   /// Live sync: puts the pages in sort-key order (ties: id), each subpage right after its page, keeping the keys it was
   /// given (`LiveSyncApplier` sets the other Mac's keys first) and giving a new one only to a page that would otherwise
-  /// be out of order. Recorded, so the keys are saved.
+  /// be out of order. Recorded, so the keys are saved. A subpage stays one only with its page here, a page of its own in
+  /// its section (two Macs can part them: one sends the page to Side while the other opens a subpage under it in Main,
+  /// or moves it to another workspace), and takes its page's folder; else it's a page of its own, as on load
+  /// (`TabTreeRepair.link`, `FolderLayout.repair`).
   func syncTabOrder() {
     let sorted = tabs.sorted { ($0.sortKey, $0.id.uuidString) < ($1.sortKey, $1.id.uuidString) }
     let members = Set(sorted.map(ObjectIdentifier.init))
     var children: [ObjectIdentifier: [BrowserTab]] = [:]
     var roots: [BrowserTab] = []
     for tab in sorted {
-      if let parent = tab.parent, parent !== tab, members.contains(ObjectIdentifier(parent)) {
+      if let parent = tab.parent, parent !== tab, parent.parent == nil, members.contains(ObjectIdentifier(parent)),
+         parent.displayInSideView == tab.displayInSideView {
+        if tab.membership != parent.membership { tab.setMembership(parent.membership) }
         children[ObjectIdentifier(parent), default: []].append(tab)
       } else {
+        if tab.parent != nil { tab.parent = nil }
         roots.append(tab)
       }
     }

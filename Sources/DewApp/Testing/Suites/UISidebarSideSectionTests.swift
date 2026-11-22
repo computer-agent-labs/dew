@@ -333,5 +333,6 @@ extension UISuites {
       ctx.expect(app.currentWorkspace?.primaryTab === p2, "Main shows it")
       ctx.expect(!app.effects.isSplitScreenOpen, "the split screen it opened is closed again")
     }
+
   }
 }

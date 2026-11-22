@@ -9,7 +9,7 @@ import DewCore
 final class HeldInputSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("held-input", explicitOnly: true) { s in
-      s.summary = "A test that fails or times out with ⌘ down leaves nothing held for the next test."
+      s.summary = "A test that fails or times out with ⌘ down leaves nothing held for the next test; a background Dew doesn't read the Mac's ⌘."
 
       let failing = "fails on purpose with ⌘ held down"
       s.test(failing, timeout: 20, requires: [.foreground], expectsFailure: true) { ctx in
@@ -27,6 +27,49 @@ final class HeldInputSuites: E2ESuiteProvider {
       }
       s.test("the next test sees no modifier held after a timeout", timeout: 10, requires: [.foreground]) { ctx in
         try Self.expectNothingHeld(ctx, after: timingOut)
+      }
+
+      // A background Dew reads the test's own modifiers (E2EVirtualPointer), not a ⌘ held for the whole Mac: a foreground
+      // run's beside it turned a background test's link click into a ⌘-click. Background mode only.
+      // It presses a real ⌘ for the whole Mac: run it only on a test host with no foreground run beside it and nobody
+      // using the Mac. Its ⌘-up comes at the end and in a defer, but nothing lets go if Dew crashes or is killed between
+      // the two (a background run's leftover check leaves the Mac's keys alone: they're the person's), and a stuck ⌘
+      // would turn the foreground run's or the person's clicks into ⌘-clicks. It refuses (ENV) while any other Dew runs
+      // (bundle ids com.dewbrowser.* and com.dewbrowser.macos*, the host's dev copies among them): a foreground run's,
+      // in front or not, reads the Mac's ⌘ too. Other background runs on the host refuse it as well, and so does the
+      // user's own Dew: a refusal costs a rerun, a stuck ⌘ costs someone's clicks.
+      s.test("background: a ⌘ held for the whole Mac isn't a background Dew's", timeout: 15) { ctx in
+        guard E2EBackground.enabled else { try ctx.skip("background mode only") }
+        guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: can't press ⌘ for the Mac") }
+        let me = ProcessInfo.processInfo.processIdentifier
+        let otherDews = NSWorkspace.shared.runningApplications.filter { app in
+          app.processIdentifier != me
+            && ["com.dewbrowser.", "com.dewbrowser.macos"].contains { app.bundleIdentifier?.hasPrefix($0) == true }
+        }
+        if !otherDews.isEmpty {
+          let named = otherDews.map { "\($0.bundleIdentifier ?? "?") pid \($0.processIdentifier)" }.joined(separator: ", ")
+          throw E2EEnvBlocked(description: "another Dew is running (\(named)): a ⌘ held for the whole Mac would reach it")
+        }
+        let source = CGEventSource(stateID: .hidSystemState)
+        func command(_ down: Bool) {
+          let event = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: down)
+          event?.flags = down ? .maskCommand : []
+          event?.post(tap: .cghidEventTap)
+        }
+        command(true)
+        defer { command(false) }
+        let deadline = Date().addingTimeInterval(2)
+        while !Self.commandHeld(), Date() < deadline { await ctx.sleep(0.05) }
+        guard Self.commandHeld() else {
+          throw E2EEnvBlocked(description: "a posted ⌘ down didn't reach the Mac's key state (\(Self.hex(E2EHeldModifiers.systemFlags())))")
+        }
+        ctx.log("⌘ down for the Mac: \(Self.hex(E2EHeldModifiers.systemFlags()))")
+        ctx.expect(!NSEvent.modifierFlags.contains(.command), "Dew's NSEvent.modifierFlags doesn't have the Mac's ⌘",
+                   "0x\(String(NSEvent.modifierFlags.rawValue, radix: 16))")
+        command(false)
+        let up = Date().addingTimeInterval(2)
+        while Self.commandHeld(), Date() < up { await ctx.sleep(0.05) }
+        ctx.expect(!Self.commandHeld(), "and the Mac's ⌘ is let go after", Self.hex(E2EHeldModifiers.systemFlags()))
       }
     }]
   }

@@ -265,8 +265,8 @@ final class SessionStoreTests: XCTestCase {
     ws.removeFromTabs(child); ws.insertIntoTabs(child, at: 41)
     await store.waitForWrites()
 
-    let moves = try XCTUnwrap(MoveTabUseCase.plan(moving: tabs[40], relativeTo: tabs[2], isAbove: true, in: ws))
-    for m in moves { ws.removeFromTabs(m.tab); ws.insertIntoTabs(m.tab, at: m.toIndex) }
+    let plan = try XCTUnwrap(MoveTabUseCase.plan(moving: tabs[40], relativeTo: tabs[2], isAbove: true, in: ws))
+    ws.place(plan.tab, after: plan.anchor, above: plan.above)
     let batch = store.makeBatch()
     XCTAssertEqual(Set(batch.upsertTabs.map(\.id)), [tabs[40].id.uuidString, child.id.uuidString])
     XCTAssertTrue(batch.deleteTabIds.isEmpty)

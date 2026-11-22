@@ -95,6 +95,7 @@ extension DewCommands {
     15: "only the person can allow a page's permission (the camera, notifications…): `dialog ask` puts it to them, `dialog deny` turns it down",
     16: "that command uses Dew's own AI, which is off in Settings › AI: only the person turns it on; don't retry",
     17: "that `ui click` would open a menu Dew can't read the items of, which takes the person's keyboard while Dew is in the background, so nothing was clicked (or a menu opened and Dew closed it): run what it leads to with `dew run` / `dew press` (`dew commands` lists them), or ask the person in your chat. A menu Dew can read comes back as its items instead, exit 0, and `ui pick` picks one",
+    18: "that would open a Dew popover or Quick Search while Dew is behind the person's app, which takes their keyboard, so nothing opened: ask the person in your chat to bring Dew forward (or to do it themselves), then try again. With Dew in front it opens as usual",
   ]
 
   /// Options a tool doesn't offer: a call has to end with its answer, and `--follow` streams until it's stopped (the skill

@@ -16,7 +16,15 @@ import ObjectiveC
 /// not occluded to the app's own code (the test desktop stands for the desktop in front; Chromium still gets the real
 /// answer, `calledFromChromium`). Product code runs unchanged: it gets the same calls and events
 /// a person's pointer would give it. Before a test posts a mouse event the pointer is nowhere (off every screen). Real
-/// runs are untouched. Limits: the tracking-area events go straight to the areas' owners (no local
+/// runs are untouched.
+///
+/// The Mac-wide modifier keys and mouse buttons (`NSEvent.modifierFlags`, `NSEvent.pressedMouseButtons`) are the
+/// test's too: what its posted events that pass through `track` hold down (`flagsChanged` for the modifiers, mouse downs
+/// without their ups yet for the buttons; `WindowInput.dispatch`, `SyntheticInput.mouse`, `DragController.postDrag`).
+/// Events posted around it (`SyntheticInput.key`, `UIScenarios.postKey`, `dew press` to a window that isn't key, raw
+/// `sendEvent` clicks) don't change them. The real ones are the person's, or a foreground run's beside it: its held ⌘
+/// turned a background test's link click into a ⌘-click, and its drag's held button looked like the background test's
+/// own. Limits: the tracking-area events go straight to the areas' owners (no local
 /// monitor sees them, `NSApp.currentEvent` isn't them), carry no `userData`, and `.assumeInside` isn't honoured.
 @MainActor
 enum E2EVirtualPointer {
@@ -35,6 +43,56 @@ enum E2EVirtualPointer {
              #selector(NSWindow.e2ePointer_windowNumber(at:belowWindowWithWindowNumber:)), classMethod: true)
     exchange(NSWindow.self, #selector(getter: NSWindow.occlusionState), #selector(getter: NSWindow.e2ePointer_occlusionState),
              classMethod: false)
+    // By name: NSEvent has `modifierFlags` as an instance property too (the event's own, left alone).
+    exchange(NSEvent.self, NSSelectorFromString("modifierFlags"), #selector(getter: NSEvent.e2ePointer_modifierFlags), classMethod: true)
+    exchange(NSEvent.self, #selector(getter: NSEvent.pressedMouseButtons), #selector(getter: NSEvent.e2ePointer_pressedMouseButtons),
+             classMethod: true)
+  }
+
+  // MARK: Held keys and buttons
+
+  /// The modifier keys the test's posted `flagsChanged` events hold (the four: ⌘ ⇧ ⌥ ⌃).
+  nonisolated(unsafe) static var modifiers: NSEvent.ModifierFlags = []
+  /// The mouse buttons its posted mouse downs hold, as `NSEvent.pressedMouseButtons` counts them (bit n: button n).
+  nonisolated(unsafe) static var buttons = 0
+  /// The window the last of them went down in (where `releaseButtons` lets go).
+  private static var buttonsWindow = 0
+
+  private static func hold(_ event: NSEvent) {
+    if [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) { buttonsWindow = event.windowNumber }
+    switch event.type {
+    case .flagsChanged: modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+    case .leftMouseDown: buttons |= 1
+    case .leftMouseUp: buttons &= ~1
+    case .rightMouseDown: buttons |= 1 << 1
+    case .rightMouseUp: buttons &= ~(1 << 1)
+    case .otherMouseDown: buttons |= 1 << min(event.buttonNumber, 31)
+    case .otherMouseUp: buttons &= ~(1 << min(event.buttonNumber, 31))
+    default: break
+    }
+  }
+
+  /// After a test: buttons its posted downs left held (a test that failed mid-click or mid-drag, or posted its own down
+  /// with no up), let go with a mouse-up at the pointer in the window they went down in (`WindowInput.dispatch`, as
+  /// `E2EDragGesture` lets go), so the app isn't left mid-drag and the next test doesn't start with them. Returns the ones
+  /// that were held, and whether ups could be posted (no: their window is gone; the state is cleared all the same).
+  @discardableResult
+  static func releaseButtons() -> (held: Int, posted: Bool) {
+    let held = buttons
+    guard held != 0 else { return (0, true) }
+    defer { buttons = 0 }
+    guard let window = NSApp.window(withWindowNumber: buttonsWindow) else { return (held, false) }
+    let point = window.convertPoint(fromScreen: location)
+    let ups: [(Int, NSEvent.EventType)] = [(1, .leftMouseUp), (1 << 1, .rightMouseUp)]
+      + (2..<32).map { (1 << $0, NSEvent.EventType.otherMouseUp) }
+    for (bit, type) in ups where held & bit != 0 {
+      guard let up = WindowInput.mouseEvent(type, at: point, in: window, pressure: 0) else { continue }
+      guard type == .otherMouseUp, let cg = up.cgEvent else { WindowInput.dispatch(up); continue }
+      // Its button number on the Quartz event, as `WindowInput.click(.middle)` does (an AppKit up says 0).
+      cg.setIntegerValueField(.mouseEventButtonNumber, value: Int64(bit.trailingZeroBitCount))
+      if let other = NSEvent(cgEvent: cg) { WindowInput.dispatch(other) }
+    }
+    return (held, true)
   }
 
   // MARK: Moves
@@ -42,7 +100,9 @@ enum E2EVirtualPointer {
   /// A mouse event the test is about to post: the pointer goes to its location, and the tracking areas there get what
   /// AppKit sends for a real pointer's move.
   static func track(_ event: NSEvent) {
-    guard E2EBackground.enabled, pointerTypes.contains(event.type),
+    guard E2EBackground.enabled else { return }
+    hold(event)
+    guard pointerTypes.contains(event.type),
           let window = NSApp.window(withWindowNumber: event.windowNumber) else { return }
     location = window.convertPoint(toScreen: event.locationInWindow)
     updateTrackingAreas(for: event)
@@ -196,4 +256,6 @@ extension NSWindow {
 
 extension NSEvent {
   @objc fileprivate nonisolated class var e2ePointer_mouseLocation: NSPoint { E2EVirtualPointer.location }
+  @objc fileprivate nonisolated class var e2ePointer_modifierFlags: NSEvent.ModifierFlags { E2EVirtualPointer.modifiers }
+  @objc fileprivate nonisolated class var e2ePointer_pressedMouseButtons: Int { E2EVirtualPointer.buttons }
 }

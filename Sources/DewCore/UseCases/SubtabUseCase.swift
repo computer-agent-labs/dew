@@ -20,18 +20,4 @@ public enum SubtabUseCase {
     }
     return candidate
   }
-
-  /// Where a subtab lands when promoted (just after its parent's remaining children), plus the
-  /// parent-relative delta used by undo (nil when the parent isn't in the same workspace).
-  public static func promotionTarget(for tab: BrowserTab) -> (newIndex: Int, parentDeltaIndex: Int?)? {
-    guard let workspace = tab.workspace, let parent = tab.parent else { return nil }
-    guard let oldIndex = workspace.tabsArray.firstIndex(of: tab) else { return nil }
-
-    if let parentIndex = workspace.tabsArray.firstIndex(of: parent) {
-      let newIndex = min(parentIndex + parent.childTabs.filter { !$0.liveState.pendingDeletion }.count, workspace.tabsArray.count - 1)
-      return (newIndex, oldIndex - parentIndex)
-    } else {
-      return (workspace.tabsArray.count - 1, nil)
-    }
-  }
 }

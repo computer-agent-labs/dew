@@ -371,6 +371,7 @@ final class MainWindow: StaysClosedWindow {
     // menu does acts on this window.
     if !isKeyWindow, NSApp.keyWindow is MainWindow || (windowController as? MainWindowController)?.isActiveWindow == false,
        event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {
+      // Key: a regular window, which can't take the Mac's keyboard from another app.
       makeKeyAndOrderFront(nil)
     }
     guard event.type == .keyDown || event.type == .keyUp, let fallback = keyEventFallback else { return super.sendEvent(event) }

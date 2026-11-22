@@ -2,18 +2,19 @@ import AppKit
 import Carbon.HIToolbox
 import DewCore
 
-/// Synthetic input that goes through the real AppKit paths, shared by `dew ui` and the E2E tests (`E2EInput`, which adds
-/// the tests' own gestures).
+/// Synthetic input that goes through the real AppKit paths, shared by `dew ui` and the E2E tests (`E2EInput`, which
+/// adds the tests' own gestures).
 ///
-/// Default delivery is `NSApp.postEvent(_:atStart:)`: events enter the app's event queue, so local NSEvent
-/// monitors (shortcut pipeline, sidebar drag engine), tracking loops (`nextEvent(matching:)`) and
-/// `-[NSApplication sendEvent:]` (→ SwiftUI / Chromium) all see them. `.send` dispatches directly with
-/// `NSApp.sendEvent` (kept for comparison / special cases); a local monitor saw those too on a test Mac (2026-11-05):
-/// `isSending` tells them from the person's.
+/// Default delivery is `NSApp.postEvent(_:atStart:)`: events enter the app's event queue, so local NSEvent monitors
+/// (shortcut pipeline, sidebar drag engine), tracking loops (`nextEvent(matching:)`) and `-[NSApplication sendEvent:]`
+/// (→ the views / Chromium) all see them. `.send` dispatches directly with `NSApp.sendEvent` (kept for comparison /
+/// special cases); a local monitor saw those too on a test Mac (2026-11-05): `isSending` tells them from the
+/// person's.
 ///
-/// Caveat for product code: `NSEvent.mouseLocation` and `NSEvent.pressedMouseButtons` reflect
-/// the hardware and do not change for synthetic events — drag/hover engines must use the event's own
-/// `locationInWindow` / type instead, or E2E results are meaningless.
+/// Caveat for product code: `NSEvent.mouseLocation`, `NSEvent.pressedMouseButtons` and the
+/// class-level `NSEvent.modifierFlags` reflect the hardware and do not change for synthetic events — drag/hover engines
+/// must use the event's own `locationInWindow` / type / flags instead, or E2E results are meaningless. In background
+/// test runs (`--e2e-background`) they answer for the test's own posted input instead (`E2EVirtualPointer`).
 @MainActor
 enum WindowInput {
   enum Delivery: String, Sendable { case post, send }

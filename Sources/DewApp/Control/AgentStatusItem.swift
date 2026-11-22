@@ -53,7 +53,8 @@ final class AgentStatusItem: NSObject {
     let popover = self.popover ?? DewPopover()
     popover.behavior = .transient
     popover.contentViewController = DewPopoverHostingController(rootView: AgentsPanel().dewPopoverFallbackFill())
-    popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    // The person's click on the menu-bar icon, over whatever app is in front: it takes the keyboard.
+    popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY, personAsked: true)
     self.popover = popover
   }
 }

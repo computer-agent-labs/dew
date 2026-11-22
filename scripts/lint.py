@@ -15,6 +15,14 @@
    `.dewPlain` sweep). Such a Menu uses `.plain` and `.dewPointerStyle(.link)`. Checked across the Menu's modifier
    chain: the lines next to `.menuStyle(.button)` that start with `.` or `//`.
 
+4. Dew's keyboard-taking panels take the keyboard in one place each. A popover (`DewPopover`), Quick Search and the
+   folder peek are non-activating panels: made key while Dew is behind another app, they take the Mac's keyboard
+   without bringing Dew forward, so they take it only as `PanelKeyboard` decides.
+   In a file that shows one of them, every `makeKey()`, `makeKeyAndOrderFront(` or `makeKeyWindow()`
+   carries `// Key: <why>` on its line or in the comment lines right above it: `// Key: PanelKeyboard decided` at
+   those panels' own show (DewPopover.swift, QuickSearch.swift, FolderPeek+SwiftUI.swift, nowhere else), or why the
+   window it makes key isn't one of them (a regular window, one that has the keyboard already).
+
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
 
@@ -65,6 +73,30 @@ MARK = "// Pointer action: "
 BUTTON_MENU = ".menuStyle(.button)"
 PRIMITIVE_PLAIN = ".buttonStyle(.dewPlain)"
 NONE_WITHOUT_REASON = "none without a reason"
+
+
+# 4. Keyboard-taking panels.
+PANEL_NEEDLES = ("DewPopover", "dewPopover(", "QuickSearchPanel", "QuickSearchNSPanel", "FolderPeekWindow")
+MAKE_KEY = re.compile(r"\bmakeKey(\(\)|AndOrderFront\(|Window\(\))")
+KEY_MARK = "// Key: "
+KEY_DECIDED = "PanelKeyboard decided"
+KEY_DECIDED_FILES = ("DewCore/UI/Popover/DewPopover.swift", "DewApp/Window/QuickSearch.swift", "DewApp/Sidebar/FolderPeek+SwiftUI.swift")
+
+
+def code_of(line):
+    """The line without its `//` comment: a `//` inside a string literal (a URL) is code."""
+    quoted, i = False, 0
+    while i < len(line):
+        c = line[i]
+        if quoted and c == "\\":
+            i += 2
+            continue
+        if c == '"':
+            quoted = not quoted
+        elif not quoted and line.startswith("//", i):
+            return line[:i]
+        i += 1
+    return line
 
 
 def swift_files(sources):
@@ -157,6 +189,36 @@ def button_menus(rel, lines):
              "`.buttonStyle(.plain)` and `.dewPointerStyle(.link)`") for j in sorted(found)]
 
 
+def panel_keys(rel, lines):
+    """A make-key call without `// Key: <why>` in a file that shows a keyboard-taking panel, and a `PanelKeyboard
+    decided` mark outside those panels' own show."""
+    if SKIPPED.search("/" + rel):
+        return []
+    found = []
+    shows_panel = any(needle in line for line in lines for needle in PANEL_NEEDLES)
+    decided_here = rel in KEY_DECIDED_FILES
+    for i, line in enumerate(lines):
+        code = line.strip(WHITESPACES)
+        at = line.find(KEY_MARK)
+        if at >= 0 and line[at + len(KEY_MARK):].startswith(KEY_DECIDED) and not decided_here:
+            found.append((rel, i + 1, code, f"`{KEY_MARK}{KEY_DECIDED}` belongs to a keyboard-taking panel's own show "
+                                            f"({', '.join(KEY_DECIDED_FILES)}): show it through `DewPopover.show` or "
+                                            "`QuickSearchPanel.show`, which ask `PanelKeyboard`"))
+        if not shows_panel or code.startswith("//") or not MAKE_KEY.search(code_of(line)):
+            continue
+        has = at >= 0
+        j = i - 1
+        while not has and j >= 0 and lines[j].strip(WHITESPACES).startswith("//"):
+            has = KEY_MARK in lines[j]
+            j -= 1
+        if not has:
+            found.append((rel, i + 1, code, f"a make-key call in a file that shows a popover, Quick Search or the folder peek, "
+                                            f"without `{KEY_MARK}<why>`: those panels take the Mac's keyboard while Dew is "
+                                            "behind, so they take it only where `PanelKeyboard` decides (their own show); "
+                                            "say why this window isn't one of them"))
+    return found
+
+
 def load_known(root):
     """Counter of (path, code line) from scripts/lint-known.txt: `<path from Sources>: <code, trimmed>`; # starts a
     comment. Each entry covers one finding: a second identical line in the same file needs its own entry."""
@@ -183,6 +245,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
         lines = read_lines(os.path.join(sources, rel))
         findings += tooltips(rel, lines)
         findings += button_menus(rel, lines)
+        findings += panel_keys(rel, lines)
         n, found = pointer_actions(rel, lines)
         marks += n
         findings += found
@@ -207,7 +270,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Dew's source-text rules (no system tooltips, pointer-action marks, "
-                                                 "no `.dewPlain` on button-style menus).")
+                                                 "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where `PanelKeyboard` decides).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)

@@ -51,7 +51,7 @@ extension UISuites {
         finder.activate()
         try await ctx.waitUntil("another app is in front (\(name))", timeout: 5) { !NSApp.isActive }
         await ctx.sleep(0.3)
-        delegate.showQuickSearch()
+        delegate.showQuickSearch(personAsked: true)
         try await ctx.waitUntil("the bar shows (\(name))", timeout: 3) { barShown() }
         let panel = try ctx.unwrap(delegate.quickSearch.window, "panel")
         ctx.env.registerOwnWindow(panel)

@@ -306,6 +306,7 @@ struct NewExtensionGhost: View {
   @State private var presented = false
   /// It shows once the sidebar is on screen (installed while it's hidden, it waits rather than open past its edge).
   @Environment(\.sidebarShown) private var sidebarShown
+  private var front: PanelKeyboard.FrontApp { .shared }
 
   var body: some View {
     // A click pins it and opens its popup: it looks pinned already, and a click did nothing (2026-11-04).
@@ -324,10 +325,12 @@ struct NewExtensionGhost: View {
         // beside the title row, like Workspace Settings
         NewExtensionPopover(system: system, info: info, workspaceID: workspaceID) { presented = false }
       }
-      .task(id: sidebarShown) {
-        guard sidebarShown, !presented else { return }
+      // Not while Dew is behind another app: it would take the person's keyboard there (`PanelKeyboard`). It waits, and
+      // greets them when they come back to Dew.
+      .task(id: [sidebarShown, front.isFront]) {
+        guard sidebarShown, front.isFront, !presented else { return }
         try? await Task.sleep(nanoseconds: 400_000_000)
-        if !Task.isCancelled { presented = true }
+        if !Task.isCancelled, front.isFront { presented = true }
       }
       .onChange(of: presented) { _, shown in if !shown { system.model.dismissNewExtension() } }
   }

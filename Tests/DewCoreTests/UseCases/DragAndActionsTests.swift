@@ -504,6 +504,126 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertTrue(ws.secondaryTab === a)
   }
 
+  /// Each way a page moves or comes back keeps every page's subpages right after it, together, in its section, and
+  /// each row is a way that has broken it: a subpage that leaves its page is taken out of the run (`Workspace.detach`),
+  /// a page comes back by its neighbours (`PageSpot`), not an old index.
+  func testEveryMoveKeepsEachPagesSubpagesTogether() {
+    @discardableResult func t(_ n: String, _ parent: BrowserTab? = nil) -> BrowserTab {
+      Fixture.tab("https://\(n).com", title: n, in: ws, parent: parent)
+    }
+    let newPage = { _ = self.actions.createTab(in: self.ws, url: URL(string: "https://n.com")!, placement: .sectionTop, title: "n") }
+    /// A drag let go over the top of `over`, indented or not.
+    func drop(_ page: BrowserTab, over: BrowserTab, indented: Bool) {
+      let drag = TabDragSession(draggingTab: page)
+      drag.updateVertical(over: over, fractionY: 0.1)
+      drag.updateHorizontal(fractionX: indented ? 0.9 : 0.1)
+      TabDropResolver.dropOnList(drag, actions: actions)
+    }
+    let rows: [(String, () -> Void)] = [
+      ("⇧→ a subpage, its trip forgotten (a relaunch), then ⇧←", {
+        let p = t("p"); t("c1", p); let c2 = t("c2", p); t("c3", p); t("x")
+        self.actions.sendPagesAcross([c2], toSide: true)
+        c2.liveState.sideTrip = nil
+        self.actions.sendPagesAcross([c2], toSide: false)
+      }),
+      ("a subpage dropped on the split screen, then back", {
+        let p = t("p"); t("c1", p); let c2 = t("c2", p); t("c3", p)
+        TabDropResolver.dropOnSplitScreen(session: TabDragSession(draggingTab: c2), actions: self.actions)
+        TabDropResolver.dropOnSplitScreen(session: TabDragSession(draggingTab: c2), actions: self.actions)
+      }),
+      ("⇧→ a subpage, then ⇧→ its page", {
+        let p = t("p"); t("c1", p); let c2 = t("c2", p); t("c3", p); t("x")
+        self.actions.sendPagesAcross([c2], toSide: true)
+        self.actions.sendPagesAcross([p], toSide: true)
+      }),
+      ("a side page dropped unindented above a side subpage", {
+        let s0 = t("s"); t("s1", s0); let s2 = t("s2", s0); let x = t("x")
+        for page in self.ws.tabs { page.displayInSideView = true }
+        let drag = TabDragSession(draggingTab: x)
+        drag.updateVertical(over: s2, fractionY: 0.1)
+        drag.updateHorizontal(fractionX: 0.1)
+        TabDropResolver.dropOnList(drag, actions: self.actions)
+      }),
+      ("a page dropped indented into the middle of a run", {
+        let a = t("a"); t("a1", a); let a2 = t("a2", a); let c = t("c")
+        drop(c, over: a2, indented: true)
+        XCTAssertEqual(self.ws.primaryTabs.map(\.title), ["a", "a1", "c", "a2"], "where it showed")
+        XCTAssertTrue(c.parent === a)
+      }),
+      ("a subpage dragged indented above its first sibling", {
+        let p = t("p"); let p1 = t("p1", p); let p2 = t("p2", p); t("q")
+        drop(p2, over: p1, indented: true)
+        XCTAssertEqual(self.ws.primaryTabs.map(\.title), ["p", "p2", "p1", "q"], "the subpages reordered")
+      }),
+      ("a Main page dropped above a Side page, a Main page's run around it in the list", {
+        let a = t("a"); let s1 = t("s1"); t("a1", a); let x = t("x")
+        s1.displayInSideView = true
+        drop(x, over: s1, indented: false)
+        XCTAssertEqual(self.ws.secondaryTabs.map(\.title), ["x", "s1"], "where it showed")
+      }),
+      ("a Side page dropped above a Main page, a Side page's run around it in the list", {
+        let s0 = t("s"); let r = t("r"); t("s1", s0); t("r1", r); let x = t("x")
+        for page in [s0, x] + s0.childTabs { page.displayInSideView = true }
+        drop(x, over: r, indented: false)
+        XCTAssertEqual(self.ws.primaryTabs.map(\.title), ["x", "r", "r1"], "where it showed, r's subpage still after it")
+      }),
+      ("a subpage dragged to Side and back, no trip either way", {
+        let p = t("p"); t("c1", p); let c2 = t("c2", p); t("c3", p); t("x")
+        TabDropResolver.dropOnSection(.side, session: TabDragSession(draggingTab: c2), actions: self.actions)
+        TabDropResolver.dropOnSection(.main, session: TabDragSession(draggingTab: c2), actions: self.actions)
+      }),
+      ("a link from a subpage, after the page it opened last went under another page", {
+        let p = t("p"); let s0 = t("s", p); t("q")
+        let n1 = self.actions.createTab(in: self.ws, url: URL(string: "https://n1.com")!, parent: s0, title: "n1")!
+        self.actions.removeSubtab(n1, canUndo: false)
+        self.actions.moveTabDown(n1)
+        self.actions.makeSubtab(n1, canUndo: false)
+        XCTAssertEqual(n1.parent?.title, "q")
+        _ = self.actions.createTab(in: self.ws, url: URL(string: "https://n2.com")!, parent: s0, title: "n2")
+      }),
+      ("a page closed, ⌘T, then ⌘Z", {
+        let y = t("y"); t("y1", y); let r = t("r"); t("z")
+        self.actions.removeTab(r)
+        newPage()
+        self.effects.performUndo()
+      }),
+      ("a subpage closed, its page sent to Side and left inside another page's run (loading, normalize), then the subpage back from Recent Pages", {
+        let p = t("p"); let c = t("c", p); let m = t("m"); let m1 = t("m1", m)
+        self.actions.removeTab(c)
+        p.displayInSideView = true
+        self.ws.insertIntoTabs(p, at: self.ws.tabs.filter { $0 !== p }.firstIndex { $0 === m1 }!)
+        XCTAssertTrue(self.actions.restoreClosedPage(c))
+        XCTAssertTrue(c.parent == nil && !c.liveState.pendingDeletion && !c.displayInSideView, "back, a Main page of its own")
+      }),
+      ("a subpage closed, then its page, then the subpage back from Recent Pages", {
+        let p = t("p"); t("s1", p); let s2 = t("s2", p); let q = t("q"); t("q1", q); t("q2", q)
+        self.actions.removeTab(s2)
+        self.actions.removeTab(p)
+        XCTAssertTrue(self.actions.restoreClosedPage(s2))
+      }),
+      ("a page moved to another workspace, ⌘T, then ⌘Z", {
+        let other = Fixture.workspace("other", in: self.library)
+        let x = t("x"); t("x1", x); let b = t("b"); t("z")
+        self.actions.moveTab(b, to: other)
+        newPage()
+        self.effects.performUndo()
+      }),
+      ("a subpage moved to another workspace, ⌘T, then ⌘Z", {
+        let other = Fixture.workspace("other", in: self.library)
+        let p = t("p"); let c1 = t("c1", p); t("c2", p); t("r")
+        self.actions.moveTab(c1, to: other)
+        newPage()
+        self.effects.performUndo()
+      }),
+    ]
+    for (label, run) in rows {
+      ws = Fixture.workspace(label, in: library)
+      library.currentWorkspace = ws
+      run()
+      assertRuns(ws, label)
+    }
+  }
+
   /// An unused New Page dragged to the other section and back with ⌘Z stays, shown again: the pane it left mustn't
   /// prune it as a New Page left behind. Both ways.
   func testUndoingADropOfAFreshNewPageKeepsIt() throws {
@@ -820,7 +940,7 @@ final class BrowserActionsTests: XCTestCase {
   }
 
   /// A Side page's Side subpages go with it, and come back with it as pages (they stayed pending deletion: in the list,
-  /// with no browser to load). A Main subpage of a Side page is only let go of, and is its subpage again.
+  /// with no browser to load). A Main subpage of a Side page is only let go of, and stays a page of its own.
   func testUndoingASidePageBringsItsSideSubpagesBack() {
     tab("a")
     let side = actions.createTab(in: ws, url: URL(string: "https://side.com")!, displayInSideView: true)!
@@ -838,7 +958,7 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(child.workspace === ws)
     XCTAssertFalse(child.liveState.pendingDeletion, "a page again")
     XCTAssertTrue(child.parent === side)
-    XCTAssertTrue(mainChild.parent === side)
+    XCTAssertNil(mainChild.parent, "a Main page stays a page of its own: a subpage is in its page's section")
   }
 
   /// A subpage that was only let go of (the other pane's) and marked as done afterwards stays done when its page comes

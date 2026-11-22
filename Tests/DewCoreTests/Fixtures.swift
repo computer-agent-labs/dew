@@ -1,4 +1,5 @@
 import Foundation
+import XCTest
 @testable import DewCore
 
 /// Test factories (`UserData.make`, `Workspace.make`,
@@ -27,4 +28,41 @@ enum Fixture {
     t.parent = parent
     return t
   }
+}
+
+/// What breaks the subpage rule in `workspace`: in each section's list a subpage sits in its own
+/// page's run (the sidebar reads families off the order: a subpage shows under the nearest page of its own above it), and
+/// its page is a page of its own in this workspace, in its section and folder.
+@MainActor
+func runBreaks(_ workspace: Workspace) -> [String] {
+  func name(_ t: BrowserTab?) -> String { t.map { $0.title ?? "?" } ?? "nothing" }
+  var breaks: [String] = []
+  for (section, list) in [("Main", workspace.primaryTabs), ("Side", workspace.secondaryTabs)] {
+    var root: BrowserTab?
+    for tab in list {
+      guard let parent = tab.parent else { root = tab; continue }
+      if parent !== root { breaks.append("\(section): \(name(tab)), \(name(parent))'s subpage, shows under \(name(root))") }
+    }
+  }
+  for tab in workspace.tabs {
+    guard let parent = tab.parent else { continue }
+    if parent.workspace !== workspace { breaks.append("\(name(tab))'s page is in another workspace") }
+    if parent.parent != nil { breaks.append("\(name(tab)) two levels deep") }
+    if parent.displayInSideView != tab.displayInSideView {
+      breaks.append("\(name(tab))'s page is in another section")
+    }
+    if parent.membership != tab.membership { breaks.append("\(name(tab))'s page is in another folder") }
+  }
+  return breaks
+}
+
+/// Fails when `workspace` breaks the subpage rule (`runBreaks`), naming `what` and showing the order (`S:` a side page,
+/// `p>c` c a subpage of p).
+@MainActor
+func assertRuns(_ workspace: Workspace, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+  let breaks = runBreaks(workspace)
+  let order = workspace.tabs.map { t in
+    (t.displayInSideView ? "S:" : "") + (t.parent.map { "\($0.title ?? "?")>" } ?? "") + (t.title ?? "?")
+  }.joined(separator: " ")
+  XCTAssertTrue(breaks.isEmpty, "\(what): \(breaks.joined(separator: "; ")) — \(order)", file: file, line: line)
 }

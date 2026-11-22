@@ -286,7 +286,7 @@ extension BrowserActions {
       } else if root.displayInSideView {
         toggleTabInSideView(root, userInitiated: false)
       }
-      last = root.childTabs.compactMap { child in workspace.tabs.firstIndex(of: child).map { ($0, child) } }.max { $0.0 < $1.0 }?.1 ?? root
+      last = workspace.runEnd(of: root)
     }
   }
 

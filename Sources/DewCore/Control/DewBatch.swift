@@ -212,9 +212,10 @@ public enum DewBatch {
   /// ask again or be refused again. 4 the switch went off, 5 signed out or in setup, 7 the person didn't allow it, 8 a
   /// question for the person is waiting, 10 the person stopped this agent in Dew, 12 a question to the person is open
   /// (`dew ask-human`), 14 the person ended picking with nothing sent (`dew picked --wait`), 15 only the person can allow
-  /// a page's permission (`dew dialog accept` on one). (6, the batch's own time
+  /// a page's permission (`dew dialog accept` on one), 18 a popover or Quick Search wasn't opened with Dew behind (only the
+  /// person brings Dew forward; a later `ui type` would aim at what never opened). (6, the batch's own time
   /// running out, stops it too: see `DewCommands.batch`.)
-  public static let exitsThatStop: Set<Int32> = [4, 5, 7, 8, 10, 12, 14, 15]
+  public static let exitsThatStop: Set<Int32> = [4, 5, 7, 8, 10, 12, 14, 15, 18]
 
   /// Whether a step that ended with `exitCode` ends the batch.
   public static func stops(after exitCode: Int32, keepGoing: Bool) -> Bool {

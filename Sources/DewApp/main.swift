@@ -102,6 +102,9 @@ final class DewApplication: DewEngineApplication {
   }
 }
 
+// A test run's capture helper: this process is that helper, nothing else (E2EHooks).
+E2EHooks.runCaptureHelperIfAsked()
+
 // A `dew` link made before the command moved to Contents/Helpers reaches this executable (on a case-insensitive disk
 // Contents/MacOS/dew is Contents/MacOS/Dew). It never starts Dew: it fixes the link where it can, says so, and fails.
 if DewInstaller.startedAsOldTool(arguments: CommandLine.arguments) {
@@ -122,6 +125,11 @@ let app = DewApplication.shared
 
 MainActor.assumeIsolated {
   E2EBackground.install()  // background test runs: keep every window on the test desktop (before any window exists)
+  // Which panels may take the Mac's keyboard (`PanelKeyboard`): an agent's input isn't the person's, and a background
+  // test run counts as Dew in front (its posted input is the test's "person"; the rule's own tests put Dew behind).
+  PanelKeyboard.isAgentsEvent = { WindowInput.isAgents($0) }
+  if E2EBackground.enabled { PanelKeyboard.frontOverride = true }
+  _ = PanelKeyboard.FrontApp.shared
   LaunchMarks.mark("main.start")
   let profile = launchOptions.resolvedUserDataDirectory
   try? FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
