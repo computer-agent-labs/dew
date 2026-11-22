@@ -13,6 +13,7 @@ final class E2EHiddenDisplay {
   private let bounds: CGRect
   private let topology: [CGDirectDisplayID: CGRect]
   private let primary: CGDirectDisplayID
+  private let baseline: DisplayState
   private let output: URL
   private let bundlePrefix = Bundle.main.bundleURL.resolvingSymlinksInPath().path + "/Contents/"
   private let mousePolicy = NSMapTable<NSWindow, NSNumber>.weakToStrongObjects()
@@ -36,6 +37,46 @@ final class E2EHiddenDisplay {
     (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
   }
 
+  /// What the run relies on: the online displays and their bounds, the primary, and the dedicated display's state, bounds,
+  /// mode and visible frame (the frame windows are fitted to).
+  private struct DisplayState: Equatable {
+    var topology: [CGDirectDisplayID: CGRect]
+    var primary: CGDirectDisplayID
+    var active: Bool
+    var mirrored: Bool
+    var bounds: CGRect
+    var mode: [Double]  // mode id, width, height, pixel width, pixel height, refresh rate
+    var visibleFrame: CGRect
+
+    /// Each item that differs from `baseline`, with both values.
+    func changes(from baseline: DisplayState) -> [String] {
+      var changes: [String] = []
+      func note(_ name: String, _ was: Any, _ now: Any) { changes.append("\(name) \(was) -> \(now)") }
+      if topology != baseline.topology {
+        note("online displays", baseline.topology.sorted { $0.key < $1.key }, topology.sorted { $0.key < $1.key })
+      }
+      if primary != baseline.primary { note("primary", baseline.primary, primary) }
+      if active != baseline.active { note("dedicated active", baseline.active, active) }
+      if mirrored != baseline.mirrored { note("dedicated mirrored", baseline.mirrored, mirrored) }
+      if bounds != baseline.bounds { note("dedicated bounds", baseline.bounds, bounds) }
+      if mode != baseline.mode { note("dedicated mode", baseline.mode, mode) }
+      if visibleFrame != baseline.visibleFrame { note("dedicated visible frame", baseline.visibleFrame, visibleFrame) }
+      return changes
+    }
+  }
+
+  /// Nil when any part can't be read: that is a stop, as a change is.
+  private static func state(of display: CGDirectDisplayID) -> DisplayState? {
+    let topology = displays()
+    guard !topology.isEmpty, let mode = CGDisplayCopyDisplayMode(display),
+          let screen = NSScreen.screens.first(where: { id($0) == display }) else { return nil }
+    return DisplayState(topology: topology, primary: CGMainDisplayID(), active: CGDisplayIsActive(display) != 0,
+                        mirrored: CGDisplayIsInMirrorSet(display) != 0, bounds: CGDisplayBounds(display),
+                        mode: [Double(mode.ioDisplayModeID), Double(mode.width), Double(mode.height),
+                               Double(mode.pixelWidth), Double(mode.pixelHeight), mode.refreshRate],
+                        visibleFrame: screen.visibleFrame)
+  }
+
   private static func displays() -> [CGDirectDisplayID: CGRect] {
     var displays: [CGDirectDisplayID] = Array(repeating: 0, count: 32)
     var count: UInt32 = 0
@@ -53,13 +94,14 @@ final class E2EHiddenDisplay {
     exit(75)
   }
 
-  private init(id: CGDirectDisplayID, screen: NSScreen, primary: CGDirectDisplayID,
-               topology: [CGDirectDisplayID: CGRect], bounds: CGRect, output: URL, proofSeconds: TimeInterval) {
+  private init(id: CGDirectDisplayID, screen: NSScreen, primary: CGDirectDisplayID, topology: [CGDirectDisplayID: CGRect],
+               bounds: CGRect, baseline: DisplayState, output: URL, proofSeconds: TimeInterval) {
     displayID = id
     frame = screen.visibleFrame
     self.primary = primary
     self.topology = topology
     self.bounds = bounds
+    self.baseline = baseline
     self.output = output
     self.proofSeconds = proofSeconds
   }
@@ -82,10 +124,14 @@ final class E2EHiddenDisplay {
        topology.allSatisfy({ $0.key == id || !$0.value.intersects(bounds) }) else {
       refuse("dedicated secondary display is missing, mirrored, overlapping or primary")
     }
+    guard let baseline = state(of: id), baseline.topology == topology, baseline.primary == primary,
+          baseline.visibleFrame == screen.visibleFrame else {
+      refuse("dedicated display state unreadable or changing")
+    }
 
     let output = URL(fileURLWithPath: path, isDirectory: true)
-    let isolation = E2EHiddenDisplay(id: id, screen: screen, primary: primary,
-                                     topology: topology, bounds: bounds, output: output, proofSeconds: Double(proofMs) / 1000)
+    let isolation = E2EHiddenDisplay(id: id, screen: screen, primary: primary, topology: topology, bounds: bounds,
+                                     baseline: baseline, output: output, proofSeconds: Double(proofMs) / 1000)
     current = isolation
     let pairs: [(Selector, Selector)] = [
       (#selector(NSWindow.setFrame(_:display:)), #selector(NSWindow.hiddenDisplay_setFrame(_:display:))),
@@ -101,9 +147,11 @@ final class E2EHiddenDisplay {
       }
       method_exchangeImplementations(a, b)
     }
+    // AppKit also posts this without any display change (window 3, beside a front Dew): the run stops only when what it
+    // relies on changed (check), and every notice is logged with what it found.
     NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                             object: nil, queue: .main) { _ in
-      MainActor.assumeIsolated { isolation.stop("display configuration changed") }
+      MainActor.assumeIsolated { isolation.screenParametersChanged() }
     }
     for name in [NSApplication.didBecomeActiveNotification, NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
       NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
@@ -177,12 +225,27 @@ final class E2EHiddenDisplay {
     return String(cString: path).hasPrefix(bundlePrefix)
   }
 
+  private func screenParametersChanged() {
+    guard !stopping else { return }
+    let found = Self.state(of: displayID).map { $0.changes(from: baseline) }
+    let line = "\(e2eNowNs())\tscreen-parameters\t\(found.map { $0.isEmpty ? "unchanged" : $0.joined(separator: "; ") } ?? "unreadable")\n"
+    E2EBackground.log("hidden display " + String(line.dropLast()))
+    let file = output.appendingPathComponent("display-notices.tsv")
+    if let handle = try? FileHandle(forWritingTo: file) {
+      defer { try? handle.close() }
+      _ = try? handle.seekToEnd()
+      try? handle.write(contentsOf: Data(line.utf8))
+    } else {
+      try? line.write(to: file, atomically: true, encoding: .utf8)
+    }
+    check()
+  }
+
   func check() {
     guard !stopping else { return }
-    guard Self.displays() == topology, CGMainDisplayID() == primary,
-          CGDisplayIsActive(displayID) != 0, CGDisplayIsInMirrorSet(displayID) == 0 else {
-      stop("display layout changed")
-    }
+    guard let now = Self.state(of: displayID) else { stop("display state unreadable") }
+    let changes = now.changes(from: baseline)
+    guard changes.isEmpty else { stop("display layout changed: " + changes.joined(separator: "; ")) }
     guard !NSApp.isActive, NSWorkspace.shared.frontmostApplication?.processIdentifier != getpid() else {
       stop("background app took foreground focus")
     }
