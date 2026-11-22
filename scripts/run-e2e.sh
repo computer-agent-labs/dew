@@ -335,6 +335,10 @@ run_app() {
       --data-before "$out/data-before.tsv"
     return $?
   fi
+  if (( HIDDEN_DISPLAY )) && [[ -e "${DEW_GUI_LOCK_DIR:-$HOME/Developer/dew-gui}/.gui-paused" ]]; then
+    log "background test waits: GUI runs are paused"
+    return 75
+  fi
   open -n "${app_env[@]}" "${app_out[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
   # Wait for the runner to write its pid.
   local pid=""
