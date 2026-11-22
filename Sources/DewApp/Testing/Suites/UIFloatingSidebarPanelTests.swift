@@ -14,8 +14,7 @@ import DewCore
 /// never turning into the panel's size on the way.
 extension UISuites {
   func addFloatingSidebarPanelTests(_ s: E2ESuite) {
-    // In front: the override key reveals the sidebar only while Dew is the active app (in background mode it passed only
-    // while macOS had made the app active by accident; E2EBackgroundFront).
+    // In front: the override key reveals the sidebar only while Dew is the active app.
     s.test("floating sidebar: revealed, collapsed or in focus mode, it's a panel over the page, which doesn't move",
            requires: [.shellDriver, .fixtures, .realEngine, .captures, .foreground]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }

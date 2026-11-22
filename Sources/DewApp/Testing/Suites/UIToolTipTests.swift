@@ -7,8 +7,7 @@ import DewCore
 /// the screen's edge.
 extension UISuites {
   func addToolTipTests(_ s: E2ESuite) {
-    // In front: Dew's tooltips show only while it is the active app (in background mode they passed only while macOS had made
-    // the background app active by accident; E2EBackgroundFront).
+    // In front: Dew's tooltips show only while it is the active app.
     s.test("tooltips: own bubble with no tip, below, above and beside its control; on screen at the screen's edge; past the row for a row's button",
            requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -253,8 +252,7 @@ extension UISuites {
     // A page's title in its row (it was macOS's tooltip on every row): the whole title, only while the row cuts it off.
     // With page previews on (the default) the page's card shows the whole title instead (`UIPageHoverCardTests`): this
     // is what turning them off gives back.
-    // In front: Dew's tooltips show only while it is the active app (in background mode they passed only while macOS had made
-    // the background app active by accident; E2EBackgroundFront).
+    // In front: Dew's tooltips show only while it is the active app.
     s.test("tooltips: with page previews off, a page's whole title shows beside its row only while the row cuts it off",
            requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -332,8 +330,7 @@ extension UISuites {
 
     // The bubble's look in each theme, on the glass frame and on a solid one (full screen, before macOS 26), and a long
     // name wrapped next to its key caps.
-    // In front: Dew's tooltips show only while it is the active app (in background mode they passed only while macOS had made
-    // the background app active by accident; E2EBackgroundFront).
+    // In front: Dew's tooltips show only while it is the active app.
     s.test("tooltips: the bubble follows the theme, on glass and on a solid frame; a long name wraps beside its keys",
            requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
