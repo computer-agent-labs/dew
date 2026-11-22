@@ -911,6 +911,35 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(kept.displayInSideView, "in its parent's pane, as its links' pages are")
   }
 
+  /// A pop-up popped out to a mini-window is a subpage of its page in that page's section, after its subpages, and the
+  /// main window stays as it was: both panes keep their pages (the opener among them), the split screen and the focus
+  /// stay. From a Side page it was a Main subpage of the Side page, shown in Main; then Side showed it (behind the
+  /// mini-window), as Main did for a Main page's.
+  func testAPopupPoppedOutIsASubpageInItsPagesSectionAfterItsSubpages() async throws {
+    for inSide in [false, true] {
+      let other = openTab("https://other.test")
+      let source = actions.createTab(in: ws, url: URL(string: "https://app.test")!, switchToTab: true, displayInSideView: inSide)!
+      let sub = actions.createTab(in: ws, url: URL(string: "https://app.test/sub")!, displayInSideView: inSide, parent: source)!
+      if inSide { actions.setPrimary(other, in: ws) }
+      runtime.ensureBrowser(for: source)
+      mock(source).simulateWindowOpen(url: URL(string: "https://p.test")!, disposition: .newPopup,
+                                      features: PopupFeatures(width: 400, height: 500, isPopup: true))
+      await nextTurn()
+      let popup = try XCTUnwrap(runtime.popupHandle(for: source))
+      let (primary, secondary, focused, split) = (ws.primaryTab, ws.secondaryTab, ws.liveState.focusedOn, effects.splitScreenOpen)
+      let tab = try XCTUnwrap(runtime.adoptPopup(popup, inSide: false, asChildOf: source), "inSide \(inSide)")
+      XCTAssertTrue(tab.parent === source, "inSide \(inSide): a subpage of its page")
+      XCTAssertEqual(tab.displayInSideView, inSide, "in its page's section")
+      let order = ws.tabsArray
+      XCTAssertEqual(order.firstIndex(of: tab), order.firstIndex(of: sub).map { $0 + 1 }, "inSide \(inSide): right after its page's subpages")
+      XCTAssertTrue((inSide ? ws.secondaryTab : ws.primaryTab) === source, "inSide \(inSide): its section's pane keeps the opener")
+      XCTAssertTrue(ws.primaryTab === primary && ws.secondaryTab === secondary, "inSide \(inSide): both panes keep their pages")
+      if inSide { XCTAssertTrue(ws.primaryTab === other, "Main keeps its page") }
+      XCTAssertEqual(ws.liveState.focusedOn, focused, "inSide \(inSide): the focus stays")
+      XCTAssertEqual(effects.splitScreenOpen, split, "inSide \(inSide): the split screen stays")
+    }
+  }
+
   func testAPeekSentToTheSideIsNoLongerAPeekAndClosingItselfDismissesIt() async throws {
     let source = lockedTab("https://roadmap.test")
     mock(source).simulateWindowOpen(url: URL(string: "https://b.test")!, disposition: .newForegroundTab)
@@ -953,8 +982,8 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertFalse(ws.tabs.contains(tab), "window.close() from a page marks its tab done")
   }
 
-  /// A pop-up popped out from a page shown in a mini-window (its card's button or command, `select` left on) is the
-  /// page's subpage and leaves the main window alone: Main and Side keep their pages, the split screen isn't opened and
+  /// A pop-up popped out from a page shown in a mini-window (its card's button or command) is the page's subpage and
+  /// leaves the main window alone, as any pop-out does: Main and Side keep their pages, the split screen isn't opened and
   /// the focus stays, also as the mini-windows' pages take the keyboard. A Main page and a Side page. (It became the main
   /// window's shown page, and a mini-window page's focus moved the main window's to its section.) Sent to the side from
   /// there, it's still Side's page, as that button is for.

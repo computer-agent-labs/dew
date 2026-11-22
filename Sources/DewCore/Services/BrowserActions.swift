@@ -694,7 +694,6 @@ public final class BrowserActions {
 
     guard canUndo else { return false }
     let removed = removedChildren
-    let parentInSide = tab.parent?.displayInSideView
     let step = ClosedPageStep()
     let undo: @MainActor () -> Void = { [weak self, weak workspace] in
       guard let self, let workspace else { return }
@@ -714,11 +713,11 @@ public final class BrowserActions {
         // into the archive, where nothing shows it and `goToTab` won't go.
         self.unarchiveWorkspace(workspace)
       }
-      // Its parent gone from this list since (marked as done, moved to another workspace or to the other pane)
-      // or a subpage itself now: it comes back as a page of its own, where it was, not as a subpage across two
-      // workspaces, or two levels deep.
+      // Its parent gone from this list since (marked as done, moved to another workspace), in the other section
+      // (a subpage sits in its parent's section) or a subpage itself now: it comes back as a page of its own, where it
+      // was, not as a subpage across two workspaces or sections, or two levels deep.
       if let parent = tab.parent, parent.liveState.pendingDeletion || parent.workspace !== workspace || parent.parent != nil
-          || parent.displayInSideView != parentInSide {
+          || parent.displayInSideView != tab.displayInSideView {
         tab.parent = nil
       }
       let newIndex = TabRemovalUseCase.undoRestoreIndex(for: tab, in: workspace, removedIndex: index, parentDeltaIndex: parentDeltaIndex)

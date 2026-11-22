@@ -886,22 +886,30 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(a.workspace === other)
   }
 
-  /// A Main subpage of a Side page is its subpage again when it comes back (the parent's pane is as it was), and a page
-  /// of its own once the parent changed pane since.
-  func testUndoingASubpageKeepsAParentInTheOtherPaneOnlyIfItWasThere() {
+  /// A subpage comes back as its parent's subpage only while the parent is in its own section (a subpage sits in its
+  /// parent's section): a Side subpage of a Side page is its subpage again, and a page of its own once the parent went
+  /// to Main since; a Main page whose parent is in Side (older data) comes back as a page of its own.
+  func testUndoingASubpageKeepsItsParentOnlyInTheSameSection() {
     tab("a")
     let side = actions.createTab(in: ws, url: URL(string: "https://side.com")!, displayInSideView: true)!
-    let child = tab("child", parent: side)
+    let child = actions.createTab(in: ws, url: URL(string: "https://side.com/child")!, displayInSideView: true, parent: side)!
     actions.removeTab(child)
     effects.performUndo()
     XCTAssertTrue(ws.tabs.contains(child))
-    XCTAssertTrue(child.parent === side, "its parent was in Side when it closed, and still is")
+    XCTAssertTrue(child.parent === side, "its parent is in Side, as it is")
 
     actions.removeTab(child)
     side.displayInSideView = false
     effects.performUndo()
     XCTAssertTrue(ws.tabs.contains(child))
-    XCTAssertNil(child.parent, "its parent changed pane since")
+    XCTAssertNil(child.parent, "its parent went to Main since")
+
+    side.displayInSideView = true
+    let mainChild = tab("mainChild", parent: side)
+    actions.removeTab(mainChild)
+    effects.performUndo()
+    XCTAssertTrue(ws.tabs.contains(mainChild))
+    XCTAssertNil(mainChild.parent, "a Main page isn't a subpage of a Side page")
   }
 
   /// Its workspace archived since: the page comes back with its workspace, not into the archive.
