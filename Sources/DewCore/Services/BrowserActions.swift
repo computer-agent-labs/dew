@@ -581,10 +581,9 @@ public final class BrowserActions {
         .first { $0.isFreshNewPage && $0.parent == nil && !$0.locked && (inSide || FolderLayout.folder(of: $0) == nil) }
       : (inSide ? workspace.secondaryTabs : workspace.primaryTabs).first(where: \.isFreshNewPage)
     if let existing, LockedSection.isEnabled {
-      let top = CreateTabUseCase.insertionIndex(for: existing, in: workspace, belowTab: nil, placement: .sectionTop)
-      if let index = workspace.tabs.firstIndex(of: existing), index != top, index + 1 != top {
-        workspace.insertIntoTabs(existing, at: top > index ? top - 1 : top)
-      }
+      // Right above the page at the section's top (left alone when it's there already).
+      let at = CreateTabUseCase.sectionTopIndex(inSide: inSide, in: workspace, excluding: { $0 === existing })
+      workspace.place(existing, after: workspace.tabs[min(at, workspace.tabs.count)...].first { $0 !== existing }, above: true)
     }
     let tab = existing ?? createTab(in: workspace, url: BrowserTab.newPageURL, switchToTab: false, displayInSideView: inSide, placement: .sectionTop)
     // A New Page taken again by ⌘T or the button has no way back from Quick: only Q's has (`openQuick` sets it after).

@@ -58,7 +58,7 @@ public enum TabDropResolver {
       // Batch: each following root lands right after the previous one and its subpages (keeps selection order), in the
       // same section. After the page itself, the next one went between it and its subpages at the end of a list.
       if i < roots.count - 1, tab.workspace != nil {
-        slot = DropSlot(tab: lastOfFamily(tab), above: false, membership: slot?.membership, locked: slot?.locked)
+        slot = DropSlot(tab: tab.workspace?.runEnd(of: tab) ?? tab, above: false, membership: slot?.membership, locked: slot?.locked)
       }
     }
     // A folder without pages that was next to them stays where the drag showed it (with a slot; without one they're
@@ -113,7 +113,7 @@ public enum TabDropResolver {
         let membership = root.membership
         drop(root, slot: slot, sub: false, actions: actions, excluded: { session.isSelected($0) })
         root.setMembership(membership)
-        slot = DropSlot(tab: lastOfFamily(root), above: false, membership: first.membership, locked: first.locked)
+        slot = DropSlot(tab: root.workspace?.runEnd(of: root) ?? root, above: false, membership: first.membership, locked: first.locked)
       }
       // Across the hairline: the folder is locked, or unlocked, with its pages.
       actions.applyLock(first.locked, toFolder: folder)
@@ -161,12 +161,6 @@ public enum TabDropResolver {
       session.draggingTab.workspace?.liveState.selection = []
       return .reordered
     }
-  }
-
-  /// `tab`'s last subpage in its list, or `tab`.
-  static func lastOfFamily(_ tab: BrowserTab) -> BrowserTab {
-    guard let workspace = tab.workspace, !tab.childTabs.isEmpty else { return tab }
-    return tab.childTabs.compactMap { child in workspace.tabs.firstIndex(of: child).map { ($0, child) } }.max { $0.0 < $1.0 }?.1 ?? tab
   }
 
   /// Applies a drop for a single root.
