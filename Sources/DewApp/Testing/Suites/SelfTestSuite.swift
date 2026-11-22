@@ -211,6 +211,25 @@ final class SelfTestSuites: E2ESuiteProvider {
           let expected = E2ECapture.Pixel(r: Int(sc.redComponent * 255), g: Int(sc.greenComponent * 255), b: Int(sc.blueComponent * 255))
           ctx.expect(p.map { $0.close(to: expected, tolerance: 40) } ?? false, "\(name) square pixel", "got \(p?.description ?? "nil") want \(expected)")
         }
+        // The screen sampler, in the capture helper where it can capture (`E2ECaptureHelper`): the same pixels as the
+        // capture above, in its kept image, its mean colour and its thumbnail.
+        let whole = NSRect(origin: .zero, size: w.frame.size)
+        let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: whole, keepsImages: true, grid: 4, thumbnails: true), "screen sampler")
+        let helperUp = E2ECaptureHelper.client() != nil
+        ctx.log("screen sampler: captures \(sampler.inHelper ? "in the capture helper" : "in the app")")
+        if helperUp { ctx.expect(sampler.inHelper, "the screen sampler captures in the capture helper") }
+        _ = await ctx.poll(timeout: 3) { sampler.snapshot.count >= 3 }
+        let samples = sampler.stop()
+        let kept = try ctx.unwrap(samples.first?.image, "the sampler kept its first capture")
+        ctx.expect(samples.allSatisfy { $0.cells.count == 4 * 4 * 3 && $0.thumb != nil }, "every sample has its cells and thumbnail")
+        for (v, (_, name)) in zip(views, colors) {
+          let inApp = E2ECapture.pixel(in: v, at: NSPoint(x: 80, y: 80), image: img)
+          let sampled = E2ECapture.pixel(in: v, at: NSPoint(x: 80, y: 80), image: kept)
+          ctx.expect(inApp != nil && sampled.map { $0.close(to: inApp!, tolerance: 2) } == true,
+                     "\(name) square: the sampler's pixel is the in-app capture's", "sampler \(sampled?.description ?? "nil"), in app \(inApp?.description ?? "nil")")
+        }
+        let mean = try ctx.unwrap(E2EScreenSampler.mean(of: kept, part: whole, of: whole, at: 0), "mean of the kept image")
+        ctx.expect(mean.distance(to: samples[0]) < 0.5, "the sample's mean colour is its kept image's", "\(mean) vs \(samples[0])")
       }
 
       s.test("timing: frame timer, signposts, monotonic measure") { ctx in
