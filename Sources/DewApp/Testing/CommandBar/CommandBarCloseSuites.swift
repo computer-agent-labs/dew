@@ -104,7 +104,7 @@ extension CommandTrackSuites {
             }!,
           ]
           let sampler = E2EScreenSampler(window: w, rect: whole)
-          await ctx.sleep(0.15)
+          try await ctx.firstCapture(sampler, settle: 0.15)
           for o in observers { CFRunLoopAddObserver(CFRunLoopGetMain(), o, .commonModes) }
           let t0 = ProcessInfo.processInfo.systemUptime
           await press(Self.keyEvents(.escape, in: w))

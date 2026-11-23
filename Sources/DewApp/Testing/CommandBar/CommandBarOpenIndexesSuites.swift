@@ -102,7 +102,7 @@ extension CommandTrackSuites {
             }!
             let sampler = E2EScreenSampler(window: w, rect: cardRegion)
             CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-            await ctx.sleep(0.1)
+            try await ctx.firstCapture(sampler, settle: 0.1)
             let events = opener == "⌘K" ? Self.keyEvents("k", modifiers: .command, in: w) : Self.keyEvents(.space, in: w)
             for event in events { E2EInput.dispatch(event) }
             try await ctx.waitUntil("\(arm) \(opener): the bar open", timeout: 3) { c.e2eIsCommandBarOpen }

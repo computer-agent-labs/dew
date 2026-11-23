@@ -1379,8 +1379,9 @@ extension CommandTrackSuites {
       let pageID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
       try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
       let b = try ctx.unwrap(d.e2eBrowser(tabID: pageID), "page browser")
-      _ = try await ctx.waitForJS(b, "document.readyState === 'complete' && !!document.body", timeout: 10)
-      _ = try await ctx.js(b, "(document.body.innerHTML = '', document.documentElement.style.background = document.body.style.background = 'rgb(220, 0, 0)', true)")
+      // Red once the fixture itself is in: a check that saw a body could still be on the tab's first blank page, which
+      // the fixture's document then replaced (the body was null right after it).
+      _ = try await ctx.waitForJS(b, "location.pathname.endsWith('/keyboard/typing.html') && document.readyState === 'complete' && !!document.body && (document.body.innerHTML = '', document.documentElement.style.background = document.body.style.background = 'rgb(220, 0, 0)', true)", timeout: 10)
       // Where the card shows (its field's row and the rows under it), and a corner of the page below it.
       await E2EInput.press("t", modifiers: .command, in: w)
       try await ctx.waitUntil("the bar's field", timeout: 3) { CommandBarFieldRegistry.field?.window === w }
@@ -1446,7 +1447,7 @@ extension CommandTrackSuites {
     }
     let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: both, keepsImages: true), "window sampler")
     for observer in observers { CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes) }
-    await ctx.sleep(0.1)
+    try await ctx.firstCapture(sampler, settle: 0.1)
     for event in keyEvents("t", modifiers: .command, in: w) { E2EInput.dispatch(event) }
     let opened = await ctx.poll(timeout: 3) { c.e2eIsCommandBarOpen }
     if opened { await ctx.sleep(0.4) }

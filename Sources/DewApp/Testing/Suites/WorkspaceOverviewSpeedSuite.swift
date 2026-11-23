@@ -202,7 +202,7 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
             await ctx.sleep(0.3)
             let passes = Passes()
             let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: region, thumbnails: true), "sampler")
-            await ctx.sleep(0.05)
+            try await ctx.firstCapture(sampler)
             let built = WorkspaceOverview.cardsBuilt
             let observer = commitObserver(passes)
             let t0 = ProcessInfo.processInfo.systemUptime
@@ -244,7 +244,7 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
             await ctx.sleep(0.3)
             let band = NSRect(x: stripRect.minX + 20, y: stripRect.maxY - 50, width: stripRect.width - 40, height: 40)
             let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: band, thumbnails: true), "sampler")
-            await ctx.sleep(0.05)
+            try await ctx.firstCapture(sampler)
             let t0 = ProcessInfo.processInfo.systemUptime
             for event in events(showAll, modifiers: [.command, .shift]) { E2EInput.dispatch(event) }
             _ = await ctx.poll(timeout: 3) {
@@ -309,7 +309,7 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
             let stripRect = try ctx.unwrap(E2EViewFrames.visibleFrame("workspaceOverview.strip", in: w), "the strip")
             let region = NSRect(x: stripRect.minX + 20, y: stripRect.maxY - 50, width: stripRect.width - 40, height: 40)
             let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: region, thumbnails: true), "sampler")
-            await ctx.sleep(0.15)
+            try await ctx.firstCapture(sampler, settle: 0.15)
             let t0 = ProcessInfo.processInfo.systemUptime
             for event in events(.escape) { E2EInput.dispatch(event) }
             _ = await ctx.poll(timeout: 3) { env.modals.modal == nil }
@@ -354,7 +354,7 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
             w.makeFirstResponder(nil)
             await ctx.sleep(0.4)
             var sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: field, thumbnails: true), "sampler")
-            await ctx.sleep(0.05)
+            try await ctx.firstCapture(sampler)
             var t0 = ProcessInfo.processInfo.systemUptime
             for event in events(.space) { E2EInput.dispatch(event) }
             _ = await ctx.poll(timeout: 3) { c.e2eIsCommandBarOpen }
@@ -368,7 +368,7 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
               failed.append("Lazy Search open round \(round): no capture matched (\(samples.count) captures)")
             }
             sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: field, thumbnails: true), "sampler")
-            await ctx.sleep(0.15)
+            try await ctx.firstCapture(sampler, settle: 0.15)
             t0 = ProcessInfo.processInfo.systemUptime
             for event in events(.escape) { E2EInput.dispatch(event) }
             _ = await ctx.poll(timeout: 3) { !c.e2eIsCommandBarOpen }

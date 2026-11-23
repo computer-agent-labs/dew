@@ -244,7 +244,7 @@ extension CommandTrackSuites {
             CommandBarKeys.drawn = drawn
             try await toPage()
             let sampler = E2EScreenSampler(window: w, rect: NSRect(x: region.minX, y: region.maxY - 100, width: region.width, height: 100))
-            await ctx.sleep(0.1)
+            try await ctx.firstCapture(sampler, settle: 0.1)
             if opener == "⌘K" { await E2EInput.press("k", modifiers: .command, in: w) } else { await E2EInput.press(.space, in: w) }
             try await ctx.waitUntil("\(opener): the bar open", timeout: 3) { c.e2eIsCommandBarOpen }
             await ctx.sleep(0.4)
