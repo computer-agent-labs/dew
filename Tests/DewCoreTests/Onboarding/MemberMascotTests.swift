@@ -73,6 +73,7 @@ final class MemberMascotTests: XCTestCase {
     let rows: [(name: String, joined: String)] = [
       ("Mascot Tester", " "), ("Alexandria Montgomery", " "), ("Maria del Carmen Fernández", " "),
       ("alexandria.montgomery", ""), ("john.appleseed.2024", ""), ("Wolfeschlegelsteinhausen", ""),
+      ("j.montgomeryfitzgerald", ""), ("anna_wolfeschlegelsteinhausen", ""),
     ]
     for row in rows {
       let layout = MemberCard.nameLayout(row.name)

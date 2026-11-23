@@ -294,12 +294,14 @@ extension MemberCard {
     var splits = (1..<max(words.count, 1)).map { [words[..<$0].joined(separator: " "), words[$0...].joined(separator: " ")] }
     if words.count == 1 {
       // One word (an email's name part, "john.appleseed.2024"): whole while it fits at the floor size, else two lines
-      // after its last fitting ".", "_" or "-", or anywhere, as the old two-line wrap did (it cut off with "…").
+      // at the ".", "_" or "-" that keeps the longer line shortest, or anywhere when no such break fits at the floor
+      // ("j.montgomeryfitzgerald"), as the old two-line wrap did (it cut off with "…").
       if width(name) * 0.6 <= window.width { return ([name], fit(width(name))) }
       let characters = Array(name)
-      let marks = characters.indices.dropLast().filter { ".-_".contains(characters[$0]) }
-      let breaks = marks.isEmpty ? Array(1..<characters.count) : marks.map { $0 + 1 }
-      splits = breaks.map { [String(characters[..<$0]), String(characters[$0...])] }
+      let cut = { (at: Int) in [String(characters[..<at]), String(characters[at...])] }
+      let marks = characters.indices.dropLast().filter { ".-_".contains(characters[$0]) }.map { cut($0 + 1) }
+      let fitting = marks.filter { widest($0) * 0.6 <= window.width }
+      splits = fitting.isEmpty ? (1..<characters.count).map(cut) : fitting
     }
     let best = splits.min { widest($0) < widest($1) } ?? [name]
     return (best, fit(widest(best)))
