@@ -553,8 +553,8 @@ extension DewAccountSuites {
       setup.model.go(to: .basics)
       try await Task.sleep(for: .milliseconds(500))
       try await doubleClick("setup.primary", "Continue on Search your way")
-      ctx.expectEqual(setup.model.page, .browsing, "a double-click on Continue moves one page: Browse in peace")
-      try await doubleClick("setup.back", "Back on Browse in peace")
+      ctx.expectEqual(setup.model.page, .ai, "a double-click on Continue moves one page: AI")
+      try await doubleClick("setup.back", "Back on AI")
       ctx.expectEqual(setup.model.page, .basics, "a double-click on Back moves one page: Search your way")
       setup.model.complete()
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
