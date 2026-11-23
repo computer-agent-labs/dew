@@ -151,9 +151,9 @@ enum E2ECaptureHelper {
       if getppid() != parent { exit(0) }
       signal(SIGPIPE, SIG_IGN)
 
-      // The window server's connection, made while the grant is asked: a new process's first window list (the first
+      // The window server's connection, made while the grant is checked: a new process's first window list (the first
       // start's owner check) took 25–120 ms on the hosts. Made here, on a window that's no one's (nothing is listed),
-      // the first sample came 45 ms sooner on one test Mac and 6 ms sooner on another (2026-11-23).
+      // the first sample came 45 ms sooner on a test Mac and about the same on a test Mac (2026-11-23).
       Thread.detachNewThread { _ = owner(of: 0) }
       var ready = Writer()
       ready.data.append(CGPreflightScreenCaptureAccess() ? 1 : 0)
