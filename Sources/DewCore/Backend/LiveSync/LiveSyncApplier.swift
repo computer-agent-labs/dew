@@ -7,6 +7,8 @@ public struct LiveSyncApplySummary: Sendable, Equatable {
   public var deleted = 0
   /// Profiles another Mac deleted: their data goes here too.
   public var deletedProfiles: [BrowserProfile] = []
+  /// Existing workspaces whose Chromium profile changed.
+  public var changedWorkspaceProfiles: Set<UUID> = []
   public var sitesChanged = false
   /// History visits came in or went (the history index reloads).
   public var historyChanged = false
@@ -108,11 +110,19 @@ public struct LiveSyncApplier {
 
     // MARK: Profiles
 
+    mutating func setProfile(_ id: UUID?, for workspace: Workspace) {
+      let previous = workspace.profileID
+      workspace.profileID = id
+      if previous != workspace.profileID, library.contains(workspace) {
+        summary.changedWorkspaceProfiles.insert(workspace.id)
+      }
+    }
+
     mutating func profiles() {
       for key in deletes(LiveSyncRecords.profile) {
         guard let id = UUID(uuidString: key.id), id != BrowserProfile.personalID, let profile = library.profile(withID: id) else { continue }
         let fallback = library.defaultProfileID == id ? BrowserProfile.personalID : library.defaultProfileID
-        for ws in allWorkspaces where ws.profileID == id { ws.profileID = fallback }
+        for ws in allWorkspaces where ws.profileID == id { setProfile(fallback, for: ws) }
         library.removeProfile(id)
         summary.deletedProfiles.append(profile)
         summary.deleted += 1
@@ -208,7 +218,7 @@ public struct LiveSyncApplier {
         }
         if let v = f["profile"] {
           let profile = v.uuid
-          workspace.profileID = profile.flatMap { library.deletedProfileIDs.contains($0) ? nil : $0 }
+          setProfile(profile.flatMap { library.deletedProfileIDs.contains($0) ? nil : $0 }, for: workspace)
         }
         // `autoClosing` is read no more: only incognito workspaces close when emptied, and they never sync. An earlier
         // build's quick workspace stays an ordinary one here, and its record goes back saying so.

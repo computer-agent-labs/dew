@@ -30,6 +30,18 @@ extension AppState {
       for tab in tabs { self.effects.closePopup(ofClosed: tab); self.effects.unload(tab) }
       self.undoStack.removeAll { _ in true }
     }
+    live.didChangeWorkspaceProfiles = { [weak self] ids in
+      guard let self else { return }
+      for id in ids {
+        if let workspace = self.library.workspace(withID: id) {
+          // As for a local profile edit: the active window leaves an applet from its old set. Other windows are
+          // checked by BrowserWindows, and an applet whose scope still matches stays open.
+          if workspace === self.library.currentWorkspace, let applet = self.library.activeApplet,
+             applet.appletScope != workspace.appletScope { self.actions.leaveApplet() }
+          self.services.windows.workspaceProfileDidChange(workspace)
+        }
+      }
+    }
     live.didApply = { [weak self] summary in self?.finishLiveSync(summary) }
     // Another Mac's Clear history: suggestions forget what they saw too (c1).
     live.onHistoryCleared = { [weak self] in self?.services.suggestions.clearLog() }

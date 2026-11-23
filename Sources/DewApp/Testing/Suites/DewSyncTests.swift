@@ -148,7 +148,7 @@ final class DewSyncSuites: E2ESuiteProvider {
         // The other Mac: renames page B, adds a page under A, and makes a workspace with a page.
         let later = (Date().timeIntervalSince1970 + 1) * 1000
         let added = UUID(), otherWS = UUID(), otherPage = UUID()
-        func set(_ fields: [String: Any]) -> [String: Any] { fields.mapValues { [$0, later] } }
+        func set(_ fields: [String: Any], at: Double? = nil) -> [String: Any] { fields.mapValues { [$0, at ?? later] } }
         let pushed = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
           ["collection": "page", "id": b.id.uuidString, "set": set(["overriddenTitle": "Renamed there"])],
           ["collection": "page", "id": added.uuidString, "create": true, "set": set([
@@ -174,6 +174,46 @@ final class DewSyncSuites: E2ESuiteProvider {
         ctx.expectEqual(app.library.workspace(withID: otherWS)?.icon, "🛰️", "their workspace")
         ctx.expectEqual(app.library.workspace(withID: otherWS)?.tabs.first?.title, "Other Mac's page", "with its page")
         ctx.expect(!app.library.contains(secret) || secret.tabs.count == 1, "the incognito workspace is untouched")
+
+        // The other Mac reassigns this workspace while its fixture page is showing.
+        let profileID = UUID()
+        let savedWorkspace = app.currentWorkspace
+        app.actions.goToTab(a, userInitiated: false)
+        try await ctx.waitUntil("the page is showing in Personal", timeout: 5) {
+          app.displayedPrimaryTab === a && app.runtime.browser(for: a)?.profile == .shared
+        }
+        ctx.onCleanup {
+          if let savedWorkspace, app.library.contains(savedWorkspace) { app.actions.goToWorkspace(savedWorkspace, userInitiated: false) }
+          app.actions.deleteProfile(profileID)
+        }
+        let applet = try ctx.unwrap(app.actions.addApplet(url: urlC, title: "Profile sync applet"), "the shared applet")
+        ctx.onCleanup {
+          if app.library.activeApplet === applet { app.actions.leaveApplet() }
+          app.runtime.unload(applet)
+          app.library.removeApplet(applet)
+        }
+        try await ctx.waitUntil("the shared applet is showing", timeout: 5) { app.displayedPrimaryTab === applet }
+        let profileAt = (Date().timeIntervalSince1970 + 1) * 1000
+        _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
+          ["collection": "profile", "id": profileID.uuidString, "create": true, "set": set(["name": "Reading Profile"])],
+          ["collection": "workspace", "id": otherWS.uuidString, "set": set(["profile": profileID.uuidString], at: profileAt)],
+          ["collection": "workspace", "id": ws.id.uuidString, "set": set(["profile": NSNull()], at: profileAt)],
+        ]])
+        try await ctx.waitUntil("the other workspace changes profiles", timeout: 10) {
+          app.library.workspace(withID: otherWS)?.profileID == profileID && !live.isSyncing
+        }
+        ctx.expect(app.library.activeApplet === applet && app.displayedPrimaryTab === applet, "a matching active applet stays open")
+        _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
+          ["collection": "workspace", "id": otherWS.uuidString, "set": set(["profile": NSNull()], at: profileAt + 1)],
+          ["collection": "workspace", "id": ws.id.uuidString, "set": set(["profile": profileID.uuidString], at: profileAt + 1)],
+        ]])
+        try await ctx.waitUntil("the shown page uses the synced workspace profile", timeout: 10) {
+          ws.profileID == profileID && app.displayedPrimaryTab === a
+            && app.runtime.browser(for: a)?.profile == .isolated(id: profileID.uuidString)
+        }
+        ctx.expect(app.library.activeApplet == nil && app.activeApplet == nil, "the out-of-scope active applet is left")
+        ctx.expect(applet.isApplet && app.runtime.browser(for: applet)?.profile == .shared,
+                   "another workspace still uses the shared applet; it stays pinned and loaded")
 
         // The other Mac closes page B: it goes here.
         _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [

@@ -511,6 +511,43 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertNil(a.live.state.pending[key.string])
   }
 
+  func testSyncedWorkspaceProfileMovesTheOpenPageBeforeCookieIO() async throws {
+    let room = Fixture.workspace("Reading", in: a.library)
+    let page = Fixture.tab("https://news.example/", title: "Reading", in: room)
+    try await a.start()
+    try await b.start()
+    let workspace = try XCTUnwrap(b.library.workspace(withID: room.id))
+    let openPage = try XCTUnwrap(workspace.tabs.first { $0.id == page.id })
+    let actions = BrowserActions(library: b.library, preferences: b.preferences, effects: RecordingEffects())
+    let runtime = TabRuntime(engine: MockBrowserEngine(loadDuration: .zero), library: b.library, actions: actions,
+                             preferences: b.preferences, history: nil)
+    let original = try XCTUnwrap(runtime.ensureBrowser(for: openPage))
+    XCTAssertEqual(original.profile, .shared)
+    runtime.setVisibleTabs([openPage])
+    b.live.didChangeWorkspaceProfiles = { changed in
+      if changed.contains(workspace.id) { runtime.workspaceProfileDidChange(workspace) }
+    }
+    let cookieStore = HeldCookieStore(b.cookieStore)
+    b.live.cookies = LiveCookies(store: cookieStore)
+
+    let profile = BrowserProfile(name: "Reading profile", color: .green)
+    a.library.addProfile(profile)
+    room.profileID = profile.id
+    a.cookieStore.set("theme", "dark", domain: ".news.example")
+    await a.live.checkCookies()
+    try await a.round()
+
+    let reading = expectation(description: "cookie apply started")
+    cookieStore.onHold = { reading.fulfill() }
+    cookieStore.holding = true
+    let sync = Task { await b.live.syncNow() }
+    await fulfillment(of: [reading], timeout: 5)
+    XCTAssertEqual(workspace.profileID, profile.id)
+    XCTAssertEqual(runtime.browser(for: openPage)?.profile, profile.engineProfile)
+    cookieStore.release()
+    await sync.value
+  }
+
   /// A new Mac's first download, cut off half-way, picks up where it stopped after a relaunch, and nothing of this Mac's
   /// goes up before it's done.
   func testAJoinCutOffHalfWayResumes() async throws {

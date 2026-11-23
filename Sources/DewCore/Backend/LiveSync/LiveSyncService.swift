@@ -41,6 +41,8 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored public var willRemoveTabs: (@MainActor ([BrowserTab]) -> Void)?
   @ObservationIgnored public var willRemoveWorkspaces: (@MainActor ([Workspace]) -> Void)?
   @ObservationIgnored public var isLoaded: (@MainActor (BrowserTab) -> Bool)?
+  /// After applying the library changes, before any suspension for cookie I/O.
+  @ObservationIgnored public var didChangeWorkspaceProfiles: (@MainActor (Set<UUID>) -> Void)?
   /// After the other Macs' changes went in (the app refreshes windows, timers, site settings, the history index).
   @ObservationIgnored public var didApply: (@MainActor (LiveSyncApplySummary) -> Void)?
   /// Shows the join's question (`LiveJoinQuestion`), or takes it away (nil). Without it, a join combines.
@@ -235,6 +237,7 @@ public final class LiveSyncService: LiveSyncTap {
     willRemoveTabs = nil
     willRemoveWorkspaces = nil
     isLoaded = nil
+    didChangeWorkspaceProfiles = nil
     didApply = nil
   }
 
@@ -1070,6 +1073,7 @@ public final class LiveSyncService: LiveSyncTap {
     // and dividers closed there meanwhile go here too, instead of going up again.
     let reattached = detached.subtracting(ledger.state.detached)
     if !reattached.isEmpty { apply(closedThere(in: reattached), summary: &summary) }
+    if !summary.changedWorkspaceProfiles.isEmpty { didChangeWorkspaceProfiles?(summary.changedWorkspaceProfiles) }
     // After the profiles: a set of a profile that came in this sync has it now.
     if !cookiePlan.isEmpty, let cookies, syncsCookies {
       var result = LiveApplyResult()
@@ -1159,6 +1163,7 @@ public final class LiveSyncService: LiveSyncTap {
     summary.changed += applied.changed
     summary.deleted += applied.deleted
     summary.deletedProfiles += applied.deletedProfiles
+    summary.changedWorkspaceProfiles.formUnion(applied.changedWorkspaceProfiles)
     summary.sitesChanged = summary.sitesChanged || applied.sitesChanged
     summary.republish.formUnion(applied.republish)
   }
