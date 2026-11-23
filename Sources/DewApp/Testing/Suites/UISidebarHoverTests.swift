@@ -363,6 +363,50 @@ extension UISuites {
       ctx.expect(!app.sidebar.hoveringCleanUp, "the hover ends")
     }
 
+    // Signed in, locking a page asks Dew to name it, and the new title shimmers once (`TabLiveState.dewAgentNameShimmer`).
+    // Only that page's row reads the shimmer: as it starts and 1.5 s later as it ends, the other rows don't lay out. They
+    // all did while every row read one set of shimmering pages (each name Dew Agent gave laid out the whole workspace twice).
+    s.test("sidebar: a name Dew Agent gives a page as it's locked redraws only its row as the shimmer starts and ends",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try await E2EDew.resetMock(ctx)
+      _ = try await E2EDew.signIn(ctx, email: "shimmer@example.com", name: "Shimmer")
+      let backend = try E2EDew.backend(ctx)
+      ctx.onCleanup { if backend.account.isSignedIn { backend.account.logOut() } }
+      let names = ["a", "b", "c", "d", "e", "f", "g", "h"]
+      let t = try await ctx.workspace(d, "Name shimmer", tree: names.map { ($0, []) })
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: t.ws) }
+      let pages = try names.map { name in try ctx.unwrap(UUID(uuidString: t[name]).flatMap { app.library.tab(withID: $0) }, "page \(name)") }
+      // Five named and settled first, so the one counted after is the only shimmer.
+      for page in pages.prefix(5) where !page.locked { app.actions.toggleLock(page, notify: false) }
+      try await ctx.waitUntil("Dew Agent names the five locked pages", timeout: 10) { pages.prefix(5).allSatisfy { $0.overriddenTitle != nil } }
+      let content = try ctx.unwrap(w.contentView, "content view")
+      await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)   // off the sidebar
+      await ctx.sleep(2)   // their shimmers over
+      ctx.onCleanup { SidebarCellCounters.distinct = nil }
+
+      let page = pages[5]
+      SidebarCellCounters.distinct = []
+      app.actions.toggleLock(page, notify: false)
+      try await ctx.waitUntil("Dew Agent names the page", timeout: 5) { page.overriddenTitle != nil }
+      let named = ProcessInfo.processInfo.systemUptime
+      await ctx.sleep(0.25)   // the shimmer started: every row it reached has laid out
+      let atStart = SidebarCellCounters.distinct?.count ?? 0
+      await ctx.sleep(max(0, named + 1.3 - ProcessInfo.processInfo.systemUptime))
+      SidebarCellCounters.distinct = []
+      await ctx.sleep(0.5)   // the shimmer ends at 1.5 s
+      let atEnd = SidebarCellCounters.distinct?.count ?? 0
+      SidebarCellCounters.distinct = nil
+      ctx.log("rows laid out: \(atStart) as the page was locked, named and its shimmer started, \(atEnd) as the shimmer ended (\(pages.count) pages)")
+      ctx.metric("ui.sidebar.dew_agent_name_shimmer.rows_laid_out", samples: [Double(atStart), Double(atEnd)], unit: "rows")
+      // The lock itself moves the page above the line (signed out: 3 rows, one spare here); the shimmer adds only its own
+      // row, which the lock already laid out.
+      ctx.expect(atStart <= 4, "locking and naming lays out only the rows near the page", "\(atStart) laid out")
+      ctx.expect(atEnd <= 1, "the shimmer ending lays out only its row", "\(atEnd) laid out")
+    }
+
     // Speed: pointer moves inside a folder's row reuse the row's "nothing covers it" answer
     // for 0.1 s, as page rows do, instead of asking the window server on every move. A window over the row still ends
     // the hover; away again, the hover comes back. `DEW_HOVER_QUERY_EACH=1` asks on every move, as before.
