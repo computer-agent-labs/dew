@@ -202,6 +202,7 @@ final class E2ERunner {
     environment.noteBackgroundActive()   // active already as it starts (background mode)
     let coveredBefore = WindowInput.coveredSpots.count
     let windowsBefore = E2ELeftoverWindows.open()
+    let transientsBefore = E2ELeftoverWindows.transients()
     // Not in an explicit suite: a relaunch phase (persist-write) leaves its window's layout on purpose for the next
     // launch to find, and the window saves it as it changes.
     let sidebarBefore = suite.explicitOnly ? nil : E2ELeftoverWindows.sidebar()
@@ -303,6 +304,8 @@ final class E2ERunner {
     // After the failure's capture, which shows them.
     for line in await E2ELeftoverWindows.closeLeftovers(after: "\(suite.name)/\(test.name)", before: windowsBefore + ctx.keptOpenWindows,
                                                         outputDirectory: outputDirectory) { ctx.log("⚠︎ \(line)") }
+    for line in await E2ELeftoverWindows.closeTransients(after: "\(suite.name)/\(test.name)", before: transientsBefore,
+                                                         outputDirectory: outputDirectory) { ctx.log("⚠︎ \(line)") }
     for line in E2ELeftoverWindows.restoreSidebar(after: "\(suite.name)/\(test.name)", before: sidebarBefore) { ctx.log("⚠︎ \(line)") }
     for line in E2ELeftoverWorkspaces.report(after: "\(suite.name)/\(test.name)", before: workspacesBefore) { ctx.log("⚠︎ \(line)") }
     return E2ETestResult(suite: suite.name, name: test.name, status: status, reason: reason, startedAt: started,

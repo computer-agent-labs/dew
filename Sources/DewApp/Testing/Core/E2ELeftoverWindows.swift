@@ -53,6 +53,44 @@ enum E2ELeftoverWindows {
     let line = "browser window\(n == 1 ? "" : "s") left open after \(test): \(n) (\(now.count) open, \(before.count) at its start); "
       + (stuck == 0 ? "closed" : "\(stuck) still open after closing")
     e2eLog.notice("⚠︎ \(line, privacy: .public)")
+    append(line, to: outputDirectory)
+    return [line]
+  }
+
+  // MARK: Popovers
+
+  /// Dew's transient windows: a DewPopover's bubble and the shadow window beside it (DewCore's own classes).
+  private static let transientClasses: Set<String> = ["DewPopoverWindow", "DewBubbleShadowWindow"]
+  private static func transientWindows() -> [NSWindow] {
+    NSApp.windows.filter { $0.isVisible && transientClasses.contains(String(describing: type(of: $0))) }
+  }
+
+  /// The transient windows up as a test starts.
+  static func transients() -> Set<ObjectIdentifier> { Set(transientWindows().map(ObjectIdentifier.init)) }
+
+  /// Closes the popovers a test opened and left up after its cleanups (a test that failed with its menu open): left,
+  /// the next test met a popover over the window, and its hovers and clicks went wrong too. Each closes the way Esc
+  /// closes it (its own close, with its shadow); one that doesn't (an application-defined one) is ordered out. Returns
+  /// the lines logged, saying which test left them (none when nothing was left).
+  static func closeTransients(after test: String, before: Set<ObjectIdentifier>, outputDirectory: URL) async -> [String] {
+    let left = transientWindows().filter { !before.contains(ObjectIdentifier($0)) }
+    guard !left.isEmpty else { return [] }
+    for w in left where String(describing: type(of: w)) == "DewPopoverWindow" { w.cancelOperation(nil) }
+    let deadline = Date().addingTimeInterval(1)
+    while left.contains(where: { $0.isVisible && $0.alphaValue > 0 }), Date() < deadline {
+      try? await Task.sleep(nanoseconds: 50_000_000)
+    }
+    let forced = left.filter { $0.isVisible && $0.alphaValue > 0 }
+    for w in forced { w.orderOut(nil) }
+    let kinds = left.map { String(describing: type(of: $0)) }.sorted().joined(separator: ", ")
+    let line = "popover window\(left.count == 1 ? "" : "s") left open after \(test): \(kinds); "
+      + (forced.isEmpty ? "closed" : "closed, \(forced.count) ordered out")
+    e2eLog.notice("⚠︎ \(line, privacy: .public)")
+    append(line, to: outputDirectory)
+    return [line]
+  }
+
+  private static func append(_ line: String, to outputDirectory: URL) {
     let file = outputDirectory.appendingPathComponent("left-windows.txt")
     let text = "\(ISO8601DateFormatter().string(from: Date())) \(line)\n"
     if let handle = try? FileHandle(forWritingTo: file) {
@@ -62,6 +100,5 @@ enum E2ELeftoverWindows {
     } else {
       try? text.write(to: file, atomically: true, encoding: .utf8)
     }
-    return [line]
   }
 }

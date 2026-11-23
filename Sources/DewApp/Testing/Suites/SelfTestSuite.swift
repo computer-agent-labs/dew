@@ -145,6 +145,38 @@ final class SelfTestSuites: E2ESuiteProvider {
         ctx.expect(abs(after - before) > 100, "scroll view moved", "before \(before) after \(after)")
       }
 
+      s.test("cleanup: a popover a test leaves open is closed after it (as Esc would, else ordered out), naming the test") { ctx in
+        let w = try await ctx.testWindow("popover left open")
+        let anchor = NSView(frame: NSRect(x: 40, y: 200, width: 120, height: 30))
+        w.contentView?.addSubview(anchor)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("selftest-popovers-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        ctx.onCleanup { try? FileManager.default.removeItem(at: dir) }
+        // Esc closes a transient one; an application-defined one ignores Esc, so it (and its shadow) is ordered out.
+        for (name, behavior, outcome) in [("transient", NSPopover.Behavior.transient, "; closed"), ("application-defined", .applicationDefined, " ordered out")] {
+          let before = E2ELeftoverWindows.transients()
+          let popover = DewPopover()
+          popover.behavior = behavior
+          popover.animates = false
+          let content = NSViewController()
+          content.view = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 80))
+          popover.contentViewController = content
+          popover.show(relativeTo: anchor.bounds, of: anchor, side: .bottom)
+          ctx.onCleanup { popover.closeNow() }
+          try await ctx.waitUntil("the \(name) popover shows", timeout: 3) { popover.window?.isVisible == true }
+          let test = "selftest/left a \(name) popover"
+          let lines = await E2ELeftoverWindows.closeTransients(after: test, before: before, outputDirectory: dir)
+          let named = lines.count == 1 && lines[0].contains("after \(test): ") && lines[0].contains("DewPopoverWindow")
+          ctx.expect(named && lines[0].hasSuffix(outcome),
+                     "\(name): one line naming the test and the popover, ending \"\(outcome)\"", "\(lines)")
+          ctx.expect(E2ELeftoverWindows.transients().subtracting(before).isEmpty, "\(name): none of its windows still up")
+          let again = await E2ELeftoverWindows.closeTransients(after: test, before: before, outputDirectory: dir)
+          ctx.expectEqual(again, [], "\(name): nothing left, nothing more logged")
+        }
+        let file = (try? String(contentsOf: dir.appendingPathComponent("left-windows.txt"), encoding: .utf8)) ?? ""
+        ctx.expectEqual(file.split(separator: "\n").count, 2, "both written to left-windows.txt")
+      }
+
       // Background mode's own pointer (`E2EVirtualPointer`) against AppKit's tracking-area contract (NSTrackingArea.h):
       // without `.enabledDuringMouseDrag` an area isn't entered while a button is held, but on the mouse-up; an exit
       // always follows an entered, dragging or not.
