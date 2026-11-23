@@ -38,8 +38,9 @@ enum TwinThemeFrameFill {
       gradient.isHidden = false
       // `LinearGradient(colors:startPoint: (0, 0), endPoint: (0.5, 1))` (top-leading to halfway along the bottom), the
       // stops evenly spaced; in a bottom-up layer the unit square's y runs the other way.
-      gradient.startPoint = CGPoint(x: 0, y: topDown ? 0 : 1)
-      gradient.endPoint = CGPoint(x: 0.5, y: topDown ? 1 : 0)
+      let start = CGPoint(x: 0, y: topDown ? 0 : 1)
+      gradient.startPoint = start
+      gradient.endPoint = swiftUIEndPoint(from: start, to: CGPoint(x: 0.5, y: topDown ? 1 : 0), in: layer.bounds.size)
       let colors = stops.map { $0.cgColor(in: appearance) }
       gradient.colors = colors.count > 1 ? colors : colors + colors
     } else {
@@ -70,6 +71,24 @@ enum TwinThemeFrameFill {
     // `ThemeFrameFill().opacity(a)` fades the fill as one picture: the gradient covers the frame colour under it, then the
     // whole is at the host's opacity (the glass's fill, the floating panel's, the focus glass fade), not each layer apart.
     layer.allowsGroupOpacity = true
+  }
+
+  /// The end point SwiftUI hands its `GradientLayer` (a `CAGradientLayer`) for a `LinearGradient` from `start` to `end`
+  /// in a box of `size`: Core Animation lays a gradient out in the unit square, stretched to the box, while SwiftUI's lines
+  /// of one colour run square to the axis in points, so SwiftUI moves the end point to where Core Animation's stretched
+  /// lines come out square (`TwinStandInDesktop.endPoint`, the diagonal's case: (1.2018, 0.4136) read for
+  /// 1200 x 704). With the unit points as they are, the Custom theme's frame colours ran at Core Animation's 74° in a
+  /// 1200 x 680 window, not at SwiftUI's 49°.
+  static func swiftUIEndPoint(from start: CGPoint, to end: CGPoint, in size: CGSize) -> CGPoint {
+    let dx = end.x - start.x, dy = end.y - start.y
+    let w2 = size.width * size.width, h2 = size.height * size.height
+    // The colour's rise per unit of the box, square to the axis in points, then the unit end point that gives it.
+    let n = dx * dx * w2 + dy * dy * h2
+    guard n > 0 else { return end }
+    let v = CGPoint(x: dx * w2 / n, y: dy * h2 / n)
+    let m = v.x * v.x + v.y * v.y
+    guard m > 0 else { return end }
+    return CGPoint(x: start.x + v.x / m, y: start.y + v.y / m)
   }
 
   /// The named sublayer of `layer`, made (filling it, resizing with it) the first time.
