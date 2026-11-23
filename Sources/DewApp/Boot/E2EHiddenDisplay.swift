@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import DewCore
 import ObjectiveC
 import QuartzCore
 
@@ -7,7 +8,9 @@ import QuartzCore
 @MainActor
 final class E2EHiddenDisplay {
   private(set) static var current: E2EHiddenDisplay?
-  static let requested = CommandLine.arguments.contains { $0.hasPrefix("--e2e-hidden-display=") }
+  /// Any `--e2e-hidden-display=` (an empty or repeated one too, so a bad request is refused, never run as plain background).
+  static let requested = TestLaunch.arguments.contains { $0.hasPrefix("--\(hiddenDisplaySwitch)=") }
+  private static let hiddenDisplaySwitch = "e2e-hidden-display"
   private let displayID: CGDirectDisplayID
   private let frame: CGRect
   private let bounds: CGRect
@@ -19,9 +22,10 @@ final class E2EHiddenDisplay {
   private var shown = false
   private var stopping = false
 
+  /// The value of `--<key>=<value>` given exactly once, read through `TestLaunch` (a build without the harness has none).
   private static func argument(_ key: String) -> String? {
-    let prefix = "--" + key + "="
-    let matches = CommandLine.arguments.filter { $0.hasPrefix(prefix) }
+    let prefix = "--\(key)="
+    let matches = TestLaunch.arguments.filter { $0.hasPrefix(prefix) }
     guard matches.count == 1 else { return nil }
     return String(matches[0].dropFirst(prefix.count))
   }
@@ -106,7 +110,7 @@ final class E2EHiddenDisplay {
     guard E2EBackground.enabled, E2EBackground.spaceID == nil,
           Bundle.main.bundleIdentifier == "com.dewbrowser.macos.dev.hiddendisplay",
           let path = argument("e2e-output"), path.hasPrefix("/"),
-          let target = argument("e2e-hidden-display").flatMap(UUID.init(uuidString:)),
+          let target = argument(hiddenDisplaySwitch).flatMap(UUID.init(uuidString:)),
           let baseline = argument("e2e-primary-display").flatMap(UUID.init(uuidString:)),
           let proofMs = argument("e2e-display-proof-ms").flatMap(UInt32.init), proofMs > 0 else {
       refuse("invalid display request or background app identity")
