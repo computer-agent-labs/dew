@@ -54,6 +54,13 @@ public final class TabLiveState {
   /// the same page, and gone with the page once it can't come back (it holds the other pages weakly). Never saved.
   @ObservationIgnored var sideTrip: SideTrip?
 
+  /// Find the Raccoon (an experiment, `RaccoonGame.Message.taken`): a raccoon in the game has the tab that carries this
+  /// page's name, so its sidebar row shows it as stolen. A look only, never saved: the page is untouched.
+  public var takenByRaccoon = false
+  /// On Find the Raccoon's page: the page whose "No internet!" card opened the game. When that page loads again the game
+  /// closes and it is shown (`RaccoonGamePage`). Never saved.
+  public var raccoonOfferedBy: UUID?
+
   // Engine
   /// A `BrowserHandle` exists for this tab (loaded). Unloaded tabs render desaturated icons.
   public var hasBrowser = false

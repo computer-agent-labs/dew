@@ -20,6 +20,9 @@ struct DewPageView: View {
       }
     case .acknowledgements:
       AcknowledgementsPageView()
+    case .findTheRaccoon:
+      // Drawn by the pane itself (`PaneContent.page`, `RaccoonGamePage`): it needs its page, not only which one it is.
+      EmptyView()
     }
   }
 }

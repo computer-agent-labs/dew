@@ -135,4 +135,94 @@ final class ErrorPageContentTests: XCTestCase {
     XCTAssertNil(SiteName.secondLevelDomain(of: URL(string: "about:blank")))
     XCTAssertEqual(SiteName.origin(of: URL(string: "https://intranet.example.com:8443/a")), "https://intranet.example.com:8443")
   }
+
+  // MARK: Find the Raccoon (the game on the no-internet card)
+
+  func testTheGameIsOfferedOnlyWithNoInternetAndInACardItFits() {
+    XCTAssertTrue(RaccoonGame.offered(code: -106))
+    // A mini-window keeps Chromium's own page (and its retry) for no internet: Dew's card, and so the game, isn't there.
+    XCTAssertFalse(ErrorPageContent.showsInMiniWindow(code: -106))
+    for code in [-105, -102, -101, -21, -7, -118, -137, -22, -200, -1234] { XCTAssertFalse(RaccoonGame.offered(code: code), "\(code)") }
+    // A split or side pane at the smallest window (280 pt) still offers it.
+    XCTAssertTrue(RaccoonGame.fits(CGSize(width: 280, height: 400)))
+    XCTAssertTrue(RaccoonGame.fits(CGSize(width: 240, height: 200)))
+    XCTAssertFalse(RaccoonGame.fits(CGSize(width: 239, height: 600)))
+    XCTAssertFalse(RaccoonGame.fits(CGSize(width: 900, height: 199)))
+    XCTAssertFalse(RaccoonGame.keeps(isPrivate: true))
+    XCTAssertTrue(RaccoonGame.keeps(isPrivate: false))
+  }
+
+  /// The page's only messages: a whole score in range, the sound switch, or which of its five tabs a raccoon has.
+  /// Anything else is dropped.
+  func testTheGameMayOnlySendItsBestScoreAndItsSoundSwitch() {
+    let cases: [(Any, RaccoonGame.Message?)] = [
+      (["best": NSNumber(value: 1200)], .best(1200)),
+      (["best": NSNumber(value: 0)], .best(0)),
+      (["best": NSNumber(value: 999_999)], .best(999_999)),
+      (["best": NSNumber(value: 1_000_000)], nil),
+      (["best": NSNumber(value: -5)], nil),
+      (["best": NSNumber(value: 12.5)], nil),
+      (["best": NSNumber(value: Double.nan)], nil),
+      (["best": NSNumber(value: true)], nil),
+      (["best": "1200"], nil),
+      (["sound": NSNumber(value: true)], .sound(true)),
+      (["sound": NSNumber(value: false)], .sound(false)),
+      (["sound": NSNumber(value: 1)], nil),
+      (["best": NSNumber(value: 10), "sound": NSNumber(value: true)], nil),
+      (["tabs": ["Inbox"]], nil),
+      (["taken": NSNumber(value: 0)], .taken(0)),
+      (["taken": NSNumber(value: 31)], .taken(31)),
+      (["taken": NSNumber(value: 32)], nil),
+      (["taken": NSNumber(value: -1)], nil),
+      (["taken": NSNumber(value: 2.5)], nil),
+      (["taken": NSNumber(value: true)], nil),
+      (["taken": [1]], nil),
+      (["raid": NSNumber(value: 4)], .raid(4)),
+      (["raid": NSNumber(value: 33)], .raid(33)),
+      (["raid": NSNumber(value: 1024)], .raid(1024)),
+      (["raid": NSNumber(value: 32768)], nil),
+      (["taken": NSNumber(value: 33)], nil),
+      (["raid": NSNumber(value: true)], nil),
+      ("best", nil),
+      (NSNumber(value: 10), nil),
+    ]
+    for (body, expected) in cases { XCTAssertEqual(RaccoonGame.message(body), expected, "\(body)") }
+  }
+
+  func testTheKeptBestNeverGoesDownAndTheStartScriptIsBounded() {
+    XCTAssertEqual(RaccoonGame.keptBest(stored: 500, reported: 300), 500)
+    XCTAssertEqual(RaccoonGame.keptBest(stored: 500, reported: 800), 800)
+    XCTAssertEqual(RaccoonGame.keptBest(stored: 0, reported: 5_000_000), RaccoonGame.maxScore)
+    XCTAssertEqual(RaccoonGame.bootstrapScript(best: 42, sound: true), "window.__dew = Object.freeze({ best: 42, sound: true });")
+    XCTAssertEqual(RaccoonGame.bootstrapScript(best: -3, sound: false), "window.__dew = Object.freeze({ best: 0, sound: false });")
+    // The person's page names for the game's tabs: at most five, each cut to 40 with no control or direction marks, as
+    // JSON text (a quote or a script tag in a title stays text). A page with nothing to show is left out before the count.
+    let long = String(repeating: "a", count: 60)
+    XCTAssertEqual(RaccoonGame.tabNames(["Inbox", "  ", "a\u{202E}b\nc", long, "4", "5", "6"]), ["Inbox", "abc", String(repeating: "a", count: 40), "4", "5"])
+    XCTAssertEqual(RaccoonGame.bootstrapScript(best: 1, sound: false, tabs: ["Say \"hi\"", "</script>"]),
+                   "window.__dew = Object.freeze({ best: 1, sound: false, tabs: Object.freeze([\"Say \\\"hi\\\"\",\"<\\/script>\"]) });")
+    XCTAssertEqual(RaccoonGame.bootstrapScript(best: 1, sound: false, tabs: ["A"], rows: true),
+                   "window.__dew = Object.freeze({ best: 1, sound: false, tabs: Object.freeze([\"A\"]), rows: true });")
+    XCTAssertEqual(RaccoonGame.bootstrapScript(best: 1, sound: false, rows: true), "window.__dew = Object.freeze({ best: 1, sound: false });",
+                   "no rows without names")
+    XCTAssertEqual(RaccoonGame.takenFlags(0b00101, count: 3), [true, false, true])
+    let raid = RaccoonGame.raidFlags(0b00100_00010_00111, count: 3)
+    XCTAssertEqual(raid.out, [true, true, true], "three raccoons out")
+    XCTAssertEqual(raid.fromEdge, [false, true, false], "the second came from the window's far edge")
+    XCTAssertEqual(raid.fromTop, [false, false, true], "the third came down from the window's top")
+    XCTAssertEqual(RaccoonGame.takenFlags(0b11111, count: 2), [true, true], "only the tabs Dew named")
+    XCTAssertEqual(RaccoonGame.takenFlags(0b00001, count: 9).count, RaccoonGame.tabCount)
+    // The deal waits for the sidebar's rows (laid out and scrolled a moment after the page area) to be there and at
+    // rest, never for a sidebar that is hidden, a workspace with no page to name a tab after, or longer than `dealWait`.
+    let steady = RaccoonGame.dealSteadyLooks
+    let waits: [(eligible: Int, onScreen: Int, steady: Int, sidebar: Bool, waited: TimeInterval, expected: Bool)] = [
+      (2, 0, steady, true, 0, true), (2, 0, steady, true, 1.95, true), (2, 0, steady, true, RaccoonGame.dealWait, false),
+      (2, 1, 1, true, 0.1, true), (2, 1, steady - 1, true, 0.1, true), (2, 1, steady, true, 0.1, false),
+      (2, 1, 1, true, RaccoonGame.dealWait, false), (2, 0, 1, false, 0, false), (2, 2, 1, false, 0, false), (0, 0, 1, true, 0, false),
+    ]
+    for row in waits {
+      XCTAssertEqual(RaccoonGame.dealWaits(eligible: row.eligible, onScreen: row.onScreen, steadyLooks: row.steady, sidebarShown: row.sidebar,
+                                           waited: row.waited), row.expected, "\(row)")
+    }
+  }
 }

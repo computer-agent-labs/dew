@@ -733,8 +733,17 @@ public final class TabRuntime {
     guard let browser = browsers[tab.id], !tab.liveState.pendingDeletion else { return nil }
     let state = state ?? browser.state
     return ErrorAutoRetry.Page(error: tab.liveState.loadError, busy: state.isLoading || state.navigationPendingSince != nil,
-                               visible: visibleTabIDs.contains(tab.id) && isOnScreen(tab), inMiniWindow: tab.liveState.miniWindowID != nil,
+                               visible: shownForRetry(tab).map(isOnScreen) ?? false, inMiniWindow: tab.liveState.miniWindowID != nil,
                                failures: state.loadFailureCount)
+  }
+
+  /// The page that shows `tab`, for the error card's retries: itself, or Find the Raccoon's page while the game `tab`
+  /// offered is the one shown (`TabLiveState.raccoonOfferedBy`; the game covers it). Its retries go on, so it loads again
+  /// when the internet is back, and the game then closes (`RaccoonGamePage`). Nil: neither is shown.
+  private func shownForRetry(_ tab: BrowserTab) -> BrowserTab? {
+    if visibleTabIDs.contains(tab.id) { return tab }
+    for id in visibleTabIDs { if let shown = findTab(id), shown.liveState.raccoonOfferedBy == tab.id { return shown } }
+    return nil
   }
 
   private func retryFailedLoad(_ id: UUID) -> Bool {

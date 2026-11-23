@@ -140,6 +140,19 @@ final class AppState {
   @ObservationIgnored private(set) var isClosed = false
   /// The window (set by `MainWindowController`).
   @ObservationIgnored weak var window: NSWindow?
+  /// This window's layer for Find the Raccoon's raccoons out at the sidebar (`RaccoonLayerView`).
+  @ObservationIgnored weak var raccoonLayer: RaccoonLayerView?
+  /// Find the Raccoon is on screen in this window: the window is in the Dark theme while it is, whatever the theme
+  /// setting, which is not touched (`updatePalette`).
+  var raccoonNight: Bool { raccoonGames > 0 }
+  /// The games on screen in this window: counted, since one game's view can appear before another's has gone.
+  private var raccoonGames = 0
+
+  func setRaccoonNight(_ on: Bool) {
+    let was = raccoonNight
+    raccoonGames = max(0, raccoonGames + (on ? 1 : -1))
+    if raccoonNight != was { updatePalette() }
+  }
   /// The window's command modal layer beside its root (`CommandLayer`); nil with `DEW_COMMAND_LAYER_IN_ROOT=1`.
   @ObservationIgnored weak var commandLayerView: NSView?
 
@@ -852,7 +865,9 @@ final class AppState {
     // Only on a change: an observed write re-renders its readers even when the value is the same, and this runs at
     // every page switch and colour change (`DEW_PALETTE_WRITE_ALWAYS=1`: every input written, as before).
     let always = Self.paletteWritesAlways
-    if always || palette.setting != preferences.colorScheme { palette.setting = preferences.colorScheme }
+    // (Find the Raccoon on screen: the Dark theme for as long as it is, `raccoonNight`.)
+    let scheme = raccoonNight ? ColorSchemeSetting.dark : preferences.colorScheme
+    if always || palette.setting != scheme { palette.setting = scheme }
     if always || palette.customTheme != preferences.customTheme { palette.customTheme = preferences.customTheme }
     if always || palette.includeFaviconColor != paletteIncludesFaviconColor { palette.includeFaviconColor = paletteIncludesFaviconColor }
     // Only on a change: every sidebar row reads it, and this runs at every page switch.

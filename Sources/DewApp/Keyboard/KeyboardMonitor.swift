@@ -59,6 +59,16 @@ final class KeyboardFocusResolver {
     return isMiniWindow ? false : context.isEditableFocused
   }
 
+  /// `view` is, or is inside, a `LockedWebView` whose page plays with single keys.
+  static func takesKeys(_ view: NSView) -> Bool {
+    var current: NSView? = view
+    while let v = current {
+      if let web = v as? LockedWebView { return web.takesKeys }
+      current = v.superview
+    }
+    return false
+  }
+
   private func responder(in window: NSWindow, isMiniWindow: Bool) -> KeyboardFocusSnapshot.Responder {
     guard let firstResponder = window.firstResponder, firstResponder !== window else { return .window }
     if isDevTools(firstResponder) { return .devTools }
@@ -292,6 +302,11 @@ final class KeyboardMonitor {
   var listKeys: (@MainActor (NSEvent) -> Bool)?
 
   private func keyDown(_ event: NSEvent) -> NSEvent? {
+    if gameTakes(event) {
+      noteHandled(event)
+      if event.keyCode == KeyCode.escape, !event.isARepeat { handKeyboardBack(from: event.window ?? NSApp.keyWindow) }
+      return event
+    }
     if handleRecentPagesKey(event) { noteHandled(event); return nil }
     // Not while the command bar is up or a key waits on the page to open it: those keys are the bar's.
     if awaitingPage == nil, pipeline.env.modals.modal?.isLazySearch != true, listKeys?(event) == true {
@@ -315,6 +330,12 @@ final class KeyboardMonitor {
     focusCommandBarIfPresented(since: modalBefore, by: event, handlerStarted: started)
     switch dispatch {
     case .passThrough:
+      // The game passes on every key with ⌘, ⌃ or ⌥ (a page would hand it back to Dew, `pageDidNotHandle`): Dew's second
+      // pass runs it now ("Always the website" ⌘;), then the menus.
+      if gameHasKeyboard(event) {
+        if pipeline.handleUnconsumedKeyDown(KeyEvent(event), snapshot: snapshot) || performMenuKeyEquivalent(event) { return nil }
+        return event
+      }
       awaitPageIfOpensCommandBar(event, snapshot: snapshot)
       // A native view's key goes on to AppKit, which offers ⌘ keys to the main menu itself: there ⌘ + a number-row key
       // is its digit too. A page, DevTools or an extension popup (Chromium views) keeps the real event
@@ -596,11 +617,36 @@ final class KeyboardMonitor {
 
   private func keyUp(_ event: NSEvent) -> NSEvent? {
     noteHandled(event)
+    if gameTakes(event) { return event }
     let snapshot = resolver.snapshot(for: event.window ?? NSApp.keyWindow)
     switch pipeline.handleKeyUp(KeyEvent(event), snapshot: snapshot) {
     case .passThrough: return event
     case .consume, .consumeAndCloseKeyWindow: return nil
     }
+  }
+
+  /// Find the Raccoon has the keyboard (a `LockedWebView` that takes keys): its plain keys (Space, arrows, P, M, Esc)
+  /// are the game's, before any of Dew's single-key shortcuts (Space is Lazy Search on a page); Esc also hands the
+  /// keyboard back to Dew (`handKeyboardBack`). ⇧ changes nothing: ⇧→ is still the light's (Dew's ⇧ single keys move
+  /// pages between panes, which would end the game on a slip of the finger), and Esc gives them back. A key with ⌘, ⌃ or ⌥
+  /// goes through Dew as on a page, so ⌘L, ⌘T and the rest still work while it's played.
+  private func gameTakes(_ event: NSEvent) -> Bool {
+    event.modifierFlags.intersection([.command, .control, .option]).isEmpty && gameHasKeyboard(event)
+  }
+
+  /// Esc on the game: the game gets the key and pauses itself,
+  /// then the keyboard is the window's, so Dew's single keys work again. A click on the game takes it back.
+  private func handKeyboardBack(from window: NSWindow?) {
+    DispatchQueue.main.async { [weak window] in
+      guard let window, let view = window.firstResponder as? NSView, let game = RaccoonGameWebView.game(containing: view) else { return }
+      game.gaveKeyboardBack = true
+      window.makeFirstResponder(nil)
+    }
+  }
+
+  private func gameHasKeyboard(_ event: NSEvent) -> Bool {
+    guard let view = (event.window ?? NSApp.keyWindow)?.firstResponder as? NSView else { return false }
+    return KeyboardFocusResolver.takesKeys(view)
   }
 
   private func flagsChanged(_ event: NSEvent) {

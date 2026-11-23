@@ -738,7 +738,10 @@ struct TabFaviconView: View {
 
   var body: some View {
     let _ = countsRenders ? SidebarRowRenderCounters.note(.favicon, tab.id) : ()
-    if let image {
+    if tab.liveState.takenByRaccoon {
+      // Find the Raccoon: a raccoon has this page's tab, and left trash in its row (a look only, read here and in the title).
+      Text(RaccoonTrash.bits(for: tab.id).first ?? "🍌").font(.system(size: size - 3)).frame(width: size, height: size)
+    } else if let image {
       Image(nsImage: image)
         .resizable()
         .frame(width: size, height: size)
@@ -780,15 +783,19 @@ struct TabRowTitle: View {
     let dim = loaded && !isHighlighted ? 0.7 : 1.0
     let children = tab.collapseChildren
       ? tab.childTabs.filter { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }.count : 0
+    // Find the Raccoon: a raccoon has this page's tab: trash where its name was. The row still opens its page on a click,
+    // and its tooltip keeps the page's name.
+    let shownTitle = tab.liveState.takenByRaccoon ? RaccoonTrash.bits(for: tab.id).dropFirst().joined(separator: "  ")
+      : tab.liveState.pageReport?.title ?? rowTitle
     HStack {
-      Text(tab.liveState.pageReport?.title ?? rowTitle)   // the report's title
+      Text(shownTitle)   // the report's title
         .truncationMode(.tail)
         .transaction { $0.animation = nil }
         .animation(fade) { $0.opacity(dim) }
         .animatedStrikethrough(strikethrough, color: .secondary)
         // On the title's own text (its width is the title's alone): the page's title while the row cuts it off or shows
         // another name; not next to the "double-click to rename" nudge (two hints at once).
-        .dewToolTipReveal(revealsTitle ? shown?.fullTitle ?? tab.title ?? tab.urlString : "", shown: tab.liveState.pageReport?.title ?? rowTitle,
+        .dewToolTipReveal(revealsTitle ? shown?.fullTitle ?? tab.title ?? tab.urlString : "", shown: shownTitle,
                           side: .trailing)
       Text(tab.collapseChildren ? "(\(children) page\(children == 1 ? "" : "s"))" : "")
         .truncationMode(.tail)

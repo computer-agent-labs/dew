@@ -5,6 +5,10 @@ import SwiftUI
 /// Native error page:
 /// 50 pt bold emoji in a 55 pt frame, 28 pt bold title, secondary `.title3.light` text (max width 600),
 /// outer spacing 25 / title-text spacing 10, single action button, `.spring()` scale-in (0.01 → 1) + fade.
+///
+/// With no internet (−106) a second button, "🦝 Play Find the Raccoon", opens the game on its own page in Main
+/// (`RaccoonGamePage`), from a main or a side page alike. The card itself never holds the game, and its retries are
+/// left as they are: the page comes back in its own place whenever the internet does.
 struct ErrorPageView: View {
   let tab: BrowserTab
   let error: LoadError
@@ -12,32 +16,47 @@ struct ErrorPageView: View {
   @Environment(AppState.self) private var app
   @State private var seed = UInt64.random(in: .min ... .max)
   @State private var showContent = false
+  @State private var cardSize = CGSize.zero
 
   private var content: ErrorPageContent? {
     ErrorPageContent.make(code: error.code, url: error.failedURL ?? tab.url,
                          canGoBack: app.runtime.canGoBack(tab), seed: seed)
   }
 
-  var body: some View {
-    VStack(spacing: 25) {
-      if let content, showContent {
-        ContentIconPrime(icon: .icon(content.icon), font: .system(size: 50).bold(), size: 55)
+  /// The card offers the game: no internet, and room for its button (`RaccoonGame.fits`).
+  private var offersGame: Bool { RaccoonGame.offered(code: error.code) && RaccoonGame.fits(cardSize) }
+  /// A small card offering the game (a split or side pane, down to 240×200 pt): smaller icon, text and gaps, so its
+  /// two buttons fit under the text. Other cards keep the old page's sizes.
+  private var compact: Bool { offersGame && (cardSize.height < 420 || cardSize.width < 360) }
 
-        VStack(spacing: 10) {
+  var body: some View {
+    VStack(spacing: compact ? 10 : 25) {
+      if let content, showContent {
+        ContentIconPrime(icon: .icon(content.icon), font: .system(size: compact ? 30 : 50).bold(), size: compact ? 34 : 55)
+
+        VStack(spacing: compact ? 4 : 10) {
           Text(content.title)
-            .font(.system(size: 28, weight: .bold))
+            .font(.system(size: compact ? 18 : 28, weight: .bold))
             .multilineTextAlignment(.center)
 
           Text(content.text)
             .foregroundStyle(.secondary)
-            .font(.title3.weight(.light))
+            .font(compact ? .callout : .title3.weight(.light))
             .multilineTextAlignment(.center)
+            .lineLimit(compact ? 3 : nil)
             .frame(maxWidth: 600)
         }
 
-        ContentNavigationButton(title: content.action.rawValue, style: tab.displayInSideView ? .mainAlt : .main,
-                                fillSpace: false, action: performAction)
-          .padding(.top, 10)
+        VStack(spacing: compact ? 6 : 10) {
+          ContentNavigationButton(title: content.action.rawValue, style: tab.displayInSideView ? .mainAlt : .main,
+                                  fillSpace: false, action: performAction)
+            .e2eFrame("content.errorPage.action")
+          if offersGame {
+            // Chrome has its dinosaur; Dew has raccoons.
+            RaccoonPlayButton(offeredBy: tab)
+          }
+        }
+        .padding(.top, compact ? 0 : 10)
       }
     }
     .padding(10)
@@ -47,6 +66,8 @@ struct ErrorPageView: View {
     .opacity(showContent ? 1 : 0)
     .animationWrapper(.spring(), value: showContent)
     .accessibilityIdentifier("content.errorPage")
+    .e2eFrame("content.errorPage")
+    .onGeometryChange(for: CGSize.self) { $0.size } action: { cardSize = $0 }
   }
 
   private func performAction() {
