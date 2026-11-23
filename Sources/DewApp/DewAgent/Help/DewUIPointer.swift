@@ -56,7 +56,10 @@ enum DewUIPointer {
 
   /// The box's window over `window`, a level above it, showing `box` (screen).
   static func showMark(_ mark: GuideMarkWindow, over window: NSWindow, box: NSRect, done: Bool, colour: NSColor = GuideMarkModel.dewAgent) {
-    mark.level = NSWindow.Level(rawValue: max(window.level.rawValue, NSWindow.Level.normal.rawValue) + 1)
+    // Set only when it changes: setting a window's level, even to the same one, isn't free. On every tick of a point
+    // (6 a second) it cost Dew 1–2% of a core, where the cost test (`ui point: a point costs little`) allows 1%.
+    let level = NSWindow.Level(rawValue: max(window.level.rawValue, NSWindow.Level.normal.rawValue) + 1)
+    if mark.level != level { mark.level = level }
     if mark.frame != window.frame { mark.setFrame(window.frame, display: false) }
     mark.show(box: box, done: done, colour: colour)
     if !mark.isVisible { mark.orderFront(nil) }
