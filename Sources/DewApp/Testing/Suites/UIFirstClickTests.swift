@@ -51,6 +51,13 @@ extension UISuites {
         await ctx.sleep(0.25)
         await E2EInput.press(.escape, in: w)
         try await ctx.waitUntil("command bar closed", timeout: 3, poll: 0.005) { c.e2ePresentedModalID == nil }
+        // The page has the keyboard back with no click: the bar's field lets go of it after the close
+        // (`NavigableNSTextField.leave`), and the page then takes it, so keys typed next reach the page.
+        if i == 0, NSApp.isActive, w.isKeyWindow {
+          try await ctx.waitUntil("the page has the keyboard again after Esc", timeout: 0.5) {
+            (w.firstResponder as? NSView)?.isDescendant(of: br.view) == true
+          }
+        }
         await ctx.sleep(delay)
         try await ctx.expectFirstClickFocuses(br, w, "#text", "command bar #\(i + 1), click \(Int(delay * 1000)) ms after it closed")
       }

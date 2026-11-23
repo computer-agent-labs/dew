@@ -942,6 +942,30 @@ final class UISuites: E2ESuiteProvider {
         await E2EInput.type("jk", in: w)
         try await ctx.waitForJS(brA, "document.getElementById('text').value === 'jk'", timeout: 4)
         ctx.expectEqual(d.e2eActiveTabID(), a["a"], "typing 'j'/'k' went to the field, not to the tab shortcuts")
+        // A page switch gives the page shown the keyboard in the switch's turn, as Chromium's tab change does: it used to
+        // wait 50 ms, and a key typed right after a quick page showed went to Dew. Needs the window key (background runs
+        // have none: the pass waits for the window to become key).
+        if NSApp.isActive, w.isKeyWindow {
+          try await ctx.clickRow(d, w, a["a2"])
+          let brA2 = try await ctx.readyBrowser(d, w, a["a2"])
+          try await ctx.clickRow(d, w, a["a"])
+          try await ctx.waitUntil("page A has the keyboard focus before the switch", timeout: 4) { inside(brA) }
+          // Read at the end of the run-loop turn that first shows it (before the run loop sleeps).
+          final class Seen { var focused: Bool? }
+          let seen = Seen()
+          let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 3_000_001) { _, _ in
+            MainActor.assumeIsolated {
+              if seen.focused == nil, ctx.isDisplayed(d, w, a["a2"]) { seen.focused = inside(brA2) }
+            }
+          }
+          CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+          await d.e2eSelectTab(id: a["a2"])
+          _ = await ctx.poll(timeout: 4) { seen.focused != nil }
+          CFRunLoopObserverInvalidate(observer)
+          ctx.expect(seen.focused == true, "the page shown has the keyboard at the end of the turn it shows in", String(describing: seen.focused))
+        } else {
+          ctx.log("window not key: the switch-turn focus check isn't run")
+        }
       }
       s.test("workspace switch in the background (another window key): back in the window, the page has the keys without a click",
              requires: web.union([.commandDriver])) { ctx in

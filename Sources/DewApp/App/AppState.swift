@@ -191,7 +191,6 @@ final class AppState {
   @ObservationIgnored private(set) var nextTurnRefreshPending = false
   /// When a next-turn refresh was last asked for: switches closer together than the debounce are a burst (a held j).
   @ObservationIgnored private var lastNextTurnRequest: TimeInterval = 0
-  @ObservationIgnored private var focusTask: Task<Void, Never>?
   /// Page the last `focusDisplayedPage` pass was for: a pass for the same page (not a switch) leaves the keyboard focus
   /// in an extension popup.
   @ObservationIgnored private var focusPassTabID: UUID?
@@ -278,7 +277,6 @@ final class AppState {
     keptCheatSheet = nil
     displayDebounce?.cancel()
     nextTurnRefreshPending = false
-    focusTask?.cancel()
     displayedPrimaryTab = nil
     displayedSecondaryTab = nil
     commandHold.uninstall()
@@ -370,7 +368,6 @@ final class AppState {
     presentationHolds += 1
     displayDebounce?.cancel()
     nextTurnRefreshPending = false
-    focusTask?.cancel()
     presentationHold = PresentationHold(generation: holdGeneration, cover: holdCover(),
                                         focusedSecondary: currentWorkspace?.liveState.focusedOn == .secondary)
   }
@@ -658,10 +655,7 @@ final class AppState {
       && (switchFinishPending || (isActiveWindow && lastWorkspaceID != nil && currentWorkspace?.id != lastWorkspaceID))
     // Every window's pages and the mini-windows' are on screen (`BrowserWindows.syncVisibility`).
     SwitchCost.measure("engine.syncVisibility") { services.windows.syncVisibility(hidingOthers: !showOnly) }
-    guard !requiresSignIn, onboarding == nil, !isClosed else {
-      focusTask?.cancel()
-      return
-    }
+    guard !requiresSignIn, onboarding == nil, !isClosed else { return }
     if showOnly {
       releaseKeysFromPagesLeftBehind()
       finishSwitchAfterCommit()
@@ -760,8 +754,13 @@ final class AppState {
     lastActiveTabID = focusedTab?.id
   }
 
-  /// A command modal closed: give the page its keyboard focus back.
-  func refocusDisplayedPage() { focusDisplayedPage() }
+  /// A command modal closed: give the page its keyboard focus back, on the next turn. The modal's views go in the
+  /// update after the close, and the command bar's field lets go of the keyboard only then
+  /// (`NavigableNSTextField.leave`): a pass in the close's own turn would find the field still holding it and leave the
+  /// page without the keyboard.
+  func refocusDisplayedPage() {
+    DispatchQueue.main.async { [weak self] in self?.focusDisplayedPage() }
+  }
 
   /// The window became key: a focus pass that found it in the background runs now, when no view has the focus (the
   /// window itself is the first responder), with the pass's own rules (a modal up, a New Page: nothing).
@@ -794,32 +793,30 @@ final class AppState {
     return !leavesSidebarOpen(modal)
   }
 
-  /// After a switch the page becomes first responder (50 ms, cancellable) unless the user is typing in our chrome
-  /// (rename field, command bar) or a modal is up (old InternalWebView behaviour), or the buttons are being customized.
-  /// A refresh that isn't a page switch also leaves the focus in an extension popup.
+  /// After a switch the page becomes first responder at once, in the switch's turn (as Chromium's `BrowserView` restores
+  /// the new tab's focus in `OnActiveTabChanged`), unless the user is typing in our chrome (rename field, command bar) or
+  /// a modal is up, or the buttons are being customized. A refresh that isn't a page
+  /// switch also leaves the focus in an extension popup. A burst of switches (a held j or ⌃Tab) needs no wait of its own:
+  /// the displayed tabs' 100 ms debounce shows, and so focuses, only the page it ends on. Deliberately no extra wait: one
+  /// would send a key typed right after a quick page loads to Dew instead.
   ///
   /// The docked extension popup: opening it shows the right panel, which refreshes the displayed tabs (100 ms debounce)
   /// and ended here ~150 ms after the popup had taken the keyboard focus — the page took it back, and typing into the
   /// popup's field (a password manager's search) ran Dew single-key shortcuts on the page instead. Switching pages
   /// with the popup still docked focuses the new page, as before.
   private func focusDisplayedPage() {
-    focusTask?.cancel()
-    focusTask = Task { @MainActor [weak self] in
-      do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
-      guard let self else { return }
-      self.focusWhenKey = false
-      guard !self.requiresSignIn, self.onboarding == nil, !self.isAnyModalShowing, !self.buttonEditing.isEditing,
-            let tab = self.focusedTab, !tab.isNewPage, let window = self.window else { return }
-      guard window.isKeyWindow else {
-        self.focusWhenKey = true
-        return
-      }
-      if window.firstResponder is NSTextView { return }
-      let switched = self.focusPassTabID != tab.id
-      self.focusPassTabID = tab.id
-      if !switched, let responder = window.firstResponder, self.extensions?.popupBrowser(containing: responder) != nil { return }
-      SwitchCost.measure("focus.content") { self.runtime.browser(for: tab)?.focusContent() }
+    focusWhenKey = false
+    guard !requiresSignIn, onboarding == nil, !isAnyModalShowing, !buttonEditing.isEditing,
+          let tab = focusedTab, !tab.isNewPage, let window else { return }
+    guard window.isKeyWindow else {
+      focusWhenKey = true
+      return
     }
+    if window.firstResponder is NSTextView { return }
+    let switched = focusPassTabID != tab.id
+    focusPassTabID = tab.id
+    if !switched, let responder = window.firstResponder, extensions?.popupBrowser(containing: responder) != nil { return }
+    SwitchCost.measure("focus.content") { runtime.browser(for: tab)?.focusContent() }
   }
 
   /// The displayed page's inputs to the Magic palette (nil on a New Page). RootView re-applies the palette whenever this
