@@ -277,13 +277,21 @@ final class TwinTopBarButton: NSView {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
     // Pointer action: none — the hover look
-    let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
+    TwinHoverMoves.install()
   }
 
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { setHovering(true) }
+  // Not where the app's last move says the pointer is elsewhere (`TwinHoverMoves.lastMoveIsOn`): AppKit's enter from the
+  // hardware pointer, which a posted move left on the button.
+  override func mouseEntered(with event: NSEvent) { if TwinHoverMoves.lastMoveIsOn(self) { setHovering(true) } }
+  // Pointer action: none — the hover look (a move on it: an enter held back above takes now)
+  override func mouseMoved(with event: NSEvent) {
+    guard !hovering, visibleRect.contains(convert(event.locationInWindow, from: nil)) else { return }
+    setHovering(true)
+  }
   // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { setHovering(false) }
 
@@ -314,12 +322,15 @@ final class TwinTopBarButton: NSView {
   }
 }
 
-/// A hovered button's hover ends on the first move in its window that isn't on it, as SwiftUI's does: today's hover
-/// follows each mouse event's place in its hosting view, while an AppKit tracking area follows the hardware pointer and
-/// gives no exit when the pointer it entered by is still there (or its area was made again meanwhile). Before this:
-/// focus mode's glyph stayed in its hovered look from the tooltips test on, through "Your buttons"' own-new-page and
-/// editor captures, parks on the page and all (the twin's ◎ there was its focus-mode-hover capture's to the pixel), where
-/// today's was at rest. One monitor for the app, only while a watched view is hovered.
+/// A top-bar button's hover goes by where the app's mouse events say the pointer is, as SwiftUI's does: today's hover
+/// follows each event's place in its hosting view, while an AppKit tracking area also follows the hardware pointer. A
+/// move posted elsewhere with the hardware pointer left on the button (a test's, or an inactive app's) gave the twin an
+/// exit at the posted place and then an enter again at the hardware pointer's, so the button stayed lit where today's
+/// was at rest. In one run, focus mode's ◎ stayed in its hovered look from the tooltips test on, through "Your
+/// buttons"' own-new-page and editor captures (237 / 241 px), parks on the page and all; `pixel-topbar-hover` checks it.
+/// So: a hovered button lets go on the first move in its window that isn't on it, and an enter counts only where the
+/// last move in its window was on it (or none was seen there); a move on it then hovers it (its area asks for moves).
+/// One monitor for the app.
 @MainActor
 enum TwinHoverMoves {
   private final class Entry {
@@ -333,29 +344,34 @@ enum TwinHoverMoves {
 
   private static var entries: [ObjectIdentifier: Entry] = [:]
   private static var monitor: Any?
+  /// The last move the app was given: its window's number and its place there.
+  private static var last: (window: Int, point: NSPoint)?
+
+  /// Once, with the first button's tracking area.
+  static func install() {
+    guard monitor == nil else { return }
+    // Pointer action: none — the hover look (where the pointer is, by the app's own moves)
+    monitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { event in
+      nonisolated(unsafe) let e = event
+      MainActor.assumeIsolated { moved(e) }
+      return event
+    }
+  }
 
   /// `view` hovered (until `off`) or not any more.
   static func watch(_ view: NSView, hovered: Bool, off: @escaping () -> Void) {
     entries[ObjectIdentifier(view)] = hovered ? Entry(view, off) : nil
-    sync()
   }
 
-  private static func sync() {
-    if entries.isEmpty, let monitor {
-      NSEvent.removeMonitor(monitor)
-      self.monitor = nil
-    } else if !entries.isEmpty, monitor == nil {
-      // Pointer action: none — the hover look (a hover the pointer has left)
-      monitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { event in
-        nonisolated(unsafe) let e = event
-        MainActor.assumeIsolated { moved(e) }
-        return event
-      }
-    }
+  /// Whether an enter on `view` stands: the last move in its window was on it, or the app has seen none there.
+  static func lastMoveIsOn(_ view: NSView) -> Bool {
+    guard let window = view.window, let last, last.window == window.windowNumber else { return true }
+    return view.visibleRect.contains(view.convert(last.point, from: nil))
   }
 
   private static func moved(_ event: NSEvent) {
     guard let window = event.window else { return }
+    last = (window.windowNumber, event.locationInWindow)
     for (key, entry) in entries {
       guard let view = entry.view else {
         entries[key] = nil
@@ -364,7 +380,6 @@ enum TwinHoverMoves {
       guard view.window === window, !view.visibleRect.contains(view.convert(event.locationInWindow, from: nil)) else { continue }
       entry.off()
     }
-    sync()
   }
 }
 
