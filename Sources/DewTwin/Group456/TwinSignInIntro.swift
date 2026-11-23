@@ -767,7 +767,7 @@ final class TwinSignInIntroGlass: NSView {
 @MainActor
 final class TwinSignInIntroShadow: NSView {
   private let model: TwinSignInIntroModel
-  private let cardShadow = TwinCardShadow(style: .glassPanel)
+  private let cardShadow = TwinCardShadow(style: .glassPanelIntro)
   private let size: CGSize
   private let cornerRadius: CGFloat
   private var observation: TwinObservation?

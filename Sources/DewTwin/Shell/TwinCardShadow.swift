@@ -33,6 +33,11 @@ final class TwinCardShadow: NSView {
   /// 11 % light / 32 % dark, blur 16, 3 down; 7 % / 30 %, blur 1.5, 0.5 down; outside the panel only).
   struct Style: Hashable {
     var layers: [Layer]
+    /// Today's layers are chained `.shadow`s on the filled shape (`GlassPanelShadow`'s `.shadow(…).shadow(…)`), not side
+    /// by side as `Cast`'s ZStack: each shadow is cast by everything before it, the shape and the shadows already on it,
+    /// so the contact shadow also darkens the soft one (about 1.3 × it past the edge). Measured on macOS 27 at 2x:
+    /// side by side, the ⌘K panel's shadow was 5-9 levels lighter than today's next to its edge.
+    var stacked = false
     /// How far past a card its shadow reaches: an offset plus three blur radii.
     var reach: CGFloat { (layers.map { $0.y + 3 * $0.blur }.max() ?? 0).rounded(.up) }
     func cornerExtent(cornerRadius: CGFloat) -> CGFloat { cornerRadius + reach }
@@ -43,8 +48,12 @@ final class TwinCardShadow: NSView {
     /// down; 8 % / 30 %, blur 2, 1 down.
     static let floatingSidebar = Style(layers: [Layer(lightOpacity: 0.14, darkOpacity: 0.35, blur: 18, y: 4),
                                                 Layer(lightOpacity: 0.08, darkOpacity: 0.3, blur: 2, y: 1)])
-    static let glassPanel = Style(layers: [Layer(lightOpacity: 0.11, darkOpacity: 0.32, blur: 16, y: 3),
-                                           Layer(lightOpacity: 0.07, darkOpacity: 0.3, blur: 1.5, y: 0.5)])
+    static let glassPanel = Style(layers: glassPanelLayers, stacked: true)
+    /// The sign-in card's glass and its app picture, which the first-launch intro reveals: `glassPanel` with its layers
+    /// side by side, as before (the intro's look doesn't change in a sweep).
+    static let glassPanelIntro = Style(layers: glassPanelLayers)
+    private static let glassPanelLayers = [Layer(lightOpacity: 0.11, darkOpacity: 0.32, blur: 16, y: 3),
+                                           Layer(lightOpacity: 0.07, darkOpacity: 0.3, blur: 1.5, y: 0.5)]
   }
 
   let style: Style
@@ -554,14 +563,9 @@ final class TwinCardShadow: NSView {
       }
       return drawn ? mask.map { Float($0) / 255 } : nil
     }
-    var total = [Float](repeating: 0, count: count)
-    for layer in style.layers {
-      let rect = CGRect(x: reach, y: cardY - layer.y, width: cardW, height: cardH)
-      guard var plane = coverage(TwinShapes.roundedRect(rect, radius: cornerRadius), alpha: dark ? layer.darkOpacity : layer.lightOpacity)
-      else { return nil }
-      gaussianBlur(&plane, side: pixels, sigma: Float(layer.blur * scale))
-      for i in 0..<count { total[i] = plane[i] + total[i] * (1 - plane[i]) }
-    }
+    guard var total = layersCoverage(style, dark: dark, scale: scale, pixels: pixels, shape: { down, alpha in
+      coverage(TwinShapes.roundedRect(CGRect(x: reach, y: cardY - down, width: cardW, height: cardH), radius: cornerRadius), alpha: alpha)
+    }) else { return nil }
     guard let cover = coverage(TwinShapes.roundedRect(CGRect(x: reach, y: cardY, width: cardW, height: cardH), radius: coverRadius), alpha: 1)
     else { return nil }
     for i in 0..<count { total[i] *= 1 - cover[i] }
@@ -625,14 +629,11 @@ final class TwinCardShadow: NSView {
                                     extent: extent), picture.width == pixels, picture.height == pixels {
       for i in 0..<count { total[i] = Float(picture.alpha[i]) / 255 }
     } else {
-      for layer in style.layers {
-        // The card's shape at the layer's opacity, moved down (Core Graphics' origin is at the bottom: "down" is −y).
-        let rect = CGRect(x: reach, y: reach - layer.y, width: inner, height: inner)
-        guard var plane = coverage(TwinShapes.roundedRect(rect, radius: cornerRadius), alpha: dark ? layer.darkOpacity : layer.lightOpacity)
-        else { return nil }
-        gaussianBlur(&plane, side: pixels, sigma: Float(layer.blur * scale))
-        for i in 0..<count { total[i] = plane[i] + total[i] * (1 - plane[i]) }
-      }
+      // The card's shape moved down (Core Graphics' origin is at the bottom: "down" is −y).
+      guard let layers = layersCoverage(style, dark: dark, scale: scale, pixels: pixels, shape: { down, alpha in
+        coverage(TwinShapes.roundedRect(CGRect(x: reach, y: reach - down, width: inner, height: inner), radius: cornerRadius), alpha: alpha)
+      }) else { return nil }
+      total = layers
     }
     // The cut-out: nothing under the card's cover shape, its edge antialiased as the mask's was.
     guard let cover = coverage(TwinShapes.roundedRect(CGRect(x: reach, y: reach, width: inner, height: inner), radius: coverRadius), alpha: 1)
@@ -732,6 +733,36 @@ final class TwinCardShadow: NSView {
                                     space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
       return context.makeImage()
     }
+  }
+
+  /// The layers' coverage, black, on a square plane of `pixels`; `shape(down, alpha)` is the card's shape moved `down`
+  /// points at `alpha`. Side by side (`Cast`), each layer's blurred shape lies over the ones before it (`a + below ×
+  /// (1 − a)`). Stacked (`Style.stacked`), each shadow is the blur of everything before it (the shape over its shadows so
+  /// far) moved down, at the layer's opacity, under it: the shape's own coverage stays in, for the cover to cut out.
+  private static func layersCoverage(_ style: Style, dark: Bool, scale: CGFloat, pixels: Int,
+                                     shape: (_ down: CGFloat, _ alpha: Double) -> [Float]?) -> [Float]? {
+    let count = pixels * pixels
+    func opacity(_ layer: Layer) -> Double { dark ? layer.darkOpacity : layer.lightOpacity }
+    guard style.stacked else {
+      var total = [Float](repeating: 0, count: count)
+      for layer in style.layers {
+        guard var plane = shape(layer.y, opacity(layer)) else { return nil }
+        gaussianBlur(&plane, side: pixels, sigma: Float(layer.blur * scale))
+        for i in 0..<count { total[i] = plane[i] + total[i] * (1 - plane[i]) }
+      }
+      return total
+    }
+    // The view after `n` shadows, moved `down`: the one before over its shadow.
+    func view(_ n: Int, down: CGFloat) -> [Float]? {
+      guard n > 0 else { return shape(down, 1) }
+      let layer = style.layers[n - 1]
+      guard var above = view(n - 1, down: down), var cast = view(n - 1, down: down + layer.y) else { return nil }
+      gaussianBlur(&cast, side: pixels, sigma: Float(layer.blur * scale))
+      let alpha = Float(opacity(layer))
+      for i in 0..<count { above[i] += alpha * cast[i] * (1 - above[i]) }
+      return above
+    }
+    return view(style.layers.count, down: 0)
   }
 
   /// A separable Gaussian of `sigma` pixels over a square plane, 3 sigma each way, the edge pixels extended past the edges.

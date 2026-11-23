@@ -59,7 +59,7 @@ class TwinSetupAppPreview: NSView {
 
   /// Glass and window together: what the `.preview` reveal fades, moves, scales and blurs.
   private let holder = TwinPreviewFlipped()
-  private let shadowView = TwinCardShadow(style: .glassPanel)
+  private let shadowView = TwinCardShadow(style: .glassPanelIntro)
   private let glass: TwinPanelGlass
   /// Magic's tint over the glass, and before macOS 26 the solid glass's 8 % edge.
   private let overGlass = TwinPreviewFlipped()
