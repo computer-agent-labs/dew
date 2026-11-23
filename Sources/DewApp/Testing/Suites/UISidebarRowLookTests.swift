@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import DewEngine
 
 /// A page row's pill is a button that triggers on a tap (`TabRowView.pillButton`), not a `ButtonStyle` button with
 /// SwiftUI's press tracking, which the row never showed (it draws its own press) and which was about a quarter of each
@@ -27,6 +28,20 @@ extension UISuites {
         row.swipe.view?.currentPreviewBuilt == true
       }
       ctx.onCleanup { app.sidebar.renamingTabID = nil }
+      // An earlier test's pages still closing end the rename: their workspace went at that test's end, and 30 loaded pages
+      // take the engine seconds to close. As their engine windows go, Chromium hands the keys back to the page the double-
+      // click's first click showed, which the focus pass gave them to before the second click (23 Nov: in long runs
+      // the 30 pages of "30 pages loading at once" closed 0.05-0.4 s into the rename). They finish closing first: no engine
+      // page open beyond those the app has, and the engine's windows settled past their 1 s straggler close.
+      let closing = RenameCloses.pagesClosing(ctx, app)
+      var last: (windows: Set<ObjectIdentifier>, closing: Int)?, since = Date()
+      let settled = await ctx.poll(timeout: 30, interval: 0.05) {
+        let now = (windows: RenameCloses.engineWindows(), closing: RenameCloses.pagesClosing(ctx, app))
+        if last.map({ $0.windows != now.windows || $0.closing != now.closing }) ?? true { last = now; since = Date() }
+        return now.closing <= 0 && Date().timeIntervalSince(since) >= 1.2
+      }
+      try ctx.require(settled, "earlier tests' pages have finished closing in the engine", RenameCloses.describe(ctx, app))
+      ctx.log("pages of earlier tests still closing in the engine when the wait began: \(max(0, closing))")
       let f = try ctx.unwrap(await ctx.rowFrame(d, t["b"]), "row b")
       await E2EInput.click(at: NSPoint(x: f.minX + min(70, f.width / 3), y: f.midY), in: w, clickCount: 2)
       try await ctx.waitUntil("the double-click renames b", timeout: 3) { app.sidebar.renamingTabID?.uuidString == t["b"] }
@@ -330,5 +345,25 @@ extension UISuites {
         (TabRowView.pillStylesDrawn ?? [:])[true, default: 0] >= 3
       }
     }
+  }
+}
+
+/// Pages the app has let go of that the engine is still closing: its open pages (not its own internal ones; a page counts
+/// until its close is done) beyond the pages the app has a browser for. None with the mock engine.
+@MainActor
+private enum RenameCloses {
+  static func pagesClosing(_ ctx: E2EContext, _ app: AppState) -> Int {
+    let held = app.runtime.loadedPageCount
+    return (DewEngineBootstrap.openPageCount(ctx.engine) ?? held) - held
+  }
+
+  /// The engine's windows on hand (one per page, its own too; a closed page's goes at most 1 s after it).
+  static func engineWindows() -> Set<ObjectIdentifier> {
+    Set(NSApp.windows.filter { DewEngineBootstrap.isGhostWindow($0) }.map(ObjectIdentifier.init))
+  }
+
+  static func describe(_ ctx: E2EContext, _ app: AppState) -> String {
+    "app's pages \(app.runtime.loadedPageCount), engine's open pages \(DewEngineBootstrap.openPageCount(ctx.engine).map(String.init) ?? "-"), "
+      + "engine windows \(engineWindows().count)"
   }
 }
