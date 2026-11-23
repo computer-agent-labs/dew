@@ -139,15 +139,20 @@ public struct MemberCard: View {
       // The window, then the name under it, then the pet name stuck on the window's corner.
       MemberWindowView(look: look, dark: dark, idPrefix: idPrefix, still: still)
         .padding(.leading, Self.window.minX).padding(.top, Self.window.minY)
-      Text(verbatim: name)
-        .font(DewFont.display(Self.nameSize, weight: .heavy))
-        .tracking(-0.8)
-        .foregroundStyle(ink)
-        .multilineTextAlignment(.leading)
-        .lineLimit(2)
-        .minimumScaleFactor(0.6)
-        .frame(width: Self.nameWidth, alignment: .leading)
-        .modifier(CardID(id: still ? nil : "\(idPrefix).memberName"))
+      let nameLayout = Self.nameLayout(name)
+      VStack(alignment: .leading, spacing: Self.nameLineGap(nameLayout.size)) {
+        ForEach(Array(nameLayout.lines.enumerated()), id: \.offset) { _, line in
+          Text(verbatim: line)
+            .font(DewFont.display(nameLayout.size, weight: .heavy))
+            .tracking(Self.nameTracking)
+            .lineLimit(1)
+            .minimumScaleFactor(0.9)
+        }
+      }
+      .foregroundStyle(ink)
+      .frame(width: Self.window.width, alignment: .leading)
+      .accessibilityElement(children: .combine)
+      .modifier(CardID(id: still ? nil : "\(idPrefix).memberName"))
         .padding(.leading, 20).padding(.top, Self.nameTop)
       MemberPetBox(name: MemberMascot.name(look.mascot))
         .fixedSize()
@@ -157,7 +162,8 @@ public struct MemberCard: View {
         .padding(.leading, 12).padding(.top, Self.window.maxY - Self.stickerRise)
       if let memberSince {
         MemberStamp(date: memberSince, ink: dark ? Color(red: 1, green: 180 / 255, blue: 114 / 255)
-                                                : Color(red: 233 / 255, green: 120 / 255, blue: 28 / 255))
+                                                : Color(red: 233 / 255, green: 120 / 255, blue: 28 / 255),
+                    opacity: dark ? 1 : 0.88)
           .padding(.leading, 20).padding(.bottom, 22)
           .frame(width: Self.size.width, height: Self.size.height, alignment: .bottomLeading)
       }
@@ -262,7 +268,32 @@ extension MemberCard {
   /// How far the pet-name sticker's top sits above the window's bottom edge: it straddles the edge.
   static let stickerRise: CGFloat = 20
   static let nameSize: CGFloat = 42
-  static let nameWidth: CGFloat = 220
+  static let nameTracking: CGFloat = -0.8
+
+  /// The name's lines and its one size: whole on one line at 42 pt when it fits the window's width, else broken at the
+  /// space that keeps the longer line shortest. Both lines take one size, shrunk only as far as the longer one needs
+  /// (never under 0.6x), so a long name keeps one size and stays inside the window's right edge.
+  static func nameLayout(_ name: String) -> (lines: [String], size: CGFloat) {
+    DewFont.registerBundledFonts()
+    let font = NSFont(name: DewFont.brandPostScriptName(for: .heavy), size: nameSize)
+    func width(_ text: String) -> CGFloat {
+      guard let font else { return CGFloat(text.count) * nameSize * 0.62 }
+      return (text as NSString).size(withAttributes: [.font: font, .kern: nameTracking]).width
+    }
+    func fit(_ widest: CGFloat) -> CGFloat {
+      max((nameSize * 0.6).rounded(), min(nameSize, (nameSize * window.width / max(widest, 1)).rounded(.down)))
+    }
+    if width(name) <= window.width { return ([name], nameSize) }
+    let words = name.split(separator: " ").map(String.init)
+    guard words.count > 1 else { return ([name], fit(width(name))) }
+    let splits = (1..<words.count).map { [words[..<$0].joined(separator: " "), words[$0...].joined(separator: " ")] }
+    let widest = { (lines: [String]) in lines.map(width).max() ?? 0 }
+    let best = splits.min { widest($0) < widest($1) } ?? [name]
+    return (best, fit(widest(best)))
+  }
+
+  /// The gap between the name's two lines: baselines 1.05x the size apart, tight as a heavy display face wants.
+  static func nameLineGap(_ size: CGFloat) -> CGFloat { (1.05 * size - nameLine * size / nameSize).rounded() }
 
   /// One line of the name, the brand font Heavy's own (ascender to descender, about 48 pt at 42).
   private static let nameLine: CGFloat = {
@@ -276,7 +307,7 @@ extension MemberCard {
 }
 
 /// The member card's window: the look's landscape, its mascot standing in it, cut to the look's shape, with a
-/// faint inner rim in dark so its edge holds against the carbon.
+/// faint inner rim in dark so its edge and notches hold against the carbon, also round a black sky.
 private struct MemberWindowView: View {
   let look: MemberLook
   let dark: Bool
@@ -303,7 +334,7 @@ private struct MemberWindowView: View {
     .frame(width: frame.width, height: frame.height, alignment: .topLeading)
     .clipShape(shape)
     // A 1 pt rim inside the edge in dark (a 2 pt stroke, half of it cut away by the shape).
-    .overlay { if dark { shape.stroke(Color.white.opacity(0.10), lineWidth: 2).clipShape(shape) } }
+    .overlay { if dark { shape.stroke(Color.white.opacity(0.14), lineWidth: 2).clipShape(shape) } }
     .modifier(CardID(id: still ? nil : "\(idPrefix).window.\(look.window.rawValue)"))
   }
 }
@@ -467,6 +498,8 @@ private struct FrostGrain: View {
 private struct MemberStamp: View {
   let date: Date
   let ink: Color
+  /// Ink strength: full in dark, where the small "MEMBER SINCE" read weak on carbon at 0.88.
+  var opacity: Double = 0.88
 
   var body: some View {
     let box = RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -479,7 +512,7 @@ private struct MemberStamp: View {
     .padding(.horizontal, 10).padding(.top, 7).padding(.bottom, 6)
     .overlay { box.strokeBorder(ink, lineWidth: 2) }
     .overlay { RoundedRectangle(cornerRadius: 9.5, style: .continuous).strokeBorder(ink, lineWidth: 0.75).padding(-2.75) }
-    .opacity(0.88)
+    .opacity(opacity)
     .rotationEffect(.degrees(-7))
     .accessibilityElement(children: .combine)
   }

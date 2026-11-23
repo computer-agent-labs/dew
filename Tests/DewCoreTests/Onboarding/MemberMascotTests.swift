@@ -62,6 +62,26 @@ final class MemberMascotTests: XCTestCase {
     XCTAssertEqual(MemberMascot.accessibilityLabel("ringed-planet"), "Bonbon, ringed planet")
   }
 
+  /// The name: whole at 42 pt when it fits the window's width; a long one breaks at a space into two lines of one size
+  /// that both stay inside the window's right edge, never under 0.6x ("Montgomery" ran past it).
+  func testTheNameKeepsOneSizeInsideTheWindowsWidth() throws {
+    XCTAssertEqual(MemberCard.nameLayout("Ava").lines, ["Ava"])
+    XCTAssertEqual(MemberCard.nameLayout("Ava").size, MemberCard.nameSize)
+    let font = try XCTUnwrap(NSFont(name: DewFont.brandPostScriptName(for: .heavy), size: MemberCard.nameSize))
+    for name in ["Mascot Tester", "Alexandria Montgomery", "Maria del Carmen Fernández", "Supercalifragilisticexpialid"] {
+      let layout = MemberCard.nameLayout(name)
+      XCTAssertEqual(layout.lines.joined(separator: " "), name)
+      XCTAssertLessThanOrEqual(layout.lines.count, 2, name)
+      XCTAssertGreaterThanOrEqual(layout.size, (MemberCard.nameSize * 0.6).rounded(), name)
+      let scaled = try XCTUnwrap(NSFont(name: font.fontName, size: layout.size))
+      for line in layout.lines where layout.size > (MemberCard.nameSize * 0.6).rounded() {
+        let width = (line as NSString).size(withAttributes: [.font: scaled, .kern: MemberCard.nameTracking]).width
+        XCTAssertLessThanOrEqual(width, MemberCard.window.width, "\(name): \(line)")
+      }
+    }
+    XCTAssertEqual(MemberCard.nameLayout("Alexandria Montgomery").lines, ["Alexandria", "Montgomery"])
+  }
+
   /// Share and download's picture: 512 × 848 px in each look, the card itself solid, its notched corners clear.
   @MainActor func testTheCardsPictureIsSolidWithClearNotches() throws {
     for dark in [false, true] {
