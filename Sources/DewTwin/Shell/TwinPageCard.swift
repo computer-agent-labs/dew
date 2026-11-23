@@ -198,6 +198,8 @@ final class TwinPageCard: NSView {
     weak var tab: BrowserTab?
     var isNativePage = true
     var dewPage: DewPage?
+    /// Find the Raccoon's page: which game it is (`TwinRaccoonGamePage.Identity`: its page, and whether it's private).
+    var raccoon: TwinRaccoonGamePage.Identity?
     var incognito = false
     var isFinding = false
     var miniWindow = false
@@ -418,6 +420,7 @@ final class TwinPageCard: NSView {
     guard let tab = liveTab else { return p }
     p.isNativePage = tab.isNativePage
     p.dewPage = tab.dewPage
+    if tab.dewPage == .findTheRaccoon { p.raccoon = .init(tab: tab.id, isPrivate: app.runtime.isPrivate(tab)) }
     let live = tab.liveState
     p.isFinding = live.isFinding
     p.miniWindow = live.miniWindowID != nil
@@ -596,6 +599,8 @@ final class TwinPageCard: NSView {
     guard let tab = liveTab else { return r }
     r.add(tab.isNewPage)
     r.add(tab.dewPage)
+    // Find the Raccoon's game is its own for a page turned private (today's `.id(RaccoonGamePage.Identity(…))`).
+    if tab.dewPage == .findTheRaccoon { r.add(app.runtime.isPrivate(tab)) }
     // A settled page going to a native one (dew://…) changes nothing else here (its address alone, a pushState, isn't
     // read by `updatePage`).
     r.add(tab.isNativePage)
@@ -825,12 +830,18 @@ final class TwinPageCard: NSView {
   private func showDewPage(_ page: DewPage?) {
     let app = self.app
     var made: (() -> any TwinDewPageView)?
-    if page == .unpackedExtensions, let extensions = self.page.extensions {
+    let raccoon = self.page.raccoon, tab = self.page.tab
+    if page == .findTheRaccoon, let raccoon, let tab, tab.id == raccoon.tab {
+      // Find the Raccoon: the whole page area under the top bar, on the game's own night sky (no New Page backdrop).
+      made = { TwinRaccoonGamePage(app: app, tab: tab) }
+    } else if page == .unpackedExtensions, let extensions = self.page.extensions {
       made = { TwinUnpackedExtensionsPage(app: app, system: extensions) }
     } else if page == .acknowledgements {
       made = { TwinAcknowledgementsPage(app: app) }
     }
-    if dewPageShown != page || made == nil {
+    // A game of its own for each page, and for a page turned private: never another's web view, names or best score.
+    let otherGame = (dewPageView as? TwinRaccoonGamePage).map { $0.identity != raccoon } ?? false
+    if dewPageShown != page || made == nil || otherGame {
       dewPageView?.removeFromSuperview()
       dewPageView = nil
       dewPageShown = nil
@@ -884,7 +895,7 @@ final class TwinPageCard: NSView {
   /// `applyPage` shows New Page's backdrop (`TwinNewPage`) for these inputs: a New Page or one of Dew's own pages, or no
   /// page; in incognito only under Dew's own page (an incognito New Page is `TwinIncognitoNewPage`).
   private static func showsNewPage(_ page: PageInputs) -> Bool {
-    (page.tab == nil || page.isNativePage) && (page.dewPage != nil || !page.incognito)
+    (page.tab == nil || page.isNativePage) && (page.dewPage != nil || !page.incognito) && page.dewPage != .findTheRaccoon
   }
 
   /// The pane's page changed and this card doesn't show it yet (its update, or the root's layout that places it, is still
@@ -921,8 +932,9 @@ final class TwinPageCard: NSView {
       attach.release(frame: contentInClip)
       poppedOut?.removeFromSuperview()
       poppedOut = nil
-      // Dew's own page sits on New Page's backdrop, in incognito too (`NewPageBackgroundView`).
-      showNewPage(true, dewPage: page.dewPage != nil)
+      // Dew's own page sits on New Page's backdrop, in incognito too (`NewPageBackgroundView`); Find the Raccoon's on its
+      // own night sky instead.
+      showNewPage(page.dewPage != .findTheRaccoon, dewPage: page.dewPage != nil)
       showDewPage(page.dewPage)
       findBar?.removeFromSuperview()
       findBar = nil

@@ -101,11 +101,18 @@ final class TwinFavicon: NSView {
     var loading = false
     /// The picked app icon, whose Dew mark shows when there's no icon (read only then).
     var markPick: String?
+    /// Find the Raccoon: a raccoon has this page's tab and left trash where its icon was (`TabFaviconView`'s
+    /// `takenByRaccoon`, a look only): the first of its bits (`RaccoonTrash`), at the size less 3 pt.
+    var trash: String?
 
     init() {}
 
     @MainActor init(_ tab: BrowserTab?, _ feed: RowShownFields?, _ app: AppState) {
       guard let tab else { return }
+      if tab.liveState.takenByRaccoon {
+        trash = RaccoonTrash.bits(for: tab.id).first ?? "🍌"
+        return
+      }
       // A page row's: its fields as the feed took them (observed there, not on the page).
       let fed = feed.flatMap { $0.tabID == tab.id ? $0 : nil }
       let icon: FaviconLoader.RowIcon
@@ -165,7 +172,17 @@ final class TwinFavicon: NSView {
     // Each layer property is set only when it's new: a layout with nothing new (the row laid out again around it) sends
     // the commit no picture or colour of its.
     var plateColor: CGColor?
-    if let image = shown.image {
+    if let trash = shown.trash {
+      // `Text(bit).font(.system(size: size - 3)).frame(width: size, height: size)`.
+      let drawn = TwinIconGlyph.draw(.symbol(trash), .init(color: nil, fontSize: size - 3, size: size, height: size), cache: nil,
+                                     offline: true, appearance: effectiveAppearance, scale: scale)
+      // Faded with the row's icon, as today's `.saturation` on it.
+      let key = "trash \(trash) \(size) \(effectiveAppearance.name.rawValue)"
+      setContents(saturation == 1 ? drawn?.image : saturated(nil, key: key, scale: scale, make: { drawn?.image }))
+      if imageLayer.contentsScale != scale { imageLayer.contentsScale = scale }
+      let frame = drawn.map { $0.frame.offsetBy(dx: box.minX, dy: box.minY) } ?? box
+      placeImage(frame, cornerRadius: 0, opacity: 1, gravity: .resize)
+    } else if let image = shown.image {
       plateColor = TwinFaviconInk.of(image)?.plate(onDark: ColorMath.isDark(effectiveAppearance))?.cgColor
       setContents(saturation == 1 ? layerContents(of: image, scale: scale) : saturated(image, key: "image", scale: scale))
       if imageLayer.contentsScale != scale { imageLayer.contentsScale = scale }

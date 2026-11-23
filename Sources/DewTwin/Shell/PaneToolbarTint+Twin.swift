@@ -23,6 +23,12 @@ struct PaneToolbarTint: Equatable {
       self.init(color: palette.titleBar, colorScheme: .dark, palette: palette)
       return
     }
+    if tab?.dewPage == .findTheRaccoon {
+      // The game's page: the band is its night sky, so the bar and the game are one piece.
+      self.init(color: RaccoonGame.nightColor, colorScheme: .dark)
+      ink = ToolbarInk(backgrounds: [RaccoonGame.nightRGBA], isDark: true)
+      return
+    }
     if let live = tab?.liveState, tab?.isNativePage == false {
       if live.miniWindowID != nil || live.loadError != nil {
         self = .frame(palette)

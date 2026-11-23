@@ -245,10 +245,16 @@ final class TwinTabRow: NSView {
       guard let self, !self.nudgeShown,
             !(self.app.preferences.pagePreviews && !self.app.runtime.visibleTabIDs.contains(self.tab.id)) else { return "" }
       return self.titleFed?.fullTitle ?? self.tab.title ?? self.tab.urlString
-    }, shown: { [weak self] in self.map { $0.tab.liveState.pageReport?.title ?? $0.titleFed?.title ?? $0.tab.titleForTabRow } ?? "" },
+    }, shown: { [weak self] in
+      self.map { $0.tab.liveState.takenByRaccoon ? TwinTabRow.raccoonTrash($0.tab)
+        : $0.tab.liveState.pageReport?.title ?? $0.titleFed?.title ?? $0.tab.titleForTabRow } ?? ""
+    },
        font: { [weak self] in self?.title.font }, side: .trailing)
     titleTip?.rowHovered = { [weak self] in self?.hovered }
   }
+
+  /// The trash a raccoon left where a stolen page's name was (`RaccoonTrash`'s bits after the first, two spaces apart).
+  static func raccoonTrash(_ tab: BrowserTab) -> String { RaccoonTrash.bits(for: tab.id).dropFirst().joined(separator: "  ") }
 
   // MARK: Controls made on first need
 
@@ -1199,7 +1205,10 @@ final class TwinTabRow: NSView {
       // page's address.
       backToLocked = hovered && tab.canGoBackToLockedURL
       emoji = (report?.emoji).map { "\($0)" }
-      title = (report?.title).map { "\($0)" } ?? titleFed?.title ?? tab.titleForTabRow
+      // Find the Raccoon: a raccoon has this page's tab: trash where its name was (`TabRowTitle`'s `shownTitle`). The row
+      // still opens its page on a click, and its tooltip keeps the page's name.
+      title = tab.liveState.takenByRaccoon ? TwinTabRow.raccoonTrash(tab)
+        : (report?.title).map { "\($0)" } ?? titleFed?.title ?? tab.titleForTabRow
       loaded = titleFed.map { $0.isNativePage || !$0.notLoaded } ?? (tab.isNativePage || !tab.liveState.isNotLoaded)
       locked = tab.locked
       italic = !tab.locked && (titleFed?.isNewPage ?? tab.isNewPage)
