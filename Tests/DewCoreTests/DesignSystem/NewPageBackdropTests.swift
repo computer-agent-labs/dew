@@ -51,6 +51,8 @@ final class NewPageBackdropTests: XCTestCase {
     XCTAssertEqual(NewPageBackdrop.sunriseGlow.light.color(at: 0.85).hex, "FFF8EB")
   }
 
+  /// Light looks are light, so the top bar over them takes dark symbols; dark partners dark. A picture's average isn't
+  /// rounded like a desktop picture's, which took Lavender's loud violet clouds to a dark colour.
   func testLightLooksAreLightAndDarkPartnersDark() {
     for backdrop in NewPageBackdrop.all {
       XCTAssertTrue(backdrop.light.prefersLightScheme, backdrop.name)
@@ -60,11 +62,31 @@ final class NewPageBackdropTests: XCTestCase {
   }
 
   func testMagicTakesTheAverageAndKeepsTheBrandAccent() {
-    let colors = NewPageBackdrop.skySage.light.wallpaperColors
+    let colors = NewPageBackdrop.Look(.linear(degrees: 180), [("D8E7F1", 0), ("DCE5D6", 1)]).wallpaperColors
     XCTAssertNil(colors.accent)
     XCTAssertNil(colors.neutral)
     let average = try? XCTUnwrap(colors.average)
     // Between the two stops (rounded to HPLuv).
     XCTAssertEqual(average?.b ?? 0, (Double(0xF1) + Double(0xD6)) / 2 / 255, accuracy: 0.03)
+  }
+
+  /// Every daily background and every Custom preset named for one draws its dithered picture, Light and Dark: the
+  /// pictures ship in DewCore, and the colours the top bar and Magic read are the picture's.
+  func testEveryBackgroundDrawsItsShippedPicture() throws {
+    var looks = NewPageBackdrop.all.flatMap { [("\($0.name) light", $0.light), ("\($0.name) dark", $0.dark)] }
+    for (preset, _) in CustomTheme.backdropArt {
+      let theme = CustomTheme.default.taking(preset)
+      looks += [("\(preset.name) light", theme.newPageLook(dark: false)), ("\(preset.name) dark", theme.newPageLook(dark: true))]
+    }
+    XCTAssertEqual(CustomTheme.backdropArt.count, 8)
+    XCTAssertEqual(looks.count, 24)
+    for (name, look) in looks {
+      let picture = try XCTUnwrap(look.picture, "\(name): \(look.art ?? "no picture")")
+      XCTAssertEqual(look.average, picture.average, name)
+      let corner = CGPoint(x: 2, y: 2)
+      XCTAssertEqual(look.color(at: corner, in: box), picture.color(at: corner, in: box), name)
+    }
+    // A colour that isn't a preset's keeps its gradient.
+    XCTAssertNil(CustomTheme(dots: [CustomTheme.Dot(hue: 101, chroma: 0.33)]).newPageLook(dark: false).art)
   }
 }

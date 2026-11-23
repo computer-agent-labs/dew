@@ -1,10 +1,10 @@
 import CoreGraphics
 import Foundation
 
-/// The new page / empty workspace background: one of four soft gradients, a different one each day (picks,
-/// 2026-10-30, replacing the macOS desktop picture of the day, whose loud pictures tinted the whole window). Each has a
-/// light look and a dark partner; the window's appearance picks one. The gradients are CSS ones (sRGB interpolation),
-/// so `color(at:in:)` is exact and the drawing samples it densely.
+/// The new page / empty workspace background: one of four, a different one each day (not the macOS desktop picture of
+/// the day, whose loud pictures tint the whole window). Each has a light look and a dark partner; the window's
+/// appearance picks one. Each look is a dithered picture (`BackdropArt`) over its soft CSS gradient (sRGB
+/// interpolation), which shows only if the picture can't load.
 public struct NewPageBackdrop: Equatable, Sendable {
   public var name: String
   public var light: Look
@@ -30,15 +30,21 @@ public struct NewPageBackdrop: Equatable, Sendable {
     public var shape: Shape
     /// Along the gradient ray, 0...1; before the first and after the last the end colours carry on.
     public var stops: [ToolbarAppearance.Stop]
+    /// The dithered picture drawn in place of the gradient (`BackdropArt`'s name); nil: the gradient.
+    public var art: String?
     /// The box's average colour (a 32 × 20 grid over a 16:10 box), `roundedToHPLuv` like a wallpaper's; worked out once,
     /// as the top bar reads it on every redraw over a new page.
     public private(set) var average = RGBA(r: 0, g: 0, b: 0)
 
-    public init(_ shape: Shape, _ stops: [(String, Double)]) {
+    public init(_ shape: Shape, _ stops: [(String, Double)], art: String? = nil) {
       self.shape = shape
       self.stops = stops.map { ToolbarAppearance.Stop(location: $0.1, color: RGBA(hex: $0.0) ?? RGBA(r: 0, g: 0, b: 0)) }
+      self.art = art
       average = Self.average(of: self)
     }
+
+    /// The picture, when this look has one and it ships.
+    public var picture: BackdropArt? { art.flatMap(BackdropArt.named) }
 
     /// The colour at gradient position `t` (0...1), mixed in encoded sRGB like CSS.
     public func color(at t: Double) -> RGBA { ToolbarAppearance.gradient(stops).color(at: t) }
@@ -59,7 +65,11 @@ public struct NewPageBackdrop: Equatable, Sendable {
       }
     }
 
-    public func color(at point: CGPoint, in size: CGSize) -> RGBA { color(at: position(of: point, in: size)) }
+    /// The colour drawn at `point` in a `size` box: the picture's dot there, else the gradient's.
+    public func color(at point: CGPoint, in size: CGSize) -> RGBA {
+      if let picture { return picture.color(at: point, in: size) }
+      return color(at: position(of: point, in: size))
+    }
 
     /// A linear gradient's ray in a `size` box: its unit direction and CSS gradient-line length (the line through the
     /// centre whose ends' perpendiculars touch the box's corners).
@@ -70,6 +80,7 @@ public struct NewPageBackdrop: Equatable, Sendable {
     }
 
     private static func average(of look: Look) -> RGBA {
+      if let picture = look.picture { return picture.average }
       let size = CGSize(width: 16, height: 10), columns = 32, rows = 20
       var r = 0.0, g = 0.0, b = 0.0
       for row in 0..<rows {
@@ -94,24 +105,26 @@ public struct NewPageBackdrop: Equatable, Sendable {
 
   public static let lavenderSky = NewPageBackdrop(
     name: "Lavender to sky",
-    light: Look(.linear(degrees: 160), [("E5DEF8", 0), ("D8E7F1", 1)]),
-    dark: Look(.linear(degrees: 160), [("2B2546", 0), ("1A2A3D", 1)]))
+    light: Look(.linear(degrees: 160), [("E5DEF8", 0), ("D8E7F1", 1)], art: "backdrop-D1-clouds-light"),
+    dark: Look(.linear(degrees: 160), [("2B2546", 0), ("1A2A3D", 1)], art: "backdrop-D1-clouds-dark"))
 
   public static let butterApricot = NewPageBackdrop(
     name: "Butter to apricot",
-    light: Look(.linear(degrees: 170), [("FBE6B4", 0), ("FFDCC6", 1)]),
-    dark: Look(.linear(degrees: 170), [("3A2B17", 0), ("3D2220", 1)]))
+    light: Look(.linear(degrees: 170), [("FBE6B4", 0), ("FFDCC6", 1)], art: "backdrop-D20-warm-rim-light"),
+    dark: Look(.linear(degrees: 170), [("3A2B17", 0), ("3D2220", 1)], art: "backdrop-D20-warm-rim-dark"))
 
   /// A sunrise (`#FBBC4E` into cream), rising from below the bottom edge.
   public static let sunriseGlow = NewPageBackdrop(
     name: "Sunrise glow",
-    light: Look(.radial(center: CGPoint(x: 0.5, y: 1.1), radii: CGSize(width: 1.2, height: 0.9)), [("FBBC4E", 0), ("FFF8EB", 0.7)]),
-    dark: Look(.radial(center: CGPoint(x: 0.5, y: 1.1), radii: CGSize(width: 1.2, height: 0.9)), [("C27A1E", 0), ("201710", 0.72)]))
+    light: Look(.radial(center: CGPoint(x: 0.5, y: 1.1), radii: CGSize(width: 1.2, height: 0.9)), [("FBBC4E", 0), ("FFF8EB", 0.7)],
+               art: "backdrop-D3-sun-light"),
+    dark: Look(.radial(center: CGPoint(x: 0.5, y: 1.1), radii: CGSize(width: 1.2, height: 0.9)), [("C27A1E", 0), ("201710", 0.72)],
+              art: "backdrop-D3-sun-dark"))
 
   public static let skySage = NewPageBackdrop(
     name: "Sky to sage",
-    light: Look(.linear(degrees: 180), [("D8E7F1", 0), ("DCE5D6", 1)]),
-    dark: Look(.linear(degrees: 180), [("1A2636", 0), ("1C2B24", 1)]))
+    light: Look(.linear(degrees: 180), [("D8E7F1", 0), ("DCE5D6", 1)], art: "backdrop-D19-prism-light"),
+    dark: Look(.linear(degrees: 180), [("1A2636", 0), ("1C2B24", 1)], art: "backdrop-D19-prism-dark"))
 
   public static let all: [NewPageBackdrop] = [lavenderSky, butterApricot, sunriseGlow, skySage]
 
