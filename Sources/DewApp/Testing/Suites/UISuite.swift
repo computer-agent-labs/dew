@@ -69,7 +69,7 @@ final class UISuites: E2ESuiteProvider {
         ctx.expectEqual(d.e2eActiveTabID(), o[0], "closing the last tab selects the previous one")
         let undoTarget = NSApp.target(forAction: Selector(("undo:")), to: nil, from: nil).map { String(describing: type(of: $0)) } ?? "nil"
         ctx.log("⌘Z → undo: resolves to \(undoTarget); first responder \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
-        // The page shown after the switch takes the keyboard focus on the next turn + 50 ms: once it has it, Edit ▸ Undo is
+        // The page shown after the switch takes the keyboard focus on the next turn: once it has it, Edit ▸ Undo is
         // the page's own undo (as in any browser); ⌘Z itself still reaches the app's (checked below).
         let pageFocused = w.firstResponder.map { String(describing: type(of: $0)) } == "RenderWidgetHostViewCocoa"
         ctx.expect(undoTarget == "AppDelegate" || pageFocused, "Edit ▸ Undo (⌘Z) reaches the app's undo (responder chain) until the page takes the focus",
@@ -942,9 +942,9 @@ final class UISuites: E2ESuiteProvider {
         await E2EInput.type("jk", in: w)
         try await ctx.waitForJS(brA, "document.getElementById('text').value === 'jk'", timeout: 4)
         ctx.expectEqual(d.e2eActiveTabID(), a["a"], "typing 'j'/'k' went to the field, not to the tab shortcuts")
-        // A page switch gives the page shown the keyboard in the switch's turn, as Chromium's tab change does: it used to
-        // wait 50 ms, and a key typed right after a quick page showed went to Dew. Needs the window key (background runs
-        // have none: the pass waits for the window to become key).
+        // A page switch gives the page shown the keyboard in the switch's turn, as Chromium's tab change does: waiting
+        // 50 ms, a key typed right after a quick page showed would go to Dew. The test is foreground-only; a run that
+        // lost the front (the window not key: the pass then waits for it to become key) skips this check, logged.
         if NSApp.isActive, w.isKeyWindow {
           try await ctx.clickRow(d, w, a["a2"])
           let brA2 = try await ctx.readyBrowser(d, w, a["a2"])

@@ -60,7 +60,7 @@ final class WorkspaceSwipePerfSuites: E2ESuiteProvider {
           let started = CACurrentMediaTime()
           timer.phase = name
           try await body()
-          // What the last landing set off afterwards (a page created a turn later, focus 50 ms later).
+          // What the last landing set off afterwards (a page created a turn later, focused in its refresh).
           await ctx.sleep(0.8)
           timer.phase = "idle"
           let seconds = CACurrentMediaTime() - started

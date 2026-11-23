@@ -249,8 +249,8 @@ extension UISuites {
     // (`RootHostingView.acceptsFirstResponder`); a key press or click asks again. Keys
     // pressed during a slide go where they go after the same toggle at rest: ⌘L opens Lazy Search (in the root view),
     // every letter typed at once lands in it, and after Esc the keyboard is with the page or the window, as at rest —
-    // never left in a view of the shell. (Which of the two is a race that predates this: the page is focused 50 ms after
-    // the modal closes unless Lazy Search's field still has the keyboard then, `AppState.focusDisplayedPage`.)
+    // never left in a view of the shell. (Which of the two is a race that predates this: the page is focused on the next
+    // turn after the modal closes unless Lazy Search's field still has the keyboard then, `AppState.refocusDisplayedPage`.)
     s.test("lag: keys pressed while the sidebar slides go where they would at rest (⌘L, typing, Esc)", timeout: 120,
            requires: shell.union([.foreground, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()

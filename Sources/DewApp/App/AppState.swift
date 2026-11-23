@@ -678,7 +678,7 @@ final class AppState {
 
   /// A switch's show-only turn leaves the page left behind on screen until the commit, and with it the keyboard: a key
   /// already queued behind the switch would reach it. The window takes the keyboard now, as that page's hide does
-  /// (`DewBrowser -setVisible:`); the new page gets it in the focus pass, 50 ms later, as always.
+  /// (`DewBrowser -setVisible:`); the new page gets it in the focus pass, at the end of this refresh.
   private func releaseKeysFromPagesLeftBehind() {
     guard let window, let responder = window.firstResponder as? NSView else { return }
     let shown = Set(windowVisibleTabs.map(\.id))
@@ -759,7 +759,11 @@ final class AppState {
   /// (`NavigableNSTextField.leave`): a pass in the close's own turn would find the field still holding it and leave the
   /// page without the keyboard.
   func refocusDisplayedPage() {
-    DispatchQueue.main.async { [weak self] in self?.focusDisplayedPage() }
+    // Not once the window closed or a swipe chain holds the presentation meanwhile (its release syncs and focuses).
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !self.isClosed, self.presentationHold == nil else { return }
+      self.focusDisplayedPage()
+    }
   }
 
   /// The window became key: a focus pass that found it in the background runs now, when no view has the focus (the
