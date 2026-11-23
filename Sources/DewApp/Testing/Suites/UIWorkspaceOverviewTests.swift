@@ -138,6 +138,38 @@ extension UISuites {
       }
     }
 
+    // The real pointer only moves in a run in front (`E2EInput.hover`): a hover held back while it rests never counts.
+    s.test("workspace overview: the pointer off a card, in the gap beside it, keeps that card raised, not this workspace's; ↩ goes to it",
+           requires: shell.union([.foreground])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      ctx.onCleanup { env.modals.dismiss() }
+      let home = try await ctx.workspace(d, "Overview gap A", tree: [("a", [])])
+      let other = try await ctx.workspace(d, "Overview gap B", tree: [("b", [])])
+      await d.e2eSelectWorkspace(id: home.ws)
+      try await openOverview(ctx, env, w)
+      let here = try await shown(ctx, card(home.ws), in: w, "this workspace's card")
+      let there = try await shown(ctx, card(other.ws), in: w, "the other card")
+      // The two are side by side (new workspaces come one after the other): the gap is between them.
+      let gapX = there.minX > here.maxX ? (here.maxX + there.minX) / 2 : (there.maxX + here.minX) / 2
+      let gapWidth = there.minX > here.maxX ? there.minX - here.maxX : here.minX - there.maxX
+      ctx.expect(abs(gapWidth - WorkspaceOverviewLayout.cardSpacing) < 1, "the two cards are side by side", "here \(here) there \(there)")
+      @MainActor func raised() -> String? { WorkspaceOverviewState.shown?.raisedCard?.uuidString }
+      await E2EInput.hover(to: NSPoint(x: there.midX, y: there.midY), in: w)
+      try await ctx.waitUntil("the card under the pointer rises", timeout: 3) { raised() == other.ws }
+      // Off it, into the gap: on no card, the one last pointed at stays raised (it went back to this window's own).
+      await E2EInput.hover(to: NSPoint(x: gapX, y: there.midY), in: w)
+      await ctx.sleep(0.4)
+      _ = ctx.capture(w, "workspace-overview-gap")
+      ctx.expectEqual(raised(), other.ws, "in the gap the card last pointed at is still the raised one")
+      let homeID = try ctx.unwrap(UUID(uuidString: home.ws), "this workspace's id")
+      ctx.expect(WorkspaceOverviewState.shown?.drawFlag(homeID).raised == false, "this workspace's card doesn't rise in the gap")
+      await E2EInput.press(.returnKey, in: w)
+      try await ctx.waitUntil("↩ goes to the raised card's workspace", timeout: 5) {
+        env.modals.modal == nil && d.e2eCurrentWorkspaceID() == other.ws
+      }
+    }
+
     s.test("workspace overview: the workspace column's last tile opens it; the first arrow steps off this workspace's card, the arrows go a card at a time, ↩ goes to the card's workspace",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()

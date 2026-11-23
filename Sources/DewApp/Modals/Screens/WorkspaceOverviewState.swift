@@ -18,7 +18,10 @@ final class WorkspaceOverviewState {
   private(set) var highlight: UUID? { didSet { if highlight != oldValue { syncRaised() } } }
   /// The page selected with the keys during a search.
   private(set) var highlightedPage: UUID?
-  /// The card under the pointer, until a key moves the highlight (the pointer may stay on it).
+  /// The last card the pointer moved on, until a key moves the highlight (the pointer may stay on it), the strip slides
+  /// cards under a still pointer, or the card leaves the strip. The pointer leaving it keeps it: crossing the gap to
+  /// the next card, or going off the strip, doesn't drop the raise back to this window's own card, and a click or ↩
+  /// goes where it shows.
   private var hoveredCard: UUID? { didSet { if hoveredCard != oldValue { syncRaised() } } }
   /// The card pointed at, while no page is dragged. It takes precedence when Return is opening a workspace.
   var pointedCard: UUID? { dragging == nil ? hoveredCard : nil }
@@ -91,7 +94,7 @@ final class WorkspaceOverviewState {
     return flag
   }
 
-  /// The one card raised: the one under the pointer, else the keys' card, else this window's own.
+  /// The one card raised: the last one pointed at, else the keys' card, else this window's own.
   var raisedCard: UUID? { (pointedCard ?? highlight) ?? current?.id }
 
   private func syncRaised() {
@@ -323,6 +326,9 @@ final class WorkspaceOverviewState {
   /// The strip shows other cards (a search, a move) or got another width.
   func stripChanged(order: [UUID], stripWidth: CGFloat) {
     guard order != stripOrder || stripWidth != self.stripWidth else { return }
+    // The card last pointed at left the strip (no match any more, closed elsewhere): the raise falls back to the keys'
+    // card or this window's own, and ↩ to the keys' card.
+    if let hovered = hoveredCard, !order.contains(hovered) { hoveredCard = nil }
     stripOrder = order
     self.stripWidth = stripWidth
     updateDemand()
@@ -603,6 +609,11 @@ final class WorkspaceOverviewState {
     dragMonitor = nil
     edgeScroll?.cancel()
     edgeScroll = nil
+    // The card pointed at once the drag ends is the one under where it ended, not the one the page came from (a card's
+    // hover may not end while the button is held, and leaving one keeps it).
+    if dragging != nil {
+      hoveredCard = stripFrame.contains(dragLocation) ? WorkspaceOverview.card(at: dragLocation, frames: cardFrames) : nil
+    }
     dragging = nil
     dropTarget = nil
   }
@@ -690,18 +701,15 @@ final class WorkspaceOverviewState {
     }
   }
 
-  /// The pointer moved on a card, or left it.
+  /// The pointer moved on a card, or left it: leaving keeps the card pointed at (`hoveredCard`).
   func hover(_ id: UUID, _ isOn: Bool) {
-    if isOn {
-      let pointer = NSEvent.mouseLocation
-      if let resting = restingPointer, abs(pointer.x - resting.x) < 1, abs(pointer.y - resting.y) < 1 { return }
-      restingPointer = nil
-      if hoveredCard != id {
-        hoveredCard = id
-        hoverChanges += 1
-      }
-    } else if !isOn, hoveredCard == id {
-      hoveredCard = nil
+    guard isOn else { return }
+    let pointer = NSEvent.mouseLocation
+    if let resting = restingPointer, abs(pointer.x - resting.x) < 1, abs(pointer.y - resting.y) < 1 { return }
+    restingPointer = nil
+    if hoveredCard != id {
+      hoveredCard = id
+      hoverChanges += 1
     }
   }
 

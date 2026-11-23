@@ -44,9 +44,9 @@ struct WorkspaceOverviewCardView: View {
     let isTarget = state.dropTarget == workspace.id
     // A page is being dragged that this card can't take (and isn't from here): it steps back.
     let refuses = verdict != nil && verdict != .allowed && verdict != .sameWorkspace
-    // One card is raised: the one under the pointer (hovered, it looks embossed), else the keys'
-    // card, so they show where they are even on this workspace's card, else the window's own. The last one pointed at
-    // or keyed to wins (`WorkspaceOverviewState.hover`).
+    // One card is raised: the last one under the pointer (hovered, it looks embossed), else the
+    // keys' card, so they show where they are even on this workspace's card, else the window's own. The last one
+    // pointed at or keyed to wins (`WorkspaceOverviewState.hover`).
     let raised = state.drawFlag(workspace.id).raised
     // The whole card is a button (its name and its rows are buttons of their own, which take their clicks first): a
     // button takes the click that also brings the window forward, which a bare tap gesture doesn't get.
