@@ -64,6 +64,10 @@ enum E2EDew {
       if name.isEmpty { backend.account.skipName() } else { await backend.account.continueSignIn(name: name) }
     }
     try ctx.require(backend.account.isSignedIn && backend.account.signInStep == .idle, "signed in to the mock backend", "\(backend.account.signInStep)")
+    // Signed out again when the test ends (after its own cleanups, which may still need the account), so the next test
+    // doesn't run signed in: Dew Agent then names each page as it's locked, and its title shimmer lays out every sidebar row
+    // as it starts and 1.5 s later, which a test counting row layouts catches (hovering Clean up after a reports test).
+    ctx.onCleanup { if backend.account.isSignedIn { backend.account.logOut() } }
     return try ctx.unwrap(backend.account.token, "session token")
   }
 
