@@ -88,8 +88,9 @@ final class NewPageBackdropTests: XCTestCase {
     }
     // The top bar is inked against the picture's dots under it, not its gradient's top edge.
     let clouds = NewPageBackdrop.lavenderSky.dark
-    XCTAssertEqual(clouds.topBand.count, 3 * 2 * 17)
-    XCTAssertTrue(clouds.topBand.contains { $0 != clouds.color(at: 0) })
+    XCTAssertEqual(clouds.topBand.count, 5 * 3 * 17)
+    // The clouds under its controls: the faded ink doesn't read there, so the controls take full ink.
+    XCTAssertTrue(ToolbarInk(backgrounds: clouds.topBand, isDark: !clouds.prefersLightScheme).strong)
     XCTAssertEqual(NewPageBackdrop.Look(.linear(degrees: 180), [("000000", 0), ("FFFFFF", 1)]).topBand.map(\.hex), Array(repeating: "000000", count: 9))
     // A colour that isn't a preset's keeps its gradient.
     XCTAssertNil(CustomTheme(dots: [CustomTheme.Dot(hue: 101, chroma: 0.33)]).newPageLook(dark: false).art)

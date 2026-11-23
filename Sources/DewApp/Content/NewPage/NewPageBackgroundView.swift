@@ -3,7 +3,7 @@ import SwiftUI
 
 /// New page / empty workspace background: today's dithered picture (`NewPageBackdrop`), its light look or its dark
 /// partner by the theme (the Mac's appearance under Magic and System). It fills the card up to its top edge, under the toolbar
-/// band, which leaves it showing (`PaneToolbarTint.overBackdrop`), so the top bar and the gradient are one piece. Feeds
+/// band, which leaves it showing (`PaneToolbarTint.overBackdrop`), so the top bar and the background are one piece. Feeds
 /// its colours into `Palette` (magic theme) while visible.
 struct NewPageBackgroundView: View {
   @Environment(AppState.self) private var app
@@ -25,7 +25,7 @@ struct NewPageBackgroundView: View {
     .e2eFrame("content.newPageBackground")
   }
 
-  /// Today's gradient in the window's appearance: the Light or Dark theme's, else the Mac's.
+  /// Today's look (its picture, else its gradient) in the window's appearance: the Light or Dark theme's, else the Mac's.
   @MainActor static func look(_ palette: Palette, on date: Date? = nil) -> NewPageBackdrop.Look { NewPageLook.look(palette, on: date) }
 
 }

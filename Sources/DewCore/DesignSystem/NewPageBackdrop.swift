@@ -72,16 +72,17 @@ public struct NewPageBackdrop: Equatable, Sendable {
       return color(at: position(of: point, in: size))
     }
 
-    /// The colours under the top bar, which the controls are inked against (`ToolbarInk`). A gradient's: its top edge
-    /// in a 16:10 box. A picture's: its dots at the top and the foot of the bar (about 40 pt of a 1600 pt-wide card),
-    /// for cards from 16:13 to 16:7, as the picture fills each one differently.
+    /// The colours under the top bar, which the controls are inked against (`ToolbarInk`, whose `strong` takes the worst
+    /// of them). A gradient's: its top edge in a 16:10 box. A picture's: its dots from the top to the foot of the bar
+    /// (about 40 pt of a 1600 pt-wide card, more of a narrow one's), for cards from 16:20 to 16:3, as the picture fills
+    /// each shape differently.
     public var topBand: [RGBA] {
       guard let picture else {
         let box = CGSize(width: 16, height: 10)
         return (0...8).map { color(at: CGPoint(x: Double($0) / 8 * box.width, y: 0), in: box) }
       }
-      return [13.0, 10, 7].flatMap { height in
-        [0.05, 0.35].flatMap { y in
+      return [20.0, 13, 10, 7, 3].flatMap { height in
+        [0.05, 0.35, 0.8].flatMap { y in
           (0...16).map { picture.color(at: CGPoint(x: Double($0), y: y), in: CGSize(width: 16, height: height)) }
         }
       }
