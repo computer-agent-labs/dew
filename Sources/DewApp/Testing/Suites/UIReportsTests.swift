@@ -163,6 +163,54 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame("whatsNew.added", in: w) == nil, "no ideas among them")
     }
 
+    s.test("what's new: the notes area is one fixed height on the update and on Earlier updates, for a short update and a long one, and fits a heading over three two-line notes",
+           requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      ctx.onCleanup { app.modals.remove(id: "whatsNew") }
+      for toast in app.toasts.toasts { app.toasts.dismiss(id: toast.id) }
+      let twoLines = ["Split view keeps both pages' zoom when you switch workspaces and back again",
+                      "Quick Search finds open pages in every workspace, and the pages you closed today too",
+                      "Drag the divider between split pages to resize them, or double-click it to even them out",
+                      "The side panel always stays inside the window, even after you move it to another display",
+                      "Pages you pin keep their place after a relaunch, in the order you left them in the sidebar"]
+      let earlier = (1...6).map { n in WhatsNewHistory.Release(build: 20 - n, version: "0.0.\(20 - n)", notes: Array(twoLines.prefix(2))) }
+      let fixed = WhatsNewModalView.notesHeight
+      @MainActor func height(_ id: String) -> CGFloat { E2EViewFrames.frame(id, in: w)?.height ?? 0 }
+      @MainActor func present(_ releases: [WhatsNewHistory.Release], earlier: [WhatsNewHistory.Release] = []) async throws {
+        app.modals.remove(id: "whatsNew")
+        try await ctx.waitUntil("no card", timeout: 5) { E2EViewFrames.frame("whatsNew.notes", in: w) == nil }
+        app.modals.present(.whatsNew(WhatsNewCard(version: "0.0.20", build: 20, releases: releases, earlier: earlier,
+                                                  fromVersion: "0.0.19", fixesAfter: 19, fixesThrough: 20, afterUpdate: true)))
+        try await ctx.waitUntil("the card's notes", timeout: 5) { E2EViewFrames.frame("whatsNew.list", in: w) != nil }
+        await ctx.sleep(0.3)
+      }
+      @MainActor func click(_ title: String) async throws {
+        let button = try await ctx.visibleControl("promptModal.button.\(title)", in: w, title)
+        await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+        await ctx.sleep(0.3)
+      }
+
+      // The fixed height is a release heading over three two-line notes as drawn (a skipped release gets its heading).
+      try await present([.init(build: 19, version: "0.0.19", notes: Array(twoLines.prefix(3)))])
+      ctx.expect(abs(height("whatsNew.list") - fixed) <= 2, "the notes area (\(fixed)) fits a heading and three two-line notes (\(height("whatsNew.list")))")
+
+      // A one-line update and a five-note one: the same height on the update, on Earlier updates and back.
+      for (what, notes) in [("one line", ["Pages load faster"]), ("five two-line notes", twoLines)] {
+        try await present([.init(build: 20, version: "0.0.20", notes: notes)], earlier: earlier)
+        ctx.expect(abs(height("whatsNew.notes") - fixed) < 1, "\(what): the update's notes are \(fixed) (\(height("whatsNew.notes")))")
+        try await click("Earlier updates")
+        ctx.expect(abs(height("whatsNew.notes") - fixed) < 1, "\(what): Earlier updates' notes are \(fixed) (\(height("whatsNew.notes")))")
+        let notesArea = try ctx.unwrap(E2EViewFrames.frame("whatsNew.notes", in: w), "the notes")
+        let back = try ctx.unwrap(E2EViewFrames.frame("promptModal.button.Back", in: w), "Back")
+        ctx.expect(back.maxY < notesArea.minY && back.minY >= 0 && back.minX >= notesArea.minX,
+                   "\(what): Back under the notes, inside the card and the window")
+        if notes.count == 1 { ctx.capture(w, "whats-new-earlier-updates-fixed-height") }
+        try await click("Back")
+        ctx.expect(abs(height("whatsNew.notes") - fixed) < 1, "\(what): back on the update, \(fixed) (\(height("whatsNew.notes")))")
+      }
+    }
+
     s.test("reports: Dew is slow right now samples Dew, then the send sheet offers it with Dew's health (a chart), recent problems and the log, ticked; Send carries what's ticked, redacted",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()

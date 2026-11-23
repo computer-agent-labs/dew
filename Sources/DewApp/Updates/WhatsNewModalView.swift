@@ -7,9 +7,10 @@ import SwiftUI
 /// updates shows the releases before it in the same card, with Back (esc). Shown once after an update
 /// (`AppDelegate.presentWhatsNewIfNeeded`) and from What's New… in the app menu; what it holds is `WhatsNewCard`
 /// (`WhatsNewHistory.card(afterUpdateFrom:…)`, `menuCard`). Notes are inline markdown (`code`, **bold**, *italic*). The
-/// notes area keeps one height in every state, scrolls when longer and fades at the bottom only while more is below. It
-/// opens with what the person reported that the update fixed ("Fixed what you reported", "Added what you suggested":
-/// `DewFixedReports`), from their reports (looked at again as it shows).
+/// notes area is one fixed height in both views, the update and Earlier updates (`notesHeight`), so the card never
+/// changes size; it scrolls when longer and fades at the bottom only while more is below. It opens with what the person
+/// reported that the update fixed ("Fixed what you reported", "Added what you suggested": `DewFixedReports`), from
+/// their reports (looked at again as it shows).
 struct WhatsNewModalView: View {
   let card: WhatsNewCard
   var reports: ReportsStore?
@@ -20,15 +21,25 @@ struct WhatsNewModalView: View {
   /// More of the list is below / above what shows (the bottom / top fade is on).
   @State private var moreBelow = false
   @State private var moreAbove = false
-  /// The latest view's full height (measured hidden): the notes area hugs it (at most `notesHeight`), and Earlier
-  /// updates scrolls in that same height, so a short update has no blank band and switching keeps the card's size.
-  @State private var latestHeight: CGFloat = 0
 
   static var opensOnEarlier = false
 
   static let width: CGFloat = 500
   static let inset: CGFloat = 36
-  static let notesHeight: CGFloat = 272
+  /// A note's font size, the space between its wrapped lines, between notes, and under a release's heading.
+  static let noteSize: CGFloat = 13.5
+  static let noteLineSpacing: CGFloat = 2
+  static let noteSpacing: CGFloat = 8
+  static let headingSpacing: CGFloat = 6
+  /// The notes area's height in both views: a release's heading over three notes of two lines each (
+  /// the update and the earlier ones the same size, always six lines), from the
+  /// fonts' line heights.
+  static var notesHeight: CGFloat {
+    func line(_ font: NSFont) -> CGFloat { (font.ascender - font.descender + font.leading).rounded(.up) }
+    let heading = line(NSFont.systemFont(ofSize: noteSize, weight: .semibold))
+    let note = 2 * line(NSFont.systemFont(ofSize: noteSize)) + noteLineSpacing
+    return (heading + headingSpacing + 3 * note + 2 * noteSpacing).rounded(.up)
+  }
   static let cornerRadius: CGFloat = 18
   static let iconSize: CGFloat = 44
 
@@ -87,28 +98,16 @@ struct WhatsNewModalView: View {
     }
   }
 
-  /// The notes area's height: the latest list's, at most `notesHeight` (that until it's measured).
-  private var areaHeight: CGFloat {
-    latestHeight > 0 ? min(Self.notesHeight, latestHeight) : Self.notesHeight
-  }
-
   private var notes: some View {
     Group {
       if showingEarlier {
         scrolling(earlierList).id("earlier")  // starts at its top
       } else {
-        scrolling(latestList(measuring: false)).id("latest")  // Back starts at its top
+        scrolling(latestList).id("latest")  // Back starts at its top
       }
     }
-    .frame(height: areaHeight)
-    .background(alignment: .top) {
-      latestList(measuring: true).fixedSize(horizontal: false, vertical: true)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { latestHeight = $0 }
-        .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(.trailing, 12)
-      .hidden()
-      .accessibilityHidden(true)
-    }
+    .frame(height: Self.notesHeight)
+    .e2eFrame("whatsNew.notes")
   }
 
   private func scrolling(_ content: some View) -> some View {
@@ -116,6 +115,7 @@ struct WhatsNewModalView: View {
       content
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.trailing, 12)  // clear of the scroll bar
+        .e2eFrame("whatsNew.list")
     }
     .scrollIndicators(.automatic)
     .onScrollGeometryChange(for: Bool.self) { geometry in
@@ -141,13 +141,11 @@ struct WhatsNewModalView: View {
     .animation(Motion.scaled(.easeOut(duration: 0.15)), value: moreAbove)
   }
 
-  /// `measuring`: the hidden copy that sizes the notes area, under ids of its own (E2E finds the shown one).
-  private func latestList(measuring: Bool) -> some View {
+  private var latestList: some View {
     VStack(alignment: .leading, spacing: 0) {
       let fixed = self.fixed
-      let prefix = measuring ? "whatsNew.measure." : "whatsNew."
-      if !fixed.problems.isEmpty { fixedSection("Fixed what you reported", fixed.problems.map(\.fixedLine), id: prefix + "fixed") }
-      if !fixed.ideas.isEmpty { fixedSection("Added what you suggested", fixed.ideas.map(\.fixedLine), id: prefix + "added") }
+      if !fixed.problems.isEmpty { fixedSection("Fixed what you reported", fixed.problems.map(\.fixedLine), id: "whatsNew.fixed") }
+      if !fixed.ideas.isEmpty { fixedSection("Added what you suggested", fixed.ideas.map(\.fixedLine), id: "whatsNew.added") }
       if !card.releases.isEmpty {
         if !fixed.isEmpty {
           Text(card.alsoLabel).font(.system(size: 13, weight: .semibold)).foregroundStyle(inks.secondary).padding(.bottom, 6)
@@ -164,9 +162,9 @@ struct WhatsNewModalView: View {
   private func releaseGroups(_ releases: [WhatsNewHistory.Release], headings: Bool) -> some View {
     VStack(alignment: .leading, spacing: 16) {
       ForEach(releases, id: \.build) { release in
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Self.headingSpacing) {
           if headings {
-            Text("Dew \(release.version)").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(inks.ink)
+            Text("Dew \(release.version)").font(.system(size: Self.noteSize, weight: .semibold)).foregroundStyle(inks.ink)
           }
           noteLines(release.notes)
         }
@@ -175,14 +173,14 @@ struct WhatsNewModalView: View {
   }
 
   private func noteLines(_ notes: [String]) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: Self.noteSpacing) {
       ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
         HStack(alignment: .firstTextBaseline, spacing: 9) {
           Text("•").foregroundStyle(inks.bullet).frame(width: 10, alignment: .leading)
           Text(Self.rendered(note, dark: dark)).foregroundStyle(inks.ink).fixedSize(horizontal: false, vertical: true)
         }
-        .font(.system(size: 13.5))
-        .lineSpacing(2)
+        .font(.system(size: Self.noteSize))
+        .lineSpacing(Self.noteLineSpacing)
       }
     }
   }
@@ -196,8 +194,8 @@ struct WhatsNewModalView: View {
             .frame(width: 10, alignment: .leading)
           Text(line).foregroundStyle(inks.ink).fixedSize(horizontal: false, vertical: true)
         }
-        .font(.system(size: 13.5))
-        .lineSpacing(2)
+        .font(.system(size: Self.noteSize))
+        .lineSpacing(Self.noteLineSpacing)
       }
     }
     .padding(.bottom, 16)

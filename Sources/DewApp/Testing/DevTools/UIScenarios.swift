@@ -540,13 +540,24 @@ enum UIScenarios {
       case .confirm:
         if let ws { app.actions.confirmClearWorkspace(ws) }
       case .whatsnew, .whatsnewearlier:
-        // After an update from 0.0.3: the card is about 0.0.4, and 0.0.3 is under Earlier updates
-        // (`whatsnewearlier` opens there).
+        // After an update from 0.0.3: the card is about 0.0.4, a short update, and 0.0.3 and 0.0.2 are under
+        // Earlier updates, in the same fixed notes height: 0.0.3's heading over its three two-line notes, then the rest
+        // scrolls (`whatsnewearlier` opens there).
+        app.preferences.colorScheme = .light
+        app.updatePalette()
         WhatsNewModalView.opensOnEarlier = self == .whatsnewearlier
         let history = WhatsNewHistory(releases: [
           .init(build: 5, version: "0.0.4", notes: ["Sign-in prompts now show in the mini-window you're using",
                                                     "Extension popups open right under their icon"]),
-          .init(build: 4, version: "0.0.3", notes: ["The side panel always stays inside the window"]),
+          .init(build: 4, version: "0.0.3", notes: [
+            "The side panel always stays inside the window, even after you resize it or move it to another display",
+            "In the Workspaces sheet, cards you scroll to show their pages, and the ones you pass stop loading them",
+            "Quick Search finds open pages in every workspace, and the pages you closed today too",
+          ]),
+          .init(build: 3, version: "0.0.2", notes: [
+            "Drag the divider between split pages to resize them, or double-click it to give both pages the same width",
+            "Pages you pin keep their place after a relaunch",
+          ]),
         ])
         app.modals.present(.whatsNew(history.card(afterUpdateFrom: 4, currentBuild: 5, currentVersion: "0.0.4")))
         try? await Task.sleep(for: .milliseconds(300))
@@ -573,7 +584,9 @@ enum UIScenarios {
         app.modals.present(.whatsNew(history.card(afterUpdateFrom: 47, currentBuild: 48, currentVersion: "0.0.47")))
         if self == .whatsnewlongend {
           try? await Task.sleep(for: .milliseconds(500))
-          UIScenarios.scrollToBottom(in: window.contentView, height: WhatsNewModalView.notesHeight)
+          // The scroll view holding the notes list, whatever its height.
+          let notes = E2EViewFrames.tagged("whatsNew.list", in: window)?.view.enclosingScrollView
+          UIScenarios.scrollToBottom(in: notes, height: notes?.contentView.bounds.height ?? 0)
           try? await Task.sleep(for: .milliseconds(500))
         }
       case .whatsnewcode, .whatsnewcodedark:
@@ -1960,9 +1973,7 @@ enum UIScenarios {
         app.commandSystem?.importer?.dismiss()
         SetupSnapshots.undo()
         NSApp.appearance = nil
-      case .whatsnew, .whatsnewearlier:
-        app.modals.remove(id: "whatsNew")
-      case .whatsnewlong, .whatsnewlongend, .whatsnewcode, .whatsnewcodedark:
+      case .whatsnew, .whatsnewearlier, .whatsnewlong, .whatsnewlongend, .whatsnewcode, .whatsnewcodedark:
         app.modals.remove(id: "whatsNew")
         app.preferences.colorScheme = .magic
         app.updatePalette()
