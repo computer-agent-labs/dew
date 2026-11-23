@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>DewE2EHiddenDisplayVersion</key>
-	<integer>1</integer>
+	<string>$(DEW_E2E_CONDITION)</string>
 	<key>CFBundleDevelopmentRegion</key><string>en</string>
 	<key>CFBundleDisplayName</key><string>$(PRODUCT_NAME)</string>
 	<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>

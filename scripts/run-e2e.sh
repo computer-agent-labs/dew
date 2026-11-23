@@ -201,7 +201,9 @@ if [[ -n ${DEW_E2E_HIDDEN_DISPLAY:-} ]]; then
   fi
   APP_OVERRIDE="${APP_OVERRIDE:A}"
   app_plist="$APP_OVERRIDE/Contents/Info.plist"
-  if [[ $(/usr/libexec/PlistBuddy -c 'Print :DewE2EHiddenDisplayVersion' "$app_plist" 2>/dev/null) != 1 ||
+  # The plist key holds DEW_E2E_CONDITION: DEW_E2E only where the harness (and so the guard) is compiled in, empty in
+  # Release and E2E=off builds.
+  if [[ $(/usr/libexec/PlistBuddy -c 'Print :DewE2EHiddenDisplayVersion' "$app_plist" 2>/dev/null) != DEW_E2E ||
         $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_plist" 2>/dev/null) != com.dewbrowser.macos.dev.hiddendisplay ]]; then
     log "background test waits: app does not implement the display guard or has the wrong bundle ID"
     exit 75
