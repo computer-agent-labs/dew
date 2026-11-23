@@ -128,6 +128,11 @@ enum ClosedWindowMemory {
     // large profile's pages can reach) a pass frees hidden pages too, closed windows' ones within their grace period.
     app.runtime.automaticPressureRelief = false
     ctx.onCleanup { app.runtime.automaticPressureRelief = true }
+    // So does the minute's suspension pass (`AppServices.startSuspensionTimer`): it keeps the 10 most recently used hidden
+    // pages, and this test loads 15, so a pass in its half minute freed the open window's two oldest (seen 23 Nov).
+    let suspension = app.runtime.preferences.enableAutomaticPageSuspension
+    app.runtime.preferences.enableAutomaticPageSuspension = false
+    ctx.onCleanup { app.runtime.preferences.enableAutomaticPageSuspension = suspension }
     let ownProfile = E2EPrivacy.enabled
     var spaces: [Workspace] = []
     if ownProfile {
