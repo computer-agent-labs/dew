@@ -466,6 +466,9 @@ public struct BrowserImportPayload: Sendable {
   public var cookies: [LegacyCookie] = []
   public var passwords: [ImportedPassword] = []
   public var extensions: [ImportedExtension] = []
+  /// The site icons of the pages above, from the browser's icon store (best effort: empty when it has none or can't
+  /// be read; never a failure).
+  public var pageIcons = ImportedPageIcons()
   public var succeeded: Set<ImportDataType> = []
   public var failures: [ImportDataType: BrowserImportError] = [:]
   /// Cookie rows that couldn't be decrypted (wrong key, unknown format).
