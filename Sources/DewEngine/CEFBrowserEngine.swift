@@ -226,6 +226,8 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     DewEngineCore.setPictureInPictureCornerRadius(radius, continuous: continuous)
   }
 
+  func setProtectedPlaybackWatch(_ on: Bool) { core.protectedPlaybackWatch = on }
+
   func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow) {
     DewBrowser.setGhostMovesHeld(held, for: window)
   }

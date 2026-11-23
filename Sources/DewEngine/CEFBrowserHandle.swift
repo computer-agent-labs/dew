@@ -336,7 +336,8 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func browser(_ browser: DewBrowser, decidePolicyFor url: URL, isMainFrame: Bool, userGesture: Bool, isRedirect: Bool,
                transition: String) -> DewNavigationPolicy {
     guard let delegate else { return .allow }
-    let request = NavigationRequest(url: url, isMainFrame: isMainFrame, userGesture: userGesture, isRedirect: isRedirect, transition: transition)
+    let request = NavigationRequest(url: url, isMainFrame: isMainFrame, userGesture: userGesture, isRedirect: isRedirect, transition: transition,
+                                    method: browser.policyMethod, hasBody: browser.policyHasBody)
     switch delegate.browser(self, decidePolicyFor: request) {
     case .allow: return .allow
     case .cancel: return .cancel

@@ -75,13 +75,17 @@ public struct BrowserConfig: Sendable {
   /// at once: the handle (its view, the background colour, `load`) is there at once, the page from then. For a page whose
   /// first frame should not wait on making a browser (Peek: its card opens a turn sooner).
   public var createsAfterCommit: Bool
+  /// Which engine makes the page (`RoutingEngine`): Chromium, or a WebKit page (WebKit routing). Engines that aren't a
+  /// `RoutingEngine` make every page themselves.
+  public var engine: PageEngine
   public init(initialURL: URL?, profile: ProfileKind = .shared, backgroundColor: RGBA = RGBA(r: 1, g: 1, b: 1), startsHidden: Bool = false,
-              createsAfterCommit: Bool = false) {
+              createsAfterCommit: Bool = false, engine: PageEngine = .chromium) {
     self.initialURL = initialURL
     self.profile = profile
     self.backgroundColor = backgroundColor
     self.startsHidden = startsHidden
     self.createsAfterCommit = createsAfterCommit
+    self.engine = engine
   }
 }
 
@@ -215,6 +219,9 @@ public struct BrowserState: Equatable, Sendable {
   public var isCapturingScreen: Bool = false
   /// MIME type of the main document (e.g. "application/pdf").
   public var contentMIMEType: String?
+  /// The committed document hasn't drawn yet: a WebKit page's view stays hidden (its colour shows) until it has, so an
+  /// engine switch keeps the old page on screen until then. Told with `.content`. Chromium pages draw with their commit.
+  public var awaitsFirstDraw: Bool = false
   /// Preferred content size reported by the page when auto-resize is on (extension action popups opened with
   /// `openAction(.hosted)`, clamped by Chromium to 25×25…800×600), or the size of an extension's popup window
   /// (`chrome.windows.create` / `update` width and height, without Chrome's title bar); nil otherwise.
@@ -430,8 +437,14 @@ public struct NavigationRequest: Sendable, Equatable {
   public var isRedirect: Bool
   /// Chromium page transition core type name ("link", "typed", "reload", "form_submit", "auto_bookmark", …).
   public var transition: String
-  public init(url: URL, isMainFrame: Bool, userGesture: Bool, isRedirect: Bool, transition: String) {
+  /// The request's method, uppercase ("GET", "POST", "HEAD", "PUT"…), and whether it carries a body: only a main-frame
+  /// GET without a body may be loaded again in another engine by its URL (`EngineRouter`, WebKit routing).
+  public var method: String
+  public var hasBody: Bool
+  public init(url: URL, isMainFrame: Bool, userGesture: Bool, isRedirect: Bool, transition: String, method: String = "GET",
+              hasBody: Bool = false) {
     self.url = url; self.isMainFrame = isMainFrame; self.userGesture = userGesture; self.isRedirect = isRedirect; self.transition = transition
+    self.method = method; self.hasBody = hasBody
   }
 }
 
@@ -613,11 +626,32 @@ public enum ActivationReason: Sendable, Equatable {
   case other(String)
 }
 
+/// What one page can do beyond the contract's basics. A Chromium page has what its engine has (`BrowserEngine
+/// .canDiscardPages` …); a WebKit page has none of these and says so (its calls answer false or throw).
+public struct PageCapabilities: Sendable, Equatable {
+  public var canDiscard: Bool
+  public var canKeepPopupsInPage: Bool
+  public var canReadPageContent: Bool
+  /// DevTools protocol calls (`devToolsMethod`, `dew` page input and screenshots).
+  public var hasDevTools: Bool
+  public init(canDiscard: Bool, canKeepPopupsInPage: Bool, canReadPageContent: Bool, hasDevTools: Bool) {
+    self.canDiscard = canDiscard; self.canKeepPopupsInPage = canKeepPopupsInPage; self.canReadPageContent = canReadPageContent
+    self.hasDevTools = hasDevTools
+  }
+  /// As far as the page goes: the engine's flags decide.
+  public static let engine = PageCapabilities(canDiscard: true, canKeepPopupsInPage: true, canReadPageContent: true, hasDevTools: true)
+  public static let none = PageCapabilities(canDiscard: false, canKeepPopupsInPage: false, canReadPageContent: false, hasDevTools: false)
+}
+
 // MARK: Browser handle
 
 @MainActor public protocol BrowserHandle: AnyObject {
   var id: BrowserID { get }
   var profile: ProfileKind { get }
+  /// The engine the page runs in (a default: Chromium).
+  var pageEngine: PageEngine { get }
+  /// What the page can do beyond the basics (a default: as its engine).
+  var capabilities: PageCapabilities { get }
   /// The view to embed in the UI. Stable for the handle's lifetime; the engine owns its subviews.
   /// Size it with autoresizing/constraints; the engine keeps Chromium in sync with its frame.
   var view: NSView { get }
@@ -648,8 +682,11 @@ public enum ActivationReason: Sendable, Equatable {
   /// Makes this browser the "current" one (Chrome last-active browser → extension `tabs.query({active, lastFocusedWindow})`,
   /// focus eligibility). Exactly one browser per profile should be active; call on every tab switch.
   func activate()
-  /// Give keyboard focus to the page.
+  /// Give keyboard focus to the page: an explicit ask (the user's Focus Page and the like).
   func focusContent()
+  /// The automatic ask (`responder`: the window's first responder at the ask, as the hand-over after an engine switch
+  /// or the displayed page's focus): a page not shown yet takes the keyboard when it shows only if it's still there.
+  func focusContent(unlessMovedFrom responder: NSResponder?)
   /// While true, mouse-move/hover events are not delivered to the page (the floating sidebar's panel, modals over content).
   func setIgnoresMouseMoves(_ ignore: Bool)
   func exitFullscreen()
@@ -1169,6 +1206,9 @@ public enum BrowserColorScheme: Sendable {
   /// Corners of the engine's own video Picture-in-Picture window (the app matches its pages' corners). Applies to PiP
   /// windows opened afterwards.
   func setPictureInPictureCorners(radius: CGFloat, continuous: Bool)
+  /// Protected playback's failure watch in Chromium's pages (WebKit routing's funnel):
+  /// off, the media observer installs none of its EME hooks. Pages made from then on get it. Default: nothing.
+  func setProtectedPlaybackWatch(_ on: Bool)
   /// While `window`'s shell slides, its pages' hidden engine windows don't follow every frame of the slide; released,
   /// they move once (`DewBrowser.setGhostMovesHeld`). An engine without such windows does nothing.
   func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow)

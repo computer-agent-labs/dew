@@ -336,6 +336,7 @@ final class SessionStoreTests: XCTestCase {
     p.camera = .always
     p.popOutSetting = .off
     p.zoomFactor = 1.25
+    p.engine = .webkit
     library.addPagePreference(p)
     await store.waitForWrites()
     let restored = try SessionStore.loadLibrary(from: db)
@@ -343,6 +344,8 @@ final class SessionStoreTests: XCTestCase {
     XCTAssertEqual(r.camera, .always)
     XCTAssertEqual(r.popOutSetting, .off)
     XCTAssertEqual(r.zoomFactor, 1.25)
+    XCTAssertEqual(r.engine, .webkit, "the engine the person chose for the site (v18-site-engine)")
+    XCTAssertEqual(r.copy(host: "x.com").engine, .webkit, "a private page's own row starts with it")
     XCTAssertEqual(restored.defaultPagePreference.autoPlay, .always)
   }
 

@@ -41,7 +41,7 @@ public final class MockBrowserEngine: BrowserEngine {
   func forget(_ handle: MockBrowserHandle) { browsers[handle.id] = nil }
 
   func makeChild(of parent: MockBrowserHandle, url: URL?) -> MockBrowserHandle {
-    let child = MockBrowserHandle(config: BrowserConfig(initialURL: url, profile: parent.profile), engine: self)
+    let child = MockBrowserHandle(config: BrowserConfig(initialURL: url, profile: parent.profile, engine: parent.pageEngine), engine: self)
     browsers[child.id] = child
     return child
   }
@@ -57,11 +57,17 @@ public final class MockBrowserEngine: BrowserEngine {
   public private(set) var cookieStores: [ProfileKind: [CookieRecord.Key: CookieRecord]] = [:]
   /// Cookies `importCookies` refuses (tests of engine rejections).
   public var rejectCookie: (@MainActor (CookieRecord) -> Bool)?
+  /// `importCookies` calls so far.
+  public private(set) var importCookiesCalls = 0
+  /// A cookie a page sets right after `importCookies` wrote this one (tests of a write racing a page).
+  public var cookieSetAfterImport: (@MainActor (CookieRecord) -> CookieRecord?)?
   public func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int {
+    importCookiesCalls += 1
     var stored = 0
     for cookie in cookies where rejectCookie?(cookie) != true {
       cookieStores[profile, default: [:]][cookie.key] = cookie
       stored += 1
+      if let set = cookieSetAfterImport?(cookie) { cookieStores[profile, default: [:]][set.key] = set }
     }
     return stored
   }
@@ -111,6 +117,8 @@ public final class MockBrowserEngine: BrowserEngine {
   public private(set) var defaultContentSettings: [ContentSettingKind: ContentSettingValue] = [:]
   public func setThirdPartyCookiesAllowed(_ allowed: Bool) { thirdPartyCookiesAllowed = allowed }
   public func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) { defaultContentSettings[kind] = value }
+  public private(set) var protectedPlaybackWatch = false
+  public func setProtectedPlaybackWatch(_ on: Bool) { protectedPlaybackWatch = on }
   /// Accounts whose profiles were switched to, in order (tests).
   public private(set) var switchedProfiles: [String] = []
   public func closeAccountProfiles() async {
@@ -176,6 +184,9 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   /// Like the CEF engine: `-id` once the underlying browser is detached (see `simulateIdentifierDetached`).
   public var id: BrowserID { identifierDetached ? BrowserID(-registeredID.rawValue) : registeredID }
   public let profile: ProfileKind
+  /// The engine its config asked for (`BrowserConfig.engine`): a mock engine standing in for WebKit makes WebKit pages.
+  public let pageEngine: PageEngine
+  public var capabilities: PageCapabilities { pageEngine == .webkit ? .none : .engine }
   public let view: NSView
   public weak var delegate: (any BrowserHandleDelegate)?
   public private(set) var state = BrowserState()
@@ -195,6 +206,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   init(config: BrowserConfig, engine: MockBrowserEngine) {
     registeredID = BrowserID(Self.nextID); Self.nextID += 1
     profile = config.profile
+    pageEngine = config.engine
     self.engine = engine
     initialURL = config.initialURL
     let page = MockPageView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
@@ -216,9 +228,19 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     navigate(NavigationRequest(url: url, isMainFrame: true, userGesture: false, isRedirect: false, transition: "typed"))
   }
 
+  /// DevTools protocol answers by method (callers that read a page's DevTools, the cookie port's check); a method
+  /// without one throws as an engine without DevTools.
+  public var devToolsAnswers: [String: String] = [:]
+  public func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String {
+    guard let answer = devToolsAnswers[method] else { throw DevToolsUnavailable() }
+    return answer
+  }
+
   /// A navigation the page or its server started (a server redirect by default): decided as such, then loaded.
-  public func simulateNavigation(to url: URL, userGesture: Bool = false, isRedirect: Bool = true) {
-    navigate(NavigationRequest(url: url, isMainFrame: true, userGesture: userGesture, isRedirect: isRedirect, transition: "link"))
+  public func simulateNavigation(to url: URL, userGesture: Bool = false, isRedirect: Bool = true, method: String = "GET", hasBody: Bool = false,
+                                 transition: String = "link") {
+    navigate(NavigationRequest(url: url, isMainFrame: true, userGesture: userGesture, isRedirect: isRedirect, transition: transition,
+                               method: method, hasBody: hasBody))
   }
 
   private func navigate(_ request: NavigationRequest) {
@@ -477,6 +499,12 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     notify(.fullscreen)
   }
   public func focusContent() { view.window?.makeFirstResponder(view) }
+  /// Automatic focus asks (`focusContent(unlessMovedFrom:)`) so far; the mock is always shown, so it takes the keyboard.
+  public private(set) var automaticFocusAsks = 0
+  public func focusContent(unlessMovedFrom responder: NSResponder?) {
+    automaticFocusAsks += 1
+    focusContent()
+  }
 
   // MARK: Find
 

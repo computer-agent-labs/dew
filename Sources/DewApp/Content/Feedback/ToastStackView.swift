@@ -116,6 +116,16 @@ private struct ToastCardView: View {
           }
         }
         .padding(.leading, 30)
+        if !toast.moreActions.isEmpty {
+          HStack(spacing: 16) {
+            ForEach(Array(toast.moreActions.enumerated()), id: \.offset) { index, more in
+              ToastActionPill(action: more, secondary: true, testID: "toast.moreAction.\(index)") {
+                app.toasts.performMoreAction(id: toast.id, index: index)
+              }
+            }
+          }
+          .padding(.leading, 30)
+        }
       }
 
       if let progress = toast.progress {
@@ -159,6 +169,8 @@ private struct ToastCardBackground: View {
 private struct ToastActionPill: View {
   let action: Toast.Action
   var secondary = false
+  /// The pill's accessibility id and E2E frame (default: `toast.action` / `toast.secondaryAction`).
+  var testID: String? = nil
   let perform: () -> Void
   @Environment(Palette.self) private var palette
 
@@ -181,8 +193,8 @@ private struct ToastActionPill: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
-    .accessibilityIdentifier(secondary ? "toast.secondaryAction" : "toast.action")
-    .e2eFrame(secondary ? "toast.secondaryAction" : "toast.action")
+    .accessibilityIdentifier(testID ?? (secondary ? "toast.secondaryAction" : "toast.action"))
+    .e2eFrame(testID ?? (secondary ? "toast.secondaryAction" : "toast.action"))
   }
 }
 

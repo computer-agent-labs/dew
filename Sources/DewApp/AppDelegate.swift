@@ -541,6 +541,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       passwords?.handleScriptMessage(name: name, body: body, origin: origin, isMainFrame: isMainFrame, tabID: tabID)
     }
     DewWorldContexts.shared.pageOf = { [weak app] browser in app?.runtime.tab(for: browser)?.id }
+    // WebKit routing's one-time sign-in note (on a service's first sign-in page in a WebKit page), in the active window.
+    app.runtime.webKitRouting.onSignInNote = { [weak app] _ in
+      app?.activeApp.toasts.post(Toast(id: "webkit.signInNote", title: WebKitRouting.signInNote, icon: "key.fill", sticky: false,
+                                       showsDismissButton: true))
+    }
+    app.runtime.webKitRouting.log = { line in NSLog("Dew: %@", line) }
     app.runtime.onDocumentLoadStarted = { [weak passwords] id in
       passwords?.tabDidNavigate(id)
       // What an agent pointed out was on the document that's gone, and so were Dew's world's contexts.

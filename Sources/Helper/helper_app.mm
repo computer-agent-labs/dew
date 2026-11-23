@@ -44,6 +44,7 @@ constexpr char kMsgFocus[] = "dew.focus";
 constexpr char kMsgMedia[] = "dew.media";
 constexpr char kMsgColors[] = "dew.colors";
 constexpr char kMsgScripts[] = "dew.scripts";
+constexpr char kMsgDrmWatch[] = "dew.drmwatch";  // WebKit routing's EME hooks on / silent, in the frame's documents
 constexpr char kMsgPopupTarget[] = "dew.popuptarget";
 constexpr char kMsgProcess[] = "dew.pid";
 constexpr char kMsgEdited[] = "dew.edited";
@@ -269,6 +270,9 @@ struct BrowserData {
   std::string popup_target_title;
   // Whether Dew shows the page (the print hold): -1 not told (Chromium's visibilityState decides), 0 / 1.
   int shown = -1;
+  // WebKit routing is on: the media observer's EME hooks report protected playback's failures. -1 not told, 0 / 1: the
+  // browser's "dew.drmwatch" (sent at each frame attach and on a toggle) wins over the page's creation-time extra_info.
+  int drm_watch = -1;
   // Patch 0026: this page ran the field scripts at some point. Its documents loaded then keep their native-path watch
   // after the scripts are taken away (Dew Keychain switched off), so the renderer's signal stays on for them.
   bool field_watch = false;
@@ -458,8 +462,12 @@ class Bridge : public CefV8Handler {
       msg->GetArgumentList()->SetBool(3, bits.size() > 3 && bits[3] == '1');
       msg->GetArgumentList()->SetString(4, str(1));  // the frame's media session, "" for none (kMediaObserver)
       const std::string error = str(2);                // a media or key system error, for the engine's log
-      if (!error.empty()) {
+      const std::string drm = str(3);                  // protected playback's failure (JSON) for WebKit routing
+      if (!error.empty() || !drm.empty()) {
         msg->GetArgumentList()->SetString(5, error);
+      }
+      if (!drm.empty()) {
+        msg->GetArgumentList()->SetString(6, drm);
       }
       frame->SendProcessMessage(PID_BROWSER, msg);
     } else if (n == "edited") {
@@ -823,7 +831,7 @@ class PrintHoldNative : public CefV8Handler {
 //
 // Returns the control the engine calls ("dew.mediactl"): "play", "pause", "next", "previous", with the id of the
 // document the button was pressed for: one meant for a document that just left does nothing in the next one.
-const char kMediaObserver[] = R"JS((function (report) {
+const char kMediaObserver[] = R"JS((function (report, drmWatch) {
   const docId = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
   let last = '', lastSession = '', sessionPlays = false, pollEvery = 0, pending = false, soonQueued = false, protPoll = 0, metaPoll = 0;
   const known = new Set();
@@ -1011,7 +1019,198 @@ const char kMediaObserver[] = R"JS((function (report) {
     if (!(el instanceof HTMLMediaElement) || !el.error || told.has(el.error)) return;
     told.add(el.error);  // heard on the document and on the element itself: once
     tell(`element ${el.tagName.toLowerCase()} error ${el.error.code} "${el.error.message || ''}" src ${typeOf(el)}`);
+    if (drmWatch && e.isTrusted && el.mediaKeys) {
+      // A player emptying its element (`src = ''`) fails with code 4 and no source left: `source` says which.
+      drm({ kind: 'media-error', code: el.error.code, keys: true, source: el.getAttribute('src') !== '' && !!(el.currentSrc || el.srcObject),
+            keySystem: (keysKS && keysKS.get(el.mediaKeys)) || null });
+    }
   };
+  // Protected playback's failures, for WebKit routing's funnel (the app's ProtectedPlaybackClassifier judges them), only
+  // while Settings › Advanced › Experimental "Play protected video with WebKit" is on (`drmWatch`: the browser's flag
+  // when the document started, then "dew.drmwatch" through the control below; never on, none of these hooks is
+  // installed; turned off, they report nothing): the key system a
+  // page asked for and was refused when it never got one and media on the page then fails, a key session's generateRequest / update
+  // refused, keys gone output-restricted or internal-error (with how many are still usable: one restricted beside a
+  // usable one is a quality cap), an element's error while it has media keys, and `waitingforkey` with no playback for
+  // 10 s of visible, playing time (a pause keeps what was counted, hidden then shown starts again; any progress ends
+  // it; an `update` since the wait began says a licence came). Turned off, the wrappers call straight through. Facts only, a few per document. The page's promises are handed back as promises that settle the
+  // same way (a refusal the page doesn't handle still surfaces as unhandled), never the page's own with a handler added.
+  let drmTold = 0;
+  const drm = o => {
+    if (!drmWatch || drmTold >= 20) return;
+    drmTold++;
+    o.trusted = true;
+    try { report(last || '0000', lastSession, '', stringify(o)); } catch (e) {}
+  };
+  // Made with the hooks (`installDrm`): a document with the watch off allocates none of the watch's maps.
+  let keysKS = null, sessionKS = null;
+  const promiseThen = Promise.prototype.then, WeakRefOf = WeakRef;
+  const settled = (p, ok, bad) => Reflect.apply(promiseThen, p, [v => { try { ok && ok(v); } catch (e) {} return v; },
+                                                                 err => { try { bad && bad(err); } catch (e) {} throw err; }]);
+  let granted = false, refused = null, refusalTold = false, lastUpdate = 0;
+  // Only the protected key systems the app's classifier knows (FairPlay, Widevine, PlayReady) take the refusal slot or
+  // count as granted: a probe of another (Clear Key, an unknown one) never hides a later Widevine refusal.
+  const protectedKS = ks => /^com\.apple\.fps|^com\.widevine|playready/i.test(ks);
+  // One rule for every refusal: it's told (and takes the one slot) only once media on the page actually fails, its
+  // error or no progress 5 s after it's asked to play while the page shows (`watchProbe`), whenever that media loaded.
+  // Media that plays is never told: an unprotected video beside a refused probe isn't protected playback failing.
+  const tellRefusal = () => {
+    if (refusalTold || granted || !refused || !drmWatch) return;
+    refusalTold = true;
+    drm({ kind: 'access-rejected', keySystem: refused, media: true, granted: granted });
+  };
+  // A player really loading media: a stream object, or a source that isn't the page itself. A player torn down
+  // (`src = ''`, which resolves to the page, or no source and `load()`, NETWORK_EMPTY) isn't media failing. Read at the
+  // failure, not when the watch began.
+  const playerLoading = el => {
+    if (el.srcObject) return true;
+    if (el.networkState === 0) return false;
+    const url = el.hasAttribute('src') ? el.src : el.currentSrc, page = location.href;
+    return !!url && url !== page && url !== page.split('#')[0];
+  };
+  // Made with the hooks (`installDrm`), as `keysKS`: the media watched for a refusal (each one's count, paused or
+  // resumed at a visibility change), and the ones whose 5 s count runs.
+  let probing = null, probeCounting = null;
+  const watchProbe = el => {
+    if (!probing || probing.has(el) || refusalTold) return;
+    // `stuck`: visible ms with no progress since play; `since`: when this visible stretch began (-1: not counting).
+    let timer = 0, at = el.currentTime, stuck = 0, since = -1;
+    const ref = new WeakRefOf(el);
+    const hold = () => { clearTimeout(timer); if (since >= 0) stuck += performance.now() - since; since = -1; };
+    const stop = () => {
+      hold();
+      el.removeEventListener('error', failed, true);
+      el.removeEventListener('play', played, true);
+      el.removeEventListener('timeupdate', moved, true);
+      probeCounting.delete(ref);
+      probing.delete(el);  // its next source is watched again
+    };
+    const fail = () => { stop(); tellRefusal(); };
+    const failed = e => { if (e.isTrusted && playerLoading(el)) fail(); };
+    const moved = () => { if (!el.paused && el.currentTime > at + 0.1) stop(); };
+    // Only time the page shows counts: hidden, the count holds; shown, it goes on from where it held.
+    const count = () => {
+      hold();
+      if (document.hidden) return;
+      since = performance.now();
+      timer = setTimeout(check, Math.max(0, 5000 - stuck));
+    };
+    const check = () => {
+      if (!drmWatch || refusalTold || granted || !el.isConnected || el.currentTime > at + 0.1) return stop();
+      hold();
+      if (el.paused || !playerLoading(el)) { probeCounting.delete(ref); return; }  // the next play asks again
+      if (stuck < 5000) return count();
+      fail();
+    };
+    const played = () => { hold(); at = el.currentTime; stuck = 0; probeCounting.add(ref); count(); };
+    el.addEventListener('error', failed, true);
+    el.addEventListener('play', played, true);
+    el.addEventListener('timeupdate', moved, true);
+    probing.set(el, count);
+    if (!el.paused) played();
+  };
+  // A refusal watches the media with a source now; media that shows up later (its loadstart or encrypted) too.
+  const watchMedia = () => {
+    for (const el of document.querySelectorAll('video,audio')) if (el.currentSrc || el.srcObject) watchProbe(el);
+    for (const el of known) if (el.currentSrc || el.srcObject) watchProbe(el);
+  };
+  const rearm = el => { if (refused && !refusalTold) watchProbe(el); };
+  const wrapMethod = (proto, name, handler) => {
+    try {
+      const original = proto && proto[name];
+      if (typeof original !== 'function') return;
+      Object.defineProperty(proto, name, { configurable: true, writable: true, value: new Proxy(original, { apply: handler }) });
+    } catch (e) {}
+  };
+  let drmInstalled = false;
+  const installDrm = () => {
+    if (drmInstalled) return;
+    drmInstalled = true;
+    keysKS = new WeakMap();
+    sessionKS = new WeakMap();
+    probing = new WeakMap();
+    probeCounting = new Set();
+    document.addEventListener('visibilitychange', () => {
+      for (const ref of probeCounting) {
+        const el = ref.deref(), count = el && probing.get(el);
+        if (count) count(); else probeCounting.delete(ref);
+      }
+    }, true);
+    // The flag off (turned off after these went in), every wrapper is the original: same call, its own promise.
+    wrapMethod(window.Navigator && Navigator.prototype, 'requestMediaKeySystemAccess', (target, self, args) => {
+      if (!drmWatch) return Reflect.apply(target, self, args);
+      const ks = typeof args[0] === 'string' ? args[0] : String(args[0]);
+      return settled(Reflect.apply(target, self, args), () => { if (protectedKS(ks)) granted = true; }, () => {
+        if (!protectedKS(ks) || refusalTold) return;
+        refused = refused || ks;
+        watchMedia();
+      });
+    });
+    for (const t of ['encrypted', 'loadstart']) {
+      document.addEventListener(t, e => { if (drmWatch && e.isTrusted && e.target instanceof HTMLMediaElement) rearm(e.target); }, true);
+    }
+    wrapMethod(window.MediaKeySystemAccess && MediaKeySystemAccess.prototype, 'createMediaKeys', (target, self, args) => {
+      if (!drmWatch) return Reflect.apply(target, self, args);
+      let ks = null;
+      try { ks = self.keySystem; } catch (e) {}
+      return settled(Reflect.apply(target, self, args), keys => { if (keys && ks) keysKS.set(keys, ks); });
+    });
+    wrapMethod(window.MediaKeySession && MediaKeySession.prototype, 'generateRequest', (target, self, args) =>
+      !drmWatch ? Reflect.apply(target, self, args)
+                : settled(Reflect.apply(target, self, args), null, () => drm({ kind: 'generate-rejected', keySystem: sessionKS.get(self) || null })));
+    wrapMethod(window.MediaKeySession && MediaKeySession.prototype, 'update', (target, self, args) =>
+      !drmWatch ? Reflect.apply(target, self, args)
+                : settled(Reflect.apply(target, self, args), () => { lastUpdate = performance.now(); },
+                          () => drm({ kind: 'update-rejected', keySystem: sessionKS.get(self) || null })));
+    const stalls = new WeakMap();
+    // The watched players, held weakly: one taken out of the document while paused (no timer then) can go at once,
+    // without waiting for the next visibilitychange.
+    const watched = new Set();
+    document.addEventListener('visibilitychange', e => {
+      for (const ref of watched) { const el = ref.deref(), w = el && stalls.get(el); if (w) w.arm(e); else watched.delete(ref); }
+    }, true);
+    const watchStall = el => {
+      if (!drmWatch || stalls.has(el) || !el.mediaKeys) return;
+      let since = 0, counted = 0, began = performance.now(), at = el.currentTime, timer = 0;
+      const ref = new WeakRefOf(el);
+      // As the WebKit watcher: the clock runs only while the page shows and the element is asked to play. A pause
+      // keeps what was counted; hiding the page or coming back starts the whole wait again.
+      const arm = e => {
+        if (timer) counted += performance.now() - since;
+        clearTimeout(timer);
+        timer = 0;
+        if (!el.isConnected || !drmWatch) return done();
+        if (e && e.type === 'visibilitychange') { counted = 0; began = performance.now(); }
+        if (document.hidden || el.paused) return;
+        since = performance.now(); at = el.currentTime;
+        timer = setTimeout(check, Math.max(0, 10000 - counted) + 50);
+      };
+      const done = () => {
+        clearTimeout(timer);
+        el.removeEventListener('timeupdate', moved, true);
+        for (const t of ['play', 'pause']) el.removeEventListener(t, arm, true);
+        watched.delete(ref);
+        stalls.delete(el);
+      };
+      const moved = () => { if (el.currentTime > at + 0.1) done(); };
+      const check = () => {
+        if (!el.isConnected || !drmWatch || el.currentTime > at + 0.1) return done();
+        if (document.hidden || el.paused) return arm();
+        const ms = Math.round(counted + performance.now() - since);
+        if (ms < 10000) { timer = setTimeout(check, 10000 - ms + 50); return; }
+        drm({ kind: 'stall', stalledMs: ms, advanced: false, paused: el.paused, hidden: document.hidden, updated: lastUpdate > began,
+              keySystem: keysKS.get(el.mediaKeys) || null });
+        done();
+      };
+      el.addEventListener('timeupdate', moved, true);
+      for (const t of ['play', 'pause']) el.addEventListener(t, arm, true);
+      watched.add(ref);
+      stalls.set(el, { arm, end: done });
+      arm();
+    };
+    document.addEventListener('waitingforkey', e => { if (drmWatch && e.isTrusted && e.target instanceof HTMLMediaElement) watchStall(e.target); }, true);
+  };
+  if (drmWatch) installDrm();
   document.addEventListener('error', onError, true);
   try {
     const MK = window.MediaKeys && MediaKeys.prototype;
@@ -1021,10 +1220,15 @@ const char kMediaObserver[] = R"JS((function (report) {
         apply(target, self, args) {
           const session = Reflect.apply(target, self, args);
           try {
+            const ks = drmWatch && keysKS ? keysKS.get(self) || null : null;
+            if (ks) sessionKS.set(session, ks);
             session.addEventListener('keystatuseschange', () => {
               const bad = [];
-              session.keyStatuses.forEach(s => { if (s !== 'usable' && s !== 'status-pending') bad.push(s); });
+              let usable = 0;
+              session.keyStatuses.forEach(s => { if (s === 'usable') usable++; else if (s !== 'status-pending') bad.push(s); });
               if (bad.length) tell(`key session statuses ${[...new Set(bad)].join(',')}`);
+              const broken = bad.find(s => s === 'output-restricted' || s === 'internal-error');
+              if (broken) drm({ kind: 'key-status', keySystem: ks, status: broken, usable });
             });
           } catch (e) {}
           return session;
@@ -1126,6 +1330,8 @@ const char kMediaObserver[] = R"JS((function (report) {
     if (fallback) { try { const r = fallback(); if (r && r.catch) r.catch(() => {}); } catch (e) {} }
   };
   return (action, id) => {
+    // WebKit routing's flag of now ("dew.drmwatch", for every document of the frame): hooks in on, silent off.
+    if (action === 'drmwatch') { drmWatch = id === '1'; if (drmWatch) installDrm(); return; }
     if (id !== docId) return;
     if (action === 'play') act('play', current && (() => current.play()));
     else if (action === 'pause') act('pause', current && (() => current.pause()));
@@ -1967,6 +2173,9 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
         d.popup_target_window = extra_info->GetInt("popupTargetWindow");
         d.popup_target_follows = extra_info->HasKey("popupTargetFollows") && extra_info->GetBool("popupTargetFollows");
       }
+      if (d.drm_watch < 0) {
+        d.drm_watch = extra_info->HasKey("drmWatch") && extra_info->GetBool("drmWatch") ? 1 : 0;  // a later "dew.drmwatch" is newer
+      }
       if (extra_info->HasKey("shown") && d.shown < 0) {
         d.shown = extra_info->GetBool("shown") ? 1 : 0;  // a later "dew.shown" here is newer
       }
@@ -2060,8 +2269,12 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     // A web page's about:blank / srcdoc frame plays too (a player written into one): its media is the page's.
     if (is_web || IsBlankFrameOfWebPage(frame)) {
       // Its control, for this document: "dew.mediactl" reaches it until the context goes (`OnContextReleased`).
+      auto data = browsers_.find(browser->GetIdentifier());
+      const bool drm_watch = data != browsers_.end() && data->second.drm_watch > 0;
       CefRefPtr<CefV8Value> control =
-          kNoMediaObserver ? nullptr : RunWithFunction(context, kMediaObserver, CefV8Value::CreateFunction("media", bridge));
+          kNoMediaObserver ? nullptr
+                           : RunWithFunction(context, kMediaObserver, CefV8Value::CreateFunction("media", bridge),
+                                             CefV8Value::CreateBool(drm_watch));
       const std::string key = frame->GetIdentifier().ToString();
       if (control && control->IsFunction()) {
         media_controls_[key] = {context, control};
@@ -2181,6 +2394,20 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     }
     if (name == kMsgMainFrameRate) {
       SetMainFrameFullRate(message->GetArgumentList()->GetBool(0));
+      return true;
+    }
+    if (name == kMsgDrmWatch) {
+      const bool on = message->GetArgumentList()->GetBool(0);
+      browsers_[browser->GetIdentifier()].drm_watch = on ? 1 : 0;
+      // A document that started before the flag came (it's sent at frame attach and on a toggle): told now.
+      auto it = frame ? media_controls_.find(frame->GetIdentifier().ToString()) : media_controls_.end();
+      if (it != media_controls_.end()) {
+        MediaControl control = it->second;
+        if (control.context->IsValid() && control.context->Enter()) {
+          control.act->ExecuteFunction(nullptr, {CefV8Value::CreateString("drmwatch"), CefV8Value::CreateString(on ? "1" : "0")});
+          control.context->Exit();
+        }
+      }
       return true;
     }
     if (name == kMsgShown) {
@@ -2457,11 +2684,12 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   }
 
   /// What the observer returned (nullptr when it didn't run).
-  static CefRefPtr<CefV8Value> RunWithFunction(CefRefPtr<CefV8Context> context, const char* factory, CefRefPtr<CefV8Value> fn) {
+  static CefRefPtr<CefV8Value> RunWithFunction(CefRefPtr<CefV8Context> context, const char* factory, CefRefPtr<CefV8Value> fn,
+                                               CefRefPtr<CefV8Value> arg = nullptr) {
     CefRefPtr<CefV8Value> f;
     CefRefPtr<CefV8Exception> exc;
     if (context->Eval(factory, "dew-internal://observer", 1, f, exc) && f && f->IsFunction()) {
-      return f->ExecuteFunction(nullptr, {fn});
+      return arg ? f->ExecuteFunction(nullptr, {fn, arg}) : f->ExecuteFunction(nullptr, {fn});
     }
     return nullptr;
   }

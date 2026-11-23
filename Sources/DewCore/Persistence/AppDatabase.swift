@@ -282,6 +282,11 @@ public struct AppDatabase: Sendable {
       }
       try markVisitNames(db)
     }
+    // A site's engine the person chose ("Open in WebKit" / "Open in Chromium", `PagePreference.engine`): this Mac's only,
+    // never synced.
+    m.registerMigration("v18-site-engine", foreignKeyChecks: .immediate) { db in
+      try db.alter(table: "site") { t in t.add(column: "engine", .text) }
+    }
     return m
   }
 

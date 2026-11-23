@@ -171,6 +171,8 @@ public enum DewSettings {
     .bool("high-refresh-rate", section: "Advanced", title: "High refresh rate always (off: 60 FPS; Settings › Advanced also has When plugged in)", .prefer60FPS, inverted: true),
     .bool("hardware-video-on-youtube", section: "Advanced", title: "Hardware video on YouTube", .preferHardwareVideoOnYouTube),
     .bool("classic-sidebar", section: "Advanced", title: "Classic sidebar (off: the workspace row and the Locked section)", .classicSidebar),
+    .bool("play-protected-video-with-webkit", section: "Advanced", title: "Play protected video with WebKit (the DRM list's sites open in WebKit)",
+          .playProtectedVideoWithWebKit),
     .bool("command-line", section: "AI", title: "Allow agents", .allowCommandLineControl),
     tidyInstructions,
   ] + aiSwitches

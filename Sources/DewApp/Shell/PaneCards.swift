@@ -1156,6 +1156,8 @@ struct PaneContent: View {
       if tab.liveState.trouble == nil {
         SlowPageOverlay(tab: tab, topInset: topInset).id(tab.id)
       }
+      // "This video can't play in Dew" (WebKit routing's bar): the page's glass toast while it shows here.
+      ProtectedVideoBarOverlay(tab: tab).id(tab.id)
       // Stuck or crashed: only this page frosts over, with its card.
       PageTroubleOverlay(tab: tab, contentFrame: contentFrame, topInset: topInset)
       if tab.liveState.isFinding {
@@ -1244,8 +1246,10 @@ struct BrowserHostView: NSViewRepresentable {
       return
     }
     if let browser = runtime.browser(for: tab) {
-      if browser.view.superview !== view { SwitchCost.count("pane.attach") }
-      SwitchCost.measure("pane.show") { view.show(browser.view, frame: contentFrame, containerSize: containerSize, animated: animated) }
+      // While the page switches engine, the page it leaves stays until the new one's first document (`switchEngine`).
+      let shown = runtime.shownView(for: tab) ?? browser.view
+      if shown.superview !== view { SwitchCost.count("pane.attach") }
+      SwitchCost.measure("pane.show") { view.show(shown, frame: contentFrame, containerSize: containerSize, animated: animated) }
     } else {
       // Creating a browser mutates observable state; never do it inside a view update.
       view.show(nil, frame: contentFrame)

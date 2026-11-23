@@ -310,6 +310,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case onlyColorLoadedTabIcons, glassBackground
   /// Experimental: YouTube is told AV1 isn't supported on a Mac that decodes it in software (`YouTubeVideoCodec`).
   case preferHardwareVideoOnYouTube
+  /// Experimental "Play protected video with WebKit" (`WebKitRouting`): pages on the DRM list open in a WebKit page.
+  case playProtectedVideoWithWebKit
   /// Preferences › External links: links applets and locked pages open as new pages show in Peek.
   case peekAppletLinks, peekLockedPageLinks
   /// Preferences › Settings › AI "Allow agents": the `dew` tool's socket (`DewControlServer`).

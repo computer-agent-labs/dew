@@ -1,0 +1,830 @@
+import AppKit
+import XCTest
+@testable import DewCore
+
+/// WebKit routing in the runtime (`WebKitRouting`, `TabRuntime.switchEngine`, `RoutingEngine`), on two mock engines: one
+/// stands in for Chromium, the other for WebKit (it makes the pages `BrowserConfig.engine` asks for).
+@MainActor
+final class WebKitRoutingTests: XCTestCase {
+  private var chromium: MockBrowserEngine!
+  private var webKit: MockBrowserEngine!
+  private var webKitMade = 0
+  private var routing: RoutingEngine!
+  private var library: BrowserLibrary!
+  private var ws: Workspace!
+  private var actions: BrowserActions!
+  private var runtime: TabRuntime!
+  private var defaults: UserDefaults!
+  private var opened: [(URL, String)] = []
+
+  override func setUp() async throws {
+    defaults = try XCTUnwrap(UserDefaults(suiteName: "webkit-routing-\(UUID())"))
+    chromium = MockBrowserEngine(loadDuration: .zero)
+    webKit = MockBrowserEngine(loadDuration: .zero)
+    webKitMade = 0
+    routing = RoutingEngine(primary: chromium, defaults: defaults) { [unowned self] in
+      self.webKitMade += 1
+      return self.webKit
+    }
+    library = BrowserLibrary()
+    ws = Workspace(title: "W")
+    library.addToWorkspaces(ws)
+    library.currentWorkspace = ws
+    let preferences = Preferences(defaults: defaults)
+    actions = BrowserActions(library: library, preferences: preferences, effects: RecordingEffects())
+    runtime = TabRuntime(engine: routing, library: library, actions: actions, preferences: preferences, history: nil)
+    runtime.linkClickModifiers = { [] }
+    preferences.playProtectedVideoWithWebKit = true
+    opened = []
+    runtime.webKitRouting.openInApp = { [unowned self] url, app in self.opened.append((url, app)); return true }
+    runtime.webKitRouting.chromeInstalled = { true }
+  }
+
+  private func settle() async {
+    for _ in 0..<5 { await Task.yield() }
+    try? await Task.sleep(for: .milliseconds(20))
+  }
+
+  private func openTab(_ url: String) async -> BrowserTab {
+    let tab = actions.createTab(in: ws, url: URL(string: url)!, switchToTab: true)!
+    runtime.ensureBrowser(for: tab)
+    await settle()
+    return tab
+  }
+
+  private func page(_ tab: BrowserTab) -> MockBrowserHandle { runtime.browser(for: tab) as! MockBrowserHandle }
+
+  private func report(_ tab: BrowserTab, _ json: String) {
+    let p = page(tab)
+    p.delegate?.browser(p, didReceiveScriptMessage: ProtectedPlaybackReport.messageName, body: json, origin: p.state.url, isMainFrame: true)
+  }
+
+  private let webKitFails = #"{"kind":"media-error","code":3,"keys":true,"keySystem":"com.apple.fps","trusted":true}"#
+  private let chromiumFails = #"{"kind":"generate-rejected","keySystem":"com.widevine.alpha","trusted":true}"#
+
+  // MARK: Off, and where pages open
+
+  func testOffMakesNoWebKit() async throws {
+    runtime.preferences.playProtectedVideoWithWebKit = false
+    let tab = await openTab("https://www.netflix.com/watch/1")
+    XCTAssertEqual(page(tab).pageEngine, .chromium)
+    XCTAssertEqual(webKitMade, 0, "off: WebKit is never made")
+    XCTAssertFalse(routing.webKitStoresUsed)
+    report(tab, chromiumFails)
+    XCTAssertNil(tab.liveState.protectedVideoBar, "off: nothing of the funnel runs")
+    // Its popups keep no routing state either: no sign-in or payment lock matched, no post or typing noted.
+    let host = PopupHost()
+    runtime.host = host
+    page(tab).simulateWindowOpen(url: URL(string: "https://example.com/share")!, disposition: .newPopup,
+                                 features: PopupFeatures(width: 400, height: 500, isPopup: true))
+    await settle()
+    let popup = try XCTUnwrap(host.shown.first as? MockBrowserHandle)
+    XCTAssertEqual(popup.pageEngine, .chromium)
+    popup.simulateNavigation(to: URL(string: "https://checkout.stripe.com/c/pay/1")!, userGesture: true, isRedirect: false,
+                             method: "POST", hasBody: true)
+    popup.simulateUserEdit()
+    await settle()
+    XCTAssertTrue(runtime.popupLocks.isEmpty, "no lock matched")
+    XCTAssertTrue(runtime.pendingPosts.isEmpty && runtime.postedPopups.isEmpty, "no post noted")
+    XCTAssertTrue(runtime.typedPopups.isEmpty, "no typing noted")
+  }
+
+  func testListedPagesOpenInWebKitAndOthersInChromium() async {
+    let other = await openTab("https://example.com/")
+    XCTAssertEqual(page(other).pageEngine, .chromium)
+    XCTAssertEqual(webKitMade, 0, "WebKit is made on the first WebKit page, not before")
+    let tab = await openTab("https://www.netflix.com/watch/1")
+    XCTAssertEqual(page(tab).pageEngine, .webkit)
+    XCTAssertEqual(tab.liveState.pageEngine, .webkit)
+    XCTAssertEqual(webKitMade, 1)
+    XCTAssertTrue(routing.webKitStoresUsed)
+    XCTAssertEqual(page(tab).loadedURLs.last, URL(string: "https://www.netflix.com/watch/1")!, "loaded once the cookie port's check is done")
+  }
+
+  /// A link to a listed page from a Chromium page switches before its request; a POST, a frame, a popup and a sign-in
+  /// don't.
+  func testSwitchingOnlyForABodylessMainFrameGet() async {
+    let tab = await openTab("https://example.com/")
+    let chromiumPage = page(tab)
+    chromiumPage.simulateNavigation(to: URL(string: "https://www.netflix.com/login")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertTrue(page(tab) === chromiumPage, "a sign-in page keeps its engine (the lock)")
+    chromiumPage.simulateNavigation(to: URL(string: "https://www.netflix.com/browse")!, userGesture: false, isRedirect: true)
+    await settle()
+    XCTAssertTrue(page(tab) === chromiumPage, "its landing inherits the lock")
+
+    let other = await openTab("https://example.com/b")
+    let posting = page(other)
+    posting.simulateNavigation(to: URL(string: "https://www.netflix.com/watch/2")!, userGesture: true, isRedirect: false, method: "POST", hasBody: true)
+    await settle()
+    XCTAssertTrue(page(other) === posting, "a form post stays where it is")
+    XCTAssertEqual(posting.loadedURLs.last?.path, "/watch/2", "and loads there, unaltered")
+
+    let third = await openTab("https://example.com/c")
+    let before = page(third)
+    before.simulateNavigation(to: URL(string: "https://www.netflix.com/watch/3")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(third).pageEngine, .webkit, "a link's GET switches")
+    XCTAssertTrue(before.isClosed, "the old page closed once the new one committed")
+    XCTAssertFalse(before.loadedURLs.contains(URL(string: "https://www.netflix.com/watch/3")!), "Chromium never requested it")
+    XCTAssertEqual(page(third).loadedURLs, [URL(string: "https://www.netflix.com/watch/3")!], "one load in WebKit")
+  }
+
+  /// A page another page opened (`target=_blank`, adopted as a page) keeps its opener's engine for its whole life.
+  func testAChildKeepsItsOpenersEngine() async {
+    let tab = await openTab("https://example.com/")
+    let before = Set(ws.tabs.map(\.id))
+    page(tab).simulateWindowOpen(url: URL(string: "https://www.netflix.com/watch/1")!, disposition: .newForegroundTab)
+    await settle()
+    let child = ws.tabs.first { !before.contains($0.id) }
+    let childPage = child.flatMap { runtime.browser(for: $0) }
+    XCTAssertNotNil(childPage, "the child became a page")
+    XCTAssertEqual(childPage?.pageEngine, .chromium, "its opener's engine, though the list matches")
+    (childPage as? MockBrowserHandle)?.simulateNavigation(to: URL(string: "https://www.netflix.com/watch/2")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(child.flatMap { runtime.browser(for: $0) }?.pageEngine, .chromium, "for its whole life")
+    XCTAssertEqual(webKitMade, 0)
+  }
+
+  // MARK: Saved choices and the menu
+
+  func testASavedChoiceWinsAndTheMenuSavesIt() async {
+    let row = PagePreference(host: "netflix.com")
+    row.engine = .chromium
+    library.addPagePreference(row)
+    let tab = await openTab("https://www.netflix.com/watch/1")
+    XCTAssertEqual(page(tab).pageEngine, .chromium, "the saved Chromium over the list")
+    runtime.webKitRouting.open(tab, in: .webkit)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .webkit)
+    XCTAssertEqual(library.pagePreference(for: URL(string: "https://netflix.com")!)?.engine, .webkit, "saved for the site")
+    runtime.webKitRouting.open(tab, in: .chromium)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .chromium)
+    // Off the list too: "Open in WebKit" on any http(s) page.
+    let other = await openTab("https://example.com/")
+    runtime.webKitRouting.open(other, in: .webkit)
+    await settle()
+    XCTAssertEqual(page(other).pageEngine, .webkit)
+    XCTAssertEqual(library.pagePreference(for: URL(string: "https://example.com")!)?.engine, .webkit)
+    // The bar's Try in WebKit / Load in Chromium win over the saved choice for the rest of the visit, unsaved.
+    let visit = await openTab("https://www.netflix.com/watch/2")
+    XCTAssertEqual(page(visit).pageEngine, .chromium)
+    runtime.webKitRouting.tryIn(visit, .webkit)
+    await settle()
+    XCTAssertEqual(page(visit).pageEngine, .webkit, "not sent back by the saved Chromium choice")
+    page(visit).simulateNavigation(to: URL(string: "https://www.netflix.com/watch/3")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(visit).pageEngine, .webkit, "for the rest of the visit")
+    XCTAssertEqual(library.pagePreference(for: URL(string: "https://netflix.com")!)?.engine, .chromium, "not saved")
+    library.pagePreference(for: URL(string: "https://netflix.com")!)?.engine = .webkit
+    runtime.webKitRouting.tryIn(visit, .chromium)
+    await settle()
+    XCTAssertEqual(page(visit).pageEngine, .chromium, "Load in Chromium over a saved WebKit choice")
+    XCTAssertEqual(library.pagePreference(for: URL(string: "https://netflix.com")!)?.engine, .webkit, "not saved")
+    runtime.goBack(visit)
+    await settle()
+    XCTAssertEqual(page(visit).loadedURLs.last, URL(string: "https://www.netflix.com/watch/2")!, "Back across the switch")
+    XCTAssertEqual(page(visit).pageEngine, .chromium, "Back in the visit keeps the bar's engine over the saved choice")
+  }
+
+  // MARK: The funnel
+
+  func testWebKitFailureReloadsInChromiumAndIsSaved() async {
+    let tab = await openTab("https://www.netflix.com/watch/1")
+    XCTAssertEqual(page(tab).pageEngine, .webkit)
+    report(tab, webKitFails)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .chromium, "WebKit failed: Chromium by itself")
+    XCTAssertEqual(page(tab).loadedURLs, [URL(string: "https://www.netflix.com/watch/1")!], "the same address, once")
+    XCTAssertTrue(runtime.webKitRouting.failures.failed(site: "netflix.com", profile: .shared))
+    XCTAssertNil(tab.liveState.protectedVideoBar)
+    report(tab, chromiumFails)
+    XCTAssertEqual(tab.liveState.protectedVideoBar?.offer, .init(tryWebKit: false, tryChromium: false), "tried in WebKit this visit")
+    XCTAssertEqual(tab.liveState.protectedVideoBar?.chromeInstalled, true)
+    // The next visit to the site goes to Chromium (until Dew updates).
+    let next = await openTab("https://www.netflix.com/watch/2")
+    XCTAssertEqual(page(next).pageEngine, .chromium)
+    XCTAssertTrue(runtime.webKitRouting.openOutside(tab, bundleID: WebKitRouting.safariBundleID))
+    XCTAssertEqual(opened.map(\.1), [WebKitRouting.safariBundleID])
+    XCTAssertEqual(opened.first?.0, URL(string: "https://www.netflix.com/watch/1")!)
+    XCTAssertNil(tab.liveState.protectedVideoBar)
+  }
+
+  /// A WebKit stall (no key for 15 s, no error; a refused licence on a real service looks like this) goes to Chromium by
+  /// itself but isn't saved: a licence that was only slow costs one visit. With something typed it asks instead. The
+  /// site's second stall this run is saved.
+  func testAWebKitStallGoesToChromiumByItselfAndIsntSaved() async {
+    let stall = #"{"kind":"stall","stalledMs":15050,"advanced":false,"paused":false,"hidden":false,"keySystem":"com.apple.fps","trusted":true}"#
+    let tab = await openTab("https://www.netflix.com/watch/1")
+    XCTAssertEqual(page(tab).pageEngine, .webkit)
+    report(tab, stall)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .chromium, "Chromium by itself")
+    XCTAssertNil(tab.liveState.protectedVideoBar)
+    XCTAssertFalse(runtime.webKitRouting.failures.failed(site: "netflix.com", profile: .shared), "a stall isn't saved")
+    let next = await openTab("https://www.netflix.com/watch/2")
+    XCTAssertEqual(page(next).pageEngine, .webkit, "the next visit tries WebKit again")
+
+    page(next).simulateUserEdit()
+    report(next, stall)
+    await settle()
+    XCTAssertEqual(page(next).pageEngine, .webkit, "something typed: no reload by itself")
+    XCTAssertEqual(next.liveState.protectedVideoBar?.reason, .stalled)
+    XCTAssertEqual(next.liveState.protectedVideoBar?.offer, .init(tryChromium: true))
+
+    let third = await openTab("https://www.netflix.com/watch/3")
+    report(third, stall)
+    await settle()
+    XCTAssertEqual(page(third).pageEngine, .chromium)
+    XCTAssertTrue(runtime.webKitRouting.failures.failed(site: "netflix.com", profile: .shared), "the second stall this run is saved")
+    let fourth = await openTab("https://www.netflix.com/watch/4")
+    XCTAssertEqual(page(fourth).pageEngine, .chromium, "no 15 s wait on every visit")
+  }
+
+  func testChromiumFailureOffersWebKitAndUnsavedInputHoldsTheSwitch() async {
+    let tab = await openTab("https://example.com/")
+    report(tab, chromiumFails)
+    XCTAssertEqual(tab.liveState.protectedVideoBar?.offer, .init(tryWebKit: true))
+    runtime.webKitRouting.tryIn(tab, .webkit)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .webkit)
+    XCTAssertNil(library.pagePreference(for: URL(string: "https://example.com")!)?.engine, "the bar's try isn't saved")
+
+    let listed = await openTab("https://www.disneyplus.com/video/1")
+    XCTAssertEqual(page(listed).pageEngine, .webkit)
+    page(listed).simulateUserEdit()
+    report(listed, webKitFails)
+    await settle()
+    XCTAssertEqual(page(listed).pageEngine, .webkit, "something typed: no reload by itself")
+    XCTAssertEqual(listed.liveState.protectedVideoBar?.offer, .init(tryChromium: true))
+    // What was typed was that document's: the next one's failure goes to Chromium by itself.
+    page(listed).simulateNavigation(to: URL(string: "https://www.disneyplus.com/video/2")!, userGesture: true, isRedirect: false)
+    await settle()
+    report(listed, webKitFails)
+    await settle()
+    XCTAssertEqual(page(listed).pageEngine, .chromium, "a later document of the tab, nothing typed in it")
+  }
+
+  /// The bar's Load in Chromium on a listed page isn't saved and doesn't bounce back to WebKit by itself this visit.
+  func testLoadInChromiumFromTheBarStays() async {
+    let tab = await openTab("https://www.netflix.com/watch/1")
+    page(tab).simulateUserEdit()
+    report(tab, webKitFails)
+    XCTAssertEqual(tab.liveState.protectedVideoBar?.offer, .init(tryChromium: true))
+    runtime.webKitRouting.tryIn(tab, .chromium)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .chromium)
+    XCTAssertEqual(page(tab).loadedURLs, [URL(string: "https://www.netflix.com/watch/1")!], "loaded once, and kept")
+    page(tab).simulateNavigation(to: URL(string: "https://www.netflix.com/watch/2")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .chromium, "the rest of the visit stays in Chromium")
+    XCTAssertFalse(runtime.webKitRouting.failures.failed(site: "netflix.com", profile: .shared), "the person's try isn't a saved failure")
+    XCTAssertNil(library.pagePreference(for: URL(string: "https://netflix.com")!)?.engine)
+  }
+
+  /// A WebKit failure on a form post's document isn't loaded again by itself (as a GET): the bar offers Chromium.
+  func testAFormPostsDocumentIsntLoadedAgainByItself() async throws {
+    let tab = await openTab("https://www.netflix.com/watch/1")
+    let p = page(tab)
+    p.simulateNavigation(to: URL(string: "https://www.netflix.com/watch/2")!, userGesture: true, isRedirect: false, method: "POST", hasBody: true)
+    await settle()
+    // A GET that hasn't committed yet doesn't make the post's document replayable.
+    p.simulateNavigation(to: URL(string: "https://pending.test/")!, userGesture: true, isRedirect: false)
+    await settle()
+    report(tab, webKitFails)
+    await settle()
+    XCTAssertTrue(page(tab) === p, "no reload by itself")
+    XCTAssertEqual(tab.liveState.protectedVideoBar?.offer, .init(tryChromium: true))
+
+    // The same for a popup's post kept as a page: a GET it started that never committed (failed) leaves it a post's.
+    let host = PopupHost()
+    runtime.host = host
+    p.simulateWindowOpen(url: URL(string: "https://example.com/share")!, disposition: .newPopup,
+                         features: PopupFeatures(width: 400, height: 500, isPopup: true))
+    await settle()
+    let popup = try XCTUnwrap(host.shown.first as? MockBrowserHandle)
+    popup.simulateNavigation(to: URL(string: "https://example.com/done")!, userGesture: true, isRedirect: false, method: "POST", hasBody: true)
+    await settle()
+    popup.simulateNavigation(to: URL(string: "https://pending.test/")!, userGesture: true, isRedirect: false)
+    await settle()
+    let kept = try XCTUnwrap(runtime.adoptPopup(popup, inSide: false, asChildOf: nil))
+    runtime.preferences.playProtectedVideoWithWebKit = false
+    runtime.webKitRouting.settingChanged()
+    await settle()
+    XCTAssertTrue(runtime.browser(for: kept) === popup, "the post's document isn't loaded again in Chromium")
+    XCTAssertEqual(kept.liveState.protectedVideoBar?.reason, .routingOff)
+  }
+
+  /// The visit's switches stay with its site: after Netflix fell back to Chromium, Disney+ in the same tab opens in
+  /// WebKit; the bar's Try in WebKit holds against the site's saved failure; each document has its own bar.
+  func testTheVisitsSwitchesStayWithItsSite() async {
+    let tab = await openTab("https://www.netflix.com/watch/1")
+    report(tab, webKitFails)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .chromium)
+    page(tab).simulateNavigation(to: URL(string: "https://www.disneyplus.com/video/1")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .webkit, "another site: a new visit, the list's WebKit")
+
+    let again = await openTab("https://www.netflix.com/watch/2")
+    XCTAssertEqual(page(again).pageEngine, .chromium, "the saved failure")
+    report(again, chromiumFails)
+    XCTAssertEqual(again.liveState.protectedVideoBar?.offer, .init(tryWebKit: true))
+    runtime.webKitRouting.tryIn(again, .webkit)
+    await settle()
+    XCTAssertEqual(page(again).pageEngine, .webkit, "Try in WebKit isn't sent back by the saved failure")
+    page(again).simulateNavigation(to: URL(string: "https://www.netflix.com/watch/3")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(again).pageEngine, .webkit, "for the rest of the visit")
+    report(again, webKitFails)
+    XCTAssertEqual(again.liveState.protectedVideoBar?.offer, .init(tryChromium: true))
+    page(again).simulateNavigation(to: URL(string: "https://www.netflix.com/watch/4")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertNil(again.liveState.protectedVideoBar, "the old document's bar went with it")
+    report(again, webKitFails)
+    XCTAssertEqual(again.liveState.protectedVideoBar?.offer, .init(tryChromium: true), "a new document's failure shows its own")
+    page(again).simulateNavigation(to: URL(string: "about:blank")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertNil(again.liveState.protectedVideoBar, "an empty document's too")
+  }
+
+  /// A switch waits a turn; a navigation the page starts meanwhile wins and the switch is dropped.
+  func testADeferredSwitchGivesWayToALaterNavigation() async {
+    let tab = await openTab("https://example.com/")
+    let p = page(tab)
+    p.simulateNavigation(to: URL(string: "https://www.netflix.com/watch/1")!, userGesture: true, isRedirect: false)
+    p.simulateNavigation(to: URL(string: "https://example.com/next")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertTrue(page(tab) === p)
+    XCTAssertEqual(p.loadedURLs.last, URL(string: "https://example.com/next")!)
+    XCTAssertEqual(webKitMade, 0)
+  }
+
+  /// Back after an engine switch returns to the page it left, in its engine (one cross-engine back entry).
+  func testBackReturnsAcrossAnEngineSwitch() async {
+    let tab = await openTab("https://example.com/")
+    page(tab).simulateNavigation(to: URL(string: "https://www.netflix.com/watch/1")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .webkit)
+    XCTAssertTrue(runtime.canGoBack(tab))
+    XCTAssertTrue(tab.liveState.canGoBack, "the toolbar's Back")
+    runtime.goBack(tab)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .chromium)
+    XCTAssertEqual(page(tab).loadedURLs, [URL(string: "https://example.com/")!])
+    XCTAssertTrue(ws.tabs.contains { $0 === tab }, "the tab stays")
+    // A WebKit page left for Chromium (a saved choice), then the switch off: Back loads it in Chromium.
+    let row = PagePreference(host: "example.org")
+    row.engine = .chromium
+    library.addPagePreference(row)
+    let listed = await openTab("https://www.netflix.com/watch/1")
+    page(listed).simulateNavigation(to: URL(string: "https://example.org/")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(listed).pageEngine, .chromium)
+    runtime.preferences.playProtectedVideoWithWebKit = false
+    runtime.webKitRouting.settingChanged()
+    runtime.goBack(listed)
+    await settle()
+    XCTAssertEqual(page(listed).pageEngine, .chromium, "off: never a WebKit page")
+    XCTAssertEqual(page(listed).loadedURLs.last, URL(string: "https://www.netflix.com/watch/1")!)
+  }
+
+  /// Back after the visit went to Chromium (a stall) doesn't take the site's list page back to WebKit; Back to a sign-in
+  /// page keeps the engine it was in, over a saved WebKit choice.
+  func testBackHoldsTheVisitsSwitchAndTheLock() async {
+    let stall = #"{"kind":"stall","stalledMs":15050,"advanced":false,"paused":false,"hidden":false,"keySystem":"com.apple.fps","trusted":true}"#
+    let tab = await openTab("https://www.netflix.com/watch/1")
+    page(tab).simulateNavigation(to: URL(string: "https://www.netflix.com/watch/2")!, userGesture: true, isRedirect: false)
+    await settle()
+    report(tab, stall)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .chromium)
+    runtime.goBack(tab)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .chromium, "the visit went to Chromium: Back stays there")
+    XCTAssertEqual(page(tab).loadedURLs.last, URL(string: "https://www.netflix.com/watch/1")!)
+
+    let row = PagePreference(host: "hulu.com")
+    row.engine = .webkit
+    library.addPagePreference(row)
+    let login = await openTab("https://www.hulu.com/login")
+    XCTAssertEqual(page(login).pageEngine, .chromium)
+    runtime.switchEngine(login, to: .webkit, url: URL(string: "https://www.hulu.com/watch/1")!)
+    await settle()
+    XCTAssertEqual(page(login).pageEngine, .webkit)
+    runtime.goBack(login)
+    await settle()
+    XCTAssertEqual(page(login).pageEngine, .chromium, "Back to the sign-in page: the engine it was in")
+    XCTAssertEqual(page(login).loadedURLs.last, URL(string: "https://www.hulu.com/login")!)
+  }
+
+  /// A history answer that comes after a newer switch leaves that switch's Back entry alone.
+  func testALateHistoryAnswerKeepsTheNewerSwitchsBack() async {
+    let tab = await openTab("https://example.com/a")
+    let b = URL(string: "https://example.com/b")!, c = URL(string: "https://example.com/c")!
+    page(tab).simulateNavigation(to: b, userGesture: true, isRedirect: false)
+    await settle()
+    // The same page in the other engine: its Back entry (a) is read from the page's history, a turn later.
+    runtime.switchEngine(tab, to: .webkit, url: b)
+    // Before that, a switch from it to c: Back is b.
+    runtime.switchEngine(tab, to: .chromium, url: c)
+    await settle()
+    runtime.goBack(tab)
+    await settle()
+    XCTAssertEqual(page(tab).loadedURLs.last, b)
+
+    // Unloaded and made again before the answer: the answer isn't for the switch after it.
+    let again = await openTab("https://example.com/a")
+    page(again).simulateNavigation(to: b, userGesture: true, isRedirect: false)
+    await settle()
+    runtime.switchEngine(again, to: .webkit, url: b)
+    runtime.unload(again)
+    runtime.ensureBrowser(for: again)
+    runtime.switchEngine(again, to: .webkit, url: c)
+    await settle()
+    runtime.goBack(again)
+    await settle()
+    XCTAssertNotEqual(page(again).loadedURLs.last, URL(string: "https://example.com/a")!, "no Back to the unloaded page's entry")
+
+    // Unloaded and made again with no switch after: the answer is for neither.
+    let made = await openTab("https://example.com/a")
+    page(made).simulateNavigation(to: b, userGesture: true, isRedirect: false)
+    await settle()
+    runtime.switchEngine(made, to: .webkit, url: b)
+    runtime.unload(made)
+    runtime.ensureBrowser(for: made)
+    await settle()
+    XCTAssertFalse(runtime.canGoBack(made), "no Back from before the unload")
+
+    // A tab that never switched keeps no serial, unloaded or not.
+    let plain = await openTab("https://example.com/plain")
+    runtime.unload(plain)
+    runtime.ensureBrowser(for: plain)
+    runtime.unload(plain)
+    XCTAssertNil(runtime.engineSwitchSerials[plain.id], "never switched: nothing stored")
+  }
+
+  /// Turned off: WebKit pages load again in Chromium, Chromium's pages stop watching, the bars and their actions go. A
+  /// page with something typed stays with the bar's Load in Chromium (it works off too), and goes at its next navigation.
+  func testTurningItOffReturnsPagesToChromium() async {
+    runtime.webKitRouting.settingChanged()
+    XCTAssertTrue(chromium.protectedPlaybackWatch, "on: Chromium's pages watch protected playback")
+    let tab = await openTab("https://www.netflix.com/watch/1")
+    page(tab).simulateUserEdit()
+    report(tab, webKitFails)
+    XCTAssertNotNil(tab.liveState.protectedVideoBar)
+    let plain = await openTab("https://www.disneyplus.com/video/1")
+    let typed = await openTab("https://www.hulu.com/watch/1")
+    page(typed).simulateUserEdit()
+    XCTAssertEqual([page(tab), page(plain), page(typed)].map(\.pageEngine), [.webkit, .webkit, .webkit])
+    runtime.preferences.playProtectedVideoWithWebKit = false
+    runtime.webKitRouting.settingChanged()
+    await settle()
+    XCTAssertFalse(chromium.protectedPlaybackWatch)
+    XCTAssertEqual(page(plain).pageEngine, .chromium)
+    XCTAssertEqual(page(plain).loadedURLs, [URL(string: "https://www.disneyplus.com/video/1")!])
+    XCTAssertEqual(page(tab).pageEngine, .webkit, "something typed: not loaded again")
+    XCTAssertEqual(tab.liveState.protectedVideoBar?.reason, .routingOff)
+    XCTAssertEqual(tab.liveState.protectedVideoBar?.offer, .init(tryChromium: true))
+    runtime.webKitRouting.tryIn(tab, .chromium)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .chromium, "Load in Chromium, the switch off")
+    XCTAssertEqual(page(tab).loadedURLs, [URL(string: "https://www.netflix.com/watch/1")!])
+    XCTAssertNil(tab.liveState.protectedVideoBar)
+    runtime.webKitRouting.tryIn(tab, .webkit)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .chromium, "a stale Try in WebKit does nothing")
+    page(typed).simulateNavigation(to: URL(string: "https://www.hulu.com/watch/2")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(typed).pageEngine, .chromium, "the kept page's next page is Chromium's")
+    XCTAssertEqual(page(typed).loadedURLs, [URL(string: "https://www.hulu.com/watch/2")!])
+  }
+
+  /// Turned off, a kept page keeps its document's safety: on and off again, it's kept again; a load a cookie port held
+  /// goes with the switch; a link within the page (`#fragment`) leaves it where it is, a reload (with one too) or a link
+  /// to its own address without one doesn't; of two navigations before the switch runs, the later one goes.
+  func testAKeptPageStaysKeptUntilItsNextPage() async {
+    let tab = await openTab("https://www.netflix.com/watch/1")
+    page(tab).simulateUserEdit()
+    let disney = URL(string: "https://www.disneyplus.com/video/1")!
+    page(tab).simulateNavigation(to: disney, userGesture: true, isRedirect: false)
+    for on in [false, true, false] {
+      runtime.preferences.playProtectedVideoWithWebKit = on
+      runtime.webKitRouting.settingChanged()
+    }
+    await settle()
+    let kept = page(tab)
+    XCTAssertEqual(kept.pageEngine, .webkit, "on and off again: still kept")
+    XCTAssertEqual(tab.liveState.protectedVideoBar?.reason, .routingOff)
+    XCTAssertFalse(kept.loadedURLs.contains(disney), "the cookie port's held load doesn't replace the kept page")
+    kept.simulateNavigation(to: URL(string: "https://www.netflix.com/watch/1#episodes")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertTrue(page(tab) === kept, "a link within the page")
+    let loadedInWebKit = kept.loadedURLs.count
+    kept.simulateNavigation(to: URL(string: "https://www.netflix.com/watch/1#episodes")!, isRedirect: false, transition: "reload")
+    XCTAssertEqual(kept.loadedURLs.count, loadedInWebKit, "a reload of an address with a fragment is a next page")
+    kept.simulateNavigation(to: URL(string: "https://www.netflix.com/watch/1")!, userGesture: true, isRedirect: false)
+    XCTAssertEqual(kept.loadedURLs.count, loadedInWebKit, "a reload or a link to its own address is a next page")
+    kept.simulateNavigation(to: URL(string: "https://www.netflix.com/watch/3")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .chromium)
+    XCTAssertEqual(page(tab).loadedURLs, [URL(string: "https://www.netflix.com/watch/3")!], "the later navigation")
+  }
+
+  /// Turned off during a sign-in under way in a WebKit page (nothing typed) or a form post under way, the page stays
+  /// with the bar, and the sign-in's next step too, until its chain lands on a page that loaded; its next page is
+  /// Chromium's then.
+  func testTurningItOffKeepsASignInOrAPostUnderWay() async {
+    let tab = await openTab("https://www.netflix.com/watch/1")
+    let signingIn = page(tab)
+    signingIn.simulateNavigation(to: URL(string: "https://www.netflix.com/login")!, userGesture: true, isRedirect: false)
+    await settle()
+    let posting = await openTab("https://www.disneyplus.com/video/1")
+    let posted = page(posting)
+    posted.simulateNavigation(to: URL(string: "https://pending.test/")!, userGesture: true, isRedirect: false, method: "POST", hasBody: true)
+    await settle()
+    XCTAssertEqual([signingIn.pageEngine, posted.pageEngine], [.webkit, .webkit])
+    runtime.preferences.playProtectedVideoWithWebKit = false
+    runtime.webKitRouting.settingChanged()
+    await settle()
+    XCTAssertTrue(page(tab) === signingIn, "a sign-in under way isn't loaded again in Chromium")
+    XCTAssertEqual(tab.liveState.protectedVideoBar?.reason, .routingOff)
+    XCTAssertTrue(page(posting) === posted, "nor a form post under way")
+    let landing = URL(string: "https://www.netflix.com/watch/2")!
+    signingIn.simulateNavigation(to: landing, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertTrue(page(tab) === signingIn, "the sign-in's next step stays where it began")
+    XCTAssertEqual(signingIn.loadedURLs.last, landing)
+    signingIn.simulateNavigation(to: URL(string: "https://www.netflix.com/watch/3")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .chromium, "the chain landed: its next page is Chromium's")
+  }
+
+  /// A runtime made for another account sets Chromium's watch from its own setting, off as well as on (the engine an
+  /// account switch reuses keeps the last account's flag).
+  func testANewAccountsRuntimeSetsTheWatchBothWays() throws {
+    runtime.webKitRouting.settingChanged()
+    XCTAssertTrue(chromium.protectedPlaybackWatch)
+    let off = Preferences(defaults: try XCTUnwrap(UserDefaults(suiteName: "webkit-routing-\(UUID())")))
+    off.playProtectedVideoWithWebKit = false  // that account turned it off (on by default)
+    _ = TabRuntime(engine: routing, library: library, actions: actions, preferences: off, history: nil)
+    XCTAssertFalse(chromium.protectedPlaybackWatch)
+  }
+
+  /// During an engine switch the page it leaves only shows: under a cover that takes every click and never the keyboard,
+  /// with nothing for accessibility. The new page gets the keyboard when it shows, and only if the old page had it.
+  func testAnEngineSwitchsOldPageTakesNoInput() async throws {
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: true)
+    let content = try XCTUnwrap(window.contentView)
+    let tab = await openTab("https://example.com/")
+    let old = page(tab)
+    content.addSubview(old.view)
+    let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+    old.view.addSubview(field)
+    XCTAssertTrue(window.makeFirstResponder(field))
+    runtime.switchEngine(tab, to: .webkit, url: URL(string: "https://pending.test/a")!)  // never commits: the cover stays
+    let new = page(tab)
+    XCTAssertFalse(new === old)
+    let cover = try XCTUnwrap(new.view.subviews.first { old.view.isDescendant(of: $0) } as? EngineSwitchCover, "over the new page")
+    new.setVisible(true)  // as the pane shows it (no pane here: the tab isn't shown, so the page was made hidden)
+    XCTAssertTrue(cover.hitTest(NSPoint(x: 50, y: 50)) === cover, "a click stops at the cover")
+    XCTAssertFalse(cover.acceptsFirstResponder)
+    XCTAssertEqual(cover.accessibilityChildren()?.count ?? 0, 0)
+    XCTAssertFalse(TabRuntime.holdsFocus(old.view), "the old page lost the keyboard")
+    XCTAssertTrue(old.ignoresMouseMoves)
+    content.addSubview(new.view)
+    new.simulateNavigation(to: URL(string: "https://example.com/b")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertNil(cover.superview, "the new page's document: the cover went")
+    XCTAssertTrue(window.firstResponder === new.view, "the keyboard the old page had")
+    XCTAssertEqual(new.automaticFocusAsks, 1, "handed over as an automatic ask: a WebKit page not shown yet takes it only if nobody moved it")
+
+    let elsewhere = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+    content.addSubview(elsewhere)
+    XCTAssertTrue(window.makeFirstResponder(elsewhere))
+    runtime.switchEngine(tab, to: .chromium, url: URL(string: "https://pending.test/b")!)
+    let back = page(tab)
+    XCTAssertTrue(runtime.shownView(for: tab) is EngineSwitchCover, "a Chromium page shows once it committed: the cover until then")
+    content.addSubview(back.view)
+    back.simulateNavigation(to: URL(string: "https://example.com/c")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertTrue(runtime.shownView(for: tab) === back.view)
+    XCTAssertTrue(window.firstResponder === elsewhere.currentEditor() || window.firstResponder === elsewhere,
+                  "the old page didn't have the keyboard: it stays where it was")
+  }
+
+  private final class PopupHost: TabRuntimeHost {
+    var shown: [any BrowserHandle] = []
+    var closed: [any BrowserHandle] = []
+    func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) { shown.append(popup) }
+    func popupDidClose(_ popup: any BrowserHandle) { closed.append(popup) }
+  }
+
+  /// Turned off, WebKit pop-ups close with their cards; one typed into stays; one typed into and kept as a page keeps
+  /// what was typed (the bar, not a reload).
+  func testTurningItOffClosesWebKitPopupsAndTheirCards() async throws {
+    let host = PopupHost()
+    runtime.host = host
+    for url in ["https://www.netflix.com/watch/1", "https://www.disneyplus.com/video/1", "https://www.hulu.com/watch/1",
+                "https://www.netflix.com/watch/2", "https://www.hulu.com/watch/2", "https://www.netflix.com/watch/3"] {
+      let tab = await openTab(url)
+      page(tab).simulateWindowOpen(url: URL(string: "https://example.com/share")!, disposition: .newPopup,
+                                   features: PopupFeatures(width: 400, height: 500, isPopup: true))
+      await settle()
+    }
+    XCTAssertEqual(host.shown.map(\.pageEngine), [.webkit, .webkit, .webkit, .webkit, .webkit, .webkit])
+    let plain = try XCTUnwrap(host.shown[0] as? MockBrowserHandle), typed = try XCTUnwrap(host.shown[1] as? MockBrowserHandle)
+    let adopted = try XCTUnwrap(host.shown[2] as? MockBrowserHandle)
+    let posted = try XCTUnwrap(host.shown[3] as? MockBrowserHandle), posting = try XCTUnwrap(host.shown[4] as? MockBrowserHandle)
+    let checkout = try XCTUnwrap(host.shown[5] as? MockBrowserHandle)
+    checkout.simulateNavigation(to: URL(string: "https://checkout.stripe.com/c/pay/1")!, userGesture: true, isRedirect: false)
+    posted.simulateNavigation(to: URL(string: "https://example.com/done")!, userGesture: true, isRedirect: false, method: "POST", hasBody: true)
+    posting.simulateNavigation(to: URL(string: "https://pending.test/")!, userGesture: true, isRedirect: false, method: "POST", hasBody: true)
+    await settle()
+    typed.simulateUserEdit()
+    adopted.simulateUserEdit()
+    let keptTab = try XCTUnwrap(runtime.adoptPopup(adopted, inSide: false, asChildOf: nil))
+    runtime.preferences.playProtectedVideoWithWebKit = false
+    runtime.webKitRouting.settingChanged()
+    await settle()
+    XCTAssertTrue(plain.isClosed)
+    XCTAssertTrue(host.closed.contains { $0 === plain }, "its card goes too")
+    XCTAssertFalse(typed.isClosed, "typed into: it stays")
+    XCTAssertFalse(host.closed.contains { $0 === typed })
+    XCTAssertFalse(posted.isClosed, "on a form post's document: it stays")
+    XCTAssertFalse(posting.isClosed, "a form post under way: it stays")
+    XCTAssertFalse(checkout.isClosed, "a payment page a GET reached, untouched: its lock keeps it")
+    XCTAssertTrue(runtime.browser(for: keptTab) === adopted, "typed into, then kept as a page: not loaded again")
+    XCTAssertEqual(keptTab.liveState.protectedVideoBar?.reason, .routingOff)
+  }
+
+  func testAThirdPartyFrameOrClearKeyNeverFires() async {
+    let tab = await openTab("https://www.netflix.com/watch/1")
+    let p = page(tab)
+    p.delegate?.browser(p, didReceiveScriptMessage: ProtectedPlaybackReport.messageName, body: webKitFails,
+                        origin: URL(string: "https://ads.example.net/")!, isMainFrame: false)
+    report(tab, #"{"kind":"media-error","code":3,"keys":true,"keySystem":"org.w3.clearkey","trusted":true}"#)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .webkit)
+    XCTAssertTrue(page(tab) === p)
+  }
+
+  /// "Sign in once here with your password; Dew keeps it.": on the first sign-in page in a WebKit page of a service and
+  /// profile, once; never on a Chromium page or a private one.
+  func testTheSignInNoteShowsOnce() async {
+    var notes = 0
+    runtime.webKitRouting.onSignInNote = { _ in notes += 1 }
+    _ = await openTab("https://example.com/login")
+    XCTAssertEqual(notes, 0, "a Chromium page")
+    let tab = await openTab("https://www.netflix.com/watch/1")
+    XCTAssertEqual(page(tab).pageEngine, .webkit)
+    XCTAssertEqual(notes, 0, "not on a page that isn't a sign-in")
+    page(tab).simulateNavigation(to: URL(string: "https://www.netflix.com/login")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .webkit, "the lock keeps the page's engine")
+    XCTAssertEqual(notes, 1)
+    page(tab).simulateNavigation(to: URL(string: "https://www.netflix.com/signup")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(notes, 1, "once per service and profile")
+  }
+
+  /// A new page on a sign-in or payment page opens in Chromium, over the list and a saved WebKit choice (the lock
+  /// sees it before the page is made).
+  func testANewPageOnASignInOrPaymentPageOpensInChromium() async {
+    let row = PagePreference(host: "netflix.com")
+    row.engine = .webkit
+    library.addPagePreference(row)
+    let login = await openTab("https://www.netflix.com/login")
+    XCTAssertEqual(page(login).pageEngine, .chromium, "a sign-in page")
+    let payment = await openTab("https://www.netflix.com/simpleSetup/payment")
+    XCTAssertEqual(page(payment).pageEngine, .chromium, "a payment page")
+    XCTAssertEqual(webKitMade, 0)
+  }
+
+  // MARK: The sign-in carry-over
+
+  private func cookie(_ domain: String, _ name: String) -> CookieRecord {
+    CookieRecord(domain: domain, name: name, path: "/", value: "v", isSecure: true, sameSite: .lax, expiresDate: nil, partitionKey: nil)
+  }
+  private let devToolsCookies = #"{"cookies":[{"name":"NetflixId","domain":".netflix.com","path":"/","value":"v"},{"name":"dss","domain":".disneyplus.com","path":"/","value":"v"},{"name":"hulu_session","domain":".hulu.com","path":"/","value":"v"}]}"#
+
+  /// The port reads the Chromium page an engine switch is leaving (a tab's only Chromium page), and runs again for
+  /// another service a WebKit page enters, a redirect's too (on its first document there).
+  func testTheSignInCarryOverReadsTheLeavingPageAndEachService() async {
+    _ = await chromium.importCookies([cookie(".netflix.com", "NetflixId"), cookie(".disneyplus.com", "dss"), cookie(".hulu.com", "hulu_session")],
+                                     profile: .shared)
+    let tab = await openTab("https://example.com/")
+    page(tab).devToolsAnswers["Network.getAllCookies"] = devToolsCookies
+    page(tab).simulateNavigation(to: URL(string: "https://www.netflix.com/watch/1")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .webkit)
+    XCTAssertEqual(webKit.cookieStores[.shared].map { Set($0.values.map(\.name)) }, ["NetflixId"], "read on the page it left")
+    let other = await openTab("https://example.com/b")
+    page(other).devToolsAnswers["Network.getAllCookies"] = devToolsCookies
+    page(tab).simulateNavigation(to: URL(string: "https://www.disneyplus.com/video/1")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(webKit.cookieStores[.shared].map { Set($0.values.map(\.name)) }, ["NetflixId", "dss"], "Disney+'s, before it loaded")
+    XCTAssertEqual(page(tab).loadedURLs.last, URL(string: "https://www.disneyplus.com/video/1")!)
+    page(tab).simulateNavigation(to: URL(string: "https://www.hulu.com/watch/1")!, userGesture: false, isRedirect: true)
+    await settle()
+    XCTAssertEqual(webKit.cookieStores[.shared].map { Set($0.values.map(\.name)) }, ["NetflixId", "dss", "hulu_session"], "a redirect into Hulu")
+  }
+
+  /// Two pages entering a service at once share one carry-over: one import into WebKit's store, then both load.
+  func testTwoFirstEntriesShareOneCarryOver() async {
+    _ = await chromium.importCookies([cookie(".netflix.com", "NetflixId")], profile: .shared)
+    let live = await openTab("https://example.com/")
+    page(live).devToolsAnswers["Network.getAllCookies"] = devToolsCookies
+    let urls = ["https://www.netflix.com/watch/1", "https://www.netflix.com/watch/2"].map { URL(string: $0)! }
+    let tabs = urls.map { actions.createTab(in: ws, url: $0, switchToTab: true)! }
+    for tab in tabs { runtime.ensureBrowser(for: tab) }
+    await settle()
+    XCTAssertEqual(webKit.importCookiesCalls, 1)
+    XCTAssertEqual(webKit.cookieStores[.shared].map { Set($0.values.map(\.name)) }, ["NetflixId"])
+    XCTAssertEqual(tabs.map { page($0).loadedURLs }, urls.map { [$0] })
+
+    // The shared read fails (the first switch's Chromium page has no DevTools answer): the page that joined it asks
+    // its own Chromium page once before loading.
+    let quiet = await openTab("https://example.com/c"), asking = await openTab("https://example.com/d")
+    page(live).devToolsAnswers = [:]
+    page(asking).devToolsAnswers["Network.getAllCookies"] = devToolsCookies
+    _ = await chromium.importCookies([cookie(".hulu.com", "hulu_session")], profile: .shared)
+    page(quiet).simulateNavigation(to: URL(string: "https://www.hulu.com/watch/1")!, userGesture: true, isRedirect: false)
+    page(asking).simulateNavigation(to: URL(string: "https://www.hulu.com/watch/2")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual([page(quiet).pageEngine, page(asking).pageEngine], [.webkit, .webkit])
+    XCTAssertTrue(webKit.cookieStores[.shared]?.values.contains { $0.name == "hulu_session" } == true, "read on the joiner's own page")
+    XCTAssertEqual(page(asking).loadedURLs.last, URL(string: "https://www.hulu.com/watch/2")!)
+  }
+
+  /// A cookie a WebKit page sets while the port writes another (a sign-in there meanwhile) isn't overwritten: each write
+  /// reads WebKit's store again just before it.
+  func testACookieAWebKitPageSetsDuringThePortIsntOverwritten() async {
+    _ = await chromium.importCookies([cookie(".netflix.com", "NetflixId"), cookie(".netflix.com", "SecureNetflixId")], profile: .shared)
+    let live = await openTab("https://example.com/")
+    page(live).devToolsAnswers["Network.getAllCookies"] = #"{"cookies":[{"name":"NetflixId","domain":".netflix.com","path":"/","value":"v"},{"name":"SecureNetflixId","domain":".netflix.com","path":"/","value":"v"}]}"#
+    var setByPage: CookieRecord?
+    webKit.cookieSetAfterImport = { written in
+      guard setByPage == nil else { return nil }
+      let other = written.name == "NetflixId" ? "SecureNetflixId" : "NetflixId"
+      setByPage = CookieRecord(domain: ".netflix.com", name: other, path: "/", value: "webkit", isSecure: true, sameSite: .lax,
+                               expiresDate: nil, partitionKey: nil)
+      return setByPage
+    }
+    _ = await openTab("https://www.netflix.com/watch/1")
+    let stored = webKit.cookieStores[.shared].map { Dictionary(uniqueKeysWithValues: $0.values.map { ($0.name, $0.value) }) }
+    XCTAssertEqual(stored?[setByPage?.name ?? ""], "webkit", "the page's cookie stays")
+    XCTAssertEqual(stored?.count, 2)
+  }
+
+  /// A port begun for one account writes nothing once another account's profiles opened.
+  func testTheSignInCarryOverStaysWithItsAccount() async {
+    _ = await chromium.importCookies([cookie(".netflix.com", "NetflixId")], profile: .shared)
+    let live = await openTab("https://example.com/")
+    page(live).devToolsAnswers["Network.getAllCookies"] = devToolsCookies
+    let tab = actions.createTab(in: ws, url: URL(string: "https://www.netflix.com/watch/1")!, switchToTab: true)!
+    runtime.ensureBrowser(for: tab)
+    routing.openProfiles(ofAccount: "other")
+    await settle()
+    XCTAssertNil(webKit.cookieStores[.shared], "nothing of the first account's in the store")
+  }
+
+  // MARK: Data reaches both engines
+
+  func testDataClearingReachesBothEngines() async {
+    let none = await routing.webKitCookies(profile: .shared)
+    XCTAssertTrue(none.isEmpty)
+    await routing.clearBrowsingData(profile: .shared, since: nil)
+    XCTAssertEqual(webKitMade, 0, "no WebKit store ever: nothing of WebKit is made to clear")
+    _ = await openTab("https://www.netflix.com/watch/1")
+    await routing.clearBrowsingData(profile: .shared, since: nil)
+    XCTAssertEqual(chromium.clearedProfiles, [.shared, .shared])
+    XCTAssertEqual(webKit.clearedProfiles, [.shared])
+    await routing.deleteWebsiteData(sites: ["netflix.com"], profile: .shared)
+    XCTAssertEqual(webKit.deletedWebsiteData.map { $0.sites }, [["netflix.com"]])
+    // Preferences › Websites › Data lists the WebKit store's sites too.
+    _ = await webKit.importCookies([cookie(".netflix.com", "NetflixId")], profile: .shared)
+    let listed = await routing.webKitCookies(profile: .shared)
+    XCTAssertEqual(listed.map(\.name), ["NetflixId"])
+    // Another run: the stores are there, so clearing makes the WebKit engine to reach them.
+    let later = RoutingEngine(primary: MockBrowserEngine(loadDuration: .zero), defaults: defaults) { [unowned self] in
+      self.webKitMade += 1
+      return MockBrowserEngine(loadDuration: .zero)
+    }
+    let made = webKitMade
+    await later.clearBrowsingData(profile: .shared, since: nil)
+    XCTAssertEqual(webKitMade, made + 1)
+  }
+
+  func testPrivatePagesGetTheirOwnContextInWebKit() async {
+    let priv = Workspace(title: "P")
+    priv.isPrivate = true
+    library.addToWorkspaces(priv)
+    let tab = actions.createTab(in: priv, url: URL(string: "https://www.netflix.com/watch/1")!, switchToTab: false)!
+    runtime.ensureBrowser(for: tab)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .webkit)
+    XCTAssertTrue(page(tab).profile.isIncognito, "the WebKit engine is asked for the private context (a non-persistent store)")
+  }
+}

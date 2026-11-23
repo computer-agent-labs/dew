@@ -929,11 +929,13 @@ extension AppState: CommandContext {
 
   var profiles: [BrowserProfile] { library.profiles }
 
-  /// Preferences › Websites › Data: the sites with cookies in a profile (`profileID` nil: Personal, the shared one).
-  /// Private pages list nothing (each page's context goes away with the page).
+  /// Preferences › Websites › Data: the sites with cookies in a profile (`profileID` nil: Personal, the shared one), in
+  /// Chromium and in WebKit routing's WebKit store (clearing reaches both). Private pages list nothing (each page's
+  /// context goes away with the page).
   func websiteDataRecords(profileID: UUID?) async -> [WebsiteDataRecord] {
     guard let profile = websiteDataProfile(profileID) else { return [] }
-    return WebsiteDataCatalog.records(from: await engine.allCookies(profile: profile))
+    let webKit = await engine.routing?.webKitCookies(profile: profile) ?? []
+    return WebsiteDataCatalog.records(from: await engine.allCookies(profile: profile) + webKit)
   }
 
   /// "Clear data (N websites)": those sites' cookies and storage; "Clear data (all websites)": the whole profile.

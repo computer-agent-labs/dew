@@ -82,6 +82,7 @@ struct MiniWindowRootView: View {
         }
         // "Still waiting for <host>…" once a navigation has committed nothing for 20 s (SlowPageOverlay.swift). Not while
         // the page is stuck or crashed: that card says what's wrong (its toast goes with the view, back after).
+        ProtectedVideoBarOverlay(tab: tab).id(tab.id)
         if tab.liveState.trouble == nil {
           SlowPageOverlay(tab: tab)
             .id(tab.id)

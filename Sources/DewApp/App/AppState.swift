@@ -820,7 +820,11 @@ final class AppState {
     let switched = focusPassTabID != tab.id
     focusPassTabID = tab.id
     if !switched, let responder = window.firstResponder, extensions?.popupBrowser(containing: responder) != nil { return }
-    SwitchCost.measure("focus.content") { runtime.browser(for: tab)?.focusContent() }
+    SwitchCost.measure("focus.content") {
+      let browser = runtime.browser(for: tab)
+      // Automatic: a WebKit page not shown yet takes it at its reveal only if nobody moved the keyboard meanwhile.
+      browser?.focusContent(unlessMovedFrom: window.firstResponder)
+    }
   }
 
   /// The displayed page's inputs to the Magic palette (nil on a New Page). RootView re-applies the palette whenever this
@@ -891,6 +895,9 @@ final class AppState {
          .showUrlInTitleBar, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
          .peekLockedPageLinks, .suggestions:
       break
+    case .playProtectedVideoWithWebKit:
+      // WebKit routing reads its switch at each navigation (`WebKitRouting.isOn`); off, its pages go back to Chromium.
+      runtime.webKitRouting.settingChanged()
     case .prefer60FPS:
       // The switch (`dew settings high-refresh-rate`) moved "High refresh rate" to Always or Off.
       HighRefreshRateWatch.shared?.setMode(preferences.highRefreshRate)

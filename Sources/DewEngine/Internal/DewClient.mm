@@ -657,11 +657,14 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
     // The pending navigation goes on at its new address, also when it's cancelled here (its abort names that address).
     [b onMainFrameNavigationStarted:url redirect:YES post:post];
   }
+  CefRefPtr<CefPostData> body = request->GetPostData();
   DewNavigationPolicy policy = [b decidePolicyForURL:url
                                         isMainFrame:main
                                         userGesture:user_gesture
                                          isRedirect:is_redirect
-                                         transition:TransitionName(request->GetTransitionType())];
+                                         transition:TransitionName(request->GetTransitionType())
+                                             method:ToNS(request->GetMethod())
+                                            hasBody:body && body->GetElementCount() > 0];
   if (policy != DewNavigationPolicyAllow) {
     return true;
   }
@@ -1280,6 +1283,8 @@ void Client::OnFrameAttached(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> 
     [engine sendUserScriptsToFrame:frame];
     // The High refresh rate of now (patch 0027): a renderer started before the last change has only this.
     [engine sendMainFrameRateToFrame:frame];
+    // And WebKit routing's protected playback watch of now (its EME hooks), over the page's creation-time extra_info.
+    [engine sendProtectedPlaybackWatchToFrame:frame];
   }
   // And whether Dew shows the page: a renderer that came after the browser's creation (another site, a frame of its
   // own) has only this.

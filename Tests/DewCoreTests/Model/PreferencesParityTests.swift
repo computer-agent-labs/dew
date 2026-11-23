@@ -37,6 +37,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(prefs.notificationSetting, .all)
     XCTAssertFalse(prefs.glassBackground)
     XCTAssertTrue(prefs.preferHardwareVideoOnYouTube, "on by default")
+    XCTAssertTrue(prefs.playProtectedVideoWithWebKit, "WebKit routing is on by default")
     XCTAssertTrue(prefs.peekAppletLinks, "Peek is on by default")
     XCTAssertTrue(prefs.peekLockedPageLinks)
     XCTAssertFalse(prefs.allowCommandLineControl, "the dew command line tool is off until turned on")
@@ -58,6 +59,7 @@ final class PreferencesParityTests: XCTestCase {
       .orderedLockedTabList: K.orderedLockedTabList, .showUrlInTitleBar: K.showURLInTitleBar, .prefer60FPS: K.highRefreshRate,
       .enableNudges: K.enableNudges, .onlyColorLoadedTabIcons: K.onlyColorLoadedTabIcons,
       .glassBackground: K.glassBackground, .preferHardwareVideoOnYouTube: K.preferHardwareVideoOnYouTube,
+      .playProtectedVideoWithWebKit: K.playProtectedVideoWithWebKit,
       .peekAppletLinks: K.peekAppletLinks, .peekLockedPageLinks: K.peekLockedPageLinks,
       .allowCommandLineControl: K.allowCommandLineControl, .suggestions: K.suggestions, .shareUsageStats: K.shareUsageStats,
     ]

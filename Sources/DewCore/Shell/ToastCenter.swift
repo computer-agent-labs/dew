@@ -46,6 +46,9 @@ public struct Toast: Identifiable, Sendable {
   /// A quieter second action after `action`, its title alone in the secondary colour ("Stop" after "Try Again"). It
   /// doesn't dismiss the toast: its `perform` decides (the slow page's toast turns into "Stopped loading").
   public var secondaryAction: Action?
+  /// More quiet actions, on a row of their own under `action` and `secondaryAction`, in `secondaryAction`'s look (the
+  /// protected video bar's Try in WebKit). Each dismisses the toast, then runs.
+  public var moreActions: [Action] = []
   /// Download progress 0…1, or `nil` for no progress bar.
   public var progress: Double?
   /// Key caps under the title, after `keysLabel`: a nudge naming its key ("Hit ⌥ N", "Hold fn").
@@ -182,6 +185,13 @@ public final class ToastCenter {
   /// Performs a toast's second action; the toast stays (the action may update or dismiss it).
   public func performSecondaryAction(id: Toast.ID) {
     toasts.first(where: { $0.id == id })?.secondaryAction?.perform()
+  }
+
+  /// Performs one of a toast's `moreActions` (by index): the toast goes, then it runs.
+  public func performMoreAction(id: Toast.ID, index: Int) {
+    guard let actions = toasts.first(where: { $0.id == id })?.moreActions, actions.indices.contains(index) else { return }
+    dismiss(id: id)
+    actions[index].perform()
   }
 
   /// Removes every non-sticky toast (what auto-dismiss does).

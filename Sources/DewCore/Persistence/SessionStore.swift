@@ -488,7 +488,7 @@ public final class SessionStore {
                location: p.location?.storageName, notifications: p.notifications?.storageName, autoPlay: p.autoPlay?.storageName,
                adBlock: p.adBlockSetting.map { $0 == .on ? SiteRecord.on : SiteRecord.off },
                popOuts: p.popOutSetting.map { $0 == .on ? SiteRecord.on : SiteRecord.off },
-               zoomFactor: p.zoomFactor, userAgent: p.userAgent, openIn: p.openInWorkspace?.stringValue)
+               zoomFactor: p.zoomFactor, userAgent: p.userAgent, openIn: p.openInWorkspace?.stringValue, engine: p.engine?.rawValue)
   }
 
   /// A site's settings from its row (the default row's host is nil).
@@ -504,6 +504,7 @@ public final class SessionStore {
     p.zoomFactor = r.zoomFactor
     p.userAgent = r.userAgent
     p.openInWorkspace = PagePreference.OpenInWorkspace(stringValue: r.openIn)
+    p.engine = r.engine.flatMap(PageEngine.init(rawValue:))
     return p
   }
 

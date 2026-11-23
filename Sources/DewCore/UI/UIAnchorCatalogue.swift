@@ -127,6 +127,7 @@ extension UIAnchors {
     "high-refresh-rate": SettingPlace("High refresh rate (120 FPS)", .advanced),
     "hardware-video-on-youtube": SettingPlace("Hardware video on YouTube", .advanced),
     "classic-sidebar": SettingPlace("Classic sidebar", .advanced),
+    "play-protected-video-with-webkit": SettingPlace("Play protected video with WebKit", .advanced),
     "ai": SettingPlace("AI", .dewAgent),
     "translation-language": SettingPlace("Translate into", .dewAgent, shownWhen: "with AI and Reword and translate on"),
     "tidy-instructions": SettingPlace("How Tidy sorts", .dewAgent, shownWhen: "with AI and Tidy pages on"),

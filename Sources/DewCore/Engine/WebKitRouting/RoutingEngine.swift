@@ -1,0 +1,156 @@
+import AppKit
+import Foundation
+
+/// Dew's engine with a second one beside it: Chromium (`primary`, CEF) for every page, and a system
+/// WebKit engine for the pages WebKit routing sends there (`BrowserConfig.engine`, `WebKitRouting`). The WebKit engine
+/// is made on the first WebKit page, never at launch and never warmed: with the feature off, or before its first
+/// page, nothing of WebKit loads. Extensions, content settings and cookie imports stay Chromium's; profile data calls
+/// (clearing browsing data, a site's data, a deleted profile's) reach both engines: WebKit's stores are cleared even when
+/// no WebKit page was made in this run, once a store was ever made (`webKitStoresUsed`).
+@MainActor
+public final class RoutingEngine: BrowserEngine {
+  public let primary: any BrowserEngine
+  private let makeWebKit: @MainActor () -> any BrowserEngine
+  private let defaults: UserDefaults
+  /// The WebKit engine, once made.
+  public private(set) var webKit: (any BrowserEngine)?
+  private var colorScheme: BrowserColorScheme?
+  private var thirdPartyCookiesAllowed: Bool?
+  private var account: String?
+  /// Bumped when the open account's profiles close or another account's open: work begun for one account (the cookie
+  /// port) checks it before writing, so nothing of one account lands in another's store.
+  public private(set) var accountGeneration = 0
+  static let storesUsedKey = "webKitStoresUsed"
+
+  public init(primary: any BrowserEngine, defaults: UserDefaults = .standard, makeWebKit: @escaping @MainActor () -> any BrowserEngine) {
+    self.primary = primary
+    self.defaults = defaults
+    self.makeWebKit = makeWebKit
+  }
+
+  /// A WebKit store was made on this Mac (any run): data clearing must reach WebKit.
+  public var webKitStoresUsed: Bool { defaults.bool(forKey: Self.storesUsedKey) }
+
+  /// The WebKit engine, made now if it isn't yet (the first WebKit page).
+  public func webKitEngine() -> any BrowserEngine {
+    if let webKit { return webKit }
+    let engine = makeWebKit()
+    engine.delegate = primary.delegate
+    if let colorScheme { engine.setColorScheme(colorScheme) }
+    if let thirdPartyCookiesAllowed { engine.setThirdPartyCookiesAllowed(thirdPartyCookiesAllowed) }
+    if let account { engine.openProfiles(ofAccount: account) }
+    webKit = engine
+    defaults.set(true, forKey: Self.storesUsedKey)
+    return engine
+  }
+
+  /// For data calls: the WebKit engine when it has (or ever had) stores; nil costs nothing.
+  private var webKitForData: (any BrowserEngine)? { webKit ?? (webKitStoresUsed ? webKitEngine() : nil) }
+
+  public var delegate: (any BrowserEngineDelegate)? {
+    get { primary.delegate }
+    set {
+      primary.delegate = newValue
+      webKit?.delegate = newValue
+    }
+  }
+  public var extensions: any ExtensionsController { primary.extensions }
+  public var canDiscardPages: Bool { primary.canDiscardPages }
+  public var canKeepPopupsInPage: Bool { primary.canKeepPopupsInPage }
+  public var canReadPageContent: Bool { primary.canReadPageContent }
+  public var versionDescription: String { primary.versionDescription }
+
+  public func createBrowser(_ config: BrowserConfig) -> any BrowserHandle {
+    switch config.engine {
+    case .chromium: return primary.createBrowser(config)
+    case .webkit: return webKitEngine().createBrowser(config)
+    }
+  }
+
+  public func setUserScripts(_ scripts: [UserScript]) { primary.setUserScripts(scripts) }
+
+  public func clearBrowsingData(profile: ProfileKind, since: Date?) async {
+    await primary.clearBrowsingData(profile: profile, since: since)
+    await webKitForData?.clearBrowsingData(profile: profile, since: since)
+  }
+
+  public func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int { await primary.setCookies(cookies, profile: profile) }
+  public func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int { await primary.importCookies(cookies, profile: profile) }
+  public func allCookies(profile: ProfileKind) async -> [CookieRecord] { await primary.allCookies(profile: profile) }
+  /// The WebKit store's cookies of `profile` (Preferences › Websites › Data lists their sites beside Chromium's); none
+  /// when no WebKit store was ever made. `allCookies` stays Chromium's (sync and export read it).
+  public func webKitCookies(profile: ProfileKind) async -> [CookieRecord] { await webKitForData?.allCookies(profile: profile) ?? [] }
+  public func flushCookies(profile: ProfileKind) async { await primary.flushCookies(profile: profile) }
+
+  public func deleteWebsiteData(sites: [String], profile: ProfileKind) async {
+    await primary.deleteWebsiteData(sites: sites, profile: profile)
+    await webKitForData?.deleteWebsiteData(sites: sites, profile: profile)
+  }
+
+  public func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
+    primary.setContentSetting(kind, origin: origin, value: value, profile: profile)
+  }
+  public func clearContentSetting(_ kind: ContentSettingKind, origin: URL, ifCurrently value: ContentSettingValue, profile: ProfileKind) {
+    primary.clearContentSetting(kind, origin: origin, ifCurrently: value, profile: profile)
+  }
+  public func reconcileContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
+    primary.reconcileContentSetting(kind, origin: origin, value: value, profile: profile)
+  }
+  public func contentSetting(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> ContentSettingValue {
+    primary.contentSetting(kind, origin: origin, profile: profile)
+  }
+  public func contentSettingIsAllowedOnce(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> Bool {
+    primary.contentSettingIsAllowedOnce(kind, origin: origin, profile: profile)
+  }
+
+  public func deleteProfileData(_ profile: ProfileKind) async {
+    await primary.deleteProfileData(profile)
+    await webKitForData?.deleteProfileData(profile)
+  }
+
+  public func setThirdPartyCookiesAllowed(_ allowed: Bool) {
+    thirdPartyCookiesAllowed = allowed
+    primary.setThirdPartyCookiesAllowed(allowed)
+    webKit?.setThirdPartyCookiesAllowed(allowed)
+  }
+
+  public func setColorScheme(_ scheme: BrowserColorScheme) {
+    colorScheme = scheme
+    primary.setColorScheme(scheme)
+    webKit?.setColorScheme(scheme)
+  }
+
+  public func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) {
+    primary.setDefaultContentSetting(kind, value: value)
+  }
+  public func setProtectedPlaybackWatch(_ on: Bool) { primary.setProtectedPlaybackWatch(on) }
+  public func setPictureInPictureCorners(radius: CGFloat, continuous: Bool) { primary.setPictureInPictureCorners(radius: radius, continuous: continuous) }
+  public func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow) { primary.setPageWindowMovesHeld(held, in: window) }
+
+  public func closeAccountProfiles() async {
+    accountGeneration &+= 1
+    await primary.closeAccountProfiles()
+    await webKit?.closeAccountProfiles()
+  }
+
+  public func openProfiles(ofAccount account: String) {
+    self.account = account
+    accountGeneration &+= 1
+    primary.openProfiles(ofAccount: account)
+    webKit?.openProfiles(ofAccount: account)
+  }
+
+  public func shutdown() async {
+    await webKit?.shutdown()
+    await primary.shutdown()
+  }
+}
+
+public extension BrowserEngine {
+  /// The engine that makes WebKit pages, if this one routes (`RoutingEngine`), under an account's scope or not.
+  var routing: RoutingEngine? {
+    var engine: any BrowserEngine = self
+    while let scoped = engine as? AccountScopedEngine { engine = scoped.wrapped }
+    return engine as? RoutingEngine
+  }
+}

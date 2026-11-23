@@ -201,6 +201,8 @@ public struct SiteRecord: Codable, Sendable, Equatable, FetchableRecord, Persist
   public var zoomFactor: Double?
   public var userAgent: String?
   public var openIn: String?
+  /// "chromium" / "webkit" (`PageEngine`): the engine the person chose for the site. Not synced.
+  public var engine: String? = nil
 }
 
 extension SiteRecord {

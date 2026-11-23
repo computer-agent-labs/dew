@@ -47,6 +47,10 @@ public final class TabLiveState {
   /// Bumped whenever the tab gets a new browser (`TabRuntime.attach`): a page recreated in the same run-loop turn (crash
   /// reload, profile change) makes its host views embed the new browser's view.
   public var browserGeneration = 0
+  /// The engine the page's document runs in (`WebKitRouting`): the page menu offers the other one.
+  public var pageEngine: PageEngine = .chromium
+  /// WebKit routing's bar: protected video can't play in Dew (`ProtectedVideoBar`); nil when none shows.
+  public var protectedVideoBar: ProtectedVideoBar?
   public var loadState: LoadState = .notLoaded { didSet { if oldValue != loadState { updateLoadDisplay() } } }
   /// When the page's main content came in (`BrowserState.mainContentLoadedAt`: its document reached DOMContentLoaded);
   /// nil until then. Dew Agent reads a page once it's in (`DewAgentPageReadiness`); `loadState` is unchanged by it.

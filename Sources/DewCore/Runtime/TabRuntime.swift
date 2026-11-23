@@ -145,6 +145,16 @@ public final class TabRuntime {
   /// page got a trusted `input`): what's typed is lost if the page is freed. For the browser's lifetime (Back can bring a
   /// draft back from the back/forward cache). Narrower than `editableTabs` (pages focus their own fields as they load).
   private var typedTabs: Set<UUID> = []
+  /// Popups and Peeks the person typed into (as `typedTabs`): WebKit routing turned off leaves them open.
+  private(set) var typedPopups: Set<BrowserID> = []
+  /// Popups and Peeks whose committed document a form post (or another request with a body) reached: kept as a page, it
+  /// isn't loaded again by itself (WebKit routing's `pageAdopted`). `pendingPosts` is the navigation under way's: only
+  /// its commit changes the document's (a GET that fails leaves the post's document as it was).
+  private(set) var postedPopups: Set<BrowserID> = []
+  private(set) var pendingPosts: [BrowserID: Bool] = [:]
+  /// Popups' and Peeks' sign-in or payment chains (`EngineSwitchLock`, as a tab's page has in WebKit routing): WebKit
+  /// routing turned off leaves a popup holding one open; kept as a page, the lock comes with it.
+  private(set) var popupLocks: [BrowserID: EngineSwitchLock] = [:]
   private var activeDownloads: [Int: any DownloadItem] = [:]
   /// Popup browsers (modal) keyed by browser id → source tab id.
   private var popups: [BrowserID: UUID] = [:]
@@ -238,6 +248,10 @@ public final class TabRuntime {
     engine.delegate = delegateProxy
     installLinkContextMenu()
     installImageContextMenu()
+    installWebKitRoutingMenu()
+    // Chromium's pages watch protected playback only with WebKit routing on in this account: set both ways, since the
+    // engine an account switch reuses keeps the last account's flag.
+    engine.setProtectedPlaybackWatch(preferences.playProtectedVideoWithWebKit && engine.routing != nil)
   }
 
   // MARK: Lookup
@@ -298,8 +312,10 @@ public final class TabRuntime {
       return b
     }
     guard let url = tab.url, !tab.isNativePage else { return nil }
+    // WebKit routing (off: Chromium, nothing asked): a page on the DRM list opens in a WebKit page.
+    let pageEngine = webKitRouting.isOn ? webKitRouting.initialEngine(for: tab, url: url) : .chromium
     let config = BrowserConfig(initialURL: nil, profile: expectedProfile(for: tab), backgroundColor: RGBA(r: 1, g: 1, b: 1),
-                               startsHidden: startsHidden)
+                               startsHidden: startsHidden, engine: pageEngine)
     let handle = engine.createBrowser(config)
     // A private page's own off-the-record profile starts with the site settings changed on private pages, before it loads.
     if handle.profile.isIncognito {
@@ -308,7 +324,10 @@ public final class TabRuntime {
     attach(handle, to: tab)
     tab.liveState.loadState = .loading(0)
     applySiteZoom(to: handle, url: url, isPrivate: isPrivate(tab))
-    if let userAgent = userAgent(for: url, isPrivate: isPrivate(tab)) {
+    if pageEngine == .webkit {
+      // A WebKit page's user agent is Safari's shape, whatever "Load page as" says; the sign-in carry-over first.
+      webKitRouting.willLoad(handle, in: tab, url: url)
+    } else if let userAgent = userAgent(for: url, isPrivate: isPrivate(tab)) {
       // "Load page as": the first request already carries the site's user agent.
       appliedUserAgents[tab.id] = userAgent
       handle.setUserAgentOverride(userAgent) { [weak handle] in handle?.load(url) }
@@ -329,6 +348,7 @@ public final class TabRuntime {
     if tab.lastAccessed == nil { openedAt[tab.id] = Date() }
     tab.liveState.hasBrowser = true
     tab.liveState.browserGeneration &+= 1
+    tab.liveState.pageEngine = handle.pageEngine
     apply(handle.state, to: tab, changed: .all)
   }
 
@@ -391,7 +411,14 @@ public final class TabRuntime {
   /// shows the next page, not before it.
   public func unload(_ tab: BrowserTab, afterCommit: Bool = false) {
     comebacks.unloaded(tab)
+    retiringFocus.remove(tab.id)
+    finishEngineSwitch(of: tab)
+    crossEngineBack[tab.id] = nil
+    // A tab that switched: its serial moves on (it only ever grows), so a late answer for a switch before the unload
+    // matches neither the page made again nor a switch after it. A tab that never switched has none and gets none.
+    if let serial = engineSwitchSerials[tab.id] { engineSwitchSerials[tab.id] = serial &+ 1 }
     guard let handle = browsers.removeValue(forKey: tab.id) else { return }
+    if webKitRouting.isOn || handle.pageEngine == .webkit { webKitRouting.forget(tab, browser: handle) }
     let wasVisible = visibleTabIDs.contains(tab.id), wasInPictureInPicture = tab.liveState.isInPictureInPicture
     editableTabs.remove(tab.id)
     typedTabs.remove(tab.id)
@@ -520,7 +547,7 @@ public final class TabRuntime {
   /// whether the page should go (`SuspensionPolicy` does).
   @discardableResult
   public func discard(_ tab: BrowserTab) -> Bool {
-    guard keepsHistoryWhenFreeing, let handle = browsers[tab.id], !visibleTabIDs.contains(tab.id) else { return false }
+    guard keepsHistoryWhenFreeing, let handle = browsers[tab.id], handle.capabilities.canDiscard, !visibleTabIDs.contains(tab.id) else { return false }
     if tab.liveState.isDiscarded { return true }
     // A navigation in flight would be cut off (content reloads only the entry it was on). A crashed page has no renderer
     // to free and is reloaded when shown (`renderProcessTerminated`): recovered, never also discarded.
@@ -689,6 +716,12 @@ public final class TabRuntime {
   public func goBack(_ tab: BrowserTab) {
     crashReloads[tab.id] = nil
     if let b = browsers[tab.id], b.state.canGoBack { b.goBack(); return }
+    // The page an engine switch left (WebKit routing): Back goes to it, in the engine routing gives it now (Chromium
+    // with the switch off).
+    if let b = browsers[tab.id], let back = crossEngineBack.removeValue(forKey: tab.id) {
+      switchEngine(tab, to: webKitRouting.backEngine(for: tab, url: back.url, was: back.engine, browser: b), url: back.url, recordsBack: false)
+      return
+    }
     // "Back" on a tab opened from another tab closes it and returns to the opener.
     if let opener = tab.liveState.opener, opener.workspace != nil {
       actions.removeTab(tab, userInitiated: false, canUndo: true)
@@ -716,7 +749,9 @@ public final class TabRuntime {
     tab.liveState.slowPageStopped(pendingURL: browsers[tab.id]?.state.pendingNavigationURL)  // "Stopped loading <host>"
     browsers[tab.id]?.stopLoading()
   }
-  public func canGoBack(_ tab: BrowserTab) -> Bool { tab.liveState.canGoBack || (tab.liveState.opener?.workspace != nil) }
+  public func canGoBack(_ tab: BrowserTab) -> Bool {
+    tab.liveState.canGoBack || crossEngineBack[tab.id] != nil || (tab.liveState.opener?.workspace != nil)
+  }
 
   // MARK: The error card's retries (`ErrorAutoRetry`)
 
@@ -778,6 +813,10 @@ public final class TabRuntime {
     let id = registeredID(of: popup)
     forgetPeek(id, browser: popup)
     unparentedPopups.remove(id)
+    typedPopups.remove(id)
+    postedPopups.remove(id)
+    pendingPosts[id] = nil
+    popupLocks[id] = nil
     guard let sourceID = popups.removeValue(forKey: id) else { return }
     popupHandles[id] = nil
     findTab(sourceID)?.liveState.forgetPopup(id)
@@ -797,6 +836,9 @@ public final class TabRuntime {
     let id = registeredID(of: popup)
     forgetPeek(id, browser: popup)
     unparentedPopups.remove(id)
+    let typed = typedPopups.remove(id) != nil, posted = postedPopups.remove(id) != nil
+    let pendingPost = pendingPosts.removeValue(forKey: id)
+    let lock = popupLocks.removeValue(forKey: id) ?? EngineSwitchLock()
     guard let sourceID = popups.removeValue(forKey: id) else { return nil }
     popupHandles[id] = nil
     let source = findTab(sourceID)
@@ -815,6 +857,8 @@ public final class TabRuntime {
       return nil
     }
     adopt(popup, for: tab)
+    // What its document holds comes with it (WebKit routing's funnel, and turning routing off, keep such a page).
+    if webKitRouting.isOn || popup.pageEngine == .webkit { webKitRouting.pageAdopted(tab, edited: typed, replayable: !posted, pendingReplayable: !(pendingPost ?? posted), lock: lock) }
     if inSide { didOpenPage(tab, from: source, foreground: true) }
     return tab
   }
@@ -1394,6 +1438,175 @@ public final class TabRuntime {
     return .cancel
   }
 
+  // MARK: WebKit routing (`WebKitRouting`)
+
+  /// WebKit routing: on with Settings › Advanced › Experimental "Play protected video with WebKit" and an engine that
+  /// makes WebKit pages (`RoutingEngine`); off, only its `isOn` is asked.
+  public private(set) lazy var webKitRouting = WebKitRouting(runtime: self, defaults: preferences.store)
+
+  /// Pages kept on screen while the page that replaces them in the other engine loads (`switchEngine`): until its first
+  /// document commits, at most `engineSwitchCoverLimit`.
+  private var retiringBrowsers: [UUID: any BrowserHandle] = [:]
+  /// What shows the page an engine switch left, over it: it takes no mouse, keys or accessibility for it or for the new
+  /// page under it. And the tabs whose old page held the keyboard: the new page gets it when it shows.
+  private var retiringCovers: [UUID: EngineSwitchCover] = [:]
+  private var retiringFocus: Set<UUID> = []
+  static let engineSwitchCoverLimit: Duration = .seconds(3)
+  /// Per tab, the one Back entry an engine switch leaves (one cross-engine Back entry): the page
+  /// it left (its address and engine), or, for the same page loaded again in the other engine, the one before it. Back
+  /// asks routing for its engine then (`WebKitRouting.backEngine`).
+  private var crossEngineBack: [UUID: (url: URL, engine: PageEngine)] = [:]
+  /// Per tab that switched engine, its switches and unloads since its first switch: a late history answer is only for
+  /// the switch that asked. Never reset, only increased.
+  private(set) var engineSwitchSerials: [UUID: Int] = [:]
+
+  /// The view to show for `tab`: the page it's leaving while its replacement in the other engine loads, else its page's
+  /// (a WebKit replacement holds the page it's leaving itself, `switchEngine`).
+  public func shownView(for tab: BrowserTab) -> NSView? {
+    guard let cover = retiringCovers[tab.id], cover.superview !== browsers[tab.id]?.view else { return browsers[tab.id]?.view }
+    return cover
+  }
+
+  /// Loads `url` in `tab` again in the other engine: a new page in the tab's profile, made with the old page's colour
+  /// behind it. The old page stays on screen (muted, stopped, no longer the tab's) until the new one's first document
+  /// draws (`finishEngineSwitch`), so the switch shows no blank frame. Back returns to the page it left
+  /// (`crossEngineBack`; `recordsBack` false: this switch is that Back).
+  public func switchEngine(_ tab: BrowserTab, to pageEngine: PageEngine, url: URL, recordsBack: Bool = true) {
+    guard let old = browsers[tab.id] else { return }
+    guard old.pageEngine != pageEngine else { old.load(url); return }
+    // A switch still showing the page before: that page's keyboard goes to this switch's new page.
+    let focusCarried = retiringFocus.remove(tab.id) != nil
+    finishEngineSwitch(of: tab)
+    engineSwitchSerials[tab.id, default: 0] &+= 1
+    if recordsBack { recordCrossEngineBack(of: tab, leaving: old, for: url) }
+    let wasVisible = visibleTabIDs.contains(tab.id)
+    let background = old.state.pageBackgroundColor ?? old.state.themeColor ?? RGBA(r: 1, g: 1, b: 1)
+    let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: old.profile, backgroundColor: background,
+                                                    startsHidden: !wasVisible, engine: pageEngine))
+    browsers.removeValue(forKey: tab.id)
+    tabIDByBrowser = tabIDByBrowser.filter { $0.value != tab.id }
+    old.delegate = nil
+    old.setAudioMuted(true)
+    old.stopLoading()
+    if tab.liveState.isInPictureInPicture { old.exitPictureInPicture() }
+    retiringBrowsers[tab.id] = old
+    // The old page stays to look at only: under a cover that takes every click, scroll and accessibility query, and
+    // without the keyboard (the new page gets it when it shows, if the old one had it).
+    old.setIgnoresMouseMoves(true)
+    if focusCarried || Self.holdsFocus(old.view) {
+      retiringFocus.insert(tab.id)
+      old.view.window?.makeFirstResponder(nil)
+    }
+    let cover = EngineSwitchCover(frame: old.view.frame)
+    old.view.superview?.addSubview(cover, positioned: .above, relativeTo: old.view)
+    old.view.frame = cover.bounds
+    old.view.autoresizingMask = [.width, .height]
+    cover.addSubview(old.view)
+    retiringCovers[tab.id] = cover
+    editableTabs.remove(tab.id)
+    typedTabs.remove(tab.id)
+    appliedUserAgents[tab.id] = nil
+    errorRetry.forget(tab.id)
+    forgetTrouble(of: tab.id)
+    host?.pageQuestionsEnded(of: tab)
+    onBrowserGone?(tab.id)
+    tab.liveState.protectedVideoBar = nil
+    attach(handle, to: tab)
+    // A WebKit page draws, and runs the animation frames its paint check waits for, only in a window: it goes on screen
+    // at once, with the page it replaces on top of it (inside its view) until it drew. It takes no input until it shows
+    // (`WebKitBrowserHandle`); a Chromium page isn't on screen until then.
+    if pageEngine == .webkit {
+      cover.frame = handle.view.bounds
+      cover.autoresizingMask = [.width, .height]
+      handle.view.addSubview(cover)
+    }
+    if wasVisible { handle.setVisible(true) }
+    tab.liveState.loadState = .loading(0)
+    applySiteZoom(to: handle, url: url, isPrivate: isPrivate(tab))
+    log.info("engine switch: \(old.pageEngine.rawValue, privacy: .public) → \(pageEngine.rawValue, privacy: .public)")
+    let generation = tab.liveState.browserGeneration
+    Task { @MainActor [weak self, weak tab] in
+      try? await Task.sleep(for: Self.engineSwitchCoverLimit)
+      guard let self, let tab, tab.liveState.browserGeneration == generation else { return }
+      self.finishEngineSwitch(of: tab)
+    }
+    if pageEngine == .webkit {
+      webKitRouting.willLoad(handle, in: tab, url: url, source: old)
+    } else if let userAgent = userAgent(for: url, isPrivate: isPrivate(tab)) {
+      appliedUserAgents[tab.id] = userAgent
+      handle.setUserAgentOverride(userAgent) { [weak handle] in handle?.load(url) }
+    } else {
+      handle.load(url)
+    }
+  }
+
+  /// Back after a switch from `old` to `url`: the page `old` showed, else (the same page in the other engine) the entry
+  /// before it in `old`, else what an earlier switch left.
+  private func recordCrossEngineBack(of tab: BrowserTab, leaving old: any BrowserHandle, for url: URL) {
+    if let shown = old.state.url, EngineRouter.isWeb(shown), shown != url {
+      crossEngineBack[tab.id] = (shown, old.pageEngine)
+      return
+    }
+    guard old.state.canGoBack else { return }
+    let serial = engineSwitchSerials[tab.id], engine = old.pageEngine
+    Task { @MainActor [weak self, weak tab] in
+      guard let back = await old.navigationHistory().last(where: { $0.offset == -1 })?.url, let self, let tab,
+            self.browsers[tab.id] != nil, self.engineSwitchSerials[tab.id] == serial, EngineRouter.isWeb(back) else { return }
+      self.crossEngineBack[tab.id] = (back, engine)
+      tab.liveState.canGoBack = true
+    }
+  }
+
+  /// `a` and `b` are the same page, the fragment aside.
+  static func samePage(_ a: URL, _ b: URL?) -> Bool {
+    guard let b else { return false }
+    return ComebackPicture.withoutFragment(a) == ComebackPicture.withoutFragment(b)
+  }
+
+  /// WebKit routing turned off: its pop-ups and Peeks (pages no tab holds) close, their cards too; one typed into,
+  /// signing in, in a sign-in or payment chain (`popupLocks`), or on (or going to) a form post's document stays as it is (a popup keeps its opener's engine for its life; it has no bar of its own).
+  func closeWebKitPopups() {
+    for (id, popup) in popupHandles where popup.pageEngine == .webkit {
+      if typedPopups.contains(id) || signInTrails[id]?.signingIn == true || postedPopups.contains(id) || pendingPosts[id] == true
+        || popupLocks[id]?.isHeld == true { continue }
+      closePopup(popup)
+      host?.popupDidClose(popup)
+    }
+  }
+
+  /// The page an engine switch left goes: its view leaves the screen and it closes; the pane shows the new page, with
+  /// the keyboard if the old page had it.
+  func finishEngineSwitch(of tab: BrowserTab) {
+    guard let old = retiringBrowsers.removeValue(forKey: tab.id) else { return }
+    retiringCovers.removeValue(forKey: tab.id)?.removeFromSuperview()
+    old.view.removeFromSuperview()
+    webKitRouting.browserClosed(old)  // its delegate went at the switch: no close reaches routing by itself
+    old.close(force: true)
+    tab.liveState.browserGeneration &+= 1
+    if retiringFocus.remove(tab.id) != nil, let handle = browsers[tab.id] { focusWhenShown(handle) }
+  }
+
+  /// `view` or a view in it has the keyboard.
+  static func holdsFocus(_ view: NSView) -> Bool {
+    guard let responder = view.window?.firstResponder as? NSView else { return false }
+    return responder === view || responder.isDescendant(of: view)
+  }
+
+  /// The page gets the keyboard once it's in a window (the pane attaches a Chromium page on its next update), unless
+  /// something else took it meanwhile. An automatic ask: a page not shown yet takes it at its reveal only if nobody
+  /// moved the keyboard since (`focusContent(unlessMovedFrom:)`).
+  private func focusWhenShown(_ handle: any BrowserHandle, tries: Int = 10) {
+    if let window = handle.view.window {
+      if window.firstResponder == nil || window.firstResponder === window { handle.focusContent(unlessMovedFrom: window.firstResponder) }
+      return
+    }
+    guard tries > 0 else { return }
+    DispatchQueue.main.async { [weak self, weak handle] in
+      guard let self, let handle, self.browsers.values.contains(where: { $0 === handle }) else { return }
+      self.focusWhenShown(handle, tries: tries - 1)
+    }
+  }
+
   // MARK: Media session
 
   /// The page's media session as the engine reports it (nil: none), with when it started playing and since when it's
@@ -1499,7 +1712,7 @@ public final class TabRuntime {
       if !live.loadState.isLoading { live.miniWindowClickedURL = nil }
     }
     if changed.contains(.navigation) {
-      live.canGoBack = state.canGoBack
+      live.canGoBack = state.canGoBack || crossEngineBack[tab.id] != nil
       live.canGoForward = state.canGoForward
     }
     if changed.contains(.content) {
@@ -1784,6 +1997,7 @@ public final class TabRuntime {
   }
 
   fileprivate func didOpenChild(_ browser: any BrowserHandle, child: any BrowserHandle, disposition: OpenDisposition, features: PopupFeatures) {
+    if webKitRouting.isOn || browser.pageEngine == .webkit { webKitRouting.noteChild(child) }
     lastActivatedHandle = nil
     let source = tab(for: browser) ?? popupSource(of: browser)
     let url = child.state.url ?? URL(string: "about:blank")!
@@ -1920,6 +2134,7 @@ public final class TabRuntime {
 
   fileprivate func didClose(_ browser: any BrowserHandle) {
     lastActivatedHandle = nil
+    webKitRouting.browserClosed(browser)
     pendingSubpages[ObjectIdentifier(browser as AnyObject)] = nil
     let registered = registeredID(of: browser)
     signInTrails[registered] = nil
@@ -1928,6 +2143,10 @@ public final class TabRuntime {
     leavingPages.remove(registered)
     peeks.remove(registered)
     unparentedPopups.remove(registered)
+    typedPopups.remove(registered)
+    postedPopups.remove(registered)
+    pendingPosts[registered] = nil
+    popupLocks[registered] = nil
     authorizationOpens.remove(registered)
     signInLinkPopups.remove(registered)
     openingPeeks.remove(registered)
@@ -2214,13 +2433,16 @@ public final class TabRuntime {
   }
 
   fileprivate func decidePolicy(_ browser: any BrowserHandle, _ request: NavigationRequest) -> NavigationPolicy {
+    let scheme = request.url.scheme?.lowercased() ?? ""
+    // `sigmaos://` in a frame is never followed (a hidden iframe must neither sign in nor launch SigmaOS through
+    // the system); the email's own page is caught as a main-frame navigation below, before its iframe exists.
     // A Dew Agent step in a chat holding the person's data: its page (or a page it opened) can't go to a site the step wasn't
     // allowed, and a frame can't be redirected to one (`DewExtras.agentWatchesNavigation`).
     if let extras = DewExtras.core, extras.agentWatchesNavigation, request.isMainFrame || request.isRedirect, let tab = tab(for: browser),
        !extras.agentAllowsNavigation(tab.id, opener: tab.liveState.opener?.id, to: request.url) {
       return .cancel
     }
-    guard request.isMainFrame else { return BrowserTab.isInternal(request.url) ? .cancel : .allow }
+    guard request.isMainFrame else { return scheme == "sigmaos" || BrowserTab.isInternal(request.url) ? .cancel : .allow }
     // Dew sign-in links opened as a page are the app's (it asks before using one).
     if let navigationInterceptor, navigationInterceptor(request.url, tab(for: browser)?.id) { return .cancel }
     // Dew's own pages (`dew://`, or SigmaOS's `sigma://` for them) are drawn natively: never loaded. A link to a New
@@ -2235,7 +2457,48 @@ public final class TabRuntime {
       showInPeek(request.url, over: source)
       return .handledByApp
     }
-    let policy = userAgentPolicy(browser, request)
+    // A popup's or Peek's document reached by a form post (no tab's page notes it): kept with it if it becomes a page.
+    // Routing off, a Chromium one is left alone (as a tab's page: off is no routing work).
+    if webKitRouting.isOn || browser.pageEngine == .webkit, tab(for: browser) == nil, popups[registeredID(of: browser)] != nil {
+      let id = registeredID(of: browser)
+      pendingPosts[id] = !EngineRouter.isReplayable(isMainFrame: true, method: request.method, hasBody: request.hasBody)
+      popupLocks[id, default: EngineSwitchLock()].navigationStarts(to: request.url, method: request.method, hasBody: request.hasBody,
+                                                                   isRedirect: request.isRedirect)
+    }
+    // WebKit routing, after every guard: the page loads in the other engine instead, cancelled here before its request.
+    if webKitRouting.isOn, let page = tab(for: browser) {
+      if let target = webKitRouting.switchTarget(for: request, in: page, browser: browser) {
+        // On the next turn, unless the page started another navigation meanwhile or isn't the tab's any more.
+        let url = request.url, serial = webKitRouting.navigationSerial(of: page)
+        DispatchQueue.main.async { [weak self, weak browser] in
+          guard let self, let browser, self.browsers[page.id] === browser, self.webKitRouting.isOn,
+                self.webKitRouting.navigationSerial(of: page) == serial else { return }
+          self.switchEngine(page, to: target, url: url)
+        }
+        return .handledByApp
+      }
+      // A WebKit page entering another listed service: its sign-in carry-over first, then it loads.
+      if webKitRouting.portsFirst(for: request, in: page, browser: browser) { return .handledByApp }
+    } else if browser.pageEngine == .webkit, let page = tab(for: browser) {
+      // Off, a WebKit page kept for what a reload would lose (`WebKitRouting.settingChanged`): its next page is
+      // Chromium's (a link within the same page, `#fragment`, isn't a next page: what's typed stays; a reload, even of
+      // an address with a fragment, or a link to its own address without one is).
+      // A sign-in or payment under way stays where it began (`EngineSwitchLock`), as with the switch on.
+      let (serial, locked) = webKitRouting.navigationStartsWhileOff(request, in: page)
+      if !locked, !request.isRedirect, EngineRouter.isWeb(request.url),
+         EngineRouter.isReplayable(isMainFrame: true, method: request.method, hasBody: request.hasBody),
+         !(request.transition != "reload" && request.url.fragment != nil && Self.samePage(request.url, browser.state.url)) {
+        let url = request.url
+        DispatchQueue.main.async { [weak self, weak browser] in
+          guard let self, let browser, self.browsers[page.id] === browser, !self.webKitRouting.isOn,
+                self.webKitRouting.navigationSerial(of: page) == serial else { return }
+          self.switchEngine(page, to: .chromium, url: url)
+        }
+        return .handledByApp
+      }
+    }
+    // A WebKit page's user agent is Safari's shape: "Load page as" doesn't change it.
+    let policy = browser.pageEngine == .webkit ? .allow : userAgentPolicy(browser, request)
     if policy == .allow { signInPageNavigated(browser, request) }
     // Allowed, or cancelled only to load it again with the site's "Load page as" (no user gesture then).
     if request.userGesture, !request.isRedirect, let source = tab(for: browser), source.liveState.miniWindowID != nil {
@@ -2609,11 +2872,31 @@ public final class TabRuntime {
   final class DelegateProxy: BrowserHandleDelegate, BrowserEngineDelegate {
     weak var runtime: TabRuntime?
 
-    func browserDidUpdateState(_ browser: any BrowserHandle, changed: BrowserState.Fields) { runtime?.stateChanged(browser, changed) }
+    func browserDidUpdateState(_ browser: any BrowserHandle, changed: BrowserState.Fields) {
+      runtime?.stateChanged(browser, changed)
+      // A WebKit page that replaced another drew its first document: the old one goes.
+      if changed.contains(.content), browser.pageEngine == .webkit, !browser.state.awaitsFirstDraw, browser.state.documentURL != nil,
+         let runtime, let tab = runtime.tab(for: browser) {
+        runtime.finishEngineSwitch(of: tab)
+      }
+      // The sign-in lock ends once its chain lands on an ordinary page that finished loading.
+      if changed.contains(.loading), let runtime, runtime.webKitRouting.isOn || browser.pageEngine == .webkit, !browser.state.isLoading,
+         browser.state.lastError == nil {
+        if let tab = runtime.tab(for: browser) {
+          runtime.webKitRouting.loadFinished(tab, url: browser.state.url)
+        } else {
+          runtime.popupLocks[runtime.registeredID(of: browser)]?.loadFinished(at: browser.state.url)
+        }
+      }
+    }
     func browserDidStartMainDocument(_ browser: any BrowserHandle) {
       let id = runtime?.registeredID(of: browser) ?? browser.id
       runtime?.launcherPages.remove(id)
       runtime?.leavingPages.remove(id)
+      // A popup's or Peek's document: how it was reached is now its own.
+      if let posted = runtime?.pendingPosts.removeValue(forKey: id) {
+        if posted { runtime?.postedPopups.insert(id) } else { runtime?.postedPopups.remove(id) }
+      }
       guard let runtime, let tab = runtime.tab(for: browser) else { return }
       tab.liveState.documentGeneration &+= 1
       runtime.host?.pageQuestionsEnded(of: tab)  // the last document's: Chromium dropped them (its card's Allow did nothing)
@@ -2621,6 +2904,9 @@ public final class TabRuntime {
       if tab.liveState.mediaSession == nil { tab.liveState.mediaPausedAt = nil }  // kept for the ✕ only
       runtime.holdToolbar(of: tab)
       runtime.mainDocumentStarted(in: tab, url: browser.state.documentURL)
+      // The page an engine switch left stays on screen until the new one drew (a WebKit page: `awaitsFirstDraw`).
+      if !browser.state.awaitsFirstDraw { runtime.finishEngineSwitch(of: tab) }
+      if runtime.webKitRouting.isOn || browser.pageEngine == .webkit { runtime.webKitRouting.documentCommitted(tab, browser: browser) }
       runtime.onDocumentLoadStarted?(tab.id)
     }
     func browserDidCancelMainFrameNavigation(_ browser: any BrowserHandle) {
@@ -2645,6 +2931,11 @@ public final class TabRuntime {
     func browserDidClose(_ browser: any BrowserHandle) { runtime?.didClose(browser) }
     func browser(_ browser: any BrowserHandle, didReceiveScriptMessage name: String, body: String, origin: URL?, isMainFrame: Bool) {
       guard let runtime, let tab = runtime.tab(for: browser) else { return }
+      // The engines' own media watchers (never a page's: both engines drop a page's message of that name).
+      if name == ProtectedPlaybackReport.messageName {
+        runtime.webKitRouting.playbackReport(body, origin: origin, isMainFrame: isMainFrame, browser: browser, tab: tab)
+        return
+      }
       runtime.onScriptMessage?(name, body, origin, isMainFrame, tab.id)
     }
     func browser(_ browser: any BrowserHandle, requestsPermission request: any PermissionRequest) {
@@ -2701,11 +2992,22 @@ public final class TabRuntime {
     }
     func browser(_ browser: any BrowserHandle, didChangeFocus focused: Bool) { runtime?.focusChanged(browser, focused) }
     func browserUserDidEdit(_ browser: any BrowserHandle) {
-      guard let runtime, let tab = runtime.tab(for: browser) else { return }
+      guard let runtime else { return }
+      guard let tab = runtime.tab(for: browser) else {
+        let id = runtime.registeredID(of: browser)
+        if runtime.popups[id] != nil, runtime.webKitRouting.isOn || browser.pageEngine == .webkit { runtime.typedPopups.insert(id) }
+        return
+      }
       runtime.typedTabs.insert(tab.id)
+      // The funnel's unsaved-input check is the committed document's (WebKit's watcher tells each document's first edit).
+      if runtime.webKitRouting.isOn || browser.pageEngine == .webkit { runtime.webKitRouting.noteEdit(tab) }
     }
     func browser(_ browser: any BrowserHandle, contextMenuActionsFor context: ContextMenuContext) -> [ContextMenuAction] {
       guard let runtime else { return [] }
+      // A WebKit page's menu is WebKit's: only WebKit routing's items join it (the others reach into Chromium's page).
+      if browser.pageEngine == .webkit, let tab = runtime.tab(for: browser) {
+        return runtime.contextMenuActions(for: tab, context: context, keys: [TabRuntime.webKitRoutingMenuKey])
+      }
       if let tab = runtime.tab(for: browser) { return runtime.contextMenuActions(for: tab, context: context) }
       // A Peek's or a pop-up's page: Chrome's "Open link in new tab" is left out there too, so these are its only ways.
       guard let source = runtime.popupSource(of: browser) else { return [] }
@@ -2909,4 +3211,33 @@ private final class OtherAppRequest: ExternalProtocolRequest {
     asked.respond(open: false, remember: false)
     answered(open, remember)
   }
+}
+
+/// Over the page an engine switch left (`TabRuntime.switchEngine`), holding it: it shows it and nothing more. Every
+/// click, scroll and right-click inside stops here (not the old page, not the new one under it), it never takes the
+/// keyboard, and accessibility sees nothing in it.
+final class EngineSwitchCover: NSView {
+  override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+  override var acceptsFirstResponder: Bool { false }
+  // Pointer action: none — the engine switch's cover swallows it
+  override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — the engine switch's cover swallows it
+  override func mouseUp(with event: NSEvent) {}
+  // Pointer action: none — the engine switch's cover swallows it
+  override func mouseDragged(with event: NSEvent) {}
+  // Pointer action: none — the engine switch's cover swallows it
+  override func rightMouseDown(with event: NSEvent) {}
+  // Pointer action: none — the engine switch's cover swallows it
+  override func rightMouseUp(with event: NSEvent) {}
+  // Pointer action: none — the engine switch's cover swallows it
+  override func otherMouseDown(with event: NSEvent) {}
+  // Pointer action: none — the engine switch's cover swallows it
+  override func otherMouseUp(with event: NSEvent) {}
+  // Pointer action: none — the engine switch's cover swallows it
+  override func scrollWheel(with event: NSEvent) {}
+  // Pointer action: none — the engine switch's cover swallows it
+  override func menu(for event: NSEvent) -> NSMenu? { nil }
+  override func isAccessibilityElement() -> Bool { false }
+  override func accessibilityChildren() -> [Any]? { [] }
+  override func accessibilityHitTest(_ point: NSPoint) -> Any? { nil }
 }

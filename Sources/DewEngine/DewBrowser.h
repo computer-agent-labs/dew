@@ -119,6 +119,10 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL underBarShowsTop;
 /// `pageBackgroundColor` is the default canvas: the page sets no background of its own.
 @property(nonatomic, readonly) BOOL pageBackgroundIsDefault;
+/// The request the delegate's `decidePolicyForURL:` is asked about: its method, uppercase ("GET", "POST", "HEAD"…),
+/// and whether it has a body. Valid during that call.
+@property(nonatomic, readonly, copy) NSString* policyMethod;
+@property(nonatomic, readonly) BOOL policyHasBody;
 /// The accepted top capture saw only the window's default background while the page was loading.
 @property(nonatomic, readonly) BOOL topEdgeIsProvisional;
 /// The page's background colour (body / root, else the default canvas colour).

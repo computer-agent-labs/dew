@@ -249,6 +249,10 @@ NS_SWIFT_UI_ACTOR
 // MARK: Profile-wide settings (applied to every profile, now and when one is created)
 /// Chrome's "Block third-party cookies" (`profile.cookie_controls_mode`); NO blocks them.
 - (void)setThirdPartyCookiesAllowed:(BOOL)allowed;
+/// WebKit routing's protected playback watch: the renderer's media observer installs its EME hooks only with it (new
+/// pages get it in their `extra_info` "drmWatch", live ones and their documents by "dew.drmwatch"); turned off, the
+/// hooks report nothing. Off by default.
+@property(nonatomic) BOOL protectedPlaybackWatch;
 /// Page appearance for every existing and future profile, including incognito.
 - (void)setColorScheme:(DewColorScheme)scheme;
 /// Default value of a content setting for every site in every non-incognito profile (per-site settings keep

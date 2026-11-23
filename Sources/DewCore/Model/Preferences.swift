@@ -12,6 +12,9 @@ import Observation
 @Observable
 public final class Preferences {
   @ObservationIgnored private let defaults: UserDefaults
+  /// The settings store these preferences are kept in (the open account's): features keep their own small records beside
+  /// them (`WebKitRouting`'s saved failures and once-only notes).
+  public var store: UserDefaults { defaults }
 
   public var colorScheme: ColorSchemeSetting { didSet { defaults.set(colorScheme.rawValue, forKey: Keys.colorScheme) } }
   /// The Custom theme's colours (the theme picker), kept when another theme is picked so going back finds them.
@@ -102,6 +105,13 @@ public final class Preferences {
   public var notificationSetting: WebNotificationSetting { didSet { defaults.set(notificationSetting.rawValue, forKey: Keys.notificationSetting) } }
   /// "Glass Window Background" (Team section; default off).
   public var glassBackground: Bool { didSet { defaults.set(glassBackground, forKey: Keys.glassBackground) } }
+  /// Settings › Advanced › Experimental "Play protected video with WebKit": pages on Dew's
+  /// DRM list open in a WebKit page (FairPlay) with a Safari-shaped user agent, with the fallback to Chromium and to
+  /// Safari or Chrome (`WebKitRouting`). On by default; off, nothing of it runs and WebKit never loads.
+  /// This Mac's only.
+  public var playProtectedVideoWithWebKit: Bool {
+    didSet { defaults.set(playProtectedVideoWithWebKit, forKey: Keys.playProtectedVideoWithWebKit) }
+  }
   /// Experimental "Hardware video on YouTube" (`YouTubeVideoCodec`; default on for now).
   public var preferHardwareVideoOnYouTube: Bool {
     didSet { defaults.set(preferHardwareVideoOnYouTube, forKey: Keys.preferHardwareVideoOnYouTube) }
@@ -172,6 +182,7 @@ public final class Preferences {
     notificationSetting = defaults.string(forKey: Keys.notificationSetting).flatMap(WebNotificationSetting.init(rawValue:)) ?? .all
     glassBackground = defaults.object(forKey: Keys.glassBackground) as? Bool ?? false
     preferHardwareVideoOnYouTube = defaults.object(forKey: Keys.preferHardwareVideoOnYouTube) as? Bool ?? true
+    playProtectedVideoWithWebKit = defaults.object(forKey: Keys.playProtectedVideoWithWebKit) as? Bool ?? true
     peekAppletLinks = defaults.object(forKey: Keys.peekAppletLinks) as? Bool ?? true
     peekLockedPageLinks = defaults.object(forKey: Keys.peekLockedPageLinks) as? Bool ?? true
     allowCommandLineControl = defaults.object(forKey: Keys.allowCommandLineControl) as? Bool ?? false
@@ -215,6 +226,7 @@ public final class Preferences {
     case .onlyColorLoadedTabIcons: return onlyColorLoadedTabIcons
     case .glassBackground: return glassBackground
     case .preferHardwareVideoOnYouTube: return preferHardwareVideoOnYouTube
+    case .playProtectedVideoWithWebKit: return playProtectedVideoWithWebKit
     case .peekAppletLinks: return peekAppletLinks
     case .peekLockedPageLinks: return peekLockedPageLinks
     case .allowCommandLineControl: return allowCommandLineControl
@@ -241,6 +253,7 @@ public final class Preferences {
     case .onlyColorLoadedTabIcons: onlyColorLoadedTabIcons = value
     case .glassBackground: glassBackground = value
     case .preferHardwareVideoOnYouTube: preferHardwareVideoOnYouTube = value
+    case .playProtectedVideoWithWebKit: playProtectedVideoWithWebKit = value
     case .peekAppletLinks: peekAppletLinks = value
     case .peekLockedPageLinks: peekLockedPageLinks = value
     case .allowCommandLineControl: allowCommandLineControl = value
@@ -314,6 +327,7 @@ public final class Preferences {
     public static let notificationSetting = "notificationSetting"
     public static let glassBackground = "glassBackground"
     public static let preferHardwareVideoOnYouTube = "preferHardwareVideoOnYouTube"
+    public static let playProtectedVideoWithWebKit = "playProtectedVideoWithWebKit"
     public static let peekAppletLinks = "peekAppletLinks"
     public static let peekLockedPageLinks = "peekLockedPageLinks"
     public static let allowCommandLineControl = DewWire.commandLineControlKey

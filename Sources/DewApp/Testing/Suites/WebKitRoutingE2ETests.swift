@@ -1,0 +1,621 @@
+import AppKit
+import DewCore
+import DewEngine
+import WebKit
+
+/// WebKit routing (Settings › Advanced › Experimental "Play protected video with WebKit"; `WebKitRouting`) in the real
+/// app, against the fixture server: `scripts/run-e2e.sh webkit-routing` (explicit only). The fixture server's primary
+/// origin is added to the DRM list for each test (`DRMRouteMatcher.e2eHosts`, `host:port`), its alt origin isn't.
+/// - Tests/Fixtures/drm/eme-fails.html: protected playback fails in both engines (WebKit: EZDRM's FairPlay stream with
+///   its licence refused, a stall on a FairPlay element, physical Macs only: Chromium by itself after
+///   `ProtectedPlaybackClassifier.webKitKeyWaitSeconds`, nothing saved; Chromium: FairPlay refused, then the page's
+///   stream fails, an explicit error);
+/// - Tests/Fixtures/drm/fairplay.html: the DRM lab's FairPlay fixture (EZDRM's public demo stream and licence server);
+///   `?lic=deny` refuses the licence. FairPlay plays only on a physical Mac (a virtual one makes no licence request):
+///   those two are for physical Macs.
+/// Open in Safari / Chrome are recorded (`WebKitRouting.openInApp`), never opened on the test Mac.
+final class WebKitRoutingE2ESuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("webkit-routing", explicitOnly: true) { s in
+      s.summary = "Play protected video with WebKit: routing to a WebKit page, the funnel (WebKit → Chromium → the bar), the menu's exits, private stores, FairPlay, the matcher's speed and Chromium's page loads"
+      let web: Set<E2ERequirement> = [.shellDriver, .fixtures, .realEngine]
+      // The run's WebKit store goes with it (its id is this run's data folder's: nothing of it is anyone else's).
+      s.tearDown = { _ in
+        guard let app = (NSApp.delegate as? AppDelegate)?.appState,
+              let engine = app.runtime.engine.routing?.webKit as? WebKitBrowserEngine,
+              let id = engine.storeIdentifier(for: .shared) else { return }
+        await engine.closeAccountProfiles()
+        try? await WKWebsiteDataStore.remove(forIdentifier: id)
+      }
+
+      // First: "on before the first WebKit page" is before any of the suite's WebKit pages.
+      s.test("Chromium page loads: off, on before the first WebKit page, on with a live WebKit page (paired, no p95 regression)", timeout: 1500,
+             requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: false)
+        // The alt origin isn't listed: these loads stay in Chromium whatever the switch says.
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        let tree = try await ctx.workspace(d, "Paired loads", tree: [("page", []), ("live", [])],
+                                           urls: [f.url("/nav/a.html", ["n": "paired"], alt: true), try ctx.fixture("/drm/plain.html", ["n": "live"])])
+        try await ctx.clickRow(d, w, tree["page"])
+        let b = try await ctx.readyBrowser(d, w, tree["page"], fixtureReady: false)
+        ctx.expectEqual(b.pageEngine, .chromium, "b.pageEngine")
+        let liveTab = try ctx.unwrap(UUID(uuidString: tree["live"]).flatMap { app.library.tab(withID: $0) }, "the live page's tab")
+        var n = 0
+        @MainActor func loadOnce() async throws -> Double {
+          n += 1
+          let url = f.url("/nav/b.html", ["n": "p\(n)"], alt: true)
+          let t0 = Date()
+          b.load(url)
+          try await ctx.waitUntil("load \(n)", timeout: 15) { !b.state.isLoading && b.state.url == url && b.state.mainContentLoadedAt != nil }
+          return Date().timeIntervalSince(t0) * 1000
+        }
+        @MainActor func q(_ a: [Double], _ p: Double) -> Double { let s = a.sorted(); return s[min(s.count - 1, Int(Double(s.count) * p))] }
+        let rounds = 120
+        var arms: [String: [Double]] = ["off": [], "on-cold": [], "off-aa": [], "off-2": [], "on-live": []]
+        var deltas: [String: [Double]] = ["on-cold": [], "off-aa": [], "on-live": []]
+        // 1. Off, on before the first WebKit page (Chromium's documents with the EME watch), and off again: an A/A arm in
+        // the same position, to show the rule's noise. The three take turns; the order rotates.
+        let orders = [["off", "on-cold", "off-aa"], ["on-cold", "off-aa", "off"], ["off-aa", "off", "on-cold"]]
+        for i in 0..<rounds {
+          for arm in orders[i % orders.count] {
+            Self.setSwitch(app, arm == "on-cold")
+            arms[arm]!.append(try await loadOnce())
+          }
+          deltas["on-cold"]!.append(arms["on-cold"]!.last! - arms["off"]!.last!)
+          deltas["off-aa"]!.append(arms["off-aa"]!.last! - arms["off"]!.last!)
+        }
+        ctx.expect(app.runtime.engine.routing?.webKit == nil, "no WebKit engine made by Chromium pages' loads, the switch off or on")
+        // 2. Off with no WebKit page against on with a live WebKit page (a listed page loaded in the workspace's other
+        // tab), in blocks of 20 loads in ABBA order: a block starts 2 s after its WebKit page was made or closed, so it
+        // measures a live page, not one starting.
+        let block = 20
+        for arm in ["off-2", "on-live", "on-live", "off-2", "off-2", "on-live"] {
+          if arm == "on-live" {
+            Self.setSwitch(app, true)
+            let live = try ctx.unwrap(app.runtime.ensureBrowser(for: liveTab), "live WebKit page")
+            try await ctx.waitUntil("the WebKit page is live", timeout: 15) {
+              live.pageEngine == .webkit && !live.state.isLoading && live.state.mainContentLoadedAt != nil
+            }
+          } else {
+            app.runtime.unload(liveTab)
+            Self.setSwitch(app, false)
+          }
+          await ctx.sleep(2)
+          for _ in 0..<block { arms[arm]!.append(try await loadOnce()) }
+        }
+        let offBlocks = arms["off-2"]!, liveBlocks = arms["on-live"]!
+        for k in 0..<min(offBlocks.count, liveBlocks.count) { deltas["on-live"]!.append(liveBlocks[k] - offBlocks[k]) }
+        app.runtime.unload(liveTab)
+        for name in ["off", "on-cold", "off-aa", "off-2", "on-live"] {
+          let a = arms[name]!
+          ctx.log("loads \(name): n \(a.count), p50 \(String(format: "%.1f", q(a, 0.5))) ms, p95 \(String(format: "%.1f", q(a, 0.95))) ms")
+          ctx.metric("webkit_routing.load_\(name)_p50_ms", q(a, 0.5), unit: "ms")
+          ctx.metric("webkit_routing.load_\(name)_p95_ms", q(a, 0.95), unit: "ms")
+        }
+        // The rule: no p95 regression (the arm's p95 within 10% and 5 ms of its off arm's: fixture pages load in
+        // about 25 ms, and one slow load moves a p95 by more). The pairs' median difference is reported beside it, and the
+        // A/A arm against the same rule (reported only: what the rule gives when nothing differs).
+        for (name, off) in [("on-cold", "off"), ("off-aa", "off"), ("on-live", "off-2")] {
+          let p95 = q(arms[name]!, 0.95), off95 = q(arms[off]!, 0.95), median = q(deltas[name]!, 0.5)
+          let holds = p95 <= max(off95 * 1.10, off95 + 5)
+          ctx.metric("webkit_routing.load_\(name)_paired_median_delta_ms", median, unit: "ms")
+          ctx.log("\(name): p95 \(String(format: "%.1f", p95)) vs off \(String(format: "%.1f", off95)) ms (rule \(holds ? "holds" : "fails")); median paired delta \(String(format: "%.2f", median)) ms")
+          if name != "off-aa" {
+            ctx.expect(holds, "\(name): no p95 regression against its off arm", String(format: "%.1f vs %.1f ms", p95, off95))
+          }
+        }
+      }
+
+      s.test("on by default; turned off, a listed page opens in Chromium and no WebKit is made", timeout: 60, requires: web) { ctx in
+        ctx.expect(Preferences(defaults: UserDefaults(suiteName: "webkit-routing-default-\(UUID())")!).playProtectedVideoWithWebKit,
+                   "the switch is on on a new Mac")
+        let (app, d, w) = try await Self.setUp(ctx, on: false)
+        ctx.expect(app.runtime.engine.routing != nil, "the app's engine routes (RoutingEngine)")
+        let madeBefore = app.runtime.engine.routing?.webKit != nil
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/drm/plain.html")
+        ctx.expectEqual(b.pageEngine, .chromium, "off: Chromium")
+        ctx.expectEqual(tab.liveState.pageEngine, .chromium, "tab.liveState.pageEngine")
+        if !madeBefore { ctx.expect(app.runtime.engine.routing?.webKit == nil, "off: the WebKit engine was never made") }
+        ctx.expect(app.runtime.contextMenuActions(for: tab, context: ContextMenuContext(pageURL: b.state.url)).allSatisfy { !$0.id.hasPrefix("webkit.") },
+                   "off: no WebKit items in the page's menu")
+      }
+
+      s.test("a listed page opens in a WebKit page with the Safari-shaped user agent; an unlisted one in Chromium", timeout: 90, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/drm/plain.html")
+        ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit")
+        ctx.expectEqual(tab.liveState.pageEngine, .webkit, "tab.liveState.pageEngine")
+        let ua = try ctx.unwrap(try await Self.js(b, "navigator.userAgent") as? String, "the user agent")
+        ctx.log("WebKit page user agent: \(ua)")
+        let safari = SafariShapedUserAgent.installedSafariVersion()
+        ctx.log("installed Safari: \(safari ?? "none")")
+        if let version = SafariShapedUserAgent.validatedSafariVersion(safari) {
+          ctx.expect(ua.hasSuffix(" Version/\(version) Safari/\(SafariShapedUserAgent.frozenWebKitToken)"), "W3: Version/<Safari> Safari/<WebKit token>", ua)
+        }
+        ctx.expect(ua.contains("AppleWebKit/") && !ua.contains("Chrome/") && !ua.contains("Dew"), "WebKit's, no Chrome or Dew token", ua)
+        // The page shows: the WebKit view is in the window and drew.
+        try await ctx.waitUntil("the WebKit page's view is on screen", timeout: 10) {
+          (app.runtime.shownView(for: tab)?.window) != nil
+        }
+        await Self.captureBoth(ctx, app, w, "webkit-page")
+        let unlisted = try await Self.open(ctx, app, d, w, "/drm/plain.html", alt: true)
+        ctx.expectEqual(unlisted.1.pageEngine, .chromium, "the alt origin isn't listed: Chromium")
+        // Its first document's paint check saw two frames drawn (WebKit runs animation frames for the view).
+        let page = try ctx.unwrap(b as? WebKitBrowserHandle, "the WebKit page")
+        try await ctx.waitUntil("the paint check answered", timeout: 3) { !page.paintChecks.isEmpty }
+        let check = try ctx.unwrap(page.paintChecks.first, "the first document's paint check")
+        ctx.log("first load paint check: drew \(check.drew), \(check.ms) ms")
+        ctx.metric("webkit_routing.first_load_paint_check_ms", Double(check.ms), unit: "ms")
+        ctx.expect(check.drew, "the first load's paint check saw two frames drawn, not its 1.5 s timeout", "\(check.ms) ms")
+      }
+
+      s.test("an engine switch to WebKit keeps the old page until the new one drew: released by the draw, not the 3 s backstop", timeout: 90, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let (tab, c) = try await Self.open(ctx, app, d, w, "/drm/plain.html", alt: true)
+        ctx.expectEqual(c.pageEngine, .chromium, "unlisted: Chromium")
+        let listed = try ctx.fixture("/drm/plain.html", ["n": "switch"])
+        _ = try await c.evaluateJavaScript("setTimeout(() => { location.href = \(Self.quoted(listed.absoluteString)); }, 0); 1")
+        let switched = await ctx.poll(timeout: 15, interval: 0.01) { app.runtime.browser(for: tab)?.pageEngine == .webkit }
+        ctx.expect(switched, "the listed address loads in a WebKit page")
+        let t0 = Date()
+        let page = try ctx.unwrap(app.runtime.browser(for: tab) as? WebKitBrowserHandle, "the WebKit page")
+        ctx.expect(c.view.window != nil, "the Chromium page stays on screen meanwhile")
+        let released = await ctx.poll(timeout: 6, interval: 0.01) { c.view.superview == nil }
+        let after = Date().timeIntervalSince(t0)
+        ctx.expect(released, "the cover went")
+        try await ctx.waitUntil("the paint check answered", timeout: 3) { !page.paintChecks.isEmpty }
+        let check = try ctx.unwrap(page.paintChecks.first, "paint check")
+        ctx.log("switch: cover released \(String(format: "%.2f", after)) s after the switch; paint check drew \(check.drew), \(check.ms) ms")
+        ctx.metric("webkit_routing.switch_cover_release_s", after, unit: "s")
+        ctx.expect(check.drew, "the new page's paint check saw two frames drawn", "\(check.ms) ms")
+        ctx.expect(after < 2.5, "released by the new page's draw, before the 3 s backstop", String(format: "%.2f s", after))
+      }
+
+      s.test("the funnel: a WebKit stall loads the page in Chromium by itself (nothing saved); Chromium fails too, the bar offers Safari and Chrome", timeout: 180, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        var openedApps: [String] = []
+        app.runtime.webKitRouting.openInApp = { _, id in openedApps.append(id); return true }
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/drm/eme-fails.html")
+        ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit first")
+        let site = try ctx.unwrap(b.state.url.flatMap { SiteMatching.host(of: $0) }.map(SiteMatching.site(of:)), "site")
+        ctx.onCleanup { app.runtime.webKitRouting.failures.forget(site: site, profile: .shared) }
+        // WebKit: the FairPlay element's licence is refused, so it stalls (`ProtectedPlaybackClassifier.webKitKeyWaitSeconds`):
+        // Chromium by itself, not saved (it may have been only slow).
+        let moved = await ctx.poll(timeout: 90, interval: 0.5) { app.runtime.browser(for: tab)?.pageEngine == .chromium }
+        if !moved {
+          let stage = (try? await Self.js(b, "({stage: window.__drm && __drm.stage, initDataType: window.__drm && __drm.initDataType})")) ?? nil
+          ctx.log("eme-fails in WebKit: \(String(describing: stage))")
+        }
+        ctx.expect(moved, "the WebKit stall: the page is in Chromium by itself")
+        ctx.expect(!app.runtime.webKitRouting.failures.failed(site: site, profile: b.profile), "a stall isn't saved")
+        let c = try ctx.unwrap(app.runtime.browser(for: tab), "the Chromium page")
+        try await ctx.waitUntil("Chromium failed too: the bar", timeout: 30) { tab.liveState.protectedVideoBar?.reason == .failed }
+        let bar = try ctx.unwrap(tab.liveState.protectedVideoBar, "bar")
+        let toastID = "protectedVideo.\(tab.id.uuidString).\(bar.serial)"
+        ctx.expect(!bar.offer.tryWebKit, "tried in WebKit this visit: no Try in WebKit")
+        try await ctx.waitUntil("the bar is up (Dew's glass toast)", timeout: 5) {
+          app.toasts.visibleToasts.first { $0.id == toastID }?.title == "This video can't play in Dew"
+        }
+        let toast = try ctx.unwrap(app.toasts.visibleToasts.first { $0.id == toastID }, "toast")
+        ctx.expectEqual(toast.action?.title, "Open in Safari", "toast.action?.title")
+        let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: WebKitRouting.chromeBundleID) != nil
+        ctx.log("Chrome installed: \(chrome)")
+        ctx.expectEqual(toast.secondaryAction?.title, chrome ? "Open in Chrome" : nil, "Open in Chrome only when it's installed")
+        await Self.captureBoth(ctx, app, w, "bar-after-both-failed")
+        // Open in Safari: the page's address goes to Safari (recorded), the bar goes.
+        app.toasts.performAction(id: toastID)
+        ctx.expectEqual(openedApps, [WebKitRouting.safariBundleID], "openedApps")
+        ctx.expect(tab.liveState.protectedVideoBar == nil, "the bar went")
+        // Nothing saved: the next visit is the list's WebKit again.
+        let (_, again) = try await Self.open(ctx, app, d, w, "/drm/eme-fails.html", query: ["n": "again"])
+        ctx.expectEqual(again.pageEngine, .webkit, "no saved WebKit failure: WebKit")
+        ctx.expect(c !== again, "another page")
+      }
+
+      s.test("a Chromium page whose EME fails shows the bar with Try in WebKit; the menu's exits are there and saved", timeout: 120, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        var openedApps: [String] = []
+        app.runtime.webKitRouting.openInApp = { _, id in openedApps.append(id); return true }
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/drm/eme-fails.html", alt: true)
+        ctx.expectEqual(b.pageEngine, .chromium, "unlisted: Chromium")
+        try await ctx.waitUntil("Chromium failed: the bar", timeout: 30) { tab.liveState.protectedVideoBar != nil }
+        ctx.expect(tab.liveState.protectedVideoBar?.offer.tryWebKit == true, "not tried in WebKit: Try in WebKit")
+        let bar = try ctx.unwrap(tab.liveState.protectedVideoBar, "bar")
+        let toastID = "protectedVideo.\(tab.id.uuidString).\(bar.serial)"
+        try await ctx.waitUntil("the toast has Try in WebKit", timeout: 5) {
+          app.toasts.visibleToasts.first { $0.id == toastID }?.moreActions.map(\.title) == ["Try in WebKit"]
+        }
+        await Self.captureBoth(ctx, app, w, "bar-try-in-webkit")
+        // The menu's items on a page (not a link).
+        let items = app.runtime.contextMenuActions(for: tab, context: ContextMenuContext(pageURL: b.state.url))
+        let ids = items.map(\.id).filter { $0.hasPrefix("webkit.") }
+        let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: WebKitRouting.chromeBundleID) != nil
+        ctx.expectEqual(ids, ["webkit.openWebKit", "webkit.openSafari"] + (chrome ? ["webkit.openChrome"] : []), "Open in WebKit, Safari, Chrome")
+        ctx.expect(app.runtime.contextMenuActions(for: tab, context: ContextMenuContext(linkURL: b.state.url, pageURL: b.state.url))
+          .allSatisfy { !$0.id.hasPrefix("webkit.") }, "not on a link's menu")
+        app.runtime.performContextMenuAction("webkit.openSafari", tab: tab, context: ContextMenuContext(pageURL: b.state.url))
+        ctx.expectEqual(openedApps.last, WebKitRouting.safariBundleID, "openedApps.last")
+        // Open in WebKit: saved for the site, the page loads there.
+        let url = try ctx.unwrap(b.state.url, "url")
+        ctx.onCleanup {
+          if let row = app.library.pagePreference(for: url) { row.engine = nil }
+        }
+        app.runtime.performContextMenuAction("webkit.openWebKit", tab: tab, context: ContextMenuContext(pageURL: url))
+        try await ctx.waitUntil("the page is in WebKit", timeout: 15) { app.runtime.browser(for: tab)?.pageEngine == .webkit }
+        ctx.expectEqual(app.library.pagePreference(for: url)?.engine, .webkit, "saved for the site")
+        let k = try ctx.unwrap(app.runtime.browser(for: tab), "WebKit page")
+        try await ctx.waitUntil("its document is in", timeout: 15) { !k.state.isLoading && k.state.url != nil }
+        let webItems = app.runtime.contextMenuActions(for: tab, context: ContextMenuContext(pageURL: k.state.url)).map(\.id)
+        ctx.expect(webItems.contains("webkit.openChromium") && !webItems.contains("webkit.openWebKit"), "a WebKit page offers Chromium", "\(webItems)")
+        app.runtime.performContextMenuAction("webkit.openChromium", tab: tab, context: ContextMenuContext(pageURL: k.state.url))
+        try await ctx.waitUntil("back in Chromium", timeout: 15) { app.runtime.browser(for: tab)?.pageEngine == .chromium }
+        ctx.expectEqual(app.library.pagePreference(for: url)?.engine, .chromium, "saved again")
+      }
+
+      s.test("the page's real context menu (Chromium's) has Open in WebKit, Safari and Chrome; picking Open in WebKit moves the page", timeout: 90,
+             requires: web.union([.foreground])) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/drm/plain.html", alt: true)
+        ctx.expectEqual(b.pageEngine, .chromium, "b.pageEngine")
+        let url = try ctx.unwrap(b.state.url, "url")
+        ctx.onCleanup { if let row = app.library.pagePreference(for: url) { row.engine = nil } }
+        // The menu as it shows, at the window's backing scale (2x on physical Macs): a right-click in an empty part of
+        // the page, captured and closed (our own windows only: no Screen Recording grant).
+        await ctx.sleep(1)
+        let shot = await Self.captureContextMenu(ctx, w, "webkit-routing-menu-chromium-page") {
+          await E2EInput.click(at: Self.emptyPoint(in: app.runtime.shownView(for: tab) ?? b.view), in: w, button: .right)
+        }
+        ctx.log("the Chromium page's menu as shown: \(shot.titles) (picture \(shot.saved ? "kept" : "not taken"))")
+        // A right-click the page takes before it has drawn can open no menu: tried again, three times at most.
+        var picked = false
+        for attempt in 1...3 where !picked {
+          await ctx.sleep(attempt == 1 ? 0.5 : 1)
+          DewEngineBootstrap.testAutoSelectNextContextMenu(b, title: "Open in WebKit")
+          await E2EInput.click(at: try await ctx.windowPoint(for: "h1", handle: b), in: w, button: .right)
+          picked = await ctx.poll(timeout: 5) { app.runtime.browser(for: tab)?.pageEngine == .webkit }
+          if !picked { ctx.log("right-click \(attempt): no menu picked yet") }
+        }
+        ctx.expect(picked, "“Open in WebKit” picked: the page is in WebKit")
+        let menu = DewEngineBootstrap.diagnostics(b)["lastContextMenu"] as? [String] ?? []
+        ctx.log("the page's menu: \(menu)")
+        let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: WebKitRouting.chromeBundleID) != nil
+        let at = try ctx.unwrap(menu.firstIndex(of: "Open in WebKit"), "Open in WebKit in the menu")
+        ctx.expectEqual(Array(menu[at..<min(menu.count, at + (chrome ? 3 : 2))]), ["Open in WebKit", "Open in Safari"] + (chrome ? ["Open in Chrome"] : []),
+                        "the three exits together")
+        ctx.expectEqual(app.library.pagePreference(for: url)?.engine, .webkit, "saved for the site")
+        // The WebKit page's own menu (WebKit's, with Dew's items): Open in Chromium, Safari, Chrome.
+        let k = try ctx.unwrap(app.runtime.browser(for: tab), "the WebKit page")
+        try await ctx.waitUntil("the WebKit page loaded and shows", timeout: 15) {
+          !k.state.isLoading && k.state.url != nil && !k.state.awaitsFirstDraw && app.runtime.shownView(for: tab) === k.view
+        }
+        await ctx.sleep(0.5)
+        let webShot = await Self.captureContextMenu(ctx, w, "webkit-routing-menu-webkit-page") {
+          await E2EInput.click(at: Self.emptyPoint(in: k.view), in: w, button: .right)
+        }
+        ctx.log("the WebKit page's menu as shown: \(webShot.titles) (picture \(webShot.saved ? "kept" : "not taken"))")
+        ctx.expect(webShot.titles.contains("Open in Chromium") && webShot.titles.contains("Open in Safari")
+                   && (!chrome || webShot.titles.contains("Open in Chrome")), "the WebKit page's menu has its exits", "\(webShot.titles)")
+      }
+
+      s.test("the sign-in carry-over: a listed site's cookies in Chromium reach its first WebKit page, checked against the page's own read", timeout: 90,
+             requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: false)
+        let key = try ctx.unwrap(WebKitPlaybackFailures.key(site: "E2E fixture", profile: .shared), "key")
+        @MainActor func forgetPort() {
+          let left = (app.preferences.store.stringArray(forKey: WebKitRouting.portedKey) ?? []).filter { $0 != key }
+          app.preferences.store.set(left, forKey: WebKitRouting.portedKey)
+        }
+        forgetPort()
+        ctx.onCleanup { forgetPort() }
+        let value = "v\(Int.random(in: 100_000...999_999))"
+        // Off: a Chromium page of the fixture site sets a session cookie (it stays open: the port's DevTools read).
+        let (_, c) = try await Self.open(ctx, app, d, w, "/cookie/set", query: ["name": "dewport", "value": value, "maxAge": "600"])
+        ctx.expectEqual(c.pageEngine, .chromium, "c.pageEngine")
+        Self.setSwitch(app, true)
+        let (_, k) = try await Self.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "port"])
+        ctx.expectEqual(k.pageEngine, .webkit, "k.pageEngine")
+        let cookie = try await Self.js(k, "document.cookie") as? String ?? ""
+        ctx.expect(cookie.contains("dewport=\(value)"), "the cookie is in the WebKit page", cookie)
+        // The server's own log: the WebKit page's very first request to the service already carried it.
+        let (log, _) = try await URLSession.shared.data(from: try ctx.fixture("/__requests", ["path": "/drm/plain.html"]))
+        let seen = ((try JSONSerialization.jsonObject(with: log) as? [[String: Any]]) ?? []).filter { ($0["url"] as? String)?.contains("n=port") == true }
+        let first = try ctx.unwrap(seen.first?["headers"] as? [String: Any], "the WebKit page's first request in the server's log")
+        ctx.log("first request to the service: \(seen.count) logged; ua \(first["ua"] as? String ?? "-"); cookie names \((first["cookie"] as? String ?? "").split(separator: ";").map { $0.split(separator: "=").first.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? "" })")
+        ctx.expect((first["ua"] as? String)?.contains("Chrome/") == false, "it was the WebKit page's", first["ua"] as? String ?? "")
+        ctx.expect((first["cookie"] as? String)?.contains("dewport=\(value)") == true, "the cookie came with the WebKit page's first HTTP request",
+                   first["cookie"] as? String ?? "no Cookie header")
+        ctx.expect((app.preferences.store.stringArray(forKey: WebKitRouting.portedKey) ?? []).contains(key), "once per service and profile")
+      }
+
+      s.test("a private page's WebKit store is its own and non-persistent; a shared page's is the fixed persistent one", timeout: 90, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let (_, shared) = try await Self.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "shared"])
+        let sharedStore = try ctx.unwrap((shared as? WebKitBrowserHandle)?.webView.configuration.websiteDataStore, "shared store")
+        ctx.expect(sharedStore.isPersistent, "persistent")
+        let webKitEngine = try ctx.unwrap(app.runtime.engine.routing?.webKit as? WebKitBrowserEngine, "the WebKit engine")
+        ctx.expectEqual(sharedStore.identifier, webKitEngine.storeIdentifier(for: .shared), "the shared profile's fixed id (this data folder's)")
+        let ws = app.actions.createWorkspace(title: "E2E private WebKit", icon: Workspace.incognitoIcon, isPrivate: true, closesWhenEmpty: false, goTo: false)
+        ctx.onLateCleanup { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
+        let url = try ctx.fixture("/drm/plain.html", ["n": "private"])
+        let tab = try ctx.unwrap(app.actions.createTab(in: ws, url: url, switchToTab: false), "private page")
+        let b = try ctx.unwrap(app.runtime.ensureBrowser(for: tab), "private browser")
+        ctx.expectEqual(b.pageEngine, .webkit, "b.pageEngine")
+        ctx.expect(b.profile.isIncognito, "the private page's context")
+        let store = try ctx.unwrap((b as? WebKitBrowserHandle)?.webView.configuration.websiteDataStore, "private store")
+        ctx.expect(!store.isPersistent, "non-persistent")
+        ctx.expect(store !== sharedStore, "not the shared store")
+        app.runtime.unload(tab)
+      }
+
+      s.test("FairPlay: the lab fixture plays with keys in a routed WebKit page (physical Mac)", timeout: 120, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/drm/fairplay.html")
+        ctx.expectEqual(b.pageEngine, .webkit, "b.pageEngine")
+        var last: [String: Any] = [:]
+        let played = await ctx.poll(timeout: 60, interval: 0.5) {
+          last = ((try? await Self.js(b, "({stage: window.__fp && __fp.stage, spc: window.__fp && __fp.spc, ckc: window.__fp && __fp.ckc, t: document.getElementById('v').currentTime, keys: !!document.getElementById('v').mediaKeys})")) as? [String: Any]) ?? last
+          return (last["stage"] as? String) == "licensed" && ((last["t"] as? Double) ?? 0) > 5
+        }
+        ctx.log("FairPlay fixture: \(last)")
+        if !played, (last["spc"] as? Int ?? 0) == 0 { try ctx.skip("no FairPlay licence request on this Mac (a virtual Mac makes none): \(last)") }
+        ctx.expect(played, "licensed and advanced past 5 s with keys", "\(last)")
+        ctx.expectEqual(app.runtime.browser(for: tab)?.pageEngine, .webkit, "it stayed in WebKit")
+        ctx.expect(tab.liveState.protectedVideoBar == nil, "no bar")
+        ctx.expect(await b.captureSnapshot() == nil, "no snapshot while protected video shows")
+        await Self.captureBoth(ctx, app, w, "fairplay-playing")
+      }
+
+      s.test("FairPlay: a refused licence stalls: the page goes to Chromium by itself and nothing is saved (physical Mac)", timeout: 150,
+             requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        // What routing judged and when: the switch must come from the stall (15 s of playing time with no key), not from
+        // WebKit's own element error (~20 s after the media load).
+        var judged: [(at: Date, line: String)] = []
+        let routing = app.runtime.webKitRouting, appLog = routing.log
+        routing.log = { line in
+          if line.contains("protected playback failed in webkit") { judged.append((Date(), line)) }
+          appLog?(line)
+        }
+        ctx.onCleanup { routing.log = appLog }
+        // Before the page is made: its key wait starts after this, so 15 s from here is a lower bound for the stall.
+        let opened = Date()
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/drm/fairplay.html", query: ["lic": "deny"])
+        let site = try ctx.unwrap(b.state.url.flatMap { SiteMatching.host(of: $0) }.map(SiteMatching.site(of:)), "site")
+        ctx.onCleanup { app.runtime.webKitRouting.failures.forget(site: site, profile: .shared) }
+        ctx.expectEqual(b.pageEngine, .webkit, "b.pageEngine")
+        var last: [String: Any] = [:]
+        let refused = await ctx.poll(timeout: 40, interval: 0.5) {
+          last = ((try? await Self.js(b, "({stage: window.__fp && __fp.stage, spc: window.__fp && __fp.spc, ckc: window.__fp && __fp.ckc})")) as? [String: Any]) ?? last
+          return (last["ckc"] as? Int) == 403 || app.runtime.browser(for: tab)?.pageEngine == .chromium
+        }
+        ctx.log("FairPlay deny fixture: \(last)")
+        if !refused, (last["spc"] as? Int ?? 0) == 0 { try ctx.skip("no FairPlay licence request on this Mac: \(last)") }
+        let started = Date()
+        // The fixture refuses the licence and never calls `update`: no error, only no key (a stall).
+        try await ctx.waitUntil("the stall (a key wait, no playback for 15 s) sent the page to Chromium by itself", timeout: 60) {
+          app.runtime.browser(for: tab)?.pageEngine == .chromium
+        }
+        ctx.metric("webkit_routing.refused_licence_to_chromium_s", Date().timeIntervalSince(started), unit: "s")
+        let first = try ctx.unwrap(judged.first, "the failure routing judged")
+        let after = first.at.timeIntervalSince(opened)
+        ctx.metric("webkit_routing.refused_licence_stall_after_open_s", after, unit: "s")
+        ctx.log("first failure judged \(String(format: "%.2f", after)) s after the page was made: \(first.line) (\(judged.count) judged)")
+        ctx.expect(first.line.contains("(stall)"), "a stall, not an explicit media error", first.line)
+        ctx.expect(after >= 15, "only after the whole 15 s of playing time with no key", String(format: "%.2f s", after))
+        ctx.expect(app.runtime.browser(for: tab) !== b, "another page")
+        ctx.expect(!app.runtime.webKitRouting.failures.failed(site: site, profile: .shared), "a stall isn't saved")
+      }
+
+      s.test("FairPlay: a paused preload's key wait doesn't count: pressed play 10 s into it, no stall before 14 s of play (physical Mac)",
+             timeout: 150, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        // What routing judged, and when: WebKit itself fails a keyless element ~20 s after the page opened (an error, saved),
+        // so the switch alone can't tell; the stall's own report can.
+        var failures: [(at: Date, line: String)] = []
+        let routing = app.runtime.webKitRouting, appLog = routing.log
+        routing.log = { line in
+          if line.contains("protected playback failed in webkit") { failures.append((Date(), line)) }
+          appLog?(line)
+        }
+        ctx.onCleanup { routing.log = appLog }
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/drm/fairplay.html", query: ["lic": "deny", "paused": "1"])
+        let site = try ctx.unwrap(b.state.url.flatMap { SiteMatching.host(of: $0) }.map(SiteMatching.site(of:)), "site")
+        ctx.onCleanup { app.runtime.webKitRouting.failures.forget(site: site, profile: .shared) }
+        ctx.expectEqual(b.pageEngine, .webkit, "b.pageEngine")
+        let state = "({stage: window.__fp && __fp.stage, spc: window.__fp && __fp.spc, ckc: window.__fp && __fp.ckc, encrypted: !!(window.__fp && __fp.initDataType), paused: document.getElementById('v').paused})"
+        var last: [String: Any] = [:]
+        // The preload's FairPlay proof (`encrypted`: the key wait starts), else 20 s paused with none.
+        let proven = await ctx.poll(timeout: 20, interval: 0.5) {
+          last = ((try? await Self.js(b, state)) as? [String: Any]) ?? last
+          return last["encrypted"] as? Bool == true
+        }
+        ctx.log("paused preload: \(last) (FairPlay proof while paused: \(proven))")
+        // 10 s into the key wait, still paused: pressed play now, a clock counting the pause would run out ~5 s later.
+        if proven { try? await Task.sleep(for: .seconds(10)) }
+        ctx.expectEqual(app.runtime.browser(for: tab)?.pageEngine, .webkit, "paused: the key wait doesn't count")
+        ctx.expect(failures.isEmpty, "nothing judged while paused", "\(failures.map(\.line))")
+        _ = try? await Self.js(b, "(document.getElementById('v').play().catch(() => {}), true)")
+        let played = Date()
+        let moved = await ctx.poll(timeout: 40, interval: 0.5) { app.runtime.browser(for: tab)?.pageEngine == .chromium }
+        if !moved, (last["spc"] as? Int ?? 0) == 0 { try ctx.skip("no FairPlay licence request on this Mac: \(last)") }
+        ctx.expect(moved, "then it goes to Chromium by itself")
+        ctx.metric("webkit_routing.paused_preload_play_to_chromium_s", Date().timeIntervalSince(played), unit: "s")
+        let first = try ctx.unwrap(failures.first, "the failure routing judged")
+        let after = first.at.timeIntervalSince(played)
+        ctx.log("first failure \(String(format: "%.2f", after)) s after play: \(first.line)")
+        ctx.expect(!first.line.contains("(stall)") || after >= 14, "no stall before 14 s of play (the whole wait starts at play)",
+                   "\(first.line) at \(after) s")
+      }
+
+      s.test("the matcher: p99 under 10 µs on 10,000 URLs, the shipped list and 500 more rules", timeout: 120, requires: [.realEngine]) { ctx in
+        var rules = DRMRouteList.rules
+        for i in 0..<500 {
+          rules.append(DRMRouteRule(host: "svc\(i).example\(i % 7).tv", match: .suffix, pathPrefix: i % 3 == 0 ? "/watch/" : nil, service: "S\(i)"))
+        }
+        let built = Date()
+        let big = DRMRouteMatcher(rules: rules)
+        ctx.metric("webkit_routing.matcher_build_ms", Date().timeIntervalSince(built) * 1000, unit: "ms")
+        var urls: [URL] = []
+        let long = String(repeating: "a", count: 60)
+        for i in 0..<10_000 {
+          switch i % 6 {
+          case 0: urls.append(URL(string: "https://www.netflix.com/watch/\(i)")!)
+          case 1: urls.append(URL(string: "https://www.amazon.de/dp/\(i)")!)
+          case 2: urls.append(URL(string: "https://notnetflix.com/\(i)")!)
+          case 3: urls.append(URL(string: "https://\(long).\(long).\(long).b.example\(i % 7).tv/watch/x\(i)")!)
+          case 4: urls.append(URL(string: "https://news.example.org/a/\(i)?q=1#f")!)
+          default: urls.append(URL(string: "https://svc\(i % 500).example\(i % 7).tv/watch/\(i)")!)
+          }
+        }
+        for (name, matcher) in [("shipped", DRMRouteMatcher.shipped), ("shipped+500", big)] {
+          var ns: [UInt64] = []
+          ns.reserveCapacity(urls.count)
+          var hits = 0
+          for _ in 0..<2 {  // the first round warms the caches
+            ns.removeAll(keepingCapacity: true)
+            hits = 0
+            for url in urls {
+              let t0 = DispatchTime.now().uptimeNanoseconds
+              if matcher.match(url) != nil { hits += 1 }
+              ns.append(DispatchTime.now().uptimeNanoseconds - t0)
+            }
+          }
+          ns.sort()
+          func p(_ q: Double) -> Double { Double(ns[min(ns.count - 1, Int(Double(ns.count) * q))]) / 1000 }
+          ctx.log("matcher \(name): \(urls.count) lookups, \(hits) hits, p50 \(p(0.5)) µs, p95 \(p(0.95)) µs, p99 \(p(0.99)) µs, max \(Double(ns.last!) / 1000) µs")
+          ctx.metric("webkit_routing.matcher_\(name)_p50_us", p(0.5), unit: "us")
+          ctx.metric("webkit_routing.matcher_\(name)_p95_us", p(0.95), unit: "us")
+          ctx.metric("webkit_routing.matcher_\(name)_p99_us", p(0.99), unit: "us")
+          ctx.expect(p(0.99) < 10, "\(name): p99 < 10 µs", "\(p(0.99)) µs")
+        }
+      }
+
+    }]
+  }
+
+  // MARK: Helpers
+
+  /// The app, the shell and its window, with the fixture server's primary origin listed for this test and the switch as
+  /// `on` says (nil: as it is). Both put back afterwards.
+  @MainActor static func setUp(_ ctx: E2EContext, on: Bool?) async throws -> (AppState, any E2EShellDriving, NSWindow) {
+    let (d, w) = try await ctx.shell()
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    let base = try ctx.fixture("/")
+    let host = try ctx.unwrap(base.host, "fixture host") + ":" + String(try ctx.unwrap(base.port, "fixture port"))
+    DRMRouteMatcher.e2eHosts = [host]
+    let was = app.preferences.playProtectedVideoWithWebKit
+    if let on { setSwitch(app, on) }
+    let openInApp = app.runtime.webKitRouting.openInApp
+    ctx.onCleanup {
+      DRMRouteMatcher.e2eHosts = []
+      setSwitch(app, was)
+      app.runtime.webKitRouting.openInApp = openInApp
+    }
+    return (app, d, w)
+  }
+
+  /// The switch, as Settings sets it (`AppState.preferenceDidChange`): Chromium's watch follows it.
+  @MainActor static func setSwitch(_ app: AppState, _ on: Bool) {
+    guard app.preferences.playProtectedVideoWithWebKit != on else { return }
+    app.preferences.playProtectedVideoWithWebKit = on
+    app.runtime.webKitRouting.settingChanged()
+  }
+
+  /// A new workspace with one page at fixture `path`, shown, loaded.
+  @MainActor static func open(_ ctx: E2EContext, _ app: AppState, _ d: any E2EShellDriving, _ w: NSWindow, _ path: String,
+                              query: [String: String] = [:], alt: Bool = false) async throws -> (BrowserTab, any BrowserHandle) {
+    let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+    let url = f.url(path, query, alt: alt)
+    let tree = try await ctx.workspace(d, "WebKit routing", tree: [("page", [])], urls: [url])
+    let id = tree["page"]
+    try await ctx.clickRow(d, w, id)
+    let b = try await ctx.readyBrowser(d, w, id, fixtureReady: false, timeout: 30)
+    let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "page tab")
+    return (tab, b)
+  }
+
+  /// `s` as a JavaScript string literal.
+  static func quoted(_ s: String) -> String {
+    String(data: try! JSONSerialization.data(withJSONObject: [s]), encoding: .utf8)!.dropFirst().dropLast().description
+  }
+
+  /// `expression`'s value in the page (JSON).
+  @MainActor static func js(_ b: any BrowserHandle, _ expression: String) async throws -> Any? {
+    guard let raw = try await b.evaluateJavaScript(expression) else { return nil }
+    return try JSONSerialization.jsonObject(with: Data(raw.utf8), options: .fragmentsAllowed)
+  }
+
+  /// A point in an empty part of `view` (its lower right), in window coordinates: no text, link or image under it.
+  @MainActor static func emptyPoint(in view: NSView) -> NSPoint {
+    let b = view.bounds
+    return view.convert(NSPoint(x: b.maxX - 40, y: view.isFlipped ? b.maxY - 40 : 40), to: nil)
+  }
+
+  /// Opens a context menu (`open`), takes its picture once it shows (the menu and the window, as the window server
+  /// composites them, at the backing scale; our own windows only, so no Screen Recording grant), and closes it.
+  /// Escape closes a menu that never said it began tracking.
+  @MainActor static func captureContextMenu(_ ctx: E2EContext, _ w: NSWindow, _ name: String,
+                                            open: () async -> Void) async -> (titles: [String], saved: Bool) {
+    let shot = MenuShot(ctx: ctx, window: w, name: name)
+    let token = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+      guard let menu = note.object as? NSMenu, menu.supermenu == nil else { return }
+      // Posted on the main thread, and used there only (from inside its tracking loop).
+      nonisolated(unsafe) let tracked = menu
+      let timer = Timer(timeInterval: 0.6, repeats: false) { _ in MainActor.assumeIsolated { shot.take(tracked) } }
+      RunLoop.main.add(timer, forMode: .common)
+    }
+    defer { NotificationCenter.default.removeObserver(token) }
+    let fallback = Timer(timeInterval: 4, repeats: false) { _ in MainActor.assumeIsolated { shot.take(nil) } }
+    RunLoop.main.add(fallback, forMode: .common)
+    await open()
+    _ = await ctx.poll(timeout: 6, interval: 0.1) { shot.done }
+    fallback.invalidate()
+    await ctx.sleep(0.3)
+    return (shot.titles, shot.saved)
+  }
+
+  /// `captureContextMenu`'s picture, taken from inside the menu's tracking loop.
+  @MainActor final class MenuShot {
+    let ctx: E2EContext, window: NSWindow, name: String
+    var titles: [String] = [], saved = false, done = false
+    init(ctx: E2EContext, window: NSWindow, name: String) { self.ctx = ctx; self.window = window; self.name = name }
+
+    func take(_ menu: NSMenu?) {
+      guard !done else { return }
+      done = true
+      titles = menu?.items.filter { !$0.isSeparatorItem }.map(\.title) ?? []
+      let pid = ProcessInfo.processInfo.processIdentifier
+      let info = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
+      let level = Int(CGWindowLevelForKey(.popUpMenuWindow))
+      let menus = info.filter { ($0[kCGWindowOwnerPID as String] as? Int32) == pid && (($0[kCGWindowLayer as String] as? Int) ?? 0) >= level }
+        .compactMap { ($0[kCGWindowNumber as String] as? NSNumber).map { CGWindowID($0.uint32Value) } }
+      if !menus.isEmpty, let image = WebKitRoutingE2ESuites.ownWindowsImage(menus + [CGWindowID(window.windowNumber)]),
+         let png = E2ECapture.pngData(image) {
+        ctx.log("\(name): \(image.width)x\(image.height) px, \(menus.count) menu window(s)")
+        saved = ctx.attach(png, name: name + ".png", allowedWhenPrivate: true) != nil
+      }
+      if let menu {
+        menu.cancelTracking()
+      } else if let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+                                           charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {
+        NSApp.postEvent(esc, atStart: true)
+      }
+    }
+  }
+
+  /// Our own windows `ids` as the window server composites them (front to back, their bounds' union), best resolution.
+  static func ownWindowsImage(_ ids: [CGWindowID]) -> CGImage? {
+    typealias Fn = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
+    guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImageFromArray") else { return nil }
+    let fn = unsafeBitCast(sym, to: Fn.self)
+    var values = ids.map { UnsafeRawPointer(bitPattern: UInt($0)) }
+    guard let array = CFArrayCreate(nil, &values, values.count, nil) else { return nil }
+    return fn(.null, array, 1 << 3)?.takeRetainedValue()
+  }
+
+  /// The window in light and dark.
+  @MainActor static func captureBoth(_ ctx: E2EContext, _ app: AppState, _ w: NSWindow, _ name: String) async {
+    await UISuites.captureLightAndDark(ctx, app, w, "webkit-routing-" + name)
+  }
+}
