@@ -458,16 +458,21 @@ private struct WorkspaceOverviewFavicon: View {
     let size = Metrics.faviconSize
     if let emoji = tab.liveState.pageReport?.emoji {
       Text(verbatim: emoji).font(.system(size: 13)).frame(width: size, height: size)
-    } else if let image = loader.rowImage(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
-                                           isPrivate: tab.isPrivatePage) {
-      Image(nsImage: image)
-        .resizable()
-        .interpolation(.high)
-        .frame(width: size, height: size)
-        .smoothCornerRadius(3.2)
     } else {
-      // As the sidebar's rows: the Dew mark.
-      DewMarkImage(size: size)
+      switch loader.rowIcon(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
+                            isPrivate: tab.isPrivatePage) {
+      case .image(let image):
+        Image(nsImage: image)
+          .resizable()
+          .interpolation(.high)
+          .frame(width: size, height: size)
+          .smoothCornerRadius(3.2)
+      case .loading:
+        FaviconPlaceholder(size: size)
+      case .none:
+        // As the sidebar's rows: the Dew mark.
+        DewMarkImage(size: size)
+      }
     }
   }
 }

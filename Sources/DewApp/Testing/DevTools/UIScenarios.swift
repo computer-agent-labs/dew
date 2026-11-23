@@ -289,7 +289,7 @@ enum UIScenarios {
       wsrowclip, wsrowclipdark,
       peek, wshud, sitesettings, importsheet, importsheetmany, importsheetshort, importoptions, importoptionsdark, importoptionschrome, importempty, renamemodal, listmodal, lockedurl,
       guidedrop, guidelow, guidescreen, guideswitch, guidemic, guidefolders, guidefoldersindew, guidefoldersclosed, guidegranted, guidelater,
-      guideindew, guiderelaunch, guideclosed, guidedark, signin, signindark, dewmark, dewmarkdark, dewmarkoverview, dewmarkoverviewdark, dewmarklive,
+      guideindew, guiderelaunch, guideclosed, guidedark, signin, signindark, dewmark, dewmarkdark, dewmarkoverview, dewmarkoverviewdark, dewmarklive, dewmarkloading, dewmarksearch, dewmarksearchdark,
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
       setupchromeauthorize, importchromeauthorize, importchromewaiting,
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
@@ -568,6 +568,38 @@ enum UIScenarios {
         if let ws { UIScenarios.addMarkPages(app: app, in: ws) }
         if self == .dewmarkoverview || self == .dewmarkoverviewdark { app.commandSystem?.env.modals.present(.workspaceOverview) }
         try? await Task.sleep(for: .milliseconds(900))
+      case .dewmarkloading:
+        // Two sites this profile has never seen, a real one (Wikipedia) and one with no icon anywhere: pictures in the first
+        // moments, while their icons are still looked for (`dewmarkloading-<ms>.png`: the quiet placeholder, not the Dew
+        // mark), then this scenario's own once they've settled (Wikipedia's icon, the made-up site's mark).
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        if let ws {
+          for (url, title) in [("https://www.wikipedia.org/", "Wikipedia"), ("https://no-icon.intranet.invalid/", "Fresh site")] {
+            let tab = BrowserTab(url: URL(string: url)!, title: title)
+            ws.addToTabs(tab)
+            UIScenarios.markPages.append(tab)
+          }
+        }
+        app.refreshDisplayedTabs(immediately: true)
+        var waited = 0
+        for ms in [16, 50, 100, 200] {
+          try? await Task.sleep(for: .milliseconds(ms - waited))
+          waited = ms
+          WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent("dewmarkloading-\(ms)ms.png"))
+        }
+        try? await Task.sleep(for: .milliseconds(2500))
+      case .dewmarksearch, .dewmarksearchdark:
+        // Lazy Search with "wiki" in its field over the `dewmark` pages: the open made-up site ("Team wiki") has no icon, so
+        // its row shows the Dew mark; light or dark.
+        app.preferences.colorScheme = self == .dewmarksearchdark ? .dark : .light
+        app.updatePalette()
+        if let ws { UIScenarios.addMarkPages(app: app, in: ws) }
+        try? await Task.sleep(for: .milliseconds(1500))
+        app.openCommandBar?(CommandBarRequest(mode: .search))
+        try? await Task.sleep(for: .milliseconds(400))
+        app.commandSystem?.currentLazySearchModel?.searchText = "wiki"
+        try? await Task.sleep(for: .milliseconds(2000))
       case .dewmarklive:
         // Live, in one window with nothing rebuilt: the `dewmark` pages, then the app icon switched through all five, then
         // back to Dew's and the look light → dark → light, a picture after each (`dewmarklive-<step>.png`).
@@ -2243,7 +2275,7 @@ enum UIScenarios {
       case .dark:
         app.preferences.colorScheme = .magic
         app.updatePalette()
-      case .dewmark, .dewmarkdark, .dewmarkoverview, .dewmarkoverviewdark, .dewmarklive:
+      case .dewmark, .dewmarkdark, .dewmarkoverview, .dewmarkoverviewdark, .dewmarklive, .dewmarkloading, .dewmarksearch, .dewmarksearchdark:
         if let icon = UIScenarios.iconBefore { AppIconController.shared.select(icon) }
         UIScenarios.iconBefore = nil
         app.commandSystem?.env.modals.dismiss()

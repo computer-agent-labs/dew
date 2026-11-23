@@ -211,19 +211,16 @@ final class FaviconLoaderTests: XCTestCase {
     XCTAssertNil(entry.image)
   }
 
-  /// Google's fallback service answers a site it has no icon for with 404 and a globe: no icon, final (the row shows the
-  /// Dew mark). Its 200 is an icon, and so is a site's own image whatever its status.
+  /// Google's fallback service answers a site it has no icon for with 404 and a globe: no icon, final (no retries; the
+  /// row shows the Dew mark). Its 200 is an icon, and so is a site's own image whatever its status.
   func testGooglesUnknownSiteGlobeIsNoIcon() async throws {
     let google = try XCTUnwrap(FaviconLoader.faviconURL(forSite: URL(string: "https://wiki.intranet.example/")!))
     for (url, status, shows) in [(google, 404, false), (google, 200, true), (favicon, 404, true)] {
       StubNetwork.reset { _ in .image(FaviconTestImages.png(width: 32, height: 32), status: status) }
-      let entry = makeLoader().entry(for: url, persist: true)
-      try await waitUntil("answered: \(url) \(status)") { entry.image != nil || entry.failed }
-      try await Task.sleep(for: .milliseconds(150))
-      XCTAssertEqual(entry.image != nil, shows, "\(url) \(status)")
-      XCTAssertEqual(StubNetwork.requestCount, 1, "not asked again: \(url) \(status)")
-      XCTAssertEqual(FileManager.default.fileExists(atPath: store.fileURL(for: url).path), shows, "kept on disk: \(url) \(status)")
-      try? FileManager.default.removeItem(at: directory)
+      switch await FaviconLoader.fetch(url, store: nil, session: StubNetwork.session()) {
+      case .image: XCTAssertTrue(shows, "\(url) \(status)")
+      case .failed(let retry): XCTAssertEqual(shows ? nil : FaviconFetch.Retry.never, retry, "\(url) \(status)")
+      }
     }
   }
 
@@ -233,9 +230,20 @@ final class FaviconLoaderTests: XCTestCase {
     let digest = SHA256.hash(data: Data(google.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     try FaviconTestImages.png(width: 32, height: 32).write(to: directory.appendingPathComponent("\(digest).png"))
-    let entry = makeLoader().entry(for: google, persist: true)   // offline: the disk is all there is
-    try await waitUntil("failed") { entry.failed }
-    XCTAssertNil(entry.image)
+    guard case .failed = await FaviconLoader.fetch(google, store: store, session: nil) else { return XCTFail("the old globe was shown") }
+  }
+
+  /// A row's icon is "loading" until its sources have answered, never the Dew mark meanwhile; once none has an icon it's
+  /// "none" (the mark). Dew's own pages are "none" at once.
+  func testARowShowsTheMarkOnlyOnceItsIconIsKnownMissing() async throws {
+    StubNetwork.reset { _ in .page(status: 404) }
+    let loader = makeLoader()
+    let page = URL(string: "https://app.example.com/inbox")!
+    func icon() -> FaviconLoader.RowIcon { loader.rowIcon(engineImage: nil, faviconURL: favicon, pageURL: page, isPrivate: false) }
+    XCTAssertEqual(icon(), .loading)
+    try await waitUntil("its favicon and Google's both answered 404") { icon() == .none }
+    XCTAssertEqual(StubNetwork.requestCount, 2)
+    XCTAssertEqual(loader.rowIcon(engineImage: nil, faviconURL: nil, pageURL: BrowserTab.newPageURL, isPrivate: false), .none)
   }
 
   func testDeadSitesAndServerErrorsGetTwoMoreTries() async throws {
@@ -328,8 +336,8 @@ final class FaviconLoaderTests: XCTestCase {
 
     // Its card's rows name no site to Google; their icons come only from this Mac.
     let row = TabSummary(workspaceID: incognito.id, url: secret.url, isPrivate: secret.isPrivatePage)
-    XCTAssertEqual(row.rowIcon, .symbol("globe"))
-    XCTAssertEqual(TabSummary(url: page.url).rowIcon, .favicon(page: try XCTUnwrap(page.url), fallback: "globe"), "normal pages as before")
+    XCTAssertEqual(row.rowIcon, .symbol(DewMark.fallbackSymbol))
+    XCTAssertEqual(TabSummary(url: page.url).rowIcon, .favicon(page: try XCTUnwrap(page.url), fallback: DewMark.fallbackSymbol), "normal pages as before")
 
     // Whatever asks for its site's icon from Google, or its favicon, gets it offline only.
     let site = try XCTUnwrap(secret.url)

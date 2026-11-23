@@ -142,15 +142,37 @@ public final class FaviconLoader {
   /// (`isPrivate`) asks no server: the engine's image or an icon already on this Mac (`offlineEntry`), else none (the
   /// row's fallback); its site isn't sent to Google, and nothing of it is written.
   public func rowImage(engineImage: NSImage?, faviconURL: URL?, pageURL: URL?, isPrivate: Bool) -> NSImage? {
-    if let engineImage { return engineImage }
-    if isPrivate { return faviconURL.flatMap { offlineEntry(for: $0).image } }
-    if let faviconURL {
-      let entry = entry(for: faviconURL, persist: true)
-      if let image = entry.image { return image }
-      guard entry.failed else { return nil }
+    rowIcon(engineImage: engineImage, faviconURL: faviconURL, pageURL: pageURL, isPrivate: isPrivate).image
+  }
+
+  /// A page row's icon as `rowImage` finds it, or why there's none yet.
+  public enum RowIcon: Equatable {
+    case image(NSImage)
+    /// Still looking (the disk cache, the network): the row keeps a quiet placeholder, not the Dew mark, so a site's
+    /// row doesn't flash it at every launch.
+    case loading
+    /// Settled with no icon: one of Dew's pages, a page that isn't http(s), a private page with none on this Mac, or
+    /// every source failed (a failure that may pass is still retried, and its image replaces this). The row shows the
+    /// Dew mark.
+    case none
+
+    public var image: NSImage? { if case .image(let image) = self { image } else { nil } }
+  }
+
+  /// `rowImage`, telling "still loading" apart from "no icon".
+  public func rowIcon(engineImage: NSImage?, faviconURL: URL?, pageURL: URL?, isPrivate: Bool) -> RowIcon {
+    func state(_ entry: Entry) -> RowIcon {
+      if let image = entry.image { return .image(image) }
+      return entry.failed ? .none : .loading
     }
-    guard let pageURL, ["http", "https"].contains(pageURL.scheme ?? ""), let site = Self.faviconURL(forSite: pageURL) else { return nil }
-    return entry(for: site, persist: true).image
+    if let engineImage { return .image(engineImage) }
+    if isPrivate { return faviconURL.map { state(offlineEntry(for: $0)) } ?? .none }
+    if let faviconURL {
+      let own = state(entry(for: faviconURL, persist: true))
+      guard own == .none else { return own }
+    }
+    guard let pageURL, ["http", "https"].contains(pageURL.scheme ?? ""), let site = Self.faviconURL(forSite: pageURL) else { return .none }
+    return state(entry(for: site, persist: true))
   }
 
   /// The engine's favicon for a page that isn't private, the image of `url` as Chromium fetched it (with the page's

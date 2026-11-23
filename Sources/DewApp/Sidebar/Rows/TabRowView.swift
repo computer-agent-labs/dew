@@ -771,19 +771,20 @@ struct TabFaviconView: View {
   /// before the page loads), else Google's S2 service for the site
   /// (`FaviconLoader.rowImage`). A private page's row asks no server, Google or the site: the engine's image (kept in
   /// memory) or an icon already on this Mac, else the fallback.
-  private var image: NSImage? {
+  private var icon: FaviconLoader.RowIcon {
     if let shown {
-      return loader.rowImage(engineImage: shown.faviconImage, faviconURL: shown.faviconURL, pageURL: shown.url, isPrivate: shown.isPrivate)
+      return loader.rowIcon(engineImage: shown.faviconImage, faviconURL: shown.faviconURL, pageURL: shown.url, isPrivate: shown.isPrivate)
     }
-    return loader.rowImage(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url, isPrivate: tab.isPrivatePage)
+    return loader.rowIcon(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url, isPrivate: tab.isPrivatePage)
   }
 
   var body: some View {
     let _ = countsRenders ? SidebarRowRenderCounters.note(.favicon, tab.id) : ()
+    let icon = icon
     if tab.liveState.takenByRaccoon {
       // Find the Raccoon: a raccoon has this page's tab, and left trash in its row (a look only, read here and in the title).
       Text(RaccoonTrash.bits(for: tab.id).first ?? "🍌").font(.system(size: size - 3)).frame(width: size, height: size)
-    } else if let image {
+    } else if let image = icon.image {
       Image(nsImage: image)
         .resizable()
         .frame(width: size, height: size)
@@ -791,6 +792,8 @@ struct TabFaviconView: View {
         // A black (or white) see-through icon on a surface of its own lightness gets a faint plate.
         .modifier(FaviconPlate(image: image, cornerRadius: cornerRadius))
         .onAppear { firstLoad?.wrappedValue = false }
+    } else if icon == .loading {
+      FaviconPlaceholder(size: size)
     } else {
       // No icon of its own (one of Dew's pages, or a website without one): the Dew mark.
       DewMarkImage(size: size)

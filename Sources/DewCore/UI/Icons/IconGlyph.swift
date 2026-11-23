@@ -102,6 +102,8 @@ public struct IconGlyph: View {
     if name.isEmpty {
       // Old `.icon("")`: an empty slot.
       Color.clear.frame(width: size, height: height)
+    } else if name == DewMark.fallbackSymbol {
+      DewMarkGlyph(size: size ?? 20, height: height)
     } else {
       classifiedTextIcon(name)
     }
@@ -153,6 +155,9 @@ public struct IconGlyph: View {
         .clipShape(imageShape)
         // A black (or white) see-through site icon on a surface of its own lightness gets a faint plate.
         .applyIf(plate) { $0.modifier(FaviconPlate(image: image, cornerRadius: imageCornerRadius ?? 3)) }
+    } else if fallback == DewMark.fallbackSymbol, let url, let cache, !cache.foundNothing(for: url) {
+      // Still looking: not the Dew mark yet, so a page's row doesn't flash it before its own icon arrives.
+      FaviconPlaceholder(size: size ?? 20).frame(width: size, height: height)
     } else {
       textIcon(fallback)
     }

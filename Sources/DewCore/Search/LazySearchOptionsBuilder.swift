@@ -937,11 +937,13 @@ struct LazySearchOptionsBuilder {
 
   // MARK: Rows
 
-  /// A private page's icon is its own favicon or the globe: its site isn't sent to Google's favicon service.
+  /// A page's icon, else the Dew mark (`DewMark.fallbackSymbol`). A private page's is its own favicon (from this Mac
+  /// only) or the mark: its site isn't sent to Google's favicon service.
   nonisolated static func pageIcon(favicon: URL?, page: URL?, isPrivate: Bool = false) -> IconSpec {
-    if let favicon { return .image(favicon, fallback: "globe") }
-    if !isPrivate, let page, page.host != nil { return .favicon(page: page, fallback: "globe") }
-    return .symbol("globe")
+    let mark = DewMark.fallbackSymbol
+    if let favicon { return .image(favicon, fallback: mark) }
+    if !isPrivate, let page, page.host != nil { return .favicon(page: page, fallback: mark) }
+    return .symbol(mark)
   }
 
   private func matchingWorkspaces() -> [WorkspaceSummary] {

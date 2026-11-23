@@ -108,16 +108,12 @@ struct PreviewFavicon: View {
     case .asset(let name):
       Image("signin-fav-\(name)").resizable().interpolation(.high)
     case .dew:
-      if let mark = DewImage.nsImage(named: DewImage.markName(DewImage.logoChoice, points: size)) {
-        Image(nsImage: mark).resizable().interpolation(.high).aspectRatio(1, contentMode: .fit).frame(width: size, height: size)
-      }
+      DewMarkImage(size: size)
     case let .site(page, favicon):
-      if let image = loader.rowImage(engineImage: nil, faviconURL: favicon, pageURL: page, isPrivate: false) {
-        Image(nsImage: image).resizable().interpolation(.high)
-      } else {
-        if let mark = DewImage.nsImage(named: DewImage.markName(DewImage.logoChoice, points: size)) {
-          Image(nsImage: mark).resizable().interpolation(.high).aspectRatio(1, contentMode: .fit).frame(width: size, height: size)
-        }
+      switch loader.rowIcon(engineImage: nil, faviconURL: favicon, pageURL: page, isPrivate: false) {
+      case .image(let image): Image(nsImage: image).resizable().interpolation(.high)
+      case .loading: FaviconPlaceholder(size: size)
+      case .none: DewMarkImage(size: size)
       }
     }
   }
