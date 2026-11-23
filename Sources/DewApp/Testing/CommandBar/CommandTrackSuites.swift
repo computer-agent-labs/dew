@@ -1234,13 +1234,18 @@ final class CommandTrackSuites: E2ESuiteProvider {
             ctx.capture(w, "import-icons-\(dark ? "dark" : "light")")
           }
           NSApp.appearance = before
+          // A page that has loaded since (the workspace the import opened on) has its own icon from the visit: only the
+          // pages not visited yet are the import's to judge, and there are always some.
+          var judged = 0
           for (page, icon) in FixtureChromeHome.pageIcons {
             let tab = try ctx.unwrap(pages.first { $0.url?.absoluteString == page }, "imported page \(page)")
+            ctx.expect(FaviconLoader.shared.diskCache?.load(URL(string: icon)!) != nil, "\(page): its icon is in Dew's store")
+            guard tab.liveState.loadState == .notLoaded else { continue }
+            judged += 1
             ctx.expectEqual(tab.faviconURL?.absoluteString, icon, "\(page): the browser's icon")
-            try await ctx.waitUntil("\(page): its icon shows from Dew's store", timeout: 5) {
-              shown(tab) != nil && FaviconLoader.shared.diskCache?.load(URL(string: icon)!) != nil
-            }
+            try await ctx.waitUntil("\(page): its row shows it", timeout: 5) { shown(tab) != nil }
           }
+          ctx.expect(judged >= 2, "pages not visited yet judged", "\(judged)")
           ctx.expect(pages.first { $0.url?.host == "open-tab-2.example.com" }?.faviconURL == nil, "no icon in the browser: none set")
         }
 
