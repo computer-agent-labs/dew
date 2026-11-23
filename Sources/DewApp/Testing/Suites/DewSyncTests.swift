@@ -360,6 +360,120 @@ final class DewSyncSuites: E2ESuiteProvider {
         sync.setAutoSync([], showNotification: false)
       }
 
+      s.test("cookies opt-out: queued sets stay local past 10 seconds and resume only when enabled",
+             requires: [.fixtures, .realEngine]) { ctx in
+        try Self.refusePrivateRun(ctx)
+        try await E2EDew.resetMock(ctx)
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let backend = try E2EDew.backend(ctx)
+        let sync = try ctx.unwrap(backend.sync, "cloud sync")
+        let live = try ctx.unwrap(app.liveSync, "live sync")
+        let email = "sync-cookie-opt-out@example.com"
+        try await E2EDew.signIn(ctx, email: email)
+        let savedAutoSync = sync.autoSync, savedNow = live.now
+        let savedUrgent = live.urgentDelay, savedAmbient = live.ambientDelay
+        let savedPoll = live.pollInterval, savedCookies = live.cookieInterval
+        sync.setAutoSync([], showNotification: false)
+        // Drive sync completion ourselves; advancing this clock needs no wall-clock wait against the mock server.
+        var clock = Date()
+        live.now = { clock }
+        live.urgentDelay = .seconds(3600)
+        live.ambientDelay = .seconds(3600)
+        live.pollInterval = .seconds(3600)
+        live.cookieInterval = .seconds(3600)
+        let personal = app.library.profiles.filter(\.isPersonal)
+        let jar = LiveCookies(store: EngineCookieStore(engine: ctx.engine))
+        let site = "sync-opt-out.example"
+        let key = LiveCookies.key(profileKey: "personal", site: site)
+        ctx.onCleanup {
+          sync.setAutoSync([], showNotification: false)
+          _ = await jar.apply(LiveApplyPlan(upserts: [key: LiveCookies.emptySet]), profiles: personal)
+          live.now = savedNow
+          live.urgentDelay = savedUrgent
+          live.ambientDelay = savedAmbient
+          live.pollInterval = savedPoll
+          live.cookieInterval = savedCookies
+          sync.setAutoSync(savedAutoSync, showNotification: false)
+        }
+        @MainActor func round() async throws {
+          try await ctx.waitUntil("live sync is ready", timeout: 15) { !live.isSyncing }
+          app.session.flushSynchronously()
+          await live.syncNow()
+          try await ctx.waitUntil("live sync finished", timeout: 15) { !live.isSyncing }
+          ctx.expect(live.lastError == nil, "the round completed without an error", live.lastError ?? "")
+        }
+        @MainActor func cookieRow(_ recordKey: LiveRecordKey? = nil) async throws -> JSONValue? {
+          let records = try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? []
+          return records.first { $0["collection"].string == "cookies" && $0["id"].string == (recordKey ?? key).id }
+        }
+        sync.setAutoSync([.session, .cookies], showNotification: false)
+        try await round()
+        let fields: LiveFields = [LiveCookies.field: .array([.object([
+          "name": .string("t5_opt_out"), "domain": .string("." + site), "path": .string("/"),
+          "value": .string("dark"), "expires": .number(clock.timeIntervalSince1970 + 604800),
+        ])])]
+        let stored = await jar.apply(LiveApplyPlan(upserts: [key: fields]), profiles: personal)
+        ctx.expect(stored.failed.isEmpty, "the synthetic preference cookie is stored")
+        await live.checkCookies()
+        ctx.expect(live.state.pending[key.string] != nil, "a cookie set is queued before opting out")
+        sync.setAutoSync([.session], showNotification: false)
+        clock += 120
+        try await round()
+        let paused = try await cookieRow()
+        ctx.expect(paused == nil, "a sync 120 seconds after opt-out sent no cookie set")
+        ctx.expect(live.isActive && !sync.autoSync.contains(.cookies), "workspaces still sync with Cookies off")
+        ctx.expect(live.state.pending[key.string] != nil, "the cookie set stays deferred")
+        ctx.metric("cookies.opt_out_elapsed_seconds", 120, unit: "s")
+
+        sync.setAutoSync([.session, .cookies], showNotification: false)
+        clock += 1
+        try await round()
+        let resumed = try await cookieRow()
+        ctx.expectEqual(resumed?["fields"]["cookies"].array?.first?["value"].string, "dark", "enabling Cookies sends the deferred set")
+        ctx.expect(live.state.pending[key.string] == nil, "the resumed set is acknowledged")
+
+        // The Preferences clear path remembers a deliberate clear while Cookies is off. Five sites would otherwise be
+        // refused as an incidental wipe; its first enabled cookie check must keep the person's intent.
+        let sites = (0..<5).map { "sync-paused-clear-\($0).example" }
+        let keys = sites.map { LiveCookies.key(profileKey: "personal", site: $0) }
+        ctx.onCleanup {
+          sync.setAutoSync([], showNotification: false)
+          _ = await jar.apply(LiveApplyPlan(upserts: Dictionary(uniqueKeysWithValues: keys.map { ($0, LiveCookies.emptySet) })), profiles: personal)
+        }
+        var seed = LiveApplyPlan()
+        for (site, key) in zip(sites, keys) {
+          seed.upserts[key] = [LiveCookies.field: .array([.object([
+            "name": .string("t5_deferred_clear"), "domain": .string("." + site), "path": .string("/"),
+            "value": .string("dark"), "expires": .number(clock.timeIntervalSince1970 + 604800),
+          ])])]
+        }
+        let seeded = await jar.apply(seed, profiles: personal)
+        ctx.expect(seeded.failed.isEmpty, "the five synthetic sites are stored")
+        await live.checkCookies()
+        try await round()
+        sync.setAutoSync([.session], showNotification: false)
+        await app.clearWebsiteData(domains: sites, profileID: nil)
+        await live.checkCookies()
+        clock += 120
+        try await round()
+        for key in keys {
+          let row = try await cookieRow(key)
+          ctx.expectEqual(row?["fields"]["cookies"].array?.count, 1, "the deliberate clear stays local with Cookies off")
+          ctx.expect(live.state.pending[key.string] == nil, "no cookie change is queued by an off-state check")
+        }
+        sync.setAutoSync([.session, .cookies], showNotification: false)
+        await live.checkCookies()
+        ctx.expect(keys.allSatisfy { live.state.pending[$0.string]?.cleared == true }, "the resumed clear keeps its intentional-clear markers")
+        try await round()
+        for key in keys {
+          let row = try await cookieRow(key)
+          ctx.expectEqual(row?["fields"]["cookies"].array?.count, 0, "the server accepts the deliberately deferred clear")
+        }
+        let local = await jar.records(profiles: personal)
+        ctx.expect(keys.allSatisfy { local[$0] == nil }, "the cleared sites stay cleared here")
+        ctx.expectEqual(local[key]?[LiveCookies.field]?.array?.first?.object?["value"]?.string, "dark", "the uncleared site is kept")
+      }
+
       s.test("cookies: a site's set reads back exactly as applied, and a page's cookies read the same each time (nothing is sent again)",
              requires: [.fixtures, .realEngine]) { ctx in
         try Self.refusePrivateRun(ctx)

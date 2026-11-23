@@ -439,6 +439,78 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertEqual(a.cookieStore.value("pref"), "dark")
   }
 
+  func testCookieSyncStaysPausedWhileWorkspacesSyncAcrossARelaunch() async throws {
+    let ws = Fixture.workspace("Reading", in: a.library)
+    try await a.start()
+    a.cookieStore.set("theme", "dark", domain: ".news.example")
+    await a.live.checkCookies()
+    await a.session.waitForWrites()
+    a.sync.setAutoSync([.session], showNotification: false)
+    ws.title = "Reading this week"
+    try await a.round(after: 120)
+    XCTAssertEqual(server.row(LiveSyncRecords.workspace, ws.id.uuidString)?.fields["title"] as? String, "Reading this week")
+    XCTAssertNil(server.row(LiveSyncRecords.cookies, "personal/news.example"))
+
+    try await a.relaunch(autoSync: [.session])
+    try await a.round(after: 120)
+    XCTAssertNil(server.row(LiveSyncRecords.cookies, "personal/news.example"))
+
+    a.sync.setAutoSync([.session, .cookies], showNotification: false)
+    try await a.round()
+    XCTAssertNotNil(server.row(LiveSyncRecords.cookies, "personal/news.example"), "queued changes resume once Cookies is back on")
+
+    // A deliberate clear made while only Cookies is off keeps its in-memory intention until checks resume. Test both
+    // sides of the server's incidental-wipe threshold: the person's clear is marked regardless of the site count.
+    for count in [1, 5] {
+      let sites = (0..<count).map { "paused-clear-\(count)-\($0).example" }
+      for site in sites { a.cookieStore.set(site, "dark", domain: "." + site) }
+      await a.live.checkCookies()
+      try await a.round()
+      let before = server.cookieSetsPushed.count
+      a.sync.setAutoSync([.session], showNotification: false)
+      let cleared = Set(sites)
+      a.cookieStore.cookies[.shared] = a.cookieStore.cookies[.shared]?.filter {
+        !WebsiteDataCatalog.cookie(domain: $0.value.domain, isIn: cleared)
+      }
+      a.live.websiteDataCleared(profile: a.library.personalProfile, sites: sites)
+      await a.live.checkCookies()
+      try await a.round(after: 120)
+      XCTAssertEqual(server.cookieSetsPushed.count, before, "no clear is sent with Cookies off")
+      XCTAssertTrue(sites.allSatisfy { a.live.state.pending[LiveCookies.key(profileKey: "personal", site: $0).string] == nil })
+
+      a.sync.setAutoSync([.session, .cookies], showNotification: false)
+      await a.live.checkCookies()
+      for site in sites {
+        let key = LiveCookies.key(profileKey: "personal", site: site)
+        XCTAssertEqual(a.live.state.pending[key.string]?.cleared, true, "the deferred clear keeps the person's intent")
+      }
+      try await a.round()
+      let sent = server.cookieSetsPushed.dropFirst(before).filter { sites.map { "personal/" + $0 }.contains($0.id) }
+      XCTAssertEqual(sent.map(\.cleared), Array(repeating: true, count: count))
+      for site in sites {
+        XCTAssertEqual((server.row(LiveSyncRecords.cookies, "personal/" + site)?.fields[LiveCookies.field] as? [Any])?.count, 0)
+        XCTAssertNil(a.cookieStore.value(site), "the intentional clear is not restored as an incidental wipe")
+      }
+    }
+  }
+
+  func testCookieReadFinishingAfterDisablingCookiesDoesNotQueueChanges() async throws {
+    try await a.start()
+    let cookieStore = HeldCookieStore(a.cookieStore)
+    a.live.cookies = LiveCookies(store: cookieStore)
+    let reading = expectation(description: "cookie read started")
+    cookieStore.onHold = { reading.fulfill() }
+    cookieStore.holding = true
+    let check = Task { await a.live.checkCookies() }
+    await fulfillment(of: [reading], timeout: 5)
+    a.cookieStore.set("theme", "dark", domain: ".news.example")
+    a.sync.setAutoSync([.session], showNotification: false)
+    cookieStore.release()
+    await check.value
+    let key = LiveCookies.key(profileKey: "personal", site: "news.example")
+    XCTAssertNil(a.live.state.pending[key.string])
+  }
+
   /// A new Mac's first download, cut off half-way, picks up where it stopped after a relaunch, and nothing of this Mac's
   /// goes up before it's done.
   func testAJoinCutOffHalfWayResumes() async throws {
@@ -505,6 +577,7 @@ final class LiveSyncStateTests: XCTestCase {
 private final class HeldCookieStore: LiveCookieStore {
   let inner: FakeCookieStore
   var holding = false
+  var onHold: (() -> Void)?
   private(set) var isHeld = false
   private(set) var imports = 0
   private var gate: CheckedContinuation<Void, Never>?
@@ -514,7 +587,10 @@ private final class HeldCookieStore: LiveCookieStore {
     if holding {
       holding = false
       isHeld = true
-      await withCheckedContinuation { gate = $0 }
+      await withCheckedContinuation { continuation in
+        gate = continuation
+        onHold?()
+      }
       isHeld = false
     }
     return await inner.allCookies(profile: profile)

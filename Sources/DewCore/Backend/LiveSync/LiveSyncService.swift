@@ -97,6 +97,7 @@ public final class LiveSyncService: LiveSyncTap {
   /// empty set `cleared` (`websiteDataCleared`). Never kept: a relaunch, or another account, starts with none.
   @ObservationIgnored private var clearedHere: [String: Int] = [:]
   @ObservationIgnored private var clears = 0
+  @ObservationIgnored private var cookiePreferenceVersion = 0
   @ObservationIgnored private var doorbell: ConvexDoorbell?
   /// Visits waiting to go up (the next push sends them).
   @ObservationIgnored private var visitsPending = true
@@ -149,6 +150,12 @@ public final class LiveSyncService: LiveSyncTap {
     } else if isActive {
       deactivate()
     }
+  }
+
+  func cookiePreferenceChanged() {
+    cookiePreferenceVersion += 1
+    // When enabled again, apply any cookie rows cached while it was off and send any deferred changes.
+    if syncsCookies, isActive { schedulePush(urgent: true) }
   }
 
   private func activate(_ id: UUID) {
@@ -388,6 +395,13 @@ public final class LiveSyncService: LiveSyncTap {
   /// (untouched, they wait for the account's, and the server's rows are never taken for ones deleted here).
   private var syncsCommands: Bool { sources.shortcuts?.settings.settings.untouched == false }
 
+  private var syncsCookies: Bool { sync?.autoSync.contains(.cookies) == true }
+
+  private var hasSendableChanges: Bool {
+    guard let ledger else { return false }
+    return syncsCookies ? ledger.state.hasPending : ledger.state.pending.keys.contains { !$0.hasPrefix(LiveSyncRecords.cookies + "/") }
+  }
+
   private func observe(_ read: @escaping @MainActor () -> Void, as setting: String) {
     guard isActive else { return }
     withObservationTracking(read) { [weak self] in
@@ -601,12 +615,18 @@ public final class LiveSyncService: LiveSyncTap {
     var pushes = 0
     for _ in 0..<40 {
       // At most 500 changes and about 3 MB a push (the server takes 4).
+      let includeCookies = syncsCookies
       var budget = Self.pushBytes
-      let changes = Self.within(&budget, LiveSyncEngine.changes(ledger.state))
+      let changes = Self.within(&budget, LiveSyncEngine.changes(ledger.state, includeCookies: includeCookies))
       // What the changes were made from (a cookie check may note more while the visits are read).
       let sent = ledger.state.pending
       let fetched = try await pendingVisits(limit: 500 - changes.count)
       guard same() else { return }
+      // The setting can change while visits are read. Reselect with cookies off before starting a new request.
+      if includeCookies, !syncsCookies {
+        if !fetched.isEmpty { visitsPending = true }
+        continue
+      }
       let visits = Self.within(&budget, fetched.map(Self.change))
       if visits.count < fetched.count { visitsPending = true }
       guard !changes.isEmpty || !visits.isEmpty else { break }
@@ -635,7 +655,7 @@ public final class LiveSyncService: LiveSyncTap {
     }
     // Years of history go up over several syncs, one after the other; so does a first upload of 20,000 bookmarks, or a
     // 20,000-page delete, without leaving what's behind it (the workspaces' changes) for the next poll.
-    if visitsPending || (pushes == 40 && ledger.state.hasPending) { schedulePush(urgent: true) }
+    if visitsPending || (pushes == 40 && hasSendableChanges) { schedulePush(urgent: true) }
     if !pushed {
       let pulled = try await pullPages(after: ledger.state.cursor, token: token, same: same)
       ringable(pulled.doorbell, token: token)
@@ -1051,17 +1071,21 @@ public final class LiveSyncService: LiveSyncTap {
     let reattached = detached.subtracting(ledger.state.detached)
     if !reattached.isEmpty { apply(closedThere(in: reattached), summary: &summary) }
     // After the profiles: a set of a profile that came in this sync has it now.
-    if !cookiePlan.isEmpty, let cookies, sync?.autoSync.contains(.cookies) == true {
+    if !cookiePlan.isEmpty, let cookies, syncsCookies {
       var result = LiveApplyResult()
+      let version = cookiePreferenceVersion
       // The engine's cookie calls go on after a cancel: each write checks live sync still runs for this data (an
       // account switch stops it while a read is under way), and what wasn't written stays unapplied.
-      let proceed = { [weak self] in self?.isStopped == false && self?.isActive == true && self?.ledger === ledger }
+      let proceed = { [weak self] in
+        self?.isStopped == false && self?.isActive == true && self?.ledger === ledger && self?.syncsCookies == true
+          && self?.cookiePreferenceVersion == version
+      }
       let (failed, stored) = await cookies.apply(cookiePlan, profiles: library.profiles, while: proceed)
-      guard proceed() else { return }
-      result.failed = failed
-      // What the engine stored otherwise than sent stays this Mac's own (held), not its change.
-      for key in stored.keys { result.declined[key] = [LiveCookies.field] }
-      if self.ledger === ledger {
+      guard isActive, self.ledger === ledger else { return }
+      if proceed() {
+        result.failed = failed
+        // What the engine stored otherwise than sent stays this Mac's own (held), not its change.
+        for key in stored.keys { result.declined[key] = [LiveCookies.field] }
         let planned = Set(cookiePlan.upserts.keys).union(cookiePlan.deletes)
         ledger.mutate { state -> Set<String> in
           LiveSyncEngine.applied(result, planned: planned, local: stored, state: &state)
@@ -1180,7 +1204,7 @@ public final class LiveSyncService: LiveSyncTap {
   /// site when nil), after the engine did: the sites it emptied go up marked `cleared`, so the server takes them even
   /// when they're many (`live.ts` `cookieWipe` refuses 5 or more unmarked empty sets as a wipe). Only this act marks: an
   /// empty set the cookie check finds on its own (a site's sign-out, or the engine losing them) never is. Checks the
-  /// cookies at once.
+  /// cookies at once when enabled. With only Cookies off, the intention waits in memory until checks resume.
   public func websiteDataCleared(profile: BrowserProfile, sites: [String]?) {
     guard isActive, let ledger else { return }
     let prefix = LiveSyncRecords.cookies + "/" + LiveCookies.profileKey(profile) + "/"
@@ -1189,18 +1213,20 @@ public final class LiveSyncService: LiveSyncTap {
     guard !keys.isEmpty else { return }
     clears += 1
     for k in keys { clearedHere[k] = clears }
-    Task { [weak self] in await self?.checkCookies() }
+    if syncsCookies { Task { [weak self] in await self?.checkCookies() } }
   }
 
   /// Reads the cookies and notes how they differ from the server's.
   public func checkCookies() async {
-    guard isActive, let cookies, sync?.autoSync.contains(.cookies) == true, let seen = ledger?.state.base else { return }
+    guard isActive, syncsCookies, let cookies, let ledger else { return }
+    let seen = ledger.state.base
+    let version = cookiePreferenceVersion
     // Clears made before this read began: what it finds of their sites is after them.
     let clearedBefore = clears
     let records = await cookies.records(profiles: library.profiles)
     // The person cleared website data during this read: it may be from before the clear, and would take back the empty
     // sets the clear's own check notes (that check, which follows every clear, reads it whole).
-    guard isActive, let ledger, clears == clearedBefore else { return }
+    guard isActive, syncsCookies, self.ledger === ledger, cookiePreferenceVersion == version, clears == clearedBefore else { return }
     // A site the server has cookies for and this Mac has none: an empty set.
     var local: [LiveRecordKey: LiveFields?] = records.mapValues { .some($0) }
     for k in ledger.state.base.keys where k.hasPrefix(LiveSyncRecords.cookies + "/") {
@@ -1261,7 +1287,7 @@ public final class LiveSyncService: LiveSyncTap {
       while !Task.isCancelled {
         do { try await Task.sleep(for: interval) } catch { return }
         guard let self, self.isActive else { return }
-        if !self.isDoorbellConnected || self.state.hasPending || self.lastError != nil { await self.syncNow() }
+        if !self.isDoorbellConnected || self.hasSendableChanges || self.lastError != nil { await self.syncNow() }
       }
     }
   }

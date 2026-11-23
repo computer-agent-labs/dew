@@ -376,7 +376,7 @@ final class LiveMac {
   }
 
   /// Quits and launches again: the library and live sync's state come back from the database.
-  func relaunch() async throws {
+  func relaunch(autoSync: AutoSyncOptions = [.session, .cookies]) async throws {
     live.refresh()
     session.flushSynchronously()
     await session.waitForWrites()
@@ -386,7 +386,7 @@ final class LiveMac {
     session = SessionStore(database: database, library: library)
     session.startAutosave()
     live = makeLive()
-    sync.setAutoSync([.session, .cookies], showNotification: false)
+    sync.setAutoSync(autoSync, showNotification: false)
     try await settle()
   }
 

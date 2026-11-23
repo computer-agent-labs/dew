@@ -246,7 +246,7 @@ public enum LiveSyncEngine {
   /// The pending changes as a push sends them (at most `limit`, deletes and records in the order they're applied).
   /// Shelves' rows go parents first and their deletes deepest first (`bookmarkRank`): a push cut in several never shows
   /// another Mac a page before its folder, nor a deleted folder whose pages are still there.
-  public static func changes(_ state: LiveSyncState, limit: Int = 500) -> [LiveChange] {
+  public static func changes(_ state: LiveSyncState, limit: Int = 500, includeCookies: Bool = true) -> [LiveChange] {
     let order = Dictionary(uniqueKeysWithValues: LiveSyncRecords.collections.enumerated().map { ($1, $0) })
     let rank = bookmarkRank(state)
     // The first `limit` in that order, without sorting them all: a first upload of 20,000 bookmarks has them all pending
@@ -256,7 +256,7 @@ public enum LiveSyncEngine {
     var first: [Place] = []
     first.reserveCapacity(min(limit, state.pending.count))
     for k in state.pending.keys {
-      guard limit > 0, let key = LiveRecordKey(string: k) else { continue }
+      guard limit > 0, let key = LiveRecordKey(string: k), includeCookies || key.collection != LiveSyncRecords.cookies else { continue }
       let place: Place = (order[key.collection] ?? 99, key.collection == LiveSyncRecords.bookmark ? rank[key.id] ?? 0 : 0, key.id, key)
       if first.count == limit {
         guard before(place, first[limit - 1]) else { continue }
