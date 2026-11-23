@@ -903,6 +903,10 @@ final class TwinMiniWindowActions: NSView {
       self.workspace = workspace
       shownIcon = workspace.workspaceIcon
       shownLoaded = loaded
+      // The icon's box as `layout` draws it (a glyph's 16 pt, else 13), known now: the header asks `fittingSize` before
+      // this button's first layout, and the 13 pt it had then left the pill 3 pt short and the workspace's name cut
+      // ("Shared with…") wherever nothing laid the header out again.
+      if case .symbolOrEmoji = workspace.workspaceIcon { iconSize = CGSize(width: 16, height: 16) } else { iconSize = CGSize(width: 13, height: 13) }
       name.stringValue = workspace.displayTitle
       setAccessibilityLabel("Keep in \(workspace.displayTitle)")
       needsLayout = true
