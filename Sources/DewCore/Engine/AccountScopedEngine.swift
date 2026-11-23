@@ -58,6 +58,11 @@ public final class AccountScopedEngine: BrowserEngine {
     await wrapped.clearBrowsingData(profile: profile, since: since)
   }
 
+  public func clearCookies(profile: ProfileKind) async -> Bool {
+    guard !refuse() else { return false }
+    return await wrapped.clearCookies(profile: profile)
+  }
+
   public func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int {
     guard !refuse() else { return 0 }
     return await wrapped.setCookies(cookies, profile: profile)

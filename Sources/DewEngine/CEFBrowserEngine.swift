@@ -67,6 +67,13 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     }
   }
 
+  func clearCookies(profile: ProfileKind) async -> Bool {
+    let (kind, id) = Self.coreProfile(profile)
+    return await withCheckedContinuation { c in
+      core.clearCookies(forProfile: kind, profileID: id) { c.resume(returning: $0) }
+    }
+  }
+
   func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int {
     let (kind, id) = Self.coreProfile(profile)
     return await withCheckedContinuation { (c: CheckedContinuation<Int, Never>) in

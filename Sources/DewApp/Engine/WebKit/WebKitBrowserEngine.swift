@@ -147,6 +147,12 @@ final class WebKitBrowserEngine: BrowserEngine {
     await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: since ?? .distantPast)
   }
 
+  func clearCookies(profile: ProfileKind) async -> Bool {
+    guard let store = existingStore(for: profile) else { return true }
+    await store.removeData(ofTypes: [WKWebsiteDataTypeCookies], modifiedSince: .distantPast)
+    return true
+  }
+
   func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int {
     let store = store(for: profile).httpCookieStore
     for cookie in cookies { await store.setCookie(cookie) }

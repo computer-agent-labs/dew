@@ -960,6 +960,23 @@ extension AppState: CommandContext {
     if let browserProfile = library.profile(withID: profileID) { liveSync?.websiteDataCleared(profile: browserProfile, sites: domains) }
   }
 
+  /// The command clears cookies throughout the open account, leaving other website storage in place.
+  func clearAllCookies() {
+    Task { @MainActor in
+      var allCleared = true
+      for profile in library.profiles {
+        guard await engine.clearCookies(profile: profile.engineProfile) else {
+          allCleared = false
+          continue
+        }
+        liveSync?.websiteDataCleared(profile: profile, sites: nil)
+      }
+      effects.present(toast: allCleared
+        ? ActionToast(title: "Cookies cleared", icon: "checkmark.circle.fill", sentiment: .positive)
+        : ActionToast(title: "Couldn't clear all cookies", icon: "exclamationmark.triangle.fill", sentiment: .negative))
+    }
+  }
+
   /// The Chromium profile of a known profile (nil: Personal's, the shared one).
   private func websiteDataProfile(_ profileID: UUID?) -> ProfileKind? {
     guard let profile = library.profile(withID: profileID) else { return nil }

@@ -52,6 +52,10 @@ public final class MockBrowserEngine: BrowserEngine {
     clearedProfiles.append(profile)
     if since == nil { cookieStores[profile] = nil }
   }
+  public func clearCookies(profile: ProfileKind) async -> Bool {
+    cookieStores[profile] = nil
+    return true
+  }
   public func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int { cookies.count }
   /// In-memory cookie stores (`importCookies` / `allCookies`), per profile.
   public private(set) var cookieStores: [ProfileKind: [CookieRecord.Key: CookieRecord]] = [:]

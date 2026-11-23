@@ -836,6 +836,27 @@ final class WebKitRoutingTests: XCTestCase {
 
   // MARK: Data reaches both engines
 
+  func testCookieClearingReachesBothEnginesAndOnlyTheSelectedProfile() async {
+    let named = ProfileKind.isolated(id: "cookie-clear")
+    let marker = cookie("fixture.example", "marker")
+    for engine in [chromium!, webKit!] {
+      _ = await engine.importCookies([marker], profile: .shared)
+      _ = await engine.importCookies([marker], profile: named)
+    }
+    let first = await routing.clearCookies(profile: .shared)
+    XCTAssertTrue(first)
+    XCTAssertEqual(webKitMade, 0, "a cookie clear doesn't create a WebKit engine that never had stores")
+    _ = routing.webKitEngine()
+    let second = await routing.clearCookies(profile: named)
+    XCTAssertTrue(second)
+    let chromiumCookies = await chromium.allCookies(profile: named)
+    let webKitCookies = await webKit.allCookies(profile: named)
+    let sharedCookies = await webKit.allCookies(profile: .shared)
+    XCTAssertTrue(chromiumCookies.isEmpty && webKitCookies.isEmpty)
+    XCTAssertEqual(sharedCookies, [marker], "the other WebKit profile kept its cookies")
+    XCTAssertTrue(chromium.clearedProfiles.isEmpty && webKit.clearedProfiles.isEmpty, "cookie clearing doesn't request a full website-data clear")
+  }
+
   func testDataClearingReachesBothEngines() async {
     let none = await routing.webKitCookies(profile: .shared)
     XCTAssertTrue(none.isEmpty)

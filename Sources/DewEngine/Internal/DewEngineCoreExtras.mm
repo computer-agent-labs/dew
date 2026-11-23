@@ -402,6 +402,44 @@ static NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>* g_mediaOrigins;
 
 // MARK: Browsing data
 
+- (void)clearCookiesForProfile:(DewProfileKind)kind
+                     profileID:(NSString*)profileID
+                    completion:(void (^)(BOOL cleared))completion {
+  CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
+  CefRefPtr<CefCookieManager> manager = context ? context->GetCookieManager(nullptr) : nullptr;
+  class Flushed : public CefCompletionCallback {
+   public:
+    explicit Flushed(void (^done)(BOOL)) : done_(done) {}
+    void OnComplete() override {
+      void (^done)(BOOL) = done_;
+      dispatch_async(dispatch_get_main_queue(), ^{ done(YES); });
+    }
+
+   private:
+    void (^done_)(BOOL);
+    IMPLEMENT_REFCOUNTING(Flushed);
+  };
+  class Deleted : public CefDeleteCookiesCallback {
+   public:
+    Deleted(CefRefPtr<CefCookieManager> manager, void (^done)(BOOL)) : manager_(manager), done_(done) {}
+    void OnComplete(int count) override {
+      // Flush the same manager, even if another account's profile has opened in the meantime.
+      if (count < 0 || !manager_->FlushStore(new Flushed(done_))) {
+        void (^done)(BOOL) = done_;
+        dispatch_async(dispatch_get_main_queue(), ^{ done(NO); });
+      }
+    }
+
+   private:
+    CefRefPtr<CefCookieManager> manager_;
+    void (^done_)(BOOL);
+    IMPLEMENT_REFCOUNTING(Deleted);
+  };
+  if (!manager || !manager->DeleteCookies(CefString(), CefString(), new Deleted(manager, completion))) {
+    completion(NO);
+  }
+}
+
 - (void)clearBrowsingDataImpl:(DewProfileKind)kind
                     profileID:(NSString*)profileID
                         since:(NSDate*)since
@@ -432,21 +470,7 @@ static NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>* g_mediaOrigins;
   // Cookies: all, or only those created since `since`.
   CefRefPtr<CefCookieManager> cookies = ctx->GetCookieManager(nullptr);
   if (!since) {
-    class Deleted : public CefDeleteCookiesCallback {
-     public:
-      explicit Deleted(void (^b)(void)) : b_(b) {}
-      void OnComplete(int n) override {
-        void (^b)(void) = b_;
-        dispatch_async(dispatch_get_main_queue(), b);
-      }
-
-     private:
-      void (^b_)(void);
-      IMPLEMENT_REFCOUNTING(Deleted);
-    };
-    if (!cookies || !cookies->DeleteCookies(CefString(), CefString(), new Deleted(step))) {
-      step();
-    }
+    [self clearCookiesForProfile:kind profileID:profileID completion:^(BOOL cleared) { step(); }];
   } else {
     class Visitor : public CefCookieVisitor {
      public:

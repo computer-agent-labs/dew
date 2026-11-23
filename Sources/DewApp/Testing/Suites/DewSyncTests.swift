@@ -600,8 +600,8 @@ final class DewSyncSuites: E2ESuiteProvider {
       }
     },
     E2ESuite("sync-cookie-wipe", explicitOnly: true) { s in
-      s.summary = "Engine 158 drops every saved cookie at first launch: the server refuses a wipe (5 or more sites emptied in one push) and the Mac's cookies come back; one site emptied still syncs, and Clear data (all websites) goes through, marked `cleared` (mock server)"
-      s.test("a wipe doesn't spread: another Mac's is refused and this Mac keeps its cookies, one site's sign-out still reaches it; this Mac's own wipe at launch is refused and its cookies come back; Clear data (all websites), another Mac's or this one's, goes through",
+      s.summary = "The server refuses an accidental wipe, keeps ordinary sign-outs, and accepts confirmed cookie deletion across profiles (mock server)"
+      s.test("a wipe doesn't spread; confirmed Clear all cookies clears Personal and named profiles and syncs",
              timeout: 180, requires: [.fixtures, .realEngine]) { ctx in try await Self.cookieWipe(ctx) }
     },
     E2ESuite("sync-cookie-signout", explicitOnly: true) { s in
@@ -667,9 +667,9 @@ final class DewSyncSuites: E2ESuiteProvider {
     }
 
     /// The account's cookie rows of these sites on the mock: id → (cookies, time, device).
-    func rows(_ email: String) async throws -> [String: (count: Int, time: Double, device: String)] {
+    func rows(_ email: String, including extra: LiveRecordKey? = nil) async throws -> [String: (count: Int, time: Double, device: String)] {
       let all = try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? []
-      let ids = Set(keys.map(\.id))
+      let ids = Set((keys + [extra].compactMap { $0 }).map(\.id))
       var out: [String: (count: Int, time: Double, device: String)] = [:]
       for r in all where r["collection"].string == "cookies" {
         guard let id = r["id"].string, ids.contains(id) else { continue }
@@ -685,8 +685,8 @@ final class DewSyncSuites: E2ESuiteProvider {
   /// took it, and they went). Another Mac emptying one site (a sign-out) still reaches this Mac. As Mac A: live sync stops
   /// (a quit), the engine's cookies are deleted, live sync starts again (a launch: the first sync, then a cookie check at
   /// once): its 5 empty sets are refused and the server's sets come back into the engine. Then Clear data (all websites):
-  /// another Mac's 5 empty sets marked `cleared` go in and this Mac's cookies go; this Mac's own (`clearWebsiteData`,
-  /// as Preferences › Websites does it) goes up marked and in, and nothing comes back.
+  /// another Mac's 5 empty sets marked `cleared` go in and this Mac's cookies go. This Mac's confirmed Clear all cookies
+  /// clears Personal and a named profile with no open page, leaves other storage alone, and syncs the deletion.
   @MainActor
   static func cookieWipe(_ ctx: E2EContext) async throws {
     try refusePrivateRun(ctx)
@@ -804,7 +804,7 @@ final class DewSyncSuites: E2ESuiteProvider {
     }
     ctx.metric("wipe.b_clear_all_ms", Date().timeIntervalSince(started) * 1000)
 
-    // This Mac's own Clear data (all websites), after its cookies are back: its 5 empty sets go in, for the other Macs.
+    // This Mac's own Clear all cookies, after its cookies are back: its empty sets go in, for the other Macs.
     try await sites.writePage(b.handle)
     _ = try await b.handle.evaluateJavaScript("document.cookie = '\(WipeSites.names[0])=1; path=/; max-age=604800; samesite=lax'; true", userGesture: false)
     await sites.writeOthers()
@@ -814,15 +814,45 @@ final class DewSyncSuites: E2ESuiteProvider {
       rows = try await sites.rows(email)
       return rows.count == 5 && rows.values.allSatisfy { $0.count > 0 }
     }
+    let named = app.actions.createProfile(name: "Cookie clear fixture")
+    let namedKey = LiveCookies.key(profileKey: LiveCookies.profileKey(named), site: "named-cookie-clear.example")
+    let namedCookie = CookieRecord(domain: ".named-cookie-clear.example", name: "fixture", path: "/", value: "1",
+                                   expiresDate: Date().addingTimeInterval(86_400))
+    let stored = await app.engine.importCookies([namedCookie], profile: named.engineProfile)
+    ctx.expectEqual(stored, 1, "a cookie is stored in the named profile without opening a page there")
+    _ = try await b.handle.evaluateJavaScript("localStorage.setItem('dew-cookie-clear', 'keep'); true", userGesture: false)
+    let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+    ctx.onCleanup {
+      env.modals.dismiss()
+      app.actions.deleteProfile(named.id)
+      _ = try? await b.handle.evaluateJavaScript("localStorage.removeItem('dew-cookie-clear'); true", userGesture: false)
+    }
+    await live.checkCookies()
+    try await ctx.waitUntil("the named profile's cookie is on the server", timeout: 15) {
+      try await sites.rows(email, including: namedKey)[namedKey.id]?.count == 1
+    }
+    env.run(.clearAllCookies)
+    guard case .sensitiveOperation(let confirmation) = env.modals.modal else {
+      try ctx.fail("Clear all cookies didn't ask first")
+    }
+    let cookiesBeforeConfirmation = await sites.total()
+    ctx.expectEqual(cookiesBeforeConfirmation, 7, "opening the confirmation does not clear cookies")
+    if let window = app.window { ctx.capture(window, "clear-all-cookies-confirmation") }
     let device = try E2EDew.backend(ctx).config.deviceID
     started = Date()
-    await app.clearWebsiteData(domains: nil, profileID: nil)
+    confirmation.buttons[0].action()
+    ctx.expect(env.modals.modal == nil, "the confirmation closes")
+    try await ctx.waitUntil("the named profile's cookie is gone", timeout: 10) {
+      await app.engine.allCookies(profile: named.engineProfile).isEmpty
+    }
+    let storage = try await ctx.js(b.handle, "localStorage.getItem('dew-cookie-clear')").string
+    ctx.expectEqual(storage, "keep", "clearing cookies leaves website storage in place")
     try await ctx.waitUntil("this Mac's cleared sets are on the server", timeout: 20) {
-      rows = try await sites.rows(email)
-      return rows.count == 5 && rows.values.allSatisfy { $0.count == 0 && $0.device == device }
+      rows = try await sites.rows(email, including: namedKey)
+      return rows.count == 6 && rows.values.allSatisfy { $0.count == 0 && $0.device == device }
     }
     ctx.metric("wipe.a_clear_all_up_ms", Date().timeIntervalSince(started) * 1000)
-    ctx.log("after this Mac's Clear data (all websites): \(tally(rows))")
+    ctx.log("after this Mac's Clear all cookies: \(tally(rows))")
     // Three polls and a cookie check later, nothing came back.
     try await Task.sleep(for: .seconds(3))
     await live.checkCookies()

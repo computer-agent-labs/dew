@@ -185,6 +185,9 @@ NS_SWIFT_UI_ACTOR
                           profileID:(nullable NSString*)profileID
                               since:(nullable NSDate*)since
                          completion:(void (^)(void))completion;
+- (void)clearCookiesForProfile:(DewProfileKind)kind
+                     profileID:(nullable NSString*)profileID
+                    completion:(void (^)(BOOL cleared))completion;
 - (void)setCookies:(NSArray<NSHTTPCookie*>*)cookies
            profile:(DewProfileKind)kind
          profileID:(nullable NSString*)profileID

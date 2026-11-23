@@ -75,6 +75,14 @@ public final class RoutingEngine: BrowserEngine {
     await webKitForData?.clearBrowsingData(profile: profile, since: since)
   }
 
+  public func clearCookies(profile: ProfileKind) async -> Bool {
+    let generation = accountGeneration
+    let primaryCleared = await primary.clearCookies(profile: profile)
+    guard accountGeneration == generation else { return false }
+    let webKitCleared = await webKitForData?.clearCookies(profile: profile) ?? true
+    return primaryCleared && webKitCleared
+  }
+
   public func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int { await primary.setCookies(cookies, profile: profile) }
   public func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int { await primary.importCookies(cookies, profile: profile) }
   public func allCookies(profile: ProfileKind) async -> [CookieRecord] { await primary.allCookies(profile: profile) }

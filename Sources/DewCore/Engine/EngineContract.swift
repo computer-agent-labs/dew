@@ -1163,6 +1163,8 @@ public enum BrowserColorScheme: Sendable {
   /// Scripts injected into every browser created after the call (and into new documents of existing ones).
   func setUserScripts(_ scripts: [UserScript])
   func clearBrowsingData(profile: ProfileKind, since: Date?) async
+  /// Clears the profile's cookie jar, including cookies of sites with no open page, and flushes the change to disk.
+  func clearCookies(profile: ProfileKind) async -> Bool
   /// Import cookies (SigmaOS / other browsers) into a profile.
   func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int
   /// Stores engine-neutral cookies in a profile with every attribute the engine keeps and returns how many were
