@@ -13,9 +13,11 @@ final class TwinSetupStandInDesktop: NSView {
     .first { FileManager.default.fileExists(atPath: $0.path) }
 
   /// The wallpaper as today's `SetupStandInDesktop` loads it (an `NSImage` of the file), made only while a stand-in desktop
-  /// shows (snapshots and E2E). Drawn from AppKit's own layer contents for it and shrunk by Core Animation with mipmaps, as
-  /// SwiftUI's `Image` draws it: decoded small by ImageIO (an 8-bit thumbnail at the window's pixels), and at full size in
-  /// 8 bits, every pixel of it came out a level off today's (today's is dithered).
+  /// shows (snapshots and E2E). Drawn from AppKit's own layer contents for it and shrunk by Core Animation, as SwiftUI's
+  /// `Image` draws it: decoded small by ImageIO (an 8-bit thumbnail at the window's pixels), and at full size in 8 bits,
+  /// every pixel of it came out a level off today's. Shrunk with Core Animation's plain
+  /// linear filter, no mipmaps: today's is SwiftUI's own `ImageLayer` with `minificationFilter` linear (probed on macOS
+  /// 27 at 2x); with mipmaps (trilinear) the picture's grain came out smoothed, ±1 level in most of the window's pixels.
   private static let wallpaper: NSImage? = wallpaperURL.flatMap { NSImage(contentsOf: $0) }
 
   private let picture = TwinStillLayer()
@@ -31,7 +33,7 @@ final class TwinSetupStandInDesktop: NSView {
     } else {
       picture.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
       picture.contentsGravity = .resize
-      picture.minificationFilter = .trilinear
+      picture.minificationFilter = .linear
       layer?.addSublayer(picture)
     }
   }
