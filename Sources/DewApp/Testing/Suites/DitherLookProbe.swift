@@ -21,9 +21,9 @@ final class DitherLookProbe: E2ESuiteProvider {
           app.customTheme = theme
           app.colorScheme = scheme
         }
-        @MainActor func shoot(_ name: String) async {
+        @MainActor func shoot(_ name: String, _ expected: String?) async {
           let look = NewPageBackgroundView.look(app.palette)
-          ctx.expect(look.picture != nil, "\(name) has its picture", look.art ?? "no picture")
+          ctx.expect(look.art == expected && look.picture != nil, "\(name) shows its picture", "\(look.art ?? "no picture") vs \(expected ?? "-")")
           await ctx.sleep(1)
           ctx.capture(w, name)
         }
@@ -34,16 +34,16 @@ final class DitherLookProbe: E2ESuiteProvider {
           NewPageLook.pinnedDate = Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: index + 1, hour: 12))
           for dark in [false, true] {
             app.colorScheme = dark ? .dark : .light
-            await shoot("daily-\(backdrop.name)-\(dark ? "dark" : "light")")
+            await shoot("daily-\(backdrop.name)-\(dark ? "dark" : "light")", backdrop.look(dark: dark).art)
           }
         }
         app.colorScheme = .custom
-        for (preset, _) in CustomTheme.backdropArt {
+        for (preset, scene) in CustomTheme.backdropArt {
           for dark in [false, true] {
             var theme = CustomTheme.default.taking(preset)
             theme.appearance = dark ? .dark : .light
             app.customTheme = theme
-            await shoot("custom-\(preset.name)-\(dark ? "dark" : "light")")
+            await shoot("custom-\(preset.name)-\(dark ? "dark" : "light")", "backdrop-\(scene)-\(dark ? "dark" : "light")")
           }
         }
       }

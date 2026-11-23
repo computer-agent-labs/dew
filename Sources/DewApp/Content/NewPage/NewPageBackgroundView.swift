@@ -9,7 +9,7 @@ struct NewPageBackgroundView: View {
   @Environment(AppState.self) private var app
 
   var body: some View {
-    // Checked every minute, so a background left on screen past midnight moves on to the next day's gradient.
+    // Checked every minute, so a background left on screen past midnight moves on to the next day's.
     TimelineView(.everyMinute) { timeline in
       let look = Self.look(app.palette, on: timeline.date)
       NewPageBackdropView(look: look)
@@ -45,7 +45,6 @@ struct NewPageBackdropView: View {
           .frame(width: geo.size.width, height: geo.size.height)
           .clipped()
       }
-      .allowsHitTesting(false)
     } else {
       gradientCanvas
     }

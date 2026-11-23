@@ -719,10 +719,8 @@ struct PaneToolbarTint: Equatable {
     if tab?.isNativePage ?? true {
       let look = NewPageBackgroundView.look(palette)
       self.init(color: .clear, colorScheme: look.prefersLightScheme ? .light : .dark)
-      // Inked against the gradient along the band (its top edge, left to right, in a window-shaped box).
-      let box = CGSize(width: 16, height: 10)
-      ink = ToolbarInk(backgrounds: (0...8).map { look.color(at: CGPoint(x: Double($0) / 8 * box.width, y: 0), in: box) },
-                       isDark: !look.prefersLightScheme)
+      // Inked against what is under the band: the gradient's top edge, or the picture's dots there (`topBand`).
+      ink = ToolbarInk(backgrounds: look.topBand, isDark: !look.prefersLightScheme)
       overBackdrop = true
       return
     }

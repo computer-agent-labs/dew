@@ -76,7 +76,7 @@ public final class BackdropArt: @unchecked Sendable {
   nonisolated(unsafe) private static var cache: [String: BackdropArt?] = [:]
 
   private static func load(_ name: String) -> BackdropArt? {
-    guard let url = Bundle(for: BackdropArt.self).url(forResource: name, withExtension: "png"),
+    guard let url = Bundle.dewCore.url(forResource: name, withExtension: "png"),
           let source = CGImageSourceCreateWithURL(url as CFURL, nil),
           let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
     return BackdropArt(image: image)

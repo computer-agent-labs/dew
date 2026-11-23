@@ -31,9 +31,10 @@ public struct NewPageBackdrop: Equatable, Sendable {
     /// Along the gradient ray, 0...1; before the first and after the last the end colours carry on.
     public var stops: [ToolbarAppearance.Stop]
     /// The dithered picture drawn in place of the gradient (`BackdropArt`'s name); nil: the gradient.
-    public var art: String?
-    /// The box's average colour (a 32 × 20 grid over a 16:10 box), `roundedToHPLuv` like a wallpaper's; worked out once,
-    /// as the top bar reads it on every redraw over a new page.
+    public let art: String?
+    /// The box's average colour: a gradient's on a 32 × 20 grid over a 16:10 box, `roundedToHPLuv` like a wallpaper's;
+    /// a picture's is its own, unrounded (`BackdropArt.average`). Worked out once, as the top bar reads it on every
+    /// redraw over a new page.
     public private(set) var average = RGBA(r: 0, g: 0, b: 0)
 
     public init(_ shape: Shape, _ stops: [(String, Double)], art: String? = nil) {
@@ -69,6 +70,21 @@ public struct NewPageBackdrop: Equatable, Sendable {
     public func color(at point: CGPoint, in size: CGSize) -> RGBA {
       if let picture { return picture.color(at: point, in: size) }
       return color(at: position(of: point, in: size))
+    }
+
+    /// The colours under the top bar, which the controls are inked against (`ToolbarInk`). A gradient's: its top edge
+    /// in a 16:10 box. A picture's: its dots at the top and the foot of the bar (about 40 pt of a 1600 pt-wide card),
+    /// for cards from 16:13 to 16:7, as the picture fills each one differently.
+    public var topBand: [RGBA] {
+      guard let picture else {
+        let box = CGSize(width: 16, height: 10)
+        return (0...8).map { color(at: CGPoint(x: Double($0) / 8 * box.width, y: 0), in: box) }
+      }
+      return [13.0, 10, 7].flatMap { height in
+        [0.05, 0.35].flatMap { y in
+          (0...16).map { picture.color(at: CGPoint(x: Double($0), y: y), in: CGSize(width: 16, height: height)) }
+        }
+      }
     }
 
     /// A linear gradient's ray in a `size` box: its unit direction and CSS gradient-line length (the line through the
