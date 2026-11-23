@@ -194,7 +194,8 @@ if [[ -n ${DEW_E2E_HIDDEN_DISPLAY:-} ]]; then
     BUILD=0
   fi
   if [[ $BUILD != 0 || $OPEN != 0 || $KEEP != 0 || $MOCK != 0 || -z "$APP_OVERRIDE" || -n "$SOURCE_PROFILE$EXTRA" ||
-        ${DEW_E2E_SCREEN_CAPTURE:-} == 1 || ${DEW_E2E_APP_ENV:-} != "" || $SPEC != (ai-controls|dew-agent-tidy-design) ]]; then
+        ${DEW_E2E_SCREEN_CAPTURE:-} == 1 || ${DEW_E2E_APP_ENV:-} != "" || $SPEC != (ai-controls|dew-agent-tidy-design) ||
+        $FG_TESTS == only ]]; then   # 'only' would run zero tests of the two reviewed specs and pass
     log "background test waits: the display canary needs a sealed bare app and a reviewed background spec"
     exit 75
   fi

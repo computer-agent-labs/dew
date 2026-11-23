@@ -163,7 +163,12 @@ final class E2EHiddenDisplay {
       }
     }, nil)
     guard registered == .success else { refuse("display reconfiguration notices unavailable") }
-    for name in [NSApplication.didBecomeActiveNotification, NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
+    // An activation stops the run at once; sampling focus later could miss one that main's hand-back
+    // (E2EBackgroundFront) already undid. The 0.1 s check stays as the backstop.
+    NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+      MainActor.assumeIsolated { isolation.stop("background app took foreground focus") }
+    }
+    for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
       NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
         MainActor.assumeIsolated { isolation.check() }
       }
@@ -251,8 +256,12 @@ final class E2EHiddenDisplay {
 
   private func screenParametersChanged() {
     guard !stopping else { return }
-    let found = Self.state(of: displayID).map { $0.changes(from: baseline) }
+    // One snapshot both logs and decides, so a change seen here can't pass because a later read is back
+    let now = Self.state(of: displayID)
+    let found = now.map { $0.changes(from: baseline) }
     notice("screen-parameters", found.map { $0.isEmpty ? "unchanged" : $0.joined(separator: "; ") } ?? "unreadable")
+    guard let changes = found else { stop("display state unreadable") }
+    guard changes.isEmpty else { stop("display layout changed: " + changes.joined(separator: "; ")) }
     check()
   }
 
