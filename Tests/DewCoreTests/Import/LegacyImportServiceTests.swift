@@ -12,13 +12,13 @@ final class LegacyImportServiceTests: XCTestCase {
                              isSharedWithMe: false, tabs: [
                               LegacyTab(id: parent, url: "https://a.com", title: "A", overriddenTitle: nil, faviconURL: nil,
                                         displayInSideView: false, isShared: false, locked: true, lockedURL: "https://a.com",
-                                        collapseChildren: false, snoozeDate: nil, parentID: nil, list: .primary),
+                                        collapseChildren: false, parentID: nil, list: .primary),
                               LegacyTab(id: child, url: "https://a.com/1", title: "A1", overriddenTitle: "Mine", faviconURL: nil,
                                         displayInSideView: false, isShared: false, locked: false, lockedURL: nil,
-                                        collapseChildren: false, snoozeDate: nil, parentID: parent, list: .primary),
+                                        collapseChildren: false, parentID: parent, list: .primary),
                               LegacyTab(id: side, url: "https://s.com", title: "S", overriddenTitle: nil, faviconURL: nil,
                                         displayInSideView: true, isShared: false, locked: false, lockedURL: nil,
-                                        collapseChildren: false, snoozeDate: nil, parentID: nil, list: .side)
+                                        collapseChildren: false, parentID: nil, list: .side)
                              ])
     let archived = LegacyWorkspace(id: UUID(), title: "Old", icon: "📦", iconURL: nil, isPrivate: false, separateCookies: false,
                                    autoClosing: false, isArchived: true, archivedTimestamp: Date(timeIntervalSince1970: 100), showBadge: false,

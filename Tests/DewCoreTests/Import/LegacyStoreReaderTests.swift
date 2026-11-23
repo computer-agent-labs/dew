@@ -34,7 +34,7 @@ final class LegacyStoreReaderTests: XCTestCase {
 
   private func read(_ fixture: LegacyStoreFixture, maxHistoryItems: Int = 20_000, maxVisitsPerItem: Int = 100, preferredUserID: UUID? = nil) throws -> LegacySnapshot {
     try LegacyStoreReader(storeURL: fixture.storeURL).read(
-      maxHistoryItems: maxHistoryItems, maxVisitsPerItem: maxVisitsPerItem, now: now, preferredUserID: preferredUserID
+      maxHistoryItems: maxHistoryItems, maxVisitsPerItem: maxVisitsPerItem, preferredUserID: preferredUserID
     )
   }
 
@@ -120,7 +120,8 @@ final class LegacyStoreReaderTests: XCTestCase {
     try fixture.addTab(pk: 102, id: legacyTestUUID(102), workspace: 10, order: 2, url: "https://b.example/")
     try fixture.addTab(pk: 103, id: legacyTestUUID(103), workspace: 10, order: 4, url: "https://side.example/", extra: ["ZDISPLAYINSIDEVIEW": 1])
     try fixture.addTab(pk: 104, id: legacyTestUUID(104), workspace: nil, order: 5, url: "https://nowhere.example/")
-    // Workspace 11's primary tab is snoozed: not an active tab.
+    // Workspace 11's primary tab was snoozed in SigmaOS: an ordinary page here (Dew has no snooze), and it's the shown
+    // one.
     try fixture.addTab(pk: 110, id: legacyTestUUID(110), workspace: 11, order: 1, url: "https://snoozed.example/", extra: [
       "ZSNOOZEDATE": .date(now.addingTimeInterval(3600)),
     ])
@@ -143,9 +144,8 @@ final class LegacyStoreReaderTests: XCTestCase {
     XCTAssertEqual(w.secondaryTabID, legacyTestUUID(103))
 
     let v = snapshot.workspaces[1]
-    XCTAssertEqual(v.tabs.map(\.list), [.snoozed, .primary])
-    XCTAssertEqual(v.tabs[0].snoozeDate, now.addingTimeInterval(3600))
-    XCTAssertNil(v.primaryTabID, "a snoozed tab is not the active tab; ZPRIMARYTAB wins over ZPRIMARYIN")
+    XCTAssertEqual(v.tabs.map(\.list), [.primary, .primary], "a snoozed SigmaOS tab is an ordinary page")
+    XCTAssertEqual(v.primaryTabID, legacyTestUUID(110), "it can be the shown page; ZPRIMARYTAB wins over ZPRIMARYIN")
     XCTAssertEqual(snapshot.stats.tabs, 6)
   }
 
@@ -209,15 +209,14 @@ final class LegacyStoreReaderTests: XCTestCase {
 
     let snapshot = try read(fixture)
     let tabs = snapshot.workspaces[0].tabs
-    XCTAssertEqual(tabs.map(\.id), [1, 4, 2, 3, 5, 6, 7, 8, 9].map(legacyTestUUID))
+    // A SigmaOS tab snoozed or not is an ordinary page: in its parent's list, so it stays its subpage.
+    XCTAssertEqual(tabs.map(\.id), [1, 3, 4, 2, 5, 6, 7, 8, 9].map(legacyTestUUID))
     let byID = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, $0) })
     XCTAssertEqual(byID[legacyTestUUID(2)]?.list, .side)
     XCTAssertNil(byID[legacyTestUUID(2)]?.parentID)
-    XCTAssertEqual(byID[legacyTestUUID(3)]?.list, .snoozed)
-    XCTAssertNil(byID[legacyTestUUID(3)]?.parentID)
-    XCTAssertEqual(byID[legacyTestUUID(3)]?.snoozeDate, now.addingTimeInterval(3600))
+    XCTAssertEqual(byID[legacyTestUUID(3)]?.list, .primary, "snoozed")
+    XCTAssertEqual(byID[legacyTestUUID(3)]?.parentID, legacyTestUUID(1))
     XCTAssertEqual(byID[legacyTestUUID(4)]?.list, .primary, "expired snooze")
-    XCTAssertNil(byID[legacyTestUUID(4)]?.snoozeDate)
     XCTAssertEqual(byID[legacyTestUUID(4)]?.parentID, legacyTestUUID(1))
     XCTAssertEqual(byID[legacyTestUUID(5)]?.list, .shared)
     XCTAssertNil(byID[legacyTestUUID(5)]?.parentID)

@@ -152,7 +152,7 @@ final class QuickMigrationTests: XCTestCase {
                       autoClosing: autoClosing, isArchived: false, archivedTimestamp: nil, showBadge: false,
                       pinnedExtensionIDs: [], activeExtensionIDs: [], primaryTabID: nil, secondaryTabID: nil, isSharedWithMe: false,
                       tabs: [LegacyTab(id: UUID(), url: url, title: nil, overriddenTitle: nil, faviconURL: nil, displayInSideView: false,
-                                       isShared: false, locked: false, lockedURL: nil, collapseChildren: false, snoozeDate: nil,
+                                       isShared: false, locked: false, lockedURL: nil, collapseChildren: false,
                                        parentID: nil, list: .primary)])
     }
     let used = workspace("Rebel Rhythm", autoClosing: true, url: "https://lisbon.example")
