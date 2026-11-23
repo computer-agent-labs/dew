@@ -203,7 +203,11 @@ class LintTests(unittest.TestCase):
     def test_a_status_line_or_a_label_without_one_is_fine(self):
         for code in ('Button("Export") { export() }', 'Text("Downloading…")', 'Toast(title: "Downloading…", text: name)',
                      'Button(sending ? "Sending…" : "Send") { send() }', 'Button("Settings for \\(host ?? "x…")") {}',
-                     'Button("…and more") {}', '// Button("Export…") in a comment', 'Button("Open") {}  // was "Open…"'):
+                     'Button("…and more") {}', '// Button("Export…") in a comment', 'Button("Open") {}  // was "Open…"',
+                     # The two kinds that keep it: a question the person finishes, a list that goes on.
+                     'CommandRow(title: "How do I…", subtitle: "ask Dew")', 'TextField("A way to…", text: $t)',
+                     'PrefSearchField(placeholder: "Search by website, username, label…", text: $q)',
+                     'row(index: 2, icon: "square.and.arrow.down", title: "From Safari, Chrome…", subtitle: nil)'):
             with self.subTest(code=code):
                 self.assertEqual(self.findings("DewApp/A.swift", f"func f() {{\n  {code}\n}}\n"), [])
 

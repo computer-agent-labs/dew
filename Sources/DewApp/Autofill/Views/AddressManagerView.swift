@@ -84,7 +84,7 @@ struct AddressManagerView: View {
   var body: some View {
     VStack(spacing: 6) {
       HStack(spacing: 6) {
-        PrefSearchField(placeholder: "Search addresses by name, street, city", text: $searchText)
+        PrefSearchField(placeholder: "Search addresses by name, street, city…", text: $searchText)
         Button {
           creating = true
           selection = nil

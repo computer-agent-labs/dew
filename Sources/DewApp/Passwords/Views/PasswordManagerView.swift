@@ -90,7 +90,7 @@ struct PasswordManagerView: View {
   private var manager: some View {
     VStack(spacing: 6) {
       HStack(spacing: 6) {
-        PrefSearchField(placeholder: "Search credentials by website, username, label", text: $searchText)
+        PrefSearchField(placeholder: "Search credentials by website, username, label…", text: $searchText)
         toolbarButton("plus", help: "New credential") {
           creating = true
           selection = nil

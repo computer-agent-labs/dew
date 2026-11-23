@@ -34,6 +34,8 @@
    command, toast action, field placeholder or tooltip whose title is a string literal doesn't end in "…" or "...":
    `Button("Export")`, not `Button("Export…")`. A status line that means "in progress" ("Downloading…") is not a label:
    it goes through `Text`, a toast's title or a ternary (`sending ? "Sending…" : "Send"`), which this rule doesn't read.
+   Two kinds keep it: words the person finishes, a
+   question's start ("How do I…"), and a list that goes on ("Search by website, username, label…").
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -130,6 +132,13 @@ LABEL_START = re.compile("|".join([
     r'\brow\(.*?\btitle: "',
 ]))
 TRAILING_DOTS = ("…", "...")
+# 7. ...unless the "…" means "you finish it" (a question's start) or "and so on" (a list, with a comma).
+SENTENCE_START = re.compile(r"^(How|What|Why|Where|When|Who|Which|Can|Should|Is|Are|Do|Does|A way to)\b")
+
+
+def keeps_dots(text):
+    """A label whose "…" isn't a dialog's: a question the person finishes, or a list that goes on."""
+    return bool(SENTENCE_START.match(text)) or "," in text
 
 def swift_files(sources):
     """Every .swift file under `sources` (hidden folders too, symlinked folders not followed), as paths from it."""
@@ -310,7 +319,7 @@ def label_dots(rel, lines):
             continue
         for m in LABEL_START.finditer(code):
             text = string_from(code, m.end())
-            if text is not None and text.endswith(TRAILING_DOTS):
+            if text is not None and text.endswith(TRAILING_DOTS) and not keeps_dots(text):
                 found.append((rel, i + 1, line.strip(WHITESPACES), 'a label ending in "…": drop it; a status line '
                               'that means "in progress" goes through `Text` '
                               "or a toast's title instead"))

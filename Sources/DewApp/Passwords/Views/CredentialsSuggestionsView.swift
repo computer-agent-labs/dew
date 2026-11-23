@@ -34,7 +34,7 @@ struct CredentialsSuggestionsOverlay: View {
 }
 
 /// Old `CredentialsListView`: accent glass panel (dark), the page's logins ("from host"), "More Passwords", and until
-/// passwords were imported "From Other Browsers"; the highlighted row shows ⏎. Hovering highlights; clicking fills.
+/// passwords were imported "From Safari, Chrome…"; the highlighted row shows ⏎. Hovering highlights; clicking fills.
 struct CredentialsListView: View {
   let system: PasswordsSystem
   let tabID: UUID
@@ -79,7 +79,7 @@ struct CredentialsListView: View {
 
       if suggestion.showsImportRow {
         Divider()
-        row(index: suggestion.credentials.count + 1, icon: "square.and.arrow.down", title: "From Other Browsers",
+        row(index: suggestion.credentials.count + 1, icon: "square.and.arrow.down", title: "From Safari, Chrome…",
             subtitle: "Import passwords from other browsers")
       }
     }
