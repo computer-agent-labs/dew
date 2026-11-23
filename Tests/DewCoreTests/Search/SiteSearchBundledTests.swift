@@ -181,5 +181,31 @@ final class SiteSearchBundledTests: XCTestCase {
     XCTAssertNil(completing.tabTarget)
     XCTAssertFalse(completing.handleTab(), "the field completes the address")
     XCTAssertNil(completing.siteSearch)
+
+    // The field's inline completion on Go to (written in, nothing grey after it) is an address to complete too.
+    let inline = makeModel()
+    inline.searchText = "ft"
+    inline.setAutocompleteSuggestion("ftp.example.org")
+    inline.highlightedIndex = try! XCTUnwrap(inline.flatOptions.firstIndex { if case .goTo("ftp.example.org") = $0.action { return true }; return false })
+    XCTAssertTrue(inline.ghostText.completion.isEmpty, "Go to's address is the completion")
+    XCTAssertNil(inline.tabTarget)
+    XCTAssertFalse(inline.handleTab(), "the field completes ftp.example.org")
+    XCTAssertNil(inline.siteSearch)
+
+    // One letter completing inline ("w" → wikipedia.org): Tab completes, not Wikipedia's search of the Go to row.
+    let letter = makeModel()
+    letter.searchText = "w"
+    letter.setAutocompleteSuggestion("wikipedia.org")
+    letter.highlightedIndex = try! XCTUnwrap(letter.flatOptions.firstIndex { if case .goTo("wikipedia.org") = $0.action { return true }; return false })
+    XCTAssertNil(letter.tabTarget)
+    XCTAssertFalse(letter.handleTab(), "the field completes wikipedia.org")
+    XCTAssertNil(letter.siteSearch)
+
+    // Typed to the completion's end (nothing left to complete): the keyword takes Tab again.
+    let whole = makeModel()
+    whole.searchText = "ebay"
+    whole.setAutocompleteSuggestion("ebay")
+    XCTAssertTrue(whole.handleTab())
+    XCTAssertEqual(whole.siteSearch?.name, "eBay")
   }
 }

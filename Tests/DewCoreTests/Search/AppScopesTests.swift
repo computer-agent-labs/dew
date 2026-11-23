@@ -372,6 +372,15 @@ final class AppScopesTests: XCTestCase {
     } else {
       XCTFail("expected slackware.org row")
     }
+    // The same written into the field as its inline completion, Go to highlighted: nothing is grey (Go to's address is
+    // the completion itself), and Tab still completes it rather than opening Slack's places.
+    webModel.setAutocompleteSuggestion("slackware.org")
+    let goTo = try! XCTUnwrap(webModel.flatOptions.firstIndex { if case .goTo("slackware.org") = $0.action { return true }; return false })
+    webModel.highlightedIndex = goTo
+    XCTAssertTrue(webModel.ghostText.completion.isEmpty)
+    XCTAssertNil(webModel.tabTarget)
+    XCTAssertFalse(webModel.handleTab(), "the field completes slackware.org")
+    XCTAssertNil(webModel.filter)
 
     // Unvisited default-domain apps ("medium") don't claim Tab; visited sites with a bundled Site Search ("vimeo")
     // keep their Site Search on Tab.

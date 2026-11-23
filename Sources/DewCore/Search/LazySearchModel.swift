@@ -1652,8 +1652,8 @@ extension LazySearchModel {
     if let mode = keyword {
       if Self.isAppMode(mode), case .filter(.app(let id, _)) = mode {
         let completesOtherSite = selectedOption?.url.map { AppScopes.app(for: $0)?.id != id } ?? false
-        if !(completesOtherSite && !ghostText.completion.isEmpty) { return keywordTarget(mode) }
-      } else if ghostText.completion.isEmpty {
+        if !(completesOtherSite && completesAddress) { return keywordTarget(mode) }
+      } else if !completesAddress {
         return keywordTarget(mode)
       }
     }
@@ -1683,8 +1683,17 @@ extension LazySearchModel {
     return false
   }
 
-  /// One letter with a grey completion: Tab takes the completion, even when the letter is a keyword of yours.
-  private var completesOneLetter: Bool { text.count == 1 && !ghostText.completion.isEmpty }
+  /// One letter with a completion: Tab takes the completion, even when the letter is a keyword of yours.
+  private var completesOneLetter: Bool { text.count == 1 && completesAddress }
+
+  /// Tab has an address to complete: grey text after what's typed, or the field's inline completion while Go to is
+  /// highlighted. That completion is written into the field and Go to's address is the completion itself, so nothing
+  /// is grey after it: a keyword typed under it ("slack" completing to slackware.org) took Tab from the field.
+  private var completesAddress: Bool {
+    if !ghostText.completion.isEmpty { return true }
+    guard isGoToHighlighted, let suggestion = currentAutocompleteSuggestion else { return false }
+    return suggestion.count > text.count
+  }
 
   /// The mode what's typed names outright ("yt", "agents", "/"), outside any mode: Tab opens it whatever is highlighted.
   private var keywordMode: LazySearchMode? {
