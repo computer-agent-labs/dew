@@ -6,7 +6,7 @@ import SwiftUI
 /// On the Welcome member card and in Settings › Account.
 public struct MemberPetBox: View {
   let name: String
-  private static let ink = Color(red: 0x15 / 255, green: 0x17 / 255, blue: 0x1E / 255)
+  static let ink = Color(red: 0x15 / 255, green: 0x17 / 255, blue: 0x1E / 255)
 
   public init(name: String) {
     self.name = name

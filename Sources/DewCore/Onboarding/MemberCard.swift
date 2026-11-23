@@ -153,18 +153,19 @@ public struct MemberCard: View {
       .frame(width: Self.window.width, alignment: .leading)
       .accessibilityElement(children: .combine)
       .modifier(CardID(id: still ? nil : "\(idPrefix).memberName"))
-        .padding(.leading, 20).padding(.top, Self.nameTop)
+        .padding(.leading, 20).padding(.top, Self.nameTop + Self.oneLineDrop(nameLayout))
       MemberPetBox(name: MemberMascot.name(look.mascot))
         .fixedSize()
-        // A sticker: a hard shadow straight under it, and stuck on askew.
-        .shadow(color: .black.opacity(0.28), radius: 0, x: 0, y: 1.5)
+        // A sticker: a hard printed edge in its own ink straight under it, and stuck on askew.
+        .shadow(color: MemberPetBox.ink, radius: 0, x: 0, y: 1.5)
         .rotationEffect(.degrees(-8))
         .padding(.leading, 12).padding(.top, Self.window.maxY - Self.stickerRise)
       if let memberSince {
         MemberStamp(date: memberSince, ink: dark ? Color(red: 1, green: 180 / 255, blue: 114 / 255)
                                                 : Color(red: 233 / 255, green: 120 / 255, blue: 28 / 255),
                     opacity: dark ? 1 : 0.88)
-          .padding(.leading, 20).padding(.bottom, 22)
+          // 23.5 pt in: the tilted stamp's outer ring then starts on the window's and the name's left edge.
+          .padding(.leading, 23.5).padding(.bottom, 22)
           .frame(width: Self.size.width, height: Self.size.height, alignment: .bottomLeading)
       }
       HStack(spacing: 6) {
@@ -304,6 +305,12 @@ extension MemberCard {
 
   /// The name's top: its first line centred on the mock's 40 pt line from y 242, as CSS lays a line out.
   static var nameTop: CGFloat { 242 + (40 - nameLine) / 2 }
+
+  /// A one-line name drops by half a second line, so it sits as far from the window above as from the stamp below,
+  /// as a two-line name does (one-line cards left twice the gap over the stamp).
+  static func oneLineDrop(_ layout: (lines: [String], size: CGFloat)) -> CGFloat {
+    layout.lines.count == 1 ? (1.05 * layout.size / 2).rounded() : 0
+  }
 }
 
 /// The member card's window: the look's landscape, its mascot standing in it, cut to the look's shape, with a
@@ -351,7 +358,7 @@ public struct MemberWindowSample: View {
       MemberWindowView(look: look, dark: colorScheme == .dark, idPrefix: "", still: true)
       MemberPetBox(name: MemberMascot.name(look.mascot))
         .fixedSize()
-        .shadow(color: .black.opacity(0.28), radius: 0, x: 0, y: 1.5)
+        .shadow(color: MemberPetBox.ink, radius: 0, x: 0, y: 1.5)
         .rotationEffect(.degrees(-8))
         .padding(.leading, 12 - MemberCard.window.minX).padding(.top, MemberCard.window.height - MemberCard.stickerRise)
     }
