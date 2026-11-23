@@ -138,7 +138,10 @@ final class PageIconImportTests: XCTestCase {
 
     try FileManager.default.removeItem(at: favicons)
     try makeChromeFavicons()
-    let holder = try DatabaseQueue(path: favicons.path)
+    // The browser holds the file locked meanwhile (a transaction left open across calls).
+    var configuration = Configuration()
+    configuration.allowsUnsafeTransactions = true
+    let holder = try DatabaseQueue(path: favicons.path, configuration: configuration)
     try holder.inDatabase { db in try db.execute(sql: "BEGIN EXCLUSIVE") }
     assertIntact("locked")
     XCTAssertFalse(read(.chrome).pageIcons.isEmpty, "read from a copy, past the browser's lock")
