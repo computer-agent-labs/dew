@@ -117,6 +117,13 @@ extension UISuites {
         try await ctx.waitUntil("the pop-up's alert shows in the mini-window", timeout: 5) {
           if case .jsDialog? = questions.current { return true } else { return false }
         }
+        // Return is the card's to answer (its own key monitor, `modalKeyHandling`), which exists once the card is in
+        // the window: posted before that, the Return reached nothing and the alert stayed up.
+        func keyMonitors(_ view: NSView?) -> Int {
+          guard let view else { return 0 }
+          return (view is ContentKeyMonitor.MonitorView ? 1 : 0) + view.subviews.reduce(0) { $0 + keyMonitors($1) }
+        }
+        try await ctx.waitUntil("the alert's card takes keys in the mini-window", timeout: 3) { keyMonitors(mini.contentView?.superview) > 0 }
         await E2EInput.press(.returnKey, in: mini)
         try await ctx.waitUntil("Return answers it; the pop-up shows again", timeout: 3) { questions.current?.isPopup == true }
         try await ctx.waitForJS(popup, "window.__againDone === true", timeout: 5)

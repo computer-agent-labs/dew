@@ -13,11 +13,13 @@ final class CommandTrackSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("cmd") { s in
       s.summary = "Passwords (save prompt, suggestions, fill) on a fixture login form, extensions UX (pinned icon, manager, the popover hanging from its icon and its active tab, send to side), browser import from a fixture Chrome profile, command bar over a page (captures)."
-      // No `.foreground`: when the app can't be brought to the front (a system alert owns it), clicks / keys fall back
-      // to the same actions called directly — logged as such — and everything else still runs through the engine.
+      // `.foreground` only where the result needs the app in front: real keys into a page or field, or a key window
+      // (a mini-window's). Background mode runs the others, where Dew is never active. When a foreground
+      // run can't bring the app to the front (a system alert owns it), clicks / keys fall back to the same actions
+      // called directly — logged as such — and everything else still runs through the engine.
       let web: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine]
 
-      s.test("passwords: submit → Save modal → saved → focus → suggestion → fill", timeout: 90, requires: web) { ctx in
+      s.test("passwords: submit → Save modal → saved → focus → suggestion → fill", timeout: 90, requires: web.union([.foreground])) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
         let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
@@ -420,7 +422,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
       }
 
       s.test("passwords: a login in a mini-window asks \"Save password?\" there, not in the main window", timeout: 60,
-             requires: web) { ctx in
+             requires: web.union([.foreground])) { ctx in
         let (d, _, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
         let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
@@ -478,7 +480,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
 
       // A link from another app opens in a mini-window, where people sign in too: the saved logins list under the field
       // there, as over a pane's page (before, the list was up in the page's state but nothing drew it).
-      s.test("passwords: a login field in a mini-window lists the saved logins under it", timeout: 60, requires: web) { ctx in
+      s.test("passwords: a login field in a mini-window lists the saved logins under it", timeout: 60, requires: web.union([.foreground])) { ctx in
         let (d, _, _) = try await ctx.commandTrackShell()
         let (_, passwords) = try await builtInPasswords(ctx)
         let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/passwords/login.html")

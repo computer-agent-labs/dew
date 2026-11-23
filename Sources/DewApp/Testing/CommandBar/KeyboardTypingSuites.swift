@@ -372,8 +372,14 @@ extension CommandTrackSuites {
       let kb = try ctx.unwrap(d.e2eBrowser(tabID: keeper), "browser")
       try await ctx.waitForJS(kb, "window.__ready === true", timeout: 15)
       library.removeFromShelves(url: keeperURL)
+      // ⌘S goes to the page first only while the page has the keyboard: a new page gets it a moment after it's ready, and
+      // a ⌘S before that is Dew's (Save page), as it should be.
+      @MainActor func pageHasKeys(_ b: any BrowserHandle) async throws {
+        try await ctx.waitUntil("the page has the keyboard", timeout: 3) { (w.firstResponder as? NSView)?.isDescendant(of: b.view) == true }
+      }
       try await ctx.step("⌘S on a page that keeps ⌘S: the page has it, nothing is saved") {
         _ = try await ctx.js(kb, "(document.activeElement && document.activeElement.blur(), true)")
+        try await pageHasKeys(kb)
         await E2EInput.press("s", modifiers: .command, in: w)
         try await ctx.waitForJS(kb, "(window.__result.keyLog || []).some(function (e) { return e.type === 'keydown' && e.combo === 'meta+s' && e.consumed })",
                                 timeout: 3)
@@ -391,6 +397,7 @@ extension CommandTrackSuites {
       library.removeFromShelves(url: plainURL)
       try await ctx.step("⌘S on a page that doesn't keep it: Save page puts it in Unsorted") {
         _ = try await ctx.js(pb, "(document.activeElement && document.activeElement.blur(), true)")
+        try await pageHasKeys(pb)
         await E2EInput.press("s", modifiers: .command, in: w)
         try await ctx.waitUntil("saved to Unsorted", timeout: 3) { library.unsortedPages.contains { $0.url.map(ShelfItem.addressKey) == ShelfItem.addressKey(plainURL) } }
         ctx.capture(w, "save-page-command-s")
