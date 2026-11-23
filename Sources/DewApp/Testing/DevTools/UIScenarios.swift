@@ -56,6 +56,25 @@ enum UIScenarios {
   static var extensionsBeforeScenario: (installed: [ExtensionInfo], settings: ExtensionSettings)?
   /// The side panel's width before `extensions` / `extensionsempty` / `extensionsscroll` set it to the usual 400 pt.
   static var panelWidthBeforeScenario: CGFloat?
+  /// The pages with no icon of their own the `dewmark…` scenarios add (`addMarkPages`).
+  static var markPages: [BrowserTab] = []
+  /// The app icon before `dewmarklive` switched it (its reset picks it again).
+  static var iconBefore: AppIconController.Choice?
+
+  /// Pages with no icon of their own, in `ws`: a New Page (shown) and Acknowledgements (Dew's own), a site with no
+  /// favicon (no such site: Google's service has nothing for it either), and a file on the Mac.
+  static func addMarkPages(app: AppState, in ws: Workspace) {
+    let pages: [(URL, String)] = [(BrowserTab.newPageURL, "New Page"), (URL(string: "dew://acknowledgements")!, "Acknowledgements"),
+                                  (URL(string: "https://wiki.intranet.invalid/")!, "Team wiki"),
+                                  (URL(fileURLWithPath: "/Users/me/notes.html"), "notes.html")]
+    for (url, title) in pages {
+      let tab = BrowserTab(url: url, title: title)
+      ws.addToTabs(tab)
+      markPages.append(tab)
+    }
+    if let newPage = markPages.first { app.actions.goToTab(newPage) }
+    app.refreshDisplayedTabs(immediately: true)
+  }
   /// The incognito workspace the `wsoverview…` scenarios add.
   static var overviewIncognito: Workspace?
   /// The workspaces `wsoverviewlong…` adds, so the strip runs past the sheet (their reset deletes them).
@@ -270,7 +289,7 @@ enum UIScenarios {
       wsrowclip, wsrowclipdark,
       peek, wshud, sitesettings, importsheet, importsheetmany, importsheetshort, importoptions, importoptionsdark, importoptionschrome, importempty, renamemodal, listmodal, lockedurl,
       guidedrop, guidelow, guidescreen, guideswitch, guidemic, guidefolders, guidefoldersindew, guidefoldersclosed, guidegranted, guidelater,
-      guideindew, guiderelaunch, guideclosed, guidedark,
+      guideindew, guiderelaunch, guideclosed, guidedark, signin, signindark, dewmark, dewmarkdark, dewmarkoverview, dewmarkoverviewdark, dewmarklive,
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
       setupchromeauthorize, importchromeauthorize, importchromewaiting,
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
@@ -541,6 +560,43 @@ enum UIScenarios {
       case .dark:
         app.preferences.colorScheme = .dark
         app.updatePalette()
+      case .dewmark, .dewmarkdark, .dewmarkoverview, .dewmarkoverviewdark:
+        // Pages with no icon of their own (`addMarkPages`), in the sidebar (`…overview`: and in the Workspaces sheet),
+        // light or dark.
+        app.preferences.colorScheme = rawValue.hasSuffix("dark") ? .dark : .light
+        app.updatePalette()
+        if let ws { UIScenarios.addMarkPages(app: app, in: ws) }
+        if self == .dewmarkoverview || self == .dewmarkoverviewdark { app.commandSystem?.env.modals.present(.workspaceOverview) }
+        try? await Task.sleep(for: .milliseconds(900))
+      case .dewmarklive:
+        // Live, in one window with nothing rebuilt: the `dewmark` pages, then the app icon switched through all five, then
+        // back to Dew's and the look light → dark → light, a picture after each (`dewmarklive-<step>.png`).
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        if let ws { UIScenarios.addMarkPages(app: app, in: ws) }
+        try? await Task.sleep(for: .milliseconds(900))
+        UIScenarios.iconBefore = AppIconController.shared.choice
+        var step = 0
+        func picture(_ name: String) async {
+          try? await Task.sleep(for: .milliseconds(600))
+          step += 1
+          WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent(String(format: "dewmarklive-%02d-%@.png", step, name)))
+        }
+        for choice: AppIconController.Choice in [.dew, .luna, .mars, .nebula, .neptune, .dew] {
+          AppIconController.shared.select(choice)
+          await picture("icon-\(choice.rawValue)")
+        }
+        for scheme: ColorSchemeSetting in [.dark, .light] {
+          app.preferences.colorScheme = scheme
+          app.updatePalette()
+          await picture("look-\(scheme.rawValue)")
+        }
+      case .signin, .signindark:
+        // The Sign in to Dew card, signed out, over the window (its Dew mark above the heading); light or dark.
+        app.preferences.colorScheme = self == .signindark ? .dark : .light
+        app.updatePalette()
+        app.commandSystem?.env.modals.present(.signIn)
+        try? await Task.sleep(for: .milliseconds(700))
       case .confirm:
         if let ws { app.actions.confirmClearWorkspace(ws) }
       case .whatsnew, .whatsnewearlier:
@@ -2185,6 +2241,20 @@ enum UIScenarios {
           app.updatePalette()
         }
       case .dark:
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
+      case .dewmark, .dewmarkdark, .dewmarkoverview, .dewmarkoverviewdark, .dewmarklive:
+        if let icon = UIScenarios.iconBefore { AppIconController.shared.select(icon) }
+        UIScenarios.iconBefore = nil
+        app.commandSystem?.env.modals.dismiss()
+        for tab in UIScenarios.markPages { tab.workspace?.removeFromTabs(tab) }
+        UIScenarios.markPages = []
+        if let first = app.currentWorkspace?.primaryTabs.first { app.actions.goToTab(first) }
+        app.refreshDisplayedTabs(immediately: true)
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
+      case .signin, .signindark:
+        app.commandSystem?.env.modals.dismiss()
         app.preferences.colorScheme = .magic
         app.updatePalette()
       case .toasts, .toastshover, .toastsdark, .toastkeys, .toastkeysdark, .savefailed, .savefaileddark:
