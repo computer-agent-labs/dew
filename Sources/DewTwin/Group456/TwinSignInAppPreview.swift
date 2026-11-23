@@ -1566,12 +1566,19 @@ final class TwinPreviewCanvas: NSView {
   }
 }
 
-/// A glass shape inside the picture (`shape.fill(color).liquidGlass(in: shape).shadow(…)`): Apple's glass with the fill
-/// inside it, its shadow under it, and what it shows above the fill (`draw`, in its own window points); before macOS 26
-/// the fill alone. Sizes are the window's, scaled by `place`.
+/// A glass shape inside the picture (`shape.fill(color).liquidGlass(in: shape).shadow(…)`): our glass, the fill over it,
+/// and what it shows above the fill (`draw`, in its own window points); before macOS 26 the fill alone. Sizes are the
+/// window's, scaled by `place`.
+///
+/// The shadow, as SwiftUI casts it: `.shadow` on a view that isn't a compositing group reaches each layer under it on
+/// its own (a probe of today's Lazy Search panel on macOS 27). The glass's platform view casts the colour as given
+/// (here `shadowLayer`, under the glass); the fill's layer casts it times the fill's alpha, from its own see-through
+/// fill, so Core Animation takes that alpha off again, and it lies over the glass, under the fill. The fill is therefore
+/// a layer of its own over the glass, not the glass's content. (The edge line's shadow, a hundredth as strong, is left
+/// out.) With `glass: false` only the fill casts.
 @MainActor
 final class TwinPreviewGlassPane: NSView {
-  /// `TwinPreviewFlipped`'s face (flipped, no hits) on a glass content view.
+  /// `TwinPreviewFlipped`'s face (flipped, no hits) for the fill over the glass.
   private final class Fill: TwinGlassFillView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -1586,7 +1593,7 @@ final class TwinPreviewGlassPane: NSView {
   private let shadowView = TwinPreviewFlipped()
   private let shadowLayer = TwinStillLayer()
   private var glass: NSView?
-  /// The glass's content: a `TwinGlassFillView`, so a theme switch changes it at once (the glass would crossfade it 0.6 s).
+  /// The fill over the glass, casting its own shadow: a `TwinGlassFillView`, so a theme switch changes it at once.
   private let fill = Fill()
   let canvas = TwinPreviewCanvas()
   private var cornerRadius: CGFloat = 0
@@ -1604,12 +1611,10 @@ final class TwinPreviewGlassPane: NSView {
     fill.wantsLayer = true
     if glass, #available(macOS 26, *) {
       let view = TwinGlassView()
-      view.contentView = fill
       addSubview(view)
       self.glass = view
-    } else {
-      addSubview(fill)
     }
+    addSubview(fill)
     addSubview(canvas)
   }
 
@@ -1653,7 +1658,7 @@ final class TwinPreviewGlassPane: NSView {
     CATransaction.setDisableActions(true)
     shadowView.frame = bounds
     shadowLayer.frame = bounds
-    if let shadow = paneShadow {
+    if let shadow = paneShadow, glass != nil {
       shadowLayer.shadowPath = TwinShapes.continuous(bounds, radius: radius)
       shadowLayer.shadowColor = NSColor.black.cgColor
       shadowLayer.shadowOpacity = shadow.opacity
@@ -1667,10 +1672,21 @@ final class TwinPreviewGlassPane: NSView {
       glass.cornerRadius = radius
     }
     fill.frame = bounds
-    fill.layer?.backgroundColor = fillColor.cgColor(in: appearance)
+    let fillCG = fillColor.cgColor(in: appearance)
+    fill.layer?.backgroundColor = fillCG
     fill.layer?.cornerRadius = radius
     fill.layer?.cornerCurve = .continuous
-    fill.layer?.masksToBounds = true
+    fill.layer?.masksToBounds = false
+    if let shadow = paneShadow, let layer = fill.layer {
+      // SwiftUI's colour for the fill's own shadow: the shadow's black at its opacity times the fill's alpha.
+      layer.shadowColor = NSColor.black.withAlphaComponent(CGFloat(shadow.opacity) * fillCG.alpha).cgColor
+      layer.shadowOpacity = 1
+      layer.shadowRadius = shadow.radius * scale
+      layer.shadowOffset = CGSize(width: 0, height: shadow.y * scale * TwinPreviewShadow.down)
+      layer.shadowPath = nil
+    } else {
+      fill.layer?.shadowOpacity = 0
+    }
     canvas.frame = bounds
     CATransaction.commit()
   }
