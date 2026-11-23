@@ -49,8 +49,8 @@ final class TwinCardShadow: NSView {
     static let floatingSidebar = Style(layers: [Layer(lightOpacity: 0.14, darkOpacity: 0.35, blur: 18, y: 4),
                                                 Layer(lightOpacity: 0.08, darkOpacity: 0.3, blur: 2, y: 1)])
     static let glassPanel = Style(layers: glassPanelLayers, stacked: true)
-    /// The sign-in card's glass in the first-launch intro: `glassPanel` with its layers side by side, as it was before
-    /// (the intro's look doesn't change in a sweep).
+    /// The sign-in card's glass and its app picture, which the first-launch intro reveals: `glassPanel` with its layers
+    /// side by side, as before (the intro's look doesn't change in a sweep).
     static let glassPanelIntro = Style(layers: glassPanelLayers)
     private static let glassPanelLayers = [Layer(lightOpacity: 0.11, darkOpacity: 0.32, blur: 16, y: 3),
                                            Layer(lightOpacity: 0.07, darkOpacity: 0.3, blur: 1.5, y: 0.5)]
