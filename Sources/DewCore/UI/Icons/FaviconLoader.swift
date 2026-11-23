@@ -59,6 +59,11 @@ public final class FaviconLoader {
   @ObservationIgnored private var networkRetry: Task<Void, Never>?
   /// Bumped by `forgetAll()` (an account switch): what was asked for the last account's data writes nothing.
   @ObservationIgnored private var dataEpoch = 0
+  /// Google-fallback URLs `image(for:)` got Google's "unknown site" 404 for: final, not asked again (`forgetAll` clears
+  /// them). A miss while offline isn't kept, so it's tried again.
+  @ObservationIgnored private var googleMisses: Set<URL> = []
+  /// `image(for:)`'s network (tests swap it).
+  @ObservationIgnored var otherCachesSession = URLSession.shared
 
   public nonisolated static func makeSession() -> URLSession {
     let config = URLSessionConfiguration.ephemeral
@@ -80,6 +85,7 @@ public final class FaviconLoader {
     for entry in entries.values { entry.retry?.cancel() }
     entries = [:]
     order = []
+    googleMisses = []
     diskCache = nil
     networkRetry?.cancel()
     networkRetry = nil
@@ -197,13 +203,23 @@ public final class FaviconLoader {
   /// one try of its own that stays out of this cache and off the disk: a `data:` URL, a file, the disk cache, then the
   /// network through `URLSession.shared` (whose HTTP cache the command bar's icons always used). Never for a private
   /// page's icon: `cachedImage(for:)`.
+  /// Google's fallback service's "unknown site" 404 is final here too (`googleMisses`): the command bar's cache asks again
+  /// a minute after a miss, and that's no request.
   public func image(for url: URL) async -> NSImage? {
     if let image = entries[url]?.image { return image }
-    let store = diskCache, session = URLSession.shared
-    return await Task.detached(priority: .userInitiated) {
-      guard case .image(let image, _) = await Self.fetch(url, store: store, session: session) else { return nil }
+    if googleMisses.contains(url) { return nil }
+    let store = diskCache, session = otherCachesSession
+    let outcome = await Task.detached(priority: .userInitiated) { await Self.fetch(url, store: store, session: session) }.value
+    switch outcome {
+    case .image(let image, _):
       return image
-    }.value
+    case .failed(let retry):
+      if retry == .never, FaviconFetch.isGoogleFallback(url) {
+        if googleMisses.count >= limit { googleMisses = [] }
+        googleMisses.insert(url)
+      }
+      return nil
+    }
   }
 
   /// `image(for:)` without the network (Lazy Search in private browsing): this cache's image, a `data:` URL's, a file's

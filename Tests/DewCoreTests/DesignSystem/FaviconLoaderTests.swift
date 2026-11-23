@@ -394,6 +394,37 @@ final class FaviconLoaderTests: XCTestCase {
     XCTAssertEqual(StubNetwork.requestCount, 1)
   }
 
+  /// Lazy Search's and the command bar's cache: Google's "unknown site" 404 is found nothing, for good: a draw after the
+  /// retry interval asks no server again (an offline miss still is: `testACommandIconThatFoundNothingIsAskedForAgainLater`).
+  func testACommandIconGoogleHasNoneForIsNotAskedForAgain() async throws {
+    StubNetwork.reset { _ in .image(FaviconTestImages.png(width: 32, height: 32), status: 404) }
+    let loader = makeLoader()
+    loader.otherCachesSession = StubNetwork.session()
+    @MainActor final class Asks { var count = 0 }
+    let asks = Asks()
+    let cache = CommandImageCache { url in
+      asks.count += 1
+      return await loader.image(for: url)
+    }
+    cache.fallbackSession = StubNetwork.session()
+    var clock = Date(timeIntervalSinceReferenceDate: 0)
+    cache.now = { clock }
+    let google = try XCTUnwrap(FaviconLoader.faviconURL(forSite: URL(string: "https://wiki.intranet.example/")!))
+
+    XCTAssertNil(cache.image(for: google))
+    XCTAssertFalse(cache.foundNothing(for: google), "still looking: the placeholder, not the Dew mark")
+    try await waitUntil("found nothing") { cache.foundNothing(for: google) }
+    XCTAssertEqual(StubNetwork.requestCount, 1, "Google once, and not again on the cache's own session")
+
+    clock = clock.addingTimeInterval(cache.failureRetryInterval)
+    XCTAssertNil(cache.image(for: google))
+    try await waitUntil("the loader asked again") { asks.count == 2 }
+    let again = await loader.image(for: google)
+    XCTAssertNil(again)
+    XCTAssertEqual(StubNetwork.requestCount, 1, "a final miss: no new request")
+    XCTAssertTrue(cache.foundNothing(for: google))
+  }
+
   func testImageForOtherCachesReadsTheDiskAndDataURLs() async throws {
     let loader = makeLoader()
     store.save(FaviconTestImages.image(), for: favicon)

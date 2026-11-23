@@ -780,23 +780,25 @@ struct TabFaviconView: View {
 
   var body: some View {
     let _ = countsRenders ? SidebarRowRenderCounters.note(.favicon, tab.id) : ()
-    let icon = icon
     if tab.liveState.takenByRaccoon {
       // Find the Raccoon: a raccoon has this page's tab, and left trash in its row (a look only, read here and in the title).
       Text(RaccoonTrash.bits(for: tab.id).first ?? "🍌").font(.system(size: size - 3)).frame(width: size, height: size)
-    } else if let image = icon.image {
-      Image(nsImage: image)
-        .resizable()
-        .frame(width: size, height: size)
-        .smoothCornerRadius(cornerRadius)
-        // A black (or white) see-through icon on a surface of its own lightness gets a faint plate.
-        .modifier(FaviconPlate(image: image, cornerRadius: cornerRadius))
-        .onAppear { firstLoad?.wrappedValue = false }
-    } else if icon == .loading {
-      FaviconPlaceholder(size: size)
     } else {
-      // No icon of its own (one of Dew's pages, or a website without one): the Dew mark.
-      DewMarkImage(size: size)
+      let icon = icon
+      if let image = icon.image {
+        Image(nsImage: image)
+          .resizable()
+          .frame(width: size, height: size)
+          .smoothCornerRadius(cornerRadius)
+          // A black (or white) see-through icon on a surface of its own lightness gets a faint plate.
+          .modifier(FaviconPlate(image: image, cornerRadius: cornerRadius))
+          .onAppear { firstLoad?.wrappedValue = false }
+      } else if icon == .loading {
+        FaviconPlaceholder(size: size)
+      } else {
+        // No icon of its own (one of Dew's pages, or a website without one): the Dew mark.
+        DewMarkImage(size: size)
+      }
     }
   }
 }
