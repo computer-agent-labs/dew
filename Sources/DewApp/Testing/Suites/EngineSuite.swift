@@ -193,6 +193,12 @@ final class EngineSuites: E2ESuiteProvider {
         NSPasteboard.general.clearContents()
         let br = try await ctx.openBrowser(try ctx.fixture("/focus/editable.html", ["via": "clipboard"]))
         ctx.onCleanup { br.handle.close(force: true); br.host.close() }
+        // Chromium lets a page's script write the clipboard only with a gesture and the page focused
+        // (`ClipboardCommands::CanWriteClipboard`), and an app that's never in front has no focused page. Focus emulation
+        // gives the page its focus without a key window, as `dew click` does for a page behind another (`DewCommands.wake`).
+        _ = try await br.handle.devToolsMethod("Emulation.setFocusEmulationEnabled", params: ["enabled": true])
+        let focused = try await ctx.js(br.handle, "document.hasFocus()").bool
+        ctx.expect(focused == true, "the page has its focus")
         let copied = try await ctx.js(br.handle, """
           (() => { const t = document.createElement('textarea'); t.value = '\(text)'; document.body.append(t); t.select(); return document.execCommand('copy') })()
           """, userGesture: true).bool
