@@ -2664,8 +2664,8 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
     // sidebar rows included: about 28 ms of a switch on a real profile. Here the page's views have no
     // next key view while they hide, so AppKit gives the focus to the window at once. The order stays AppKit's own:
     // the page is hidden before it loses the focus, so it never draws itself unfocused on screen (taking the focus
-    // first did: a focus ring or caret gone one frame before the switch). The page shown next gets the focus 50 ms
-    // later as always (AppState.focusDisplayedPage).
+    // first did: a focus ring or caret gone one frame before the switch). The page shown next gets the focus in the
+    // switch's own focus pass (AppState.focusDisplayedPage).
     NSWindow* w = _hostView.window;
     auto inside = [&] {
       NSResponder* fr = w.firstResponder;

@@ -286,7 +286,7 @@ extension UISuites {
         try await ctx.waitUntil("\(label): Esc closes it", timeout: 3) { system.env.modals.modal == nil }
         try await ctx.waitUntil("\(label): the slide ends", timeout: 5) { !main.isShellMoving }
         ctx.expect(app.layout.showLeftPanel != shown, "\(label): the sidebar toggled")
-        await ctx.sleep(0.3)   // the page's refocus after a modal (50 ms)
+        await ctx.sleep(0.3)   // the page's refocus after a modal (the next turn)
         let responder = w.firstResponder
         let name = responder.map { String(describing: type(of: $0)) } ?? "nil"
         let onPage = (responder as? NSView).map { view in page.map { view.isDescendant(of: $0) } ?? false } ?? false
