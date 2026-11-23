@@ -98,11 +98,11 @@ enum HintScenarios {
       HintLook.entrance = before
       return
     case "tourdraw":
-      // Tour cards coming in and their circle and line drawing in (`tourdraw-<step>/`): the main window's top left with
-      // the card over it, from just before the card shows. A first showing of each makes the panel and settles the
-      // window, so the recording starts from a known state. Every card in the walkthrough's order. `place`: where in
-      // the window the recording is (0 the top left, 1 the top right, 2 the bottom middle); `away`: Hop's second half,
-      // gone home.
+      // Tour cards coming in and their circle and line drawing in (`tourdraw-<step>/`): the main window's top left
+      // with the card over it, from just before the card shows.
+      // A first showing of each makes the panel and settles the window, so the recording starts from a known state.
+      // Every card in the walkthrough's order. `place`: where in the window the
+      // recording is (0 the top left, 1 the top right, 2 the bottom middle); `away`: Hop's second half, gone home.
       let takes: [(name: String, step: TourStep, part: Int?, place: Int, away: Bool)] = [
         ("02-locked", .sidebar, 0, 0, false), ("03-pages", .sidebar, 1, 0, false),
         ("04-side", .sidebar, 2, 0, false), ("05-search", .lazySearch, nil, 0, false), ("06-done", .done, nil, 0, false),

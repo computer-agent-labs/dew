@@ -535,12 +535,12 @@ struct HintBodyText: View {
               Text(word).font(font).foregroundStyle(ink).fixedSize()
             case .keys(let keys):
               HStack(spacing: HintLook.keycap == .glass ? 3 : 0) {
-                ForEach(Array(keys.enumerated()), id: \.offset) { _, key in
+                ForEach(Array(ShortcutModifiers.menuOrdered(keys).enumerated()), id: \.offset) { _, key in
                   HintKeyCap(key: key, size: size + 5, colour: keyFill)
                 }
               }
               .accessibilityElement(children: .ignore)
-              .accessibilityLabel(keys.joined(separator: " "))
+              .accessibilityLabel(Text(verbatim: KeycapView.spokenKeys(keys)))
             case .icon(let name):
               // The control's own icon, as its button lights on hover: the ⋯ as the workspace's title has it (bold,
               // upright dots), a row's ✓.

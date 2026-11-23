@@ -1400,18 +1400,21 @@ public final class BrowserActions {
       }
       target.removeFromTabs(tab)
       source.put(tab, at: spot)
+      // Its subpages right after it again, in their old order: the ones that moved with it, and one that couldn't go and
+      // stayed behind on its own (a practice page), if it's still there so (setting only its parent could leave it
+      // above its page).
       var last = tab
-      for child in movedChildren {
-        target.removeFromTabs(child)
+      for child in children {
+        if moved.contains(child) {
+          target.removeFromTabs(child)
+        } else if child.displayInSideView || child.workspace !== source || child.parent != nil {
+          continue
+        }
         child.parent = tab
         source.place(child, after: last)
         last = child
       }
       if let membership { tab.setMembership(membership) }
-      // A subpage that couldn't go and stayed behind on its own is under its page again, if it's still there so.
-      for child in children where !moved.contains(child) && !child.displayInSideView && child.workspace === source && child.parent == nil {
-        child.parent = tab
-      }
       for (page, locked, lockedURL) in held where page.workspace === source {
         page.locked = locked
         page.lockedURL = lockedURL

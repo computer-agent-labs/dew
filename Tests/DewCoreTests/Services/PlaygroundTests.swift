@@ -240,15 +240,18 @@ final class PlaygroundTests: XCTestCase {
 
   /// A practice page indented under a page of the person's: the person's page moves (by hand, or home when the
   /// Playground is put away), its own subpage goes along, and the practice page stays behind on its own.
-  func testAPracticePageUnderAPersonsPageStaysWhenItsParentMoves() {
+  func testAPracticePageUnderAPersonsPageStaysWhenItsParentMoves() throws {
     let rig = Rig()
     let playground = rig.actions.makePlayground(after: rig.home)
     let mine = Fixture.tab("https://example.com/mine", title: "Mine", in: playground)
     let sub = Fixture.tab("https://example.com/sub", title: "Sub", in: playground)
     let practice = playground.tabs[0]
-    sub.parent = mine
-    practice.parent = mine
+    // A valid run, first in its section: [Mine, the practice page, Sub].
+    playground.place(mine, after: practice, above: true)
+    playground.attach(practice, to: mine)
+    playground.attach(sub, to: mine, after: practice)
     XCTAssertEqual(Set(mine.childTabs.map(\.id)), [sub.id, practice.id])
+    assertRuns(playground, "before the move")
 
     rig.actions.moveTab(mine, to: rig.home)
     XCTAssertTrue(mine.workspace === rig.home && sub.workspace === rig.home, "the person's page and its own subpage moved")
@@ -263,6 +266,11 @@ final class PlaygroundTests: XCTestCase {
     XCTAssertTrue(mine.workspace === playground && sub.workspace === playground && sub.parent === mine)
     XCTAssertTrue(practice.workspace === playground)
     XCTAssertTrue(practice.parent === mine, "under its page again")
+    // In its run again, not above its page (Mine was first, so it goes back by the page below it).
+    let order = playground.tabs.map(\.id)
+    let at = try XCTUnwrap(order.firstIndex(of: mine.id))
+    XCTAssertEqual(Array(order[at...].prefix(3)), [mine.id, practice.id, sub.id], "Mine, then its subpages in their order")
+    assertRuns(playground, "after the Undo")
 
     // The put-away moves the person's page home itself: the practice page under it goes with the Playground.
     practice.parent = mine

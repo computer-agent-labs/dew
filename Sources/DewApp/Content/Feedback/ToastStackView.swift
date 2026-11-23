@@ -105,12 +105,13 @@ private struct ToastCardView: View {
           }
           if toast.glassKeys {
             HStack(spacing: 3) {
-              ForEach(Array(toast.keys.enumerated()), id: \.offset) { _, key in
+              // In menu order, as every other key row in Dew (the store's raw order showed ⌘⌥).
+              ForEach(Array(ShortcutModifiers.menuOrdered(toast.keys).enumerated()), id: \.offset) { _, key in
                 HintGlassKey(key: key, height: 18, more: contrast == .increased)
               }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(toast.keys.joined(separator: " "))
+            .accessibilityLabel(Text(verbatim: KeycapView.spokenKeys(toast.keys)))
           } else {
             ContentKeyCapRow(keys: toast.keys, size: 20, style: .secondary, spacing: 3)
           }
