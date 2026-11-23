@@ -49,6 +49,11 @@ final class TwinTopBarButton: NSView {
   override func menu(for event: NSEvent) -> NSMenu? { contextMenu?() ?? super.menu(for: event) }
 
   private let glyph = TwinStillLayer()
+  /// The glyph's mask while it's a `LayerSymbol` (`layerSymbolFont`).
+  private let glyphMask = TwinStillLayer()
+  /// Drawn as today's `LayerSymbol` (focus mode's button): the font's key in `TwinLayerSymbols`' table (`system16`:
+  /// `.system(size: Metrics.topBarSymbolSize)`); nil: a plain symbol.
+  var layerSymbolFont: String? { didSet { if layerSymbolFont != oldValue { updateLook(animated: false) } } }
   /// The glyph and, under it, a progress bar (`DownloadsGlyph`): scaled together on hover.
   private let content = TwinStillLayer()
   private let track = TwinStillLayer()
@@ -80,10 +85,8 @@ final class TwinTopBarButton: NSView {
     }
     layer?.addSublayer(content)
     content.addSublayer(glyph)
-    for l in [track, bar] {
-      l.cornerRadius = 1
-      content.addSublayer(l)
-    }
+    // Today's `Capsule().fill`s: Core Animation's continuous corner at half the height (TwinShapes.fill).
+    for l in [track, bar] { content.addSublayer(l) }
     setAccessibilityIdentifier(identifier)
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
@@ -96,6 +99,13 @@ final class TwinTopBarButton: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  /// Moved without a new size, its glyph snaps to the pixels again (`TwinPixelSnap` depends on where it is).
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    let moved = newOrigin != frame.origin
+    super.setFrameOrigin(newOrigin)
+    if moved { needsLayout = true }
+  }
 
   /// Its width: the glyph's plus 5 pt on each side, at most 35 pt.
   override var intrinsicContentSize: NSSize {
@@ -128,11 +138,17 @@ final class TwinTopBarButton: NSView {
     // 20 pt box made each of the person's own commands 30 pt or more, not today's 23 or so: at 760 pt the twin folded one
     // more of them).
     let box: CGFloat = icon?.isIconLike == true ? 0 : 16
-    if let icon, let drawn = TwinIconGlyph.draw(icon, .init(color: ink, fontSize: Metrics.topBarSymbolSize, size: box, height: box,
+    // In the primary ink, not the band's: today's `IconGlyph` sets `.foregroundColor(color)` with no colour, which puts
+    // the glyph back in the primary over the button style's secondary (the person's own Lock page glyph was near-black in
+    // today's, grey here), a tint too (Dew Agent moved here is primary even while its chat
+    // shows). A built-in at home draws its symbol below, in the band's ink or its tint.
+    if let icon, let drawn = TwinIconGlyph.draw(icon, .init(color: .labelColor, fontSize: Metrics.topBarSymbolSize, size: box, height: box,
                                                            imageCornerRadius: 3),
                                                 cache: nil, offline: true, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
       glyph.removeAnimation(forKey: "twin.contents")
-      glyph.contents = drawn.image
+      leaveLayerSymbol()
+      TwinSymbols.clear(glyph)
+      drawn.apply(to: glyph)
       glyph.contentsScale = window?.backingScaleFactor ?? 2
       glyphSize = drawn.frame.size
       alphaValue = isEnabled ? 1 : StandardButtonMetrics.disabledOpacity
@@ -140,17 +156,55 @@ final class TwinTopBarButton: NSView {
     }
     if let image = TwinSymbols.image(symbol, pointSize: Metrics.topBarSymbolSize, color: ink, appearance: effectiveAppearance,
                                      scale: window?.backingScaleFactor ?? 2) {
-      // LayerSymbol: a new symbol or ink fades over on the change's curve, in the render server; else at once.
+      // LayerSymbol (focus mode): today's mask under the ink, from the table.
+      if showLayerSymbol(image, ink: ink, animated: animated) {
+        glyphSize = image.size
+        alphaValue = isEnabled ? 1 : StandardButtonMetrics.disabledOpacity
+        return
+      }
+      leaveLayerSymbol()
+      // LayerSymbol: a new symbol or ink fades over on the change's curve, in the render server (the bitmap fades); else
+      // at once, as SwiftUI draws it (`apply(to:)`: a shape layer for most).
       if animated, let motion = changeMotion, glyph.contents != nil {
+        TwinSymbols.clear(glyph)
         TwinLayerMotion.replace(glyph, "contents", to: image.image, animation: motion)
+        glyph.contentsScale = image.scale
       } else {
         glyph.removeAnimation(forKey: "twin.contents")
-        glyph.contents = image.image
+        image.apply(to: glyph)
       }
-      glyph.contentsScale = image.scale
       glyphSize = image.size
     }
     alphaValue = isEnabled ? 1 : StandardButtonMetrics.disabledOpacity
+  }
+
+  /// Today's `LayerSymbol` (focus mode's glyph): a layer filled with the ink under a mask, the mask SwiftUI's
+  /// `ImageRenderer` bitmap of the symbol at the window's scale times the hover's 1.2, fitted into the glyph's frame
+  /// (`resizeAspect`). The masks come from the build-time table (`TwinLayerSymbols`); false when it doesn't carry this
+  /// one, and the symbol is drawn as before. A new symbol's mask and a new ink move on `changeMotion`.
+  private func showLayerSymbol(_ image: TwinSymbols.Rendered, ink: NSColor, animated: Bool) -> Bool {
+    guard let font = layerSymbolFont else { return false }
+    let scale = (window?.backingScaleFactor ?? 2) * (hovering ? 1.2 : 1)
+    guard let mask = TwinLayerSymbols.mask(symbol, font: font, scale: scale) else { return false }
+    let color = ink.cgColor(in: effectiveAppearance)
+    let motion = animated && glyph.mask === glyphMask ? changeMotion : nil
+    glyph.removeAnimation(forKey: "twin.contents")
+    TwinSymbols.clear(glyph)
+    glyph.contents = nil
+    glyphMask.contentsGravity = .resizeAspect
+    glyphMask.contentsScale = scale
+    glyphMask.frame = glyph.bounds
+    glyph.mask = glyphMask
+    TwinLayerMotion.replace(glyphMask, "contents", to: mask, animation: motion)
+    TwinLayerMotion.replace(glyph, "backgroundColor", to: color, animation: motion)
+    return true
+  }
+
+  /// Back to a plain glyph layer (the table lacks the symbol, or the button isn't a `LayerSymbol` any more).
+  private func leaveLayerSymbol() {
+    guard glyph.mask === glyphMask else { return }
+    glyph.mask = nil
+    glyph.backgroundColor = nil
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -173,15 +227,19 @@ final class TwinTopBarButton: NSView {
     let size = CGSize(width: showsBar ? max(glyphSize.width, 25) : glyphSize.width, height: glyphSize.height + (showsBar ? 4 : 0))
     content.bounds = CGRect(origin: .zero, size: size)
     content.position = CGPoint(x: bounds.midX, y: bounds.midY)
-    glyph.bounds = CGRect(origin: .zero, size: glyphSize)
-    glyph.position = CGPoint(x: size.width / 2, y: glyphSize.height / 2)
+    // The glyph's bitmap 1:1 on the pixels SwiftUI draws today's on (`TwinPixelSnap`), not resampled half a pixel over.
+    let contentOrigin = CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2)
+    TwinPixelSnap.place(glyph, CGRect(x: contentOrigin.x + (size.width - glyphSize.width) / 2, y: contentOrigin.y,
+                                      width: glyphSize.width, height: glyphSize.height), in: self, offset: contentOrigin)
+    if glyph.mask === glyphMask { glyphMask.frame = glyph.bounds }
     track.isHidden = !showsBar
     bar.isHidden = !showsBar
     if let progress {
       let x = (size.width - 25) / 2
-      track.frame = CGRect(x: x, y: glyphSize.height + 2, width: 25, height: 2)
-      track.backgroundColor = NSColor.gray.withAlphaComponent(0.4).cgColor
-      bar.frame = CGRect(x: x, y: glyphSize.height + 2, width: 25 * max(0, min(1, progress)), height: 2)
+      TwinShapes.fill(track, CGRect(x: x, y: glyphSize.height + 2, width: 25, height: 2), radius: 1)
+      // `Color.gray.opacity(0.4)`: the system grey (SwiftUI's `Color.gray`), resolved in this view's appearance.
+      track.backgroundColor = NSColor.systemGray.opacity(0.4).cgColor(in: effectiveAppearance)
+      TwinShapes.fill(bar, CGRect(x: x, y: glyphSize.height + 2, width: 25 * max(0, min(1, progress)), height: 2), radius: 1)
       bar.backgroundColor = progressTint.cgColor(in: effectiveAppearance)
     }
     placeProgressProbe(showsBar: showsBar, contentSize: size)
@@ -219,13 +277,21 @@ final class TwinTopBarButton: NSView {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
     // Pointer action: none — the hover look
-    let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
+    TwinHoverMoves.install()
   }
 
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { setHovering(true) }
+  // Not where the app's last move says the pointer is elsewhere (`TwinHoverMoves.lastMoveIsOn`): AppKit's enter from the
+  // hardware pointer, which a posted move left on the button.
+  override func mouseEntered(with event: NSEvent) { if TwinHoverMoves.lastMoveIsOn(self) { setHovering(true) } }
+  // Pointer action: none — the hover look (a move on it: an enter held back above takes now)
+  override func mouseMoved(with event: NSEvent) {
+    guard !hovering, visibleRect.contains(convert(event.locationInWindow, from: nil)) else { return }
+    setHovering(true)
+  }
   // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { setHovering(false) }
 
@@ -233,6 +299,9 @@ final class TwinTopBarButton: NSView {
     let grown = on && isEnabled
     guard grown != hovering else { return }
     hovering = grown
+    TwinHoverMoves.watch(self, hovered: grown) { [weak self] in self?.setHovering(false) }
+    // LayerSymbol's mask is drawn finer while the button is grown (`hoverScale`), at once.
+    if layerSymbolFont != nil { updateLook(animated: false) }
     let scale: CGFloat = grown ? 1.2 : 1
     TwinLayerMotion.set(content, "transform.scale", to: scale, animation: AnimationPolicy.app(.interactiveSpring()))
   }
@@ -250,6 +319,67 @@ final class TwinTopBarButton: NSView {
     guard isEnabled else { return false }
     action?()
     return true
+  }
+}
+
+/// A top-bar button's hover goes by where the app's mouse events say the pointer is, as SwiftUI's does: today's hover
+/// follows each event's place in its hosting view, while an AppKit tracking area also follows the hardware pointer. A
+/// move posted elsewhere with the hardware pointer left on the button (a test's, or an inactive app's) gave the twin an
+/// exit at the posted place and then an enter again at the hardware pointer's, so the button stayed lit where today's
+/// was at rest. In one run, focus mode's ◎ stayed in its hovered look from the tooltips test on, through "Your
+/// buttons"' own-new-page and editor captures (237 / 241 px), parks on the page and all; `pixel-topbar-hover` checks it.
+/// So: a hovered button lets go on the first move in its window that isn't on it, and an enter counts only where the
+/// last move in its window was on it (or none was seen there); a move on it then hovers it (its area asks for moves).
+/// One monitor for the app.
+@MainActor
+enum TwinHoverMoves {
+  private final class Entry {
+    weak var view: NSView?
+    let off: () -> Void
+    init(_ view: NSView, _ off: @escaping () -> Void) {
+      self.view = view
+      self.off = off
+    }
+  }
+
+  private static var entries: [ObjectIdentifier: Entry] = [:]
+  private static var monitor: Any?
+  /// The last move the app was given: its window's number and its place there.
+  private static var last: (window: Int, point: NSPoint)?
+
+  /// Once, with the first button's tracking area.
+  static func install() {
+    guard monitor == nil else { return }
+    // Pointer action: none — the hover look (where the pointer is, by the app's own moves)
+    monitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { event in
+      nonisolated(unsafe) let e = event
+      MainActor.assumeIsolated { moved(e) }
+      return event
+    }
+  }
+
+  /// `view` hovered (until `off`) or not any more.
+  static func watch(_ view: NSView, hovered: Bool, off: @escaping () -> Void) {
+    entries[ObjectIdentifier(view)] = hovered ? Entry(view, off) : nil
+  }
+
+  /// Whether an enter on `view` stands: the last move in its window was on it, or the app has seen none there.
+  static func lastMoveIsOn(_ view: NSView) -> Bool {
+    guard let window = view.window, let last, last.window == window.windowNumber else { return true }
+    return view.visibleRect.contains(view.convert(last.point, from: nil))
+  }
+
+  private static func moved(_ event: NSEvent) {
+    guard let window = event.window else { return }
+    last = (window.windowNumber, event.locationInWindow)
+    for (key, entry) in entries {
+      guard let view = entry.view else {
+        entries[key] = nil
+        continue
+      }
+      guard view.window === window, !view.visibleRect.contains(view.convert(event.locationInWindow, from: nil)) else { continue }
+      entry.off()
+    }
   }
 }
 

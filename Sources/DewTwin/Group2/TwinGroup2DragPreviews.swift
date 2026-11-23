@@ -115,7 +115,7 @@ final class TwinWorkspaceDragPreview: NSView {
     let shown: WorkspaceIcon = palette.icon ?? .symbolOrEmoji("plus")
     if let drawn = TwinWorkspaceIcon.draw(shown, loaded: palette.loaded, color: nil, fontSize: 18, weight: .medium, box: 24,
                                           imageCornerRadius: 5, maxGlyphWidth: 38, appearance: appearance, scale: scale) {
-      icon.contents = drawn.image
+      drawn.apply(to: icon)
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: tile.midX - 12, dy: tile.midY - 12)
     }

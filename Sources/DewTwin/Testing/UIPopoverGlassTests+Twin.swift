@@ -83,7 +83,7 @@ final class PopoverGlassStandInSpot: NSView, NSPopoverDelegate {
     case .shelfIcon:
       // `FolderIconPicker(selected: nil) { _ in }`, as the shelves show it.
       let picker = TwinIconPicker(app: app, sections: false, hasDefault: true, width: 270, selected: { nil }, onPick: { _ in })
-      picker.frame = CGRect(x: 0, y: 0, width: 270, height: 12 + 28 + 8 + 30 + 8 + 260 + 12)
+      picker.frame = CGRect(x: 0, y: 0, width: 270, height: picker.popoverHeight)
       made = picker
     case .passwordGenerator:
       let generator = TwinPasswordGenerator(app: app, accent: app.palette.accent) { [weak self] _ in self?.state.kind = nil }

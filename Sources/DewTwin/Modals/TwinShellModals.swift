@@ -462,14 +462,14 @@ final class TwinPeek: NSView {
     ground.shadowColor = NSColor.black.cgColor
     ground.shadowOpacity = 0.3
     ground.shadowRadius = 10
-    ground.shadowOffset = CGSize(width: 0, height: 7)
     wideGround.actions = ground.actions
     wideGround.shadowColor = NSColor.black.cgColor
     wideGround.shadowOpacity = 0.09
     wideGround.shadowRadius = 80
-    wideGround.shadowOffset = CGSize(width: 0, height: 4)
     layer?.addSublayer(wideGround)
+    wideGround.shadowOffset = TwinShadow.offset(down: 4, for: wideGround)
     layer?.addSublayer(ground)
+    ground.shadowOffset = TwinShadow.offset(down: 7, for: ground)
     addSubview(page)
     outline.fillColor = nil
     outline.lineWidth = 1
@@ -522,20 +522,23 @@ final class TwinPeek: NSView {
   private func updateFind(animated: Bool) {
     guard let find else { return }
     let motion = animated ? AnimationPolicy.app(.easeInOut(duration: 0.2)) : nil
-    let shown = CGRect(x: 0, y: 0, width: findClip.bounds.width, height: TwinFindBar.height)
-    let above = shown.offsetBy(dx: 0, dy: -TwinFindBar.height)
+    // As tall as its row (`TwinFindBar.height`'s instance value: 47 pt open and empty, 50 with a result).
+    func frames(_ height: CGFloat) -> (shown: CGRect, above: CGRect) {
+      let shown = CGRect(x: 0, y: 0, width: findClip.bounds.width, height: height)
+      return (shown, shown.offsetBy(dx: 0, dy: -height))
+    }
     if finding {
       let bar = findBar ?? {
         let bar = TwinFindBar(app: app, peek: handle, find: find)
         findClip.addSubview(bar)
         findBar = bar
-        bar.frame = above
+        bar.frame = frames(bar.height).above
         return bar
       }()
-      TwinLayerMotion.set(bar, frame: shown, animation: motion)
+      TwinLayerMotion.set(bar, frame: frames(bar.height).shown, animation: motion)
     } else if let bar = findBar {
       findBar = nil
-      TwinLayerMotion.set(bar, frame: above, animation: motion)
+      TwinLayerMotion.set(bar, frame: frames(bar.frame.height).above, animation: motion)
       DispatchQueue.main.asyncAfter(deadline: .now() + (motion?.duration ?? 0)) { bar.removeFromSuperview() }
     }
     // With `AppState.peekInRoot` the bar's slide also lays out the root, as today's find bar drawn in the root re-renders
@@ -780,9 +783,9 @@ final class TwinPeekButtons: NSView {
     private let app: AppState
     private let symbol: String
     private let action: () -> Void
-    private let fill = TwinStillShapeLayer()
-    private let tint = TwinStillShapeLayer()
-    private let hover = TwinStillShapeLayer()
+    private let fill = TwinStillLayer()
+    private let tint = TwinStillLayer()
+    private let hover = TwinStillLayer()
     private let emboss = TwinEmboss()
     private let glyph = TwinStillLayer()
     /// Held: pressed into the glass (`PressedInGlass`), over the glyph as today's overlay.
@@ -809,7 +812,7 @@ final class TwinPeekButtons: NSView {
         return r
       }, changed: { [weak self] _ in self?.takeColors() })
       wantsLayer = true
-      for l in [fill, tint, hover] as [CALayer] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()] }
+      for l in [fill, tint, hover] as [CALayer] { l.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()] }
       layer?.addSublayer(emboss.shadow)
       layer?.addSublayer(fill)
       layer?.addSublayer(tint)
@@ -848,19 +851,20 @@ final class TwinPeekButtons: NSView {
       super.layout()
       let appearance = effectiveAppearance
       let radius = Metrics.tabRowCornerRadius
-      let path = TwinShapes.continuous(bounds, radius: radius)
-      for l in [fill, tint, hover] { l.frame = bounds; l.path = path }
-      fill.fillColor = fillColor.cgColor(in: appearance)
-      tint.fillColor = tintColor.cgColor(in: appearance)
+      for l in [fill, tint, hover] { TwinShapes.fill(l, bounds, radius: radius) }
+      fill.backgroundColor = fillColor.cgColor(in: appearance)
+      tint.backgroundColor = tintColor.cgColor(in: appearance)
       // The emboss stays laid out pressed too: the face fades it (`face`) instead of hiding it.
       emboss.update(rect: bounds, cornerRadius: radius, dark: ColorMath.isDark(appearance), isOn: true)
       face(animation: nil)
       if let image = TwinSymbols.image(symbol, pointSize: 14, weight: .semibold, color: .labelColor, appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.bounds = CGRect(origin: .zero, size: image.size)
-        glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        // Centred with its top-left on a whole pixel, as SwiftUI places an image in its frame (centred exactly,
+        // the glyph fell between pixels and came out soft, half a pixel off today's).
+        let frame = TwinPixel.centred(image.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
+        glyph.position = CGPoint(x: frame.midX, y: frame.midY)
       }
     }
 
@@ -876,7 +880,7 @@ final class TwinPeekButtons: NSView {
       }
       TwinLayerMotion.set(pressedIn, "opacity", to: pressed ? 1 : 0, animation: animation)
       for l in [emboss.shadow, emboss.light] { TwinLayerMotion.set(l, "opacity", to: pressed ? 0 : 1, animation: animation) }
-      TwinLayerMotion.replace(hover, "fillColor", to: NSColor.labelColor.opacity(hovering && !pressed ? 0.06 : 0).cgColor(in: appearance),
+      TwinLayerMotion.replace(hover, "backgroundColor", to: NSColor.labelColor.opacity(hovering && !pressed ? 0.06 : 0).cgColor(in: appearance),
                               animation: animation)
     }
 
@@ -1102,8 +1106,8 @@ final class TwinPopupStack: NSView {
       ground.shadowColor = NSColor.black.cgColor
       ground.shadowOpacity = 0.3
       ground.shadowRadius = 10
-      ground.shadowOffset = CGSize(width: 0, height: 7)
       layer?.addSublayer(ground)
+      ground.shadowOffset = TwinShadow.offset(down: 7, for: ground)
       addSubview(page)
       outline.fillColor = nil
       outline.lineWidth = 1

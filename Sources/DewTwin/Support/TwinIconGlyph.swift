@@ -13,6 +13,25 @@ enum TwinIconGlyph {
     let image: CGImage
     /// Where the image goes, from the box's top left (a glyph wider than its box overflows it, centred).
     let frame: CGRect
+    var scale: CGFloat = 2
+    /// An SF Symbol drawn at its own size (`natural`): the symbol, and where its image is in `image` (points from the
+    /// top left), so `apply(to:)` can show it as SwiftUI does (`TwinSymbols.Rendered`).
+    var symbol: TwinSymbols.Rendered? = nil
+    var symbolOrigin: CGPoint = .zero
+
+    /// Shows the icon in `layer`, sized to `frame`: an SF Symbol as `TwinSymbols` shows it (a shape layer with its
+    /// outline, `DEW_TWIN_SYMBOLS=pdfpath`), anything else as `image`. Clear it with `TwinSymbols.clear(_:)` before the
+    /// layer shows something else.
+    func apply(to layer: CALayer) {
+      if let symbol, symbol.isLayered {
+        symbol.apply(to: layer, in: frame.size, at: symbolOrigin)
+        layer.contentsScale = scale
+        return
+      }
+      TwinSymbols.clear(layer)
+      layer.contents = image
+      layer.contentsScale = scale
+    }
   }
 
   struct Style {
@@ -71,12 +90,20 @@ enum TwinIconGlyph {
       if style.templateRendering {
         return fitted(image, in: box, tint: tint, appearance: appearance, scale: scale, glyph: inkBounds(image, key: "\(symbol)|\(style.fontSize)|\(style.weight.rawValue)", appearance: appearance))
       }
-      return natural(image, box: box, tint: tint, appearance: appearance, scale: scale)
+      return natural(image, box: box, tint: tint, appearance: appearance, scale: scale,
+                     symbol: TwinSymbols.image(symbol, pointSize: style.fontSize, weight: style.weight, color: tint, appearance: appearance, scale: scale))
     }
   }
 
   private static func custom(_ name: String, _ style: Style, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
     guard let image = DewImage.nsImage(named: name) else { return nil }
+    // A symbol asset as SwiftUI draws `Image(name).font(...)`: the symbol at the font's point size and weight (scaling the
+    // whole image, its padding with it, to 1.2 × the size drew Settings' AI tab glyph 18 × 19 px for today's 21 × 21 at
+    // 19 pt medium; measured 19 Nov).
+    if let symbol = image.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: style.fontSize, weight: style.weight)) {
+      return natural(symbol, box: CGSize(width: style.size, height: style.height), tint: style.color ?? .labelColor,
+                     appearance: appearance, scale: scale)
+    }
     // At the font's size (the catalog's symbols are drawn as text would be), never scaled to the box.
     let height = style.fontSize * 1.2
     let sized = NSImage(size: CGSize(width: image.size.width * height / max(1, image.size.height), height: height), flipped: false) { rect in
@@ -87,13 +114,23 @@ enum TwinIconGlyph {
                    appearance: appearance, scale: scale)
   }
 
-  /// A glyph at its own size, centred on the box (overflowing it when wider).
-  private static func natural(_ image: NSImage, box: CGSize, tint: NSColor?, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
+  /// A glyph at its own size, centred on the box (overflowing it when wider), its origin on a pixel as SwiftUI places
+  /// a view (a half going right and down: drawn on the half, the glyph came out blurred a pixel left, 20 Nov).
+  /// `symbol`: the same SF Symbol from `TwinSymbols`, which `Drawn.apply(to:)` shows as SwiftUI does.
+  private static func natural(_ image: NSImage, box: CGSize, tint: NSColor?, appearance: NSAppearance, scale: CGFloat,
+                              symbol: TwinSymbols.Rendered? = nil) -> Drawn? {
     let s = image.size
-    let canvas = CGSize(width: max(box.width, s.width), height: max(box.height, s.height))
-    return render(canvas, box: box, appearance: appearance, scale: scale) { rect in
-      draw(image, in: CGRect(x: rect.midX - s.width / 2, y: rect.midY - s.height / 2, width: s.width, height: s.height), tint: tint)
-    }
+    // From the box's top left, y down.
+    let at = CGPoint(x: halfUp((box.width - s.width) / 2, scale: scale), y: halfUp((box.height - s.height) / 2, scale: scale))
+    let frame = CGRect(x: min(0, at.x), y: min(0, at.y), width: max(box.width, at.x + s.width) - min(0, at.x),
+                       height: max(box.height, at.y + s.height) - min(0, at.y))
+    guard frame.width > 0, frame.height > 0,
+          let drawn = render(frame.size, box: frame.size, appearance: appearance, scale: scale, { rect in
+            // The picture's y runs up.
+            draw(image, in: CGRect(x: rect.minX + at.x - frame.minX, y: rect.maxY - (at.y - frame.minY) - s.height, width: s.width, height: s.height), tint: tint)
+          }) else { return nil }
+    let shown = symbol.flatMap { $0.size == s ? $0 : nil }
+    return Drawn(image: drawn.image, frame: frame, scale: scale, symbol: shown, symbolOrigin: CGPoint(x: at.x - frame.minX, y: at.y - frame.minY))
   }
 
   /// `.resizable().aspectRatio(.fit)` in the box. `glyph`: the part of the image that fits (a symbol's drawn bounds, in the
@@ -114,6 +151,12 @@ enum TwinIconGlyph {
     return render(canvas, box: box, appearance: appearance, scale: scale) { rect in
       draw(image, in: whole.offsetBy(dx: rect.minX, dy: rect.minY), tint: tint)
     }
+  }
+
+  /// `value` on a pixel, a half going up (right, or down the screen), also below zero (a glyph wider than its box):
+  /// SwiftUI's rounding of a view's origin.
+  static func halfUp(_ value: CGFloat, scale: CGFloat) -> CGFloat {
+    ((value * scale) + 0.5).rounded(.down) / scale
   }
 
   private static var inkCache: [String: CGRect] = [:]
@@ -180,26 +223,45 @@ enum TwinIconGlyph {
     guard !widths.isEmpty else { return nil }
     let rowWidth = widths.reduce(0, +) + CGFloat(widths.count - 1) * 2
     let capHeight = (before + after).map(\.layout.height).max() ?? keySize
-    let canvas = CGSize(width: rowWidth, height: capHeight + keySize / 3)
     let box = CGSize(width: style.size, height: style.height)
-    return render(canvas, box: canvas, appearance: appearance, scale: scale) { rect in
+    // Laid out as SwiftUI lays the HStack out (points from the box's top left, y down): the row centred on the box, a
+    // sixth of a cap above, each cap centred on the row, every origin on a pixel (a half going right and down). Each cap's
+    // picture at its own pixels: squeezed into its layout box on a canvas of a fractional height, the caps came out a
+    // pixel low and shaded differently.
+    let row = CGPoint(x: (box.width - rowWidth) / 2, y: (box.height - (capHeight + keySize / 3)) / 2 + keySize / 6)
+    enum Item { case cap(TwinKeycap.Drawn), label(NSAttributedString) }
+    var items: [(item: Item, rect: CGRect)] = []
+    var x: CGFloat = 0
+    func place(_ cap: TwinKeycap.Drawn) {
+      let at = CGPoint(x: halfUp(row.x + x, scale: scale), y: halfUp(row.y + (capHeight - cap.layout.height) / 2, scale: scale))
+      items.append((.cap(cap), CGRect(x: at.x - cap.margin, y: at.y - cap.margin, width: CGFloat(cap.image.width) / scale,
+                                      height: CGFloat(cap.image.height) / scale)))
+      x += cap.layout.width + 2
+    }
+    before.forEach(place)
+    if let label {
+      let s = label.size()
+      items.append((.label(label), CGRect(x: halfUp(row.x + x + 4, scale: scale), y: halfUp(row.y + (capHeight - s.height) / 2, scale: scale),
+                                          width: s.width, height: s.height)))
+      x += ceil(s.width) + 8 + 2
+    }
+    after.forEach(place)
+    let bounds = items.map(\.rect).reduce(items[0].rect) { $0.union($1) }
+    // On whole pixels, so nothing in it is resampled.
+    let frame = CGRect(x: (bounds.minX * scale).rounded(.down) / scale, y: (bounds.minY * scale).rounded(.down) / scale,
+                       width: 0, height: 0)
+    let size = CGSize(width: ((bounds.maxX - frame.minX) * scale).rounded(.up) / scale, height: ((bounds.maxY - frame.minY) * scale).rounded(.up) / scale)
+    return render(size, box: size, appearance: appearance, scale: scale) { rect in
       guard let context = NSGraphicsContext.current?.cgContext else { return }
-      var x = rect.minX
-      let midY = rect.midY
-      func draw(_ cap: TwinKeycap.Drawn) {
-        context.draw(cap.image, in: CGRect(x: x - cap.margin, y: midY - cap.layout.height / 2 - cap.margin,
-                                           width: cap.layout.width + 2 * cap.margin, height: cap.layout.height + 2 * cap.margin))
-        x += cap.layout.width + 2
+      for (item, r) in items {
+        // The picture's y runs up.
+        let at = CGRect(x: rect.minX + r.minX - frame.minX, y: rect.maxY - (r.minY - frame.minY) - r.height, width: r.width, height: r.height)
+        switch item {
+        case .cap(let cap): context.draw(cap.image, in: at)
+        case .label(let label): label.draw(at: at.origin)
+        }
       }
-      before.forEach(draw)
-      if let label {
-        let s = label.size()
-        label.draw(at: CGPoint(x: x + 4, y: midY - s.height / 2))
-        x += ceil(s.width) + 8 + 2
-      }
-      after.forEach(draw)
-    }.map { Drawn(image: $0.image, frame: CGRect(x: (box.width - canvas.width) / 2, y: (box.height - canvas.height) / 2,
-                                                  width: canvas.width, height: canvas.height)) }
+    }.map { Drawn(image: $0.image, frame: CGRect(origin: frame.origin, size: size), scale: scale) }
   }
 
   /// `plateOn`: a page's site icon (`.favicon`), which may get `FaviconPlate` on that appearance: a black (or white)
@@ -255,6 +317,6 @@ enum TwinIconGlyph {
     NSGraphicsContext.restoreGraphicsState()
     guard let image = rep.cgImage else { return nil }
     return Drawn(image: image, frame: CGRect(x: (box.width - canvas.width) / 2, y: (box.height - canvas.height) / 2,
-                                             width: canvas.width, height: canvas.height))
+                                             width: canvas.width, height: canvas.height), scale: scale)
   }
 }

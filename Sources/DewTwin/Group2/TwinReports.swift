@@ -794,8 +794,11 @@ final class TwinReportSheet: NSView {
       super.layout()
       let s = label.intrinsicContentSize
       label.frame = CGRect(x: -2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+      // The link's text ends at the row's end, as today's `.link` button's: the button's intrinsic width came out narrower
+      // than its 12 pt title and cut it ("See everythi"); its title is centred, so 10 pt each side of the text's own width.
       let b = seeAll.intrinsicContentSize
-      seeAll.frame = CGRect(x: bounds.width - b.width, y: (bounds.height - b.height) / 2, width: b.width, height: b.height)
+      let tw = ceil(seeAll.attributedTitle.size().width)
+      seeAll.frame = CGRect(x: bounds.width - tw - 10, y: (bounds.height - b.height) / 2, width: tw + 20, height: b.height)
     }
   }
 
@@ -835,8 +838,7 @@ final class TwinReportSheet: NSView {
     override func layout() {
       super.layout()
       if let image = TwinSymbols.image(name, pointSize: 12, color: .secondaryLabelColor, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
-        icon.contents = image.image
-        icon.contentsScale = image.scale
+        image.apply(to: icon)
         icon.frame = CGRect(x: 7 - image.size.width / 2, y: 8 - image.size.height / 2, width: image.size.width, height: image.size.height)
       }
       label.preferredMaxLayoutWidth = bounds.width - 22
@@ -1257,7 +1259,10 @@ final class TwinReports: NSView {
         env.modals.present(.report(ReportRequest(kind: .idea)))
       }),
     ]
-    content.trailing = TwinPromptCard.ActionButton(app: app, spec: .init(title: "Done", role: .cancelAction) { env.modals.dismiss() })
+    let done = TwinPromptCard.ActionButton(app: app, spec: .init(title: "Done", role: .cancelAction) { env.modals.dismiss() })
+    // A plain `ActionButtonStyle(.cancelAction)` button, not `ModalActionButtonView`: no "esc" after its title.
+    done.showsKeys = false
+    content.trailing = done
     let dialog = TwinWideDialog(app: app, title: "Your reports", iconSpec: .symbol("tray.full.fill"),
                                 text: "What you've sent, and what the Dew team says. Open one to read it or answer.",
                                 content: content, identifier: "reports.list")
@@ -1380,8 +1385,7 @@ final class TwinReports: NSView {
       var chevronWidth: CGFloat = 0
       if let image = TwinSymbols.image("chevron.right", pointSize: 10, weight: .semibold, color: .tertiaryLabelColor, appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2) {
-        chevron.contents = image.image
-        chevron.contentsScale = image.scale
+        image.apply(to: chevron)
         chevron.frame = CGRect(x: bounds.width - 8 - image.size.width, y: 7 + 4, width: image.size.width, height: image.size.height)
         chevronWidth = image.size.width + 10
       }
@@ -1635,6 +1639,7 @@ final class TwinReportThread: NSView {
       let back = TwinPromptCard.ActionButton(app: app, spec: .init(title: "‹ Your reports", role: .secondaryAction, testID: "report.thread.back",
                                                                   shortcutEnabled: false) { [weak owner] in owner?.goBack() })
       let done = TwinPromptCard.ActionButton(app: app, spec: .init(title: "Done", role: .cancelAction) { [weak owner] in owner?.done() })
+      done.showsKeys = false  // a plain `ActionButtonStyle` button: no "esc" after its title
       backButton = back
       doneButton = done
       let row = ButtonRow(leading: back, trailing: done)
@@ -1749,8 +1754,7 @@ final class TwinReportThread: NSView {
       super.layout()
       var x: CGFloat = 0
       if let image = TwinSymbols.image("paperclip", pointSize: 12, color: .secondaryLabelColor, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
-        clip.contents = image.image
-        clip.contentsScale = image.scale
+        image.apply(to: clip)
         clip.frame = CGRect(x: 0, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         x = image.size.width + 8
       }

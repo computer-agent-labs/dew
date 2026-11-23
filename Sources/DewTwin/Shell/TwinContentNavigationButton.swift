@@ -118,8 +118,7 @@ final class TwinContentNavigationButton: NSView {
     if let icon, let drawn = TwinSymbols.image(icon, pointSize: 12, color: c.text, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       iconWidth = 20 + 4
       glyph.isHidden = false
-      glyph.contents = drawn.image
-      glyph.contentsScale = drawn.scale
+      drawn.apply(to: glyph)
       glyph.contentsGravity = .center
       let x = ((bounds.width - iconWidth - (textWidth - 4)) / 2).rounded()
       glyph.frame = CGRect(x: x, y: ((bounds.height - 15) / 2).rounded(), width: 20, height: 15)

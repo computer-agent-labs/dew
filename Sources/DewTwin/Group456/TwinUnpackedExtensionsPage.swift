@@ -483,8 +483,7 @@ final class TwinUnpackedChevron: NSView {
     else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    glyph.contents = g.image
-    glyph.contentsScale = g.scale
+    g.apply(to: glyph)
     glyph.bounds = CGRect(origin: .zero, size: g.size)
     glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
     CATransaction.commit()
@@ -504,7 +503,7 @@ final class TwinUnpackedAddButton: NSView {
   }
 
   private let app: AppState
-  private let capsule = TwinStillShapeLayer()
+  private let capsule = TwinStillLayer()
   private let label = TwinUnpackedText.line("", font: .systemFont(ofSize: 13, weight: .semibold))
   private let spinner = NSProgressIndicator()
   private var item: ImportFolderExtensions.Item?
@@ -607,8 +606,9 @@ final class TwinUnpackedAddButton: NSView {
     guard let item else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    capsule.frame = bounds
-    capsule.path = CGPath(roundedRect: bounds, cornerWidth: bounds.height / 2, cornerHeight: bounds.height / 2, transform: nil)
+    // Today's `Capsule().fill`: the layer's own background in Core Animation's continuous corner (TwinShapes.fill; a
+    // circular corner was 44-168 px off).
+    TwinShapes.fill(capsule, bounds, radius: bounds.height / 2)
     if item.state.isBusy {
       capsule.isHidden = true
       label.isHidden = true
@@ -626,11 +626,11 @@ final class TwinUnpackedAddButton: NSView {
         let color: NSColor = removing ? .systemRed : .systemGreen
         label.stringValue = removing ? "Remove" : item.landsOn ? "✓ Added" : "✓ Added, off"
         label.textColor = color
-        capsule.fillColor = color.opacity(0.12).cgColor(in: appearance)
+        capsule.backgroundColor = color.opacity(0.12).cgColor(in: appearance)
       } else {
         label.stringValue = "Add"
         label.textColor = .white
-        capsule.fillColor = accent.cgColor(in: appearance)
+        capsule.backgroundColor = accent.cgColor(in: appearance)
       }
       let s = TwinUnpackedText.size(label)
       TwinUnpackedText.place(label, x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width)
@@ -651,7 +651,7 @@ final class TwinUnpackedDetails: NSView {
     needsLayout = true
   }
 
-  private let fill = TwinStillShapeLayer()
+  private let fill = TwinStillLayer()
   private var lines: [NSTextField] = []
   private let path = TwinUnpackedText.line("", font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
   private let finder = TwinUnpackedLink(title: "Show in Finder")
@@ -705,9 +705,8 @@ final class TwinUnpackedDetails: NSView {
     let appearance = effectiveAppearance
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    fill.frame = bounds
-    fill.path = TwinShapes.continuous(bounds, radius: 8)
-    fill.fillColor = NSColor.labelColor.opacity(0.04).cgColor(in: appearance)
+    TwinShapes.fill(fill, bounds, radius: 8)
+    fill.backgroundColor = NSColor.labelColor.opacity(0.04).cgColor(in: appearance)
     CATransaction.commit()
     let inner = max(0, bounds.width - 20)
     var y: CGFloat = 10

@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import ImageIO
 
 /// The stand-in desktop under the sign-in and setup card in snapshots (DevTools/UIScenarios+SwiftUI.swift's
 /// `SetupStandInDesktop`, in AppKit): the Mac's purple wallpaper (what the design mocks were rendered over), filling the
@@ -13,16 +12,11 @@ final class TwinSetupStandInDesktop: NSView {
     .map { URL(fileURLWithPath: "/System/Library/Desktop Pictures/\($0)") }
     .first { FileManager.default.fileExists(atPath: $0.path) }
 
-  /// The wallpaper decoded at `pixels` on its longer side: what an aspect fill of the window shows, pixel for pixel, without
-  /// the whole 6016 × 6016 picture in memory (it was rasterised at that size in half float, 1.4 s at launch).
-  private static func wallpaper(pixels: CGFloat) -> CGImage? {
-    guard let url = wallpaperURL, let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-    let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                    kCGImageSourceCreateThumbnailWithTransform: true,
-                                    kCGImageSourceThumbnailMaxPixelSize: max(1, Int(pixels.rounded(.up)))]
-    return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-  }
-  private var decodedPixels: CGFloat = 0
+  /// The wallpaper as today's `SetupStandInDesktop` loads it (an `NSImage` of the file), made only while a stand-in desktop
+  /// shows (snapshots and E2E). Drawn from AppKit's own layer contents for it and shrunk by Core Animation with mipmaps, as
+  /// SwiftUI's `Image` draws it: decoded small by ImageIO (an 8-bit thumbnail at the window's pixels), and at full size in
+  /// 8 bits, every pixel of it came out a level off today's (today's is dithered).
+  private static let wallpaper: NSImage? = wallpaperURL.flatMap { NSImage(contentsOf: $0) }
 
   private let picture = TwinStillLayer()
   private let fallback: TwinStandInDesktop?
@@ -36,7 +30,8 @@ final class TwinSetupStandInDesktop: NSView {
       addSubview(fallback)
     } else {
       picture.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
-      picture.contentsGravity = .resizeAspectFill
+      picture.contentsGravity = .resize
+      picture.minificationFilter = .trilinear
       layer?.addSublayer(picture)
     }
   }
@@ -51,12 +46,17 @@ final class TwinSetupStandInDesktop: NSView {
     super.layout()
     fallback?.frame = bounds
     guard fallback == nil else { return }
+    guard let image = Self.wallpaper else { return }
     let scale = window?.backingScaleFactor ?? 2
-    picture.frame = bounds
-    // A square picture filling the window: as many pixels on a side as the window's longer side has.
-    let needed = max(bounds.width, bounds.height) * scale
-    guard needed > 0, needed > decodedPixels, let image = Self.wallpaper(pixels: needed) else { return }
-    decodedPixels = needed
-    picture.contents = image
+    if picture.contents == nil {
+      picture.contents = image.layerContents(forContentsScale: scale)
+      picture.contentsScale = image.recommendedLayerContentsScale(scale)
+    }
+    let aspect = image.size.width / max(1, image.size.height)
+    // Aspect fill from the top left corner, not centred: today's `Image.resizable().aspectRatio(contentMode: .fill)` grows
+    // past the window in RootView's top-leading ZStack and is cut by the window, so the window shows the picture's top
+    // left (a 1200 × 680 window: its top 680 rows of a 1200 × 1200 fill; centred, the twin's was 260 pt lower).
+    let fill = max(bounds.width, bounds.height * aspect)
+    picture.frame = CGRect(x: 0, y: 0, width: fill, height: fill / aspect)
   }
 }

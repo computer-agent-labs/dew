@@ -31,7 +31,7 @@ final class MissionControlOverlayView: NSView {
 
   private let wash = CALayer()
   private let cardShadow = CAShapeLayer()
-  private let card = CAShapeLayer()
+  private let card = CALayer()
   private let cardEdge = CAShapeLayer()
   private let appIcon = CALayer()
   private let title = TwinLabel(labelWithString: MissionControlOverlayLines.title)
@@ -160,10 +160,10 @@ final class MissionControlOverlayView: NSView {
     cardShadow.frame = bounds
     cardShadow.shadowPath = shape
     cardShadow.shadowRadius = m.iconSide * 0.12
-    cardShadow.shadowOffset = CGSize(width: 0, height: -m.iconSide * 0.03)
-    card.frame = bounds
-    card.path = shape
-    card.fillColor = look.background.withAlphaComponent(MissionControlOverlayMetrics.cardOpacity).cgColor(in: appearance)
+    cardShadow.shadowOffset = TwinShadow.offset(down: m.iconSide * 0.03, for: cardShadow)
+    // Its fill: the layer's own background in Core Animation's continuous corner (TwinShapes.fill).
+    TwinShapes.fill(card, cardFrame, radius: m.cardRadius)
+    card.backgroundColor = look.background.withAlphaComponent(MissionControlOverlayMetrics.cardOpacity).cgColor(in: appearance)
     cardEdge.frame = bounds
     cardEdge.path = TwinShapes.continuous(cardFrame.insetBy(dx: 0.5, dy: 0.5), radius: max(0, m.cardRadius - 0.5))
     cardEdge.strokeColor = primary.withAlphaComponent(0.1).cgColor(in: appearance)
@@ -200,11 +200,11 @@ final class MissionControlOverlayView: NSView {
       if let drawn = TwinWorkspaceIcon.draw(icon, loaded: look.loaded, color: ink, fontSize: m.workspaceSize * 0.85, weight: .regular,
                                             box: row.iconSide, imageCornerRadius: m.workspaceSize * 0.2, maxGlyphWidth: nil,
                                             appearance: appearance, scale: scale) {
-        workspaceIcon.contents = drawn.image
+        drawn.apply(to: workspaceIcon)
         workspaceIcon.contentsScale = scale
         workspaceIcon.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
       } else {
-        workspaceIcon.contents = nil
+        TwinSymbols.clear(workspaceIcon); workspaceIcon.contents = nil
       }
       workspaceTitle.font = row.font
       workspaceTitle.textColor = ink

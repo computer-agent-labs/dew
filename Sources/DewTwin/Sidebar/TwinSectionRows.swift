@@ -138,9 +138,10 @@ final class TwinSectionLabel: NSView {
        let image = TwinSymbols.image(symbol, pointSize: 12, weight: .semibold, color: color, appearance: appearance, scale: scale) {
       // Drawn again only when the image is another (TwinSymbols caches by symbol, resolved colour and scale): a layout in
       // between leaves a cross-fade running; a new scale or appearance draws it again.
-      if glyph.contents as AnyObject? !== image.image {
+      if glyph.contents as AnyObject? !== image.image || image.outline != nil || image.opaqueImage != nil {
         if let laid = laidSymbol, laid != symbol, wasFocused == true, focused, glyph.contents != nil, let motion {
           // The old glyph fades out from where it shows as the new one fades in over it, each on the change's curve.
+          TwinSymbols.clear(glyph)
           fading.contents = glyph.contents
           fading.contentsScale = glyph.contentsScale
           let shown = CGFloat(glyph.presentation()?.opacity ?? glyph.opacity)
@@ -152,7 +153,7 @@ final class TwinSectionLabel: NSView {
         } else {
           TwinLayerMotion.set(fading, "opacity", to: 0, animation: nil)
           TwinLayerMotion.set(glyph, "opacity", to: 1, animation: nil)
-          glyph.contents = image.image
+          image.apply(to: glyph)
         }
         laidSymbol = symbol
       }
@@ -177,7 +178,7 @@ final class TwinSectionLabel: NSView {
 /// next to a Side section, stays while a page is dragged and is lit when it's the drop's target with no slot to show;
 /// with Classic sidebar on, as before: hidden during a drag and when the section already holds a fresh New Page.
 @MainActor
-final class TwinCreatePageRow: NSView {
+final class TwinCreatePageRow: NSView, TwinHoversUnderModal {
   private let app: AppState
   /// nil: the empty workspace's button.
   private(set) var section: TabListSection?
@@ -349,10 +350,9 @@ final class TwinCreatePageRow: NSView {
     chip.backgroundColor = iconColor.opacity(on ? 0.1 : 0).cgColor(in: appearance)
     let scale = window?.backingScaleFactor ?? 2
     if let image = TwinSymbols.image("plus", pointSize: 15, weight: .medium, color: iconColor, appearance: appearance, scale: scale) {
-      plus.contents = image.image
-      plus.contentsScale = image.scale
-      plus.bounds = CGRect(origin: .zero, size: image.size)
-      plus.position = CGPoint(x: Metrics.tabContentInset + 7.5, y: pill.midY)
+      image.apply(to: plus)
+      // On whole pixels, as SwiftUI centres it (it was a pixel high).
+      plus.frame = TwinPixel.centred(image.size, on: CGPoint(x: Metrics.tabContentInset + 7.5, y: pill.midY), scale: scale)
     }
     if label.stringValue != title { label.stringValue = title }
     label.textColor = .secondaryLabelColor
@@ -362,7 +362,9 @@ final class TwinCreatePageRow: NSView {
     // Quiet until hovered (or lit); with Classic sidebar on, gone during a drag.
     layer?.opacity = shown.classicSidebar && shown.dragging ? 0 : 1
     chip.opacity = 1
-    for l in [plus, label.layer].compactMap({ $0 }) { l.opacity = on ? 1 : 0.8 }
+    // The label's own alpha (its layer may not be made yet: "New Side Page" stayed at full ink).
+    plus.opacity = on ? 1 : 0.8
+    label.alphaValue = on ? 1 : 0.8
   }
 
   private func setHover(_ on: Bool) {

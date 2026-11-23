@@ -198,8 +198,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     // The search row: the glass (secondary), 6 pt, the field; 10 pt in.
     if let image = TwinSymbols.image("magnifyingglass", pointSize: 13, color: .secondaryLabelColor, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
-      glass.contents = image.image
-      glass.contentsScale = image.scale
+      image.apply(to: glass)
       glass.frame = CGRect(x: inner.minX + 10, y: y + (M.searchHeight - image.size.height) / 2, width: image.size.width, height: image.size.height)
     }
     let fs = field.intrinsicContentSize
@@ -326,7 +325,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
       if case .symbolOrEmoji = shown { box = 18 }
       if let drawn = TwinWorkspaceIcon.draw(shown, loaded: loaded, color: nil, fontSize: 15, weight: .regular, box: box, imageCornerRadius: 3,
                                             maxGlyphWidth: nil, appearance: appearance, scale: scale) {
-        iconLayer.contents = drawn.image
+        drawn.apply(to: iconLayer)
         iconLayer.contentsScale = scale
         iconLayer.frame = drawn.frame.offsetBy(dx: 10 + (18 - box) / 2, dy: (bounds.height - box) / 2)
       }
@@ -341,8 +340,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
       arrow.isHidden = !lit
       if lit {
         if let image = TwinSymbols.image("arrow.right", pointSize: 13, weight: .medium, color: accent, appearance: appearance, scale: scale) {
-          arrow.contents = image.image
-          arrow.contentsScale = image.scale
+          image.apply(to: arrow)
           end -= image.size.width
           arrow.frame = CGRect(x: end, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         }

@@ -3,13 +3,27 @@ import DewCore
 
 /// A new page's backdrop in its card (NewPageBackgroundView.swift's `NewPageBackgroundView` + `NewPageBackdropView`, on
 /// Core Animation): today's gradient (`NewPageLook`), 33 samples along its ray so it mixes in sRGB like CSS, linear along
-/// its angle or radial in its ellipse, the last colour carrying on past the end. While it shows, the palette takes its
+/// its angle or radial in its ellipse, the last colour carrying on past the end. Drawn by RenderBox as today's `Canvas`
+/// fill is (`TwinSwiftUIGradient`), so its bytes, dither included, are today's; Core Graphics only where RenderBox can't
+/// be reached. While it shows, the palette takes its
 /// colours from it (`showsWallpaper`, `apply(wallpaper:)`); it's looked at again every minute, so one left on screen past
 /// midnight moves on to the next day's. An incognito new page is `TwinIncognitoNewPage`'s.
+///
+/// Three ways to draw the gradient, picked by the twin's render flag (`DEW_TWIN_RENDER`, `TwinRenderPath`): `public`
+/// (the default: the twin's own Metal shader doing RenderBox's arithmetic, public API only, the same bytes),
+/// `renderbox` (a test arm) and `cg` (Core Graphics, 1-2 levels off).
 @MainActor
 final class TwinNewPage: NSView {
   private let app: AppState
-  private let gradient = TwinStillGradientLayer()
+  /// The gradient: today's `Canvas` fill through RenderBox (`TwinSwiftUIGradient`, byte for byte, its dither tile
+  /// anchored at this layer's origin as today's is at the Canvas's), or a picture Core Graphics draws when RenderBox
+  /// can't be reached (1-2 levels off all over: no dither).
+  private let gradient: CALayer = TwinGradientPath.chosen == .renderbox ? TwinSwiftUIGradient.layer() ?? TwinStillLayer() : TwinStillLayer()
+  private var drawsWithRenderBox: Bool { !(gradient is TwinStillLayer) }
+  /// Today's Canvas bytes: through RenderBox, or the public route's own shader.
+  private var drawsTodaysBytes: Bool { drawsWithRenderBox || TwinGradientPath.chosen == .public }
+  /// What the picture was drawn for: drawn again only when one of these changes.
+  private var drawn: (look: NewPageBackdrop.Look, size: CGSize, scale: CGFloat, reach: CGFloat)?
   /// What it draws: read when it appears, on a theme change and each minute, never in layout or drawing (port rule 1).
   private var look: NewPageBackdrop.Look
   private var timer: Timer?
@@ -22,8 +36,16 @@ final class TwinNewPage: NSView {
     wantsLayer = true
     layer?.masksToBounds = true
     layer?.cornerCurve = .continuous
-    gradient.actions = ["bounds": NSNull(), "position": NSNull(), "colors": NSNull(), "locations": NSNull(),
-                        "startPoint": NSNull(), "endPoint": NSNull(), "type": NSNull()]
+    gradient.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "contentsScale": NSNull()]
+    if TwinGradientPath.chosen == .public {
+      // As SwiftUI's drawing layer (and the RenderBox one, 13756541e): never opaque, its picture pinned top-left. An
+      // opaque layer is composited differently into a wide-gamut screen (1-level flips at 2x on a P3 display).
+      gradient.isOpaque = false
+      gradient.contentsGravity = .topLeft
+      TwinGradientMetal.warmUp()
+    } else if !drawsWithRenderBox {
+      gradient.contentsGravity = .resize
+    }
     layer?.addSublayer(gradient)
     setAccessibilityIdentifier("content.newPageBackground")
     E2EViewFramesTwin.tag(self, "content.newPageBackground")
@@ -134,25 +156,117 @@ final class TwinNewPage: NSView {
   private func draw(in size: CGSize) {
     guard size.width > 0, size.height > 0 else { return }
     let look = self.look
+    let scale = window?.backingScaleFactor ?? 2
+    let reach = drawsTodaysBytes ? reachUp : 0
+    if let drawn, drawn.look == look, drawn.size == size, drawn.scale == scale, drawn.reach == reach { return }
+    E2EBackdropPath.current = drawsWithRenderBox ? "RenderBox" : TwinSwiftUIGradient.pathName
+    if drawsWithRenderBox {
+      gradient.contentsScale = scale
+      // Today's `NewPageBackgroundView` ignores the safe area: its Canvas reaches up past the card to the window's top
+      // (through the title bar's safe area) and is clipped to the card, so its gradient is laid out over that taller box
+      // and drawn moved up by `reach` (seen in RenderBox: the display list's (0, -9) under a card 9 pt down).
+      var fill = Self.fill(look, in: CGSize(width: size.width, height: size.height + reach))
+      fill.origin = CGPoint(x: 0, y: -reach)
+      TwinSwiftUIGradient.set(fill, on: gradient)
+      drawn = (look, size, scale, reach)
+      return
+    }
+    if TwinGradientPath.chosen == .public {
+      var fill = Self.fill(look, in: CGSize(width: size.width, height: size.height + reach))
+      fill.origin = CGPoint(x: 0, y: -reach)
+      let pixels = (width: Int((size.width * scale).rounded(.up)), height: Int((size.height * scale).rounded(.up)))
+      TwinGradientPath.draw(pixels) {
+        if let out = TwinGradientMetal.render(fill, pixels: pixels, scale: scale) {
+          gradient.contents = out.surface
+          return "metal"
+        }
+        // A shape the GPU route doesn't port (a rotated or tiny rect): the CPU, about 1 pixel in 100,000 off by 1.
+        gradient.contents = TwinPublicGradient.image(fill, pixels: pixels, scale: scale)
+        return "cpu"
+      }
+      gradient.contentsScale = scale
+      drawn = (look, size, scale, reach)
+      return
+    }
+    let pixels = (width: Int((size.width * scale).rounded(.up)), height: Int((size.height * scale).rounded(.up)))
+    // Without RenderBox: drawn at half-float precision in extended sRGB, then rounded once into 8-bit sRGB, the nearest
+    // Core Graphics gets (68 % of pixels 1 level off, max 2: today's has RenderBox's dither). Never a float picture on
+    // the layer itself (Core Animation dithers those its own way).
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB), let wide = CGColorSpace(name: CGColorSpace.extendedSRGB),
+          let context = CGContext(data: nil, width: pixels.width, height: pixels.height, bitsPerComponent: 16, bytesPerRow: 0, space: wide,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.floatComponents.rawValue
+                                    | CGBitmapInfo.byteOrder16Little.rawValue) else { return }
+    // Top-left origin in points, as the Canvas draws.
+    context.translateBy(x: 0, y: CGFloat(pixels.height))
+    context.scaleBy(x: scale, y: -scale)
+    // `NewPageBackdropView.gradient`'s 33 samples over the ray, mixed in sRGB.
     let count = 33
-    let space = CGColorSpace(name: CGColorSpace.sRGB)!
-    gradient.colors = (0..<count).map { index -> CGColor in
+    let colors = (0..<count).map { index -> CGColor in
       let c = look.color(at: Double(index) / Double(count - 1))
       return CGColor(colorSpace: space, components: [CGFloat(c.r), CGFloat(c.g), CGFloat(c.b), CGFloat(c.a)]) ?? CGColor(gray: 0, alpha: 1)
     }
-    gradient.locations = (0..<count).map { NSNumber(value: Double($0) / Double(count - 1)) }
+    let locations = (0..<count).map { CGFloat($0) / CGFloat(count - 1) }
+    guard let cg = CGGradient(colorsSpace: space, colors: colors as CFArray, locations: locations) else { return }
+    let past: CGGradientDrawingOptions = [.drawsBeforeStartLocation, .drawsAfterEndLocation]
     switch look.shape {
     case .linear(let degrees):
       let (ray, length) = NewPageBackdrop.Look.ray(degrees: degrees, in: size)
       let half = CGVector(dx: ray.dx * length / 2, dy: ray.dy * length / 2)
-      gradient.type = .axial
-      gradient.startPoint = CGPoint(x: (size.width / 2 - half.dx) / size.width, y: (size.height / 2 - half.dy) / size.height)
-      gradient.endPoint = CGPoint(x: (size.width / 2 + half.dx) / size.width, y: (size.height / 2 + half.dy) / size.height)
+      let center = CGPoint(x: size.width / 2, y: size.height / 2)
+      context.drawLinearGradient(cg, start: CGPoint(x: center.x - half.dx, y: center.y - half.dy),
+                                 end: CGPoint(x: center.x + half.dx, y: center.y + half.dy), options: past)
     case let .radial(center, radii):
-      // The ellipse's radii as fractions of the view, as the Canvas squashes a circle of radius rx.
-      gradient.type = .radial
-      gradient.startPoint = center
-      gradient.endPoint = CGPoint(x: center.x + radii.width, y: center.y + radii.height)
+      // A circle of radius rx squashed to the ellipse, as the Canvas draws it.
+      let rx = radii.width * size.width, ry = radii.height * size.height
+      guard rx > 0, ry > 0 else { return }
+      context.translateBy(x: center.x * size.width, y: center.y * size.height)
+      context.scaleBy(x: 1, y: ry / rx)
+      context.drawRadialGradient(cg, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: rx, options: past)
+    }
+    guard let float = context.makeImage(),
+          let eight = CGContext(data: nil, width: pixels.width, height: pixels.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+    eight.draw(float, in: CGRect(x: 0, y: 0, width: pixels.width, height: pixels.height))
+    guard let image = eight.makeImage() else { return }
+    gradient.contents = image
+    gradient.contentsScale = scale
+    drawn = (look, size, scale, 0)
+  }
+
+  /// How far today's Canvas reaches above this view: up to the window's top, within the title bar's height (the safe
+  /// area SwiftUI's `ignoresSafeArea` extends it into); 0 outside a window.
+  private var reachUp: CGFloat {
+    guard let window, let content = window.contentView else { return 0 }
+    let rect = content.convert(bounds, from: self)
+    let gap = content.isFlipped ? rect.minY : content.bounds.height - rect.maxY
+    // `contentLayoutRect` is in the window's own space (y up), as the content view's bounds are under a full-size one.
+    let titleBar = content.bounds.height - window.contentLayoutRect.maxY
+    return max(0, min(gap, titleBar)).rounded()
+  }
+
+  /// `NewPageBackdropView`'s fill for `look` in a `size` box, as its `Canvas` records it: 33 samples over the ray, mixed in
+  /// sRGB; linear between the ray's ends across the box, or radial: a circle of radius rx squashed to the ellipse by the
+  /// drawing's transform, filling the box's rect in the squashed space.
+  static func fill(_ look: NewPageBackdrop.Look, in size: CGSize) -> TwinSwiftUIGradient.Fill {
+    let count = 33
+    let stops = (0..<count).map { index -> TwinSwiftUIGradient.Stop in
+      let t = Double(index) / Double(count - 1), c = look.color(at: t)
+      return .init(location: t, r: c.r, g: c.g, b: c.b, a: c.a)
+    }
+    switch look.shape {
+    case .linear(let degrees):
+      let (ray, length) = NewPageBackdrop.Look.ray(degrees: degrees, in: size)
+      let half = CGVector(dx: ray.dx * length / 2, dy: ray.dy * length / 2)
+      let center = CGPoint(x: size.width / 2, y: size.height / 2)
+      return .init(rect: CGRect(origin: .zero, size: size),
+                   shading: .axial(start: CGPoint(x: center.x - half.dx, y: center.y - half.dy), end: CGPoint(x: center.x + half.dx, y: center.y + half.dy)),
+                   stops: stops)
+    case let .radial(center, radii):
+      let rx = radii.width * size.width, ry = radii.height * size.height
+      guard rx > 0, ry > 0 else { return .init(rect: .zero, shading: .radial(center: .zero, startRadius: 0, endRadius: 0), stops: []) }
+      let cover = CGRect(x: -center.x * size.width, y: -center.y * size.height * rx / ry, width: size.width, height: size.height * rx / ry)
+      return .init(rect: cover, transform: CGAffineTransform(translationX: center.x * size.width, y: center.y * size.height).scaledBy(x: 1, y: ry / rx),
+                   shading: .radial(center: .zero, startRadius: 0, endRadius: rx), stops: stops)
     }
   }
 }

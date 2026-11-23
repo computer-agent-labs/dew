@@ -137,6 +137,17 @@ final class TwinExtensionIcon: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override var fittingSize: NSSize { NSSize(width: size, height: size) }
 
+  // Its picture's place is rounded in the window (`layout()`): a new window or a move lays it out again.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    needsLayout = true
+  }
+
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    super.setFrameOrigin(newOrigin)
+    needsLayout = true
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
@@ -150,22 +161,27 @@ final class TwinExtensionIcon: NSView {
       let s = picture.size
       let k = min(size / max(s.width, 1), size / max(s.height, 1))
       let fit = CGSize(width: s.width * k, height: s.height * k)
-      var rect = CGRect(origin: .zero, size: CGSize(width: fit.width * scale, height: fit.height * scale))
-      if amount > 0, let source = picture.cgImage(forProposedRect: &rect, context: nil, hints: nil) {
-        icon.contents = greyed(source, id: ObjectIdentifier(picture), amount: amount)
+      let pixels = CGSize(width: (fit.width * scale).rounded(), height: (fit.height * scale).rounded())
+      // Drawn at its pixels (`.interpolation(.high)`), then greyed when it needs the person's OK: left to the layer to
+      // shrink (trilinear), the icon came out softer than today's, its ring blurred.
+      if let image = greyed(picture, pixels: pixels, amount: amount) {
+        icon.contents = image
       } else {
         icon.contents = picture.layerContents(forContentsScale: scale)
       }
       icon.contentsScale = scale
       icon.contentsGravity = .resizeAspect
       icon.minificationFilter = .trilinear
-      icon.frame = CGRect(x: box.midX - fit.width / 2, y: box.midY - fit.height / 2, width: fit.width, height: fit.height)
+      // Centred on whole pixels of the WINDOW, as SwiftUI places it (shared causes 2 and 23): rounded in this view's own
+      // space, an icon in a view on a half point (the manager's tiles) sat half a pixel right, both its sides blended
+      // (read as ~2 px bigger and softer than today's), and a pixel low.
+      icon.frame = TwinTextPixels.snapped(TwinPixel.centred(fit, on: CGPoint(x: box.midX, y: box.midY), scale: scale), in: self)
     } else if let glyph = TwinSymbols.image("puzzlepiece.extension.fill", pointSize: size * (showsApproval ? 0.85 : 1), weight: .semibold,
                                             color: fallbackColor ?? .labelColor, appearance: appearance, scale: scale) {
       icon.contents = amount > 0 ? greyed(glyph.image, id: ObjectIdentifier(glyph.image), amount: amount) : glyph.image
       icon.contentsScale = glyph.scale
       icon.contentsGravity = .resize
-      icon.frame = CGRect(x: box.midX - glyph.size.width / 2, y: box.midY - glyph.size.height / 2, width: glyph.size.width, height: glyph.size.height)
+      icon.frame = TwinTextPixels.snapped(TwinPixel.centred(glyph.size, on: CGPoint(x: box.midX, y: box.midY), scale: scale), in: self)
     }
     icon.opacity = needsYou ? 0.6 : 1
     badge.isHidden = !needsYou
@@ -177,8 +193,23 @@ final class TwinExtensionIcon: NSView {
         badge.contentsGravity = .resize
         badgeScale = scale
       }
-      badge.frame = CGRect(x: box.maxX - side + side * 0.3, y: box.maxY - side + side * 0.3, width: side, height: side)
+      // `.offset(x: badge * 0.3, y: badge * 0.3)`: SwiftUI's offset layer lies on whole device pixels (2.7 pt is 3 at 1x).
+      let shift = (side * 0.3 * scale).rounded() / scale
+      badge.frame = CGRect(x: box.maxX - side + shift, y: box.maxY - side + shift, width: side, height: side)
     }
+  }
+
+  /// `picture` drawn into `pixels` with high-quality interpolation (SwiftUI's `.resizable().interpolation(.high)`).
+  private static func drawn(_ picture: NSImage, pixels: CGSize) -> CGImage? {
+    let w = Int(pixels.width), h = Int(pixels.height)
+    guard w > 0, h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    var rect = CGRect(x: 0, y: 0, width: w, height: h)
+    guard let source = picture.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }
+    context.interpolationQuality = .high
+    context.draw(source, in: CGRect(x: 0, y: 0, width: w, height: h))
+    return context.makeImage()
   }
 
   /// The orange "!" (white on orange), made once (two colours: TwinSymbols draws one).
@@ -186,7 +217,17 @@ final class TwinExtensionIcon: NSView {
     .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.white, .systemOrange]))
   private var badgeScale: CGFloat?
 
-  /// `source` greyed by `amount`, made again only when the picture, the amount or its pixels change.
+  /// `picture` at `pixels`, greyed by `amount`, made again only when the picture, the amount or its pixels change.
+  private func greyed(_ picture: NSImage, pixels: CGSize, amount: CGFloat) -> CGImage? {
+    let key = Baked(source: ObjectIdentifier(picture), amount: amount, pixels: pixels)
+    if let baked, baked.key == key { return baked.image }
+    guard let source = Self.drawn(picture, pixels: pixels) else { return nil }
+    let image = TwinG3Grayscale.image(source, amount: amount) ?? source
+    baked = (key, image)
+    return image
+  }
+
+  /// A drawn picture (the puzzle piece) greyed by `amount`, made again only when it or the amount change.
   private func greyed(_ source: CGImage, id: ObjectIdentifier, amount: CGFloat) -> CGImage {
     let key = Baked(source: id, amount: amount, pixels: CGSize(width: source.width, height: source.height))
     if let baked, baked.key == key { return baked.image }
@@ -390,8 +431,7 @@ final class TwinG3GlyphButton: NSView {
     let appearance = effectiveAppearance
     if let image = TwinSymbols.image(symbol, pointSize: pointSize, weight: weight, color: color, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
+      image.apply(to: glyph)
       glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
                            width: image.size.width, height: image.size.height)
     }
@@ -929,7 +969,8 @@ final class TwinExtensionSidePanelTitle: NSView {
 @MainActor
 final class TwinG3TextButton: NSView {
   var action: (() -> Void)?
-  private let label = NSTextField(labelWithString: "")
+  /// A `TwinLabel`: its natural width holds the cell's 2 pt either side (a plain label cut "Back" short on macOS 26).
+  private let label = TwinLabel(labelWithString: "")
   private let glyph = TwinStillLayer()
   private let symbol: String?
   private let spacing: CGFloat
@@ -973,7 +1014,7 @@ final class TwinG3TextButton: NSView {
     super.layout()
     var x: CGFloat = 0
     if let g = symbolImage() {
-      glyph.contents = g.image
+      TwinSymbols.clear(glyph); glyph.contents = g.image
       glyph.contentsScale = g.scale
       glyph.frame = CGRect(x: 0, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
       x = g.size.width + spacing

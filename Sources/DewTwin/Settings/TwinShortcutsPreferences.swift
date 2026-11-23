@@ -44,6 +44,9 @@ final class TwinShortcutsPage: NSView {
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
+    // Today's list (`.padding(.trailing, -14)`) puts a legacy scroller outside the page, where it never shows: overlay,
+    // hidden at rest, so the twin's doesn't stand beside the card on a Mac with a mouse (measured 19 Nov).
+    scroll.scrollerStyle = .overlay
     scroll.documentView = column
     addSubview(scroll)
     fade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
@@ -271,7 +274,9 @@ final class TwinShortcutsPage: NSView {
     fade.frame = scroll.bounds
     let h = max(1, listHeight)
     fade.locations = [0, NSNumber(value: Double((h - 24) / h)), 1]
-    let width = bounds.width
+    // Today's ScrollView keeps a legacy scroller's width (a Mac with a mouse) to the right of its rows even where none is
+    // drawn: its rows end 15 pt short of the page's edge there (measured 19 Nov, Settings › Shortcuts' key caps).
+    let width = bounds.width - (NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0)
     var y: CGFloat = 0
     for (k, part) in parts.enumerated() {
       let ph: CGFloat
@@ -346,6 +351,15 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
 
   var text: String { field.stringValue }
 
+  /// `PrefSearchField(compact: true)` (a list page in a sheet): 24 pt high on the primary at 7 %, r6, a 12 pt grey glass
+  /// 8 pt in, 6 pt to the text, the ✕ beside the text.
+  var compact = false {
+    didSet {
+      layer?.cornerRadius = compact ? 6 : 5
+      needsLayout = true
+    }
+  }
+
   /// Empties the field (its ✕), as typing would.
   func clearText() {
     guard !field.stringValue.isEmpty else { return }
@@ -387,7 +401,7 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
 
   override var isFlipped: Bool { true }
 
-  override var fittingSize: NSSize { NSSize(width: 200, height: ceil(field.intrinsicContentSize.height) + 16) }
+  override var fittingSize: NSSize { NSSize(width: 200, height: compact ? 24 : ceil(field.intrinsicContentSize.height) + 16) }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
@@ -405,11 +419,14 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
+    if compact {
+      layoutCompact(appearance: appearance, scale: scale)
+      return
+    }
     layer?.backgroundColor = colorFeed.colors.background.highlighted(.low).cgColor(in: appearance)
     var x: CGFloat = 8
     if let g = TwinSymbols.image("magnifyingglass", pointSize: 13, color: .labelColor, appearance: appearance, scale: scale) {
-      glass.contents = g.image
-      glass.contentsScale = g.scale
+      g.apply(to: glass)
       glass.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
       x += g.size.width + 5
     }
@@ -418,6 +435,26 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
     clear.isHidden = field.stringValue.isEmpty
     let fh = field.intrinsicContentSize.height
     field.frame = CGRect(x: x - 2, y: (bounds.height - fh) / 2, width: max(0, bounds.width - 5 - x + 2), height: fh)
+  }
+
+  /// `compactBody`: `HStack(spacing: 6)` of the glass, the field and (with text) the ✕, 8 pt in on both sides.
+  private func layoutCompact(appearance: NSAppearance, scale: CGFloat) {
+    layer?.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+    var x: CGFloat = 8
+    if let g = TwinSymbols.image("magnifyingglass", pointSize: 12, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+      g.apply(to: glass)
+      glass.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
+      x += g.size.width + 6
+    }
+    var end = bounds.width - 8
+    clear.isHidden = field.stringValue.isEmpty
+    if !clear.isHidden {
+      let cs = clear.fittingSize
+      clear.frame = CGRect(x: end - cs.width, y: (bounds.height - cs.height) / 2, width: cs.width, height: cs.height)
+      end = clear.frame.minX - 6
+    }
+    let fh = field.intrinsicContentSize.height
+    field.frame = CGRect(x: x - 2, y: (bounds.height - fh) / 2, width: max(0, end - x + 4), height: fh)
   }
 }
 
@@ -542,12 +579,27 @@ final class TwinBasicButton: NSView {
   }
 
   /// `.buttonStyle(.plain)`: always at full strength.
-  var plain = false { didSet { layer?.opacity = plain ? 1 : 0.7 } }
+  var plain = false { didSet { layer?.opacity = plain ? 1 : Float(restOpacity) } }
+
+  /// `.basic(invertHoverOpacity:)`: false rests at 0.2, 0.5 hovered, 0.6 pressed (today's `BasicButtonStyle.opacity`); true (the
+  /// default) 0.7, 0.9, 1. A change eases on the interactive spring, as today's `.animationWrapper` does; set before the
+  /// button is in a window, it's at once.
+  var invertHoverOpacity = true {
+    didSet {
+      guard invertHoverOpacity != oldValue, !plain else { return }
+      if window == nil { layer?.opacity = Float(restOpacity) } else { refresh() }
+    }
+  }
+
+  /// Today's `BasicButtonStyle.opacity(hovered:pressed:invertHoverOpacity:)` (DewCore's ButtonStyles.swift, SwiftUI).
+  private var restOpacity: CGFloat {
+    if invertHoverOpacity { return hovering ? (pressed ? 1 : 0.9) : 0.7 }
+    return hovering ? (pressed ? 0.6 : 0.5) : 0.2
+  }
 
   private func refresh() {
     guard !plain else { return }
-    let opacity: CGFloat = hovering ? (pressed ? 1 : 0.9) : 0.7
-    TwinLayerMotion.set(layer!, "opacity", to: opacity, animation: AnimationPolicy.app(.interactiveSpring()))
+    TwinLayerMotion.set(layer!, "opacity", to: restOpacity, animation: AnimationPolicy.app(.interactiveSpring()))
   }
 
   override func updateTrackingAreas() {
@@ -756,8 +808,7 @@ final class TwinShortcutRemapRow: NSView {
     var x: CGFloat = 14
     warning.isHidden = !conflicted
     if conflicted, let w = TwinSymbols.image("exclamationmark.triangle.fill", pointSize: 13, color: .alert, appearance: appearance, scale: scale) {
-      warning.contents = w.image
-      warning.contentsScale = w.scale
+      w.apply(to: warning)
       warning.frame = CGRect(x: x, y: (bounds.height - w.size.height) / 2, width: w.size.width, height: w.size.height)
       x += w.size.width + 8
     }
@@ -1092,26 +1143,39 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       guard window != nil else { return }
+      frost()
       redraw()
       needsLayout = true
     }
 
     override func viewDidChangeEffectiveAppearance() {
       super.viewDidChangeEffectiveAppearance()
+      frost()
       redraw()
       needsLayout = true
     }
 
+    /// `dewPopover`'s fallback fill (today's `RecordingShortcutPopover` has no `popoverFill` of its own): the theme's
+    /// background at the frame's glass fill under it, over the tip too. Without it the twin's bubble was bare glass, its
+    /// window all but clear (alpha 11 in a capture of its window, today's 141).
+    private func frost() {
+      if LiquidGlass.isAvailable { TwinPopoverFill.frost(app.palette, under: self) }
+    }
+
     override var fittingSize: NSSize {
       let ls = label.intrinsicContentSize
-      // The caps' line keeps its height while no key is held (an empty HStack has none, so the popover grows: as today).
+      // The caps' line is as tall as its caps (none while no key is held: the popover grows as keys come, as today), and
+      // the VStack's 8 pt above it stays even while it's empty: SwiftUI keeps a stack's spacing beside an empty HStack
+      // (measured: today's popover is 54 pt with no key held, the twin's was 46).
       let d = drawn()
       let capsHeight = d.map(\.layout.height).max() ?? 0
       let w = max(ls.width - 4, d.reduce(0) { $0 + $1.layout.width } + CGFloat(max(0, d.count - 1)) * 2)
-      // One slot under the title: the held keys, then the refusal, 8 apart.
+      // One slot under the title: the held keys, then the refusal, 8 apart. The outer stack's 8 pt above that slot
+      // stays even while it's empty (see above).
       let rs = refusal.stringValue.isEmpty ? .zero : refusal.intrinsicContentSize
       let rw = rs == .zero ? 0 : 11 + 4 + rs.width - 4
-      return NSSize(width: max(w, rw) + 40, height: 15 + ls.height + (d.isEmpty ? 0 : 8 + capsHeight) + (rs == .zero ? 0 : 8 + rs.height) + 15)
+      let slot = capsHeight + (rs == .zero ? 0 : (d.isEmpty ? 0 : 8) + rs.height)
+      return NSSize(width: max(w, rw) + 40, height: 15 + ls.height + 8 + slot + 15)
     }
 
     override func layout() {

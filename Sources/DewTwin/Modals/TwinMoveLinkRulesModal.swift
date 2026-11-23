@@ -137,7 +137,10 @@ final class TwinMoveLinkRulesModal: NSView {
 
     private var contentHeight: CGFloat { rows.reduce(0) { $0 + $1.gap + $1.button.intrinsicContentSize.height } }
 
-    func height(for width: CGFloat, available: CGFloat) -> CGFloat { min(contentHeight, 280, available) }
+    /// `ScrollView { … }.frame(maxHeight: 280)`: a scroll view takes the height it's offered, so the list is 280 pt (or
+    /// what's left) however few rules it has, as today's (it was as tall as its rows: the card came out ~280 pt short
+    /// with none).
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat { min(280, available) }
 
     override func layout() {
       super.layout()

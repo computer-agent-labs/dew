@@ -500,6 +500,10 @@ final class DewPopover: NSObject {
   /// Fades the windows' content to `opacity` over `duration`, then `done` (`NSAnimationContext` on the windows' alpha in
   /// today's).
   private static func fade(_ windows: [NSWindow], to opacity: Float, duration: CFTimeInterval, done: @escaping @MainActor () -> Void) {
+    // The event being handled, when it's this one (a click, a key: its time is on the same clock as Core Animation's);
+    // else now.
+    let now = CACurrentMediaTime()
+    let start = NSApp.currentEvent.map { now - $0.timestamp < 0.5 && $0.timestamp <= now ? $0.timestamp : now } ?? now
     CATransaction.begin()
     CATransaction.setCompletionBlock { MainActor.assumeIsolated { done() } }
     for window in windows {
@@ -513,6 +517,14 @@ final class DewPopover: NSObject {
       fade.fromValue = from
       fade.toValue = opacity
       fade.duration = duration  // motion: the callers pass Motion.duration
+      // As today's `NSAnimationContext` fade of the window's alpha runs: eased in and out, and counted on the wall clock
+      // from the press or key that asked for it, not from Core Animation's commit. Today shows its popover as the event
+      // is handled and lays its content out after, so a popover whose content takes 100 ms is that far into its fade
+      // when it first draws (the "…" list: no fade seen); the twin lays its content out first and played the whole fade
+      // after it, linear.
+      fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      fade.beginTime = layer.convertTime(start, from: nil)
+      fade.fillMode = .backwards
       layer.add(fade, forKey: "dew.popover.fade")
     }
     CATransaction.commit()
@@ -814,7 +826,7 @@ final class DewPopoverFrameView: NSView {
       glass.outline = .path { [shape] rect in shape.path(in: rect) }
       glass.dark = dark
       rim.shape = { [shape] rect in shape.path(in: rect) }
-      bakeLight(shape: shape, size: size)
+      bakeLight(shape: shape, size: drawnSize(size))
     }
     applyContrast()
     chainRetries = 10
@@ -823,7 +835,17 @@ final class DewPopoverFrameView: NSView {
 
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
-    if let shape, let placed { bakeLight(shape: shape, size: placed.frame.size) }
+    if let shape, let placed { bakeLight(shape: shape, size: drawnSize(placed.frame.size)) }
+  }
+
+  /// The bubble's size as today's `DewPopoverChrome` draws its glass and rim: a SwiftUI frame, on whole pixels (a half
+  /// going up). The bubble is the body plus Apple's 10.75 pt tip, so a side tip makes it a fraction wide; SwiftUI's glass
+  /// and edge line reach the next pixel, where ours stopped 0.25 pt short and drew the right edge's line over two pixels
+  /// (the password generator's and the extension ghosts' popovers). The content's cut stays at the exact shape, as today's
+  /// mask (`bubblePath`).
+  private func drawnSize(_ size: CGSize) -> CGSize {
+    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    return CGSize(width: TwinPixel.round(size.width, scale: scale), height: TwinPixel.round(size.height, scale: scale))
   }
 
   /// The page rows' emboss light on the body (`EmbossedEdges.drawLight`, `TwinEmboss`'s picture), none where the tip
@@ -891,6 +913,8 @@ final class DewPopoverFrameView: NSView {
     guard let layout = placed, let bubblePath else { return }
     let size = layout.frame.size
     let bounds = CGRect(origin: .zero, size: size)
+    let drawn = CGRect(origin: .zero, size: drawnSize(size))
+    let drawnPath = shape.map { $0.path(in: drawn) } ?? bubblePath
     let t = DewPopoverLayout.tipStyle.length
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -914,11 +938,11 @@ final class DewPopoverFrameView: NSView {
         MainActor.assumeIsolated { self?.needsLayout = true }
       }
     }
-    light.frame = bounds
-    edge.frame = bounds
-    edge.path = bubblePath
-    edgeClip.frame = bounds
-    edgeClip.path = bubblePath
+    light.frame = drawn
+    edge.frame = drawn
+    edge.path = drawnPath
+    edgeClip.frame = drawn
+    edgeClip.path = drawnPath
     CATransaction.commit()
     // The body is the bubble without its tip; the content's fill reaches into the tip (`popoverFill`'s bleed).
     let origin: CGPoint = switch layout.side {
@@ -926,7 +950,11 @@ final class DewPopoverFrameView: NSView {
     case .leading: CGPoint(x: t, y: 0)
     case .bottom, .trailing: .zero
     }
-    content?.frame = CGRect(origin: origin, size: body)
+    // On whole pixels, as SwiftUI lays today's content out: the tip is 10.75 pt long, and content 10.75 pt in drew every
+    // glyph and line of an AppKit popover over two pixels, lighter (the "…" list's icons and divider).
+    let scale = window?.backingScaleFactor ?? 2
+    content?.frame = CGRect(origin: CGPoint(x: TwinPixel.round(origin.x, scale: scale), y: TwinPixel.round(origin.y, scale: scale)),
+                            size: body)
   }
 
   /// Whether `layer`'s superlayers reach the window's own root layer: the top of a chain that stops short is a view's
@@ -1129,4 +1157,33 @@ final class DewPopoverFallbackFill: NSView {
 /// shared tests' anchor spots.
 final class DewPassthroughView: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// SwiftUI's `popoverFill(color)` for a twin popover's content: the colour on the popover's frame view (the bubble's clip,
+/// the content's superview), so it covers the tip too, as today's fill bleeds into it. Painted on the content alone, the
+/// tip showed only its outline (the New extension! popover). Before the content is in a popover, it goes on the content
+/// itself. `frost(_:)`: the colour today's `dewPopover` gives content with no `popoverFill` of its own
+/// (`DewPopoverFallbackFill`: the theme's background at the frame's glass fill), as the "…" list has under its own body.
+@MainActor
+enum TwinPopoverFill {
+  static func apply(_ color: CGColor?, to content: NSView) {
+    guard let frameView = content.superview else {
+      content.wantsLayer = true
+      content.layer?.backgroundColor = color
+      return
+    }
+    frameView.wantsLayer = true
+    if frameView.layer?.backgroundColor != color { frameView.layer?.backgroundColor = color }
+    if content.layer?.backgroundColor != nil { content.layer?.backgroundColor = nil }
+  }
+
+  /// The frame's frost under `content` (on the frame view, over the tip), its own fill left as it is.
+  static func frost(_ palette: Palette, under content: NSView) {
+    guard let frameView = content.superview else { return }
+    let appearance = frameView.effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    let color = palette.background.opacity(palette.frameGlassFillOpacity(dark: dark)).cgColor(in: appearance)
+    frameView.wantsLayer = true
+    if frameView.layer?.backgroundColor != color { frameView.layer?.backgroundColor = color }
+  }
 }

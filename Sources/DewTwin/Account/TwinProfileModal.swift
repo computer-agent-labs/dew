@@ -17,7 +17,9 @@ enum TwinProfileModal {
                           text: profile.createdAt.map { "Signed up on \($0.formatted(date: .long, time: .omitted))" },
                           buttons: [TwinPromptCard.Button(title: "Account settings", role: .mainAction) { [env] in
                             env.modals.present(.accountPreferences(.account))
-                          }], content: TwinG3Stack([row], spacing: 10), identifier: "modal.profile")
+                          }], content: TwinG3Stack([row], spacing: 10),
+                          // `ModalDialogView`: no empty key row, so no 8 pt under the title ("Signed up on …" sat 8 px low).
+                          keyRowAlways: false, identifier: "modal.profile")
   }
 }
 
@@ -75,7 +77,16 @@ final class TwinAccountInfoRow: NSView {
   override var isFlipped: Bool { true }
 
   private var headerHeight: CGFloat { max(ceil(title.intrinsicContentSize.height), sub.isHidden ? 0 : ceil(sub.intrinsicContentSize.height)) }
-  private var fieldHeight: CGFloat { max(ceil(value.intrinsicContentSize.height), 16) + 10 }
+  /// The copy field: its HStack as tall as its tallest piece, the value's line or the clipboard symbol (`.body.weight(
+  /// .medium)`, taller than the line), 5 pt in above and below, its edges on whole pixels. With the line alone (16 pt)
+  /// it was ~2 pt short of today's.
+  private var fieldHeight: CGFloat {
+    let symbol = copied ? "checkmark" : hovering ? "clipboard.fill" : "clipboard"
+    let scale = window?.backingScaleFactor ?? 2
+    let glyph = TwinSymbols.image(symbol, pointSize: 13, weight: .medium, color: .secondaryLabelColor, appearance: effectiveAppearance,
+                                  scale: scale)?.size.height ?? 16
+    return TwinPixel.round(max(ceil(value.intrinsicContentSize.height), glyph) + 10, scale: scale)
+  }
 
   override var fittingSize: NSSize { NSSize(width: 260, height: headerHeight + 2 + fieldHeight) }
 
@@ -107,8 +118,7 @@ final class TwinAccountInfoRow: NSView {
       let opacity: CGFloat = hovering ? 0.4 : 0.2
       let icon = self.icon, right = end
       let place = {
-        icon.contents = g.image
-        icon.contentsScale = g.scale
+        g.apply(to: icon)
         icon.frame = CGRect(x: right - g.size.width, y: field.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
       }
       // The clipboard filling as it's hovered crossfades on the hover's fast snap, as today's swaps the image under

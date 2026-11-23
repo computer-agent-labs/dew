@@ -81,12 +81,12 @@ final class TwinRemoveBadge: NSView {
     disc.path = CGPath(ellipseIn: discRect, transform: nil)
     disc.fillColor = NSColor.windowBackgroundColor.cgColor(in: appearance)
     // `.shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)`, 0.5 pt down on screen.
-    disc.shadowOffset = CGSize(width: 0, height: (layer?.contentsAreFlipped() ?? true) ? 0.5 : -0.5)
+    // 0.5 pt down the screen (`TwinShadow.offset`; the old -0.5 drew it up).
+    disc.shadowOffset = TwinShadow.offset(down: 0.5, for: disc)
     let scale = window?.backingScaleFactor ?? 2
     if let image = TwinSymbols.image("minus.circle.fill", pointSize: 11, weight: .semibold, color: .secondaryLabelColor,
                                      appearance: appearance, scale: scale) {
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
+      image.apply(to: glyph)
       glyph.bounds = CGRect(origin: .zero, size: image.size)
       glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
     }
@@ -846,11 +846,16 @@ final class TwinButtonCluster: NSView {
     let gap: CGFloat = place == .topBar ? 8 : 5
     downloadsDivider.isHidden = true
     let appearance = effectiveAppearance
+    // The buttons' own height (today's outline is an overlay on the HStack of them, not on the row).
+    var contentHeight: CGFloat = 0
     func lay(_ item: ButtonLayout.Item) {
       guard let view = views[item] else { return }
       let width = w(item)
-      let size = CGSize(width: width, height: item.isSpace ? height : (view as? TwinTopBarButton)?.intrinsicContentSize.height ?? height)
+      // A space is a button tall (`ButtonSpaceSlot`'s 28 pt in the top bar and the sidebar's row), not the row's height.
+      let size = CGSize(width: width, height: item.isSpace ? min(height, Metrics.topBarButtonHeight)
+                                                           : (view as? TwinTopBarButton)?.intrinsicContentSize.height ?? height)
       let frame = CGRect(x: x, y: (height - size.height) / 2, width: size.width, height: size.height)
+      contentHeight = max(contentHeight, size.height)
       let arriving = view.isHidden
       view.isHidden = false
       if arriving || view.frame.isEmpty { TwinLayerMotion.set(view, frame: frame, animation: nil) } else { put(view, frame) }
@@ -894,6 +899,7 @@ final class TwinButtonCluster: NSView {
       if !fold.shown.isEmpty { x += gap }
       let size = CGSize(width: sized.overflow, height: overflow.intrinsicContentSize.height)
       put(overflow, CGRect(x: x, y: (height - size.height) / 2, width: size.width, height: size.height))
+      contentHeight = max(contentHeight, size.height)
     }
     // Folded into the "…", a built-in's guide anchor is on the "…".
     let anchors = ButtonLayout.anchorIDs(showsMore ? fold.folded : [])
@@ -910,8 +916,11 @@ final class TwinButtonCluster: NSView {
       taggedAnchors = anchors
     }
     placeHeld()
-    // While customizing: the outline inside the place's own frame; where drops land.
-    TwinYourButtons.outline(outline, in: bounds, shown: state.editing, appearance: appearance, motion: layoutMotion)
+    // While customizing: the outline inside the buttons' own frame (`.overlay` on today's HStack: 28 pt, centred in the
+    // row; at least a button tall when empty), not the row's (it was 1 px over and under today's in a capture).
+    let outlineHeight = min(height, contentHeight > 0 ? contentHeight : Metrics.topBarButtonHeight)
+    TwinYourButtons.outline(outline, in: CGRect(x: 0, y: (height - outlineHeight) / 2, width: bounds.width, height: outlineHeight),
+                            shown: state.editing, appearance: appearance, motion: layoutMotion)
     let probe = barProbe ?? self
     if state.editing != registeredBar || state.editing {
       registeredBar = state.editing

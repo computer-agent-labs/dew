@@ -73,6 +73,35 @@ final class TwinMaxGlassView: NSView {
 
   var cornerRadius: CGFloat = 0 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
 
+  /// Whether our glass cuts its content to its corners (Apple's always does). Today's `liquidGlass(in:)` itself
+  /// (`MaxGlassModifier.ours`) never clips: the glass and the veil are in the shape behind the content, the content as it
+  /// is. The window's frame (`FrameBackground`) relies on that: its fill reaches the window's own corner mask, where a
+  /// fill cut to the same radius left the anti-aliased corner pixels to what lies under it (a darker rim in light, a
+  /// lighter one in dark, every window capture). Off for the frame only. Off, the clip has no corner radius at all
+  /// and the veil is a rounded layer of its own (`veil`): with the radius on the clip, the clip view went on cutting its
+  /// content at the window's corners however its `masksToBounds` and `clipsToBounds` were set (a corner probe:
+  /// the clip view, radius 16, masking; with the cut off, the corner pixels are today's value for value).
+  var clipsContent = true {
+    didSet {
+      clip.clipsToBounds = clipsContent
+      clip.layer?.masksToBounds = clipsContent
+      applyContrast()
+      needsLayout = true
+    }
+  }
+
+  /// The corners as circular arcs (SwiftUI's `Circle()` / `.circular`), not continuous: a 30 pt glass with radius 15 is then
+  /// a circle, where continuous corners made a rounded square (the workspace title's bubble, `FrameGlass(shape: Circle())`;
+  /// 20 Nov). Off by default.
+  var circularCorners = false {
+    didSet {
+      guard circularCorners != oldValue else { return }
+      clip.layer?.cornerCurve = circularCorners ? .circular : .continuous
+      edge?.cornerCurve = circularCorners ? .circular : .continuous
+      needsLayout = true
+    }
+  }
+
   /// The glass sits right on the desktop (the frame, the sign-in and setup cards, the incognito new page) or on the
   /// frame's glass (the sidebar's cards, workspace row, update card): today's `maxGlassOverDesktop`.
   var overDesktop = false { didSet { if overDesktop != oldValue { arrange() } } }
@@ -88,6 +117,9 @@ final class TwinMaxGlassView: NSView {
   private let clip = NSView()
   /// Increase Contrast's edge (`MaxGlassContrastLook.edge`): made the first time it's wanted, hidden when not.
   private var edge: CALayer?
+  /// Increase Contrast's veil when the content isn't cut (`clipsContent` off): a layer of its own in the glass's shape, at
+  /// the bottom of the clip (under the content), so the clip itself carries no corner radius.
+  private var veil: CALayer?
   /// `MaxGlassDisplay`'s two flags, read in `displayFlags` (port rule 1); `applyContrast` reads only these.
   private var increaseContrast = false
   private var reduceTransparency = false
@@ -97,6 +129,7 @@ final class TwinMaxGlassView: NSView {
     super.init(frame: frame)
     wantsLayer = true
     clip.wantsLayer = true
+    clip.clipsToBounds = true
     clip.layer?.masksToBounds = true
     clip.layer?.cornerCurve = .continuous
     // Follows the glass's size at once too (layout sets it again): a caller that sizes the glass, then its content, in
@@ -170,7 +203,29 @@ final class TwinMaxGlassView: NSView {
     let look = contrast
     // Over the backdrop, under the content: the clip is above `own` and holds the content (`MaxGlassModifier`'s
     // `content.background`, inside `MaxGlassBackground`).
-    clip.layer?.backgroundColor = look?.veil
+    if clipsContent {
+      clip.layer?.backgroundColor = look?.veil
+      veil?.isHidden = true
+    } else {
+      clip.layer?.backgroundColor = nil
+      if let colour = look?.veil {
+        let layer = veil ?? {
+          let layer = CALayer()
+          layer.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull(),
+                           "hidden": NSNull()]
+          layer.zPosition = -1
+          clip.layer?.insertSublayer(layer, at: 0)
+          veil = layer
+          needsLayout = true
+          return layer
+        }()
+        layer.cornerCurve = circularCorners ? .circular : .continuous
+        layer.backgroundColor = colour
+        layer.isHidden = false
+      } else {
+        veil?.isHidden = true
+      }
+    }
     guard let look else {
       edge?.isHidden = true
       return
@@ -179,7 +234,7 @@ final class TwinMaxGlassView: NSView {
       let line = CALayer()
       line.actions = ["bounds": NSNull(), "position": NSNull(), "borderColor": NSNull(), "borderWidth": NSNull(),
                       "cornerRadius": NSNull(), "hidden": NSNull()]
-      line.cornerCurve = .continuous
+      line.cornerCurve = circularCorners ? .circular : .continuous
       // Over the content: a layer added by hand sits under the subviews' layers otherwise (as `TwinPanelGlass`'s rim).
       line.zPosition = 1
       layer?.addSublayer(line)
@@ -234,7 +289,7 @@ final class TwinMaxGlassView: NSView {
     #endif
     case .own:
       let glass = MaxGlassView(frame: bounds)
-      glass.outline = .rect(radius: cornerRadius, continuous: true)
+      glass.outline = .rect(radius: cornerRadius, continuous: !circularCorners)
       glass.dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
       glass.parked = TwinSidebar.isParked(self)
       addSubview(glass)
@@ -257,10 +312,15 @@ final class TwinMaxGlassView: NSView {
     } else {
       if let own {
         own.frame = bounds
-        own.outline = .rect(radius: cornerRadius, continuous: true)
+        own.outline = .rect(radius: cornerRadius, continuous: !circularCorners)
       }
       clip.frame = bounds
-      if clip.layer?.cornerRadius != cornerRadius { clip.layer?.cornerRadius = cornerRadius }
+      let clipRadius = clipsContent ? cornerRadius : 0
+      if clip.layer?.cornerRadius != clipRadius { clip.layer?.cornerRadius = clipRadius }
+      if let veil, !veil.isHidden {
+        veil.frame = clip.bounds
+        veil.cornerRadius = cornerRadius
+      }
       contentView?.frame = clip.bounds
     }
     if let edge, !edge.isHidden {

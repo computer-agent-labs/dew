@@ -324,8 +324,7 @@ final class TwinSplitHome: NSView {
       let scale = window?.backingScaleFactor ?? 2
       var x: CGFloat = 10
       if let image = TwinSymbols.image(icon, pointSize: 17, weight: .semibold, color: .labelColor, appearance: appearance, scale: scale) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.bounds = CGRect(origin: .zero, size: image.size)
         glyph.position = CGPoint(x: x + image.size.width / 2, y: bounds.midY)
         x += image.size.width + 5 + 5
@@ -362,9 +361,9 @@ final class TwinSplitHome: NSView {
 @MainActor
 final class TwinDownloadsSide: NSView {
   private let app: AppState
-  private let back = NSButton()
+  private let back = TwinPlainButton()
   private let title = TwinLabel(labelWithString: "Downloads")
-  private let clear = NSButton()
+  private let clear = TwinPlainButton()
   private let scroll = NSScrollView()
   private let list = FlippedList()
   private let empty = TwinLabel(labelWithString: "No downloads yet")
@@ -402,20 +401,14 @@ final class TwinDownloadsSide: NSView {
     self.app = app
     super.init(frame: .zero)
     wantsLayer = true
-    back.isBordered = false
-    back.attributedTitle = NSAttributedString(string: " Back", attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor])
-    back.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
-    back.imagePosition = .imageLeading
-    back.contentTintColor = .labelColor
-    back.target = self
-    back.action = #selector(goBack)
+    // `HStack(spacing: 3) { Image(systemName: "chevron.left"); Text("Back") }`, `.body`, `.dewPlain`.
+    back.show(title: "Back", font: .systemFont(ofSize: 13), symbol: "chevron.left", spacing: 3, color: .labelColor)
+    back.action = { [weak self] in self?.goBack() }
     back.setAccessibilityIdentifier("sideView.downloads.back")
-    title.font = .boldSystemFont(ofSize: 15)
-    clear.isBordered = false
-    clear.attributedTitle = NSAttributedString(string: "Clear all", attributes: [.font: NSFont.systemFont(ofSize: 12),
-                                                                                .foregroundColor: NSColor.secondaryLabelColor.opacity(0.6)])
-    clear.target = self
-    clear.action = #selector(clearAll)
+    // `.title3.bold()` as today's draws it on this Mac: the bold system font drew "Downloads" a fifth heavier (ink 1.21).
+    title.font = .systemFont(ofSize: 15, weight: .semibold)
+    clear.show(title: "Clear all", font: .systemFont(ofSize: 12), color: NSColor.secondaryLabelColor.opacity(0.6))
+    clear.action = { [weak self] in self?.clearAll() }
     clear.setAccessibilityIdentifier("sideView.downloads.clearAll")
     empty.textColor = .secondaryLabelColor
     scroll.drawsBackground = false
@@ -424,7 +417,6 @@ final class TwinDownloadsSide: NSView {
     scroll.documentView = list
     for view in [back, title, clear, scroll] as [NSView] { addSubview(view) }
     // `.dewPlain`: the pointing hand.
-    for button in [back, clear] { TwinPointer.button(button) { [weak button] in button?.isEnabled ?? false } }
     list.addSubview(empty)
     take()
     observation = TwinObservation(value: { [weak self] in self?.reads() ?? TwinReads() }, changed: { [weak self] _ in
@@ -456,20 +448,25 @@ final class TwinDownloadsSide: NSView {
 
   override var isFlipped: Bool { true }
 
-  @objc private func goBack() { app.rightPanel.sideViewType = .home }
-  @objc private func clearAll() { app.downloads.clearInactive() }
+  private func goBack() { app.rightPanel.sideViewType = .home }
+  private func clearAll() { app.downloads.clearInactive() }
 
   override func layout() {
     super.layout()
     let inner = bounds.insetBy(dx: 15, dy: 15)
+    // `HStack(alignment: .firstTextBaseline)`: Back, the title 8 pt after it, Clear all at the end, on one baseline.
     let bs = back.intrinsicContentSize
     let ts = title.intrinsicContentSize
     let cs = clear.intrinsicContentSize
-    let header = max(bs.height, ts.height)
-    back.frame = CGRect(x: inner.minX, y: inner.minY + (header - bs.height) / 2, width: bs.width, height: bs.height)
-    title.frame = CGRect(x: back.frame.maxX + 8 - 2, y: inner.minY + (header - ts.height) / 2, width: ts.width, height: ts.height)
     clear.isHidden = entries.isEmpty
-    clear.frame = CGRect(x: inner.maxX - cs.width, y: inner.minY + (header - cs.height) / 2, width: cs.width, height: cs.height)
+    let tb = title.firstBaselineOffsetFromTop
+    let above = max(back.baselineFromTop, tb, clear.isHidden ? 0 : clear.baselineFromTop)
+    let backY = inner.minY + above - back.baselineFromTop, titleY = inner.minY + above - tb
+    let clearY = inner.minY + above - clear.baselineFromTop
+    back.frame = CGRect(x: inner.minX, y: backY, width: bs.width, height: bs.height)
+    title.frame = CGRect(x: back.frame.maxX + 8 - 2, y: titleY, width: ts.width, height: ts.height)
+    clear.frame = CGRect(x: inner.maxX - cs.width, y: clearY, width: cs.width, height: cs.height)
+    let header = max(back.frame.maxY, title.frame.maxY, clear.isHidden ? 0 : clear.frame.maxY) - inner.minY
     let top = inner.minY + header + 5
     scroll.frame = CGRect(x: inner.minX, y: top, width: inner.width, height: max(0, inner.maxY - top))
     var seen = Set<Int>()
@@ -506,10 +503,10 @@ final class TwinDownloadsSide: NSView {
     private let icon = NSImageView()
     private let name = TwinWrapLabel(wrappingLabelWithString: "")
     private let detail = TwinLabel(labelWithString: "")
-    private let openButton = NSButton()
-    private let undo = NSButton()
-    private let keep = NSButton()
-    private let cancel = NSButton()
+    private let openButton = TwinPlainButton()
+    private let undo = TwinPlainButton()
+    private let keep = TwinPlainButton()
+    private let cancel = TwinPlainButton()
     private let track = TwinStillLayer()
     private let bar = TwinStillLayer()
     private var hovering = false
@@ -538,18 +535,13 @@ final class TwinDownloadsSide: NSView {
       layer?.cornerCurve = .continuous
       name.maximumNumberOfLines = 2
       detail.lineBreakMode = .byTruncatingMiddle
-      for button in [openButton, undo, keep, cancel] {
-        button.isBordered = false
-        button.target = self
-        TwinPointer.button(button) { [weak button] in button?.isEnabled ?? false }
-        addSubview(button)
-      }
-      openButton.action = #selector(openOrShow)
-      undo.action = #selector(undoRename)
-      keep.action = #selector(keepIt)
-      cancel.action = #selector(cancelIt)
-      cancel.image = NSImage(systemSymbolName: "multiply.circle.fill", accessibilityDescription: nil)
-      cancel.contentTintColor = .secondaryLabelColor
+      for button in [openButton, undo, keep, cancel] { addSubview(button) }
+      openButton.action = { [weak self] in self?.openOrShow() }
+      undo.action = { [weak self] in self?.undoRename() }
+      keep.action = { [weak self] in self?.keepIt() }
+      cancel.action = { [weak self] in self?.cancelIt() }
+      // `Image(systemName: "multiply.circle.fill")` at the body's size, secondary.
+      cancel.show(title: nil, font: .systemFont(ofSize: 13), symbol: "multiply.circle.fill", spacing: 0, color: .secondaryLabelColor)
       undo.setAccessibilityIdentifier("sideView.downloads.undoRename")
       detail.setAccessibilityIdentifier("sideView.downloads.originalName")
       for view in [icon, name, detail] as [NSView] { addSubview(view) }
@@ -583,10 +575,8 @@ final class TwinDownloadsSide: NSView {
       _ = layoutRow(width: bounds.width, apply: true)
     }
 
-    private func button(_ b: NSButton, _ text: String, color: NSColor) {
-      let title = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: color])
-      // (Set only when it's different: a title set again lays the row out again, on every other download's tick.)
-      if !b.attributedTitle.isEqual(to: title) { b.attributedTitle = title }
+    private func button(_ b: TwinPlainButton, _ text: String, color: NSColor) {
+      b.show(title: text, font: .systemFont(ofSize: 12, weight: .medium), color: color)
     }
 
     @discardableResult
@@ -595,7 +585,7 @@ final class TwinDownloadsSide: NSView {
       let accent = colors.accent
       if apply { layer?.backgroundColor = colors.background.highlighted(.low).cgColor(in: appearance) }
       // The trailing buttons.
-      var trailing: [NSButton] = []
+      var trailing: [TwinPlainButton] = []
       openButton.isHidden = true; undo.isHidden = true; keep.isHidden = true; cancel.isHidden = true
       if shown.state == .completed {
         if shown.tidied != nil { undo.isHidden = false; button(undo, "Undo", color: .secondaryLabelColor); trailing.append(undo) }
@@ -611,7 +601,7 @@ final class TwinDownloadsSide: NSView {
       }
       let inner = CGRect(x: 10, y: 10, width: max(0, width - 20), height: 0)
       var end = inner.maxX
-      var frames: [(NSButton, CGRect)] = []
+      var frames: [(TwinPlainButton, CGRect)] = []
       for b in trailing.reversed() {
         let s = b.intrinsicContentSize
         end -= s.width
@@ -620,7 +610,9 @@ final class TwinDownloadsSide: NSView {
       }
       // The icon and the two lines.
       let textX = inner.minX + 40 + 10
-      let textWidth = max(0, end - textX)
+      // `Spacer(minLength: 0)` after the text keeps the HStack's 10 pt on its other side too: the words end 10 pt before
+      // the buttons' (or the row's) end, not at it ("Quarterly report.pdf" broke in today's and not in the twin's).
+      let textWidth = max(0, end - 10 - textX)
       let nameText = NSMutableAttributedString(string: shown.filename, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium),
                                                                                  .foregroundColor: NSColor.labelColor])
       if shown.state == .cancelled {
@@ -646,6 +638,14 @@ final class TwinDownloadsSide: NSView {
         detailText = NSAttributedString(string: RelativeTimeCopy.string(for: startedAt),
                                         attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor])
       }
+      // `.lineLimit(1)`: the time and the danger cut at the end ("a few seconds…"); the renamed file's first name in the
+      // middle (`.truncationMode(.middle)`). In the string's own paragraph style: an attributed string's default (word
+      // wrapping) wins over the label's mode, and the time was clipped with no ellipsis.
+      let cut = NSMutableParagraphStyle()
+      cut.lineBreakMode = shown.tidied != nil && !(shown.danger != .none && shown.isActive) ? .byTruncatingMiddle : .byTruncatingTail
+      let truncated = NSMutableAttributedString(attributedString: detailText)
+      truncated.addAttribute(.paragraphStyle, value: cut, range: NSRange(location: 0, length: truncated.length))
+      detailText = truncated
       detail.setIfChanged(detailText)
       detail.setAccessibilityIdentifier(failed ? "sideView.downloads.failed" : "sideView.downloads.originalName")
       let ds = detail.intrinsicContentSize
@@ -684,13 +684,13 @@ final class TwinDownloadsSide: NSView {
     /// When it started (a `let`: nothing to observe).
     private var startedAt: Date { entry.startedAt }
 
-    @objc private func openOrShow() {
+    private func openOrShow() {
       guard entry.state == .completed else { return }
       app.effects.openOrShow(entry, isPDF: isPDF)
     }
-    @objc private func undoRename() { app.effects.undoTidy(entry) }
-    @objc private func keepIt() { app.effects.keepDownload(entry) }
-    @objc private func cancelIt() { entry.item?.cancel() }
+    private func undoRename() { app.effects.undoTidy(entry) }
+    private func keepIt() { app.effects.keepDownload(entry) }
+    private func cancelIt() { entry.item?.cancel() }
 
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
@@ -711,5 +711,115 @@ final class TwinDownloadsSide: NSView {
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { openOrShow() }
     }
+  }
+}
+
+/// SwiftUI's `Button` with `.buttonStyle(.dewPlain)` and a text (and/or symbol) label: no padding, no bezel, the symbol
+/// and the title `spacing` apart, the pointing hand while enabled. A borderless NSButton put its own margins round the
+/// title (Downloads' "Back" sat 4 pt right, its title 7 pt; "Clear all" and "Show" 2 pt left and 1 up).
+@MainActor
+final class TwinPlainButton: NSView {
+  var action: (() -> Void)?
+  var isEnabled = true { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
+  private let label = TwinLabel(labelWithString: "")
+  private let glyph = TwinStillLayer()
+  private var symbol: String?
+  private var spacing: CGFloat = 0
+  private var color: NSColor = .labelColor
+  private var drawnFor: (String, CGFloat, CGFloat, String)?
+
+  init() {
+    super.init(frame: .zero)
+    wantsLayer = true
+    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(glyph)
+    addSubview(label)
+    label.isHidden = true
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// Its look; set only what changed (a title set again lays the row out again).
+  func show(title: String?, font: NSFont, symbol: String? = nil, spacing: CGFloat = 0, color: NSColor) {
+    let titleChanged = label.stringValue != (title ?? "") || label.font != font || label.isHidden != (title == nil)
+    if titleChanged {
+      label.stringValue = title ?? ""
+      label.font = font
+      label.isHidden = title == nil
+      invalidateIntrinsicContentSize()
+    }
+    if label.textColor != color { label.textColor = color }
+    if self.symbol != symbol || self.spacing != spacing || self.color != color {
+      self.symbol = symbol
+      self.spacing = spacing
+      self.color = color
+      invalidateIntrinsicContentSize()
+      needsLayout = true
+    }
+    setAccessibilityLabel(title ?? accessibilityLabel())
+  }
+
+  private func symbolImage() -> TwinSymbols.Rendered? {
+    symbol.flatMap { TwinSymbols.image($0, pointSize: label.font?.pointSize ?? 13, color: color, appearance: effectiveAppearance,
+                                       scale: window?.backingScaleFactor ?? 2) }
+  }
+
+  override var intrinsicContentSize: NSSize {
+    let g = symbolImage()?.size ?? .zero
+    let l = label.isHidden ? .zero : label.intrinsicContentSize
+    let text = label.isHidden ? 0 : l.width - 4
+    let width = g.width + (g.width > 0 && !label.isHidden ? spacing : 0) + text
+    return NSSize(width: ceil(width), height: ceil(max(g.height, l.height)))
+  }
+
+  /// Its title's first baseline from its top (an HStack's `.firstTextBaseline`); a symbol alone: its bottom.
+  var baselineFromTop: CGFloat {
+    let size = intrinsicContentSize
+    guard !label.isHidden else { return size.height }
+    return (size.height - label.intrinsicContentSize.height) / 2 + label.firstBaselineOffsetFromTop
+  }
+
+  override func layout() {
+    super.layout()
+    var x: CGFloat = 0
+    if let g = symbolImage() {
+      glyph.isHidden = false
+      TwinSymbols.clear(glyph); glyph.contents = g.image
+      glyph.contentsScale = g.scale
+      glyph.frame = TwinPixel.origin(CGRect(x: 0, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height),
+                                     scale: window?.backingScaleFactor ?? 2)
+      x = g.size.width + (label.isHidden ? 0 : spacing)
+    } else {
+      glyph.isHidden = true
+    }
+    if !label.isHidden {
+      let l = label.intrinsicContentSize
+      label.frame = CGRect(x: x - 2, y: (bounds.height - l.height) / 2, width: l.width, height: l.height)
+    }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  // Pointer action: none — a button
+  override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button
+  override func mouseUp(with event: NSEvent) {
+    guard isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    action?()
+  }
+
+  override func accessibilityPerformPress() -> Bool {
+    guard isEnabled else { return false }
+    action?()
+    return true
   }
 }

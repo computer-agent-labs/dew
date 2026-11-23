@@ -1,5 +1,6 @@
 import AppKit
 import Accelerate
+import CoreImage
 import DewCore
 import QuartzCore
 
@@ -51,6 +52,14 @@ final class TwinCardShadow: NSView {
 
   /// Each card's eight pieces: its four corners at their own size, its four edges stretched along it, outside the card.
   private var pieceLayers: [[CALayer]] = []
+  /// The cards' corner pieces (the only ones that reach into a card), under today's cut (`showCut`) while no card's shadow
+  /// reaches another.
+  private let cornerHolder = TwinStillLayer()
+  /// Today's cut (`CardLevitationShadow`'s `maskedOutside`): an opaque layer composited `CISourceOutCompositing` over one
+  /// cover per card (`showCut`).
+  private let cutMask = TwinStillLayer()
+  private let cutRest = TwinStillLayer()
+  private var cutCovers: [CALayer] = []
   private let maskLayer = TwinStillShapeLayer()
   private var cards: [Card] = []
 
@@ -71,7 +80,7 @@ final class TwinCardShadow: NSView {
   /// How long the cards stay put before the cut is baked (a split drag's pauses, a live resize's steps keep the mask).
   private static let settleQuiet: Double = 0.2
   /// `DEW_TWIN_SHADOW_TIMING=1`: a measuring switch. Each bake prints its main-thread time and size to
-  /// stderr as `twin.shadow.bake ms=… px=… cards=…`.
+  /// stderr as `twin.shadow.bake ms=… px=… cards=…`, and each new slice `twin.shadow.slice ms=… px=… route=…`.
   private static let bakeTiming = ProcessInfo.processInfo.environment["DEW_TWIN_SHADOW_TIMING"] == "1"
 
   init(style: Style = .levitation) {
@@ -107,35 +116,56 @@ final class TwinCardShadow: NSView {
     let now = Shown(cards: cards, dark: dark, scale: scale, size: bounds.size)
     guard now != shown else { return }
     shown = now
+    if cornerHolder.superlayer !== layer { layer.addSublayer(cornerHolder) }
+    cornerHolder.frame = layer.bounds
     while pieceLayers.count < cards.count {
-      let pieces = (0..<8).map { _ -> CALayer in
+      let pieces = (0..<8).map { index -> CALayer in
         let piece = TwinStillLayer()
         piece.actions = ["contents": NSNull()]
-        layer.addSublayer(piece)
+        (index < 4 ? cornerHolder : layer).addSublayer(piece)
         return piece
       }
       pieceLayers.append(pieces)
     }
     while pieceLayers.count > cards.count { pieceLayers.removeLast().forEach { $0.removeFromSuperlayer() } }
     let reach = self.reach
+    // A card's shadow reaching another card: the one mask, cutting every card out.
+    let overlaps = cards.indices.contains { i in
+      cards.indices.contains { j in i != j && cards[i].rect.insetBy(dx: -reach, dy: -reach).intersects(cards[j].rect) }
+    }
+    // The cards' own shadow, no card near another: the corner pieces are today's uncut slice under today's cut, on the
+    // GPU (`showCut`).
+    let ownCut = style == .levitation && !overlaps
+    var cutCards: [Card] = []
     for (layers, card) in zip(pieceLayers, cards) {
       guard let slice = Self.slice(style, cornerRadius: card.cornerRadius, coverRadius: card.coverRadius, dark: dark, scale: scale),
             card.rect.width >= 2 * slice.extent, card.rect.height >= 2 * slice.extent else {
+        // A card smaller than two corners (a Lazy Search with one or two rows: 107 pt for the 128 the slices need) had no
+        // shadow at all: its whole shadow drawn at its own size, on the first piece.
         layers.forEach { $0.isHidden = true }
+        if let whole = Self.whole(style, size: card.rect.size, cornerRadius: card.cornerRadius, coverRadius: card.coverRadius, dark: dark,
+                                  scale: scale), let piece = layers.first {
+          piece.isHidden = false
+          piece.contents = whole.image
+          piece.contentsScale = scale
+          TwinLayerMotion.set(piece, frame: card.rect.insetBy(dx: -whole.reach, dy: -whole.reach), animation: animation, gated: gated)
+        }
         continue
       }
       let frames = Self.pieceFrames(card.rect, reach: slice.reach, cap: slice.reach + slice.extent)
       for (index, piece) in layers.enumerated() {
         piece.isHidden = false
-        piece.contents = slice.pieces[index]
+        if ownCut, index < 4 {
+          piece.contents = slice.uncut[index]
+        } else {
+          piece.contents = slice.pieces[index]
+        }
         piece.contentsScale = scale
         TwinLayerMotion.set(piece, frame: frames[index], animation: animation, gated: gated)
       }
+      if ownCut { cutCards.append(card) }
     }
-    // A card's shadow reaching another card: the one mask, cutting every card out.
-    let overlaps = cards.indices.contains { i in
-      cards.indices.contains { j in i != j && cards[i].rect.insetBy(dx: -reach, dy: -reach).intersects(cards[j].rect) }
-    }
+    showCut(ownCut ? cutCards : nil, reach: reach, animation: animation, gated: gated)
     guard overlaps else {
       settleGeneration &+= 1
       settleTask?.cancel()
@@ -159,6 +189,45 @@ final class TwinCardShadow: NSView {
       motionEnds = max(motionEnds, CACurrentMediaTime() + animation.duration)
     }
     scheduleSettle()
+  }
+
+  /// Today's cut over the corner pieces (`CardLevitationShadow`'s `maskedOutside`: an opaque rectangle with each card's
+  /// cover shape taken out, `.destinationOut` in a compositing group, as the shadow's one mask): `cornerHolder`'s mask is an
+  /// opaque layer composited `CISourceOutCompositing` over a cover per card, a layer in Core Animation's own corner
+  /// (SwiftUI's `RoundedRectangle` fill is that layer byte for byte), moving with its card. Nil: no cut
+  /// here (the pieces carry it, or the view's own mask does). Measured (1x, macOS 26.6.2): today's cut pixels
+  /// exactly, radius 10 and 11, light, frame and dark grounds, every alpha, a card the window's size; the same cut put on
+  /// each corner piece by a mask of its own was 1-3 levels off on 11-16 px a corner, and the slice cut in Core Graphics
+  /// (`cut`) 1 level on 8-98 px.
+  private func showCut(_ cards: [Card]?, reach: CGFloat, animation: Animation?, gated: Bool) {
+    guard let cards else {
+      if cornerHolder.mask != nil { cornerHolder.mask = nil }
+      return
+    }
+    if cutRest.superlayer == nil {
+      cutRest.backgroundColor = CGColor(gray: 0, alpha: 1)
+      cutRest.compositingFilter = CIFilter(name: "CISourceOutCompositing")
+      cutMask.addSublayer(cutRest)
+    }
+    // The mask reaches past the view by the shadow's reach, as today's (`Rectangle().padding(-reach)`).
+    cutMask.frame = cornerHolder.bounds.insetBy(dx: -reach, dy: -reach)
+    cutRest.frame = cutMask.bounds
+    // A cover made now (or a mask coming back on) takes its card's place at once; one already there moves with its card.
+    let moving = cornerHolder.mask === cutMask ? cutCovers.count : 0
+    while cutCovers.count < cards.count {
+      let cover = TwinStillLayer()
+      cover.backgroundColor = CGColor(gray: 0, alpha: 1)
+      cover.cornerCurve = WindowCorners.layerCurve
+      cutMask.insertSublayer(cover, below: cutRest)
+      cutCovers.append(cover)
+    }
+    for (k, cover) in cutCovers.enumerated() {
+      cover.isHidden = k >= cards.count
+      guard k < cards.count else { continue }
+      cover.cornerRadius = cards[k].coverRadius
+      TwinLayerMotion.set(cover, frame: cards[k].rect.offsetBy(dx: reach, dy: reach), animation: k < moving ? animation : nil, gated: gated)
+    }
+    if cornerHolder.mask !== cutMask { cornerHolder.mask = cutMask }
   }
 
   /// Bakes the cut once the cards have stood still for `settleQuiet` after their last motion (a later change starts over).
@@ -430,6 +499,8 @@ final class TwinCardShadow: NSView {
   /// A card's shadow, cut into its eight pieces (`pieceFrames`' order), and how far its corners reach into the card.
   struct Slice {
     var pieces: [CGImage]
+    /// The corner pieces before the cover is cut out (today's slice as it is), for `showCut`; the edges' are `pieces`'.
+    var uncut: [CGImage]
     var extent: CGFloat
     /// The style's reach in whole pixels.
     var reach: CGFloat
@@ -445,6 +516,62 @@ final class TwinCardShadow: NSView {
 
   private static var slices: [SliceKey: Slice] = [:]
 
+  private struct WholeKey: Hashable {
+    var slice: SliceKey
+    var width: Int
+    var height: Int
+  }
+  private static var wholes: [WholeKey: (image: CGImage, reach: CGFloat)] = [:]
+
+  /// A card's whole shadow at its own size, for a card too small to slice: the same layers, blur and cut-out as `slice`,
+  /// on a square plane (the blur's) of the card's longer side, cropped to the card plus `reach` all round.
+  static func whole(_ style: Style, size: CGSize, cornerRadius: CGFloat, coverRadius: CGFloat, dark: Bool,
+                    scale: CGFloat) -> (image: CGImage, reach: CGFloat)? {
+    guard scale > 0, size.width > 0, size.height > 0 else { return nil }
+    let w = Int((size.width * scale).rounded()), h = Int((size.height * scale).rounded())
+    let key = WholeKey(slice: SliceKey(style: style, cornerRadius: cornerRadius, coverRadius: coverRadius, dark: dark, scale: scale),
+                       width: w, height: h)
+    if let made = wholes[key] { return made }
+    let reach = (style.reach * scale).rounded(.up) / scale
+    let r = Int((reach * scale).rounded())
+    let pixels = max(w, h) + 2 * r
+    let count = pixels * pixels
+    let side = CGFloat(pixels) / scale
+    let cardW = CGFloat(w) / scale, cardH = CGFloat(h) / scale
+    // The card at the plane's top left, `reach` in (Core Graphics' origin is at the bottom: its y from there).
+    let cardY = side - reach - cardH
+    func coverage(_ path: CGPath, alpha: Double) -> [Float]? {
+      var mask = [UInt8](repeating: 0, count: count)
+      let drawn = mask.withUnsafeMutableBytes { bytes -> Bool in
+        guard let context = CGContext(data: bytes.baseAddress, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: pixels,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
+        context.scaleBy(x: scale, y: scale)
+        context.setAlpha(alpha)
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.addPath(path)
+        context.fillPath()
+        return true
+      }
+      return drawn ? mask.map { Float($0) / 255 } : nil
+    }
+    var total = [Float](repeating: 0, count: count)
+    for layer in style.layers {
+      let rect = CGRect(x: reach, y: cardY - layer.y, width: cardW, height: cardH)
+      guard var plane = coverage(TwinShapes.roundedRect(rect, radius: cornerRadius), alpha: dark ? layer.darkOpacity : layer.lightOpacity)
+      else { return nil }
+      gaussianBlur(&plane, side: pixels, sigma: Float(layer.blur * scale))
+      for i in 0..<count { total[i] = plane[i] + total[i] * (1 - plane[i]) }
+    }
+    guard let cover = coverage(TwinShapes.roundedRect(CGRect(x: reach, y: cardY, width: cardW, height: cardH), radius: coverRadius), alpha: 1)
+    else { return nil }
+    for i in 0..<count { total[i] *= 1 - cover[i] }
+    let alpha = total.map { UInt8(max(0, min(255, ($0 * 255).rounded()))) }
+    guard let image = blackImage(alpha: alpha, width: pixels, height: pixels)?
+      .cropping(to: CGRect(x: 0, y: 0, width: w + 2 * r, height: h + 2 * r)) else { return nil }
+    wholes[key] = (image, reach)
+    return (image, reach)
+  }
+
   /// The blurred shapes of a card just big enough for both corners, with `reach` around it (today's `Cast`), with the
   /// card's cover shape cut out (what the mask did), cut into its corners and edges. Blurred on the CPU by Accelerate, a
   /// true Gaussian with SwiftUI's radius as its sigma and the edges extended (Core Image's `clampedToExtent`), in the
@@ -458,6 +585,14 @@ final class TwinCardShadow: NSView {
     let key = SliceKey(style: style, cornerRadius: cornerRadius, coverRadius: coverRadius, dark: dark, scale: scale)
     if let slice = slices[key] { return slice }
     guard scale > 0 else { return nil }
+    let started = bakeTiming ? CACurrentMediaTime() : 0
+    defer {
+      if bakeTiming, let made = slices[key] {
+        let line = String(format: "twin.shadow.slice ms=%.3f px=%d route=%@\n", (CACurrentMediaTime() - started) * 1000, made.pixels * made.pixels,
+                          style == .levitation ? TwinRenderPath.chosen.rawValue : "own")
+        FileHandle.standardError.write(Data(line.utf8))
+      }
+    }
     let reach = (style.reach * scale).rounded(.up) / scale
     let extent = (max(style.cornerExtent(cornerRadius: cornerRadius), 1.52866483 * coverRadius) * scale).rounded(.up) / scale
     let inner = 2 * extent + 2
@@ -480,22 +615,33 @@ final class TwinCardShadow: NSView {
       }
       return drawn ? mask.map { Float($0) / 255 } : nil
     }
-    // The layers' coverage, composited: each over the ones before it (`a + below × (1 − a)`), all black.
+    // The layers' coverage, composited: each over the ones before it (`a + below × (1 − a)`), all black. The cards' own
+    // style is today's `ImageRenderer` slice drawn by RenderBox (`TwinRenderBoxShadow`, exact: today's bytes on every Mac),
+    // when today's slice is this one (the same canvas: its corners reach the corner's extent); `DEW_TWIN_RENDER=public`
+    // (the default) draws it with the twin's Metal port of RenderBox's blur (`TwinBlurMetal`); otherwise, and for the
+    // other styles (today's are live `.shadow`s) or with `DEW_TWIN_RENDER=cg`, the twin's own Gaussian.
     var total = [Float](repeating: 0, count: count)
-    for layer in style.layers {
-      // The card's shape at the layer's opacity, moved down (Core Graphics' origin is at the bottom: "down" is −y).
-      let rect = CGRect(x: reach, y: reach - layer.y, width: inner, height: inner)
-      guard var plane = coverage(TwinShapes.roundedRect(rect, radius: cornerRadius), alpha: dark ? layer.darkOpacity : layer.lightOpacity)
-      else { return nil }
-      gaussianBlur(&plane, side: pixels, sigma: Float(layer.blur * scale))
-      for i in 0..<count { total[i] = plane[i] + total[i] * (1 - plane[i]) }
+    if let picture = renderBoxSlice(style, cornerRadius: cornerRadius, dark: dark, scale: scale, side: side, inner: inner, reach: reach,
+                                    extent: extent), picture.width == pixels, picture.height == pixels {
+      for i in 0..<count { total[i] = Float(picture.alpha[i]) / 255 }
+    } else {
+      for layer in style.layers {
+        // The card's shape at the layer's opacity, moved down (Core Graphics' origin is at the bottom: "down" is −y).
+        let rect = CGRect(x: reach, y: reach - layer.y, width: inner, height: inner)
+        guard var plane = coverage(TwinShapes.roundedRect(rect, radius: cornerRadius), alpha: dark ? layer.darkOpacity : layer.lightOpacity)
+        else { return nil }
+        gaussianBlur(&plane, side: pixels, sigma: Float(layer.blur * scale))
+        for i in 0..<count { total[i] = plane[i] + total[i] * (1 - plane[i]) }
+      }
     }
     // The cut-out: nothing under the card's cover shape, its edge antialiased as the mask's was.
     guard let cover = coverage(TwinShapes.roundedRect(CGRect(x: reach, y: reach, width: inner, height: inner), radius: coverRadius), alpha: 1)
     else { return nil }
+    let whole = total.map { UInt8(max(0, min(255, ($0 * 255).rounded()))) }
     for i in 0..<count { total[i] *= 1 - cover[i] }
     let alpha = total.map { UInt8(max(0, min(255, ($0 * 255).rounded()))) }
-    guard let image = blackImage(alpha: alpha, width: pixels, height: pixels) else { return nil }
+    guard let image = blackImage(alpha: alpha, width: pixels, height: pixels),
+          let uncutImage = blackImage(alpha: whole, width: pixels, height: pixels) else { return nil }
     // The pieces, in the image's pixels (top-down rows, as it shows).
     let r = Int((reach * scale).rounded())
     let c = Int(((reach + extent) * scale).rounded())
@@ -512,7 +658,8 @@ final class TwinCardShadow: NSView {
       CGRect(x: pixels - r, y: c, width: r, height: mid),
     ]
     let pieces = rects.compactMap { image.cropping(to: $0) }
-    guard pieces.count == rects.count else { return nil }
+    let uncut = rects.prefix(4).compactMap { uncutImage.cropping(to: $0) }
+    guard pieces.count == rects.count, uncut.count == 4 else { return nil }
     let uniform = rects.indices.map { index -> Bool in
       let x0 = Int(rects[index].minX), y0 = Int(rects[index].minY), w = Int(rects[index].width), h = Int(rects[index].height)
       switch index {
@@ -521,9 +668,42 @@ final class TwinCardShadow: NSView {
       default: return true
       }
     }
-    let slice = Slice(pieces: pieces, extent: extent, reach: reach, alpha: alpha, pixels: pixels, rects: rects, uniform: uniform)
+    let slice = Slice(pieces: pieces, uncut: uncut, extent: extent, reach: reach, alpha: alpha, pixels: pixels, rects: rects, uniform: uniform)
     slices[key] = slice
     return slice
+  }
+
+  /// Makes the cards' slices for the main screen's scale, light and dark, off the main thread (RenderBox's first picture
+  /// is slow): the radius is the cards' at the OS's default window corner, as `WindowCorners` falls back to.
+  static func warmUpSlices() {
+    let windowRadius: CGFloat
+    if #available(macOS 26, *) { windowRadius = 16 } else { windowRadius = 10 }
+    let cornerRadius = ShellGeometry.cardCornerRadius(windowCornerRadius: windowRadius)
+    let scale = NSScreen.main?.backingScaleFactor ?? 2
+    let style = Style.levitation
+    let reach = (style.reach * scale).rounded(.up) / scale
+    let extent = (max(style.cornerExtent(cornerRadius: cornerRadius), 1.52866483 * cornerRadius) * scale).rounded(.up) / scale
+    guard reach == style.reach, extent == style.cornerExtent(cornerRadius: cornerRadius) else { return }
+    let inner = 2 * extent + 2, side = inner + 2 * reach
+    TwinRenderBoxShadow.warmUp([false, true].map { dark in
+      TwinRenderBoxShadow.Request(canvas: CGSize(width: side, height: side), card: CGRect(x: reach, y: reach, width: inner, height: inner),
+                                  cornerRadius: cornerRadius, continuous: WindowCorners.layerCurve == .continuous,
+                                  layers: style.layers.map { .init(alpha: dark ? $0.darkOpacity : $0.lightOpacity, blur: $0.blur, y: $0.y) },
+                                  scale: scale)
+    })
+  }
+
+  /// Today's slice for the cards' levitation shadow, by RenderBox: `CardLevitationShadow.slice` pads a frame of
+  /// `2 × cornerExtent + 2` by the reach and draws `Cast` (both layers, the corner in the window's style) through
+  /// `ImageRenderer`. Nil for another style, a slice whose canvas isn't today's, or when RenderBox can't (the caller
+  /// blurs on its own).
+  private static func renderBoxSlice(_ style: Style, cornerRadius: CGFloat, dark: Bool, scale: CGFloat, side: CGFloat, inner: CGFloat,
+                                     reach: CGFloat, extent: CGFloat) -> (alpha: [UInt8], width: Int, height: Int)? {
+    guard style == .levitation, reach == style.reach, extent == style.cornerExtent(cornerRadius: cornerRadius) else { return nil }
+    return TwinRenderBoxShadow.alpha(canvas: CGSize(width: side, height: side), card: CGRect(x: reach, y: reach, width: inner, height: inner),
+                                     cornerRadius: cornerRadius, continuous: WindowCorners.layerCurve == .continuous,
+                                     layers: style.layers.map { .init(alpha: dark ? $0.darkOpacity : $0.lightOpacity, blur: $0.blur, y: $0.y) },
+                                     scale: scale)
   }
 
   /// Premultiplied black in sRGB: only the alpha byte carries anything.

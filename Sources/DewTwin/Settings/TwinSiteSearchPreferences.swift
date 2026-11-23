@@ -372,7 +372,7 @@ final class TwinSiteSearchPreferences: NSView {
   /// keyword." (the row at 50 %).
   final class BuiltInRow: NSView {
     private let site: SiteSearch
-    private let chip = TwinStillShapeLayer()
+    private let chip = TwinStillLayer()
     private let chipLabel = TwinLabel(labelWithString: "")
     private let title = TwinLabel(labelWithString: "")
     private let subtitle = TwinWrapLabel(wrappingLabelWithString: "")
@@ -429,9 +429,8 @@ final class TwinSiteSearchPreferences: NSView {
       // The chip: 12 pt monospaced medium, 8 pt each side, 24 pt high, primary 7 % (r6), at the column's leading edge.
       let c = chipLabel.intrinsicContentSize
       let chipRect = CGRect(x: inner.minX, y: (bounds.height - 24) / 2, width: ceil(c.width - 4) + 16, height: 24)
-      chip.frame = bounds
-      chip.path = TwinShapes.continuous(chipRect, radius: 6)
-      chip.fillColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+      TwinShapes.fill(chip, chipRect, radius: 6)
+      chip.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
       chipLabel.textColor = .labelColor
       chipLabel.frame = CGRect(x: chipRect.minX + 8 - 2, y: chipRect.midY - c.height / 2, width: c.width, height: c.height)
       // `SettingsRowText`: the title, and 3 pt under it the subtitle (grey).
@@ -455,7 +454,7 @@ final class TwinSiteSearchPreferences: NSView {
   final class Field: NSView, NSTextFieldDelegate {
     private let field = NSTextField()
     private let placeholder = TwinLabel(labelWithString: "")
-    private let plate = TwinStillShapeLayer()
+    private let plate = TwinStillLayer()
     private let commitsOnBlur: Bool
     var commit: (() -> Void)?
     var edited: (() -> Void)?
@@ -596,9 +595,8 @@ final class TwinSiteSearchPreferences: NSView {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      plate.frame = bounds
-      plate.path = TwinShapes.continuous(bounds, radius: 6)
-      plate.fillColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+      TwinShapes.fill(plate, bounds, radius: 6)
+      plate.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
       placeholder.textColor = NSColor.labelColor.opacity(0.3)
       let p = placeholder.intrinsicContentSize
       placeholder.frame = CGRect(x: 8 - 2, y: (bounds.height - p.height) / 2, width: max(0, min(p.width, bounds.width - 16 + 4)), height: p.height)
@@ -667,8 +665,7 @@ final class TwinSiteSearchPreferences: NSView {
       sign.isHidden = !isProblem
       if isProblem, let g = TwinSymbols.image("exclamationmark.triangle.fill", pointSize: 11, color: .alert, appearance: appearance,
                                               scale: window?.backingScaleFactor ?? 2) {
-        sign.contents = g.image
-        sign.contentsScale = g.scale
+        g.apply(to: sign)
         sign.frame = CGRect(x: 0, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
         x = g.size.width + 4
       }

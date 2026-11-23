@@ -266,8 +266,7 @@ final class TwinShelves: NSView {
     let header = headerHeight(appearance: appearance, scale: scale)
     var iconWidth: CGFloat = 0
     if let image = booksSymbol(appearance: appearance, scale: scale) {
-      booksIcon.contents = image.image
-      booksIcon.contentsScale = image.scale
+      image.apply(to: booksIcon)
       iconWidth = image.size.width
       let x = (bounds.width - (iconWidth + 8 + ts.width - 4)) / 2
       booksIcon.frame = CGRect(x: x, y: y + (header - image.size.height) / 2, width: image.size.width, height: image.size.height)
@@ -704,8 +703,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     let captionColor = NSColor.secondaryLabelColor.opacity(0.5)
     if let image = TwinSymbols.image(isUnsorted ? "clock" : "doc.on.doc", pointSize: 10, weight: .semibold, color: captionColor,
                                      appearance: appearance, scale: scale) {
-      captionIcon.contents = image.image
-      captionIcon.contentsScale = image.scale
+      image.apply(to: captionIcon)
       let capMid = baseline - NSFont.systemFont(ofSize: 10, weight: .semibold).capHeight / 2
       captionIcon.frame = CGRect(x: 0, y: capMid - image.size.height / 2, width: image.size.width, height: image.size.height)
       x = image.size.width + 4
@@ -723,7 +721,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     shadowLayer.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: cardFrame.size), radius: 15)
     shadowLayer.shadowColor = NSColor(white: 0.1, alpha: 1).cgColor(in: appearance)
     shadowLayer.shadowRadius = 3
-    shadowLayer.shadowOffset = CGSize(width: 0, height: isFlipped ? -2 : 2)
+    shadowLayer.shadowOffset = TwinShadow.offset(down: 2, for: shadowLayer)
     let inner = card.bounds.insetBy(dx: 20, dy: 20)
     // Title (or its field) and the icon chip.
     let chipFrame = CGRect(x: inner.maxX - 28, y: inner.minY, width: 28, height: 28)
@@ -755,8 +753,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       let block = iconHeight + 6 + es.height
       let top = area.minY + (area.height - block) / 2
       if let symbol {
-        emptyIcon.contents = symbol.image
-        emptyIcon.contentsScale = symbol.scale
+        symbol.apply(to: emptyIcon)
         emptyIcon.frame = CGRect(x: area.midX - symbol.size.width / 2, y: top, width: symbol.size.width, height: symbol.size.height)
       }
       emptyText.frame = CGRect(x: area.minX + 10 - 2, y: top + iconHeight + 6, width: textWidth + 4, height: es.height)
@@ -969,7 +966,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     })
     let controller = NSViewController()
     controller.view = view
-    view.frame = CGRect(x: 0, y: 0, width: 270, height: 12 + 28 + 8 + 30 + 8 + 260 + 12)
+    view.frame = CGRect(x: 0, y: 0, width: 270, height: view.popoverHeight)
     let popover = DewPopover()
     popover.contentViewController = controller
     popover.contentSize = view.frame.size
@@ -1167,12 +1164,11 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     }
 
     /// The icon drawn (its page's, as the cache has it now) for `layout()` to place.
-    private var iconDrawn: (image: CGImage, scale: CGFloat, frame: CGRect)?
+    private var iconDrawn: TwinIconGlyph.Drawn?
     private func drawIcon() {
       let scale = window?.backingScaleFactor ?? 2
       iconDrawn = TwinIconGlyph.draw(page.rowIcon, .init(color: nil, fontSize: 13, size: 15, height: 15, imageCornerRadius: 3.2),
                                      cache: app.commandSystem?.imageCache, offline: false, appearance: effectiveAppearance, scale: scale)
-        .map { ($0.image, scale, $0.frame) }
       needsLayout = true
     }
 
@@ -1285,8 +1281,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     override func layout() {
       super.layout()
       if let drawn = iconDrawn {
-        icon.contents = drawn.image
-        icon.contentsScale = drawn.scale
+        drawn.apply(to: icon)
         icon.frame = drawn.frame.offsetBy(dx: 0, dy: (bounds.height - 15) / 2)
       }
       var right = bounds.width
@@ -1347,8 +1342,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       super.layout()
       guard let image = TwinSymbols.image(symbol, pointSize: 11, weight: .semibold, color: .secondaryLabelColor, appearance: effectiveAppearance,
                                           scale: window?.backingScaleFactor ?? 2) else { return }
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
+      image.apply(to: glyph)
       glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width,
                            height: image.size.height)
     }
@@ -1416,7 +1410,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       drawn = TwinIconGlyph.draw(icon, .init(color: nil, fontSize: 15, weight: .medium, size: 18, height: 18),
                                  cache: app?.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale)
       if let drawn {
-        glyph.contents = drawn.image
+        drawn.apply(to: glyph)
         glyph.contentsScale = scale
       }
       layer?.backgroundColor = NSColor.accentComplement.opacity(0.15).cgColor(in: appearance)
@@ -1473,8 +1467,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       layer?.backgroundColor = NSColor.secondaryLabelColor.opacity(0.3).cgColor(in: appearance)
       if let image = TwinSymbols.image("ellipsis", pointSize: 16, weight: .semibold, color: ink,
                                        appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width,
                              height: image.size.height)
       }
@@ -1616,8 +1609,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       let total = gw + 5 + (wordShown ? ws.width - 4 : 0)
       let x = (bounds.width - total) / 2
       if let image {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         let place = CGRect(x: x, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         if glyph.frame != place { TwinLayerMotion.set(glyph, frame: place, animation: layoutMotion) }
       }
@@ -1735,8 +1727,7 @@ final class TwinNewShelfCard: NSView, NSTextFieldDelegate {
     // `VStack(spacing: 12)` centred in the card.
     let top = (cardFrame.height - (plusHeight + 12 + textHeight)) / 2
     if let symbol {
-      plus.contents = symbol.image
-      plus.contentsScale = symbol.scale
+      symbol.apply(to: plus)
       plus.frame = CGRect(x: (cardFrame.width - symbol.size.width) / 2, y: top, width: symbol.size.width, height: symbol.size.height)
     }
     label.isHidden = field != nil
@@ -1865,7 +1856,7 @@ final class TwinNewShelfCard: NSView, NSTextFieldDelegate {
 final class TwinShelfPlaceholder: NSView {
   private let app: AppState
   private let card = TwinShelfCard.Flipped()
-  private let bars = TwinStillShapeLayer()
+  private let bars = TwinStillLayer()
   private let border = TwinStillShapeLayer()
   /// The palette's colours as last read.
   private var colors: TwinPaletteColors
@@ -1919,34 +1910,34 @@ final class TwinShelfPlaceholder: NSView {
     border.path = TwinShapes.continuous(frame, radius: 15)
     border.strokeColor = NSColor.secondaryLabelColor.opacity(0.2).cgColor(in: appearance)
     bars.frame = card.bounds
-    bars.fillColor = Self.dimmed(NSColor.secondaryLabelColor.opacity(0.1), by: 0.02, in: appearance).cgColor
     let inner = card.bounds.insetBy(dx: 20, dy: 20)
-    let path = CGMutablePath()
+    // Each bar its own layer, today's `RoundedRectangle(…).fill(bar)`s (TwinShapes.fills).
+    var shapes: [(rect: CGRect, radius: CGFloat)] = []
     // The header row (28 pt, 6 pt above and below): the title's bar centred on it, the chip at the right.
     var y = inner.minY + 6
-    path.addPath(TwinShapes.continuous(CGRect(x: inner.minX, y: y + 8, width: 70, height: 12), radius: 2))
-    path.addPath(TwinShapes.continuous(CGRect(x: inner.maxX - 28, y: y, width: 28, height: 28), radius: 10))
+    shapes.append((CGRect(x: inner.minX, y: y + 8, width: 70, height: 12), 2))
+    shapes.append((CGRect(x: inner.maxX - 28, y: y, width: 28, height: 28), 10))
     y += 28 + 6 + 13
     for _ in 0...5 {
-      path.addPath(TwinShapes.continuous(CGRect(x: inner.minX, y: y + (36 - 15) / 2, width: 15, height: 15), radius: 3.2))
-      path.addPath(TwinShapes.continuous(CGRect(x: inner.minX + 15 + 12, y: y + (36 - 8) / 2, width: 50, height: 8), radius: 2))
+      shapes.append((CGRect(x: inner.minX, y: y + (36 - 15) / 2, width: 15, height: 15), 3.2))
+      shapes.append((CGRect(x: inner.minX + 15 + 12, y: y + (36 - 8) / 2, width: 50, height: 8), 2))
       y += 36 + 13
     }
-    bars.path = path
+    TwinShapes.fills(bars, shapes, color: Self.dimmed(NSColor.secondaryLabelColor.opacity(0.1), by: 0.02, in: appearance).cgColor)
   }
 
   override func isAccessibilityElement() -> Bool { false }
   override func accessibilityChildren() -> [Any]? { [] }
 
-  /// `color` with Core Image's `CIColorControls` brightness `-amount` applied (in its linear working space: each channel
-  /// less `amount`, clamped at 0), alpha kept, resolved in `appearance`.
+  /// `color` with SwiftUI's `.brightness(-amount)` applied (each encoded sRGB channel less `amount`, clamped at 0; it was
+  /// worked in linear light, as Core Image's working space), alpha kept, resolved in `appearance`.
   static func dimmed(_ color: NSColor, by amount: CGFloat, in appearance: NSAppearance) -> NSColor {
     var rgb: NSColor?
     appearance.performAsCurrentDrawingAppearance { rgb = color.usingColorSpace(.sRGB) }
     guard let rgb else { return color }
-    func linear(_ c: CGFloat) -> CGFloat { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
-    func encoded(_ c: CGFloat) -> CGFloat { c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055 }
-    func shift(_ c: CGFloat) -> CGFloat { encoded(max(0, linear(c) - amount)) }
+    // In the encoded sRGB values, as today's pixels show: the placeholder is 5 levels under Unsorted's card in light
+    // (255 → 250) and dark (29 → 24); in linear light a dark card went to black and a light one moved 2.
+    func shift(_ c: CGFloat) -> CGFloat { max(0, c - amount) }
     return NSColor(srgbRed: shift(rgb.redComponent), green: shift(rgb.greenComponent), blue: shift(rgb.blueComponent), alpha: rgb.alphaComponent)
   }
 }

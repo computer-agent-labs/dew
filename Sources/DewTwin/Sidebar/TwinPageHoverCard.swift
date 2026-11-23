@@ -233,8 +233,10 @@ final class TwinPageHoverCardBackground: NSView {
       glassView.cornerRadius = radius
       if let fillView = glassView.contentView {
         fillView.frame = glassView.bounds
-        fillView.layer?.backgroundColor = color.cgColor(in: appearance)
-        fillView.alphaValue = palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+        // The opacity in the colour, as today's `FrameGlass`.
+        let fillOpacity = palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+        fillView.layer?.backgroundColor = color.opacity(fillOpacity).cgColor(in: appearance)
+        fillView.alphaValue = 1
       }
       fill.removeFromSuperlayer()
       hairline.removeFromSuperlayer()

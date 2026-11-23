@@ -39,8 +39,16 @@ final class TwinMiniWindowRoot: NSView {
   /// over Chromium's error page and its "Your organization doesn't allow…", above "Still waiting…" and under the trouble
   /// card. Other errors keep Chromium's page, which retries by itself. A new card for each error (today's `.id(error)`).
   private var errorPage: (error: LoadError, view: TwinErrorPage)?
+  /// The page card's shadow, in a view of its own between the header and the page (`groundView`): a sublayer added to
+  /// this view's own layer went UNDER the glass's view (AppKit keeps its subviews' layers in their order, a raw sublayer
+  /// below them), where the glass's backdrop sampled the shadow and drew an opaque grey.
+  /// Today's `withElevation(.low)` is drawn over the glass, under the page.
   private let ground = TwinStillLayer()
-  private let outline = TwinStillShapeLayer()
+  private let groundView = TwinMiniWindowGround()
+  /// The page's faint outline (today's `PeekCardEdges(role: .outline)` over the page): a 1 pt border inside the PAGE's
+  /// rect in the card's corner radius, as that overlay's layer draws it (a stroke on the card's rect sat 1 px outside it,
+  /// over the glass).
+  private let outline = TwinStillLayer()
   private var tip: TwinMiniWindowTip?
   /// ⌘F: over the top of the page, as in a pane.
   private var findBar: TwinFindBar?
@@ -85,13 +93,14 @@ final class TwinMiniWindowRoot: NSView {
     ground.shadowColor = NSColor.black.cgColor
     ground.shadowOpacity = 0.1
     ground.shadowRadius = 4
-    ground.shadowOffset = CGSize(width: 0, height: 2)
-    layer?.addSublayer(ground)
+    groundView.layer?.addSublayer(ground)
+    ground.shadowOffset = TwinShadow.offset(down: 2, for: ground)
+    addSubview(groundView)
     addSubview(host)
     if let suggestions { addSubview(suggestions) }
-    outline.fillColor = nil
-    outline.lineWidth = 1
-    outline.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeColor": NSNull(), "hidden": NSNull()]
+    outline.borderWidth = 1
+    outline.cornerCurve = WindowCorners.layerCurve
+    outline.actions = ["bounds": NSNull(), "position": NSNull(), "borderColor": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull()]
     outline.zPosition = 5
     layer?.addSublayer(outline)
     addSubview(questionLayer)
@@ -274,16 +283,18 @@ final class TwinMiniWindowRoot: NSView {
       }
       addSubview(bar, positioned: .above, relativeTo: host)
       findBar = bar
-      bar.frame = CGRect(x: host.frame.minX, y: host.frame.minY - TwinFindBar.height, width: host.frame.width, height: TwinFindBar.height)
+      bar.frame = CGRect(x: host.frame.minX, y: host.frame.minY - bar.height, width: host.frame.width, height: bar.height)
       TwinLayerMotion.set(bar, frame: findFrame, animation: motion)
     } else if !shows, let bar = findBar {
       findBar = nil
-      TwinLayerMotion.set(bar, frame: findFrame.offsetBy(dx: 0, dy: -TwinFindBar.height), animation: motion)
+      TwinLayerMotion.set(bar, frame: findFrame.offsetBy(dx: 0, dy: -findFrame.height), animation: motion)
       DispatchQueue.main.asyncAfter(deadline: .now() + (motion == nil ? 0 : 0.25)) { [weak bar] in bar?.removeFromSuperview() }
     }
   }
 
-  private var findFrame: CGRect { CGRect(x: host.frame.minX, y: host.frame.minY, width: host.frame.width, height: TwinFindBar.height) }
+  private var findFrame: CGRect {
+    CGRect(x: host.frame.minX, y: host.frame.minY, width: host.frame.width, height: findBar?.height ?? TwinFindBar.height)
+  }
 
   /// What the page asks (open another app, JS dialogs, permissions, sign-in pop-ups…) shows here, where the page is; it
   /// covers the find bar too, not the header. A tap on the scrim answers no (or does what the main window's would).
@@ -426,13 +437,14 @@ final class TwinMiniWindowRoot: NSView {
     slowPage?.layer?.cornerRadius = max(0, radius - inset)
     errorPage?.view.frame = page
     errorPage?.view.layer?.cornerRadius = max(0, radius - inset)
+    groundView.frame = bounds
     ground.isHidden = fullscreen
     ground.frame = page
     ground.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: page.size), radius: max(0, radius - inset))
     outline.isHidden = fullscreen
-    outline.frame = bounds
-    outline.path = TwinShapes.continuous(card.insetBy(dx: 0.5, dy: 0.5), radius: max(0, radius - 0.5))
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.frame = page
+    outline.cornerRadius = radius
+    outline.borderColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     if let bar = findBar { TwinLayerMotion.set(bar, frame: findFrame, animation: nil) }
     // The toasts over the card, at its bottom centre.
     toasts.place(size: card.size, origin: card.origin)
@@ -457,6 +469,23 @@ final class TwinMiniWindowRoot: NSView {
       tip.frame = CGRect(x: bounds.width - 10 - size.width, y: headerHeight + 4, width: size.width, height: size.height)
     }
   }
+}
+
+/// The holder of a mini-window's card shadow (`TwinMiniWindowRoot.ground`): flipped as the root, so the shadow's layer
+/// lies in the root's coordinates; never takes a click.
+@MainActor
+final class TwinMiniWindowGround: NSView {
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func isAccessibilityElement() -> Bool { false }
 }
 
 /// `MiniWindowBackground`: the stand-in desktop under it where the test runs want one, then the frame's glass with the
@@ -522,15 +551,19 @@ final class TwinMiniWindowBackground: NSView {
     let appearance = effectiveAppearance
     standIn?.frame = bounds
     glass?.frame = bounds
+    // The fill's opacity in its colour, as today's `shape.fill(fill.opacity(a))`: a view faded by `alphaValue` rounds
+    // its premultiplied channels the other way at a half (blue 250 for today's 249 in light, 31 for 29 in dark).
+    let opacity: Double
     if #available(macOS 26, *), let view = glass as? TwinGlassView {
       view.cornerRadius = cornerRadius
       fill.frame = view.bounds
-      fill.alphaValue = Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
+      opacity = Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
     } else {
       fill.frame = bounds
-      fill.alphaValue = 0.6
+      opacity = 0.6
     }
-    fill.layer?.backgroundColor = NSColor.staticBackground.cgColor(in: appearance)
+    fill.alphaValue = 1
+    fill.layer?.backgroundColor = NSColor.staticBackground.opacity(opacity).cgColor(in: appearance)
   }
 }
 
@@ -658,6 +691,9 @@ final class TwinMiniWindowActions: NSView {
     addSubview(chevronSurface)
     for d in dividers {
       d.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+      // Over the card whatever order AppKit keeps its subviews' layers in (the hairline
+      // between ✓ and the pop-in didn't show; today's is there at rest).
+      d.zPosition = 1
       layer?.addSublayer(d)
     }
     done.action = { [weak self] in
@@ -906,7 +942,7 @@ final class TwinMiniWindowActions: NSView {
         if case .symbolOrEmoji = shown { box = 16 }
         if let drawn = TwinWorkspaceIcon.draw(shown, loaded: shownLoaded, color: nil, fontSize: 13, weight: .regular, box: box, imageCornerRadius: 3,
                                               maxGlyphWidth: nil, appearance: appearance, scale: scale) {
-          icon.contents = drawn.image
+          drawn.apply(to: icon)
           icon.contentsScale = scale
           iconSize = CGSize(width: box, height: box)
           var x: CGFloat = 6
@@ -981,21 +1017,17 @@ final class TwinMiniWindowTip: NSView {
     wantsLayer = true
     layer?.cornerRadius = 9
     layer?.cornerCurve = .continuous
-    layer?.shadowColor = NSColor.black.cgColor
-    layer?.shadowOpacity = 0.3
-    layer?.shadowRadius = 10
-    layer?.shadowOffset = CGSize(width: 0, height: -7)
     // `withElevation(.high)`'s faint wide shadow (9 % r80 4 down), outside the tip only, so it can't tint the accent.
     wide.actions = ["bounds": NSNull(), "position": NSNull()]
     wideShape.actions = ["bounds": NSNull(), "position": NSNull(), "shadowPath": NSNull()]
     wideShape.shadowColor = NSColor.black.cgColor
     wideShape.shadowOpacity = 0.09
     wideShape.shadowRadius = 80
-    wideShape.shadowOffset = CGSize(width: 0, height: 4)
     wide.addSublayer(wideShape)
     wideMask.fillRule = .evenOdd
     wide.mask = wideMask
     layer?.insertSublayer(wide, at: 0)
+    wideShape.shadowOffset = TwinShadow.offset(down: 4, for: wideShape)
     titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
     keysLabel.font = .systemFont(ofSize: 12)
     let shortcuts = app.commandSystem?.env.shortcuts
@@ -1067,6 +1099,19 @@ final class TwinMiniWindowTip: NSView {
     let appearance = effectiveAppearance
     let accent = self.accent
     layer?.backgroundColor = accent.cgColor(in: appearance)
+    // Unclipped, here, once it's in its window: a view that clips to its bounds (AppKit's default) masks its layer once it
+    // has a corner radius, and the mask cut both shadows away; and AppKit sets clipsToBounds back to true when the view
+    // is added, so the init's false never held.
+    clipsToBounds = false
+    // `withElevation(.high)`'s near shadow (30 % r10 7 down) on its own layer, set here, once it's in its window: AppKit
+    // resets a view's own layer shadow set before the view is added (measured:
+    // shadowOpacity 0 after addSubview), so the shadow set in init never showed.
+    layer?.shadowColor = NSColor.black.cgColor
+    layer?.shadowOpacity = 0.3
+    layer?.shadowRadius = 10
+    // 7 down the screen: +y is down where the layer's contents are flipped (TwinShadow.offset reads the same), which
+    // it can tell now it's in its view tree.
+    layer?.shadowOffset = CGSize(width: 0, height: layer?.contentsAreFlipped() == true ? 7 : -7)
     layoutWideShadow()
     let ink = NSColor.white.readable(on: accent)
     titleLabel.textColor = ink

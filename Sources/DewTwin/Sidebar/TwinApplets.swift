@@ -262,8 +262,8 @@ final class TwinApplets: NSView {
     private let app: AppState
     let tab: BrowserTab
     private let workspace: Workspace
-    private let chip = TwinStillShapeLayer()
-    private let tint = TwinStillShapeLayer()
+    private let chip = TwinStillLayer()
+    private let tint = TwinStillLayer()
     private let emboss = TwinEmboss()
     private let favicon: TwinFavicon
     private var hovered = false
@@ -293,7 +293,7 @@ final class TwinApplets: NSView {
       super.init(frame: .zero)
       wantsLayer = true
       layerUsesCoreImageFilters = true
-      for l in [chip, tint] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()] }
+      for l in [chip, tint] { l.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()] }
       layer?.addSublayer(emboss.shadow)
       layer?.addSublayer(chip)
       layer?.addSublayer(tint)
@@ -322,19 +322,16 @@ final class TwinApplets: NSView {
       let appearance = effectiveAppearance
       let dark = ColorMath.isDark(appearance)
       let radius = Metrics.tabRowCornerRadius
-      let path = TwinShapes.continuous(bounds, radius: radius)
-      chip.frame = bounds
-      chip.path = path
-      chip.fillColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
-      tint.frame = bounds
-      tint.path = path
+      TwinShapes.fill(chip, bounds, radius: radius)
+      chip.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
+      TwinShapes.fill(tint, bounds, radius: radius)
       let lit: CGFloat = look.active ? 0.28 : (hovered && !look.dragging ? 0.14 : 0)
       // `appletTint`: the accent in Magic, else Main's colour (the accent). Eased on `value: hovered || active` (and the
       // drag's own change, as before); a theme switch or a new accent gives the new colour at once, as today's.
       let now = (lit: hovered || look.active, dragging: look.dragging)
       let eases = shownLit.map { $0.lit != now.lit || $0.dragging != now.dragging } ?? false
       shownLit = now
-      TwinLayerMotion.replace(tint, "fillColor", to: look.accent.opacity(lit).cgColor(in: appearance),
+      TwinLayerMotion.replace(tint, "backgroundColor", to: look.accent.opacity(lit).cgColor(in: appearance),
                               animation: eases ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
       emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true)
       favicon.frame = CGRect(x: (bounds.width - 18) / 2, y: (bounds.height - 18) / 2, width: 18, height: 18)
@@ -438,7 +435,13 @@ final class TwinApplets: NSView {
 
     override func layout() {
       super.layout()
-      outline.frame = bounds
+      outline.bounds = bounds
+      outline.position = CGPoint(x: bounds.midX, y: bounds.midY)
+      // The bouncy button's rest `.scaleEffect(0.9999)`, which SwiftUI puts on the outline's own layer about the label's
+      // centre (the whole box): Core Animation's filtering of it moves the dashes' edges by a level.
+      // Not while held (the press is the view's then).
+      let k = TwinRestScaledWords.enabled && !press.isPressed ? TwinRestScaledWords.restScale : 1
+      outline.setAffineTransform(CGAffineTransform(scaleX: k, y: k))
       outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: Metrics.tabRowCornerRadius - 0.5)
       outline.strokeColor = NSColor.labelColor.opacity(hovered ? 0.32 : 0.2).cgColor(in: effectiveAppearance)
       outline.lineDashPattern = hovered ? nil : [3, 3]
@@ -507,8 +510,7 @@ final class TwinApplets: NSView {
       super.layout()
       if let image = TwinSymbols.image("plus", pointSize: 13, color: NSColor.labelColor.opacity(hovered ? 0.5 : 0.28),
                                        appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
-        plus.contents = image.image
-        plus.contentsScale = image.scale
+        image.apply(to: plus)
         plus.bounds = CGRect(origin: .zero, size: image.size)
         plus.position = CGPoint(x: bounds.midX, y: bounds.midY)
       }
@@ -524,10 +526,15 @@ final class TwinApplets: NSView {
     private let first = TwinLabel(labelWithString: "Add applets")
     private let second = TwinLabel(labelWithString: "")
     private let plus = TwinStillLayer()
+    /// `DEW_TWIN_RENDER=public`: the two lines drawn as SwiftUI draws them in the button at rest
+    /// (`TwinRestScaledWords`), the labels kept for their sizes and the box's name but not drawn.
+    private let restWords = TwinRestScaledWords.enabled ? [TwinRestScaledWords(), TwinRestScaledWords()] : []
 
     override init(frame: NSRect) {
       super.init(frame: frame)
       press = TwinPress(scale: 0.98)
+      for words in restWords { layer?.addSublayer(words.layer) }
+      if !restWords.isEmpty { first.alphaValue = 0; second.alphaValue = 0 }
       first.font = .systemFont(ofSize: 13)
       second.font = .systemFont(ofSize: 11)
       // Today's `Button` reads the lines it shows as its name ("Add applets, or drag a page here to pin it"): no texts of
@@ -557,7 +564,7 @@ final class TwinApplets: NSView {
       second.textColor = ink
       let plusImage = TwinSymbols.image("plus", pointSize: 12, color: ink, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
       let plusSize = plusImage?.size ?? .zero
-      plus.contents = plusImage?.image
+      TwinSymbols.clear(plus); plus.contents = plusImage?.image
       plus.contentsScale = plusImage?.scale ?? 2
       let fs = first.intrinsicContentSize
       let addWidth = fs.width - 4 + 6 + plusSize.width
@@ -573,20 +580,42 @@ final class TwinApplets: NSView {
       let lineGap: CGFloat = 1
       let ss = second.intrinsicContentSize
       let block = (showsAdd ? fs.height : plusSize.height) + (secondText != nil ? lineGap + ss.height : 0)
+      // Every piece's origin on whole pixels, as SwiftUI places views (the ＋ sat a pixel high, the second line
+      // a pixel left).
+      let scale = window?.backingScaleFactor ?? 2
       var y = (bounds.height - block) / 2
       if showsAdd {
         let x = (bounds.width - addWidth) / 2
         first.frame = CGRect(x: x - 2, y: y, width: fs.width, height: fs.height)
-        plus.bounds = CGRect(origin: .zero, size: plusSize)
-        plus.position = CGPoint(x: x + fs.width - 4 + 6 + plusSize.width / 2, y: y + fs.height / 2)
+        plus.frame = TwinPixel.centred(plusSize, on: CGPoint(x: x + fs.width - 4 + 6 + plusSize.width / 2, y: y + fs.height / 2), scale: scale)
         y += fs.height + lineGap
       } else {
-        plus.bounds = CGRect(origin: .zero, size: plusSize)
-        plus.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        plus.frame = TwinPixel.centred(plusSize, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
       }
       if secondText != nil {
-        second.frame = CGRect(x: (bounds.width - ss.width) / 2, y: y, width: ss.width, height: ss.height)
+        let x = TwinPixel.round((bounds.width - (ss.width - 4)) / 2, scale: scale)
+        second.frame = CGRect(x: x - 2, y: y, width: ss.width, height: ss.height)
       }
+      if restWords.count == 2 {
+        // The words' own frames are the labels' minus their 2 pt padding; the button's label is the whole box.
+        let centre = CGPoint(x: bounds.midX, y: bounds.midY)
+        for (words, (label, size)) in zip(restWords, [(first, CGFloat(13)), (second, CGFloat(11))]) {
+          words.layer.isHidden = label.isHidden
+          guard !label.isHidden else { continue }
+          words.update(label.stringValue, size: size, color: ink, frame: label.frame.insetBy(dx: 2, dy: 0), centre: centre,
+                       appearance: effectiveAppearance, scale: scale)
+        }
+      }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsLayout = true
+    }
+
+    override func viewDidChangeBackingProperties() {
+      super.viewDidChangeBackingProperties()
+      needsLayout = true
     }
   }
 }

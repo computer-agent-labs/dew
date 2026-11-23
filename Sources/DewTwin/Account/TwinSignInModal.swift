@@ -331,6 +331,8 @@ final class TwinSignInModal: TwinG3Modal {
     rows.append(fieldRow(email, 16))
     let go = TwinSignInModalButton(app: app, role: .mainAction, title: "Continue with email") { [weak self] in self?.continueWithEmail() }
     go.tag("signin.continueEmail")
+    // `.disabled(working || !isValidEmail(email))` from the start: an empty field's button is greyed before any typing.
+    go.isEnabledButton = !working && DewAccount.isValidEmail(email.value.trimmingCharacters(in: .whitespaces))
     continueButton = go
     rows.append(row(go, 8, full: true))
     for piece in status(account) { rows.append(row(piece, 16)) }
@@ -643,22 +645,44 @@ final class TwinSignInModal: TwinG3Modal {
     return h
   }
 
-  override var fittingSize: NSSize { NSSize(width: Self.width, height: ceil(contentHeight() + 2 * Self.padding)) }
+  /// The room under the card's top in its window (`CommandModalLayer`'s `.padding(.top, …)` leaves the window's height
+  /// less that to the card), nil for none. A taller card has its wrapping texts on one line, cut with an ellipsis, as
+  /// SwiftUI's VStack compresses a `Text` it can't give its height (the welcome card in a 680 pt window: today's
+  /// "Sync your workspaces and pages across your Macs, …" on one line; the twin's two lines put every row under
+  /// them 14 px lower).
+  var maxHeight: CGFloat? { didSet { if maxHeight != oldValue { needsLayout = true } } }
+
+  private func fitTexts() {
+    let texts = rows.compactMap { $0.view as? TwinSignInModalText }
+    for text in texts { text.compressed = false }
+    guard let maxHeight, contentHeight() + 2 * Self.padding > maxHeight else { return }
+    for text in texts { text.compressed = true }
+  }
+
+  override var fittingSize: NSSize {
+    fitTexts()
+    return NSSize(width: Self.width, height: ceil(contentHeight() + 2 * Self.padding))
+  }
 
   override func layout() {
     super.layout()
+    fitTexts()
     glass.frame = bounds.insetBy(dx: 1, dy: 1)
     outline.frame = bounds
     outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: effectiveAppearance)
     container?.frame = bounds
     var y = Self.padding
+    let scale = window?.backingScaleFactor ?? 2
     for (k, r) in rows.enumerated() {
       if k > 0 { y += r.spacing }
       let s = r.size(columnWidth)
       let w = r.full ? columnWidth : min(columnWidth, s.width)
       let x = Self.padding + (r.full ? 0 : ((columnWidth - w) / 2).rounded())
-      r.view.frame = CGRect(x: x, y: y, width: w, height: s.height)
+      // Each row on a whole pixel, a half going down, as SwiftUI places a VStack's children (the stack's running total
+      // kept exact): the 40 pt symbol's fractional height left every row under it off the grid, and the button and the
+      // links drew a pixel lower than today's (check email, wrong code).
+      r.view.frame = CGRect(x: x, y: TwinPixel.round(y, scale: scale), width: w, height: s.height)
       y += s.height
     }
   }
@@ -700,9 +724,32 @@ private final class TwinSignInModalText: NSView, TwinSignInModalPiece {
 
   private let label: NSTextField
   private let mode: Mode
+  private let text: NSAttributedString
+
+  /// On one line, cut with an ellipsis (`TwinSignInModal.maxHeight`): a wrapping text's only.
+  var compressed = false {
+    didSet {
+      guard compressed != oldValue, mode != .line else { return }
+      // The break mode in the string's paragraph style: set on the label, an attributed string drops it.
+      let string = NSMutableAttributedString(attributedString: text)
+      string.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: string.length)) { value, range, _ in
+        let style = ((value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+        style.lineBreakMode = compressed ? .byTruncatingTail : .byWordWrapping
+        // Cut at the text's own spacing, as SwiftUI's `Text` cuts it (no `.allowsTightening`). Left unset, the cell still
+        // tightened the line to fit: a line it should cut drew squeezed in whole (macOS 26.6.2).
+        style.tighteningFactorForTruncation = 0
+        string.addAttribute(.paragraphStyle, value: style, range: range)
+      }
+      label.maximumNumberOfLines = compressed ? 1 : 0
+      label.lineBreakMode = compressed ? .byTruncatingTail : .byWordWrapping
+      label.attributedStringValue = string
+      needsLayout = true
+    }
+  }
 
   init(_ text: NSAttributedString, mode: Mode) {
     self.mode = mode
+    self.text = text
     label = mode == .line ? TwinLabel(labelWithString: "") : TwinWrapLabel(wrappingLabelWithString: "")
     super.init(frame: .zero)
     label.isSelectable = false
@@ -742,10 +789,16 @@ private final class TwinSignInModalText: NSView, TwinSignInModalPiece {
     switch mode {
     case .line:
       let s = label.intrinsicContentSize
-      return CGSize(width: min(width, s.width - 4), height: ceil(s.height))
+      // SwiftUI's `Text` takes the font's whole line, rounded up; the cell rounds it down (title2 semibold: 20.02 pt, 21 in
+      // today's, 20 in the cell's, which put every row under the welcome card's title a pixel high).
+      let font = (text.length > 0 ? text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : nil) ?? label.font ?? .systemFont(ofSize: 13)
+      return CGSize(width: min(width, s.width - 4), height: max(ceil(s.height), ceil(font.ascender - font.descender + font.leading)))
     case .centred:
       label.preferredMaxLayoutWidth = width
       return CGSize(width: width, height: ceil(label.intrinsicContentSize.height))
+    case .block where compressed:
+      label.preferredMaxLayoutWidth = width
+      return CGSize(width: min(width, ceil(label.attributedStringValue.size().width) + 1), height: ceil(label.intrinsicContentSize.height))
     case .block:
       let w = min(width, ceil(label.attributedStringValue.size().width) + 1)
       label.preferredMaxLayoutWidth = w
@@ -758,6 +811,15 @@ private final class TwinSignInModalText: NSView, TwinSignInModalPiece {
     if mode != .line { label.preferredMaxLayoutWidth = bounds.width }
     // The cell draws its text 2 pt in; SwiftUI's Text doesn't.
     label.frame = CGRect(x: -2, y: 0, width: bounds.width + 4, height: bounds.height)
+    // Cut to one line, the cell lays its text out 4 pt in on each side, not 2: framed 4 pt wider still, so it cuts at the
+    // column's width as SwiftUI does (at 372 pt, a frame only 4 pt wider cut one letter sooner).
+    if compressed { label.frame = CGRect(x: -4, y: 0, width: bounds.width + 8, height: bounds.height) }
+    // Centred lines: framed as SwiftUI frames the `Text` (as wide as its widest line, centred, on the pixel grid), else
+    // every line sat half a pixel left of today's whenever that width counts up to an odd number.
+    if mode == .centred, !compressed {
+      label.frame = TwinPromptCard.centredTextFrame(label.attributedStringValue, column: bounds.width, centre: bounds.width / 2, y: 0,
+                                                    height: bounds.height)
+    }
   }
 }
 
@@ -1061,9 +1123,12 @@ private final class TwinSignInModalButton: NSView, TwinSignInModalPiece {
     shownPressed = pressed
     let fillMotion: Animation? = hoverChanged ? .interactiveSpring()
       : pressChanged ? (pressed ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)) : nil
-    TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: appearance), animation: AnimationPolicy.app(fillMotion))
+    // `StandardButtonStyle.disabledOpacity` as SwiftUI's `.opacity` draws it: on the fill and on the title each (not the
+    // button as one group: the cream title then stayed whiter than today's, which shows the orange through it).
+    let dim: CGFloat = isEnabledButton ? 1 : 0.5
+    TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.opacity(dim).cgColor(in: appearance), animation: AnimationPolicy.app(fillMotion))
     let ink = hovered ? c.hoveredInk : c.ink
-    label.textColor = ink
+    label.textColor = ink.opacity(dim)
     let ls = label.intrinsicContentSize
     let g = glyphImage(ink)
     let glyphWidth = g.map { $0.size.width + Self.gap } ?? 0
@@ -1076,8 +1141,7 @@ private final class TwinSignInModalButton: NSView, TwinSignInModalPiece {
       x += glyphWidth
     }
     label.frame = CGRect(x: x - 2, y: (bounds.height - ls.height) / 2, width: textWidth + 4, height: ls.height)
-    // `StandardButtonStyle.disabledOpacity`.
-    alphaValue = isEnabledButton ? 1 : 0.5
+    glyph.opacity = Float(dim)
   }
 
   override func viewDidChangeEffectiveAppearance() {

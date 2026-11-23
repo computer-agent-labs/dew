@@ -8,8 +8,7 @@ import QuartzCore
 //
 // How it's drawn: the window is a tree of Core Animation layers in the window's own points, scaled as a whole (SwiftUI's
 // `scaleEffect`), so the intro's 60/120 Hz reveal only sets layer opacity, transforms and filters. Apple's glass can't sit
-// inside a scaled layer tree, so each glass shape (Lazy Search, the toast, macOS's prompt; the new page's search bar, drawn,
-// goes the same way) is a view of its own in the stack at its scaled place, with what it shows drawn above its fill. A spec change is diffed by
+// inside a scaled layer tree, so each glass shape (Lazy Search, the toast, macOS's prompt) is a view of its own in the stack at its scaled place, with what it shows drawn above its fill. A spec change is diffed by
 // identity (SwiftUI's: each part by its place), so what changes moves, recolours, fades in or out on the change's animation
 // (`TwinMotion.current`), as today's does.
 
@@ -297,15 +296,15 @@ enum TwinPreviewShadow {
 /// row (the app's own stoplights, the sidebar toggle, clean-up, Lazy Search), the workspaces (38 pt tiles 44 apart, the
 /// current one lit, then "+"), the applets (two rows of three, `AppletGrid`; an empty place a carved well, or a "+"
 /// waiting for a pick), the workspace's title and pages (folders among them, on their carved cards), the page card (its
-/// top bar and the site's picture, or Dew's new page with its search bar), then what a step marks on it: Lazy
-/// Search over the page, a glass toast ("Imported from Arc"), the rings and their badges, macOS's default-browser prompt;
+/// top bar and the site's picture, or Dew's new page, nothing on it), then what a step marks on it: Lazy
+/// Search over the window, a glass toast ("Imported from Arc"), the rings and their badges, macOS's default-browser prompt;
 /// while the real prompt is up, the window blurred under the note to answer it.
 ///
 /// Drawn from its top left at `scale` (SwiftUI's `scaleEffect(scale, anchor: .topLeading)`); its frame is the owner's
 /// (the setup's look tiles clip it). Light or dark as its appearance (`effectiveAppearance`: set `appearance` to draw it
 /// in one). Each part comes in with the intro's reveal (`reveal`, `IntroPart`).
 ///
-/// Not built yet: the intro's `.page` reveal doesn't move the new page's search bar or veil (the sign-in's page is always
+/// Not built yet: the intro's `.page` reveal doesn't move the new page's veil (the sign-in's page is always
 /// the picture, so the intro never shows them).
 @MainActor
 final class TwinPreviewWindow: NSView {
@@ -346,7 +345,6 @@ final class TwinPreviewWindow: NSView {
   // The stack, bottom to top, in `stage` (what blurs while macOS asks); the asking note over it.
   private let stage = TwinPreviewFlipped()
   private let base = TwinPreviewCanvas()
-  private var bar: TwinPreviewGlassPane?
   private let veil = TwinPreviewCanvas()
   private var lazySearch: TwinPreviewLazySearch?
   private var toast: TwinPreviewGlassPane?
@@ -863,10 +861,27 @@ final class TwinPreviewWindow: NSView {
         picture.minificationFilter = .trilinear
       }
     case .newPage:
-      let backdrop = d.layers.layer("page.new", in: card, frame: area) { TwinStillGradientLayer() }
       // Personal: the Custom theme's backdrop in place of the day's.
-      TwinPreviewNewPage.paint(backdrop, look: spec.customTheme?.newPageLook(dark: t.dark) ?? NewPageBackdrop.pick(on: Date()).look(dark: t.dark),
-                               size: area.size)
+      let look = spec.customTheme?.newPageLook(dark: t.dark) ?? NewPageBackdrop.pick(on: Date()).look(dark: t.dark)
+      // Today's `NewPageBackdropView` in the page's frame, clipped (no safe-area reach): its Canvas bytes, drawn as the New
+      // Page draws them on the chosen route (`DEW_TWIN_RENDER`), in the preview's own frame and at the preview's pixel
+      // scale. `public` (the default): the twin's Metal shader (`TwinGradientMetal`), never opaque, pinned top-left,
+      // as `TwinNewPage` (the default no longer reaches RenderBox, and this fell back to Core Animation's
+      // gradient, about 64k px a setup capture). `renderbox`: RenderBox itself. `cg`: Core Animation's gradient.
+      let fill = TwinNewPage.fill(look, in: area.size)
+      if TwinGradientPath.chosen == .public {
+        let backdrop = d.layers.layer("page.new", in: card, frame: area) { TwinPreviewPublicGradient.make() }
+        backdrop.show(fill, size: area.size, scale: d.ink)
+        break
+      }
+      let backdrop = d.layers.layer("page.new", in: card, frame: area) { TwinSwiftUIGradient.layer() ?? TwinStillGradientLayer() }
+      if let gradient = backdrop as? CAGradientLayer {
+        TwinPreviewNewPage.paint(gradient, look: look, size: area.size)
+      } else {
+        backdrop.masksToBounds = true
+        if backdrop.contentsScale != d.ink { backdrop.contentsScale = d.ink; backdrop.setNeedsDisplay() }
+        TwinSwiftUIGradient.set(fill, on: backdrop)
+      }
     case .adDemo:
       drawAdDemo(area: area, in: card, t: t, d: d)
     }
@@ -963,7 +978,7 @@ final class TwinPreviewWindow: NSView {
     }
   }
 
-  /// Light only: the new page quieter (its search bar too), so the step's ring reads first.
+  /// Light only: the new page quieter, so the step's ring reads first.
   private func pageVeil(_ d: TwinPreviewDraw, _ t: TwinPreviewTheme) {
     guard case .newPage = spec.page, spec.pageVeil > 0, !t.dark else { return }
     let clip = d.group("veil", in: veil.content, frame: Self.pageFrame)
@@ -1003,11 +1018,7 @@ final class TwinPreviewWindow: NSView {
 
   // MARK: The glass parts
 
-  private func scaled(_ rect: CGRect) -> CGRect {
-    CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale)
-  }
-
-  /// The new page's search bar, Lazy Search, the toast, macOS's prompt and the note while it asks: each a view at its scaled place, made, moved,
+  /// Lazy Search, the toast, macOS's prompt and the note while it asks: each a view at its scaled place, made, moved,
   /// or faded out and dropped as the spec says.
   private func placePanes(_ animation: Animation?) {
     let appearance = effectiveAppearance
@@ -1015,37 +1026,14 @@ final class TwinPreviewWindow: NSView {
     let t = TwinPreviewTheme(dark: dark)
     let motion = AnimationPolicy.app(animation)
 
-    // Dew's new page: the search bar in the middle of the page under its top bar. Drawn, not Liquid Glass: the glass
-    // followed a switch between light and dark on its own clock, 0.23–0.35 s after the rest of the preview
-    // (2026-11-12); at rest the glass under the old fill read as the fill's colour, opaque, with a soft shadow (black 30 %
-    // dark / 10 % light, r10, 3 down). This is that.
-    if case .newPage = spec.page {
-      let pane = bar ?? insert(TwinPreviewGlassPane(glass: false), above: base, animation: motion)
-      bar = pane
-      let rect = CGRect(x: Self.pageFrame.minX + (Self.pageFrame.width - 440) / 2, y: Self.pageFrame.minY + 40 + (Self.pageFrame.height - 40 - 60) / 2,
-                        width: 440, height: 60)
-      pane.style(cornerRadius: 18, fill: dark ? TwinPreviewTheme.ink : TwinPreviewTheme.paper,
-                 shadow: TwinPreviewGlassPane.Shadow(opacity: dark ? 0.3 : 0.1, radius: 10, y: 3))
-      pane.place(rect, scale: scale, animation: motion)
-      pane.draw(ink: inkScale, appearance: appearance) { content, ink in
-        guard let glyph = TwinPreviewInk.symbol("magnifyingglass", pointSize: 20, color: t.muted, appearance: appearance, scale: ink) else { return }
-        content.addSublayer(glyph.layer(origin: CGPoint(x: 22, y: 30 - glyph.size.height / 2)))
-        let x = 22 + glyph.size.width + 12
-        if let text = TwinPreviewInk.text("Search or ask a question…", font: .systemFont(ofSize: 20), color: t.muted, maxWidth: 440 - 22 - x,
-                                          appearance: appearance, scale: ink) {
-          content.addSublayer(text.layer(origin: CGPoint(x: x, y: 30 - text.size.height / 2)))
-        }
-      }
-    } else if let pane = bar {
-      remove(pane, animation: motion)
-      bar = nil
-    }
-
-    // Lazy Search over the page, the page's colour on its selected row.
+    // Dew's new page has nothing on it, as in the app (a search box drawn in its middle doesn't exist
+    // there, and confused): no search bar.
+    // Lazy Search over the whole window, sidebar and the step's marks too, where the app opens it
+    // (`SetupPreviewSpec.lazySearchFrame`); the page's colour on its selected row.
     if case .lazySearch(let search) = spec.overlay {
-      let view = lazySearch ?? insert(TwinPreviewLazySearch(app: app), above: veil, animation: motion)
+      let view = lazySearch ?? insert(TwinPreviewLazySearch(app: app), above: marks, animation: motion)
       lazySearch = view
-      view.frame = scaled(Self.pageFrame)
+      view.frame = bounds
       view.update(search: search, theme: t, selection: accent(t), scale: scale, ink: inkScale, animation: motion)
     } else if let view = lazySearch {
       remove(view, animation: motion)
@@ -1447,7 +1435,7 @@ enum TwinPreviewWorkspaceIcon {
 
 /// Dew's new page in the preview (SignInAppPreview.swift's `PreviewNewPage`): today's gradient (the new page's own,
 /// `NewPageBackdrop.pick(on:)` in the preview's appearance, drawn as `NewPageBackdropView`: 33 samples so it mixes in sRGB
-/// like CSS), with the search bar over it (`TwinPreviewWindow`'s pane, drawn). It never touches the palette (the real
+/// like CSS), nothing over it. It never touches the palette (the real
 /// new page, `TwinNewPage`, gives it its wallpaper's colours).
 @MainActor
 enum TwinPreviewNewPage {
@@ -1472,6 +1460,40 @@ enum TwinPreviewNewPage {
       gradient.startPoint = center
       gradient.endPoint = CGPoint(x: center.x + radii.width, y: center.y + radii.height)
     }
+  }
+}
+
+/// The preview's New Page backdrop on the public route: `TwinNewPage`'s public picture (the twin's Metal shader doing
+/// RenderBox's arithmetic, `TwinGradientMetal`; the CPU only for a shape it doesn't port) for the page's frame at the
+/// preview's pixel scale. Like SwiftUI's drawing layer it's never opaque and its picture is pinned top-left; it's drawn
+/// again only when the fill, the size or the scale changes (each step of the setup builds the picture again).
+@MainActor
+final class TwinPreviewPublicGradient: TwinStillLayer {
+  private var drawn: (fill: TwinSwiftUIGradient.Fill, pixels: Int, height: Int, scale: CGFloat)?
+
+  static func make() -> TwinPreviewPublicGradient {
+    TwinGradientMetal.warmUp()
+    let layer = TwinPreviewPublicGradient()
+    layer.isOpaque = false
+    layer.contentsGravity = .topLeft
+    layer.masksToBounds = true
+    return layer
+  }
+
+  func show(_ fill: TwinSwiftUIGradient.Fill, size: CGSize, scale: CGFloat) {
+    guard size.width > 0, size.height > 0 else { return }
+    let pixels = (width: Int((size.width * scale).rounded(.up)), height: Int((size.height * scale).rounded(.up)))
+    if let drawn, drawn.fill == fill, drawn.pixels == pixels.width, drawn.height == pixels.height, drawn.scale == scale { return }
+    TwinGradientPath.draw(pixels) {
+      if let out = TwinGradientMetal.render(fill, pixels: pixels, scale: scale) {
+        contents = out.surface
+        return "metal"
+      }
+      contents = TwinPublicGradient.image(fill, pixels: pixels, scale: scale)
+      return "cpu"
+    }
+    contentsScale = scale
+    drawn = (fill, pixels.width, pixels.height, scale)
   }
 }
 
@@ -1572,7 +1594,7 @@ final class TwinPreviewGlassPane: NSView {
   private var paneShadow: Shadow?
   private var scale: CGFloat = 1
 
-  /// `glass: false`: the fill alone, drawn (the new page's search bar).
+  /// `glass: false`: the fill alone, drawn (the Dock's name label).
   init(glass: Bool = true) {
     super.init(frame: .zero)
     wantsLayer = true

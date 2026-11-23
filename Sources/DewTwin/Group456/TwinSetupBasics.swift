@@ -248,8 +248,12 @@ final class TwinSetupKeycap: TwinSetupDecor {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
+    // The fill: the layer's own background in Core Animation's continuous corner (TwinShapes.fill); the outline stays on
+    // the path.
+    TwinShapes.fill(fill, bounds, radius: 4.5)
     fill.path = TwinShapes.continuous(bounds, radius: 4.5)
-    fill.fillColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+    fill.fillColor = nil
+    fill.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
     fill.strokeColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
     fill.lineWidth = 0.5
     label.textColor = NSColor.labelColor.opacity(0.8)
@@ -635,7 +639,7 @@ final class TwinSetupGlassMenu: NSView {
     let height: CGFloat
     var lit = false { didSet { if lit != oldValue { applyLit() } } }
     var onHover: (() -> Void)?
-    private let fill = TwinSetupLayers.quiet(CAShapeLayer())
+    private let fill = TwinSetupLayers.quiet(CALayer())
     private let iconLayer = TwinSetupLayers.quiet(TwinStillLayer())
     private let iconSpec: IconSpec?
     private let logo: Bool
@@ -689,19 +693,19 @@ final class TwinSetupGlassMenu: NSView {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      fill.path = TwinShapes.continuous(bounds, radius: Metrics.tabRowCornerRadius - 2)
-      fill.fillColor = NSColor.labelColor.opacity(lit ? 0.08 : 0).cgColor(in: appearance)
+      TwinShapes.fill(fill, bounds, radius: Metrics.tabRowCornerRadius - 2)
+      fill.backgroundColor = NSColor.labelColor.opacity(lit ? 0.08 : 0).cgColor(in: appearance)
       let box = CGRect(x: 9, y: (bounds.height - 18) / 2, width: 18, height: 18)
       iconLayer.frame = box
       let scale = window?.backingScaleFactor ?? 2
       if logo {
-        iconLayer.contents = TwinSetupLogo.image()
+        TwinSymbols.clear(iconLayer); iconLayer.contents = TwinSetupLogo.image()
       } else if let iconSpec, let drawn = TwinIconGlyph.draw(iconSpec, .init(color: nil, fontSize: 14, size: 18, height: 18), cache: nil,
                                                              offline: false, appearance: appearance, scale: scale) {
-        iconLayer.contents = drawn.image
+        drawn.apply(to: iconLayer)
         iconLayer.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
       } else {
-        iconLayer.contents = nil
+        TwinSymbols.clear(iconLayer); iconLayer.contents = nil
       }
       let x = box.maxX + 10
       var trailing = bounds.width - 9

@@ -106,8 +106,11 @@ final class TwinPermissionGuideView: NSView {
   let guide: PermissionGuide
   /// What moves as it docks (the panel's content view stays the panel's size).
   private let strip = TwinGuideFlipped()
-  private let fill = TwinStillShapeLayer()
-  private let edge = TwinStillShapeLayer()
+  /// The edge (`strokeBorder`, over the content as the overlay is) in a layer cut to the shape (`clipShape`), both with Core
+  /// Animation's continuous corner, as SwiftUI puts them on screen.
+  private let fill = TwinStillLayer()
+  private let edgeClip = TwinStillLayer()
+  private let edge = TwinStillLayer()
   private let back = TwinGuideBackButton()
   private var backTip: TwinToolTip?
   private var items: [TwinGuidePiece] = []
@@ -148,18 +151,28 @@ final class TwinPermissionGuideView: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     strip.wantsLayer = true
-    strip.layer?.masksToBounds = true
-    strip.layer?.cornerRadius = 16
-    strip.layer?.cornerCurve = .continuous
     strip.layer?.opacity = 0
-    for l in [fill, edge] {
-      l.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull()]
+    // SwiftUI's layers for `RoundedRectangle(cornerRadius: 16, style: .continuous)`'s fill, `strokeBorder` and
+    // `clipShape` (a dump of today's strip): the fill is a layer's background with Core Animation's continuous corner;
+    // the edge is a second such layer's 1 pt border, inside a third that clips to the same corner; the content isn't
+    // clipped. Built the same way, the strip's shell is byte-identical to today's (light: 0 px of 503 × 52).
+    // The edge on the strip layer itself (5f19bdffc) left 174 px at the corners a few levels apart: the border not
+    // clipped a second time. The twin's path (`TwinShapes.continuous`) was up to 73 levels off. The fill is a layer of
+    // its own under the content, not the strip view's: a view's layer with a corner is clipped to it (AppKit sets
+    // masksToBounds), which cut the edge a third time (an in-app dump of both apps: today's fill layer doesn't clip).
+    fill.actions = ["backgroundColor": NSNull()]
+    fill.zPosition = -1
+    strip.layer?.insertSublayer(fill, at: 0)
+    for layer in [fill, edgeClip, edge] {
+      layer.cornerRadius = 16
+      layer.cornerCurve = .continuous
     }
-    edge.fillColor = nil
-    edge.lineWidth = 1
-    edge.zPosition = 20
-    strip.layer?.addSublayer(fill)
-    strip.layer?.addSublayer(edge)
+    edgeClip.masksToBounds = true
+    edge.borderWidth = 1
+    edgeClip.addSublayer(edge)
+    // Over the content's layers (a raw sublayer can end up under the subviews').
+    edgeClip.zPosition = 1
+    strip.layer?.addSublayer(edgeClip)
     addSubview(strip)
     back.action = { [weak guide] in guide?.backToDew() }
     back.setAccessibilityLabel("Back to \(Self.appName)")
@@ -432,12 +445,11 @@ final class TwinPermissionGuideView: NSView {
     let shape = CGRect(origin: .zero, size: size)
     strip.frame = shape
     fill.frame = shape
-    fill.path = TwinShapes.continuous(shape, radius: 16)
-    fill.fillColor = NSColor.windowBackgroundColor.cgColor(in: appearance)
-    edge.frame = shape
-    // `strokeBorder`: inside the shape.
-    edge.path = TwinShapes.continuous(shape.insetBy(dx: 0.5, dy: 0.5), radius: 15.5)
-    edge.strokeColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
+    fill.backgroundColor = NSColor.windowBackgroundColor.cgColor(in: appearance)
+    // `strokeBorder`: inside the shape (a layer's border is drawn inside its bounds), over the content, as the overlay is.
+    edgeClip.frame = shape
+    edge.frame = edgeClip.bounds
+    edge.borderColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
     // `HStack(alignment: .dewRowMiddle, spacing: 10)`, 14 pt in, 12 above and below: the ‹ on Dew's row's middle, else
     // on the column's (the row's middle is inside the column, so the ‹ never reaches past it).
     let inner = max(showsBack ? 28 : 0, contentHeight)
@@ -472,6 +484,20 @@ private extension SystemPermission {
     case .screenRecording: return "Screen Recording"
     default: return paneName
     }
+  }
+}
+
+/// Where the strip's ‹, arrow and check glyphs go: SwiftUI centres a symbol's image in its frame and rounds the offset to a
+/// pixel, a half going down and right (`TwinPixel.round`). `chevron.left` at 12 pt is 13 pt tall, so centred in the ‹'s
+/// 28 pt circle its frame sat on a half point and the glyph's edges came out a half pixel high at 1x: its anti-aliasing
+/// mirrored top to bottom, which read as the ‹ drawn upside down (a dump of today's ‹ has its
+/// shape at y 9.48 in the circle; the twin's ink sat 0.44 px higher in the captures). The strip's pieces sit on whole points.
+@MainActor
+enum TwinGuideGlyph {
+  static func centred(_ size: CGSize, in bounds: CGRect, scale: CGFloat) -> CGRect {
+    CGRect(x: bounds.minX + TwinPixel.round((bounds.width - size.width) / 2, scale: scale),
+           y: bounds.minY + TwinPixel.round((bounds.height - size.height) / 2, scale: scale),
+           width: size.width, height: size.height)
   }
 }
 
@@ -834,7 +860,7 @@ final class TwinGuideActionButton: NSView {
     caps.frame.origin = CGPoint(x: capsX, y: (bounds.height - TwinActionKeyCaps.height) / 2)
     if let symbol, let g = TwinIconGlyph.draw(.symbol(symbol), .init(color: c.ink, fontSize: 12, size: 15, height: 15), cache: nil, offline: true,
                                                appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-      glyph.contents = g.image
+      g.apply(to: glyph)
       glyph.contentsScale = window?.backingScaleFactor ?? 2
       glyph.frame = g.frame.offsetBy(dx: x + 2.5, dy: (bounds.height - 15) / 2)
     }
@@ -914,13 +940,23 @@ final class TwinGuideBackButton: NSView {
     circle.frame = bounds
     circle.path = CGPath(ellipseIn: bounds, transform: nil)
     circle.fillColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+    let scale = window?.backingScaleFactor ?? 2
     if let image = TwinSymbols.image("chevron.left", pointSize: 12, weight: .semibold, color: .secondaryLabelColor,
-                                     appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
-      glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
-                           width: image.size.width, height: image.size.height)
+                                     appearance: appearance, scale: scale) {
+      image.apply(to: glyph)
+      glyph.frame = TwinGuideGlyph.centred(image.size, in: bounds, scale: scale)
     }
+  }
+
+  /// In a window (its scale known), laid out again: the glyph's pixel.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    needsLayout = true
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsLayout = true
   }
 
   /// The circle takes the click (`.contentShape(Circle())`).
@@ -984,6 +1020,8 @@ final class TwinNudgingArrow: NSView {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     guard window != nil else { glyph.removeAnimation(forKey: Self.nudgeKey); return }
+    // In a window (its scale known): the arrow's pixel (`TwinGuideGlyph`).
+    needsLayout = true
     guard !reduceMotion, glyph.animation(forKey: Self.nudgeKey) == nil else { return }
     let start = clock.map { $0() } ?? CACurrentMediaTime()
     if let start { Self.nudge(glyph, from: start, toward: pointsDown ? Self.rise : -Self.rise) }
@@ -1013,12 +1051,11 @@ final class TwinNudgingArrow: NSView {
 
   override func layout() {
     super.layout()
+    let scale = window?.backingScaleFactor ?? 2
     if let image = TwinSymbols.image(pointsDown ? "arrowshape.down.fill" : "arrowshape.up.fill", pointSize: 19, weight: .semibold,
-                                     color: accent, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
-      glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
-                           width: image.size.width, height: image.size.height)
+                                     color: accent, appearance: effectiveAppearance, scale: scale) {
+      image.apply(to: glyph)
+      glyph.frame = TwinGuideGlyph.centred(image.size, in: bounds, scale: scale)
     }
   }
 }
@@ -1035,7 +1072,8 @@ final class TwinSuccessBadge: NSView {
   private let reduceMotion: Bool
   private let size: CGFloat
   private let check = TwinStillLayer()
-  private let circle = TwinStillShapeLayer()
+  /// `Circle().fill(accent)`: a layer's background under a circular corner, as SwiftUI draws it (an in-app dump).
+  private let circle = TwinStillLayer()
   private let glyph = TwinStillLayer()
   private var dots: [CAShapeLayer] = []
   private var popped = false
@@ -1048,7 +1086,8 @@ final class TwinSuccessBadge: NSView {
     wantsLayer = true
     layer?.masksToBounds = false
     check.actions = ["bounds": NSNull(), "position": NSNull()]
-    circle.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    circle.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    circle.cornerCurve = .circular
     glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     if !reduceMotion {
       for i in 0..<10 {
@@ -1083,6 +1122,8 @@ final class TwinSuccessBadge: NSView {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    // In a window (its scale known): the check's pixel (`TwinGuideGlyph`).
+    if window != nil { needsLayout = true }
     guard window != nil, !popped else { return }
     // `.onAppear`.
     popped = true
@@ -1106,13 +1147,14 @@ final class TwinSuccessBadge: NSView {
     check.bounds = box
     check.position = CGPoint(x: size / 2, y: size / 2)
     circle.frame = box
-    circle.path = CGPath(ellipseIn: box, transform: nil)
-    circle.fillColor = accent.cgColor(in: appearance)
+    circle.cornerRadius = size / 2
+    circle.backgroundColor = accent.cgColor(in: appearance)
+    let scale = window?.backingScaleFactor ?? 2
     if let image = TwinSymbols.image("checkmark", pointSize: size * 0.5, weight: .heavy, color: .white, appearance: appearance,
-                                     scale: window?.backingScaleFactor ?? 2) {
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
-      glyph.frame = CGRect(x: (size - image.size.width) / 2, y: (size - image.size.height) / 2, width: image.size.width, height: image.size.height)
+                                     scale: scale) {
+      image.apply(to: glyph)
+      // SwiftUI's rounding of the centred image (the check sat 0.24 px left of today's at 1x).
+      glyph.frame = TwinGuideGlyph.centred(image.size, in: box, scale: scale)
     }
     for (i, dot) in dots.enumerated() {
       dot.fillColor = (i.isMultiple(of: 2) ? accent : accent.opacity(0.6)).cgColor(in: appearance)
@@ -1145,6 +1187,7 @@ final class TwinStepDots: NSView {
     for _ in 1...max(count, 1) {
       let capsule = TwinStillLayer()
       capsule.cornerRadius = 2.5
+      capsule.cornerCurve = .continuous  // today's `Capsule().fill`: Core Animation's continuous corner (TwinShapes.fill)
       capsule.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
       layer?.addSublayer(capsule)
       capsules.append(capsule)
@@ -1180,7 +1223,9 @@ final class TwinStepDots: NSView {
     for (k, capsule) in capsules.enumerated() {
       let i = k + 1
       let w: CGFloat = i == index ? 12 : 5
-      capsule.frame = CGRect(x: x, y: (bounds.height - 5) / 2, width: w, height: 5)
+      // Centred as SwiftUI places it, on a pixel (a half going down): on the half point it sat 0.5 px high, blurred over
+      // six rows (the line is 14 pt tall, so 4.5 pt in).
+      capsule.frame = CGRect(x: x, y: TwinPixel.round((bounds.height - 5) / 2, scale: window?.backingScaleFactor ?? 2), width: w, height: 5)
       capsule.backgroundColor = (i <= index ? accent : NSColor.labelColor.opacity(0.15)).cgColor(in: appearance)
       x += w + 3
     }
@@ -1217,7 +1262,9 @@ final class TwinDewRow: NSView, TwinGuidePiece {
   let state: Mode
   private let reduceMotion = TwinPermissionGuideContent.reduceMotion
   private let card = TwinStillLayer()
-  private let edge = TwinStillShapeLayer()
+  /// `shape.strokeBorder(…, lineWidth: 1)`: a layer's 1 pt border under Core Animation's continuous corner, as SwiftUI
+  /// draws it (the strip's edge); the path stroke was up to 33-54 levels off at the corners.
+  private let edge = TwinStillLayer()
   private let icon = TwinStillLayer()
   private let name = TwinLabel(labelWithString: "")
   /// The strip's rise clock (`TwinPermissionGuideView.nudgeStart`).
@@ -1249,9 +1296,10 @@ final class TwinDewRow: NSView, TwinGuidePiece {
     card.shadowRadius = 0
     card.shadowOffset = .zero
     card.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "shadowPath": NSNull()]
-    edge.fillColor = nil
-    edge.lineWidth = 1
-    edge.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeColor": NSNull()]
+    edge.cornerRadius = 10
+    edge.cornerCurve = .continuous
+    edge.borderWidth = 1
+    edge.actions = ["bounds": NSNull(), "position": NSNull(), "borderColor": NSNull()]
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(card)
     layer?.addSublayer(edge)
@@ -1306,11 +1354,11 @@ final class TwinDewRow: NSView, TwinGuidePiece {
     shownLifted = on
     let spring = Motion.scaled(Animation.spring(response: 0.3, dampingFraction: 0.7))
     let appearance = effectiveAppearance
-    TwinLayerMotion.replace(edge, "strokeColor", to: NSColor.labelColor.opacity(on ? 0.16 : 0.09).cgColor(in: appearance), animation: spring,
+    TwinLayerMotion.replace(edge, "borderColor", to: NSColor.labelColor.opacity(on ? 0.16 : 0.09).cgColor(in: appearance), animation: spring,
                             gated: false)
     TwinLayerMotion.set(card, "shadowOpacity", to: on ? 0.16 : 0, animation: spring, gated: false)
     TwinLayerMotion.set(card, "shadowRadius", to: on ? 8 : 0, animation: spring, gated: false)
-    TwinLayerMotion.replace(card, "shadowOffset", to: NSValue(size: CGSize(width: 0, height: on ? 3 : 0)), animation: spring, gated: false)
+    TwinLayerMotion.replace(card, "shadowOffset", to: NSValue(size: TwinShadow.offset(down: on ? 3 : 0, for: card)), animation: spring, gated: false)
     guard !reduceMotion else { return }
     // 101.2 % about the centre, 1.5 pt up.
     let s: CGFloat = on ? 1.012 : 1
@@ -1332,10 +1380,9 @@ final class TwinDewRow: NSView, TwinGuidePiece {
     card.backgroundColor = NSColor.controlBackgroundColor.cgColor(in: appearance)
     card.shadowPath = TwinShapes.continuous(bounds, radius: 10)
     edge.frame = bounds
-    edge.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
     // Not under the lift's spring (TwinLayerMotion's key): that runs to the colour itself.
-    if edge.animation(forKey: "twin.strokeColor") == nil {
-      edge.strokeColor = NSColor.labelColor.opacity(shownLifted ? 0.16 : 0.09).cgColor(in: appearance)
+    if edge.animation(forKey: "twin.borderColor") == nil {
+      edge.borderColor = NSColor.labelColor.opacity(shownLifted ? 0.16 : 0.09).cgColor(in: appearance)
     }
     // The bundle's icon, as System Settings' list shows Dew (not an App icon alternate on the Dock), read once into a
     // fixed bitmap (`DewRow.appIcon`), again only for another screen's scale.

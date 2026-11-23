@@ -238,8 +238,7 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
     addField.frame = CGRect(x: 8 - 2, y: (24 - fh) / 2, width: fieldWidth - 16 + 4, height: fh)
     x += fieldWidth + m.arrowGap
     if let arrow {
-      addArrow.contents = arrow.image
-      addArrow.contentsScale = arrow.scale
+      arrow.apply(to: addArrow)
       addArrow.frame = CGRect(x: x, y: y + (h - arrow.size.height) / 2, width: arrow.size.width, height: arrow.size.height)
     }
     x += arrowWidth + m.arrowGap
@@ -400,8 +399,7 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
       field.frame = CGRect(x: 8 - 2, y: (24 - fh) / 2, width: fieldWidth - 16 + 4, height: fh)
       x += fieldWidth + m.arrowGap
       if let arrowImage {
-        arrow.contents = arrowImage.image
-        arrow.contentsScale = arrowImage.scale
+        arrowImage.apply(to: arrow)
         arrow.frame = CGRect(x: x, y: (h - arrowImage.size.height) / 2, width: arrowWidth, height: arrowImage.size.height)
       }
       x += arrowWidth + m.arrowGap
@@ -410,8 +408,7 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
       // ✕ on the right of the last column (24 pt tall), as the add row's Add ends there.
       removeHit.frame = CGRect(x: x, y: (h - 24) / 2, width: m.trailingWidth, height: 24)
       if let removeImage {
-        remove.contents = removeImage.image
-        remove.contentsScale = removeImage.scale
+        removeImage.apply(to: remove)
         remove.frame = CGRect(x: removeHit.frame.maxX - removeImage.size.width, y: (h - removeImage.size.height) / 2,
                               width: removeImage.size.width, height: removeImage.size.height)
       }

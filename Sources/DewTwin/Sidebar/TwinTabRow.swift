@@ -1577,7 +1577,8 @@ final class TwinTabRow: NSView {
     }
     // Icon slot: 25 pt after 5 pt of padding; the favicon centred in it.
     let slot = CGRect(x: pillRect.minX + Metrics.tabPadding, y: pillRect.minY, width: Metrics.leftIconWidth, height: pillRect.height)
-    favicon.frame = CGRect(x: slot.midX - 7.5, y: slot.midY - 7.5, width: 15, height: 15)
+    // On whole pixels, as SwiftUI centres it (12.5 pt down goes to 13; Core Animation drew it a pixel higher).
+    favicon.frame = TwinPixel.centred(CGSize(width: 15, height: 15), on: CGPoint(x: slot.midX, y: slot.midY), scale: window?.backingScaleFactor ?? 2)
     layoutFaviconLook()
     layoutRenameIcon(slot: slot, appearance: appearance)
     var face: SlotFace?
@@ -1624,12 +1625,28 @@ final class TwinTabRow: NSView {
     // that closes by itself or a new page.
     let textTally = TwinLaunchTally.begin()
     let loaded = shown.loaded
+    // Today's title eases its dim over 0.1 s as the row becomes or stops being the shown page (`.animation(fade) {
+    // $0.opacity(dim) }`, while `UnseenRowFade.plays`): on a page switch the two rows' titles fade (measured:
+    // about 90 ms of frames in today's app, none in the twin's). A crossfade of the title's drawing over the same curve;
+    // with the same glyphs it is the opacity's ease.
+    if let was = titleHighlighted, was != shown.highlighted, UnseenRowFade.plays,
+       let fade = AnimationPolicy.app(.easeInOut(duration: 0.1)) {
+      let transition = CATransition()
+      transition.duration = fade.duration
+      transition.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      title.wantsLayer = true
+      title.layer?.add(transition, forKey: "twin.title.dim")
+      countLabel(transition)
+    }
+    titleHighlighted = shown.highlighted
     setTitle(shown.title, italic: shown.italic, loaded: loaded)
     let dim: CGFloat = loaded && !shown.highlighted ? 0.7 : 1
     let textHeight = ceil(title.intrinsicContentSize.height)
     let textX = slot.maxX + Metrics.tabPadding + afterWidth
-    title.frame = CGRect(x: textX, y: pillRect.midY - textHeight / 2,
-                         width: max(0, pillRect.maxX - Metrics.tabPadding - lockWidth - 7 - textX), height: textHeight)
+    // The label draws its text 2 pt in from its frame (`TwinLabel`): framed 2 pt early, its text starts at `textX` as
+    // today's `Text` does (the titles had been 2 px right of today's).
+    title.frame = CGRect(x: textX - 2, y: pillRect.midY - textHeight / 2,
+                         width: max(0, pillRect.maxX - Metrics.tabPadding - lockWidth - 7 - textX + 2), height: textHeight)
     TwinLaunchTally.end("tabRow.text", textTally)
     // Renaming: Save / Cancel at the end (`SaveFromTextFieldButton`), the field up to it.
     var renameWidth = max(0, pillRect.maxX - Metrics.tabPadding - textX)
@@ -1806,7 +1823,11 @@ final class TwinTabRow: NSView {
     let appearing = subTabDots.isHidden || subTabDots.opacity == 0
     subTabDots.isHidden = false
     let active = shown.activeInList
-    let origin = CGPoint(x: Metrics.tabPadding + (Metrics.leftIconWidth - 18) / 2, y: (bounds.height - 18) / 2)
+    // The 18 pt grid centred in the icon slot, its origin on whole pixels as SwiftUI places it (at 8.5 pt every dot was
+    // drawn over two pixels).
+    let scale = window?.backingScaleFactor ?? 2
+    let origin = CGPoint(x: TwinPixel.round(Metrics.tabPadding + (Metrics.leftIconWidth - 18) / 2, scale: scale),
+                         y: TwinPixel.round((bounds.height - 18) / 2, scale: scale))
     let path = CGMutablePath()
     var cells = [(1, 2), (2, 2), (2, 3)]
     if active { cells.append((2, 4)) }
@@ -2035,7 +2056,7 @@ final class TwinTabRow: NSView {
         context.draw(image.image, in: CGRect(x: 0, y: h, width: w, height: h))
         return true
       }
-      slotGlyph.contents = pair.layerContents(forContentsScale: scale)
+      TwinSymbols.clear(slotGlyph); slotGlyph.contents = pair.layerContents(forContentsScale: scale)
       slotGlyph.contentsScale = scale
       slotGlyph.bounds = CGRect(x: 0, y: 0, width: w, height: h * 2)
       slotGlyph.position = CGPoint(x: slot.midX, y: slot.midY)
@@ -2043,7 +2064,7 @@ final class TwinTabRow: NSView {
     } else if let emoji, let drawn = TwinIconGlyph.draw(.symbol(emoji), .init(color: nil, fontSize: 13, size: 15, height: 15), cache: nil, offline: true,
                                                          appearance: appearance, scale: scale) {
       slotGlyph.setAffineTransform(.identity)
-      slotGlyph.contents = drawn.image
+      drawn.apply(to: slotGlyph)
       slotGlyph.contentsScale = scale
       slotGlyph.frame = drawn.frame.offsetBy(dx: slot.midX - 7.5, dy: slot.midY - 7.5)
     }
@@ -2250,7 +2271,9 @@ final class TwinTabRow: NSView {
   /// row's observation sees the rename start or end (`syncRename`); layout only places it.
   private func updateRename(frame: CGRect) {
     title.isHidden = renameField != nil || shown.dragged
-    renameField?.frame = frame
+    // Placed by its alignment rect, as SwiftUI places today's `SidebarTextField`: its words 2 pt right
+    // of today's otherwise (measured 20 Nov).
+    if let renameField { renameField.frame = renameField.frame(forAlignmentRect: frame) }
   }
 
   /// The rename started or ended (`shown.renaming`): the field comes, with what to start from, or goes.
@@ -2298,6 +2321,16 @@ final class TwinTabRow: NSView {
 
   /// The title's words, face and colour, set only when one of them changed (`setIfChanged`): setting a field's words,
   /// the same ones too, lays the window out again.
+  /// Whether the title was last laid out as the shown page's (its dim's ease runs when that changes).
+  private var titleHighlighted: Bool?
+
+  /// The "(N pages)" after the title fades with it.
+  private func countLabel(_ transition: CATransition) {
+    guard let count, !count.isHidden else { return }
+    count.wantsLayer = true
+    count.layer?.add(transition, forKey: "twin.title.dim")
+  }
+
   private func setTitle(_ text: String, italic: Bool, loaded: Bool) {
     // Today's `TabRowTitle` body, worked out (`UISidebarRowUpdateTests`).
     SidebarRowRenderCounters.note(.title, tab.id)

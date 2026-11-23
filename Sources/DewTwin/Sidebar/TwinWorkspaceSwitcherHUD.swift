@@ -237,14 +237,13 @@ final class TwinWorkspaceSwitcherHUD: NSView {
       background.cornerRadius = cornerRadius
       background.backgroundColor = fill
       let path = TwinShapes.continuous(bounds, radius: cornerRadius)
-      let down: CGFloat = (layer?.contentsAreFlipped() ?? true) ? 1 : -1
       for (l, shadow) in zip(shadowLayers, Self.shadows) {
         l.frame = bounds
         l.shadowPath = path
         l.shadowColor = NSColor.black.cgColor
         l.shadowOpacity = shadow.opacity
         l.shadowRadius = shadow.radius
-        l.shadowOffset = CGSize(width: 0, height: down * shadow.y)
+        l.shadowOffset = TwinShadow.offset(down: shadow.y, for: l)
       }
       scroll.frame = bounds
       documentView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(documentHeight, bounds.height))

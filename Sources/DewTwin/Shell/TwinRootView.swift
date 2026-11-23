@@ -252,6 +252,7 @@ final class TwinRootView: NSView {
     if state.showsStandInDesktop && !presence.showsWelcomeCard {
       if standInDesktop == nil {
         let view = TwinStandInDesktop()
+        view.reachesTitleBar = true
         view.frame = bounds
         // Over the wallpaper glass's picture, as in today's stack (the picture first, the stand-in in the shell).
         addSubview(view, positioned: maxGlassWallpaper == nil ? .below : .above, relativeTo: maxGlassWallpaper)
@@ -712,7 +713,12 @@ final class TwinRootView: NSView {
     if let system = wanted {
       if modalLayer == nil {
         let layer = TwinModalLayer(app: app, system: system)
-        addSubview(layer, positioned: .below, relativeTo: toastsView)
+        // Under the not-key dim, as today's: its dim lies over the command modals, after the backdrop's blend layers
+        // (seen in today's layer tree with a popover open over the import sheet). Under the toasts in the toast layer arm,
+        // since the dim is; over them in `DEW_TOASTS_IN_ROOT`, where today's toasts are in the root, under the modals.
+        // Put under the toasts alone, the backdrop's colour-burn and luminosity layers blended over the dim: an inactive
+        // window with a sheet up came out 2 levels darker on the page and 4-8 on the sidebar.
+        addSubview(layer, positioned: .below, relativeTo: keyDim)
         modalLayer = layer
       }
     } else if let layer = modalLayer {
@@ -1165,8 +1171,22 @@ final class TwinRootView: NSView {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     applyAppearance()
+    copyTodaysMinimumSize()
     installMaxGlassWallpaperSoon()
     followIntroForWallpaper()
+  }
+
+  /// Today's window has no least size: its root `NSHostingView` (`sizingOptions = []`) sets the window's
+  /// `contentMinSize` to 0 × 0 once it's in the window, over the controller's `Metrics.windowMinSize` (700 × 400), so
+  /// today's window goes narrower than 700 pt (a person's drag too, and the pixel suite's 640 pt top bar). The twin's
+  /// root keeps no such floor either (an experiment: a hosting view as the content
+  /// 640, a plain view 700). Today's look by default; `DEW_TWIN_WINDOW_MIN=1` keeps the 700 × 400 the controller asks for.
+  /// Today's bug, not fixed here.
+  static let keepsWindowMinimum = ProcessInfo.processInfo.environment["DEW_TWIN_WINDOW_MIN"] == "1"
+
+  private func copyTodaysMinimumSize() {
+    guard let window, !Self.keepsWindowMinimum else { return }
+    window.contentMinSize = .zero
   }
 
   /// The desktop picture left out while the first-launch intro plays and back as it ends (RootView's

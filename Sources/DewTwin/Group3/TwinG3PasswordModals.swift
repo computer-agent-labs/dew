@@ -421,7 +421,7 @@ final class TwinImportPasswordsModal: TwinG3Modal {
                               animation: changed ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
       if let drawn = TwinIconGlyph.draw(.symbol(icon), .init(color: nil, fontSize: 20, size: 23, height: 23), cache: nil, offline: true,
                                         appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = drawn.image
+        drawn.apply(to: glyph)
         glyph.contentsScale = window?.backingScaleFactor ?? 2
         glyph.frame = drawn.frame.offsetBy(dx: (bounds.width - 23) / 2, dy: (bounds.height - 23) / 2)
       }
@@ -481,8 +481,7 @@ final class TwinCardFace: NSView {
     var x: CGFloat = 10
     if let image = TwinSymbols.image("creditcard.fill", pointSize: 20, color: colors.accent, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
-      symbol.contents = image.image
-      symbol.contentsScale = image.scale
+      image.apply(to: symbol)
       symbol.frame = CGRect(x: x, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
       x += image.size.width + 10
     }

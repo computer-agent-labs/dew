@@ -238,7 +238,7 @@ final class TwinWorkspaceActions: NSView {
     let busy = shown.tidying
     hairline.isHidden = true
     wave.layer.isHidden = tooNarrow
-    wave.place(frame: lineFrame, accent: shown.accent, appearance: effectiveAppearance)
+    wave.place(frame: lineFrame, accent: shown.accent, appearance: effectiveAppearance, in: self)
     if waveWorkspaceID != wsID {
       waveWorkspaceID = wsID
       wave.stop()
@@ -251,16 +251,26 @@ final class TwinWorkspaceActions: NSView {
   }
 
   /// The broom or Clear: a chip that fills while hovered.
-  final class ChipButton: NSView {
+  final class ChipButton: NSView, TwinHoversUnderModal {
     enum Kind { case broom, clear }
     let kind: Kind
     var action: (() -> Void)?
     var onHover: ((Bool) -> Void)?
     /// Whether the pointer may light it now.
     var canHover: (() -> Bool)?
-    var isEnabled = true { didSet { alphaValue = isEnabled ? 1 : 0.45; if !isEnabled { setHover(false) }; if isEnabled != oldValue { TwinPointer.refresh(self) } } }
+    var isEnabled = true {
+      didSet {
+        // The broom's 45 % goes on its chip and its picture's own layer (`layout`), as SwiftUI puts a button's opacity on
+        // each leaf layer: on the view it'd dim them as one group, a second rounding.
+        alphaValue = isEnabled || kind == .broom ? 1 : 0.45
+        if !isEnabled { setHover(false) }
+        if isEnabled != oldValue { TwinPointer.refresh(self); needsLayout = true }
+      }
+    }
     private let chip = TwinStillLayer()
     private let glyph = TwinStillLayer()
+    /// The broom's picture from the build-time table, under `glyph` (which carries the ink's alpha): `TwinBroomRaster`.
+    private let glyphRaster = TwinStillLayer()
     private let label = TwinLabel(labelWithString: "Clear")
     private var hovering = false
     private var tracking: NSTrackingArea?
@@ -313,16 +323,28 @@ final class TwinWorkspaceActions: NSView {
         chip.backgroundColor = NSColor.mildDanger.opacity(hovering ? 0.12 : 0).cgColor(in: appearance)
       } else {
         chip.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.08 : 0).cgColor(in: appearance)
-        let box = CGRect(x: (bounds.width - 15) / 2, y: (bounds.height - 15) / 2, width: 15, height: 15)
+        // On whole pixels as SwiftUI centres it (at 5.5, 3.5 pt the broom was blurred).
+        let box = TwinPixel.centred(CGSize(width: 15, height: 15), on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
         glyph.isHidden = sweeping
         if sweeping {
           sweep.show(frame: box) { [weak self] image in self?.tinted(image, NSColor.labelColor.opacity(0.9), size: 15) }
           sweep.start()
         } else {
           sweep.stop()
-          if let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue) {
-            glyph.contents = tinted(image, NSColor.labelColor.opacity(hovering ? 0.9 : 0.65), size: 15)
-            glyph.frame = box
+          chip.opacity = isEnabled ? 1 : 0.45
+          let ink = NSColor.labelColor.opacity(hovering ? 0.9 : 0.65)
+          glyph.frame = box
+          // Disabled, today's broom (a `.disabled` plain button's template image) draws at half its ink on top of the
+          // button's 45 %: measured (1x: 1,337 levels of ink for the twin's 2,654); Clear's words don't.
+          // Both on the picture's own layer, as SwiftUI's (0.225).
+          let opacity: Float = isEnabled ? 1 : 0.5 * 0.45
+          // SwiftUI's own raster of the SVG, from the build-time table (AppKit's raster isn't SwiftUI's).
+          if TwinBroomRaster.apply(DewSymbol.tidyBroom.rawValue, points: 15, scale: window?.backingScaleFactor ?? 2, ink: ink,
+                                   appearance: appearance, opacity: opacity, to: glyph, inner: glyphRaster) {
+          } else if let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue) {
+            TwinBroomRaster.leave(glyph, inner: glyphRaster)
+            glyph.contents = tinted(image, ink, size: 15)
+            glyph.opacity = opacity
           }
         }
       }

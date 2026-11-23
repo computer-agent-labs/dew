@@ -132,9 +132,13 @@ final class TwinPanelGlass: NSView {
   /// bottom, and ends 1.75 pt in everywhere. So the edge's inner device pixel shows the glass on the left (251 light, 34
   /// dark), half the dark line alone at the top (232 / 27) and half of each on the right, as the twin's strokes drew
   /// everywhere before (236 / 40 on the left). Checked on a test Mac at 2x: left, right and bottom within 1 level
-  /// of today's in all four states. Other scales keep the strokes' own geometry (nothing measured there): dark 0 to 0.75, light 0.75 to
-  /// 1.75 on every side.
+  /// of today's in all four states. At 1x (Settings, under `panelOverlay`'s 1 pt clip) the light line
+  /// starts on the next whole pixel, 1 pt in, on every side: the edge's pixel is 0.75 of the dark line alone (light 222 /
+  /// 224 / 225 on the left, top and right, the twin's 0.25 of light over it read 225 / 231 / 228), and the light line's
+  /// 0.75 lands on the pixel inside. Other scales keep the strokes' own geometry (nothing measured there): dark 0 to 0.75,
+  /// light 0.75 to 1.75 on every side.
   static func rimBands(scale: CGFloat) -> (darkInner: RimInsets, lightOuter: RimInsets, lightInner: RimInsets) {
+    if scale == 1 { return (RimInsets(all: 0.75), RimInsets(all: 1), RimInsets(all: 1.75)) }
     guard scale == 2 else { return (RimInsets(all: 0.75), RimInsets(all: 0.75), RimInsets(all: 1.75)) }
     return (RimInsets(top: 0.75, left: 0.5, bottom: 0.5, right: 0.75),
             RimInsets(top: 1, left: 1, bottom: 0.75, right: 0.75),
@@ -162,8 +166,10 @@ final class TwinPanelGlass: NSView {
       fill.layer?.cornerRadius = cornerRadius
       fill.layer?.cornerCurve = .continuous
       let opacity = incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
-      fill.layer?.backgroundColor = (fillColor ?? background).cgColor(in: appearance)
-      fill.alphaValue = opacity
+      // The opacity in the colour, as today's `FrameGlass` (`shape.fill(fill.opacity(a))`): a view faded by `alphaValue`
+      // rounds its premultiplied channels the other way at a half (1 level off).
+      fill.layer?.backgroundColor = (fillColor ?? background).opacity(opacity).cgColor(in: appearance)
+      fill.alphaValue = 1
       darkRim.isHidden = !showsRim
       lightRim.isHidden = !showsRim
     } else {

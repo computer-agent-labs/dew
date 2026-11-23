@@ -30,6 +30,11 @@ final class TwinSyncBrowserModalView: NSView {
   private let outline = TwinSetupLayers.quiet(TwinStillShapeLayer())
   private let content: TwinMigrateBrowserView
   private var closed = false
+  /// The height today's modal layer offers the panel (the window under its top), set by the modal layer before it asks
+  /// for `fittingSize`; nil: as much as it likes.
+  var offeredHeight: CGFloat? {
+    didSet { content.offeredHeight = offeredHeight.map { $0 - 40 } }
+  }
   /// The theme's colours (the port rule: read by `paletteObservation`, not in `layout()`).
   private var colors: TwinPaletteColors
   private var paletteObservation: TwinObservation?
@@ -46,7 +51,7 @@ final class TwinSyncBrowserModalView: NSView {
     layer?.shadowColor = NSColor(white: 0.1, alpha: 1).cgColor
     layer?.shadowOpacity = 0.03
     layer?.shadowRadius = 3
-    layer?.shadowOffset = CGSize(width: 0, height: -1)
+    layer?.shadowOffset = TwinShadow.offset(down: 1, for: layer)
     if LiquidGlass.isAvailable {
       let glass = TwinPanelGlass(app: app)
       glass.cornerRadius = Self.cornerRadius
@@ -86,10 +91,19 @@ final class TwinSyncBrowserModalView: NSView {
     super.removeFromSuperview()
   }
 
-  private var currentWidth: CGFloat { bounds.width > 0 ? bounds.width : Self.width }
+
+  /// As wide as what it shows and 20 pt each side, as today's panel hugs `MigrateBrowserView` (`.frame(maxWidth: 385)` on
+  /// Import from {Browser}, its progress and its end; the grid and the extensions' list at 548). The modal layer sizes
+  /// it by this width. Import from Safari's panel was 548 pt wide here, today's 425.
+  private var targetWidth: CGFloat {
+    switch flow.stage {
+    case .confirm, .importing, .finished: return 385 + 40
+    default: return Self.width
+    }
+  }
 
   override var fittingSize: NSSize {
-    NSSize(width: currentWidth, height: ceil(content.height(width: currentWidth - 40) + 40))
+    NSSize(width: targetWidth, height: ceil(content.height(width: targetWidth - 40) + 40))
   }
 
   private func relayOut() {
@@ -100,15 +114,16 @@ final class TwinSyncBrowserModalView: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    glass?.frame = bounds
-    solid.frame = bounds
+    let panel = bounds
+    glass?.frame = panel
+    solid.frame = panel
     solid.backgroundColor = colors.background.cgColor(in: appearance)
     // `.smoothCornerRadius(18, insetBy: 1)` with the outline `RoundedRectangle(18).inset(by: 0.5).stroke(primary 5 %)`.
     outline.frame = bounds
-    outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: Self.cornerRadius - 0.5)
+    outline.path = TwinShapes.continuous(panel.insetBy(dx: 0.5, dy: 0.5), radius: Self.cornerRadius - 0.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
-    layer?.shadowPath = TwinShapes.continuous(bounds, radius: Self.cornerRadius)
-    content.frame = bounds.insetBy(dx: 20, dy: 20)
+    layer?.shadowPath = TwinShapes.continuous(panel, radius: Self.cornerRadius)
+    content.frame = panel.insetBy(dx: 20, dy: 20)
   }
 }
 
@@ -121,6 +136,11 @@ final class TwinSyncBrowserModalView: NSView {
 @MainActor
 final class TwinMigrateBrowserView: NSView, TwinListRow {
   enum Shown: Equatable { case chooser, confirm, extensions }
+
+  /// The height the panel's inside is offered (`TwinSyncBrowserModalView.offeredHeight`, its 20 pt padding off).
+  var offeredHeight: CGFloat? {
+    didSet { if offeredHeight != oldValue { (stage as? TwinImportChooser)?.offeredHeight = offeredHeight } }
+  }
 
   private let app: AppState
   let importer: ImportSystem
@@ -161,6 +181,9 @@ final class TwinMigrateBrowserView: NSView, TwinListRow {
     _ = flow.stage
     _ = flow.browsers
     _ = flow.browser
+    // The browser's key colour, which the image cache works out after a moment (the start button's tint, as today's
+    // `accent(for:)` read in the body): an early Import from Safari stayed in the theme's orange, today's turned blue.
+    if let browser = flow.browser { _ = importer.twinAccent(for: browser) }
     _ = flow.presetTypes
     _ = flow.access
     _ = flow.problem
@@ -204,7 +227,10 @@ final class TwinMigrateBrowserView: NSView, TwinListRow {
       shown = want
       let view: TwinImportStage
       switch want {
-      case .chooser: view = TwinImportChooser(app: app, importer: importer, flow: flow, onSkip: onSkip)
+      case .chooser:
+        let chooser = TwinImportChooser(app: app, importer: importer, flow: flow, onSkip: onSkip)
+        chooser.offeredHeight = offeredHeight
+        view = chooser
       case .confirm: view = TwinImportConfirm(app: app, importer: importer, flow: flow, onSkip: onSkip)
       case .extensions: view = TwinImportExtensionsListView(app: app, importer: importer, flow: flow)
       }
@@ -260,8 +286,8 @@ class TwinImportStage: NSView, TwinListRow {
 
 // MARK: - The browser grid
 
-/// "Choose a browser to import from:" (16 pt medium, secondary, centred in a 35 pt row; "Maybe later" at the right in the
-/// setup), 20 pt over the grid: three columns at least 150 pt wide (8 pt apart, rows 10 pt apart, top-aligned, 1 pt in), a tile per
+/// "Choose a browser to import from:" (16 pt medium, secondary, centred in a row of up to 35 pt; "Maybe later" at the
+/// right in the setup), 20 pt over the grid: three columns at least 150 pt wide (8 pt apart, rows 10 pt apart, top-aligned, 1 pt in), a tile per
 /// browser found on this Mac (else every one) and SigmaOS's data when there is some.
 @MainActor
 final class TwinImportChooser: TwinImportStage {
@@ -325,9 +351,22 @@ final class TwinImportChooser: TwinImportStage {
     needsLayout = true
   }
 
-  /// `.frame(maxHeight: 35)` on an HStack that starts with a `Color.clear` (which takes any height offered): the row is
-  /// always 35 pt, the title and "Maybe later" centred in it.
-  private var headerHeight: CGFloat { 35 }
+  /// The height the chooser is offered (the modal layer's room under the panel's top, the padding off); nil: all it likes.
+  var offeredHeight: CGFloat? {
+    didSet { if offeredHeight != oldValue { needsLayout = true } }
+  }
+
+  /// `.frame(maxHeight: 35)` on an HStack that starts with a `Color.clear` (it takes any height up to 35): 35 pt while the
+  /// grid fits in what the modal offers, and giving way first when it doesn't, down to the title's own line (16 pt
+  /// medium: 19 pt), the grid never shrinking (thirteen browsers in a 680 pt window, today's row 19 pt, the
+  /// twin's 35 put the grid 16 pt lower; three browsers fit, and both rows were 35).
+  private func headerHeight(width: CGFloat) -> CGFloat {
+    guard let offered = offeredHeight else { return 35 }
+    let line = TwinTextLine.height(header.font ?? .systemFont(ofSize: 16, weight: .medium))
+    let rows = rowHeights(width)
+    let grid = rows.reduce(0, +) + CGFloat(max(rows.count - 1, 0)) * 10 + 2
+    return min(35, max(line, offered - 20 - grid))
+  }
 
   private func columnWidth(_ width: CGFloat) -> CGFloat { max(150, (width - 2 - 16) / 3) }
 
@@ -341,13 +380,13 @@ final class TwinImportChooser: TwinImportStage {
   override func height(width: CGFloat) -> CGFloat {
     let rows = rowHeights(width)
     let grid = rows.reduce(0, +) + CGFloat(max(rows.count - 1, 0)) * 10 + 2
-    return headerHeight + 20 + grid
+    return headerHeight(width: width) + 20 + grid
   }
 
   override func layout() {
     super.layout()
     let width = bounds.width
-    let hh = headerHeight
+    let hh = headerHeight(width: width)
     let hs = header.intrinsicContentSize
     header.frame = CGRect(x: (width - hs.width) / 2, y: (hh - hs.height) / 2, width: hs.width, height: hs.height)
     if let skip {
@@ -432,7 +471,9 @@ final class TwinPrefGridTile: NSView {
       self.title.lineBreakMode = .byTruncatingTail
       self.title.cell?.truncatesLastVisibleLine = true
       self.text.maximumNumberOfLines = textLines
-      self.text.lineBreakMode = .byTruncatingTail
+      // Wrapped, "…" at the end of the last line (`lineLimit(textLines)`): `.byTruncatingTail` on a field keeps it to one
+      // line, which cut "2 spaces · 7 pinned · 4 favorites" after its first line.
+      self.text.lineBreakMode = .byWordWrapping
       self.text.cell?.truncatesLastVisibleLine = true
     }
     addSubview(self.text)
@@ -481,7 +522,7 @@ final class TwinPrefGridTile: NSView {
     icon.setAffineTransform(.identity)
     if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: nil, fontSize: 28, size: 28, height: 28, imageCornerRadius: 3),
                                       cache: cache, offline: false, appearance: appearance, scale: scale) {
-      icon.contents = drawn.image
+      drawn.apply(to: icon)
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
     }
@@ -1020,7 +1061,7 @@ final class TwinImportStartButton: TwinStandardButton {
     tile.backgroundColor = NSColor.white.withAlphaComponent(0.8).cgColor
     if let iconSpec, let drawn = TwinIconGlyph.draw(iconSpec, .init(color: .labelColor, fontSize: 28, size: 32, height: 32), cache: cache,
                                                     offline: false, appearance: appearance, scale: scale) {
-      icon.contents = drawn.image
+      drawn.apply(to: icon)
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: tileFrame.midX - 16, dy: tileFrame.midY - 16)
     }
@@ -1028,10 +1069,14 @@ final class TwinImportStartButton: TwinStandardButton {
     let textWidth = max(0, bounds.width - 10 - 8 - 20 - textX)
     let ts = title.intrinsicContentSize
     let ss = subtitle.intrinsicContentSize
-    let spacing: CGFloat = 0
+    // SwiftUI's VStack puts 2 pt between the title and the subtitle (the twin's pair was 2 pt tighter, each line 1 pt off).
+    let spacing: CGFloat = 2
     let top = (bounds.height - ts.height - spacing - ss.height) / 2
-    title.frame = CGRect(x: textX - 2, y: top, width: min(ts.width, textWidth + 4), height: ts.height)
-    subtitle.frame = CGRect(x: textX - 2, y: top + ts.height + spacing, width: min(ss.width, textWidth + 4), height: ss.height)
+    // `content` (TwinStandardButton's) isn't flipped: y from the bottom, so the title stays over the subtitle (once,
+    // "Nothing selected" drew above "Import from Safari").
+    let h = content.bounds.height
+    title.frame = CGRect(x: textX - 2, y: h - top - ts.height, width: min(ts.width, textWidth + 4), height: ts.height)
+    subtitle.frame = CGRect(x: textX - 2, y: h - (top + ts.height + spacing) - ss.height, width: min(ss.width, textWidth + 4), height: ss.height)
   }
 }
 
@@ -1116,8 +1161,7 @@ final class TwinImportOptionsButton: NSView {
     super.layout()
     guard let image = TwinSymbols.image("slider.horizontal.3", pointSize: 20, weight: .semibold, color: .labelColor, appearance: effectiveAppearance,
                                         scale: window?.backingScaleFactor ?? 2) else { return }
-    glyph.contents = image.image
-    glyph.contentsScale = image.scale
+    image.apply(to: glyph)
     glyph.bounds = CGRect(origin: .zero, size: image.size)
     // Laid out unturned (`.rotationEffect` doesn't change the frame), turned about its centre.
     glyph.position = CGPoint(x: bounds.width - image.size.width / 2, y: bounds.midY)
@@ -1824,13 +1868,11 @@ final class TwinPrefToggleRow: NSView {
 
   private var lineHeight: CGFloat { ceil(title.intrinsicContentSize.height) }
 
-  /// The small switch as SwiftUI lays it out. On macOS 27 that's 44 × 20 (a small NSSwitch's fitting size in a window;
-  /// it draws centred in its 54 × 24 intrinsic frame, which SwiftUI's sizing pass takes), measured in the snapshot pairs;
-  /// a switch off screen reports 54 × 24, so it's not read live. Before 27, the switch's own size, as it was.
-  var switchLayoutSize: CGSize {
-    if #available(macOS 27, *) { return CGSize(width: 44, height: 20) }
-    return toggle.intrinsicContentSize
-  }
+  /// The small switch as SwiftUI lays it out: 44 × 20, a small NSSwitch's fitting size in a window (it draws centred in
+  /// its 54 × 24 intrinsic frame). Measured in the snapshot pairs on macOS 27, and on macOS 26 (a small
+  /// NSSwitch and a SwiftUI `.small` switch are 44 × 20 in a window, 54 × 24 off screen); a switch off screen reports
+  /// 54 × 24, so it's not read live.
+  var switchLayoutSize: CGSize { CGSize(width: 44, height: 20) }
 
   private func textWidth(_ width: CGFloat, switchWidth: CGFloat? = nil) -> CGFloat {
     max(0, width - 12 - (switchWidth ?? switchLayoutSize.width))
@@ -1845,8 +1887,11 @@ final class TwinPrefToggleRow: NSView {
   /// Its height in SwiftUI's sizing pass, which takes the switch at AppKit's intrinsic size (54 × 24): taller, and the
   /// subtitle measured in the narrower width. Today's popover is that tall, its rows laid out at `height(width:)` and
   /// centred in it (pairs on macOS 27: 28.5 pt over the first row, not 16).
+  /// On macOS 26 today's popover is as tall as its rows (at 1x: Safari's four kinds 184 pt = 20 + 35 + 20 + 35 +
+  /// 3 × 14 + 32; at 54 × 24 the twin's came out 196, Chrome's 447 for 423).
   func sizingHeight(width: CGFloat) -> CGFloat {
-    height(width: width, switchSize: toggle.intrinsicContentSize)
+    if #available(macOS 27, *) { return height(width: width, switchSize: toggle.intrinsicContentSize) }
+    return height(width: width)
   }
 
   private func height(width: CGFloat, switchSize: CGSize) -> CGFloat {
@@ -2282,7 +2327,7 @@ final class TwinImportExtensionRow: NSView {
     let box = CGRect(x: 10, y: (bounds.height - 28) / 2, width: 28, height: 28)
     if let drawn = TwinIconGlyph.draw(spec, .init(color: nil, fontSize: 18, size: 24, height: 24), cache: cache, offline: false,
                                       appearance: appearance, scale: scale) {
-      icon.contents = drawn.image
+      drawn.apply(to: icon)
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: box.midX - 12, dy: box.midY - 12)
     }
@@ -2302,8 +2347,7 @@ final class TwinImportExtensionRow: NSView {
       // `Label(…, systemImage: "checkmark")`: the check 5 pt before the words.
       if statusGlyph.superlayer != nil,
          let g = TwinSymbols.image("checkmark", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-        statusGlyph.contents = g.image
-        statusGlyph.contentsScale = g.scale
+        g.apply(to: statusGlyph)
         statusGlyph.frame = CGRect(x: right - 5 - g.size.width, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
         right = statusGlyph.frame.minX
       }
@@ -2368,7 +2412,7 @@ final class TwinImportDialogPage: NSView {
     let scale = window?.backingScaleFactor ?? 2
     if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: colors.accent, fontSize: 30, weight: .semibold, size: 30, height: 30),
                                       cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale) {
-      icon.contents = drawn.image
+      drawn.apply(to: icon)
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: (bounds.width - 30) / 2, dy: 10)
     }
@@ -2478,7 +2522,7 @@ final class TwinImportFolderGuideView: NSView {
   private let label: NSTextField
   private let dots: TwinStepDots?
   private var arrow: TwinNudgingArrow?
-  private let fill = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let fill = TwinSetupLayers.quiet(TwinStillLayer())
   private let edge = TwinSetupLayers.quiet(TwinStillShapeLayer())
   var width: CGFloat? { didSet { if width != oldValue { needsLayout = true } } }
   var pointsDown = false { didSet { if pointsDown != oldValue || arrow == nil { makeArrow() } } }
@@ -2542,9 +2586,8 @@ final class TwinImportFolderGuideView: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    fill.frame = bounds
-    fill.path = TwinShapes.continuous(bounds, radius: 16)
-    fill.fillColor = NSColor.windowBackgroundColor.cgColor(in: appearance)
+    TwinShapes.fill(fill, bounds, radius: 16)
+    fill.backgroundColor = NSColor.windowBackgroundColor.cgColor(in: appearance)
     edge.frame = bounds
     edge.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 15.5)
     edge.strokeColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)

@@ -247,15 +247,14 @@ final class TwinAccountProfileRow: NSView {
     avatar.frame = CGRect(x: 14, y: (bounds.height - size) / 2, width: size, height: size)
     if let url = profile.profileURL, let image = TwinAvatarImages.cached(url) {
       // The picture fills the circle (a first layout before it came drew the letter, unclipped).
-      avatar.contents = image
+      TwinSymbols.clear(avatar); avatar.contents = image
       avatar.contentsScale = scale
       avatar.contentsGravity = .resizeAspectFill
       avatar.masksToBounds = true
     } else if let letter = TwinSymbols.image(profile.initialSymbol, pointSize: size, weight: .regular,
                                              color: Self.tint(for: profile.email), appearance: appearance, scale: scale) {
       // The letter keeps its own size, centred in the 40 pt frame (unclipped).
-      avatar.contents = letter.image
-      avatar.contentsScale = letter.scale
+      letter.apply(to: avatar)
       avatar.contentsGravity = .center
       avatar.masksToBounds = false
     }
@@ -522,6 +521,12 @@ final class TwinCopyField: NSView {
 final class TwinAutoSyncGrid: NSView {
   private let app: AppState
   private var tiles: [Tile] = []
+  /// Round the grid: Settings' row padding (14 × 10) by default. The auto-sync modal's `AutoSyncGrid` has none, only its
+  /// 1 pt inset (`.padding(1)`).
+  var padding = NSSize(width: 14, height: 10)
+  /// Between the tiles: `GridItem`'s default 8 pt, in Settings and the auto-sync modal alike (their `LazyVGrid(spacing: 10)`
+  /// sets the ROW spacing; the modal's tiles were 166 pt for today's 177).
+  var columnSpacing: CGFloat = 8
   /// Each tile's narrowest width (`AutoSyncGrid.minimumTileWidth`: Settings › Account beside the member card passes less).
   private let minimumTileWidth: CGFloat
   static let defaultMinimumTileWidth: CGFloat = 150
@@ -545,8 +550,10 @@ final class TwinAutoSyncGrid: NSView {
     }
     let incognito = Tile(app: app, icon: .image(DewSymbol.incognito.rawValue), title: "Incognito", text: "Never synced", lines: lines,
                          selected: false, action: nil)
-    // Readable beside the card (it says something), still plainly not a choice.
-    incognito.alphaValue = lines == nil ? 0.45 : 0.62
+    // `.disabled(true).opacity(narrow ? 0.62 : 0.45)` on a `.dewPlain` (system `.plain`) button, which draws a disabled
+    // label at about half opacity too: the tile comes to ~22.5 % wide (measured: its title 203 on 250, the
+    // twin's 45 % drew 154), 31 % beside the member card. Readable there (it says something), still plainly not a choice.
+    incognito.alphaValue = (lines == nil ? 0.45 : 0.62) * 0.5
     incognito.setAccessibilityIdentifier("\(idPrefix).Incognito")
     E2EViewFramesTwin.tag(incognito, "\(idPrefix).Incognito")
     tiles.append(incognito)
@@ -561,11 +568,11 @@ final class TwinAutoSyncGrid: NSView {
   /// The row's height at `width` (the row padding, 14 × 10, and the grid's 1 pt inset).
   func height(width: CGFloat) -> CGFloat {
     let w = tileWidth(width)
-    return 10 + 1 + (tiles.map { $0.height(width: w) }.max() ?? 0) + 1 + 10
+    return padding.height + 1 + (tiles.map { $0.height(width: w) }.max() ?? 0) + 1 + padding.height
   }
 
   private func tileWidth(_ width: CGFloat) -> CGFloat {
-    max(minimumTileWidth, (width - 28 - 2 - CGFloat(tiles.count - 1) * 10) / CGFloat(tiles.count))
+    max(minimumTileWidth, (width - 2 * padding.width - 2 - CGFloat(tiles.count - 1) * columnSpacing) / CGFloat(tiles.count))
   }
 
   override func layout() {
@@ -573,7 +580,11 @@ final class TwinAutoSyncGrid: NSView {
     let w = tileWidth(bounds.width)
     let h = tiles.map { $0.height(width: w) }.max() ?? 0
     for (k, t) in tiles.enumerated() {
-      t.frame = CGRect(x: 14 + 1 + CGFloat(k) * (w + 10), y: 10 + 1, width: w, height: h)
+      // Each tile's edges on the pixel grid, as SwiftUI's flexible columns land (233, 232, 233 pt where the share is 232.67).
+      let scale = window?.backingScaleFactor ?? 2
+      let minX = padding.width + 1 + CGFloat(k) * (w + columnSpacing)
+      let left = (minX * scale).rounded() / scale, right = ((minX + w) * scale).rounded() / scale
+      t.frame = CGRect(x: left, y: padding.height + 1, width: right - left, height: h)
     }
   }
 

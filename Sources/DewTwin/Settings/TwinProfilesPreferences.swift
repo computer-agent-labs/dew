@@ -633,7 +633,7 @@ final class TwinProfileWorkspaceRow: NSView, TwinListRow {
     let scale = window?.backingScaleFactor ?? 2
     if let drawn = TwinWorkspaceIcon.draw(shownIcon.icon, loaded: shownIcon.loaded, color: nil, fontSize: 13, weight: .regular, box: 18,
                                           imageCornerRadius: 4, maxGlyphWidth: nil, appearance: appearance, scale: scale) {
-      icon.contents = drawn.image
+      drawn.apply(to: icon)
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: 14 + 1, dy: (bounds.height - 18) / 2)
     }

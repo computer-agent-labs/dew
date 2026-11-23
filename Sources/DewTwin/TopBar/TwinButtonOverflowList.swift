@@ -86,7 +86,7 @@ final class TwinButtonListRow: NSView {
   private var hover = TwinHoverAfterMove()
   var hovering: Bool { hover.hovering }
 
-  private let fill = TwinStillShapeLayer()
+  private let fill = TwinStillLayer()
   private let iconLayer = TwinStillLayer()
   private let trailing = TwinStillLayer()
   private let label = TwinLabel(labelWithString: "")
@@ -151,9 +151,8 @@ final class TwinButtonListRow: NSView {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     let h = bounds.height
-    fill.frame = bounds
-    fill.path = TwinShapes.continuous(bounds, radius: 6)
-    fill.fillColor = NSColor.labelColor.opacity(hovers && hovering && !disabled ? hoverOpacity : 0).cgColor(in: appearance)
+    TwinShapes.fill(fill, bounds, radius: 6)
+    fill.backgroundColor = NSColor.labelColor.opacity(hovers && hovering && !disabled ? hoverOpacity : 0).cgColor(in: appearance)
     var x = leading
     // `CommandRowIcon`: a glyph 17 pt high, an image 20, in a 20 pt box.
     let boxHeight: CGFloat = icon.isIconLike ? 17 : 20
@@ -163,16 +162,18 @@ final class TwinButtonListRow: NSView {
       if let drawn = TwinIconGlyph.draw(icon, .init(color: NSColor.labelColor.opacity(0.8), fontSize: 16, size: 20, height: boxHeight,
                                                     imageCornerRadius: 3, templateRendering: true),
                                         cache: nil, offline: true, appearance: appearance, scale: scale) {
-        iconLayer.contents = drawn.image
+        drawn.apply(to: iconLayer)
         iconLayer.contentsScale = scale
         iconFrame = drawn.frame
       } else {
-        iconLayer.contents = nil
+        TwinSymbols.clear(iconLayer); iconLayer.contents = nil
       }
     }
     if let frame = iconFrame {
       iconLayer.setAffineTransform(.identity)
-      iconLayer.frame = frame.offsetBy(dx: x, dy: (h - boxHeight) / 2)
+      // On whole pixels, as SwiftUI places the glyph: a 17 pt box centred in the row sat half a pixel
+      // down and drew the pencil and the Z's over two pixels, lighter.
+      iconLayer.frame = TwinPixel.origin(frame.offsetBy(dx: x, dy: (h - boxHeight) / 2), scale: scale)
       if icon == .symbol("safari") { iconLayer.setAffineTransform(CGAffineTransform(rotationAngle: -.pi / 2)) }
     }
     x += 20 + 8
@@ -182,9 +183,11 @@ final class TwinButtonListRow: NSView {
        let image = TwinSymbols.image(symbol, pointSize: NSFont.systemFontSize, color: trailingTertiary ? .tertiaryLabelColor : .secondaryLabelColor,
                                      appearance: appearance, scale: scale) {
       trailing.isHidden = false
-      trailing.contents = image.image
-      trailing.contentsScale = image.scale
-      trailing.frame = CGRect(x: end - image.size.width, y: (h - image.size.height) / 2, width: image.size.width, height: image.size.height)
+      image.apply(to: trailing)
+      // Its symbol on the pixels SwiftUI draws today's on (`TwinPixelSnap`): centred in the row, a + or ✓ of a
+      // fractional height sat between two pixels, softer.
+      TwinPixelSnap.place(trailing, CGRect(x: end - image.size.width, y: (h - image.size.height) / 2, width: image.size.width,
+                                           height: image.size.height), in: self)
       end -= image.size.width + 8
     } else {
       trailing.isHidden = true
@@ -198,7 +201,9 @@ final class TwinButtonListRow: NSView {
       end -= width + 8
     }
     let size = label.intrinsicContentSize
-    label.frame = CGRect(x: x, y: (h - size.height) / 2, width: max(0, min(size.width, end - x)), height: size.height)
+    // The words at x (the label's frame 2 pt left of them, its natural width holding the 2 pt either
+    // side); framed at x they sat 2 px right of today's.
+    label.frame = CGRect(x: x - 2, y: (h - size.height) / 2, width: max(0, min(size.width, end - x + 4)), height: size.height)
     if window?.firstResponder === self { noteFocusRingMaskChanged() }
   }
 
@@ -226,6 +231,8 @@ final class TwinButtonListRow: NSView {
     let moved = newOrigin != frame.origin
     super.setFrameOrigin(newOrigin)
     if moved, window != nil { hover.placed() }
+    // Moved, its + or ✓ snaps to the pixels again (`TwinPixelSnap` depends on where it is).
+    if moved { needsLayout = true }
   }
 
   // Pointer action: none — the hover look
@@ -413,11 +420,19 @@ final class TwinButtonOverflowList: NSView, NSPopoverDelegate {
     needsLayout = true
   }
 
+  /// In the popover now: its fill goes to the popover's frame view (`TwinPopoverFill`).
+  override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    needsLayout = true
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    // Dew's own surface, as its modals and the command bar have, not the popover's see-through one.
+    // Dew's own surface, as its modals and the command bar have, not the popover's see-through one; under it and in the
+    // tip, the frame's frost today's `dewPopover` gives every content (`TwinPopoverFill.frost`: the tip showed nothing).
     layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
+    TwinPopoverFill.frost(app.palette, under: self)
     var y: CGFloat = 6
     divider.isHidden = editing
     for (i, row) in rows.enumerated() {
@@ -623,8 +638,7 @@ final class TwinRemoveBadgeRow: NSView {
     super.layout()
     guard let image = TwinSymbols.image("minus.circle.fill", pointSize: 13, weight: .semibold, color: .secondaryLabelColor,
                                         appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) else { return }
-    glyph.contents = image.image
-    glyph.contentsScale = image.scale
+    image.apply(to: glyph)
     glyph.bounds = CGRect(origin: .zero, size: image.size)
     glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
     // Its ring follows its frame (it can take the keyboard before the list is first laid out).

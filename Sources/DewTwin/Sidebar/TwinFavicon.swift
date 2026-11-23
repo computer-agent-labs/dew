@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// A page's favicon (TabRowView.swift's `TabFaviconView`, on a layer): the engine's favicon, else the page's favicon URL's,
-/// else Google's S2 service for the site (`FaviconLoader.rowImage`); a private page asks no server. While it's still looked
+/// else Google's S2 service for the site (`FaviconLoader.rowIcon`); a private page asks no server. While it's still looked
 /// for, `app.fill` at 10 % (`FaviconPlaceholder`); with none (one of Dew's pages, or a site without one), the Dew mark of
 /// the picked app icon (`DewMarkImage`, `TwinDewMark`) in the surface's Light or Dark look. Clipped to a 3.2 pt continuous corner. A
 /// see-through black or white icon on a surface of its own lightness sits on a faint plate 1.5 pt bigger
@@ -97,7 +97,7 @@ final class TwinFavicon: NSView {
   private struct Shown: Equatable {
     /// The page's icon (the engine's, else the loader's), once there is one.
     var image: NSImage?
-    /// Still looked for: the quiet placeholder, not the Dew mark (this era's loader says only whether it has one).
+    /// Still looked for (`FaviconLoader.RowIcon.loading`): the quiet placeholder, not the Dew mark.
     var loading = false
     /// The picked app icon, whose Dew mark shows when there's no icon (read only then).
     var markPick: String?
@@ -108,14 +108,19 @@ final class TwinFavicon: NSView {
       guard let tab else { return }
       // A page row's: its fields as the feed took them (observed there, not on the page).
       let fed = feed.flatMap { $0.tabID == tab.id ? $0 : nil }
+      let icon: FaviconLoader.RowIcon
       if let fed {
-        image = FaviconLoader.shared.rowImage(engineImage: fed.faviconImage, faviconURL: fed.faviconURL, pageURL: fed.url,
-                                              isPrivate: fed.isPrivate)
+        icon = FaviconLoader.shared.rowIcon(engineImage: fed.faviconImage, faviconURL: fed.faviconURL, pageURL: fed.url,
+                                            isPrivate: fed.isPrivate)
       } else {
-        image = FaviconLoader.shared.rowImage(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
-                                              isPrivate: tab.isPrivatePage)
+        icon = FaviconLoader.shared.rowIcon(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
+                                            isPrivate: tab.isPrivatePage)
       }
-      if image == nil { markPick = TwinDewMark.pick }
+      switch icon {
+      case .image(let picture): image = picture
+      case .loading: loading = true
+      case .none: markPick = TwinDewMark.pick
+      }
     }
   }
 
@@ -224,28 +229,34 @@ final class TwinFavicon: NSView {
     TwinLayerMotion.replace(imageLayer, "contents", to: contents, animation: motion)
   }
 
-  /// `source` (or `make()`'s picture) at `saturation`, as CIColorControls draws it: from the cache when it's the same
-  /// picture and saturation.
+  /// `source` (or `make()`'s picture) at `saturation`, as SwiftUI's `.saturation` shows it: from the cache when it's the
+  /// same picture and saturation.
   private func saturated(_ source: NSImage?, key: String, scale: CGFloat, make: (() -> CGImage?)? = nil) -> CGImage? {
     if let cache = saturatedCache, cache.key == key, cache.source === source, cache.saturation == saturation { return cache.result }
     var picture: CGImage?
     if let source {
       var rect = CGRect(x: 0, y: 0, width: size * scale, height: size * scale)
-      picture = source.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+      // The representation today's `Image` draws for the slot, at its own pixels: the layer scales it to the slot as
+      // SwiftUI's drawing does (a 16-pixel globe drawn down to 15 pixels on the CPU first was up to 14 levels off).
+      if let rep = source.bestRepresentation(for: rect, context: nil, hints: nil) as? NSBitmapImageRep, let own = rep.cgImage {
+        picture = own
+      } else {
+        picture = source.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+      }
     } else {
       picture = make?()
     }
-    let pixels = max(1, Int((size * scale).rounded()))
-    let result = picture.flatMap { Self.saturate($0, by: saturation, pixels: pixels) }
+    let result = picture.flatMap { Self.saturate($0, by: saturation) }
     saturatedCache = (key, source, saturation, result)
     return result
   }
 
-  /// CIColorControls' saturation, on the CPU (no Core Image at launch: its setup was most of the first layout's card
-  /// shadow): each pixel mixed with its grey (Rec. 709 luma) in linear light, by `amount`, clamped, back to sRGB.
-  private static func saturate(_ picture: CGImage, by amount: CGFloat, pixels side: Int) -> CGImage? {
-    // At the icon's own pixels: an engine favicon can be 256 pixels for a 30-pixel slot.
-    let width = min(picture.width, side), height = min(picture.height, side)
+  /// SwiftUI's `.saturation(amount)`, on the CPU (no Core Image at launch: its setup was most of the first layout's card
+  /// shadow), at the picture's own pixels: each pixel mixed with its grey (Rec. 709 luma) by `amount` on its sRGB-encoded
+  /// values, clamped. Not in linear light: measured, linear light was up to
+  /// 50 levels off SwiftUI's on a colourful icon, the encoded values 1.
+  private static func saturate(_ picture: CGImage, by amount: CGFloat) -> CGImage? {
+    let width = picture.width, height = picture.height
     guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
     var pixels = [UInt8](repeating: 0, count: width * height * 4)
     return pixels.withUnsafeMutableBytes { bytes -> CGImage? in
@@ -257,19 +268,15 @@ final class TwinFavicon: NSView {
       for i in stride(from: 0, to: width * height * 4, by: 4) {
         let a = Float(p[i + 3]) / 255
         guard a > 0 else { continue }
-        let r = linear(min(1, Float(p[i]) / 255 / a)), g = linear(min(1, Float(p[i + 1]) / 255 / a))
-        let b = linear(min(1, Float(p[i + 2]) / 255 / a))
+        let r = min(1, Float(p[i]) / 255 / a), g = min(1, Float(p[i + 1]) / 255 / a), b = min(1, Float(p[i + 2]) / 255 / a)
         let luma = 0.2125 * r + 0.7154 * g + 0.0721 * b
-        p[i] = UInt8((encoded(max(0, min(1, luma + s * (r - luma)))) * a * 255).rounded())
-        p[i + 1] = UInt8((encoded(max(0, min(1, luma + s * (g - luma)))) * a * 255).rounded())
-        p[i + 2] = UInt8((encoded(max(0, min(1, luma + s * (b - luma)))) * a * 255).rounded())
+        p[i] = UInt8((max(0, min(1, luma + s * (r - luma))) * a * 255).rounded())
+        p[i + 1] = UInt8((max(0, min(1, luma + s * (g - luma))) * a * 255).rounded())
+        p[i + 2] = UInt8((max(0, min(1, luma + s * (b - luma))) * a * 255).rounded())
       }
       return context.makeImage()
     }
   }
-
-  private static func linear(_ v: Float) -> Float { v > 0.04045 ? powf((v + 0.055) / 1.055, 2.4) : v / 12.92 }
-  private static func encoded(_ v: Float) -> Float { v > 0.0031308 ? 1.055 * powf(v, 1 / 2.4) - 0.055 : v * 12.92 }
 }
 
 /// `FaviconLoader.RowIcon` and `rowIcon` (the Dew mark's API, which the AppKit app's rows call), over this era's

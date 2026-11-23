@@ -156,8 +156,7 @@ final class TwinExtensionsSideSlot: NSView {
       let l = label.intrinsicContentSize
       let top = (bounds.height - gh - 8 - l.height) / 2
       if let g {
-        glyph.contents = g.image
-        glyph.contentsScale = g.scale
+        g.apply(to: glyph)
         glyph.frame = CGRect(x: (bounds.width - g.size.width) / 2, y: top, width: g.size.width, height: g.size.height)
       }
       label.frame = CGRect(x: 0, y: top + gh + 8, width: bounds.width, height: l.height)

@@ -260,7 +260,7 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
     private let leading: Bool
     private let index: Int
     private unowned let list: TwinDewMenuList
-    private let fill = TwinStillShapeLayer()
+    private let fill = TwinStillLayer()
     private let glyph = TwinStillLayer()
     private let label = TwinLabel(labelWithString: "")
     private var pressed = false
@@ -305,27 +305,24 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
       super.layout()
       let appearance = effectiveAppearance
       let selected = enabled && list.isSelected(index)
-      fill.frame = bounds
-      fill.path = TwinShapes.continuous(bounds, radius: DewMenuList.rowRadius)
+      TwinShapes.fill(fill, bounds, radius: DewMenuList.rowRadius)
       let color = NSColor.labelColor.opacity(pressed ? 0.14 : selected ? 0.08 : 0).cgColor(in: appearance)
-      TwinLayerMotion.replace(fill, "fillColor", to: color, animation: AnimationPolicy.app(.easeOut(duration: 0.1)))
+      TwinLayerMotion.replace(fill, "backgroundColor", to: color, animation: AnimationPolicy.app(.easeOut(duration: 0.1)))
       let ink: NSColor = item.role == .destructive ? .systemRed : .labelColor
       var x: CGFloat = 8
       if leading {
         let scale = window?.backingScaleFactor ?? 2
-        glyph.contents = nil
+        TwinSymbols.clear(glyph); glyph.contents = nil
         if item.checked, let g = TwinSymbols.image("checkmark", pointSize: 12, weight: .semibold, color: ink, appearance: appearance, scale: scale) {
-          glyph.contents = g.image
-          glyph.contentsScale = g.scale
+          g.apply(to: glyph)
           glyph.frame = CGRect(x: x + (16 - g.size.width) / 2, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
         } else if let image = item.image {
-          glyph.contents = image
+          TwinSymbols.clear(glyph); glyph.contents = image
           glyph.contentsGravity = .resizeAspect
           glyph.frame = CGRect(x: x, y: (bounds.height - 16) / 2, width: 16, height: 16)
         } else if let symbol = item.systemImage,
                   let g = TwinSymbols.image(symbol, pointSize: 13, color: ink, appearance: appearance, scale: scale) {
-          glyph.contents = g.image
-          glyph.contentsScale = g.scale
+          g.apply(to: glyph)
           glyph.frame = CGRect(x: x + (16 - g.size.width) / 2, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
         }
         x += 16 + 8

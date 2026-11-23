@@ -35,7 +35,17 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   /// Its tooltips are hidden while this holds (`dewToolTipsHidden`: a mini-window's question or command modal over the
   /// page); read under observation by each tip.
   var tipsHiddenWhen: (() -> Bool)? { didSet { for tip in tips { tip.hiddenWhen = tipsHiddenWhen } } }
+  /// Its height with the arrows (a result shown), the tallest it gets.
   static let height: CGFloat = 50
+  /// Today's bar is as tall as its row: 10 pt above and below the tallest of the field, Done and, while there's a
+  /// result, the 30 pt arrows (measured: 47 pt open and empty, 50 with a result; the twin was 50 always).
+  var height: CGFloat {
+    let arrows: CGFloat = shown.query.isEmpty || shown.result == nil ? 0 : 30
+    return 20 + max(arrows, field.intrinsicContentSize.height, done.fittingSize.height).rounded(.up)
+  }
+  /// Told when `height` changes (a result came or went): its host lays it out again.
+  var onHeightChange: (() -> Void)?
+  private var lastHeight: CGFloat?
   /// In a mini-window: on the frame's colour (`PaneToolbarTint.frame`), never the band's.
   private let onFrame: Bool
   /// What `layout` draws, read outside layout and compared as a whole (port rule 1): the band's tint followed the page's
@@ -178,6 +188,13 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     }
     if field.stringValue != find.findQuery, field.currentEditor() == nil { field.stringValue = find.findQuery }
     needsLayout = true
+    let now = height
+    if lastHeight != now {
+      lastHeight = now
+      // Its top stays where it is (the hosts are flipped); the host places it again too.
+      if superview?.isFlipped == true, frame.height != now { frame.size.height = now }
+      onHeightChange?()
+    }
   }
 
   override func layout() {
@@ -188,18 +205,23 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     self.appearance = tint.colorScheme?.appearance
     glass.frame = bounds
     fill.frame = glass.bounds
-    fill.layer?.backgroundColor = tint.color.cgColor(in: appearance)
+    // On glass, the opacity in the colour, as today's `FrameGlass`.
+    var fillOpacity: Double = 1
     if #available(macOS 26, *), glass is TwinGlassView {
-      fill.alphaValue = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
-    } else {
-      fill.alphaValue = 1
+      fillOpacity = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
     }
+    fill.layer?.backgroundColor = tint.color.opacity(fillOpacity).cgColor(in: appearance)
+    fill.alphaValue = 1
     var x = bounds.width - 10
     // Done.
     done.style = shown.followsBand ? .cancelOn(tint.color) : .cancel
     let doneHeight = done.fittingSize.height
     x -= 60
-    done.frame = CGRect(x: x, y: ((bounds.height - doneHeight) / 2).rounded(), width: 60, height: doneHeight)
+    // Today's row is a first-baseline HStack (centred by its 10 pt padding), not centred piece by piece: against its
+    // pixels, Done sits 1 pt, the field 1 pt and the count 2 pt below their centred places.
+    let arrowRow = !shown.query.isEmpty && shown.result != nil
+    let scale = window?.backingScaleFactor ?? 2
+    done.frame = CGRect(x: x, y: TwinPixel.round((bounds.height - doneHeight) / 2, scale: scale) + (arrowRow ? 1 : 0), width: 60, height: doneHeight)
     x -= 5
     // Previous and next, while there's a result.
     let result = shown.query.isEmpty ? nil : shown.result
@@ -210,25 +232,32 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
       let canStep = FindInPageCopy.canStep(result)
       previous.isEnabled = canStep
       next.isEnabled = canStep
-      x -= 25
-      next.frame = CGRect(x: x, y: (bounds.height - 30) / 2, width: 25, height: 30)
+      // Each arrow is today's `TopBarButtonStyle` round a 25 pt label: 5 pt of padding each side, 35 pt wide.
+      x -= 35
+      next.frame = CGRect(x: x, y: (bounds.height - 30) / 2, width: 35, height: 30)
       x -= 1
       divider.frame = CGRect(x: x, y: (bounds.height - 30) / 2 + 5, width: 1, height: 20)
-      divider.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.5).cgColor
-      x -= 25
-      previous.frame = CGRect(x: x, y: (bounds.height - 30) / 2, width: 25, height: 30)
+      // Today's `Divider().opacity(0.5)`: the separator colour in the bar's appearance at half its own alpha.
+      divider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
+      x -= 35
+      previous.frame = CGRect(x: x, y: (bounds.height - 30) / 2, width: 35, height: 30)
       x -= 5
     }
     // The field, then the count.
     let fieldHeight = field.intrinsicContentSize.height
     let fieldWidth = min(200, max(0, x - 10))
     x -= fieldWidth
-    field.frame = CGRect(x: x, y: (bounds.height - fieldHeight) / 2, width: fieldWidth, height: fieldHeight)
+    // With no result the bar is 47 pt and the field's centred place a half pixel at 1x: today's (an NSViewRepresentable
+    // SwiftUI places) takes the pixel above it there, where SwiftUI's views take the one below (at 1x: the empty
+    // bar's field a pixel low, its ring and placeholder; with a result both agree).
+    let fieldY = arrowRow ? TwinPixel.round((bounds.height - fieldHeight) / 2, scale: scale) + 1
+      : (((bounds.height - fieldHeight) / 2 * scale) - 0.5).rounded(.up) / scale
+    field.frame = CGRect(x: x, y: fieldY, width: fieldWidth, height: fieldHeight)
     if !shown.query.isEmpty, let label = FindInPageCopy.matchLabel(for: shown.result) {
       count.isHidden = false
       if count.stringValue != label { count.stringValue = label }
       let s = count.intrinsicContentSize
-      count.frame = CGRect(x: x - 5 - 20 - s.width + 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+      count.frame = CGRect(x: x - 5 - 20 - s.width + 2, y: (bounds.height - s.height) / 2 + 2, width: s.width, height: s.height)
     } else {
       count.isHidden = true
     }

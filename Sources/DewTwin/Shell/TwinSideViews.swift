@@ -68,6 +68,10 @@ final class TwinSideViews: NSView {
       reshownWhileLeaving = true
       releaseCurrent()
     }
+    // The chat asked for again while the closing panel still fades out: today's makes a new `DewAgentChatPanel`, its
+    // preferences and tips closed.
+    // Ask Dew panel (`SidePanelExtrasHolder`).
+    if leaving { (current?.view as? any SidePanelExtrasHolder)?.closeExtras() }
     let type = String(describing: app.rightPanel.sideViewType)
     // The kept cheat sheet held while `DEW_RIGHT_PANEL_OPEN_OLD` was flipped on (a test, between presses), or a new one
     // held while it's flipped off: made again the way the switch says now, as today's card is.
@@ -116,12 +120,16 @@ final class TwinSideViews: NSView {
   /// The panel has gone (its fade ended, or it hid at once): the cheat sheet leaves it, as today's slot lets go of it
   /// after the card's own removal (`KeptCheatSheetSlotView.release`): the kept one goes back to the window, put back as a
   /// new one starts, and with `DEW_RIGHT_PANEL_OPEN_OLD=1` the next showing makes a new one. Other side views stay as they
-  /// were (made again only for another type, as before).
+  /// were (made again only for another type, as before); the Dew Agent chat closes its preferences and tips.
   func release() {
     pendingRelease?.cancel()
     pendingRelease = nil
     pendingPark?.cancel()
     pendingPark = nil
+    // The chat stays made, but what today's `DewAgentChatPanel` keeps in `@State` starts over, as with a new one.
+    // The chat stays made, but what Ask Dew's panel keeps for one showing (its preferences and tips,
+    // `SidePanelExtrasHolder`) starts over, as with a new one.
+    (current?.view as? any SidePanelExtrasHolder)?.closeExtras()
     guard current?.type == Self.cheatSheetType else { return }
     releaseCurrent()
   }
@@ -130,7 +138,8 @@ final class TwinSideViews: NSView {
   /// layout pass reads and writes no state. Nothing to do (the usual case: every layout while the panel is shut) costs no
   /// observer.
   func releaseAfterCommit() {
-    guard current?.type == Self.cheatSheetType, pendingRelease == nil else { return }
+    guard current?.type == Self.cheatSheetType || (current?.view as? any SidePanelExtrasHolder)?.showsExtras == true,
+          pendingRelease == nil else { return }
     pendingRelease = ScheduledWork.afterCommit { [weak self] in
       guard let self else { return }
       self.pendingRelease = nil

@@ -106,7 +106,8 @@ enum TwinSignInReveal {
     guard let layer = view.layer else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer.transform = transform(scale: CGFloat(state.scale), dx: CGFloat(state.dx), dy: CGFloat(state.dy), of: layer)
+    layer.transform = transform(scale: CGFloat(state.scale), dx: CGFloat(state.dx), dy: CGFloat(state.dy), of: layer,
+                                pixel: view.window?.backingScaleFactor)
     CATransaction.commit()
     if state.blur > 0.01 {
       if !view.layerUsesCoreImageFilters { view.layerUsesCoreImageFilters = true }
@@ -126,8 +127,12 @@ enum TwinSignInReveal {
     CATransaction.commit()
   }
 
-  /// SwiftUI's `.scaleEffect(scale).offset(x: dx, y: dy)`: scaled about the layer's middle, then moved.
-  static func transform(scale: CGFloat, dx: CGFloat, dy: CGFloat, of layer: CALayer) -> CATransform3D {
+  /// SwiftUI's `.scaleEffect(scale).offset(x: dx, y: dy)`: scaled about the layer's middle, then moved. The move on whole
+  /// pixels at `pixel` (the window's backing scale; the layer's `contentsScale` if not given), as SwiftUI draws an
+  /// `.offset` (the intro's words and Get started sat a fraction of a pixel off).
+  static func transform(scale: CGFloat, dx: CGFloat, dy: CGFloat, of layer: CALayer, pixel: CGFloat? = nil) -> CATransform3D {
+    let p = max(1, pixel ?? layer.contentsScale)
+    let dx = TwinPixel.round(dx, scale: p), dy = TwinPixel.round(dy, scale: p)
     guard scale != 1 || dx != 0 || dy != 0 else { return CATransform3DIdentity }
     let size = layer.bounds.size
     let pivot = CGPoint(x: (0.5 - layer.anchorPoint.x) * size.width, y: (0.5 - layer.anchorPoint.y) * size.height)
@@ -203,7 +208,7 @@ enum TwinSignInReveal {
     let g = glide(word, reveal: reveal, frame: frame, titleFrame: titleFrame)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer.transform = transform(scale: g.scale, dx: g.offset.dx, dy: g.offset.dy, of: layer)
+    layer.transform = transform(scale: g.scale, dx: g.offset.dx, dy: g.offset.dy, of: layer, pixel: view.window?.backingScaleFactor)
     if word == .name { ringMask(on: layer, reveal: reveal, model: model, frame: frame, center: g.center, scale: g.scale) }
     CATransaction.commit()
   }
@@ -417,7 +422,7 @@ final class TwinSignInWelcomeButton: NSView {
     alphaValue = CGFloat(shown)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer.transform = CATransform3DMakeTranslation(0, CGFloat(8 * (1 - shown)), 0)
+    layer.transform = CATransform3DMakeTranslation(0, TwinPixel.round(CGFloat(8 * (1 - shown)), scale: window?.backingScaleFactor ?? 2), 0)
     CATransaction.commit()
     let blur = reveal.frame.holding ? 3 * (1 - shown) : 0
     if blur > 0.01 {
@@ -444,18 +449,21 @@ final class TwinSignInWelcomeButton: NSView {
     let text = TwinPreviewInk.text("Get started", font: .systemFont(ofSize: 14, weight: .semibold), color: Self.ink, appearance: appearance, scale: scale)
     let glyph = TwinPreviewInk.symbol("arrow.right", pointSize: 12, weight: .semibold, color: Self.ink, appearance: appearance, scale: scale)
     let total = (text?.size.width ?? 0) + 7 + (glyph?.size.width ?? 0)
-    var x = (bounds.width - total) / 2
+    // On whole pixels as SwiftUI lays the HStack out: the row's origin rounded,
+    // a half going right and down, then each piece's (the title's width already a whole point, the arrow's not).
+    var x = TwinPixel.round((bounds.width - total) / 2, scale: scale)
     if let text {
       label.contents = text.image
       label.contentsScale = text.scale
-      label.frame = CGRect(x: x, y: (bounds.height - text.size.height) / 2, width: text.size.width, height: text.size.height)
+      label.frame = TwinPixel.origin(CGRect(x: x, y: (bounds.height - text.size.height) / 2, width: text.size.width, height: text.size.height),
+                                     scale: scale)
       x += text.size.width + 7
     }
     if let glyph {
       arrow.contents = glyph.image
       arrow.contentsScale = glyph.scale
-      arrow.bounds = CGRect(origin: .zero, size: glyph.size)
-      arrow.position = CGPoint(x: x + glyph.size.width / 2 + (hovering ? 2 : 0), y: bounds.height / 2)
+      arrow.frame = TwinPixel.origin(CGRect(x: x + (hovering ? 2 : 0), y: (bounds.height - glyph.size.height) / 2,
+                                            width: glyph.size.width, height: glyph.size.height), scale: scale)
     }
     CATransaction.commit()
   }

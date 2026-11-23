@@ -24,7 +24,7 @@ final class TwinDividerRow: NSView {
   private(set) var folder: PageFolder
   private var card: SidebarRow.CardEdges?
   private let slice = TwinCardSlice()
-  private let fill = TwinStillShapeLayer()
+  private let fill = TwinStillLayer()
   private let emboss = TwinEmboss()
   private let dropOutline = TwinStillShapeLayer()
   private let dashes = TwinStillShapeLayer()
@@ -308,10 +308,9 @@ final class TwinDividerRow: NSView {
     wasHovered = hovered
     // The hover: half a page's hover tint, r6, 2 pt inside the row.
     let pill = row.insetBy(dx: 0, dy: 2)
-    fill.frame = bounds
-    fill.path = TwinShapes.continuous(pill, radius: Metrics.tabActionCornerRadius)
+    TwinShapes.fill(fill, pill, radius: Metrics.tabActionCornerRadius)
     let hoverTint = shown.neutral ? shown.frameHighlight : shown.accent.opacity(0.25 / 3)
-    fill.fillColor = (hovered ? hoverTint : .clear).cgColor(in: appearance)
+    fill.backgroundColor = (hovered ? hoverTint : .clear).cgColor(in: appearance)
     emboss.update(rect: pill, cornerRadius: Metrics.tabActionCornerRadius, dark: dark, isOn: hovered)
     // Dragged: hidden, its place a dashed outline (`PageDropOutline`), lit where it lands.
     let dragged = shown.dragged
@@ -336,7 +335,7 @@ final class TwinDividerRow: NSView {
     icon.show(icon: shown.icon, fallback: PageDivider.defaultSymbol, tint: nil, open: false)
     icon.alphaValue = dragged ? 0 : (shown.selectMode ? 0.35 : 1)
     // A page in: the icon's bounce, the row's glow (r6, the hover's place).
-    dropIn.update(landings: shown.landings, bounce: icon.content, pill: fill.path ?? CGPath(rect: pill, transform: nil),
+    dropIn.update(landings: shown.landings, bounce: icon.content, pill: TwinShapes.continuous(pill, radius: Metrics.tabActionCornerRadius),
                   in: bounds, color: shown.accent, appearance: appearance)
     // The caret's box at the end, the ⋯ before it while hovered.
     let caretBox = CGRect(x: content.maxX - Metrics.leftIconWidth, y: content.minY, width: Metrics.leftIconWidth, height: content.height)

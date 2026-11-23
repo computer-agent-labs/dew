@@ -165,7 +165,7 @@ final class TwinButtonEditorLayer: NSView {
   /// `ButtonDragPreview`: the button under the pointer (its glyph, 30 pt, on the regular material in an 8 pt corner with a
   /// soft shadow), and the accent's line where it would land. Takes no clicks.
   private final class DragPreview: NSView {
-    private let mark = TwinStillShapeLayer()
+    private let mark = TwinStillLayer()
     /// The chip (tagged `buttonEditor.dragging`): our regular material (today's `.regularMaterial`, never Apple's
     /// `NSVisualEffectView`) in an 8 pt continuous corner, the glyph over it. The material is made on the first
     /// drag (no blur in the window at rest).
@@ -219,9 +219,9 @@ final class TwinButtonEditorLayer: NSView {
       let appearance = effectiveAppearance
       if let rect = editing.mark(for: editing.target(at: drag.location, for: drag)) {
         mark.isHidden = false
-        mark.frame = rect
-        mark.path = CGPath(roundedRect: CGRect(origin: .zero, size: rect.size), cornerWidth: rect.width / 2, cornerHeight: rect.width / 2, transform: nil)
-        mark.fillColor = app.palette.accent.cgColor(in: appearance)
+        // Today's `Capsule().fill(accent)` (TwinShapes.fill).
+        TwinShapes.fill(mark, rect, radius: min(rect.width, rect.height) / 2)
+        mark.backgroundColor = app.palette.accent.cgColor(in: appearance)
       } else {
         mark.isHidden = true
       }
@@ -241,7 +241,7 @@ final class TwinButtonEditorLayer: NSView {
       shadowLayer.isHidden = false
       shadowLayer.frame = frame
       shadowLayer.path = TwinShapes.continuous(CGRect(origin: .zero, size: frame.size), radius: 8)
-      shadowLayer.shadowOffset = CGSize(width: 0, height: (layer?.contentsAreFlipped() ?? true) ? 2 : -2)
+      shadowLayer.shadowOffset = TwinShadow.offset(down: 2, for: shadowLayer)
       if shownItem != drag.item {
         shownItem = drag.item
         let info = BarButtons.describe(drag.item, env: app.commandSystem?.env, library: app.library)
@@ -250,7 +250,7 @@ final class TwinButtonEditorLayer: NSView {
                                                            size: info.icon.isIconLike ? 20 : 16, height: info.icon.isIconLike ? 20 : 16,
                                                            imageCornerRadius: 3),
                                           cache: nil, offline: true, appearance: appearance, scale: scale) {
-          glyph.contents = drawn.image
+          drawn.apply(to: glyph)
           glyph.contentsScale = scale
           glyph.bounds = CGRect(origin: .zero, size: drawn.frame.size)
         }
@@ -284,6 +284,11 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
   private let heading = TwinLabel(labelWithString: "Drag buttons into the bars and the sidebar, along them, or off them.")
   private let reset: TwinPromptCard.ActionButton
   private let done: TwinPromptCard.ActionButton
+  /// The words, the cards, the search, the Space and the results, in one view over the panel's surface that casts the
+  /// panel's shadow from its whole picture (`layout`). A shadow set on each part's own layer never drew (an
+  /// NSTextField's or a scroll view's layer has its shadow put back by AppKit; in an experiment, a label's own layer
+  /// shadow was 0 px, this holder's within 1 level of SwiftUI's on 6 of 40k px).
+  private let parts = FlippedView()
   private let whenNeededLabel = TwinLabel(labelWithString: "Shown when needed")
   private let whenNeededGroup = Group(label: "Shown when needed", identifier: nil)
   private var chips: [String: WhenNeededChip] = [:]
@@ -341,7 +346,10 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     whenNeededLabel.font = .systemFont(ofSize: 11)
     whenNeededLabel.textColor = .secondaryLabelColor
     for button in [reset, done] { button.showsKeys = false }
-    for view in [heading, reset, done, whenNeededGroup, hiddenSection, search, space, results] as [NSView] { addSubview(view) }
+    parts.wantsLayer = true
+    addSubview(parts)
+    for view in [reset, done] as [NSView] { addSubview(view) }
+    for view in [heading, whenNeededGroup, hiddenSection, search, space, results] as [NSView] { parts.addSubview(view) }
     whenNeededGroup.addSubview(whenNeededLabel)
     search.placeholderString = "Add a command"
     search.bezelStyle = .roundedBezel
@@ -441,7 +449,7 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
   /// The parts for what it shows now, outside layout: the cards, the chips, the results.
   private func apply() {
     reset.isEnabled = !shown.layout.isStandard
-    reset.alphaValue = shown.layout.isStandard ? 0.5 : 1
+    reset.partsOpacity = shown.layout.isStandard ? 0.5 : 1
     // Shown when needed.
     let wanted = Set(shown.whenNeeded.map(\.id))
     for (id, chip) in chips where !wanted.contains(id) {
@@ -583,25 +591,28 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     surface.path = shape
     surface.fillColor = app.palette.background.cgColor(in: appearance)
     surface.shadowPath = shape
-    let down: CGFloat = (layer?.contentsAreFlipped() ?? true) ? 6 : -6
-    surface.shadowOffset = CGSize(width: 0, height: down)
+    // 6 pt down the screen (TwinShadow.offset reads which way this layer's y runs; the hand-set -6 drew the
+    // shadow up over the top bar).
+    let down: CGFloat = 6
+    surface.shadowOffset = TwinShadow.offset(down: down, for: surface)
     // The panel's `.shadow(color: .black.opacity(0.16), radius: 12, y: 6)` has no `compositingGroup()`, so SwiftUI draws it
     // under each thing in the panel too, not only under the panel: Reset and Done, the words, the cards, the search field,
     // the Space and the results each cast it (measured under today's Done: 10.6 % darker 1 pt below it, fading to 3 % 17 pt
-    // down, a 12 pt blur). One shadow per part, each part's own picture: as today's, a button's words cast none on it.
-    for part in [heading, whenNeededGroup, hiddenSection, search, space, results] as [NSView] {
-      guard let partLayer = part.layer else { continue }
-      partLayer.shadowColor = NSColor.black.cgColor
-      partLayer.shadowOpacity = 0.16
-      partLayer.shadowRadius = 12
-      partLayer.shadowOffset = CGSize(width: 0, height: down)
+    // down, a 12 pt blur). The parts cast it together from `parts`' picture; Reset and Done from their shapes (below): as
+    // today's, a button's words cast none on it.
+    parts.frame = bounds
+    if let partsLayer = parts.layer {
+      partsLayer.shadowColor = NSColor.black.cgColor
+      partsLayer.shadowOpacity = 0.16
+      partsLayer.shadowRadius = 12
+      partsLayer.shadowOffset = TwinShadow.offset(down: down, for: partsLayer)
     }
     // Reset and Done: their 8 pt continuous corners; Reset's at its 50 % while it's off, as its picture is.
     for (shadow, button) in zip(buttonShadows, [reset, done]) {
       shadow.frame = button.frame
       shadow.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: button.frame.size), radius: 8)
       shadow.shadowOpacity = Float(0.16 * button.alphaValue)
-      shadow.shadowOffset = CGSize(width: 0, height: down)
+      shadow.shadowOffset = TwinShadow.offset(down: down, for: shadow)
     }
     border.frame = bounds
     border.path = Self.shape(bounds.insetBy(dx: 0.25, dy: 0.25), radius: 13.75)
@@ -624,14 +635,18 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     let buttonHeight = TwinPromptCard.ActionButton.height
     let doneWidth = ceil(done.idealWidth), resetWidth = ceil(reset.idealWidth)
     // The words wrap in what the buttons leave them (`Spacer(minLength: 8)` before the buttons).
-    let headingWidth = max(0, inner - doneWidth - 8 - resetWidth - 8)
-    let headingHeight = ceil(heading.cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: headingWidth, height: 1000)).height
+    // `HStack(spacing: 8)` of the words, `Spacer(minLength: 8)`, Reset and Done: the Spacer keeps the 8 pt spacing on both
+    // its sides (shared cause 21), so the words get the row less the buttons, 8 between them and 24 before Reset (framed
+    // by their words, the 16 the twin gave them let "them," onto the first line).
+    let headingWidth = max(0, inner - doneWidth - 8 - resetWidth - 24)
+    let headingHeight = ceil(heading.cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: headingWidth + 4, height: 1000)).height
                              ?? heading.intrinsicContentSize.height)
     let rowHeight = max(buttonHeight, headingHeight)
     if apply {
       done.frame = CGRect(x: 14 + inner - doneWidth, y: y + (rowHeight - buttonHeight) / 2, width: doneWidth, height: buttonHeight)
       reset.frame = CGRect(x: done.frame.minX - 8 - resetWidth, y: done.frame.minY, width: resetWidth, height: buttonHeight)
-      heading.frame = CGRect(x: 14, y: y + (rowHeight - headingHeight) / 2, width: headingWidth, height: headingHeight)
+      // Framed by where its words go (framed at 14 they drew 2 px right of today's).
+      heading.place(text: CGRect(x: 14, y: y + (rowHeight - headingHeight) / 2, width: headingWidth, height: headingHeight))
     }
     y += rowHeight
     let columns = max(1, Int((inner + 8) / (Self.cardMinimum + 8)))
@@ -652,7 +667,7 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
       }
       gy = rowTop + rowMax
       if apply {
-        whenNeededLabel.frame = CGRect(x: 0, y: 0, width: inner, height: labelHeight)
+        whenNeededLabel.place(text: CGRect(x: 0, y: 0, width: inner, height: labelHeight))
         whenNeededGroup.frame = CGRect(x: 14, y: y, width: inner, height: gy)
       }
       y += gy
@@ -700,6 +715,7 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
 
   final class FlippedView: NSView {
     override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
   }
 
   /// A group of cards with its name for VoiceOver (`.accessibilityElement(children: .contain)`).
@@ -758,7 +774,7 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
   /// lines at 10 pt under it, 1 pt apart, 10 pt in from the leading edge (8 trailing), 6 pt from the top and bottom, on
   /// the primary at 5 % (8 % hovered, Hidden's) in an 8 pt continuous corner.
   class Card: NSView {
-    let fill = TwinStillShapeLayer()
+    let fill = TwinStillLayer()
     let iconLayer = TwinStillLayer()
     let title = TwinLabel(labelWithString: "")
     var lines: [TwinLabel] = []
@@ -814,27 +830,28 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      fill.frame = bounds
-      fill.path = TwinShapes.continuous(bounds, radius: 8)
-      fill.fillColor = NSColor.labelColor.opacity(hoverable && hovering ? 0.08 : 0.05).cgColor(in: appearance)
+      TwinShapes.fill(fill, bounds, radius: 8)
+      fill.backgroundColor = NSColor.labelColor.opacity(hoverable && hovering ? 0.08 : 0.05).cgColor(in: appearance)
       let boxHeight: CGFloat = icon.isIconLike ? 17 : 20
       if let drawn = TwinIconGlyph.draw(icon, .init(color: NSColor.labelColor.opacity(0.8), fontSize: 16, size: 20, height: boxHeight,
                                                     imageCornerRadius: 3, templateRendering: true),
                                         cache: nil, offline: true, appearance: appearance, scale: scale) {
-        iconLayer.contents = drawn.image
+        drawn.apply(to: iconLayer)
         iconLayer.contentsScale = scale
-        iconLayer.frame = drawn.frame.offsetBy(dx: 10, dy: 6 + (17 - boxHeight) / 2)
+        // Its bitmap 1:1 on the pixels SwiftUI draws today's on (`TwinPixelSnap`).
+        TwinPixelSnap.place(iconLayer, drawn.frame.offsetBy(dx: 10, dy: 6 + (17 - boxHeight) / 2), in: self)
       }
       var y: CGFloat = 6
       let x: CGFloat = 10 + 20 + 8
       let width = max(0, bounds.width - x - 8)
       let th = ceil(title.intrinsicContentSize.height)
-      title.frame = CGRect(x: x, y: y, width: min(width, title.intrinsicContentSize.width), height: th)
+      // Framed by where their words go (framed at x, they drew 2 px right of today's).
+      title.place(text: CGRect(x: x, y: y, width: min(width, title.intrinsicContentSize.width - 4), height: th))
       y += th
       for line in lines {
         let h = ceil(line.intrinsicContentSize.height)
         y += 1
-        line.frame = CGRect(x: x, y: y, width: min(width, line.intrinsicContentSize.width), height: h)
+        line.place(text: CGRect(x: x, y: y, width: min(width, line.intrinsicContentSize.width - 4), height: h))
         y += h
       }
     }
@@ -857,6 +874,8 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
       let moved = newOrigin != frame.origin
       super.setFrameOrigin(newOrigin)
       if moved, window != nil { hover.placed() }
+      // Moved, its glyph snaps to the pixels again (`TwinPixelSnap` depends on where it is).
+      if moved { needsLayout = true }
     }
 
     // Pointer action: none — the hover look
@@ -1090,13 +1109,17 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     /// Lays it out (or measures) in `width`; returns its height.
     func arrange(width: CGFloat, columns: Int, cardWidth: CGFloat, apply: Bool) -> CGFloat {
       let labelHeight = ceil(label.intrinsicContentSize.height)
-      if apply { label.frame = CGRect(x: 0, y: 0, width: width, height: labelHeight) }
+      // By where its words go, as Shown when needed's.
+      if apply { label.place(text: CGRect(x: 0, y: 0, width: width, height: labelHeight)) }
       var y = labelHeight + 6
       if builtIns.isEmpty {
         if apply {
           emptyHost.frame = CGRect(x: 0, y: y, width: width, height: 44)
           let h = ceil(empty.intrinsicContentSize.height)
-          empty.frame = CGRect(x: 0, y: (44 - h) / 2, width: width, height: h)
+          // A `Text` centred in the row: as wide as its words up to the next whole point, its origin on
+          // a pixel (TwinLabel snaps it), not the words centred by the cell in the whole row (they fell between pixels).
+          let words = min(width, ceil(empty.intrinsicContentSize.width - 4))
+          empty.place(text: CGRect(x: (width - words) / 2, y: (44 - h) / 2, width: words, height: h))
         }
         return y + 44
       }
@@ -1143,7 +1166,7 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
   final class SpaceChip: NSView {
     private unowned let app: AppState
     var action: (() -> Void)?
-    private let fill = TwinStillShapeLayer()
+    private let fill = TwinStillLayer()
     private let glyph = TwinStillLayer()
     private let label = TwinLabel(labelWithString: "Space")
     /// Hovered once the pointer moves onto it (`onHover`).
@@ -1206,17 +1229,15 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      fill.frame = bounds
-      fill.path = TwinShapes.continuous(bounds, radius: 6)
-      fill.fillColor = NSColor.labelColor.opacity(hover.hovering ? 0.09 : 0.05).cgColor(in: appearance)
+      TwinShapes.fill(fill, bounds, radius: 6)
+      fill.backgroundColor = NSColor.labelColor.opacity(hover.hovering ? 0.09 : 0.05).cgColor(in: appearance)
       let scale = window?.backingScaleFactor ?? 2
       // SwiftUI puts each view's origin on a pixel: the glyph centred, the words 5 pt after it (their label 2 pt before).
       func pixel(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
       var x: CGFloat = 9
       if let image = TwinSymbols.image("square.dashed", pointSize: 12, color: NSColor.labelColor.opacity(0.8), appearance: appearance,
                                        scale: scale) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.frame = CGRect(x: pixel(x), y: pixel((bounds.height - image.size.height) / 2), width: image.size.width, height: image.size.height)
         x += image.size.width + 5
       }

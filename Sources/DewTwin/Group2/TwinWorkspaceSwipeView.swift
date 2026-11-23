@@ -5,6 +5,8 @@ import DewCore
 /// and `WorkspaceSwipeView`, in AppKit): the current column is the real one (`live`: the sidebar puts the column's views,
 /// applets to the list, in it; its table never laid out again while it moves); the neighbours (two each way) are live,
 /// read-only previews (`TwinWorkspaceColumnPreview`) that wait just outside the column, laid out and drawn, clipped away.
+/// Each waits in a `Slot` over the column, moved aside by its layer only (AppKit never draws a view it counts as outside
+/// its ancestors).
 /// A swipe only moves two layers (Core Animation transforms): nothing is built, laid out or drawn per trackpad packet, and
 /// nothing is ever rendered into a bitmap. A missing preview is built at idle, one per run-loop turn, never during a press,
 /// a drag, a swipe or the row's drip.
@@ -143,16 +145,15 @@ final class TwinWorkspaceSwipeView: NSView {
     for (k, workspace) in wanted { next[workspace.id] = k }
     if let cover { next[cover.id] = 0 }
     for (id, preview) in previews where next[id] == nil {
-      preview.removeFromSuperview()
+      Slot.remove(preview)
       previews[id] = nil
     }
     offsets = next
-    let pitch = bounds.width + 8
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     for (id, preview) in previews {
       let k = offsets[id] ?? 0
-      preview.frame = bounds.offsetBy(dx: CGFloat(k) * pitch, dy: 0)
+      place(preview, at: k)
       preview.isHidden = k == 0 && cover?.id != id
     }
     CATransaction.commit()
@@ -185,9 +186,10 @@ final class TwinWorkspaceSwipeView: NSView {
     let preview = TwinWorkspaceColumnPreview(app: app, workspace: workspace, size: bounds.size)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    preview.frame = bounds.offsetBy(dx: CGFloat(k) * (bounds.width + 8), dy: 0)
+    let slot = Slot(preview)
+    strip.addSubview(slot)
+    place(preview, at: k)
     preview.isHidden = k == 0 && cover?.id != workspace.id
-    strip.addSubview(preview)
     // Built while a swipe is under way (the fingers head its way): on screen, so its rows observe.
     if displayLink != nil { preview.rowsLive = true }
     preview.layoutSubtreeIfNeeded()
@@ -380,10 +382,10 @@ final class TwinWorkspaceSwipeView: NSView {
     live.isHidden = false
     if let k {
       offsets[id] = k
-      cover.host.frame = bounds.offsetBy(dx: CGFloat(k) * (bounds.width + 8), dy: 0)
+      place(cover.host, at: k)
       cover.host.isHidden = k == 0
     } else {
-      cover.host.removeFromSuperview()
+      Slot.remove(cover.host)
       previews[id] = nil
       offsets[id] = nil
     }
@@ -419,6 +421,14 @@ final class TwinWorkspaceSwipeView: NSView {
     if offsets.contains(where: { previews[$0.key] == nil }) { scheduleWarmup(after: 0.25) }
   }
 
+  /// A preview `k` columns from the current one (the swipe's pitch, `WorkspaceSwipeState.pitch`, is the column's width + 8).
+  private func place(_ preview: TwinWorkspaceColumnPreview, at k: Int) {
+    guard let slot = preview.superview as? Slot else { return }
+    slot.frame = strip.bounds
+    preview.frame = slot.bounds
+    slot.offset = CGFloat(k) * (bounds.width + 8)
+  }
+
   override func hitTest(_ point: NSPoint) -> NSView? {
     if swipe?.isActive == true, bounds.contains(convert(point, from: superview)) { return self }
     let hit = super.hitTest(point)
@@ -449,6 +459,58 @@ final class TwinWorkspaceSwipeView: NSView {
   final class Viewport: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  }
+
+  /// Where a preview waits: framed over the column, and moved `offset` points aside by its layer's `sublayerTransform`
+  /// alone. AppKit draws only views it counts as visible, from their frames: a preview framed beside the column (outside
+  /// its ancestors' bounds) and brought in by the strip's transform was never drawn, so its labels (the workspace's name,
+  /// Clear, New Page, the pages' titles) were blank while its icons (layer contents) showed (measured 19 Nov).
+  /// Framed in the column, AppKit draws it, text and all, and keeps it drawn as it changes; Core
+  /// Animation shows it aside, cut by the viewport. A view's own `transform` AppKit resets (to place its layer), its
+  /// `sublayerTransform` it leaves.
+  final class Slot: NSView {
+    var offset: CGFloat = 0 { didSet { apply() } }
+
+    init(_ preview: TwinWorkspaceColumnPreview) {
+      super.init(frame: .zero)
+      wantsLayer = true
+      clipsToBounds = false
+      setAccessibilityElement(false)
+      addSubview(preview)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func accessibilityChildren() -> [Any]? { [] }
+
+    /// Again after AppKit placed the layer (a new frame, a new window), in case it set its transforms back.
+    override func layout() {
+      super.layout()
+      apply()
+    }
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      apply()
+    }
+
+    private func apply() {
+      let moved = CATransform3DMakeTranslation(offset, 0, 0)
+      guard let layer, !CATransform3DEqualToTransform(layer.sublayerTransform, moved) else { return }
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      layer.sublayerTransform = moved
+      CATransaction.commit()
+    }
+
+    /// The preview goes, and its slot with it.
+    static func remove(_ preview: TwinWorkspaceColumnPreview) {
+      let slot = preview.superview as? Slot
+      preview.removeFromSuperview()
+      slot?.removeFromSuperview()
+    }
   }
 }
 
@@ -700,7 +762,7 @@ final class TwinWorkspaceColumnPreview: NSView {
     private var applets: [BrowserTab] = []
     private var edits = false
     private var shownOnce = false
-    private var tiles: [(chip: CAShapeLayer, emboss: TwinEmboss, favicon: TwinFavicon)] = []
+    private var tiles: [(chip: CALayer, emboss: TwinEmboss, favicon: TwinFavicon)] = []
     private let dashes = TwinStillShapeLayer()
     private let plus = TwinStillLayer()
     private let addTitle = TwinLabel(labelWithString: "Add applets")
@@ -739,8 +801,8 @@ final class TwinWorkspaceColumnPreview: NSView {
         gone.favicon.removeFromSuperview()
       }
       while tiles.count < applets.count {
-        let chip = TwinStillShapeLayer()
-        chip.actions = ["path": NSNull(), "fillColor": NSNull(), "hidden": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        let chip = TwinStillLayer()
+        chip.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull(), "bounds": NSNull(), "position": NSNull()]
         let emboss = TwinEmboss()
         layer?.addSublayer(emboss.shadow)
         layer?.addSublayer(chip)
@@ -789,7 +851,7 @@ final class TwinWorkspaceColumnPreview: NSView {
         addHint.textColor = color
         let plusImage = TwinSymbols.image("plus", pointSize: 12, color: color, appearance: appearance, scale: scale)
         let ps = plusImage?.size ?? .zero
-        plus.contents = plusImage?.image
+        TwinSymbols.clear(plus); plus.contents = plusImage?.image
         plus.contentsScale = plusImage?.scale ?? scale
         let fs = addTitle.intrinsicContentSize
         let addWidth = fs.width - 4 + 6 + ps.width
@@ -831,9 +893,8 @@ final class TwinWorkspaceColumnPreview: NSView {
         tile.emboss.update(rect: shown ? frames[index] : .zero, cornerRadius: radius, dark: dark, isOn: shown)
         guard shown else { continue }
         let frame = frames[index]
-        tile.chip.frame = bounds
-        tile.chip.path = TwinShapes.continuous(frame, radius: radius)
-        tile.chip.fillColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
+        TwinShapes.fill(tile.chip, frame, radius: radius)
+        tile.chip.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
         tile.favicon.frame = CGRect(x: frame.midX - 9, y: frame.midY - 9, width: 18, height: 18)
       }
       // A free place: the dashed "+" (13 pt, primary at 28 %), when this set can take more.
@@ -847,8 +908,7 @@ final class TwinWorkspaceColumnPreview: NSView {
         dashes.path = TwinShapes.continuous(slot.insetBy(dx: 0.5, dy: 0.5), radius: radius - 0.5)
         dashes.strokeColor = ink.opacity(0.2).cgColor(in: appearance)
         if let image = TwinSymbols.image("plus", pointSize: 13, color: ink.opacity(0.28), appearance: appearance, scale: scale) {
-          plus.contents = image.image
-          plus.contentsScale = image.scale
+          image.apply(to: plus)
           plus.bounds = CGRect(origin: .zero, size: image.size)
           plus.position = CGPoint(x: slot.midX, y: slot.midY)
         }
@@ -914,27 +974,33 @@ final class TwinWorkspaceColumnPreview: NSView {
       if let drawn = TwinWorkspaceIcon.draw(workspaceIcon, loaded: ws.loaded, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
                                             maxGlyphWidth: box + 6, appearance: appearance, scale: scale) {
         let w = max(box, drawn.frame.width)
-        icon.contents = drawn.image
+        drawn.apply(to: icon)
         icon.contentsScale = scale
-        icon.frame = drawn.frame.offsetBy(dx: column.midX - w / 2 + (w - box) / 2, dy: (bounds.height - box) / 2)
+        var place = drawn.frame.offsetBy(dx: column.midX - w / 2 + (w - box) / 2, dy: (bounds.height - box) / 2)
+        // A symbol: its own frame centred in the column (`SidebarIconView(ignoreSizeForIcons:)`).
+        if let x = drawn.ownWidthMinX(centredOn: column.midX) { place.origin.x = x }
+        icon.frame = place
       }
       var x = column.maxX + TwinWorkspaceRowTitle.nameGap
       hat.isHidden = !(ws.isPrivate && !ws.incognitoIcon)
-      if !hat.isHidden, let image = DewImage.nsImage(named: DewSymbol.incognito.rawValue),
-         let tinted = TwinWorkspaceRowTile.tint(image, NSColor.labelColor.opacity(0.8), pointSize: 14, appearance: appearance, scale: scale) {
-        hat.contents = tinted.image
-        hat.contentsScale = scale
-        hat.frame = CGRect(x: x, y: (bounds.height - tinted.size.height) / 2, width: tinted.size.width, height: tinted.size.height)
-        x += tinted.size.width - 3 + TwinWorkspaceRowTitle.nameGap
+      // The custom symbol at its 14 pt symbol size, as SwiftUI sizes it by its font (`TwinWorkspaceRowTitle`'s hat).
+      if !hat.isHidden, let image = TwinSymbols.image(DewSymbol.incognito.rawValue, pointSize: 14, color: NSColor.labelColor.opacity(0.8),
+                                                      appearance: appearance, scale: scale) {
+        image.apply(to: hat)
+        hat.frame = CGRect(x: x, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
+        x += image.size.width - 3 + TwinWorkspaceRowTitle.nameGap
       }
-      name.attributedStringValue = NSAttributedString(string: ws.title, attributes: [
+      // The name's room less the HStack's 8 pt gap before its Spacer, cut as SwiftUI cuts (`TwinWorkspaceRowTitle`'s name,
+      // measured).
+      let room = max(0, bounds.width - Metrics.tabPadding - x - TwinWorkspaceRowTitle.nameGap)
+      name.attributedStringValue = TwinTailCut.cut(ws.title, attributes: [
         .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
         .kern: 0.1,
         .foregroundColor: NSColor.labelColor.opacity(0.9),
-      ])
+        .paragraphStyle: TwinWorkspaceRowTitle.clipping,
+      ], width: room)
       let s = name.intrinsicContentSize
-      name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(s.height)) / 2, width: max(0, bounds.width - Metrics.tabPadding - x + 2),
-                          height: ceil(s.height))
+      name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(s.height)) / 2, width: room + 4, height: ceil(s.height))
     }
   }
 
@@ -989,6 +1055,8 @@ final class TwinWorkspaceColumnPreview: NSView {
     }
     private let hairline = TwinStillLayer()
     private let broom = TwinStillLayer()
+    /// The broom's picture from the build-time table, under `broom` (which carries the ink's alpha): `TwinBroomRaster`.
+    private let broomRaster = TwinStillLayer()
     private let clear = TwinLabel(labelWithString: "Clear")
 
     override init(frame: NSRect) {
@@ -1027,19 +1095,33 @@ final class TwinWorkspaceColumnPreview: NSView {
       clear.alphaValue = canClear ? 1 : 0.45
       var left = clearBox.minX
       broom.isHidden = !showsTidy
-      if showsTidy, let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue),
-         let tinted = TwinWorkspaceRowTile.tint(image, ink, pointSize: 15, appearance: appearance, scale: scale) {
+      if showsTidy {
         let box = CGRect(x: clearBox.minX - 4 - 26, y: 0, width: 26, height: bounds.height)
-        broom.contents = tinted.image
-        broom.contentsScale = scale
         broom.frame = CGRect(x: box.midX - 7.5, y: box.midY - 7.5, width: 15, height: 15)
-        broom.opacity = canTidy ? 1 : 0.45
+        // SwiftUI's own raster of the SVG, from the build-time table, the 45 % on the picture's own layer.
+        if TwinBroomRaster.apply(DewSymbol.tidyBroom.rawValue, points: 15, scale: scale, ink: ink, appearance: appearance,
+                                 opacity: canTidy ? 1 : 0.45, to: broom, inner: broomRaster) {
+        } else if let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue),
+                  let tinted = TwinWorkspaceRowTile.tint(image, ink, pointSize: 15, appearance: appearance, scale: scale) {
+          TwinBroomRaster.leave(broom, inner: broomRaster)
+          broom.contents = tinted.image
+          broom.contentsScale = scale
+          broom.opacity = canTidy ? 1 : 0.45
+        }
         left = box.minX
       }
       // `TidyWaveLine`'s resting hairline: primary at 14 %, 0.5 pt, 7 pt in from the row's start, 8 pt before the buttons.
+      // Its edges on whole window pixels as SwiftUI frames a `Rectangle`: at 1x the half point rounds to
+      // nothing and today's preview shows no line (the twin's drew a faint line over two pixel rows), at 2x one pixel.
       let start = Metrics.tabContentInset - 7 + 7
       hairline.backgroundColor = NSColor.labelColor.opacity(0.14).cgColor(in: appearance)
-      hairline.frame = CGRect(x: start, y: (bounds.height - 0.5) / 2, width: max(0, left - 8 - start), height: 0.5)
+      let line = CGRect(x: start, y: (bounds.height - 0.5) / 2, width: max(0, left - 8 - start), height: 0.5)
+      if let edges = TwinPixel.swiftUIEdges(line, in: self) {
+        hairline.isHidden = false
+        hairline.frame = edges
+      } else {
+        hairline.isHidden = true
+      }
     }
   }
 }

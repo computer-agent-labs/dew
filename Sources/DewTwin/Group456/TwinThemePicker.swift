@@ -533,7 +533,7 @@ final class TwinThemePickerView: NSView {
     private let ended: () -> Void
     /// The preset row's page to show (+ shows the gradients; − back to one colour, the single colours).
     var presetPage: ((Int) -> Void)?
-    private let ground = TwinStillShapeLayer()
+    private let ground = TwinStillLayer()
     private let specks = TwinStillLayer()
     /// The dots' own view, under − and + (the dots' layers in it, the main one on top).
     private let dotsView = TwinThemePickerPanel.Probe()
@@ -621,9 +621,8 @@ final class TwinThemePickerView: NSView {
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
       let size = TwinThemePickerView.canvasSize
-      ground.frame = bounds
-      ground.path = TwinShapes.continuous(CGRect(origin: .zero, size: size), radius: 16)
-      ground.fillColor = NSColor.labelColor.opacity(dark ? 0.06 : 0.04).cgColor(in: appearance)
+      TwinShapes.fill(ground, CGRect(origin: .zero, size: size), radius: 16)
+      ground.backgroundColor = NSColor.labelColor.opacity(dark ? 0.06 : 0.04).cgColor(in: appearance)
       specks.frame = CGRect(origin: CGPoint(x: 0, y: -Self.lift), size: size)
       if specksKey.map({ $0.dark != dark || $0.scale != scale }) ?? true {
         specksKey = (dark, scale)
@@ -658,7 +657,7 @@ final class TwinThemePickerView: NSView {
         dot.shadowColor = NSColor.black.cgColor
         dot.shadowOpacity = 0.22
         dot.shadowRadius = 4
-        dot.shadowOffset = CGSize(width: 0, height: 1.5)
+        dot.shadowOffset = TwinShadow.offset(down: 1.5, for: dot)
         dot.actions = ["position": NSNull(), "bounds": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull(), "borderWidth": NSNull()]
         // `ForEach(…reversed())`: each later dot under the ones before, the main dot on top.
         dotsView.layer?.insertSublayer(dot, at: 0)
@@ -1008,8 +1007,8 @@ final class TwinThemePickerView: NSView {
       pill.shadowColor = NSColor.black.cgColor
       pill.shadowOpacity = 0.25
       pill.shadowRadius = 3
-      pill.shadowOffset = CGSize(width: 0, height: 1)
       layer?.addSublayer(pill)
+      pill.shadowOffset = TwinShadow.offset(down: 1, for: pill)
       setAccessibilityElement(true)
       setAccessibilityRole(.slider)
       setAccessibilityLabel("Intensity")
@@ -1172,12 +1171,12 @@ final class TwinThemePickerView: NSView {
       pointer.shadowColor = NSColor.black.cgColor
       pointer.shadowOpacity = 0.15
       pointer.shadowRadius = 1
-      pointer.shadowOffset = CGSize(width: 0, height: 0.5)
       pointerEdge.fillColor = nil
       pointerEdge.lineWidth = 1
       pointerEdge.strokeColor = NSColor.black.withAlphaComponent(0.25).cgColor
       pointer.addSublayer(pointerEdge)
       layer?.addSublayer(pointer)
+      pointer.shadowOffset = TwinShadow.offset(down: 0.5, for: pointer)
       setAccessibilityElement(true)
       setAccessibilityRole(.slider)
       setAccessibilityLabel("Grain")
@@ -1343,8 +1342,7 @@ final class TwinThemePickerView: NSView {
       chipLayer.backgroundColor = (chip ?? .clear).cgColor(in: appearance)
       guard let image = TwinSymbols.image(symbol, pointSize: pointSize, weight: weight, color: color, appearance: appearance,
                                           scale: window?.backingScaleFactor ?? 2) else { return }
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
+      image.apply(to: glyph)
       glyph.bounds = CGRect(origin: .zero, size: image.size)
       glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
       setAccessibilityEnabled(isEnabled)

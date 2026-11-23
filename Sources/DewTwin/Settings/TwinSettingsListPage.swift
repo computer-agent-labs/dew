@@ -79,6 +79,8 @@ final class TwinSettingsListPage: NSView {
     search = TwinPrefSearchField(app: app, placeholder: placeholder)
     menuButton = TwinSettingsMenuButton(app: app)
     super.init(frame: .zero)
+    search.compact = inSheet
+    menuButton.inSheet = inSheet
     wantsLayer = true
     if let b = self.back { addSubview(b) }
     intro.font = TwinSettings.subtitleFont
@@ -448,15 +450,14 @@ final class TwinSelectableRow: NSView, TwinListRow, TwinAccentedRow {
     layer?.backgroundColor = accent.opacity(selected ? 0.12 : hovering ? 0.06 : 0).cgColor(in: appearance)
     if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: nil, fontSize: 13, size: 17, height: 17), cache: imageCache,
                                       offline: false, appearance: appearance, scale: scale) {
-      icon.contents = drawn.image
+      drawn.apply(to: icon)
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: 14, dy: (bounds.height - 17) / 2)
     }
     var end = bounds.width - 14
     check.isHidden = !selected
     if selected, let c = TwinSymbols.image("checkmark", pointSize: 13, color: accent, appearance: appearance, scale: scale) {
-      check.contents = c.image
-      check.contentsScale = c.scale
+      c.apply(to: check)
       check.frame = CGRect(x: end - c.size.width, y: (bounds.height - c.size.height) / 2, width: c.size.width, height: c.size.height)
       end = check.frame.minX
     }
@@ -569,12 +570,22 @@ final class TwinSettingsMenuButton: NSView, NSPopoverDelegate {
 
   override var isFlipped: Bool { true }
 
+  /// In a sheet (`settingsInSheet`): 24 pt high on the primary at 7 %, r6, as the sheet's search field.
+  var inSheet = false {
+    didSet {
+      layer?.cornerRadius = inSheet ? 6 : 5
+      needsLayout = true
+    }
+  }
+
+  /// The up-down arrows every other menu in Settings has: `chevron.up.chevron.down`, 9 pt semibold, grey.
   private var glyph: TwinSymbols.Rendered? {
-    TwinSymbols.image("chevron.down", pointSize: 13, color: .secondaryLabelColor, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
+    TwinSymbols.image("chevron.up.chevron.down", pointSize: 9, weight: .semibold, color: .secondaryLabelColor, appearance: effectiveAppearance,
+                      scale: window?.backingScaleFactor ?? 2)
   }
 
   override var fittingSize: NSSize {
-    NSSize(width: 10 + label.intrinsicContentSize.width - 4 + 5 + (glyph?.size.width ?? 0) + 10, height: 32)
+    NSSize(width: 10 + label.intrinsicContentSize.width - 4 + 6 + (glyph?.size.width ?? 0) + 10, height: inSheet ? 24 : 32)
   }
 
   override func viewDidMoveToWindow() {
@@ -594,16 +605,16 @@ final class TwinSettingsMenuButton: NSView, NSPopoverDelegate {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    layer?.backgroundColor = colors.background.highlighted(.low).cgColor(in: appearance)
+    layer?.backgroundColor = (inSheet ? NSColor.labelColor.opacity(0.07) : colors.background.highlighted(.low)).cgColor(in: appearance)
     hover.frame = bounds
     hover.backgroundColor = colors.accent.opacity(hovering ? 0.1 : 0).cgColor(in: appearance)
-    label.textColor = .secondaryLabelColor
+    label.textColor = .labelColor
     let ls = label.intrinsicContentSize
     label.frame = CGRect(x: 10 - 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
     if let g = glyph {
       chevron.contents = g.image
       chevron.contentsScale = g.scale
-      chevron.frame = CGRect(x: label.frame.maxX - 2 + 5, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
+      chevron.frame = CGRect(x: label.frame.maxX - 2 + 6, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
     }
   }
 
@@ -941,8 +952,7 @@ final class TwinTweakRow: NSView, TwinListRow, TwinAccentedRow, NSPopoverDelegat
     var end = toggleSwitch.frame.minX - 8
     if !tweak.versions.isEmpty, let g = TwinSymbols.image("clock.arrow.circlepath", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
       let r = versionsRect
-      versions.contents = g.image
-      versions.contentsScale = g.scale
+      g.apply(to: versions)
       versions.frame = CGRect(x: r.midX - g.size.width / 2, y: r.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
       if versionsTip == nil { versionsTip = TwinToolTip(on: versionsHost, app: app, text: { "Versions" }) }
       versionsHost.frame = r
@@ -951,8 +961,7 @@ final class TwinTweakRow: NSView, TwinListRow, TwinAccentedRow, NSPopoverDelegat
     nameRect = CGRect(x: 14, y: 7, width: max(0, end - 14), height: max(0, bounds.height - 14))
     check.isHidden = !selected
     if selected, let c = TwinSymbols.image("checkmark", pointSize: 13, color: accent, appearance: appearance, scale: scale) {
-      check.contents = c.image
-      check.contentsScale = c.scale
+      c.apply(to: check)
       check.frame = CGRect(x: end - c.size.width, y: (bounds.height - c.size.height) / 2, width: c.size.width, height: c.size.height)
       end = check.frame.minX
     }

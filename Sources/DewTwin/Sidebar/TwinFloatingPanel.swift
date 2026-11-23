@@ -36,7 +36,9 @@ final class TwinFloatingPanel: NSView {
   private func sync() {
     let appearance = effectiveAppearance
     let palette = app.palette
+    var onGlass = false
     if palette.glassFrame, #available(macOS 26, *) {
+      onGlass = true
       if !(glass is TwinGlassView) {
         let view = TwinGlassView()
         fill.removeFromSuperview()
@@ -44,14 +46,18 @@ final class TwinFloatingPanel: NSView {
         addSubview(view, positioned: .below, relativeTo: nil)
         glass = view
       }
-      fill.alphaValue = palette.frameGlassFillOpacity(dark: ColorMath.isDark(appearance))
     } else {
       glass?.removeFromSuperview()
       glass = nil
       if fill.superview !== self { addSubview(fill, positioned: .below, relativeTo: nil) }
-      fill.alphaValue = 1
     }
+    // On glass: the frame colour opaque, the whole fill faded as one picture (the fill view's opacity), plain colour or
+    // not. Today's `ThemeFrameFill().opacity(a).clipShape(shape)` fades the clipped group as a layer, unlike FrameGlass's
+    // `shape.fill(fill.opacity(a))`: the opacity in the colour (0ba1a5a32) put every dark and
+    // private kit capture's floating panel a level off (kit +28.8 %).
+    let fillOpacity = onGlass ? palette.frameGlassFillOpacity(dark: ColorMath.isDark(appearance)) : 1
     fill.layer?.backgroundColor = palette.background.cgColor(in: appearance)
+    fill.alphaValue = fillOpacity
     // The gradient and grain (they resize with the fill's layer).
     TwinThemeFrameFill.apply(palette, to: fill.layer, appearance: appearance)
     needsLayout = true

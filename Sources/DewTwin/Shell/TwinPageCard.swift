@@ -44,6 +44,11 @@ final class TwinPageCard: NSView {
     // in its layout pass).
     if !leaving, held.any { settle() }
   }
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    // Shown again: the root's next pass places the card, which makes the page it held back while hidden (`attach`).
+    superview?.needsLayout = true
+  }
   override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
   override func accessibilityChildren() -> [Any]? { leaving ? [] : super.accessibilityChildren() }
   override func accessibilityHitTest(_ point: NSPoint) -> Any? { leaving ? nil : super.accessibilityHitTest(point) }
@@ -52,7 +57,10 @@ final class TwinPageCard: NSView {
   /// for a page goes only while the pane still shows that page.
   private lazy var attach: TwinPageAttach = {
     let attach = TwinPageAttach(container: self.container, role: .pane)
-    attach.stillShows = { [weak self] tab in self?.liveTab === tab }
+    // Not while the card is hidden (under the sign-in or setup card): today's RootView has no shell there, so no page is
+    // made, and a page loaded under the setup took its live title into the setup's preview ("Login | Figma" for Arc's
+    // "Figma – Launch site"). Made once the card shows again (`viewDidUnhide`).
+    attach.stillShows = { [weak self] tab in self?.liveTab === tab && self?.isHiddenOrHasHiddenAncestor == false }
     return attach
   }()
   /// A new page's backdrop, up under the band (made when first needed).
@@ -495,7 +503,7 @@ final class TwinPageCard: NSView {
     let moving: [(NSView?, CGRect, Animation?)] = [
       (poppedOut, cut, peekMotion), (errorPage?.view, cut, peekMotion),
       (incognitoPage, inside.insetBy(dx: peekInset, dy: peekInset), peekMotion),
-      (findBar, CGRect(x: 0, y: bandHeight, width: inside.width, height: TwinFindBar.height), motion),
+      (findBar, CGRect(x: 0, y: bandHeight, width: inside.width, height: findBar?.height ?? TwinFindBar.height), motion),
       (comeback, contentInClip, motion), (slowPage, contentInClip, motion), (trouble, contentInClip, motion),
       (explain, contentInClip, motion), (magicPreview, contentInClip, motion), (linkPreview, contentInClip, motion),
       (prePaint, inside.insetBy(dx: peekInset, dy: peekInset), peekMotion), (agentCursor, contentInClip, motion),
@@ -582,13 +590,15 @@ final class TwinPageCard: NSView {
     r.same(liveTab)
     // Dew's own page (unpacked extensions) needs the command system's extensions.
     r.same(app.commandSystem?.extensions)
+    // Incognito decides what an empty pane shows too (a new private workspace has no page: its New Page is the incognito
+    // one), so it's read before the page is: read after, a pane with no page never saw the palette turn incognito.
+    r.add(app.palette.incognito)
     guard let tab = liveTab else { return r }
     r.add(tab.isNewPage)
     r.add(tab.dewPage)
     // A settled page going to a native one (dew://…) changes nothing else here (its address alone, a pushState, isn't
     // read by `updatePage`).
     r.add(tab.isNativePage)
-    r.add(app.palette.incognito)
     r.add(tab.liveState.isFinding)
     r.add(tab.liveState.miniWindowID)
     r.add(tab.liveState.inFullscreenWindow)
@@ -606,10 +616,11 @@ final class TwinPageCard: NSView {
       if findBar == nil || findBar.map({ $0.tab !== tab }) == true {
         findBar?.removeFromSuperview()
         let bar = TwinFindBar(app: app, tab: tab)
+        bar.onHeightChange = { [weak self] in self?.needsLayout = true }
         addSubview(bar, positioned: .below, relativeTo: cover)
         findBar = bar
       }
-      findBar?.frame = CGRect(x: 0, y: bandHeight, width: bounds.width, height: TwinFindBar.height)
+      findBar?.frame = CGRect(x: 0, y: bandHeight, width: bounds.width, height: findBar?.height ?? TwinFindBar.height)
     } else if let bar = findBar {
       bar.removeFromSuperview()
       findBar = nil
@@ -1025,8 +1036,10 @@ final class TwinPoppedOutPlaceholder: NSView {
   private let app: AppState
   let tab: BrowserTab
   private let tint = TwinStillLayer()
-  /// The icon and the words, breathing together.
-  private let stack = NSView()
+  /// The icon and the words, breathing together; flipped, so the icon is laid out above the words (top-down, as today's
+  /// VStack: a plain view's y runs up and put the words over the icon).
+  private let stack = Stack()
+  private final class Stack: NSView { override var isFlipped: Bool { true } }
   private let icon = TwinStillLayer()
   private let label = TwinLabel(labelWithString: "")
   private var hovering = false
@@ -1089,16 +1102,18 @@ final class TwinPoppedOutPlaceholder: NSView {
     let ls = label.intrinsicContentSize
     var iconSize = CGSize.zero
     if let image = TwinSymbols.image(symbol, pointSize: 30, weight: .medium, color: color, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-      icon.contents = image.image
-      icon.contentsScale = image.scale
+      image.apply(to: icon)
       icon.bounds = CGRect(origin: .zero, size: image.size)
       icon.setAffineTransform(CGAffineTransform(scaleX: fullscreen ? 1 : -1, y: 1))
       iconSize = image.size
     }
     let size = CGSize(width: max(iconSize.width + 20, ls.width), height: iconSize.height + 20 + 5 + ls.height)
-    stack.frame = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
-    icon.position = CGPoint(x: size.width / 2, y: 10 + iconSize.height / 2)
-    label.frame = CGRect(x: (size.width - ls.width) / 2, y: iconSize.height + 20 + 5, width: ls.width, height: ls.height)
+    // Centred on whole pixels, as SwiftUI places the stack and each of its children.
+    let scale = window?.backingScaleFactor ?? 2
+    func pixel(_ v: CGFloat) -> CGFloat { TwinPixel.round(v, scale: scale) }
+    stack.frame = CGRect(x: pixel((bounds.width - size.width) / 2), y: pixel((bounds.height - size.height) / 2), width: size.width, height: size.height)
+    icon.position = CGPoint(x: pixel((size.width - iconSize.width) / 2) + iconSize.width / 2, y: 10 + iconSize.height / 2)
+    label.frame = CGRect(x: pixel((size.width - ls.width) / 2), y: pixel(iconSize.height + 20 + 5), width: ls.width, height: ls.height)
   }
 
   /// `contentPulsing(hovering, intensity: .soft)`: an undamped 1 s spring between 1 and 1.02 while hovered; at rest at once

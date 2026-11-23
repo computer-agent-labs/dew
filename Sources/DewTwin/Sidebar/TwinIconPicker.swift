@@ -33,8 +33,17 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
   private let glass = TwinStillLayer()
   private let field = NSTextField()
   private let scroll = NSScrollView()
+  /// Today's `.e2eFrame("workspaceSettings.iconPicker")` sits on the editor's VStack: from the tabs' top, 12 pt in at each
+  /// side, down to the editor's bottom (no padding under its ScrollView). Tagging the whole view put the frame 12 pt higher,
+  /// and the suite's click for the search field (52 pt under the frame's top) landed above the field.
+  private let e2eArea = E2EArea()
   private let grid: Grid
   let width: CGFloat
+  /// The popover picker's height (`FolderIconPicker`, no sections): its VStack's 12 pt padding, the 28 pt tabs, 8, the
+  /// search row (the field's own line, 6 pt over and under it), 8, the 260 pt ScrollView, 12. The search row was taken as
+  /// 30 pt and the popover came out 2 pt taller than today's, its grid 262 pt (measured 20 Nov: the shelf
+  /// icon popover 270×369 against today's 270×367; the search box is 28 pt in both, y 48-76).
+  var popoverHeight: CGFloat { 12 + 28 + 8 + (field.intrinsicContentSize.height + 12) + 8 + 260 + 12 }
   /// The Custom tab's (`storeIcon(from:)`, and a pasted link: an image, or the site's icon).
   var customImage: ((URL) -> Void)?
   var customLink: ((URL) -> Void)?
@@ -102,7 +111,10 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     addSubview(scroll)
     grid.pick = { [weak self] value in self?.onPick(value) }
     // `.e2eFrame("workspaceSettings.iconPicker")` on the workspace's editor.
-    if sections { E2EViewFramesTwin.tag(self, "workspaceSettings.iconPicker") }
+    if sections {
+      addSubview(e2eArea, positioned: .below, relativeTo: nil)
+      E2EViewFramesTwin.tag(e2eArea, "workspaceSettings.iconPicker")
+    }
     apply(readShown())
     observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in
       guard let self else { return }
@@ -175,16 +187,36 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     needsLayout = true
   }
 
+  /// What a SwiftUI `ScrollView` adds beside its content for its scroll bar: the legacy scroller's width when the Mac shows
+  /// scroll bars always (no trackpad, or the setting), else nothing (the overlay scroller lies over the content).
+  static var legacyScrollerWidth: CGFloat {
+    NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+  }
+
+  /// The grid's rows fit under the search without scrolling (no legacy scroll bar then): a grid tab with legacy scrollers.
+  private func fitsWithoutScroller(tabHeight: CGFloat) -> Bool {
+    guard tab < 2, Self.legacyScrollerWidth > 0 else { return false }
+    let fieldBox = field.intrinsicContentSize.height + 12
+    let room = bounds.height - (12 + tabHeight + 8 + fieldBox + 8)
+    return grid.contentHeight <= room
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
     let accent = shown.accent
     var y: CGFloat = 12
-    let tabsWidth = bounds.width - 24 - (hasDefault ? defaultButton.intrinsicContentSize.width + 16 : 0)
-    let tabWidth = tabsWidth / CGFloat(tabButtons.count)
     let tabHeight: CGFloat = sections ? 30 : 28
+    // The workspace editor: today's VStack is as wide as its widest piece, the ScrollView, which is the 280 pt grid plus a
+    // legacy scroll bar only while the grid overflows it. Short results (a search) leave no bar, and the VStack, 280 wide,
+    // is centred in the editor: tabs, search and grid 8 pt in from each side (20 Nov: the twin kept the
+    // bar's room, so "cat"'s tabs, field and results sat 8 px left of today's).
+    let side = 12 + (sections && fitsWithoutScroller(tabHeight: tabHeight) ? Self.legacyScrollerWidth / 2 : 0)
+    e2eArea.frame = CGRect(x: side, y: y, width: max(0, bounds.width - 2 * side), height: max(0, bounds.height - y))
+    let tabsWidth = bounds.width - 2 * side - (hasDefault ? defaultButton.intrinsicContentSize.width + 16 : 0)
+    let tabWidth = tabsWidth / CGFloat(tabButtons.count)
     for (i, button) in tabButtons.enumerated() {
-      button.frame = CGRect(x: 12 + CGFloat(i) * tabWidth, y: y, width: tabWidth, height: tabHeight)
+      button.frame = CGRect(x: side + CGFloat(i) * tabWidth, y: y, width: tabWidth, height: tabHeight)
       button.show(selected: i == tab, accent: accent, appearance: appearance)
     }
     tabHighlight.backgroundColor = accent.opacity(0.1).cgColor(in: appearance)
@@ -226,12 +258,11 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     drop.isHidden = true
     link.isHidden = true
     let fh = field.intrinsicContentSize.height
-    let box = CGRect(x: 12, y: y, width: bounds.width - 24, height: fh + 12)
+    let box = CGRect(x: side, y: y, width: bounds.width - 2 * side, height: fh + 12)
     searchBox.frame = box
     searchBox.backgroundColor = shown.background.highlighted(.low).cgColor(in: appearance)
     if let image = TwinSymbols.image("magnifyingglass", pointSize: 12, color: .secondaryLabelColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-      glass.contents = image.image
-      glass.contentsScale = image.scale
+      image.apply(to: glass)
       glass.frame = CGRect(x: box.minX + 6, y: box.midY - image.size.height / 2, width: image.size.width, height: image.size.height)
     }
     // The ⓧ at the box's end (5 pt after the field), while there's something typed.
@@ -243,8 +274,32 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     }
     field.frame = CGRect(x: glass.frame.maxX + 5 - 2, y: box.minY + 6, width: max(0, fieldEnd - glass.frame.maxX - 5 + 2), height: fh)
     y = box.maxY + 8
-    scroll.frame = CGRect(x: (bounds.width - grid.columnsWidth) / 2, y: y, width: grid.columnsWidth + 15, height: max(0, bounds.height - y - 12))
-    grid.frame = CGRect(x: 0, y: 0, width: grid.columnsWidth, height: max(grid.contentHeight, scroll.bounds.height))
+    if sections {
+      // The workspace editor: today's `ScrollView { LazyVGrid(…).frame(width: 280) }` across the editor, legacy scroll
+      // bars beside the grid (the editor is that much wider: `TwinIconPicker.legacyScrollerWidth`), the columns centred in
+      // the 280 pt and the sections' headers at its leading edge (measured 19 Nov: the grid and headers sat 8 and
+      // 30 px right of today's on a Mac without a trackpad).
+      let width = bounds.width - 2 * side
+      // Down to the editor's bottom: today's VStack has no room under its ScrollView (the twin's stopped 12 pt short and
+      // cut the next section's header).
+      scroll.frame = CGRect(x: side, y: y, width: width, height: max(0, bounds.height - y))
+      // The grid stays 280 (`.frame(width: 280)`), whether or not the bar is there.
+      grid.contentWidth = bounds.width - 24 - Self.legacyScrollerWidth
+      // Where today's columns sit against this layout (each app's cell frames read on screen): 0.75 pt left of the
+      // grid's centre, and with a legacy scroll bar 7 pt left of the section's centre, not half the bar (8.5). Today's
+      // first cell: 45.75 pt into the popover on a test Mac (macOS 27, overlay scrollers, 2x), the twin's 46.5; 38.75
+      // on another Mac (26, legacy, 1x), the twin's 38.0. Today's picture isn't snapped there either (`glyphLayers`).
+      grid.columnShift = -0.75 + (side == 12 && Self.legacyScrollerWidth > 0 ? 1.5 : 0)
+      grid.frame = CGRect(x: 0, y: 0, width: grid.contentWidth, height: max(grid.contentHeight, scroll.bounds.height))
+    } else {
+      scroll.frame = CGRect(x: (bounds.width - grid.columnsWidth) / 2, y: y, width: grid.columnsWidth + 15, height: max(0, bounds.height - y - 12))
+      grid.frame = CGRect(x: 0, y: 0, width: grid.columnsWidth, height: max(grid.contentHeight, scroll.bounds.height))
+    }
+  }
+
+  /// An empty rect that carries a tag and never takes the pointer.
+  private final class E2EArea: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
   }
 
   /// The search's ⓧ (`xmark.circle.fill`, secondary, at the field's size; `.dewPlain`: the pointing hand).
@@ -270,8 +325,7 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
       super.layout()
       if let image = TwinSymbols.image("xmark.circle.fill", pointSize: 13, color: .secondaryLabelColor, appearance: effectiveAppearance,
                                        scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
                              width: image.size.width, height: image.size.height)
       }
@@ -317,7 +371,7 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
   final class Grid: NSView {
     private let app: AppState
     var sections: [(title: String?, items: [String])] = [] { didSet { recompute() } }
-    var isEmoji = true
+    var isEmoji = true { didSet { if isEmoji != oldValue { syncGlyphs() } } }
     var pick: ((String) -> Void)?
     /// The accent and the picked value, handed in by the picker (from its observation): `draw` reads only these.
     private var accent = NSColor.clear
@@ -335,10 +389,23 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     static let spacing: CGFloat = 1
     static let cell: CGFloat = 35
     var columnsWidth: CGFloat { 7 * Self.column + 6 * Self.spacing + 2 }
+    /// The grid's own width when it's wider than its columns (today's `LazyVGrid(…).frame(width: 280)`): the columns centred
+    /// in it, a section's header across it from its leading edge. 0: just the columns.
+    var contentWidth: CGFloat = 0 { didSet { if contentWidth != oldValue { recompute(); needsDisplay = true } } }
+    /// The columns moved sideways by this much, a fraction of a pixel (the workspace editor's: `TwinIconPicker.layout`).
+    var columnShift: CGFloat = 0 { didSet { if columnShift != oldValue { recompute(); needsDisplay = true } } }
+
+    /// The icons' glyphs, one layer each. Today's `LazyVGrid` puts its cells a fraction of a pixel off the grid
+    /// (x 45.75 pt at 2x on macOS 27, 106.71 at 1x on 26), and a symbol picture inside one isn't snapped to a pixel:
+    /// Core Animation draws it between pixels, a little soft. Drawn into this view on whole pixels, the twin's sat up to
+    /// 1.5 px off with crisper edges (125-134 levels apart). As layers at today's place, Core Animation
+    /// draws them as it draws today's. The emojis stay drawn (a `Text`, which SwiftUI does snap).
+    private var glyphLayers: [CALayer] = []
 
     init(app: AppState) {
       self.app = app
       super.init(frame: .zero)
+      wantsLayer = true
       // Over the cells only (they're drawn, not views).
       TwinPointer.region(self) { [weak self] point in self?.cells.contains { $0.rect.contains(point) } ?? false }
     }
@@ -360,23 +427,67 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
       cells = []
       headers = []
       var y: CGFloat = 0
+      let wide = contentWidth > columnsWidth
+      let inset = wide ? (contentWidth - columnsWidth) / 2 + columnShift : 0
+      // Today's LazyVGrid: each row as tall as its 35 pt cells, 1 pt apart (36 pt), not the 33 pt column's 34 (measured
+      // 19 Nov: the rows drifted 2 px up each). The workspace editor's only (`wide`): the shelves' picker keeps its own.
+      let pitch = wide ? Self.cell + Self.spacing : Self.column + Self.spacing
       for section in sections {
         if let title = section.title {
-          headers.append((CGRect(x: 1, y: y + 3, width: columnsWidth, height: 16), title))
-          y += 22
+          headers.append((CGRect(x: wide ? 0 : 1, y: y + 3, width: wide ? contentWidth : columnsWidth, height: 16), title))
+          // Today's header (`.padding(.vertical, 3)` round its 11 pt line) and the grid's 1 pt before the first row: 21 pt.
+          // At 22 every row under a header sat 1 pt low, on macOS 26 and 27 alike (the picked cell's edge: 157 pt
+          // in today's, 158 here).
+          y += 21
         }
         for (i, value) in section.items.enumerated() {
           let col = i % 7, row = i / 7
-          let x = 1 + CGFloat(col) * (Self.column + Self.spacing) + (Self.column - Self.cell) / 2
-          cells.append((CGRect(x: x, y: y + CGFloat(row) * (Self.column + Self.spacing), width: Self.cell, height: Self.cell), value))
+          let x = inset + 1 + CGFloat(col) * (Self.column + Self.spacing) + (Self.column - Self.cell) / 2
+          cells.append((CGRect(x: x, y: y + CGFloat(row) * pitch, width: Self.cell, height: Self.cell), value))
         }
         let rows = (section.items.count + 6) / 7
-        y += CGFloat(rows) * (Self.column + Self.spacing)
+        y += CGFloat(rows) * pitch
       }
       contentHeight = y + 2
       hovered = nil
       TwinPointer.refresh(self)
       syncProbes()
+      syncGlyphs()
+    }
+
+    /// The icons tab's glyph layers on its cells (`glyphLayers`): `title2`'s size in the primary, centred in each cell
+    /// as SwiftUI centres it, its offset in the cell rounded to a pixel but not the cell's own place (as today's picture).
+    private func syncGlyphs() {
+      let symbols = isEmoji ? [] : cells
+      while glyphLayers.count > symbols.count { glyphLayers.removeLast().removeFromSuperlayer() }
+      guard !symbols.isEmpty, let host = layer else { return }
+      while glyphLayers.count < symbols.count {
+        let glyph = CALayer()
+        glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "sublayers": NSNull()]
+        host.addSublayer(glyph)
+        glyphLayers.append(glyph)
+      }
+      let scale = window?.backingScaleFactor ?? 2
+      let pointSize = NSFont.preferredFont(forTextStyle: .title2).pointSize
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      for (glyph, cell) in zip(glyphLayers, symbols) {
+        guard let drawn = TwinSymbols.image(cell.value, pointSize: pointSize, color: .labelColor, appearance: effectiveAppearance, scale: scale) else {
+          glyph.isHidden = true
+          continue
+        }
+        glyph.isHidden = false
+        drawn.apply(to: glyph)
+        glyph.contentsScale = scale
+        // Centred as SwiftUI centres it in the cell (a picture by its box, rounded to a pixel in the cell: `origin`).
+        glyph.frame = CGRect(origin: drawn.origin(centredIn: cell.rect, scale: scale), size: drawn.size)
+      }
+      CATransaction.commit()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      syncGlyphs()
     }
 
     /// Only the cells in sight carry a probe, as today's `LazyVGrid` makes only those: an emoji in two groups (🚀 in
@@ -430,6 +541,7 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       syncProbes()
+      syncGlyphs()
     }
 
     /// Before a first draw too: the clip view may have taken its size after the grid's frame was set.
@@ -472,14 +584,13 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
         if isEmoji {
           let text = cell.value as NSString
           let size = text.size(withAttributes: [.font: emojiFont])
-          text.draw(at: CGPoint(x: cell.rect.midX - size.width / 2, y: cell.rect.midY - size.height / 2), withAttributes: [.font: emojiFont])
-        } else if let drawn = TwinSymbols.image(cell.value, pointSize: NSFont.preferredFont(forTextStyle: .title2).pointSize, color: .labelColor,
-                                                appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
-          // Monochrome (its own picture, so the tint can't reach the cell's highlight): a one-colour palette filled cut-outs.
-          let s = drawn.size
-          NSImage(cgImage: drawn.image, size: s).draw(in: CGRect(x: cell.rect.midX - s.width / 2, y: cell.rect.midY - s.height / 2, width: s.width, height: s.height),
-                                                      from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+          // On a whole pixel, as SwiftUI places a Text: an emoji drawn between pixels was blurred and
+          // 0.65 px left of today's.
+          let scale = window?.backingScaleFactor ?? 2
+          let at = CGPoint(x: TwinPixel.round(cell.rect.midX - size.width / 2, scale: scale), y: TwinPixel.round(cell.rect.midY - size.height / 2, scale: scale))
+          text.draw(at: at, withAttributes: [.font: emojiFont])
         }
+        // A symbol: its own layer over the cell (`glyphLayers`).
       }
     }
 
@@ -538,7 +649,7 @@ final class TwinIconPickerPresenter: NSObject, NSPopoverDelegate {
     let picker = TwinIconPicker(app: app, sections: false, hasDefault: true, width: 270, selected: selected, onPick: pick)
     let controller = NSViewController()
     controller.view = picker
-    picker.frame = CGRect(x: 0, y: 0, width: 270, height: 12 + 28 + 8 + 30 + 8 + 260 + 12)
+    picker.frame = CGRect(x: 0, y: 0, width: 270, height: picker.popoverHeight)
     let popover = DewPopover()
     // a folder or divider row: a click on it closes the picker and goes on (today's anchorClickPassesThrough).
     popover.anchorClickOnlyCloses = false
@@ -617,8 +728,7 @@ final class TwinIconCustomDrop: NSView {
     let total = gs.height + 8 + lh
     var y = (bounds.height - total) / 2
     if let image {
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
+      image.apply(to: glyph)
       glyph.frame = CGRect(x: (bounds.width - gs.width) / 2, y: y, width: gs.width, height: gs.height)
     }
     y += gs.height + 8

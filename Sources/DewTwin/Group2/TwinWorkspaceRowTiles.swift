@@ -149,7 +149,7 @@ final class TwinWorkspaceRowPress {
 class TwinWorkspaceRowTileBase: NSView {
   let app: AppState
   let controller: WorkspaceRowController
-  let chip = TwinStillShapeLayer()
+  let chip = TwinStillLayer()
   let ring = TwinStillShapeLayer()
   let press = TwinWorkspaceRowPress()
   var tooltip: TwinToolTip?
@@ -165,7 +165,7 @@ class TwinWorkspaceRowTileBase: NSView {
     self.controller = controller
     super.init(frame: .zero)
     wantsLayer = true
-    chip.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    chip.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(chip)
     ring.actions = ["path": NSNull(), "strokeColor": NSNull(), "hidden": NSNull(), "bounds": NSNull(), "position": NSNull()]
     ring.fillColor = nil
@@ -196,7 +196,9 @@ class TwinWorkspaceRowTileBase: NSView {
     let mirrored = layer.contentsAreFlipped() != isFlipped
     let corner = CGPoint(x: rect.minX, y: mirrored ? bounds.height - rect.maxY : rect.minY)
     let p = window.convertPointToBacking(convert(corner, to: nil))
-    let snapped = convert(window.convertPointFromBacking(CGPoint(x: p.x.rounded(), y: p.y.rounded())), from: nil)
+    // A half pixel goes right and down the screen, as SwiftUI rounds (the backing's y runs up: down is the lower pixel;
+    // 19 Nov: `.rounded()` took it up, every tile's glyph a pixel above today's at 1x).
+    let snapped = convert(window.convertPointFromBacking(CGPoint(x: (p.x + 0.5).rounded(.down), y: (p.y - 0.5).rounded(.up))), from: nil)
     return CGRect(origin: CGPoint(x: snapped.x, y: mirrored ? bounds.height - snapped.y - rect.height : snapped.y), size: rect.size)
   }
 
@@ -495,9 +497,8 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     // the frame's hover chip while hovered (not during a drag).
     let lit = isSelected || shown.dropTarget || isDragPlaceholder
     let on = lit || shown.hovered && !shown.sidebarDragging
-    chip.frame = bounds
-    chip.path = TwinShapes.continuous(cell, radius: WorkspaceRowSlots.cellRadius)
-    chip.fillColor = (lit ? shown.tileColor : shown.frameHighlight).cgColor(in: appearance)
+    TwinShapes.fill(chip, cell, radius: WorkspaceRowSlots.cellRadius)
+    chip.backgroundColor = (lit ? shown.tileColor : shown.frameHighlight).cgColor(in: appearance)
     // `.animationWrapper(.easeOut(duration: 0.12), value: isHovered)`.
     let motion = shownOn == nil || shownOn == on ? nil : AnimationPolicy.app(.easeOut(duration: 0.12))
     shownOn = on
@@ -517,7 +518,7 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
                                           maxGlyphWidth: 20 * Self.iconScale, appearance: appearance, scale: scale)
         .map({ key.grayed ? TwinWorkspaceIcon.grayed($0, light: !ColorMath.isDark(appearance)) : $0 }) {
       drawnIcon = (key, drawn, Self.emojiOverflow(iconShown, loaded: shown.loaded))
-      icon.contents = drawn.image
+      drawn.apply(to: icon)
       icon.contentsScale = scale
     }
     if let drawnIcon {
@@ -552,6 +553,9 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
       badge.layer?.sublayerTransform = t
       badge.frame.origin.x += 6
       badge.frame.origin.y += 5
+      // On the window's pixels, as SwiftUI places the overlay (the tile sits at a fraction of a point; 19 Nov:
+      // the numbers were half a pixel left and up of today's).
+      if let layer { badge.frame = onWindowPixels(badge.frame, in: layer) }
     }
   }
 

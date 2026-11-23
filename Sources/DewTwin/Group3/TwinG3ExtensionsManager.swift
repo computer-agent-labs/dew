@@ -274,7 +274,9 @@ final class TwinExtensionsManager: NSView {
       let b = backButton.fittingSize
       backButton.frame = CGRect(x: 0, y: (h - b.height) / 2 - 2, width: b.width, height: b.height)
       let p = plus.glyphSize
-      plus.frame = CGRect(x: bounds.width - p.width, y: (h - p.height) / 2, width: p.width, height: p.height)
+      // Centred on whole pixels as SwiftUI places them, a half going down: the + and the ⓘ sat 1 px high.
+      let scale = window?.backingScaleFactor ?? 2
+      plus.frame = CGRect(x: bounds.width - p.width, y: TwinPixel.round((h - p.height) / 2, scale: scale), width: p.width, height: p.height)
       let lit = showInfo || infoHovered
       infoButton.show(symbol: "questionmark.circle\(lit ? ".fill" : "")", color: lit ? .information : NSColor.secondaryLabelColor.opacity(0.7),
                       animation: infoAnimation)
@@ -286,7 +288,7 @@ final class TwinExtensionsManager: NSView {
       let rowWidth = tw + 6 + i.width
       let x = ((bounds.width - rowWidth) / 2).rounded()
       title.frame = CGRect(x: x - 2, y: (h - ceil(t.height)) / 2, width: tw + 4, height: ceil(t.height))
-      infoButton.frame = CGRect(x: x + tw + 6, y: (h - i.height) / 2, width: i.width, height: i.height)
+      infoButton.frame = CGRect(x: x + tw + 6, y: TwinPixel.round((h - i.height) / 2, scale: scale), width: i.width, height: i.height)
     }
   }
 
@@ -304,7 +306,7 @@ final class TwinExtensionsManager: NSView {
     private let bulb = TwinStillLayer()
     private let heading = twinG3Label("Extensions in Dew", font: TwinG3Fonts.rounded(17, .bold), alignment: .center, lines: 1)
     private var rows: [(NSTextField, NSTextField)] = []
-    private let button = NSTextField(labelWithString: "Got it!")
+    private let button = TwinLabel(labelWithString: "Got it!")
     private let buttonPlate = NSView()
     /// The theme's background (the port rule: read by `paletteObservation`, not in `layout()`).
     private var background: NSColor
@@ -385,8 +387,7 @@ final class TwinExtensionsManager: NSView {
       var y: CGFloat = 20
       if let g = TwinSymbols.image("lightbulb.fill", pointSize: 22, weight: .bold, color: .information, appearance: appearance,
                                    scale: window?.backingScaleFactor ?? 2) {
-        bulb.contents = g.image
-        bulb.contentsScale = g.scale
+        g.apply(to: bulb)
         bulb.frame = CGRect(x: (bounds.width - g.size.width) / 2, y: y, width: g.size.width, height: g.size.height)
       }
       y += m.bulb.height + 10
@@ -917,15 +918,13 @@ final class TwinExtensionsManager: NSView {
       CATransaction.setDisableActions(true)
       var x: CGFloat = 12
       if let g = TwinSymbols.image("folder.fill", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-        folder.contents = g.image
-        folder.contentsScale = g.scale
+        g.apply(to: folder)
         folder.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
         x += g.size.width + 8
       }
       var right = bounds.width - 12
       if let g = TwinSymbols.image("chevron.right", pointSize: 10, weight: .bold, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-        chevron.contents = g.image
-        chevron.contentsScale = g.scale
+        g.apply(to: chevron)
         chevron.frame = CGRect(x: right - g.size.width, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
         right -= g.size.width + 8
       }
@@ -1066,7 +1065,7 @@ final class TwinExtensionsManager: NSView {
       var x: CGFloat = 10
       if let icon, let drawn = TwinIconGlyph.draw(.symbol(icon), .init(color: .secondaryLabelColor, fontSize: 17, size: 22, height: 22), cache: nil,
                                                   offline: true, appearance: appearance, scale: scale) {
-        glyph.contents = drawn.image
+        drawn.apply(to: glyph)
         glyph.contentsScale = scale
         glyph.setAffineTransform(.identity)
         glyph.frame = drawn.frame.offsetBy(dx: x, dy: rowTop + (rowHeight - 22) / 2)
@@ -1074,7 +1073,7 @@ final class TwinExtensionsManager: NSView {
         glyph.setAffineTransform(CGAffineTransform(scaleX: self.scale, y: self.scale))
         x += drawn.frame.width + 8
       } else {
-        glyph.contents = nil
+        TwinSymbols.clear(glyph); glyph.contents = nil
       }
       let l = label.intrinsicContentSize
       label.frame = CGRect(x: x - 2, y: rowTop + (rowHeight - l.height) / 2, width: min(l.width, bounds.width - x), height: l.height)

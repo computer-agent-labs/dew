@@ -361,7 +361,7 @@ final class TwinWorkspaceColumn: NSView {
   final class Tile: NSView {
     private let app: AppState
     let workspace: Workspace
-    private let fill = TwinStillShapeLayer()
+    private let fill = TwinStillLayer()
     /// Open in another window, pressed into the glass (`PressedInGlass`; group 2's, as the row's tile).
     private let glass = TwinPressedInGlass()
     private let icon = TwinStillLayer()
@@ -468,7 +468,7 @@ final class TwinWorkspaceColumn: NSView {
         if self.workspace.isQuick { return [DewToolTip(self.workspace.displayTitle, shortcut: self.app.keycaps(.goToQuick))] }
         return [DewToolTip(self.workspace.displayTitle, shortcut: self.number.map { self.app.keycaps(.goToWorkspace($0 - 1)) } ?? [])]
       }
-      fill.actions = ["path": NSNull(), "fillColor": NSNull(), "opacity": NSNull()]
+      fill.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "opacity": NSNull()]
       layer?.addSublayer(fill)
       layer?.insertSublayer(glass, above: fill)
       icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()]
@@ -481,10 +481,10 @@ final class TwinWorkspaceColumn: NSView {
       }
       dot.actions = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "backgroundColor": NSNull(), "hidden": NSNull()]
       dot.cornerRadius = 4
-      dot.shadowOffset = CGSize(width: -1, height: -1)
       dot.shadowRadius = 2
       dot.shadowOpacity = 1
       layer?.addSublayer(dot)
+      dot.shadowOffset = TwinShadow.offset(down: 1, dx: -1, for: dot)
       addSubview(badge)
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
@@ -526,9 +526,8 @@ final class TwinWorkspaceColumn: NSView {
       let dropTarget = shown.dropTarget
       let hovered = hovering && !shown.sidebarDragging
       let color = selected || dropTarget || isPlaceholder ? shown.tile : shown.frameHighlight
-      fill.frame = bounds
-      fill.path = TwinShapes.continuous(bounds, radius: 10)
-      fill.fillColor = (isPlaceholder ? color.opacity(0.4) : color).cgColor(in: appearance)
+      TwinShapes.fill(fill, bounds, radius: 10)
+      fill.backgroundColor = (isPlaceholder ? color.opacity(0.4) : color).cgColor(in: appearance)
       fill.opacity = selected || dropTarget || hovered || isPlaceholder ? 1 : 0
       // An unread workspace's tile glows in the accent (50 %, r4).
       fill.shadowColor = shown.accent.cgColor(in: appearance)
@@ -561,11 +560,13 @@ final class TwinWorkspaceColumn: NSView {
           .map { grayed ? TwinWorkspaceIcon.grayed($0, light: !ColorMath.isDark(appearance)) : $0 }
         if let drawn {
           drawnIcon = (key, drawn)
-          icon.contents = drawn.image
+          drawn.apply(to: icon)
           icon.contentsScale = scale
         }
       }
-      if let drawn { icon.frame = drawn.frame.offsetBy(dx: (bounds.width - 24) / 2, dy: (bounds.height - 24) / 2) }
+      // On whole pixels, as SwiftUI places the icon in its box (a glyph was a pixel off and blurred, an emoji a
+      // pixel high).
+      if let drawn { icon.frame = TwinPixel.origin(drawn.frame.offsetBy(dx: (bounds.width - 24) / 2, dy: (bounds.height - 24) / 2), scale: scale) }
       layoutCorner(selected: selected, hovered: hovered, appearance: appearance)
       badge.isHidden = number == nil
       if let number { badge.show(number, inCornerOf: bounds) }
@@ -818,7 +819,7 @@ final class NewWorkspaceTile: NSView {
   private var pulsing = false { didSet { if pulsing != oldValue { TwinPulse.set(pulsing, on: content) } } }
   /// The chip and the glyph, the layer the pulse scales.
   private let content = TwinStillLayer()
-  private let chip = TwinStillShapeLayer()
+  private let chip = TwinStillLayer()
   private let glyph = TwinStillLayer()
   private var hovering = false
   private var tracking: NSTrackingArea?
@@ -834,7 +835,7 @@ final class NewWorkspaceTile: NSView {
     super.init(frame: frame)
     E2EViewFramesTwin.anchor(self, "sidebar.newWorkspace")  // today's uiAnchor sidebar.newWorkspace on NewWorkspaceButton
     wantsLayer = true
-    chip.actions = ["path": NSNull(), "fillColor": NSNull(), "opacity": NSNull()]
+    chip.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "opacity": NSNull()]
     layer?.addSublayer(content)
     content.addSublayer(chip)
     content.addSublayer(glyph)
@@ -864,11 +865,20 @@ final class NewWorkspaceTile: NSView {
     }
     // `showHover`: hovered while nothing is dragged, or a dragged page over it.
     let showHover = (hovering && !shown.sidebarDragging) || shown.highlighted
-    chip.frame = bounds
-    chip.path = TwinShapes.continuous(bounds, radius: 10)
-    chip.fillColor = shown.colors.frameHighlight.cgColor(in: appearance)
+    TwinShapes.fill(chip, bounds, radius: 10)
+    chip.backgroundColor = shown.colors.frameHighlight.cgColor(in: appearance)
     chip.opacity = showHover ? 1 : (shown.pulse ? 0.5 : 0)
-    let color = shown.pulse ? shown.colors.accentComplement : .secondaryLabelColor
+    // Today's `.foregroundColor(.secondary).opacity(0.5)`: the secondary label's ink at its own alpha, times 0.5. A palette
+    // colour's alpha is applied twice in a symbol's picture (the ＋ had half today's ink), so the glyph is
+    // drawn opaque and the secondary label's alpha goes on the layer's opacity.
+    var inkAlpha: CGFloat = 1
+    var color: NSColor = shown.colors.accentComplement
+    if !shown.pulse {
+      var resolved = NSColor.secondaryLabelColor
+      appearance.performAsCurrentDrawingAppearance { resolved = NSColor.secondaryLabelColor.usingColorSpace(.extendedSRGB) ?? .secondaryLabelColor }
+      inkAlpha = resolved.alphaComponent
+      color = resolved.withAlphaComponent(1)
+    }
     let key = GlyphKey(pulse: shown.pulse, color: color)
     var image = drawnGlyph?.key == key ? drawnGlyph?.image : nil
     if image == nil {
@@ -881,9 +891,9 @@ final class NewWorkspaceTile: NSView {
       let scale = window?.backingScaleFactor ?? 2
       glyph.contents = image.layerContents(forContentsScale: scale)
       glyph.contentsScale = scale
-      glyph.bounds = CGRect(origin: .zero, size: image.size)
-      glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
-      glyph.opacity = showHover || shown.pulse ? 1 : 0.5
+      // On whole pixels, as SwiftUI centres it (at a half pixel it was blurred over two).
+      glyph.frame = TwinPixel.centred(image.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
+      glyph.opacity = Float(inkAlpha) * (showHover || shown.pulse ? 1 : 0.5)
     }
   }
 

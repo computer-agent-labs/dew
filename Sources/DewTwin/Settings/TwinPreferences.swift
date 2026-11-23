@@ -15,6 +15,10 @@ final class TwinPreferences: NSView {
   private let app: AppState
   private var selected: PreferencesCategory
   private let glass: TwinPanelGlass
+  /// `panelOverlay`'s clip, 1 pt in (r17): the glass is cut there, so its rim's dark line lands on the panel's edge pixel
+  /// and the outline's outer half shows what's under the panel (the glass reached the bounds: a light edge where
+  /// today's is dark; as Lazy Search's `clip`).
+  private let glassClip = NSView()
   private let outline = TwinStillShapeLayer()
   private let close = CloseButton()
   private let title = TwinLabel(labelWithString: "Dew Settings")
@@ -45,7 +49,11 @@ final class TwinPreferences: NSView {
     wantsLayer = true
     glass.cornerRadius = SettingsMetrics.sheetRadius
     glass.rimInset = 1
-    addSubview(glass)
+    glassClip.wantsLayer = true
+    glassClip.layer?.masksToBounds = true
+    glassClip.layer?.cornerCurve = .continuous
+    glassClip.addSubview(glass)
+    addSubview(glassClip)
     outline.fillColor = nil
     outline.lineWidth = 1
     outline.zPosition = 5
@@ -98,8 +106,7 @@ final class TwinPreferences: NSView {
   override var isFlipped: Bool { true }
   override var fittingSize: NSSize {
     let header = Self.lineHeight(title.font ?? .systemFont(ofSize: 15, weight: .semibold))
-    let tabHeight = 7 + 26 + 3 + Self.lineHeight(.systemFont(ofSize: 11)) + 5
-    return NSSize(width: 784 + 30, height: 15 + Self.titleDrop + header + 12 + Self.tabsDrop + tabHeight + 12 + Self.pageDrop + Self.pageHeight + 15)
+    return NSSize(width: 784 + 30, height: 15 + Self.titleDrop + header + 12 + Self.tabsDrop + Self.tabHeight + 12 + Self.pageHeight + 15)
   }
 
   /// Measured against today's (captured pairs at 2×, 2026-11-13, light and dark alike): the stack from the title
@@ -107,7 +114,17 @@ final class TwinPreferences: NSView {
   /// that, and the page 1 pt lower again under the tabs (2.5 pt in all; the page itself matched exactly once moved).
   static let titleDrop: CGFloat = 0.5
   static let tabsDrop: CGFloat = 1
-  static let pageDrop: CGFloat = 1
+  /// A tab: 7 + its 26 pt glyph + 3 + its name + 5, the name's line 14 pt as SwiftUI lays out the 11 pt text (frames
+  /// read in both apps, 19 Nov: today's tabs are 55 pt; the font's own line, 12.96, made them 53.96 and the
+  /// page needed a 1 pt drop under them).
+  static let tabHeight: CGFloat = 7 + 26 + 3 + 14 + 5
+
+  /// `v` on the window's pixel grid, as SwiftUI places a view (Settings' frames are whole points at 1×; the twin's carried
+  /// the drops' fractions: the close button 0.33 pt low, the tabs on half points).
+  private func px(_ v: CGFloat) -> CGFloat {
+    let scale = window?.backingScaleFactor ?? 2
+    return (v * scale).rounded() / scale
+  }
   static let tabNameRaise: CGFloat = 0.5
 
   /// Tweaks shows once there's a tweak, and stays while it's open.
@@ -174,7 +191,9 @@ final class TwinPreferences: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    glass.frame = bounds
+    glassClip.frame = bounds.insetBy(dx: 1, dy: 1)
+    glassClip.layer?.cornerRadius = SettingsMetrics.sheetRadius - 1
+    glass.frame = CGRect(x: -1, y: -1, width: bounds.width, height: bounds.height)
     outline.frame = bounds
     outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: SettingsMetrics.sheetRadius - 0.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
@@ -183,21 +202,23 @@ final class TwinPreferences: NSView {
     // tabs and the page sat 4 pt low).
     let ts = title.intrinsicContentSize
     let header = Self.lineHeight(title.font ?? .systemFont(ofSize: 15, weight: .semibold))
-    close.frame = CGRect(x: 15, y: y + (header - 12) / 2, width: 12, height: 12)
-    title.frame = CGRect(x: (bounds.width - ts.width) / 2, y: y + (header - ts.height) / 2, width: ts.width, height: ts.height)
+    close.frame = CGRect(x: 15, y: px(y + (header - 12) / 2), width: 12, height: 12)
+    title.frame = CGRect(x: px((bounds.width - ts.width) / 2), y: y + (header - ts.height) / 2, width: ts.width, height: ts.height)
     y += header + 12 + Self.tabsDrop
     // `HStack(spacing: 4)` of `.frame(maxWidth: .infinity)` tabs whose names don't shrink: a tab whose name is wider than
     // its share keeps the name's width, the others share what's left equally (they were all equal: "Passwords &
     // AutoFill" was cut to "sswords & Auto"); each is as tall as its glyph and name (7 + 26 + 3 + name + 5, not 60).
     let tabsWidth: CGFloat = 744
     let widths = Self.shareWidths(tabs.map { $0.nameWidth }, total: tabsWidth - CGFloat(max(0, tabs.count - 1)) * 4)
-    let tabHeight = 7 + 26 + 3 + Self.lineHeight(.systemFont(ofSize: 11)) + 5
+    y = px(y)
+    let tabHeight = Self.tabHeight
     var x = (bounds.width - tabsWidth) / 2
     for (tab, width) in zip(tabs, widths) {
-      tab.frame = CGRect(x: x, y: y, width: width, height: tabHeight)
+      // Each tab's edges on the pixel grid (today's alternate 65 and 66 pt where the share is 65.5).
+      tab.frame = CGRect(x: px(x), y: y, width: px(x + width) - px(x), height: tabHeight)
       x += width + 4
     }
-    y += tabHeight + 12 + Self.pageDrop
+    y += tabHeight + 12
     page?.frame = CGRect(x: 15 + 20, y: y, width: 784 - 40, height: Self.pageHeight)
     sheetLayer?.frame = bounds
     closingLayer?.frame = bounds
@@ -368,7 +389,7 @@ final class TwinPreferences: NSView {
                             buttons: buttons, identifier: "modal.dialog")
     }
     return TwinPromptCard(app: app, title: operation.presentedTitle, iconSpec: operation.presentedIcon, text: operation.message,
-                          buttons: buttons, identifier: "modal.dialog")
+                          buttons: buttons, keyRowAlways: false, identifier: "modal.dialog")
   }
 
   /// A dialog over Settings with its shadow (black 25 %, 24 pt, 10 pt down), at the card's own size.
@@ -400,7 +421,7 @@ final class TwinPreferences: NSView {
       shadowLayer.shadowColor = NSColor.black.cgColor
       shadowLayer.shadowOpacity = 0.25
       shadowLayer.shadowRadius = 24
-      shadowLayer.shadowOffset = CGSize(width: 0, height: -10)
+      shadowLayer.shadowOffset = TwinShadow.offset(down: 10, for: shadowLayer)
       CATransaction.commit()
     }
   }
@@ -477,9 +498,11 @@ final class TwinPreferences: NSView {
       layer?.backgroundColor = accent.opacity(isSelected ? 0.1 : (hovering ? 0.05 : 0)).cgColor(in: appearance)
       if let drawn = TwinIconGlyph.draw(category.icon, .init(color: color, fontSize: 19, weight: .medium, size: 26, height: 26), cache: nil, offline: true,
                                         appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = drawn.image
+        drawn.apply(to: glyph)
         glyph.contentsScale = window?.backingScaleFactor ?? 2
-        glyph.frame = drawn.frame.offsetBy(dx: (bounds.width - 26) / 2, dy: 7)
+        // On the window's pixel grid as SwiftUI places the image (a half to the right and down; on a half it drew a pixel
+        // off and blurred).
+        glyph.frame = TwinTextPixels.snapped(drawn.frame.offsetBy(dx: (bounds.width - 26) / 2, dy: 7), in: self)
       }
       name.textColor = color
       let ns = name.intrinsicContentSize
@@ -547,8 +570,7 @@ final class TwinPreferences: NSView {
       fill.backgroundColor = NSColor.mildDanger.cgColor(in: effectiveAppearance)
       if let image = TwinSymbols.image("multiply", pointSize: 8, weight: .bold, color: NSColor.black.withAlphaComponent(0.5), appearance: effectiveAppearance,
                                        scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width,
                              height: image.size.height)
       }

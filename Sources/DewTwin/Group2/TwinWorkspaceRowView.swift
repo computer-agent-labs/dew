@@ -48,9 +48,6 @@ final class TwinWorkspaceRowView: NSView {
   private var underlayLayer: CALayer? {
     return frameUnderlay.layer
   }
-  /// Shadow offsets are in the layers' own geometry: down is +y when flipped (the material's host is). Our glass's shadow
-  /// sublayer is offset by its path instead (`setShadowPath`): there the offset went up.
-  private var isFlippedLayerGeometry: Bool { materialHost.layer?.isGeometryFlipped ?? false }
   /// The tiles (masked to the row's shape).
   private let shelf = Flipped()
   /// The tiles (faded in after the material).
@@ -223,7 +220,7 @@ final class TwinWorkspaceRowView: NSView {
     shadowed.shadowColor = NSColor.black.cgColor
     shadowed.shadowOpacity = colors.dark ? 0.45 : 0.115
     shadowed.shadowRadius = 1.5
-    shadowed.shadowOffset = CGSize(width: 0.75, height: 1.25 * (isFlippedLayerGeometry ? 1 : -1))
+    shadowed.shadowOffset = TwinShadow.offset(down: 1.25, dx: 0.75, for: shadowed)
     // Offset by its path instead (`setShadowPath`), in the shape's own y-down coordinates: on this sublayer the offset
     // went up (a test Mac: mid-pour the band above the shape was darker, the one below not).
     materialShadow.shadowOffset = .zero
@@ -902,7 +899,7 @@ final class TwinWorkspaceRowView: NSView {
   /// `WorkspaceRowRestBackground`: the row's colour (the frame's glass at its fill on a glass frame) with the page rows' own
   /// emboss, `bleed` inside its frame all round for the shadow. Never takes the pointer.
   final class RestBackground: NSView {
-    private let fill = TwinStillShapeLayer()
+    private let fill = TwinStillLayer()
     private let emboss = TwinEmboss()
     private var glass: NSView?
     private let glassFill = TwinGlassFillView()
@@ -911,7 +908,12 @@ final class TwinWorkspaceRowView: NSView {
     override init(frame: NSRect) {
       super.init(frame: frame)
       wantsLayer = true
-      fill.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      // Today's still background is an NSHostingView, whose layer has group opacity off: while it fades in over the moving
+      // shape (the drip's last moments) each piece takes the opacity on its own, straight onto what's under it. Faded as a
+      // group, the fill went through an 8-bit offscreen pass and came out a level apart (light 247,245,244 for 245; dark
+      // 36,39,44 for 38,45; layer trees of both apps logged at t = 0.72 s).
+      layer?.allowsGroupOpacity = false
+      fill.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(emboss.shadow)
       layer?.addSublayer(fill)
       layer?.addSublayer(emboss.light)
@@ -943,14 +945,16 @@ final class TwinWorkspaceRowView: NSView {
         // picture view hidden), live: glass on glass. Changes only when the window's backing does, never per frame.
         view.overDesktop = overFramePicture
         view.cornerRadius = TwinWorkspaceRowView.cornerRadius
-        glassFill.layer?.backgroundColor = color.cgColor(in: appearance)
-        glassFill.alphaValue = glassOpacity
+        // Today's `fill.opacity(glassOpacity)`: the colour at that alpha on one layer, not an opaque colour under a view's
+        // alpha (19 Nov: the dark row read (36,38,45) for today's (37,38,45), the two composites rounding apart).
+        glassFill.layer?.backgroundColor = color.opacity(glassOpacity).cgColor(in: appearance)
+        glassFill.alphaValue = 1
         fill.isHidden = true
       } else {
         glass?.removeFromSuperview()
         glass = nil
         fill.isHidden = false
-        fill.fillColor = color.cgColor(in: appearance)
+        fill.backgroundColor = color.cgColor(in: appearance)
       }
       needsLayout = true
     }
@@ -960,8 +964,7 @@ final class TwinWorkspaceRowView: NSView {
       let shape = bounds.insetBy(dx: TwinWorkspaceRowView.bleed, dy: TwinWorkspaceRowView.bleed)
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      fill.frame = bounds
-      fill.path = TwinShapes.continuous(shape, radius: TwinWorkspaceRowView.cornerRadius)
+      TwinShapes.fill(fill, shape, radius: TwinWorkspaceRowView.cornerRadius)
       glass?.frame = shape
       glassFill.frame = glass?.bounds ?? .zero
       emboss.update(rect: shape, cornerRadius: TwinWorkspaceRowView.cornerRadius, dark: dark, isOn: true)

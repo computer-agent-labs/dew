@@ -79,8 +79,10 @@ final class TwinClutterBoxGlyph {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     layer.frame = frame
-    // Its sublayers top-down, as the drawing is (whichever way the view it's in runs).
-    if !layer.contentsAreFlipped() { layer.isGeometryFlipped.toggle() }
+    // Its sublayers top-down, as the drawing is (whichever way the view it's in runs), read from the view tree:
+    // `contentsAreFlipped()` is only right once AppKit has flipped the view's layer in its window, so a box placed
+    // before that stayed upside down (the sidebar's bottom bar, in a first light capture).
+    if !TwinShadow.runsDown(layer) { layer.isGeometryFlipped.toggle() }
     size = min(frame.width, frame.height)
     let scale = size / 24
     drawing.position = CGPoint(x: 0, y: scale)
@@ -193,10 +195,11 @@ final class TwinClutterBoxGlyph {
     return path.copy(using: &t) ?? path
   }
 
-  /// A continuous rounded rectangle turned `degrees` about its centre.
+  /// A continuous rounded rectangle turned `degrees` about its centre (SwiftUI's path also where the radius is half the
+  /// short side: the pencil, the lid, the slot).
   private static func roundedRect(center: CGPoint, width: CGFloat, height: CGFloat, radius: CGFloat, degrees: CGFloat) -> CGPath {
     let rect = CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)
-    return turned(TwinShapes.continuous(rect, radius: radius), degrees, about: center)
+    return turned(TwinShapes.continuousAsSwiftUI(rect, radius: radius), degrees, about: center)
   }
 
   /// A capsule from (10.6, 10.4) up to (12.4, 7.4), 1.7 pt thick.
@@ -210,7 +213,7 @@ final class TwinClutterBoxGlyph {
 
   /// A bar 15.6 × 2.1 pt from its hinge at (4.4, 7.4), tipped 9° up off the pile.
   private static var lid: CGPath {
-    turned(TwinShapes.continuous(CGRect(x: 4.4, y: 5.3, width: 15.6, height: 2.1), radius: 1.05), -9, about: CGPoint(x: 4.4, y: 7.4))
+    turned(TwinShapes.continuousAsSwiftUI(CGRect(x: 4.4, y: 5.3, width: 15.6, height: 2.1), radius: 1.05), -9, about: CGPoint(x: 4.4, y: 7.4))
   }
 
   /// The box: square-ish top corners, round bottom ones.
@@ -229,6 +232,6 @@ final class TwinClutterBoxGlyph {
 
   /// The box's handle slot.
   private static var boxSlot: CGPath {
-    TwinShapes.continuous(CGRect(x: 9.55, y: 13.1, width: 4.9, height: 1.7), radius: 0.85)
+    TwinShapes.continuousAsSwiftUI(CGRect(x: 9.55, y: 13.1, width: 4.9, height: 1.7), radius: 0.85)
   }
 }

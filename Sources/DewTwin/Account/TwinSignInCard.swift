@@ -1071,13 +1071,12 @@ final class TwinSignInButton: NSView, TwinListRow {
     let ls = label.intrinsicContentSize
     var glyphWidth: CGFloat = 0
     if let image {
-      icon.contents = image
+      TwinSymbols.clear(icon); icon.contents = image
       glyphWidth = 14
       icon.bounds = CGRect(x: 0, y: 0, width: 14, height: 14)
     } else if let symbol, let g = TwinSymbols.image(symbol, pointSize: kind == .secondary ? 13 : 14, color: ink, appearance: appearance,
                                                      scale: window?.backingScaleFactor ?? 2) {
-      icon.contents = g.image
-      icon.contentsScale = g.scale
+      g.apply(to: icon)
       glyphWidth = g.size.width
       icon.bounds = CGRect(origin: .zero, size: g.size)
     }
@@ -1232,8 +1231,7 @@ final class TwinSignInFieldRow: NSView, TwinListRow {
     arrowBox.alphaValue = disabled ? 0.5 : (pressed ? 0.82 : 1)
     if let g = TwinSymbols.image("arrow.right", pointSize: 14, weight: .semibold, color: TwinSignInCard.onAccent, appearance: appearance,
                                  scale: window?.backingScaleFactor ?? 2) {
-      glyph.contents = g.image
-      glyph.contentsScale = g.scale
+      g.apply(to: glyph)
       glyph.frame = CGRect(x: (40 - g.size.width) / 2, y: (38 - g.size.height) / 2, width: g.size.width, height: g.size.height)
     }
   }

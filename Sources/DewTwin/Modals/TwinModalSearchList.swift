@@ -62,6 +62,9 @@ final class TwinModalSearchList: NSView {
   /// The highlighted row's `HoveredSurface`, drawn on the glass's fill (not in the scroll view, whose clip composited
   /// its blend layers with nothing under them): at the row, inside the list's visible part.
   private let highlightSurface = TwinSurfaceLayer()
+  /// The highlight's blend layers, straight on this view's layer (no holder: in a holder they blended with nothing under
+  /// them and came out a dark tan in light, a light grey in dark; the dim's direct tone does the same, ±2 of today's).
+  private var highlightLayers: [CALayer] = []
   private var highlightKey = ""
   private let maxContentHeight: CGFloat
   private var options: [TwinModalOption]
@@ -107,15 +110,75 @@ final class TwinModalSearchList: NSView {
 
   /// A row's height (`ModalOptionRow`: 15 pt above and below the taller of the 30 pt icon and the text, the 14 pt title and
   /// its subtitle 2 pt under it): 60 for one line, 66 with a subtitle.
-  static func optionRowHeight(_ option: TwinModalOption) -> CGFloat {
+  static func optionRowHeight(_ option: TwinModalOption, textWidth: CGFloat = .greatestFiniteMagnitude) -> CGFloat {
+    let title = textHeight(option.title, width: textWidth)
+    let text = option.subtitle.map { title + 2 + textHeight($0, width: textWidth) } ?? title
+    return 15 + max(30, text) + 15
+  }
+
+  /// A 14 pt text's height wrapped at `width`, as SwiftUI's `Text` with no line limit lays it out (one line: the font's
+  /// line height, rounded up).
+  static func textHeight(_ string: String, width: CGFloat) -> CGFloat {
     let font = NSFont.systemFont(ofSize: 14)
     let line = ceil(font.ascender - font.descender + font.leading)
-    let text = option.subtitle == nil ? line : line + 2 + line
-    return 15 + max(30, text) + 15
+    guard width < .greatestFiniteMagnitude / 2, !string.isEmpty else { return line }
+    let bounds = NSAttributedString(string: string, attributes: [.font: font, .paragraphStyle: wrapping])
+      .boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading])
+    return max(line, ceil(bounds.height))
+  }
+
+  /// The width `ModalOptionRow`'s title and subtitle wrap at in a row `rowWidth` wide: its 20 pt sides, the 30 pt icon,
+  /// the HStack's 10 pt spacings (after the icon, before the Spacer) and the text's own 10 pt leading padding; a right
+  /// text adds its second Spacer's 10 pt, its 10 pt and its 10 pt padding, the key caps 10 pt and their width.
+  static func textWidth(rowWidth: CGFloat, rightTextWidth: CGFloat?, capsWidth: CGFloat) -> CGFloat {
+    // A `Spacer()` keeps its minimum length (the system's 8 pt) even when the text wants the room: today's notification row
+    // wraps at ~400 pt, between Help's 391 pt line that fits and its own 405 pt line that doesn't.
+    var w = rowWidth - 40 - 30 - 10 - 10 - 10 - 8
+    if let rightTextWidth { w -= 30 + 8 + rightTextWidth }
+    if capsWidth > 0 { w -= 10 + capsWidth }
+    return max(0, w)
+  }
+
+  /// How SwiftUI's `Text` breaks lines: the standard strategy, which pushes a word down rather than leave one alone on
+  /// the last line ("…appear in your / notification center", not "…your notification / center"). An NSTextField breaks
+  /// greedily unless told (the notification and colour scheme rows wrapped a word late).
+  static let wrapping: NSParagraphStyle = {
+    let p = NSMutableParagraphStyle()
+    p.lineBreakMode = .byWordWrapping
+    p.lineBreakStrategy = .standard
+    return p
+  }()
+
+  /// A right text's width as SwiftUI lays it (`Text`, 14 pt, one line).
+  static func rightTextWidth(_ string: String) -> CGFloat {
+    ceil(NSAttributedString(string: string, attributes: [.font: NSFont.systemFont(ofSize: 14)]).size().width)
+  }
+
+  /// The option's key caps' width (`KeycapView`s side by side).
+  static func capsWidth(_ option: TwinModalOption, colors: TwinPaletteColors, appearance: NSAppearance, scale: CGFloat) -> CGFloat {
+    guard let labels = option.shortcutLabels else { return 0 }
+    let style: TwinKeycap.Style = labels.contains("shift") || labels.contains("arrow.right") ? .secondary : .primary
+    return TwinKeycap.row(labels, style: style, colors: colors, appearance: appearance, scale: scale).reduce(0) { $0 + $1.layout.width }
   }
 
   /// Each shown row's top, and the rows' end last (`rows.count + 1` values), from `rebuild()`.
   private var rowTops: [CGFloat] = [0]
+  /// The card width `rowTops` were measured at: the modal layer gives the card its own width (not `width`, the skinny
+  /// one), and the rows' wrapped heights follow it.
+  private var rowTopsWidth: CGFloat = 0
+
+  private func computeRowTops(_ options: [TwinModalOption], width: CGFloat) {
+    var tops: [CGFloat] = [0]
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    for option in options {
+      let text = Self.textWidth(rowWidth: width, rightTextWidth: option.rightText.map(Self.rightTextWidth),
+                                capsWidth: Self.capsWidth(option, colors: colors, appearance: appearance, scale: scale))
+      tops.append(tops[tops.count - 1] + Self.optionRowHeight(option, textWidth: text))
+    }
+    rowTops = tops
+    rowTopsWidth = width
+  }
   private func rowFrame(_ k: Int, width: CGFloat) -> CGRect {
     guard k + 1 < rowTops.count else { return CGRect(x: 0, y: CGFloat(k) * Self.rowHeight, width: width, height: Self.rowHeight) }
     return CGRect(x: 0, y: rowTops[k], width: width, height: rowTops[k + 1] - rowTops[k])
@@ -169,8 +232,13 @@ final class TwinModalSearchList: NSView {
     scroll.hasVerticalScroller = false
     scroll.documentView = list
     addSubview(scroll)
-    glass.contentView.wantsLayer = true
-    glass.contentView.layer?.addSublayer(highlightSurface)
+    // The highlighted row's ground on this view's own layer, over the glass (z 1) and under the rows (the scroll view at
+    // z 2), so its blend layers blend with the drawn glass. Inside the glass's fill it took the fill's 65 % / 85 % and was
+    // placed in the fill's space, below the rows: no row-1 highlight in any list (logged frame).
+    highlightSurface.zPosition = 1
+    scroll.wantsLayer = true
+    scroll.layer?.zPosition = 2
+    layer?.addSublayer(highlightSurface)
     scroll.contentView.postsBoundsChangedNotifications = true
     NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.placeHighlight() }
@@ -386,9 +454,8 @@ final class TwinModalSearchList: NSView {
       rows.append(row)
     }
     while rows.count > options.count { rows.removeLast().removeFromSuperview() }
-    var tops: [CGFloat] = [0]
-    for option in options { tops.append(tops[tops.count - 1] + Self.optionRowHeight(option)) }
-    rowTops = tops
+    // Before its first layout: the width the modal layer will give it (`ModalLayout.dimensions`, 548 for most).
+    computeRowTops(options, width: bounds.width > 0 ? bounds.width : ModalLayout.dimensions(for: env.modals.modal).width ?? Self.width)
     let cache = app.commandSystem?.imageCache
     for (k, (row, option)) in zip(rows, options).enumerated() {
       row.show(option, highlighted: k == highlight, primary: primary, colors: colors, cache: cache)
@@ -407,12 +474,20 @@ final class TwinModalSearchList: NSView {
   }
 
   private var listHeight: CGFloat {
-    let count = taskComplete == nil ? rows.count : 0
-    let content = count == 0 ? 0 : (rowTops.last ?? 0) + 8
-    return min(content, maxContentHeight)
+    // `ModalOptionList`'s `.padding(.bottom, 8)` is inside what it measures: an empty list is 8 pt, not nothing (the edit
+    // locked URL card, whose list is empty until the address changes, was 8 pt short).
+    guard taskComplete == nil else { return 0 }
+    return min((rowTops.last ?? 0) + 8, maxContentHeight)
   }
 
   private var hintHeight: CGFloat { hintView.map { $0.fittingSize.height + 6 } ?? 0 }
+
+  /// The card under the hint pill, in its own space: what `glassPanelShadow` shadows (the largest glass, so not the pill;
+  /// round both, the pill had the shadow over it and the gap between them none, edit-locked-url).
+  var cardFrame: CGRect {
+    let top = hintView.map { $0.fittingSize.height + 6 } ?? 0
+    return CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
+  }
 
   /// The options under the field and their hairline, while shown.
   private var settingsHeight: CGFloat {
@@ -461,8 +536,12 @@ final class TwinModalSearchList: NSView {
     }
     let field = navigable.field
     let fh = field.intrinsicContentSize.height
-    // By its alignment rect, as SwiftUI places a TextField: its cell's own inset falls outside it.
-    field.frame = field.frame(forAlignmentRect: CGRect(x: x, y: rowMid - fh / 2, width: max(0, fieldEnd - x), height: fh))
+    // By its alignment rect, as SwiftUI places a TextField: its cell's own inset falls outside it. The rect's origin on a
+    // whole pixel, a half going right and down, as SwiftUI places it: the row's 20.5 pt start
+    // left it on a half and its words drew half a pixel left of today's at 1x (change-search-engine, notifications).
+    let scale = window?.backingScaleFactor ?? 2
+    let fx = TwinPixel.round(x, scale: scale), fy = TwinPixel.round(rowMid - fh / 2, scale: scale)
+    field.frame = field.frame(forAlignmentRect: CGRect(x: fx, y: fy, width: max(0, fieldEnd - fx), height: fh))
     done.isHidden = !(celebrating && taskComplete != nil)
     if !done.isHidden {
       let ds = done.intrinsicContentSize
@@ -479,12 +558,19 @@ final class TwinModalSearchList: NSView {
         settingsDivider.frame = CGRect(x: card.minX, y: card.minY + 60 + h, width: card.width, height: 1)
       }
     }
-    // The rows.
+    // The rows, measured at the card's own width.
+    if card.width != rowTopsWidth {
+      computeRowTops(taskComplete == nil ? searched : [], width: card.width)
+      // The card's height follows its rows' (`listHeight`): the layer lays it out again at its new fitting size.
+      superview?.needsLayout = true
+    }
     scroll.isHidden = taskComplete != nil
     scroll.frame = CGRect(x: card.minX, y: card.minY + 60 + settingsHeight, width: card.width, height: listHeight)
-    let count = rows.count
-    list.frame = CGRect(x: 0, y: 0, width: card.width, height: count == 0 ? 0 : (rowTops.last ?? 0) + 8)
+    list.frame = CGRect(x: 0, y: 0, width: card.width, height: (rowTops.last ?? 0) + 8)
     for (k, row) in rows.enumerated() { row.frame = rowFrame(k, width: card.width) }
+    // The scroll view's clip takes its frame in the scroll view's own layout: placed before it, the highlight's visible
+    // part came out empty and the first row showed no highlight at rest.
+    scroll.layoutSubtreeIfNeeded()
     placeHighlight()
   }
 
@@ -493,21 +579,28 @@ final class TwinModalSearchList: NSView {
   private func placeHighlight() {
     let appearance = effectiveAppearance
     let shows = !scroll.isHidden && rows.indices.contains(highlight) && taskComplete == nil
-    highlightSurface.isHidden = !shows
+    highlightSurface.isHidden = true
+    for l in highlightLayers { l.isHidden = !shows }
     guard shows else { return }
     let tint = primary ? colors.accent : colors.accentAlt
     let key = "\(tint.rgba(for: appearance))|\(appearance.name.rawValue)"
     if key != highlightKey {
       highlightKey = key
-      let layers = TwinCommandSurfaces.hovered(tint: tint, appearance: appearance)
-      for l in layers { l.cornerRadius = 6; l.cornerCurve = .continuous }
-      highlightSurface.show(layers)
+      highlightLayers.forEach { $0.removeFromSuperlayer() }
+      highlightLayers = TwinCommandSurfaces.hovered(tint: tint, appearance: appearance, raw: true)
+      for (k, l) in highlightLayers.enumerated() {
+        l.cornerRadius = 6
+        l.cornerCurve = .continuous
+        l.zPosition = 1 + CGFloat(k) * 0.01
+        l.name = k == 0 ? "pixel.list.highlight" : nil
+        layer?.addSublayer(l)
+      }
     }
     let row = rowFrame(highlight, width: list.bounds.width).insetBy(dx: 8, dy: 0)
-    let visible = list.convert(row, to: glass.contentView).intersection(scroll.contentView.convert(scroll.contentView.bounds, to: glass.contentView))
+    let visible = list.convert(row, to: self).intersection(scroll.frame)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    highlightSurface.frame = visible.isNull ? .zero : visible
+    for l in highlightLayers { l.frame = visible.isNull ? .zero : visible }
     CATransaction.commit()
   }
 
@@ -550,6 +643,11 @@ final class TwinModalSearchList: NSView {
         label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = 1
         addSubview(label)
+      }
+      // `Text` with no line limit: the title and subtitle wrap at the row's text width (they were cut with "…").
+      for label in [title, subtitle] {
+        label.lineBreakMode = .byWordWrapping
+        label.maximumNumberOfLines = 0
       }
       subtitle.textColor = .secondaryLabelColor
       right.textColor = .secondaryLabelColor
@@ -629,7 +727,7 @@ final class TwinModalSearchList: NSView {
       var x: CGFloat = 20
       icon.isHidden = iconDrawn == nil
       if let drawn = iconDrawn {
-        icon.contents = drawn.image
+        TwinSymbols.clear(icon); icon.contents = drawn.image
         icon.contentsScale = drawn.scale
         icon.frame = drawn.frame.offsetBy(dx: x, dy: (bounds.height - 30) / 2)
       }
@@ -655,16 +753,21 @@ final class TwinModalSearchList: NSView {
       } else {
         right.isHidden = true
       }
-      title.stringValue = option.title
-      title.textColor = .labelColor
-      let ts = title.intrinsicContentSize
+      title.attributedStringValue = NSAttributedString(string: option.title, attributes: [
+        .font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.labelColor, .paragraphStyle: TwinModalSearchList.wrapping])
       subtitle.isHidden = option.subtitle == nil
-      subtitle.stringValue = option.subtitle ?? ""
-      let ss = subtitle.intrinsicContentSize
-      let textHeight = ts.height + (option.subtitle == nil ? 0 : 2 + ss.height)
+      subtitle.attributedStringValue = NSAttributedString(string: option.subtitle ?? "", attributes: [
+        .font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: TwinModalSearchList.wrapping])
+      let wrap = TwinModalSearchList.textWidth(rowWidth: bounds.width, rightTextWidth: option.rightText.map(TwinModalSearchList.rightTextWidth),
+                                               capsWidth: TwinModalSearchList.capsWidth(option, colors: colors, appearance: appearance, scale: scale))
+      let th = TwinModalSearchList.textHeight(option.title, width: wrap)
+      let sh = option.subtitle.map { TwinModalSearchList.textHeight($0, width: wrap) } ?? 0
+      let tw = min(ceil(title.intrinsicContentSize.width) - 4, wrap)
+      let sw = min(ceil(subtitle.intrinsicContentSize.width) - 4, wrap)
+      let textHeight = th + (option.subtitle == nil ? 0 : 2 + sh)
       let top = (bounds.height - textHeight) / 2
-      title.frame = CGRect(x: x - 2, y: top, width: max(0, min(ts.width, end - x + 4)), height: ts.height)
-      subtitle.frame = CGRect(x: x - 2, y: top + ts.height + 2, width: max(0, min(ss.width, end - x + 4)), height: ss.height)
+      title.frame = CGRect(x: x - 2, y: top, width: max(0, tw + 4), height: th)
+      subtitle.frame = CGRect(x: x - 2, y: top + th + 2, width: max(0, sw + 4), height: sh)
       for label in [title, subtitle] { label.alphaValue = highlighted ? 1 : 0.7 }
     }
 
@@ -693,6 +796,8 @@ final class TwinModalSearchList: NSView {
   /// coming up 50 pt and fading in after `showAfter`.
   final class HintPill: NSView {
     private let glass: TwinPanelGlass
+    /// `panelOverlay`'s outline, 0.5 pt in (label colour at 5 %), as the dialog card's.
+    private let outline = TwinStillShapeLayer()
     private let icon = TwinStillLayer()
     private let label = TwinLabel(labelWithString: "")
     private let hint: Hint
@@ -702,13 +807,20 @@ final class TwinModalSearchList: NSView {
       glass = TwinPanelGlass(app: app)
       super.init(frame: .zero)
       wantsLayer = true
-      glass.cornerRadius = 14
-      glass.rimInset = 1
+      // `panelOverlay(cornerRadius: 14)`: the glass clipped 1 pt in (r13) and the outline on the edge 0.5 pt in; the
+      // pill's glass ran to its frame, 1 px wider each side than today's, with no outline.
+      glass.cornerRadius = 13
+      glass.rimInset = 0
       addSubview(glass)
+      outline.fillColor = nil
+      outline.lineWidth = 1
+      outline.zPosition = 2
+      layer?.addSublayer(outline)
+      // Over the glass (a sublayer of its own can end up under the subviews' layers: the 🔒 was hidden).
+      icon.zPosition = 1
       layer?.addSublayer(icon)
       label.font = .systemFont(ofSize: 14)
-      label.attributedStringValue = TwinPromptCard.markdown(hint.title)
-      label.textColor = .labelColor
+      label.attributedStringValue = Self.title(hint.title)
       addSubview(label)
       layer?.opacity = 0
       DispatchQueue.main.asyncAfter(deadline: .now() + hint.showAfter) { [weak self] in
@@ -723,16 +835,39 @@ final class TwinModalSearchList: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// `Text(LocalizedStringKey(title)).font(.system(size: 14)).foregroundColor(.primary)`: the markdown at 14 pt in the
+    /// primary colour, leading (the prompts' markdown is 13 pt, secondary and centred, and a `textColor` set after an
+    /// attributed string doesn't reach its runs: the hint was drawn small and grey).
+    static func title(_ text: String) -> NSAttributedString {
+      let out = NSMutableAttributedString(attributedString: TwinPromptCard.markdown(text))
+      let all = NSRange(location: 0, length: out.length)
+      out.enumerateAttribute(.font, in: all) { value, range, _ in
+        guard let font = value as? NSFont else { return }
+        out.addAttribute(.font, value: NSFont(descriptor: font.fontDescriptor, size: 14) ?? NSFont.systemFont(ofSize: 14), range: range)
+      }
+      out.enumerateAttribute(.link, in: all) { value, range, _ in
+        if value == nil { out.addAttribute(.foregroundColor, value: NSColor.labelColor, range: range) }
+      }
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.alignment = .left
+      paragraph.lineBreakMode = .byTruncatingTail
+      out.addAttribute(.paragraphStyle, value: paragraph, range: all)
+      return out
+    }
+
     override var isFlipped: Bool { true }
     override var fittingSize: NSSize { NSSize(width: TwinModalSearchList.width, height: 30 + 10) }
 
     override func layout() {
       super.layout()
-      glass.frame = bounds
+      glass.frame = bounds.insetBy(dx: 1, dy: 1)
       let appearance = effectiveAppearance
+      outline.frame = bounds
+      outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)
+      outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
       if let drawn = TwinIconGlyph.draw(.symbol(hint.icon), .init(color: nil, fontSize: 24, size: 30, height: 30), cache: nil, offline: true,
                                         appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-        icon.contents = drawn.image
+        drawn.apply(to: icon)
         icon.contentsScale = window?.backingScaleFactor ?? 2
         icon.frame = drawn.frame.offsetBy(dx: 10, dy: 5)
       }
@@ -1003,7 +1138,9 @@ final class TwinRenameTabModal: NSView {
     let tab = env.context.tab(tabID)
     let spec: IconSpec = tab?.faviconURL.map { .image($0, fallback: "safari") } ?? .symbol("safari")
     let scale = window?.backingScaleFactor ?? 2
-    iconDrawn = TwinIconGlyph.draw(spec, .init(color: text.isEmpty ? .secondaryLabelColor : .labelColor, fontSize: 25, size: 25, height: 25),
+    // A symbol (Safari's, or a favicon's fallback) at the body size: today's `IconGlyph` gets no font here, so the symbol
+    // takes the environment's 13 pt, centred in the 25 pt box (it was drawn at 25 pt).
+    iconDrawn = TwinIconGlyph.draw(spec, .init(color: text.isEmpty ? .secondaryLabelColor : .labelColor, fontSize: NSFont.systemFontSize, size: 25, height: 25),
                                    cache: app.commandSystem?.imageCache, offline: tab?.isPrivate == true, appearance: effectiveAppearance, scale: scale)
       .map { ($0.image, scale, $0.frame) }
     needsLayout = true
@@ -1071,7 +1208,7 @@ final class TwinRenameTabModal: NSView {
     well.frame = CGRect(x: 20.5, y: mid - 15.5, width: 31, height: 31)
     well.backgroundColor = background.highlighted(.low).cgColor(in: appearance)
     if let drawn = iconDrawn {
-      icon.contents = drawn.image
+      TwinSymbols.clear(icon); icon.contents = drawn.image
       icon.contentsScale = drawn.scale
       icon.frame = drawn.frame.offsetBy(dx: well.frame.midX - 12.5, dy: well.frame.midY - 12.5)
     }
@@ -1097,7 +1234,10 @@ final class TwinSpinner: NSView {
   private let emoji = TwinStillLayer()
   private let label = TwinLabel(labelWithString: "")
   private let note = TwinWrapLabel(wrappingLabelWithString: "This could take up to a few minutes.")
-  private var dots = 0
+  /// Today's `.task` adds the first dot as the overlay appears, then one a second.
+  private var dots = 1
+  /// The note has sprung up (3 s on); until then it's held at 1 % on its centre.
+  private var noteGrown = false
   private var timer: Timer?
   private let started = Date()
   /// The palette's colours as last read.
@@ -1131,7 +1271,6 @@ final class TwinSpinner: NSView {
     addSubview(label)
     addSubview(note)
     note.wantsLayer = true
-    note.layer?.setValue(0.01, forKeyPath: "transform.scale")
     paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
       self?.colors = colors
       self?.needsLayout = true
@@ -1171,8 +1310,12 @@ final class TwinSpinner: NSView {
 
   private func tick() {
     dots = (dots + 1) % 4
-    if Date().timeIntervalSince(started) >= 3, let layer = note.layer, (layer.value(forKeyPath: "transform.scale") as? CGFloat ?? 1) < 1 {
-      TwinLayerMotion.replace(layer, "transform.scale", to: 1, animation: AnimationPolicy.app(.spring(response: 0.5, dampingFraction: 0.825)))
+    if !noteGrown, Date().timeIntervalSince(started) >= 3, let layer = note.layer {
+      noteGrown = true
+      let spring = AnimationPolicy.app(.spring(response: 0.5, dampingFraction: 0.825))
+      for key in ["transform.scale", "transform.translation.x", "transform.translation.y"] {
+        TwinLayerMotion.replace(layer, key, to: key == "transform.scale" ? 1 : 0, animation: spring)
+      }
     }
     needsLayout = true
   }
@@ -1183,8 +1326,9 @@ final class TwinSpinner: NSView {
     glass?.frame = bounds
     fill.frame = glass?.bounds ?? bounds
     if glass != nil {
-      fill.layer?.backgroundColor = colors.background.cgColor(in: appearance)
-      fill.alphaValue = colors.frameGlassFillOpacity(dark: ColorMath.isDark(appearance))
+      // The opacity in the colour, as today's `FrameGlass`.
+      fill.layer?.backgroundColor = colors.background.opacity(colors.frameGlassFillOpacity(dark: ColorMath.isDark(appearance))).cgColor(in: appearance)
+      fill.alphaValue = 1
     } else {
       fill.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.2).cgColor
     }
@@ -1194,7 +1338,7 @@ final class TwinSpinner: NSView {
     var emojiSize = CGSize(width: 55, height: 55)
     if let drawn = TwinIconGlyph.draw(.symbol(reason.emoji), .init(color: nil, fontSize: 50, weight: .bold, size: 55, height: 55), cache: nil, offline: true,
                                       appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-      emoji.contents = drawn.image
+      drawn.apply(to: emoji)
       emoji.contentsScale = window?.backingScaleFactor ?? 2
       emojiSize = drawn.frame.size
     }
@@ -1205,5 +1349,16 @@ final class TwinSpinner: NSView {
     label.frame = CGRect(x: (bounds.width - ls.width) / 2, y: y, width: ls.width, height: ls.height)
     y += ls.height + 10
     note.frame = CGRect(x: (bounds.width - ns.width) / 2, y: y, width: ns.width, height: ns.height)
+    // `.scaleEffect(longAppear ? 1 : 0.01)` on its centre. Set again on each pass: the note's layer is AppKit's, and the
+    // scale set once in `init` was gone by the first capture (the note showed at once); the layer's
+    // anchor is its corner, so a translation keeps the 1 % note on its centre.
+    if !noteGrown, let layer = note.layer {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      layer.setValue(0.01, forKeyPath: "transform.scale")
+      layer.setValue(ns.width / 2 * 0.99, forKeyPath: "transform.translation.x")
+      layer.setValue(ns.height / 2 * 0.99, forKeyPath: "transform.translation.y")
+      CATransaction.commit()
+    }
   }
 }

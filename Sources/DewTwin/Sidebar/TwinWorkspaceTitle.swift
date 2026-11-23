@@ -19,7 +19,9 @@ import DewCore
 @MainActor
 final class TwinWorkspaceTitle: NSView {
   private let app: AppState
-  private let fill = TwinStillShapeLayer()
+  /// The pill's fill: a layer's own background in Core Animation's continuous corner, SwiftUI's
+  /// `RoundedRectangle(style: .continuous).fill` byte for byte (`TwinWorkspaceRowTitle`'s fill).
+  private let fill = TwinStillLayer()
   private let title = TwinLabel(labelWithString: "")
   private let icon = TwinStillLayer()
   /// Incognito's hat and glasses before the name (14 pt, primary at 80 %).
@@ -57,7 +59,8 @@ final class TwinWorkspaceTitle: NSView {
     super.init(frame: .zero)
     TwinToolTipLane.mark(self)  // `WorkspaceTitleView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
     wantsLayer = true
-    fill.actions = ["path": NSNull(), "fillColor": NSNull()]
+    fill.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull()]
+    fill.cornerCurve = .continuous
     layer?.addSublayer(fill)
     title.lineBreakMode = .byTruncatingTail
     title.maximumNumberOfLines = 1
@@ -261,7 +264,7 @@ final class TwinWorkspaceTitle: NSView {
     let appearance = effectiveAppearance
     let editing = shown.editing
     fill.frame = bounds
-    fill.path = TwinShapes.continuous(bounds, radius: Metrics.tabRowCornerRadius)
+    fill.cornerRadius = min(Metrics.tabRowCornerRadius, bounds.height / 2)
     let color: NSColor = pressed ? shown.frameHighlight.opacity(0.6)
       : editing || hovering && !shown.dragging ? shown.frameHighlight : .clear
     // `.animationWrapper(.interactiveSpring(), value: hovering)` over the pill's fill: a change in the layout the pointer
@@ -269,7 +272,7 @@ final class TwinWorkspaceTitle: NSView {
     // at once, as today's.
     let hoverChanged = fillHovering != nil && fillHovering != hovering
     fillHovering = hovering
-    TwinLayerMotion.replace(fill, "fillColor", to: color.cgColor(in: appearance), animation: hoverChanged ? AnimationPolicy.app(.interactiveSpring()) : nil)
+    TwinLayerMotion.replace(fill, "backgroundColor", to: color.cgColor(in: appearance), animation: hoverChanged ? AnimationPolicy.app(.interactiveSpring()) : nil)
     // Incognito: the hat and glasses first, 5 pt before the name.
     var hatWidth: CGFloat = 0
     if shown.isPrivate, hatSize != .zero {
@@ -300,24 +303,31 @@ final class TwinWorkspaceTitle: NSView {
     }
     let available = bounds.width - leading - Metrics.tabPadding - moreWidth - clusterWidth - (iconWidth > 0 ? 5 + iconWidth : 0)
     let textWidth = min(ceil(textSize.width), max(0, available))
-    title.frame = CGRect(x: leading, y: (bounds.height - textSize.height) / 2, width: textWidth, height: ceil(textSize.height))
+    // The label draws its text 2 pt in from its frame (`TwinLabel`): framed 2 pt early, the name starts where today's
+    // does (it was 2 px right).
+    title.frame = CGRect(x: leading - 2, y: (bounds.height - textSize.height) / 2, width: textWidth, height: ceil(textSize.height))
     if let iconFrame {
-      let origin = CGPoint(x: title.frame.maxX + 5, y: (bounds.height - box) / 2)
-      icon.frame = iconFrame.offsetBy(dx: origin.x, dy: origin.y)
+      // 5 pt after the name's own frame (the label's is 1 pt past where today's `Text` ends: measured), its
+      // origin on whole pixels as SwiftUI places it (it was a pixel high).
+      let scale = window?.backingScaleFactor ?? 2
+      let origin = CGPoint(x: title.frame.maxX + 2 - 1 + 5, y: TwinPixel.round((bounds.height - box) / 2, scale: scale))
+      icon.frame = TwinPixel.origin(iconFrame.offsetBy(dx: origin.x, dy: origin.y), scale: scale)
     }
     // The title's button: the hat, the name and the icon, up to the extensions.
     titleButton.frame = CGRect(x: 0, y: 0, width: max(0, bounds.width - Metrics.tabPadding - moreWidth - clusterWidth), height: bounds.height)
     // ⋯ turned upright, in the page rows' icon slot at the end; it slides in from 6 pt as it fades in (0.12 s ease).
     if let image = TwinSymbols.image("ellipsis", pointSize: 13, weight: .regular, color: .secondaryLabelColor, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
-      more.contents = image.image
-      more.contentsScale = image.scale
+      image.apply(to: more)
       more.bounds = CGRect(origin: .zero, size: image.size)
       more.position = CGPoint(x: bounds.width - Metrics.tabPadding - Metrics.leftIconWidth / 2, y: bounds.midY)
       more.setAffineTransform(CGAffineTransform(rotationAngle: .pi / 2))
     }
     let motion = moreShown == nil ? nil : AnimationPolicy.app(.easeInOut(duration: 0.12))
-    moreSlide.frame = bounds
+    // Bounds and position, not `frame`: set while the slide's 6 pt translation is on, `frame` moves the layer's position
+    // to make up for it, and the ⋯ ended 6 pt left once the slide came back to 0 (measured on a hovered title).
+    moreSlide.bounds = CGRect(origin: .zero, size: bounds.size)
+    moreSlide.position = CGPoint(x: bounds.midX, y: bounds.midY)
     // `.transition(.opacity.combined(with: .offset(x: 6)))`: in from 6 pt to the right, out to there.
     TwinLayerMotion.set(moreSlide, "transform.translation.x", to: showsMore ? 0 : 6, animation: motion)
     moreShown = showsMore

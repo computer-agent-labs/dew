@@ -114,7 +114,7 @@ enum TwinWhatsNew {
     private var monitor: Any?
     private(set) var showingEarlier = TwinWhatsNew.opensOnEarlier
 
-    private let background = TwinStillShapeLayer()
+    private let background = TwinStillLayer()
     private let edge = TwinStillShapeLayer()
     private let logo = TwinStillLayer()
     private let logoEdge = TwinStillShapeLayer()
@@ -133,11 +133,13 @@ enum TwinWhatsNew {
       super.init(frame: CGRect(x: 0, y: 0, width: TwinWhatsNew.width, height: 1))
       wantsLayer = true
       layer?.masksToBounds = false
-      for l in [background, edge, logoEdge] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull()] }
+      for l in [background, edge, logoEdge] as [CALayer] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "backgroundColor": NSNull()] }
       layer?.addSublayer(background)
       layer?.addSublayer(edge)
       logo.contentsGravity = .resizeAspect
-      logo.minificationFilter = .trilinear
+      // Sampled straight from the 512 px tile, no mipmaps, as today's `.interpolation(.high)` image comes out (measured
+      // 20 Nov: today's 44 pt logo matched linear sampling 1.15 levels on average, trilinear 2.6).
+      logo.minificationFilter = .linear
       layer?.addSublayer(logo)
       layer?.addSublayer(logoEdge)
       title.font = .systemFont(ofSize: 22, weight: .bold)
@@ -298,16 +300,17 @@ enum TwinWhatsNew {
       let x = TwinWhatsNew.inset
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      // The card: its fill, its shadow (the shape's alone), its 1 pt edge inside.
-      let shape = TwinShapes.continuous(bounds, radius: TwinWhatsNew.cornerRadius)
-      background.frame = bounds
-      background.path = shape
-      background.fillColor = TwinWhatsNew.color(inks.card).cgColor
-      background.shadowPath = shape
+      // The card: its fill (the layer's own background in Core Animation's continuous corner, TwinShapes.fill), its
+      // shadow (the shape's alone), its 1 pt edge inside.
+      TwinShapes.fill(background, bounds, radius: TwinWhatsNew.cornerRadius)
+      background.backgroundColor = TwinWhatsNew.color(inks.card).cgColor
+      background.shadowPath = TwinShapes.continuous(bounds, radius: TwinWhatsNew.cornerRadius)
       background.shadowColor = NSColor.black.cgColor
       background.shadowOpacity = 0.35
       background.shadowRadius = 30
-      background.shadowOffset = CGSize(width: 0, height: -16)   // 16 pt down (the card's layer isn't flipped)
+      // 16 pt down. The card's view is flipped, so its layers' y runs down: -16 drew the shadow 16 pt up (176
+      // against today's 202 just over the card's top edge, 189 against 164 under its bottom).
+      background.shadowOffset = TwinShadow.offset(down: 16, for: background)
       edge.frame = bounds
       edge.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: TwinWhatsNew.cornerRadius - 0.5)
       edge.fillColor = nil
@@ -391,6 +394,8 @@ enum TwinWhatsNew {
     private let scroll = NSScrollView()
     private let stack = TwinCappedScroll.Stack()
     private let fade = TwinStillGradientLayer()
+    /// The rows' laid-out height (at the width the scroller leaves them).
+    private var laidHeight: CGFloat = 0
     private var moreAbove = false
     private var moreBelow = false
 
@@ -401,7 +406,8 @@ enum TwinWhatsNew {
       scroll.drawsBackground = false
       scroll.hasVerticalScroller = true
       scroll.autohidesScrollers = true
-      scroll.scrollerStyle = .overlay
+      // The Mac's scroller style, as SwiftUI's ScrollView: a legacy scroller (no trackpad) sits beside the rows and takes
+      // its width from them.
       scroll.documentView = stack
       scroll.wantsLayer = true
       scroll.contentView.postsBoundsChangedNotifications = true
@@ -422,6 +428,8 @@ enum TwinWhatsNew {
       needsLayout = true
     }
 
+    /// The list's height at `width` with no scroller beside it: what sizes the notes area (today measures a hidden copy
+    /// outside its ScrollView, 12 pt short of the area's width).
     func contentHeight(width: CGFloat) -> CGFloat { stack.height(for: rowsWidth(width)) }
 
     func scrollToTop() {
@@ -434,14 +442,20 @@ enum TwinWhatsNew {
     override func layout() {
       super.layout()
       scroll.frame = bounds
-      let h = contentHeight(width: bounds.width)
-      stack.frame = CGRect(x: 0, y: 0, width: rowsWidth(bounds.width), height: max(h, bounds.height))
+      // A legacy scroller shows (and narrows the rows) only while the list is longer than the area.
+      var width = bounds.width
+      if scroll.scrollerStyle == .legacy, contentHeight(width: width) > bounds.height + 0.5 {
+        width -= NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+      }
+      laidHeight = stack.height(for: rowsWidth(width))
+      stack.frame = CGRect(x: 0, y: 0, width: rowsWidth(width), height: max(laidHeight, bounds.height))
+      scroll.tile()
       updateFade(animated: false)
     }
 
     private func updateFade(animated: Bool) {
       let clip = scroll.contentView.bounds
-      let total = contentHeight(width: bounds.width)
+      let total = laidHeight
       let below = clip.maxY < total - 1
       let above = clip.minY > 1
       let changed = below != moreBelow || above != moreAbove
@@ -457,8 +471,9 @@ enum TwinWhatsNew {
       scroll.layer?.mask = fade
       CATransaction.commit()
       let black = NSColor.black
-      // The layer isn't flipped: its start (y 0) is the bottom.
-      let colors = [black.withAlphaComponent(below ? 0 : 1).cgColor, black.cgColor, black.cgColor, black.withAlphaComponent(above ? 0 : 1).cgColor]
+      // Its start (y 0) is the top: the scroll view's layer is flipped. Pixel sweep, 20 Nov: with the bottom first, the
+      // first line faded while more was below, and the last one once scrolled to the end.
+      let colors = [black.withAlphaComponent(above ? 0 : 1).cgColor, black.cgColor, black.cgColor, black.withAlphaComponent(below ? 0 : 1).cgColor]
       TwinLayerMotion.replace(fade, "colors", to: colors, animation: animated && changed ? AnimationPolicy.app(.easeOut(duration: 0.15)) : nil)
     }
   }
@@ -500,6 +515,9 @@ enum TwinWhatsNew {
     private var markers: [NSView] = []
     private var checks: [CALayer] = []
     private let lineGap: CGFloat
+    /// Under the heading: 6 pt for both kinds (a release's `VStack(spacing: 6)` holds its heading and its lines' own
+    /// 8-apart stack). Pixel sweep, 20 Nov: 8 put Earlier updates' first line 2 pt low.
+    private let headingGap: CGFloat = 6
     private let bottom: CGFloat
     private let top: CGFloat
     private let marker: Marker
@@ -574,7 +592,7 @@ enum TwinWhatsNew {
       }
       for (index, label) in labels.enumerated() {
         label.preferredMaxLayoutWidth = textWidth(width)
-        h += (index > 0 || heading != nil ? lineGap : 0) + ceil(label.intrinsicContentSize.height)
+        h += (index > 0 ? lineGap : heading != nil ? headingGap : 0) + ceil(label.intrinsicContentSize.height)
       }
       return h + bottom
     }
@@ -590,7 +608,7 @@ enum TwinWhatsNew {
       }
       let tw = textWidth(bounds.width)
       for (index, label) in labels.enumerated() {
-        if index > 0 || heading != nil { y += lineGap }
+        if index > 0 { y += lineGap } else if heading != nil { y += headingGap }
         label.preferredMaxLayoutWidth = tw
         let lh = ceil(label.intrinsicContentSize.height)
         label.frame = CGRect(x: markerColumn + markerGap - 2, y: y, width: tw + 4, height: lh)
@@ -603,8 +621,7 @@ enum TwinWhatsNew {
           if let image = TwinSymbols.image("checkmark", pointSize: 11, weight: .bold, color: color, appearance: effectiveAppearance,
                                            scale: window?.backingScaleFactor ?? 2) {
             let layer = checks[index]
-            layer.contents = image.image
-            layer.contentsScale = image.scale
+            image.apply(to: layer)
             // On the first line's baseline (13.5 pt text, 11 pt glyph).
             layer.frame = CGRect(x: 0, y: y + (17 - image.size.height) / 2, width: image.size.width, height: image.size.height)
           }
@@ -620,13 +637,16 @@ enum TwinWhatsNew {
   /// after the title; primary 6 % over it while hovered.
   final class UpdateButton: NSView {
     private let action: () -> Void
-    private let fill = TwinStillShapeLayer()
-    private let hover = TwinStillShapeLayer()
+    private let fill = TwinStillLayer()
+    private let hover = TwinStillLayer()
     private let label = TwinLabel(labelWithString: "")
     private let hintLabel: TwinLabel?
     private let hintSymbol = TwinStillLayer()
     private let hint: String?
     private let hintInk: NSColor
+    /// Resolved in layout with `cgColor(in:)`: a Display P3 accent kept unclamped, as SwiftUI blends it (the Got it
+    /// button's corners).
+    private var fillColor = NSColor.clear
     private var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
 
     init(title: String, hint: String?, fill: NSColor, ink: NSColor, hintInk: NSColor, action: @escaping () -> Void) {
@@ -636,10 +656,10 @@ enum TwinWhatsNew {
       hintLabel = hint.flatMap { $0 == "return" ? nil : TwinLabel(labelWithString: $0) }
       super.init(frame: .zero)
       wantsLayer = true
-      for l in [self.fill, hover] { l.actions = ["path": NSNull(), "fillColor": NSNull()] }
+      for l in [self.fill, hover] { l.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull()] }
       layer?.addSublayer(self.fill)
       layer?.addSublayer(hover)
-      self.fill.fillColor = fill.cgColor
+      fillColor = fill
       label.stringValue = title
       label.font = .systemFont(ofSize: 13, weight: .semibold)
       label.textColor = ink
@@ -666,30 +686,38 @@ enum TwinWhatsNew {
 
     override var isFlipped: Bool { true }
 
-    private var hintWidth: CGFloat {
-      guard let hint else { return 0 }
-      if let hintLabel { return ceil(hintLabel.intrinsicContentSize.width) - 4 }
-      return hint == "return" ? 13 : 0
+    /// A text's width as SwiftUI's `Text` lays it out: its own width up to the next whole point (the field's 2 pt insets
+    /// aside). Rounded with the rest, Earlier updates came out 1 pt short.
+    private static func textWidth(_ field: TwinLabel) -> CGFloat {
+      ceil((field.stringValue as NSString).size(withAttributes: [.font: field.font ?? NSFont.systemFont(ofSize: 13)]).width)
     }
 
+    /// The key hint's width: its text's, or the return symbol's own (11 pt medium), unrounded.
+    private var hintWidth: CGFloat {
+      guard let hint else { return 0 }
+      if let hintLabel { return Self.textWidth(hintLabel) }
+      guard hint == "return" else { return 0 }
+      let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium, scale: .medium)
+      return NSImage(systemSymbolName: "return", accessibilityDescription: nil)?.withSymbolConfiguration(config)?.size.width ?? 13
+    }
+
+    /// `UpdateCardButton`'s HStack: 16 + title + (18 + hint) + 16, laid out unrounded and snapped to whole points as
+    /// SwiftUI snaps the button's frame ("Got it ⏎" was 99 pt today, 98 with the title and symbol rounded apart).
     var width: CGFloat {
-      let w = ceil(label.intrinsicContentSize.width) - 4
-      return 16 + w + (hint == nil ? 0 : 18 + hintWidth) + 16
+      (16 + Self.textWidth(label) + (hint == nil ? 0 : 18 + hintWidth) + 16).rounded()
     }
 
     override func layout() {
       super.layout()
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      let shape = TwinShapes.continuous(bounds, radius: 9)
-      fill.frame = bounds
-      fill.path = shape
-      hover.frame = bounds
-      hover.path = shape
-      hover.fillColor = NSColor.labelColor.withAlphaComponent(hovering ? 0.06 : 0).cgColor(in: effectiveAppearance)
+      TwinShapes.fill(fill, bounds, radius: 9)
+      fill.backgroundColor = fillColor.cgColor(in: effectiveAppearance)
+      TwinShapes.fill(hover, bounds, radius: 9)
+      hover.backgroundColor = NSColor.labelColor.withAlphaComponent(hovering ? 0.06 : 0).cgColor(in: effectiveAppearance)
       let ls = label.intrinsicContentSize
       label.frame = CGRect(x: 16 - 2, y: ((bounds.height - ls.height) / 2).rounded(), width: ls.width, height: ls.height)
-      var x = 16 + ceil(ls.width) - 4 + 18
+      var x = (16 + Self.textWidth(label) + 18).rounded()
       if let hintLabel {
         let hs = hintLabel.intrinsicContentSize
         hintLabel.frame = CGRect(x: x - 2, y: ((bounds.height - hs.height) / 2).rounded(), width: hs.width, height: hs.height)
@@ -697,8 +725,7 @@ enum TwinWhatsNew {
       } else if hint == "return", let image = TwinSymbols.image("return", pointSize: 11, weight: .medium, color: hintInk,
                                                                  appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         hintSymbol.isHidden = false
-        hintSymbol.contents = image.image
-        hintSymbol.contentsScale = image.scale
+        image.apply(to: hintSymbol)
         hintSymbol.frame = CGRect(x: x, y: ((bounds.height - image.size.height) / 2).rounded(), width: image.size.width, height: image.size.height)
         x += image.size.width
       }

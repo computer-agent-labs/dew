@@ -17,7 +17,7 @@ import DewCore
 @MainActor
 final class SidebarCreateButton: NSView, NSPopoverDelegate {
   private let app: AppState
-  private let chip = TwinStillShapeLayer()
+  private let chip = TwinStillLayer()
   private let plus = TwinStillLayer()
   private let press = TwinPress.workspace
   private var tracking: NSTrackingArea?
@@ -74,7 +74,7 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     self.app = app
     super.init(frame: .zero)
     wantsLayer = true
-    chip.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    chip.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(chip)
     plus.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(plus)
@@ -135,9 +135,8 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     shownOpen = open
     let side = SidebarCornerButton.cell
     let cell = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
-    chip.frame = bounds
-    chip.path = TwinShapes.continuous(cell, radius: SidebarCornerButton.radius)
-    chip.fillColor = shown.frameHighlight.cgColor(in: appearance)
+    TwinShapes.fill(chip, cell, radius: SidebarCornerButton.radius)
+    chip.backgroundColor = shown.frameHighlight.cgColor(in: appearance)
     TwinLayerMotion.set(chip, "opacity", to: lit ? 1 : 0, animation: fade)
     // "+" at 14 pt a quarter up (17.5): semibold while open or a page is over it, else medium; the accent's complement
     // under a page, primary open, else secondary; half ink at rest.
@@ -145,8 +144,7 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     if let image = TwinSymbols.image("plus", pointSize: 14 * SidebarCornerButton.scale,
                                      weight: open || targeted ? .semibold : .medium, color: ink,
                                      appearance: appearance, scale: scale) {
-      plus.contents = image.image
-      plus.contentsScale = image.scale
+      image.apply(to: plus)
       plus.bounds = CGRect(origin: .zero, size: image.size)
       plus.position = CGPoint(x: cell.midX, y: cell.midY)
     }
@@ -629,7 +627,7 @@ final class SidebarCreateMenu: NSView {
     /// Under `--e2e`, the lit row's probe (`.e2eFrame("sidebar.createMenu.lit")`, there while the row is lit; main
     /// f4ab5fb81).
     private var litProbe: LitProbe?
-    private let fill = TwinStillShapeLayer()
+    private let fill = TwinStillLayer()
     private let icon = TwinStillLayer()
     private let title: NSTextField
     private let subtitle: NSTextField?
@@ -645,7 +643,7 @@ final class SidebarCreateMenu: NSView {
       self.keys = keys.map { Self.label($0, font: .systemFont(ofSize: 12, weight: .medium), color: .secondaryLabelColor) }
       super.init(frame: .zero)
       wantsLayer = true
-      fill.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      fill.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(fill)
       icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(icon)
@@ -684,15 +682,13 @@ final class SidebarCreateMenu: NSView {
       let scale = window?.backingScaleFactor ?? 2
       let fade = shownSelected == nil || shownSelected == isSelected ? nil : AnimationPolicy.app(.easeOut(duration: 0.1))
       shownSelected = isSelected
-      fill.frame = bounds
-      fill.path = TwinShapes.continuous(bounds, radius: SidebarCreateMenu.rowRadius)
-      fill.fillColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+      TwinShapes.fill(fill, bounds, radius: SidebarCreateMenu.rowRadius)
+      fill.backgroundColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
       TwinLayerMotion.set(fill, "opacity", to: isSelected ? 1 : 0, animation: fade)
       // The icon at 15 pt regular, primary, centred in its 20 pt frame, 8 pt in.
       let iconBox = CGRect(x: 8, y: (bounds.height - 20) / 2, width: 20, height: 20)
       if let image = TwinSymbols.image(item.symbol, pointSize: 15, weight: .regular, color: .labelColor, appearance: appearance, scale: scale) {
-        icon.contents = image.image
-        icon.contentsScale = image.scale
+        image.apply(to: icon)
         icon.bounds = CGRect(origin: .zero, size: image.size)
         icon.position = CGPoint(x: iconBox.midX, y: iconBox.midY)
       }

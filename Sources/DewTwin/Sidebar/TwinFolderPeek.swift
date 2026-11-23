@@ -403,8 +403,10 @@ final class TwinFolderPeekBubble: NSView {
       // folder row's ✓ under it lost its hover as the peek opened and the peek closed as if the pointer had left.
       glass.frame = rect
       fill.frame = glass.bounds
-      fill.layer?.backgroundColor = shown.background.cgColor(in: appearance)
-      fill.alphaValue = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      // The opacity in the colour, as today's `FrameGlass`.
+      let fillOpacity = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      fill.layer?.backgroundColor = shown.background.opacity(fillOpacity).cgColor(in: appearance)
+      fill.alphaValue = 1
       glassMask.frame = glass.bounds
       var toGlass = CGAffineTransform(translationX: -rect.minX, y: -rect.minY)
       let glassPath = path.copy(using: &toGlass)
@@ -624,8 +626,7 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
     let appearance = effectiveAppearance
     if let image = TwinSymbols.image("magnifyingglass", pointSize: 12, weight: .medium, color: .secondaryLabelColor, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
-      glassGlyph.contents = image.image
-      glassGlyph.contentsScale = image.scale
+      image.apply(to: glassGlyph)
       glassGlyph.frame = CGRect(x: 12, y: (38 - image.size.height) / 2, width: image.size.width, height: image.size.height)
     }
     let fh = field.intrinsicContentSize.height
@@ -734,7 +735,7 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
   final class PageRow: NSView {
     let page: BrowserTab
     private let app: AppState
-    private let fill = TwinStillShapeLayer()
+    private let fill = TwinStillLayer()
     private let shine = TwinStillGradientLayer()
     private let shineMask = TwinStillShapeLayer()
     private let favicon: TwinFavicon
@@ -752,7 +753,7 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
       favicon = TwinFavicon(app: app)
       super.init(frame: .zero)
       wantsLayer = true
-      fill.actions = ["path": NSNull(), "fillColor": NSNull()]
+      fill.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull()]
       layer?.addSublayer(fill)
       shine.mask = shineMask
       shineMask.fillColor = nil
@@ -837,10 +838,8 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
       let isShown = shown.isShown
       let selectedTint = shown.selectedTint
       let hoverTint = shown.hoverTint
-      let path = TwinShapes.continuous(bounds, radius: TwinFolderPeekList.pillRadius)
-      fill.frame = bounds
-      fill.path = path
-      fill.fillColor = (isShown ? selectedTint : (isPicked || isHovered ? hoverTint : .clear)).cgColor(in: appearance)
+      TwinShapes.fill(fill, bounds, radius: TwinFolderPeekList.pillRadius)
+      fill.backgroundColor = (isShown ? selectedTint : (isPicked || isHovered ? hoverTint : .clear)).cgColor(in: appearance)
       shine.isHidden = !isShown
       shine.frame = bounds
       shine.colors = [NSColor.white.withAlphaComponent(0.08).cgColor, NSColor.white.withAlphaComponent(0).cgColor]

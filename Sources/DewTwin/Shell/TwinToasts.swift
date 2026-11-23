@@ -816,6 +816,10 @@ final class TwinToasts: NSView {
       super.init(frame: .zero)
       wantsLayer = true
       layerUsesCoreImageFilters = true
+      // A card behind the front one fades each of its layers alone, as SwiftUI's `.opacity` does (an experiment:
+      // a red square under a 50 % white one at opacity 0.5 reads as each layer
+      // faded, masked and scaled too), not as one picture: its glass fill and emboss came out lighter.
+      layer?.allowsGroupOpacity = false
       content.wantsLayer = true
       addSubview(content)
       content.layer?.addSublayer(icon)
@@ -882,13 +886,34 @@ final class TwinToasts: NSView {
 
     private var inner: CGFloat { TwinToasts.width - 36 - 30 }
 
+    /// Today's title row (an `HStack` of the icon, the title and the ✕): as tall as the tallest of them, on whole pixels
+    /// (today's row was 23 pt with the 18 pt bold icon; the twin's 22 pt floor put the card's
+    /// top and its icon 1 px off).
+    private var titleRowHeight: CGFloat {
+      let scale = window?.backingScaleFactor ?? 2
+      // The ✕ counts at its symbol's height (today's is a bare 13 pt semibold `multiply` in a plain button), not the pill
+      // view's fitting size (the key caps toast's row came out taller, its title 1-2 px low).
+      let cross = toast?.showsDismissButton == true
+        ? TwinSymbols.image("multiply", pointSize: 13, weight: .semibold, color: .labelColor, appearance: effectiveAppearance, scale: scale)?.size.height ?? 0
+        : 0
+      let tallest = max(icon.bounds.height, title.intrinsicContentSize.height, cross)
+      return (tallest * scale).rounded(.up) / scale
+    }
+
+    /// The key caps' row (`HStack(spacing: 6) { Text; ContentKeyCapRow(size: 20) }`): as tall as its tallest piece, 21 pt
+    /// for a letter's cap (a 15 pt rounded letter's 19 pt line and 1 pt above and below), not the caps' 20 (the
+    /// card was 1 pt short, its top, icon and title a pixel low).
+    private var keysRowHeight: CGFloat {
+      max(20, capsDrawn.map(\.layout.height).max() ?? 0, keysLabel.isHidden ? 0 : keysLabel.intrinsicContentSize.height)
+    }
+
     /// Its height at `width`: its rows and its padding.
     func height(width: CGFloat) -> CGFloat {
       guard let toast else { return 0 }
-      var h: CGFloat = 15 + max(22, ceil(title.intrinsicContentSize.height))
+      var h: CGFloat = 15 + titleRowHeight
       if !toast.text.isEmpty { text.preferredMaxLayoutWidth = inner; h += 5 + ceil(text.intrinsicContentSize.height) }
       if let s = toast.struckText, !s.isEmpty { h += 5 + ceil(struck.intrinsicContentSize.height) }
-      if !toast.keys.isEmpty { h += 5 + 20 }
+      if !toast.keys.isEmpty { h += 5 + keysRowHeight }
       if toast.action != nil { h += 5 + ceil(primary.fittingSize.height) }
       if toast.progress != nil { h += 5 + 5 + 3 }
       return h + 15
@@ -913,8 +938,23 @@ final class TwinToasts: NSView {
       case .accentAlt: palette.accentAlt
       }
       if let symbol = TwinSymbols.image(toast.icon, pointSize: 18, weight: .bold, color: iconColor, appearance: appearance, scale: scale) {
-        icon.contents = symbol.image
-        icon.contentsScale = symbol.scale
+        if symbol.isLayered {
+          icon.mask = nil
+          icon.backgroundColor = nil
+          symbol.apply(to: icon)
+        } else {
+          // Not a shape (`target`): its colour on the layer, cut to the glyph, as SwiftUI tints it there. A Display P3
+          // accent (mandarin: red 1.066 in extended sRGB) then blends unclamped at the glyph's edges as today's does;
+          // the glyph's own bitmap is 8-bit sRGB, its red clamped (Focus mode's toast: 178 px, edges 3-8 levels).
+          TwinSymbols.clear(icon)
+          icon.contents = nil
+          icon.backgroundColor = iconColor.cgColor(in: appearance)
+          let cut = icon.mask ?? TwinStillLayer()
+          cut.contents = symbol.image
+          cut.contentsScale = symbol.scale
+          cut.frame = CGRect(origin: .zero, size: symbol.size)
+          icon.mask = cut
+        }
         icon.bounds = CGRect(origin: .zero, size: symbol.size)
       }
       title.attributedStringValue = NSAttributedString(string: toast.title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium),
@@ -972,8 +1012,10 @@ final class TwinToasts: NSView {
           return view
         }()
         view.cornerRadius = radius
-        view.contentView?.layer?.backgroundColor = palette.background.cgColor(in: appearance)
-        view.contentView?.alphaValue = palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+        // The opacity in the colour, as today's `FrameGlass`.
+        let fillOpacity = palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+        view.contentView?.layer?.backgroundColor = palette.background.opacity(fillOpacity).cgColor(in: appearance)
+        view.contentView?.alphaValue = 1
         fill.removeFromSuperlayer()
         hairline.removeFromSuperlayer()
         if emboss.shadow.superlayer == nil { content.layer?.insertSublayer(emboss.shadow, at: 0); content.layer?.addSublayer(emboss.light) }
@@ -1007,8 +1049,10 @@ final class TwinToasts: NSView {
       emboss.light.zPosition = 5
       let x: CGFloat = 18
       var y: CGFloat = 15
-      let rowHeight = max(22, ceil(title.intrinsicContentSize.height))
-      icon.position = CGPoint(x: x + icon.bounds.width / 2, y: y + rowHeight / 2)
+      let rowHeight = titleRowHeight
+      let iconFrame = TwinPixel.centred(icon.bounds.size, on: CGPoint(x: x + icon.bounds.width / 2, y: y + rowHeight / 2),
+                                        scale: window?.backingScaleFactor ?? 2)
+      icon.position = CGPoint(x: iconFrame.midX, y: iconFrame.midY)
       let ds = dismiss.fittingSize
       dismiss.frame = CGRect(x: bounds.width - 18 - ds.width, y: y + (rowHeight - ds.height) / 2, width: ds.width, height: ds.height)
       let ts = title.intrinsicContentSize
@@ -1034,19 +1078,20 @@ final class TwinToasts: NSView {
       keysFrame.isHidden = toast.keys.isEmpty
       if !toast.keys.isEmpty {
         y += 5
-        keysFrame.frame = CGRect(x: left, y: y, width: inner, height: 20)
+        let rowHeight = keysRowHeight
+        keysFrame.frame = CGRect(x: left, y: y, width: inner, height: rowHeight)
         var cx = left
         if !keysLabel.isHidden {
           let s = keysLabel.intrinsicContentSize
-          keysLabel.frame = CGRect(x: cx - 2, y: y + (20 - s.height) / 2, width: s.width, height: s.height)
+          keysLabel.frame = CGRect(x: cx - 2, y: y + (rowHeight - s.height) / 2, width: s.width, height: s.height)
           cx += s.width - 4 + 6
         }
         // The caps 3 pt apart (the toast's `HStack(spacing: 3)` of KeyCapViews).
         if let host = content.layer {
-          _ = TwinKeycap.place(capsDrawn, in: &caps, parent: host, x: cx, midY: y + 10, scale: window?.backingScaleFactor ?? 2, spacing: 3)
+          _ = TwinKeycap.place(capsDrawn, in: &caps, parent: host, x: cx, midY: y + rowHeight / 2, scale: window?.backingScaleFactor ?? 2, spacing: 3)
           for cap in caps { cap.zPosition = 1 }
         }
-        y += 20
+        y += rowHeight
       }
       if toast.action != nil {
         y += 5
@@ -1120,8 +1165,7 @@ final class TwinToasts: NSView {
       if let symbol, let image = TwinSymbols.image(symbol, pointSize: title == nil ? 13 : 12, weight: .semibold, color: color,
                                                    appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         glyph.isHidden = false
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyphSize = image.size
       } else {
         glyph.isHidden = true

@@ -49,6 +49,8 @@ final class TwinEmptyDropArea: NSView {
     layer?.addSublayer(glyph)
     text.alignment = .center
     text.isSelectable = false
+    // Lines break where they're full, as today's `Text` does (no strategy evening them out).
+    text.lineBreakStrategy = []
     addSubview(text)
     shown = Shown(self)
     observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, changed: { [weak self] _ in
@@ -114,12 +116,19 @@ final class TwinEmptyDropArea: NSView {
       shownText = (section, shown.quick, shown.quickKeys, ink)
       text.attributedStringValue = NSAttributedString(string: EmptyAreaCopy.text(for: section, quick: shown.quick, quickKeys: shown.quickKeys), attributes: [
         .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: ink,
-        .paragraphStyle: { let p = NSMutableParagraphStyle(); p.alignment = .center; return p }(),
+        // No line-break strategy evening the lines out: today's `Text` breaks where a line is full.
+        .paragraphStyle: { let p = NSMutableParagraphStyle(); p.alignment = .center; p.lineBreakStrategy = []; return p }(),
       ])
     }
     let inner = area.insetBy(dx: 18, dy: 18)
-    text.preferredMaxLayoutWidth = max(0, inner.width)
-    let ts = text.sizeThatFits(NSSize(width: max(0, inner.width), height: .greatestFiniteMagnitude))
+    // A wrapping field keeps 4 pt either side of its text (its cell's inset and the line fragment's padding, measured:
+    // a 210.33 pt line fits from 218.5 pt), and today's `Text` keeps a line a fraction of a point past its width on one
+    // line (Quick's first sentence, 210.33 pt in a 210 pt Text): its wrapping width is the inner width + 8.5 (pixel
+    // sweep: Quick's "yet." went to the second line).
+    let wrapWidth = max(0, inner.width + 8.5)
+    text.preferredMaxLayoutWidth = wrapWidth
+    let ts = text.sizeThatFits(NSSize(width: wrapWidth, height: .greatestFiniteMagnitude))
+    let scale = window?.backingScaleFactor ?? 2
     // Side's icon: once the area is as tall as it'd need (a point short still fits).
     let showsIcon = section == .side
       && area.height + 2 * inset >= TabListRowMetrics.emptyDropAreaHeight(for: section, width: area.width, icon: true) - 1
@@ -127,14 +136,19 @@ final class TwinEmptyDropArea: NSView {
     glyph.isHidden = !showsIcon
     if showsIcon, let image = TwinSymbols.image("rectangle.righthalf.inset.fill.arrow.right", pointSize: 22, color: ink,
                                                 appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
+      image.apply(to: glyph)
       glyph.bounds = CGRect(origin: .zero, size: image.size)
       iconHeight = image.size.height + 10
     }
     let stackTop = area.midY - (iconHeight + ts.height) / 2
-    if showsIcon { glyph.position = CGPoint(x: area.midX, y: stackTop + (iconHeight - 10) / 2) }
-    text.frame = CGRect(x: area.midX - ts.width / 2, y: stackTop + iconHeight, width: ts.width, height: ts.height)
+    // On whole pixels as SwiftUI places them; the text's own origin (2 pt inside the label's frame) is the rounded one.
+    if showsIcon, let size = glyph.bounds.size as CGSize? {
+      glyph.frame = TwinPixel.centred(size, on: CGPoint(x: area.midX, y: stackTop + (iconHeight - 10) / 2), scale: scale)
+    }
+    // The whole wrapping width (its lines centred in it): framed at the measured width, the cell wrapped its first line
+    // again a hair narrower than today's (Quick's "yet." went to the second line).
+    text.frame = CGRect(x: inner.minX - 4 - 0.25, y: TwinPixel.round(stackTop + iconHeight, scale: scale), width: wrapWidth,
+                        height: ts.height)
   }
 
   override func viewDidChangeEffectiveAppearance() {

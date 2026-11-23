@@ -131,7 +131,7 @@ final class TwinArchivedWorkspaces: NSView {
 
   override var fittingSize: NSSize {
     // 35 + the header (title, 28) + 5 + the subtitle and its 10 + 5 + the strip (540) + 35.
-    NSSize(width: Self.width, height: 35 + 28 + 5 + 16 + 10 + 5 + 540 + 35)
+    NSSize(width: Self.width, height: 35 + max(28, ceil(allWorkspaces.fittingSize.height)) + 5 + 16 + 10 + 5 + 540 + 35)
   }
 
   override func layout() {
@@ -149,23 +149,25 @@ final class TwinArchivedWorkspaces: NSView {
     outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     var y: CGFloat = 35
-    // The header: the tray and the title together, centred; Delete all at the right, 35 pt in.
+    // The header: the tray and the title together, centred; Delete all at the right, 35 pt in. The row (today's ZStack)
+    // is as tall as its tallest piece: All workspaces' button when it's taller than the title's 28 pt (the content sat 4
+    // px high and the title 2).
+    let backSize = allWorkspaces.fittingSize
+    let row = max(28, ceil(backSize.height))
     let ts = title.intrinsicContentSize
     var iconWidth: CGFloat = 0
     if let image = TwinSymbols.image("tray.full.fill", pointSize: 22, weight: .bold, color: colors.accent, appearance: appearance, scale: scale) {
-      trayIcon.contents = image.image
-      trayIcon.contentsScale = image.scale
+      image.apply(to: trayIcon)
       iconWidth = image.size.width
       let x = (bounds.width - (iconWidth + 8 + ts.width - 4)) / 2
-      trayIcon.frame = CGRect(x: x, y: y + (28 - image.size.height) / 2, width: image.size.width, height: image.size.height)
+      trayIcon.frame = CGRect(x: x, y: y + (row - image.size.height) / 2, width: image.size.width, height: image.size.height)
     }
     let titleX = (bounds.width - (iconWidth + 8 + ts.width - 4)) / 2 + iconWidth + 8 - 2
-    title.frame = CGRect(x: titleX, y: y + (28 - ts.height) / 2, width: ts.width, height: ts.height)
+    title.frame = CGRect(x: titleX, y: y + (row - ts.height) / 2, width: ts.width, height: ts.height)
     let ds = deleteAll.fittingSize
-    deleteAll.frame = CGRect(x: bounds.width - 35 - ds.width, y: y + (28 - ds.height) / 2, width: ds.width, height: ds.height)
-    let backSize = allWorkspaces.fittingSize
-    allWorkspaces.frame = CGRect(x: 35, y: y + (28 - backSize.height) / 2, width: backSize.width, height: backSize.height)
-    y += 28 + 5
+    deleteAll.frame = CGRect(x: bounds.width - 35 - ds.width, y: y + (row - ds.height) / 2, width: ds.width, height: ds.height)
+    allWorkspaces.frame = CGRect(x: 35, y: y + (row - backSize.height) / 2, width: backSize.width, height: backSize.height)
+    y += row + 5
     let ss = subtitle.intrinsicContentSize
     subtitle.frame = CGRect(x: (bounds.width - ss.width) / 2, y: y, width: ss.width, height: ss.height)
     y += ss.height + 10 + 5
@@ -256,8 +258,7 @@ final class TwinArchivedWorkspaces: NSView {
       label.textColor = ink
       if let image = TwinSymbols.image(hovering ? "trash.fill" : "trash", pointSize: 13, weight: .semibold, color: ink, appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.frame = CGRect(x: 10 + (16 - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
       }
       let s = label.intrinsicContentSize
@@ -306,8 +307,7 @@ extension TwinArchivedWorkspaces {
       var x: CGFloat = 10
       if let image = TwinSymbols.image("chevron.left", pointSize: 13, weight: .medium, color: .labelColor, appearance: effectiveAppearance,
                                        scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.frame = CGRect(x: x, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         x += image.size.width
       }
@@ -483,8 +483,7 @@ final class TwinArchivedWorkspaceCard: NSView {
     if !when.isHidden {
       var x: CGFloat = 0
       if let image = TwinSymbols.image("clock", pointSize: 10, weight: .semibold, color: NSColor.secondaryLabelColor.opacity(0.5), appearance: appearance, scale: scale) {
-        clock.contents = image.image
-        clock.contentsScale = image.scale
+        image.apply(to: clock)
         clock.frame = CGRect(x: 0, y: (16 - image.size.height) / 2, width: image.size.width, height: image.size.height)
         x = image.size.width + 4
       }
@@ -512,7 +511,7 @@ final class TwinArchivedWorkspaceCard: NSView {
     iconChip.backgroundColor = NSColor.accentComplement.opacity(0.15).cgColor(in: appearance)
     if let drawn = TwinIconGlyph.draw(workspace.iconSpec, .init(color: nil, fontSize: 15, weight: .medium, size: 18, height: 18),
                                       cache: cache, offline: workspace.isPrivate, appearance: appearance, scale: scale) {
-      icon.contents = drawn.image
+      drawn.apply(to: icon)
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: chip.midX - 9, dy: chip.midY - 9)
     }
@@ -674,7 +673,7 @@ final class TwinArchivedWorkspaceCard: NSView {
     let appearance = effectiveAppearance
     layer?.shadowColor = NSColor(white: 0.1, alpha: 1).cgColor(in: appearance)
     layer?.shadowRadius = 3
-    layer?.shadowOffset = CGSize(width: 0, height: isFlipped ? -2 : 2)
+    layer?.shadowOffset = TwinShadow.offset(down: 2, for: layer)
     TwinLayerMotion.set(layer!, "shadowOpacity", to: on ? 0.1 : 0, animation: spring)
     revive.cardHovered = on
     needsLayout = true
@@ -722,8 +721,7 @@ final class TwinArchivedWorkspaceCard: NSView {
       label.frame = CGRect(x: -2, y: 2, width: s.width, height: s.height)
       if let iconName, let image = TwinSymbols.image(iconName, pointSize: 14, weight: .medium, color: color, appearance: effectiveAppearance,
                                                      scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.frame = CGRect(x: s.width - 4 + 6, y: 2 + (s.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
       }
     }
@@ -763,15 +761,14 @@ final class TwinArchivedWorkspaceCard: NSView {
       let x0: CGFloat = tab.parentID != nil ? 14 : 0
       if let drawn = TwinIconGlyph.draw(tab.rowIcon, .init(color: nil, fontSize: 13, size: 15, height: 15, imageCornerRadius: 3.2),
                                         cache: cache, offline: tab.isPrivate, appearance: appearance, scale: scale) {
-        icon.contents = drawn.image
+        drawn.apply(to: icon)
         icon.contentsScale = scale
         icon.frame = drawn.frame.offsetBy(dx: x0, dy: (bounds.height - 15) / 2)
       }
       var right = bounds.width
       lock.isHidden = !tab.isLocked
       if tab.isLocked, let image = TwinSymbols.image("lock.fill", pointSize: 11, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-        lock.contents = image.image
-        lock.contentsScale = image.scale
+        image.apply(to: lock)
         lock.frame = CGRect(x: right - image.size.width, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         right -= image.size.width + 10
       }
@@ -910,8 +907,7 @@ final class TwinArchivedWorkspaceCard: NSView {
       super.layout()
       if let image = TwinSymbols.image(hovering ? "trash.fill" : "trash", pointSize: 16, weight: .semibold, color: ink,
                                        appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
       }
     }
@@ -933,7 +929,7 @@ final class TwinArchivedWorkspacePlaceholder: NSView {
   private let background: NSColor
   private let blurred: Bool
   private let card = TwinStillLayer()
-  private let bars = TwinStillShapeLayer()
+  private let bars = TwinStillLayer()
   private let border = TwinStillShapeLayer()
   private let picture = TwinStillLayer()
   /// The look `picture` was drawn for (appearance, scale, size).
@@ -990,24 +986,29 @@ final class TwinArchivedWorkspacePlaceholder: NSView {
   }
 
   /// The bars and chips, in the card's own top-down points.
-  private static func barsPath(in bounds: CGRect) -> CGPath {
+  private static func barShapes(in bounds: CGRect) -> [(rect: CGRect, radius: CGFloat)] {
     let inner = bounds.insetBy(dx: 20, dy: 20)
-    let path = CGMutablePath()
+    var shapes: [(rect: CGRect, radius: CGFloat)] = []
     var y = inner.minY + 6
-    path.addPath(TwinShapes.continuous(CGRect(x: inner.minX, y: y + 8, width: 70, height: 12), radius: 2))
-    path.addPath(TwinShapes.continuous(CGRect(x: inner.minX + 70 + 15, y: y, width: 28, height: 28), radius: 10))
+    shapes.append((CGRect(x: inner.minX, y: y + 8, width: 70, height: 12), 2))
+    shapes.append((CGRect(x: inner.minX + 70 + 15, y: y, width: 28, height: 28), 10))
     y += 28 + 6 + 13
     for _ in 0...5 {
-      path.addPath(TwinShapes.continuous(CGRect(x: inner.minX, y: y + (36 - 15) / 2, width: 15, height: 15), radius: 3.2))
-      path.addPath(TwinShapes.continuous(CGRect(x: inner.minX + 15 + 12, y: y + (36 - 8) / 2, width: 50, height: 8), radius: 2))
+      shapes.append((CGRect(x: inner.minX, y: y + (36 - 15) / 2, width: 15, height: 15), 3.2))
+      shapes.append((CGRect(x: inner.minX + 15 + 12, y: y + (36 - 8) / 2, width: 50, height: 8), 2))
       y += 36 + 4
     }
     let buttons = inner.maxY - TwinArchivedWorkspaces.buttonHeight
-    path.addPath(TwinShapes.continuous(CGRect(x: inner.minX, y: buttons, width: TwinArchivedWorkspaces.archiveButtonWidth,
-                                              height: TwinArchivedWorkspaces.buttonHeight), radius: 10))
-    path.addPath(TwinShapes.continuous(CGRect(x: inner.minX + TwinArchivedWorkspaces.archiveButtonWidth + 10, y: buttons,
-                                              width: inner.width - TwinArchivedWorkspaces.archiveButtonWidth - 10, height: TwinArchivedWorkspaces.buttonHeight),
-                                       radius: 10))
+    shapes.append((CGRect(x: inner.minX, y: buttons, width: TwinArchivedWorkspaces.archiveButtonWidth, height: TwinArchivedWorkspaces.buttonHeight), 10))
+    shapes.append((CGRect(x: inner.minX + TwinArchivedWorkspaces.archiveButtonWidth + 10, y: buttons,
+                          width: inner.width - TwinArchivedWorkspaces.archiveButtonWidth - 10, height: TwinArchivedWorkspaces.buttonHeight), 10))
+    return shapes
+  }
+
+  /// The same as one path (the blurred picture's drawing).
+  private static func barsPath(in bounds: CGRect) -> CGPath {
+    let path = CGMutablePath()
+    for shape in barShapes(in: bounds) { path.addPath(TwinShapes.continuous(shape.rect, radius: shape.radius)) }
     return path
   }
 
@@ -1032,8 +1033,8 @@ final class TwinArchivedWorkspacePlaceholder: NSView {
     border.path = TwinShapes.continuous(frame, radius: 15)
     border.strokeColor = fills.border
     bars.frame = card.bounds
-    bars.fillColor = fills.bars
-    bars.path = Self.barsPath(in: card.bounds)
+    // Each bar its own layer, today's `RoundedRectangle(…).fill`s (TwinShapes.fills).
+    TwinShapes.fills(bars, Self.barShapes(in: card.bounds), color: fills.bars)
   }
 
   /// Core Image in sRGB (as the layers composite), for `blurredPicture`.

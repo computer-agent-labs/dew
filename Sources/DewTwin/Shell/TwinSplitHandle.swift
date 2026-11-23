@@ -10,7 +10,7 @@ import DewCore
 @MainActor
 final class TwinSplitHandle: NSView {
   private let app: AppState
-  private let pill = TwinStillShapeLayer()
+  private let pill = TwinStillLayer()
   private var hovering = false
   private var dragStart: (width: CGFloat, x: CGFloat)?
   /// Whether this press has moved past `clickSlop`: from then on the panel follows the pointer, back inside it too.
@@ -28,8 +28,12 @@ final class TwinSplitHandle: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     pill.bounds = CGRect(x: 0, y: 0, width: 4, height: 40)
-    pill.path = TwinShapes.continuous(pill.bounds, radius: 2)
-    pill.actions = ["position": NSNull(), "bounds": NSNull(), "fillColor": NSNull(), "transform": NSNull(), "opacity": NSNull()]
+    // Today's `RoundedRectangle(cornerRadius: 5)` (its default style, continuous; at most half the 4 pt width): the
+    // layer's own background in Core Animation's continuous corner of 2, SwiftUI's fill byte for byte at scale 0.99, 1
+    // and 1.15 (the circular corner was 12 px up to 9 levels off at each end, typing-look captures).
+    pill.cornerRadius = 2
+    pill.cornerCurve = .continuous
+    pill.actions = ["position": NSNull(), "bounds": NSNull(), "backgroundColor": NSNull(), "transform": NSNull(), "opacity": NSNull()]
     layer?.addSublayer(pill)
     observation = TwinObservation(value: { [weak self] () -> TwinReads in
       var r = TwinReads()
@@ -55,9 +59,18 @@ final class TwinSplitHandle: NSView {
 
   /// Places the handle's hit area round `frame` (the pill's), as SplitHandleView's offset does.
   func place(handle frame: CGRect, gutterWidth: CGFloat, motion: Animation?) {
-    let area = CGRect(x: frame.minX - (gutterWidth - 4) / 2, y: frame.minY - 20, width: gutterWidth, height: 80)
+    // Its origin on a pixel, as SwiftUI places the offset view: a card of an odd height put the pill on a half point and
+    // it was drawn half a pixel high, its ends up to 30 levels off (typing-look captures in a 664 pt window).
+    let unsnapped = CGRect(x: frame.minX - (gutterWidth - 4) / 2, y: frame.minY - 20, width: gutterWidth, height: 80)
+    let area = superview.map { TwinPixelSnap.snap(unsnapped, in: $0) } ?? unsnapped
     TwinLayerMotion.set(self, frame: area, animation: motion)
     pill.position = CGPoint(x: gutterWidth / 2, y: 40)
+    // Moved out from under the pointer (the split closed, the window resized): no longer hovered, as SwiftUI's `onHover`
+    // drops it when its view moves away. A tracking area only says so on the next mouse move, so the handle stayed in
+    // its hover look at the window's edge (accent and 1.15 tall behind a Peek).
+    if hovering, dragStart == nil, let window, !area.contains(superview?.convert(window.mouseLocationOutsideOfEventStream, from: nil) ?? .zero) {
+      hovering = false
+    }
     update(animated: false)
   }
 
@@ -65,7 +78,7 @@ final class TwinSplitHandle: NSView {
     let active = hovering || dragStart != nil
     let appearance = effectiveAppearance
     let spring = animated ? AnimationPolicy.app(.interactiveSpring()) : nil
-    TwinLayerMotion.replace(pill, "fillColor", to: (active ? fills.accent : fills.rest).cgColor(in: appearance),
+    TwinLayerMotion.replace(pill, "backgroundColor", to: (active ? fills.accent : fills.rest).cgColor(in: appearance),
                             animation: spring)
     TwinLayerMotion.replace(pill, "transform.scale.y", to: active ? 1.15 : 0.99, animation: spring)
     // The drag's own change isn't animated (only the hover is, `animationWrapper(_:value: hovering)`).

@@ -202,11 +202,16 @@ final class TwinPasswordManager: NSView {
   private let search: TwinPrefSearchField
   private var toolbar: [TwinStandardButton] = []
   private var toolbarTips: [TwinToolTip] = []
-  private let card = NSView()
+  /// Flipped, as every frame in it is laid out top-down (a plain view put the header 10 pt above the card's bottom,
+  /// under the list).
+  private let card = TwinPasswordsFlipped()
   private let listScroll = NSScrollView()
   private let listColumn = TwinSettingsPage.Flipped()
   private let header = TwinLabel(labelWithString: "Saved credentials")
   private let headerFill = TwinStillLayer()
+  /// The view holding `headerFill`, stacked under the header (a raw sublayer of the card's own layer can be restacked over
+  /// it by AppKit).
+  private let headerBack = TwinPasswordsFlipped()
   private let empty = TwinWrapLabel(wrappingLabelWithString: "")
   private var rows: [TwinCredentialRow] = []
   private var selection: SavedCredential?
@@ -265,9 +270,11 @@ final class TwinPasswordManager: NSView {
     // The pinned header sits over the scrolling list.
     headerFill.cornerRadius = 8
     headerFill.cornerCurve = .continuous
-    card.layer?.addSublayer(headerFill)
     header.font = .systemFont(ofSize: 15, weight: .semibold)
     card.addSubview(header)
+    headerBack.wantsLayer = true
+    headerBack.layer?.addSublayer(headerFill)
+    card.addSubview(headerBack, positioned: .below, relativeTo: header)
     observation = TwinObservation(value: { [weak self] in self?.system.controller.revision }, changed: { [weak self] _ in
       guard let self else { return }
       // A login that's gone closes its card.
@@ -420,8 +427,7 @@ final class TwinPasswordManager: NSView {
       x -= 6
       if let glyph = button.content.layer?.sublayers?.first, let name = glyph.name,
          let g = TwinSymbols.image(name, pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-        glyph.contents = g.image
-        glyph.contentsScale = g.scale
+        g.apply(to: glyph)
         glyph.frame = CGRect(x: (32 - g.size.width) / 2, y: (32 - g.size.height) / 2, width: g.size.width, height: g.size.height)
       }
     }
@@ -444,6 +450,7 @@ final class TwinPasswordManager: NSView {
     header.textColor = .labelColor
     let hs = header.intrinsicContentSize
     let headerRect = CGRect(x: listRect.minX, y: 10, width: listRect.width, height: hs.height + 20)
+    headerBack.frame = card.bounds
     TwinLayerMotion.set(headerFill, frame: headerRect, animation: animation)
     headerFill.backgroundColor = background.highlighted(.low).cgColor(in: appearance)
     header.frame = CGRect(x: headerRect.minX + 10 - 2, y: headerRect.minY + 10, width: hs.width, height: hs.height)
@@ -528,8 +535,7 @@ final class TwinPasswordsLock: NSView {
     layer?.backgroundColor = colors.background.cgColor(in: appearance)
     key.backgroundColor = colors.accent.cgColor(in: appearance)
     if let g = TwinSymbols.image(symbol, pointSize: symbolSize, color: colors.background, appearance: appearance, scale: scale) {
-      key.contents = g.image
-      key.contentsScale = g.scale
+      g.apply(to: key)
     }
     title.textColor = .labelColor
     text.textColor = .secondaryLabelColor
@@ -608,7 +614,7 @@ final class TwinCredentialRow: NSView {
     let spec: IconSpec = URL(string: "https://\(credential.host)").map { .favicon(page: $0, fallback: "key.fill") } ?? .symbol("key.fill")
     if let drawn = TwinIconGlyph.draw(spec, .init(color: nil, fontSize: 13, size: 20, height: 20), cache: imageCache, offline: false,
                                       appearance: appearance, scale: scale) {
-      icon.contents = drawn.image
+      drawn.apply(to: icon)
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: 10, dy: (bounds.height - 20) / 2)
     }
@@ -712,7 +718,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     layer?.borderWidth = 1
     layer?.shadowOpacity = 1
     layer?.shadowRadius = 10
-    layer?.shadowOffset = CGSize(width: 0, height: -3)
+    layer?.shadowOffset = TwinShadow.offset(down: 3, for: layer)
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
     heading.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -938,7 +944,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     let spec: IconSpec = URL(string: "https://\(host.isEmpty ? "example.com" : host)").map { .favicon(page: $0, fallback: "key.fill") } ?? .symbol("key.fill")
     if let drawn = TwinIconGlyph.draw(spec, .init(color: nil, fontSize: 20, size: 30, height: 30), cache: imageCache, offline: false,
                                       appearance: appearance, scale: scale) {
-      icon.contents = drawn.image
+      drawn.apply(to: icon)
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: inner.minX, dy: y + 1)
     }
@@ -953,8 +959,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
       let h = th + 12
       let sym = f.icon.name ?? ""
       if let g = TwinSymbols.image(sym, pointSize: 13, color: NSColor.secondaryLabelColor.opacity(0.7), appearance: appearance, scale: scale) {
-        f.icon.contents = g.image
-        f.icon.contentsScale = g.scale
+        g.apply(to: f.icon)
         f.icon.frame = CGRect(x: inner.minX + (20 - g.size.width) / 2, y: y + (h - g.size.height) / 2, width: g.size.width, height: g.size.height)
         iconHosts[f.key]?.frame = CGRect(x: inner.minX, y: y, width: 20, height: h)
       }
@@ -1060,8 +1065,11 @@ final class TwinPasswordGenerator: NSView {
     objc_setAssociatedObject(slider, "twin.action", sliderTarget, .OBJC_ASSOCIATION_RETAIN)
     slider.trackFillColor = accent
     addSubview(slider)
+    // The slider's end labels as SwiftUI's `Slider` draws them: the small system font, in the slider's tint
+    // (`.accentColor(theme.accent)` reaches them too).
     for l in [minLabel, maxLabel] {
-      l.font = .systemFont(ofSize: 13)
+      l.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+      l.textColor = accent
       addSubview(l)
     }
     for (name, key) in [("Uppercase", \PasswordGenerator.uppercase), ("Lowercase", \PasswordGenerator.lowercase),
@@ -1071,6 +1079,7 @@ final class TwinPasswordGenerator: NSView {
       addSubview(label)
       let toggle = NSSwitch()
       toggle.controlSize = .small
+      TwinAccent.apply(accent, to: toggle)  // `PrefToggleRow`'s `.tint(theme.accent)`
       toggle.state = generator[keyPath: key] ? .on : .off
       let target = TwinSettingsRowView.ActionTarget { [weak self, weak toggle] in
         guard let self, let toggle else { return }
@@ -1143,18 +1152,29 @@ final class TwinPasswordGenerator: NSView {
     y += ls.height + 5
     let mins = minLabel.intrinsicContentSize, maxs = maxLabel.intrinsicContentSize
     let sh = slider.intrinsicContentSize.height
-    place(minLabel, CGRect(x: 15 - 2, y: y + (sh - mins.height) / 2, width: mins.width, height: mins.height))
-    place(maxLabel, CGRect(x: 15 + inner - maxs.width + 2, y: y + (sh - maxs.height) / 2, width: maxs.width, height: maxs.height))
-    let sx = 15 + mins.width - 4 + 8
-    place(slider, CGRect(x: sx, y: y, width: max(0, 15 + inner - maxs.width + 4 - 8 - sx), height: sh))
-    y += sh + 5 + 5
+    // SwiftUI's `Slider` with its end labels, as today's draws it at 1x: the row 3 pt taller than AppKit's slider, the track
+    // 1 pt down in it, 3 pt from each label's text (an NSSlider frame keeps 5 pt either side of its track), the labels'
+    // middles 1.5 pt below the track's.
+    let sy = y + 1
+    place(minLabel, CGRect(x: 15 - 3, y: sy + (sh - mins.height) / 2 + 1.5, width: mins.width, height: mins.height))
+    place(maxLabel, CGRect(x: 15 + inner - maxs.width + 2, y: sy + (sh - maxs.height) / 2 + 1.5, width: maxs.width, height: maxs.height))
+    let sx = 15 + mins.width - 4 + 3
+    place(slider, CGRect(x: sx, y: sy, width: max(0, 15 + inner - maxs.width + 4 - 3 - sx), height: sh))
+    y += sh + 3 + 5 + 5
     for (label, toggle, _) in toggles {
+      // The switch laid out by its track, as SwiftUI's `Toggle` is: a small NSSwitch's frame keeps 2 pt above and below
+      // its 20 pt track and 5 pt right of it (its alignment rect says none), so rows are the track's height apart and the
+      // track ends at the column's edge.
       let ss = toggle.intrinsicContentSize
+      let room = (vertical: max(0, (ss.height - 20) / 2), right: CGFloat(5))
+      let trackHeight = ss.height - 2 * room.vertical
       let lh = label.intrinsicContentSize
-      place(toggle, CGRect(x: 15 + inner - ss.width, y: y, width: ss.width, height: ss.height))
-      place(label, CGRect(x: 15 - 2, y: y + (ss.height - lh.height) / 2, width: lh.width, height: lh.height))
+      let rowHeight = max(trackHeight, lh.height)
+      place(toggle, CGRect(x: 15 + inner - ss.width + room.right, y: y + (rowHeight - trackHeight) / 2 - room.vertical,
+                           width: ss.width, height: ss.height))
+      place(label, CGRect(x: 15 - 2, y: y + (rowHeight - lh.height) / 2, width: lh.width, height: lh.height))
       if apply { label.textColor = .labelColor }
-      y += max(ss.height, lh.height) + 5
+      y += rowHeight + 5
     }
     y += 8
     if apply {
@@ -1189,4 +1209,9 @@ final class TwinPasswordGenerator: NSView {
     y += bh + 15
     return y
   }
+}
+
+/// A view whose frames run top-down.
+final class TwinPasswordsFlipped: NSView {
+  override var isFlipped: Bool { true }
 }

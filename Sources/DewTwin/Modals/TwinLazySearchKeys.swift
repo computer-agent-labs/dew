@@ -15,10 +15,10 @@ final class TwinBarKeycap {
   static let travel: CGFloat = 2
 
   let layer = TwinStillLayer()
-  private let side = TwinStillShapeLayer()
+  private let side = TwinStillLayer()
   private let top = TwinStillLayer()
   private let glass = TwinStillGradientLayer()
-  private let tintFill = TwinStillShapeLayer()
+  private let tintFill = TwinStillLayer()
   private let rim = TwinStillShapeLayer()
   private let emboss = TwinEmboss()
   private let glyph = TwinStillLayer()
@@ -69,18 +69,17 @@ final class TwinBarKeycap {
     let dark = ColorMath.isDark(appearance)
     let ink: NSColor = emphasized ? NSColor.labelColor.opacity(0.85) : .secondaryLabelColor
     var content = CGSize.zero
-    glyph.contents = nil
+    TwinSymbols.clear(glyph); glyph.contents = nil
     // The shared key table (`KeyGlyph`), as `BarKeycap.face`.
     switch KeyGlyph.face(for: token) {
     case .symbol(let name):
       if let image = TwinSymbols.image(name, pointSize: 10, weight: .semibold, color: ink, appearance: appearance, scale: scale) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         content = image.size
       }
     case .text(let string):
       if let drawn = Self.text(string, ink: ink, appearance: appearance, scale: scale) {
-        glyph.contents = drawn.image
+        TwinSymbols.clear(glyph); glyph.contents = drawn.image
         glyph.contentsScale = scale
         content = drawn.size
       }
@@ -90,19 +89,17 @@ final class TwinBarKeycap {
     size = CGSize(width: box.width, height: box.height + Self.travel)
     layer.bounds = CGRect(origin: .zero, size: size)
     // The side, the whole key's size.
-    side.frame = layer.bounds
-    side.path = TwinShapes.continuous(layer.bounds, radius: 5.5)
-    side.fillColor = NSColor.black.withAlphaComponent(dark ? 0.4 : 0.14).cgColor
+    TwinShapes.fill(side, layer.bounds, radius: 5.5)
+    side.backgroundColor = NSColor.black.withAlphaComponent(dark ? 0.4 : 0.14).cgColor
     // The top, on it (moved by its transform when pressed).
     top.bounds = CGRect(origin: .zero, size: box)
     top.position = CGPoint(x: box.width / 2, y: box.height / 2)
     let topRect = top.bounds
     glass.frame = topRect
     glass.colors = [NSColor.white.withAlphaComponent(dark ? 0.17 : 0.95).cgColor, NSColor.white.withAlphaComponent(dark ? 0.06 : 0.55).cgColor]
-    tintFill.frame = topRect
-    tintFill.path = TwinShapes.continuous(topRect, radius: 5)
+    TwinShapes.fill(tintFill, topRect, radius: 5)
     // Tinted: the colour through the glass (kept while it fades out).
-    if let tint { tintFill.fillColor = tint.opacity(dark ? 0.55 : 0.45).cgColor(in: appearance) }
+    if let tint { tintFill.backgroundColor = tint.opacity(dark ? 0.55 : 0.45).cgColor(in: appearance) }
     rim.frame = topRect
     rim.path = TwinShapes.continuous(topRect.insetBy(dx: 0.25, dy: 0.25), radius: 4.75)
     rim.strokeColor = NSColor.labelColor.opacity(dark ? 0.1 : 0.08).cgColor(in: appearance)
@@ -535,7 +532,7 @@ extension TwinLazySearch {
                                                    cache: cache, offline: offline, appearance: appearance, scale: scale) {
         hasIcon = true
         icon.isHidden = false
-        icon.contents = drawn.image
+        drawn.apply(to: icon)
         icon.contentsScale = scale
         iconSize = drawn.frame.size
         icon.bounds = CGRect(origin: .zero, size: drawn.frame.size)
@@ -544,8 +541,7 @@ extension TwinLazySearch {
         icon.isHidden = true
       }
       if let image = TwinSymbols.image("xmark", pointSize: 9, weight: .bold, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-        xmark.contents = image.image
-        xmark.contentsScale = image.scale
+        image.apply(to: xmark)
         xmark.bounds = CGRect(origin: .zero, size: image.size)
       }
       needsLayout = true
@@ -721,7 +717,7 @@ extension TwinLazySearch {
   @MainActor
   final class RowShelfChip {
     let layer = TwinStillLayer()
-    private let fill = TwinStillShapeLayer()
+    private let fill = TwinStillLayer()
     private let emboss = TwinEmboss()
     private let star = TwinStillLayer()
     private let text = TwinStillLayer()
@@ -752,16 +748,14 @@ extension TwinLazySearch {
       size = CGSize(width: fixed + textSize.width, height: 18)
       layer.bounds = CGRect(origin: .zero, size: size)
       let rect = layer.bounds
-      fill.frame = rect
-      fill.path = TwinShapes.continuous(rect, radius: 5)
-      fill.fillColor = accent.opacity(dark ? 0.32 : 0.2).cgColor(in: appearance)
+      TwinShapes.fill(fill, rect, radius: 5)
+      fill.backgroundColor = accent.opacity(dark ? 0.32 : 0.2).cgColor(in: appearance)
       emboss.update(rect: rect, cornerRadius: 5, dark: dark, isOn: true)
       if let starImage {
-        star.contents = starImage.image
-        star.contentsScale = starImage.scale
+        starImage.apply(to: star)
         star.frame = CGRect(x: 6, y: (size.height - starSize.height) / 2, width: starSize.width, height: starSize.height)
       } else {
-        star.contents = nil
+        TwinSymbols.clear(star); star.contents = nil
       }
       text.contents = TwinRaster.draw(size: textSize, scale: scale, appearance: appearance) {
         attributed.draw(in: CGRect(origin: .zero, size: textSize))  // `.byTruncatingHead` cuts it to the width
@@ -825,8 +819,7 @@ extension TwinLazySearch {
       plate.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.16 : 0.08).cgColor(in: appearance)
       if let image = TwinSymbols.image("xmark", pointSize: 9, weight: .bold, color: NSColor.labelColor.opacity(hovering ? 0.9 : 0.6),
                                        appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
-        glyph.contents = image.image
-        glyph.contentsScale = image.scale
+        image.apply(to: glyph)
         glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
                              width: image.size.width, height: image.size.height)
       }

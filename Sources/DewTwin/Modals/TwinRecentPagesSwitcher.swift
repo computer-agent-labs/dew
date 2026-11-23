@@ -169,14 +169,17 @@ final class TwinRecentPagesSwitcher: NSView {
     let headerHeight = h + 16
     let listHeight = min(count * Self.rowHeight, max(Self.rowHeight, size.height - 32 - 44))
     let cardHeight = 8 + headerHeight + listHeight + 8
-    let top = max(16, (size.height - min(count * Self.rowHeight + 44, size.height - 32)) / 2)
+    // `.padding(.top, …)` of half the gap: SwiftUI puts the card on a whole pixel (a half going down). Left on the half,
+    // the card's rows and words drew a pixel high and blurred over two (an odd window height: recent-pages/held).
+    let top = TwinPixel.round(max(16, (size.height - min(count * Self.rowHeight + 44, size.height - 32)) / 2),
+                              scale: window?.backingScaleFactor ?? 2)
     let frame = CGRect(x: ((size.width - width) / 2).rounded(), y: top, width: width, height: cardHeight)
     card.frame = frame
     // `.clipShape(r14)` then `panelOverlay(cornerRadius: 14)`: clipped 1 pt in (r13), its 1 pt outline 0.5 pt in.
     clip.frame = card.bounds.insetBy(dx: 1, dy: 1)
     clip.layer?.cornerRadius = 13
     lightFill.frame = CGRect(x: -1, y: -1, width: frame.width, height: frame.height)
-    lightFill.backgroundColor = ColorMath.isDark(appearance) ? nil : NSColor(white: 0.957, alpha: 0.94).cgColor
+    lightFill.backgroundColor = ColorMath.isDark(appearance) ? nil : NSColor(srgbRed: 0.957, green: 0.957, blue: 0.957, alpha: 0.94).cgColor
     glass.frame = CGRect(x: -1, y: -1, width: frame.width, height: frame.height)
     outline.frame = card.bounds
     outline.path = TwinShapes.continuous(card.bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)
@@ -232,8 +235,8 @@ final class TwinRecentPagesSwitcher: NSView {
   final class Row: NSView {
     private let app: AppState
     var tap: (() -> Void)?
-    private let highlight = TwinStillShapeLayer()
-    private let plate = TwinStillShapeLayer()
+    private let highlight = TwinStillLayer()
+    private let plate = TwinStillLayer()
     private let icon = TwinStillLayer()
     private let title = TwinLabel(labelWithString: "")
     private let dash = TwinLabel(labelWithString: "–")
@@ -242,7 +245,7 @@ final class TwinRecentPagesSwitcher: NSView {
     private let camera = TwinStillLayer()
     private let microphone = TwinStillLayer()
     /// The glyphs as `take` drew them (`show` only places them).
-    private typealias Drawn = (image: CGImage, scale: CGFloat, frame: CGRect)
+    private typealias Drawn = TwinIconGlyph.Drawn
     private var iconDrawn: Drawn?
     private var workspaceIconDrawn: Drawn?
     private var showsPlate = false
@@ -288,12 +291,12 @@ final class TwinRecentPagesSwitcher: NSView {
       let rowIcon = page.rowIcon
       let boxHeight: CGFloat = rowIcon.isIconLike ? 17 : 20
       iconDrawn = TwinIconGlyph.draw(rowIcon, .init(color: nil, fontSize: 16, size: 20, height: boxHeight, imageCornerRadius: 3, templateRendering: true),
-                                     cache: cache, offline: page.isPrivate, appearance: appearance, scale: scale).map { ($0.image, scale, $0.frame) }
+                                     cache: cache, offline: page.isPrivate, appearance: appearance, scale: scale)
       showsPlate = Self.wantsPlate(rowIcon, cache: cache, appearance: appearance)
       workspaceIconDrawn = workspace.flatMap {
         TwinIconGlyph.draw($0.iconSpec, .init(color: .secondaryLabelColor, fontSize: 12, size: 16, height: 16), cache: cache, offline: page.isPrivate,
                            appearance: appearance, scale: scale)
-      }.map { ($0.image, scale, $0.frame) }
+      }
       captureGlyphs = [:]
       for (symbol, on) in [("mic.fill", page.isCapturingMicrophone), ("video.fill", page.isCapturingCamera)] where on {
         captureGlyphs[symbol] = TwinSymbols.image(symbol, pointSize: 13, color: .labelColor, appearance: appearance, scale: scale)
@@ -311,9 +314,8 @@ final class TwinRecentPagesSwitcher: NSView {
       setAccessibilitySelected(highlighted)
       // `LazySearchHighlight(tint: nil)` behind the whole row.
       highlight.isHidden = !highlighted
-      highlight.frame = bounds
-      highlight.path = TwinShapes.continuous(bounds, radius: 8)
-      highlight.fillColor = (ColorMath.isDark(appearance) ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.07)).cgColor
+      TwinShapes.fill(highlight, bounds, radius: 8)
+      highlight.backgroundColor = (ColorMath.isDark(appearance) ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.07)).cgColor
       var x: CGFloat = 12
       // `CommandRowIcon`: 16 pt in a 20 pt box (17 pt high for a glyph), turned for Safari's compass.
       let rowIcon = page.rowIcon
@@ -321,8 +323,7 @@ final class TwinRecentPagesSwitcher: NSView {
       let box = CGRect(x: x, y: (height - boxHeight) / 2, width: 20, height: boxHeight)
       if let drawn = iconDrawn {
         icon.isHidden = false
-        icon.contents = drawn.image
-        icon.contentsScale = drawn.scale
+        drawn.apply(to: icon)
         icon.setAffineTransform(.identity)
         icon.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
         if rowIcon == .symbol("safari") { icon.setAffineTransform(CGAffineTransform(rotationAngle: -.pi / 2)) }
@@ -331,9 +332,8 @@ final class TwinRecentPagesSwitcher: NSView {
       }
       let plateRect = CGRect(x: box.midX - 10, y: box.midY - 10, width: 20, height: 20)
       plate.isHidden = !showsPlate
-      plate.frame = bounds
-      plate.path = TwinShapes.continuous(plateRect, radius: 5)
-      plate.fillColor = NSColor.white.withAlphaComponent(0.85).cgColor
+      TwinShapes.fill(plate, plateRect, radius: 5)
+      plate.backgroundColor = NSColor.white.withAlphaComponent(0.85).cgColor
       x += 20 + 12
       // The trailing glyphs, from the end.
       var end = width - 12
@@ -395,12 +395,11 @@ final class TwinRecentPagesSwitcher: NSView {
         dash.frame = CGRect(x: sx - 2, y: (height - d.height) / 2, width: d.width, height: d.height)
         sx += d.width - 4 + 4
         if let drawn = workspaceIconDrawn {
-          workspaceIcon.contents = drawn.image
-          workspaceIcon.contentsScale = drawn.scale
+          drawn.apply(to: workspaceIcon)
           workspaceIcon.frame = drawn.frame.offsetBy(dx: sx, dy: (height - 16) / 2)
         } else {
           // Nothing to draw (not loaded yet, an empty symbol): its 16 pt slot stays empty.
-          workspaceIcon.contents = nil
+          TwinSymbols.clear(workspaceIcon); workspaceIcon.contents = nil
         }
         sx += 16 + 4
         let ws = workspaceTitle.intrinsicContentSize

@@ -65,7 +65,8 @@ final class TwinAppletPicker: NSView {
     addSubview(title)
     addSubview(subtitle)
     fieldBox.lineWidth = 0.5
-    fieldBox.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull()]
+    fieldBox.actions = ["path": NSNull(), "backgroundColor": NSNull(), "strokeColor": NSNull()]
+    fieldBox.fillColor = nil
     layer?.addSublayer(fieldBox)
     fieldBox.zPosition = 10
     layer?.addSublayer(glassGlyph)
@@ -115,8 +116,7 @@ final class TwinAppletPicker: NSView {
   private func drawTitle() {
     if let image = TwinSymbols.image("square.grid.3x2.fill", pointSize: 22, weight: .bold, color: accent, appearance: effectiveAppearance,
                                      scale: window?.backingScaleFactor ?? 2) {
-      titleIcon.contents = image.image
-      titleIcon.contentsScale = image.scale
+      image.apply(to: titleIcon)
       titleIcon.bounds = CGRect(origin: .zero, size: image.size)
     }
     needsLayout = true
@@ -284,13 +284,14 @@ final class TwinAppletPicker: NSView {
     y += ceil(ss.height) + 10 + 4
     // The field.
     let box = CGRect(x: 28, y: y, width: bounds.width - 56, height: 38)
-    fieldBox.frame = bounds
-    fieldBox.path = TwinShapes.continuous(box.insetBy(dx: 0.25, dy: 0.25), radius: 10)
-    fieldBox.fillColor = NSColor.labelColor.opacity(ColorMath.isDark(appearance) ? 0.05 : 0.035).cgColor(in: appearance)
+    // The fill is the layer's own background in Core Animation's continuous corner (TwinShapes.fill); the strokeBorder
+    // stays on the path.
+    TwinShapes.fill(fieldBox, box, radius: 10)
+    fieldBox.path = TwinShapes.continuous(CGRect(origin: .zero, size: box.size).insetBy(dx: 0.25, dy: 0.25), radius: 10)
+    fieldBox.backgroundColor = NSColor.labelColor.opacity(ColorMath.isDark(appearance) ? 0.05 : 0.035).cgColor(in: appearance)
     fieldBox.strokeColor = NSColor.labelColor.opacity(0.06).cgColor(in: appearance)
     if let image = TwinSymbols.image("magnifyingglass", pointSize: 14, weight: .medium, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-      glassGlyph.contents = image.image
-      glassGlyph.contentsScale = image.scale
+      image.apply(to: glassGlyph)
       glassGlyph.frame = CGRect(x: box.minX + 12, y: box.midY - image.size.height / 2, width: image.size.width, height: image.size.height)
     }
     let fx = glassGlyph.frame.maxX + 9
@@ -365,7 +366,8 @@ final class TwinAppletPicker: NSView {
       self.accent = accent
       super.init(frame: .zero)
       wantsLayer = true
-      for l in [shape, pinBox] as [CAShapeLayer] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull()]; layer?.addSublayer(l) }
+      for l in [shape, pinBox] as [CAShapeLayer] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "backgroundColor": NSNull()]; layer?.addSublayer(l) }
+      shape.fillColor = nil
       for l in [favicon, check] { l.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()]; layer?.addSublayer(l) }
       name.lineBreakMode = address ? .byTruncatingMiddle : .byTruncatingTail
       name.maximumNumberOfLines = 1
@@ -405,6 +407,7 @@ final class TwinAppletPicker: NSView {
 
     private func drawFavicon(size: CGFloat, at origin: CGPoint, appearance: NSAppearance, scale: CGFloat) {
       if let image = faviconImage, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+        TwinSymbols.clear(favicon)
         favicon.contents = cg
         favicon.contentsGravity = .resizeAspect
         favicon.frame = CGRect(origin: origin, size: CGSize(width: size, height: size))
@@ -412,8 +415,8 @@ final class TwinAppletPicker: NSView {
         favicon.cornerCurve = .continuous
         favicon.masksToBounds = true
       } else if let globe = TwinSymbols.image("globe", pointSize: size * 0.8, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-        favicon.contents = globe.image
         favicon.contentsGravity = .resizeAspect
+        globe.apply(to: favicon)
         favicon.masksToBounds = false
         favicon.cornerRadius = 0
         favicon.frame = CGRect(x: origin.x + size * 0.1, y: origin.y + size * 0.1, width: size * 0.8, height: size * 0.8)
@@ -426,10 +429,12 @@ final class TwinAppletPicker: NSView {
       let scale = window?.backingScaleFactor ?? 2
       let dark = ColorMath.isDark(appearance)
       let lit = highlighted && !choice.isPinned
-      shape.frame = bounds
+      // The tile's fill: the layer's own background in Core Animation's continuous corner (TwinShapes.fill); its
+      // strokeBorder stays on the path.
+      TwinShapes.fill(shape, bounds, radius: 12)
       shape.path = TwinShapes.continuous(bounds.insetBy(dx: 0.25, dy: 0.25), radius: 12)
       if address {
-        shape.fillColor = (lit ? accent.opacity(0.25) : .clear).cgColor(in: appearance)
+        shape.backgroundColor = (lit ? accent.opacity(0.25) : .clear).cgColor(in: appearance)
         shape.strokeColor = nil
         drawFavicon(size: 24, at: CGPoint(x: 14, y: (bounds.height - 24) / 2), appearance: appearance, scale: scale)
         let text = NSMutableAttributedString(string: "Pin ", attributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.labelColor])
@@ -451,11 +456,15 @@ final class TwinAppletPicker: NSView {
         check.isHidden = true
         return
       }
-      shape.fillColor = (lit ? accent.opacity(0.25) : NSColor.labelColor.opacity(dark ? 0.05 : 0.04)).cgColor(in: appearance)
+      shape.backgroundColor = (lit ? accent.opacity(0.25) : NSColor.labelColor.opacity(dark ? 0.05 : 0.04)).cgColor(in: appearance)
       shape.strokeColor = lit ? nil : NSColor.labelColor.opacity(dark ? 0.06 : 0.05).cgColor(in: appearance)
       shape.lineWidth = 0.5
+      // The truncation in the string's own paragraph style: an attributed string without one wrapped at a word and cut
+      // the line there ("Microsoft" for today's "Microsoft Tea…").
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.lineBreakMode = address ? .byTruncatingMiddle : .byTruncatingTail
       name.attributedStringValue = NSAttributedString(string: choice.name, attributes: [
-        .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.labelColor.opacity(lit ? 1 : 0.72),
+        .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.labelColor.opacity(lit ? 1 : 0.72), .paragraphStyle: paragraph,
       ])
       let ns = name.intrinsicContentSize
       let stack = 28 + 9 + ns.height
@@ -475,8 +484,7 @@ final class TwinAppletPicker: NSView {
         check.backgroundColor = accent.cgColor(in: appearance)
         if let mark = TwinSymbols.image("checkmark", pointSize: 7.5, weight: .heavy, color: NSColor.white.readable(on: accent, minimum: Contrast.icon),
                                         appearance: appearance, scale: scale) {
-          check.contents = mark.image
-          check.contentsScale = mark.scale
+          mark.apply(to: check)
           check.contentsGravity = .center
         }
       }

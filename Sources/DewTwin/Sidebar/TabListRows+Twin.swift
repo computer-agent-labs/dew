@@ -136,7 +136,7 @@ struct RowContent {
 }
 
 /// The view a pinned row's copy is drawn in (`TabListContainerView.Part`).
-final class RowHost: NSView {
+final class RowHost: NSView, TwinPixelRoot {
   private var content: NSView?
 
   /// Before it's added: sized by the list, not by its content.
@@ -160,7 +160,7 @@ final class RowHost: NSView {
 }
 
 /// Reusable table cell holding a row's view.
-final class HostingCellView: NSTableCellView {
+final class HostingCellView: NSTableCellView, TwinPixelRoot {
   private var content: NSView?
   /// The row it was last given (tests: `rowsMismatchFreshReading`; TabListTable+SwiftUI.swift's has it too).
   var rowID: SidebarRow.RowID?
@@ -201,7 +201,15 @@ final class HostingCellView: NSTableCellView {
       content = view
       addSubview(view)
     }
-    view.frame = bounds
+    placeContent()
+  }
+
+  /// The row at the cell's bounds, where the table puts it: a row under a section's 24.5 / 32.5 pt label starts on a
+  /// half point, and today's hosting view keeps it there, laying its content out on a pixel grid from its own corner
+  /// (`TwinPixelRoot`). (The twin moved it to a whole window pixel until 20 Nov: its rows sat a pixel below today's.)
+  private func placeContent() {
+    guard let content else { return }
+    if content.frame != bounds { content.frame = bounds }
   }
 
   // Launch tally: the cell and its row joining the window (layers, tracking areas, tooltips), and its tracking areas.
@@ -213,6 +221,7 @@ final class HostingCellView: NSTableCellView {
     defer { TwinLaunchTally.end("cell.moveToWindow", launchTally) }
     super.viewDidMoveToWindow()
     if window != nil { SidebarCellCounters.rowHostsJoinedWindow += 1 }
+    placeContent()
   }
 
   override func updateTrackingAreas() {
@@ -238,7 +247,7 @@ final class HostingCellView: NSTableCellView {
     SidebarCellCounters.distinct?.insert(ObjectIdentifier(self))
     let t0 = CACurrentMediaTime()
     super.layout()
-    content?.frame = bounds
+    placeContent()
     SidebarCellCounters.layoutMs += (CACurrentMediaTime() - t0) * 1000
     SwitchCost.add("layout.rows", ms: (CACurrentMediaTime() - t0) * 1000)
   }
@@ -289,6 +298,8 @@ extension TabListController {
     case .folder(let folder): return RowContent(app: app, kind: .folder(folder, card: row.card))
     case .divider(let divider, let folder): return RowContent(app: app, kind: .divider(divider, folder, card: row.card))
     case .folderDropArea(let folder): return RowContent(app: app, kind: .folderDropArea(folder, card: row.card ?? .init(top: true, bottom: true)))
+    // The Agents workspace's hub rows (main bc51b0f88, `NewChatRowView`, `AgentHubHeaderRow`): its own port, pending.
+    default: return RowContent(app: app, kind: .notBuilt("the Agents hub's rows"))
     }
   }
 }

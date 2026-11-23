@@ -1,5 +1,6 @@
 import CoreGraphics
 import DewCore
+import QuartzCore
 
 /// Shapes the twin draws (SwiftUI's `RoundedRectangle` and friends, as `CGPath`s).
 enum TwinShapes {
@@ -8,6 +9,37 @@ enum TwinShapes {
   /// before.
   static func roundedRect(_ rect: CGRect, radius: CGFloat) -> CGPath {
     WindowCorners.layerCurve == .continuous ? continuous(rect, radius: radius) : circular(rect, radius: radius)
+  }
+
+  /// SwiftUI's `RoundedRectangle(cornerRadius: radius, style: .continuous).fill(c)`, and `Capsule().fill(c)` (radius half
+  /// the shorter side), byte for byte: `layer` on `rect`, its own background in Core Animation's continuous corner, at
+  /// SwiftUI's radius (at most half the shorter side). Its fill is its `backgroundColor`; its sublayers and contents
+  /// aren't cut (no `masksToBounds`). Pixel sweep, harness at 1x: 0 px at every
+  /// whole-point size tried, rounded rects and capsules; `continuous(_:radius:)` filled in a shape layer was 33-54 levels
+  /// off at every corner, and a circular corner is no better. Strokes, dashes, masks and shadow paths stay on the path.
+  static func fill(_ layer: CALayer, _ rect: CGRect, radius: CGFloat) {
+    layer.frame = rect
+    layer.cornerRadius = max(0, min(radius, rect.width / 2, rect.height / 2))
+    layer.cornerCurve = .continuous
+  }
+
+  /// Several `fill(_:_:radius:)`s of one colour in `container` (its sublayers, made as needed and kept in order): what a
+  /// row of `RoundedRectangle(…).fill(c)` siblings is, where the twin drew them as one path. `container`'s own opacity
+  /// goes on each piece as it's drawn, not on the group (`allowsGroupOpacity` off), as one shape layer's did.
+  static func fills(_ container: CALayer, _ shapes: [(rect: CGRect, radius: CGFloat)], color: CGColor) {
+    container.allowsGroupOpacity = false
+    var pieces = container.sublayers ?? []
+    while pieces.count < shapes.count {
+      let piece = TwinStillLayer()
+      container.addSublayer(piece)
+      pieces.append(piece)
+    }
+    for (k, piece) in pieces.enumerated() {
+      piece.isHidden = k >= shapes.count
+      guard k < shapes.count else { continue }
+      fill(piece, shapes[k].rect, radius: shapes[k].radius)
+      piece.backgroundColor = color
+    }
   }
 
   static func circular(_ rect: CGRect, radius: CGFloat) -> CGPath {
@@ -28,15 +60,11 @@ enum TwinShapes {
     }
     let (minX, minY, maxX, maxY) = (rect.minX, rect.minY, rect.maxX, rect.maxY)
     func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
-    // Top edge, then each corner clockwise (y grows downward in the views that use it; the shape is symmetric).
-    path.move(to: p(minX + 1.52866483 * r, minY))
-    path.addLine(to: p(maxX - 1.52866483 * r, minY))
-    path.addCurve(to: p(maxX - 0.63149606 * r, minY + 0.07491100 * r),
-                  control1: p(maxX - 1.08849323 * r, minY), control2: p(maxX - 0.86840689 * r, minY))
-    path.addCurve(to: p(maxX - 0.07491100 * r, minY + 0.63149606 * r),
-                  control1: p(maxX - 0.37282392 * r, minY + 0.16906933 * r), control2: p(maxX - 0.16906933 * r, minY + 0.37282392 * r))
-    path.addCurve(to: p(maxX, minY + 1.52866483 * r),
-                  control1: p(maxX, minY + 0.86840689 * r), control2: p(maxX, minY + 1.08849323 * r))
+    // As SwiftUI's `RoundedRectangle` path runs (so a dashed or trimmed stroke falls where today's does): from the middle
+    // of the right edge, toward maxY, round each corner clockwise (y grows downward in the views that use it), back to
+    // the start. Pixel sweep, 19 Nov 2026: the path used to start at the top edge's left end, and every dashed outline's
+    // dashes sat 3 pt from today's.
+    path.move(to: p(maxX, (minY + maxY) / 2))
     path.addLine(to: p(maxX, maxY - 1.52866483 * r))
     path.addCurve(to: p(maxX - 0.07491100 * r, maxY - 0.63149606 * r),
                   control1: p(maxX, maxY - 1.08849323 * r), control2: p(maxX, maxY - 0.86840689 * r))
@@ -58,6 +86,73 @@ enum TwinShapes {
                   control1: p(minX + 0.16906933 * r, minY + 0.37282392 * r), control2: p(minX + 0.37282392 * r, minY + 0.16906933 * r))
     path.addCurve(to: p(minX + 1.52866483 * r, minY),
                   control1: p(minX + 0.86840689 * r, minY), control2: p(minX + 1.08849323 * r, minY))
+    path.addLine(to: p(maxX - 1.52866483 * r, minY))
+    path.addCurve(to: p(maxX - 0.63149606 * r, minY + 0.07491100 * r),
+                  control1: p(maxX - 1.08849323 * r, minY), control2: p(maxX - 0.86840689 * r, minY))
+    path.addCurve(to: p(maxX - 0.07491100 * r, minY + 0.63149606 * r),
+                  control1: p(maxX - 0.37282392 * r, minY + 0.16906933 * r), control2: p(maxX - 0.16906933 * r, minY + 0.37282392 * r))
+    path.addCurve(to: p(maxX, minY + 1.52866483 * r),
+                  control1: p(maxX, minY + 0.86840689 * r), control2: p(maxX, minY + 1.08849323 * r))
+    path.addLine(to: p(maxX, (minY + maxY) / 2))
+    path.closeSubpath()
+    return path
+  }
+
+  /// SwiftUI's `Path(roundedRect:cornerRadius:style: .continuous)` exactly, also when the radius is too big for the
+  /// continuous corners to fit (`continuous` shrinks the radius then, which comes out squarer than SwiftUI's). SwiftUI
+  /// keeps the radius (up to half the shorter side) and, on an axis with less than 1.52866 × radius of room (half that
+  /// side), starts the corner at the side's middle and pulls its first two control points in: 1.08849 → 0.96 and
+  /// 0.86841 → 0.82 (× radius) when the room is just the radius, in between linearly, the rest of the corner as usual
+  /// (read from SwiftUI's own path on macOS 26.6.2: 10 × 2 at radius 1 and 0.8, and the clutter box's slot).
+  static func continuousAsSwiftUI(_ rect: CGRect, radius: CGFloat) -> CGPath {
+    let path = CGMutablePath()
+    guard rect.width > 0, rect.height > 0 else { return path }
+    let r = max(0, min(radius, rect.width / 2, rect.height / 2))
+    guard r > 0 else {
+      path.addRect(rect)
+      return path
+    }
+    // Per axis: where the corner starts (×r), and its first two control points (×r).
+    func axis(_ room: CGFloat) -> (start: CGFloat, c1: CGFloat, c2: CGFloat) {
+      let q = min(1.52866483, room / r)
+      guard q < 1.52866483 else { return (1.52866483, 1.08849323, 0.86840689) }
+      let f = (q - 1) / 0.52866483
+      return (q, 0.96 + f * (1.08849323 - 0.96), 0.82 + f * (0.86840689 - 0.82))
+    }
+    let v = axis(rect.height / 2), h = axis(rect.width / 2)
+    let (minX, minY, maxX, maxY) = (rect.minX, rect.minY, rect.maxX, rect.maxY)
+    func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+    // The same run as `continuous`: from the right edge's middle toward maxY, each corner clockwise.
+    path.move(to: p(maxX, (minY + maxY) / 2))
+    path.addLine(to: p(maxX, maxY - v.start * r))
+    path.addCurve(to: p(maxX - 0.07491100 * r, maxY - 0.63149606 * r),
+                  control1: p(maxX, maxY - v.c1 * r), control2: p(maxX, maxY - v.c2 * r))
+    path.addCurve(to: p(maxX - 0.63149606 * r, maxY - 0.07491100 * r),
+                  control1: p(maxX - 0.16906933 * r, maxY - 0.37282392 * r), control2: p(maxX - 0.37282392 * r, maxY - 0.16906933 * r))
+    path.addCurve(to: p(maxX - h.start * r, maxY),
+                  control1: p(maxX - h.c2 * r, maxY), control2: p(maxX - h.c1 * r, maxY))
+    path.addLine(to: p(minX + h.start * r, maxY))
+    path.addCurve(to: p(minX + 0.63149606 * r, maxY - 0.07491100 * r),
+                  control1: p(minX + h.c1 * r, maxY), control2: p(minX + h.c2 * r, maxY))
+    path.addCurve(to: p(minX + 0.07491100 * r, maxY - 0.63149606 * r),
+                  control1: p(minX + 0.37282392 * r, maxY - 0.16906933 * r), control2: p(minX + 0.16906933 * r, maxY - 0.37282392 * r))
+    path.addCurve(to: p(minX, maxY - v.start * r),
+                  control1: p(minX, maxY - v.c2 * r), control2: p(minX, maxY - v.c1 * r))
+    path.addLine(to: p(minX, minY + v.start * r))
+    path.addCurve(to: p(minX + 0.07491100 * r, minY + 0.63149606 * r),
+                  control1: p(minX, minY + v.c1 * r), control2: p(minX, minY + v.c2 * r))
+    path.addCurve(to: p(minX + 0.63149606 * r, minY + 0.07491100 * r),
+                  control1: p(minX + 0.16906933 * r, minY + 0.37282392 * r), control2: p(minX + 0.37282392 * r, minY + 0.16906933 * r))
+    path.addCurve(to: p(minX + h.start * r, minY),
+                  control1: p(minX + h.c2 * r, minY), control2: p(minX + h.c1 * r, minY))
+    path.addLine(to: p(maxX - h.start * r, minY))
+    path.addCurve(to: p(maxX - 0.63149606 * r, minY + 0.07491100 * r),
+                  control1: p(maxX - h.c1 * r, minY), control2: p(maxX - h.c2 * r, minY))
+    path.addCurve(to: p(maxX - 0.07491100 * r, minY + 0.63149606 * r),
+                  control1: p(maxX - 0.37282392 * r, minY + 0.16906933 * r), control2: p(maxX - 0.16906933 * r, minY + 0.37282392 * r))
+    path.addCurve(to: p(maxX, minY + v.start * r),
+                  control1: p(maxX, minY + v.c2 * r), control2: p(maxX, minY + v.c1 * r))
+    path.addLine(to: p(maxX, (minY + maxY) / 2))
     path.closeSubpath()
     return path
   }

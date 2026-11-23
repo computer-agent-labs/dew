@@ -208,6 +208,11 @@ final class TwinTabDragPreview: NSView {
     row.layer?.backgroundColor = background.cgColor(in: appearance)
     row.layer?.cornerRadius = TabDragPreviewLayout.rowCornerRadius
     row.layer?.cornerCurve = .continuous
+    // Unclipped, here, once they're in the window: a view that clips to its bounds (AppKit's default) masks its layer
+    // once it has a corner radius, which cut the card's and the mock's shadows away; and AppKit sets clipsToBounds back
+    // to true when a view is added, so setting it before never held (experiment, 20 Nov 2026).
+    row.clipsToBounds = false
+    mini.clipsToBounds = false
     shadow(row.layer!, appearance: appearance, opacity: 0.2)
     favicon.frame = CGRect(x: 5 + (Metrics.leftIconWidth - 15) / 2, y: (card.height - 15) / 2, width: 15, height: 15)
     let folderTint: NSColor? = folderIcon?.fallback == PageFolder.defaultSymbol ? accent : nil

@@ -3,18 +3,19 @@ import DewCore
 import QuartzCore
 
 // What a setup step puts over the app preview's page or window (Onboarding/SetupPreviewOverlays.swift, in AppKit): Lazy
-// Search over the page (The basics), macOS's default-browser prompt (Default browser) and, while the real one is up, the
+// Search over the window (Search your way), macOS's default-browser prompt (Default browser) and, while the real one is up, the
 // note to answer it (`TwinMacOSAskingOverlay`). Each is a view in the preview
 // window's stack (`TwinPreviewWindow`), at its scaled place, its glass a view of its own (`TwinPreviewGlassPane`) with what
 // it shows drawn over the glass's fill in the window's points. The look tiles and the member card are the setup's
 // (`TwinSetupLookThumbnail`, `TwinMemberCardView`).
 
-/// Lazy Search over the page (SetupPreviewOverlays.swift's `PreviewLazySearch`, in AppKit): the page dimmed (black 30 %
-/// dark / 12 % light), and 20 pt under the page's top bar the bar on glass (508 pt wide, r18, ink 92 % / paper 90 %, a
-/// shadow of black 25 %, r24, 10 down): the query (17 pt) by its magnifying glass in a 54 pt row, a half-strength
-/// divider, then 38 pt rows 2 apart in 8 pt: the search in the engine picked (selected: embossed in the page's colour),
-/// the research engine's row, Dew Agent's while AI is on, and a page. Its frame is the page card's, scaled; it's clipped to
-/// the card's corners.
+/// Lazy Search over the window (SetupPreviewOverlays.swift's `PreviewLazySearch`, in AppKit), where and as big as the app
+/// opens it (`SetupPreviewSpec.lazySearchFrame`; 2026-11-18: it sat over the page alone, near its top): the whole
+/// window dimmed (black 30 % dark / 14 % light) in its 16 pt corners, and the card on glass (r14, white 17 % / 95.7 % at
+/// 96 %, a 0.5 pt line inside its edge of white 10 % / black 6 %, a shadow of black 25 %, r24, 10 down): the query (18 pt)
+/// by its magnifying glass (20 pt medium) in a 60 pt row, 20.5 pt in, a half-strength divider, then 45 pt rows in 8 pt: the
+/// search in the engine picked (selected: embossed in the page's colour), Dew Agent's while AI is on, and a page. Its frame
+/// is the preview window's.
 @MainActor
 final class TwinPreviewLazySearch: NSView {
   static let query = "best pastel de nata in lisbon"
@@ -23,7 +24,6 @@ final class TwinPreviewLazySearch: NSView {
   private let dim = TwinPreviewFlipped()
   private let panel = TwinPreviewGlassPane()
   private let layers = TwinPreviewLayers()
-  private static let panelWidth: CGFloat = 508
 
   init(app: AppState) {
     self.app = app
@@ -62,33 +62,37 @@ final class TwinPreviewLazySearch: NSView {
     let appearance = effectiveAppearance
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer?.cornerRadius = 10 * scale
+    layer?.cornerRadius = 16 * scale
     dim.frame = bounds
-    dim.layer?.backgroundColor = NSColor.black.withAlphaComponent(t.dark ? 0.3 : 0.12).cgColor
+    dim.layer?.backgroundColor = NSColor.black.withAlphaComponent(t.dark ? 0.3 : 0.14).cgColor
     CATransaction.commit()
 
     var rows = [Row(key: "search", icon: .icon(search.searchIcon), title: Self.query, hint: search.search, selected: true)]
     if search.ai { rows.append(Row(key: "ai", icon: .symbol("sparkles"), title: "Ask AI about this page", hint: "Tab")) }
     rows.append(Row(key: "page", icon: .icon(.asset("nytcooking")), title: "Pastéis de nata · NYT Cooking", hint: "Open page"))
 
-    let width = Self.panelWidth
-    let header: CGFloat = 54, rowHeight: CGFloat = 38, rowGap: CGFloat = 2, inset: CGFloat = 8
-    let height = header + 1 + inset + CGFloat(rows.count) * rowHeight + CGFloat(rows.count - 1) * rowGap + inset
-    panel.style(cornerRadius: 18, fill: (t.dark ? TwinPreviewTheme.ink : TwinPreviewTheme.paper).withAlphaComponent(t.dark ? 0.92 : 0.9),
+    let frame = SetupPreviewSpec.lazySearchFrame
+    let width = frame.width
+    let header: CGFloat = 60, rowHeight: CGFloat = 45, inset: CGFloat = 8
+    let height = header + 1 + inset + CGFloat(rows.count) * rowHeight + inset
+    panel.style(cornerRadius: 14, fill: NSColor(white: t.dark ? 0.17 : 0.957, alpha: 0.96),
                 shadow: TwinPreviewGlassPane.Shadow(opacity: 0.25, radius: 24, y: 10))
-    // Centred on the page, floating 20 pt under its top bar.
-    panel.place(CGRect(x: (TwinPreviewWindow.pageFrame.width - width) / 2, y: 60, width: width, height: height), scale: scale, animation: animation)
+    panel.place(CGRect(x: frame.minX, y: frame.minY, width: width, height: height), scale: scale, animation: animation)
 
     let d = TwinPreviewDraw(layers: layers, appearance: appearance, dark: t.dark, ink: ink)
     let root = panel.canvas.content
     layers.begin(animation)
+    // `strokeBorder(…, lineWidth: 0.5)` over the fill: the line inside the edge.
+    let local = CGRect(x: 0, y: 0, width: width, height: height)
+    d.shape("edge", in: root, frame: local, path: TwinShapes.continuous(local.insetBy(dx: 0.25, dy: 0.25), radius: 14 - 0.25), fill: nil,
+            stroke: t.dark ? NSColor.white.withAlphaComponent(0.1) : NSColor.black.withAlphaComponent(0.06), lineWidth: 0.5)
     // The query, by its magnifying glass.
-    var x: CGFloat = 18
-    if let glass = d.symbol("magnifyingglass", size: 16, color: t.muted) {
+    var x: CGFloat = 20.5
+    if let glass = d.symbol("magnifyingglass", size: 20, weight: .medium, color: t.text) {
       d.ink("header.glass", glass, in: root, origin: CGPoint(x: x, y: header / 2 - glass.size.height / 2))
-      x += glass.size.width + 10
+      x += glass.size.width + 12
     }
-    if let query = d.text(Self.query, size: 17, color: t.text, maxWidth: width - 18 - x - 10) {
+    if let query = d.text(Self.query, size: 18, color: t.text, maxWidth: width - x - 8) {
       d.ink("header.query", query, in: root, origin: CGPoint(x: x, y: header / 2 - query.size.height / 2))
     }
     // `Divider().opacity(0.5)`.
@@ -97,29 +101,29 @@ final class TwinPreviewLazySearch: NSView {
     var y = header + 1 + inset
     for row in rows {
       drawRow(row, in: root, frame: CGRect(x: inset, y: y, width: width - 2 * inset, height: rowHeight), theme: t, selection: selection, d: d)
-      y += rowHeight + rowGap
+      y += rowHeight
     }
     layers.end()
   }
 
-  /// A row: its icon (16 pt), its title (14 pt, one line), its hint at the end (the text at 60 %), 10 pt in.
+  /// A row: its icon (18 pt), its title (15 pt, one line), its hint at the end (14 pt, the text at 60 %), 14 pt in, 12 apart.
   private func drawRow(_ row: Row, in parent: CALayer, frame: CGRect, theme t: TwinPreviewTheme, selection: NSColor, d: TwinPreviewDraw) {
     let key = "row.\(row.key)"
     let g = d.group(key, in: parent, frame: frame)
     let local = CGRect(origin: .zero, size: frame.size)
     let middle = frame.height / 2
-    if row.selected { TwinPreviewEmbossed.draw("\(key).selected", in: g, frame: local, fill: selection, cornerRadius: 9, d: d) }
+    if row.selected { TwinPreviewEmbossed.draw("\(key).selected", in: g, frame: local, fill: selection, cornerRadius: 10, d: d) }
     switch row.icon {
     case .icon(let icon):
-      TwinPreviewFavicon.draw("\(key).icon", icon, size: 16, in: g, origin: CGPoint(x: 10, y: middle - 8), d: d)
+      TwinPreviewFavicon.draw("\(key).icon", icon, size: 18, in: g, origin: CGPoint(x: 14, y: middle - 9), d: d)
     case .symbol(let name):
-      d.ink("\(key).symbol", d.symbol(name, size: 14, color: TwinPreviewTheme.grape), in: g, center: CGPoint(x: 10 + 8, y: middle))
+      d.ink("\(key).symbol", d.symbol(name, size: 16, color: TwinPreviewTheme.grape), in: g, center: CGPoint(x: 14 + 9, y: middle))
     }
     let hint = d.text(row.hint, size: 14, color: t.text.withAlphaComponent(t.text.alphaComponent * 0.6))
-    if let hint { d.ink("\(key).hint", hint, in: g, origin: CGPoint(x: frame.width - 10 - hint.size.width, y: middle - hint.size.height / 2)) }
-    let titleX: CGFloat = 10 + 16 + 10
-    let room = frame.width - titleX - 10 - 10 - 10 - (hint?.size.width ?? 0)
-    if let title = d.text(row.title, size: 14, color: t.text, maxWidth: max(0, room)) {
+    if let hint { d.ink("\(key).hint", hint, in: g, origin: CGPoint(x: frame.width - 14 - hint.size.width, y: middle - hint.size.height / 2)) }
+    let titleX: CGFloat = 14 + 18 + 12
+    let room = frame.width - titleX - 14 - 8 - (hint?.size.width ?? 0)
+    if let title = d.text(row.title, size: 15, color: t.text, maxWidth: max(0, room)) {
       d.ink("\(key).title", title, in: g, origin: CGPoint(x: titleX, y: middle - title.size.height / 2))
     }
   }
@@ -210,10 +214,10 @@ final class TwinDefaultBrowserAlert: NSView {
   }
 
   private static func capsule(_ rect: CGRect, fill: CGColor) -> CALayer {
-    let shape = TwinStillShapeLayer()
-    shape.frame = rect
-    shape.path = TwinShapes.continuous(CGRect(origin: .zero, size: rect.size), radius: rect.height / 2)
-    shape.fillColor = fill
+    // Today's `Capsule().fill`: the layer's own background in Core Animation's continuous corner (TwinShapes.fill).
+    let shape = TwinStillLayer()
+    TwinShapes.fill(shape, rect, radius: rect.height / 2)
+    shape.backgroundColor = fill
     return shape
   }
 
@@ -247,10 +251,9 @@ final class TwinDefaultBrowserAlert: NSView {
     group.shadowRadius = size / 40 + 0.6
     group.shadowOffset = CGSize(width: 0, height: (size / 60 + 0.3) * TwinPreviewShadow.down)
     let plateSize = size * 0.8
-    let plate = TwinStillShapeLayer()
-    plate.frame = CGRect(x: (size - plateSize) / 2, y: (size - plateSize) / 2, width: plateSize, height: plateSize)
-    plate.path = TwinShapes.continuous(CGRect(x: 0, y: 0, width: plateSize, height: plateSize), radius: plateSize * 0.225)
-    plate.fillColor = NSColor.white.withAlphaComponent(dark ? 0.92 : 1).cgColor
+    let plate = TwinStillLayer()
+    TwinShapes.fill(plate, CGRect(x: (size - plateSize) / 2, y: (size - plateSize) / 2, width: plateSize, height: plateSize), radius: plateSize * 0.225)
+    plate.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.92 : 1).cgColor
     group.addSublayer(plate)
     if let image {
       let picture = TwinStillLayer()
@@ -275,7 +278,7 @@ final class TwinMacOSAskingOverlay: NSView {
   static let text = "Answer macOS’s prompt"
   private let dim = TwinStillLayer()
   private let capsuleShadow = TwinStillLayer()
-  private let capsule = TwinStillShapeLayer()
+  private let capsule = TwinStillLayer()
   private let border = TwinStillShapeLayer()
   private let canvas = TwinPreviewCanvas()
   private let spinner = TwinStillShapeLayer()
@@ -340,9 +343,9 @@ final class TwinMacOSAskingOverlay: NSView {
     capsuleShadow.shadowOpacity = dark ? 0.4 : 0.18
     capsuleShadow.shadowRadius = 16 * s
     capsuleShadow.shadowOffset = CGSize(width: 0, height: 6 * s * TwinPreviewShadow.down)
-    capsule.frame = bounds
-    capsule.path = path
-    capsule.fillColor = (dark ? TwinSetupColors.ink : TwinSetupColors.paper).cgColor
+    // Today's `Capsule().fill`: the layer's own background in Core Animation's continuous corner (TwinShapes.fill).
+    TwinShapes.fill(capsule, viewPill, radius: viewPill.height / 2)
+    capsule.backgroundColor = (dark ? TwinSetupColors.ink : TwinSetupColors.paper).cgColor
     // `strokeBorder`: the line inside the edge.
     let inner = viewPill.insetBy(dx: 0.5 * s, dy: 0.5 * s)
     border.frame = bounds

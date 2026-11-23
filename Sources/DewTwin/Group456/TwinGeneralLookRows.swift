@@ -492,13 +492,12 @@ final class TwinSettingsChoiceTile: NSView {
 /// accent's 1.5 pt ring. Changes show at once (no animation today).
 @MainActor
 final class TwinSettingsChoiceTileBackground {
-  private let fill = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let fill = TwinSetupLayers.quiet(TwinStillLayer())
   private let edge = TwinSetupLayers.quiet(TwinStillShapeLayer())
 
   init() {
     fill.shadowColor = NSColor.black.cgColor
     fill.shadowRadius = 4
-    fill.shadowOffset = CGSize(width: 0, height: 1)
     edge.fillColor = nil
     // Under the card's subviews.
     fill.zPosition = -2
@@ -507,24 +506,25 @@ final class TwinSettingsChoiceTileBackground {
 
   func install(in layer: CALayer?) {
     layer?.addSublayer(fill)
+    fill.shadowOffset = TwinShadow.offset(down: 1, for: fill)
     layer?.addSublayer(edge)
   }
 
   func update(bounds: CGRect, on: Bool, hovered: Bool, dark: Bool, accent: NSColor, appearance: NSAppearance) {
     let radius: CGFloat = 12
     let shape = TwinShapes.continuous(bounds, radius: radius)
-    fill.frame = bounds
+    // The fill: the layer's own background in Core Animation's continuous corner (TwinShapes.fill).
+    TwinShapes.fill(fill, bounds, radius: radius)
     edge.frame = bounds
-    fill.path = shape
     if on {
-      fill.fillColor = NSColor.white.withAlphaComponent(dark ? 0.13 : 0.85).cgColor
+      fill.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.13 : 0.85).cgColor
       fill.shadowPath = shape
       fill.shadowOpacity = dark ? 0.25 : 0.08
       edge.lineWidth = 1.5
       edge.path = TwinSetupLayers.border(bounds, radius: radius, lineWidth: 1.5)
       edge.strokeColor = accent.cgColor(in: appearance)
     } else {
-      fill.fillColor = NSColor.white.withAlphaComponent(dark ? (hovered ? 0.1 : 0.06) : (hovered ? 0.75 : 0.55)).cgColor
+      fill.backgroundColor = NSColor.white.withAlphaComponent(dark ? (hovered ? 0.1 : 0.06) : (hovered ? 0.75 : 0.55)).cgColor
       fill.shadowPath = nil
       fill.shadowOpacity = 0
       edge.lineWidth = 0.5
@@ -566,8 +566,7 @@ final class TwinSettingsChoiceCheck: NSView {
     disc.path = CGPath(ellipseIn: bounds, transform: nil)
     disc.fillColor = colors.accent.cgColor(in: appearance)
     if let image = TwinSymbols.image("checkmark", pointSize: 8, weight: .heavy, color: colors.background, appearance: appearance, scale: scale) {
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
+      image.apply(to: glyph)
       glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
                            width: image.size.width, height: image.size.height)
     }

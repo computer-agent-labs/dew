@@ -310,8 +310,7 @@ final class TwinPasskeyModal: TwinG3Modal {
           let x = ((w - total) / 2).rounded()
           let ly = y + 12
           if let image {
-            keySymbol.contents = image.image
-            keySymbol.contentsScale = image.scale
+            image.apply(to: keySymbol)
             keySymbol.frame = CGRect(x: x, y: ly + (keyLineHeight - image.size.height) / 2, width: image.size.width, height: image.size.height)
           }
           keyLine.frame = CGRect(x: x + iw + (iw > 0 ? 6 : 0) - 2, y: ly, width: min(s.width + 4, w), height: keyLineHeight)
@@ -457,8 +456,7 @@ final class TwinPasskeyModal: TwinG3Modal {
         layer?.backgroundColor = (picked ? colors.accent.opacity(0.14) : NSColor.labelColor.opacity(0.04)).cgColor(in: appearance)
         alphaValue = disabled ? 0.5 : 1
         if let image = TwinSymbols.image(symbol, pointSize: 16, color: colors.accent, appearance: appearance, scale: scale) {
-          icon.contents = image.image
-          icon.contentsScale = image.scale
+          image.apply(to: icon)
           icon.frame = CGRect(x: 8 + (22 - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
                               width: image.size.width, height: image.size.height)
         }

@@ -65,7 +65,7 @@ final class TwinWideDialog: NSView {
     self.text.font = .systemFont(ofSize: 13)
     self.text.textColor = .secondaryLabelColor
     self.text.alignment = .left
-    self.text.attributedStringValue = Self.leading(TwinPromptCard.markdown(rawText, link: colors.accent))
+    self.text.attributedStringValue = Self.leading(TwinPromptCard.markdown(rawText, link: colors.accent, strong: Self.strong))
     for view in [self.title, self.text] { view.isSelectable = false; addSubview(view) }
     // A link in the text (`Text(LocalizedStringKey(_))`: the tint, no underline) opens when clicked, as on the skinny
     // card: the field takes clicks then.
@@ -92,7 +92,7 @@ final class TwinWideDialog: NSView {
       let linkChanged = self.colors.accent != colors.accent
       self.colors = colors
       if linkChanged, self.rawText.contains("](") {
-        self.text.attributedStringValue = Self.leading(TwinPromptCard.markdown(self.rawText, link: colors.accent))
+        self.text.attributedStringValue = Self.leading(TwinPromptCard.markdown(self.rawText, link: colors.accent, strong: Self.strong))
       }
       self.drawIcon()
     }
@@ -138,11 +138,16 @@ final class TwinWideDialog: NSView {
     needsLayout = true
   }
 
+  /// `**strong**` in the wide dialog's body: semibold (in today's wide dialog "Recently closed" came out 3 px narrower than
+  /// the bold system font's).
+  static let strong: NSFont.Weight = .semibold
+
   /// The prompts' markdown, leading-aligned.
   static func leading(_ string: NSAttributedString) -> NSAttributedString {
     let out = NSMutableAttributedString(attributedString: string)
     let paragraph = NSMutableParagraphStyle()
     paragraph.alignment = .left
+    paragraph.lineBreakStrategy = .standard
     out.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: out.length))
     return out
   }
@@ -220,9 +225,10 @@ final class TwinWideDialog: NSView {
         icon.contents = drawn.image
         icon.contentsScale = drawn.scale
         let s = drawn.frame.size
-        let k = min(40 / s.width, 40 / s.height, 1)
-        // Leading in its box, as SwiftUI's leading-aligned stack puts it.
-        icon.frame = CGRect(x: box.minX, y: box.midY - s.height * k / 2, width: s.width * k, height: s.height * k)
+        // At its own size, leading in its box, as SwiftUI's leading-aligned stack puts it: `IconGlyph`'s symbol isn't
+        // resizable, so a 35 pt bold symbol taller than the 40 pt box overflows it rather than shrinking (the trash was
+        // drawn 29 × 34 here, 35 × 39 in today's).
+        icon.frame = CGRect(x: box.minX, y: box.midY - s.height / 2, width: s.width, height: s.height)
       } else if let drawn = drawnIcon {
         icon.contents = drawn.image
         icon.contentsScale = drawn.scale
@@ -267,11 +273,15 @@ final class TwinWideDialog: NSView {
 }
 
 extension TwinPromptCard.ActionButton {
-  /// Its width in a row (not full width): the title, 15 pt each side (`ActionButtonStyle`'s padding).
+  /// Its width in a row (not full width): the title, its key caps 5 pt after it (`hints.padding(.leading, 5)`), 15 pt
+  /// each side (`ActionButtonStyle`'s padding). Without the caps, Cancel's "esc" sat on its title. Its layout goes to
+  /// `inRow` too (the title 15 pt in, not centred).
   var naturalWidth: CGFloat {
-    let label = TwinLabel(labelWithString: accessibilityLabel() ?? "")
-    label.font = .systemFont(ofSize: 13, weight: .semibold)
-    return ceil(label.intrinsicContentSize.width - 4) + iconWidth + 30
+    inRow = true
+    // `idealWidth` counts the caps and their 5 pt once (7dd131965: the mirror before a skinny button's title only centres
+    // it). Halving them again, as when it counted them twice, made every row button half its caps short: "Got it! ⏎",
+    // "Later esc" and "Done esc" drew their caps over their titles (reports, alerts).
+    return ceil(idealWidth)
   }
 }
 

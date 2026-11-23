@@ -70,6 +70,9 @@ final class TwinPromptCard: NSView {
   private let iconFlipped: Bool
   /// Key caps under the title (`ModalDialogPageContent.keyboardShortcuts`), 8 pt down.
   private let titleKeys: [String]
+  /// `ContentModalCard`'s title block keeps its key cap row, empty without keys, so 8 pt always follow a title;
+  /// `ModalDialogView`'s has the row (and the 8 pt) only with keys (`keyRowAlways: false`, the command dialogs).
+  private let keyRowAlways: Bool
   private var titleCaps: [CALayer] = []
   /// The text as given when it has a link (`[words](url)`): written again in the new accent when the palette's changes,
   /// as today's `Text`'s tint follows it while the card is up.
@@ -78,13 +81,17 @@ final class TwinPromptCard: NSView {
   /// from them (placed by `layout()`).
   private var colors: TwinPaletteColors
   private var paletteObservation: TwinObservation?
-  private var drawnIcon: (image: CGImage, scale: CGFloat, frame: CGRect, prime: Bool)?
+  /// `prime`: the symbol at its own size (`symbol`); otherwise `glyph`, placed by its frame.
+  private var drawnIcon: (frame: CGRect, prime: Bool, symbol: TwinSymbols.Rendered?, glyph: TwinIconGlyph.Drawn?)?
   static let width = Metrics.modalWidthSkinny
   /// `ContentModalCard(width:)`: skinny unless given (Set up with Dew's preview is 720 pt).
   let cardWidth: CGFloat
   /// `ContentModalCard(width: nil)`: as wide as its frame (Dew Agent's Help card spans the chat); `cardWidth` is then only
   /// what `fittingSize` measures at.
   private let fillsWidth: Bool
+  /// `ModalDialogView`'s button row with no buttons (the quitting nudge): an empty `VStack` still takes the card's 20 pt
+  /// spacing, so the card ends 20 pt lower than its text's padding (the twin's card was 22 pt short with its key row).
+  private let emptyButtonRow: Bool
   /// `ContentModalCard.buttonsSideBySide` (with two buttons).
   private let sideBySide: Bool
 
@@ -98,7 +105,9 @@ final class TwinPromptCard: NSView {
   /// a symbol) in `iconColor` (the accent by default), key caps under the title.
   init(app: AppState, title: String?, iconSpec: IconSpec?, iconColor: NSColor? = nil, iconFlipped: Bool = false, titleKeys: [String] = [],
        text: String?, buttons: [Button], content: NSView? = nil, contentSpacing: CGFloat? = nil, width: CGFloat = TwinPromptCard.width,
-       fillsWidth: Bool = false, buttonsSideBySide: Bool = false, keysOnly: [Button] = [], identifier: String) {
+       fillsWidth: Bool = false, buttonsSideBySide: Bool = false, keysOnly: [Button] = [], keyRowAlways: Bool = true,
+       emptyButtonRow: Bool = false, identifier: String) {
+    self.emptyButtonRow = emptyButtonRow
     self.app = app
     cardWidth = width
     self.fillsWidth = fillsWidth
@@ -109,6 +118,7 @@ final class TwinPromptCard: NSView {
     self.iconSpec = iconSpec
     self.iconColor = iconColor
     self.titleKeys = titleKeys
+    self.keyRowAlways = keyRowAlways
     self.iconFlipped = iconFlipped
     linkedText = text.flatMap { $0.contains("](") ? $0 : nil }
     colors = TwinPaletteColors(app.palette)
@@ -186,11 +196,11 @@ final class TwinPromptCard: NSView {
     let scale = window?.backingScaleFactor ?? 2
     if case .symbol(let name) = iconSpec, !IconTextKind.isSingleEmoji(name),
        let image = TwinSymbols.image(name, pointSize: 30, weight: .semibold, color: iconColor ?? colors.accent, appearance: appearance, scale: scale) {
-      drawnIcon = (image.image, image.scale, CGRect(origin: .zero, size: image.size), true)
+      drawnIcon = (CGRect(origin: .zero, size: image.size), true, image, nil)
     } else if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: iconColor ?? colors.accent, fontSize: 30, weight: .semibold, size: 30, height: 30,
                                                              palette: app.palette),
                                              cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale) {
-      drawnIcon = (drawn.image, scale, drawn.frame, false)
+      drawnIcon = (drawn.frame, false, nil, drawn)
     } else {
       drawnIcon = nil
     }
@@ -231,9 +241,11 @@ final class TwinPromptCard: NSView {
   }
 
   /// `Text(LocalizedStringKey(text))`'s markdown that the prompts use: **bold** and *italic*, 13 pt secondary, centred.
-  static func markdown(_ text: String, link: NSColor? = nil) -> NSAttributedString {
+  static func markdown(_ text: String, link: NSColor? = nil, strong: NSFont.Weight = .bold) -> NSAttributedString {
     let paragraph = NSMutableParagraphStyle()
     paragraph.alignment = .center
+    // SwiftUI's `Text` line breaking: the standard strategy (no word left alone on the last line).
+    paragraph.lineBreakStrategy = .standard
     let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor,
                                                .paragraphStyle: paragraph]
     let out = NSMutableAttributedString()
@@ -252,7 +264,7 @@ final class TwinPromptCard: NSView {
         rest = rest[rest.index(after: end)...]
       } else if rest.hasPrefix("**"), let end = rest.dropFirst(2).range(of: "**") {
         out.append(NSAttributedString(string: String(rest[rest.index(rest.startIndex, offsetBy: 2)..<end.lowerBound]),
-                                      attributes: base.merging([.font: NSFont.boldSystemFont(ofSize: 13)]) { $1 }))
+                                      attributes: base.merging([.font: NSFont.systemFont(ofSize: 13, weight: strong)]) { $1 }))
         rest = rest[end.upperBound...]
       } else if rest.hasPrefix("*"), let end = rest.dropFirst().firstIndex(of: "*") {
         let italic = NSFontManager.shared.convert(.systemFont(ofSize: 13), toHaveTrait: .italicFontMask)
@@ -295,10 +307,24 @@ final class TwinPromptCard: NSView {
     for pick in picks { text.addAttribute(.font, value: pick.font, range: pick.range) }
   }
 
-  /// A row of 24 pt key caps.
-  private var keysHeight: CGFloat { 24 }
+  /// The title's key caps' look: plain for ⌘;, secondary with ⇧ or →, else primary (`KeycapView`'s).
+  private var titleKeyStyle: TwinKeycap.Style {
+    titleKeys == ["command", ";"] ? .plain : (titleKeys.contains("shift") || titleKeys.contains("arrow.right") ? .secondary : .primary)
+  }
+
+  /// The row of 24 pt key caps: as tall as its tallest cap (`HStack` of `KeycapView`s), 26 pt (a 24 pt `square.fill` is
+  /// 28 × 26; the fixed 24 put the quitting dialog's caps a pixel high and its words under them 2 px high).
+  private var keysHeight: CGFloat {
+    TwinKeycap.row(titleKeys, style: titleKeyStyle, colors: colors, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
+      .map(\.layout.height).max() ?? 24
+  }
   /// The title's and text's width: 220 pt in a skinny card, the card's inside when it fills its width.
   private func textWidth(_ inner: CGFloat) -> CGFloat { fillsWidth ? inner : 220 }
+
+  /// The height of the box the card sits in (`.frame(width:height:)`: the screen share prompt's and ask-for-name's 350 pt),
+  /// nil for none. A card taller than its box gives its title one line, cut with an ellipsis, as SwiftUI compresses the
+  /// stack there ("How should we call…": the twin's card overflowed the box by the title's second line).
+  var maxHeight: CGFloat? { didSet { if maxHeight != oldValue { needsLayout = true } } }
 
   private func measure(width: CGFloat) -> (iconSize: CGSize?, title: CGFloat, text: CGFloat, content: CGFloat, buttons: CGFloat) {
     let inner = width - 40
@@ -308,9 +334,71 @@ final class TwinPromptCard: NSView {
     // Filling its width, a stack's content is measured at that width (it has no fitting size of its own).
     let contentHeight = fillsWidth ? ((content as? TwinListRow)?.height(width: inner) ?? content?.fittingSize.height ?? 0) : (content?.fittingSize.height ?? 0)
     let h = ActionButton.height
-    let buttonsHeight: CGFloat = buttons.isEmpty ? 0 : buttonRow(inner).row ? h : CGFloat(buttons.count) * h + CGFloat(buttons.count - 1) * 8
+    // Stacked, the next-to-last of three or more takes 7 pt more under it unless it's a cancel (`ModalDialogView`'s
+    // `.padding(.bottom, 7)`, as `layout()` places them): measured without it, Your new setup's card was 7 pt short.
+    let lastGap: CGFloat = buttons.count > 2 && specs[buttons.count - 2].role != .cancelAction ? 7 : 0
+    let buttonsHeight: CGFloat = buttons.isEmpty ? 0 : buttonRow(inner).row ? h : CGFloat(buttons.count) * h + CGFloat(buttons.count - 1) * 8 + lastGap
     return (iconSize, title.isHidden ? 0 : ceil(title.intrinsicContentSize.height), text.isHidden ? 0 : ceil(text.intrinsicContentSize.height),
             contentHeight, buttonsHeight)
+  }
+
+  /// A centred title's or text's field, framed as SwiftUI frames the `Text` in `ModalDialogPageContent` /
+  /// `ContentModalPageContent`: the `Text` is as wide as its widest line (counted up to a whole point), centred in the
+  /// column, and its origin then lies on the window's pixel grid (a half to the right); each line is centred in that
+  /// width. A field framed across the whole column centred its lines there instead, so a text whose widest line counts
+  /// up to an odd width drew every line half a pixel left of today's at 1x (the backend stubs' "This needs the Dew backend
+  /// and isn't in this build."). The field keeps at least the column's width (its lines break where they broke), only
+  /// moved so its middle is the `Text`'s; `TwinWrapLabel` snaps its origin, and the margins are whole points, so the
+  /// snap lands where SwiftUI's does. nil text: the column as before.
+  ///
+  /// `wrapsFillColumn`: a `Text` without `.fixedSize(horizontal: false, vertical: true)` (the dialogs' titles) that wraps
+  /// takes the whole column, as the field did; only on one line is it its own width. Measured: the two-line
+  /// titles ("Change default / search engine", "An update / was found!") matched framed across the column and drew
+  /// 0.5 px right at their widest line's width, while the one-line "Send page" and every body text needed the widest line.
+  static func centredTextFrame(_ text: NSAttributedString?, column: CGFloat, centre: CGFloat, y: CGFloat, height: CGFloat,
+                               wrapsFillColumn: Bool = false) -> CGRect {
+    let whole = CGRect(x: centre - column / 2 - 2, y: y, width: column + 4, height: height)
+    guard let text, text.length > 0, let widest = widestLine(text, width: column) else { return whole }
+    if wrapsFillColumn, lineCount(text, width: column) > 1 { return whole }
+    let w = min(ceil(widest - 0.001), column)
+    let margin = ceil((column - w) / 2)
+    return CGRect(x: centre - w / 2 - 2 - margin, y: y, width: w + 4 + 2 * margin, height: height)
+  }
+
+  /// How many lines `text` takes at `width` (`widestLine`'s breaking).
+  static func lineCount(_ text: NSAttributedString, width: CGFloat) -> Int { lines(text, width: width).count }
+
+  /// The widest line of `text` broken at `width` as SwiftUI's `Text` breaks it (the standard strategy), without the
+  /// spaces a line ends with.
+  static func widestLine(_ text: NSAttributedString, width: CGFloat) -> CGFloat? { lines(text, width: width).max() }
+
+  /// Each line's width (trailing spaces left out) of `text` broken at `width`.
+  private static func lines(_ text: NSAttributedString, width: CGFloat) -> [CGFloat] {
+    let storage = NSTextStorage(attributedString: text)
+    storage.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+      let style = ((value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+      style.lineBreakStrategy = .standard
+      style.lineBreakMode = .byWordWrapping
+      storage.addAttribute(.paragraphStyle, value: style, range: range)
+    }
+    let manager = NSLayoutManager()
+    let container = NSTextContainer(size: NSSize(width: width, height: .greatestFiniteMagnitude))
+    container.lineFragmentPadding = 0
+    manager.addTextContainer(container)
+    storage.addLayoutManager(manager)
+    manager.ensureLayout(for: container)
+    var widths: [CGFloat] = []
+    var index = 0
+    let glyphs = manager.numberOfGlyphs
+    while index < glyphs {
+      var range = NSRange()
+      manager.lineFragmentRect(forGlyphAt: index, effectiveRange: &range)
+      let characters = manager.characterRange(forGlyphRange: range, actualGlyphRange: nil)
+      let line = CTLineCreateWithAttributedString(storage.attributedSubstring(from: characters))
+      widths.append(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line)))
+      index = NSMaxRange(range)
+    }
+    return widths
   }
 
   /// The buttons' arrangement at a width (`ViewThatFits`): a row (with key caps) while both fit whole at one width, else
@@ -326,16 +414,31 @@ final class TwinPromptCard: NSView {
 
   /// Its height at a width (a card that fills its width is as tall as what it holds at that width).
   func height(width: CGFloat) -> CGFloat {
+    fitTitle(width: width)
+    return naturalHeight(width: width)
+  }
+
+  /// The title wraps, or (taller than `maxHeight`) keeps one line cut with an ellipsis.
+  private func fitTitle(width: CGFloat) {
+    title.maximumNumberOfLines = 0
+    title.lineBreakMode = .byWordWrapping
+    guard let maxHeight, !title.isHidden, naturalHeight(width: width) > maxHeight else { return }
+    title.maximumNumberOfLines = 1
+    title.lineBreakMode = .byTruncatingTail
+  }
+
+  private func naturalHeight(width: CGFloat) -> CGFloat {
     let m = measure(width: width)
     var h: CGFloat = 20
     h += (m.iconSize != nil ? 10 + 30 : 0) + 12
     h += m.title
-    // `VStack(spacing: 8) { title; ContentKeyCapRow }`: the row is there, empty, without keys, so 8 pt follow a title.
-    if m.title > 0 { h += 8 }
+    // `VStack(spacing: 8) { title; ContentKeyCapRow }`: the row is there, empty, without keys, so 8 pt follow a title
+    // (`ModalDialogView`: only with keys).
+    if m.title > 0, keyRowAlways || !titleKeys.isEmpty { h += 8 }
     if !titleKeys.isEmpty { h += keysHeight }
     if m.text > 0 { h += 18 + m.text + (contentSpacing == nil ? 18 : 0) }
     if content != nil { h += (contentSpacing ?? 20) + m.content }
-    if m.buttons > 0 { h += 20 + m.buttons }
+    if m.buttons > 0 || emptyButtonRow { h += 20 + m.buttons }
     return h + 20
   }
 
@@ -349,20 +452,19 @@ final class TwinPromptCard: NSView {
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     let width = fillsWidth ? bounds.width : cardWidth
     let inner = width - 40
+    fitTitle(width: width)
     let m = measure(width: width)
     var y: CGFloat = 20
     if iconSpec != nil {
       let box = CGRect(x: (bounds.width - 30) / 2, y: y + 10, width: 30, height: 30)
       icon.setAffineTransform(.identity)
-      if let drawn = drawnIcon, drawn.prime {
-        icon.contents = drawn.image
-        icon.contentsScale = drawn.scale
+      if let drawn = drawnIcon, drawn.prime, let symbol = drawn.symbol {
+        symbol.apply(to: icon)
         // `ContentIconPrime`: the symbol at its own size (`.fixedSize()`), centred on the 30 pt box, not shrunk into it.
         let s = drawn.frame.size
         icon.frame = CGRect(x: box.midX - s.width / 2, y: box.midY - s.height / 2, width: s.width, height: s.height)
-      } else if let drawn = drawnIcon {
-        icon.contents = drawn.image
-        icon.contentsScale = drawn.scale
+      } else if let drawn = drawnIcon, let glyph = drawn.glyph {
+        glyph.apply(to: icon)
         icon.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
       }
       if iconFlipped { icon.setAffineTransform(CGAffineTransform(scaleX: -1, y: 1)) }
@@ -370,19 +472,17 @@ final class TwinPromptCard: NSView {
     }
     y += 12
     let tw = textWidth(inner)
-    let textX = (bounds.width - tw) / 2 - 2
     if !title.isHidden {
-      title.frame = CGRect(x: textX, y: y, width: tw + 4, height: m.title)
-      y += m.title + 8
+      let wraps = title.maximumNumberOfLines == 0
+      title.frame = Self.centredTextFrame(wraps ? title.attributedStringValue : nil, column: tw, centre: bounds.width / 2, y: y,
+                                          height: m.title, wrapsFillColumn: true)
+      y += m.title + (keyRowAlways || !titleKeys.isEmpty ? 8 : 0)
     }
     for cap in titleCaps { cap.removeFromSuperlayer() }
     titleCaps = []
     if !titleKeys.isEmpty, let host = layer {
-      // `KeycapView`'s look: plain for ⌘;, secondary with ⇧ or →, else primary.
-      let style: TwinKeycap.Style = titleKeys == ["command", ";"] ? .plain
-        : (titleKeys.contains("shift") || titleKeys.contains("arrow.right") ? .secondary : .primary)
       // (`ContentKeyCapRow` / `ModalDialogView`'s row: macOS's order, ⌥⌘←.)
-      let drawn = TwinKeycap.row(titleKeys, style: style, colors: colors, appearance: appearance, scale: scale)
+      let drawn = TwinKeycap.row(titleKeys, style: titleKeyStyle, colors: colors, appearance: appearance, scale: scale)
       let w = drawn.reduce(0) { $0 + $1.layout.width }
       _ = TwinKeycap.place(drawn, in: &titleCaps, parent: host, x: (bounds.width - w) / 2, midY: y + keysHeight / 2, scale: scale)
       for cap in titleCaps { cap.zPosition = 10 }
@@ -390,7 +490,7 @@ final class TwinPromptCard: NSView {
     }
     if !text.isHidden {
       y += 18
-      text.frame = CGRect(x: textX, y: y, width: tw + 4, height: m.text)
+      text.frame = Self.centredTextFrame(text.attributedStringValue, column: tw, centre: bounds.width / 2, y: y, height: m.text)
       y += m.text + (contentSpacing == nil ? 18 : 0)
     }
     if let content {
@@ -425,6 +525,9 @@ final class TwinPromptCard: NSView {
     private let spec: Button
     private let label = TwinLabel(labelWithString: "")
     private let glyph = TwinStillLayer()
+    /// The fill while `partsOpacity` fades it: a layer of its own at that opacity (SwiftUI's `.opacity` fades each layer;
+    /// in the colour it came out a level off).
+    private let dimFill = TwinStillLayer()
     private var hovering = false
     private var pressed = false
     /// Hovered and pressed as last laid out: only a change of them eases the fill, as today's
@@ -443,8 +546,14 @@ final class TwinPromptCard: NSView {
     var iconWidth: CGFloat { spec.icon == nil ? 0 : 20 }
     /// Off (`.disabled`): the arrow instead of the pointing hand; how it looks and clicks then is its owner's.
     var isEnabled = true { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
+    /// A `.disabled(_:)` look (`StandardButtonStyle.disabledOpacity`, 0.5): SwiftUI's `.opacity` on the button's views
+    /// fades each part on its own, the fill (a layer at that opacity) and the title, glyph and key caps each over it; the button's own `alphaValue` faded them as one picture (the editor's Reset).
+    var partsOpacity: CGFloat = 1 { didSet { if partsOpacity != oldValue { needsLayout = true } } }
     /// Its key caps (off where there's no room: `ContentModalActionButton(showsShortcuts: false)`).
     var showsKeys = true { didSet { if showsKeys != oldValue { shownCaps = nil; needsLayout = true } } }
+    /// At its natural width in a row (`ModalActionButtonView`, not skinny): the title 15 pt in, its key caps 5 pt after it,
+    /// not the title centred with the caps' room mirrored (the skinny style's).
+    var inRow = false { didSet { if inRow != oldValue { needsLayout = true } } }
 
     /// Its width at its ideal size: the title whole, 15 pt in, and its key caps after it. The caps' mirror before the
     /// title only centres it (`.frame(minWidth: 0, idealWidth: 0)`): not part of what the button needs, so two buttons
@@ -505,33 +614,80 @@ final class TwinPromptCard: NSView {
       shownPressed = pressed
       let fillMotion: Animation? = hoverChanged ? .interactiveSpring()
         : pressChanged ? (pressed ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)) : nil
-      TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: appearance), animation: AnimationPolicy.app(fillMotion))
+      if partsOpacity < 1 {
+        if dimFill.superlayer == nil {
+          dimFill.cornerRadius = 8
+          dimFill.cornerCurve = .continuous
+          layer?.insertSublayer(dimFill, at: 0)
+        }
+        layer?.backgroundColor = nil
+        dimFill.frame = bounds
+        dimFill.backgroundColor = fill.cgColor(in: appearance)
+        dimFill.opacity = Float(partsOpacity)
+      } else {
+        dimFill.removeFromSuperlayer()
+        TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: appearance), animation: AnimationPolicy.app(fillMotion))
+      }
       label.textColor = hovering ? c.hoveredInk : c.ink
+      label.alphaValue = partsOpacity
+      glyph.opacity = Float(partsOpacity)
+      caps.alphaValue = partsOpacity
       label.stringValue = spec.title
       let s = label.intrinsicContentSize
       var glyphWidth: CGFloat = 0
       if let symbol = spec.symbol, let g = TwinSymbols.image(symbol, pointSize: 12, weight: .semibold, color: hovering ? c.hoveredInk : c.ink,
                                                              appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         if glyph.superlayer == nil { layer?.addSublayer(glyph) }
-        glyph.contents = g.image
-        glyph.contentsScale = g.scale
+        g.apply(to: glyph)
         glyphWidth = g.size.width + 5
-        let x = (bounds.width - glyphWidth - (s.width - 4)) / 2
+        let x = inRow ? 15 : (bounds.width - glyphWidth - (s.width - 4)) / 2
         glyph.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
       } else if let spec = spec.icon,
                 let g = TwinIconGlyph.draw(spec, .init(color: hovering ? c.hoveredInk : c.ink, fontSize: 12, size: 20, height: 15),
                                            cache: nil, offline: true, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         // In its 20 × 15 frame, the title right after it (`HStack(spacing: 0)`), the two centred together.
         if glyph.superlayer == nil { layer?.addSublayer(glyph) }
-        glyph.contents = g.image
+        g.apply(to: glyph)
         glyph.contentsScale = window?.backingScaleFactor ?? 2
         glyphWidth = 20
-        let box = CGRect(x: (bounds.width - 20 - (s.width - 4)) / 2, y: (bounds.height - 15) / 2, width: 20, height: 15)
+        let box = CGRect(x: inRow ? 15 : (bounds.width - 20 - (s.width - 4)) / 2, y: (bounds.height - 15) / 2, width: 20, height: 15)
         glyph.frame = g.frame.offsetBy(dx: box.minX, dy: box.minY)
       }
       let capsWidth = layoutCaps(ink: c.ink)
+      if inRow {
+        let x = spec.icon != nil && glyphWidth > 0 ? 15 + 20 - 2 : glyphWidth > 0 ? glyph.frame.maxX + 5 - 2 : 15 - 2
+        label.frame = CGRect(x: x, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+        return
+      }
+      // Short of room, the caps' invisible mirror before the title gives way first (`.frame(minWidth: 0, idealWidth: 0)`
+      // `.layoutPriority(-1)`): the title moves right of centre, and is cut only once the mirror is gone (a
+      // step card's "Don't allow" read "Don't all…" beside its esc in a row of two).
+      let rightCaps = capsWidth > 0 ? capsWidth + 5 : 0
+      let spare = bounds.width - 30 - (s.width - 4) - rightCaps
+      if glyphWidth == 0, spare < rightCaps {
+        // 2 pt short of the mirror's room, as measured (the step card's "Don't allow": its words 2 px left
+        // of flush, 2 px more before esc): the key caps' ZStack stretches (its clear plate `.frame(maxWidth: .infinity)`)
+        // and the stack's spacers keep a point each.
+        let x = 15 + max(0, spare - 2)
+        label.frame = CGRect(x: x - 2, y: (bounds.height - s.height) / 2, width: min(s.width - 4, bounds.width - 30 - rightCaps) + 4, height: s.height)
+        return
+      }
       let labelX = spec.icon != nil && glyphWidth > 0 ? (bounds.width - 20 - (s.width - 4)) / 2 + 20 - 2
         : glyphWidth > 0 ? glyph.frame.maxX + 5 - 2 : (bounds.width - s.width) / 2
+      if glyphWidth == 0 {
+        // `ModalActionButtonView` (skinny): the mirrored caps before the title are invisible, `minWidth: 0` and
+        // `layoutPriority(-1)`, so they give way first. The title takes all it needs up to the caps; what's left goes to
+        // the mirror, then to the two spacers alike: centred while the mirror fits whole, else against the caps. Mirrored
+        // whole on both sides, "Use DuckDuckGo as default!" was cut ("…as defa…") where today's shows it all.
+        // `ActionButtonStyle`'s 15 pt either side (the caps end 15 pt in: measured, the title against them ends there).
+        let inner = bounds.width - 30
+        let right = capsWidth > 0 ? capsWidth + 5 : 0
+        let tw = min(s.width - 4, max(0, inner - right))
+        let rest = max(0, inner - right - tw)
+        let mirror = min(right, rest)
+        label.frame = CGRect(x: 15 + mirror + (rest - mirror) / 2 - 2, y: (bounds.height - s.height) / 2, width: tw + 4, height: s.height)
+        return
+      }
       let room = bounds.width - 26 - (capsWidth > 0 ? 2 * (capsWidth + 5) : 0)
       label.frame = CGRect(x: max(labelX, (bounds.width - room) / 2 - 2), y: (bounds.height - s.height) / 2, width: min(s.width, room + 4), height: s.height)
     }
@@ -561,8 +717,7 @@ final class TwinPromptCard: NSView {
           if kind == .symbol,
              let image = TwinSymbols.image(symbol, pointSize: 13, weight: .bold, color: color, appearance: effectiveAppearance, scale: scale) {
             let l = TwinStillLayer()
-            l.contents = image.image
-            l.contentsScale = image.scale
+            image.apply(to: l)
             l.frame = CGRect(x: x, y: (17 - image.size.height) / 2, width: image.size.width, height: image.size.height)
             caps.layer?.addSublayer(l)
             x += image.size.width
@@ -809,8 +964,7 @@ final class TwinPermissionRows: NSView {
       y = max(y, top + 18)
       if apply, let image = TwinSymbols.image(rows[index].icon, pointSize: 13, color: .secondaryLabelColor, appearance: effectiveAppearance,
                                               scale: window?.backingScaleFactor ?? 2) {
-        icons[index].contents = image.image
-        icons[index].contentsScale = image.scale
+        image.apply(to: icons[index])
         icons[index].frame = CGRect(x: (20 - image.size.width) / 2, y: top + (18 - image.size.height) / 2, width: image.size.width, height: image.size.height)
       }
     }
@@ -905,8 +1059,7 @@ final class TwinConfirmationItems: NSView {
       y = max(y, top + 18)
       if apply, let image = TwinSymbols.image(items[index].icon, pointSize: 13, weight: .medium, color: .secondaryLabelColor,
                                               appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
-        icons[index].contents = image.image
-        icons[index].contentsScale = image.scale
+        image.apply(to: icons[index])
         icons[index].frame = CGRect(x: (20 - image.size.width) / 2, y: top + (18 - image.size.height) / 2, width: image.size.width, height: image.size.height)
       }
     }

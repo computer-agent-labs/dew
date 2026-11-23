@@ -15,6 +15,9 @@ final class TwinEmbossedCard: NSView {
   /// A circle's (the restart button's): its accent wash and hover light over the glass.
   private let wash = TwinStillShapeLayer()
   var washColor: NSColor? { didSet { if washColor != oldValue { needsLayout = true } } }
+  /// A true circle (`EmbossedGlassCircle`'s `Circle()` fills), not the continuous corner: that one caps a 24 pt shape's
+  /// corners at 7.9 pt, a rounded square (measured 20 Nov: the restart button).
+  var isCircle = false { didSet { if isCircle != oldValue { needsLayout = true } } }
   /// The palette's part of the look, kept from its observation: `layout()` reads only this.
   private struct Shown: Equatable {
     var glassFrame = false
@@ -40,6 +43,10 @@ final class TwinEmbossedCard: NSView {
     layer?.addSublayer(chip)
     layer?.addSublayer(wash)
     layer?.addSublayer(emboss.light)
+    // The wash goes over the glass (`EmbossedGlassCircle`: the accent's circle over `FrameGlass`): the glass is a subview,
+    // and its layer landed above the wash, which then barely tinted the restart button (253,241,225 against
+    // today's 255,226,190). Only the restart button sets a wash.
+    wash.zPosition = 1
     sync(Shown(app.palette))
     observation = TwinObservation(value: { [weak self] in self.map { Shown($0.app.palette) } ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
@@ -76,13 +83,15 @@ final class TwinEmbossedCard: NSView {
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     let look = shown
-    let path = TwinShapes.continuous(bounds, radius: min(cornerRadius, bounds.height / 2))
+    let path = isCircle ? CGPath(ellipseIn: bounds, transform: nil) : TwinShapes.continuous(bounds, radius: min(cornerRadius, bounds.height / 2))
     if #available(macOS 26, *), let view = glass as? TwinGlassView {
       view.frame = bounds
       view.cornerRadius = min(cornerRadius, bounds.height / 2)
       fill.frame = view.bounds
-      fill.layer?.backgroundColor = look.background.cgColor(in: appearance)
-      fill.alphaValue = look.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      // The opacity in the colour, as today's `FrameGlass`.
+      let fillOpacity = look.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      fill.layer?.backgroundColor = look.background.opacity(fillOpacity).cgColor(in: appearance)
+      fill.alphaValue = 1
       chip.isHidden = true
     } else {
       chip.isHidden = false
@@ -94,7 +103,7 @@ final class TwinEmbossedCard: NSView {
     wash.frame = bounds
     wash.path = path
     wash.fillColor = washColor?.cgColor(in: appearance)
-    emboss.update(rect: bounds, cornerRadius: min(cornerRadius, bounds.height / 2), dark: dark, isOn: true)
+    emboss.update(rect: bounds, cornerRadius: min(cornerRadius, bounds.height / 2), dark: dark, isOn: true, circle: isCircle)
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -277,8 +286,8 @@ final class TwinUpdateReadyCard: NSView {
     // Couldn't download or check: the failure colour (design rule K27).
     label.textColor = retries ? .alert : NSColor.labelColor.opacity(0.8)
     let ls = label.intrinsicContentSize
-    icon.frame = CGRect(x: chosen.inset, y: (bounds.height - TwinUpdateReadyIcon.size.height) / 2, width: TwinUpdateReadyIcon.size.width,
-                        height: TwinUpdateReadyIcon.size.height)
+    icon.frame = CGRect(x: chosen.inset, y: TwinUpdateReadyIcon.sketchTop(inRowOf: bounds.height, scale: window?.backingScaleFactor ?? 2),
+                        width: TwinUpdateReadyIcon.size.width, height: TwinUpdateReadyIcon.size.height)
     let room = max(0, bounds.width - icon.frame.maxX - 6 - 6 - Self.buttonSize - trailing)
     let shown = min(ls.width - 4, room)
     let shrink = chosen.scale < 1 && shown < ls.width - 4 ? max(0.8, shown / (ls.width - 4)) : 1
@@ -288,8 +297,11 @@ final class TwinUpdateReadyCard: NSView {
       let s = label.intrinsicContentSize
       label.frame = CGRect(x: icon.frame.maxX + 6 - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
     }
-    button.frame = CGRect(x: bounds.width - trailing - Self.buttonSize, y: (bounds.height - Self.buttonSize) / 2, width: Self.buttonSize,
-                          height: Self.buttonSize)
+    // On the pixel SwiftUI picks, a half going right and down: 8.5 pt from the right and from the top
+    // (today's E2E frame: x 275, y 18; the twin's 274.5, 18.5).
+    let scale = window?.backingScaleFactor ?? 2
+    button.frame = CGRect(x: TwinPixel.round(bounds.width - trailing - Self.buttonSize, scale: scale),
+                          y: TwinPixel.round((bounds.height - Self.buttonSize) / 2, scale: scale), width: Self.buttonSize, height: Self.buttonSize)
     spinner.frame = button.frame
     check.frame = button.frame
   }
@@ -339,8 +351,7 @@ final class TwinUpdateReadyCard: NSView {
       super.layout()
       if let image = TwinSymbols.image("checkmark", pointSize: 12, weight: .bold, color: .secondaryLabelColor,
                                        appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
-        mark.contents = image.image
-        mark.contentsScale = image.scale
+        image.apply(to: mark)
         mark.bounds = CGRect(origin: .zero, size: image.size)
         mark.position = CGPoint(x: bounds.midX, y: bounds.midY)
       }
@@ -387,8 +398,8 @@ final class TwinUpdateReadyCard: NSView {
       super.layout()
       let size = indicator.intrinsicContentSize
       let scale = window?.backingScaleFactor ?? 2
-      indicator.frame = CGRect(x: ((bounds.width - size.width) / 2 * scale).rounded() / scale,
-                               y: ((bounds.height - size.height) / 2 * scale).rounded() / scale, width: size.width, height: size.height)
+      indicator.frame = CGRect(x: TwinPixel.round((bounds.width - size.width) / 2, scale: scale),
+                               y: TwinPixel.round((bounds.height - size.height) / 2, scale: scale), width: size.width, height: size.height)
     }
   }
 
@@ -414,6 +425,9 @@ final class TwinUpdateReadyCard: NSView {
       addSubview(circle)
       arrow.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(arrow)
+      // Over the circle: the circle is a subview, and its glass's layer covered the arrow (the arrow 255,215,165
+      // through it, today's 255,143,0).
+      arrow.zPosition = 1
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
       setAccessibilityLabel("Restart now")
@@ -438,13 +452,13 @@ final class TwinUpdateReadyCard: NSView {
       let dark = ColorMath.isDark(appearance)
       circle.frame = bounds
       circle.cornerRadius = bounds.height / 2
+      circle.isCircle = true
       // The accent's wash, and hovered a little more light: one layer of their sum (white over the wash).
       let wash = self.accent.opacity(0.22)
       circle.washColor = hovering ? NSColor.white.opacity(dark ? 0.08 : 0.3).flattened(over: wash) : wash
       if let image = TwinSymbols.image(symbol, pointSize: 12, weight: .bold, color: self.accent, appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2) {
-        arrow.contents = image.image
-        arrow.contentsScale = image.scale
+        image.apply(to: arrow)
         arrow.bounds = CGRect(origin: .zero, size: image.size)
         arrow.position = CGPoint(x: bounds.midX, y: bounds.midY)
       }
@@ -481,6 +495,16 @@ final class TwinUpdateReadyCard: NSView {
 final class TwinUpdateReadyIcon: NSView {
   private static let scale: CGFloat = 19 / 52
   static let size = CGSize(width: 52 * scale, height: 40 * scale)
+
+  /// Where its box's top goes in a row `height` tall, as today's places its drawing: the box (19 × 14.6 pt) centred in
+  /// the row on a whole pixel, and the Canvas it draws in (the box and the badge's room, 54 sketch points tall) put on
+  /// the box's bottom and on a pixel of its own; the sketch's y 12 is then 14 sketch points under the Canvas's top.
+  /// (The twin centred the box unrounded: its drawing sat 0.08 pt low, every edge blended; measured 20 Nov.)
+  static func sketchTop(inRowOf height: CGFloat, scale pixels: CGFloat) -> CGFloat {
+    let boxTop = TwinPixel.round((height - size.height) / 2, scale: pixels)
+    let canvasTop = TwinPixel.round(boxTop + size.height - 54 * scale, scale: pixels)
+    return canvasTop + 14 * scale
+  }
   private let page = TwinStillShapeLayer()
   private let windowShape = TwinStillShapeLayer()
   private let dots = TwinStillShapeLayer()

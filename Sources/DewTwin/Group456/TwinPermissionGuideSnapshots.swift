@@ -179,8 +179,7 @@ final class TwinStandInSettingsView: NSView {
     searchBox.fillColor = NSColor.labelColor.opacity(0.06).cgColor(in: appearance)
     var x = search.minX + 8
     if let g = TwinSymbols.image("magnifyingglass", pointSize: 12, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-      searchGlyph.contents = g.image
-      searchGlyph.contentsScale = g.scale
+      g.apply(to: searchGlyph)
       searchGlyph.frame = CGRect(x: x, y: search.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
       x += g.size.width + 5
     }
@@ -213,13 +212,12 @@ final class TwinStandInSettingsView: NSView {
       var rx = left + 10
       if row.dew {
         let image = NSApp.applicationIconImage ?? NSImage()
-        row.icon.contents = image.layerContents(forContentsScale: scale)
+        TwinSymbols.clear(row.icon); row.icon.contents = image.layerContents(forContentsScale: scale)
         row.icon.contentsGravity = .resizeAspect
         row.icon.frame = CGRect(x: rx, y: mid - 10, width: 20, height: 20)
       } else if let index = rows.firstIndex(where: { $0.label === row.label }),
                 let g = TwinSymbols.image(appRows[index].1, pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-        row.icon.contents = g.image
-        row.icon.contentsScale = g.scale
+        g.apply(to: row.icon)
         row.icon.frame = CGRect(x: rx + (20 - g.size.width) / 2, y: mid - g.size.height / 2, width: g.size.width, height: g.size.height)
       }
       rx += 20 + 8

@@ -1219,8 +1219,8 @@ private final class TwinSetupAppTile: TwinSetupButton {
     plate.shadowColor = NSColor.black.cgColor
     plate.shadowOpacity = 0.12
     plate.shadowRadius = 1.5
-    plate.shadowOffset = CGSize(width: 0, height: 1)
     layer?.addSublayer(plate)
+    plate.shadowOffset = TwinShadow.offset(down: 1, for: plate)
     favicon.appearance = NSAppearance(named: .aqua)
     addSubview(favicon)
     addSubview(nameLabel)

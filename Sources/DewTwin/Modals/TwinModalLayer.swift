@@ -343,20 +343,30 @@ final class TwinModalLayer: NSView {
       return
     }
     let dimensions = ModalLayout.dimensions(for: modal)
+    // The import panel is offered what's left under its top, as today's layer pads the panel down from the window's top
+    // (its title row gives way first when the grid doesn't fit: `TwinImportChooser.headerHeight`).
+    (content as? TwinSyncBrowserModalView)?.offeredHeight = bounds.height - ModalLayout.topOffset(for: modal, windowHeight: bounds.height)
+      - (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
     // A dialog card is its own width (`ModalDialogView`'s frame), centred.
     // A wide dialog is 590 pt (`ModalDialogStyle.wide`), centred on its modal's box, which may be narrower.
     let wide = content is TwinWideDialog || content is TwinAutoSyncModal || content is TwinMoveLinkRulesModal
     let width = content is TwinPromptCard ? TwinPromptCard.width : wide ? TwinWideDialog.width : content is TwinAppletPicker ? TwinAppletPicker.width
-      : content is TwinPreferences || content is TwinG3Modal ? content.fittingSize.width
+      : content is TwinPreferences || content is TwinG3Modal || content is TwinSyncBrowserModalView ? content.fittingSize.width
       : dimensions.width.map { min($0, bounds.width) } ?? 480
     let height: CGFloat
     if let search = content as? TwinLazySearch {
       if search.frame.width != width { search.frame.size.width = width; search.layoutSubtreeIfNeeded() }
       height = dimensions.height ?? search.fittingHeight
     } else if content is TwinPromptCard || wide {
+      (content as? TwinPromptCard)?.maxHeight = dimensions.height
       height = content.fittingSize.height
     } else if content is TwinModalSearchList || content is TwinRenameTabModal || content is TwinAppletPicker || content is TwinPreferences
                 || content is TwinG3Modal {
+      // The sign-in card gets the window's height less its top (the padding over it), and fits its texts to that.
+      if let signIn = content as? TwinSignInModal {
+        signIn.maxHeight = bounds.height - ModalLayout.topOffset(for: modal, windowHeight: bounds.height)
+          - (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0) - signIn.extraTop(windowHeight: bounds.height)
+      }
       height = content.fittingSize.height
     } else {
       height = dimensions.height ?? content.fittingSize.height
@@ -369,8 +379,9 @@ final class TwinModalLayer: NSView {
     }
     let top = ModalLayout.topOffset(for: modal, windowHeight: bounds.height) + (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
       + ((content as? TwinG3Modal)?.extraTop(windowHeight: bounds.height) ?? 0)
-    // In a box of a set height (auto-sync's 548), a wide dialog sits in its middle (`.frame(width:height:)` centres it).
-    let boxed = wide ? dimensions.height.map { (($0 - height) / 2).rounded() } ?? 0 : 0
+    // In a box of a set height (auto-sync's 548; the screen share prompt's and ask-for-name's 350), a dialog card sits in
+    // its middle (`.frame(width:height:)` centres it): the skinny card too, which sat ~30 pt high.
+    let boxed = wide || content is TwinPromptCard ? dimensions.height.map { (($0 - height) / 2).rounded() } ?? 0 : 0
     // The Workspaces sheet takes its size from the window (`WorkspaceOverviewLayout`).
     let frame = content is TwinWorkspaceOverview
       ? TwinWorkspaceOverview.frame(in: bounds, topBarHeight: topBarHeight, top: top)
@@ -413,7 +424,9 @@ final class TwinModalLayer: NSView {
         // A prompt card is r18, its glass 1 pt in (today's panelOverlay), bare or wrapped (`TwinG3Modal.isR18Panel`: import
         // passwords, save card, save address, add card, sign-in).
         : content is TwinPromptCard || (content as? TwinG3Modal)?.isR18Panel == true || wide ? 17 : 13
-      panelShadow.show([TwinCardShadow.Card(rect: content.frame.insetBy(dx: 1, dy: 1), cornerRadius: radius, coverRadius: radius)], animation: placeMotion)
+      // A search list's hint pill isn't in it: the largest glass is (`glassPanelShadow`).
+      let panel = (content as? TwinModalSearchList).map { $0.cardFrame.offsetBy(dx: content.frame.minX, dy: content.frame.minY) } ?? content.frame
+      panelShadow.show([TwinCardShadow.Card(rect: panel.insetBy(dx: 1, dy: 1), cornerRadius: radius, coverRadius: radius)], animation: placeMotion)
     } else {
       panelShadow.isHidden = true
       TwinStub.notBuilt("modal elevation before macOS 26")
@@ -620,7 +633,7 @@ final class TwinEmptyModal: NSView {
 enum TwinModalStub {
   static func card(app: AppState, title: String, dismiss: @escaping () -> Void) -> NSView {
     let card = TwinPromptCard(app: app, title: title, iconSpec: .symbol("hammer.fill"), text: "This screen isn't in this build.",
-                              buttons: [TwinPromptCard.Button(title: "Got it!", role: .mainAction, action: dismiss)], identifier: "modal.dialog")
+                              buttons: [TwinPromptCard.Button(title: "Got it!", role: .mainAction, action: dismiss)], keyRowAlways: false, identifier: "modal.dialog")
     // A `ModalDialogView`: no content card title frame.
     card.untagTitle()
     return card
@@ -662,7 +675,7 @@ enum TwinCommandDialogs {
 
   static func backendStub(title: String, icon: IconSpec, text: String, env: CommandEnvironment, app: AppState) -> NSView {
     TwinPromptCard(app: app, title: title, iconSpec: icon, text: text,
-                   buttons: buttons([ModalButton(title: "Got it!", style: .mainAction) { [env] in env.modals.dismiss() }], modals: env.modals), identifier: "modal.dialog")
+                   buttons: buttons([ModalButton(title: "Got it!", style: .mainAction) { [env] in env.modals.dismiss() }], modals: env.modals), keyRowAlways: false, identifier: "modal.dialog")
   }
 
   static let backendReason = "This needs the Dew backend and isn't in this build."
@@ -722,7 +735,7 @@ enum TwinCommandDialogs {
                               text: "Your Dew account doesn’t have a name yet. It shows in Settings › Account and in Dew Agent.",
                               buttons: buttons([ModalButton(title: "Done", style: .mainAction) { save() },
                                                 ModalButton(title: "Later", style: .cancelAction) { [env] in env.modals.dismiss() }], modals: env.modals),
-                              content: stack, identifier: "modal.dialog")
+                              content: stack, keyRowAlways: false, identifier: "modal.dialog")
     card = view
     DispatchQueue.main.async { field.focus() }
     return view
@@ -737,14 +750,14 @@ enum TwinCommandDialogs {
                               buttons: buttons(operation.presentedButtons { [env] in env.modals.dismiss() }, modals: env.modals), identifier: "modal.dialog")
       }
       return TwinPromptCard(app: app, title: operation.presentedTitle, iconSpec: operation.presentedIcon, text: operation.message,
-                            buttons: buttons(operation.presentedButtons { [env] in env.modals.dismiss() }, modals: env.modals), identifier: "modal.dialog")
+                            buttons: buttons(operation.presentedButtons { [env] in env.modals.dismiss() }, modals: env.modals), keyRowAlways: false, identifier: "modal.dialog")
     case .modalAlert(let content, let large):
       if large {
         return TwinWideDialog(app: app, title: content.title, iconSpec: content.icon, iconFlipped: content.horizontalFlipIcon, text: content.text,
                               buttons: buttons(content.buttons, modals: env.modals), identifier: "modal.dialog")
       }
       return TwinPromptCard(app: app, title: content.title, iconSpec: content.icon, iconFlipped: content.horizontalFlipIcon, text: content.text,
-                            buttons: buttons(content.buttons, modals: env.modals), identifier: "modal.dialog")
+                            buttons: buttons(content.buttons, modals: env.modals), keyRowAlways: false, identifier: "modal.dialog")
     // `BackendStubModalView`s, as today's: the screen's title and icon, why it isn't here, Got it!.
     case .moveLinkRules(let workspaceID):
       return TwinMoveLinkRulesModal(app: app, env: env, workspaceID: workspaceID)
@@ -777,7 +790,8 @@ enum TwinCommandDialogs {
       return backendStub(title: "Opening \(appName)", icon: .symbol("arrow.up.forward.app.fill"), text: "This isn't in this build.", env: env, app: app)
     case .quitting:
       return TwinPromptCard(app: app, title: "Quitting Dew?", iconSpec: .symbol("👋"), titleKeys: ["command", "Q"],
-                            text: AlertCatalogue.quitting(activeDownloads: env.context.activeDownloadCount), buttons: [], identifier: "modal.dialog")
+                            text: AlertCatalogue.quitting(activeDownloads: env.context.activeDownloadCount), buttons: [],
+                            keyRowAlways: false, emptyButtonRow: true, identifier: "modal.dialog")
     case .setSearchEngine(let engine):
       return TwinPromptCard(app: app, title: "Change default search engine", iconSpec: engine.icon,
                             text: "Set **\(engine.name)** as your default search engine?", buttons: buttons([
@@ -786,20 +800,20 @@ enum TwinCommandDialogs {
                                 env.modals.dismiss()
                               },
                               ModalButton(title: "Cancel", style: .cancelAction) { [env] in env.modals.dismiss() },
-                            ], modals: env.modals), identifier: "modal.dialog")
+                            ], modals: env.modals), keyRowAlways: false, identifier: "modal.dialog")
     case .displayCapturePermissionPrompt(let host, let share, let deny):
       return TwinPromptCard(app: app, title: "Share your screen?", iconSpec: .symbol("rectangle.inset.filled.on.rectangle"),
                             text: "\(host) is requesting to share your screen", buttons: buttons([
                               ModalButton(title: share.title, style: .mainAction, action: share.injecting { [env] in env.modals.dismiss() }.action),
                               ModalButton(title: deny.title, style: .cancelAction, action: deny.injecting { [env] in env.modals.dismiss() }.action),
-                            ], modals: env.modals), identifier: "modal.dialog")
+                            ], modals: env.modals), keyRowAlways: false, identifier: "modal.dialog")
     case .deleteWorkspace(let selection):
       let copy = AlertCatalogue.deleteWorkspace(selection, context: env.context)
       return TwinPromptCard(app: app, title: "Are you sure?", iconSpec: .symbol("trash.fill"), iconColor: .mildDanger, text: copy.text,
                             buttons: buttons([
                               ModalButton(title: copy.mainTitle, style: .mildDanger) { [env] in deleteWorkspaces(selection, env: env) },
                               ModalButton(title: "Cancel", style: .cancelAction) { [env] in env.modals.present(.archivedWorkspaces) },
-                            ], modals: env.modals), identifier: "modal.dialog")
+                            ], modals: env.modals), keyRowAlways: false, identifier: "modal.dialog")
     default:
       return nil
     }
