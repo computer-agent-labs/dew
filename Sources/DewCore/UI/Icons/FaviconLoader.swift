@@ -46,6 +46,10 @@ public final class FaviconLoader {
   enum Outcome: Sendable {
     case image(NSImage, fromDisk: Bool)
     case failed(FaviconFetch.Retry)
+    /// Google's fallback service answered 404 (its "unknown site" globe): no icon, final (`.failed(.never)` otherwise).
+    /// Apart from other final failures (a cancelled request, a 200 that isn't an image) only for `image(for:)`'s
+    /// `googleMisses`.
+    case unknownToGoogle
   }
 
   @ObservationIgnored private var entries: [URL: Entry] = [:]
@@ -208,16 +212,18 @@ public final class FaviconLoader {
   public func image(for url: URL) async -> NSImage? {
     if let image = entries[url]?.image { return image }
     if googleMisses.contains(url) { return nil }
-    let store = diskCache, session = otherCachesSession
+    let store = diskCache, session = otherCachesSession, epoch = dataEpoch
     let outcome = await Task.detached(priority: .userInitiated) { await Self.fetch(url, store: store, session: session) }.value
     switch outcome {
     case .image(let image, _):
       return image
-    case .failed(let retry):
-      if retry == .never, FaviconFetch.isGoogleFallback(url) {
-        if googleMisses.count >= limit { googleMisses = [] }
-        googleMisses.insert(url)
-      }
+    case .unknownToGoogle:
+      // Not into the next account's list when `forgetAll` ran meanwhile.
+      guard epoch == dataEpoch else { return nil }
+      if googleMisses.count >= limit { googleMisses = [] }
+      googleMisses.insert(url)
+      return nil
+    case .failed:
       return nil
     }
   }
@@ -309,7 +315,8 @@ public final class FaviconLoader {
       e.attempts = 0
       e.awaitingNetwork = false
       if !fromDisk && e.persist { save(image, for: url, entry: e) }
-    case .failed(let retry):
+    case .failed, .unknownToGoogle:
+      let retry: FaviconFetch.Retry = if case .failed(let retry) = outcome { retry } else { .never }
       if e.image == nil { e.failed = true }
       guard retry != .never else {
         e.awaitingNetwork = false
@@ -357,7 +364,7 @@ public final class FaviconLoader {
       let status = (response as? HTTPURLResponse)?.statusCode ?? 200
       // Google's service answers a site it has no icon for with 404 and a globe: that's no icon, for good, and the row
       // shows the Dew mark. Any other image counts, whatever the status (a site's own icon served with an odd one).
-      if status == 404, FaviconFetch.isGoogleFallback(url) { return .failed(.never) }
+      if status == 404, FaviconFetch.isGoogleFallback(url) { return .unknownToGoogle }
       // Decoded once here, off the main thread, at ≤ 96 px (IconDecoding): sites serve icons up to thousands of pixels.
       guard let image = IconDecoding.image(from: data) else { return .failed(FaviconFetch.retry(afterStatus: status)) }
       return .image(image, fromDisk: false)

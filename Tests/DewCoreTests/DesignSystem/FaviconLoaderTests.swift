@@ -219,7 +219,8 @@ final class FaviconLoaderTests: XCTestCase {
       StubNetwork.reset { _ in .image(FaviconTestImages.png(width: 32, height: 32), status: status) }
       switch await FaviconLoader.fetch(url, store: nil, session: StubNetwork.session()) {
       case .image: XCTAssertTrue(shows, "\(url) \(status)")
-      case .failed(let retry): XCTAssertEqual(shows ? nil : FaviconFetch.Retry.never, retry, "\(url) \(status)")
+      case .unknownToGoogle: XCTAssertFalse(shows, "\(url) \(status)")
+      case .failed(let retry): XCTFail("\(url) \(status): \(retry)")
       }
     }
   }
@@ -423,6 +424,13 @@ final class FaviconLoaderTests: XCTestCase {
     XCTAssertNil(again)
     XCTAssertEqual(StubNetwork.requestCount, 1, "a final miss: no new request")
     XCTAssertTrue(cache.foundNothing(for: google))
+
+    // Only Google's 404 is kept: its 200 that isn't an image (or a cancelled request) is asked for again.
+    let other = try XCTUnwrap(FaviconLoader.faviconURL(forSite: URL(string: "https://docs.intranet.example/")!))
+    StubNetwork.reset { _ in .page(status: 200) }
+    _ = await loader.image(for: other)
+    _ = await loader.image(for: other)
+    XCTAssertEqual(StubNetwork.requestCount, 2, "not kept as a miss")
   }
 
   func testImageForOtherCachesReadsTheDiskAndDataURLs() async throws {
