@@ -25,8 +25,9 @@
 5. The test harness's launch switches are read only through `TestLaunch` (Sources/DewCore/Launch/TestLaunch.swift),
    which a build without the harness turns into constants. Outside Sources/DewApp/Testing and that file, no code has a
    `"--e2e…"`, `"--ui-…"`, `"selftest-…"` or `"perf-…"` string, no line reading the process's arguments
-   (`ProcessInfo.processInfo.arguments`, `CommandLine.arguments`) has a string starting e2e, ui-, selftest or perf, and none reads one dashless the way `LaunchOptions.parse` hands it on: a
-   `case "e2e…"` / `case "ui-…"`, or `passthroughSwitches["e2e…"]` / `["ui-…"]` / `.keys.contains("ui-…")`.
+   (`ProcessInfo.processInfo.arguments`, `CommandLine.arguments`) has a string starting e2e, ui-, selftest or perf, and
+   none reads one dashless the way `LaunchOptions.parse` hands it on: a `case "e2e…"` / `case "ui-…"`, or
+   `passthroughSwitches["e2e…"]` / `["ui-…"]` / `.keys.contains("ui-…")`.
 6. No harness file sits deeper than `Sources/DewApp/Testing/*/*`: Release leaves out exactly those two levels
    (project.yml's `DEW_HARNESS_EXCLUDES_Release`; Xcode's `*` stops at `/`), so a deeper file would ship.
 

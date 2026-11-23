@@ -188,7 +188,6 @@ class LintTests(unittest.TestCase):
                 self.assertEqual(self.findings(rel, "let a = 1\n"), [])
 
     def test_reading_too_little_fails(self):
-
         for i in range(3):
             self.write(f"Sources/DewApp/F{i}.swift", "// Pointer action: none — plumbing\n")
         new, _, _, problems, files, marks = lint.lint(self.root)
