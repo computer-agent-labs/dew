@@ -72,6 +72,10 @@ enum UIScenarios {
   /// locator back and removes the home).
   static var importLocatorBefore: BrowserImportLocator?
   static var importHome: URL?
+  /// `importsheetmany` / `importsheetshort`: the importer's SigmaOS tile hook and the window's frame before (their reset
+  /// puts them back).
+  static var importLegacyBefore: (() -> Void)??
+  static var importWindowBefore: (window: NSWindow, frame: NSRect)?
   /// The page `visitname*` / `hindsight*` found the shown tab on, for after.
   static var visitNameTabURL: URL?
 
@@ -264,7 +268,7 @@ enum UIScenarios {
       folders, foldersdark, foldershover, foldershoverdark, dividerhover, dividerhoverdark, folderpeek, folderpeekdark, folderpeekdivider,
       wsrowrest, wsrowrestdark, wsrowbubble, wsrow, wsrowdark, wsrowcmd, wsrowcmddark, wsrowhidden, wsrownarrow, wsrowtwo, wsrowmany,
       wsrowclip, wsrowclipdark,
-      peek, wshud, sitesettings, importsheet, importoptions, importoptionsdark, importoptionschrome, importempty, renamemodal, listmodal, lockedurl,
+      peek, wshud, sitesettings, importsheet, importsheetmany, importsheetshort, importoptions, importoptionsdark, importoptionschrome, importempty, renamemodal, listmodal, lockedurl,
       guidedrop, guidelow, guidescreen, guideswitch, guidemic, guidefolders, guidefoldersindew, guidefoldersclosed, guidegranted, guidelater,
       guideindew, guiderelaunch, guideclosed, guidedark,
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
@@ -1311,9 +1315,16 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(400))
       case .sitesettings:
         app.commandSystem?.env.modals.present(.preferencesList)
-      case .importsheet:
+      case .importsheet, .importsheetmany, .importsheetshort:
         // The browser picker with tiles of every text length (none, one line, two), as on a Mac with many browsers. An
-        // empty home, so the picker's own scan finds nothing to write over these summaries.
+        // empty home, so the picker's own scan finds nothing to write over these summaries. `importsheetmany`: every
+        // browser and the SigmaOS tile (six rows: the grid stops at 330 pt and scrolls under its title);
+        // `importsheetshort`: those in a 440 pt window (the grid gives way, down to one row).
+        if self == .importsheetshort {
+          UIScenarios.importWindowBefore = (window, window.frame)
+          window.setFrame(NSRect(x: window.frame.minX, y: window.frame.maxY - 440, width: window.frame.width, height: 440), display: true)
+          try? await Task.sleep(for: .milliseconds(400))
+        }
         guard let importer = app.commandSystem?.importer else {
           app.commandSystem?.env.modals.present(.syncBrowserView(importTypes: nil))
           break
@@ -1325,12 +1336,17 @@ enum UIScenarios {
         importer.locator = BrowserImportLocator(homeDirectory: home)
         importer.presentImport()
         let tabs = "open tabs · history · logins"
-        let tiles: [(ImportBrowser, String?, ImportPermission?)] = [
+        var tiles: [(ImportBrowser, String?, ImportPermission?)] = [
           (.safari, nil, .fullDiskAccess), (.chrome, nil, nil), (.arc, "2 spaces · 7 pinned · 4 favorites", nil),
           (.dia, "history · logins", nil), (.brave, nil, nil), (.firefox, nil, nil), (.edge, nil, nil), (.comet, tabs, nil),
           (.opera, nil, nil), (.vivaldi, nil, nil), (.helium, tabs, nil), (.aside, "open tabs · bookmarks · history", nil),
           (.ardia, "2 profiles · 5 pinned · 4 top apps", nil), (.sidekick, tabs, nil),
         ]
+        if self != .importsheet {
+          tiles += [(.zen, nil, nil), (.atlas, tabs, nil), (.orion, "bookmarks · history", nil)]
+          UIScenarios.importLegacyBefore = .some(importer.importLegacySigmaOS)
+          importer.importLegacySigmaOS = importer.importLegacySigmaOS ?? {}
+        }
         importer.currentFlow?.browsers = tiles.map { browser, summary, permission in
           ImportBrowserOption(browser: browser, isInstalled: true, hasData: true, isDefault: false, permission: permission, summary: summary)
         }
@@ -2242,9 +2258,14 @@ enum UIScenarios {
         app.layout.showLeftPanel = true
       case .sitesettings, .renamemodal:
         app.commandSystem?.env.modals.dismiss()
-      case .importsheet:
-        app.commandSystem?.env.modals.dismiss()
-        guard let importer = app.commandSystem?.importer else { break }
+      case .importsheet, .importsheetmany, .importsheetshort:
+        if let before = UIScenarios.importWindowBefore { before.window.setFrame(before.frame, display: true) }
+        UIScenarios.importWindowBefore = nil
+        // The importer's own dismiss: it lets go of the flow too, so the next scenario's browsers go into its new one.
+        guard let importer = app.commandSystem?.importer else { app.commandSystem?.env.modals.dismiss(); break }
+        importer.dismiss()
+        if let legacy = UIScenarios.importLegacyBefore { importer.importLegacySigmaOS = legacy }
+        UIScenarios.importLegacyBefore = nil
         if let locator = UIScenarios.importLocatorBefore { importer.locator = locator }
         UIScenarios.importLocatorBefore = nil
         if let home = UIScenarios.importHome { try? FileManager.default.removeItem(at: home) }

@@ -1415,6 +1415,91 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
+      s.test("import: with every browser found the grid stops at 330 pt (less in a short window) and scrolls under its title to its last tile; when it fits it doesn't scroll",
+             timeout: 90, requires: [.shellDriver, .commandDriver]) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        // An empty home: the picker's own scan finds nothing, so the browsers below are what it shows.
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("dew-e2e-import-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let originalLocator = importer.locator
+        let originalLegacy = importer.importLegacySigmaOS
+        let frame = w.frame
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        importer.importLegacySigmaOS = originalLegacy ?? {}  // the SigmaOS tile too: 17 tiles, six rows
+        ctx.onCleanup {
+          importer.dismiss()
+          importer.locator = originalLocator
+          importer.importLegacySigmaOS = originalLegacy
+          w.setFrame(frame, display: true)
+          try? FileManager.default.removeItem(at: home)
+        }
+        @MainActor func show(_ browsers: [ImportBrowser]) async throws {
+          importer.dismiss()  // no earlier flow left for `currentFlow` to return
+          importer.presentImport()
+          try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+          let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+          flow.browsers = browsers.map { ImportBrowserOption(browser: $0, isInstalled: true, hasData: true, isDefault: false) }
+          try await ctx.waitUntil("the grid", timeout: 5) { E2EViewFrames.frame("import.grid", in: w) != nil }
+          await ctx.sleep(0.8)
+        }
+        @MainActor func resize(_ height: CGFloat) async {
+          w.setFrame(NSRect(x: frame.minX, y: frame.maxY - height, width: max(frame.width, 1000), height: height), display: true)
+          await ctx.sleep(0.6)
+        }
+        let last = "import.tile.sigmaos"
+
+        // Window coordinates grow upward: a frame's minY is its bottom.
+        for height: CGFloat in [800, 440] {
+          try await ctx.step("every browser in a \(Int(height)) pt window: the grid at most 330 pt, the card where it always was, it scrolls") {
+            await resize(height)
+            try await show(ImportBrowser.allCases)
+            let content = try ctx.unwrap(w.contentView?.bounds.height, "the window's height")
+            let sheet = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "the card")
+            let title = try ctx.unwrap(E2EViewFrames.frame("import.title", in: w), "the title")
+            let grid = try ctx.unwrap(E2EViewFrames.frame("import.grid", in: w), "the grid")
+            let tiles = try ctx.unwrap(E2EViewFrames.frame("import.grid.tiles", in: w), "the tiles")
+            let firstTile = try ctx.unwrap(E2EViewFrames.frame("import.tile.safari", in: w), "the first tile")
+            ctx.log("window \(Int(content)) pt; card \(Int(sheet.minY))–\(Int(sheet.maxY)), title \(Int(title.minY))–\(Int(title.maxY)), grid \(Int(grid.minY))–\(Int(grid.maxY)), tiles \(Int(tiles.height)) pt")
+            ctx.expect(grid.height <= 330.5, "the grid is at most 330 pt (\(Int(grid.height)) pt)")
+            if height == 800 { ctx.expect(grid.height >= 329.5, "with room, the grid is 330 pt (\(Int(grid.height)) pt)") }
+            ctx.expect(grid.height >= firstTile.height, "at least a whole row of tiles shows (\(Int(grid.height)) pt, a tile \(Int(firstTile.height)) pt)")
+            ctx.expect(sheet.minY >= 23, "the card's bottom is at least 24 pt above the window's (\(Int(sheet.minY)) pt)")
+            // Not moved up: 20 % of the window's height below the top bar (`ModalLayout.topOffset`).
+            ctx.expect(content - sheet.maxY >= content * 0.2 - 1, "the card isn't moved up (\(Int(content - sheet.maxY)) pt from the window's top)")
+            ctx.expect(title.minY > grid.maxY && grid.minY > sheet.minY, "the title above the grid, both in the card")
+            ctx.expect(tiles.height > grid.height + 20, "the tiles are taller than the grid (\(Int(tiles.height)) in \(Int(grid.height)) pt): it scrolls")
+            ctx.capture(w, "import-chooser-\(Int(height))-top")
+
+            for _ in 0..<12 {
+              E2EInput.scroll(dy: -120, at: NSPoint(x: grid.midX, y: grid.midY), in: w)
+              await ctx.sleep(0.12)
+            }
+            await ctx.sleep(0.6)
+            let lastFrame = try ctx.unwrap(E2EViewFrames.frame(last, in: w), "the last tile")
+            let lastVisible = E2EViewFrames.visibleFrame(last, in: w)
+            ctx.expect(lastVisible.map { abs($0.height - lastFrame.height) < 1 } ?? false,
+                       "the last tile scrolled fully into view", "\(String(describing: lastVisible)) of \(lastFrame)")
+            ctx.expectEqual(E2EViewFrames.frame("import.title", in: w)?.maxY, title.maxY, "the title stays put")
+            ctx.expectEqual(E2EViewFrames.frame("import.sheet", in: w)?.minY, sheet.minY, "the card stays put")
+            ctx.capture(w, "import-chooser-\(Int(height))-end")
+            importer.dismiss()
+            try await ctx.waitUntil("closed", timeout: 3) { system.env.modals.modal == nil }
+          }
+        }
+
+        try await ctx.step("one row of browsers in a 440 pt window: the grid as tall as its tiles, no scroll") {
+          await resize(440)
+          importer.importLegacySigmaOS = nil  // one row of tiles, no SigmaOS tile
+          try await show([.safari, .chrome, .arc])
+          let grid = try ctx.unwrap(E2EViewFrames.frame("import.grid", in: w), "the grid")
+          let tiles = try ctx.unwrap(E2EViewFrames.frame("import.grid.tiles", in: w), "the tiles")
+          ctx.expect(abs(tiles.height - grid.height) < 1, "the grid holds its tiles exactly (\(Int(tiles.height)) of \(Int(grid.height)) pt)")
+          ctx.capture(w, "import-chooser-440-few")
+        }
+      }
+
       s.test("import: a declined Keychain prompt says so, asks once, and Try again brings the rest", timeout: 90,
              requires: [.shellDriver, .commandDriver]) { ctx in
         let (_, w, _) = try await ctx.commandTrackShell()
