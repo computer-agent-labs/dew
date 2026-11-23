@@ -40,6 +40,9 @@ final class TwinG3CardHost: TwinG3Modal {
     var text: String?
     var buttons: [TwinPromptCard.Button]
     var contentSpacing: CGFloat?
+    /// `ContentModalCard` keeps its key cap row (and the 8 pt under the title) without keys; `ModalDialogView` doesn't
+    /// (`TwinPromptCard.keyRowAlways`).
+    var keyRowAlways = true
   }
 
   private let app: AppState
@@ -69,7 +72,8 @@ final class TwinG3CardHost: TwinG3Modal {
     let s = spec()
     // The new card takes the content view first (`addSubview` moves it), then the old one goes.
     let next = TwinPromptCard(app: app, title: s.title, iconSpec: s.icon, iconColor: s.iconColor, titleKeys: s.titleKeys, text: s.text,
-                              buttons: s.buttons, content: content, contentSpacing: s.contentSpacing, identifier: cardIdentifier)
+                              buttons: s.buttons, content: content, contentSpacing: s.contentSpacing, keyRowAlways: s.keyRowAlways,
+                              identifier: cardIdentifier)
     card?.removeFromSuperview()
     addSubview(next)
     card = next

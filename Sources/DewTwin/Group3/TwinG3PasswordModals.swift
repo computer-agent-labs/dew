@@ -50,7 +50,7 @@ enum TwinSavePasswordModal {
                               system?.dismissSave(host: host, username: username)
                               system?.env.modals.dismiss()
                             },
-                          ], identifier: "modal.dialog")
+                          ], keyRowAlways: false, identifier: "modal.dialog")
   }
 }
 
@@ -165,7 +165,8 @@ final class TwinImportPasswordsModal: TwinG3Modal {
     content.show(source)
     host = TwinG3CardHost(app: app, identifier: "modal.dialog", content: content) { [weak self] in
       TwinG3CardHost.Spec(title: "Import your passwords into Dew!", icon: .symbol("key.fill"),
-                          buttons: [TwinPromptCard.Button(title: self?.errorMessage ?? "Select file", role: .mainAction) { self?.chooseFile() }])
+                          buttons: [TwinPromptCard.Button(title: self?.errorMessage ?? "Select file", role: .mainAction) { self?.chooseFile() }],
+                          keyRowAlways: false)
     }
     addSubview(host)
   }
@@ -535,7 +536,7 @@ final class TwinSaveCardModal: TwinG3Modal {
                                    TwinPromptCard.Button(title: "Not now", role: .cancelAction) {
                                      system.answerCardPrompt(tabID: tabID, save: false, nickname: nickname.value)
                                    },
-                                 ])
+                                 ], keyRowAlways: false)
     }
     addSubview(host)
     self.host = host
@@ -596,7 +597,7 @@ final class TwinSaveAddressModal: TwinG3Modal {
                                    TwinPromptCard.Button(title: "Not now", role: .cancelAction) {
                                      system.answerAddressPrompt(tabID: tabID, save: false)
                                    },
-                                 ])
+                                 ], keyRowAlways: false)
     }
     addSubview(host)
     self.host = host
@@ -696,7 +697,7 @@ final class TwinAddCardModal: TwinG3Modal {
                           text: "Dew fills it in at checkout after Touch ID. It stays on this Mac, and the security code is never saved.",
                           buttons: [TwinPromptCard.Button(title: "Save card", role: .mainAction) { [weak self] in self?.save() },
                                     TwinPromptCard.Button(title: "Cancel", role: .cancelAction) { system?.env?.modals.dismiss() }],
-                          content: content, identifier: "modal.dialog")
+                          content: content, keyRowAlways: false, identifier: "modal.dialog")
     addSubview(card)
   }
 

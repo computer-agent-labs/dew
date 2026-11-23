@@ -490,7 +490,7 @@ enum TwinExtensionInstallPrompt {
                             },
                             TwinPromptCard.Button(title: "Add to all workspaces", role: .secondaryAction) { [weak system] in system?.answerInstall(.global) },
                             TwinPromptCard.Button(title: "Cancel", role: .cancelAction) { [weak system] in system?.answerInstall(nil) },
-                          ], identifier: "modal.dialog")
+                          ], keyRowAlways: false, identifier: "modal.dialog")
   }
 }
 
