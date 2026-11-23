@@ -1,9 +1,7 @@
 import Foundation
 
-/// Which saved logins belong to a page: logins of the exact host and of the same
-/// site ("github.com" on "www.github.com", "accounts.example.co.uk" on "example.co.uk"), exact matches first. The site
-/// is an approximation of the registrable domain (eTLD+1) with a built-in list of common multi-label public suffixes
-/// (incl. shared hosting such as github.io, so two users' pages never share logins).
+/// Host parsing and site grouping. Passwords use the bundled Public Suffix List rather than the approximate site
+/// grouping used elsewhere.
 public enum SiteMatching {
   static let multiLabelSuffixes: Set<String> = [
     "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "net.uk", "ltd.uk", "plc.uk",
@@ -51,13 +49,26 @@ public enum SiteMatching {
     site(of: lhs) == site(of: rhs)
   }
 
+  static func samePasswordSite(_ lhs: String, _ rhs: String) -> Bool {
+    passwordSite(of: lhs) == passwordSite(of: rhs)
+  }
+
+  /// Only widen an exact hostname match when the list recognizes the registry or hosting suffix.
+  private static func passwordSite(of raw: String) -> String {
+    let host = normalizedHost(raw) ?? raw.lowercased()
+    guard !host.allSatisfy({ $0.isNumber || $0 == "." }), !host.contains(":"),
+          let ascii = PublicSuffixList.asciiHost(host) else { return host }
+    return PublicSuffixList.bundledList?.registrableDomain(of: ascii, requiresKnownSuffix: true) ?? ascii
+  }
+
   /// Logins for a page host: exact host matches first, then the rest of the site; within each, usernames starting
   /// with what the user typed first (old behaviour), then alphabetical.
   public static func credentials(_ all: [SavedCredential], forPageHost pageHost: String, typedUsername: String = "") -> [SavedCredential] {
     guard let host = normalizedHost(pageHost) else { return [] }
     let typed = typedUsername.lowercased()
+    let pageSite = passwordSite(of: host)
     return all
-      .filter { sameSite($0.host, host) }
+      .filter { passwordSite(of: $0.host) == pageSite }
       .sorted { lhs, rhs in
         func key(_ c: SavedCredential) -> (Int, Int, String, String) {
           (c.host == host ? 0 : 1, !typed.isEmpty && c.username.lowercased().hasPrefix(typed) ? 0 : 1, c.username.lowercased(), c.host)
