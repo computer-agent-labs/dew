@@ -38,9 +38,9 @@ enum TwinThemeFrameFill {
       gradient.isHidden = false
       // `LinearGradient(colors:startPoint: (0, 0), endPoint: (0.5, 1))` (top-leading to halfway along the bottom), the
       // stops evenly spaced; in a bottom-up layer the unit square's y runs the other way.
-      let start = CGPoint(x: 0, y: topDown ? 0 : 1)
+      let (start, end) = unitPoints(topDown: topDown)
       gradient.startPoint = start
-      gradient.endPoint = swiftUIEndPoint(from: start, to: CGPoint(x: 0.5, y: topDown ? 1 : 0), in: layer.bounds.size)
+      gradient.endPoint = swiftUIEndPoint(from: start, to: end, in: layer.bounds.size)
       let colors = stops.map { $0.cgColor(in: appearance) }
       gradient.colors = colors.count > 1 ? colors : colors + colors
     } else {
@@ -71,6 +71,25 @@ enum TwinThemeFrameFill {
     // `ThemeFrameFill().opacity(a)` fades the fill as one picture: the gradient covers the frame colour under it, then the
     // whole is at the host's opacity (the glass's fill, the floating panel's, the focus glass fade), not each layer apart.
     layer.allowsGroupOpacity = true
+  }
+
+  /// Keeps the theme's sublayers on `layer`'s bounds, and the gradient's end point with them: SwiftUI's end point depends
+  /// on the box's size (`swiftUIEndPoint`), so a frame laid out at a new size (a window resized, or the first layout after
+  /// `apply` ran on a zero-size layer) needs it again. Call from the host's `layout`.
+  static func fit(_ layer: CALayer) {
+    for sub in layer.sublayers ?? [] where sub.name?.hasPrefix("twin.themeFrame.") == true {
+      if sub.frame != layer.bounds { sub.frame = layer.bounds }
+      guard sub.name == gradientName, !sub.isHidden, let gradient = sub as? CAGradientLayer else { continue }
+      let (start, end) = unitPoints(topDown: gradient.startPoint.y == 0)
+      let fitted = swiftUIEndPoint(from: start, to: end, in: layer.bounds.size)
+      if gradient.endPoint != fitted { gradient.endPoint = fitted }
+    }
+  }
+
+  /// `LinearGradient`'s unit points for the frame, top-leading to halfway along the bottom, in a layer whose sublayers run
+  /// top-down or bottom-up.
+  private static func unitPoints(topDown: Bool) -> (start: CGPoint, end: CGPoint) {
+    (CGPoint(x: 0, y: topDown ? 0 : 1), CGPoint(x: 0.5, y: topDown ? 1 : 0))
   }
 
   /// The end point SwiftUI hands its `GradientLayer` (a `CAGradientLayer`) for a `LinearGradient` from `start` to `end`

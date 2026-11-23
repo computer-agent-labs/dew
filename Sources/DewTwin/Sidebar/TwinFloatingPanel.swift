@@ -82,9 +82,7 @@ final class TwinFloatingPanel: NSView {
     fill.layer?.cornerCurve = WindowCorners.layerCurve
     fill.layer?.masksToBounds = true
     // The theme's gradient and grain (set by `sync`) fill the fill's new bounds.
-    if let host = fill.layer {
-      for sub in host.sublayers ?? [] where sub.name?.hasPrefix("twin.themeFrame.") == true && sub.frame != host.bounds { sub.frame = host.bounds }
-    }
+    if let host = fill.layer { TwinThemeFrameFill.fit(host) }
     if outline.superlayer == nil { layer?.addSublayer(outline) }
     outline.zPosition = 5
     outline.frame = bounds

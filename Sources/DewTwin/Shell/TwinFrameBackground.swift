@@ -167,11 +167,7 @@ final class TwinFrameBackground: NSView {
     }
     // Once `fill` is in its frame: the theme's gradient and grain (`TwinThemeFrameFill`'s sublayers, made by `arrange`)
     // fill its bounds.
-    if let layer = fill.layer {
-      for sub in layer.sublayers ?? [] where sub.name?.hasPrefix("twin.themeFrame.") == true && sub.frame != layer.bounds {
-        sub.frame = layer.bounds
-      }
-    }
+    if let layer = fill.layer { TwinThemeFrameFill.fit(layer) }
     motion = nil
     glassMotion = nil
     glassChanged = false
