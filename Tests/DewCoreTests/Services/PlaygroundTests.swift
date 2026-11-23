@@ -238,8 +238,6 @@ final class PlaygroundTests: XCTestCase {
     XCTAssertTrue(rig.actions.canMove(practice, to: rig.home))
   }
 
-  /// A practice page indented under a page of the person's: the person's page moves (by hand, or home when the
-  /// Playground is put away), its own subpage goes along, and the practice page stays behind on its own.
   /// A practice page that stayed behind and got a subpage of its own meanwhile stays a page of its own on the Undo:
   /// subpages nest one level.
   func testAPracticePageWithItsOwnSubpageStaysOnItsOwnOnTheUndo() {
@@ -260,6 +258,8 @@ final class PlaygroundTests: XCTestCase {
     assertRuns(playground, "after the Undo")
   }
 
+  /// A practice page indented under a page of the person's: the person's page moves (by hand, or home when the
+  /// Playground is put away), its own subpage goes along, and the practice page stays behind on its own.
   func testAPracticePageUnderAPersonsPageStaysWhenItsParentMoves() throws {
     let rig = Rig()
     let playground = rig.actions.makePlayground(after: rig.home)
