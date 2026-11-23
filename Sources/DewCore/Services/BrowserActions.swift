@@ -1407,7 +1407,10 @@ public final class BrowserActions {
       for child in children {
         if moved.contains(child) {
           target.removeFromTabs(child)
-        } else if child.displayInSideView || child.workspace !== source || child.parent != nil {
+        } else if child.displayInSideView || child.workspace !== source || child.parent != nil
+                    || child.liveState.pendingDeletion || !child.childTabs.isEmpty {
+          // (Closed since, or a page with subpages of its own now: it stays where it is, as subpages
+          // nest one level.)
           continue
         }
         child.parent = tab
