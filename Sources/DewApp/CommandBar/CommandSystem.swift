@@ -220,6 +220,7 @@ final class CommandSystem {
   /// indexed). A reload can have removed pages: until it's indexed, the next presentation indexes it itself.
   func historyDidChange(reloaded: Bool = false) {
     if reloaded { env.lazySearchCache.forgetIndexedHistory() }
+    currentLazySearchModel?.refreshAppScopesFromLiveHistory()
     historyRewarm.schedule(after: 2) { [weak self] in self?.prewarmLazySearch() }
   }
 

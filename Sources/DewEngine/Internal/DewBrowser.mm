@@ -1213,6 +1213,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   NSURL* _url;
   BOOL _keepsLoadedURL;  // made blank after a `loadURL:`: its first about:blank isn't the address
   NSString* _title;
+  NSURL* _titleURL;
   BOOL _isLoading;
   double _progress;
   BOOL _canGoBack, _canGoForward;
@@ -1393,6 +1394,9 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 }
 - (NSString*)title {
   return DewBlockedPageShownTitle(_title);
+}
+- (NSURL*)titleURL {
+  return DewBlockedPageShownURL(_titleURL);
 }
 - (BOOL)isLoading {
   return _isLoading;
@@ -3528,9 +3532,11 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 
 - (void)onTitleChange:(NSString*)title {
   if ([title isEqualToString:_title]) {
+    _titleURL = _url;
     return;
   }
   _title = [title copy];
+  _titleURL = _url;
   [self notify:DewStateFieldTitle];
 }
 
@@ -3715,6 +3721,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   _acceptedSignature = nil;
   _topChurnInterval = 1.0;
   _documentURL = documentURL;
+  _titleURL = nil;
   _topEdgePageURL = nil;
   _topSampleGeometryRetries = 0;
   // Unknown until the new document reports it (it may open scrolled: a restored position, an anchor).

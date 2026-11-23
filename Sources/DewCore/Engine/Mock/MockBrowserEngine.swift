@@ -200,6 +200,9 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   public private(set) var ignoresMouseMoves = false
   public private(set) var isClosed = false
   public private(set) var evaluatedScripts: [String] = []
+  /// Explicit initial document titles by URL (tests simulating placeholder titles like `"Slack"` on load).
+  public var pageTitles: [URL: String] = [:]
+  private var pendingFields: BrowserState.Fields = []
   private var findText = ""
   private var findOrdinal = 0
 
@@ -279,6 +282,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     // Like the CEF engine (`onLoadStartMainFrame`): the new page's colours come with it, and the previous page's are
     // cleared before the new document is announced.
     state.documentURL = url
+    state.titleURL = nil
     state.themeColor = nil
     state.pageTopColor = nil
     state.pageTopEdge = nil
@@ -306,6 +310,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     if url.host() == "stalled.test" {
       // Its HTML is in, and one of its resources never finishes: loading for ever.
       state.title = MockPage.title(for: url)
+      state.titleURL = url
       state.mainContentLoadedAt = Date()
       notify([.title, .content])
       return
@@ -352,7 +357,9 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
       (view as? MockPageView)?.render(title: "", url: url, error: code)
       return
     }
-    state.title = entry.title
+    let title = pageTitles[entry.url] ?? entry.title
+    state.title = title
+    state.titleURL = entry.url
     state.faviconURL = MockPage.faviconURL(for: url)
     // Most real pages have a white top and no theme-color; a few hosts get a colourful one (Magic theme testing).
     state.themeColor = MockPage.hasThemeColor(url) ? MockPage.themeColor(for: url) : nil
@@ -639,10 +646,37 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   /// `window.close()` from the page.
   public func simulateWindowClose() { delegate?.browserDidRequestClose(self) }
   /// A one-page app's route (`history.pushState`): the address changes, no navigation, no new page.
-  public func simulateAddressChange(to url: URL) {
+  /// `deliver: false` holds the notification back to simulate CEF coalescing callbacks in one run-loop turn.
+  public func simulateAddressChange(to url: URL, deliver: Bool = true) {
     if history.indices.contains(index) { history[index].url = url } else { history = [(url, MockPage.title(for: url))]; index = 0 }
     state.url = url
-    notify(.url)
+    if deliver {
+      let fields = pendingFields.union(.url)
+      pendingFields = []
+      notify(fields)
+    } else {
+      pendingFields.insert(.url)
+    }
+  }
+  /// The page updates `document.title` after a load or `history.pushState` (CEF `OnTitleChange`).
+  /// `deliver: false` holds the notification back to simulate CEF coalescing callbacks in one run-loop turn.
+  public func simulateTitleChange(_ title: String, deliver: Bool = true) {
+    if history.indices.contains(index) { history[index].title = title }
+    state.title = title
+    state.titleURL = state.url
+    if deliver {
+      let fields = pendingFields.union(.title)
+      pendingFields = []
+      notify(fields)
+    } else {
+      pendingFields.insert(.title)
+    }
+  }
+  /// A subframe starts or finishes loading inside the current main document (no `browserDidStartMainDocument`).
+  public func simulateSubframeLoading(_ loading: Bool) {
+    state.isLoading = loading
+    state.progress = loading ? 0.5 : 1
+    notify(.loading)
   }
   /// The pointer entered (`url`) or left (nil) a link (CEF `OnStatusMessage`).
   public func simulateHoverLink(_ url: URL?) { delegate?.browser(self, didHoverLink: url) }

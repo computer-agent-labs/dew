@@ -139,6 +139,10 @@ public struct BrowserAddresses: Equatable, Sendable {
 public struct BrowserState: Equatable, Sendable {
   public var url: URL?
   public var title: String = ""
+  /// The page URL that was current when the engine last delivered `title` (nil until a title arrives for the current
+  /// document). Lets consumers ignore a previous route's title when a title change and a `pushState` URL change are
+  /// coalesced into one notification.
+  public var titleURL: URL?
   public var isLoading: Bool = false
   /// 0...1 load progress.
   public var progress: Double = 0

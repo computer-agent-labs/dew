@@ -116,6 +116,8 @@ public final class TabRuntime {
   public var profilePhoto: (isAvailable: @MainActor () -> Bool, set: @MainActor (URL) -> Void)?
   /// A history visit was stored (the app mirrors it into its `HistoryIndex`).
   public var onVisitRecorded: (@MainActor (AddToHistoryUseCase.Result, UUID) -> Void)?
+  /// A recorded visit's title arrived later (SPA `pushState` or async title after load).
+  public var onHistoryTitleUpdated: (@MainActor (Int64, URL, String) -> Void)?
   /// The engine delivered a page's favicon: the image of the URL (the app keeps it for the next launch).
   public var onFavicon: (@MainActor (BrowserTab, URL, NSImage) -> Void)?
   /// `window.dew.postMessage(name, body)` from an injected page script (body is untrusted page input).
@@ -202,7 +204,26 @@ public final class TabRuntime {
   public private(set) var visibleTabIDs: Set<UUID> = []
   /// Shown pages' last pictures, and a freed page's comeback with its own (`PageComebacks`).
   public private(set) lazy var comebacks = PageComebacks(runtime: self)
-  private var lastRecordedURL: [UUID: URL] = [:]
+  private var lastRecordedURL: [UUID: (url: URL, documentGeneration: Int)] = [:]
+  /// The last real (non-noise, non-placeholder) title recorded per tab with the route it came from, so an unread-count
+  /// flash before `pushState` doesn't erase the previous route from the ignore set, while returning A → B → A never
+  /// ignores A's own title.
+  private var lastRealTitle: [UUID: (url: URL, title: String)] = [:]
+  /// Serialises history writes per tab so a delayed title update always lands after the visit record for that URL.
+  private var historyTasks: [UUID: Task<Void, Never>] = [:]
+  /// One-shot delayed title expectation per tab: armed only when a visit is recorded with a missing, placeholder, or
+  /// noise title (e.g. `"Slack"` or an SPA `pushState` before `document.title` updates), then disarmed on the first
+  /// real title so later unread-count flashes never overwrite history.
+  private var pendingHistoryTitle: [UUID: PendingHistoryTitle] = [:]
+  @MainActor
+  private final class VisitBox { var id: Int64? }
+  private struct PendingHistoryTitle {
+    var url: URL
+    var documentURL: URL?
+    var visitBox: VisitBox
+    /// Normalized previous-route titles (`normalizedTitle(_:for:)`) that must not be accepted as this route's title.
+    var ignoredTitles: Set<String>
+  }
   /// The page (`ShelfItem.addressKey`, fragment aside) each tab last arrived on, which `offerKeptName` has offered its kept
   /// name for: once per arrival, so a reload or a frame's load doesn't give back a name the person cleared there.
   private var keptNamePage: [UUID: String] = [:]
@@ -432,6 +453,10 @@ public final class TabRuntime {
     toolbarLooks[tab.id] = nil
     toolbarLookSerials[tab.id] = nil
     appliedUserAgents[tab.id] = nil
+    lastRecordedURL[tab.id] = nil
+    lastRealTitle[tab.id] = nil
+    historyTasks[tab.id] = nil
+    pendingHistoryTitle[tab.id] = nil
     errorRetry.forget(tab.id)
     host?.pageQuestionsEnded(of: tab)
     onBrowserGone?(tab.id)
@@ -1659,10 +1684,14 @@ public final class TabRuntime {
 
   func apply(_ state: BrowserState, to tab: BrowserTab, changed: BrowserState.Fields) {
     let live = tab.liveState
+    let previousURL = tab.url
+    let previousTitle = tab.title
+    var urlChanged = false
     if changed.contains(.url), let url = state.url, !url.absoluteString.isEmpty, url.absoluteString != "about:blank" || tab.url == nil {
       if tab.url != url {
         let hostChanged = PagePreference.normalizedHost(tab.url?.host()) != PagePreference.normalizedHost(url.host())
         tab.url = url
+        urlChanged = true
         offerKeptName(to: tab, at: url)
         if hostChanged, let browser = browsers[tab.id] { applySiteZoom(to: browser, url: url, isPrivate: isPrivate(tab), arriving: true) }
         if live.openingFromExternalLink {
@@ -1678,6 +1707,16 @@ public final class TabRuntime {
       }
     }
     if changed.contains(.title), !state.title.isEmpty, tab.title != state.title { tab.title = state.title }
+    // Apply a delayed title to a pending visit BEFORE an SPA route change in the same coalesced batch replaces it
+    // (e.g. CEF coalesces channel A's title callback with pushState to channel B, or a query/fragment tweak on A).
+    // Accept titles arriving while a subframe is loading inside the same committed main document.
+    let sameDocumentWhileLoading = !state.isLoading || state.documentURL == nil
+      || pendingHistoryTitle[tab.id]?.documentURL == state.documentURL
+    if changed.contains(.title), !state.title.isEmpty, !state.isDiscarded, sameDocumentWhileLoading,
+       let titleURL = state.titleURL ?? state.url,
+       let pending = pendingHistoryTitle[tab.id], Self.sameRoute(pending.url, titleURL) {
+      updateRecordedHistoryTitle(for: tab, title: state.title, titleURL: titleURL)
+    }
     if changed.contains(.discard), live.isDiscarded != state.isDiscarded { live.isDiscarded = state.isDiscarded }
     if changed.contains(.loading), state.isDiscarded {
       live.loadState = .notLoaded  // no document: no load ended, nothing recorded
@@ -1710,6 +1749,22 @@ public final class TabRuntime {
       }
       if wasLoading, case .loaded(nil) = live.loadState { live.openingFromExternalLink = false }
       if !live.loadState.isLoading { live.miniWindowClickedURL = nil }
+    } else if urlChanged, !state.isLoading, !live.loadState.isLoading, !state.isDiscarded, live.startedFirstLoad,
+              state.lastError == nil, let url = state.url, Self.isSPARouteChange(from: previousURL, to: url) {
+      // Single-page app route change (`history.pushState`, e.g. switching Slack channels): no load event fires, and
+      // `state.title` still holds the previous route's title until JS updates `document.title` a moment later. Only
+      // trust `state.title` when CEF reported it for `url` itself (not coalesced from the previous route), or when
+      // returning A -> B -> A where B never changed `document.title` and `lastRealTitle`/`titleURL` still belong to A.
+      let returningToOwnTitle = Self.sameRoute(state.titleURL, url)
+        && lastRealTitle[tab.id].map { Self.sameRoute($0.url, url) } == true
+      let titleMatchesRoute = (changed.contains(.title) && Self.sameRoute(state.titleURL, url)) || returningToOwnTitle
+      let title = titleMatchesRoute
+        ? (changed.contains(.title) ? state.title : (lastRealTitle[tab.id]?.title ?? state.title))
+        : ""
+      let staleTitle = (!titleMatchesRoute && changed.contains(.title)) ? state.title : previousTitle
+      recordHistory(for: tab, state: state, title: title, ignoredTitle: staleTitle)
+    } else if urlChanged, !Self.sameRoute(pendingHistoryTitle[tab.id]?.url, state.url) {
+      pendingHistoryTitle[tab.id] = nil
     }
     if changed.contains(.navigation) {
       live.canGoBack = state.canGoBack || crossEngineBack[tab.id] != nil
@@ -1847,19 +1902,123 @@ public final class TabRuntime {
     return "\(scheme)://\(host):\(port)"
   }
 
-  private func recordHistory(for tab: BrowserTab, state: BrowserState) {
+  /// Whether two URLs refer to the same host and path (ignoring query and fragment).
+  private static func sameRoute(_ a: URL?, _ b: URL?) -> Bool {
+    guard let a, let b else { return false }
+    return a.host()?.lowercased() == b.host()?.lowercased() && a.path == b.path
+  }
+
+  /// Whether an in-document URL change is an SPA route transition worth recording: limited to apps with a registered
+  /// `AppScope` and a host or path change so in-page `#section` anchors, query-only filters, and map pan `replaceState`
+  /// updates don't spam history.
+  private static func isSPARouteChange(from previous: URL?, to current: URL) -> Bool {
+    guard let previous, AppScopes.hasRegisteredScope(for: current) else { return false }
+    return !sameRoute(previous, current)
+  }
+
+  /// Strips leading unread counts (`(3)`), unread markers (`*`, `!`, `•`), and the app name suffix so unread variants
+  /// of the previous route's title (`"* general"`, `"(2) * general"`) still compare equal to it.
+  private static func normalizedTitle(_ title: String, for url: URL) -> String {
+    let appName = AppScopes.app(for: url)?.name
+    var current = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    while true {
+      let stripped = AppScopes.cleanTitle(current, appName: appName)
+      var bare = stripped
+      while let first = bare.first, "*!•".contains(first) {
+        bare = String(bare.dropFirst()).trimmingCharacters(in: .whitespaces)
+      }
+      if bare == current { break }
+      current = bare
+    }
+    return current.lowercased()
+  }
+
+  /// Whether a page's title at visit-record time is missing, a raw host/URL, an app placeholder ("Slack"), or an unread
+  /// count ("2 new items - Slack") so we should wait for the first real title.
+  private static func needsDelayedTitle(_ title: String, for url: URL) -> Bool {
+    let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return true }
+    if let host = url.host()?.lowercased(),
+       trimmed.lowercased() == host || trimmed.lowercased().hasPrefix("\(host)/") {
+      return true
+    }
+    guard let app = AppScopes.app(for: url) else { return false }
+    let cleaned = AppScopes.cleanTitle(trimmed, appName: app.name)
+    if cleaned.isEmpty || cleaned.caseInsensitiveCompare(app.name) == .orderedSame { return true }
+    if AppScopes.isNoise(cleaned) { return true }
+    let bare = cleaned.drop { "*!• ".contains($0) }
+    if let first = AppScopes.titleParts(String(bare)).first, AppScopes.isNoise(first) { return true }
+    return false
+  }
+
+  private func recordHistory(for tab: BrowserTab, state: BrowserState, title: String? = nil, ignoredTitle: String? = nil) {
     // An Incognito workspace saves no history ("History won't be saved").
     // Nor does a page whose browser is off the record wherever it is (`isPrivate(_:)`).
     guard !isPrivate(tab) else { return }
-    guard let history, let url = state.url, HistoryStore.shouldRecord(url), lastRecordedURL[tab.id] != url else { return }
-    lastRecordedURL[tab.id] = url
+    guard let history, let url = state.url, HistoryStore.shouldRecord(url) else { return }
+    let documentGeneration = tab.liveState.documentGeneration
+    if let last = lastRecordedURL[tab.id],
+       last.url == url || (last.documentGeneration == documentGeneration && AppScopes.hasRegisteredScope(for: url) && Self.sameRoute(last.url, url)) {
+      return
+    }
+    lastRecordedURL[tab.id] = (url: url, documentGeneration: documentGeneration)
     if let ws = tab.workspace { actions.noteNavigation(in: ws) }
-    let request = AddToHistoryUseCase.Request(url: url, title: state.title, favicon: state.faviconURL,
-                                              workspaceId: tab.workspace?.id, tabId: tab.id)
+    var ignoredTitles = Set<String>()
+    if let ignoredTitle {
+      if !Self.sameRoute(state.titleURL, url), !Self.needsDelayedTitle(ignoredTitle, for: url) {
+        let normalized = Self.normalizedTitle(ignoredTitle, for: url)
+        if !normalized.isEmpty { ignoredTitles.insert(normalized) }
+      }
+      if let last = lastRealTitle[tab.id], !Self.sameRoute(last.url, url), !Self.needsDelayedTitle(last.title, for: url) {
+        let normalized = Self.normalizedTitle(last.title, for: url)
+        if !normalized.isEmpty { ignoredTitles.insert(normalized) }
+      }
+    }
+    let rawTitle = title ?? state.title
+    let ignoredMatch = !ignoredTitles.isEmpty && ignoredTitles.contains(Self.normalizedTitle(rawTitle, for: url))
+    let needsDelayed = Self.needsDelayedTitle(rawTitle, for: url) || ignoredMatch
+    let recordedTitle = needsDelayed ? "" : rawTitle
     let tabID = tab.id
-    Task { @MainActor [weak self] in
+    let visitBox = VisitBox()
+    if needsDelayed {
+      pendingHistoryTitle[tabID] = PendingHistoryTitle(url: url, documentURL: state.documentURL,
+                                                       visitBox: visitBox, ignoredTitles: ignoredTitles)
+    } else {
+      pendingHistoryTitle[tabID] = nil
+      lastRealTitle[tabID] = (url: url, title: rawTitle)
+    }
+    let request = AddToHistoryUseCase.Request(url: url, title: recordedTitle, favicon: state.faviconURL,
+                                              workspaceId: tab.workspace?.id, tabId: tabID)
+    let previous = historyTasks[tabID]
+    historyTasks[tabID] = Task { @MainActor [weak self] in
+      await previous?.value
       guard let result = try? await history.recordVisit(request) else { return }
+      visitBox.id = result.visit.id
       self?.onVisitRecorded?(result, tabID)
+    }
+  }
+
+  private func updateRecordedHistoryTitle(for tab: BrowserTab, title: String, titleURL: URL) {
+    guard !isPrivate(tab), let history,
+          let pending = pendingHistoryTitle[tab.id],
+          Self.sameRoute(pending.url, titleURL),
+          HistoryStore.shouldRecord(pending.url) else { return }
+    guard !Self.needsDelayedTitle(title, for: pending.url) else { return }
+    if !pending.ignoredTitles.isEmpty,
+       pending.ignoredTitles.contains(Self.normalizedTitle(title, for: pending.url)) {
+      return
+    }
+    pendingHistoryTitle[tab.id] = nil
+    lastRealTitle[tab.id] = (url: pending.url, title: title)
+    let targetURL = pending.url
+    let tabID = tab.id
+    let visitBox = pending.visitBox
+    let previous = historyTasks[tabID]
+    historyTasks[tabID] = Task { @MainActor [weak self] in
+      await previous?.value
+      guard let visitID = visitBox.id,
+            (try? await history.updateTitle(title, forVisitID: visitID, url: targetURL)) == true else { return }
+      self?.onHistoryTitleUpdated?(visitID, targetURL, title)
     }
   }
 
@@ -2170,6 +2329,10 @@ public final class TabRuntime {
       toolbarLooks[id] = nil
       toolbarLookSerials[id] = nil
       appliedUserAgents[id] = nil
+      lastRecordedURL[id] = nil
+      lastRealTitle[id] = nil
+      historyTasks[id] = nil
+      pendingHistoryTitle[id] = nil
       errorRetry.forget(id)
       onBrowserGone?(id)
     }
@@ -2429,6 +2592,8 @@ public final class TabRuntime {
   }
 
   fileprivate func mainDocumentStarted(in tab: BrowserTab, url: URL?) {
+    pendingHistoryTitle[tab.id] = nil
+    lastRealTitle[tab.id] = nil
     if let reload = crashReloads[tab.id] { crashReloads[tab.id] = reload.afterDocument(at: url) }
   }
 

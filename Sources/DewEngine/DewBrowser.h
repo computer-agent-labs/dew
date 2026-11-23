@@ -83,6 +83,8 @@ NS_SWIFT_UI_ACTOR
 // State (see BrowserState in the engine contract).
 @property(nonatomic, readonly, copy, nullable) NSURL* url;
 @property(nonatomic, readonly, copy) NSString* title;
+/// The URL that was current when `title` last changed (nil until a title arrives for the current document).
+@property(nonatomic, readonly, copy, nullable) NSURL* titleURL;
 @property(nonatomic, readonly) BOOL isLoading;
 @property(nonatomic, readonly) double progress;
 @property(nonatomic, readonly) BOOL canGoBack;

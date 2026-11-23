@@ -177,6 +177,9 @@ final class AppServices {
       self?.liveSync?.visitRecorded()
       self?.hindsight?.navigated(tabID: tabID)
     }
+    runtime.onHistoryTitleUpdated = { [weak self] visitID, url, title in
+      self?.historyIndex.updateTitle(title, forVisitID: visitID, url: url)
+    }
     // Page icons outlive the session: the next launch shows them before the pages load (`FaviconLoader`).
     FaviconLoader.shared.useDiskCache(at: userDataDirectory.appendingPathComponent("Favicons", isDirectory: true))
     runtime.onFavicon = { [weak runtime = self.runtime] tab, url, image in
@@ -399,6 +402,7 @@ final class AppServices {
     session.stopAutosave()
     backend?.stop()
     runtime.onVisitRecorded = nil
+    runtime.onHistoryTitleUpdated = nil
     runtime.onFavicon = nil
   }
 

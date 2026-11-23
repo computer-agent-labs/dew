@@ -82,6 +82,9 @@ public final class LazySearchModel {
   /// An app's places (`AppScopes.places`), read once a presentation: its history doesn't change while the bar is open.
   @ObservationIgnored private var appPlacesCache: [String: [AppPlace]] = [:]
   @ObservationIgnored private var visitedAppsCache: Set<String>?
+  @ObservationIgnored private var actuallyVisitedAppCache: [String: Bool] = [:]
+  /// Set when live history changes while the bar is open (e.g. a delayed SPA title just wrote to `HistoryIndex`).
+  @ObservationIgnored private var usesLiveAppHistory = false
   @ObservationIgnored private var learnedSiteSearchesCache: [SiteSearch]?
   @ObservationIgnored private var siteIndexCache: SiteSearch.SiteIndex?
   @ObservationIgnored private var siteSearchByHost: [String: SiteSearch?] = [:]
@@ -99,13 +102,45 @@ public final class LazySearchModel {
     return ids
   }
 
+  /// Current history for App Scopes: when the bar opened on an older indexed snapshot (`historyBehind`) or live
+  /// history updated while the bar is open, read the in-memory `HistoryIndex` directly (O(1)) so a channel just visited
+  /// or titled appears immediately.
+  private var appHistory: [HistoryEntry] {
+    guard snapshot.historyBehind || usesLiveAppHistory else { return snapshot.history }
+    let live = env.context.historyEntries()
+    return env.syntheticHistory.isEmpty ? live : live + env.syntheticHistory
+  }
+
+  /// Current open tabs and applets for App Scopes: when live history refreshed (or the bar opened with
+  /// `historyBehind`), read live tabs/applets too so a tab whose title was captured stale mid-`pushState` reflects
+  /// its updated title instead of hiding the newly titled channel under the previous channel's name.
+  private var appTabsAndApplets: (tabs: [TabSummary], applets: [TabSummary]) {
+    guard snapshot.historyBehind || usesLiveAppHistory else { return (snapshot.tabs, snapshot.applets) }
+    let liveTabs = LazySearchSnapshot.excludingPrivate(
+      workspaces: env.context.workspaces, currentWorkspaceID: env.context.currentWorkspaceID,
+      tabs: env.context.tabs, recentlyClosedTabs: []
+    ).tabs
+    let liveApplets = env.context.appletIDs.compactMap { env.context.tab($0) }
+    return (liveTabs, liveApplets)
+  }
+
+  /// Live history changed while the bar is open (e.g. a delayed SPA title reached `HistoryIndex`): refresh any active
+  /// App Scope without rebuilding the full bar snapshot, preserving the highlighted row by ID so Enter never jumps.
+  public func refreshAppScopesFromLiveHistory() {
+    usesLiveAppHistory = true
+    appPlacesCache = [:]
+    actuallyVisitedAppCache = [:]
+    if case .app = filterValue { recompute(keepingHighlight: true) }
+  }
+
   /// The places in a web app you've been, most used first (its scope's rows).
   public func appPlaces(_ appID: String) -> [AppPlace] {
     if let cached = appPlacesCache[appID] { return cached }
+    let (tabs, applets) = appTabsAndApplets
     // Open ("· open"): in the applet or a live page of this workspace, where a row can go (`appTarget`); pages elsewhere
     // still name places, as history does.
-    let places = AppScopes.places(appID: appID, history: snapshot.history, tabs: snapshot.tabs + snapshot.applets) { tab in
-      self.reusesApplet && self.isLive(tab) && (self.snapshot.applets.contains { $0.id == tab.id }
+    let places = AppScopes.places(appID: appID, history: appHistory, tabs: tabs + applets) { tab in
+      self.reusesApplet && self.isLive(tab) && (applets.contains { $0.id == tab.id }
         || (self.reusesPages && tab.workspaceID == self.snapshot.currentWorkspaceID))
     }
     appPlacesCache[appID] = places
@@ -306,6 +341,8 @@ public final class LazySearchModel {
     snapshot = LazySearchSnapshot.capture(env)
     appPlacesCache = [:]
     visitedAppsCache = nil
+    actuallyVisitedAppCache = [:]
+    usesLiveAppHistory = false
     learnedSiteSearchesCache = nil
     siteIndexCache = nil
     siteSearchByHost = [:]
@@ -866,11 +903,12 @@ public final class LazySearchModel {
   /// (`docs/lazy-search-rules.md`).
   private func appTarget(_ option: LazySearchOption) -> (tab: TabSummary, isApplet: Bool)? {
     guard case let .openInApp(url, appID) = option.action, reusesApplet else { return nil }
-    if let applet = snapshot.applets.first(where: { isLive($0) && AppScopes.app(for: $0.url)?.id == appID }) {
+    let (tabs, applets) = appTabsAndApplets
+    if let applet = applets.first(where: { isLive($0) && AppScopes.app(for: $0.url)?.id == appID }) {
       return (applet, true)
     }
     guard option.isAppPlace, reusesPages else { return nil }
-    let page = snapshot.tabs.filter { isLive($0) && $0.workspaceID == snapshot.currentWorkspaceID && appPage($0, isAt: url, appID: appID) }
+    let page = tabs.filter { isLive($0) && $0.workspaceID == snapshot.currentWorkspaceID && appPage($0, isAt: url, appID: appID) }
       .max { ($0.lastAccessed ?? .distantPast) < ($1.lastAccessed ?? .distantPast) }
     return page.map { ($0, false) }
   }
@@ -1482,7 +1520,7 @@ extension LazySearchModel {
       return index.map { ($0, mode) }
     }
     let keyword = keywordMode
-    if let mode = keyword, !Self.isListedSite(mode) { return keywordTarget(mode) }
+    if let mode = keyword, !Self.isListedSite(mode), !Self.isAppMode(mode) { return keywordTarget(mode) }
     if let option = selectedOption, let mode = tabMode(for: option) { return (highlightedIndex, mode) }
     // The empty bar: Commands, not an agent listed above it (an agent's row takes Tab only when highlighted).
     if text.trimmingCharacters(in: .whitespaces).isEmpty, filterValue == nil, siteSearch == nil, omniboxExtension == nil,
@@ -1492,7 +1530,16 @@ extension LazySearchModel {
     }
     // A keyword of the shipped list ("ebay", "nyt"): only when Tab has nothing to complete, so a word that's also a
     // site's keyword never takes completing an address away.
-    if let mode = keyword, ghostText.completion.isEmpty { return keywordTarget(mode) }
+    // A visited web app's name ("slack"): yields to a non-app website's grey completion ("slackware.org"), never to a
+    // search suggestion ("slack download") when Search is highlighted (e.g. while already on Slack or with a Slack applet).
+    if let mode = keyword {
+      if Self.isAppMode(mode), case .filter(.app(let id, _)) = mode {
+        let completesOtherSite = selectedOption?.url.map { AppScopes.app(for: $0)?.id != id } ?? false
+        if !(completesOtherSite && !ghostText.completion.isEmpty) { return keywordTarget(mode) }
+      } else if ghostText.completion.isEmpty {
+        return keywordTarget(mode)
+      }
+    }
     return nil
   }
 
@@ -1500,6 +1547,13 @@ extension LazySearchModel {
   /// its keyword (often a word: "docs", "nature") gives way to the highlighted row and to the grey completion.
   static func isListedSite(_ mode: LazySearchMode) -> Bool {
     if case .site(let site) = mode { return site.category != nil }
+    return false
+  }
+
+  /// A visited web app's scope opened by its name ("slack" ⇥): gives way to the highlighted row's own Tab target or to
+  /// a non-app website's grey completion, never to a plain Search row.
+  static func isAppMode(_ mode: LazySearchMode) -> Bool {
+    if case .filter(.app) = mode { return true }
     return false
   }
 
@@ -1582,7 +1636,7 @@ extension LazySearchModel {
 
   public func handleTab(backward: Bool = false) -> Bool {
     guard !backward else { return false }
-    if let mode = tabTarget?.mode ?? keywordMode.flatMap({ Self.isListedSite($0) ? nil : $0 }) {
+    if let mode = tabTarget?.mode ?? keywordMode.flatMap({ Self.isListedSite($0) || Self.isAppMode($0) ? nil : $0 }) {
       enterMode(mode)
       return true
     }
@@ -1594,8 +1648,28 @@ extension LazySearchModel {
     return true
   }
 
-  /// The mode a keyword opens: a Site Search keyword (yours first), "agents", "ask" / "dewAgent". Not in private browsing
-  /// (the site or Dew Agent would get what's typed), except Commands.
+  /// The actually-visited catalog app whose name (or "twitter" for X) is typed in full: `"slack"` + ⇥ enters Slack's
+  /// scope even when Slack is the front page or pinned as an applet (so no Slack page row leads the list). Checks real
+  /// history and open tabs/applets (not `LazySearchRanking.defaultDomains`) so an unvisited app never claims Tab.
+  private func visitedApp(forKeyword keyword: String) -> AppletCatalog.App? {
+    guard keyword.count >= 2,
+          let app = AppletCatalog.all.first(where: { $0.id == keyword || ($0.id == "x" && keyword == "twitter") }) else {
+      return nil
+    }
+    return isAppActuallyVisited(app.id) ? app : nil
+  }
+
+  private func isAppActuallyVisited(_ appID: String) -> Bool {
+    if let cached = actuallyVisitedAppCache[appID] { return cached }
+    let (tabs, applets) = appTabsAndApplets
+    let visited = (tabs + applets).contains { AppScopes.app(for: $0.url)?.id == appID }
+      || appHistory.contains { AppScopes.app(for: $0.url)?.id == appID }
+    actuallyVisitedAppCache[appID] = visited
+    return visited
+  }
+
+  /// The mode a keyword opens: a Site Search keyword (yours first), a visited web app's name ("slack"), "agents",
+  /// "ask" / "dewAgent". Not in private browsing (the site or Dew Agent would get what's typed), except Commands.
   public func mode(forKeyword typed: String) -> LazySearchMode? {
     let keyword = typed.lowercased()
     if keyword == "/" { return .filter(.command) }
@@ -1603,6 +1677,7 @@ extension LazySearchModel {
     if ["*", "#", "bookmarks", "shelves"].contains(keyword), env.context.shelfLibrary != nil { return .filter(.bookmarks(scopeID: nil, path: nil)) }
     guard !isPrivate else { return nil }
     if let site = SiteSearch.match(keyword, custom: env.settings.settings.siteSearchShortcuts) { return .site(site) }
+    if let app = visitedApp(forKeyword: keyword) { return .filter(.app(id: app.id, name: app.name)) }
     if let site = learnedSiteSearches.first(where: { $0.keyword == keyword }) { return .site(site) }
     if ["agents", "agent"].contains(keyword) { return .filter(.agents) }
     let legacyAgentID = "dewAgent"

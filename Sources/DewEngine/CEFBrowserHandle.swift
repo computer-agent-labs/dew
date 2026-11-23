@@ -32,6 +32,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     // reported as the document it shows, if any, so no page keeps an address a web page chose.
     s.url = EnginePages.appURL(BrowserTab.isInternal(core.url) ? core.documentURL : core.url)
     s.title = core.title
+    s.titleURL = core.titleURL.flatMap { EnginePages.appURL($0) }
     s.isLoading = core.isLoading
     s.progress = core.progress
     s.canGoBack = core.canGoBack

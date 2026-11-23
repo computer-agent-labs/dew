@@ -89,6 +89,177 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(count, 1)
   }
 
+  /// Single-page app route changes (`history.pushState`, e.g. Slack channel switches) record visits without stamping
+  /// the previous route's stale or coalesced title onto the new URL, update the exact visit once `document.title`
+  /// arrives, ignore later unread-count flashes, and ignore non-app / query-only / fragment-only URL changes.
+  func testSPARouteChangeRecordsHistoryAndUpdatesDelayedTitle() async throws {
+    let store = HistoryStore(database: db)
+    let index = HistoryIndex()
+    await index.load(from: store)
+    var onVisit: (() -> Void)?
+    var onTitle: (() -> Void)?
+    runtime.onVisitRecorded = { result, tabID in
+      index.noteVisit(result, tabID: tabID)
+      let done = onVisit; onVisit = nil; done?()
+    }
+    runtime.onHistoryTitleUpdated = { visitID, url, title in
+      index.updateTitle(title, forVisitID: visitID, url: url)
+      let done = onTitle; onTitle = nil; done?()
+    }
+
+    let general = URL(string: "https://app.slack.com/client/T01NORTH/C01GEN")!
+    let roadmap = URL(string: "https://app.slack.com/client/T01NORTH/C02ROAD")!
+    let tab = openTab("about:blank")
+    let browser = mock(tab)
+    // Initial Slack load starts with placeholder "Slack" title before React hydrates the channel title.
+    browser.pageTitles[general] = "Slack"
+    await withCheckedContinuation { cont in
+      onVisit = { cont.resume() }
+      browser.load(general)
+    }
+    let generalPlaceholder = try await store.item(for: general)?.title
+    XCTAssertNil(generalPlaceholder, "placeholder 'Slack' title is not stored")
+
+    await withCheckedContinuation { cont in
+      onTitle = { cont.resume() }
+      browser.simulateTitleChange("general (Channel) - Northwind - Slack")
+    }
+    let generalTitle = try await store.item(for: general)?.title
+    XCTAssertEqual(generalTitle, "general (Channel) - Northwind - Slack")
+
+    // Later unread-count title flash must NOT overwrite the stored channel title (one-shot already disarmed).
+    browser.simulateTitleChange("2 new items - Northwind - Slack")
+    // Coalesced: A's unread title change + pushState to #roadmap in one run-loop turn must NOT stamp A's title onto B.
+    await withCheckedContinuation { cont in
+      onVisit = { cont.resume() }
+      browser.simulateTitleChange("3 new items - Northwind - Slack", deliver: false)
+      browser.simulateAddressChange(to: roadmap)
+    }
+    let generalAfterFlash = try await store.item(for: general)?.title
+    XCTAssertEqual(generalAfterFlash, "general (Channel) - Northwind - Slack", "unread flash must not overwrite channel")
+    let beforeTitle = try await store.item(for: roadmap)
+    XCTAssertNotNil(beforeTitle, "SPA pushState recorded a visit")
+    XCTAssertNil(beforeTitle?.title, "coalesced previous route's title is not stamped onto the new URL")
+
+    // An intermediate noise title or unread-mark variant of the previous route is ignored without disarming.
+    browser.simulateTitleChange("1 new item - Northwind - Slack")
+    browser.simulateTitleChange("* general (Channel) - Northwind - Slack")
+    browser.simulateTitleChange("(2) * general (Channel) - Northwind - Slack")
+    // A query/fragment change or subframe load while the title is still pending keeps it armed and writes to the
+    // original visit URL even if the title arrives before the subframe finishes loading.
+    browser.simulateAddressChange(to: URL(string: "https://app.slack.com/client/T01NORTH/C02ROAD?tab=messages")!)
+    browser.simulateSubframeLoading(true)
+    // React updates document.title during subframe load -> both HistoryStore and HistoryIndex get the real title.
+    await withCheckedContinuation { cont in
+      onTitle = { cont.resume() }
+      browser.simulateTitleChange("roadmap (Channel) - Northwind - Slack")
+    }
+    browser.simulateSubframeLoading(false)
+    let updatedTitle = try await store.item(for: roadmap)?.title
+    XCTAssertEqual(updatedTitle, "roadmap (Channel) - Northwind - Slack")
+    XCTAssertEqual(index.entries.first { $0.url == roadmap }?.lastVisitTitle, "roadmap (Channel) - Northwind - Slack")
+
+    // Fast A -> B -> A before B ever changes `document.title` (CEF suppresses `.title` for unchanged text on return):
+    // returning to A reuses A's retained real title without needing another title event.
+    let bounced = URL(string: "https://app.slack.com/client/T01NORTH/C06BOUNCE")!
+    await withCheckedContinuation { cont in
+      onVisit = { cont.resume() }
+      browser.simulateAddressChange(to: bounced)
+    }
+    await withCheckedContinuation { cont in
+      onVisit = { cont.resume() }
+      browser.simulateAddressChange(to: roadmap)
+    }
+    // No simulateTitleChange emitted here; verify the return visit to #roadmap already got its title!
+
+    // Coalesced: channel A's real title arrives in the SAME batch as pushState to channel B -> A gets its title,
+    // and B is recorded with no title (not A's title).
+    let design = URL(string: "https://app.slack.com/client/T01NORTH/C04DESIGN")!
+    let random = URL(string: "https://app.slack.com/client/T01NORTH/C05RANDOM")!
+    await withCheckedContinuation { cont in
+      onVisit = { cont.resume() }
+      browser.simulateAddressChange(to: design)
+    }
+    var designTitled = false
+    await withCheckedContinuation { cont in
+      onTitle = { designTitled = true }
+      onVisit = { cont.resume() }
+      browser.simulateTitleChange("design (Channel) - Northwind - Slack", deliver: false)
+      browser.simulateAddressChange(to: random)
+    }
+    // Wait for both queued writes (title for design, then visit for random) — random's visit ran after design's title!
+    XCTAssertTrue(designTitled, "pending channel A received its coalesced real title before B armed")
+    let designTitle = try await store.item(for: design)?.title
+    let randomTitle = try await store.item(for: random)?.title
+    XCTAssertEqual(designTitle, "design (Channel) - Northwind - Slack")
+    XCTAssertNil(randomTitle, "channel B must not inherit channel A's coalesced title")
+    let roadmapVisits = try await store.visits(for: roadmap)
+    XCTAssertEqual(roadmapVisits.count, 2)
+    XCTAssertEqual(roadmapVisits.last?.title, "roadmap (Channel) - Northwind - Slack",
+                   "A -> B -> A return visit before B got a title must still accept A's title")
+
+    // Returning to #general via pushState + delayed title fills the NEW visit's title even though item.title already matches.
+    await withCheckedContinuation { cont in
+      onVisit = { cont.resume() }
+      browser.simulateAddressChange(to: general)
+    }
+    browser.simulateTitleChange("general (Channel) - Northwind - Slack")
+    // Flush the serialised history queue by recording a subsequent load on a non-app site.
+    let maps = URL(string: "https://maps.google.com/maps/@37.7,-122.4,15z")!
+    await withCheckedContinuation { cont in
+      onVisit = { cont.resume() }
+      browser.load(maps)
+    }
+    let generalVisits = try await store.visits(for: general)
+    XCTAssertEqual(generalVisits.count, 2)
+    XCTAssertEqual(generalVisits.last?.title, "general (Channel) - Northwind - Slack", "return visit gets its delayed title")
+
+    // Non-app replaceState (Google Maps pan), fragment-only, and query-only changes must NOT record history.
+    let countBeforeNoise = try await store.visitCount()
+    browser.simulateAddressChange(to: URL(string: "https://maps.google.com/maps/@37.8,-122.5,15z")!)
+    browser.simulateAddressChange(to: URL(string: "https://maps.google.com/maps/@37.8,-122.5,15z#section")!)
+    browser.simulateAddressChange(to: URL(string: "https://maps.google.com/maps/@37.8,-122.5,15z?q=coffee")!)
+    // Also query/fragment changes on a registered app (Slack) must NOT record history.
+    await withCheckedContinuation { cont in
+      onVisit = { cont.resume() }
+      browser.load(roadmap)
+    }
+    let countAfterSlackLoad = try await store.visitCount()
+    XCTAssertEqual(countAfterSlackLoad, countBeforeNoise + 1, "maps pan/query/fragment recorded 0 visits")
+    browser.simulateAddressChange(to: URL(string: "https://app.slack.com/client/T01NORTH/C02ROAD?tab=files")!)
+    browser.simulateAddressChange(to: URL(string: "https://app.slack.com/client/T01NORTH/C02ROAD?tab=files#top")!)
+    let countAfterQueryFrag = try await store.visitCount()
+    XCTAssertEqual(countAfterQueryFrag, countAfterSlackLoad, "query/fragment pushState on Slack recorded 0 visits")
+
+    // Distinct full main-document loads whose URLs differ only by query (e.g. Google Calendar events) BOTH record.
+    let cal1 = URL(string: "https://calendar.google.com/calendar/u/0/r/eventedit?eid=one")!
+    let cal2 = URL(string: "https://calendar.google.com/calendar/u/0/r/eventedit?eid=two")!
+    await withCheckedContinuation { cont in
+      onVisit = { cont.resume() }
+      browser.load(cal1)
+    }
+    await withCheckedContinuation { cont in
+      onVisit = { cont.resume() }
+      browser.load(cal2)
+    }
+    let cal1Item = try await store.item(for: cal1)
+    let cal2Item = try await store.item(for: cal2)
+    XCTAssertNotNil(cal1Item, "first full load recorded")
+    XCTAssertNotNil(cal2Item, "second full load with different query recorded across main-document loads")
+
+    // A late title from an older visit on Tab 1 must NOT overwrite a newer visit's title from Tab 2.
+    let sharedURL = URL(string: "https://app.slack.com/client/T01NORTH/C09SHARED")!
+    let olderVisit = try await store.recordVisit(.init(url: sharedURL, title: "", visitTime: Date(timeIntervalSince1970: 100)))!
+    _ = try await store.recordVisit(.init(url: sharedURL, title: "shared-new (Channel) - Northwind - Slack",
+                                          visitTime: Date(timeIntervalSince1970: 200)))!
+    let changed = try await store.updateTitle("shared-old (Channel) - Northwind - Slack", forVisitID: olderVisit.visit.id!, url: sharedURL)
+    XCTAssertFalse(changed, "older visit must not overwrite newer visit's item title")
+    let sharedItemTitle = try await store.item(for: sharedURL)?.title
+    XCTAssertEqual(sharedItemTitle, "shared-new (Channel) - Northwind - Slack")
+    let olderVisits = try await store.visits(for: sharedURL)
+    XCTAssertEqual(olderVisits.first?.title, "shared-old (Channel) - Northwind - Slack", "older visit row itself is updated")
+  }
+
   /// Unified top bar: the card's band takes the page's top colour, and keeps the previous page's while the next loads
   /// (the engine clears its colours at every load start; the band would flash on every link).
   func testToolbarColourFollowsThePageAndOutlivesTheNextLoad() async {

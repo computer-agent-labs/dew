@@ -89,6 +89,40 @@ final class HistoryIndexTests: XCTestCase {
     XCTAssertEqual(index.entries.first?.visitScore, 200)
   }
 
+  /// A delayed title arriving before the initial load or while a reload snapshot is being read survives `apply`,
+  /// while a stale older visit's title never overwrites a newer visit.
+  func testDelayedTitleSurvivesPreLoadAndStaleSnapshot() async throws {
+    let (store, _) = try makeStore()
+    let url = URL(string: "https://app.slack.com/client/T01NORTH/C02ROAD")!
+    let first = try await store.recordVisit(.init(url: url, title: "", visitTime: Date(timeIntervalSince1970: 10)))!
+    let staleSnapshot = try await store.indexSnapshot()
+    let index = HistoryIndex()
+    index.noteVisit(first, tabID: nil)
+    // Title arrives before `apply(staleSnapshot)` installs the snapshot read before `updateTitle`.
+    _ = try await store.updateTitle("roadmap (Channel) - Northwind - Slack", forVisitID: first.visit.id!, url: url)
+    index.updateTitle("roadmap (Channel) - Northwind - Slack", forVisitID: first.visit.id!, url: url)
+    index.apply(staleSnapshot)
+    XCTAssertEqual(index.entries.first?.lastVisitTitle, "roadmap (Channel) - Northwind - Slack")
+
+    // A newer visit arrives with a new title; a late update for the older visit id is ignored.
+    let second = try await store.recordVisit(.init(url: url, title: "roadmap-v2 (Channel) - Northwind - Slack",
+                                                   visitTime: Date(timeIntervalSince1970: 20)))!
+    index.noteVisit(second, tabID: nil)
+    index.updateTitle("stale-old-title", forVisitID: first.visit.id!, url: url)
+    XCTAssertEqual(index.entries.first?.lastVisitTitle, "roadmap-v2 (Channel) - Northwind - Slack")
+
+    // An older-timestamp visit written AFTER a newer-timestamp visit does not displace the newer visit as latest.
+    let outOfOrderURL = URL(string: "https://app.slack.com/client/T01NORTH/C08ORDER")!
+    let newer = try await store.recordVisit(.init(url: outOfOrderURL, title: "", visitTime: Date(timeIntervalSince1970: 200)))!
+    index.noteVisit(newer, tabID: nil)
+    let older = try await store.recordVisit(.init(url: outOfOrderURL, title: "", visitTime: Date(timeIntervalSince1970: 100)))!
+    index.noteVisit(older, tabID: nil)
+    index.updateTitle("older-title", forVisitID: older.visit.id!, url: outOfOrderURL)
+    XCTAssertEqual(index.entries.first { $0.url == outOfOrderURL }?.lastVisitTitle, "")
+    index.updateTitle("newer-title", forVisitID: newer.visit.id!, url: outOfOrderURL)
+    XCTAssertEqual(index.entries.first { $0.url == outOfOrderURL }?.lastVisitTitle, "newer-title")
+  }
+
   func testRecentVisitsNewestFirst() async throws {
     let (store, db) = try makeStore()
     try await store.recordVisit(.init(url: URL(string: "https://a.com")!, title: "A", visitTime: Date(timeIntervalSince1970: 1)))

@@ -642,8 +642,12 @@ struct LazySearchOptionsBuilder {
         id: "\(place.kind)|place:\(place.url.absoluteString)", action: .openInApp(url: place.url, appID: appID), title: place.name,
         subtitle: subtitle, icon: model.isPrivate ? .symbol("globe") : .favicon(page: place.url, fallback: "globe"), url: place.url)
     }
-    // Matching: every typed word starts a word of the place's name or where it is.
-    let matched = terms.isEmpty ? places : places.filter { SearchTokens("\($0.name) \($0.detail ?? "")".lowercased()).matches(terms) }
+    // Matching: every typed word starts a word of the place's name or where it is (not exact-only on earlier words, so
+    // "north general" matches "general" in "Northwind" or "North").
+    let matched = terms.isEmpty ? places : places.filter { place in
+      let tokens = SearchTokens("\(place.name) \(place.detail ?? "")".lowercased()).tokens
+      return terms.allSatisfy { term in tokens.contains { $0.hasPrefix(term) } }
+    }
     var sections: [LazySearchSection] = []
     var kinds = scope.kinds
     for kind in matched.map(\.kind) where !kinds.contains(kind) { kinds.append(kind) }
@@ -655,7 +659,11 @@ struct LazySearchOptionsBuilder {
       }
     } else {
       // Best match first, whatever its kind: grouped by kind in the order of each kind's best.
-      let ordered = Array(matched.prefix(12))
+      // In Slack, keep Channels/DMs/Workspaces ahead of App bots so a matching channel isn't beaten by an App DM.
+      let ranked = appID == "slack"
+        ? LazySearchRanking.stableSorted(matched) { ($0.kind == "App" ? 1 : 0) < ($1.kind == "App" ? 1 : 0) }
+        : matched
+      let ordered = Array(ranked.prefix(12))
       var order: [String] = []
       for place in ordered where !order.contains(place.kind) { order.append(place.kind) }
       for kind in order { sections.append(section(kind, ordered.filter { $0.kind == kind }.map(row))) }

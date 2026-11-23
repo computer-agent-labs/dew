@@ -306,4 +306,171 @@ final class AppScopesTests: XCTestCase {
     XCTAssertFalse(context.log.contains { $0.contains("\(unpinned.id)") }, "\(context.log.suffix(3))")
     XCTAssertTrue(context.log.contains { $0.hasPrefix("createTab(https://x.com/alexrivera") }, "\(context.log.suffix(3))")
   }
+
+  /// "slack" + Tab enters Slack's scope even when Slack is already the front page or pinned as an applet (so no Slack
+  /// page leads), and even when Google search suggestions arrive for "slack". Inside Slack's scope: earlier words match
+  /// by prefix ("north roadmap" finds #roadmap in Northwind), Slack App DMs (`(App)`) are classified as App and rank
+  /// below a matching Channel, and placeholder "Slack" titles on channel URLs are ignored.
+  func testSlackTabEntryPrefixMatchingAndChannelOverApp() {
+    let context = PreviewCommandContext.sample()
+    let work = context.workspaces[0]
+    let slackApplet = applet(context, "general (Channel) - Northwind - Slack", "https://app.slack.com/client/T01NORTH/C01GEN")
+    // A higher-scored App DM and a lower-scored Channel both matching "north roadmap", plus an unloaded "Slack" title.
+    context.history.append(entry("https://app.slack.com/client/T01NORTH/D09APP", "Roadmap (App) - Northwind - Slack", score: 900))
+    context.history.append(entry("https://app.slack.com/client/T01NORTH/C02ROAD", "roadmap (Channel) - Northwind - Slack", score: 200))
+    context.history.append(entry("https://app.slack.com/client/T01NORTH/C03LOAD", "Slack", score: 500))
+    let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+    let request = LazySearchRequest()
+    env.modals.present(.lazySearch(request))
+    let model = LazySearchModel(env: env, request: request, suggestionsClient: NoSuggestionsClient())
+
+    // With Slack only as an applet (not in snapshot.tabs), row 0 is Search "slack" — Tab still enters Slack scope.
+    model.searchText = "slack"
+    model.setAutocompleteSuggestion("slack download")
+    XCTAssertEqual(model.tabTarget?.mode, .filter(.app(id: "slack", name: "Slack")))
+    XCTAssertTrue(model.handleTab())
+    XCTAssertEqual(model.filter, .app(id: "slack", name: "Slack"))
+
+    // Typing "north roadmap": prefix-matches "Northwind" + "roadmap", and the Channel beats the App DM.
+    model.searchText = "north roadmap"
+    XCTAssertEqual(model.flatOptions.first?.title, "roadmap")
+    XCTAssertEqual(model.flatOptions.first?.url?.absoluteString, "https://app.slack.com/client/T01NORTH/C02ROAD")
+    XCTAssertEqual(model.sections.first?.title, "Channel")
+    XCTAssertTrue(model.sections.contains { $0.title == "App" && $0.options.first?.title == "Roadmap" })
+    XCTAssertFalse(model.appPlaces("slack").contains { $0.name == "Slack" }, "placeholder title ignored")
+
+    // Pressing Enter navigates the Slack applet directly to the #roadmap channel, not the App DM.
+    model.choose(at: 0)
+    XCTAssertTrue(context.log.contains("goToTab(\(slackApplet.id))"), "\(context.log.suffix(3))")
+    XCTAssertTrue(context.log.contains("navigate(\(slackApplet.id),https://app.slack.com/client/T01NORTH/C02ROAD)"),
+                  "\(context.log.suffix(3))")
+
+    // Also works when Slack is the front ordinary tab (capped below leadThreshold so Search is row 0).
+    let frontContext = PreviewCommandContext.sample()
+    let frontSlack = TabSummary(workspaceID: work.id, title: "general (Channel) - Northwind - Slack",
+                                url: URL(string: "https://app.slack.com/client/T01NORTH/C01GEN"), lastAccessed: Date())
+    frontContext.tabs.append(frontSlack)
+    frontContext.primaryTabID = frontSlack.id
+    let frontEnv = CommandEnvironment(context: frontContext, settingsPersistence: InMemorySettingsPersistence())
+    let frontModel = LazySearchModel(env: frontEnv, request: LazySearchRequest(), suggestionsClient: NoSuggestionsClient())
+    frontModel.searchText = "slack"
+    XCTAssertTrue(frontModel.handleTab())
+    XCTAssertEqual(frontModel.filter, .app(id: "slack", name: "Slack"))
+
+    // A non-app website completing in grey still takes Tab even when Slack is visited ("slack" + slackware.org highlighted).
+    let webContext = PreviewCommandContext.sample()
+    webContext.history.append(entry("https://app.slack.com/client/T01NORTH/C01GEN", "general (Channel) - Northwind - Slack", score: 200))
+    webContext.history.append(entry("https://slackware.org/", "Slackware", score: 900))
+    let webEnv = CommandEnvironment(context: webContext, settingsPersistence: InMemorySettingsPersistence())
+    let webModel = LazySearchModel(env: webEnv, request: LazySearchRequest(), suggestionsClient: NoSuggestionsClient())
+    XCTAssertEqual(webModel.mode(forKeyword: "slack"), .filter(.app(id: "slack", name: "Slack")))
+    webModel.searchText = "slack"
+    if let row = webModel.flatOptions.firstIndex(where: { $0.url?.host() == "slackware.org" }) {
+      webModel.highlightedIndex = row
+      XCTAssertFalse(webModel.ghostText.completion.isEmpty)
+      XCTAssertNil(webModel.tabTarget)
+      XCTAssertFalse(webModel.handleTab())
+    } else {
+      XCTFail("expected slackware.org row")
+    }
+
+    // Unvisited default-domain apps ("medium") don't claim Tab; visited sites with a bundled Site Search ("vimeo")
+    // keep their Site Search on Tab.
+    webContext.history.append(entry("https://vimeo.com/12345", "Demo – Vimeo", score: 200))
+    webModel.refreshSnapshot()
+    XCTAssertNil(webModel.mode(forKeyword: "medium"), "unvisited default-domain app must not claim Tab")
+    if case .site(let site) = webModel.mode(forKeyword: "vimeo") {
+      XCTAssertEqual(site.keyword, "vimeo")
+    } else {
+      XCTFail("visited Vimeo must keep its bundled Site Search keyword")
+    }
+
+    // A slack.com/signin page completing in grey belongs to Slack itself, so Tab still enters Slack's App Scope.
+    let signinContext = PreviewCommandContext.sample()
+    signinContext.history.append(entry("https://slack.com/signin", "Sign in | Slack", score: 900))
+    signinContext.history.append(entry("https://app.slack.com/client/T01NORTH/C01GEN", "general (Channel) - Northwind - Slack", score: 200))
+    let signinEnv = CommandEnvironment(context: signinContext, settingsPersistence: InMemorySettingsPersistence())
+    let signinModel = LazySearchModel(env: signinEnv, request: LazySearchRequest(), suggestionsClient: NoSuggestionsClient())
+    signinModel.searchText = "slack"
+    if let row = signinModel.flatOptions.firstIndex(where: { $0.url?.host() == "slack.com" }) {
+      signinModel.highlightedIndex = row
+      XCTAssertEqual(signinModel.tabTarget?.mode, .filter(.app(id: "slack", name: "Slack")))
+      XCTAssertTrue(signinModel.handleTab())
+      XCTAssertEqual(signinModel.filter, .app(id: "slack", name: "Slack"))
+    } else {
+      XCTFail("expected slack.com row")
+    }
+
+    // When Slack Scope opens while a tab/applet is already at #roadmap's URL with stale #general title (mid-pushState)
+    // and BEFORE the delayed title reaches HistoryIndex, the live refresh updates BOTH the tab title and history so
+    // #roadmap appears immediately, AND preserves the user's highlighted row by ID when another row inserts above it.
+    let liveContext = PreviewCommandContext.sample()
+    let liveApplet = applet(liveContext, "general (Channel) - Northwind - Slack", "https://app.slack.com/client/T01NORTH/C02ROAD")
+    liveContext.history.append(entry("https://app.slack.com/client/T01NORTH/C01GEN", "general (Channel) - Northwind - Slack", score: 200))
+    let liveEnv = CommandEnvironment(context: liveContext, settingsPersistence: InMemorySettingsPersistence())
+    let liveModel = LazySearchModel(env: liveEnv, request: LazySearchRequest(), suggestionsClient: NoSuggestionsClient())
+    liveModel.searchText = "slack"
+    XCTAssertTrue(liveModel.handleTab())
+    liveModel.searchText = "north roadmap"
+    XCTAssertNotEqual(liveModel.flatOptions.first?.title, "roadmap")
+    if let i = liveContext.applets.firstIndex(where: { $0.id == liveApplet.id }) {
+      liveContext.applets[i].title = "roadmap (Channel) - Northwind - Slack"
+    }
+    liveContext.history.append(entry("https://app.slack.com/client/T01NORTH/C02ROAD", "roadmap (Channel) - Northwind - Slack", score: 100))
+    liveModel.refreshAppScopesFromLiveHistory()
+    XCTAssertEqual(liveModel.flatOptions.first?.title, "roadmap")
+    XCTAssertEqual(liveModel.flatOptions.first?.url?.absoluteString, "https://app.slack.com/client/T01NORTH/C02ROAD")
+
+    // Highlight preservation: when a higher-scored channel arrives during a live refresh, keep the selected row by ID.
+    liveModel.searchText = "cali"
+    let generalIndex = try! XCTUnwrap(liveModel.flatOptions.firstIndex { $0.title == "general" })
+    liveModel.highlightedIndex = generalIndex
+    liveContext.history.append(entry("https://app.slack.com/client/T01NORTH/C09TOP", "top (Channel) - Northwind - Slack", score: 5000))
+    liveModel.refreshAppScopesFromLiveHistory()
+    XCTAssertEqual(liveModel.selectedOption?.title, "general", "live refresh must keep the user's highlighted row")
+
+    // Enter after a live route change on an ordinary Slack tab jumps to that live tab instead of opening a duplicate.
+    let jumpContext = PreviewCommandContext.sample()
+    let jumpWork = jumpContext.workspaces[0]
+    let ordinarySlack = TabSummary(workspaceID: jumpWork.id, title: "general (Channel) - Northwind - Slack",
+                                   url: URL(string: "https://app.slack.com/client/T01NORTH/C01GEN"), lastAccessed: Date())
+    jumpContext.tabs.append(ordinarySlack)
+    let jumpEnv = CommandEnvironment(context: jumpContext, settingsPersistence: InMemorySettingsPersistence())
+    let jumpModel = LazySearchModel(env: jumpEnv, request: LazySearchRequest(), suggestionsClient: NoSuggestionsClient())
+    jumpModel.searchText = "slack"
+    XCTAssertTrue(jumpModel.handleTab())
+    if let i = jumpContext.tabs.firstIndex(where: { $0.id == ordinarySlack.id }) {
+      jumpContext.tabs[i].url = URL(string: "https://app.slack.com/client/T01NORTH/C02ROAD")
+      jumpContext.tabs[i].title = "roadmap (Channel) - Northwind - Slack"
+    }
+    jumpContext.history.append(entry("https://app.slack.com/client/T01NORTH/C02ROAD", "roadmap (Channel) - Northwind - Slack", score: 100))
+    jumpModel.refreshAppScopesFromLiveHistory()
+    jumpModel.searchText = "north roadmap"
+    XCTAssertEqual(jumpModel.flatOptions.first?.title, "roadmap")
+    jumpModel.choose(at: 0)
+    XCTAssertTrue(jumpContext.log.contains("goToTab(\(ordinarySlack.id))"), "Enter jumps to live tab: \(jumpContext.log.suffix(3))")
+    XCTAssertFalse(jumpContext.log.contains { $0.hasPrefix("createTab(https://app.slack.com/client/T01NORTH/C02ROAD") },
+                   "must not open a duplicate tab: \(jumpContext.log.suffix(3))")
+
+    // When the bar opens on an older indexed history snapshot (`historyBehind == true`), Slack's scope still reads
+    // current history so a channel visited a moment earlier is found instead of falling through to Google.
+    let behindContext = PreviewCommandContext.sample()
+    _ = applet(behindContext, "general (Channel) - Northwind - Slack", "https://app.slack.com/client/T01NORTH/C01GEN")
+    behindContext.history.append(entry("https://app.slack.com/client/T01NORTH/C01GEN", "general (Channel) - Northwind - Slack", score: 200))
+    let behindEnv = CommandEnvironment(context: behindContext, settingsPersistence: InMemorySettingsPersistence())
+    let prevFlag = LazySearchSnapshot.opensOnIndexedHistory
+    LazySearchSnapshot.opensOnIndexedHistory = true
+    defer { LazySearchSnapshot.opensOnIndexedHistory = prevFlag }
+    // Seed the indexed history cache before #roadmap is visited.
+    _ = LazySearchSnapshot.capture(behindEnv, indexedHistoryOnly: true)
+    // User visits #roadmap, moves back to #general, and immediately opens Lazy Search before prewarm finishes.
+    behindContext.history.append(entry("https://app.slack.com/client/T01NORTH/C02ROAD", "roadmap (Channel) - Northwind - Slack", score: 100))
+    let behindModel = LazySearchModel(env: behindEnv, request: LazySearchRequest(), suggestionsClient: NoSuggestionsClient())
+    XCTAssertTrue(behindModel.snapshot.historyBehind)
+    behindModel.searchText = "slack"
+    XCTAssertTrue(behindModel.handleTab())
+    behindModel.searchText = "north roadmap"
+    XCTAssertEqual(behindModel.flatOptions.first?.title, "roadmap")
+    XCTAssertEqual(behindModel.flatOptions.first?.url?.absoluteString, "https://app.slack.com/client/T01NORTH/C02ROAD")
+  }
 }
