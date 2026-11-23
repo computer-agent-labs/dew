@@ -18,6 +18,10 @@ final class TwinSetupStandInDesktop: NSView {
   /// every pixel of it came out a level off today's. Shrunk with Core Animation's plain
   /// linear filter, no mipmaps: today's is SwiftUI's own `ImageLayer` with `minificationFilter` linear (probed on macOS
   /// 27 at 2x); with mipmaps (trilinear) the picture's grain came out smoothed, ±1 level in most of the window's pixels.
+  /// Handed over as the file's own decoded picture (its CGImage, Display P3, 8-bit), so Core Animation colour-matches it to
+  /// the display itself, as it does SwiftUI's image: AppKit's `layerContents` (and any picture redrawn into sRGB, the
+  /// display's space or half floats first) came out about half a level off in each channel (R −0.44, G +0.35, B −0.63) in
+  /// 91 % of the wallpaper's pixels; the CGImage is within one level in 99.7 % with no bias (probed on macOS 27, 2x).
   private static let wallpaper: NSImage? = wallpaperURL.flatMap { NSImage(contentsOf: $0) }
 
   private let picture = TwinStillLayer()
@@ -51,8 +55,13 @@ final class TwinSetupStandInDesktop: NSView {
     guard let image = Self.wallpaper else { return }
     let scale = window?.backingScaleFactor ?? 2
     if picture.contents == nil {
-      picture.contents = image.layerContents(forContentsScale: scale)
-      picture.contentsScale = image.recommendedLayerContentsScale(scale)
+      if let decoded = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+        picture.contents = decoded
+        picture.contentsScale = 1
+      } else {
+        picture.contents = image.layerContents(forContentsScale: scale)
+        picture.contentsScale = image.recommendedLayerContentsScale(scale)
+      }
     }
     let aspect = image.size.width / max(1, image.size.height)
     // Aspect fill from the top left corner, not centred: today's `Image.resizable().aspectRatio(contentMode: .fill)` grows
