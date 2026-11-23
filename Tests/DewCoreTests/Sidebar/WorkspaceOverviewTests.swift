@@ -123,7 +123,7 @@ final class WorkspaceOverviewTests: XCTestCase {
   // MARK: Search
 
   func testASearchLeavesTheMatchesInTheirPlaces() {
-    let a = tab("Alpha"); tab("Café menu", parent: a); tab("other", parent: a)
+    let a = tab("Alpha"); let menu = tab("Café menu", parent: a); tab("other", parent: a)
     let b = tab("Beta")
     let c = tab("Gamma")
     let folder = PageFolder(name: "F")
@@ -134,6 +134,7 @@ final class WorkspaceOverviewTests: XCTestCase {
     tab("Roadmap", in: work)
 
     XCTAssertEqual(shown(card(home, query: "cafe")), ["Alpha?", "·Café menu"], "accents and case don't count; its page places it")
+    XCTAssertEqual(card(home, query: "cafe")?.matchingPages, [menu], "the context parent is not a search match")
     XCTAssertEqual(shown(card(home, query: "alpha")), ["Alpha"], "a page without its subpages that don't match")
     XCTAssertEqual(shown(card(home, query: "gamma")), ["[F 2]", "-D", ">Gamma"], "under its folder and divider")
     XCTAssertEqual(shown(card(home, query: "beta")), ["[F 2]", ">Beta"])
@@ -141,6 +142,9 @@ final class WorkspaceOverviewTests: XCTestCase {
     XCTAssertNil(card(home, query: "roadmap"), "no match, no card")
     XCTAssertEqual(WorkspaceOverview.cards(in: library, current: home, query: "roadmap").map(\.workspace), [work])
     XCTAssertEqual(shown(card(work, query: " work ")), ["Roadmap"], "a workspace found by its name shows all its pages")
+    XCTAssertEqual(card(work, query: "work")?.matchingPages, [], "the workspace name alone does not make its pages matches")
+    let notes = tab("Work notes", in: work)
+    XCTAssertEqual(card(work, query: "work")?.matchingPages, [notes], "an actual page match still opens within a workspace-name match")
     XCTAssertEqual(WorkspaceOverview.cards(in: library, current: home, query: "nothing here").count, 0)
     XCTAssertEqual(WorkspaceOverview.cards(in: library, current: home, query: "   ").count, 2, "blank is no search")
   }

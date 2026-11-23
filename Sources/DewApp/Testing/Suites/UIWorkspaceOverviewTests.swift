@@ -314,15 +314,19 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame("workspaceOverview.dragPreview", in: w) == nil, "the floating page is gone")
     }
 
-    s.test("workspace overview: a search leaves the cards with a match; ↩ goes to the first one's workspace; Esc clears the search, then closes",
+    s.test("workspace overview: search opens matching pages by keyboard and click; a name match opens its workspace; Esc clears then closes",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
       ctx.onCleanup { env.modals.dismiss() }
       // Names no page of a real profile has.
       let tag = "ov\(Int.random(in: 10_000...99_999))"
-      let first = try await ctx.workspace(d, "Overview find", tree: [("\(tag)alpha", ["\(tag)kid"]), ("\(tag)beta", [])])
-      let second = try await ctx.workspace(d, "Overview other", tree: [("\(tag)gamma", [])])
+      let workspaceName = "\(tag)-workspace"
+      let first = try await ctx.workspace(d, "Overview find \(workspaceName)", tree: [("\(tag)alpha", ["\(tag)kid"]), ("\(tag)beta", [])])
+      let second = try await ctx.workspace(d, "Overview other \(workspaceName)", tree: [("\(tag)gamma", [])])
+      await d.e2eSelectWorkspace(id: first.ws)
+      try await ctx.clickRow(d, w, first["\(tag)alpha"])
+      await d.e2eSelectWorkspace(id: second.ws)
       try await ctx.clickRow(d, w, second["\(tag)gamma"])
 
       try await openOverview(ctx, env, w)
@@ -333,24 +337,74 @@ extension UISuites {
       }
       _ = ctx.capture(w, "workspace-overview-search")
       await E2EInput.press(.returnKey, in: w)
-      try await ctx.waitUntil("↩ goes to the match's workspace", timeout: 5) {
-        env.modals.modal == nil && d.e2eCurrentWorkspaceID() == first.ws
+      try await ctx.waitUntil("↩ opens the matched page rather than the workspace's last page", timeout: 5) {
+        env.modals.modal == nil && ctx.isDisplayed(d, w, first["\(tag)beta"])
       }
 
-      // A subpage found: its page is over it to place it.
+      // A subpage found: its page is over it to place it, but the subpage itself opens.
       await d.e2eSelectWorkspace(id: second.ws)
       try await openOverview(ctx, env, w)
       await E2EInput.type("\(tag)ki", in: w)
-      _ = try await shown(ctx, page(first["\(tag)kid"]), in: w, "the matching subpage")
+      let subpage = try await shown(ctx, page(first["\(tag)kid"]), in: w, "the matching subpage")
       _ = try await shown(ctx, page(first["\(tag)alpha"]), in: w, "its page, over it")
-      env.modals.dismiss()
-      try await ctx.waitUntil("the sheet closes", timeout: 3) { env.modals.modal == nil }
+      await E2EInput.click(at: NSPoint(x: subpage.midX, y: subpage.midY), in: w)
+      try await ctx.waitUntil("a click opens the matched subpage", timeout: 5) {
+        env.modals.modal == nil && ctx.isDisplayed(d, w, first["\(tag)kid"])
+      }
+
+      // Search for all fixture pages. The keys follow their displayed order within each card.
+      let firstMatch = try ctx.unwrap(first.order.first, "the first result")
+      let nextMatch = try ctx.unwrap(first.order.dropFirst().first, "the second result")
+      try await ctx.clickRow(d, w, firstMatch)
+      await d.e2eSelectWorkspace(id: second.ws)
+      try await openOverview(ctx, env, w)
+      await E2EInput.type(tag, in: w)
+      _ = try await shown(ctx, page(nextMatch), in: w, "the second result in the first workspace")
+      await E2EInput.press(.downArrow, in: w)
+      await E2EInput.press(.upArrow, in: w)
+      await E2EInput.press(.downArrow, in: w)
+      let otherMatch = try await shown(ctx, page(second["\(tag)gamma"]), in: w, "a match in the other workspace")
+      _ = ctx.capture(w, "workspace-overview-search-selection")
+      await E2EInput.hover(to: NSPoint(x: otherMatch.midX, y: otherMatch.midY), in: w)
+      try await ctx.waitUntil("the pointer is over the other matching card", timeout: 3) {
+        WorkspaceOverviewState.shown?.pointedCard?.uuidString == second.ws
+      }
+      await E2EInput.press(.returnKey, in: w)
+      try await ctx.waitUntil("Return opens the keyboard's match while the pointer is over another card", timeout: 5) {
+        env.modals.modal == nil && ctx.isDisplayed(d, w, nextMatch)
+      }
+
+      await d.e2eSelectWorkspace(id: second.ws)
+      try await openOverview(ctx, env, w)
+      await E2EInput.type("Overview find", in: w)
+      _ = try await shown(ctx, page(first["\(tag)alpha"]), in: w, "the pages of a workspace found by name")
+      await E2EInput.press(.returnKey, in: w)
+      try await ctx.waitUntil("a workspace-name match opens its last page", timeout: 5) {
+        env.modals.modal == nil && ctx.isDisplayed(d, w, nextMatch)
+      }
+
+      // If only workspace names match, Return follows the raised card.
+      try await openOverview(ctx, env, w)
+      await E2EInput.type(workspaceName, in: w)
+      let otherCard = try await shown(ctx, card(second.ws), in: w, "the other workspace-name match")
+      ctx.expectEqual(WorkspaceOverviewState.shown?.highlight?.uuidString, first.ws, "the keyboard starts on the first workspace")
+      ctx.expect(WorkspaceOverviewState.shown?.highlightedPage == nil, "the workspace-name search highlights a card")
+      await E2EInput.hover(to: NSPoint(x: otherCard.midX, y: otherCard.midY), in: w)
+      try await ctx.waitUntil("the pointer raises the other workspace-name match", timeout: 3) {
+        WorkspaceOverviewState.shown?.raisedCard?.uuidString == second.ws
+      }
+      await E2EInput.press(.returnKey, in: w)
+      try await ctx.waitUntil("Return opens the raised workspace when only workspace names match", timeout: 5) {
+        env.modals.modal == nil && ctx.isDisplayed(d, w, second["\(tag)gamma"])
+      }
 
       try await openOverview(ctx, env, w)
       await E2EInput.type("\(tag)zzz", in: w)
       try await ctx.waitUntil("nothing matches", timeout: 3) {
         E2EViewFrames.frame("workspaceOverview.noMatch", in: w) != nil && E2EViewFrames.frame(card(first.ws), in: w) == nil
       }
+      await E2EInput.press(.returnKey, in: w)
+      ctx.expect(env.modals.modal == .workspaceOverview, "Return has no result to open")
       await E2EInput.press(.escape, in: w)
       try await ctx.waitUntil("Esc clears the search: every card is back", timeout: 3) {
         E2EViewFrames.frame(card(first.ws), in: w) != nil && E2EViewFrames.frame(card(second.ws), in: w) != nil

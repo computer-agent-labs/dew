@@ -4,9 +4,8 @@ import SwiftUI
 
 /// A workspace's card in the Workspaces sheet (`WorkspaceOverviewModalView`), in the Archived Workspaces cards' family:
 /// its name and icon (as the sidebar's workspace title) over its pages, as the sidebar lists them (folders and dividers, subpages, Side). A
-/// click anywhere on it goes to the workspace as it was left, never to the page clicked (2026-11-14), and the
-/// card rises under the pointer; the whole card takes a dragged page. No archiving or deleting from here: their undos
-/// go to the workspace, which the sheet never does.
+/// click opens the workspace as it was left. A row matching the search opens its page. The card rises under the
+/// pointer and takes a dragged page.
 struct WorkspaceOverviewCardView: View {
   let state: WorkspaceOverviewState
   let card: WorkspaceOverview.Card
@@ -14,6 +13,7 @@ struct WorkspaceOverviewCardView: View {
   let moveTargets: [Workspace]
   /// Its pages are drawn; a card the strip doesn't show yet keeps only its frame (`WorkspaceOverviewCardSlot`).
   var drawsRows = true
+  var searching = false
   /// Its pages glide in from the top down as they're first drawn (`WorkspaceOverviewState.glidesRows`).
   var glides = false
   /// The glide has played (rows hidden before it, when `glides`).
@@ -200,42 +200,54 @@ struct WorkspaceOverviewCardView: View {
                   text: "Open this workspace to see its pages", custom: .incognito)
     } else if card.rows.isEmpty {
       placeholder(title: "No pages yet", text: nil, custom: nil)
-    } else {
-      WorkspaceOverviewFadingScroll(axis: .vertical, leading: Self.fadeTop, trailing: Self.fadeBottom) {
-        // The rows a card shows at rest are kept built; only those further down are lazy. A lazy list let go of its rows
-        // while the strip had the card out of view and built them again as it came back: each card came in empty for a
-        // frame or two, and the strip's frame waited for it (wso-speed, 2026-11-16).
-        VStack(alignment: .leading, spacing: 2) {
-          ForEach(Array(card.rows.prefix(Self.keptRows).enumerated()), id: \.element.id) { index, row in
-            rowView(row).modifier(WorkspaceOverviewRowGlide(index: index, shown: !glides || glided))
+    } else if searching {
+      ScrollViewReader { proxy in
+        scrollableRows
+          .onChange(of: state.highlightedPage, initial: true) { _, page in
+            guard let page, state.highlight == workspace.id else { return }
+            proxy.scrollTo(page.uuidString, anchor: .center)
           }
-          if card.rows.count > Self.keptRows {
-            LazyVStack(alignment: .leading, spacing: 2) {
-              ForEach(card.rows.dropFirst(Self.keptRows)) { row in
-                rowView(row)
-              }
+      }
+    } else {
+      scrollableRows
+    }
+  }
+
+  private var scrollableRows: some View {
+    WorkspaceOverviewFadingScroll(axis: .vertical, leading: Self.fadeTop, trailing: Self.fadeBottom) {
+      // The rows a card shows at rest are kept built; only those further down are lazy. A lazy list let go of its rows
+      // while the strip had the card out of view and built them again as it came back: each card came in empty for a
+      // frame or two, and the strip's frame waited for it (wso-speed, 2026-11-16).
+      VStack(alignment: .leading, spacing: 2) {
+        ForEach(Array(card.rows.prefix(Self.keptRows).enumerated()), id: \.element.id) { index, row in
+          rowView(row).modifier(WorkspaceOverviewRowGlide(index: index, shown: !glides || glided))
+        }
+        if card.rows.count > Self.keptRows {
+          LazyVStack(alignment: .leading, spacing: 2) {
+            ForEach(card.rows.dropFirst(Self.keptRows)) { row in
+              rowView(row)
             }
           }
         }
-        .padding(.horizontal, 8)
-        .padding(.bottom, 10)
-        .frame(maxWidth: .infinity, minHeight: listHeight, alignment: .top)
-        // The pages come in from the top down, the first time they're drawn (`WorkspaceOverviewFan`). Only then: rows first
-        // drawn without it (the pointer held) stay shown when the card is drawn again later.
-        .onAppear {
-          if glides, !glided { state.rowGlides += 1 }
-          glided = true
-        }
-        // A click inside the list's scroll view never reaches the card's button around it: behind the rows, as tall as
-        // the list's view at least, a button of its own takes the room under and between them.
-        .background {
-          Button { state.open(workspace) } label: { Color.clear.contentShape(Rectangle()) }
-            .buttonStyle(WorkspaceOverviewCardButtonStyle())
-            .accessibilityHidden(true)
-        }
       }
-      .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
+      .padding(.horizontal, 8)
+      .padding(.bottom, 10)
+      .frame(maxWidth: .infinity, minHeight: listHeight, alignment: .top)
+      // The pages come in from the top down, the first time they're drawn (`WorkspaceOverviewFan`). Only then: rows first
+      // drawn without it (the pointer held) stay shown when the card is drawn again later.
+      .onAppear {
+        if glides, !glided { state.rowGlides += 1 }
+        glided = true
+      }
+      // A click inside the list's scroll view never reaches the card's button around it: behind the rows, as tall as
+      // the list's view at least, a button of its own takes the room under and between them.
+      .background {
+        Button { state.open(workspace) } label: { Color.clear.contentShape(Rectangle()) }
+          .buttonStyle(WorkspaceOverviewCardButtonStyle())
+          .accessibilityHidden(true)
+      }
     }
+    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
   }
 
   private func placeholder(title: String, text: String?, custom: DewSymbol?) -> some View {
@@ -251,7 +263,8 @@ struct WorkspaceOverviewCardView: View {
   @ViewBuilder private func rowView(_ row: WorkspaceOverview.Row) -> some View {
     switch row.kind {
     case .page(let tab):
-      WorkspaceOverviewPageRow(state: state, tab: tab, row: row, moveTargets: moveTargets)
+      let page = WorkspaceOverviewPageRow(state: state, tab: tab, row: row, moveTargets: moveTargets)
+      if searching { page.id(row.id) } else { page }
     case .folder(let folder, let pages):
       HStack(spacing: 8) {
         folderIcon(folder)
@@ -297,13 +310,14 @@ struct WorkspaceOverviewCardView: View {
 }
 
 /// A page's row on a card: its icon and title (one step in for a subpage, one more in a folder), its lock, and a mark
-/// while it's out in a mini-window. A click goes to its workspace (as anywhere on the card: the sheet picks a workspace,
-/// not a page, and shows none as picked); a drag moves it to another card, as its menu's "Move to" does.
+/// while it's out in a mini-window. A matching row opens its page. Other rows open the workspace, and a drag or
+/// "Move to" moves the page to another card.
 struct WorkspaceOverviewPageRow: View {
   let state: WorkspaceOverviewState
   let tab: BrowserTab
   let row: WorkspaceOverview.Row
   let moveTargets: [Workspace]
+  @Environment(Palette.self) private var palette: Palette?
 
   static let subpageIndent: CGFloat = 16
   static let folderIndent: CGFloat = 14
@@ -313,9 +327,10 @@ struct WorkspaceOverviewPageRow: View {
     let canMove = WorkspaceOverview.canMove(tab)
     let shape = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
     let poppedOut = tab.liveState.miniWindowID != nil
+    let highlighted = row.isSearchMatch && state.highlightedPage == tab.id
     // A button with the drag on its label, as the sidebar's rows are (`TabRowView`): a button takes the click that also
     // brings the window forward, which a bare tap gesture doesn't get.
-    Button { if let workspace = tab.workspace { state.open(workspace) } } label: {
+    Button { state.open(tab, matchesSearch: row.isSearchMatch) } label: {
      HStack(spacing: 8) {
       WorkspaceOverviewFavicon(tab: tab)
       WorkspaceOverviewRowTitle(state: state, tab: tab, isContext: row.isContext)
@@ -333,7 +348,7 @@ struct WorkspaceOverviewPageRow: View {
     .padding(.trailing, 8)
     .frame(height: 32)
     .frame(maxWidth: .infinity, alignment: .leading)
-     // No fill of its own, hovered or shown: the card is what rises.
+     .background { if highlighted { shape.fill(CommandTheme(palette).accent.opacity(0.25)) } }
      .contentShape(shape)
      // Only starts the drag: the state follows the pointer from there (`WorkspaceOverviewState.beginDrag`).
      // Pointer action: page-drag-to-workspace
@@ -356,6 +371,7 @@ struct WorkspaceOverviewPageRow: View {
       }
     }
     .accessibilityLabel(accessibilityTitle)
+    .accessibilityAddTraits(highlighted ? .isSelected : [])
     .modifier(WorkspaceOverviewRowProbe(tab: tab))
   }
 

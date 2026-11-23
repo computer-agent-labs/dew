@@ -4,7 +4,7 @@ import Observation
 import QuartzCore
 import SwiftUI
 
-/// The Workspaces sheet's own state (`WorkspaceOverviewModalView`): its search, the card the keys are on, and the page
+/// The Workspaces sheet's own state (`WorkspaceOverviewModalView`): its search, where the keys are, and the page
 /// being dragged. None of it is the sidebar's, and nothing in the model changes
 /// before a page is dropped.
 @MainActor
@@ -13,13 +13,14 @@ final class WorkspaceOverviewState {
   let app: AppState
   let modals: ModalCenter
 
-  var query = ""
-  /// The card the keys are on (↩ goes to its workspace): its workspace's id.
+  var query = "" { didSet { if query != oldValue { queryChanged() } } }
+  /// The card the keys are on: its workspace's id.
   private(set) var highlight: UUID? { didSet { if highlight != oldValue { syncRaised() } } }
+  /// The page selected with the keys during a search.
+  private(set) var highlightedPage: UUID?
   /// The card under the pointer, until a key moves the highlight (the pointer may stay on it).
   private var hoveredCard: UUID? { didSet { if hoveredCard != oldValue { syncRaised() } } }
-  /// The card pointed at, while no page is dragged. It, else the keys' card, else this window's own is the one raised:
-  /// the last one pointed at or keyed to, where a click or ↩ goes and the keys go on from.
+  /// The card pointed at, while no page is dragged. It takes precedence when Return is opening a workspace.
   var pointedCard: UUID? { dragging == nil ? hoveredCard : nil }
   /// Where the pointer was when the cards last changed under it (the sheet opening, a key, typing): a hover only counts
   /// once it has moved from there, so cards sliding under a resting pointer don't take ↩ from the keys or the search
@@ -265,9 +266,9 @@ final class WorkspaceOverviewState {
     }
     return frames
   }
-  /// The highlighted card's place among the cards shown, for the search field's keys.
+  /// The highlighted result's place among the choices, for the search field's keys.
   @ObservationIgnored private var highlightIndex = 0
-  /// The field's ↑ / ↓ just moved the highlight (its ⇥ / ⇧⇥ come through the same binding and jump a card).
+  /// The field's ↑ / ↓ just moved the highlight (its ⇥ / ⇧⇥ come through the same binding).
   @ObservationIgnored private var movedByArrow = false
   @ObservationIgnored private var edgeScroll: Task<Void, Never>?
   @ObservationIgnored private var dragMonitor: Any?
@@ -499,13 +500,23 @@ final class WorkspaceOverviewState {
 
   // MARK: Opening
 
-  /// A click anywhere on a card (its name, a page, the room under them) or ↩: the sheet closes and the workspace shows
-  /// as it was left, whatever page was clicked. One another window shows comes forward there, as from the sidebar.
+  /// A card, its heading, or a row shown only for context opens the workspace as it was left.
+  /// One another window shows comes forward there, as from the sidebar.
   func open(_ workspace: Workspace) {
     guard library.workspaces.contains(workspace) else { return }
     modals.dismiss()
     // Quick as Q, with Lazy Search over a New Page there (`AppState.pickWorkspace`), once the sheet is down.
     app.pickWorkspace(workspace)
+  }
+
+  /// An actual search match goes directly to the page, using the usual window and pane navigation.
+  func open(_ tab: BrowserTab, matchesSearch: Bool) {
+    guard let workspace = tab.workspace else { return }
+    guard matchesSearch else { open(workspace); return }
+    guard library.workspaces.contains(workspace),
+          WorkspaceOverview.lists(tab), !WorkspaceOverview.hidesPages(of: workspace, current: current) else { return }
+    modals.dismiss()
+    app.actions.goToTab(tab)
   }
 
   // MARK: Moving
@@ -516,10 +527,13 @@ final class WorkspaceOverviewState {
     guard let tab = library.tab(withID: id), let target = library.workspaces.first(where: { $0.id == targetID }),
           WorkspaceOverview.verdict(moving: tab, to: target, in: library) == .allowed else { return }
     app.actions.moveTab(tab, to: target, inPlace: true)
-    // Under a search, the card pointed at or the keys' card may have lost its last match and left the strip.
-    let cards = shownCards()
-    if let hovered = hoveredCard, !cards.contains(hovered) { hoveredCard = nil }
-    if let highlight, !cards.contains(highlight) { queryChanged() }
+    if let found = searchCards {
+      searchResultsChanged(searchResults(in: found))
+    } else {
+      let cards = WorkspaceOverview.workspaces(in: library).map(\.id)
+      if let hovered = hoveredCard, !cards.contains(hovered) { hoveredCard = nil }
+      if let highlight, !cards.contains(highlight) { setHighlight() }
+    }
   }
 
   /// ⌘Z with nothing typed in the search field: the app's undo (the move just made).
@@ -639,11 +653,41 @@ final class WorkspaceOverviewState {
 
   // MARK: Keys
 
-  /// The cards the sheet shows now, in the strip's order: what the keys walk.
-  private func shownCards() -> [UUID] {
-    // Nothing typed: every workspace has its card, and no card's rows are built to say so.
-    guard !WorkspaceOverview.Query(query).isEmpty else { return WorkspaceOverview.workspaces(in: library).map(\.id) }
-    return WorkspaceOverview.cards(in: library, current: current, query: query).map(\.id)
+  /// Nil while browsing so opening and walking the strip need not build each workspace's rows.
+  var searchCards: [WorkspaceOverview.Card]? {
+    guard !WorkspaceOverview.Query(query).isEmpty else { return nil }
+    return WorkspaceOverview.cards(in: library, current: current, query: query)
+  }
+
+  struct SearchResult: Equatable {
+    let workspace: UUID
+    let page: UUID?
+  }
+
+  private var searchResults: [SearchResult]? {
+    searchCards.map { searchResults(in: $0) }
+  }
+
+  func searchResults(in cards: [WorkspaceOverview.Card]) -> [SearchResult] {
+    cards.flatMap { card in
+      let pages = card.matchingPages
+      return pages.isEmpty ? [SearchResult(workspace: card.id, page: nil)] :
+        pages.map { SearchResult(workspace: card.id, page: $0.id) }
+    }
+  }
+
+  private func searchIndex(in results: [SearchResult]) -> Int? {
+    results.firstIndex { $0.workspace == highlight && $0.page == highlightedPage }
+  }
+
+  /// Keep the selection by identity as the visible rows change. A replacement from the same card comes first.
+  func searchResultsChanged(_ results: [SearchResult]) {
+    if let hovered = hoveredCard, !results.contains(where: { $0.workspace == hovered }) { hoveredCard = nil }
+    if let index = searchIndex(in: results) {
+      highlightIndex = index
+    } else {
+      selectSearchResult(firstSearchIndex(in: results, near: highlight), in: results)
+    }
   }
 
   /// The pointer moved on a card, or left it.
@@ -661,36 +705,51 @@ final class WorkspaceOverviewState {
     }
   }
 
-  private func setHighlight(_ index: Int?, in cards: [UUID]) {
+  private func setHighlight(_ index: Int = 0, card: UUID? = nil, page: UUID? = nil) {
     // A key moves the raised card off the one the pointer was on (which may not get its hover's end: the arrows hide
     // the pointer and scroll the strip under it).
     hoveredCard = nil
     restingPointer = NSEvent.mouseLocation
-    guard let index, cards.indices.contains(index) else {
-      highlight = nil
-      highlightIndex = 0
-      return
-    }
     highlightIndex = index
-    highlight = cards[index]
+    highlight = card
+    highlightedPage = page
   }
 
-  /// A search starts on the first card with a match; no search, nothing is highlighted (↩ does nothing).
-  func queryChanged() {
-    let cards = shownCards()
-    setHighlight(WorkspaceOverview.Query(query).isEmpty ? nil : 0, in: cards)
+  /// Prefer the old card when replacing a selection. For a new search, start on the first page match if one exists.
+  private func firstSearchIndex(in results: [SearchResult], near workspace: UUID? = nil) -> Int? {
+    results.firstIndex { $0.workspace == workspace } ?? results.firstIndex { $0.page != nil } ?? results.indices.first
+  }
+
+  private func selectSearchResult(_ index: Int?, in results: [SearchResult]) {
+    guard let index else { setHighlight(); return }
+    let result = results[index]
+    setHighlight(index, card: result.workspace, page: result.page)
+  }
+
+  private func queryChanged() {
+    if let searchResults { selectSearchResult(firstSearchIndex(in: searchResults), in: searchResults) }
+    else { setHighlight() }
   }
 
   /// The card before or after the one pointed at or highlighted; the first key starts on this window's workspace's
   /// card (`WorkspaceOverview.cardKey`).
   private func step(forward: Bool) {
-    let cards = shownCards()
+    if let searchResults {
+      if let index = searchIndex(in: searchResults) {
+        let next = min(max(index + (forward ? 1 : -1), 0), searchResults.count - 1)
+        selectSearchResult(next, in: searchResults)
+      } else {
+        selectSearchResult(firstSearchIndex(in: searchResults, near: highlight), in: searchResults)
+      }
+      return
+    }
+    let cards = WorkspaceOverview.workspaces(in: library).map(\.id)
     let at = (pointedCard ?? highlight).flatMap { id in cards.firstIndex(of: id) }
-    setHighlight(WorkspaceOverview.cardKey(from: at, cards: cards, current: current?.id, forward: forward), in: cards)
+    let index = WorkspaceOverview.cardKey(from: at, cards: cards, current: current?.id, forward: forward)
+    setHighlight(index ?? 0, card: index.map { cards[$0] })
   }
 
-  /// ↑ / ↓: the card before or after, as ← / → (the field's ↑ / ↓ are never its caret's). Returns its place for the
-  /// field.
+  /// ↑ / ↓: the previous or next search result, or the previous or next card while browsing.
   func moveHighlight(down: Bool) -> Int {
     movedByArrow = true
     step(forward: down)
@@ -717,10 +776,21 @@ final class WorkspaceOverviewState {
     })
   }
 
-  /// ↩: the workspace of the card pointed at, else of the highlighted one: the raised one.
+  /// ↩ opens a highlighted page when there is one. Workspace choices follow the raised card.
   func openHighlight() {
-    guard let id = pointedCard ?? highlight, shownCards().contains(id),
-          let workspace = library.workspaces.first(where: { $0.id == id }) else { return }
+    if let searchResults {
+      guard let index = searchIndex(in: searchResults) ?? firstSearchIndex(in: searchResults, near: highlight) else { return }
+      let result = searchResults[index]
+      if let page = result.page {
+        if let tab = library.tab(withID: page) { open(tab, matchesSearch: true) }
+      } else {
+        let pointed = pointedCard.flatMap { id in searchResults.contains { $0.workspace == id } ? id : nil }
+        if let workspace = library.workspaces.first(where: { $0.id == (pointed ?? result.workspace) }) { open(workspace) }
+      }
+      return
+    }
+    guard let id = pointedCard ?? highlight,
+          let workspace = WorkspaceOverview.workspaces(in: library).first(where: { $0.id == id }) else { return }
     open(workspace)
   }
 

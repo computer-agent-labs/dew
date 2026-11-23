@@ -49,6 +49,8 @@ public enum WorkspaceOverview {
     public let folderID: UUID?
     /// Shown to place a match under it (a matching subpage's page), not a match itself.
     public let isContext: Bool
+    /// This page matches the search itself, even if its workspace name also matches.
+    public let isSearchMatch: Bool
 
     public var page: BrowserTab? { if case .page(let tab) = kind { return tab } else { return nil } }
   }
@@ -65,6 +67,7 @@ public enum WorkspaceOverview {
     public var id: UUID { workspace.id }
     /// The pages its rows show, top to bottom.
     public var pages: [BrowserTab] { rows.compactMap(\.page) }
+    public var matchingPages: [BrowserTab] { rows.compactMap { $0.isSearchMatch ? $0.page : nil } }
   }
 
   /// The cards, in the sidebar's order. With a `query` (page title or address, or a workspace's name; case and accents
@@ -95,39 +98,40 @@ public enum WorkspaceOverview {
       return Card(workspace: workspace, isCurrent: isCurrent, hidesPages: true, pageCount: listed.count, rows: [])
     }
     // Its own name matches: all of it shows.
-    let filter = query.isEmpty || query.matches(workspace.displayTitle) ? nil : query
+    let filter = !query.isEmpty && !query.matches(workspace.displayTitle)
     var rows: [Row] = []
 
     for entry in FolderLayout.entries(of: workspace, excluding: { !lists($0) }) {
       switch entry {
       case .page(let family):
-        rows += pageRows(family.tabs, section: .main, folder: nil, filter: filter)
+        rows += pageRows(family.tabs, section: .main, folder: nil, query: query, filter: filter)
       case .folder(let folder, let sections):
         var inFolder: [Row] = []
         for section in sections {
-          let pages = section.families.flatMap { pageRows($0.tabs, section: .main, folder: folder, filter: filter) }
-          if let divider = section.divider, filter == nil || !pages.isEmpty {
+          let pages = section.families.flatMap { pageRows($0.tabs, section: .main, folder: folder, query: query, filter: filter) }
+          if let divider = section.divider, !filter || !pages.isEmpty {
             inFolder.append(Row(id: "divider.\(divider.id.uuidString)", kind: .divider(divider), section: .main, isSubpage: false,
-                                folderID: folder.id, isContext: false))
+                                folderID: folder.id, isContext: false, isSearchMatch: false))
           }
           inFolder += pages
         }
-        guard filter == nil || !inFolder.isEmpty else { continue }
+        guard !filter || !inFolder.isEmpty else { continue }
         let count = sections.reduce(0) { $0 + $1.families.count }
         rows.append(Row(id: "folder.\(folder.id.uuidString)", kind: .folder(folder, pages: count), section: .main, isSubpage: false,
-                        folderID: folder.id, isContext: false))
+                        folderID: folder.id, isContext: false, isSearchMatch: false))
         rows += inFolder
       }
     }
 
     let side = families(listed.filter(\.displayInSideView))
-      .flatMap { pageRows($0, section: .side, folder: nil, filter: filter) }
+      .flatMap { pageRows($0, section: .side, folder: nil, query: query, filter: filter) }
     if !side.isEmpty {
-      rows.append(Row(id: "label.side", kind: .label(.side), section: .side, isSubpage: false, folderID: nil, isContext: false))
+      rows.append(Row(id: "label.side", kind: .label(.side), section: .side, isSubpage: false, folderID: nil,
+                      isContext: false, isSearchMatch: false))
       rows += side
     }
 
-    guard filter == nil || rows.contains(where: { $0.page != nil }) else { return nil }
+    guard !filter || rows.contains(where: { $0.page != nil }) else { return nil }
     return Card(workspace: workspace, isCurrent: isCurrent, hidesPages: false, pageCount: listed.count, rows: rows)
   }
 
@@ -145,17 +149,21 @@ public enum WorkspaceOverview {
     return out
   }
 
-  /// A page and its subpages as rows. With a `filter`: the ones that match, a matching subpage's page kept over it.
-  private static func pageRows(_ family: [BrowserTab], section: TabListSection, folder: PageFolder?, filter: Query?) -> [Row] {
+  /// A page and its subpages as rows. When filtering, a matching subpage's parent stays above it for context.
+  private static func pageRows(_ family: [BrowserTab], section: TabListSection, folder: PageFolder?, query: Query, filter: Bool) -> [Row] {
     guard let root = family.first else { return [] }
-    func row(_ tab: BrowserTab, isContext: Bool = false) -> Row {
-      Row(id: tab.id.uuidString, kind: .page(tab), section: section, isSubpage: tab !== root, folderID: folder?.id, isContext: isContext)
+    func row(_ tab: BrowserTab, isSearchMatch: Bool = false) -> Row {
+      Row(id: tab.id.uuidString, kind: .page(tab), section: section, isSubpage: tab !== root, folderID: folder?.id,
+          isContext: filter && !isSearchMatch, isSearchMatch: isSearchMatch)
     }
-    guard let filter else { return family.map { row($0) } }
-    let subpages = family.dropFirst().filter { matches($0, filter) }
-    let rootMatches = matches(root, filter)
-    guard rootMatches || !subpages.isEmpty else { return [] }
-    return [row(root, isContext: !rootMatches)] + subpages.map { row($0) }
+    guard !query.isEmpty else { return family.map { row($0) } }
+    let subpages = family.dropFirst().compactMap { tab -> Row? in
+      let match = matches(tab, query)
+      return !filter || match ? row(tab, isSearchMatch: match) : nil
+    }
+    let rootMatches = matches(root, query)
+    guard !filter || rootMatches || !subpages.isEmpty else { return [] }
+    return [row(root, isSearchMatch: rootMatches)] + subpages
   }
 
   // MARK: Search
