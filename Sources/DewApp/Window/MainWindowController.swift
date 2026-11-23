@@ -148,7 +148,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     guard let window else { return }
     LaunchMarks.mark("window.show")
     LaunchMarks.beforeFirstShow(window)
-    window.makeKeyAndOrderFront(nil)
+    // Started in the background (`--no-activate`, `--background`, a test run) with another app in front: behind its
+    // windows, as `openWindow(behindEverything:)` does. `makeKeyAndOrderFront` puts an inactive app's window over them.
+    if AppActivation.suppressedAtLaunch, !NSApp.isActive { window.orderBack(nil) } else { window.makeKeyAndOrderFront(nil) }
     LaunchMarks.mark("window.shown")
     restoreFullScreen(fullScreen)
   }
