@@ -45,9 +45,11 @@ final class TwinCardShadow: NSView {
     static let levitation = Style(layers: [Layer(lightOpacity: 0.07, darkOpacity: 0.22, blur: 6, y: 3),
                                            Layer(lightOpacity: 0.04, darkOpacity: 0.14, blur: 1.5, y: 0.5)])
     /// The floating sidebar panel's (LiquidGlass.swift's `FloatingSidebarShadow`): 14 % light / 35 % dark, blur 18, 4
-    /// down; 8 % / 30 %, blur 2, 1 down.
+    /// down; 8 % / 30 %, blur 2, 1 down. Chained there too (`.shadow(…).shadow(…)`), so stacked: measured on macOS 27 at
+    /// 2x (dark captures), today's shadow on the page next to the panel is 1.21-1.33 × the twin's side
+    /// by side one, the stacked model's 1 + 0.3 × (1 − s).
     static let floatingSidebar = Style(layers: [Layer(lightOpacity: 0.14, darkOpacity: 0.35, blur: 18, y: 4),
-                                                Layer(lightOpacity: 0.08, darkOpacity: 0.3, blur: 2, y: 1)])
+                                                Layer(lightOpacity: 0.08, darkOpacity: 0.3, blur: 2, y: 1)], stacked: true)
     static let glassPanel = Style(layers: glassPanelLayers, stacked: true)
     /// The sign-in card's glass and its app picture, which the first-launch intro reveals: `glassPanel` with its layers
     /// side by side, as before (the intro's look doesn't change in a sweep). The setup's app picture is
