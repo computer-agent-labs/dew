@@ -163,7 +163,10 @@ public struct MemberCard: View {
       if let memberSince {
         MemberStamp(date: memberSince, ink: dark ? Color(red: 1, green: 180 / 255, blue: 114 / 255)
                                                 : Color(red: 233 / 255, green: 120 / 255, blue: 28 / 255),
-                    opacity: dark ? 1 : 0.88)
+                    opacity: dark ? 1 : 0.88,
+                    // In light the small label takes a deeper orange: the mandarin read about 2.3:1 on peach, this
+                    // about 3.5:1. "NOV 2026" keeps the mandarin.
+                    labelInk: dark ? nil : Color(red: 0xB5 / 255, green: 0x56 / 255, blue: 0x0C / 255))
           // 23.5 pt in: the tilted stamp's outer ring then starts on the window's and the name's left edge.
           .padding(.leading, 23.5).padding(.bottom, 22)
           .frame(width: Self.size.width, height: Self.size.height, alignment: .bottomLeading)
@@ -507,11 +510,13 @@ private struct MemberStamp: View {
   let ink: Color
   /// Ink strength: full in dark, where the small "MEMBER SINCE" read weak on carbon at 0.88.
   var opacity: Double = 0.88
+  /// The "MEMBER SINCE" line's ink, when it differs from the date's.
+  var labelInk: Color?
 
   var body: some View {
     let box = RoundedRectangle(cornerRadius: 7, style: .continuous)
     VStack(alignment: .leading, spacing: 2) {
-      Text(verbatim: "MEMBER SINCE").font(.system(size: 8.5, weight: .bold)).tracking(1.4)
+      Text(verbatim: "MEMBER SINCE").font(.system(size: 8.5, weight: .bold)).tracking(1.4).foregroundStyle(labelInk ?? ink)
       Text(verbatim: date.formatted(.dateTime.month(.abbreviated).year()).uppercased())
         .font(DewFont.display(17, weight: .bold)).tracking(0.6)
     }
