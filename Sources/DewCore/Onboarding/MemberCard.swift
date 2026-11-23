@@ -154,7 +154,7 @@ public struct MemberCard: View {
         // A sticker: a hard shadow straight under it, and stuck on askew.
         .shadow(color: .black.opacity(0.28), radius: 0, x: 0, y: 1.5)
         .rotationEffect(.degrees(-8))
-        .padding(.leading, 12).padding(.top, Self.window.maxY)
+        .padding(.leading, 12).padding(.top, Self.window.maxY - Self.stickerRise)
       if let memberSince {
         MemberStamp(date: memberSince, ink: dark ? Color(red: 1, green: 180 / 255, blue: 114 / 255)
                                                 : Color(red: 233 / 255, green: 120 / 255, blue: 28 / 255))
@@ -259,6 +259,8 @@ extension MemberCard {
   /// The mascot's square in the window: 0.88 of its height, centred 6 pt to the right and sitting 6 pt into its bottom
   /// edge, so its feet are cut by the window as if standing behind its sill.
   static let mascotSide = (window.height * 0.88).rounded()
+  /// How far the pet-name sticker's top sits above the window's bottom edge: it straddles the edge.
+  static let stickerRise: CGFloat = 20
   static let nameSize: CGFloat = 42
   static let nameWidth: CGFloat = 220
 
@@ -320,7 +322,7 @@ public struct MemberWindowSample: View {
         .fixedSize()
         .shadow(color: .black.opacity(0.28), radius: 0, x: 0, y: 1.5)
         .rotationEffect(.degrees(-8))
-        .padding(.leading, 12 - MemberCard.window.minX).padding(.top, MemberCard.window.height)
+        .padding(.leading, 12 - MemberCard.window.minX).padding(.top, MemberCard.window.height - MemberCard.stickerRise)
     }
     .frame(width: MemberCard.window.width, height: MemberCard.window.height + 24, alignment: .topLeading)
   }
