@@ -3,7 +3,7 @@ import Foundation
 /// A browser Dew can import from. Declaration order is the grid order:
 /// the browsers people switch from most first, then the other Chromium ones.
 public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable, Hashable {
-  case safari, chrome, arc, dia, brave, firefox, zen, edge, comet, atlas, orion, opera, vivaldi, helium, aside, sidekick
+  case safari, chrome, arc, dia, brave, firefox, zen, edge, comet, atlas, orion, opera, vivaldi, helium, aside, ardia, sidekick
 
   /// How the data is stored: Chromium's profile folders, Firefox's (Zen is a Firefox), Safari's or Orion's (WebKit).
   public enum Family: Sendable { case safari, chromium, firefox, orion }
@@ -27,6 +27,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .vivaldi: return "Vivaldi"
     case .helium: return "Helium"
     case .aside: return "Aside"
+    case .ardia: return "Ardia"
     case .sidekick: return "Sidekick"
     }
   }
@@ -67,6 +68,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .vivaldi: return "v.circle.fill"
     case .helium: return "asterisk"
     case .aside: return "circle.circle"
+    case .ardia: return "sun.horizon.fill"
     case .edge: return "e.circle.fill"
     case .firefox: return "f.circle.fill"
     }
@@ -90,6 +92,8 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .vivaldi: return ["com.vivaldi.Vivaldi"]
     case .helium: return ["net.imput.helium"]
     case .aside: return ["at.studio.AsideBrowser"]
+    // Its nightly is a Sparkle channel of the same app, not an app of its own.
+    case .ardia: return ["com.ardia.browser"]
     case .edge: return ["com.microsoft.edgemac", "com.microsoft.edgemac.Beta", "com.microsoft.edgemac.Dev"]
     }
   }
@@ -117,6 +121,9 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .vivaldi: return "Library/Application Support/Vivaldi"
     case .helium: return "Library/Application Support/net.imput.helium"
     case .aside: return "Library/Application Support/Aside"
+    // Ardia's app keeps its own files (its tabs and sidebar in `session.json`, `ArdiaSessionParser`) in a folder named
+    // after its bundle id, the engine's profiles in `Chromium` inside it (`Default`, `Profile <id>`).
+    case .ardia: return "Library/Application Support/com.ardia.browser/Chromium"
     case .edge: return "Library/Application Support/Microsoft Edge"
     }
   }
@@ -148,8 +155,9 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     }
   }
 
-  /// Arc and Zen: spaces become workspaces one to one (pinned → locked pages, favorites / essentials → applets).
-  public var importsSpaces: Bool { self == .arc || self == .zen }
+  /// Arc, Zen and Ardia: spaces (Ardia's profiles) become workspaces one to one (pinned → locked pages, favorites /
+  /// essentials / Top Apps → applets).
+  public var importsSpaces: Bool { self == .arc || self == .zen || self == .ardia }
 
   /// macOS 27 keeps these browsers' data folders from other apps (sandboxd's default rules; Arc, Zen and the other
   /// Chromiums aren't on the list). Every read is turned down, listing the folder itself included. On 27.0.1 that showed
@@ -238,8 +246,9 @@ public enum ImportDataType: String, CaseIterable, Sendable, Hashable, Codable {
     }
   }
 
-  /// The title for `browser`'s data ("Spaces & pinned tabs" for Arc and Zen).
+  /// The title for `browser`'s data ("Spaces, pinned tabs & favorites" for Arc and Zen, in Ardia's words for Ardia).
   public func title(for browser: ImportBrowser) -> String {
+    if self == .session, browser == .ardia { return "Profiles, pinned tabs & top apps" }
     if self == .session, browser.importsSpaces { return "Spaces, pinned tabs & favorites" }
     return title
   }

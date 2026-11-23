@@ -31,11 +31,12 @@ public struct BrowserImportLocator: Sendable {
   /// Lists the browser's folder: for a browser macOS 27 protects (`ImportBrowser.dataFolderIsProtected`) that is what
   /// brings up its "access data from …" prompt, so call it off the main actor, once the user chose to import.
   public func profiles(for browser: ImportBrowser) -> [ImportProfile] {
-    let profiles: [ImportProfile]
+    var profiles: [ImportProfile]
     switch browser.family {
     case .safari: profiles = safariProfiles()
     case .chromium:
       profiles = chromiumProfiles(root: dataDirectory(for: browser)).filter { browser != .atlas || !Self.isEmptyAtlasShell($0) }
+      if browser == .ardia { profiles = ardiaNamed(profiles) }
     case .firefox: profiles = firefoxProfiles(root: dataDirectory(for: browser))
     case .orion: profiles = orionProfiles(root: dataDirectory(for: .orion))
     }
@@ -71,6 +72,17 @@ public struct BrowserImportLocator: Sendable {
     guard profile.directory.lastPathComponent == "Default", !fm.fileExists(atPath: profile.directory.appendingPathComponent("History").path)
     else { return false }
     return ChromeSessionParser.latestSessionFile(profile: profile.directory) == nil
+  }
+
+  /// Ardia's own names for its profiles ("Personal"), from its session: Chromium's `Local State` only has "Your Ardia".
+  private func ardiaNamed(_ profiles: [ImportProfile]) -> [ImportProfile] {
+    guard let data = try? Data(contentsOf: ardiaSessionFile) else { return profiles }
+    let names = ArdiaSessionParser.profileNames(from: data)
+    return profiles.map { profile in
+      var named = profile
+      named.name = names[profile.directory.lastPathComponent] ?? profile.name
+      return named
+    }
   }
 
   /// The default flagged, and listed first (the rest keep their order).
@@ -232,6 +244,11 @@ public struct BrowserImportLocator: Sendable {
 
   public var arcSidebarFile: URL {
     homeDirectory.appendingPathComponent("Library/Application Support/Arc/StorableSidebar.json")
+  }
+
+  /// Ardia's own session (its tabs, sidebar and profiles), in the app's folder beside its engine's `Chromium`.
+  public var ardiaSessionFile: URL {
+    dataDirectory(for: .ardia).deletingLastPathComponent().appendingPathComponent("session.json")
   }
 
   /// Safari's sandbox container (cookies and open tabs live under `Data/Library`).

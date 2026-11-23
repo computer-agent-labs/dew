@@ -14,9 +14,10 @@ enum SetupSnapshots {
 
   /// A setup on a throwaway state folder, the app's importer reading `SetupFixtureHome` (Arc and Chrome, with a scripted
   /// Keychain), nothing of the Mac touched.
-  static func makeSystem(app: AppState) -> OnboardingSystem? {
+  static func makeSystem(app: AppState, ardia: Bool = false) -> OnboardingSystem? {
     guard let commands = app.commandSystem, let importer = (NSApp.delegate as? AppDelegate)?.importer else { return nil }
     if restore == nil, let home = try? SetupFixtureHome.make() {
+      if ardia { try? SetupFixtureHome.addArdia(to: home) }
       let locator = importer.locator, keys = importer.keyProvider
       importer.locator = BrowserImportLocator(homeDirectory: home)
       importer.keyProvider = E2EScriptedKeychain(answers: Array(repeating: FixtureChromeHome.safeStoragePassword, count: 8))
@@ -95,6 +96,18 @@ enum SetupSnapshots {
       // Every member-card mascot as the app draws it, with its words, light and dark.
       for dark in [false, true] { MascotSheet.write(dark: dark) }
       #endif
+    }
+  }
+
+  /// Ardia picked (`setupardia`): what it brings and what comes over, from `SetupFixtureHome.addArdia`.
+  static func runArdia(app: AppState, window: NSWindow) async {
+    await withMagic(app) {
+      guard let system = makeSystem(app: app, ardia: true) else { return }
+      app.onboarding = system
+      await pick(.ardia, in: system)
+      await shot("S2-import-ardia", window)
+      await system.showWhatComesOver()
+      await shot("S2b-import-what-ardia", window)
     }
   }
 

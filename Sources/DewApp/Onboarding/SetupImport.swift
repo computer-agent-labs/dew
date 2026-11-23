@@ -65,11 +65,13 @@ enum SetupImport {
       if browser.importsSpaces {
         let sidebar = flow.scan?.spaces
         let tabs = sidebar?.workspaces.flatMap(\.tabs) ?? []
-        let favorites = browser == .zen ? "Essentials" : "Favorites"
+        // The browser's own words (Ardia's profiles and Top Apps), with what they land as in Dew.
+        let favorites = browser == .zen ? "Essentials" : browser == .ardia ? "Top Apps" : "Favorites"
+        let spaces = browser == .ardia ? "Profiles" : "Spaces"
         rows += [
           SetupImportRow(id: "favorites", types: [.session], symbol: "star.fill", title: favorites, landsAs: "Applets",
                          count: landed(summary?.applets ?? 0, .session) ?? sidebar.map { format($0.applets.count) }, target: .applets),
-          SetupImportRow(id: "spaces", types: [.session], symbol: "square.stack.3d.up.fill", title: "Spaces", landsAs: "Workspaces",
+          SetupImportRow(id: "spaces", types: [.session], symbol: "square.stack.3d.up.fill", title: spaces, landsAs: "Workspaces",
                          count: landed(summary?.workspaces ?? 0, .session) ?? sidebar.map { format($0.workspaces.count) }, target: .workspaces),
           SetupImportRow(id: "pinned", types: [.session], symbol: "lock.fill", title: "Pinned tabs", landsAs: "Locked pages",
                          count: landed(summary?.lockedPages ?? 0, .session) ?? sidebar.map { _ in format(tabs.filter(\.locked).count) },

@@ -257,6 +257,93 @@ struct BrowserImportFixtureHome {
     }
   }
 
+  // MARK: Ardia
+
+  /// An Ardia: its engine's Chrome-format profiles (`Default`, `Profile 1`) and its own `session.json` (version 11, as
+  /// Ardia 0.2.48 wrote it on a test Mac) with four profiles. Personal (`default`) has Top Apps tiles (two in a tile
+  /// folder), a pinned row with a custom name and a pinned address, a pinned group with a group in it, open tabs, a named
+  /// and an unnamed open group, a split view and a blank new tab. Work (`1`) has its own data. Side project shares
+  /// Personal's data and Top Apps (Ardia mirrored the tiles into it, `pinKey` naming each original). Travel shares the data
+  /// and has no window: its pins are parked.
+  func makeArdia() throws {
+    let app = "Library/Application Support/com.ardia.browser"
+    try makeChrome(root: "\(app)/Chromium")
+    // Ardia's engine names every profile itself ("Your Ardia"); Ardia's own names are in its session.
+    try writeJSON(["profile": ["info_cache": ["Default": ["name": "Your Ardia"], "Profile 1": ["name": "Your Ardia 2"]]]],
+                  to: "\(app)/Chromium/Local State")
+    let window = "w-1"
+    var tabs: [[String: Any]] = []
+    func tab(_ id: String, _ profile: String, _ url: String, _ title: String, pin: [String: Any]? = nil, custom: String? = nil,
+             pinnedURL: String? = nil, pinKey: String? = nil) -> String {
+      var tab: [String: Any] = ["id": id, "windowId": window, "profileId": profile, "url": url, "title": title, "favicon": NSNull(),
+                                "pin": pin ?? NSNull(), "muted": false, "zoom": 1, "customTitle": custom ?? NSNull(), "customIcon": NSNull(),
+                                "pinnedUrl": pinnedURL ?? NSNull(), "page": ["kind": "asleep"], "openerId": NSNull(),
+                                "createdAt": 1_795_460_552_647, "lastActiveAt": 1_795_460_552_647]
+      if let pinKey { tab["pinKey"] = pinKey }
+      tabs.append(tab)
+      return id
+    }
+    let tile: [String: Any] = ["as": "tile"], row: [String: Any] = ["as": "row"]
+    let mail: [String: Any] = ["as": "tile", "folder": ["id": "tf-1", "name": "Mail"]]
+    let order = [
+      tab("p-tile1", "default", "https://github.com/", "GitHub", pin: tile),
+      tab("p-tile2", "default", "https://mail.example.com/", "Mail", pin: mail, pinnedURL: "https://mail.example.com/"),
+      tab("p-tile3", "default", "https://calendar.example.com/", "Calendar", pin: mail),
+      tab("w-tile1", "1", "https://linear.example.com/", "Linear", pin: tile),
+      tab("s-tile1", "side", "https://github.com/", "GitHub", pin: tile, pinKey: "p-tile1"),
+      tab("s-tile2", "side", "https://mail.example.com/", "Mail", pin: mail, pinKey: "p-tile2"),
+      tab("p-row1", "default", "https://news.example.com/item?id=1", "HN thread", pin: row, custom: "Hacker News",
+          pinnedURL: "https://news.example.com/"),
+      tab("p-doc1", "default", "https://docs.example.com/swift", "Swift docs", pin: row),
+      tab("p-doc2", "default", "https://swift.example.com/", "Swift.org", pin: row),
+      tab("p-spec1", "default", "https://spec.example.com/html", "HTML spec", pin: row),
+      tab("w-row1", "1", "https://figma.example.com/", "Figma", pin: row),
+      tab("s-row1", "side", "https://video.example.com/", "Videos", pin: row),
+      tab("p-open1", "default", "https://wiki.example.com/Dew", "Dew"),
+      tab("p-open2", "default", "https://example.com/", "Example Domain"),
+      tab("p-res1", "default", "https://iana.example.com/", "IANA"),
+      tab("p-res2", "default", "https://ietf.example.com/", "IETF"),
+      tab("p-split1", "default", "https://left.example.com/", "Left"),
+      tab("p-split2", "default", "https://right.example.com/", "Right"),
+      tab("p-blank", "default", "", ""),
+      tab("w-open1", "1", "https://notion.example.com/", "Notion"),
+      tab("s-open1", "side", "https://encyclopedia.example.com/", "Encyclopedia"),
+    ]
+    func group(_ id: String, _ profile: String, _ name: String, _ ids: [String], pinned: Bool, parent: String? = nil) -> [String: Any] {
+      var group: [String: Any] = ["id": id, "windowId": window, "profileId": profile, "name": name, "icon": NSNull(), "color": "blue",
+                                  "collapsed": false, "pinned": pinned, "tabIds": ids, "createdAt": 1_795_460_552_647]
+      if let parent { group["parentId"] = parent }
+      return group
+    }
+    try writeJSON([
+      "version": 11,
+      "profiles": [
+        "default": ["id": "default", "name": "Personal", "color": "plum", "icon": "🏠", "createdAt": 0, "shareTopApps": true],
+        "1": ["id": "1", "name": "Work", "color": "blue", "icon": "💼", "createdAt": 1],
+        "side": ["id": "side", "name": "Side project", "color": "green", "icon": "🌱", "createdAt": 2, "dataId": "default", "shareTopApps": true],
+        "travel": ["id": "travel", "name": "Travel", "color": "orange", "icon": "not-a-symbol", "createdAt": 3, "dataId": "default"],
+        "incognito-1@default": ["id": "incognito-1@default", "name": "Private", "color": "plum", "icon": NSNull(), "createdAt": 4],
+      ],
+      "profileOrder": ["default", "1", "side", "travel"],
+      "windows": [["id": window, "profileId": "default", "tabIds": order, "activeTabIds": ["default": "p-open1"], "frame": NSNull(),
+                   "createdAt": 1, "incognito": false, "sidebarOpen": true]],
+      "windowOrder": [window],
+      "tabs": tabs,
+      "groups": [group("g-docs", "default", "Docs", ["p-doc1", "p-doc2", "p-spec1"], pinned: true),
+                 group("g-specs", "default", "Specs", ["p-spec1"], pinned: true, parent: "g-docs"),
+                 group("g-res", "default", "Research", ["p-res1", "p-res2"], pinned: false),
+                 group("g-unnamed", "default", "", ["p-open2"], pinned: false)],
+      "splits": [["id": "s-1", "windowId": window, "orientation": "horizontal",
+                  "slots": [["size": 0.5, "tabId": "p-split1"], ["size": 0.5, "tabId": "p-split2"]]]],
+      "parkedPins": ["travel": [
+        "tabs": [["id": "t-row", "url": "https://maps.example.com/", "title": "Maps", "pin": row, "profileId": "travel", "groupId": NSNull()],
+                 ["id": "t-trip", "url": "https://trip.example.com/", "title": "Trip", "pin": row, "profileId": "travel", "groupId": "g-trips"],
+                 ["id": "t-tile", "url": "https://weather.example.com/", "title": "Weather", "pin": tile, "profileId": "travel", "groupId": NSNull()]],
+        "groups": [["id": "g-trips", "name": "Trips", "icon": NSNull(), "color": "red", "collapsed": false]],
+      ]],
+    ] as [String: Any], to: "\(app)/session.json")
+  }
+
   // MARK: Zen
 
   /// A Zen profile: `zen-sessions.jsonlz4` with two spaces (an emoji and one of Zen's own icons), two essentials, pinned

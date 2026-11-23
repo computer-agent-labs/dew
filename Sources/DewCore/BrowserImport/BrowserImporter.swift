@@ -174,6 +174,13 @@ public struct BrowserImporter: Sendable {
           }
           payload.session = sidebar.workspaces
           payload.applets = sidebar.applets
+        } else if browser == .ardia {
+          let data = try ImportFileAccess.readData(locator.ardiaSessionFile)
+          guard let sidebar = ArdiaSessionParser.sidebar(from: data, profileDirectoryName: profile.directory.lastPathComponent) else {
+            throw BrowserImportError.unreadable("Unrecognized Ardia session file")
+          }
+          payload.session = sidebar.workspaces
+          payload.applets = sidebar.applets
         } else {
           guard let file = ChromeSessionParser.latestSessionFile(profile: profile.directory) else {
             throw BrowserImportError.notFound(profile.directory.appendingPathComponent("Sessions").path)
@@ -294,6 +301,7 @@ public struct BrowserImporter: Sendable {
     case (.chromium, .passwords): return ((try? ChromiumImportReader.passwordCount(profile: profile.directory)) ?? 0) > 0
     // Extensions from folders by their settings entries only: their folders are opened by the import, not the list.
     case (.chromium, .extensions): return ((try? ChromiumImportReader.extensionCount(profile: profile.directory)) ?? 0) > 0
+    case (.chromium, .session) where browser == .ardia: return fm.fileExists(atPath: locator.ardiaSessionFile.path)
     case (.chromium, .session): return ChromeSessionParser.latestSessionFile(profile: profile.directory) != nil
     case (.firefox, .history), (.firefox, .bookmarks): return exists("places.sqlite")
     case (.firefox, .cookies): return exists("cookies.sqlite")
@@ -323,6 +331,11 @@ public struct BrowserImporter: Sendable {
     case (.chromium, .session) where browser == .arc:
       guard let sidebar = ArcSidebarParser.sidebar(from: try ImportFileAccess.readData(locator.arcSidebarFile),
                                                   profileDirectoryName: directory.lastPathComponent) else { return nil }
+      scan.spaces = sidebar
+      return sidebar.workspaces.reduce(sidebar.applets.count) { $0 + $1.tabs.count }
+    case (.chromium, .session) where browser == .ardia:
+      guard let sidebar = ArdiaSessionParser.sidebar(from: try ImportFileAccess.readData(locator.ardiaSessionFile),
+                                                     profileDirectoryName: directory.lastPathComponent) else { return nil }
       scan.spaces = sidebar
       return sidebar.workspaces.reduce(sidebar.applets.count) { $0 + $1.tabs.count }
     case (.chromium, .session):
@@ -379,13 +392,19 @@ public struct BrowserImportScan: Sendable, Equatable {
     self.profiles = profiles
   }
 
-  /// Arc "3 spaces · 48 pinned · 6 favorites"; Chrome "2 profiles · passwords · history".
+  /// Arc "3 spaces · 48 pinned · 6 favorites"; Ardia, in its words, "2 profiles · 5 pinned · 4 top apps"; Chrome
+  /// "2 profiles · passwords · history".
   public var summary: String {
     if let spaces, browser.importsSpaces {
       let pinned = spaces.workspaces.reduce(0) { $0 + $1.tabs.filter(\.locked).count }
       func count(_ n: Int, _ singular: String, _ plural: String) -> String { "\(n) \(n == 1 ? singular : plural)" }
-      return [count(spaces.workspaces.count, "space", "spaces"), "\(pinned) pinned",
-              count(spaces.applets.count, browser == .zen ? "essential" : "favorite", browser == .zen ? "essentials" : "favorites")]
+      let applets: (String, String) = switch browser {
+      case .zen: ("essential", "essentials")
+      case .ardia: ("top app", "top apps")
+      default: ("favorite", "favorites")
+      }
+      return [browser == .ardia ? count(spaces.workspaces.count, "profile", "profiles") : count(spaces.workspaces.count, "space", "spaces"),
+              "\(pinned) pinned", count(spaces.applets.count, applets.0, applets.1)]
         .joined(separator: " · ")
     }
     var parts: [String] = []

@@ -179,7 +179,7 @@ extension Commands {
     ]
   }
 
-  static let migrationBrowsers = "Safari Chrome Brave Arc Firefox Opera Sidekick Vivaldi Edge"
+  static let migrationBrowsers = "Safari Chrome Brave Arc Firefox Opera Sidekick Vivaldi Edge Ardia"
 
   static var migration: [CommandDefinition] {
     func importCommand(_ id: CommandID, _ title: String, icon: String, keywords: String, modal: Modal, subtitle: String? = nil) -> CommandDefinition {

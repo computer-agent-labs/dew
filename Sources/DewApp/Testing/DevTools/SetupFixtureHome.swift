@@ -87,4 +87,46 @@ enum SetupFixtureHome {
     ]]]).write(to: support.appendingPathComponent("Arc/StorableSidebar.json"))
     return home
   }
+
+  /// An Ardia in `home` (`setupardia`): Chrome's profile as its engine's `Default`, and its own `session.json` (as
+  /// Ardia 0.2.48 writes it) with two profiles on that data. Personal 🌿: four Top Apps, Figma, Linear and Notion pinned,
+  /// a pinned Reading group, two open tabs. Work 💼 (sharing Personal's data and Top Apps): Linear pinned, a split view.
+  static func addArdia(to home: URL) throws {
+    let fm = FileManager.default
+    let support = home.appendingPathComponent("Library/Application Support")
+    let app = support.appendingPathComponent("com.ardia.browser")
+    try fm.createDirectory(at: app.appendingPathComponent("Chromium"), withIntermediateDirectories: true)
+    try fm.copyItem(at: support.appendingPathComponent("Google/Chrome/Default"), to: app.appendingPathComponent("Chromium/Default"))
+    try JSONSerialization.data(withJSONObject: ["profile": ["info_cache": ["Default": ["name": "Your Ardia"]]]])
+      .write(to: app.appendingPathComponent("Chromium/Local State"))
+    var tabs: [[String: Any]] = []
+    func tab(_ id: String, _ profile: String, _ url: String, _ title: String, _ pin: String? = nil, key: String? = nil) -> String {
+      var tab: [String: Any] = ["id": id, "windowId": "w", "profileId": profile, "url": url, "title": title,
+                                "pin": pin.map { ["as": $0] } ?? NSNull(), "page": ["kind": "asleep"]]
+      if let key { tab["pinKey"] = key }
+      tabs.append(tab)
+      return id
+    }
+    let order = [
+      tab("mail", "default", "https://mail.google.com/", "Gmail", "tile"), tab("cal", "default", "https://calendar.google.com/", "Google Calendar", "tile"),
+      tab("wa", "default", "https://web.whatsapp.com/", "WhatsApp", "tile"), tab("spot", "default", "https://open.spotify.com/", "Spotify", "tile"),
+      tab("w-mail", "work", "https://mail.google.com/", "Gmail", "tile", key: "mail"),
+      tab("figma", "default", "https://www.figma.com/files", "Figma – Launch site", "row"), tab("linear", "default", "https://linear.app/", "Linear", "row"),
+      tab("notion", "default", "https://www.notion.so/", "Notion – Home", "row"),
+      tab("verge", "default", "https://www.theverge.com/", "The Verge", "row"), tab("nyt", "default", "https://cooking.nytimes.com/", "NYT Cooking", "row"),
+      tab("w-linear", "work", "https://linear.app/team", "Linear – Team", "row"),
+      tab("airbnb", "default", "https://www.airbnb.com/lisbon", "Lisbon · Stays · Airbnb"), tab("insta", "default", "https://www.instagram.com/", "Instagram"),
+      tab("doc", "work", "https://docs.google.com/document/", "Launch plan"), tab("sheet", "work", "https://docs.google.com/spreadsheets/", "Launch numbers"),
+    ]
+    try JSONSerialization.data(withJSONObject: [
+      "version": 11,
+      "profiles": ["default": ["id": "default", "name": "Personal", "icon": "🌿", "shareTopApps": true],
+                   "work": ["id": "work", "name": "Work", "icon": "💼", "dataId": "default", "shareTopApps": true]],
+      "profileOrder": ["default", "work"],
+      "windows": [["id": "w", "profileId": "default", "tabIds": order, "activeTabIds": ["default": "airbnb"]]],
+      "tabs": tabs,
+      "groups": [["id": "g", "windowId": "w", "profileId": "default", "name": "Reading", "pinned": true, "tabIds": ["verge", "nyt"]]],
+      "splits": [["id": "s", "windowId": "w", "orientation": "horizontal", "slots": [["size": 0.5, "tabId": "doc"], ["size": 0.5, "tabId": "sheet"]]]],
+    ] as [String: Any]).write(to: app.appendingPathComponent("session.json"))
+  }
 }
