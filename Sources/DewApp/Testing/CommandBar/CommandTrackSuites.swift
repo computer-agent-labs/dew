@@ -1217,6 +1217,33 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.capture(w, "import-favorites-workspace")
         }
 
+        // The browser's site icons came with the pages (`ImportedPageIcons`): by page (Mail, the open tab), else by site
+        // (Tracker), shown from Dew's icon store before any visit. Captured in light and dark first, so a build without
+        // them gives the "before" pictures.
+        try await ctx.step("imported pages show their site icons") {
+          let favorites = try ctx.unwrap(app.library.workspacesArray.first { $0.title == "Favorites" }, "Favorites workspace")
+          let window = try ctx.unwrap(app.library.workspacesArray.first { $0.title == "Chrome window 1" }, "window workspace")
+          let pages = favorites.tabs + window.tabs
+          @MainActor func shown(_ tab: BrowserTab) -> NSImage? {
+            FaviconLoader.shared.rowImage(engineImage: nil, faviconURL: tab.faviconURL, pageURL: tab.url, isPrivate: false)
+          }
+          let before = NSApp.appearance
+          for dark in [false, true] {
+            NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            await ctx.sleep(0.8)
+            ctx.capture(w, "import-icons-\(dark ? "dark" : "light")")
+          }
+          NSApp.appearance = before
+          for (page, icon) in FixtureChromeHome.pageIcons {
+            let tab = try ctx.unwrap(pages.first { $0.url?.absoluteString == page }, "imported page \(page)")
+            ctx.expectEqual(tab.faviconURL?.absoluteString, icon, "\(page): the browser's icon")
+            try await ctx.waitUntil("\(page): its icon shows from Dew's store", timeout: 5) {
+              shown(tab) != nil && FaviconLoader.shared.diskCache?.load(URL(string: icon)!) != nil
+            }
+          }
+          ctx.expect(pages.first { $0.url?.host == "open-tab-2.example.com" }?.faviconURL == nil, "no icon in the browser: none set")
+        }
+
         // Bookmarks onto Shelves: the bar's loose pages a "Bar" shelf, its folder a shelf,
         // the other bookmarks an "Other" shelf; no tags.
         try await ctx.step("bookmarks on Shelves") {

@@ -61,6 +61,26 @@ enum FixtureChromeHome {
     }
     try Data(snss).write(to: profile.appendingPathComponent("Sessions/Session_13400000000000000"))
 
+    // Favicons: Mail and the first open tab have icons of their own, Tracker only its site's (another of its pages).
+    try writeSQLite(profile.appendingPathComponent("Favicons"), """
+      CREATE TABLE favicons(id INTEGER PRIMARY KEY, url LONGVARCHAR NOT NULL, icon_type INTEGER DEFAULT 1);
+      CREATE TABLE favicon_bitmaps(id INTEGER PRIMARY KEY, icon_id INTEGER NOT NULL, last_updated INTEGER DEFAULT 0,
+        image_data BLOB, width INTEGER DEFAULT 0, height INTEGER DEFAULT 0, last_requested INTEGER DEFAULT 0);
+      CREATE TABLE icon_mapping(id INTEGER PRIMARY KEY, page_url LONGVARCHAR NOT NULL, icon_id INTEGER);
+      """)
+    let favicons = try DatabaseQueue(path: profile.appendingPathComponent("Favicons").path)
+    try favicons.write { db in
+      for (id, page, icon, color, letter) in [(1, "https://mail.example.com/", "https://mail.example.com/mail.png", NSColor.systemBlue, "M"),
+                                              (2, "https://tracker.example.com/board/7", "https://tracker.example.com/t.png", NSColor.systemGreen, "T"),
+                                              (3, "https://open-tab-1.example.com/", "https://open-tab-1.example.com/1.png", NSColor.systemPink, "1")] {
+        try db.execute(sql: "INSERT INTO favicons(id, url, icon_type) VALUES (?, ?, 1)", arguments: [id, icon])
+        try db.execute(sql: "INSERT INTO icon_mapping(page_url, icon_id) VALUES (?, ?)", arguments: [page, id])
+        try db.execute(sql: "INSERT INTO favicon_bitmaps(icon_id, image_data, width, height) VALUES (?, ?, 32, 32)",
+                       arguments: [id, iconPNG(color, letter)])
+      }
+    }
+    try favicons.close()
+
     // Extension
     let ext = profile.appendingPathComponent("Extensions/aaaabbbbccccddddeeeeffffgggghhhh/1.0_0")
     try fm.createDirectory(at: ext, withIntermediateDirectories: true)
@@ -148,6 +168,26 @@ enum FixtureChromeHome {
 
   /// A plain SQLite file with `sql` run in it, through GRDB (the app's SQLite, SQLCipher's build: nothing in Dew links
   /// the system's, so the two never run side by side).
+  /// The site icons the fixture's `Favicons` holds, by page.
+  static let pageIcons = ["https://mail.example.com/": "https://mail.example.com/mail.png",
+                          "https://tracker.example.com/": "https://tracker.example.com/t.png",
+                          "https://open-tab-1.example.com/": "https://open-tab-1.example.com/1.png"]
+
+  /// A 32-pixel rounded square of `color` with `letter`, as PNG: an icon no site serves, so the one shown is the import's.
+  static func iconPNG(_ color: NSColor, _ letter: String) -> Data {
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 4,
+                               hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    color.setFill()
+    NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: 32, height: 32), xRadius: 7, yRadius: 7).fill()
+    let text = NSAttributedString(string: letter, attributes: [.font: NSFont.systemFont(ofSize: 20, weight: .bold), .foregroundColor: NSColor.white])
+    let size = text.size()
+    text.draw(at: NSPoint(x: (32 - size.width) / 2, y: (32 - size.height) / 2))
+    NSGraphicsContext.restoreGraphicsState()
+    return rep.representation(using: .png, properties: [:]) ?? Data()
+  }
+
   static func writeSQLite(_ url: URL, _ sql: String) throws {
     let queue = try DatabaseQueue(path: url.path)
     try queue.writeWithoutTransaction { db in try db.execute(sql: sql) }
