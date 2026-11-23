@@ -106,7 +106,7 @@ private struct ToastCardView: View {
           if toast.glassKeys {
             HStack(spacing: 3) {
               ForEach(Array(toast.keys.enumerated()), id: \.offset) { _, key in
-                HintGlassKey(key: key, height: 18, tint: palette.accent, more: contrast == .increased)
+                HintGlassKey(key: key, height: 18, more: contrast == .increased)
               }
             }
             .accessibilityElement(children: .ignore)

@@ -27,7 +27,7 @@ import Foundation
 //   -hintGlyph disc|none|finale|bare   the glyph's disc at the top right / none / on the last card only / the glyph
 //                                      with no disc
 //   -hintSubtitle accent|grey|none     the tour's small line in the step's colour / the setup's grey / none
-//   -hintKeycap glass|solid|tint|neutral  key caps of tinted glass / filled with the card's colour / a 15 % tint / neutral
+//   -hintKeycap glass|solid|tint|neutral  key caps of Lazy Search's glass / filled with the card's colour / a 15 % tint / neutral
 //   -hintStepColour steps|accent       a colour per step / the accent on every step
 //   -hintDots top|footer               the step dots over the title / at the last row's left
 //   -hintDotStyle now|two|small|neutral|count  done dots darker than the ones to come / one tone for both / that,
@@ -81,7 +81,8 @@ enum HintLook {
   static let route: Route = argument("-hintRoute").flatMap(Route.init) ?? .corners
   static let glyph: Glyph = argument("-hintGlyph").flatMap(Glyph.init) ?? Glyph.none
   static let subtitle: Subtitle = argument("-hintSubtitle").flatMap(Subtitle.init) ?? Subtitle.none
-  /// Lazy Search's glass keys, tinted with the accent. Before: neutral, solid (2026-11-11).
+  /// Lazy Search's glass keys, clear as Lazy Search's are at rest. Before: neutral, solid
+  /// (2026-11-11), accent-tinted glass (2026-11-22).
   static let keycap: Keycap = argument("-hintKeycap").flatMap(Keycap.init) ?? .glass
   static let stepColour: StepColour = argument("-hintStepColour").flatMap(StepColour.init) ?? .accent
   static let dots: Dots = argument("-hintDots").flatMap(Dots.init) ?? .top

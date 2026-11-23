@@ -54,7 +54,7 @@ public struct Toast: Identifiable, Sendable {
   /// Key caps under the title, after `keysLabel`: a nudge naming its key ("Hit ⌥ N", "Hold fn").
   public var keys: [String]
   public var keysLabel: String?
-  /// The keys as a tip's are: Lazy Search's glass, tinted with the accent (`HintGlassKey`), not the toasts' solid caps.
+  /// The keys as a tip's are: Lazy Search's clear glass (`HintGlassKey`), not the toasts' solid caps.
   public var glassKeys: Bool
   /// The person took it away themselves (its ✕, or "Clear all"): a compact hint counts that as "Got it!". Not called when
   /// the app removes it (`ToastCenter.dismiss`).

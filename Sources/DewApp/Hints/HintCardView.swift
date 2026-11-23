@@ -576,7 +576,7 @@ struct HintKeyCap: View {
     let colour = colour ?? palette.accent
     switch HintLook.keycap {
     case .glass:
-      HintGlassKey(key: key, height: size, tint: colour, more: contrast == .increased)
+      HintGlassKey(key: key, height: size, more: contrast == .increased)
     case .solid:
       DewKeyCap(key: key, size: size, fill: colour)
     case .tint:
@@ -591,15 +591,14 @@ struct HintKeyCap: View {
 }
 
 /// A key of Lazy Search's glass (`BarKeycap`: lit from above, embossed as the selected page row, its side showing under
-/// it), tinted with the card's colour. The same room round the glyph on all four sides, measured on what shows of it (a
-/// letter's cap height, not its line), so it's square for a letter; and its face is centred on the line, so a line
-/// through the middle of the words runs through the middle of the key. The side is drawn under the face and takes no
-/// room, so it never moves the face off that line.
+/// it), clear like Lazy Search's at rest: no tint. The same room round the glyph on all four sides, measured on what
+/// shows of it (a letter's cap height, not its line), so it's square for a letter; and its face is centred on the line,
+/// so a line through the middle of the words runs through the middle of the key. The side is drawn under the face and
+/// takes no room, so it never moves the face off that line.
 struct HintGlassKey: View {
   let key: String
   /// The face's height.
   let height: CGFloat
-  let tint: Color
   var more = false
   @Environment(\.colorScheme) private var colorScheme
 
@@ -622,14 +621,13 @@ struct HintGlassKey: View {
         Text(text).font(.system(size: glyph, weight: .semibold, design: .rounded)).fixedSize()
       }
     }
-    .foregroundStyle(Color.primary.opacity(more ? 1 : 0.88))
+    .foregroundStyle(Color.primary.opacity(more ? 1 : 0.85))
     .frame(height: shown)
     .padding(room)
     .frame(minWidth: shown + room * 2)
     .background {
       face.fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.17 : 0.95), Color.white.opacity(dark ? 0.06 : 0.55)],
                                startPoint: .top, endPoint: .bottom))
-        .overlay { face.fill(tint.opacity(dark ? 0.55 : 0.45)) }
         .overlay { face.strokeBorder(Color.primary.opacity(more ? 0.4 : dark ? 0.1 : 0.08), lineWidth: more ? 1 : 0.5) }
         .embossed(cornerRadius: radius)
         .background {
