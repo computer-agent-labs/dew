@@ -316,11 +316,12 @@ public final class FaviconLoader {
     guard let session else { return .failed(.never) }
     do {
       let (data, response) = try await session.data(from: url)
+      let status = (response as? HTTPURLResponse)?.statusCode ?? 200
+      // Google's service answers a site it has no icon for with 404 and a globe: that's no icon, for good, and the row
+      // shows the Dew mark. Any other image counts, whatever the status (a site's own icon served with an odd one).
+      if status == 404, FaviconFetch.isGoogleFallback(url) { return .failed(.never) }
       // Decoded once here, off the main thread, at ≤ 96 px (IconDecoding): sites serve icons up to thousands of pixels.
-      // Any image counts, whatever the status (Google's service answers an unknown site with 404 and a globe).
-      guard let image = IconDecoding.image(from: data) else {
-        return .failed(FaviconFetch.retry(afterStatus: (response as? HTTPURLResponse)?.statusCode ?? 200))
-      }
+      guard let image = IconDecoding.image(from: data) else { return .failed(FaviconFetch.retry(afterStatus: status)) }
       return .image(image, fromDisk: false)
     } catch {
       return .failed(FaviconFetch.retry(after: error))

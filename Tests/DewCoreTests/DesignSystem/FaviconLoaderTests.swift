@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import XCTest
 @testable import DewCore
 
@@ -207,6 +208,33 @@ final class FaviconLoaderTests: XCTestCase {
     try await waitUntil("failed") { entry.failed }
     try await Task.sleep(for: .milliseconds(150))
     XCTAssertEqual(StubNetwork.requestCount, 1)
+    XCTAssertNil(entry.image)
+  }
+
+  /// Google's fallback service answers a site it has no icon for with 404 and a globe: no icon, final (the row shows the
+  /// Dew mark). Its 200 is an icon, and so is a site's own image whatever its status.
+  func testGooglesUnknownSiteGlobeIsNoIcon() async throws {
+    let google = try XCTUnwrap(FaviconLoader.faviconURL(forSite: URL(string: "https://wiki.intranet.example/")!))
+    for (url, status, shows) in [(google, 404, false), (google, 200, true), (favicon, 404, true)] {
+      StubNetwork.reset { _ in .image(FaviconTestImages.png(width: 32, height: 32), status: status) }
+      let entry = makeLoader().entry(for: url, persist: true)
+      try await waitUntil("answered: \(url) \(status)") { entry.image != nil || entry.failed }
+      try await Task.sleep(for: .milliseconds(150))
+      XCTAssertEqual(entry.image != nil, shows, "\(url) \(status)")
+      XCTAssertEqual(StubNetwork.requestCount, 1, "not asked again: \(url) \(status)")
+      XCTAssertEqual(FileManager.default.fileExists(atPath: store.fileURL(for: url).path), shows, "kept on disk: \(url) \(status)")
+      try? FileManager.default.removeItem(at: directory)
+    }
+  }
+
+  /// A globe Google's service gave before it stopped counting, kept on disk under its URL, isn't shown.
+  func testAGoogleGlobeKeptBeforeIsNotShown() async throws {
+    let google = try XCTUnwrap(FaviconLoader.faviconURL(forSite: URL(string: "https://wiki.intranet.example/")!))
+    let digest = SHA256.hash(data: Data(google.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try FaviconTestImages.png(width: 32, height: 32).write(to: directory.appendingPathComponent("\(digest).png"))
+    let entry = makeLoader().entry(for: google, persist: true)   // offline: the disk is all there is
+    try await waitUntil("failed") { entry.failed }
     XCTAssertNil(entry.image)
   }
 

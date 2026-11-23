@@ -21,8 +21,15 @@ public struct FaviconStore: Sendable {
 
   public static func isStorable(_ url: URL) -> Bool { ["http", "https"].contains(url.scheme?.lowercased() ?? "") }
 
+  /// What an icon is kept under: its URL; Google's fallback service's (`FaviconFetch.isGoogleFallback`) under a second
+  /// name, because its "unknown site" globe doesn't count as an icon. A globe kept under the plain URL is never read
+  /// again and goes with `prune`'s old icons; the real ones are downloaded again once, as their rows ask.
+  static func key(for url: URL) -> String {
+    FaviconFetch.isGoogleFallback(url) ? "google-fallback-2:" + url.absoluteString : url.absoluteString
+  }
+
   public func fileURL(for url: URL) -> URL {
-    let digest = SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
+    let digest = SHA256.hash(data: Data(Self.key(for: url).utf8)).map { String(format: "%02x", $0) }.joined()
     return directory.appendingPathComponent(digest, isDirectory: false).appendingPathExtension("png")
   }
 
