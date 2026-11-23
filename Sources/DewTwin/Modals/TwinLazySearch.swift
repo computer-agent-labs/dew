@@ -222,6 +222,7 @@ final class TwinLazySearch: NSView {
     removeHalo()
     setModePressed(false, animation: nil)
     field.leave()
+    followMoves(false)
     hideLeftovers()
     isHidden = true
     removeOwnShadow()
@@ -292,6 +293,7 @@ final class TwinLazySearch: NSView {
     field.startOver(Self.fieldConfig(model, sessionID: sessionID, insertion: nil, count: model.flatOptions.count, isWarmUp: isWarmUp))
     observation = TwinObservation(value: { [weak self] in self?.readState() ?? TwinReads() }, changed: { [weak self] _ in self?.update() })
     blockHoverBriefly()
+    followMoves(window != nil)
     update()
   }
 
@@ -650,6 +652,53 @@ final class TwinLazySearch: NSView {
   override func viewWillMove(toSuperview newSuperview: NSView?) {
     if newSuperview !== superview { removeOwnShadow() }
     super.viewWillMove(toSuperview: newSuperview)
+  }
+
+  /// The app's moves are followed while the card is shown in a window (`followMoves`).
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    followMoves(isShown && window != nil)
+  }
+
+  /// SwiftUI's `.onHover` on the rows (LazySearchView's highlight, the row's ✕) goes by the app's own mouse events: each
+  /// move's place in the hosting view, not the hardware pointer. A row that comes up under a resting pointer isn't hovered
+  /// until a move comes, and then the row under that move is entered, wherever the hardware pointer is. The twin's rows
+  /// went by their tracking areas only: AppKit gave the row under the resting pointer its enter as the row was put there,
+  /// inside the 0.2 s hold-off of the card's opening, so the highlight stayed, and the next move in place gave nothing.
+  /// pixel/shell's page-card blank (macOS 27, 2x) parks the pointer on the third row after New Page opens its bar:
+  /// today's highlight (its ✕ and actions) is on that row, the twin's stayed on the first. So the card follows the app's
+  /// moves too: a move onto another row than the last move's (by its option, SwiftUI's identity for the row) enters that
+  /// row as its tracking area does. Moving on a row leaves the highlight where the keys put it, as before.
+  private var moveMonitor: Any?
+  /// The option of the row under the app's last move in this window, nil off the rows.
+  private var movedOver: String?
+
+  private func followMoves(_ on: Bool) {
+    movedOver = nil
+    if on, moveMonitor == nil {
+      // Pointer action: none — highlights the row under the app's own moves, as SwiftUI's onHover does
+      moveMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+        self?.moved(event)
+        return event
+      }
+    } else if !on, let monitor = moveMonitor {
+      NSEvent.removeMonitor(monitor)
+      moveMonitor = nil
+    }
+  }
+
+  private func moved(_ event: NSEvent) {
+    guard isShown, let window, event.window === window else { return }
+    var over: (id: String, row: NSView)?
+    if scroll.contentView.bounds.contains(scroll.contentView.convert(event.locationInWindow, from: nil)) {
+      let point = list.convert(event.locationInWindow, from: nil)
+      let all: [(String, NSView)] = rows.map { ($0.key, $0.value as NSView) } + historyRows.map { ($0.key, $0.value as NSView) }
+        + passageRows.map { ($0.key, $0.value as NSView) } + answerRows.map { ($0.key, $0.value as NSView) }
+      if let hit = all.first(where: { $0.1.superview === list && !$0.1.isHidden && $0.1.frame.contains(point) }) { over = (hit.0, hit.1) }
+    }
+    guard over?.id != movedOver else { return }
+    movedOver = over?.id
+    over?.row.mouseEntered(with: event)
   }
 
   /// The header's icon is drawn at the window's scale.
