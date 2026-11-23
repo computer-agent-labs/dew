@@ -59,7 +59,10 @@ class TwinSetupAppPreview: NSView {
 
   /// Glass and window together: what the `.preview` reveal fades, moves, scales and blurs.
   private let holder = TwinPreviewFlipped()
-  private let shadowView = TwinCardShadow(style: .glassPanelIntro)
+  /// The floating panel's shadow round the window (today's `SignInGlass(shadow: true)`, `GlassPanelShadow`): the
+  /// setup's chained as today's (`glassPanel`); the sign-in card's, which the first-launch intro reveals, side by side
+  /// as before (`glassPanelIntro`).
+  private let shadowView: TwinCardShadow
   private let glass: TwinPanelGlass
   /// Magic's tint over the glass, and before macOS 26 the solid glass's 8 % edge.
   private let overGlass = TwinPreviewFlipped()
@@ -72,9 +75,10 @@ class TwinSetupAppPreview: NSView {
   private let zoomClip = TwinPreviewFlipped()
   private var applied: IntroRevealState?
 
-  init(app: AppState, spec: SetupPreviewSpec) {
+  init(app: AppState, spec: SetupPreviewSpec, shadowStyle: TwinCardShadow.Style = .glassPanel) {
     self.app = app
     self.spec = spec
+    shadowView = TwinCardShadow(style: shadowStyle)
     glass = TwinPanelGlass(app: app)
     windowView = TwinPreviewWindow(app: app, spec: spec)
     super.init(frame: .zero)
@@ -253,7 +257,7 @@ class TwinSetupAppPreview: NSView {
 @MainActor
 final class TwinSignInAppPreview: TwinSetupAppPreview {
   init(app: AppState) {
-    super.init(app: app, spec: .example)
+    super.init(app: app, spec: .example, shadowStyle: .glassPanelIntro)
     followsIntro = true
   }
 
