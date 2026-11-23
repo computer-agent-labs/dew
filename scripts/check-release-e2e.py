@@ -34,6 +34,7 @@ HARNESS_EXCLUDES = {"*/Sources/DewApp/Testing/*", "*/Sources/DewApp/Testing/*/*"
 # Release strips its binaries (their dSYMs are kept); ReleaseE2E doesn't, for the perf tools. After the link, so the
 # code is the same.
 STRIP = "DEPLOYMENT_POSTPROCESSING"
+STRIP_PRODUCT = "STRIP_INSTALLED_PRODUCT"  # both: with it off, DEPLOYMENT_POSTPROCESSING strips nothing
 # PR 2's stopgap: it kept the harness's switches read in Release. Never in what ships again.
 STOPGAP = "DEW_HARNESS_IN_RELEASE"
 
@@ -71,8 +72,8 @@ def differences(shipped, tested):
     if "Dew" in shipped and not HARNESS_EXCLUDES <= set(shipped["Dew"].get(EXCLUDES, "").split()):
         found.append(f"Dew: {SHIPPED} doesn't leave out the harness's sources ({EXCLUDES} needs "
                      f"{' '.join(sorted(HARNESS_EXCLUDES))}): the test harness would ship")
-    if "Dew" in shipped and shipped["Dew"].get(STRIP) != "YES":
-        found.append(f"Dew: {SHIPPED} isn't stripped ({STRIP} = YES): its symbols would ship")
+    if "Dew" in shipped and (shipped["Dew"].get(STRIP) != "YES" or shipped["Dew"].get(STRIP_PRODUCT) != "YES"):
+        found.append(f"Dew: {SHIPPED} isn't stripped ({STRIP} and {STRIP_PRODUCT} = YES): its symbols would ship")
     if "Dew" in tested and tested["Dew"].get(STRIP) == "YES":
         found.append(f"Dew: {TESTED} is stripped: the perf tools (Instruments, sample, hang samples) need its symbols")
     if "Dew" in tested and HARNESS_EXCLUDES & set(tested["Dew"].get(EXCLUDES, "").split()):
