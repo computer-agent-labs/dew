@@ -203,7 +203,7 @@ public struct MemberCard: View {
   }
 
   /// The card as a PNG for sharing or saving (Arc's share and download): `still`, at 2x (512 × 848 px), its notches
-  /// transparent (512 × 848 px).
+  /// transparent.
   @MainActor public static func png(name: String, memberSince: Date?, look: MemberLook, dark: Bool, logo: AnyView?) -> Data? {
     let renderer = ImageRenderer(content: MemberCard(name: name, memberSince: memberSince, look: look, logo: logo, still: true)
       .environment(\.colorScheme, dark ? .dark : .light))
@@ -211,7 +211,7 @@ public struct MemberCard: View {
     renderer.isOpaque = false
     guard let image = renderer.cgImage else { return nil }
     let rep = NSBitmapImageRep(cgImage: image)
-    // 144 dpi: pasted or opened, it shows at the card's own 256 × 404 pt, not twice that.
+    // 144 dpi: pasted or opened, it shows at the card's own 256 × 424 pt, not twice that.
     rep.size = size
     return rep.representation(using: .png, properties: [:])
   }
@@ -276,7 +276,8 @@ extension MemberCard {
 
   /// The name's lines and its one size: whole on one line at 42 pt when it fits the window's width, else broken at the
   /// space that keeps the longer line shortest. Both lines take one size, shrunk only as far as the longer one needs
-  /// (never under 0.6x), so a long name keeps one size and stays inside the window's right edge.
+  /// (never under 0.6x), so a long name keeps one size and stays inside the window's right edge. A name
+  /// whose shorter line is still too wide at 0.6x (a very long surname) is cut off with "…": no third line.
   static func nameLayout(_ name: String) -> (lines: [String], size: CGFloat) {
     DewFont.registerBundledFonts()
     let font = NSFont(name: DewFont.brandPostScriptName(for: .heavy), size: nameSize)
@@ -289,9 +290,17 @@ extension MemberCard {
     }
     if width(name) <= window.width { return ([name], nameSize) }
     let words = name.split(separator: " ").map(String.init)
-    guard words.count > 1 else { return ([name], fit(width(name))) }
-    let splits = (1..<words.count).map { [words[..<$0].joined(separator: " "), words[$0...].joined(separator: " ")] }
     let widest = { (lines: [String]) in lines.map(width).max() ?? 0 }
+    var splits = (1..<max(words.count, 1)).map { [words[..<$0].joined(separator: " "), words[$0...].joined(separator: " ")] }
+    if words.count == 1 {
+      // One word (an email's name part, "john.appleseed.2024"): whole while it fits at the floor size, else two lines
+      // after its last fitting ".", "_" or "-", or anywhere, as the old two-line wrap did (it cut off with "…").
+      if width(name) * 0.6 <= window.width { return ([name], fit(width(name))) }
+      let characters = Array(name)
+      let marks = characters.indices.dropLast().filter { ".-_".contains(characters[$0]) }
+      let breaks = marks.isEmpty ? Array(1..<characters.count) : marks.map { $0 + 1 }
+      splits = breaks.map { [String(characters[..<$0]), String(characters[$0...])] }
+    }
     let best = splits.min { widest($0) < widest($1) } ?? [name]
     return (best, fit(widest(best)))
   }
