@@ -31,7 +31,7 @@ struct SetupView: View {
     } right: {
       ZStack {
         if model.page == .welcome {
-          MemberCard(name: system.memberName, memberSince: system.memberSince, mascot: system.memberMascot,
+          MemberCard(name: system.memberName, memberSince: system.memberSince, look: system.memberLook,
                      fixedTilt: system.memberCardTiltForSnapshots, followsPointer: system.memberCardFollowsPointer,
                      logo: AnyView(DewLogoImage()))
             .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -700,9 +700,10 @@ final class OnboardingSystem {
   /// When the account started (its first sign-in), if the backend says.
   var memberSince: Date? { accountForSnapshots.map(\.memberSince) ?? env.backend?.account.profile?.createdAt }
 
-  /// The card's mascot (`MemberMascot`): the account's own, from its user id; the raccoon without one.
-  var memberMascot: String {
-    MemberMascot.key(for: accountForSnapshots.map(\.userID) ?? env.backend?.account.profile?.userID)
+  /// The card's look (`MemberMascot.look(for:)`): the account's own mascot, landscape and window, from its user id;
+  /// Nibbles on a starry night in the arch without one.
+  var memberLook: MemberLook {
+    MemberMascot.look(for: accountForSnapshots.map(\.userID) ?? env.backend?.account.profile?.userID)
   }
 
   private func keepInDockIfAsked() {

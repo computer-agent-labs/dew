@@ -495,7 +495,7 @@ extension DewAccountSuites {
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
     }
 
-    s.test("setup: a new account gets its mascot from its user id, on the Welcome card and in Settings › Account",
+    s.test("setup: a new account gets its card's look from its user id, on the Welcome card and in Settings › Account",
            requires: ui) { ctx in
       try await E2EDew.resetMock(ctx)
       let backend = try E2EDew.backend(ctx)
@@ -512,7 +512,7 @@ extension DewAccountSuites {
         await Self.waitForWindowToSettle(w, ctx)
       }
       let userID = try ctx.unwrap(backend.account.profile?.userID, "the new account's user id")
-      let mascot = MemberMascot.key(for: userID)
+      let look = MemberMascot.look(for: userID), mascot = look.mascot
       let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
       setup.allowsDockChange = false
       try await ctx.env.ensureForeground(w)
@@ -523,6 +523,9 @@ extension DewAccountSuites {
       _ = try await ctx.visibleControl("setup.memberName", in: w, "the member card's name")
       // The art drawn is the account's own (by its key), on the card and then in Settings.
       _ = try await ctx.visibleControl("setup.mascot.\(mascot)", in: w, "the account's mascot (\(MemberMascot.name(mascot))) on the card")
+      // In its own landscape and window shape.
+      _ = try await ctx.visibleControl("setup.landscape.\(look.landscape.rawValue)", in: w, "the account's landscape on the card")
+      _ = try await ctx.visibleControl("setup.window.\(look.window.rawValue)", in: w, "the account's window shape on the card")
       // The page's slide in settled, so the capture shows Welcome, not the page it left.
       await ctx.sleep(0.6)
       ctx.capture(w, "setup-welcome-mascot")
@@ -533,12 +536,14 @@ extension DewAccountSuites {
       // Settings › Account: their member card on the left, with the same mascot, and who they are beside it.
       app.commandSystem?.env.modals.present(.accountPreferences(.account))
       _ = try await ctx.visibleControl("account.mascot.\(mascot)", in: w, "the same mascot on the member card in Settings › Account", timeout: 5)
+      _ = try await ctx.visibleControl("account.landscape.\(look.landscape.rawValue)", in: w, "the same landscape in Settings › Account")
+      _ = try await ctx.visibleControl("account.window.\(look.window.rawValue)", in: w, "the same window shape in Settings › Account")
       let card = try await ctx.visibleControl("account.memberCard", in: w, "the member card in Settings › Account")
       let name = try await ctx.visibleControl("account.name", in: w, "who they are")
       ctx.expect(card.maxX < name.minX, "the card stands left of the groups", "card \(card), name \(name)")
       await ctx.sleep(0.4)
       ctx.capture(w, "account-mascot")
-      // Download: a click saves the card's picture where downloads go, as a 512 × 808 px PNG named for them.
+      // Download: a click saves the card's picture where downloads go, as a 512 × 848 px PNG named for them.
       let context = try ctx.unwrap(app.commandSystem?.env.context, "the command context")
       let savedFolder = context.downloadsFolder
       let folder = FileManager.default.temporaryDirectory.appendingPathComponent("card-download-\(UUID().uuidString)")
@@ -553,7 +558,7 @@ extension DewAccountSuites {
       let file = folder.appendingPathComponent(MemberCard.fileName(for: "Mascot Tester"))
       try await ctx.waitUntil("the card saved", timeout: 5) { FileManager.default.fileExists(atPath: file.path) }
       let picture = NSBitmapImageRep(data: (try? Data(contentsOf: file)) ?? Data())
-      ctx.expectEqual(picture.map { "\($0.pixelsWide)×\($0.pixelsHigh)" }, "512×808", "the saved card's size")
+      ctx.expectEqual(picture.map { "\($0.pixelsWide)×\($0.pixelsHigh)" }, "512×848", "the saved card's size")
       // Copy: the same picture on the clipboard (this Mac's clipboard comes back after).
       let savedClipboard = (NSPasteboard.general.pasteboardItems ?? []).map { item in
         item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
@@ -571,7 +576,7 @@ extension DewAccountSuites {
       await E2EInput.click(at: NSPoint(x: copy.midX, y: copy.midY), in: w)
       try await ctx.waitUntil("the card copied", timeout: 5) { NSPasteboard.general.data(forType: .png) != nil }
       let copied = NSPasteboard.general.data(forType: .png).flatMap { NSBitmapImageRep(data: $0) }
-      ctx.expectEqual(copied.map { "\($0.pixelsWide)×\($0.pixelsHigh)" }, "512×808", "the copied card's size")
+      ctx.expectEqual(copied.map { "\($0.pixelsWide)×\($0.pixelsHigh)" }, "512×848", "the copied card's size")
       ctx.expect(NSPasteboard.general.readObjects(forClasses: [NSImage.self])?.count == 1, "pasting gives one image")
     }
 

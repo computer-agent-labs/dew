@@ -101,4 +101,7 @@ public extension DewImage {
 
   /// A member card's mascot by its key (`MemberMascot`; `Mascots/mascot.<key>.imageset`), in its own colours.
   static func mascot(_ key: String) -> Image { Image(MemberMascot.assetName(key), bundle: .dewCore) }
+
+  /// A member card's landscape (`MemberLandscape`; `Landscapes/landscape.<key>.imageset`), a 108 × 97 pixel picture.
+  static func landscape(_ landscape: MemberLandscape) -> Image { Image(landscape.assetName, bundle: .dewCore) }
 }

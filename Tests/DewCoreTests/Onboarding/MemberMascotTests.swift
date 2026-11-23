@@ -2,78 +2,78 @@ import AppKit
 import XCTest
 @testable import DewCore
 
-/// The Welcome card's mascot: a fixed pick per user id that never moves (the expected keys were computed outside Swift
-/// from the rule: SHA-256 of "member-mascot-v3:" + id, first eight bytes big-endian, modulo 94), Nibbles (the raccoon
-/// with a cookie) without an id, and its pet name and accessibility words.
+/// The member card's look: a fixed mascot, landscape and window per user id that never move (the expected rows were
+/// computed outside Swift, with Python's hashlib, from the v4 rule: SHA-256 of salt + id, first eight bytes big-endian,
+/// modulo the pool), Nibbles on a starry night in the arch without an id, and each mascot's pet name and words.
 final class MemberMascotTests: XCTestCase {
-  func testEachIdKeepsItsMascot() {
-    let rows: [(id: String?, key: String)] = [
-      (nil, "raccoon-cookie"),
-      ("", "raccoon-cookie"),
-      ("user_1", "raccoon-tea"),
-      ("a1b2c3d4-0000-4000-8000-000000000001", "constellation"),
-      ("google-oauth2|1234567890", "raccoon-magnifier"),
-      ("Ünïcode-ü", "raccoon-acorn"),
-      ("42", "raccoon-paper-plane"),
-      // The setup snapshots' account.
-      ("snapshot-member-142", "raccoon-cookie"),
+  func testEachIdKeepsItsLook() {
+    let rows: [(id: String?, mascot: String, landscape: MemberLandscape, window: MemberWindow)] = [
+      (nil, "raccoon-cookie", .night, .arch),
+      ("", "raccoon-cookie", .night, .arch),
+      ("user_1", "raccoon-watermelon", .moon, .arch),
+      ("a1b2c3d4-0000-4000-8000-000000000001", "raccoon-gift", .aurora, .arch),
+      ("google-oauth2|1234567890", "raccoon-bike", .night, .arch),
+      ("Ünïcode-ü", "raccoon-skateboard", .deep, .arch),
+      ("42", "raccoon-telescope", .moon, .arch),
+      // A new space thing, a kept one, and a raccoon on a daytime landscape.
+      ("user_2", "starry-helmet", .galaxy, .arch),
+      ("user_4", "crescent-star", .night, .arch),
+      ("user_5", "raccoon-sushi", .dawn, .ticket),
+      // The setup snapshots' accounts: Nibbles in the ticket, and in the arch.
+      ("snapshot-member-177", "raccoon-cookie", .night, .ticket),
+      ("snapshot-member-1469", "raccoon-cookie", .aurora, .arch),
     ]
     for row in rows {
-      XCTAssertEqual(MemberMascot.key(for: row.id), row.key, String(describing: row.id))
+      let look = MemberMascot.look(for: row.id)
+      XCTAssertEqual(look, MemberLook(mascot: row.mascot, landscape: row.landscape, window: row.window), String(describing: row.id))
+      XCTAssertEqual(MemberMascot.key(for: row.id), row.mascot)
     }
+  }
+
+  /// Over many ids: every mascot and both windows turn up, space things only ever get the six night and space
+  /// landscapes, and raccoons get all eight.
+  func testSpaceThingsStayInSpace() {
+    var mascots = Set<String>(), windows = Set<MemberWindow>()
+    var landscapes: [Bool: Set<MemberLandscape>] = [true: [], false: []]
+    for n in 0..<10_000 {
+      let look = MemberMascot.look(for: "member-test-\(n)")
+      mascots.insert(look.mascot)
+      windows.insert(look.window)
+      landscapes[MemberMascot.isSpace(look.mascot), default: []].insert(look.landscape)
+    }
+    XCTAssertEqual(mascots, Set(MemberMascot.keys))
+    XCTAssertEqual(windows, Set(MemberWindow.allCases))
+    XCTAssertEqual(landscapes[true], [.night, .aurora, .nebula, .moon, .deep, .galaxy])
+    XCTAssertEqual(landscapes[false], Set(MemberLandscape.allCases))
   }
 
   func testEachMascotHasItsWords() {
+    XCTAssertEqual(MemberMascot.raccoons.count, 81)
+    XCTAssertEqual(MemberMascot.space.count, 81)
+    XCTAssertEqual(Set(MemberMascot.keys).count, 162)
+    XCTAssertEqual(Set(MemberMascot.all.map { $0.name.lowercased() }).count, 162, "pet names are unique")
+    for mascot in MemberMascot.all {
+      // The tag's pixel font: one short word of plain letters.
+      XCTAssert((1...10).contains(mascot.name.count) && mascot.name.allSatisfy { $0.isASCII && $0.isLetter }, mascot.name)
+      XCTAssertFalse(mascot.description.isEmpty, mascot.key)
+    }
     XCTAssertEqual(MemberMascot.name("raccoon-cookie"), "Nibbles")
     XCTAssertEqual(MemberMascot.accessibilityLabel("raccoon-cookie"), "Nibbles, raccoon with a cookie")
     XCTAssertEqual(MemberMascot.accessibilityLabel("ringed-planet"), "Bonbon, ringed planet")
-    // Settings › Account's sentence: its article too.
-    XCTAssertEqual(MemberMascot.whatItIs("raccoon-cookie"), "a raccoon with a cookie")
-    XCTAssertEqual(MemberMascot.whatItIs("eclipse"), "an eclipse")
-    XCTAssertEqual(MemberMascot.whatItIs("little-earth"), "a little Earth")
-    XCTAssertFalse(MemberMascot.all.contains { $0.name.isEmpty || $0.description.isEmpty })
   }
 
-  /// The pet-name box lines up with each mascot's own feet: every art is found in its pixels, its bottom in the lower
-  /// part of its canvas and its feet inside it (a failed read would put the box at the canvas's corner).
-  func testEveryMascotsFeetAreFound() {
-    for key in MemberMascot.keys {
-      let art = MemberMascotArt.geometry(key)
-      XCTAssertNotEqual(art, MemberMascotArt.whole, key)
-      XCTAssert((0.6...1).contains(art.bottom), "\(key) bottom \(art.bottom)")
-      let feet = art.left(from: art.bottom - 0.13, to: art.bottom)
-      XCTAssert((0..<0.9).contains(feet), "\(key) feet from \(feet)")
-    }
-  }
-
-  /// It never covers the art: with each mascot's own pet name (about 9 pt a letter in its pixel font, plus the box's 22 pt
-  /// of padding and border), the box ends at least 8 pt left of the art across its height, its bottom on the art's.
-  func testThePetNameBoxNeverCoversItsMascot() {
-    for mascot in MemberMascot.all {
-      let art = MemberMascotArt.geometry(mascot.key)
-      let box = CGSize(width: CGFloat(mascot.name.count) * 9 + 22, height: 30)
-      for extra: CGFloat in [0, 30] {
-        let side = MemberCardLayout.mascotSide - extra
-        let place = MemberCardLayout.place(art: art, side: side, extra: extra, box: box)
-        let artLeft = place.mascot.x + side * art.left(from: (side * art.bottom - box.height) / side, to: art.bottom)
-        XCTAssertLessThanOrEqual(place.box.x + box.width + 8, artLeft + 0.5, "\(mascot.key) (\(mascot.name)), extra \(extra)")
-        XCTAssertEqual(place.box.y + box.height, place.mascot.y + side * art.bottom, accuracy: 0.5, mascot.key)
-      }
-    }
-  }
-
-  /// Share and download's picture: 512 × 808 px in each look, the card itself solid, its notched corners clear.
+  /// Share and download's picture: 512 × 848 px in each look, the card itself solid, its notched corners clear.
   @MainActor func testTheCardsPictureIsSolidWithClearNotches() throws {
     for dark in [false, true] {
       let png = try XCTUnwrap(MemberCard.png(name: "Ada", memberSince: Date(timeIntervalSince1970: 1_790_000_000),
-                                             mascot: "raccoon-cookie", dark: dark, logo: nil))
+                                             look: MemberMascot.look(for: nil), dark: dark, logo: nil))
       let rep = try XCTUnwrap(NSBitmapImageRep(data: png))
       XCTAssertEqual(rep.pixelsWide, 512)
-      XCTAssertEqual(rep.pixelsHigh, 808)
+      XCTAssertEqual(rep.pixelsHigh, 848)
       // 144 dpi: it pastes at the card's own size.
       XCTAssertEqual(rep.size, MemberCard.size)
-      // The card's fill itself (top right, clear of the name and the mascot), not something drawn on it.
-      XCTAssertEqual(rep.colorAt(x: 470, y: 40)?.alphaComponent ?? 0, 1, accuracy: 0.01, "solid, dark \(dark)")
+      // The card's fill itself (right of the window, clear of everything on it), not something drawn on it.
+      XCTAssertEqual(rep.colorAt(x: 500, y: 40)?.alphaComponent ?? 0, 1, accuracy: 0.01, "solid, dark \(dark)")
       XCTAssertEqual(rep.colorAt(x: 1, y: 1)?.alphaComponent ?? 1, 0, accuracy: 0.01, "a clear notch, dark \(dark)")
     }
   }
