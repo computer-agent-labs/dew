@@ -65,6 +65,15 @@ settings:
     # them. `*` stops at `/`, so one pattern per folder level (`make lint`: nothing deeper than Testing/*/*). Keyed by
     # the configuration's name, like DEW_E2E_CONDITION.
     DEW_HARNESS_EXCLUDES_Release: "*/Sources/DewApp/Testing/* */Sources/DewApp/Testing/*/*"
+    # Release strips our binaries; each one's dSYM is written first (DEBUG_INFORMATION_FORMAT = dwarf-with-dsym) and
+    # kept with the published build to read crash reports. ReleaseE2E stays unstripped for the perf tools; the strip
+    # comes after the link, so the code is the same (`make check-configs` allows this difference).
+    # Keyed by the configuration's name, like the excludes. Copied binaries (Sparkle, SQLCipher, the engine, stripped
+    # with its own dSYMs) are left as they are.
+    DEW_STRIP_Release: YES
+    DEPLOYMENT_POSTPROCESSING: $(DEW_STRIP_$(CONFIGURATION))
+    STRIP_INSTALLED_PRODUCT: YES
+    COPY_PHASE_STRIP: NO
     ENABLE_USER_SCRIPT_SANDBOXING: NO
   configs:
     Debug:
@@ -130,6 +139,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.core
         SKIP_INSTALL: YES
+        STRIP_STYLE: non-global  # keeps what Dew and DewEngine link
         DEFINES_MODULE: YES
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(DEW_GLASS_CONDITION) $(DEW_E2E_CONDITION)
 
@@ -149,6 +159,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.engine
         SKIP_INSTALL: YES
+        STRIP_STYLE: non-global  # keeps what Dew links
         DEFINES_MODULE: YES
         HEADER_SEARCH_PATHS: $(CEF_ROOT)
         OTHER_LDFLAGS: $(CEF_ROOT)/build/libcef_dll_wrapper/libcef_dll_wrapper.a

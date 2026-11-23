@@ -12,7 +12,8 @@ check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
 
 
-RELEASE_EXCLUDES = "    EXCLUDED_SOURCE_FILE_NAMES = */Sources/DewApp/Testing/* */Sources/DewApp/Testing/*/*\n"
+RELEASE_EXCLUDES = ("    EXCLUDED_SOURCE_FILE_NAMES = */Sources/DewApp/Testing/* */Sources/DewApp/Testing/*/*\n"
+                    "    DEPLOYMENT_POSTPROCESSING = YES\n")
 
 
 def dump(configuration, extra="", conditions="", optimization="-O", excludes=None):
@@ -68,7 +69,10 @@ class Twins(unittest.TestCase):
             "ReleaseE2E leaves out the harness": (dump("Release"), dump("ReleaseE2E", conditions="DEW_E2E", excludes=RELEASE_EXCLUDES)),
             "Release compiles with DEW_HARNESS_IN_RELEASE": (dump("Release", conditions="DEW_HARNESS_IN_RELEASE"),
                                                              dump("ReleaseE2E", conditions="DEW_E2E DEW_HARNESS_IN_RELEASE")),
-            "Release leaves out something else too": (dump("Release", excludes=RELEASE_EXCLUDES.rstrip() + " */Other/*\n"), e2e),
+            "Release leaves out something else too": (dump("Release", excludes=RELEASE_EXCLUDES.replace("/*/*\n", "/*/* */Other/*\n")), e2e),
+            # The strip: Release stripped, ReleaseE2E not, is the only allowed way round.
+            "Release isn't stripped": (dump("Release", excludes=RELEASE_EXCLUDES.replace("    DEPLOYMENT_POSTPROCESSING = YES\n", "")), e2e),
+            "ReleaseE2E is stripped too": (dump("Release"), dump("ReleaseE2E", conditions="DEW_E2E", excludes="    DEPLOYMENT_POSTPROCESSING = YES\n")),
         }
         for name, (shipped, tested) in cases.items():
             with self.subTest(name):

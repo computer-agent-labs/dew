@@ -4,10 +4,12 @@
 The optimized test runs (perf, `run-e2e.sh --release`, the release image's self-test) build ReleaseE2E; what ships is
 Release, without the harness. This compares the two configurations' resolved build settings for every target of the
 generated project and fails on any difference but the harness's own: the `DEW_E2E` compilation condition (and
-DEW_E2E_CONDITION, which holds it), and Release's `EXCLUDED_SOURCE_FILE_NAMES` leaving out Sources/DewApp/Testing. A
+DEW_E2E_CONDITION, which holds it), Release's `EXCLUDED_SOURCE_FILE_NAMES` leaving out Sources/DewApp/Testing, and
+Release's strip (`DEPLOYMENT_POSTPROCESSING`, after the link: the code is the same; ReleaseE2E keeps its symbols). A
 path that names the configuration (`…/Build/Products/ReleaseE2E/…`) counts as the same. It also fails when any Release
 target compiles with `DEW_E2E` or `DEW_HARNESS_IN_RELEASE`, when ReleaseE2E's Dew or DewCore compiles without
-`DEW_E2E`, when Release's Dew doesn't leave out both levels of Testing/, or when ReleaseE2E's leaves any out. `make test`
+`DEW_E2E`, when Release's Dew doesn't leave out both levels of Testing/ or isn't stripped, or when ReleaseE2E's leaves
+any out. `make test`
 runs it when project.yml or Config/ changed, and in every full run.
 
     python3 scripts/check-release-e2e.py [--project Dew.xcodeproj]     (make check-configs; the project must be generated)
@@ -29,6 +31,9 @@ HARNESS_TARGETS = {"Dew", "DewCore"}
 # Release's Dew leaves out the harness's sources, both folder levels (Xcode's `*` stops at `/`); ReleaseE2E none of them.
 EXCLUDES = "EXCLUDED_SOURCE_FILE_NAMES"
 HARNESS_EXCLUDES = {"*/Sources/DewApp/Testing/*", "*/Sources/DewApp/Testing/*/*"}
+# Release strips its binaries (their dSYMs are kept); ReleaseE2E doesn't, for the perf tools. After the link, so the
+# code is the same.
+STRIP = "DEPLOYMENT_POSTPROCESSING"
 # PR 2's stopgap: it kept the harness's switches read in Release. Never in what ships again.
 STOPGAP = "DEW_HARNESS_IN_RELEASE"
 
@@ -66,6 +71,10 @@ def differences(shipped, tested):
     if "Dew" in shipped and not HARNESS_EXCLUDES <= set(shipped["Dew"].get(EXCLUDES, "").split()):
         found.append(f"Dew: {SHIPPED} doesn't leave out the harness's sources ({EXCLUDES} needs "
                      f"{' '.join(sorted(HARNESS_EXCLUDES))}): the test harness would ship")
+    if "Dew" in shipped and shipped["Dew"].get(STRIP) != "YES":
+        found.append(f"Dew: {SHIPPED} isn't stripped ({STRIP} = YES): its symbols would ship")
+    if "Dew" in tested and tested["Dew"].get(STRIP) == "YES":
+        found.append(f"Dew: {TESTED} is stripped: the perf tools (Instruments, sample, hang samples) need its symbols")
     if "Dew" in tested and HARNESS_EXCLUDES & set(tested["Dew"].get(EXCLUDES, "").split()):
         found.append(f"Dew: {TESTED} leaves out the harness's sources (it wouldn't be what the tests need)")
     for target in sorted(set(shipped) | set(tested)):
@@ -78,6 +87,8 @@ def differences(shipped, tested):
         for key in sorted(set(a) | set(b)):
             if key in HARNESS_SETTINGS:
                 continue
+            if key == STRIP and a.get(key) == "YES" and b.get(key, "NO") in ("", "NO"):
+                continue  # Release stripped, ReleaseE2E not: checked above
             if key == EXCLUDES:
                 # Release's harness patterns are checked above; anything else left out must match.
                 if set(a.get(key, "").split()) - HARNESS_EXCLUDES != set(b.get(key, "").split()) - HARNESS_EXCLUDES:
@@ -119,7 +130,7 @@ def main(argv):
     if found:
         print(f"{TESTED} differs from {SHIPPED} beyond the test harness:", *found, sep="\n  ", file=sys.stderr)
         return 1
-    print(f"check-release-e2e: {TESTED} is {SHIPPED} plus {CONDITION} and the harness's sources")
+    print(f"check-release-e2e: {TESTED} is {SHIPPED} plus {CONDITION} and the harness's sources, unstripped")
     return 0
 
 
