@@ -80,8 +80,14 @@ extension DewAccountSuites {
       ctx.expect(flow.selectedTypes.contains(.extensions) && flow.selectedTypes.contains(.session), "the sidebar ticked, extensions too")
       ctx.expectEqual(flow.upcomingPrompts.first, .keychain, "the password heads-up comes first")
       _ = try await ctx.visibleControl("setup.importHeadsUp", in: w, "the heads-up before macOS asks")
+      // The step slides in from 12 pt to the right while the last one fades: measure once it's the only one, at rest.
+      try await ctx.waitUntil("the step's slide ended", timeout: 3) {
+        let frames = E2EViewFrames.frames("setup.primary", in: w)
+        return frames.count == 1 && abs(frames[0].minX - continueFrame.minX) < 0.5
+      }
       let bring = try await ctx.visibleControl("setup.primary", in: w, "Bring it over")
-      ctx.expect(abs(bring.midY - continueFrame.midY) < 1, "the main action keeps its place from step to step")
+      ctx.expect(abs(bring.midY - continueFrame.midY) < 1, "the main action keeps its place from step to step",
+                 "Continue at y \(continueFrame.midY), Bring it over at y \(bring.midY)")
       ctx.expect(setup.previewSpec.badges && !setup.previewSpec.highlights.isEmpty, "the preview marks where each row lands")
       ctx.capture(w, "setup-import-what")
       await E2EInput.click(at: NSPoint(x: bring.midX, y: bring.midY), in: w)

@@ -223,6 +223,8 @@ public final class DewAccount {
       signInStep = .failed("Enter a valid email address.")
       return
     }
+    // The person asked for this email: its link asks again, even within the minute after they declined a page's.
+    linkPromptDeclinedAt = nil
     signInStep = .working
     clearCodeStatus()
     do {

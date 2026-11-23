@@ -205,6 +205,8 @@ final class E2ERunner {
     // Not in an explicit suite: a relaunch phase (persist-write) leaves its window's layout on purpose for the next
     // launch to find, and the window saves it as it changes.
     let sidebarBefore = suite.explicitOnly ? nil : E2ELeftoverWindows.sidebar()
+    // Not in an explicit suite either: a relaunch phase can leave a workspace for the next launch to find.
+    let workspacesBefore = suite.explicitOnly ? nil : E2ELeftoverWorkspaces.snapshot()
     let signpost = e2eSignposter.beginInterval("test", id: e2eSignposter.makeSignpostID(), "\(suite.name, privacy: .public)/\(test.name, privacy: .public)")
     let outcome = await withTimeout(test.timeout, {
       defer { ctx.bodyEndedMs = ctx.elapsedMs }
@@ -302,6 +304,7 @@ final class E2ERunner {
     for line in await E2ELeftoverWindows.closeLeftovers(after: "\(suite.name)/\(test.name)", before: windowsBefore + ctx.keptOpenWindows,
                                                         outputDirectory: outputDirectory) { ctx.log("⚠︎ \(line)") }
     for line in E2ELeftoverWindows.restoreSidebar(after: "\(suite.name)/\(test.name)", before: sidebarBefore) { ctx.log("⚠︎ \(line)") }
+    for line in E2ELeftoverWorkspaces.report(after: "\(suite.name)/\(test.name)", before: workspacesBefore) { ctx.log("⚠︎ \(line)") }
     return E2ETestResult(suite: suite.name, name: test.name, status: status, reason: reason, startedAt: started,
                          durationMs: Double(e2eNowNs() - t0) / 1e6, assertions: ctx.assertions, steps: ctx.steps, metrics: ctx.metrics,
                          artifacts: ctx.artifacts, log: ctx.logLines, tags: test.tags, focusEvidence: focusEvidence)
