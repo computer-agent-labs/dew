@@ -9,9 +9,3 @@ extension UISuites {
     TwinMotion.with(.linear(duration: 2.5)) { app.layout.guideHoldsTopBar = hold }
   }
 }
-
-/// Today's title pill's test hook (TopBarView.swift's `TitleBarPill.showSiteSettings`): the site's settings shown from a
-/// test. The twin's main row pill (TwinTitlePill) answers it under E2E.
-enum TitleBarPill {
-  static let showSiteSettings = Notification.Name("dew.titleBar.showSiteSettings")
-}
