@@ -118,6 +118,11 @@ extension UISuites {
         try await ctx.waitUntil("round \(round): the side page has the keyboard", timeout: 2) {
           (w.firstResponder as? NSView)?.isDescendant(of: browser.view) == true
         }
+        // The page puts the focus back in its field when it gets the keyboard, and reports that a few ms later: a key typed
+        // before the report runs Dew's single-key shortcut (`k`, Go up a page) instead.
+        try await ctx.waitUntil("round \(round): the side page reported its field focused again", timeout: 2) {
+          browser.state.isEditableFocused
+        }
         E2EInput.pressNow(.character("k")!, in: w)
         let typed = await ctx.poll(timeout: 2) {
           ((try? await ctx.js(browser, "document.getElementById('sidekey').value"))?.string ?? "") == before + "k"
