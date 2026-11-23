@@ -672,9 +672,12 @@ final class TwinLazySearch: NSView {
   private var moveMonitor: Any?
   /// The option of the row under the app's last move in this window, nil off the rows.
   private var movedOver: String?
+  /// That row, so a move onto another row (or off the rows) exits it, as SwiftUI's `.onHover(false)` does.
+  private weak var movedOverRow: NSView?
 
   private func followMoves(_ on: Bool) {
     movedOver = nil
+    movedOverRow = nil
     if on, moveMonitor == nil {
       // Pointer action: none — highlights the row under the app's own moves, as SwiftUI's onHover does
       moveMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
@@ -697,7 +700,9 @@ final class TwinLazySearch: NSView {
       if let hit = all.first(where: { $0.1.superview === list && !$0.1.isHidden && $0.1.frame.contains(point) }) { over = (hit.0, hit.1) }
     }
     guard over?.id != movedOver else { return }
+    if let left = movedOverRow, left !== over?.row { left.mouseExited(with: event) }
     movedOver = over?.id
+    movedOverRow = over?.row
     over?.row.mouseEntered(with: event)
   }
 
