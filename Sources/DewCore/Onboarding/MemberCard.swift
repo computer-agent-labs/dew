@@ -276,8 +276,9 @@ extension MemberCard {
 
   /// The name's lines and its one size: whole on one line at 42 pt when it fits the window's width, else broken at the
   /// space that keeps the longer line shortest. Both lines take one size, shrunk only as far as the longer one needs
-  /// (never under 0.6x), so a long name keeps one size and stays inside the window's right edge. A name
-  /// whose shorter line is still too wide at 0.6x (a very long surname) is cut off with "…": no third line.
+  /// (never under 0.6x), so a long name keeps one size and stays inside the window's right edge. One
+  /// long word breaks at a ".", "_" or "-", else anywhere (below). A name whose longer line is still too wide at 0.6x
+  /// (a very long surname) is cut off with "…": no third line.
   static func nameLayout(_ name: String) -> (lines: [String], size: CGFloat) {
     DewFont.registerBundledFonts()
     let font = NSFont(name: DewFont.brandPostScriptName(for: .heavy), size: nameSize)
