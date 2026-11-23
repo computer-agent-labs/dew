@@ -189,6 +189,9 @@ public final class TabLiveState {
   // Dew Agent
   /// Dew Agent is rewording / translating this page in place (the top bar's Dew Agent button pulses).
   public var isDewAgentRewording = false
+  /// Dew Agent just named this page as it was locked: its row's title shimmers once. A flag on the page, not a set
+  /// every row reads, so only that row redraws when it starts and ends.
+  public var dewAgentNameShimmer = false
   /// The page's language (ISO 639 code), detected after each load (nil while loading, or when the
   /// text is too short to tell). The title bar's translator icon shows when it isn't the system's.
   public var pageLanguage: String?

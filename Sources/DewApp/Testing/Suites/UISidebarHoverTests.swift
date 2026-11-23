@@ -394,10 +394,12 @@ extension UISuites {
       let named = ProcessInfo.processInfo.systemUptime
       await ctx.sleep(0.25)   // the shimmer started: every row it reached has laid out
       let atStart = SidebarCellCounters.distinct?.count ?? 0
+      ctx.expect(page.liveState.dewAgentNameShimmer, "the named page's title shimmers")
       await ctx.sleep(max(0, named + 1.3 - ProcessInfo.processInfo.systemUptime))
       SidebarCellCounters.distinct = []
       await ctx.sleep(0.5)   // the shimmer ends at 1.5 s
       let atEnd = SidebarCellCounters.distinct?.count ?? 0
+      ctx.expect(!page.liveState.dewAgentNameShimmer, "the shimmer ends after 1.5 s")
       SidebarCellCounters.distinct = nil
       ctx.log("rows laid out: \(atStart) as the page was locked, named and its shimmer started, \(atEnd) as the shimmer ended (\(pages.count) pages)")
       ctx.metric("ui.sidebar.dew_agent_name_shimmer.rows_laid_out", samples: [Double(atStart), Double(atEnd)], unit: "rows")

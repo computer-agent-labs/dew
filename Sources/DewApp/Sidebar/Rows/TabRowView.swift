@@ -859,6 +859,9 @@ struct TabRowTitle: View {
     .animation(fade) { $0.brightness(!isHighlighted && hovered ? (colorScheme == .dark ? 0.2 : -0.2) : 0) }
     .font(!tab.locked && isNewPage ? .body.italic() : .body)
     .lineLimit(1)
+    // One sweep over a title Dew Agent just gave the page.
+    .shimmering(active: tab.liveState.dewAgentNameShimmer,
+                animation: .easeInOut(duration: 1).delay(0.1).repeatCount(1, autoreverses: false))
     .padding(.trailing, 2)
   }
 }
