@@ -13,6 +13,9 @@ final class PixelTopBarSuites: E2ESuiteProvider {
     [E2ESuite("pixel-topbar", explicitOnly: true) { s in
       s.summary = "Pixel sweep: the top bar and title pill in every state, light and dark, for pixel_diff.py."
       PixelTopBar.add(s)
+    }, E2ESuite("pixel-topbar-hover", explicitOnly: true) { s in
+      s.summary = "Pixel sweep guard: a top-bar button's hover follows the posted pointer, not the real one left on it."
+      PixelTopBar.addHoverGuard(s)
     }]
   }
 }
@@ -150,6 +153,49 @@ enum PixelTopBar {
     guard let png = last else { ctx.log("capture \(name): no image"); return }
     _ = ctx.attach(png, name: E2EContext.slug(name) + ".png")
     ctx.log("captured \(name) (window)\(settled ? "" : " (still changing)")")
+  }
+
+  /// Focus mode's button hovered (the real pointer warped onto it), then a move to the page posted with the real pointer
+  /// left on the button: the button is back at rest, as a person's move off it leaves it. Today's hover follows the
+  /// events (SwiftUI's, in its hosting view); the twin's went by the hardware pointer and stayed lit (the
+  /// ◎ in "Your buttons"' own-new-page and editor captures was its hovered look, 237 / 241 px). Both apps run it.
+  static func addHoverGuard(_ s: E2ESuite) {
+    s.test("topbar: a hovered button lets go on a move off it, the real pointer still on it", timeout: 90, requires: requires) { ctx in
+      let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
+      let id = "topbar.focusMode"
+      let frame = try ctx.unwrap(E2EViewFrames.frame(id, in: sc.w), id)
+      @MainActor func button() -> Data? {
+        guard let image = E2ECapture.windowImage(sc.w) else { return nil }
+        let scale = CGFloat(image.width) / sc.w.frame.width
+        let r = frame.insetBy(dx: -4, dy: -4)
+        let crop = CGRect(x: r.minX * scale, y: (sc.w.frame.height - r.maxY) * scale, width: r.width * scale, height: r.height * scale).integral
+        return image.cropping(to: crop).flatMap { E2ECapture.pngData($0) }
+      }
+      @MainActor func settled() async -> Data? {
+        var last = button()
+        for _ in 0..<20 {
+          await ctx.sleep(0.15)
+          let next = button()
+          if next == last { return next }
+          last = next
+        }
+        return last
+      }
+      let rest = try ctx.unwrap(await settled(), "the button at rest")
+      try await hover(ctx, sc, id)
+      let hovered = try ctx.unwrap(await settled(), "the button hovered")
+      guard hovered != rest else { try ctx.envBlocked("the hover didn't take (the pointer can't reach the bar here)") }
+      let page = sc.browser.view.convert(sc.browser.view.bounds, to: nil)
+      await E2EInput.move(to: NSPoint(x: page.midX, y: page.minY + 60), in: sc.w)
+      await ctx.sleep(0.6)
+      let after = try ctx.unwrap(await settled(), "the button after the move")
+      _ = ctx.attach(rest, name: "pixel-topbar-hover-guard-rest.png")
+      _ = ctx.attach(hovered, name: "pixel-topbar-hover-guard-hovered.png")
+      _ = ctx.attach(after, name: "pixel-topbar-hover-guard-after.png")
+      ctx.log("hover guard: after the posted move the button is \(after == rest ? "at rest" : after == hovered ? "still hovered" : "neither at rest nor hovered")")
+      await park(sc)
+      ctx.expect(after == rest, "focus mode's button is at rest after a posted move off it (the real pointer still on it)")
+    }
   }
 
   /// `surface/state` in light and dark, `settle` seconds after each change of appearance.
