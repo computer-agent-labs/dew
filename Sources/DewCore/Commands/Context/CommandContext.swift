@@ -217,7 +217,7 @@ public protocol CommandContext: AnyObject {
   func addApplet(_ choice: AppletChoice)
   /// History, best first, for the picker's "Your most visited".
   var appletPickerHistory: [HistoryEntry] { get }
-  /// "Customize Buttons…": the top bar and the title bar turn editable in place ("Your buttons").
+  /// "Customize Buttons": the top bar and the title bar turn editable in place ("Your buttons").
   func customizeButtons()
   /// App-level undo stack (reopen closed tabs, undo moves…).
   func undo()
@@ -372,7 +372,7 @@ public protocol CommandContext: AnyObject {
   func endWalkthrough()
   /// This build has notes of recent updates to show (a published build; default: none).
   var hasWhatsNew: Bool { get }
-  /// Shows them, as What's New… in the app menu does (default: nothing).
+  /// Shows them, as What's New in the app menu does (default: nothing).
   func showWhatsNew()
   /// A `window.open` popup shown in the `.popup` modal: close it, or adopt it as a split-screen tab / mini-window.
   func handlePopup(_ popupID: UUID, action: PopupAction)
@@ -416,7 +416,7 @@ public enum ZoomAction: Sendable { case zoomIn, zoomOut, textIn, textOut, reset 
 
 public enum AIAction: String, Sendable {
   case summarize, reword, translate, toggleAssistant, toggleVoiceRecording
-  /// Dew Agent in Help mode (Help's "Ask how to do anything", the command bar's "How do I…").
+  /// Dew Agent in Help mode (Help's "Ask how to do anything", the command bar's "How do I").
   case askHelp
   /// Set Up with Dew: a chat that lays out the whole browser, applied once the person checks it.
   case setUp

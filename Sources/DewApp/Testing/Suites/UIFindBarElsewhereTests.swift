@@ -4,7 +4,7 @@ import DewCore
 /// Mini windows need a ⌘F as well, and Peek. ⌘F (a real posted key, the page holding the keyboard) opens the
 /// find bar over the top of the mini-window's page and of a Peek's page, its field typed into, and finds on that page
 /// only (not the main window's page, nor the page under the Peek). Esc closes the bar; in a Peek a second Esc closes
-/// the Peek. Edit › Find… finds in the key mini-window's page too.
+/// the Peek. Edit › Find finds in the key mini-window's page too.
 extension UISuites {
   func addFindBarElsewhereTests(_ s: E2ESuite) {
     s.test("find bar: ⌘F in a mini-window and in a Peek finds on that page; Esc closes the bar, then the Peek",
@@ -78,9 +78,9 @@ extension UISuites {
       await E2EInput.press(.escape, in: mini)
       try await ctx.waitUntil("Esc: the mini-window's bar closes", timeout: 3) { !miniTab.liveState.isFinding }
       ctx.expect(d.e2eMiniWindow(tabID: miniID) != nil, "Esc: the mini-window stays")
-      // Edit › Find… with the mini-window key: its page's bar again.
+      // Edit › Find with the mini-window key: its page's bar again.
       delegate.findInPage(nil)
-      ctx.expect(miniTab.liveState.isFinding && !mainTab.liveState.isFinding, "Edit › Find…: the key mini-window's page")
+      ctx.expect(miniTab.liveState.isFinding && !mainTab.liveState.isFinding, "Edit › Find: the key mini-window's page")
       miniTab.liveState.isFinding = false
       app.effects.miniWindows.close(tabID: miniTab.id)
       try await ctx.waitUntil("mini-window closed", timeout: 3) { d.e2eMiniWindow(tabID: miniID) == nil }

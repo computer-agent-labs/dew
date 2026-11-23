@@ -36,9 +36,9 @@ public final class DewBackend {
   /// "Bring over your SigmaOS data?" may be offered (the question, Settings › Account's row).
   /// The app turns it off for dev copies and test runs (`LaunchOptions.offersSigmaOSData`); tests of the offer turn it on.
   @ObservationIgnored public var offersSigmaOSData = true
-  /// This profile already has SigmaOS's local data (an earlier "Import from SigmaOS…"), from the app.
+  /// This profile already has SigmaOS's local data (an earlier "Import from SigmaOS"), from the app.
   @ObservationIgnored public var sigmaOSDataImported: () -> Bool = { false }
-  /// Imports SigmaOS's local data into this profile (the app's "Import from SigmaOS…", which reports its own progress).
+  /// Imports SigmaOS's local data into this profile (the app's "Import from SigmaOS", which reports its own progress).
   @ObservationIgnored public var importSigmaOSData: (() -> Void)?
 
   /// `defaults`: the Mac's (the sign-in, whoever it is for); `accountDefaults`: the open account's own (Dew Agent's

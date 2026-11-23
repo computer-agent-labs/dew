@@ -68,7 +68,7 @@ struct HindsightPreferencesGroup: View {
         }
         HindsightSkippedSitesRow(sites: settings.excludedSites.sorted()) { site in hindsight.include(site: site); revision += 1 }
         SettingsRow("Export as Markdown", subtitle: "A file for each page, for Obsidian, Logseq or any notes folder.") {
-          SettingsButton("Export…", id: "hindsight.export") { hindsight.exportMarkdown() }
+          SettingsButton("Export", id: "hindsight.export") { hindsight.exportMarkdown() }
         }
         SettingsRow("On this Mac", subtitle: usageText) {
           SettingsButton("Delete everything", id: "hindsight.deleteEverything") {
@@ -92,7 +92,7 @@ struct HindsightPreferencesGroup: View {
         // A file no key opened, set aside rather than deleted (`HindsightOpening`); the newest copy's day bounds them all.
         SettingsRow("Locked pages", subtitle: "Hindsight couldn't unlock what it kept before \(newest.day.formatted(date: .abbreviated, time: .omitted)). "
                     + "It stays on this Mac, unreadable, until you delete it.") {
-          SettingsButton("Delete…", id: "hindsight.deleteLocked") { confirm = .deleteLocked(bytes: locked.reduce(0) { $0 + $1.bytes }) }
+          SettingsButton("Delete", id: "hindsight.deleteLocked") { confirm = .deleteLocked(bytes: locked.reduce(0) { $0 + $1.bytes }) }
         }
         .e2eFrame("preferences.hindsight.locked")
       }

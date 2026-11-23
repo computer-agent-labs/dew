@@ -199,7 +199,7 @@ extension UISuites {
         env.modals.dismiss()
       }
       @MainActor func openWaypoints() async throws {
-        let button = try await ctx.visibleControl("preferences.button.linkRules.manage", in: w, "Set waypoints…",
+        let button = try await ctx.visibleControl("preferences.button.linkRules.manage", in: w, "Set waypoints",
                                                   scrollingIn: "preferences.pagesAndLinks.list")
         await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
         try await ctx.waitUntil("the Waypoints sheet is up", timeout: 3) { E2EViewFrames.frame("preferences.sheet.waypoints", in: w) != nil }

@@ -428,7 +428,7 @@ struct WorkspaceSettingsPopover: View {
   /// deleting a workspace that was never named, as when a new one is cancelled.
   private var nameField: some View {
     HStack(spacing: 5) {
-      SidebarTextField(placeholder: "Enter title…", text: Bindable(workspace.liveState).typedTitle,
+      SidebarTextField(placeholder: "Enter title", text: Bindable(workspace.liveState).typedTitle,
                        font: .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .title3).pointSize, weight: .medium), kerning: 0.1,
                        accent: NSColor(palette.accent), autoFocus: editing == .title, focusOnDemand: true, onSubmit: mainAction,
                        onCancel: exitAction)
@@ -635,7 +635,7 @@ struct WorkspaceIconEditor: View {
         }
         return true
       }
-      TextField("Paste link to a website or image…", text: $linkText)
+      TextField("Paste link to a website or image", text: $linkText)
         .textFieldStyle(.roundedBorder)
         .onSubmit {
           guard let url = URL(string: linkText), url.scheme?.hasPrefix("http") == true else { return }

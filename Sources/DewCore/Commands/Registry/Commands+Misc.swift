@@ -134,7 +134,7 @@ extension Commands {
       }) { inv in inv.modals.present(.report(ReportRequest(kind: .problem)), keyboardShortcut: inv.keyboardShortcut) },
 
       CommandDefinition(.askHowTo, fixedRow: {
-        CommandRow(title: "How do I…", subtitle: "ask Dew how to do anything in Dew", icon: .symbol("questionmark.bubble.fill"),
+        CommandRow(title: "How do I", subtitle: "ask Dew how to do anything in Dew", icon: .symbol("questionmark.bubble.fill"),
                    category: .help, keywords: "help how to where find setting shortcut ask dew question support", priority: .low)
       }) { inv in inv.context.performAIAction(.askHelp, tabID: inv.context.activeTabID) },
 
@@ -170,7 +170,7 @@ extension Commands {
         CommandRow(title: "Show help", icon: .symbol("questionmark"), category: .help, keywords: "problem how can’t", priority: .low)
       }) { inv in inv.modals.present(.help, keyboardShortcut: inv.keyboardShortcut) },
 
-      // Only in a build with notes to show, as the app menu's What's New… is.
+      // Only in a build with notes to show, as the app menu's What's New is.
       CommandDefinition(.showWhatsNew, row: { env in
         guard env.context.hasWhatsNew else { return nil }
         return CommandRow(title: "What's New", subtitle: "the notes of recent updates", icon: .symbol("sparkles"), category: .help,

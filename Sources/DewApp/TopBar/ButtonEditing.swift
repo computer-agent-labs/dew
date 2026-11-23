@@ -3,7 +3,7 @@ import DewCore
 import SwiftUI
 
 /// "Your buttons", edited in the bars themselves:
-/// "Customize Buttons…" (a right-click on either bar, the command bar, Settings › General) turns the top bar, the title
+/// "Customize Buttons" (a right-click on either bar, the command bar, Settings › General) turns the top bar, the title
 /// bar and the sidebar's row editable. Every button wears a − and can be dragged along its place, into another, or off
 /// them (a built-in is hidden, anything else removed); a panel under the top bar holds the hidden built-ins, a space (to drag between two buttons) and
 /// a search for any command, to drag in or click in; Done (⏎ / Esc) or Reset to default (Esc never resets). Outside it, a right-click on a button offers Remove Button. While editing, every place
@@ -451,7 +451,7 @@ private struct EditableButton: ViewModifier {
       .contextMenu {
         Button(item.isSpace ? "Remove Space" : "Remove Button") { remove() }
         Divider()
-        Button("Customize Buttons…") { app.customizeButtons() }
+        Button("Customize Buttons") { app.customizeButtons() }
       }
       .accessibilityActions {
         if isEditing {
@@ -662,7 +662,7 @@ struct ButtonEditingShield: View {
 
 // MARK: - The panel under the top bar
 
-/// "Customize Buttons…"'s panel: what to drag in (Shown when needed, Hidden, a search for any command and the command bar's
+/// "Customize Buttons"'s panel: what to drag in (Shown when needed, Hidden, a search for any command and the command bar's
 /// own list and filter), Reset to default and Done.
 struct ButtonEditorPanel: View {
   @Environment(AppState.self) private var app

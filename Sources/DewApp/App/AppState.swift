@@ -111,7 +111,7 @@ final class AppState {
   let toasts: ToastCenter
   let modals: ModalPresenter
   let sidebar: SidebarUIState
-  /// "Customize Buttons…": the bars' buttons edited in place ("Your buttons").
+  /// "Customize Buttons": the bars' buttons edited in place ("Your buttons").
   let buttonEditing = ButtonEditing()
   @ObservationIgnored private(set) var effects: AppEffects!
   @ObservationIgnored private(set) var dragController: DragController!

@@ -72,7 +72,7 @@ struct CommandCheatSheetView: View {
 
       HStack {
         Image(systemName: "magnifyingglass").foregroundColor(.primary)
-        TextField("Search Commands…", text: $model.searchText)
+        TextField("Search Commands", text: $model.searchText)
           .textFieldStyle(.plain)
           .font(.system(size: 13))
           .onExitCommand { NSApp.keyWindow?.makeFirstResponder(NSApp.keyWindow) }

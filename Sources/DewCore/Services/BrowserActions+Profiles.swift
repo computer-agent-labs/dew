@@ -9,7 +9,7 @@ extension BrowserActions {
     makeProfile(name: name, color: color, id: UUID())
   }
 
-  /// "New Profile…" in a workspace's settings: a new profile named after the workspace, which moves to it. Never with an
+  /// "New Profile" in a workspace's settings: a new profile named after the workspace, which moves to it. Never with an
   /// id used before: a deleted profile's data must not come back.
   @discardableResult
   public func createProfile(for ws: Workspace) -> BrowserProfile {

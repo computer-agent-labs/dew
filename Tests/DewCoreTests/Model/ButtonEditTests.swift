@@ -99,7 +99,7 @@ final class ButtonEditTests: XCTestCase {
     var layout = ButtonLayout.standard
     for id in [CommandID.newPage, .findText, .duplicateMainPage, .copyLinkMainPage] { XCTAssertTrue(layout.add(id, to: .topBar)) }
     XCTAssertEqual(problem(.add(.command(lock), in: nil, after: nil), on: layout)?.message, "The top bar is full: it takes 4 of your own buttons.")
-    // One that can't run here doesn't count, as in Customize Buttons….
+    // One that can't run here doesn't count, as in Customize Buttons.
     XCTAssertNoThrow(try apply(.add(.command(lock), in: nil, after: nil), to: layout, counting: { $0 != .newPage }))
   }
 

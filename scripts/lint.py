@@ -30,6 +30,10 @@
    `passthroughSwitches["e2e…"]` / `["ui-…"]` / `.keys.contains("ui-…")`.
 6. No harness file sits deeper than `Sources/DewApp/Testing/*/*`: Release leaves out exactly those two levels
    (project.yml's `DEW_HARNESS_EXCLUDES_Release`; Xcode's `*` stops at `/`), so a deeper file would ship.
+7. No label ends in "…". A button, menu item, picker choice,
+   command, toast action, field placeholder or tooltip whose title is a string literal doesn't end in "…" or "...":
+   `Button("Export")`, not `Button("Export…")`. A status line that means "in progress" ("Downloading…") is not a label:
+   it goes through `Text`, a toast's title or a ternary (`sending ? "Sending…" : "Send"`), which this rule doesn't read.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -117,6 +121,15 @@ SWITCH_ALLOWED = re.compile(r"^DewApp/Testing/|^DewCore/Launch/TestLaunch\.swift
 # 6. Harness depth: Release leaves out `Testing/*` and `Testing/*/*` (project.yml), nothing deeper.
 HARNESS_ROOT = "DewApp/Testing/"
 HARNESS_DEPTH = 2
+# 7. Labels: a literal right after one of these is the control's own title.
+LABEL_START = re.compile("|".join([
+    r'\b(Button|Label|Menu|TextField|SecureField|Toggle|Picker|SettingsButton|DewChoice)\(\s*"',
+    r'\.(button|menu)\(\s*"',
+    r'\b(NSMenuItem|CommandRow|ModalOption|ModalButton|ContentModalButton|ContextMenuAction)\((id: "[^"]*", )?title: "',
+    r'\baddItem\(withTitle: "', r'\b(actionTitle|buttonTitle|placeholder): "', r'\b[dD]ewToolTip\(\s*"',
+    r'\brow\(.*?\btitle: "',
+]))
+TRAILING_DOTS = ("…", "...")
 
 def swift_files(sources):
     """Every .swift file under `sources` (hidden folders too, symlinked folders not followed), as paths from it."""
@@ -260,6 +273,51 @@ def harness_depth(rel):
     return []
 
 
+def string_from(code, start):
+    """The literal whose text starts at `start` (just past its opening quote), up to its closing quote: `\\(…)`
+    interpolations, with their own strings, are read through. None when the line ends first (a multi-line literal)."""
+    i, depth = start, 0
+    while i < len(code):
+        c = code[i]
+        if c == "\\":
+            if depth == 0 and code.startswith("\\(", i):
+                depth, i = 1, i + 2
+                continue
+            i += 2
+            continue
+        if depth:
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+            elif c == '"':
+                end = code.find('"', i + 1)
+                if end < 0:
+                    return None
+                i = end
+        elif c == '"':
+            return code[start:i]
+        i += 1
+    return None
+
+
+def label_dots(rel, lines):
+    """A control's title literal that ends in "…" or "..."."""
+    found = []
+    for i, line in enumerate(lines):
+        code = code_of(line)
+        if code.strip(WHITESPACES).startswith("//"):
+            continue
+        for m in LABEL_START.finditer(code):
+            text = string_from(code, m.end())
+            if text is not None and text.endswith(TRAILING_DOTS):
+                found.append((rel, i + 1, line.strip(WHITESPACES), 'a label ending in "…": drop it; a status line '
+                              'that means "in progress" goes through `Text` '
+                              "or a toast's title instead"))
+                break
+    return found
+
+
 def load_known(root):
     """Counter of (path, code line) from scripts/lint-known.txt: `<path from Sources>: <code, trimmed>`; # starts a
     comment. Each entry covers one finding: a second identical line in the same file needs its own entry."""
@@ -289,6 +347,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
         findings += panel_keys(rel, lines)
         findings += test_switches(rel, lines)
         findings += harness_depth(rel)
+        findings += label_dots(rel, lines)
         n, found = pointer_actions(rel, lines)
         marks += n
         findings += found
@@ -315,7 +374,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Dew's source-text rules (no system tooltips, pointer-action marks, "
                                                  "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where "
                                                  "`PanelKeyboard` decides, test switches only through TestLaunch, no harness file deeper than "
-                                                 "Release leaves out).")
+                                                 "Release leaves out, no label ending in an ellipsis).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)

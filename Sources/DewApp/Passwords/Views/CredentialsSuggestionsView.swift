@@ -33,8 +33,8 @@ struct CredentialsSuggestionsOverlay: View {
   }
 }
 
-/// Old `CredentialsListView`: accent glass panel (dark), the page's logins ("from host"), "More Passwords…", and until
-/// passwords were imported "From Safari, Chrome…"; the highlighted row shows ⏎. Hovering highlights; clicking fills.
+/// Old `CredentialsListView`: accent glass panel (dark), the page's logins ("from host"), "More Passwords", and until
+/// passwords were imported "From Other Browsers"; the highlighted row shows ⏎. Hovering highlights; clicking fills.
 struct CredentialsListView: View {
   let system: PasswordsSystem
   let tabID: UUID
@@ -65,7 +65,7 @@ struct CredentialsListView: View {
                   subtitle: "from \(credential.prettyHostWithLabel)")
                 .id(index)
             }
-            row(index: suggestion.credentials.count, icon: "ellipsis.circle.fill", title: "More Passwords…", subtitle: "from other websites")
+            row(index: suggestion.credentials.count, icon: "ellipsis.circle.fill", title: "More Passwords", subtitle: "from other websites")
               .id(suggestion.credentials.count)
           }
           .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { scrollHeight = $0 }
@@ -79,7 +79,7 @@ struct CredentialsListView: View {
 
       if suggestion.showsImportRow {
         Divider()
-        row(index: suggestion.credentials.count + 1, icon: "square.and.arrow.down", title: "From Safari, Chrome…",
+        row(index: suggestion.credentials.count + 1, icon: "square.and.arrow.down", title: "From Other Browsers",
             subtitle: "Import passwords from other browsers")
       }
     }

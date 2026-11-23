@@ -4,7 +4,7 @@ import Foundation
 /// page's title pill) and the sidebar's top row (after the window's buttons)
 /// show, in what order. The person adds a button for any command-bar command (up to `maxOwnButtons(in:)` in each place),
 /// hides built-in ones, moves any of them along or between the places, and puts a space between two buttons to group
-/// them, by hand (Safari-style, in the bars themselves: "Customize Buttons…") or, later, through a tweak, which sets this
+/// them, by hand (in the bars themselves: "Customize Buttons") or, later, through a tweak, which sets this
 /// same value. Back and forward stay at the title bar's left, the sidebar button at the sidebar row's left: the sidebar
 /// can always be brought back.
 ///

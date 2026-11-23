@@ -515,7 +515,7 @@ extension UISuites {
       let addMenu = try ctx.unwrap(menus.opened.last, "the + menu")
       let addTitles = addMenu.items.map(\.title)
       ctx.log("+ menu: \(addTitles)")
-      ctx.expect(addTitles.contains("Find extensions…") && addTitles.contains("Manage extensions"), "its items", "\(addTitles)")
+      ctx.expect(addTitles.contains("Find extensions") && addTitles.contains("Manage extensions"), "its items", "\(addTitles)")
       let closedBefore = menus.closed
       addMenu.cancelTracking()
       try await ctx.waitUntil("the + menu closes", timeout: 2) { menus.closed > closedBefore }

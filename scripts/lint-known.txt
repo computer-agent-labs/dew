@@ -4,3 +4,9 @@
 
 # This ⌥ check has no pointer-action mark yet; it stays known here until it gets one.
 DewApp/Modals/Design/ModalSearchList.swift: (NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags).contains(.option)
+
+# Dew Agent's labels lose their "…" on dewAgent/agent-asks (00f9426f1b, "Dew Agent's labels lose their ellipses"); take these off
+# when it lands.
+DewApp/DewAgent/Chat/DewAgentChatController.swift: return [ContextMenuAction(id: "dewAgent.ask", title: "Ask Dew…")]
+DewApp/DewAgent/Chat/DewAgentChatPanel.swift: .dewToolTip("Ask about a folder…")
+DewApp/DewAgent/Setup/SetupPreviewSheet.swift: ContentModalButton(title: "Change…", role: .secondaryAction, testID: "setup.change") { model.change() },

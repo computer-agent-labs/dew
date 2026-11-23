@@ -1,7 +1,7 @@
 import DewCore
 import SwiftUI
 
-/// "Add an applet" (design pick "App grid", 2026-09-30; opened by an applet "+" slot or the "Add applet…"
+/// "Add an applet" (design pick "App grid", 2026-09-30; opened by an applet "+" slot or the "Add applet"
 /// command): a dialog like Archived Workspaces with a search field, then the user's most-visited sites and the built-in
 /// web apps by category as icon tiles in the applet-tile style. Typing filters them; a typed web address can be pinned as
 /// it is. Pinned apps show a check and can't be picked again. ↑/↓ move by row, ⇥ by tile, ⏎ pins, ⎋ closes.

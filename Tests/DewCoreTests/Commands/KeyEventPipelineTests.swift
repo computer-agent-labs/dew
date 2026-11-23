@@ -840,7 +840,7 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(pipeline.handleKeyDown(cmdShiftT, snapshot: page), .passThrough)
     XCTAssertTrue(pipeline.handleUnconsumedKeyDown(cmdShiftT, snapshot: page))
     guard case .modalAlert(let content, _) = env.modals.modal else { return XCTFail() }
-    XCTAssertEqual(content.title, "About Shortcuts…")
+    XCTAssertEqual(content.title, "About Shortcuts")
   }
 
   // MARK: Traditional follows Chrome's order (2026-10-23)

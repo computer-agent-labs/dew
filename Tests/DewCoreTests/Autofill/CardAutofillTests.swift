@@ -129,7 +129,7 @@ final class CardAutofillControllerTests: XCTestCase {
     let suggestion = try XCTUnwrap(controller.suggestions[tab])
     XCTAssertEqual(suggestion.cards.map(\.displayName), ["Visa •••• 4242"])
     XCTAssertEqual(suggestion.addresses, [])
-    XCTAssertEqual(suggestion.rowCount, 2, "cards + Manage cards…")
+    XCTAssertEqual(suggestion.rowCount, 2, "cards + Manage cards")
     XCTAssertFalse(scripts.joined().contains("4242424242424242"), "no number until a fill")
     controller.selectRow(tabID: tab, index: 0)
     let target = AutofillController.FillTarget(token: token, frameOrigin: "https://shop.example.com")

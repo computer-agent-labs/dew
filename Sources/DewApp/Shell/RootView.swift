@@ -242,7 +242,7 @@ struct RootView: View {
       SidebarResizeDivider(x: geo.sidebar.maxX, top: geo.topBar.maxY, height: size.height - geo.topBar.maxY)
     }
 
-    // "Customize Buttons…" (`ButtonEditing`): the pages, dimmed, don't take clicks, and the panel hangs from the top
+    // "Customize Buttons" (`ButtonEditing`): the pages, dimmed, don't take clicks, and the panel hangs from the top
     // bar, centred on the main card.
     if app.buttonEditing.isEditing {
       ButtonEditingShield().placed(in: geo.mainHole)

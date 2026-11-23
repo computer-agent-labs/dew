@@ -637,7 +637,7 @@ struct FolderMenuContent: View {
     }
     Divider()
     Button { app.sidebar.renamingFolderItemID = folder.id } label: { Label("Rename", systemImage: "character.cursor.ibeam") }
-    Button { app.sidebar.iconPickerItemID = folder.id } label: { Label("Change Icon…", systemImage: "face.smiling") }
+    Button { app.sidebar.iconPickerItemID = folder.id } label: { Label("Change Icon", systemImage: "face.smiling") }
     Button { app.actions.toggleCollapse(folder) } label: {
       Label(folder.isCollapsed ? "Open Folder" : "Close Folder", systemImage: folder.isCollapsed ? "chevron.down" : "chevron.right")
     }
@@ -656,7 +656,7 @@ struct FolderMenuContent: View {
     }
     Divider()
     Button { app.actions.removeFolder(folder) } label: { Label("Remove Folder, Keep Pages", systemImage: "folder.badge.minus") }
-    Button { app.actions.requestMarkFolderAsDone(folder) } label: { Label("Mark Folder as Done…", systemImage: "checkmark") }
+    Button { app.actions.requestMarkFolderAsDone(folder) } label: { Label("Mark Folder as Done", systemImage: "checkmark") }
   }
 }
 
@@ -683,7 +683,7 @@ struct DividerMenuContent: View {
     }
     Divider()
     Button { app.sidebar.renamingFolderItemID = divider.id } label: { Label("Rename", systemImage: "character.cursor.ibeam") }
-    Button { app.sidebar.iconPickerItemID = divider.id } label: { Label("Change Icon…", systemImage: "face.smiling") }
+    Button { app.sidebar.iconPickerItemID = divider.id } label: { Label("Change Icon", systemImage: "face.smiling") }
     Button { app.actions.toggleCollapse(divider) } label: {
       Label(divider.isCollapsed ? "Open Divider" : "Close Divider", systemImage: divider.isCollapsed ? "chevron.down" : "chevron.right")
     }

@@ -9,7 +9,7 @@ import Observation
 @MainActor
 @Observable
 public final class LazySearchModel {
-  public static let defaultPlaceholder = "Search or ask a question…"
+  public static let defaultPlaceholder = "Search or ask a question"
   /// In private browsing, where Dew Agent is off.
   public static let privatePlaceholder = "Search or type an address"
   public static let historyPageSize = 100
@@ -281,7 +281,7 @@ public final class LazySearchModel {
     }
   }
 
-  /// History filter "View more…".
+  /// History filter "View more".
   public func incrementHistoryOptions() {
     maxHistoryOptions += Self.historyPageSize
     recompute()
@@ -371,7 +371,7 @@ public final class LazySearchModel {
   }
 
   public var placeholder: String {
-    if let siteSearch { return "Search \(siteSearch.name)…" }
+    if let siteSearch { return "Search \(siteSearch.name)" }
     guard let placeholder = filterValue?.placeholder, !placeholder.isEmpty else {
       return isPrivate ? Self.privatePlaceholder : Self.defaultPlaceholder
     }

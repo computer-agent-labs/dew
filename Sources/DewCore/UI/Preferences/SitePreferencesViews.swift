@@ -110,7 +110,7 @@ public struct SitePreferencesView: View {
   let editor: SitePreferenceEditor
   var showsWebsiteData = false
   var env: CommandEnvironment?
-  /// The page the popover is about (the site menu): its site's page tweaks show, and "Hide something…" points at it.
+  /// The page the popover is about (the site menu): its site's page tweaks show, and "Hide something" points at it.
   var tabID: UUID?
   @State private var resetHovered = false
   @State private var clearedWebsiteData = false
@@ -164,7 +164,7 @@ public struct SitePreferencesView: View {
               if let closePopover { closePopover() } else { dismiss() }
               env?.extensions?.toggleExtensionPopup(blocker.id)
             } label: {
-              Text("\(blocker.title)…").font(.callout).padding(.horizontal, 3)
+              Text(blocker.title).font(.callout).padding(.horizontal, 3)
             }
             .buttonStyle(.simple(theme.accent, slim: true))
             .accessibilityLabel("Ad blocker on this site")
@@ -224,7 +224,7 @@ public struct SitePreferencesView: View {
   }
 
   /// The site's page tweaks: "2 tweaks on youtube.com", each with its switch and, once it
-  /// found nothing on a page here, "Stopped working"; then "Hide something…", pointing at the page.
+  /// found nothing on a page here, "Stopped working"; then "Hide something", pointing at the page.
   @ViewBuilder private func tweaksSection(library: BrowserLibrary, host: String, tabID: UUID) -> some View {
     if editor.isPrivate {
       // None runs on a private page, and Hide This isn't for one: the account's tweaks aren't listed with switches here.
@@ -275,7 +275,7 @@ public struct SitePreferencesView: View {
           if let closePopover { closePopover() } else { dismiss() }
           env?.context.startHidePick(tabID)
         } label: {
-          Text("Hide something…").font(.callout).padding(.horizontal, 3)
+          Text("Hide something").font(.callout).padding(.horizontal, 3)
         }
         .buttonStyle(.simple(theme.accent, slim: true))
         .accessibilityIdentifier("sitePreferences.hideSomething")

@@ -5,7 +5,7 @@ import SwiftUI
 /// The update card: "Dew 0.0.96 is here!", the version it came from, and what changed, on a solid card: white in a
 /// light theme, dark in a dark one. Got it (⏎) closes it; Earlier
 /// updates shows the releases before it in the same card, with Back (esc). Shown once after an update
-/// (`AppDelegate.presentWhatsNewIfNeeded`) and from What's New… in the app menu; what it holds is `WhatsNewCard`
+/// (`AppDelegate.presentWhatsNewIfNeeded`) and from What's New in the app menu; what it holds is `WhatsNewCard`
 /// (`WhatsNewHistory.card(afterUpdateFrom:…)`, `menuCard`). Notes are inline markdown (`code`, **bold**, *italic*). The
 /// notes area keeps one height in every state, scrolls when longer and fades at the bottom only while more is below. It
 /// opens with what the person reported that the update fixed ("Fixed what you reported", "Added what you suggested":

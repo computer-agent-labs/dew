@@ -116,7 +116,7 @@ struct TabRowMenuContent: View {
         }
       }
     } label: {
-      Label("Move to…", systemImage: "arrow.left.arrow.right")
+      Label("Move to", systemImage: "arrow.left.arrow.right")
     }
     Divider()
     Menu {

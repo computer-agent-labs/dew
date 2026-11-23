@@ -55,7 +55,7 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(rows(model, "Workspaces").first?.subtitle, "– 1 hour ago")
     XCTAssertFalse(model.flatOptions.contains { $0.title == "Search all Dew Commands" })
     XCTAssertEqual(model.highlightedIndex, 0, "Enter goes back to the last page")
-    XCTAssertEqual(model.placeholder, "Search or ask a question…")
+    XCTAssertEqual(model.placeholder, "Search or ask a question")
     XCTAssertEqual(model.modifierChips, [.here, .side])
   }
 
@@ -591,7 +591,7 @@ final class LazySearchModelTests: XCTestCase {
   func testAskDewMode() {
     let model = makeModel()
     model.enterMode(.filter(.askDew))
-    XCTAssertEqual(model.placeholder, "Ask about this page…")
+    XCTAssertEqual(model.placeholder, "Ask about this page")
     XCTAssertTrue(model.flatOptions.contains { $0.title == "Reword or translate this page" })
     model.searchText = "is it any good"
     XCTAssertEqual(model.flatOptions.map(\.action), [.ask(query: "is it any good")])
@@ -657,7 +657,7 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(model.tabTargetIndex, model.highlightedIndex, "the highlighted agent takes the tab key")
     XCTAssertTrue(model.handleTab())
     XCTAssertEqual(model.filter, .agent(id: "a", name: "Claude Code"))
-    XCTAssertEqual(model.placeholder, "Reply to Claude Code…")
+    XCTAssertEqual(model.placeholder, "Reply to Claude Code")
     model.searchText = "the blue one"
     model.choose(at: 0)
     XCTAssertEqual(answered.calls.first?.0, "a")
@@ -738,7 +738,7 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertTrue(model.handleTab())
     XCTAssertEqual(model.siteSearch?.name, "YouTube")
     XCTAssertEqual(model.searchText, "")
-    XCTAssertEqual(model.placeholder, "Search YouTube…")
+    XCTAssertEqual(model.placeholder, "Search YouTube")
     model.searchText = "lofi"
     XCTAssertEqual(model.flatOptions.map(\.subtitle), ["– on YouTube"])
     model.choose(at: 0)
@@ -1404,7 +1404,7 @@ final class LazySearchModelTests: XCTestCase {
   func testRewordFilter() {
     let model = makeModel(LazySearchRequest(filter: .ai))
     XCTAssertEqual(titles(model), ["Reword", "Translate"])
-    XCTAssertEqual(model.placeholder, "Start typing…")
+    XCTAssertEqual(model.placeholder, "Start typing")
     XCTAssertEqual(model.modifierChips, [])
     XCTAssertTrue(model.flatOptions[0].disabled)
     XCTAssertEqual(model.flatOptions[0].title, "Start typing")

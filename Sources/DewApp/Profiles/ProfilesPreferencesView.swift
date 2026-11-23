@@ -146,7 +146,7 @@ struct ProfilesPreferencesView: View {
       },
     ]
     if !profile.isPersonal {
-      items += [.divider, .button("Delete Profile…", role: .destructive) { confirmDelete(profile) }]
+      items += [.divider, .button("Delete Profile", role: .destructive) { confirmDelete(profile) }]
     }
     return items
   }
@@ -271,8 +271,8 @@ struct ProfilesPreferencesView: View {
 }
 
 /// A workspace's profile as a menu (Preferences › Profiles, the workspace settings popover): its badge and name; the
-/// profiles to move it to, "New Profile…" (one named after it, `BrowserActions.createProfile(for:)`) and, from the
-/// popover, "Manage Profiles…".
+/// profiles to move it to, "New Profile" (one named after it, `BrowserActions.createProfile(for:)`) and, from the
+/// popover, "Manage Profiles".
 struct ProfilePickerMenu: View {
   let app: AppState
   let workspace: Workspace
@@ -282,8 +282,8 @@ struct ProfilePickerMenu: View {
     var items: [DewMenuItem] = app.library.profiles.map { profile in
       .button(profile.name, checked: profile.id == current.id) { app.actions.setProfile(profile.id, for: workspace) }
     }
-    items += [.divider, .button("New Profile…") { app.actions.createProfile(for: workspace) }]
-    if let manageProfiles { items.append(.button("Manage Profiles…") { manageProfiles() }) }
+    items += [.divider, .button("New Profile") { app.actions.createProfile(for: workspace) }]
+    if let manageProfiles { items.append(.button("Manage Profiles") { manageProfiles() }) }
     return items
   }
 

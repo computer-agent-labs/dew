@@ -272,7 +272,7 @@ struct SidebarCreateMenu: View {
       // With pages selected, a new folder takes them (`AppState.newFolder`): it says so.
       case .folder: app.currentWorkspace?.isSelectMode == true ? "New Folder with Selected Pages" : "New Folder"
       case .page: "New Page"
-      case .applet: "Add Applet…"
+      case .applet: "Add Applet"
       }
     }
 

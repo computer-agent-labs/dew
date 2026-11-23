@@ -684,7 +684,7 @@ enum UIScenarios {
           }
           app.toggleSideView(.cheatSheet)
           try? await Task.sleep(for: .milliseconds(600))
-          UIScenarios.typeText("window", intoFieldWithPlaceholder: "Search Commands…", window: window)
+          UIScenarios.typeText("window", intoFieldWithPlaceholder: "Search Commands", window: window)
         default:
           UIScenarios.postKey("k", modifiers: .command, window: window)
           try? await Task.sleep(for: .milliseconds(900))

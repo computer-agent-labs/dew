@@ -187,6 +187,26 @@ class LintTests(unittest.TestCase):
             with self.subTest(rel=rel):
                 self.assertEqual(self.findings(rel, "let a = 1\n"), [])
 
+    # 7. Labels.
+
+    def test_a_label_ending_in_an_ellipsis_fails(self):
+        for code in ('Button("Export…") { export() }', 'Label("Move to...", systemImage: "arrow")',
+                     'items += [.button("New Profile…") { make() }]', 'NSMenuItem(title: "Find…", action: nil, keyEquivalent: "")',
+                     'submenu.addItem(withTitle: "Import…", action: nil, keyEquivalent: "")',
+                     'CommandRow(title: "Add applet…", subtitle: "Pin a web app")', 'toast(actionTitle: "Review…")',
+                     'TextField("Search \\(name)…", text: $q)', 'Button("Settings for \\(host ?? "this website")…") {}',
+                     'row(index: 1, icon: "key", title: "More Passwords…", subtitle: "x")', '.dewToolTip("Ask about a folder…")',
+                     'ContextMenuAction(id: "a", title: "Ask…")', 'LinkRulesRow(buttonTitle: "Set waypoints…") {}'):
+            with self.subTest(code=code):
+                self.assertEqual(self.findings("DewApp/A.swift", f"func f() {{\n  {code}\n}}\n"), [(2, code)])
+
+    def test_a_status_line_or_a_label_without_one_is_fine(self):
+        for code in ('Button("Export") { export() }', 'Text("Downloading…")', 'Toast(title: "Downloading…", text: name)',
+                     'Button(sending ? "Sending…" : "Send") { send() }', 'Button("Settings for \\(host ?? "x…")") {}',
+                     'Button("…and more") {}', '// Button("Export…") in a comment', 'Button("Open") {}  // was "Open…"'):
+            with self.subTest(code=code):
+                self.assertEqual(self.findings("DewApp/A.swift", f"func f() {{\n  {code}\n}}\n"), [])
+
     def test_reading_too_little_fails(self):
         for i in range(3):
             self.write(f"Sources/DewApp/F{i}.swift", "// Pointer action: none — plumbing\n")

@@ -77,7 +77,7 @@ struct LazySearchView: View {
         if !model.allMatchingHistoryFound || results > 0 {
           HStack(spacing: 12) {
             if !model.allMatchingHistoryFound {
-              Button { model.incrementHistoryOptions() } label: { Text("View more…").foregroundColor(.secondary) }
+              Button { model.incrementHistoryOptions() } label: { Text("View more").foregroundColor(.secondary) }
                 .buttonStyle(.dewPlain)
             }
             if results > 0 {

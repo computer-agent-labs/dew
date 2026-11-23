@@ -113,7 +113,7 @@ struct OpenInWorkspaceList: View {
     VStack(alignment: .leading, spacing: M.spacing) {
       HStack(spacing: 6) {
         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-        TextField("Workspace…", text: $session.query)
+        TextField("Workspace", text: $session.query)
           .textFieldStyle(.plain)
           .focused($queryFocused)
           .onSubmit { if let first = workspaces.first { go(first, session.remember) } }

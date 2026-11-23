@@ -69,7 +69,7 @@ extension UIAnchors {
     Entry("preferences.shortcuts.row.<command>", "A command's row in Settings › Shortcuts: click its keys to record new ones."),
     Entry("preferences.shortcuts.clash.<command>", "Under a command's title in Settings › Shortcuts: the other command that has the same keys."),
     Entry("preferences.shortcuts.refused", "While recording keys in Settings › Shortcuts: why the keys just pressed can't be a shortcut (⌘Q and ⌥⌘Q quit Dew)."),
-    Entry("preferences.waypoints", "Set waypoints…, in Settings › Pages & Links: opens the waypoints, where links from a site open."),
+    Entry("preferences.waypoints", "Set waypoints, in Settings › Pages & Links: opens the waypoints, where links from a site open."),
   ]
 
   /// Where a setting's control is, as the person sees it: `DewSetting`'s section and title are `dew settings`'

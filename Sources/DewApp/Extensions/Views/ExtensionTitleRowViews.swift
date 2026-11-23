@@ -497,7 +497,7 @@ private struct AddExtensionTile: View {
       }))
       items.append(.divider)
     }
-    items.append(.button("Find extensions…", systemImage: "magnifyingglass") {
+    items.append(.button("Find extensions", systemImage: "magnifyingglass") {
       app.library.workspace(withID: workspaceID)?.liveState.editingAttribute = nil
       app.createTab(url: URL(string: "https://chromewebstore.google.com")!, options: TabOpenOptions(workspaceID: workspaceID))
     })

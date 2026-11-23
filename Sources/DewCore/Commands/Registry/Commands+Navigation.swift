@@ -42,7 +42,7 @@ extension Commands {
 
       // "Your buttons": the top bar's, the title bar's and the sidebar row's buttons, edited in place.
       CommandDefinition(.editButtons, persistedID: false, row: { _ in
-        CommandRow(title: "Customize Buttons…", subtitle: "add, remove or move the buttons in the top bar, the title bar and the sidebar",
+        CommandRow(title: "Customize Buttons", subtitle: "add, remove or move the buttons in the top bar, the title bar and the sidebar",
                    icon: .symbol("slider.horizontal.below.rectangle"), category: .customization,
                    keywords: "edit customize toolbar top bar title bar sidebar button add remove reorder")
       }) { inv in

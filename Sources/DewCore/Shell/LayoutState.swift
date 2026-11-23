@@ -353,7 +353,7 @@ public final class LayoutState {
     didSet { recalculateCurrentShowTopBar() }
   }
 
-  /// The bars' buttons are being customized ("Customize Buttons…"): forces the top bar visible, so a floating one
+  /// The bars' buttons are being customized ("Customize Buttons"): forces the top bar visible, so a floating one
   /// (focus mode, "Always show the top bar" off) doesn't hide mid-edit.
   public var customizingButtons: Bool = false {
     didSet { recalculateCurrentShowTopBar() }

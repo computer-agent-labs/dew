@@ -37,7 +37,7 @@ struct ButtonOverflowList: View {
       }
       if !editing {
         Divider().padding(.vertical, 4)
-        row(title: "Customize Buttons…", icon: .symbol("slider.horizontal.below.rectangle"), shortcut: [], disabled: false, id: "editButtons") {
+        row(title: "Customize Buttons", icon: .symbol("slider.horizontal.below.rectangle"), shortcut: [], disabled: false, id: "editButtons") {
           close()
           Self.giveKeyBack(app)
           app.customizeButtons()

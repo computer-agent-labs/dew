@@ -595,7 +595,7 @@ struct WorkspaceContextMenuContent: View {
       // Quick's name, icon and settings are Dew's, and it's never archived or deleted.
       Text(workspace.titleWithIcon())
       Divider()
-      Button("Organize…") { AppExtras.appChat?.organize(workspace, in: app) }
+      Button("Organize") { AppExtras.appChat?.organize(workspace, in: app) }
         .disabled(AppExtras.appChat?.canOrganize(workspace, in: app) != true)
       Button("Clear") { app.actions.confirmClearWorkspace(workspace) }
         .disabled(!workspace.tabs.contains(where: LockedSection.isClearTarget))
@@ -611,7 +611,7 @@ struct WorkspaceContextMenuContent: View {
     Divider()
     Button("Rename") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .title }
     Button("Change Icon") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .icon }
-    Button("More Settings…") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .settings }
+    Button("More Settings") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .settings }
     Divider()
     Button("Clean up") { app.actions.confirmClearWorkspace(workspace) }
       .disabled(!workspace.tabs.contains(where: LockedSection.isClearTarget))

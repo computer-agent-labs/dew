@@ -94,7 +94,7 @@ struct DewAgentRows: View {
   }
 }
 
-/// Settings › General › "Save downloads to": the folder (or "Ask each time") in a menu with "Other…".
+/// Settings › General › "Save downloads to": the folder (or "Ask each time") in a menu with "Other".
 struct DownloadLocationRow: View {
   @Environment(Palette.self) private var palette: Palette?
   @Binding var folder: URL?
@@ -106,7 +106,7 @@ struct DownloadLocationRow: View {
     SettingsRow("Save downloads to") {
       DewPicker(selection: Binding<Choice>(get: { folder != nil ? .folder : .ask }, set: choose), choices: [
         DewChoice((folder ?? Preferences.defaultDownloadsFolder).lastPathComponent, .folder, systemImage: "folder"),
-        DewChoice("Other…", .other),
+        DewChoice("Other", .other),
         DewChoice("Ask each time", .ask, dividerBefore: true),
       ])
       .pickerStyle(.menu)

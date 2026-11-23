@@ -9,7 +9,7 @@ import DewCore
 @MainActor
 final class MenuBarBuilder: NSObject, NSMenuItemValidation {
   let env: CommandEnvironment
-  /// Target for the app's own items (Find…, Import).
+  /// Target for the app's own items (Find, Import).
   weak var appTarget: AppDelegate?
   /// The last build: its model, whether it had What's New, and the menu it made.
   private var built: (model: MenuBarModel, hasWhatsNew: Bool, menu: NSMenu)?
@@ -76,16 +76,16 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
       if menu.title == "Dew", hasWhatsNew {
         // The notes of recent updates (published builds only).
         let index = submenu.items.firstIndex { $0.representedObject as? String == CommandID.checkForUpdates.rawValue }
-        let whatsNew = NSMenuItem(title: "What's New…", action: #selector(AppDelegate.showWhatsNew(_:)), keyEquivalent: "")
+        let whatsNew = NSMenuItem(title: "What's New", action: #selector(AppDelegate.showWhatsNew(_:)), keyEquivalent: "")
         whatsNew.target = appTarget
         submenu.insertItem(whatsNew, at: index.map { $0 + 1 } ?? min(1, submenu.items.count))
       }
       if menu.title == "File" {
         // Import from other browsers (ImportSystem) and the SigmaOS library.
         submenu.addItem(.separator())
-        let browserImport = submenu.addItem(withTitle: "Import from Browser…", action: #selector(AppDelegate.importFromBrowser(_:)), keyEquivalent: "")
+        let browserImport = submenu.addItem(withTitle: "Import from Browser", action: #selector(AppDelegate.importFromBrowser(_:)), keyEquivalent: "")
         browserImport.target = appTarget
-        let importItem = submenu.addItem(withTitle: "Import from SigmaOS…", action: #selector(AppDelegate.importFromSigmaOS(_:)), keyEquivalent: "")
+        let importItem = submenu.addItem(withTitle: "Import from SigmaOS", action: #selector(AppDelegate.importFromSigmaOS(_:)), keyEquivalent: "")
         importItem.target = appTarget
       }
       item.submenu = submenu
@@ -201,9 +201,9 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
     case "find":
       let parent = NSMenuItem(title: "Find", action: nil, keyEquivalent: "")
       let sub = NSMenu(title: "Find")
-      // Find… on Find in page's keys, as the person's layout shows them (already the key pressed there, as a command
+      // Find on Find in page's keys, as the person's layout shows them (already the key pressed there, as a command
       // item's): AppKit mustn't move it again. Find Next / Previous on ⌘G / ⇧⌘G unless those are a command's.
-      let find = keyed("Find…", #selector(AppDelegate.findInPage(_:)), entry.shortcut, in: sub, target: appTarget)
+      let find = keyed("Find", #selector(AppDelegate.findInPage(_:)), entry.shortcut, in: sub, target: appTarget)
       if entry.shortcut != nil { find.allowsAutomaticKeyEquivalentLocalization = false }
       _ = keyed("Find Next", #selector(AppDelegate.findNext(_:)), systemKeys["findNext"],
                 in: sub, target: appTarget)

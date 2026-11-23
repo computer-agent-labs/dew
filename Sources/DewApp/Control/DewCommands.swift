@@ -600,7 +600,7 @@ extension DewCommands {
     Command(name: "shortcuts", usage: "shortcuts [<search>] | set <command> <keys>… | add <command> <keys> | remove <command> <keys> | reset [<command> | --all]",
             summary: "Lists and changes keyboard shortcuts.") { dew, args in try dew.shortcuts(args) },
     Command(name: "buttons", usage: "buttons [list] | add <command> [--in top|pill|sidebar] [--after <button>] | hide <button> | show <button> [--in …] [--after …] | move <button> --in top|pill|sidebar [--after <button>] | reset",
-            summary: "Lists the buttons in the top bar, the title pill and the sidebar, and adds, hides, shows, moves or resets them, as Customize Buttons… does (with Undo).") { dew, args in try dew.buttons(args) },
+            summary: "Lists the buttons in the top bar, the title pill and the sidebar, and adds, hides, shows, moves or resets them, as Customize Buttons does (with Undo).") { dew, args in try dew.buttons(args) },
     Command(name: "setup", usage: "setup [digest [--budget n] | pages <group>… | check <plan> | apply <plan> | undo]",
             summary: "Set up with Dew: what setup sees (every workspace and page it may change, with ids), a plan checked or applied as Dew Agent's would be, or the last setup undone.") { dew, args in try dew.setup(args) },
     Command(name: "history", usage: "history [<search>] [--limit n]", summary: "Pages you've visited, most visited first.") { dew, args in try dew.historyList(args) },

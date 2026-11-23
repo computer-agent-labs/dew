@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// "Import from SigmaOS…": copy SigmaOS's store (+WAL/SHM) to a temp dir, read it off the main actor,
+/// "Import from SigmaOS": copy SigmaOS's store (+WAL/SHM) to a temp dir, read it off the main actor,
 /// merge into the library, then import SigmaOS's WebKit cookies into the matching Chromium profiles (docs/cookies.md),
 /// toast a summary. Falls back to an open panel when the container isn't readable (TCC).
 @MainActor

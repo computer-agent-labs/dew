@@ -23,7 +23,7 @@ extension Commands {
       },
 
       CommandDefinition(.addApplet, row: { env in
-        CommandRow(title: "Add applet…", subtitle: "Pin a web app above your pages", icon: .symbol("square.grid.3x2"),
+        CommandRow(title: "Add applet", subtitle: "Pin a web app above your pages", icon: .symbol("square.grid.3x2"),
                    disabled: !env.context.editsApplets || env.context.appletPlacesLeft == 0, category: .pages,
                    keywords: "applet app dock pin web apps", priority: .low)
       }) { inv in

@@ -284,7 +284,7 @@ extension UISuites {
       ctx.expect(d.e2eMiniWindow(tabID: tabID) != nil, "the mini-window stays")
     }
 
-    s.test("mini-window: Edit › Find Next, Find Previous and Find… act on the mini-window's page, not the main window's",
+    s.test("mini-window: Edit › Find Next, Find Previous and Find act on the mini-window's page, not the main window's",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let ids = try await ctx.workspace(d, "Find menu", tree: [("main", []), ("mini", [])],
@@ -323,12 +323,12 @@ extension UISuites {
       ctx.expect(mainTab.liveState.findResult == nil, "nothing searched in the main window's page")
       miniTab.liveState.isFinding = false
       delegate.findInPage(nil)
-      ctx.expect(miniTab.liveState.isFinding && !mainTab.liveState.isFinding, "Find… too")
+      ctx.expect(miniTab.liveState.isFinding && !mainTab.liveState.isFinding, "Find too")
     }
 
     // Typing in the side page's find bar leaves the window's first responder outside both pages
     // (`focusedArea` is `.app`), so the menu's items must still follow the focused pane, not `activeTabID`.
-    s.test("find: Edit › Find Next, Find Previous and Find… from the side page's find bar act on the side page",
+    s.test("find: Edit › Find Next, Find Previous and Find from the side page's find bar act on the side page",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -362,7 +362,7 @@ extension UISuites {
       delegate.findPrevious(nil)
       ctx.expect(!mainTab.liveState.isFinding, "Find Previous doesn't find in the main page")
       delegate.findInPage(nil)
-      ctx.expect(side.liveState.isFinding && !mainTab.liveState.isFinding, "Find… stays on the side page")
+      ctx.expect(side.liveState.isFinding && !mainTab.liveState.isFinding, "Find stays on the side page")
     }
 
     s.test("mini-window: after Reset tips, the first link from another app shows the tip once; × dismisses it",

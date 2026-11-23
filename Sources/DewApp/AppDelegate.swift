@@ -752,7 +752,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  /// What's New… in the app menu: the newest release with notes, the ones before it under Earlier updates.
+  /// What's New in the app menu: the newest release with notes, the ones before it under Earlier updates.
   @objc func showWhatsNew(_ sender: Any?) {
     guard let app = appState, let history = whatsNewHistory, let build = AppVersion.build(),
           let card = history.menuCard(currentBuild: build, currentVersion: Self.shortVersion) else { return }

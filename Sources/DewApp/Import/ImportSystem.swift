@@ -20,7 +20,7 @@ import DewCore
 /// importer.importLegacySigmaOS = { LegacyImportFlow.run(app: app) }
 /// importer.savePasswords = { await passwords.importRows($0) }
 /// ```
-/// and call `presentImport()` from a menu item ("Import from Browser…"). The command bar's "Migrate browser" /
+/// and call `presentImport()` from a menu item ("Import from Browser"). The command bar's "Migrate browser" /
 /// "Import bookmarks|cookies|history|extensions|pages" commands present the same flow through `.syncBrowserView`.
 @MainActor
 @Observable

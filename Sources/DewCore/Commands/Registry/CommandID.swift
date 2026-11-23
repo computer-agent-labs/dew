@@ -225,7 +225,7 @@ public extension CommandID {
   static let restartWalkthrough: CommandID = "restartWalkthrough"
   static let endWalkthrough: CommandID = "endWalkthrough"
   static let showHelp: CommandID = "showHelp"
-  /// The notes of recent updates, as What's New… in the app menu (published builds only).
+  /// The notes of recent updates, as What's New in the app menu (published builds only).
   static let showWhatsNew: CommandID = "showWhatsNew"
 
   // MARK: Migration

@@ -143,7 +143,7 @@ public extension CommandEnvironment {
         .init(id: "pasteWithoutFormatting", title: "Paste without formatting", kind: .command(.pasteAndMatchStyle), shortcut: Shortcut("v", [.command, .shift])),
         .init(id: "selectAll", title: "Select All", kind: .standardAction("selectAll:"), shortcut: Shortcut("a", .command)),
         .separator("edit.sep2"),
-        // Find… → startFind(active tab), on Find in page's keys; Find Next/Previous → start find + next/previous match.
+        // Find → startFind(active tab), on Find in page's keys; Find Next/Previous → start find + next/previous match.
         .init(id: "find", title: "Find", kind: .system("find"), shortcut: shortcuts.displayShortcut(for: .findText)),
         .init(id: "spelling", title: "Spelling and Grammar", kind: .system("spelling")),
         .init(id: "substitutions", title: "Substitutions", kind: .system("substitutions")),

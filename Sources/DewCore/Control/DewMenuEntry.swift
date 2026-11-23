@@ -141,7 +141,7 @@ public struct DewMenuEntry {
 
   /// The item `query` names: its title, titles down to a submenu's item ("Color > Blue", or `›`), or its id with its title
   /// ("2.1:Blue"). Titles are matched whole, case aside and without a trailing "…": never by part, which could run
-  /// "Delete Profile…" for "profile".
+  /// "Delete Profile" for "profile".
   public static func find(_ query: String, in entries: [DewMenuEntry]) -> Match {
     let query = query.trimmingCharacters(in: .whitespaces)
     let idPattern = #"^\d+(\.\d+)*"#

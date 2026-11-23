@@ -221,7 +221,7 @@ final class AutofillControllerTests: XCTestCase {
     focus(controller, field: "address-line1")
     let suggestion = try XCTUnwrap(controller.suggestions[tab])
     XCTAssertEqual(suggestion.addresses, [home, office])
-    XCTAssertEqual(suggestion.rowCount, 3, "entries + Manage addresses…")
+    XCTAssertEqual(suggestion.rowCount, 3, "entries + Manage addresses")
     XCTAssertTrue(scripts.last!.contains(#""showing":true"#))
     XCTAssertEqual(AutofillController.value(of: home, for: "family-name"), "Appleseed")
     XCTAssertEqual(AutofillController.value(of: home, for: "given-name"), "Jane")
