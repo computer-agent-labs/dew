@@ -6,6 +6,13 @@ public protocol DewTokenStore: Sendable {
   func load() -> String?
   func save(_ token: String) throws
   func delete()
+  /// A session this launch couldn't read waits for the next launch (signed out until then). None of the stores here has
+  /// one.
+  var oldSessionWaiting: Bool { get }
+}
+
+public extension DewTokenStore {
+  var oldSessionWaiting: Bool { false }
 }
 
 /// Generic-password item, service `com.dewbrowser.macos.account`, account = the profile's key (so profiles, and
