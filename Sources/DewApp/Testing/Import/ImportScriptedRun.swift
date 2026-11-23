@@ -28,7 +28,7 @@ enum ImportScriptedRun {
     var types = parts.count > 1 ? Set(parts[1].split(separator: ",").compactMap { ImportDataType(rawValue: String($0)) }) : Set(browser.supportedTypes)
     if parts.count < 2 { types.subtract([.extensions]) } // real installs: only when asked for
     if let home { importer.locator = BrowserImportLocator(homeDirectory: URL(fileURLWithPath: (home as NSString).expandingTildeInPath)) }
-    if noPrompt { types.subtract([.cookies, .passwords]) }
+    if noPrompt { types = types.filter { !browser.permissions(for: $0).contains(.keychain) } }
     Task { @MainActor in
       let started = Date()
       var report: [String: Any] = ["browser": browser.rawValue, "requested": types.map(\.rawValue).sorted(),

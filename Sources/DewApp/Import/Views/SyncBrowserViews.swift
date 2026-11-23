@@ -90,7 +90,7 @@ struct MigrateBrowserView: View {
             .e2eFrame("import.tile.\(option.browser.rawValue)")
           }
           if showsSigmaOS {
-            PrefGridTile(icon: .symbol("sum"), title: "SigmaOS", textLines: 2, selected: false) { importer.importLegacy() }
+            PrefGridTile(icon: importer.legacySigmaOSIcon(), title: "SigmaOS", textLines: 2, selected: false) { importer.importLegacy() }
               .e2eFrame("import.tile.sigmaos")
           }
         }

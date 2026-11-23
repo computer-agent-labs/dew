@@ -269,7 +269,7 @@ enum UIScenarios {
     case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
       keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, extensionsempty, extensionsscroll, miniwindow,
       wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
-      commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia,
+      commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia, setupdia,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark, extghost,
       extghostback, extghostfloat, extghostinstall, extghostswitch, commandlocked, commandlockedside,
       appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
@@ -816,6 +816,8 @@ enum UIScenarios {
         await SetupSnapshots.runApps(app: app, window: window)
       case .setupardia:
         await SetupSnapshots.runArdia(app: app, window: window)
+      case .setupdia:
+        await SetupSnapshots.runDia(app: app, window: window)
       case .setupchromeauthorize, .importchromeauthorize:
         await SetupSnapshots.runChromeAuthorize(app: app, window: window, inSetup: self == .setupchromeauthorize, name: rawValue)
       case .importchromewaiting:
@@ -1426,7 +1428,7 @@ enum UIScenarios {
         let tabs = "open tabs · history · logins"
         var tiles: [(ImportBrowser, String?, ImportPermission?)] = [
           (.safari, nil, .fullDiskAccess), (.chrome, nil, nil), (.arc, "2 spaces · 7 pinned · 4 favorites", nil),
-          (.dia, "history · logins", nil), (.brave, nil, nil), (.firefox, nil, nil), (.edge, nil, nil), (.comet, tabs, nil),
+          (.dia, "2 profiles · open tabs · bookmarks", nil), (.brave, nil, nil), (.firefox, nil, nil), (.edge, nil, nil), (.comet, tabs, nil),
           (.opera, nil, nil), (.vivaldi, nil, nil), (.helium, tabs, nil), (.aside, "open tabs · bookmarks · history", nil),
           (.ardia, "2 profiles · 5 pinned · 4 top apps", nil), (.sidekick, tabs, nil),
         ]
@@ -2072,7 +2074,7 @@ enum UIScenarios {
         let v = app.displayedPrimaryTab.flatMap { app.runtime.browser(for: $0)?.view }
         let log = "afterEsc fullscreenTab=\(!app.htmlFullscreenTabs.isEmpty) windowFS=\(window.styleMask.contains(.fullScreen)) view=\(v.map { $0.convert($0.bounds, to: nil) } ?? .zero)\n"
         if let h = FileHandle(forWritingAtPath: "/tmp/dew-ui-htmlfs.txt") { h.seekToEndOfFile(); h.write(log.data(using: .utf8)!); h.closeFile() }
-      case .onboarding, .setup, .setupapps, .setupardia, .setupchromeauthorize, .importchromeauthorize, .importchromewaiting:
+      case .onboarding, .setup, .setupapps, .setupardia, .setupdia, .setupchromeauthorize, .importchromeauthorize, .importchromewaiting:
         app.onboarding = nil
         app.commandSystem?.importer?.dismiss()
         SetupSnapshots.undo()

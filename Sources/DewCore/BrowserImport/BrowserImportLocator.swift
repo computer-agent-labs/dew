@@ -363,8 +363,10 @@ public enum ImportFileAccess {
     }
   }
 
-  /// Copies `url` (+ sidecars) to a temporary directory, opens the copy and runs `body` on it.
-  public static func withDatabaseCopy<T>(of url: URL, _ body: (Database) throws -> T) throws -> T {
+  /// Copies `url` (+ sidecars) to a temporary directory, opens the copy and runs `body` on it. `prepare` runs first on
+  /// the connection (an encrypted database's `PRAGMA key`).
+  public static func withDatabaseCopy<T>(of url: URL, prepare: (@Sendable (Database) throws -> Void)? = nil,
+                                         _ body: (Database) throws -> T) throws -> T {
     let fm = FileManager.default
     guard fm.fileExists(atPath: url.path) else { throw missingFileError(url) }
     let directory = fm.temporaryDirectory.appendingPathComponent("DewBrowserImport-\(UUID().uuidString)", isDirectory: true)
@@ -387,6 +389,7 @@ public enum ImportFileAccess {
     do {
       var configuration = Configuration()
       configuration.label = "DewBrowserImport"
+      if let prepare { configuration.prepareDatabase(prepare) }
       queue = try DatabaseQueue(path: copy.path, configuration: configuration)
     } catch {
       throw BrowserImportError.unreadable("Couldn't open \(url.lastPathComponent): \(error)")

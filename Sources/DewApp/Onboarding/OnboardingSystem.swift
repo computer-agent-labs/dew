@@ -266,7 +266,7 @@ final class OnboardingSystem {
     // Before a relaunch: the path as it was (the library now holds the apps setup added, which mustn't take Pick your
     // apps away), else what it brought.
     if importLanded { model.showsApps = keptShowsApps ?? (libraryAppletCount == 0); return }
-    model.showsApps = !(importFlow?.browser?.importsSpaces ?? false)
+    model.showsApps = !(importFlow?.browser?.importsSidebar ?? false)
   }
 
   private var libraryAppletCount: Int { app.map { $0.library.applets(for: $0.library.currentWorkspace).count } ?? 0 }

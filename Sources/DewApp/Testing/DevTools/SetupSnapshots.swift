@@ -14,10 +14,11 @@ enum SetupSnapshots {
 
   /// A setup on a throwaway state folder, the app's importer reading `SetupFixtureHome` (Arc and Chrome, with a scripted
   /// Keychain), nothing of the Mac touched.
-  static func makeSystem(app: AppState, ardia: Bool = false) -> OnboardingSystem? {
+  static func makeSystem(app: AppState, ardia: Bool = false, dia: Bool = false) -> OnboardingSystem? {
     guard let commands = app.commandSystem, let importer = (NSApp.delegate as? AppDelegate)?.importer else { return nil }
     if restore == nil, let home = try? SetupFixtureHome.make() {
       if ardia { try? SetupFixtureHome.addArdia(to: home) }
+      if dia { try? SetupFixtureHome.addDia(to: home) }
       let locator = importer.locator, keys = importer.keyProvider
       importer.locator = BrowserImportLocator(homeDirectory: home)
       importer.keyProvider = E2EScriptedKeychain(answers: Array(repeating: FixtureChromeHome.safeStoragePassword, count: 8))
@@ -116,6 +117,22 @@ enum SetupSnapshots {
       await shot("S2-import-ardia", window)
       await system.showWhatComesOver()
       await shot("S2b-import-what-ardia", window)
+    }
+  }
+
+  /// Dia picked (`setupdia`): what it brings, what comes over and what came after Bring it over, from
+  /// `SetupFixtureHome.addDia` (its tabs.db is read with the scripted Keychain's answer).
+  static func runDia(app: AppState, window: NSWindow) async {
+    await withMagic(app) {
+      guard let system = makeSystem(app: app, dia: true) else { return }
+      app.onboarding = system
+      await pick(.dia, in: system)
+      await shot("S2-import-dia", window)
+      await system.showWhatComesOver()
+      await shot("S2b-import-what-dia", window)
+      system.bringItOver()
+      await until(seconds: 30) { system.model.importStage == .done && system.importFlow?.stage != .importing }
+      await shot("S2b-import-came-dia", window)
     }
   }
 
