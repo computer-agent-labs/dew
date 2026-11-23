@@ -123,7 +123,7 @@ public final class DewToolTipCenter {
     return true
   }
 
-  static let hiddenDesktopTest = ProcessInfo.processInfo.arguments.contains("--e2e-background")
+  static let hiddenDesktopTest = TestLaunch.isBackground
 
   /// A hint other than `session`'s is up: `session`'s shows at once.
   func anotherShown(than session: DewToolTipSession) -> Bool {

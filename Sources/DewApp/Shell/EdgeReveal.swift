@@ -51,7 +51,7 @@ final class EdgeRevealController {
   private func livePointer(in window: NSWindow) -> NSPoint? {
     Self.syntheticInput ? nil : window.convertPoint(fromScreen: NSEvent.mouseLocation)
   }
-  private static let syntheticInput = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") }
+  private static let syntheticInput = TestLaunch.isE2E()
   /// The last `mouseMoved` in the window, in its coordinates.
   private var lastMove: NSPoint?
 

@@ -1,4 +1,5 @@
 import AppKit
+import DewCore
 import ObjectiveC
 import QuartzCore
 
@@ -18,7 +19,7 @@ import QuartzCore
 ///   the same ones). The real ones are shared across the Mac: tests copying would overwrite what the user copied, and
 ///   runs side by side would read each other's text.
 enum E2EBackground {
-  static let enabled = ProcessInfo.processInfo.arguments.contains("--e2e-background")
+  static let enabled = TestLaunch.isBackground
 
   /// A trackpad haptic, except in background mode (it would buzz the user's trackpad while they use the Mac).
   static func performHaptic(_ pattern: NSHapticFeedbackManager.FeedbackPattern) {
@@ -27,9 +28,7 @@ enum E2EBackground {
   }
 
   /// Target Space (ManagedSpaceID) for all windows, from `--e2e-space=<id>`.
-  static let spaceID: UInt64? = ProcessInfo.processInfo.arguments
-    .first { $0.hasPrefix("--e2e-space=") }
-    .flatMap { UInt64($0.dropFirst("--e2e-space=".count)) }
+  static let spaceID: UInt64? = TestLaunch.backgroundSpace
 
   /// Why a test is not run in background mode (nil = run it).
   static func skipReason(testName: String) -> String? {

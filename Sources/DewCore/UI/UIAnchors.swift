@@ -22,12 +22,11 @@ public enum UIAnchors {
   /// `.uiAnchor`s are installed. `--ui-anchors=off` with `--e2e` turns only these off: `.e2eFrame`s stay, so an E2E test
   /// that finds a control by an anchor that's now a `.uiAnchor` fails there (perf runs pass `--e2e-frames=off`, which
   /// turns off both).
-  public static let enabled = !ProcessInfo.processInfo.arguments.contains { $0 == "--ui-anchors=off" || $0 == "--e2e-frames=off" }
+  public static let enabled = !(DevLaunch.anchorsOff || TestLaunch.framesOff)
 
   /// Launched by the E2E runner (`--e2e…`), and not a perf run (`--e2e-frames=off`): the test-only traces' switch,
   /// separate from the anchors'.
-  public static let underE2E = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") }
-    && !ProcessInfo.processInfo.arguments.contains("--e2e-frames=off")
+  public static let underE2E = TestLaunch.isE2E() && !TestLaunch.framesOff
 
   /// Anchors found by code instead of a probe view, by the fixed part of their id: given the rest and the window, the
   /// view that shows it and its rect in that view's coordinates. The same checks and clipping as a probe's apply. For

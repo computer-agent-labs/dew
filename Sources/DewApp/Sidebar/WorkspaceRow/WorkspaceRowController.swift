@@ -89,7 +89,7 @@ final class WorkspaceRowController {
   /// (`rowFrame`).
   static let rowHeight: CGFloat = WorkspaceGridPlan.lineHeight
   /// E2E posts its own events (the hardware's modifier state knows nothing of them).
-  static let postedInput = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") }
+  static let postedInput = TestLaunch.isE2E()
   static let gap: CGFloat = 4
 
   // MARK: Geometry (sidebar coordinates, from the title)

@@ -82,7 +82,7 @@ class TopBarTrackingNSView: NSView {
 
   override func resetCursorRects() {
     super.resetCursorRects()
-    if pointer, !E2EBackground.enabled { addCursorRect(bounds, cursor: .pointingHand) }
+    if pointer, !TestLaunch.isBackground { addCursorRect(bounds, cursor: .pointingHand) }
   }
 
   final func setPressed(_ pressed: Bool, report: Bool = true) {

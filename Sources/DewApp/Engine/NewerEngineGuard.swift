@@ -86,7 +86,7 @@ enum NewerEngineGuard {
     let automated = options.e2eSuite != nil || options.engineHarness || options.e2eOutput != nil
     if !automated {
       NSApp.setActivationPolicy(.regular)
-      if !E2EBackground.enabled { NSApp.activate(ignoringOtherApps: true) }
+      if !TestLaunch.isBackground { NSApp.activate(ignoringOtherApps: true) }
       let alert = NSAlert()
       alert.alertStyle = .critical
       alert.messageText = "Dew couldn't open your data safely"
@@ -130,7 +130,7 @@ enum NewerEngineGuard {
     NSApp.setActivationPolicy(.regular)
     // The alert is the whole launch, so it comes forward even with --no-activate (AppActivation would keep it behind
     // the front app with nothing saying why Dew didn't open). Only a background test run stays behind.
-    if !E2EBackground.enabled { NSApp.activate(ignoringOtherApps: true) }
+    if !TestLaunch.isBackground { NSApp.activate(ignoringOtherApps: true) }
     let offer = offer()
     let alert = NSAlert()
     alert.alertStyle = .critical

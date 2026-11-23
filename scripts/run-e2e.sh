@@ -32,7 +32,7 @@
 # Options:
 #   --no-build      use the existing build
 #   --app APP       test this exact packaged app (implies --no-build)
-#   --release       Release configuration (default Debug)
+#   --release       ReleaseE2E configuration: Release with the test harness compiled in (default Debug)
 #   --mock          force the MockBrowserEngine (--mock-engine)
 #   --no-capture    do not pass --in-process-gpu (production GPU mode; pixel checks are skipped)
 #   --screen-capture  pass --e2e-screen-capture: tests may also capture the screen (a region, other apps' windows), not
@@ -85,7 +85,7 @@ while (( $# )); do
   case "$1" in
     --no-build) BUILD=0 ;;
     --app) APP_OVERRIDE="${2:A}"; BUILD=0; shift ;;
-    --release) CONFIG=Release ;;
+    --release) CONFIG=ReleaseE2E ;;
     --mock) MOCK=1 ;;
     --no-capture) CAPTURE=0 ;;
     --screen-capture) export DEW_E2E_SCREEN_CAPTURE=1 ;;

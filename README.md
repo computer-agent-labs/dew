@@ -93,7 +93,8 @@ dew help
 | Engine self-tests | `Tests/Fixtures/engine/run-selftest.sh <suites> <outdir>` |
 | Native caret and accessibility geometry | `Tests/Fixtures/engine/run-selftest.sh textinput /tmp/dew-textinput --force-renderer-accessibility` |
 | macOS SMS code bubble under the caret | `scripts/run-e2e.sh "ui/one-time code bubble*"` |
-| Performance (Release, 3 cold launches) | `scripts/run-perf.sh` |
+| Performance (ReleaseE2E: Release with the test harness, 3 cold launches) | `scripts/run-perf.sh` |
+| ReleaseE2E differs from Release (what ships) only by the test harness's condition | `make check-configs` |
 | Real-world scale (25 workspaces / 1,131 pages, 22 heavy live web apps; needs network) | `scripts/run-perf.sh --realworld` |
 
 E2E and perf runs drive the real app on screen. They need Node.js for the fixture server (`scripts/fixture-server.mjs`). Results go to `artifacts/e2e/` and `artifacts/perf/`.

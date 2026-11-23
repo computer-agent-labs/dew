@@ -350,20 +350,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   /// The launch's scripted imports (`ui-import-*` switches, test and dev runs only).
   private func runScriptedImports(app: AppState) {
-    if let path = options.passthroughSwitches["ui-import-legacy"].flatMap({ $0 }) {
+    if let path = TestLaunch.value("ui-import-legacy") {
       LegacyImportFlow.run(app: app, storeURL: URL(fileURLWithPath: path))
-    } else if let spec = options.passthroughSwitches["ui-import-browser"].flatMap({ $0 }), let importer {
+    } else if let spec = TestLaunch.value("ui-import-browser"), let importer {
       ImportScriptedRun.run(spec: spec, importer: importer, app: app, reportDirectory: options.dataDirectory,
-                            noPrompt: options.passthroughSwitches.keys.contains("ui-import-browser-no-prompt"),
-                            openOnly: options.passthroughSwitches.keys.contains("ui-import-browser-open-only"),
-                            profileFolder: options.passthroughSwitches["ui-import-browser-profile"].flatMap { $0 },
-                            home: options.passthroughSwitches["ui-import-browser-home"].flatMap { $0 },
-                            allowMore: options.passthroughSwitches.keys.contains("ui-import-browser-allow-more"),
-                            quitWhenDone: options.passthroughSwitches.keys.contains("ui-import-browser-quit"))
-    } else if let path = options.passthroughSwitches["ui-import-legacy-cookies"].flatMap({ $0 }) {
+                            noPrompt: TestLaunch.has("ui-import-browser-no-prompt"),
+                            openOnly: TestLaunch.has("ui-import-browser-open-only"),
+                            profileFolder: TestLaunch.value("ui-import-browser-profile"),
+                            home: TestLaunch.value("ui-import-browser-home"),
+                            allowMore: TestLaunch.has("ui-import-browser-allow-more"),
+                            quitWhenDone: TestLaunch.has("ui-import-browser-quit"))
+    } else if let path = TestLaunch.value("ui-import-legacy-cookies") {
       LegacyImportFlow.runCookiesOnly(containerDataDirectory: URL(fileURLWithPath: (path as NSString).expandingTildeInPath),
                                       app: app, userDataDirectory: options.dataDirectory,
-                                      quitWhenDone: options.passthroughSwitches.keys.contains("ui-import-legacy-cookies-quit"))
+                                      quitWhenDone: TestLaunch.has("ui-import-legacy-cookies-quit"))
     }
   }
 
@@ -556,7 +556,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   /// E2E / UI-scenario / perf launches never show onboarding (`--e2e=<spec>` isn't matched by the model's own check).
   static var isAutomatedRun: Bool {
-    ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") || $0.hasPrefix("--ui-") || $0 == "--skip-onboarding" }
+    TestLaunch.isAutomated() || DevLaunch.skipsOnboarding()
   }
 
   /// Extensions UX: pinned icons, manager, launcher, popups docked in the right panel.

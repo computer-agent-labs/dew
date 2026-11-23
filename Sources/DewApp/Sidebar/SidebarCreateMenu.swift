@@ -195,7 +195,7 @@ final class HeldPointingHandView: NSView {
   /// The hand set here would stay over the sidebar while the menu is open; closed, the button's pointer style has it.
   // Pointer action: none — the pointer's look
   override func mouseExited(with event: NSEvent) {
-    if trigger, !E2EBackground.enabled { NSCursor.arrow.set() }
+    if trigger, !TestLaunch.isBackground { NSCursor.arrow.set() }
   }
 
   override func viewDidMoveToWindow() {
@@ -219,7 +219,7 @@ final class HeldPointingHandView: NSView {
 
   /// Only while the pointer is on the button and nothing (another window, Dew's or not) covers it there.
   private func setHand() {
-    guard !E2EBackground.enabled, let window, window.isVisible,
+    guard !TestLaunch.isBackground, let window, window.isVisible,
           bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)),
           NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber
     else { return }

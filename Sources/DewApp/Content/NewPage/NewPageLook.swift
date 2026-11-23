@@ -19,11 +19,11 @@ enum NewPageLook {
   /// DevTools: `--ui-date=YYYY-MM-DD` pins the day the new page's gradient is picked for (it changes by day), so two
   /// builds' pictures taken either side of midnight show the same one. Nil: today.
   static let pinnedDate: Date? = {
-    guard let arg = CommandLine.arguments.first(where: { $0.hasPrefix("--ui-date=") }) else { return nil }
+    guard let day = TestLaunch.value("ui-date") else { return nil }
     let formatter = DateFormatter()
     formatter.dateFormat = "yyyy-MM-dd"
     formatter.locale = Locale(identifier: "en_US_POSIX")
     // Noon, so no time zone moves it to another day.
-    return formatter.date(from: String(arg.dropFirst("--ui-date=".count))).map { $0.addingTimeInterval(12 * 3600) }
+    return formatter.date(from: day).map { $0.addingTimeInterval(12 * 3600) }
   }()
 }

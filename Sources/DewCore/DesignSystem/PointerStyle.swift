@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 
 private enum PointerStylePolicy {
-  static let hiddenDesktopTest = ProcessInfo.processInfo.arguments.contains("--e2e-background")
+  static let hiddenDesktopTest = TestLaunch.isBackground
 }
 
 public extension View {
