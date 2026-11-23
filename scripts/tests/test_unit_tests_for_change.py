@@ -521,6 +521,7 @@ class DefaultBaseTests(SelectorTests):
         self.write("Makefile", (root / "Makefile").read_text())
         self.write("scripts/unit-tests-for-change.py", SCRIPT.read_text())
         self.write("scripts/lint.py", "print('lint: ok (stub)')\n")   # make lint has its own tests (test_lint.py)
+        self.write("scripts/check-release-e2e.py", "print('release e2e: ok (stub)')\n")   # test_check_release_e2e.py
         self.write(".gitignore", ".stubs/\nbuild/\n")
         self.base = self.commit("the real Makefile")
 

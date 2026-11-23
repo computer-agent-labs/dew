@@ -11,7 +11,8 @@ extension UISuites {
   func addLaunchServicesTests(_ s: E2ESuite) {
     /// The services' steps, in the order they started before.
     let order = ["services.sync", "services.backend", "services.analytics", "services.hindsight", "services.suspension", "services.flightRecorder",
-                 "services.memoryWatch", "services.connectivity", "services.crashLook", "services.dockIcon"]
+                 "services.memoryWatch", "services.connectivity", "services.crashLook",
+                 "services.dockIcon"]
     /// The window's steps kept in the turn (they run before the commit, so they're reported first).
     let windowInTurn: Set<String> = ["userCommands", "activate", "pendingURLs"]
 
