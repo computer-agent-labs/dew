@@ -93,9 +93,9 @@ enum TwinInputLog {
   }
 
   private static func openFile() {
-    let flag = "--e2e-output="
-    guard let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix(flag) }) else { return }
-    let dir = (String(arg.dropFirst(flag.count)) as NSString).expandingTildeInPath
+    // `--e2e-output=<dir>`, as `LaunchOptions.e2eOutput` reads it (`TestLaunch`).
+    guard let output = TestLaunch.value(TestLaunch.Parsed.output) else { return }
+    let dir = (output as NSString).expandingTildeInPath
     let path = (dir as NSString).appendingPathComponent("twin-input.log")
     try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
     FileManager.default.createFile(atPath: path, contents: nil)

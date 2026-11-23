@@ -14,7 +14,7 @@ final class TwinSidebarDivider: NSView {
   private var dragStart: (width: CGFloat, x: CGFloat)?
   private var hoverWork: DispatchWorkItem?
   private var tracking: NSTrackingArea?
-  private static let hiddenDesktopTest = ProcessInfo.processInfo.arguments.contains("--e2e-background")
+  private static let hiddenDesktopTest = TestLaunch.isBackground
 
   init(app: AppState) {
     self.app = app

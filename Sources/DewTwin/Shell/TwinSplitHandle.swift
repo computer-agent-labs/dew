@@ -21,7 +21,7 @@ final class TwinSplitHandle: NSView {
   private var observation: TwinObservation?
   /// The pill's two fills, read outside layout (`place` runs in the root's layout pass: port rule 1).
   private var fills: (accent: NSColor, rest: NSColor) = (.clear, .clear)
-  private static let hiddenDesktopTest = ProcessInfo.processInfo.arguments.contains("--e2e-background")
+  private static let hiddenDesktopTest = TestLaunch.isBackground
 
   init(app: AppState) {
     self.app = app
