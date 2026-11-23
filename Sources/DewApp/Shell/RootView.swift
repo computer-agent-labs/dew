@@ -39,7 +39,9 @@ struct RootView: View {
         if app.showsWelcomeCard {
           // The window is the card while signed out, then for the setup after sign-in
           // (`MainWindowController.updateSignInCard`).
+#if DEW_E2E
           if app.showsStandInDesktop { SetupStandInDesktop() }
+#endif
           Group {
             if app.requiresSignIn {
               SignInModalView(welcomeWindow: true, windowCornerRadius: app.layout.windowCornerRadius)
@@ -161,7 +163,9 @@ struct RootView: View {
   private func shell(geo: ShellGeometry, size: CGSize, focusGlass: Bool) -> some View {
     // Frame: Liquid Glass tinted with the palette background, or the solid palette background; in Magic + focus mode
     // with the chrome hidden it fades to an accent-tinted glass (`FrameBackground`).
+#if DEW_E2E
     if app.showsStandInDesktop { StandInDesktopView() }
+#endif
     FrameBackground(focusGlass: focusGlass, cornerRadius: app.layout.windowCornerRadius)
       .environment(\.maxGlassOverDesktop, true)   // the frame sits right on the desktop
 

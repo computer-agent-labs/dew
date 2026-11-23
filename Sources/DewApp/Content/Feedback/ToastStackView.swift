@@ -25,7 +25,9 @@ struct ToastStackView: View {
         .transition(.move(edge: .bottom))
       }
     }
+#if DEW_E2E
     .modifier(ToastSlideProbe(progress: toasts.isEmpty ? 0 : 1))
+#endif
     .animationWrapper(.spring(dampingFraction: 0.55), value: toasts.isEmpty)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .accessibilityIdentifier("content.toastStack")

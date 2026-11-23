@@ -12,7 +12,12 @@ check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
 
 
-def dump(configuration, extra="", conditions="", optimization="-O"):
+RELEASE_EXCLUDES = "    EXCLUDED_SOURCE_FILE_NAMES = */Sources/DewApp/Testing/* */Sources/DewApp/Testing/*/*\n"
+
+
+def dump(configuration, extra="", conditions="", optimization="-O", excludes=None):
+    if excludes is None:
+        excludes = RELEASE_EXCLUDES if configuration == "Release" else ""
     return f"""Command line invocation:
     xcodebuild -alltargets -configuration {configuration} -showBuildSettings
 
@@ -23,7 +28,7 @@ Build settings for action build and target Dew:
     OTHER_LDFLAGS = /src/ThirdParty/cef/current/Release/x.a
     SWIFT_ACTIVE_COMPILATION_CONDITIONS = {conditions}
     SWIFT_OPTIMIZATION_LEVEL = {optimization}
-{extra}
+{excludes}{extra}
 Build settings for action build and target "Dew Helper":
     CONFIGURATION = {configuration}
     SWIFT_OPTIMIZATION_LEVEL = -O
@@ -57,6 +62,13 @@ class Twins(unittest.TestCase):
             "Release compiles with DEW_E2E": (dump("Release", extra="    DEW_E2E_CONDITION = DEW_E2E\n", conditions="DEW_E2E"),
                                               dump("ReleaseE2E", extra="    DEW_E2E_CONDITION = DEW_E2E\n", conditions="DEW_E2E")),
             "ReleaseE2E lost DEW_E2E": (dump("Release"), dump("ReleaseE2E")),
+            # PR 3: the harness's sources out of Release, in ReleaseE2E, and PR 2's stopgap gone from Release.
+            "Release compiles the harness's sources": (dump("Release", excludes=""), e2e),
+            "Release leaves out only the top level": (dump("Release", excludes="    EXCLUDED_SOURCE_FILE_NAMES = */Sources/DewApp/Testing/*\n"), e2e),
+            "ReleaseE2E leaves out the harness": (dump("Release"), dump("ReleaseE2E", conditions="DEW_E2E", excludes=RELEASE_EXCLUDES)),
+            "Release compiles with DEW_HARNESS_IN_RELEASE": (dump("Release", conditions="DEW_HARNESS_IN_RELEASE"),
+                                                             dump("ReleaseE2E", conditions="DEW_E2E DEW_HARNESS_IN_RELEASE")),
+            "Release leaves out something else too": (dump("Release", excludes=RELEASE_EXCLUDES.rstrip() + " */Other/*\n"), e2e),
         }
         for name, (shipped, tested) in cases.items():
             with self.subTest(name):

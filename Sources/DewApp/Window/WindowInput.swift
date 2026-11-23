@@ -71,7 +71,9 @@ enum WindowInput {
       modifiersWindow = event.windowNumber
     }
     onDispatch?(event)
+#if DEW_E2E
     E2EVirtualPointer.track(event)
+#endif
     switch via ?? delivery {
     case .post: NSApp.postEvent(event, atStart: false)
     case .send:

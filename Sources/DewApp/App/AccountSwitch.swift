@@ -73,7 +73,9 @@ extension AppDelegate {
       if letGo.alive.isEmpty { report.releasedAfterMs = ms(clock.now - opened) }
       report.leftAlive = letGo.alive
       report.leftAliveAddresses = letGo.addresses
+#if DEW_E2E
       if !report.leftAlive.isEmpty, Self.isAutomatedRun, options.mockEngine { report.leakTrace = E2ELeakTrace.referenceTrace(report.leftAliveAddresses) }
+#endif
       if !report.leftAlive.isEmpty {
         Self.switchLog.error("still alive after the account switch: \(report.leftAlive.joined(separator: ", "), privacy: .public)")
       }

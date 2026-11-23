@@ -3,7 +3,7 @@ import DewCore
 import SwiftUI
 
 /// `--ui-scenario=setup` and `setupapps` (each on a fresh profile): every page of the setup in the card, in light and
-/// dark, named like the design mocks (`S2-import-light.png` …): the Arc path from the browsers to the welcome card (Look
+/// dark, named by the setup's step (`S2-import-light.png` …): the Arc path from the browsers to the welcome card (Look
 /// with Personal's picker too), and
 /// Pick your apps after a Chrome import. The import is the app's own (`ImportSystem`), reading `SetupFixtureHome`
 /// instead of the Mac's browsers. The theme stays Magic; the Mac's appearance changes for each pair.
@@ -80,7 +80,7 @@ enum SetupSnapshots {
       await shot("S5-personalize", window)
       await system.model.next()
       await shot("S6-default", window)
-      // Straight to Welcome: the steps before it have grown (Browse in peace), so one more step no longer reaches it.
+      // Straight to Welcome: the steps before it include Browse in peace, so one more step doesn't reach it.
       system.model.go(to: .welcome)
       await shot("S7-welcome", window)
       #if DEBUG

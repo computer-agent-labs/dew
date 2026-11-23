@@ -9,8 +9,25 @@ ifneq ($(filter-out lab max,$(GLASS)),)
 $(error GLASS=$(GLASS): only GLASS=lab (or its old name max) is left; plain `make build` is Dew's own glass)
 endif
 GLASS_LAB := $(filter lab max,$(GLASS))
-DERIVED := build/DerivedData$(if $(GLASS_LAB),-maxglass)
-GLASS_FLAGS := $(if $(GLASS_LAB),DEW_GLASS_CONDITION=DEW_MAX_GLASS_LAB)
+# `E2E=off`: Debug as Release ships it, without the test harness (no DEW_E2E, Sources/DewApp/Testing left out), in
+# build/DerivedData-shipped. The incremental check that product code names nothing of the harness; Release proves the
+# same in a whole-module build.
+E2E ?=
+ifneq ($(filter-out off,$(E2E)),)
+$(error E2E=$(E2E): only E2E=off (a build without the test harness))
+endif
+# `PUBLIC=1`: the app as the public repository builds it, from the same checkout: project.yml's `# private-begin` …
+# `# private-end` stanzas (the private repository's own Private/ folder) left out, in build/DerivedData-public. A tree
+# without Private/ (the public repository) builds the same with plain `make build`. docs/public-repo.md.
+PUBLIC ?=
+ifneq ($(filter-out 1,$(PUBLIC)),)
+$(error PUBLIC=$(PUBLIC): only PUBLIC=1 (the build the public repository makes))
+endif
+DERIVED := build/DerivedData$(if $(GLASS_LAB),-maxglass)$(if $(E2E),-shipped)$(if $(PUBLIC),-public)
+# A public build from this checkout names no server and no usage stats project (only one in the build's environment), as
+# the public repository's doesn't (Config/Backend.xcconfig would read Private/Config/Server.xcconfig here).
+GLASS_FLAGS := $(if $(GLASS_LAB),DEW_GLASS_CONDITION=DEW_MAX_GLASS_LAB) \
+  $(if $(E2E),DEW_E2E_CONDITION_$(CONFIG)= 'DEW_HARNESS_EXCLUDES_$(CONFIG)=$$(DEW_HARNESS_EXCLUDES_Release)')
 # Extra xcodebuild options for build and test, for example a cap on parallel compile jobs on a shared Mac:
 # `make build XCODEBUILD_FLAGS='-jobs 3'`. Empty by default.
 XCODEBUILD_FLAGS ?=

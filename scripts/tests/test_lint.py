@@ -161,8 +161,7 @@ class LintTests(unittest.TestCase):
 
     def test_test_switches_in_the_harness_the_shim_or_a_comment_are_fine(self):
         code = 'let bg = ProcessInfo.processInfo.arguments.contains("--e2e-background")\n'
-        for rel in ("DewApp/Testing/Suites/A.swift", "DewCore/Launch/TestLaunch.swift", "DewApp/CommandBar/E2E/A.swift",
-                    "DewApp/Engine/SelfTestSuites.swift", "DewApp/Boot/E2EBackground.swift"):
+        for rel in ("DewApp/Testing/Suites/A.swift", "DewCore/Launch/TestLaunch.swift", "DewApp/Testing/Engine/SelfTestSuites.swift"):
             with self.subTest(rel=rel):
                 self.assertEqual(self.findings(rel, code), [])
         self.assertEqual(self.findings("DewApp/A.swift", '/// `--e2e-background`, as "--e2e" says\n'
@@ -173,7 +172,23 @@ class LintTests(unittest.TestCase):
                                                          'case "use-mock-keychain": o.k = true\n'
                                                          'case TestLaunch.Parsed.suite: o.s = value\n'), [])
 
+    def test_a_harness_file_outside_testing_is_no_longer_allowed(self):
+        # Every harness file lives in Testing/: one left elsewhere fails like product code.
+        code = 'let bg = ProcessInfo.processInfo.arguments.contains("--e2e-background")'
+        self.assertEqual(self.findings("DewApp/Engine/SelfTestSuites.swift", f"{code}\n"), [(1, code)])
+
+    # 6. Harness depth.
+
+    def test_a_harness_file_deeper_than_releases_excludes_fails(self):
+        self.assertEqual(self.findings("DewApp/Testing/Suites/Deep/A.swift", "let a = 1\n"),
+                         [(1, "DewApp/Testing/Suites/Deep/A.swift")])
+        os.remove(os.path.join(self.root, "Sources/DewApp/Testing/Suites/Deep/A.swift"))
+        for rel in ("DewApp/Testing/A.swift", "DewApp/Testing/Suites/B.swift", "DewApp/Other/Deep/C.swift"):
+            with self.subTest(rel=rel):
+                self.assertEqual(self.findings(rel, "let a = 1\n"), [])
+
     def test_reading_too_little_fails(self):
+
         for i in range(3):
             self.write(f"Sources/DewApp/F{i}.swift", "// Pointer action: none — plumbing\n")
         new, _, _, problems, files, marks = lint.lint(self.root)

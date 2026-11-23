@@ -7,7 +7,7 @@ final class E2ECommandDriver: E2ECommandDriving {
   private weak var system: CommandSystem?
   /// Keeps the driver alive (E2EDrivers holds it weakly).
   private static var current: E2ECommandDriver?
-  /// The command system under test (command-track suites reach the extensions / import / passwords systems through it).
+  /// The command system under test (the command suites reach the extensions / import / passwords systems through it).
   static var system: CommandSystem? { current?.system }
 
   init(system: CommandSystem) { self.system = system }

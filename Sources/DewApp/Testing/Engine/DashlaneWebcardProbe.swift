@@ -2,8 +2,8 @@ import AppKit
 import DewCore
 import DewEngine
 
-/// Finds Dashlane's in-page menu ("webcard") in a page and measures whether it paints (self-test
-/// `dashlane`, E2E `dashlane`).
+/// Finds Dashlane's in-page menu ("webcard") in a page and measures whether it paints (self-test `dashlane`, E2E
+/// `dashlane`).
 ///
 /// The webcard is a `chrome-extension://…/content/webui/index.html` iframe inside a popover in a CLOSED shadow root
 /// of a 0×0 fixed host element (`data-dashlanecreated`), so neither page script (`querySelectorAll`) nor

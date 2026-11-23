@@ -2,7 +2,7 @@ import AppKit
 import AVFoundation
 import DewCore
 
-/// Developer tooling for visual verification without Screen Recording permission (UI track).
+/// Developer tooling for visual verification without Screen Recording permission.
 ///
 /// Launch flags (unknown flags are passed through by `LaunchOptions`):
 /// - `--ui-demo` seeds demo workspaces/tabs when the library is empty.
@@ -78,7 +78,7 @@ enum UIScenarios {
   static func run(app: AppState, window: NSWindow, options: LaunchOptions) {
     let flags = options.passthroughSwitches
     // Explicit, interactive setup for the signed app identity; never request persistent TCC grants during suites.
-    // Use only after authorizing camera, microphone and screen-recording permissions for testing.
+    // Use only after camera, microphone and screen-recording permissions are authorized for testing.
     if flags["ui-request-media-permissions"] != nil {
       Task { @MainActor in
         for kind: AVMediaType in [.audio, .video] {
@@ -211,7 +211,7 @@ enum UIScenarios {
   }
 
   /// Scrolls every scroll view taller than 200 pt that starts right of `minX` in the window down by `amount` (the side
-  /// panel's list: SwiftUI's ScrollView is an NSScrollView underneath too).
+  /// panel's list).
   @MainActor
   static func scrollDown(in view: NSView?, by amount: CGFloat, rightOf minX: CGFloat) {
     guard let view else { return }
@@ -751,8 +751,8 @@ enum UIScenarios {
           try? await Task.sleep(for: .milliseconds(400))
         }
       case .privatebadges, .privatebadgesdark, .privatebadgesin:
-        // Incognito workspaces with names and emoji of their own, the hat and glasses in their tiles' top-right corner
-        // (the bolt's place, 2026-10-12): three named ones, one from ⇧W (a random pair), and one made before random
+        // Incognito workspaces with names and emoji of their own, the hat and glasses in their tiles' top-right corner:
+        // three named ones, one from ⇧W (a random pair), and one made before random
         // names (the hat as its icon: no badge). `privatebadges` back in the workspace they were made from (a light
         // sidebar), `privatebadgesdark` on a Mac set to dark, `privatebadgesin` in the ⇧W one (Ink glass). `privatebadges`
         // is last in `all`: its reset leaves them, for `--ui-stay`.
@@ -791,7 +791,7 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(400))
         for character in "pull" { UIScenarios.postKey(String(character), window: window) }
       case .syncprefs:
-        // Settings › Account › Sync: Workspaces & Pages and Cookies (the private-browsing tile is a greyed-out
+        // Settings › Account › Sync: Workspaces & Pages and Cookies (the third tile is a greyed-out
         // "Incognito · Never synced", 6B).
         app.commandSystem?.env.modals.present(.accountPreferences(.account))
         try? await Task.sleep(for: .milliseconds(500))
@@ -843,7 +843,7 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(300))
       case .themepicker, .themepickerdark, .themegradient, .themegradientdark, .themenewpage, .themeprefs,
            .themesolid, .themesoliddark, .themefloating, .themefloatingdark, .themepickerprivate, .themepickerprivatemacdark:
-        // The Custom theme (Arc's picker on Magic's HSLuv rails): Sunrise's two colours (Mandarin to Blush) at the default
+        // The Custom theme (on Magic's HSLuv rails): Sunrise's two colours (Mandarin to Blush) at the default
         // intensity, some grain; light or dark; the picker open, or the window alone, a new page, or Settings' Theme cards;
         // or its fill on the solid frame, or in the floating sidebar's panel (ThemeFrameFill's other two places).
         var theme = CustomTheme.default.taking(CustomTheme.gradientPresets[0])
@@ -1230,7 +1230,7 @@ enum UIScenarios {
         }
         switch self {
         case .quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .quickemptynarrowed, .quickemptywidened:
-          // A typical sidebar: the workspace row and the Locked section (Classic sidebar off), where empty Quick
+          // The reference sidebar: the workspace row and the Locked section (Classic sidebar off), where empty Quick
           // says what it's for (the workspace column has no line there).
           app.preferences.enableWorkspaceRow = true
           if self == .quickemptylive {
@@ -1392,7 +1392,7 @@ enum UIScenarios {
         try? log.write(to: UIScenarios.snapshotDir.appendingPathComponent("peekframes.txt"), atomically: true, encoding: .utf8)
       case .nowplaying, .nowplayingdark:
         // The player card at the sidebar's bottom (`NowPlayingCard`): the demo's "Lo-fi beats" page left playing in the
-        // background, a track with next and previous, the same in both builds.
+        // background, a track with next and previous, the same in both builds (a copy is judged by it).
         app.preferences.colorScheme = self == .nowplayingdark ? .dark : .light
         app.updatePalette()
         guard let ws, let yt = ws.primaryTabs.first(where: { $0.title == "Lo-fi beats to code to" }),
@@ -1471,7 +1471,7 @@ enum UIScenarios {
         DemoContent.clearApplets(app: app)
       case .wsrowrest, .wsrowrestdark, .wsrowbubble, .wsrow, .wsrowdark, .wsrowcmd, .wsrowcmddark, .wsrowhidden, .wsrownarrow,
            .wsrowtwo, .wsrowmany, .wsrowclip, .wsrowclipdark, .swipechain:
-        // The workspace row (Settings › Advanced › Experimental, 2026-11-07): the sidebar of `sidebarall` without the
+        // The workspace row (Settings › Advanced › Experimental): the sidebar of `sidebarall` without the
         // column; at rest, the icon lifted, the row pinned open, ⌘ held (numbers), ⌘ held with the sidebar hidden, the
         // narrowest sidebar, enough workspaces for two rows and for three that scroll (the block a column beside them), and
         // `…clip` the opening as frames (`<name>-clip/NNN.png`, slowed down 8×).
@@ -1564,7 +1564,7 @@ enum UIScenarios {
         }
         try? await Task.sleep(for: .milliseconds(600))
       case .sidebarall, .sidebaralldark, .sidebarhover, .sidebarhoverdark:
-        // Every part of the sidebar at once (sidebar polish, 2026-10-30): applets, the title, pages with subpages, a
+        // Every part of the sidebar at once: applets, the title, pages with subpages, a
         // locked page, a folder with a loose page and a divider, the Side section and the footer; `…hover` with a row
         // hovered (✓ and ⋯) and two pages selected.
         if self == .sidebaralldark || self == .sidebarhoverdark {
@@ -1585,7 +1585,7 @@ enum UIScenarios {
         app.refreshDisplayedTabs(immediately: true)
         try? await Task.sleep(for: .milliseconds(900))
       case .toolbarrow, .toolbarrowdark, .toolbarrowplain, .toolbarrowext, .toolbarrowextdark, .toolbarrownarrow:
-        // The top of the sidebar for the toolbar / workspace-row climb (2026-11-06): the top bar's left segment, the
+        // The top of the sidebar: the top bar's left segment, the
         // applets, the title row, the actions row under it (Tidy's broom, Clear) and the first pages. `toolbarrow(dark)`
         // with the demo's Side pages (a split screen: the Main label under the title); `plain` without them (no label);
         // `ext(dark)` plain with the enabled extensions pinned on the row; `narrow` that at the narrowest sidebar.
@@ -1614,7 +1614,7 @@ enum UIScenarios {
         app.refreshDisplayedTabs(immediately: true)
         try? await Task.sleep(for: .milliseconds(900))
       case .folderpeek, .folderpeekdark, .folderpeekdivider:
-        // The folder peek (2026-11-07): "Reading" (closed) peeked, or the closed "Later" divider in "Design"; the popover
+        // The folder peek: "Reading" (closed) peeked, or the closed "Later" divider in "Design"; the popover
         // is `<name>-popover0.png`.
         app.preferences.colorScheme = self == .folderpeekdark ? .dark : .light
         app.updatePalette()
@@ -1626,7 +1626,7 @@ enum UIScenarios {
         app.sidebar.peekItemID = target
         try? await Task.sleep(for: .milliseconds(900))
       case .folders, .foldersdark, .foldershover, .foldershoverdark, .dividerhover, .dividerhoverdark:
-        // Every folder and divider state at once (folder polish, 2026-11-07): an open folder with a loose page, an open
+        // Every folder and divider state at once: an open folder with a loose page, an open
         // divider and a closed one; a closed folder with its shown page under it; an empty folder; `…hover` with the
         // open folder's row hovered (⋯ and ✓).
         app.preferences.colorScheme = [.foldersdark, .foldershoverdark, .dividerhoverdark].contains(self) ? .dark : .light
@@ -1843,9 +1843,9 @@ enum UIScenarios {
         let separate = app.actions.createWorkspace(title: "Separate", icon: "🔐", ownProfile: true, goTo: true)
         _ = app.actions.createTab(in: separate, url: URL(string: "https://github.com/dewbrowser")!, switchToTab: true, title: "dewbrowser · GitHub")
       case .appletsprivate, .appletsprivateopen, .appletsprivateempty:
-        // An incognito workspace shows the shared set, only to open (2026-10-15): two tiles and no "+" in its
+        // An incognito workspace shows the shared set, only to open: two tiles and no "+" in its
         // place; `appletsprivateopen` with the first open (no incognito tag: it's the shared applet); `appletsprivateempty`
-        // with no applet: nothing above the title, as before.
+        // with no applet: nothing above the title.
         DemoContent.seedApplets(app: app, count: self == .appletsprivateempty ? 0 : 2)
         let ws = app.actions.createPrivateWorkspace()
         if let t = app.actions.createTab(in: ws, url: URL(string: "https://news.ycombinator.com/")!, switchToTab: true) {
@@ -1867,9 +1867,9 @@ enum UIScenarios {
         app.refreshDisplayedTabs(immediately: true)
         try? await Task.sleep(for: .milliseconds(700))
       case .longlist, .longlistend, .longlistside, .longlistsideone, .longlistfresh, .longlistfade, .longlistdrag, .longlistdragempty:
-        // The New Page row pinned to the bottom of a list too long for the window (2026-10-01); with side pages
+        // The New Page row pinned to the bottom of a list too long for the window; with side pages
         // the Side section on the list's bottom edge, as tall as its pages (`longlistsideone`) or stopped at 70 % of the
-        // window's height (`longlistside`), and there too while a page is dragged (2026-10-07 and 2026-10-08).
+        // window's height (`longlistside`), and there too while a page is dragged.
         guard let ws else { break }
         DemoContent.seedLongList(app: app, in: ws, sidePages: self == .longlistside ? 10 : self == .longlistsideone ? 1 : 0)
         switch self {
@@ -1878,7 +1878,7 @@ enum UIScenarios {
         case .longlistfade: if let page = ws.primaryTabs.first(where: { $0.title == "Long list page 16" }) { app.actions.goToTab(page) }
         case .longlistdragempty:
           // The demo's side pages go to Main (back in `reset`): an empty Side section, its drop area on the bottom edge
-          // with the split screen's icon (2026-10-15). Only their flag, so the split screen stays as it is (the
+          // with the split screen's icon. Only their flag, so the split screen stays as it is (the
           // action opens or closes it).
           DemoContent.movedSidePages = ws.secondaryTabs
           for tab in DemoContent.movedSidePages { tab.displayInSideView = false }
@@ -2139,7 +2139,7 @@ enum UIScenarios {
         app.updatePalette()
       case .drag:
         app.dragController.finish()
-      case .popup, .confirm:
+      case .popup, .confirm, .updateuptodate:
         while app.modals.current != nil { app.modals.dismiss() }
       case .commandbar, .commandtyped, .commandpalette, .editurl, .commandlocked, .commandlockedside:
         app.commandSystem?.env.modals.dismiss()

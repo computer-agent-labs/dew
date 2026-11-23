@@ -327,7 +327,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // Scripted runs (test and dev switches only).
       later.add("scenarios") { [weak self, weak app, weak controller] in
         guard let self, let app else { return }
+#if DEW_E2E
         if let window = controller?.window { UIScenarios.run(app: app, window: window, options: options) }
+#endif
         runScriptedImports(app: app)
       }
       // In the turn: a link opened from another app during the launch is the page the first picture shows.
@@ -351,6 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   /// The launch's scripted imports (`ui-import-*` switches, test and dev runs only).
   private func runScriptedImports(app: AppState) {
+#if DEW_E2E
     if let path = TestLaunch.value("ui-import-legacy") {
       LegacyImportFlow.run(app: app, storeURL: URL(fileURLWithPath: path))
     } else if let spec = TestLaunch.value("ui-import-browser"), let importer {
@@ -366,6 +369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                       app: app, userDataDirectory: options.dataDirectory,
                                       quitWhenDone: TestLaunch.has("ui-import-legacy-cookies-quit"))
     }
+#endif
   }
 
   /// What every browser window gets once built: sidebar drags, the edge reveal, held-⌘ badges, its keys through the

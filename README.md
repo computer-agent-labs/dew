@@ -66,6 +66,9 @@ The flags:
   - `--load-extension=<dir>`;
   - `--mock-engine`: UI without Chromium;
   - `--engine-harness`: bare engine window.
+- The test harness's switches (`--e2e…`, `--ui-…`, `--engine-harness`) work in Debug and ReleaseE2E builds only.
+  Release, what ships, leaves the harness out (`Sources/DewApp/Testing`); `make build E2E=off` builds Debug the same
+  way, the quick check that product code names none of it.
 - Unknown `--switches` pass through to Chromium.
 
 ## The `dew` command line tool
