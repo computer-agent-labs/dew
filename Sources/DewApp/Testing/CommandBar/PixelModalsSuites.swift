@@ -120,8 +120,8 @@ final class PixelModals {
     // A fresh workspace may carry a seed page, or open the bar for its first page.
     for tab in d.e2eWorkspaces().first(where: { $0.id == main })?.tabs ?? [] { await d.e2eCloseTab(id: tab.id) }
     env.modals.dismiss()
-    // One plain white page behind every modal, drawn by the engine both apps share: the empty workspace's warm glow is the
-    // shell's own and differed by 1-2 levels over most of the window, which drowned the modals'.
+    // One plain white page behind every modal, drawn by the engine: the empty workspace's warm glow is the shell's own,
+    // and its 1-2 levels' difference over most of the window (the backdrop's rows in a sweep) drowned the modals'.
     let blank = URL(string: "data:text/html,%3Ctitle%3EPixel%3C/title%3E%3Cbody%20style=%22margin:0;background:%23fff%22%3E%3C/body%3E")!
     let page = await d.e2eCreateTab(url: blank, workspaceID: main, parentID: nil, select: true)
     _ = try await ctx.readyBrowser(d, window, page, fixtureReady: false)
@@ -156,8 +156,8 @@ final class PixelModals {
   /// Captures the window as `pixel/modals/<surface>/<state>/<look>`.
   func shot(_ surface: String, _ state: String, settle: TimeInterval = 0.9) async {
     await ctx.sleep(settle)
-    // Each app's window settled a moment after a run's first test began (its height 2 pt short then, one app or the
-    // other): put it back before the capture, so both are taken at one size.
+    // The window settles a moment after a run's first test begins (its height 2 pt short then): put it back before the
+    // capture, so every capture is taken at one size.
     if let targetContent {
       let targetFrame = window.frameRect(forContentRect: targetContent)
       if window.frame != targetFrame {
@@ -193,7 +193,7 @@ final class PixelModals {
     walk(root)
   }
 
-  /// The focused field's place, as each app lays it out (window points, top-left origin), next to its capture: a text
+  /// The focused field's place, as the app lays it out (window points, top-left origin), next to its capture: a text
   /// that sits a pixel off is then told apart as the field's frame or what it draws inside it.
   private func logField(_ name: String) {
     guard let editor = window.firstResponder as? NSTextView, let field = editor.delegate as? NSTextField else { return }

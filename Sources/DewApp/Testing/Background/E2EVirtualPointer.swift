@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import ObjectiveC
 
-/// Background mode's pointer (`--e2e-background`), so tests that hover and scroll run without the Mac's screen.
+/// Background mode's pointer (`--e2e-background`), so tests that hover and scroll run without taking the Mac's screen.
 ///
 /// The app is inactive there and its windows are on another desktop, so for posted mouse events (`E2EInput`):
 /// - the system's pointer is the user's, somewhere on their own desktop: code asking where the pointer is (the sidebar's

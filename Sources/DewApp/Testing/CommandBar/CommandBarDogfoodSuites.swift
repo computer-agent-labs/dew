@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// Dogfood follow-ups, 2026-11-06 (part of the `cmd` suite): an address with
+/// Dogfood follow-ups (part of the `cmd` suite): an address with
 /// a port goes to it (one whose host doesn't resolve shows the error card; a host Chromium refuses is searched), the list
 /// stays inside the panel, and
 /// Duplicate page on an applet makes a page. Typed through the field editor and run as commands, so background mode
@@ -73,7 +73,7 @@ extension CommandTrackSuites {
         guard case .search = model.flatOptions.first?.action else { try ctx.fail("Search is the first row") }
       }
 
-      // Bug sweep: "site:reddit.com" led as Go to and opened a blank page; "example.com " searched Google.
+      // "site:reddit.com" mustn't lead as Go to and open a blank page; "example.com " mustn't search Google.
       // (Expectations, not failures: the captures are the before/after pair.)
       try await ctx.step("a word and a colon: Search first, no Go to") {
         let model = try await typeInBar("site:reddit.com")
@@ -114,7 +114,7 @@ extension CommandTrackSuites {
       ctx.log("\(model.flatOptions.count) rows")
       await ctx.sleep(1)
       ctx.capture(w, "command-bar-list-clipped")
-      // ⌫ back to the empty bar: its first row is highlighted, not the commands' fifth (bug sweep, 2026-11-18).
+      // ⌫ back to the empty bar: its first row is highlighted, not the commands' fifth.
       model.highlightedIndex = 4
       model.stepBack()
       try await ctx.waitUntil("the empty bar", timeout: 3) { model.filter == nil }

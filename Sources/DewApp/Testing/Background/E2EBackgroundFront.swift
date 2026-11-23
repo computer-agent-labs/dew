@@ -3,8 +3,8 @@ import AppKit
 /// Background mode (`--e2e-background`) keeps Dew in the background even when macOS hands it the front.
 ///
 /// Dew never activates itself in background mode, but macOS makes it the active app when the app in front quits and no
-/// other window is in front (on a test Mac, between foreground runs: a background run's Dew then ran as if in front, so
-/// tests that need the front passed there and failed in every other pass; 2026-11-20). The Finder being there doesn't
+/// other window is in front (on a test Mac, between foreground runs: a background run's Dew then runs as if in front, so
+/// tests that need the front pass there and fail in every other pass). The Finder being there doesn't
 /// prevent it: macOS picked Dew with the Finder running. So when Dew becomes the active app, it gives the front to the
 /// Finder itself (as the `ui click` specs' `ActivationWatch.putBehind`), once:
 /// - only while Dew is the active app (the notice can come after another app took the front back: nothing to give);

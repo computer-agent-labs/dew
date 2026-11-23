@@ -134,8 +134,8 @@ extension CommandTrackSuites {
         return found
       }
 
-      /// Reads what VoiceOver reads in `rect` until `done` holds of it (SwiftUI makes some elements at the first read,
-      /// and the tree can trail the screen), for at most 3 s; the last read.
+      /// Reads what VoiceOver reads in `rect` until `done` holds of it (some elements are made at the first read, and
+      /// the tree can trail the screen), for at most 3 s; the last read.
       @MainActor func readsSettled(in rect: NSRect, until done: ([String]) -> Bool) async -> [String] {
         let deadline = Date().addingTimeInterval(3)
         var lines = reads(axElements(), in: rect)

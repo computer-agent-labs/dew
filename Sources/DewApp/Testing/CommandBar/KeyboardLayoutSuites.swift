@@ -74,7 +74,7 @@ extension CommandTrackSuites {
       // 3. ⌘ shortcuts on characters: the key printing it under ⌘ (off the number row), else the key macOS gives it
       // (AppKit's key-equivalent localization, as the app asked it: `SystemKeyTranslator.prepareCommandKeys`), else
       // none. The label shows that key.
-      // Back / Forward have a key on every Latin layout (Safari's menus show one): where no key prints [ or ], the
+      // Back / Forward have a key on every Latin layout: where no key prints [ or ], the
       // app must have macOS's (an empty answer is a broken probe, not a layout without them). The keys themselves are
       // the unit tests' (`KeyboardLayoutTests.appKitAnswers`, measured here).
       let translator = system.pipeline.translator

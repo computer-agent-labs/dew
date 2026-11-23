@@ -3,29 +3,24 @@ import DewCore
 import ObjectiveC
 import QuartzCore
 
-/// `--e2e-background[=--e2e-space=<ManagedSpaceID>]`: automated runs while the Mac is in use.
-/// - The app never activates itself (`open -g` launch; activation calls are skipped), so focus stays with the user.
+/// `--e2e-background[=--e2e-space=<ManagedSpaceID>]`: automated runs while someone uses the Mac.
+/// - The app never activates itself (`open -g` launch; activation calls are skipped), so focus stays with the person.
 /// - With `--e2e-space`, every window of the process is moved to that desktop (Space) BEFORE it is first ordered in
 ///   (NSWindow ordering is intercepted), plus a sweep for anything that got through — so nothing appears on the
-///   user's desktop. Uses SkyLight's SLSMoveWindowsToManagedSpace on the process's own windows (dev/test only).
+///   person's desktop. Uses SkyLight's SLSMoveWindowsToManagedSpace on the process's own windows (dev/test only).
 /// - Tests that would switch Spaces (HTML fullscreen) or show a window on every desktop (video PiP) are reported ENV.
 /// Posted input stays app-local (`NSApp.postEvent`), so it never reaches other apps. Posted mouse events move the test's
-/// own pointer (`E2EVirtualPointer`), so hover and scroll work without the Mac's screen.
-/// - Trackpad haptics are skipped (`performHaptic`): they reach the trackpad from any desktop (during a background
-///   sweep's drag tests).
-/// - A key nothing takes doesn't beep (`NSResponder.noResponder(for:)`). A posted key often has no field to go to in an
-///   inactive app. Text views calling `NSBeep()` themselves (⌫ in an empty field) still beep.
+/// own pointer (`E2EVirtualPointer`), so hover and scroll work without the real screen.
+/// - Trackpad haptics are skipped (`Haptics.perform`): they reach the real trackpad from any desktop, so a background
+///   run's drag tests would make it vibrate under the person's hand.
+/// - A key nothing takes doesn't beep (`NSResponder.noResponder(for:)`): the person would hear the alert sound of a key
+///   no app accepts. A posted key often has no field to go to in an inactive app. Text views calling `NSBeep()`
+///   themselves (⌫ in an empty field) still beep.
 /// - The clipboard and the find pasteboard are this process's own (`NSPasteboard.general`, `.find`; Chromium asks for
-///   the same ones). The real ones are shared across the Mac: tests copying would overwrite what the user copied, and
+///   the same ones). The real ones are shared across the Mac: tests copying would overwrite what the person copied, and
 ///   runs side by side would read each other's text.
 enum E2EBackground {
   static let enabled = TestLaunch.isBackground
-
-  /// A trackpad haptic, except in background mode (it would buzz the user's trackpad while they use the Mac).
-  static func performHaptic(_ pattern: NSHapticFeedbackManager.FeedbackPattern) {
-    guard !enabled else { return }
-    NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
-  }
 
   /// Target Space (ManagedSpaceID) for all windows, from `--e2e-space=<id>`.
   static let spaceID: UInt64? = TestLaunch.backgroundSpace
@@ -134,7 +129,7 @@ enum E2EBackground {
     guard let space = spaceID else { return }
     guard let sky = dlopen(skyLightPath, RTLD_NOW), let connection = mainConnection(),
           let moveSym = dlsym(sky, "SLSMoveWindowsToManagedSpace") else {
-      // No way to keep windows off the user's desktop: refuse to show any (the run reports it).
+      // No way to keep windows off the person's desktop: refuse to show any (the run reports it).
       NSLog("E2EBackground: SkyLight symbols unavailable; windows can't be moved to space %llu", space)
       return
     }

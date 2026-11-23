@@ -129,7 +129,8 @@ creation) and the flags exactly as CFNetwork does (unit test compares with WebKi
 
 - UI: "Import from SigmaOS…" (menu / command bar / onboarding) imports workspaces, pages and history, then the cookies
   of the account store and every separate-cookies workspace (toast: "… · N cookies").
-- `--ui-import-legacy=<Model.sqlite>`: the same, from a given store.
+- `--ui-import-legacy=<Model.sqlite>`: the same, from a given store. This and the `--ui-import-legacy-cookies…` switches
+  below are test harness switches: they work in Debug and ReleaseE2E builds only, never in Release (what ships).
 - `--ui-import-legacy-cookies=<container Data dir>` (e.g. `~/Library/Containers/com.sigmaos.sigmaos.macos/Data`):
   cookies only, into the profile given by `--user-data-dir` (whose workspaces were imported before). Reads a private
   copy of `Data/Library/Application Support/SigmaOS/Model.sqlite` for the account and the separate-cookies workspaces,

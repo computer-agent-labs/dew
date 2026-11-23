@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// UI-track performance + drag-correctness harness (`--ui-perf=<out.json>`, use with `--ui-demo-tabs=490`).
+/// UI performance + drag-correctness harness (`--ui-perf=<out.json>`, use with `--ui-demo-tabs=490`).
 ///
 /// Measures on the main thread, through the real code paths:
 /// - `rowsBuild`: `SidebarRowsBuilder` over the current workspace (no drag / with a drag session),
@@ -271,9 +271,8 @@ enum UIPerf {
         result["indentUnderRowAbove"] = mover.parent === (over.parent ?? over)
       }
     }
-    // Full path with posted NSEvents (SwiftUI gesture start → local monitor → drop): move the first top-level page
-    // below the third one.
-    // Childless mover so the projection doesn't hide rows and shift the precomputed target point.
+    // Full path with posted NSEvents (gesture start → local monitor → drop): move the first top-level page below the
+    // third one. Childless mover so the projection doesn't hide rows and shift the precomputed target point.
     let tops4 = ws.primaryTabs.filter { !$0.isSubTab && $0.childTabs.isEmpty }
     if tops4.count > 3, let from = app.dragController.rowFrame(tabID: tops4[0].id), let to = app.dragController.rowFrame(tabID: tops4[2].id) {
       let mover = tops4[0], anchor = tops4[2]

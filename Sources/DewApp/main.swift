@@ -103,7 +103,9 @@ final class DewApplication: DewEngineApplication {
 }
 
 // A test run's capture helper: this process is that helper, nothing else (E2EHooks).
+#if DEW_E2E
 E2EHooks.runCaptureHelperIfAsked()
+#endif
 
 // A `dew` link made before the command moved to Contents/Helpers reaches this executable (on a case-insensitive disk
 // Contents/MacOS/dew is Contents/MacOS/Dew). It never starts Dew: it fixes the link where it can, says so, and fails.
@@ -124,7 +126,9 @@ var launchOptions = LaunchOptions.parse(CommandLine.arguments).applyingBundleIde
 let app = DewApplication.shared
 
 MainActor.assumeIsolated {
+#if DEW_E2E
   E2EBackground.install()  // background test runs: keep every window on the test desktop (before any window exists)
+#endif
   // Which panels may take the Mac's keyboard (`PanelKeyboard`): an agent's input isn't the person's, and a background
   // test run counts as Dew in front (its posted input is the test's "person"; the rule's own tests put Dew behind).
   PanelKeyboard.isAgentsEvent = { WindowInput.isAgents($0) }
@@ -190,11 +194,15 @@ MainActor.assumeIsolated {
   let engine = EngineWiring.makeEngine(launchOptions, afterFrameworkLoad: LaunchPrefetch.starter(for: launchOptions, ownsProfile: ownsProfile))
   LaunchMarks.mark("engine.made")
   if launchOptions.engineHarness {
+#if DEW_E2E
     EngineHarness.run(engine: engine, options: launchOptions)
+#endif
   } else {
     let delegate = AppDelegate(engine: engine, options: launchOptions, accountData: accountData)
     app.delegate = delegate
+#if DEW_E2E
     E2EHooks.install(options: launchOptions, appDelegate: delegate)
+#endif
   }
 }
 app.run()

@@ -561,7 +561,7 @@ final class DragController {
   private(set) var hapticCount = 0
   private func performHaptic() {
     hapticCount += 1
-    E2EBackground.performHaptic(.alignment)
+    Haptics.perform(.alignment)
   }
 
   /// A workspace tile across the private browsing boundary is no target for the page (`BrowserActions.canMove`).
@@ -850,7 +850,9 @@ final class DragController {
       if let e = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                     windowNumber: window.windowNumber, context: nil, eventNumber: n, clickCount: 1,
                                     pressure: type == .leftMouseUp ? 0 : 1) {
+#if DEW_E2E
         E2EVirtualPointer.track(e)
+#endif
         NSApp.postEvent(e, atStart: false)
       }
     }
@@ -1242,7 +1244,7 @@ class DragPreviewPanelBase: NSPanel {
   }
 
   final func e2eGulpSample() -> E2EGulpSample? {
-#if DEW_E2E || DEW_HARNESS_IN_RELEASE
+#if DEW_E2E
     if let gulp = running {
       guard let rootLayer = contentView?.layer?.presentation(), let move = mover.layer?.presentation(),
             let shrink = scaler.layer?.presentation() else { return nil }

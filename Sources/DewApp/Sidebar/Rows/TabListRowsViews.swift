@@ -143,7 +143,7 @@ struct EmptyTabsDropAreaView: View {
     .background(PageDropOutline(color: color, isLit: isTargeted))
     .padding(.vertical, Self.verticalInset)
     .onChange(of: isTargeted) { _, targeted in
-      if targeted { E2EBackground.performHaptic(.alignment) }
+      if targeted { Haptics.perform(.alignment) }
     }
   }
 }

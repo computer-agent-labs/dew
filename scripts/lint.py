@@ -23,11 +23,13 @@
    window it makes key isn't one of them (a regular window, one that has the keyboard already).
 
 5. The test harness's launch switches are read only through `TestLaunch` (Sources/DewCore/Launch/TestLaunch.swift),
-   which a build without the harness turns into constants. Outside Sources/DewApp/Testing, that file and the harness
-   files still kept elsewhere (HARNESS_FILES), no code has a `"--e2e…"`, `"--ui-…"`, `"selftest-…"` or `"perf-…"` string,
-   no line reading the process's arguments (`ProcessInfo.processInfo.arguments`, `CommandLine.arguments`) has a string
-   starting e2e, ui-, selftest or perf, and none reads one dashless the way `LaunchOptions.parse` hands it on: a
-   `case "e2e…"` / `case "ui-…"`, or `passthroughSwitches["e2e…"]` / `["ui-…"]` / `.keys.contains("ui-…")`.
+   which a build without the harness turns into constants. Outside Sources/DewApp/Testing and that file, no code has a
+   `"--e2e…"`, `"--ui-…"`, `"selftest-…"` or `"perf-…"` string, no line reading the process's arguments
+   (`ProcessInfo.processInfo.arguments`, `CommandLine.arguments`) has a string starting e2e, ui-, selftest or perf, and
+   none reads one dashless the way `LaunchOptions.parse` hands it on: a `case "e2e…"` / `case "ui-…"`, or
+   `passthroughSwitches["e2e…"]` / `["ui-…"]` / `.keys.contains("ui-…")`.
+6. No harness file sits deeper than `Sources/DewApp/Testing/*/*`: Release leaves out exactly those two levels
+   (project.yml's `DEW_HARNESS_EXCLUDES_Release`; Xcode's `*` stops at `/`), so a deeper file would ship.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -114,13 +116,9 @@ ARGUMENT_TEST = re.compile(r'"(--)?(e2e|ui-|selftest|perf)')
 # The parser's switch names come without the `--`.
 DASHLESS_SWITCH = re.compile(r'(\bcase\b[^:]*?|passthroughSwitches(\.keys\.contains\(|\[)\s*)"(e2e|ui-)')
 SWITCH_ALLOWED = re.compile(r"^DewApp/Testing/|^DewCore/Launch/TestLaunch\.swift$")
-# Harness code that still lives outside Testing/ until it moves there.
-HARNESS_FILES = re.compile(r"^DewApp/(CommandBar|Autofill)/E2E/|^DewApp/Boot/(E2EBackground|E2EVirtualPointer)\.swift$"
-                           r"|^DewApp/Engine/(SelfTest|EngineHarness|HarnessSupport|TextInputSelfTests|VideoFlickerSelfTest"
-                           r"|DashlaneWebcardProbe)"
-                           r"|^DewApp/DevTools/(UIScenarios|UIPerf|SetupSnapshots|PermissionGuideSnapshots|SetupFixtureHome"
-                           r"|SwitchCost)")
-
+# 6. Harness depth: Release leaves out `Testing/*` and `Testing/*/*` (project.yml), nothing deeper.
+HARNESS_ROOT = "DewApp/Testing/"
+HARNESS_DEPTH = 2
 
 def swift_files(sources):
     """Every .swift file under `sources` (hidden folders too, symlinked folders not followed), as paths from it."""
@@ -244,7 +242,7 @@ def panel_keys(rel, lines):
 
 def test_switches(rel, lines):
     """A test switch read anywhere but through `TestLaunch`."""
-    if SWITCH_ALLOWED.search(rel) or HARNESS_FILES.search(rel):
+    if SWITCH_ALLOWED.search(rel):
         return []
     found = []
     for i, line in enumerate(lines):
@@ -254,6 +252,14 @@ def test_switches(rel, lines):
             found.append((rel, i + 1, line.strip(WHITESPACES), "a test harness switch read outside `TestLaunch`: ask "
                           "`TestLaunch` (Sources/DewCore/Launch/TestLaunch.swift), which a build without the harness folds"))
     return found
+
+
+def harness_depth(rel):
+    """A harness file deeper than Release's excludes reach: it would ship."""
+    if rel.startswith(HARNESS_ROOT) and rel[len(HARNESS_ROOT):].count("/") >= HARNESS_DEPTH:
+        return [(rel, 1, rel, f"deeper than Release's harness excludes reach (`Testing/*` and `Testing/*/*`, project.yml's "
+                 "DEW_HARNESS_EXCLUDES_Release), so Release would compile it: move it up a folder or add a pattern")]
+    return []
 
 
 def load_known(root):
@@ -284,6 +290,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
         findings += button_menus(rel, lines)
         findings += panel_keys(rel, lines)
         findings += test_switches(rel, lines)
+        findings += harness_depth(rel)
         n, found = pointer_actions(rel, lines)
         marks += n
         findings += found
@@ -309,7 +316,8 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Dew's source-text rules (no system tooltips, pointer-action marks, "
                                                  "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where "
-                                                 "`PanelKeyboard` decides, test switches only through TestLaunch).")
+                                                 "`PanelKeyboard` decides, test switches only through TestLaunch, no harness file deeper than "
+                                                 "Release leaves out).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)

@@ -141,7 +141,9 @@ final class CommandSystem {
     env.context.shelfLibrary?.onShelvesChange = { [weak self] in
       self?.shelvesRewarm.schedule(after: 0.3) { [weak self] in self?.prewarmShelves() }
     }
+#if DEW_E2E
     registerE2EDriverIfNeeded()
+#endif
   }
 
   /// Another account's data opens in this process: the monitors and the command bar's hooks go (the next data has a

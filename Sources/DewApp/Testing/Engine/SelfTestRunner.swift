@@ -143,7 +143,7 @@ final class SelfTestRunner {
     await waitUntil(timeout) { !h.state.isLoading && h.state.url != nil && h.state.progress >= 1 }
   }
 
-  /// A Web Store page loaded: on a Mac in Europe, Google's consent page ("Before you continue",
+  /// A Web Store page loaded: on a Mac in Europe Google's consent page ("Before you continue",
   /// consent.google.com) comes first in a profile that hasn't answered it, so it's answered "Reject all", as a person
   /// would, and the store page that follows is waited for.
   func waitStoreLoaded(_ h: any BrowserHandle, timeout: TimeInterval = 30) async -> Bool {
@@ -260,13 +260,13 @@ final class SelfTestRunner {
     await layerBackedHostChecks()
   }
 
-  /// The E2E runner and the Dew UI host browser views in layer-backed hierarchies (the harness window is not):
-  /// an E2E-style window (layer-backed content view, browser created without a URL, then hosted/shown/activated,
-  /// then loaded) and a SwiftUI NSHostingView.
+  /// The E2E runner and the Dew UI host browser views in layer-backed hierarchies (the harness window is not): an
+  /// E2E-style window (layer-backed content view, browser created without a URL, then hosted/shown/activated, then
+  /// loaded) and the app's own host of a page view (`selfTestHostView`).
   func layerBackedHostChecks() async {
-    // "layer-backed" = the E2E runner's window (view added before the window is shown); the two extra modes split
-    // that into "added before show" vs "layer-backed" to locate the fault.
-    // "swiftui-late-attach": SwiftUI puts the host view into the (visible) window only after the page has loaded.
+    // "layer-backed" = the E2E runner's window (view added before the window is shown); the two extra modes split that
+    // into "added before show" vs "layer-backed" to locate the fault. "swiftui-late-attach": the host view goes into
+    // the (visible) window only after the page has loaded.
     for mode in ["layer-backed", "swiftui", "swiftui-late-attach", "plain-before-show", "layer-backed-after-show", "layer-backed-e2e"] {
       let e2eLike = mode == "layer-backed-e2e"
       let w = NSWindow(contentRect: NSRect(x: 220, y: 180, width: e2eLike ? 1100 : 700, height: e2eLike ? 760 : 460),

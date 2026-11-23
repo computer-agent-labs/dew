@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import DewEngine
 
-/// Found (2026-11-09): Video Speed Controller's toolbar icon never changed when it was turned off from its popup, and
+/// The bug this guards: Video Speed Controller's toolbar icon never changed when it was turned off from its popup, and
 /// Bitwarden never showed its locked icon or its login count. Chrome kept what `chrome.action.setIcon` / `setBadgeText`
 /// asked for, but Dew drew each pinned button from the manifest and had no badge. Chromium patch 0013 reads Chrome's action
 /// state and reports its changes; the workspace title row's buttons draw the shown page's icon and badge.

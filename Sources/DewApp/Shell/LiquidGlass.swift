@@ -98,7 +98,9 @@ struct MiniWindowBackground: View {
   @Environment(AppState.self) private var app
 
   var body: some View {
+#if DEW_E2E
     if app.showsStandInDesktop { StandInDesktopView() }
+#endif
     if LiquidGlass.isAvailable {
       FrameGlass(fill: .staticBackground, shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     } else {

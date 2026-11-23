@@ -5,7 +5,7 @@ import DewCore
 import DewEngine
 import GRDB
 
-/// Command-bar track features end to end in the real app with the real engine (`scripts/run-e2e.sh cmd`):
+/// Command-bar features end to end in the real app with the real engine (`scripts/run-e2e.sh cmd`):
 /// the built-in password manager on a local login form, the extensions UX with the probe extension, browser import from a
 /// fixture Chrome profile, and the command bar over a live page. Screens are attached as PNGs (needs `--in-process-gpu`
 /// for web content).
@@ -452,9 +452,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
-      // pick (2026-11-18): a password manager picked in Settings before it's installed opens its store page and
-      // becomes the default once installed; until then Dew Keychain stays on (before, it was off at once, and stayed off
-      // when the install was declined or the page closed: no password manager at all).
+      // A password manager picked in Settings before it's installed opens its store page and becomes the default once
+      // installed; until then Dew Keychain stays on, so a declined install or a closed page never leaves no password
+      // manager at all.
       s.test("passwords: a password manager picked before it's installed leaves Dew Keychain on until it is", timeout: 60,
              requires: web) { ctx in
         let (d, _, _) = try await ctx.commandTrackShell()
@@ -2242,7 +2242,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         await d.e2eCloseTab(id: tabID)
       }
 
-      // Found (2026-10-02): ⌘⏎ on a page's row went to the page, in its workspace, instead of duplicating it.
+      // The bug this guards: ⌘⏎ on a page's row went to the page, in its workspace, instead of duplicating it.
       s.test("command bar: ⌘⏎ on a page of another workspace opens a copy of it here; ⏎ alone goes to the page",
              timeout: 60, requires: [.shellDriver, .commandDriver, .fixtures, .foreground]) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()
@@ -2420,7 +2420,7 @@ extension E2EContext {
 
 extension E2EContext {
   /// Like `shell()`, but reports whether the app could be brought to the front instead of stopping when it can't.
-  /// Also snapshots the app state the command track touches and restores it when the test ends (`CommandTrackState`).
+  /// Also snapshots the app state these suites touch and restores it when the test ends (`CommandTrackState`).
   func commandTrackShell() async throws -> (any E2EShellDriving, NSWindow, Bool) {
     guard let d = E2EDrivers.shell else { try skip("E2EShellDriving not registered") }
     await d.e2eWaitUntilReady()
@@ -2454,7 +2454,7 @@ extension E2EContext {
     return home
   }
 
-  /// Real input needs the app active with `w` key right now (the Mac may be in use: no per-step guard).
+  /// Real input needs the app active with `w` key right now (someone may be using the Mac: no per-step guard).
   func canUseRealInput(_ w: NSWindow) -> Bool {
     let ok = NSApp.isActive && w.isKeyWindow
     if !ok { log("app not frontmost (\(env.frontmostAppDescription)): programmatic fallback") }

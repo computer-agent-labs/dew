@@ -3,7 +3,7 @@ import DewCore
 
 /// Lazy Search hill climb (`scripts/run-e2e.sh lsclimb --profile DIR --extra "--e2e-private-captures"`): run only by name,
 /// on a copy of a large profile.
-/// - `states`: the bar in fixed states, light and dark, captured for review.
+/// - `states`: the bar in fixed states, light and dark, captured to look at.
 /// - `results`: queries built from the profile (its most visited sites, distinctive page titles, open pages in other
 ///   workspaces, workspace names) plus fixed command and search queries, typed one key at a time. It records where the
 ///   wanted row lands, how many keys it took to be first, and how long each key took, in `lsclimb-results.json`. That
@@ -50,7 +50,7 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
         }
       }
 
-      // Frame sequences for short clips of each feature (the review, 2026-11-11): one capture a step, dark.
+      // Frame sequences for short clips of each feature: one capture a step, dark.
       s.test("lsclimb: flows (capture)", timeout: 600, requires: ui) { ctx in
         let (_, w, _) = try await ctx.commandTrackShell()
         let bar = try LazySearchClimbBar(ctx: ctx, window: w)
@@ -206,7 +206,7 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
         }
       }
 
-      // The highlighted row's hints and the field's keycap chips (2026-11-12): typing, ⌘ held, ⌥ held, ⌥
+      // The highlighted row's hints and the field's keycap chips: typing, ⌘ held, ⌥ held, ⌥
       // locked, the pointer on the row, a Search row (no Duplicate), an open page's "Duplicate ⌘⏎", the field's
       // "⇥ Search YouTube" and Tab's bounce into it, dark and light.
       s.test("lsclimb: hints (capture)", timeout: 600, requires: ui) { ctx in
@@ -517,7 +517,7 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
         ctx.log(report.summary)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        // Real local data, kept deliberately (see the type's comment).
+        // Real profile data, kept on request (see the type's comment).
         ctx.attach(try encoder.encode(report), name: "lsclimb-results.json", allowedWhenPrivate: true)
       }
     }]

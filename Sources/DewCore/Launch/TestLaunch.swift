@@ -2,13 +2,10 @@ import Foundation
 
 /// The test harness's launch switches: the E2E runner's (`--e2e…`) and the UI scenarios' (`--ui-…`). Product code asks
 /// here, never the arguments themselves (`make lint`: no such switch outside Sources/DewApp/Testing and this file). In a
-/// build without the harness every member is a constant (false or nil), so the branches that ask fold away and name
-/// nothing of it.
-///
-/// `DEW_HARNESS_IN_RELEASE` (project.yml) keeps them read in every build while Release still compiles the harness and
-/// the release gate runs its self-tests on it.
+/// build without the harness (Release: no `DEW_E2E`) every member is a constant (false or nil), so the branches that ask
+/// fold away and name nothing of it.
 public enum TestLaunch {
-#if DEW_E2E || DEW_HARNESS_IN_RELEASE
+#if DEW_E2E
   /// The harness is compiled in: the switches below are read.
   public static let isCompiled = true
   public static let arguments = ProcessInfo.processInfo.arguments

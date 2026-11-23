@@ -12,10 +12,10 @@ extension SelfTestRunner {
     return abs(c.redComponent - r) < tol && abs(c.greenComponent - g) < tol && abs(c.blueComponent - b) < tol
   }
 
-  /// Polls window captures until the pixel at page point (x, y) satisfies `test`. Returns elapsed ms.
-  /// The host view may not be in a window yet (SwiftUI adds NSViewRepresentable views in a later layout pass, 38–56 ms
-  /// after the window is shown): waits for it within the same timeout. `requireWindow: false` restores the old
-  /// behaviour (give up at once without a window) for the hostloop comparison.
+  /// Polls window captures until the pixel at page point (x, y) satisfies `test`. Returns elapsed ms. The host view may
+  /// not be in a window yet (a host can add it in a later layout pass, 38–56 ms after the window is shown): waits for
+  /// it within the same timeout. `requireWindow: false` restores the old behaviour (give up at once without a window)
+  /// for the hostloop comparison.
   func waitPixel(_ h: any BrowserHandle, x: CGFloat, y: CGFloat, timeout: TimeInterval = 5, requireWindow: Bool = true,
                  _ test: @escaping (NSColor?) -> Bool) async -> Double? {
     let t0 = Date()
@@ -845,8 +845,8 @@ extension SelfTestRunner {
     check("cef-disabled-features-kept",
           !cefOwn.isEmpty && features.isSuperset(of: cefOwn) && !features.contains("KillOnInvalidNavigationHeaders"),
           "cef=\(DewEngineBootstrap.cefOwnDisabledFeatures) disable-features=\(disabled)")
-    // AI Mode's eligibility check (www.google.com/async/folae) and the search preconnect are off, on the list
-    // Chromium uses (the last --disable-features).
+    // Google-only calls: AI Mode's eligibility check (www.google.com/async/folae) and the search preconnect are off,
+    // on the list Chromium uses (the last --disable-features).
     let googleOff = ["AimEnabled", "PreconnectToSearch"]
     check("google-features-off", features.isSuperset(of: googleOff),
           "missing=\(googleOff.filter { !features.contains($0) }) disable-features=\(disabled)")
@@ -1165,7 +1165,7 @@ extension SelfTestRunner {
     t.handle.close(force: true)
   }
 
-  // MARK: Helpers
+  // MARK: Chromium's own UI staying off: helpers
 
   /// Visible Chromium widget windows (bubbles, dropdowns, dialogs).
   func visibleChromiumWidgets() -> [NSWindow] {
@@ -1321,8 +1321,8 @@ extension SelfTestRunner {
   /// Printing: Chrome's print preview, tab-modal over the page that prints; never a macOS panel. Seen from the
   /// page: its `beforeprint`, which the fixtures count in their title (the browser sees a title while the page's script
   /// waits on the preview). A page that isn't shown asking to print waits until it is shown: no beforeprint while
-  /// hidden, the preview once shown, and a held print goes with its document. A preview is closed by the tab going to
-  /// another page (or closing).
+  /// hidden, the preview once shown, and a held print goes
+  /// with its document. A preview is closed by the tab going to another page (or closing).
   func printChecks(_ t: HarnessTab) async {
     func printed(_ h: any BrowserHandle, _ prefix: String = "beforeprint") -> Int {
       let title = h.state.title ?? ""
@@ -1796,8 +1796,8 @@ extension SelfTestRunner {
       if got == nil || got != tab.handle.state.url?.absoluteString { r1ok = false }
     }
     let ghostKeys = DewEngineBootstrap.diagnostics(engine)["unintendedGhostKeyCount"] as? Int ?? -1
-    check("R1-lastFocused-follows-activate", r1ok, r1.joined(separator: "; "))
-    check("R1-no-ghost-key", ghostKeys == 0, "unintendedGhostKeyCount=\(ghostKeys) keyWindow=\(NSApp.keyWindow?.className ?? "nil")")
+    check("lastFocused-follows-activate", r1ok, r1.joined(separator: "; "))
+    check("no-ghost-key", ghostKeys == 0, "unintendedGhostKeyCount=\(ghostKeys) keyWindow=\(NSApp.keyWindow?.className ?? "nil")")
 
     // Hosted action popup: tabs.query({active, currentWindow}) resolves to the target tab; content sizes itself.
     harness.selectTab(a)
@@ -2628,7 +2628,7 @@ extension SelfTestRunner {
     check("perf-100-create-close-census", closed && ghosts1 == ghosts0 && (d1["browsers"] as? Int) == (d0["browsers"] as? Int) && NSApp.windows.count <= windows0 + 1,
           "live ghosts \(ghosts0)→peak \(dPeak["liveGhostCefWindows"] ?? "?")→\(ghosts1); browsers \(d0["browsers"] ?? "?")→\(d1["browsers"] ?? "?"); NSApp.windows \(windows0)→\(NSApp.windows.count); helpers \(before100.helperCount)→\(peak.helperCount)→\(after100.helperCount); footprint \(Int(mb(before100.footprintBytes)))→\(Int(mb(peak.footprintBytes)))→\(Int(mb(after100.footprintBytes))) MB")
   }
-  // MARK: stress (pages stop loading after heavy stress)
+  // MARK: stress (pages still load after heavy stress)
 
   /// Creates N background browsers one by one (each must load), then checks that a new visible tab still loads and
   /// answers JavaScript; closes everything and checks again. N = SELFTEST_STRESS_N (default 120).
@@ -3001,13 +3001,13 @@ final class ForeignWindowSampler {
   }
 }
 
-// MARK: hostloop — the SwiftUI-hosted browser (how the Dew UI embeds BrowserHandle.view), repeated
+// MARK: hostloop — the hosted browser (how the Dew UI embeds BrowserHandle.view), repeated
 
 extension SelfTestRunner {
   /// Repeats the smoke `host-swiftui` sequence SELFTEST_HOST_N times (default 50) per variant (SELFTEST_HOST_VARIANTS,
   /// comma-separated; default "swiftui"). Samples every ~1 ms: when the host view enters the window, when the ghost is
   /// on screen, and when the page is visible at the host's size. Variants: swiftui (smoke order), load-first (load
-  /// before the window is shown), visible-first (setVisible/activate before show), hosting-after-show (NSHostingView
+  /// before the window is shown), visible-first (setVisible/activate before show), hosting-after-show (the host view
   /// set as content view after the window is on screen).
   func suiteHostLoop() async {
     let env = ProcessInfo.processInfo.environment
@@ -3067,7 +3067,7 @@ extension SelfTestRunner {
         let loaded = await waitLoaded(handle)
         let attachedAtLoad = handle.view.window != nil
         if !attachedAtLoad { lateAttach += 1 }
-        // The smoke check before the fix: waitPixel gave up at once when the host view had no window yet.
+        // The old smoke check, kept to compare: waitPixel gives up at once when the host view has no window yet.
         if variant == "late-attach" ? lateCheck == nil : !attachedAtLoad { oldCheckFails += 1 }
         // The smoke check now: waits (bounded) for the host view to enter a window, then for the page's pixels.
         let paint = await waitPixel(handle, x: 40, y: 40, timeout: 6) { self.isBlue($0) }
@@ -3333,7 +3333,7 @@ extension SelfTestRunner {
   }
 
   /// One of each creation path, each closed before the next (a second tab into a still-open Chrome-created window
-  /// fails: see chrometabs-multi). Then links and popups inside a Chrome-created tab.
+  /// is chrometabs-multi's). Then links and popups inside a Chrome-created tab.
   func suiteChromeTabs() async {
     guard let (_, control) = await openTabsProbeControl() else {
       check("tabs-probe-control", false, "tabs-probe extension / control page not available")
@@ -3344,7 +3344,7 @@ extension SelfTestRunner {
     _ = await waitLoaded(native.handle)
     let nativeHover = await hoverLinkCheck(native.handle, selector: "#plain")
     check("dew-tab-link-hover", nativeHover.ok, nativeHover.detail)
-    // The startup-cache race is gumloop's gum-startup-race; here the media checks test the capture paths.
+    // The startup-cache getUserMedia race is gumloop's gum-startup-race; here the media checks test the capture paths.
     notes.append("chrometabs media settle: " + (await settleMediaPermissionCache(native.handle)))
     let nativeMedia = await mediaCaptureCheck(native.handle, answerAfter: 2)
     check("dew-tab-getusermedia-2s", nativeMedia.ok, nativeMedia.detail)
@@ -3378,8 +3378,8 @@ extension SelfTestRunner {
     check("chrometab-cdp-create-target", rc.ok && rcClosed, rc.detail.joined(separator: " | ") + " closed=\(rcClosed)")
 
     // A bubble Chrome anchors in the (hidden) toolbar of a Chrome-created tab's window never shows over Dew (0.0.41:
-    // "uBlock Origin Lite is disabled — accept the new permissions" under Chrome's toolbar in the page). Chrome's zoom
-    // bubble, which it shows in the location bar when an extension zooms the tab (chrome.tabs.setZoom), is one
+    // "uBlock Origin Lite is disabled — accept the new permissions" under Chrome's toolbar in the page). Chrome's
+    // zoom bubble, which it shows in the location bar when an extension zooms the tab (chrome.tabs.setZoom), is one
     // (chrome.action.openPopup isn't: Chrome refuses it for a window that isn't key, and a ghost never is).
     let br = await chromeTab("toolbar-bubble", control: control, expect: "?c=bubble") {
       await self.eval(control.handle, "chrome.tabs.create({url: \(self.jsString(page + "?c=bubble"))}).then(t => t.id)", gesture: true)
@@ -3399,8 +3399,9 @@ extension SelfTestRunner {
       await sleepSeconds(1.0)
       bubbleSampler.stop()
       let keyOK = harness.window.isKeyWindow || !NSApp.isActive
-      // Hidden as a bubble of the hidden toolbar (placed there), not only as a click-through overlay.
-      // With patch 0019 the window has no location bar and Chrome shows no zoom bubble at all.
+      // Hidden as a bubble of the hidden toolbar (placed there), not only by the rule that keeps click-through
+      // Chromium child windows invisible. With patch 0019 the window has no location bar and Chrome shows no zoom
+      // bubble at all.
       let hiddenAsBubble = (DewEngineBootstrap.diagnostics(bu)["chromeUIWindows.bubble"] as? Int ?? 0) >= 1
       let bubbleOK = noTopUI ? !shown : shown && hiddenAsBubble
       check("chrometab-toolbar-bubble-hidden", res == "\"1.5\"" && bubbleOK && bubbleSampler.problems.isEmpty && keyOK,
@@ -3475,8 +3476,7 @@ extension SelfTestRunner {
 
       // A tab-modal dialog of a Chrome-created tab is the page's: it reaches into the hidden toolbar (Chrome puts its top
       // 3 px above the toolbar's bottom) but stays visible, clickable and able to take the keyboard. Chrome's print
-      // preview (an allowed exception; until a later change this was Chrome's "Use your security key" dialog, which Dew no longer
-      // shows). Last: the page waits on the preview until the tab closes.
+      // preview (an allowed exception). Last: the page waits on the preview until the tab closes.
       let dialogsBefore = Set(chromeWidgetChildren().map { ObjectIdentifier($0) })
       _ = await eval(bu, "setTimeout(() => print(), 0); 'ok'", gesture: true)
       var dialog: NSWindow?
@@ -3667,7 +3667,7 @@ extension SelfTestRunner {
   """
 }
 
-// MARK: flicker — page open / tab switch / resize in a Dew-like SwiftUI host, sampled every run-loop turn
+// MARK: flicker — page open / tab switch / resize in a Dew-like host, sampled every run-loop turn
 
 /// Samples a browser's view geometry on every main run-loop turn (observer, common modes): the page's
 /// RenderWidgetHostViewCocoa must fill its WebContentsViewCocoa, which must fill the host view, once the ghost is on
@@ -3758,7 +3758,7 @@ extension SelfTestRunner {
 }
 
 extension SelfTestRunner {
-  /// Pages flickering as they open. Dew-like hosting (SwiftUI NSHostingView, 1500×1100
+  /// No flicker as pages open. Dew-like hosting (`selfTestHostView`, 1500×1100
   /// window): N page opens (SELFTEST_FLICKER_N, default 5), a tab switch back to a hidden page and window resizes. Per
   /// page: geometry every run-loop turn from creation to +2 s, window captures every ~16 ms for 1.6 s (covers the
   /// engine's page-top colour samples at +0.25 / +1.2 s after load), the viewport sizes the page saw, and the engine's
@@ -3825,7 +3825,7 @@ extension SelfTestRunner {
       var steps: [String] = []
       for size in [NSSize(width: 1200, height: 900), NSSize(width: 1600, height: 1000), NSSize(width: 1500, height: 1100)] {
         w.setContentSize(size)
-        // SwiftUI lays the host view out in a later pass: wait for it to take the new size first.
+        // The host view may be laid out in a later pass: wait for it to take the new size first.
         _ = await waitUntil(2) { abs(h.view.bounds.width - size.width) < 1 && abs(h.view.bounds.height - (w.contentView?.bounds.height ?? 0)) < 3 }
         let v = h.view.bounds.size
         let want = "\(Int(v.width))x\(Int(v.height))"
@@ -3961,7 +3961,7 @@ extension SelfTestRunner {
   var allowOnceSitesFile: URL { harness.options.dataDirectory.appendingPathComponent("allowonce-sites.json") }
 
   /// Phase 2: relaunch on the same profile. Chromium must not create any browser by itself — neither at startup nor
-  /// when the first page opens (that is when Chrome's SessionService used to restore its last session).
+  /// when the first page opens (that is when Chrome's SessionService would restore its last session).
   func suiteRestoreVerify() async {
     await sleepSeconds(4)
     let startup = harness.unparented.map { $0.state.url?.absoluteString ?? "nil" }
@@ -4245,19 +4245,19 @@ extension SelfTestRunner {
     return patches.contains { $0.contains("no-gaia-list-accounts") }
   }
 
-  /// The fix is in this engine: Chromium patch 0003 on 154; Chromium 156 has it itself (`PermissionManager::
-  /// OnPermissionChanged` skips a subscription still being added).
+  /// The startup-cache getUserMedia race's fix is in this engine: Chromium patch 0003 on 154; Chromium 156 has it
+  /// itself (`PermissionManager::OnPermissionChanged` skips a subscription still being added).
   var permissionReentrancyFixed: Bool {
     let patches = DewEngineBootstrap.diagnostics(engine)["chromiumPatches"] as? [String] ?? []
     let major = SiteUserAgent.chromeMajorVersion(in: engine.versionDescription) ?? 0
     return patches.contains { $0.contains("permission-subscription-reentrancy") } || major >= 156
   }
 
-  /// Without Chromium patch 0003 (154; fixed in Chromium 156 itself), the first camera (microphone) permission-status query after Chrome's macOS
-  /// media permission cache changed notifies observers re-entrantly; when that query is a new stream's permission
-  /// subscription, MediaStreamManager cancels the stream ("AbortError: Failed due to shutdown"). Checks that don't
-  /// test that race settle the cache first: wait for startup complete + the refresh, then one status query per type
-  /// takes the pending notification. Returns a detail string.
+  /// The startup-cache race: without Chromium patch 0003 (154; fixed in Chromium 156 itself), the first camera
+  /// (microphone) permission-status query after Chrome's macOS media permission cache changed notifies observers
+  /// re-entrantly; when that query is a new stream's permission subscription, MediaStreamManager cancels the stream
+  /// ("AbortError: Failed due to shutdown"). Checks that don't test that race settle the cache first: wait for startup
+  /// complete + the refresh, then one status query per type takes the pending notification. Returns a detail string.
   @discardableResult
   func settleMediaPermissionCache(_ h: any BrowserHandle) async -> String {
     let t0 = Date()
@@ -4274,8 +4274,9 @@ extension SelfTestRunner {
 
   /// SELFTEST_GUM_N (default 20) × each delay in SELFTEST_GUM_DELAYS (default "0,0.5,2,5" s): a fresh Dew tab on
   /// popups.html, then getUserMedia (fake camera) answered after the delay. First, in a fresh app (gumloop run
-  /// alone), `gum-startup-race` forces the race: the first stream is answered once Chrome's startup completed and
-  /// its media permission cache refreshed; it passes only with the fix (patch 0003 on 154, Chromium 156 itself).
+  /// alone), `gum-startup-race` forces the startup-cache race: the first stream is answered once Chrome's startup
+  /// completed and its media permission cache refreshed; it passes only with the fix (patch 0003 on 154, Chromium 156
+  /// itself).
   func suiteGumLoop() async {
     let env = ProcessInfo.processInfo.environment
     let n = Int(env["SELFTEST_GUM_N"] ?? "") ?? 20
@@ -4617,7 +4618,7 @@ extension SelfTestRunner {
   }
 }
 
-// MARK: dashlane — a password manager extension's in-page menu (Dashlane's dropdown missing on Bookface)
+// MARK: dashlane — a password manager extension's in-page menu (Dashlane's dropdown missing on a forum)
 
 extension SelfTestRunner {
   /// Dashlane (Web Store, or SELFTEST_DASHLANE_DIR unpacked) on login pages: after a trusted click into the email
@@ -4765,8 +4766,8 @@ extension SelfTestRunner {
 
     // 3. Extensions in private pages: off until the user opens one there (its popup, as Chrome's own "Allow in
     //    Incognito"); then the engine allows it (Chrome reloads the extension) and loads the page again. A new
-    //    install keeps its first run: nothing reloads it (Bitwarden lost its inline menu to a reload 0.4 s after its
-    //    install, when every extension was allowed at once).
+    //    install keeps its first run: nothing reloads it (a reload 0.4 s after its install cost Bitwarden its inline
+    //    menu).
     let ext = engine.extensions
     var probeID: String?
     do { probeID = try await ext.loadUnpacked(at: probeExtensionURL) } catch { notes.append("loadUnpacked error: \(error)") }
@@ -4911,8 +4912,8 @@ extension SelfTestRunner {
     await engine.deleteProfileData(.isolated(id: isolatedID))
   }
 
-  /// In one kind of profile: passkey autofill unavailable, and a security key sign-in rejected at once with no
-  /// Chromium dialog (the stand-in is the renderer's, the same for every profile; this pins it there).
+  /// No Chromium passkey UI in one kind of profile: passkey autofill unavailable, and a security key sign-in rejected
+  /// at once with no Chromium dialog (the stand-in is the renderer's, the same for every profile; this pins it there).
   func passkeyOffCheck(_ label: String, _ profile: ProfileKind) async {
     let name = "passkey-off-\(label)"
     let t = harness.newTab(url: URL(string: altFixtures.appendingPathComponent("passkey.html").absoluteString + "?profile=\(label)")!, profile: profile)

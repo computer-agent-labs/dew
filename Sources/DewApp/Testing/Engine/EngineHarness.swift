@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import DewEngine
 
-/// Owned by the Engine track: a bare AppKit window to exercise the engine without the Dew UI.
+/// A bare AppKit window to exercise the engine without the Dew UI.
 ///   --engine-harness                                  interactive harness
 ///   --engine-harness --engine-selftest=<name|all>     scripted checks, JSON + captures to --e2e-output, then quit
 ///   --fixtures-dir=<path>                             fixture root (default: Tests/Fixtures/engine in the source tree)
@@ -21,9 +21,9 @@ enum EngineHarness {
     if case let .some(.some(dir)) = options.passthroughSwitches["fixtures-dir"] {
       return URL(fileURLWithPath: (dir as NSString).expandingTildeInPath)
     }
-    let here = URL(fileURLWithPath: #filePath)  // Sources/DewApp/Engine/EngineHarness.swift
+    let here = URL(fileURLWithPath: #filePath)  // Sources/DewApp/Testing/Engine/EngineHarness.swift
     return here.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().appendingPathComponent("Tests/Fixtures/engine")
+      .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Tests/Fixtures/engine")
   }
 }
 

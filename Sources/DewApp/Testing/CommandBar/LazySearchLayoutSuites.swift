@@ -5,7 +5,7 @@ import DewCore
 /// over a page and types 20 letters, 10 a second, logging per key the modal
 /// host's and the root's layout passes and their time. Run it with and without `DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY=1` and
 /// compare the two runs' `lazysearch_typing.*` metrics. Then, the results settled: the list is as tall as its rows
-/// (capped on a whole row, as before) and, with the switch off, the shadow sits round the card's glass (the card less its
+/// (capped on a whole row) and, with the switch off, the shadow sits round the card's glass (the card less its
 /// 1 pt rim inset). Captures `lazysearch-typing-final`.
 extension CommandTrackSuites {
   static func lazySearchLayoutTests(_ s: E2ESuite) {

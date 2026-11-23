@@ -125,10 +125,10 @@ extension CommandTrackSuites {
           let popup = try ctx.unwrap(extensions.popup?.handle, "popup browser")
           try await ctx.waitForJS(popup, "!!document.getElementById('q')", timeout: 10)
           try await ctx.focusField("q", in: popup, window: w)
-          // Opening the docked popup shows the right panel, and the displayed-tabs refresh that follows (~150 ms) gave
-          // the keyboard focus back to the page: typed keys then ran Dew shortcuts on the page (visible with a password
-          // manager's popup; the earlier background-mode passes never had a key window, so no refocus happened). The
-          // popover holds the sidebar open: the same settling must leave the focus in it.
+          // Opening the docked popup shows the right panel, and the displayed-tabs refresh that follows (~150 ms) gave the
+          // keyboard focus back to the page: typed keys then ran Dew shortcuts on the page (seen with a
+          // password manager's popup; the earlier background-mode passes never had a key window, so no refocus happened).
+          // The popover holds the sidebar open: the same settling must leave the focus in it.
           await ctx.sleep(0.5)
           ctx.expect((w.firstResponder as? NSView)?.isDescendant(of: popup.view) ?? false, "\(label): keeps the keyboard focus once the window settles",
                      w.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "nil")
@@ -182,7 +182,7 @@ extension CommandTrackSuites {
       try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
       let b = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "browser")
       try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
-      // The test uses the clipboard: put the person's text back afterwards.
+      // The test uses the clipboard: put the user's text back afterwards.
       let savedClipboard = NSPasteboard.general.string(forType: .string)
       defer { if let savedClipboard { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(savedClipboard, forType: .string) } }
 
@@ -217,8 +217,7 @@ extension CommandTrackSuites {
     // Traditional ("classic") shortcuts follow Chrome's order against the page: Chrome's reserved ones (new page, done,
     // next / previous page…) run before the page, which never gets them, also while one of its fields is typed in; the
     // others (⌘L, zoom…) go to the page first. The page here keeps every one of them for itself (preventDefault).
-    // A page keeping a Dew shortcut that Dew would run after it: a quick second press says so and offers the command
-    // (replaces "Shortcuts disabled" there).
+    // A page keeping a Dew shortcut that Dew would run after it: a quick second press says so and offers the command.
     s.test("page kept shortcut: ⌘K twice on a page that cancels it names the site, with \"Hold fn\" where fn puts Dew first",
            timeout: 60, requires: web.union([.foreground])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
@@ -287,8 +286,8 @@ extension CommandTrackSuites {
     }
 
     // The override key held gives Dew the key, where the page would have had it (its field) and where Dew has it anyway
-    // (⌃Space on a page should never stick with the website: with Dew in front, the key is Dew's). Real key events
-    // with ⌃ held, through the monitor; the page counts the keys it gets.
+    // (⌃Space on a page, say: with Dew in front it's Dew's, not the site's). Real key events with ⌃ held, through the
+    // monitor; the page counts the keys it gets.
     s.test("override key: ⌃ held, Space is Lazy Search on a page and in its field and J the next page; the page gets neither",
            timeout: 60, requires: web.union([.foreground])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
@@ -442,7 +441,7 @@ extension CommandTrackSuites {
       try await ctx.step("⌘L and ⌘= go to the page first: it keeps them, no Lazy Search and no zoom") {
         try await ctx.focusField("field", in: b, window: w)
         await E2EInput.press("l", modifiers: .command, in: w)
-        // Out of the field: Dew used to zoom before the page there.
+        // Out of the field too: Dew mustn't zoom before the page there.
         _ = try await ctx.js(b, "(document.activeElement.blur(), true)")
         try await ctx.waitUntil("field left", timeout: 3) { !b.state.isEditableFocused }
         let zoom = b.state.zoomLevel
@@ -776,7 +775,7 @@ extension CommandTrackSuites {
       }
     }
 
-    // Whether it pulses on every key stroke, answered by a clip at real speed: the person clicks into
+    // Whether the halo pulses on every key stroke, answered by a clip at real speed: the person clicks into
     // a field and types a whole sentence, clicks out, clicks back in and types again. The window's animation clock is held
     // and moved on 30 ms per frame (the ring's spring and the pulse at their real timing); a key every 150 ms. Frames are
     // kept at 1x (the clip, not stills). The halo pulses exactly twice: once per click in, never per key.
@@ -862,8 +861,8 @@ extension CommandTrackSuites {
       }
     }
 
-    // Found (2026-10-24): typed right after ⌘T, the command bar could drop the first letter ("ttp://…").
-    // ⌘T runs before the page in both mappings (Chrome's reserved new tab; Modern too since 2026-10-24), and its handler
+    // The bug this guards: typed right after ⌘T, the command bar could drop the first letter ("ttp://…").
+    // ⌘T runs before the page in both mappings (Chrome's reserved new tab; Modern too), and its handler
     // lays the bar out and focuses its field: typed keys go straight in, none waits. ⌘L goes to the page first.
     s.test("command bar: typed right after ⌘T, from a page or a new page, every letter lands (Modern and Traditional)", timeout: 150,
            requires: web.union([.foreground])) { ctx in
@@ -964,9 +963,9 @@ extension CommandTrackSuites {
       // ⌘T with a blank New Page already in the list reuses it (`newPageCommand`, through `goToTab`), where the rounds
       // above each made a new one (Esc gives an unused one up). One the person locked stays when left, so it's there to
       // reuse. `goToTab` shows it on the turn after the key (its panes' refresh), not at once as a new one is: the
-      // opening must still put that New Page in the bar's first commit. In a workspace of the test's
-      // own, regular or incognito as the one it ran in, so ⌘T can't reuse (and the cleanup unlock and close) a blank New
-      // Page the person kept.
+      // opening must still put that New Page in the bar's first commit. In a workspace of the test's own, regular or
+      // incognito as the one it ran in, so ⌘T can't reuse (and the cleanup unlock and close) a blank New Page the
+      // person kept.
       try await ctx.step("⌘T reusing a blank New Page the list kept: every letter lands, and the first commit has the bar and that New Page") {
         let home = try ctx.unwrap(app.currentWorkspace, "the test's workspace")
         let own = app.actions.createWorkspace(title: "E2E ⌘T reuse", icon: "star", isPrivate: home.isPrivate, goTo: false)
@@ -1186,9 +1185,9 @@ extension CommandTrackSuites {
       }
 
       // A switch made under 0.1 s after the last one (a held j) waits for the 100 ms refresh. A bar opened meanwhile
-      // (⌘K) lays out only itself, as today's lays out only its modal host: the page shown under it stays the one
-      // before until that refresh. Only ⌘T's own New Page is shown at once. An attempt where the bar
-      // was seen open only after 95 ms tells nothing (the refresh may have run) and is tried again.
+      // (⌘K) lays out only itself: the page shown under it stays the one before until that refresh. Only ⌘T's own New
+      // Page is shown at once. An attempt where the bar was seen open only after 95 ms tells nothing
+      // (the refresh may have run) and is tried again.
       try await ctx.step("⌘K while a page switch waits for its 100 ms refresh: the page under the bar stays the one before until it runs") {
         system.env.setMappingMode(.modern)
         let firstID = await d.e2eCreateTab(url: try ctx.fixture("/tab", ["n": "debounce one"]), workspaceID: d.e2eCurrentWorkspaceID(),
@@ -1324,7 +1323,7 @@ extension CommandTrackSuites {
         ctx.expect(!c.e2eIsCommandBarOpen, "no command bar")
       }
 
-      // More windows (2026-10-23): the bar shows in the active window only, so ⌘T there lays out that window's bar.
+      // More windows: the bar shows in the active window only, so ⌘T there lays out that window's bar.
       try await ctx.step("a second window: ⌘T there, typing at once: its own bar's field has the keyboard at once") {
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
         let windows = try ctx.unwrap(app.services.windows, "windows")
@@ -1361,7 +1360,7 @@ extension CommandTrackSuites {
       await d.e2eCloseTab(id: pageID)
     }
 
-    // ⌘T's New Page hides the page left behind once the window has committed its first frame (2026-10-24): that frame
+    // ⌘T's New Page hides the page left behind once the window has committed its first frame: that frame
     // goes out without the hide's work, and must not show the old page. On a red page, as the window server shows the
     // window: no frame from the card's first on has red beside it, in place and deferred; then the page's view is hidden.
     s.test("command bar: ⌘T's first frame has the New Page, the page left behind hidden after it", timeout: 90,
