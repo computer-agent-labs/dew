@@ -97,7 +97,7 @@ final class TwinEmptyDropArea: NSView {
   private func update() {
     shown = Shown(self)
     let targeted = shown.targeted
-    if targeted && !wasTargeted { E2EBackground.performHaptic(.alignment) }
+    if targeted && !wasTargeted { Haptics.perform(.alignment) }
     wasTargeted = targeted
     needsLayout = true
   }

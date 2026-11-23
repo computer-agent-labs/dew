@@ -4,3 +4,7 @@
 // timing runs pass `TWIN_BUNDLE_ID=com.dewbrowser.macos` to `make twin` (the Makefile sets DEW_BUNDLE_ID).
 #include "App.xcconfig"
 DEW_BUNDLE_ID = com.dewbrowser.macos.appkit.dev
+// Release leaves the test harness out (project.yml's DEW_HARNESS_EXCLUDES_Release, keyed by the configuration's name):
+// today's Sources/DewApp/Testing and the twin's own Sources/DewTwin/Testing, both folder levels each (`*` stops at `/`;
+// `make lint` rule 6: nothing deeper). Set here, on the twin's app target, it stands in for the project's.
+DEW_HARNESS_EXCLUDES_Release = */Sources/DewApp/Testing/* */Sources/DewApp/Testing/*/* */Sources/DewTwin/Testing/* */Sources/DewTwin/Testing/*/*

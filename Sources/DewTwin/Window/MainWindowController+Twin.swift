@@ -11,7 +11,9 @@ extension MainWindowController {
     // picture costs 110-320 ms; made ahead, the first layout finds them).
     TwinCardShadow.warmUpSlices()
     // In-app snapshots draw the twin's glass as today's capture draws SwiftUI's (`TwinInAppGlassCapture`).
+#if DEW_E2E
     TwinInAppGlassCapture.install()
+#endif
     // Today's marks (only with DEW_LAUNCH_MARKS=1): the twin has no root value apart from its view, so the value
     // is "made" as the view starts and the view ("hosting") once it's made.
     LaunchMarks.mark("root.rootValueMade")

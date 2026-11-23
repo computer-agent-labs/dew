@@ -167,6 +167,7 @@ targets:
     configFiles:
       Debug: Config/Twin.xcconfig
       Release: Config/Twin.xcconfig
+      ReleaseE2E: Config/Twin.xcconfig
     sources:REPLACE:
       - path: Sources/DewApp
         excludes:

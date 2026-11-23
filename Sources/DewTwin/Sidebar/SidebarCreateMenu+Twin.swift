@@ -217,7 +217,7 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
   // Pointer action: none — the pointer's look
   override func mouseExited(with event: NSEvent) {
     hovering = false
-    if isOpen, !E2EBackground.enabled { NSCursor.arrow.set() }
+    if isOpen, !TestLaunch.isBackground { NSCursor.arrow.set() }
   }
 
   /// Now and a few beats later: the popover's window taking the keyboard (or the browser window taking it back) sets
@@ -231,7 +231,7 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
   /// Only while the pointer is on the button and nothing (another window, Dew's or not) covers it there. Never in
   /// hidden-desktop test runs, which don't own the pointer.
   private func setHand() {
-    guard !E2EBackground.enabled, let window, window.isVisible, !isHiddenOrHasHiddenAncestor,
+    guard !TestLaunch.isBackground, let window, window.isVisible, !isHiddenOrHasHiddenAncestor,
           bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)),
           NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber
     else { return }

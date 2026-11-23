@@ -14,7 +14,7 @@ enum UnseenRowFade {
   /// (`NSApplication.occlusionState`). Active counts as seen (the occlusion answer comes a little after a ⌘-Tab). E2E
   /// background mode plays it too, so its numbers stay those of a Dew on screen.
   static var plays: Bool {
-    old || E2EBackground.enabled || NSApplication.shared.isActive || NSApplication.shared.occlusionState.contains(.visible)
+    old || TestLaunch.isBackground || NSApplication.shared.isActive || NSApplication.shared.occlusionState.contains(.visible)
   }
 
   /// Tests (`UIUnseenRowFadeTests+Twin.swift`): a page row's icon taking a new look (greyed or coloured), and the fade

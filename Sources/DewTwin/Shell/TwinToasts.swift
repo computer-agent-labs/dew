@@ -327,7 +327,9 @@ final class TwinToasts: NSView {
         clip.frame = below
         TwinLayerMotion.set(clip, frame: clipFrame, animation: animated ? enter : nil)
         // E2E (`motion-length/toast*`): its slide-in per frame, only while a spec listens.
+#if DEW_E2E
         if animated, enter != nil { TwinToastSlideProbe.follow(clip, from: below.minY, to: clipFrame.minY, for: stackMotionEnds + 0.2) }
+#endif
       } else {
         TwinLayerMotion.set(clip, frame: below, animation: animated ? enter : nil)
       }

@@ -1541,7 +1541,7 @@ final class TwinPillTitleArea: NSView {
 
   override func resetCursorRects() {
     super.resetCursorRects()
-    guard !E2EBackground.enabled, !handRect.isEmpty else { return }
+    guard !TestLaunch.isBackground, !handRect.isEmpty else { return }
     addCursorRect(handRect, cursor: .pointingHand)
   }
 

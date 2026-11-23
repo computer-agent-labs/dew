@@ -159,7 +159,9 @@ final class TwinNewPage: NSView {
     let scale = window?.backingScaleFactor ?? 2
     let reach = drawsTodaysBytes ? reachUp : 0
     if let drawn, drawn.look == look, drawn.size == size, drawn.scale == scale, drawn.reach == reach { return }
+#if DEW_E2E
     E2EBackdropPath.current = drawsWithRenderBox ? "RenderBox" : TwinSwiftUIGradient.pathName
+#endif
     if drawsWithRenderBox {
       gradient.contentsScale = scale
       // Today's `NewPageBackgroundView` ignores the safe area: its Canvas reaches up past the card to the window's top

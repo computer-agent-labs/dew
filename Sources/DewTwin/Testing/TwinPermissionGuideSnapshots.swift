@@ -1,7 +1,11 @@
 import AppKit
 import DewCore
 
-/// UI scenarios `guide…` (DevTools/PermissionGuideSnapshots.swift's `PermissionGuideSnapshots`, in AppKit): the
+/// The scenario runner's snapshots of the permission guide (Testing/DevTools/PermissionGuideSnapshots.swift): the twin's.
+/// The setup's (Testing/DevTools/SetupSnapshots.swift) is today's own: it names only code both apps compile.
+typealias PermissionGuideSnapshots = TwinPermissionGuideSnapshots
+
+/// UI scenarios `guide…` (Testing/DevTools/PermissionGuideSnapshots.swift's `PermissionGuideSnapshots`, in AppKit): the
 /// permission guide's strip (`PermissionGuide`) in each of its states, docked to a stand-in for System Settings' window
 /// drawn by Dew itself (a capture of the real one needs Screen Recording and, on macOS 26, its "bypass the private window
 /// picker" alert). Each writes `<name>-docked.png`, composed from Dew's own two windows, and `<name>-guide.png`, the strip

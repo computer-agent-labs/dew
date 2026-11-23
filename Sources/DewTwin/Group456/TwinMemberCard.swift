@@ -762,7 +762,7 @@ enum TwinMascotArt {
   }
 }
 
-#if DEBUG
+#if DEBUG && DEW_E2E
 /// Snapshots: the 94 member-card mascots (`MemberMascot.all`, in order) on a sheet (SetupSnapshots+SwiftUI.swift's
 /// `MascotSheet`, in AppKit): ten across in 118 pt columns 8 apart, rows 10 apart, each mascot 100 pt as the card draws
 /// it (pixel art, no smoothing) over "<n>. <pet name>" and what it shows (10 pt medium, two lines, centred), 16 pt in,

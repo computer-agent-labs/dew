@@ -28,8 +28,9 @@
    (`ProcessInfo.processInfo.arguments`, `CommandLine.arguments`) has a string starting e2e, ui-, selftest or perf, and
    none reads one dashless the way `LaunchOptions.parse` hands it on: a `case "e2e…"` / `case "ui-…"`, or
    `passthroughSwitches["e2e…"]` / `["ui-…"]` / `.keys.contains("ui-…")`.
-6. No harness file sits deeper than `Sources/DewApp/Testing/*/*`: Release leaves out exactly those two levels
-   (project.yml's `DEW_HARNESS_EXCLUDES_Release`; Xcode's `*` stops at `/`), so a deeper file would ship.
+6. No harness file sits deeper than `Sources/DewApp/Testing/*/*` (or the AppKit twin's `Sources/DewTwin/Testing/*/*`):
+   Release leaves out exactly those two levels (project.yml's `DEW_HARNESS_EXCLUDES_Release`, Config/Twin.xcconfig's
+   for the twin; Xcode's `*` stops at `/`), so a deeper file would ship.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -118,6 +119,8 @@ DASHLESS_SWITCH = re.compile(r'(\bcase\b[^:]*?|passthroughSwitches(\.keys\.conta
 SWITCH_ALLOWED = re.compile(r"^DewApp/Testing/|^DewCore/Launch/TestLaunch\.swift$")
 # 6. Harness depth: Release leaves out `Testing/*` and `Testing/*/*` (project.yml), nothing deeper.
 HARNESS_ROOT = "DewApp/Testing/"
+# The AppKit twin's own harness (Config/Twin.xcconfig's DEW_HARNESS_EXCLUDES_Release), left out of its Release the same way.
+HARNESS_ROOTS = (HARNESS_ROOT, "DewTwin/Testing/")
 HARNESS_DEPTH = 2
 
 def swift_files(sources):
@@ -256,7 +259,8 @@ def test_switches(rel, lines):
 
 def harness_depth(rel):
     """A harness file deeper than Release's excludes reach: it would ship."""
-    if rel.startswith(HARNESS_ROOT) and rel[len(HARNESS_ROOT):].count("/") >= HARNESS_DEPTH:
+    root = next((r for r in HARNESS_ROOTS if rel.startswith(r)), None)
+    if root is not None and rel[len(root):].count("/") >= HARNESS_DEPTH:
         return [(rel, 1, rel, f"deeper than Release's harness excludes reach (`Testing/*` and `Testing/*/*`, project.yml's "
                  "DEW_HARNESS_EXCLUDES_Release), so Release would compile it: move it up a folder or add a pattern")]
     return []
