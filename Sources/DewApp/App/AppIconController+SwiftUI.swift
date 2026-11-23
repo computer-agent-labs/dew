@@ -23,15 +23,10 @@ struct DewMarkImage: View {
   var size: CGFloat
 
   var body: some View {
-    // The mark's picture by name (`DewImage.markName`), drawn from DewCore's bundle.
-    Group {
-      if let image = DewImage.nsImage(named: DewImage.markName(AppIconController.shared.choice.rawValue, points: size)) {
-        Image(nsImage: image)
-          .resizable()
-          .interpolation(.high)
-          .aspectRatio(1, contentMode: .fit)
-      }
-    }
-    .frame(width: size, height: size)
+    DewImage.mark(AppIconController.shared.choice.rawValue, points: size)
+      .resizable()
+      .interpolation(.high)
+      .aspectRatio(1, contentMode: .fit)
+      .frame(width: size, height: size)
   }
 }
