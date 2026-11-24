@@ -507,10 +507,12 @@ public final class LiveSyncService: LiveSyncTap {
     for (k, base) in ledger.state.base where !base.isDeleted && k.hasPrefix(prefix) {
       guard let key = LiveRecordKey(string: k) else { continue }
       if var fields = out[key] {
-        // On only in workspaces this Mac keeps unsynced: the account's `on` goes through as it is, as a kept workspace's
-        // field does, so nothing's held over it and a later real change here (into a synced workspace) goes up.
+        // On only in workspaces this Mac keeps unsynced: the account's off or workspaces goes through as it is, as a kept
+        // workspace's field does, so nothing's held over it and a later real change here (into a synced workspace) goes
+        // up. Not the account's everywhere: from there, only the person's move here (out of everywhere, into a private
+        // workspace) gets this Mac here, and it goes up ("workspaces" with no synced one: off on the other Macs).
         if fields["on"] == .string(SyncedExtension.On.workspaces.rawValue), !fields.keys.contains(where: { LiveSyncRecords.workspaceID(field: $0) != nil }),
-           let theirs = base.fields["on"] {
+           let theirs = base.fields["on"], theirs != .string(SyncedExtension.On.everywhere.rawValue) {
           fields["on"] = theirs
         }
         out[key] = LiveSyncRecords.keepingWorkspaceFields(fields, base: base.fields, kept: kept)

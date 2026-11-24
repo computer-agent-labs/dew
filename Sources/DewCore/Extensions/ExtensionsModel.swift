@@ -99,6 +99,9 @@ public final class ExtensionsModel {
   @ObservationIgnored public private(set) var syncedUninstall: Task<Void, Never>?
   /// Another Mac's uninstalls tried this run (one refused waits for the next launch).
   @ObservationIgnored private var triedUninstalls: Set<String> = []
+  /// Another Mac's uninstalls under way in Chrome. Not cleared by the account taking the extension back meanwhile
+  /// (`takeSynced`): its going then isn't this Mac's uninstall, so no removal goes up, and it installs again.
+  @ObservationIgnored private var uninstallsRunning: Set<String> = []
   /// `extensions.json` wasn't there (or couldn't be read) at launch: live sync takes the account's defaults again
   /// (`LiveSyncService`), rather than sending the starting ones over them. Cleared once it has.
   @ObservationIgnored public private(set) var startedWithoutSettings = false
@@ -313,16 +316,20 @@ public final class ExtensionsModel {
         syncedRemovals.remove(id)
         return
       }
+      uninstallsRunning.insert(id)
       do {
         try await uninstall(id)
       } catch {
         Self.log.error("extensions: couldn't uninstall \(id, privacy: .public) as another Mac did: \(String(describing: error), privacy: .public)")
       }
+      uninstallsRunning.remove(id)
       syncedRemovals.remove(id)
       if info(id) == nil, settings.pendingUninstalls.contains(id) {
         settings.pendingUninstalls.removeAll { $0 == id }
         save()
       }
+      // The account took it back while Chrome uninstalled it: it installs again.
+      if info(id) == nil, settings.account[id] != nil { onSyncedInstallsWanted?() }
     }
   }
 
@@ -421,7 +428,9 @@ public final class ExtensionsModel {
       Self.log.error("extensions: all \(gone.count, privacy: .public) known extensions went at once: kept as the account's")
       return true
     }
-    for id in gone where settings.account.removeValue(forKey: id) != nil && !waiting.contains(id) {
+    // Gone by another Mac's uninstall (the account took it back meanwhile, or not): not this Mac's; one the account has
+    // again stays its, and installs again.
+    for id in gone where !uninstallsRunning.contains(id) && settings.account.removeValue(forKey: id) != nil && !waiting.contains(id) {
       if !settings.removedHere.contains(id) { settings.removedHere.append(id) }
     }
     return false

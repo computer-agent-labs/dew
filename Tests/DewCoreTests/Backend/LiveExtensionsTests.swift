@@ -116,6 +116,28 @@ final class LiveExtensionsRecordsTests: XCTestCase {
     XCTAssertEqual(m.scope(of: bitwarden, in: ws), .global)
   }
 
+  /// The account takes it back (another Mac installed it again) while Chrome is uninstalling it for another Mac's
+  /// uninstall: no removal goes up (the account would lose it everywhere), and it's wanted again.
+  func testTheAccountTakingItBackMidUninstallRecordsNoRemoval() async {
+    let controller = GatedUninstallController()
+    controller.mock.installed = [LiveMac.storeExtension(darkReader, "Dark Reader")]
+    let m = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence())
+    final class Calls { var count = 0 }
+    let wanted = Calls()
+    m.onSyncedInstallsWanted = { wanted.count += 1 }
+    m.takeSyncedRemoval(darkReader, union: false)
+    for _ in 0..<1000 where !controller.isUninstalling { await Task.yield() }
+    XCTAssertTrue(controller.isUninstalling, "Chrome is uninstalling it")
+    m.takeSynced(darkReader, SyncedExtension(name: "Dark Reader"))
+    controller.finishUninstall()
+    await m.syncedUninstall?.value
+    XCTAssertNil(m.info(darkReader), "Chrome uninstalled it")
+    XCTAssertTrue(m.settings.removedHere.isEmpty, "no removal of this Mac's")
+    XCTAssertNotNil(m.syncedExtensions[darkReader], "still the account's")
+    XCTAssertEqual(m.syncedInstallsWanted, [darkReader])
+    XCTAssertGreaterThan(wanted.count, 0, "the app installs it again")
+  }
+
   /// A join keeps what's installed here over the account's uninstall; otherwise it goes.
   func testARemovalUninstallsUnlessThisMacIsJoining() async {
     let (m, controller) = model([LiveMac.storeExtension(darkReader, "Dark Reader")])
@@ -289,6 +311,30 @@ final class LiveExtensionsSyncTests: XCTestCase {
     try await b.round()
     XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "workspaces")
     XCTAssertTrue(b.extensions!.isActive(darkReader, in: shared.id), "B has it in Shared")
+  }
+
+  /// On everywhere on both Macs; A's person moves it into A's private workspace only: B no longer has it on everywhere.
+  func testMovingFromEverywhereToPrivateOnlyReachesTheOtherMac() async throws {
+    let secret = Fixture.workspace("Secret", in: a.library)
+    secret.isPrivate = true
+    let shared = Fixture.workspace("Shared", in: a.library)
+    a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    b.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    try await a.start()
+    try await b.start()
+    for mac in [a!, b!, a!] {
+      await noted()
+      try await mac.round()
+    }
+    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "everywhere")
+    XCTAssertTrue(b.extensions!.isActive(darkReader, in: shared.id))
+    a.extensions!.move(darkReader, to: .workspace(secret.id), from: secret.id)
+    await noted()
+    try await a.round()
+    try await b.round()
+    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "workspaces")
+    XCTAssertFalse(b.extensions!.isActive(darkReader, in: shared.id), "off on B")
+    XCTAssertTrue(a.extensions!.isActive(darkReader, in: secret.id), "A's private place stays")
   }
 
   /// B's uninstall for A failed and waits; then A installs it again: B's next launch keeps it (an uninstall would take its
@@ -545,6 +591,40 @@ final class LiveExtensionsSyncTests: XCTestCase {
 }
 
 private struct TestUninstallError: Error {}
+
+/// An engine whose uninstall waits until the test lets it finish (`finishUninstall`).
+@MainActor
+private final class GatedUninstallController: ExtensionsController {
+  let mock = MockExtensionsController(sample: false)
+  private var gate: CheckedContinuation<Void, Never>?
+  var isUninstalling: Bool { gate != nil }
+  var installed: [ExtensionInfo] { mock.installed }
+  var onChange: (@MainActor () -> Void)? {
+    get { mock.onChange }
+    set { mock.onChange = newValue }
+  }
+  var onInstallRequest: (@MainActor (any ExtensionInstallRequest) -> Void)? {
+    get { mock.onInstallRequest }
+    set { mock.onInstallRequest = newValue }
+  }
+  var webStoreURL: URL { mock.webStoreURL }
+  func refresh() async {}
+  func finishUninstall() {
+    gate?.resume()
+    gate = nil
+  }
+  func setEnabled(_ id: String, enabled: Bool) async throws { try await mock.setEnabled(id, enabled: enabled) }
+  func acceptNewPermissions(_ id: String) async throws { try await mock.acceptNewPermissions(id) }
+  func uninstall(_ id: String) async throws {
+    await withCheckedContinuation { gate = $0 }
+    try await mock.uninstall(id)
+  }
+  func loadUnpacked(at url: URL) async throws -> String { try await mock.loadUnpacked(at: url) }
+  func actionState(_ id: String, for tab: any BrowserHandle) -> ExtensionActionState? { mock.actionState(id, for: tab) }
+  func openAction(_ id: String, for tab: any BrowserHandle, presentation: ExtensionPopupPresentation) async throws -> (any BrowserHandle)? {
+    try await mock.openAction(id, for: tab, presentation: presentation)
+  }
+}
 
 /// The store for the account's installs (`SyncedExtensionInstaller`): each id's answers in turn (the last one repeats),
 /// an install landing in the engine's list; one held waits for `release`.
