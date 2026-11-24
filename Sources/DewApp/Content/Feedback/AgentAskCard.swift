@@ -309,6 +309,19 @@ struct AgentAskCard: View {
         EmptyView()
       } else if stacksButtons {
         stackedButtons.padding(.top, 4)
+      } else if bare, !buttons.isEmpty {
+        // Inside a narrow card (the live wall's): side by side, each half the card's width (the rule: buttons
+        // that sit together are side by side at one width), never one above another.
+        HStack(spacing: 8) {
+          ForEach(Array(rowButtons.enumerated()), id: \.offset) { _, button in
+            if button.role == .mainAction {
+              ContentModalActionButton(button: button, minWidth: 0).frame(maxWidth: .infinity)
+            } else {
+              AgentDialogDecline(button: button, fills: true).frame(maxWidth: .infinity)
+            }
+          }
+        }
+        .padding(.top, 2)
       } else if !buttons.isEmpty {
         // One row while it fits (three answers too: an agent's Allow, Allow for this session and Deny), else one above
         // another (outside threads' climb, 2026-11-24).
