@@ -132,6 +132,15 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
   /// Its tab's address in the hub.
   public var url: URL { DewPage.agentThreadURL(id) }
 
+  /// Nothing has happened in it as saved (a hub's New chat never asked anything): Dew Agent's, with no transcript, message or
+  /// activity, idle with no run or card, no pages of its own (its folder) and no name the person gave it. Archived is for
+  /// chats something happened in: an empty one marked as done, archived by hand or reached by the sweep is deleted instead,
+  /// unless its chat is live or a page opened under it (`BrowserActions.archiveAgentThreads`).
+  public var isEmpty: Bool {
+    kind == .dewAgent && sessionID == nil && transcript == nil && lastMessageAt == nil && lastActivityAt == nil && state == .idle
+      && runID == nil && pendingRequest == nil && folderID == nil && titleSource != .person
+  }
+
   // MARK: Archive
 
   /// Chats untouched this long archive themselves, never one that needs the person.

@@ -6,6 +6,8 @@ import SwiftUI
 /// band, which leaves it showing (`PaneToolbarTint.overBackdrop`), so the top bar and the background are one piece. Feeds
 /// its colours into `Palette` (magic theme) while visible.
 struct NewPageBackgroundView: View {
+  /// Under frosted glass (`NewPageFrost`): a Dew Agent chat's tab, where the picture's dots fought the words over them.
+  var frosted = false
   @Environment(AppState.self) private var app
 
   var body: some View {
@@ -13,6 +15,7 @@ struct NewPageBackgroundView: View {
     TimelineView(.everyMinute) { timeline in
       let look = Self.look(app.palette, on: timeline.date)
       NewPageBackdropView(look: look)
+        .modifier(NewPageFrost(isOn: frosted))
         .onAppear {
           app.palette.apply(wallpaper: look.wallpaperColors)
           app.palette.showsWallpaper = true
@@ -28,6 +31,35 @@ struct NewPageBackgroundView: View {
   /// Today's look (its picture, else its gradient) in the window's appearance: the Light or Dark theme's, else the Mac's.
   @MainActor static func look(_ palette: Palette, on date: Date? = nil) -> NewPageBackdrop.Look { NewPageLook.look(palette, on: date) }
 
+}
+
+/// Frosted glass over the new page's picture, for a page of words on it (a Dew Agent chat's tab): the picture blurred to
+/// its soft colours, so no dots sit behind the letters, under a veil toward the window's appearance, so the words keep
+/// their contrast. It stays one piece with the top bar: the band is clear over it, and its ink (worked out from the
+/// picture's top, `PaneToolbarTint`) still reads while the picture's light or dark matches the window's, as it does for
+/// Light, Dark, System and Magic (a Custom picture of the other lightness may want the veil taken from the picture
+/// instead). A layer blur over a still picture, not a live backdrop of what's behind the window.
+struct NewPageFrost: ViewModifier {
+  let isOn: Bool
+  @Environment(\.colorScheme) private var colorScheme
+
+  /// How far the blur spreads, in points: the dither's dots and the picture's small shapes gone, its large light kept.
+  static let blurRadius: CGFloat = 28
+  /// How much of the veil (black in dark, white in light) lies over the blurred picture.
+  static func veilOpacity(dark: Bool) -> Double { dark ? 0.5 : 0.55 }
+
+  func body(content: Content) -> some View {
+    if isOn {
+      let dark = colorScheme == .dark
+      content
+        // Opaque: the edges keep the picture's colour instead of fading to clear.
+        .blur(radius: Self.blurRadius, opaque: true)
+        .overlay { (dark ? Color.black : Color.white).opacity(Self.veilOpacity(dark: dark)) }
+        .clipped()
+    } else {
+      content
+    }
+  }
 }
 
 /// Draws a `NewPageBackdrop.Look` at any size: its dithered picture, filling the space (aspect fill, centred) and scaled

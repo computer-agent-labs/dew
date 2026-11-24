@@ -92,6 +92,10 @@ public final class BrowserActions {
   /// Agents' threads about to be archived or deleted (`archiveAgentThreads`, `deleteAgentThread`): their runs stop and
   /// their cards are answered as refused first. Set by the Dew Agent chat, which runs them.
   @ObservationIgnored public var onAgentThreadsStopping: (@MainActor ([UUID]) -> Void)?
+  /// A thread whose saved record looks empty but whose chat is live in memory (a first question still on its way, a setup
+  /// running in it, words not saved yet): archived, never thrown away as empty (`archiveAgentThreads`). Set by the Dew Agent
+  /// chat, which holds them.
+  @ObservationIgnored public var agentThreadIsLive: (@MainActor (UUID) -> Bool)?
   /// The clock Agents' archive reads: the 7-day sweep, and the times
   /// archiving, bringing back and using a thread stamp. E2E sets it days ahead.
   @ObservationIgnored public var agentClock: @MainActor () -> Date = { Date() }

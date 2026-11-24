@@ -8,7 +8,9 @@ import DewCore
 /// longer run, such as `ui/sidebar*`, an earlier test can ask first, and then it passes either way.
 extension UISuites {
   func addSidebarAccessibilityTests(_ s: E2ESuite) {
-    s.test("sidebar: an assistive app asking late reads the column's pages", requires: [.shellDriver, .fixtures]) { ctx in
+    // Foreground: its windows must be on a shown desktop (accessibility lists no others).
+    s.test("sidebar: an assistive app asking late reads the column's pages",
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, _) = try await ctx.shell()
       let ids = try await ctx.workspace(d, "Reader", tree: [("a", []), ("b", [])])
       let a = try ctx.unwrap(ids["a"], "page a"), b = try ctx.unwrap(ids["b"], "page b")

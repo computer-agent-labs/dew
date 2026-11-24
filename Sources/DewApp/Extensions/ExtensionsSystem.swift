@@ -70,6 +70,14 @@ final class ExtensionsSystem {
   @ObservationIgnored var isSetupShowing: () -> Bool = { false }
   /// Tests: the store defaults install from (else the engine and the Chrome Web Store).
   @ObservationIgnored var defaultsStore: (any WebStoreInstalling)?
+  /// The account's extensions installing from live sync (`SyncedExtensionInstalls`).
+  @ObservationIgnored var syncedInstaller: SyncedExtensionInstaller!
+  /// The next try of the account's extensions that didn't come in for now (an hour on).
+  @ObservationIgnored var syncedRetry: Task<Void, Never>?
+  /// Live sync carries this Mac's extensions to its other Macs (it's on).
+  @ObservationIgnored var syncsWithOtherMacs: () -> Bool = { false }
+  /// Live sync is on and hasn't brought the account's extensions and defaults yet (`LiveSyncService.awaitsAccountExtensions`).
+  @ObservationIgnored var awaitsAccountExtensions: () -> Bool = { false }
   /// The new-permissions prompt was opened from a Disabled tile (allowing turns it on in the workspace too).
   @ObservationIgnored private var permissionsPromptActivates = false
   /// "id@version" of extensions whose new permissions were announced this launch.
@@ -152,6 +160,7 @@ final class ExtensionsSystem {
       return self.model.isolatedProfileExtensionIDs(forWorkspaces: self.workspacesOnProfile(profile))
     }
     model.onSettingsChange = { [weak controller] in controller?.isolatedProfileExtensionsDidChange() }
+    installLiveSyncHooks()
     writeIcons()
     model.activateDefaultsEverywhere()
     Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }

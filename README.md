@@ -36,8 +36,10 @@ Without the patch, a second tab that Chrome itself creates while an earlier one 
 in `build/dev-app/<name>` and its own mock Dew backend on a free port, signed in to a demo account
 (`demo@example.com`, Pro). Each checkout gets its own instance, so they never share data, sessions or
 ports, and nothing reaches the production backend:
-- it opens behind the app in front and never activates itself (`--no-activate`), so a scripted run doesn't take your
-  focus; `--foreground` opens it in front, as when you open the app yourself;
+- it never activates itself (`--no-activate`), so a scripted run doesn't take your focus, and a Debug build's windows
+  open on the last desktop that isn't the one in use (`--dev-space`, only the placement: it is otherwise an ordinary dev
+  copy, except that its windows live on that desktop: Picture-in-Picture and full screen need `--this-desktop`); `--this-desktop` opens it behind the app in front on the desktop in use instead (`make try` does), and
+  `--foreground` opens it in front, as when you open the app yourself;
 - `--name N` starts another instance of the same checkout, with its own profile and mock;
 - `--signed-out` starts without a session; `--reset` starts from an empty profile;
 - `--real-profile` opens it on a snapshot of this Mac's real Dew profile instead (`scripts/profile-snapshot.sh`: your

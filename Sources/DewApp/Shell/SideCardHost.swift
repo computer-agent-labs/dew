@@ -320,6 +320,17 @@ private struct SideCardHostContent: View {
           .e2eFrame("rightPanel.sideCard")
           // In and out by the host's slide, never a fade.
           .transition(.identity)
+        // Behind a Peek, its blur and dim over the card here, so it slides with it (in the root's modal layer it stayed
+        // where the card rests while it slid in and out). As the modal layer's, it comes and goes with the Peek and
+        // shrinks onto the card as it opens (`PeekBlurView`). Only from what the window hands the card (`place`).
+        if !parked, place.peekShown {
+          let blurred = ShellGeometry.peekShrunk(place.card)
+          PeekBlurView(cornerRadius: place.cornerRadius, size: blurred.size)
+            .frame(width: blurred.width, height: blurred.height)
+            .position(x: blurred.midX, y: blurred.midY)
+            .allowsHitTesting(false)
+            .transition(.opacity)
+        }
       }
     }
     .frame(width: windowSize.width, height: windowSize.height, alignment: .topLeading)

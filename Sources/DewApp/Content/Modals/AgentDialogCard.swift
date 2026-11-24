@@ -162,7 +162,8 @@ struct AgentDialogDecline: View {
     Button(action: button.action) {
       HStack(spacing: 8) {
         Text(button.title).font(.system(size: 13, weight: .medium))
-        AgentEscCap()
+        // Its key only when Esc answers it: an agent's own prompt (Deny) takes clicks only.
+        if button.triggerShortcuts.contains("esc") { AgentEscCap() }
       }
       .padding(.horizontal, 12)
       .frame(maxWidth: fills ? .infinity : nil, minHeight: 28, maxHeight: .infinity)

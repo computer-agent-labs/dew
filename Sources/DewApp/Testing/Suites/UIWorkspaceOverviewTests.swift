@@ -345,7 +345,7 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame("workspaceOverview.dragPreview", in: w) == nil, "the floating page is gone")
     }
 
-    s.test("workspace overview: search opens matching pages by keyboard and click; a name match opens its workspace; Esc clears then closes",
+    s.test("workspace overview: search opens matching pages by keyboard, pointer and click; a name match opens its workspace; Esc clears then closes",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
@@ -396,12 +396,132 @@ extension UISuites {
       await E2EInput.press(.downArrow, in: w)
       let otherMatch = try await shown(ctx, page(second["\(tag)gamma"]), in: w, "a match in the other workspace")
       _ = ctx.capture(w, "workspace-overview-search-selection")
+      // The pointer picks a match too: moving onto another card's matching row moves the highlight there.
+      let gamma = try ctx.unwrap(UUID(uuidString: second["\(tag)gamma"]), "the other match's ID")
+      let lastMatch = try ctx.unwrap(first.order.last, "the last result in the first workspace")
       await E2EInput.hover(to: NSPoint(x: otherMatch.midX, y: otherMatch.midY), in: w)
       try await ctx.waitUntil("the pointer is over the other matching card", timeout: 3) {
         WorkspaceOverviewState.shown?.pointedCard?.uuidString == second.ws
       }
+      // What a pick costs, as the pointer goes between matching rows on two cards, then on one: the two rows it moves
+      // between, and the raise's two cards (as the pointer alone raises them; some runs those cards' rows too), never
+      // the sheet. Read on the cheapest pick: what a pick itself costs comes with every one, and the app redrawing for
+      // its own reasons (a page loading elsewhere) only adds to some.
+      if let ownRow = E2EViewFrames.frame(page(lastMatch), in: w), let topRow = E2EViewFrames.frame(page(firstMatch), in: w) {
+        func counts() -> [Int] { [WorkspaceOverviewModalView.bodies, WorkspaceOverviewCardView.bodies, WorkspaceOverviewPageRow.bodies] }
+        func moves(_ a: CGRect, _ b: CGRect) async -> [[Int]] {
+          var picks: [[Int]] = []
+          for _ in 0..<2 {
+            for row in [a, b] {
+              let before = counts()
+              await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
+              await ctx.sleep(0.15)
+              picks.append(zip(counts(), before).map { $0 - $1 })
+            }
+          }
+          return picks
+        }
+        await ctx.sleep(0.3)
+        let across = await moves(ownRow, otherMatch), within = await moves(topRow, ownRow)
+        for (label, picks) in [("across", across), ("within", within)] {
+          for (i, name) in ["sheet", "card", "row"].enumerated() {
+            ctx.metric("pick \(label): \(name) bodies per pick", Double(picks.map { $0[i] }.reduce(0, +)) / Double(picks.count), unit: "count")
+          }
+          ctx.expect(picks.contains { $0[0] == 0 }, "a pick \(label) cards doesn't re-evaluate the sheet",
+                     "sheet, card, row bodies by pick: \(picks)")
+        }
+        await E2EInput.hover(to: NSPoint(x: otherMatch.midX, y: otherMatch.midY), in: w)
+      }
+      _ = await ctx.poll(timeout: 1) { WorkspaceOverviewState.shown?.highlightedPage == gamma }
+      await ctx.sleep(0.3)
+      _ = ctx.capture(w, "workspace-overview-search-hover")
+      ctx.expectEqual(WorkspaceOverviewState.shown?.highlightedPage, gamma, "the pointer moves the highlight to the matching row under it")
+      ctx.expectEqual(WorkspaceOverviewState.shown?.raisedCard?.uuidString, second.ws, "the raised card is the highlighted page's")
+      // The keys go on from it, to the first card's last result (from the keys' own match ↑ would have gone to the first
+      // result), and the pointer resting on the row doesn't take the highlight back.
+      await E2EInput.press(.upArrow, in: w)
+      await ctx.sleep(0.3)
+      ctx.expectEqual(WorkspaceOverviewState.shown?.highlightedPage?.uuidString, lastMatch,
+                      "↑ goes on from the pointer's match, and the resting pointer leaves it there")
+      ctx.expectEqual(WorkspaceOverviewState.shown?.raisedCard?.uuidString, first.ws, "the raise goes with the keys' match")
+      await E2EInput.hover(to: NSPoint(x: otherMatch.midX + 4, y: otherMatch.midY), in: w)
+      try await ctx.waitUntil("a move on the row takes the highlight again", timeout: 3) {
+        WorkspaceOverviewState.shown?.highlightedPage == gamma
+      }
+      // Typing under the pointer resting on that row: the search starts on its first match again, and the rows laid out
+      // anew under the still pointer don't take the highlight back.
+      await E2EInput.press(.delete, in: w)
+      await E2EInput.type(String(tag.suffix(1)), in: w)
+      await ctx.sleep(0.3)
+      ctx.expectEqual(WorkspaceOverviewState.shown?.highlightedPage?.uuidString, firstMatch,
+                      "typing under a resting pointer leaves the highlight on the search's first match")
+      await E2EInput.hover(to: NSPoint(x: otherMatch.midX - 4, y: otherMatch.midY), in: w)
+      try await ctx.waitUntil("a move on the row takes the highlight after typing", timeout: 3) {
+        WorkspaceOverviewState.shown?.highlightedPage == gamma
+      }
       await E2EInput.press(.returnKey, in: w)
-      try await ctx.waitUntil("Return opens the keyboard's match while the pointer is over another card", timeout: 5) {
+      try await ctx.waitUntil("Return opens the match the pointer picked", timeout: 5) {
+        env.modals.modal == nil && ctx.isDisplayed(d, w, second["\(tag)gamma"])
+      }
+
+      // A page highlight holds while the pointer is on its card's rows, the gaps between them included; off them (here a
+      // card's name) it goes, and ↩ goes to the raised card's workspace.
+      await d.e2eSelectWorkspace(id: second.ws)
+      try await openOverview(ctx, env, w)
+      await E2EInput.type(tag, in: w)
+      let topRow = try await shown(ctx, page(firstMatch), in: w, "the first result")
+      let nextRow = try await shown(ctx, page(nextMatch), in: w, "the second result")
+      let pickedTop = try ctx.unwrap(UUID(uuidString: firstMatch), "the first result's ID")
+      await E2EInput.hover(to: NSPoint(x: topRow.midX, y: topRow.midY), in: w)
+      try await ctx.waitUntil("the pointer picks the first result", timeout: 3) {
+        WorkspaceOverviewState.shown?.highlightedPage == pickedTop
+      }
+      let (lower, upper) = topRow.minY < nextRow.minY ? (topRow, nextRow) : (nextRow, topRow)
+      await E2EInput.hover(to: NSPoint(x: topRow.midX, y: (lower.maxY + upper.minY) / 2), in: w)
+      await ctx.sleep(0.3)
+      ctx.expectEqual(WorkspaceOverviewState.shown?.highlightedPage, pickedTop, "the gap between two rows keeps the highlight")
+      let gammaRow = try await shown(ctx, page(second["\(tag)gamma"]), in: w, "the other card's match")
+      await E2EInput.hover(to: NSPoint(x: gammaRow.midX, y: gammaRow.midY), in: w)
+      try await ctx.waitUntil("the pointer picks the other card's match", timeout: 3) {
+        WorkspaceOverviewState.shown?.highlightedPage == gamma
+      }
+      let firstName = try await shown(ctx, "workspaceOverview.header.\(first.ws)", in: w, "the first card's name")
+      await E2EInput.hover(to: NSPoint(x: firstName.midX, y: firstName.midY), in: w)
+      try await ctx.waitUntil("off its card's rows the page loses the highlight, and the card under the pointer is raised", timeout: 3) {
+        WorkspaceOverviewState.shown?.highlightedPage == nil && WorkspaceOverviewState.shown?.raisedCard?.uuidString == first.ws
+      }
+      // The results changing (a matching page opening on the card the pointer left) keep it so: no page highlighted
+      // there, the card under the pointer still raised.
+      let extra = await d.e2eCreateTab(url: try ctx.fixture("/tab", ["n": "\(tag)delta"]), workspaceID: second.ws, parentID: nil, select: false)
+      _ = try await shown(ctx, page(extra), in: w, "a new match on the card the pointer left")
+      await ctx.sleep(0.2)
+      ctx.expect(WorkspaceOverviewState.shown?.highlightedPage == nil && WorkspaceOverviewState.shown?.raisedCard?.uuidString == first.ws,
+                 "the results changing bring no page highlight back",
+                 "page \(WorkspaceOverviewState.shown?.highlightedPage?.uuidString ?? "none"), raised \(WorkspaceOverviewState.shown?.raisedCard?.uuidString ?? "none")")
+      await E2EInput.press(.returnKey, in: w)
+      try await ctx.waitUntil("Return goes to the raised card's workspace", timeout: 5) {
+        env.modals.modal == nil && d.e2eCurrentWorkspaceID() == first.ws
+      }
+      await d.e2eCloseTab(id: extra)
+
+      // A page the keys chose stays highlighted wherever the pointer goes: ↩ opens it with the pointer on another card's
+      // name, that card raised.
+      await d.e2eSelectWorkspace(id: second.ws)
+      try await openOverview(ctx, env, w)
+      await E2EInput.type(tag, in: w)
+      _ = try await shown(ctx, page(nextMatch), in: w, "the second result")
+      await E2EInput.press(.downArrow, in: w)
+      let keyed = try ctx.unwrap(UUID(uuidString: nextMatch), "the second result's ID")
+      ctx.expectEqual(WorkspaceOverviewState.shown?.highlightedPage, keyed, "↓ highlights the second result")
+      let secondName = try await shown(ctx, "workspaceOverview.header.\(second.ws)", in: w, "the other card's name")
+      await E2EInput.hover(to: NSPoint(x: secondName.midX, y: secondName.midY), in: w)
+      try await ctx.waitUntil("the card under the pointer is raised", timeout: 3) {
+        WorkspaceOverviewState.shown?.raisedCard?.uuidString == second.ws
+      }
+      await ctx.sleep(0.3)
+      ctx.expectEqual(WorkspaceOverviewState.shown?.highlightedPage, keyed, "the keys' page keeps the highlight off its card")
+      await E2EInput.press(.returnKey, in: w)
+      try await ctx.waitUntil("Return opens the keys' page", timeout: 5) {
         env.modals.modal == nil && ctx.isDisplayed(d, w, nextMatch)
       }
 

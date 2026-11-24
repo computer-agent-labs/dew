@@ -113,4 +113,15 @@ public struct LiveChange: Encodable, Sendable, Equatable {
   /// An empty cookie set the person cleared on purpose (Clear data): the server lets it through a wipe's refusal. Never
   /// sent otherwise (an older app's push has none).
   public var cleared: Bool?
+
+  public init(collection: String, id: String, set: [String: [LiveValue]]? = nil, create: Bool? = nil, delete: Double? = nil,
+              base: Double? = nil, cleared: Bool? = nil) {
+    self.collection = collection
+    self.id = id
+    self.set = set
+    self.create = create
+    self.delete = delete
+    self.base = base
+    self.cleared = cleared
+  }
 }

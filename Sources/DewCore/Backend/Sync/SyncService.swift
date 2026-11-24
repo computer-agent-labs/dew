@@ -173,6 +173,7 @@ public final class SyncService {
   /// live sync follows at once. The switches are the open data's (each account has its own: `AccountData`); turned on,
   /// they're the signed-in account's (or the next one's to sign in).
   public func setAutoSync(_ value: AutoSyncOptions, showNotification: Bool) {
+    let cookiePreferenceChanged = autoSync.contains(.cookies) != value.contains(.cookies)
     autoSync = value
     Self.store(value, in: defaults)
     if value.isEmpty {
@@ -186,6 +187,7 @@ public final class SyncService {
       backend?.toast?("Auto-sync preferences updated!", subtitle, "cloud.circle.fill", false)
     }
     live?.refresh()
+    if cookiePreferenceChanged { live?.cookiePreferenceChanged() }
   }
 
   // MARK: Account events

@@ -22,6 +22,11 @@ final class ShellGeometryTests: XCTestCase {
     XCTAssertEqual(g.peekBlurred, [page], "only the page blurs, shrunk with it, not the sidebar")
     let split = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true, rightPanelWidth: 400))
     let side = try! XCTUnwrap(split.sideCard)
+    XCTAssertEqual(split.peekBlurred, [ShellGeometry.peekShrunk(split.mainCard)],
+                   "the split screen's side card isn't blurred in the root: its host blurs it, so the blur slides with it")
+    let hover = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true, rightPanelWidth: 400,
+                                    rightPanelOverlay: true))
+    XCTAssertEqual(hover.peekBlurred.count, 2, "the hover-mode drop target, drawn in the root, is")
     let overSide = split.peek(over: side).card
     XCTAssertEqual(overSide.midX, side.midX, accuracy: 0.5, "a link from the split screen's page peeks over that page")
     XCTAssertEqual(overSide.minY, side.minY)

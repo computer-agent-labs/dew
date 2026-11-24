@@ -188,14 +188,32 @@ extension BrowserActions {
   /// sweep (`sweepAgentThreads`). Their pending work stops or is refused first (`onAgentThreadsStopping`: a run stopped, a
   /// card answered as refused), so an archived thread is never working or waiting. Then each goes to Archived with its
   /// folder: its transcript and pages are kept, its pages unloaded, not closed; the hub's panes move off it
-  /// (`stepHubOff`); every panel showing it goes to its list and no workspace resumes it (`BrowserLibrary.onAgentThreadsLeft`). `announce`: a toast with Undo, which brings them back to Chats.
+  /// (`stepHubOff`); every panel showing it goes to its list and no workspace resumes it
+  /// (`BrowserLibrary.onAgentThreadsLeft`). `announce`: a toast with Undo, which brings them back to Chats. An empty thread
+  /// (`AgentThread.isEmpty`: nothing ever happened in it) is deleted instead, with nothing to undo: Archived is only for
+  /// chats with something in them.
   public func archiveAgentThreads(_ ids: [UUID], automatically: Bool = false, announce: Bool = true) {
-    let threads = ids.compactMap { library.agentThread($0) }.filter { $0.archivedAt == nil }
-    guard !threads.isEmpty else { return }
+    let leaving = ids.compactMap { library.agentThread($0) }.filter { $0.archivedAt == nil }
+    let hub = library.workspaces.first(where: \.isAgents)
+    // Empty as saved, with no page under its chat (a PDF opened over it) and nothing live in its chat.
+    func discardable(_ thread: AgentThread) -> Bool {
+      thread.isEmpty && agentThreadIsLive?(thread.id) != true
+        && !(hub.map { agentThreadPages(thread.id, in: $0).contains { $0.dewPage != .agentThread } } ?? false)
+    }
+    let empty = leaving.filter(discardable)
+    // The hub moves off the whole batch at once, so deleting the empty ones never shows one about to be archived.
+    if let hub, !empty.isEmpty { stepHubOff(Set(leaving.map(\.id)), in: hub) }
+    for thread in empty { deleteAgentThread(thread.id) }
+    let threads = leaving.filter { thread in !empty.contains { $0.id == thread.id } }
+    guard !threads.isEmpty else {
+      if announce, !automatically, !empty.isEmpty {
+        fx.present(toast: .init(title: empty.count == 1 ? "Empty chat removed" : "\(empty.count) empty chats removed", icon: "trash"))
+      }
+      return
+    }
     let archiving = threads.map(\.id)
     onAgentThreadsStopping?(archiving)
     let now = agentClock()
-    let hub = library.workspaces.first(where: \.isAgents)
     if let hub { stepHubOff(Set(archiving), in: hub) }
     for id in archiving {
       library.updateAgentThread(id) {

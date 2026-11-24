@@ -10,14 +10,18 @@ public struct LiveSyncSources {
   public var shortcuts: ShortcutStore?
   /// The tips seen (`Tips`).
   public var tips: Tips?
+  /// The account's extensions and default password manager / ad blocker (`webext`, `extdefaults`: `LiveExtensions.swift`).
+  /// Attached once the app has them (`LiveSyncService.attachExtensions`).
+  public var extensions: ExtensionsModel?
 
   public init(library: BrowserLibrary, preferences: Preferences? = nil, dewAgent: DewAgentSettings? = nil, shortcuts: ShortcutStore? = nil,
-              tips: Tips? = nil) {
+              tips: Tips? = nil, extensions: ExtensionsModel? = nil) {
     self.library = library
     self.preferences = preferences
     self.dewAgent = dewAgent
     self.shortcuts = shortcuts
     self.tips = tips
+    self.extensions = extensions
   }
 }
 
@@ -61,7 +65,7 @@ public enum LiveSyncRecords {
   /// before the workspaces: after "Reset account", the other Macs wait for the account's workspaces before they join, so
   /// by then every bookmark row is there to meet theirs (`LiveSyncService.meetShelves`).
   public nonisolated static let collections = [profile, bookmark, shelvesMet, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
-                                               settings, commandSettings, remap, tips, visit, historyClear, cookies]
+                                               settings, commandSettings, remap, tips, webext, extDefaults, visit, historyClear, cookies]
   /// The collections made from the library and the settings (a whole library's records cover these).
   public nonisolated static let structure: Set<String> = [profile, bookmark, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
                                                           settings, commandSettings, remap]
@@ -166,6 +170,7 @@ public enum LiveSyncRecords {
     if let a = sources.dewAgent { out[LiveRecordKey(settings, dewAgentID)] = dewAgentRecord(a) }
     out.merge(commandRecords(sources)) { $1 }
     if let t = sources.tips { out[LiveRecordKey(tips, tipsID)] = tipsRecord(t) }
+    out.merge(extensionRecords(sources)) { $1 }
     out.merge(bookmarkRecords(library)) { $1 }
     return out
   }
@@ -207,6 +212,7 @@ public enum LiveSyncRecords {
       default: return nil
       }
     case commandSettings, remap: return commandRecord(for: key, in: sources)
+    case webext, extDefaults: return extensionRecord(for: key, in: sources)
     case bookmark: return library.shelfItem(key.id).flatMap(bookmarkRecord)
     default: return nil
     }

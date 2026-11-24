@@ -2451,6 +2451,8 @@ extension TwinWorkspaceOverview {
 @MainActor enum WorkspaceOverviewModalView {
   /// The strip's cards 28 pt in (`WorkspaceOverviewState.updateDemand` reads it).
   static let horizontalInset = TwinWorkspaceOverview.horizontalInset
+  /// The sheet evaluation count the search spec reads (the twin does not count it yet).
+  static var bodies = 0
 }
 
 @MainActor enum WorkspaceOverviewCardView {
@@ -2462,4 +2464,6 @@ extension TwinWorkspaceOverview {
 @MainActor enum WorkspaceOverviewPageRow {
   /// The pages whose rows carry an E2E probe (nil: every row's); the speed test keeps each card's first row's only.
   static var probedPages: Set<UUID>?
+  /// The row evaluation count the search spec reads (the twin does not count it yet).
+  static var bodies = 0
 }

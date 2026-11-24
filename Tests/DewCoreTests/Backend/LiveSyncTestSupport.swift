@@ -310,6 +310,13 @@ final class LiveMac {
   var loaded: Set<UUID> = []
   /// Set on every live sync this Mac makes (now and after a relaunch), before it runs.
   var configureLive: ((LiveSyncService) -> Void)? { didSet { configureLive?(live) } }
+  /// Its engine's extensions and Dew's model of them (`useExtensions`), kept across relaunches (`extensions.json` and
+  /// the engine's profile are this Mac's).
+  private(set) var extensionsController: MockExtensionsController?
+  private(set) var extensions: ExtensionsModel?
+  let extensionsFile = InMemoryExtensionSettingsPersistence()
+  /// A build from before the extensions synced: live sync has no model for them (`relaunch` to switch).
+  var extensionsOlderBuild = false
 
   /// `newHere`: the account hasn't been used on this Mac before (its tips note when it arrived: `Tips`).
   init(_ deviceID: String, server: FakeLiveServer, clock: Double = 1_793_000_000, library: BrowserLibrary = BrowserLibrary(),
@@ -355,9 +362,41 @@ final class LiveMac {
     live.cookieInterval = .seconds(3600)
     live.isLoaded = { [weak self] tab in self?.loaded.contains(tab.id) ?? false }
     live.now = { [weak self] in Date(timeIntervalSince1970: self?.clock ?? 0) }
+    if let extensions, !extensionsOlderBuild { live.attachExtensions(extensions) }
     configureLive?(live)
     return live
   }
+
+  /// This Mac has extensions (its engine lists `installed`), and live sync carries them. Before `start`.
+  func useExtensions(_ installed: [ExtensionInfo] = []) {
+    let controller = MockExtensionsController(sample: false)
+    controller.installed = installed
+    extensionsController = controller
+    let model = ExtensionsModel(controller: controller, persistence: extensionsFile)
+    extensions = model
+    if !extensionsOlderBuild { live.attachExtensions(model) }
+  }
+
+  /// A Web Store extension as the engine lists it.
+  static func storeExtension(_ id: String, _ name: String, unpacked: Bool = false) -> ExtensionInfo {
+    ExtensionInfo(id: id, name: name, version: "1.0", description: "", isEnabled: true, iconPNG: nil, hasPopup: false, optionsURL: nil,
+                  homepageURL: nil, isUnpacked: unpacked, permissions: [])
+  }
+
+  /// Installs `id` as the engine would (the person's own install, or the store's for a synced one).
+  func install(_ id: String, _ name: String) {
+    extensionsController?.installed.append(Self.storeExtension(id, name))
+    extensions?.reloadInstalled()
+  }
+
+  /// The store installs what the account has and this Mac hasn't (`ExtensionsSystem.installSyncedExtensions`).
+  func installWanted() {
+    guard let model = extensions else { return }
+    for id in model.syncedInstallsWanted { install(id, model.settings.account[id]?.name ?? id) }
+  }
+
+  /// Waits for the uninstalls another Mac's sync started here.
+  func finishSyncedUninstalls() async { await extensions?.syncedUninstall?.value }
 
   /// Turns live sync on and waits for its first sync.
   func start() async throws {
@@ -376,7 +415,7 @@ final class LiveMac {
   }
 
   /// Quits and launches again: the library and live sync's state come back from the database.
-  func relaunch() async throws {
+  func relaunch(autoSync: AutoSyncOptions = [.session, .cookies]) async throws {
     live.refresh()
     session.flushSynchronously()
     await session.waitForWrites()
@@ -386,7 +425,7 @@ final class LiveMac {
     session = SessionStore(database: database, library: library)
     session.startAutosave()
     live = makeLive()
-    sync.setAutoSync([.session, .cookies], showNotification: false)
+    sync.setAutoSync(autoSync, showNotification: false)
     try await settle()
   }
 

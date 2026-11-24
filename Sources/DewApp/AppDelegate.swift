@@ -292,7 +292,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                         heldBack: introHeldBack || !firstLaunch)
         signInIntro?.onFinished = { [weak self] in self?.signInIntro = nil }
         LaunchMarks.mark("signInIntro.decided")
-        controller.showAndRestoreFullScreen()
+        controller.showAndRestoreFullScreen(behindOtherApps: AppActivation.suppressedAtLaunch && !NSApp.isActive)
         LaunchMarks.mark("window.fullScreenRestored")
       }
       // The window's own later steps (`later`, made above; not with `DEW_AFTER_SHOW_SAME_TURN=1`).
@@ -594,6 +594,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     extensions.installsDefaultExtensions = !Self.isAutomatedRun
     extensions.engineDescription = { [weak app] in app?.engine.versionDescription }
     extensions.isSetupShowing = { [weak app] in app?.onboarding != nil }
+    extensions.syncsWithOtherMacs = { [weak app] in app?.liveSync?.isActive == true }
+    extensions.awaitsAccountExtensions = { [weak app] in app?.liveSync?.awaitsAccountExtensions ?? false }
+    app.connectExtensionsToLiveSync()
     // The popups hang from, dock in and act on the active window's pages and panels.
     extensions.activeBrowser = { [weak self] in
       guard let app = self?.appState, let id = app.activeTabID, let tab = app.findTab(id) else { return nil }

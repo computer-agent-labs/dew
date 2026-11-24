@@ -22,8 +22,9 @@ import QuartzCore
 enum E2EBackground {
   static let enabled = TestLaunch.isBackground
 
-  /// Target Space (ManagedSpaceID) for all windows, from `--e2e-space=<id>`.
-  static let spaceID: UInt64? = TestLaunch.backgroundSpace
+  /// Target Space (ManagedSpaceID) for all windows, from `--e2e-space=<id>`, or a dev copy's `--dev-space=<id>` (the
+  /// windows' placement alone: none of the rest of background mode).
+  static let spaceID: UInt64? = TestLaunch.backgroundSpace ?? TestLaunch.devSpace
 
   /// Why a test is not run in background mode (nil = run it).
   static func skipReason(testName: String) -> String? {
@@ -72,7 +73,7 @@ enum E2EBackground {
     return FileHandle(forWritingAtPath: path)
   }()
   static func log(_ s: @autoclosure () -> String) {
-    guard enabled, let h = logHandle else { return }
+    guard enabled, let h = logHandle else { return }   // a dev copy's `--dev-space` writes no log file
     h.write((String(format: "%.3f ", Date().timeIntervalSince1970) + s() + "\n").data(using: .utf8)!)
   }
   private static func describe(_ w: NSWindow) -> String {
@@ -124,19 +125,20 @@ enum E2EBackground {
     if E2EHiddenDisplay.requested && !enabled {
       E2EHiddenDisplay.install()  // records a refusal and exits before any windows can be created
     }
-    guard enabled else { return }
-    if let a = class_getInstanceMethod(NSResponder.self, #selector(NSResponder.noResponder(for:))),
-       let b = class_getInstanceMethod(NSResponder.self, #selector(NSResponder.e2eBackground_noResponder(for:))) {
-      method_exchangeImplementations(a, b)
-    }
-    installPrivatePasteboards()
-    E2EBackgroundKeyFocus.install()   // a panel taking key leaves the Mac's keyboard with the app in front
-    E2EBackgroundGlobalMonitors.install()   // other apps' real input (a foreground run's clicks) reaches no handler
-    if !E2EBackgroundFront.keepsFront {
-      let front = E2EBackgroundFront.live()
-      self.front = front
-      NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-        MainActor.assumeIsolated { front.appBecameActive() }
+    if enabled {
+      if let a = class_getInstanceMethod(NSResponder.self, #selector(NSResponder.noResponder(for:))),
+         let b = class_getInstanceMethod(NSResponder.self, #selector(NSResponder.e2eBackground_noResponder(for:))) {
+        method_exchangeImplementations(a, b)
+      }
+      installPrivatePasteboards()
+      E2EBackgroundKeyFocus.install()   // a panel taking key leaves the Mac's keyboard with the app in front
+      E2EBackgroundGlobalMonitors.install()   // other apps' real input (a foreground run's clicks) reaches no handler
+      if !E2EBackgroundFront.keepsFront {
+        let front = E2EBackgroundFront.live()
+        self.front = front
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+          MainActor.assumeIsolated { front.appBecameActive() }
+        }
       }
     }
     if E2EHiddenDisplay.requested {

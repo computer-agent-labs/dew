@@ -328,7 +328,7 @@ struct ModalLayer: View {
         let open = Self.clickThrough(modal, geometry: geometry, app: app)
         if Self.isPeek(modal, app: app) {
           // Peek: the page behind it blurred and dimmed, only the page cards, not the sidebar. A click anywhere beside
-          // it closes it.
+          // it closes it. The split screen's side card has its blur in its own host, so it slides with it (`SideCardHost`).
           Color.clear
             .contentShape(Rectangle())
             // Pointer action: backdrop-click
@@ -879,10 +879,11 @@ struct PeekBrowserView: NSViewRepresentable {
   }
 }
 
-/// The blur and dim over a page card behind a Peek, laid out on the shrunk card (`ShellGeometry.peekBlurred`) and
-/// shrinking onto it from the full card as the Peek opens: only its look is animated (from a gutter bigger), so it
-/// stays on the shrunk card whatever AppKit does to its layer. A light blur, the page still showing through: the
-/// material at `blurStrength` over the page.
+/// The blur and dim over a page card behind a Peek, laid out on the shrunk card (`ShellGeometry.peekShrunk`: the modal
+/// layer's for the main card, `ShellGeometry.peekBlurred`; the side card's host's for the side card, so it slides with
+/// it, `SideCardHost`) and shrinking onto it from the full card as the Peek opens: only its look is animated (from a
+/// gutter bigger), so it stays on the shrunk card whatever AppKit does to its layer. A light blur, the page still
+/// showing through: the material at `blurStrength` over the page.
 struct PeekBlurView: NSViewRepresentable {
   let cornerRadius: CGFloat
   let size: CGSize

@@ -471,6 +471,137 @@ extension UISuites {
       ctx.log("\(done) undone, \(missed.count) missed")
       ctx.expect(missed.isEmpty, "⌘← and focus mode over and over: every toggle back takes the cards back", missed.joined(separator: "; "))
     }
+    // ⌘→ with a Peek up: Peek's blur and dim over the side card slide with
+    // it. Drawn in the root's modal layer, it stayed where the card rests: opening, over the main card's right edge until
+    // the card arrived; closing, the card slid out from under it. On every frame a screen recording gets, along a row
+    // through both pages' coloured band under the Peek's buttons: no red seen through two blurs (the side card's over the
+    // main card's) in a run wider than an edge's antialiasing (3 pt), and no blue the blur doesn't cover (pure blue: the side page with
+    // nothing over it). At rest, both cards blurred; the Peek closed, the side card clear; back, blurred again.
+    s.test("right panel: cmd-right with a Peek up, the side card's blur slides with it, opening and closing", timeout: 120,
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine, .captures]) { ctx in
+      guard E2EWindowStream.isAvailable else { try ctx.skip("no Screen Recording permission") }
+      // Our flat colour (Reduce Transparency, or a macOS ours can't draw on) covers both pages whole: nothing to see through.
+      if MaxGlass.drawsFlat { try ctx.skip("our flat colour shows here (Reduce Transparency, or a macOS ours can't draw on): no glass to see through") }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let scheme = app.colorScheme
+      app.colorScheme = .light
+      @MainActor func peek() -> (any BrowserHandle)? {
+        guard case .popup(let handle, _)? = app.modals.current, app.runtime.isPeek(handle) else { return nil }
+        return handle
+      }
+      @MainActor func closePeek() {
+        guard let handle = peek() else { return }
+        app.modals.dismissPopup(browserID: handle.id)
+        app.runtime.closePeek(handle)
+        app.updateMouseShield()
+      }
+      let sideViewWas = app.rightPanel.sideViewType
+      defer {
+        closePeek()
+        if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
+        app.rightPanel.sideViewType = sideViewWas
+        app.colorScheme = scheme
+      }
+      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen(); await ctx.sleep(1.0) }
+      let t = try await ctx.workspace(d, "Peek blur", tree: [("m", []), ("s", [])],
+                                      urls: [try ctx.fixture("/theme/red.html"), try ctx.fixture("/theme/blue.html")])
+      try await ctx.clickRow(d, w, t["m"])
+      try await ctx.waitUntil("main page displayed", timeout: 10) { ctx.isDisplayed(d, w, t["m"]) }
+      let main = try ctx.unwrap(d.e2eBrowser(tabID: t["m"]), "main browser")
+      try await ctx.waitUntil("main page loaded", timeout: 10) { !main.state.isLoading }
+      let sideTab = try ctx.unwrap(app.library.workspaces.flatMap(\.tabs).first { $0.id.uuidString == t["s"] }, "side page")
+      app.actions.toggleTabInSideView(sideTab)
+      if !app.rightPanel.showing { app.effects.setSplitScreen(open: true) }
+      try await ctx.waitUntil("the side page shows", timeout: 10) {
+        app.displayedSecondaryTab === sideTab && app.runtime.browser(for: sideTab)?.view.window === w
+      }
+      await ctx.sleep(1.2)
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let sideHost = try ctx.unwrap(RightPanelFrames.sideCardHost(in: content), "the side card's host")
+      // A Peek of the green page: ⌘⌥-click on a link put in the main one.
+      _ = try await main.evaluateJavaScript("""
+        (() => { const a = document.createElement('a'); a.id = 'pk'; a.href = '/theme/green.html'; a.textContent = 'peek';
+          a.style.cssText = 'position:fixed;left:30px;top:220px;font-size:28px;background:#fff;padding:8px';
+          document.body.appendChild(a); return true })()
+        """)
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#pk", handle: main), in: w, modifiers: [.command, .option])
+      try await ctx.waitUntil("Peek shows", timeout: 6) { peek() != nil }
+      let p = try ctx.unwrap(peek(), "peek")
+      try await ctx.waitUntil("its page loads", timeout: 10) { p.state.url?.path == "/theme/green.html" && !p.state.isLoading }
+      await ctx.sleep(1.0)
+      // Through the pages' bands (160 pt), under the Peek's buttons (they end 8 + 4 × 36 + 3 × 8 pt below its top).
+      let row = w.frame.height - main.view.convert(main.view.bounds, to: nil).maxY + 150
+      @MainActor func still() async -> RightPanelFrames.BlurRow? {
+        guard let stream = try? await E2EWindowStream.start(w, maxFrames: 30) else { return nil }
+        await ctx.sleep(0.2)
+        return await stream.stop().last.map { RightPanelFrames.blurScan($0.image, row: row, scale: w.backingScaleFactor * $0.contentScale) }
+      }
+      let rest = try ctx.unwrap(await still(), "a frame at rest")
+      ctx.log("at rest with a Peek: \(rest)")
+      ctx.expect(rest.blurredRed > 20 && rest.blurredBlue > 100 && rest.pureBlue <= 3 && rest.pink <= 3,
+                 "at rest with a Peek, both cards are blurred", "\(rest)")
+
+      @MainActor func toggle(_ what: String, open: Bool) async throws {
+        let stream = try await E2EWindowStream.start(w, maxFrames: 160)
+        await ctx.sleep(0.1)
+        let t0 = ProcessInfo.processInfo.systemUptime
+        app.commandSystem?.env.run(.toggleRightPanel, keyboardShortcut: true)  // ⌘→
+        let started = ProcessInfo.processInfo.systemUptime
+        while sideHost.phase != (open ? .shown : .hidden), ProcessInfo.processInfo.systemUptime - started < 1.5 { await ctx.sleep(0.005) }
+        await ctx.sleep(0.4)
+        let frames = await stream.stop()
+        var lines: [String] = [], worstPink: CGFloat = 0, worstPure: CGFloat = 0, worst = -1, moving = 0
+        var edges: [(index: Int, x: CGFloat)] = []
+        var previous: CGFloat?
+        for (i, f) in frames.enumerated() {
+          let r = RightPanelFrames.blurScan(f.image, row: row, scale: w.backingScaleFactor * f.contentScale)
+          if let red = r.redEnd {
+            if let previous, abs(previous - red) > 0.5 { moving += 1 }
+            previous = red
+            edges.append((i, red))
+          }
+          if max(r.pink, r.pureBlue) > max(worstPink, worstPure, 0.001) { worst = i }
+          worstPink = max(worstPink, r.pink)
+          worstPure = max(worstPure, r.pureBlue)
+          lines.append(String(format: "%7.1fms %@", (f.time - t0) * 1000, "\(r)"))
+        }
+        ctx.attach(Data(lines.joined(separator: "\n").utf8), name: "\(what)-frames.txt", allowedWhenPrivate: true)
+        // Captures: the frame halfway through the slide (the main card's edge halfway), and the worst.
+        if let first = edges.first?.x, let last = edges.last?.x,
+           let mid = edges.min(by: { abs($0.x - (first + last) / 2) < abs($1.x - (first + last) / 2) }),
+           let png = E2ECapture.pngData(frames[mid.index].image) {
+          ctx.attach(png, name: "\(what)-mid.png")
+        }
+        if worst >= 0, let png = E2ECapture.pngData(frames[worst].image) { ctx.attach(png, name: "\(what)-worst.png") }
+        ctx.log(String(format: "%@: %d frames (%d moving); red through two blurs up to %.1f pt, the side page unblurred up to %.1f pt (worst frame #%d)",
+                       what, frames.count, moving, worstPink, worstPure, worst))
+        ctx.expect(app.rightPanel.showing == open && sideHost.phase == (open ? .shown : .hidden), "\(what): the panel \(open ? "opened" : "closed")",
+                   "\(sideHost.phase)")
+        ctx.expect(moving >= 3, "\(what): frames recorded while the cards move", "\(moving) of \(frames.count)")
+        ctx.expect(worstPink <= 3, "\(what): the side card's blur never lies over the main card",
+                   String(format: "%.1f pt of red seen through two blurs", worstPink))
+        ctx.expect(worstPure <= 3, "\(what): the side page is under its blur on every frame",
+                   String(format: "%.1f pt of it unblurred", worstPure))
+      }
+      for round in 1...2 {
+        try await toggle("peek-close-\(round)", open: false)
+        await ctx.sleep(0.4)
+        try await toggle("peek-open-\(round)", open: true)
+        await ctx.sleep(0.4)
+      }
+      // The Peek closed with the panel open: the side card clear; back (Undo): blurred again.
+      closePeek()
+      try await ctx.waitUntil("Peek closed", timeout: 3) { peek() == nil }
+      await ctx.sleep(0.8)
+      let clear = try ctx.unwrap(await still(), "a frame with no Peek")
+      ctx.expect(clear.pureBlue > 100 && clear.pink <= 3, "the Peek closed: the side card's blur has gone", "\(clear)")
+      app.undo()
+      try await ctx.waitUntil("Peek back", timeout: 6) { peek() != nil }
+      await ctx.sleep(1.0)
+      let back = try ctx.unwrap(await still(), "a frame with the Peek back")
+      ctx.expect(back.blurredBlue > 100 && back.pureBlue <= 3 && back.pink <= 3, "the Peek back: the side card blurred again", "\(back)")
+    }
   }
 }
 
@@ -661,6 +792,46 @@ enum RightPanelFrames {
     let from = redSpan.map { Int(($0.upperBound * scale).rounded(.up)) } ?? 0
     let tintedCount = from < n ? (from..<n).filter(tinted).count : 0
     return Row(red: redSpan, tintedPastRed: CGFloat(tintedCount) / scale, blue: span(blue))
+  }
+
+  /// Along a row behind a Peek (points): red seen through one blur (the main card's), the longest run of red seen through
+  /// two (pink: the side card's blur over the main card), blue through a blur, the longest run of pure blue (the side page
+  /// with nothing over it), and where the red ends.
+  struct BlurRow: CustomStringConvertible {
+    var blurredRed: CGFloat; var pink: CGFloat; var blurredBlue: CGFloat; var pureBlue: CGFloat; var redEnd: CGFloat?
+    var description: String {
+      String(format: "red %.0f pt, through two blurs %.1f, blue %.0f, unblurred %.1f, red ends %@", blurredRed, pink, blurredBlue, pureBlue,
+             redEnd.map { String(format: "%.1f", $0) } ?? "-")
+    }
+  }
+
+  static func blurScan(_ image: CGImage, row: CGFloat, scale: CGFloat) -> BlurRow {
+    let none = BlurRow(blurredRed: 0, pink: 0, blurredBlue: 0, pureBlue: 0)
+    let y = Int((row * scale).rounded(.down))
+    guard y >= 0, y < image.height, let line = image.cropping(to: CGRect(x: 0, y: y, width: image.width, height: 1)),
+          let space = CGColorSpace(name: CGColorSpace.sRGB) else { return none }
+    let n = line.width
+    var buf = [UInt8](repeating: 0, count: n * 4)
+    guard let c = CGContext(data: &buf, width: n, height: 1, bitsPerComponent: 8, bytesPerRow: n * 4, space: space,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return none }
+    c.draw(line, in: CGRect(x: 0, y: 0, width: n, height: 1))
+    // Pink and pure blue as their longest run: each red edge along the row (the Peek leaves a strip of the main card on
+    // each side) antialiases a pixel or two to pink; a blur over the wrong place is one wide run.
+    var red = 0, pink = 0, blue = 0, pure = 0, redEnd: Int?, pinkRun = 0, pureRun = 0
+    for x in 0..<n {
+      let (r, g, b) = (Int(buf[x * 4]), Int(buf[x * 4 + 1]), Int(buf[x * 4 + 2]))
+      // Blurred once: about (220, 56, 56); through two: about (208, 95, 99) to (204, 111, 125); pure page red would be 255, 0, 0.
+      if r > 180, g < 75, b < 75 { red += 1; redEnd = x; pinkRun = 0 }
+      else if r > 170, g >= 75, g <= 175, r - g > 45, abs(g - b) < 45 { pinkRun += 1; pink = max(pink, pinkRun) }
+      else { pinkRun = 0 }
+      // Blurred: about (63, 63, 226); the page with nothing over it: (0, 0, 255).
+      if b > 245, r < 25, g < 25 { pureRun += 1; pure = max(pure, pureRun) } else {
+        pureRun = 0
+        if b > 180, r >= 25, r < 110, g < 110 { blue += 1 }
+      }
+    }
+    return BlurRow(blurredRed: CGFloat(red) / scale, pink: CGFloat(pink) / scale, blurredBlue: CGFloat(blue) / scale,
+                   pureBlue: CGFloat(pure) / scale, redEnd: redEnd.map { CGFloat($0 + 1) / scale })
   }
 
   /// The right panel's side card host in a window's view tree (`SideCardHostView`).

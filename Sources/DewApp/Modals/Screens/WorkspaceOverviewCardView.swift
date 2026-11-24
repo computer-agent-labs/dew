@@ -202,11 +202,7 @@ struct WorkspaceOverviewCardView: View {
       placeholder(title: "No pages yet", text: nil, custom: nil)
     } else if searching {
       ScrollViewReader { proxy in
-        scrollableRows
-          .onChange(of: state.highlightedPage, initial: true) { _, page in
-            guard let page, state.highlight == workspace.id else { return }
-            proxy.scrollTo(page.uuidString, anchor: .center)
-          }
+        scrollableRows.modifier(WorkspaceOverviewRowReveal(state: state, workspace: workspace.id, proxy: proxy))
       }
     } else {
       scrollableRows
@@ -230,6 +226,7 @@ struct WorkspaceOverviewCardView: View {
           }
         }
       }
+      .modifier(WorkspaceOverviewRowsHover(state: state, workspace: workspace, searching: searching))
       .padding(.horizontal, 8)
       .padding(.bottom, 10)
       .frame(maxWidth: .infinity, minHeight: listHeight, alignment: .top)
@@ -321,13 +318,16 @@ struct WorkspaceOverviewPageRow: View {
 
   static let subpageIndent: CGFloat = 16
   static let folderIndent: CGFloat = 14
+  /// How many times a row's body has been evaluated (the search spec counts them while the pointer picks rows).
+  static var bodies = 0
 
   var body: some View {
+    let _ = Self.bodies += 1
     let dragged = state.dragging?.tabID == tab.id
     let canMove = WorkspaceOverview.canMove(tab)
     let shape = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
     let poppedOut = tab.liveState.miniWindowID != nil
-    let highlighted = row.isSearchMatch && state.highlightedPage == tab.id
+    let highlighted = row.isSearchMatch && state.pageFlag(tab.id).highlighted
     // A button with the drag on its label, as the sidebar's rows are (`TabRowView`): a button takes the click that also
     // brings the window forward, which a bare tap gesture doesn't get.
     Button { state.open(tab, matchesSearch: row.isSearchMatch) } label: {
@@ -349,6 +349,9 @@ struct WorkspaceOverviewPageRow: View {
     .frame(height: 32)
     .frame(maxWidth: .infinity, alignment: .leading)
      .background { if highlighted { shape.fill(CommandTheme(palette).accent.opacity(0.25)) } }
+     // At once, also as a card rises with it (the card's raise animates its subtree): a fill fading in behind the
+     // pointer read as lag.
+     .animation(nil, value: highlighted)
      .contentShape(shape)
      // Only starts the drag: the state follows the pointer from there (`WorkspaceOverviewState.beginDrag`).
      // Pointer action: page-drag-to-workspace
@@ -375,6 +378,7 @@ struct WorkspaceOverviewPageRow: View {
     }
     .accessibilityLabel(accessibilityTitle)
     .accessibilityAddTraits(highlighted ? .isSelected : [])
+    .modifier(WorkspaceOverviewMatchHover(state: state, tab: tab, isMatch: row.isSearchMatch))
     .modifier(WorkspaceOverviewRowProbe(tab: tab))
   }
 
@@ -406,6 +410,73 @@ private struct WorkspaceOverviewLabelButtonStyle: ButtonStyle {
   @ViewBuilder func makeBody(configuration: Configuration) -> some View {
     let label = configuration.label.opacity(dims && configuration.isPressed ? 0.75 : 1)
     if pointer { label.dewButtonPointer() } else { label }
+  }
+}
+
+/// A searching card's list scrolls to the page the keys highlight on it. Only this modifier reads the highlighted page:
+/// read in the list's reader, every searching card's list was made again at each move of the highlight, the pointer's
+/// across its rows included.
+private struct WorkspaceOverviewRowReveal: ViewModifier {
+  let state: WorkspaceOverviewState
+  let workspace: UUID
+  let proxy: ScrollViewProxy
+
+  func body(content: Content) -> some View {
+    content.onChange(of: state.highlightedPage, initial: true) { _, page in
+      // Not to a row the pointer picked: it's under the pointer already.
+      guard let page, state.highlight == workspace, !state.highlightByPointer else { return }
+      proxy.scrollTo(page.uuidString, anchor: .center)
+    }
+  }
+}
+
+/// A matching page's row during a search takes the highlight when the pointer moves on it
+/// (`WorkspaceOverviewState.hoverPage`). Other rows, and every row while nothing is typed, have no hover of their own
+///, so the pointer crossing the strip doesn't check each row.
+private struct WorkspaceOverviewMatchHover: ViewModifier {
+  let state: WorkspaceOverviewState
+  let tab: BrowserTab
+  let isMatch: Bool
+
+  @ViewBuilder func body(content: Content) -> some View {
+    if isMatch, let workspace = tab.workspace?.id {
+      // Every move, not only its entry: a row that came under a resting pointer counts once the pointer moves on it.
+      // Pointer action: none — moves the search highlight to the matching page under the pointer
+      content.onContinuousHover { phase in
+        if case .active = phase { state.hoverPage(tab.id, on: workspace) }
+      }
+    } else {
+      content
+    }
+  }
+}
+
+/// A card's page rows during a search, the gaps between them included: whether the pointer is on them decides whether a
+/// highlighted page holds (`WorkspaceOverviewState.hoverRows`). One hover for the card's rows, not one a row. The gaps
+/// take the pointer (and a click, which goes to the workspace as the room under the rows does) from a button behind
+/// the rows, so crossing from row to row never leaves them.
+private struct WorkspaceOverviewRowsHover: ViewModifier {
+  let state: WorkspaceOverviewState
+  let workspace: Workspace
+  let searching: Bool
+
+  @ViewBuilder func body(content: Content) -> some View {
+    if searching {
+      content
+        .background {
+          Button { state.open(workspace) } label: {
+            Color.clear.contentShape(Rectangle())
+          }
+          .buttonStyle(WorkspaceOverviewCardButtonStyle())
+          .accessibilityHidden(true)
+        }
+        // Pointer action: none — tells the search whether the pointer is on this card's page rows
+        .onContinuousHover { phase in
+          if case .active = phase { state.hoverRows(workspace.id, true) } else { state.hoverRows(workspace.id, false) }
+        }
+    } else {
+      content
+    }
   }
 }
 
