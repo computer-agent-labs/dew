@@ -3,4 +3,3 @@
 
 Sources/DewApp/Testing/Suites/UIHintsTests.swift  # the Tips walkthrough and tips (main 4b2f50d89 and after): the twin's Tips are their own port (pending)
 Sources/DewApp/Testing/Suites/TipsE2E.swift  # Tips' tests' own ways in (UIHintsTests' HintPanel): back with UIHintsTests
-Sources/DewApp/Testing/Suites/UIRightPanelClipTests.swift  # rewritten for the side card's slide (main 6307a35f1): waits for that port (pending)

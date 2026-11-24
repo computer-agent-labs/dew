@@ -29,12 +29,8 @@ final class TwinRootView: NSView {
   private let sideCard: TwinPageCard
   private let sidePanel: TwinPanelGlass
   private let sideViews: TwinSideViews
-  /// The side panel closing on a motion (`fadeOutSidePanel`): its glass and side view fade where they were, and hide
-  /// only once the fade ends. `sidePanelFade` counts the fades, so one a show cut short hides nothing.
-  private var sidePanelLeaving = false {
-    didSet { if sidePanelLeaving != oldValue { sidePanel.leaving = sidePanelLeaving; sideViews.leaving = sidePanelLeaving } }
-  }
-  private var sidePanelFade = 0
+  /// The side card's host: ⌘→ slides the side card (and its shadow) in and out beside the main card.
+  private let sideHost = SideCardHostView()
   /// The side page's card going on a motion (`hideSideCard`), as the panel's: it fades where it was, and hides once the
   /// fade ends; `sideCardFade` counts the fades.
   private var sideCardLeaving = false {
@@ -131,9 +127,11 @@ final class TwinRootView: NSView {
     addSubview(frameBackground)
     addSubview(cardShadow)
     addSubview(mainCard)
-    addSubview(sideCard)
-    addSubview(sidePanel)
-    addSubview(sideViews)
+    // The side card's host (`SideCardHostView`): the page card, the panel glass and its side view, over its shadow.
+    sideHost.app = app
+    sideHost.host([sideCard, sidePanel, sideViews])
+    sideHost.onFinish = { [weak self] shown in self?.sideSlid(shown: shown) }
+    addSubview(sideHost)
     addSubview(splitDropTarget)
     addSubview(mainDim)
     addSubview(sideDim)
@@ -293,30 +291,39 @@ final class TwinRootView: NSView {
     TwinLayerMotion.set(layer, "opacity", to: 1, animation: motion)
   }
 
-  /// SidePaneCard's default removal (`.opacity`) on the close's curve (fastSnap): the panel's glass and side view fade
-  /// where they were, then hide. The chat's field keeps the keyboard until then, as today's does until its card is gone
-  /// (`DewAgentChatTextView.dismantleNSView`), so the close's focus pass (`AppState.focusDisplayedPage`, ~150 ms on) finds it
-  /// there and leaves the page alone, and the window holds the keyboard after. Hidden at once, the field let go first
-  /// and the pass gave the page the keyboard: a guide's Esc then went to the page. With no motion, hidden at once, as
-  /// today's.
-  private func fadeOutSidePanel(motion: Animation) {
-    sidePanelLeaving = true
-    sidePanelFade &+= 1
-    let fade = sidePanelFade
-    CATransaction.begin()
-    CATransaction.setCompletionBlock { [weak self] in
-      MainActor.assumeIsolated {
-        guard let self, self.sidePanelLeaving, self.sidePanelFade == fade else { return }
-        self.sidePanelLeaving = false
-        self.sidePanel.isHidden = true
-        self.sideViews.isHidden = true
-        for view in [self.sidePanel, self.sideViews] { view.layer.map { TwinLayerMotion.set($0, "opacity", to: 1, animation: nil) } }
-        // The card is gone, so the cheat sheet leaves it (`TwinSideViews.release`).
-        self.sideViews.release()
+  /// The shell laid out with the right panel open at its open width (RootView's `openGeometry`): where the side card
+  /// rests while the panel is closed; nil when it can't open.
+  static func openGeometry(_ state: ShellState, size: CGSize) -> ShellGeometry? {
+    guard state.openWidth > 0 else { return nil }
+    var input = state.input(size: size)
+    input.rightPanelWidth = state.openWidth
+    input.rightPanelOverlay = false
+    let open = ShellGeometry(input)
+    return open.sideCard == nil ? nil : open
+  }
+
+  /// A slide ended (`SideCardHostView.onFinish`, outside layout). Landed: what's drawn round the card (agents' glows and
+  /// labels, the override dim, the button-editing shield) shows in the root's next pass. Gone past the edge: what slid out
+  /// hides there, as a fade's end hid it: the page card (it showed its page meanwhile), the panel glass and its side view
+  /// (the cheat sheet leaves it; the kept one parks, past the edge with its host). The chat's field kept the
+  /// keyboard until now, as today's does until its card is gone.
+  private func sideSlid(shown: Bool) {
+    if !shown {
+      if sideCardLeaving {
+        sideCard.isHidden = true
+        sideCard.layer.map { TwinLayerMotion.set($0, "opacity", to: 1, animation: nil) }
+        // Last: the card then shows what it read during the slide (stored: `TwinPageCard.settle`), hidden.
+        sideCardLeaving = false
+      }
+      sidePanel.isHidden = true
+      if state.keepsSideClosed, sideViews.holdsKeptSheet {
+        sideViews.parkAfterCommit()
+      } else {
+        sideViews.isHidden = true
+        sideViews.release()
       }
     }
-    for view in [sidePanel, sideViews] { view.layer.map { TwinLayerMotion.set($0, "opacity", to: 0, animation: motion) } }
-    CATransaction.commit()
+    needsLayout = true
   }
 
   /// The side page's card going (the split closing, or a side view or the drop target in its place): SidePaneCard's
@@ -558,6 +565,7 @@ final class TwinRootView: NSView {
       pendingFocusHold = false
       if let motion { submitFocusHold(Self.focusMotionHold(motion)) }
     }
+    let previousMainCard = geometry?.mainCard
     geometry = geo
     standInDesktop?.frame = bounds
     setupDesktop?.frame = bounds
@@ -569,25 +577,30 @@ final class TwinRootView: NSView {
     let windowCornerRadius = state.input.windowCornerRadius
     step("frameBackground") { frameBackground.update(windowCornerRadius: windowCornerRadius, focusGlass: focusGlass, motion: motion) }
     cardShadow.frame = bounds
-    // SidePaneCard: the side page's card, or a side view on the panel glass; hover mode (a page dragged over) not built.
+    // SidePaneCard: the side page's card, or a side view on the panel glass, in the side card's host (below).
     let sideShowsPage = state.sideShowsPage
     // RootView's `shadowCards`: behind a Peek the cards' shadow shrinks onto the cut-back cards.
     let peek = state.peek
     // Each card's typing halo is cut out over the other card only when they sit side by side (RootView's `sideBySide`):
     // a side card over the main one (hover mode) would cut away nearly all of a halo.
     let sideBySide = geo.sideCard.map { !$0.intersects(geo.mainCard) } ?? false
-    var shadows = [Self.shadowCard(card: peek ? ShellGeometry.peekShrunk(geo.mainCard) : geo.mainCard, cornerRadius: geo.cornerRadius)]
-    if let card = geo.sideCard, let content = geo.sideContent, !state.showHover {
-      // `if let sideCard { SidePaneCard(…) }`: coming in, SwiftUI's default insertion: at its place, fading in on the
-      // change's curve (it was shown at once: the first frame of a side panel or split opening already showed half the
-      // move, the 120 Hz check).
-      // Back while it was fading out: it fades in again (the card and the panel alike).
+    let mainShadow = Self.shadowCard(card: peek ? ShellGeometry.peekShrunk(geo.mainCard) : geo.mainCard, cornerRadius: geo.cornerRadius)
+    // The side card (a page, a side view, the kept cheat sheet) in a host of its own over the window (`SideCardHostView`):
+    // ⌘→ slides it in from past the window's right edge and out again beside the main card. It rests where the shell
+    // lays it out with the panel open: this layout while it's open, else at the panel's open width (RootView's
+    // `openGeometry`).
+    let shown = state.input.rightPanelWidth > 0 && !state.showHover && geo.sideCard != nil
+    let open = shown ? geo : Self.openGeometry(state, size: bounds.size)
+    // Coming from past the edge (or back while sliding out): it's at its place at once and comes in by the slide, no fade.
+    let bySlide = sideHost.phase == .hidden || sideHost.phase == .leaving
+    sideHost.frame = bounds
+    sideHost.place(open?.sideCard, windowWidth: bounds.width)
+    var sideShadow: TwinCardShadow.Card?
+    if shown, let card = geo.sideCard, let content = geo.sideContent {
+      // `if let sideCard { SidePaneCard(…) }` in the host: another side view in its place (page to side view, or back) on
+      // SwiftUI's default insertion and removal (`.opacity`) on the change's curve.
       let cardComes = sideShowsPage && (sideCard.isHidden || sideCardLeaving)
-      let panelComes = !sideShowsPage && (sidePanel.isHidden || sidePanelLeaving)
-      if sidePanelLeaving {
-        sidePanelLeaving = false
-        for view in [sidePanel, sideViews] { view.layer.map { TwinLayerMotion.stop($0, "opacity") } }
-      }
+      let panelComes = !sideShowsPage && sidePanel.isHidden
       if sideShowsPage {
         if sideCardLeaving {
           sideCard.layer.map { TwinLayerMotion.stop($0, "opacity") }
@@ -596,9 +609,13 @@ final class TwinRootView: NSView {
           sideCardLeaving = false
         }
         sideCard.isHidden = false
+      } else if sideCardLeaving, bySlide {
+        // Back with a side view while the page's card slid out: the page's card goes at once (the host shows the new one).
+        sideCard.isHidden = true
+        sideCardLeaving = false
       } else {
         // A side view in the page's place: the card fades out under the panel fading in (SidePaneCard's if/else).
-        hideSideCard(motion: motion)
+        hideSideCard(motion: bySlide ? nil : motion)
       }
       sidePanel.isHidden = sideShowsPage
       sideViews.isHidden = sideShowsPage
@@ -606,41 +623,40 @@ final class TwinRootView: NSView {
       if sideShowsPage { sideViews.releaseAfterCommit() }
       if sideShowsPage {
         sideCard.place(card: card, content: content, cornerRadius: geo.cornerRadius, band: geo.toolbarBand, peek: peek,
-                       motion: cardComes ? nil : motion, neighbour: sideBySide ? geo.mainCard : nil)
-        if cardComes { Self.fadeIn(sideCard, motion: motion) }
-        shadows.append(Self.shadowCard(card: peek ? ShellGeometry.peekShrunk(card) : card, cornerRadius: geo.cornerRadius))
+                       motion: cardComes || bySlide ? nil : motion, neighbour: sideBySide ? geo.mainCard : nil)
+        if cardComes { Self.fadeIn(sideCard, motion: bySlide ? nil : motion) }
+        sideShadow = Self.shadowCard(card: peek ? ShellGeometry.peekShrunk(card) : card, cornerRadius: geo.cornerRadius)
       } else {
         sidePanel.cornerRadius = geo.cornerRadius
-        TwinLayerMotion.set(sidePanel, frame: card, animation: panelComes ? nil : motion)
-        shadows.append(TwinCardShadow.Card(rect: card, cornerRadius: geo.cornerRadius, coverRadius: geo.cornerRadius))
-        sideViews.place(card: card, band: geo.toolbarBand, cornerRadius: geo.cornerRadius, motion: panelComes ? nil : motion)
+        TwinLayerMotion.set(sidePanel, frame: card, animation: panelComes || bySlide ? nil : motion)
+        sideShadow = TwinCardShadow.Card(rect: card, cornerRadius: geo.cornerRadius, coverRadius: geo.cornerRadius)
+        sideViews.place(card: card, band: geo.toolbarBand, cornerRadius: geo.cornerRadius, motion: panelComes || bySlide ? nil : motion)
         if panelComes {
-          Self.fadeIn(sidePanel, motion: motion)
-          Self.fadeIn(sideViews, motion: motion)
+          Self.fadeIn(sidePanel, motion: bySlide ? nil : motion)
+          Self.fadeIn(sideViews, motion: bySlide ? nil : motion)
         }
       }
+    } else if sideHost.phase == .leaving || (sideHost.onScreen && AnimationPolicy.app(motion) != nil && open?.sideCard != nil) {
+      // Sliding out (`sideHost.update` below): it keeps what it shows where it rests until it has gone past the edge
+      // (`sideSlidOut`); the page card holds its page meanwhile (`TwinPageCard.leaving`: no clicks, no VoiceOver).
+      if !sideCard.isHidden { sideCardLeaving = true }
     } else {
-      hideSideCard(motion: motion)
+      hideSideCard(motion: nil)
       if state.keepsSideClosed, sideViews.holdsKeptSheet {
         // Closed (or hover mode, a page dragged with it closed) on the kept cheat sheet: it stays in the window,
-        // where it was, gone at once with no fade (today's `SidePaneCard.parked`: opacity 0 in the close's first frame),
-        // the glass hidden at once under it; shown again at the next opening (`TwinSideViews.prepare`).
-        if sidePanelLeaving {
-          sidePanelLeaving = false
-          sidePanel.layer.map { TwinLayerMotion.set($0, "opacity", to: 1, animation: nil) }
-        }
+        // past the edge with its host, gone at once (today's `SidePaneCard.parked`: opacity 0 in the close's first
+        // frame), the glass hidden at once under it; shown again at the next opening (`TwinSideViews.prepare`).
         sidePanel.isHidden = true
         sideViews.parkAfterCommit()
-      } else if geo.sideCard == nil, !sidePanel.isHidden, !sidePanelLeaving, let motion {
-        fadeOutSidePanel(motion: motion)
-      } else if !sidePanelLeaving || geo.sideCard != nil {
-        sidePanelLeaving = false
+      } else {
         sidePanel.isHidden = true
         sideViews.isHidden = true
         // Hidden at once: the cheat sheet leaves the panel right after this commit (stored state only here).
         sideViews.releaseAfterCommit()
       }
     }
+    // In and out by the slide: the main card's right edge moves by this much in this change, the card with it.
+    sideHost.update(shown: shown, motion: motion, mainMove: geo.mainCard.maxX - (previousMainCard ?? geo.mainCard).maxX)
     // SidePaneCard's hover mode: the drop target over the side card's place, fading in and out.
     step("splitDropTarget") { splitDropTarget.show(state.showHover ? geo.sideCard : nil, cornerRadius: geo.cornerRadius) }
     // SplitHandleView: always laid out (off the window's edge while the panel is shut), between the cards and the bars.
@@ -649,7 +665,10 @@ final class TwinRootView: NSView {
     let shadowMotion = peek != shadowPeek
       ? AnimationPolicy.app(.spring(response: PeekSpring.response, dampingFraction: PeekSpring.dampingFraction)) : motion
     shadowPeek = peek
-    step("cardShadow") { cardShadow.show(shadows, animation: shadowMotion) }
+    // The main card's shadow, cut out by the side card where it rests while it's open (RootView's `CardShadows`); the
+    // side card's own is in its host, under it (`SideCardHostView.showShadow`).
+    step("cardShadow") { cardShadow.show([mainShadow], cutouts: sideShadow.map { [$0] } ?? [], animation: shadowMotion) }
+    if shown || sideHost.landed { sideHost.showShadow(sideShadow, main: mainShadow, animation: shadowMotion) }
     step("mainCard") {
       mainCard.place(card: geo.mainCard, content: geo.mainContent, cornerRadius: geo.cornerRadius, band: geo.toolbarBand,
                      peek: peek, motion: motion, neighbour: sideBySide ? geo.sideCard : nil)
@@ -659,15 +678,20 @@ final class TwinRootView: NSView {
     let dims = presence.isActiveWindow && presence.commandSystem != nil
     mainDim.active = dims
     mainDim.place(geo.mainHole, cornerRadius: geo.cornerRadius, motion: motion)
-    sideDim.active = dims && geo.sideHole != nil
+    // The side card's: only once it has landed (it slides in its host).
+    let sideLanded = sideHost.landed
+    sideDim.active = dims && geo.sideHole != nil && sideLanded
     if let hole = geo.sideHole { sideDim.place(hole, cornerRadius: geo.cornerRadius, motion: motion) }
     step("topBar") { topBar.place(geo, motion: motion) }
     agentGlows.frame = bounds
     step("agentGlows") {
-      agentGlows.place(main: geo.mainCard, side: sideShowsPage ? geo.sideCard : nil, cornerRadius: geo.cornerRadius, motion: motion)
+      agentGlows.place(main: geo.mainCard, side: sideShowsPage && sideLanded ? geo.sideCard : nil, cornerRadius: geo.cornerRadius,
+                       motion: motion)
     }
     agentLabels.frame = bounds
-    step("agentLabels") { agentLabels.place(main: geo.mainCard, side: geo.sideCard, band: geo.toolbarBand, motion: motion) }
+    step("agentLabels") {
+      agentLabels.place(main: geo.mainCard, side: sideLanded ? geo.sideCard : nil, band: geo.toolbarBand, motion: motion)
+    }
     step("sidebar") { sidebar.place(geo, motion: motion) }
     // SidebarResizeDivider: on the docked, shown sidebar's edge, below the top bar.
     sidebarDivider.isHidden = !(geo.input.sidebarDocked && geo.input.sidebarVisible)
@@ -676,7 +700,7 @@ final class TwinRootView: NSView {
     }
     // "Customize Buttons…": the pages' shields and the panel, centred on the main card under the top bar.
     buttonEditor.frame = bounds
-    buttonEditor.place(geo)
+    buttonEditor.place(geo, sideLanded: sideLanded)
     // The HUD lays itself out in its own layout(): no nested layout inside Root's.
     step("workspaceSwitcher") { workspaceSwitcher.place(frame: bounds, sidebarVisible: geo.input.sidebarVisible, motion: motion) }
     step("welcomeCard") { placeWelcomeCard() }
@@ -774,6 +798,8 @@ final class TwinRootView: NSView {
     var showHover: Bool
     /// A closed cheat sheet stays in the window (`SidePaneCard.keepsClosed`): the close parks it at once.
     var keepsSideClosed: Bool
+    /// The panel's width when it opens (`RightPanelState.openWidth`): where the side card rests while it's closed.
+    var openWidth: CGFloat
     var focusMode: Bool
     var colorScheme: ColorSchemeSetting
     var incognito: Bool
@@ -794,6 +820,7 @@ final class TwinRootView: NSView {
       sideViewType = app.rightPanel.sideViewType
       showHover = app.rightPanel.showHover
       keepsSideClosed = SidePaneCard.keepsClosed(app)
+      openWidth = app.rightPanel.openWidth
       focusMode = app.focus.focusMode
       colorScheme = app.preferences.colorScheme
       incognito = app.palette.incognito
@@ -1142,7 +1169,7 @@ final class TwinRootView: NSView {
       view.isHidden = view.isHidden || shows
       if !shows, view === frameBackground || view === cardShadow || view === mainCard || view === topBar || view === sidebar
         || view === splitHandle || view === agentGlows || view === agentLabels || view === mainDim || view === sideDim
-        || view === workspaceSwitcher || view === splitDropTarget {  // neither un-hides itself
+        || view === workspaceSwitcher || view === splitDropTarget || view === sideHost {  // neither un-hides itself
         view.isHidden = false
       }
     }
