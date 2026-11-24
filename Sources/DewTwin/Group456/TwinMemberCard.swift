@@ -595,7 +595,7 @@ extension MemberCard {
     let layout = nameLayout(name)
     let line = lineHeight(layout.size), gap = nameLineGap(layout.size)
     var y = nameTop(layout)
-    var out: [(String, CGRect)] = []
+    var out: [(text: String, rect: CGRect)] = []
     for text in layout.lines {
       out.append((text, CGRect(x: window.minX, y: y, width: window.width, height: line)))
       y += line + gap
