@@ -337,7 +337,7 @@ final class DragController {
       case .header:
         // Only a header with no row under it (`tabListHit` takes the row under a header).
         session.leaveTargets()
-      case .newChat, .hubHeader:
+      case .newChat, .liveWall, .hubHeader:
         // Agents' own rows (handled above): no target.
         session.leaveTargets()
       }

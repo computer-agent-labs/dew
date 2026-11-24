@@ -604,6 +604,8 @@ private struct PreviewRow: View {
         Color.clear.frame(height: Metrics.tabRowPitch)
       case .newChat:
         Color.clear.frame(height: Metrics.tabRowPitch)
+      case .liveWall:
+        Color.clear.frame(height: Metrics.tabRowPitch)
       case .hubHeader:
         Color.clear.frame(height: TabListRowMetrics.dividerHeight(atTop: false))
       }

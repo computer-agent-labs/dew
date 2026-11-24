@@ -127,6 +127,34 @@ extension BrowserActions {
     return true
   }
 
+  /// The Agents hub's one live wall page (`dew://agents/live`, "Agents at work") in its
+  /// middle, the hub in front: its sidebar row's click, and where the address goes when it's typed or opened anywhere.
+  /// `stray`, a page with that address that isn't the hub's wall (typed in another workspace, or a second one in the hub),
+  /// closes, with no Undo. A page shown beside goes back to its folder, as for a chat. Its page never syncs: the hub
+  /// doesn't (`LiveSyncRecords.isSynced`).
+  @discardableResult
+  public func openLiveWall(replacing stray: BrowserTab? = nil) -> BrowserTab? {
+    let hub = ensureAgents()
+    let wall: BrowserTab
+    if let kept = AgentHub.liveWall(in: hub, except: stray) {
+      wall = kept
+    } else if let stray, stray.workspace === hub, !stray.displayInSideView {
+      wall = stray
+    } else {
+      guard let made = createTab(in: hub, url: NativePages.liveURL) else { return nil }
+      wall = made
+    }
+    if let stray, stray !== wall { removeTab(stray, userInitiated: false, canUndo: false, showLockWarning: false) }
+    let splitOpen = hub.secondaryTab != nil && hub === library.currentWorkspace
+      && fx.rightPanelShown.map { $0.showing && $0.view == .sideWebView } == true
+    if let side = hub.secondaryTab { setBesideInHub(side, false, in: hub) }
+    if library.currentWorkspace !== hub || library.isShownInOtherWindow(hub) { goToWorkspace(hub, userInitiated: false) }
+    goToTab(wall)
+    if splitOpen, hub.secondaryTab == nil { fx.setSplitScreen(open: false) }
+    hub.liveState.focusedOn = .primary
+    return wall
+  }
+
   /// The person used thread `id` (its chat opened in the hub, or used in a panel: opened, focused, typed in, sent from,
   /// scrolled, a card answered; `DewAgentChatController.notePanelUse`): its 7-day time starts over, on the archive's
   /// clock, which counts from the person's last use. Callers check it's the person's act.

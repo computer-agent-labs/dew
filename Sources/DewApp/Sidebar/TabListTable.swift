@@ -1339,7 +1339,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       return taken ? height - Metrics.tabRowPitch : height
     case .tab, .createPage, .folder, .folderDropArea: return Metrics.tabRowPitch
     case .divider: return FolderMetrics.dividerRowHeight
-    case .newChat: return Metrics.tabRowPitch
+    case .newChat, .liveWall: return Metrics.tabRowPitch
     // Under a folder's card, the card's room more above it: its label as far under the card's edge
     // as Chats' is under New chat's row.
     case .hubHeader: return TabListRowMetrics.dividerHeight(atTop: false) + (followsCard(index, in: table) ? FolderMetrics.cardEdgePadding : 0)
@@ -2530,6 +2530,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       FolderDropAreaRowView(folder: folder, card: row.card ?? .init(top: true, bottom: true))
     case .newChat:
       Color.clear.frame(height: Metrics.tabRowPitch)
+    case .liveWall:
+      Color.clear.frame(height: Metrics.tabRowPitch)
     case .hubHeader:
       EmptyView()
     }
@@ -2541,7 +2543,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   func isEmptySpace(row index: Int, in table: NSTableView) -> Bool {
     guard let listRow = row(index, in: table) else { return true }
     switch listRow.kind {
-    case .header, .actions, .lockDropArea, .sideLockLine, .createPage, .emptyDropArea, .newChat, .hubHeader: return true
+    case .header, .actions, .lockDropArea, .sideLockLine, .createPage, .emptyDropArea, .newChat, .liveWall, .hubHeader: return true
     case .tab, .folder, .divider, .folderDropArea: return false
     }
   }

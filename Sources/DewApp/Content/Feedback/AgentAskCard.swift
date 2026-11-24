@@ -53,6 +53,8 @@ struct AgentAskCard: View {
   var inline = false
   /// `inline`: a quiet link at the leading end of the buttons' row (an outside agent's question: "Show the page").
   var leadingLink: InlineLink?
+  /// `inline`, with no surface or padding of its own: inside a card that is its surface (a run's card on the live wall).
+  var bare = false
   let buttons: [ContentModalButton]
 
   struct InlineLink {
@@ -316,10 +318,10 @@ struct AgentAskCard: View {
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(14)
+    .padding(bare ? 0 : 14)
     // A switch row under it (a site card's "Let auto mode decide sites"), inside the same surface.
     .modifier(InlineFooter(footer: footer))
-    .background(AgentInlineCardSurface())
+    .background { if !bare { AgentInlineCardSurface() } }
   }
 
   /// macOS order, the main one last, at the trailing end; as wide as the widest needs, together. Only the main one is
