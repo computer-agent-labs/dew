@@ -648,11 +648,20 @@ NSString* WebOrigin(NSString* address) {
       const std::string path = context->GetCachePath().ToString();
       void* callback = (__bridge_retained void*)[completion copy];
       if (!clear(path.c_str(), keys.data(), keys.size(), callback, &NativeWebsiteDataCleared)) {
-        NativeWebsiteDataCleared(callback, false, false);
+        WebsiteDataClearCompletion fallback = (__bridge_transfer WebsiteDataClearCompletion)callback;
+        // The page's Settings can ask for a single hostname that is not a native site key.
+        [self deleteWebsiteDataWithDevToolsForSites:sites profile:kind profileID:profileID completion:fallback];
       }
     } unavailable:^{ completion(DewWebsiteDataClearResultFailed); }];
     return;
   }
+  [self deleteWebsiteDataWithDevToolsForSites:sites profile:kind profileID:profileID completion:completion];
+}
+
+- (void)deleteWebsiteDataWithDevToolsForSites:(NSArray<NSString*>*)sites
+                                     profile:(DewProfileKind)kind
+                                   profileID:(NSString*)profileID
+                                  completion:(WebsiteDataClearCompletion)completion {
   NSMutableSet<NSString*>* wanted = [NSMutableSet set];
   for (NSString* site in sites) {
     [wanted addObject:site.lowercaseString];
