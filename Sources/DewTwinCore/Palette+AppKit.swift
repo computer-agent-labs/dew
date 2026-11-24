@@ -61,11 +61,21 @@ public final class Palette {
     didSet { if oldValue != showsWallpaper { recompute() } }
   }
 
-  /// A new-page background came or went (`TwinNewPage`, `TwinPageCard`): the wallpaper drives the colours while one is
-  /// on screen.
-  public func backdropAppeared() { showsWallpaper = true }
+  /// New-page backgrounds on screen now (`backdropAppeared`, `backdropDisappeared`): the wallpaper drives the colours
+  /// while any is. Counted, since two can show at once (a Dew Agent chat's tab and the one replacing it, a page beside
+  /// another): one going away turned the wallpaper off under the other, and the frame and sidebar took the page's
+  /// colour instead until another appeared (the sidebar without its glass on a Dew Agent chat).
+  private var backdropsShown = 0
 
-  public func backdropDisappeared() { showsWallpaper = false }
+  public func backdropAppeared() {
+    backdropsShown += 1
+    showsWallpaper = true
+  }
+
+  public func backdropDisappeared() {
+    backdropsShown = max(0, backdropsShown - 1)
+    showsWallpaper = backdropsShown > 0
+  }
 
   /// The window's frame is Liquid Glass (macOS 26+, not in full screen; `AppState.frameIsGlass`): the frame shows
   /// what's behind the window through glass tinted with `background`, so views drawn on it (the sidebar, the
