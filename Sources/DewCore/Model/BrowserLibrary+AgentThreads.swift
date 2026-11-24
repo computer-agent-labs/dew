@@ -103,9 +103,11 @@ extension BrowserLibrary {
     change(&thread)
     guard thread != agentThreads[i] else { return }
     let archived = agentThreads[i].archivedAt == nil && thread.archivedAt != nil
+    let back = agentThreads[i].archivedAt != nil && thread.archivedAt == nil
     agentThreads[i] = thread
     changeLog.touchAgentThread(id)
     if archived { agentThreadsLeft([id]) }
+    if back { for observe in agentThreadsBackObservers.values { observe([id]) } }
   }
 
   private func agentThreadsLeft(_ ids: [UUID]) {
