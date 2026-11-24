@@ -10,11 +10,11 @@ enum TabListDividerView {
   static func height(atTop: Bool) -> CGFloat { TabListRowMetrics.dividerHeight(atTop: atTop) }
 }
 
-/// `LockDropAreaView.height(width:explains:)` (Rows/TabListRowsViews.swift): "Drop here to lock" in its outline; explaining
-/// (the tour's sidebar step), as tall as its words need. On the main actor, as the metric it reads (main 4b2f50d89).
-@MainActor
+/// `LockDropAreaView.height(width:)` (Rows/TabListRowsViews.swift): "Drop here to lock" in its outline.
 enum LockDropAreaView {
-  static func height(width: CGFloat, explains: Bool = false) -> CGFloat { TabListRowMetrics.lockDropAreaHeight(width: width, explains: explains) }
+  static func height(width: CGFloat, explains: Bool = false) -> CGFloat {
+    TabListRowMetrics.lockDropAreaHeight(width: width, explains: explains)
+  }
 }
 
 /// `WorkspaceActionsRow.rowHeight(atTop:)` (Rows/WorkspaceActionsRow.swift): the Tidy and Clear hairline's row.

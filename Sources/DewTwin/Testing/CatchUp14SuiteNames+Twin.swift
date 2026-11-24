@@ -19,3 +19,4 @@ enum ContentKeyMonitor {
 extension UISuites {
   func addRightPanelClipTests(_ s: E2ESuite) {}
 }
+
