@@ -33,6 +33,8 @@ final class TwinFavicon: NSView {
     }
   }
   var cornerRadius: CGFloat = 3.2 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
+  /// The open page's row, or the tab shown (`TabFaviconView.lit`): an agent thread's icon takes the label's colour.
+  var lit = false { didSet { if lit != oldValue { observe() } } }
   private let imageLayer = TwinStillLayer()
   private let plate = TwinStillLayer()
   private var observation: TwinObservation?
@@ -104,13 +106,21 @@ final class TwinFavicon: NSView {
     /// Find the Raccoon: a raccoon has this page's tab and left trash where its icon was (`TabFaviconView`'s
     /// `takenByRaccoon`, a look only): the first of its bits (`RaccoonTrash`), at the size less 3 pt.
     var trash: String?
+    /// An agent thread's chat: the Dew Agent sparkle (`AgentThreadIcon`), gray at rest, not the Dew mark.
+    var thread: AgentThreadIconLook?
+    var accent: NSColor?
 
     init() {}
 
-    @MainActor init(_ tab: BrowserTab?, _ feed: RowShownFields?, _ app: AppState) {
+    @MainActor init(_ tab: BrowserTab?, _ feed: RowShownFields?, _ app: AppState, lit: Bool = false) {
       guard let tab else { return }
       if tab.liveState.takenByRaccoon {
         trash = RaccoonTrash.bits(for: tab.id).first ?? "🍌"
+        return
+      }
+      if BrowserTab.isInternal(tab.url), DewPage.page(tab.url) == .agentThread {
+        thread = AgentThreadIconLook(tab.workspace?.library?.agentThread(tab: tab.id), lit: lit)
+        accent = app.palette.accent
         return
       }
       // A page row's: its fields as the feed took them (observed there, not on the page).
@@ -136,7 +146,7 @@ final class TwinFavicon: NSView {
   private func observe() {
     observation?.cancel()
     observation = nil
-    shown = Shown(tab, feed, app)
+    shown = Shown(tab, feed, app, lit: lit)
     needsLayout = true
     guard observes else {
       observeLater.cancel()
@@ -145,12 +155,12 @@ final class TwinFavicon: NSView {
     // Its observation on the next turn: a reused row hands it its page inside the table's layout (`TwinObserveLater`).
     observeLater.start { [weak self] in
       guard let self else { return }
-      self.observation = TwinObservation(value: { [weak self] in self.map { Shown($0.tab, $0.feed, $0.app) } ?? Shown() }, changed: { [weak self] _ in
+      self.observation = TwinObservation(value: { [weak self] in self.map { Shown($0.tab, $0.feed, $0.app, lit: $0.lit) } ?? Shown() }, changed: { [weak self] _ in
         guard let self else { return }
-        self.shown = Shown(self.tab, self.feed, self.app)
+        self.shown = Shown(self.tab, self.feed, self.app, lit: self.lit)
         self.needsLayout = true
       })
-      let now = Shown(self.tab, self.feed, self.app)
+      let now = Shown(self.tab, self.feed, self.app, lit: self.lit)
       if now != self.shown {
         self.shown = now
         self.needsLayout = true
@@ -160,6 +170,8 @@ final class TwinFavicon: NSView {
   }
 
   private let observeLater = TwinObserveLater()
+  /// An agent thread's icon as last drawn, and what from.
+  private var threadPicture: (key: String, image: CGImage?)?
 
   override func layout() {
     let launchTally = TwinLaunchTally.begin()
@@ -172,7 +184,17 @@ final class TwinFavicon: NSView {
     // Each layer property is set only when it's new: a layout with nothing new (the row laid out again around it) sends
     // the commit no picture or colour of its.
     var plateColor: CGColor?
-    if let trash = shown.trash {
+    if let thread = shown.thread {
+      // Drawn again only when something it's drawn from changed: a layout with nothing new sends no picture.
+      let key = "\(thread.outside) \(thread.agentName) \(thread.working) \(thread.lit) \(size) \(scale) \(effectiveAppearance.name.rawValue) \(shown.accent?.description ?? "")"
+      if threadPicture?.key != key {
+        threadPicture = (key, AppExtras.sidebar?.threadIcon(thread, size: size, accent: shown.accent ?? .controlAccentColor,
+                                                             appearance: effectiveAppearance, scale: scale))
+      }
+      setContents(threadPicture?.image)
+      if imageLayer.contentsScale != scale { imageLayer.contentsScale = scale }
+      placeImage(box, cornerRadius: 0, opacity: 1, gravity: .resize)
+    } else if let trash = shown.trash {
       // `Text(bit).font(.system(size: size - 3)).frame(width: size, height: size)`.
       let drawn = TwinIconGlyph.draw(.symbol(trash), .init(color: nil, fontSize: size - 3, size: size, height: size), cache: nil,
                                      offline: true, appearance: effectiveAppearance, scale: scale)

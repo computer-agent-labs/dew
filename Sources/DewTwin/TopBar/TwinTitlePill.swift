@@ -34,6 +34,8 @@ final class TwinTitlePill: NSView {
   private let forward = TwinNavButton(forward: true)
   private let focusIndicator = TwinStillLayer()
   private let favicon: TwinFavicon
+  /// A thread's title as last set (its agent's name, and the words' opacity its prefix's is taken back out of).
+  private var shownThreadLook: String?
   private let title = TwinPillTitleLabel(labelWithString: "")
   /// The title's size for its current words (measuring a text field on every layout was most of the top bar's time).
   private var measuredTitle: CGSize?
@@ -133,6 +135,8 @@ final class TwinTitlePill: NSView {
 
     var tabID: UUID?
     var title = ""
+    /// A thread's chat: its agent's name, whose "Dew Agent · " is drawn as quiet as the breadcrumb.
+    var threadAgentName: String?
     var url: URL?
     var host: String?
     /// `app.runtime.canGoBack(tab)` (back to its opener too).
@@ -171,6 +175,8 @@ final class TwinTitlePill: NSView {
     self.app = app
     self.side = side
     favicon = TwinFavicon(app: app)
+    // The tab shown: an agent thread's icon in the label's colour (`TabFaviconView(tab:lit: true)`).
+    favicon.lit = true
     reload = TwinPillIconButton(symbol: "arrow.clockwise")
     copyLink = TwinPillIconButton(symbol: "link")
     summary = AppExtras.topBar?.summaryButton(app: app, side: side)
@@ -455,6 +461,7 @@ final class TwinTitlePill: NSView {
     let live = tab.liveState
     s.tabID = tab.id
     s.title = tab.userFacingTitle ?? ""
+    if tab.dewPage == .agentThread { s.threadAgentName = app.library.agentThread(tab: tab.id)?.agentName }
     s.url = tab.url
     s.host = tab.url?.host()
     s.canBack = app.runtime.canGoBack(tab)
@@ -972,17 +979,29 @@ final class TwinTitlePill: NSView {
       }
       if let layer = title.layer { TwinLayerMotion.set(layer, "opacity", to: 1, animation: layoutMotion) }
     } else {
-      if shownURLTitle != nil || s.title != title.stringValue || measuredTitle == nil {
+      let threadLook = s.threadAgentName.map { "\($0)|\(textOpacity)|\(s.title)" }
+      let wordsChanged = threadLook == nil ? s.title != title.stringValue : threadLook != shownThreadLook
+      if shownURLTitle != nil || wordsChanged || measuredTitle == nil || (threadLook == nil) != (shownThreadLook == nil) {
         shownURLTitle = nil
+        shownThreadLook = threadLook
         title.font = .systemFont(ofSize: 13, weight: .medium)
-        title.stringValue = s.title
+        if let agentName = s.threadAgentName {
+          // A thread's chat: "Dew Agent · " at the breadcrumb's 50 %, its words read first. The label's layer carries the
+          // words' opacity, so the prefix's is taken back out of it.
+          let prefix = NSColor.labelColor.opacity(min(1, (ink?.textOpacity(0.5) ?? 0.5) / max(0.01, textOpacity)))
+          title.attributedStringValue = TwinAgentThreadTitle.attributed(s.title, agentName: agentName, font: .systemFont(ofSize: 13, weight: .medium),
+                                                                        color: .labelColor, prefixColor: prefix)
+        } else {
+          title.stringValue = s.title
+        }
         let size = title.intrinsicContentSize
         measuredTitle = CGSize(width: ceil(size.width), height: ceil(size.height))
         // The words' own width rounded up to the pixel, as SwiftUI sizes a `Text` (the label's is its cell's, with insets).
         measuredWords = (title.attributedStringValue.size().width * scale).rounded(.up) / scale
       }
       // Set again only when it isn't already: setting it marks the text field for display, so the title drew again.
-      if title.textColor != .labelColor { title.textColor = .labelColor }
+      // (Not over a thread's title: the colour would go over its quiet prefix too.)
+      if s.threadAgentName == nil, title.textColor != .labelColor { title.textColor = .labelColor }
       // The primary at 80 %, all of it hovered, eased with the hover (`.animationWrapper(.fastSnap, value: hoveringTitle)`).
       if let layer = title.layer { TwinLayerMotion.set(layer, "opacity", to: CGFloat(textOpacity), animation: layoutMotion) }
     }
