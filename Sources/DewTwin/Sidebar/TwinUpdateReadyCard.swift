@@ -165,6 +165,8 @@ final class TwinUpdateReadyCard: NSView {
     label.lineBreakMode = .byClipping
     label.maximumNumberOfLines = 1
     button.action = { [weak self] in self?.pressed() }
+    // Dew Agent's chats with a run going stop with the restart (`dewAgentChats`, main 615b2a39c): the tooltip says so, read as it
+    // shows.
     tip = TwinToolTip(on: button, app: app, text: { [weak self] in self?.buttonTip() ?? "" }, side: .above)
     spinnerTip = TwinToolTip(on: spinner, app: app, text: { [weak self] in
       guard case let .downloading(version) = self?.state else { return "" }
@@ -209,7 +211,8 @@ final class TwinUpdateReadyCard: NSView {
 
   private func buttonTip() -> String {
     if retries { return "Try again" }
-    return "Restart to get version \(version)"
+    return ["Restart to get version \(version).", AlertCatalogue.dewAgentStops(app.library.dewAgentRunningThreadCount)].compactMap { $0 }
+      .joined(separator: " ")
   }
 
   /// The words and the button (or the spinner in its place) for `new`, set once per change.
