@@ -20,6 +20,8 @@ struct AgentAskCard: View {
   /// A message the step would send (Dew Agent's to another agent): the main thing to read, so whole, at the body's size and
   /// full contrast, in a box of its own that scrolls past about ten lines.
   var message: String?
+  /// The message is code (a command, a diff): monospaced, a size smaller.
+  var messageIsCode = false
   /// What else there is to know, behind a small ⓘ under the message (where it goes, what the agent can do).
   var info: String?
   @State private var showsInfo = false
@@ -64,7 +66,7 @@ struct AgentAskCard: View {
 
   private func messageText(_ message: String) -> some View {
     Text(verbatim: message)
-      .font(.body)
+      .font(messageIsCode ? .system(size: 12, design: .monospaced) : .body)
       .foregroundStyle(.primary)
       .fixedSize(horizontal: false, vertical: true)
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -299,52 +301,16 @@ struct AgentAskCard: View {
           }
         }
       }
-      // The agent asked for words back (`dew ask-human --reply`): they go with Done or Can't, so the field is the card's
-      // own, in the message box's well (an outside thread's field writes to the agent another way, `dew replies`).
-      if let reply {
-        TextField(options.isEmpty ? "Reply (optional)" : "Something else (optional)", text: reply, axis: .vertical)
-          .textFieldStyle(.plain)
-          .font(.system(size: AgentAskCard.inlineTextSize))
-          .lineLimit(1...4)
-          .onSubmit { if options.isEmpty || !reply.wrappedValue.isEmpty { buttons.first { $0.role == .mainAction }?.action() } }
-          .onExitCommand { buttons.first { $0.role == .cancelAction }?.action() }
-          .padding(.horizontal, 10)
-          .padding(.vertical, 7)
-          .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05)))
-          .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 1))
-          .accessibilityIdentifier(replyID)
-          .e2eFrame(replyID)
-      }
       if loneCancel != nil, !options.isEmpty {
         EmptyView()
-      } else if stacksButtons || buttons.count > 2 {
-        VStack(spacing: 6) {
-          ForEach(Array(buttons.enumerated()), id: \.offset) { _, button in ContentModalActionButton(button: button, minWidth: 0) }
-        }
-        .padding(.top, 4)
+      } else if stacksButtons {
+        stackedButtons.padding(.top, 4)
       } else if !buttons.isEmpty {
-        // macOS order, the main one last, at the trailing end; as wide as the widest needs, together.
-        HStack(spacing: 8) {
-          if infoInRow { infoButton }
-          if let leadingLink {
-            Button(leadingLink.title, action: leadingLink.action)
-              .buttonStyle(.link)
-              .font(.system(size: 13))
-              .accessibilityIdentifier(leadingLink.id)
-              .e2eFrame(leadingLink.id)
-          }
-          Spacer(minLength: 0)
-          ContentModalButtonRow(spacing: 8) {
-            ForEach(Array(buttons.sorted { ContentModalCard<EmptyView>.rowOrder($0) < ContentModalCard<EmptyView>.rowOrder($1) }.enumerated()),
-                    id: \.offset) { _, button in
-              // The way out as the agents' dialogs draw it: never looking switched off.
-              // Both as wide as the widest (the same spacing on every Dew Agent card, a short Skip included).
-              if button.role == .cancelAction { AgentDialogDecline(button: button, fills: true) } else { ContentModalActionButton(button: button, minWidth: 0) }
-            }
-          }
-          // Each as wide as the widest title needs ("Don't allow" with its esc cap), never cut, at least the usual width.
-          .frame(minWidth: CGFloat(buttons.count) * AgentAskCard.inlineButtonWidth + CGFloat(buttons.count - 1) * 8)
-          .fixedSize()
+        // One row while it fits (three answers too: an agent's Allow, Allow for this session and Deny), else one above
+        // another (outside threads' climb, 2026-11-24).
+        ViewThatFits(in: .horizontal) {
+          buttonRow
+          stackedButtons
         }
         .padding(.top, 4)
       }
@@ -356,9 +322,54 @@ struct AgentAskCard: View {
     .background(AgentInlineCardSurface())
   }
 
+  /// macOS order, the main one last, at the trailing end; as wide as the widest needs, together. Only the main one is
+  /// filled: every other answer is drawn as the way out is (one main button per card).
+  private var buttonRow: some View {
+    HStack(spacing: 8) {
+      if infoInRow { infoButton }
+      if let leadingLink {
+        Button(leadingLink.title, action: leadingLink.action)
+          .buttonStyle(.link)
+          .font(.system(size: 13))
+          .accessibilityIdentifier(leadingLink.id)
+          .e2eFrame(leadingLink.id)
+      }
+      Spacer(minLength: 0)
+      ContentModalButtonRow(spacing: 8) {
+        ForEach(Array(rowButtons.enumerated()), id: \.offset) { _, button in
+          // The way out as the agents' dialogs draw it: never looking switched off.
+          // All as wide as the widest (the same spacing on every Dew Agent card, a short Skip included).
+          if button.role == .mainAction { ContentModalActionButton(button: button, minWidth: 0) } else { AgentDialogDecline(button: button, fills: true) }
+        }
+      }
+      // Each as wide as the widest title needs ("Don't allow" with its esc cap), never cut, at least the usual width.
+      .frame(minWidth: CGFloat(buttons.count) * AgentAskCard.inlineButtonWidth + CGFloat(buttons.count - 1) * 8)
+      .fixedSize()
+    }
+  }
+
+  /// macOS's order in a row: the way out first, the main one last, the others between in the agent's order.
+  private var rowButtons: [ContentModalButton] {
+    func rank(_ button: ContentModalButton) -> Int { button.role == .mainAction ? 2 : button.role == .cancelAction ? 0 : 1 }
+    return buttons.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+  }
+
+  /// One above another, the main one first and filled, the others as the way out.
+  private var stackedButtons: some View {
+    VStack(spacing: 6) {
+      ForEach(Array(buttons.enumerated()), id: \.offset) { _, button in
+        if button.role == .mainAction || !inline {
+          ContentModalActionButton(button: button, minWidth: 0)
+        } else {
+          AgentDialogDecline(button: button, fills: true).frame(height: AgentAskCard.inlineButtonHeight)
+        }
+      }
+    }
+  }
+
   /// `inline`, two buttons side by side: the ⓘ goes at the row's leading end.
   private var infoInRow: Bool {
-    inline && !(info ?? "").isEmpty && !buttons.isEmpty && !stacksButtons && buttons.count <= 2 && !(loneCancel != nil && !options.isEmpty)
+    inline && !(info ?? "").isEmpty && !buttons.isEmpty && !stacksButtons && !(loneCancel != nil && !options.isEmpty)
   }
 
   private var infoButton: some View {
@@ -390,6 +401,8 @@ struct AgentAskCard: View {
   /// The answer's size.
   static var inlineTextSize: CGFloat { 14 }
   static let inlineButtonWidth: CGFloat = 128
+  /// Dew's dialog buttons' height (`ContentModalActionButton`).
+  static let inlineButtonHeight: CGFloat = 40
 
   /// Said by VoiceOver at once, over what it was reading: the person is needed. Quote marks aren't read out.
   static func announce(_ text: String) {
