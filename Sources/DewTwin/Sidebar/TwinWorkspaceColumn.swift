@@ -387,6 +387,8 @@ final class TwinWorkspaceColumn: NSView {
     private let cornerGlow = TwinStillLayer()
     private let cornerHalo = TwinStillLayer()
     private let dot = TwinStillLayer()
+    /// The Agents tile's ✋ (`AgentsNeedYouBadge`), over its corner while an agent waits on the person.
+    private let hand = TwinStillLayer()
     private var wasLit: Bool?
     /// The icon as last drawn, and what it was drawn from: a layout for anything else (selection, hover, ⌘'s number, a
     /// drag) keeps it. Drawn on every layout it was most of the tiles' first layout (at launch: 21 tiles,
@@ -419,6 +421,8 @@ final class TwinWorkspaceColumn: NSView {
       var dropTarget = false
       var sidebarDragging = false
       var showBadge = false
+      /// An agent waits on the person (`Workspace.agentsNeedYou`): the ✋ in place of the unread dot.
+      var agentsNeedYou = false
       var isPrivate = false
       var incognitoIcon = false
       /// `Workspace.isGrayedOut`: Quick while it's empty (its icon without colour, at 45 %, 70 % shown or hovered).
@@ -441,6 +445,7 @@ final class TwinWorkspaceColumn: NSView {
         dropTarget = workspace.liveState.isTabDropTarget
         sidebarDragging = app.sidebar.isDragging
         showBadge = workspace.showBadge
+        agentsNeedYou = workspace.agentsNeedYou
         isPrivate = workspace.isPrivate
         incognitoIcon = workspace.icon == Workspace.incognitoIcon
         grayedOut = workspace.isGrayedOut
@@ -489,6 +494,9 @@ final class TwinWorkspaceColumn: NSView {
       dot.shadowOpacity = 1
       layer?.addSublayer(dot)
       dot.shadowOffset = TwinShadow.offset(down: 1, dx: -1, for: dot)
+      hand.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "hidden": NSNull()]
+      hand.isHidden = true
+      layer?.addSublayer(hand)
       addSubview(badge)
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
@@ -541,8 +549,20 @@ final class TwinWorkspaceColumn: NSView {
       iconBox.opacity = isPlaceholder ? 0 : 1
       badge.alphaValue = isPlaceholder ? 0 : 1
       // The unread dot, 2 pt out of the top-right corner (8 pt, the accent, a soft shadow).
-      dot.isHidden = !(shown.showBadge && !selected) || isPlaceholder
+      dot.isHidden = !(shown.showBadge && !selected) || isPlaceholder || shown.agentsNeedYou
       dot.frame = CGRect(x: bounds.maxX - 8 + 2, y: -2, width: 8, height: 8)
+      // An agent waits on the person, drawn apart from the gray: full strength on a grayed tile too; the hand in the
+      // accent ringed in the bar's colour, 4 pt out of the top-right corner (`.padding([.top,
+      // .trailing], -4)`).
+      hand.isHidden = true
+      if shown.agentsNeedYou, !isPlaceholder,
+         let badge = TwinAgentsNeedYouBadge.image(accent: shown.accent, ring: shown.background, appearance: appearance,
+                                                  scale: window?.backingScaleFactor ?? 2) {
+        hand.isHidden = false
+        hand.contents = badge.image
+        hand.contentsScale = window?.backingScaleFactor ?? 2
+        hand.frame = CGRect(x: bounds.maxX + 4 - (badge.size.width - 3) - 1.5, y: -4 - 1.5, width: badge.size.width, height: badge.size.height)
+      }
       dot.backgroundColor = shown.accent.cgColor(in: appearance)
       dot.shadowColor = NSColor.secondaryLabelColor.opacity(0.5).cgColor(in: appearance)
       // The icon (SidebarIconView: 18 pt medium, in a 24 pt box, glyphs at their

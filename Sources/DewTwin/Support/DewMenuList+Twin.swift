@@ -157,8 +157,9 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    // `popoverFill(palette.background)`: Dew's own surface.
-    layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
+    // Filled solid with the theme's background (the list was see-through over a card's words; main
+    // d232ae139).
+    layer?.backgroundColor = app.palette.background.withAlphaComponent(1).cgColor(in: appearance)
     var y: CGFloat = 6
     let w = bounds.width - 12
     for (index, view) in views.enumerated() {

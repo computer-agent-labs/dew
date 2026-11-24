@@ -162,6 +162,9 @@ final class TwinWorkspaceRowTitle: NSView {
     /// The icon's picture once it has loaded.
     var loaded: NSImage?
     var editing: WorkspaceLiveState.EditingAttribute?
+    /// The Agents workspace: Dew's own, its name, icon and profile not the person's to change (`editWorkspace` refuses
+    /// them), so its settings never show.
+    var isAgents = false
     /// Another visible workspace has something unread (its tile's dot is hidden in the closed row).
     var othersUnread = false
     var bubbleRaised = false
@@ -209,6 +212,7 @@ final class TwinWorkspaceRowTitle: NSView {
     shown.icon = ws.workspaceIcon
     shown.loaded = TwinWorkspaceIcon.loadedImage(ws.workspaceIcon)
     shown.editing = ws.liveState.editingAttribute
+    shown.isAgents = ws.isAgents
     shown.othersUnread = app.library.visibleWorkspaces.contains { $0 !== ws && $0.showBadge }
     if let extensions = app.extensions {
       shown.extraIconWidth = extensions.titleExtraIconWidth(in: ws.id)
@@ -221,8 +225,9 @@ final class TwinWorkspaceRowTitle: NSView {
   }
 
   private var editing: WorkspaceLiveState.EditingAttribute? { shown.editing }
-  /// The ⋯ shows while the title is hovered or its settings are open, and while the tour's card names it.
-  private var settingsShown: Bool { hovering || editing != nil || shown.tourPointsAtSettings }
+  /// The ⋯ shows while the title is hovered or its settings are open, and while the tour's card names it; never on
+  /// Agents.
+  private var settingsShown: Bool { (hovering || editing != nil || shown.tourPointsAtSettings) && !shown.isAgents }
 
   /// Outside layout, after each change (`.onChange(of: workspace.id)` and the popover's binding): another workspace in the
   /// column ends the old one's editing and brings its extensions; the settings popover opens or closes with the
@@ -534,7 +539,7 @@ final class TwinWorkspaceRowTitle: NSView {
   /// The ⋯ shows only on hover: VoiceOver and the keyboard reach the settings from here too.
   override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
     [NSAccessibilityCustomAction(name: "Workspace settings") { [weak self] in
-      self?.app.currentWorkspace?.liveState.editingAttribute = .settings
+      if let ws = self?.app.currentWorkspace, !ws.isAgents { ws.liveState.editingAttribute = .settings }
       return true
     }]
   }

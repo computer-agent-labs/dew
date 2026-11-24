@@ -135,6 +135,8 @@ final class TwinTabRow: NSView {
   private var lastPill: CGRect?
   /// The title struck through: ✓ hovered, the parent's ✓ hovered, or Clean up hovered.
   private let strike = TwinStrikethrough()
+  /// A thread's chat in Agents: its ✋ or unread dot at the title's end (`AgentThreadMark`), made the first time it shows.
+  private var threadMark: (any ThreadRowMark)?
   // MARK: The press (`pressed`, `press(_:)`)
   private var pressed = false
   private var pressStart = Date.distantPast
@@ -1097,6 +1099,13 @@ final class TwinTabRow: NSView {
     /// the rows in view follow it). Nothing drawn changes with it; the row's layout counts it
     /// (`TabRowView.pillStylesDrawn`), and the row is a keyboard stop by `FullKeyboardAccess` itself.
     var pillPressTracking = false
+    /// A thread's chat in Agents (`dew://agent-thread/<id>`): its agent's name ("Dew Agent · " drawn quiet before its words),
+    /// nil for any other page; "Chat" on its folder's card (the folder's row has the name and the marks); an archived
+    /// thread's row quieter.
+    var threadAgentName: String?
+    var isThread = false
+    var threadOnCard = false
+    var archivedThread = false
 
     /// `tabColor(opaqueAccent: false)` / `(opaqueAccent: true)`: Incognito's pill is neutral white (Ink glass), the
     /// sub-page indicator keeps the accent; hovered, two thirds of the tint (Incognito's stays grey).
@@ -1247,6 +1256,15 @@ final class TwinTabRow: NSView {
         : LockedSection.isClearTarget(tab) && hoveringCleanUp()
       // The page's own flag, never a set every row reads: only this row redraws as it starts and ends.
       dewAgentShimmer = tab.liveState.dewAgentNameShimmer
+      if tab.dewPage == .agentThread {
+        isThread = true
+        let thread = app.library.agentThread(tab: tab.id)
+        threadAgentName = thread?.agentName
+        threadOnCard = thread?.folderID.flatMap { id in tab.workspace?.folder(withID: id) } != nil
+        archivedThread = thread?.archivedAt != nil
+        // An agent thread's icon carries its own state (`AgentThreadIcon`: gray at rest, the accent working or waiting).
+        faviconActive = true
+      }
       pillPressTracking = TabRowView.pillPressTracking || (common?.keyboardNavigation ?? FullKeyboardAccess.shared.isOn)
     }
   }
@@ -1669,6 +1687,26 @@ final class TwinTabRow: NSView {
     // today's `Text` does (the titles had been 2 px right of today's).
     title.frame = CGRect(x: textX - 2, y: pillRect.midY - textHeight / 2,
                          width: max(0, pillRect.maxX - Metrics.tabPadding - lockWidth - 7 - textX + 2), height: textHeight)
+    // An archived thread's row quieter than a live one's: you can tell where it lives.
+    let threadDim: CGFloat = shown.archivedThread ? 0.6 : 1
+    if title.alphaValue != threadDim { title.alphaValue = threadDim }
+    // A thread's chat in Agents: ✋ or its unread dot (2026-11-17) on the row's trailing edge, where the title's room
+    // ends (`AgentThreadMark.trailingInset`: the pill's 5 pt and the title's 7 pt); on its folder's card the folder's row
+    // has them, not the chat's too. Made the first time a thread's row shows.
+    let showsMark = shown.isThread && !shown.threadOnCard && !shown.renaming && !dragged
+    if showsMark, threadMark == nil, let mark = AppExtras.sidebar?.threadMark(app: app) {
+      addSubview(mark)
+      threadMark = mark
+    }
+    threadMark?.isHidden = !showsMark
+    if showsMark, let mark = threadMark {
+      mark.show(tabID: tab.id, folderID: nil)
+      let width = mark.markWidth
+      mark.frame = CGRect(x: title.frame.maxX - width, y: pillRect.minY, width: width, height: pillRect.height)
+      // The HStack's Spacer and its spacing before the mark.
+      if width > 0 { title.frame.size.width = max(0, title.frame.width - width - 8) }
+    }
+    if favicon.lit != (shown.isThread && shown.highlighted) { favicon.lit = shown.isThread && shown.highlighted }
     TwinLaunchTally.end("tabRow.text", textTally)
     // Renaming: Save / Cancel at the end (`SaveFromTextFieldButton`), the field up to it.
     var renameWidth = max(0, pillRect.maxX - Metrics.tabPadding - textX)
@@ -2356,13 +2394,23 @@ final class TwinTabRow: NSView {
   private func setTitle(_ text: String, italic: Bool, loaded: Bool) {
     // Today's `TabRowTitle` body, worked out (`UISidebarRowUpdateTests`).
     SidebarRowRenderCounters.note(.title, tab.id)
-    let now = TitleLook(text: text, italic: italic, loaded: loaded)
+    let now = TitleLook(text: text, italic: italic, loaded: loaded, isThread: shown.isThread, agentName: shown.threadAgentName,
+                        onCard: shown.threadOnCard)
     guard now != titleLook else { return }
     if now.italic != titleLook?.italic {
       title.font = italic ? NSFontManager.shared.convert(.systemFont(ofSize: 13), toHaveTrait: .italicFontMask) : .systemFont(ofSize: 13)
     }
-    if now.text != titleLook?.text { title.stringValue = text }
-    if now.loaded != titleLook?.loaded { title.textColor = loaded ? .labelColor : .secondaryLabelColor }
+    let color: NSColor = loaded ? .labelColor : .secondaryLabelColor
+    if now.isThread {
+      // A thread's chat in Agents: "Dew Agent · " quiet before its words; on its folder's card, "Chat".
+      let font = title.font ?? .systemFont(ofSize: 13)
+      title.attributedStringValue = now.onCard
+        ? NSAttributedString(string: "Chat", attributes: [.font: font, .foregroundColor: color])
+        : TwinAgentThreadTitle.attributed(text, agentName: now.agentName, font: font, color: color)
+    } else {
+      if now.text != titleLook?.text || titleLook?.isThread == true { title.stringValue = text }
+      if now.loaded != titleLook?.loaded || titleLook?.isThread == true { title.textColor = color }
+    }
     titleLook = now
   }
 
@@ -2370,6 +2418,9 @@ final class TwinTabRow: NSView {
     var text: String
     var italic: Bool
     var loaded: Bool
+    var isThread = false
+    var agentName: String?
+    var onCard = false
   }
 
   private var titleLook: TitleLook?

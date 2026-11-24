@@ -64,6 +64,8 @@ final class TwinFolderRow: NSView {
   private var hoveringDone = false
   private let strike = TwinStrikethrough()
   private var shownName: String?
+  /// A thread's folder in Agents: its ✋ or unread dot (`AgentThreadMark`), made the first time it shows.
+  private var threadMark: (any ThreadRowMark)?
 
   init(app: AppState, folder: PageFolder) {
     let launchTally = TwinLaunchTally.begin()
@@ -139,8 +141,17 @@ final class TwinFolderRow: NSView {
     return (super.accessibilityChildren() ?? []).filter { child in !label.contains { TwinAccessibility.stands(child, for: $0) } }
   }
   override func accessibilityPerformPress() -> Bool {
-    app.actions.toggleCollapse(folder)
+    click()
     return true
+  }
+
+  /// The row's click: a thread's folder in Agents opens its chat; any other opens or closes.
+  private func click() {
+    if app.actions.openHubFolder(folder) {
+      app.refreshDisplayedTabs()
+    } else {
+      app.actions.toggleCollapse(folder)
+    }
   }
   /// VoiceOver's "show menu": its context menu (today's `.contextMenu` on the row).
   override func accessibilityPerformShowMenu() -> Bool { TwinAccessibility.showContextMenu(of: self) }
@@ -261,6 +272,10 @@ final class TwinFolderRow: NSView {
     var renaming = false
     var peekShown = false
     var pickerShown = false
+    /// A thread's folder in Agents (`AgentThread.folderID`): its row opens the thread's chat, its caret alone opens and
+    /// closes it, its name has the agent's "Dew Agent · " quiet, and its marks are at its end.
+    var isThreadFolder = false
+    var threadAgentName: String?
 
     init() {}
 
@@ -281,6 +296,10 @@ final class TwinFolderRow: NSView {
       renaming = app.sidebar.renamingFolderItemID == folder.id
       peekShown = FolderPeek.isShown(folder.id, app: app)
       pickerShown = app.sidebar.iconPickerItemID == folder.id
+      if folder.workspace?.isAgents == true, let thread = app.library.agentThread(folder: folder.id) {
+        isThreadFolder = true
+        threadAgentName = thread.agentName
+      }
     }
   }
 
@@ -387,11 +406,30 @@ final class TwinFolderRow: NSView {
     let textX = iconColumn.maxX + Metrics.tabPadding
     let available = max(0, pill.maxX - Metrics.tabPadding - textX - (showsActions ? actionsWidth : 0))
     updateRename(renaming, x: textX, width: pill.maxX - Metrics.tabPadding - textX, midY: pill.midY)
-    if shown.name != shownName {
-      shownName = shown.name
-      title.attributedStringValue = NSAttributedString(string: shown.name, attributes: [
-        .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.labelColor,
-      ])
+    let nameLook = "\(shown.name)|\(shown.threadAgentName ?? "")"
+    if nameLook != shownName {
+      shownName = nameLook
+      // A thread's folder in Agents: "Dew Agent · " quiet before its words.
+      title.attributedStringValue = TwinAgentThreadTitle.attributed(shown.name, agentName: shown.threadAgentName,
+                                                                    font: .systemFont(ofSize: 13, weight: .semibold), color: .labelColor)
+    }
+    // A thread's folder: its ✋ or unread dot on the row's trailing edge, where a page row's ends
+    // (12 pt in from the fill), left of the ⋯ and ✓ while they show; made the first time it shows.
+    let showsMark = shown.isThreadFolder && !renaming && !shown.dragged
+    if showsMark, threadMark == nil, let mark = AppExtras.sidebar?.threadMark(app: app) {
+      addSubview(mark)
+      threadMark = mark
+    }
+    threadMark?.isHidden = !showsMark
+    var markRoom: CGFloat = 0
+    if showsMark, let mark = threadMark {
+      mark.show(tabID: nil, folderID: folder.id)
+      let width = mark.markWidth
+      let right = showsActions ? pill.maxX - Metrics.tabPadding - actionsWidth - Metrics.tabPadding
+                               : pill.maxX - 12
+      mark.frame = CGRect(x: right - width, y: pill.minY, width: width, height: pill.height)
+      // The Spacer between the name and the mark, with the row's 5 pt either side of it.
+      if width > 0 { markRoom = width + 2 * Metrics.tabPadding + (showsActions ? Metrics.tabPadding : 12 - Metrics.tabPadding) }
     }
     var countWidth: CGFloat = 0
     if shown.collapsed {
@@ -405,7 +443,7 @@ final class TwinFolderRow: NSView {
       count.isHidden = true
     }
     let ts = title.intrinsicContentSize
-    let titleWidth = min(ts.width, max(0, available - (countWidth > 0 ? countWidth - 4 + 5 : 0) + 4))
+    let titleWidth = min(ts.width, max(0, available - markRoom - (countWidth > 0 ? countWidth - 4 + 5 : 0) + 4))
     title.frame = CGRect(x: textX - 2, y: pill.midY - ts.height / 2, width: titleWidth, height: ts.height)
     if strike.bar.superlayer == nil { layer?.addSublayer(strike.bar) }
     title.wantsLayer = true
@@ -460,8 +498,14 @@ final class TwinFolderRow: NSView {
     defer { mouseDownPoint = nil }
     // Each click of a double-click too, as today's Button fires on both: a double-click leaves it open or closed as it
     // was (and renames it). Toggled once, a folder renamed open was left closed over its pages.
-    guard mouseDownPoint != nil, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-    app.actions.toggleCollapse(folder)
+    guard let down = mouseDownPoint, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    // In Agents the row opens the thread's chat: the caret alone opens and closes the folder (elsewhere the row's click
+    // does, the caret's click with it).
+    if shown.isThreadFolder, caret.frame.contains(down) {
+      app.actions.toggleCollapse(folder)
+    } else {
+      click()
+    }
     // The rename starts as the second click is let go, after its toggle (today's `TapGesture(count: 2).onEnded`). Started
     // on the second press, the name hid and the field came in under the pointer before that press's release, which then
     // missed the row: the double-click toggled it once.

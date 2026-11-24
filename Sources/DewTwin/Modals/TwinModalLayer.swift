@@ -446,7 +446,7 @@ final class TwinModalLayer: NSView {
       return
     }
     // `glassPanelShadow`: around the panel's glass, 1 pt in (its rim inset), outside it only.
-    if content.frame.width <= 0 || content.frame.height <= 0 {
+    if content.frame.width <= 0 || content.frame.height <= 0 || (content as? TwinG3Modal)?.drawsOwnShadow == true {
       // Nothing drawn (an empty prompt): no shadow round nothing (today's shadow follows its content's shape).
       panelShadow.isHidden = true
     } else if LiquidGlass.isAvailable {

@@ -212,6 +212,9 @@ final class TwinPageCard: NSView {
     var hasTrouble = false
     var titleBar: NSColor?
     weak var extensions: ExtensionsSystem?
+    /// The hub's middle: a setup started there over a chat with words draws its own chat here for now
+    /// (`ShellExtras.hubLiveChat`), that chat's page kept as it was.
+    var hubLiveChat: UUID?
     var away: Bool { miniWindow || fullscreenWindow }
   }
 
@@ -419,6 +422,7 @@ final class TwinPageCard: NSView {
     p.incognito = app.palette.incognito
     p.titleBar = app.palette.titleBar
     p.extensions = app.commandSystem?.extensions
+    if pane == .main, liveTab === app.displayedPrimaryTab { p.hubLiveChat = AppExtras.shell?.hubLiveChat(app) }
     guard let tab = liveTab else { return p }
     p.isNativePage = tab.isNativePage
     p.dewPage = tab.dewPage
@@ -840,17 +844,28 @@ final class TwinPageCard: NSView {
     let app = self.app
     var made: (() -> any TwinDewPageView)?
     let raccoon = self.page.raccoon, tab = self.page.tab
-    if page == .findTheRaccoon, let raccoon, let tab, tab.id == raccoon.tab {
+    // The Agents hub's pages: an agent thread's chat, Agents at work, `dew://agents`, and a setup's live chat in the hub's
+    // middle (`ShellExtras.agentPage`); nil for every other page.
+    let agent = AppExtras.shell?.agentPage(app: app, tab: tab, page: page, liveChat: self.page.hubLiveChat)
+    if self.page.hubLiveChat != nil, let agent {
+      // A setup started in the hub over a chat with words: its own chat here, whatever the page under it is (Agents at
+      // work too).
+      made = agent.make
+    } else if page == .findTheRaccoon, let raccoon, let tab, tab.id == raccoon.tab {
       // Find the Raccoon: the whole page area under the top bar, on the game's own night sky (no New Page backdrop).
       made = { TwinRaccoonGamePage(app: app, tab: tab) }
     } else if page == .unpackedExtensions, let extensions = self.page.extensions {
       made = { TwinUnpackedExtensionsPage(app: app, system: extensions) }
     } else if page == .acknowledgements {
       made = { TwinAcknowledgementsPage(app: app) }
+    } else if let agent {
+      made = agent.make
     }
     // A game of its own for each page, and for a page turned private: never another's web view, names or best score.
     let otherGame = (dewPageView as? TwinRaccoonGamePage).map { $0.identity != raccoon } ?? false
-    if dewPageShown != page || made == nil || otherGame {
+    // Another agent page (another thread, a setup's live chat come or gone, the wall or a redirect): its own view.
+    let otherAgent = dewPageView != nil && dewPageAgentID != agent?.identity
+    if dewPageShown != page || made == nil || otherGame || otherAgent {
       dewPageView?.removeFromSuperview()
       dewPageView = nil
       dewPageShown = nil
@@ -862,6 +877,7 @@ final class TwinPageCard: NSView {
       addSubview(view, positioned: .below, relativeTo: cover)
       dewPageView = view
       dewPageShown = page
+      dewPageAgentID = agent?.identity
       return view
     }()
     view.frame = CGRect(origin: .zero, size: bounds.size)

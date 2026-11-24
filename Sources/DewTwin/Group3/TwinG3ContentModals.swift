@@ -31,116 +31,25 @@ enum Group3Prompts {
     case .passkey(let request):
       return TwinPasskeyModal(app: app, request: request, onDismiss: dismiss)
     case .agentPermission(let question):
-      return TwinAgentPermissionModal(app: app, question: question) { answer, everySite in
+      // `AgentPermissionModalView` on `AgentDialogCard`: each question starts on this site, this session (`.id(question.id)`:
+      // a new card per question).
+      return TwinAgentDialogs.permission(app: app, question: question) { answer, everySite in
         delegate()?.agentPermissions?.answer(question, answer, everySite: everySite)
       }
     case .agentSwitch(let question):
       // `AgentSwitchModalView`: no button answers Return (it comes up on its own, maybe while typing); Esc is Not now.
-      return TwinPromptCard(app: app, title: AgentSwitchQuestion.title(question.agent), icon: "terminal",
-                            text: TwinAgentText.switchText,
-                            buttons: [TwinPromptCard.Button(title: "Allow", role: .mainAction, shortcutEnabled: false) {
-                                        delegate()?.agentPermissions?.answer(question, allow: true)
-                                      },
-                                      TwinPromptCard.Button(title: "Not now", role: .cancelAction) {
-                                        delegate()?.agentPermissions?.answer(question, allow: false)
-                                      }],
-                            identifier: "modal.agentSwitch")
+      return TwinAgentDialogs.turnOn(app: app, question: question) { allow in
+        delegate()?.agentPermissions?.answer(question, allow: allow)
+      }
     case .agentFiles(let question):
       // `AgentFileModalView`.
-      return TwinPromptCard(app: app, title: question.title, icon: "doc.fill", text: TwinAgentText.filesText(question),
-                            buttons: [TwinPromptCard.Button(title: "Allow", role: .mainAction, shortcutEnabled: false) {
-                                        delegate()?.agentPermissions?.answer(question, allow: true)
-                                      },
-                                      TwinPromptCard.Button(title: "Don't allow", role: .cancelAction) {
-                                        delegate()?.agentPermissions?.answer(question, allow: false)
-                                      }],
-                            identifier: "modal.agentFiles")
+      return TwinAgentDialogs.files(app: app, question: question) { allow in
+        delegate()?.agentPermissions?.answer(question, allow: allow)
+      }
     default:
       return nil
     }
   }
-}
-
-/// The agents' questions' copy (AgentSwitchModalView.swift's, AgentFileModalView.swift's and AgentPermissionModalView.swift's
-/// static members, which `dew` and the specs read too).
-@MainActor
-enum TwinAgentText {
-  static let switchText = "This turns on AI agents in Dew. Each site still asks first."
-
-  /// The most files named; the rest are counted.
-  static let filesShown = 4
-
-  /// "report.pdf in ~/Documents" a line, then "and 3 more", then what Allow covers.
-  static func filesText(_ question: AgentFileQuestion) -> String {
-    var lines = question.files.prefix(filesShown).map { path -> String in
-      let name = (path as NSString).lastPathComponent
-      let folder = ((path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath
-      return folder.isEmpty ? name : "\(name) in \(folder)"
-    }
-    if question.files.count > filesShown { lines.append("and \(question.files.count - filesShown) more") }
-    return lines.joined(separator: "\n") + "\n\nAllow covers this time only."
-  }
-
-  static func title(_ question: AgentQuestion, everySite: Bool = false) -> String {
-    "\(question.agent.name) wants to \(everySite && question.allowsEverySite ? "control every site" : question.wants)"
-  }
-
-  /// What "this session" is for this caller (`AgentIdentity.SessionKind`).
-  static func sessionText(_ agent: AgentIdentity) -> String {
-    // What `signerText` says first: until it's reopened it can only be allowed once.
-    if agent.isUpdatedApp { return "Until then Dew can only allow it once." }
-    if agent.sessionIsShortcutRun && agent.sessionKind != .none { return "A session lasts for this run of the shortcut." }
-    switch (agent.sessionKind, agent.kind) {
-    case (.own, _): return "A session lasts until \(agent.name) quits."
-    case (.started, .app): return "A session lasts until that \(agent.name) window or tab closes."
-    case (.started, _): return "A session lasts until the \(agent.name) tab or connection that asked closes."
-    case (.none, _): return "Dew can't tell this program apart from others, so it can only allow it once."
-    }
-  }
-
-  /// For an app that isn't signed, or only ad hoc, whose name is only what its Info.plist says: that it isn't signed.
-  /// For an updated app: why it's allowed only once, and where it is. Nil for a developer's app, macOS's own and agents.
-  static func signerText(_ agent: AgentIdentity) -> String? {
-    if agent.isUpdatedApp, let place = agent.place {
-      return "\(agent.name) was updated since it opened, so Dew can't check who made it: \(place). Reopen it to allow it for longer."
-    }
-    return agent.isUnsignedApp ? "Not signed." : nil
-  }
-
-  /// The card's text: what `signerText` says first, on a line of its own, then what the answer allows.
-  static func text(_ question: AgentQuestion, everySite: Bool = false) -> String {
-    let allows = allowsText(question, everySite: everySite)
-    guard let signer = signerText(question.agent) else { return allows }
-    // The card's text is markdown (`TwinPromptCard.markdown`): a path's `_` or `*` is shown as typed.
-    let plain = signer.reduce(into: "") { text, character in
-      if "\\`*_[]<>#~".contains(character) { text.append("\\") }
-      text.append(character)
-    }
-    return plain + "\n\n" + allows
-  }
-
-  static func allowsText(_ question: AgentQuestion, everySite: Bool) -> String {
-    if question.kind == .workspace {
-      return "It could open **any site** in this workspace, signed in as you, and read and change those pages. "
-        + "Your other workspaces stay out of its reach. " + sessionText(question.agent)
-    }
-    if question.kind == .tools {
-      let unknown = question.site == AgentSite.unloadedPage
-      return "\(unknown ? "The page" : question.site) describes its tools and runs them itself, as you. "
-        + (unknown ? "Dew can't tell which site it's from, so it can only allow it once." : sessionText(question.agent))
-    }
-    if question.site == AgentSite.unloadedPage {
-      return "It could read the page and click, type and run scripts in it, as you. Dew can't tell which site it's from, so it can only allow it once."
-    }
-    if everySite && question.allowsEverySite {
-      return "It could read and control **every site** you're signed in to, your mail and bank included: click, type and run scripts in them, as you. "
-        + sessionText(question.agent)
-    }
-    return "It could read your \(question.site) pages and click, type and run scripts in them, as you. " + sessionText(question.agent)
-  }
-
-  /// "Only github.com" for the site itself.
-  static func onlyLabel(_ site: String) -> String { site == "files" ? "Only files" : "Only \(site)" }
 }
 
 // MARK: - Sign-in pages
@@ -307,170 +216,6 @@ enum TwinFileAccessModal {
     }
     // `ContentModalCard { EmptyView() }`: an empty content adds no room (SwiftUI's stack skips it).
     return TwinPromptCard(app: app, title: title, icon: icon, text: text, buttons: buttons, identifier: "modal.fileAccess")
-  }
-}
-
-// MARK: - Agents
-
-/// `AgentPermissionModalView`: "Claude Code wants to control github.com" with what an allow covers (only this site, or
-/// every site), and its answers. No button answers Return; Esc is Don't allow. Choosing "Every site" changes the title,
-/// the text and the answers, at once (no animation, as today).
-@MainActor
-final class TwinAgentPermissionModal: TwinG3Modal {
-  private var host: TwinG3CardHost!
-  private var everySite = false
-
-  init(app: AppState, question: AgentQuestion, answer: @escaping (AgentAnswer, Bool) -> Void) {
-    super.init(frame: .zero)
-    var chooser: TwinAgentScopeChooser?
-    if question.allowsEverySite {
-      chooser = TwinAgentScopeChooser(app: app, only: TwinAgentText.onlyLabel(question.site)) { [weak self] every in
-        guard let self, self.everySite != every else { return }
-        self.everySite = every
-        self.host.rebuild()
-      }
-    }
-    host = TwinG3CardHost(app: app, identifier: "modal.agentPermission", content: chooser) { [weak self] in
-      let everySite = self?.everySite ?? false
-      return TwinG3CardHost.Spec(title: TwinAgentText.title(question, everySite: everySite), icon: .symbol("terminal"),
-                                 text: TwinAgentText.text(question, everySite: everySite),
-                                 buttons: Self.buttons(question, everySite: everySite, answer: answer))
-    }
-    addSubview(host)
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  static func buttons(_ question: AgentQuestion, everySite: Bool, answer: @escaping (AgentAnswer, Bool) -> Void) -> [TwinPromptCard.Button] {
-    let deny = TwinPromptCard.Button(title: "Don't allow", role: .cancelAction) { answer(.deny, false) }
-    let once = TwinPromptCard.Button(title: "Allow once", role: .secondaryAction) { answer(.once, false) }
-    // Nothing lasting to tie an answer to: once, or not.
-    guard question.allowsLastingAnswers else {
-      return [TwinPromptCard.Button(title: "Allow once", role: .mainAction, shortcutEnabled: false) { answer(.once, false) }, deny]
-    }
-    // A workspace's endpoint lasts as long as the agent runs: no answer for one command.
-    if question.kind == .workspace {
-      return [TwinPromptCard.Button(title: "Allow for this session", role: .mainAction, shortcutEnabled: false) { answer(.session, false) },
-              TwinPromptCard.Button(title: "Always allow", role: .secondaryAction) { answer(.always, false) }, deny]
-    }
-    return [TwinPromptCard.Button(title: "Allow for this session", role: .mainAction, shortcutEnabled: false) { answer(.session, everySite) },
-            TwinPromptCard.Button(title: "Always allow", role: .secondaryAction) { answer(.always, everySite) }]
-      + (everySite ? [] : [once]) + [deny]
-  }
-
-  override var fittingSize: NSSize { host.fittingSize }
-
-  override func layout() {
-    super.layout()
-    host.frame = bounds
-  }
-}
-
-/// `AgentScopeChooser`: only this site, or every site, side by side 2 pt apart in a 2 pt well (r8, primary at 6 %); the
-/// chosen one filled with the accent (r6), its callout title semibold and white; the other's regular in primary.
-@MainActor
-final class TwinAgentScopeChooser: NSView {
-  private let app: AppState
-  private let choose: (Bool) -> Void
-  private var everySite = false
-  private let options: [Option]
-
-  init(app: AppState, only: String, choose: @escaping (Bool) -> Void) {
-    self.app = app
-    self.choose = choose
-    options = [Option(title: only, id: "site"), Option(title: "Every site", id: "everySite")]
-    super.init(frame: .zero)
-    wantsLayer = true
-    layer?.cornerRadius = 8
-    layer?.cornerCurve = .continuous
-    for (index, option) in options.enumerated() {
-      option.tap = { [weak self] in self?.pick(index == 1) }
-      addSubview(option)
-    }
-    setAccessibilityElement(true)
-    setAccessibilityRole(.group)
-    setAccessibilityLabel("Allow on")
-    update()
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override var isFlipped: Bool { true }
-
-  private func pick(_ every: Bool) {
-    everySite = every
-    update()
-    choose(every)
-  }
-
-  private func update() {
-    for (index, option) in options.enumerated() {
-      option.selected = (index == 1) == everySite
-      option.accent = app.palette.accent
-    }
-    needsLayout = true
-  }
-
-  override var fittingSize: NSSize { NSSize(width: TwinPromptCard.width - 40, height: 24 + 4) }
-
-  override func layout() {
-    super.layout()
-    layer?.backgroundColor = NSColor.labelColor.opacity(0.06).cgColor(in: effectiveAppearance)
-    let w = (bounds.width - 4 - 2) / 2
-    for (index, option) in options.enumerated() {
-      option.frame = CGRect(x: 2 + CGFloat(index) * (w + 2), y: 2, width: w, height: bounds.height - 4)
-      option.needsLayout = true
-    }
-  }
-
-  final class Option: NSView {
-    private let label = NSTextField(labelWithString: "")
-    var tap: (() -> Void)?
-    var selected = false { didSet { setAccessibilitySelected(selected); needsLayout = true } }
-    var accent: NSColor = .controlAccentColor
-
-    init(title: String, id: String) {
-      super.init(frame: .zero)
-      wantsLayer = true
-      layer?.cornerRadius = 6
-      layer?.cornerCurve = .continuous
-      label.stringValue = title
-      label.lineBreakMode = .byTruncatingMiddle
-      label.maximumNumberOfLines = 1
-      addSubview(label)
-      setAccessibilityElement(true)
-      setAccessibilityRole(.button)
-      setAccessibilityLabel(title)
-      setAccessibilityIdentifier("agentPermission.scope.\(id)")
-      E2EViewFramesTwin.tag(self, "agentPermission.scope.\(id)")
-      TwinPointer.button(self)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override var isFlipped: Bool { true }
-
-    override func layout() {
-      super.layout()
-      let appearance = effectiveAppearance
-      layer?.backgroundColor = selected ? accent.cgColor(in: appearance) : nil
-      label.font = .systemFont(ofSize: 12, weight: selected ? .semibold : .regular)
-      label.textColor = selected ? .white : .labelColor
-      let s = label.intrinsicContentSize
-      let w = min(s.width, bounds.width - 12 + 4)
-      label.frame = CGRect(x: ((bounds.width - w) / 2).rounded(), y: ((bounds.height - s.height) / 2).rounded(), width: w, height: s.height)
-    }
-
-    // Pointer action: none — a button
-    override func mouseDown(with event: NSEvent) {}
-    // Pointer action: none — a button
-    override func mouseUp(with event: NSEvent) {
-      if bounds.contains(convert(event.locationInWindow, from: nil)) { tap?() }
-    }
-    override func accessibilityPerformPress() -> Bool { tap?(); return true }
   }
 }
 
