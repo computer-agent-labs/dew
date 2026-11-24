@@ -109,10 +109,10 @@ final class HintPresenter {
   /// Snapshots only: the main window under the card, for the card's glass to show (`showsStandInDesktop`).
   private(set) var backdrop: NSImage?
 
-  /// Checks only (`HintChecks.enabled`: a debug build's automated run; a published build reads and keeps none of
-  /// these): more clear room round the card, so the panel overlaps a control it's beside; the room the shown card's
-  /// panel has; the presenter that last put a card up (weak: a test sees it go with its window); and what VoiceOver
-  /// was told, in order.
+  /// Checks only (`HintChecks.enabled`: an automated run with the test harness; a published build reads and keeps
+  /// none of these): more clear room round the card, so the panel overlaps a control it's beside; the room the shown
+  /// card's panel has; the presenter that last put a card up (weak: a test sees it go with its window); and what
+  /// VoiceOver was told, in order.
   static var extraRoom: CGFloat = 0
   private(set) static var shownRoom = HintRoom()
   private(set) static weak var lastShown: HintPresenter?

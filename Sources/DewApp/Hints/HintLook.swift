@@ -39,12 +39,24 @@ import Foundation
 //   -hintTourTitle <pt>   -hintPadding <pt>   -hintWidth <pt>   -hintGaps now|airy
 //   -hintRingWidth <pt>   -hintLineOpacity <0…1>   -hintRingFill on|off
 
-/// The cards' checks: the UI scenarios (a card put up with no Tips behind it) and the hooks they read (more room round
-/// a card, what the panel handed on, what VoiceOver was told). A debug build in an automated run only. In a published
-/// build none of it does anything, whatever the app is launched with: `--ui-scenario=hintcard` there puts no card up.
+/// The cards' checks: the UI scenarios (a card put up with no Tips behind it) and the hooks they and the Tips E2E read
+/// (more room round a card, what the panel handed on, what VoiceOver was told, the last card shown). The hooks: an
+/// automated run of a build with the test harness (`DEW_E2E`: Debug and ReleaseE2E, whose Tips E2E presses a card's
+/// buttons once `HintPresenter.lastShown` is in). A `--ui-scenario` run's: a debug build's only (`hintrealclick`
+/// posts real clicks). In a published build none of it does anything, whatever the app is launched with:
+/// `--ui-scenario=hintcard` there puts no card up.
 @MainActor
 enum HintChecks {
   static var enabled: Bool {
+    #if DEBUG || DEW_E2E
+    AppDelegate.isAutomatedRun
+    #else
+    false
+    #endif
+  }
+
+  /// The UI scenarios (`HintScenarios`, a `--ui-scenario` run).
+  static var scenarios: Bool {
     #if DEBUG
     AppDelegate.isAutomatedRun
     #else
