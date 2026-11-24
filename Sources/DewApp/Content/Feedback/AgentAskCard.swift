@@ -51,6 +51,9 @@ struct AgentAskCard: View {
   /// the title on one line, the question in the answer's size, the buttons at the trailing end, the corners and surface
   /// of the chat's field under it. Off: Dew's centred prompt (the page's banner).
   var inline = false
+  /// Drawn inside another of Dew Agent's cards (a job's row): carved in (`AgentInsetCardWell`), not a second raised glass
+  /// inside the first (glass doesn't work for a question dropping down on the job card's glass).
+  var inset = false
   let buttons: [ContentModalButton]
   @Environment(Palette.self) private var palette
 
@@ -288,7 +291,8 @@ struct AgentAskCard: View {
             Spacer(minLength: 8)
             Button(action: skip.action) {
               HStack(spacing: 6) {
-                Text(skip.title).foregroundStyle(.secondary).font(.system(size: 13))
+                // Readable on the card in light as in dark: grey on the glass read as off.
+                Text(skip.title).foregroundStyle(Color.primary.opacity(0.72)).font(.system(size: 13))
                 // Its key beside it, quieter.
                 AgentEscCap()
               }
@@ -332,7 +336,7 @@ struct AgentAskCard: View {
     .padding(14)
     // A switch row under it (a site card's "Let auto mode decide sites"), inside the same surface.
     .modifier(InlineFooter(footer: footer))
-    .background(AgentInlineCardSurface())
+    .background { if inset { AgentInsetCardWell() } else { AgentInlineCardSurface() } }
   }
 
   /// The card's one button is its way out (Skip), and options answer it.
@@ -374,6 +378,34 @@ extension AgentAskCard { typealias InlineCardSurface = AgentInlineCardSurface }
 /// suggestions, the "now" list and the setup's card.
 struct AgentInlineCardSurface: View {
   var body: some View { EmbossedCardBackground(cornerRadius: FolderMetrics.cardCornerRadius) }
+}
+
+/// A card inside another card's glass (a worker's question dropping down under a job's row): carved in like a folder's
+/// card (`FolderCardSlice`), never a second raised glass on the first. The folder card's fill, the same soft shadow
+/// just inside its top and left edges, and the same thin light just inside its bottom edge (keep in step with
+/// `FolderCardSlice`); the page rows' corners, as it sits inside the job card's inset rather than on the frame.
+struct AgentInsetCardWell: View {
+  @Environment(Palette.self) private var palette
+  @Environment(\.colorScheme) private var colorScheme
+
+  static let cornerRadius: CGFloat = Metrics.tabRowCornerRadius
+
+  var body: some View {
+    let dark = colorScheme == .dark
+    let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+    shape
+      .fill(palette.frameHighlight.opacity(0.6))
+      .overlay {
+        shape.stroke(Color.black.opacity(dark ? 0.55 : 0.13), lineWidth: 3)
+          .blur(radius: 1.6)
+          .offset(x: 0.6, y: 1.1)
+          .mask(shape)
+        shape.strokeBorder(LinearGradient(colors: [.white.opacity(0), .white.opacity(dark ? 0.09 : 0.6)],
+                                          startPoint: .center, endPoint: .bottom), lineWidth: 0.75)
+          .mask(shape)
+      }
+      .allowsHitTesting(false)
+  }
 }
 
 /// `AgentAskCard.footer` under an inline card's content, in its surface.
