@@ -33,7 +33,9 @@ final class TwinSyncBrowserModalView: NSView {
   /// The height today's modal layer offers the panel (the window under its top), set by the modal layer before it asks
   /// for `fittingSize`; nil: as much as it likes.
   var offeredHeight: CGFloat? {
-    didSet { content.offeredHeight = offeredHeight.map { $0 - 40 } }
+    // `.padding(.bottom, 24)` outside the panel (main's 58797ebce): in a short window the card stops 24 pt above the
+    // window's bottom, the browser grid giving way (`TwinImportChooser`).
+    didSet { content.offeredHeight = offeredHeight.map { $0 - 40 - 24 } }
   }
   /// The theme's colours (the port rule: read by `paletteObservation`, not in `layout()`).
   private var colors: TwinPaletteColors
@@ -70,6 +72,7 @@ final class TwinSyncBrowserModalView: NSView {
     outline.zPosition = 5
     layer?.addSublayer(outline)
     setAccessibilityIdentifier("import.modal")
+    E2EViewFramesTwin.tag(self, "import.sheet")
     paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
       self?.colors = colors
       self?.needsLayout = true
@@ -288,7 +291,9 @@ class TwinImportStage: NSView, TwinListRow {
 
 /// "Choose a browser to import from:" (16 pt medium, secondary, centred in a row of up to 35 pt; "Maybe later" at the
 /// right in the setup), 20 pt over the grid: three columns at least 150 pt wide (8 pt apart, rows 10 pt apart, top-aligned, 1 pt in), a tile per
-/// browser found on this Mac (else every one) and SigmaOS's data when there is some.
+/// browser found on this Mac (else every one) and SigmaOS's data when there is some (its installed app's icon, else
+/// Dew's copy: `legacySigmaOSIcon`). The grid scrolls under the title past 330 pt (two rows and most of a third, as the
+/// report's lists; main's 58797ebce): in a short window it gives way first, down to one row (125 pt), the title staying.
 @MainActor
 final class TwinImportChooser: TwinImportStage {
   private let app: AppState
@@ -298,6 +303,9 @@ final class TwinImportChooser: TwinImportStage {
   private let skip: TwinSimpleButton?
   private var tiles: [TwinPrefGridTile] = []
   private var builtKey = ""
+  /// The grid's `ScrollView` and the tiles' flipped document.
+  private let scroll = NSScrollView()
+  private let grid = TwinFlippedView()
 
   init(app: AppState, importer: ImportSystem, flow: ImportFlow, onSkip: (() -> Void)?) {
     self.app = app
@@ -310,6 +318,14 @@ final class TwinImportChooser: TwinImportStage {
     header.textColor = .secondaryLabelColor
     addSubview(header)
     if let skip { addSubview(skip) }
+    scroll.drawsBackground = false
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.documentView = grid
+    addSubview(scroll)
+    E2EViewFramesTwin.tag(header, "import.title")
+    E2EViewFramesTwin.tag(scroll, "import.grid")
+    E2EViewFramesTwin.tag(grid, "import.grid.tiles")
     update()
   }
 
@@ -344,10 +360,13 @@ final class TwinImportChooser: TwinImportStage {
       }
     }
     if legacy {
-      tiles.append(TwinPrefGridTile(app: app, icon: .symbol("sum"), title: "SigmaOS", text: nil, textLines: 2, selected: false,
+      tiles.append(TwinPrefGridTile(app: app, icon: importer.legacySigmaOSIcon(), title: "SigmaOS", text: nil, textLines: 2, selected: false,
                                     cache: importer.commands.imageCache) { [weak self] in self?.importer.importLegacy() })
     }
-    for tile in tiles { addSubview(tile) }
+    for (tile, id) in zip(tiles, options.map { "import.tile.\($0.browser.rawValue)" } + ["import.tile.sigmaos"]) {
+      E2EViewFramesTwin.tag(tile, id)
+      grid.addSubview(tile)
+    }
     needsLayout = true
   }
 
@@ -363,9 +382,30 @@ final class TwinImportChooser: TwinImportStage {
   private func headerHeight(width: CGFloat) -> CGFloat {
     guard let offered = offeredHeight else { return 35 }
     let line = TwinTextLine.height(header.font ?? .systemFont(ofSize: 16, weight: .medium))
+    // The grid gives way first (`layoutPriority(-1)`), down to its least; then the title's row.
+    return min(35, max(line, offered - 20 - gridRange.min))
+  }
+
+  /// The grid's tiles' height with every row showing, by today's count (tiles of 123 and 10 between, 1 above and below).
+  private var gridHeight: CGFloat {
+    let rows = (tiles.count + 2) / 3
+    return CGFloat(rows) * 133 - 10 + 2
+  }
+
+  /// `.frame(minHeight: min(gridHeight, 125), maxHeight: min(gridHeight, 330))`.
+  private var gridRange: (min: CGFloat, max: CGFloat) { (min(gridHeight, 125), min(gridHeight, 330)) }
+
+  /// The grid's height: as much of its range as the offered height leaves under the title.
+  private func viewportHeight(width: CGFloat) -> CGFloat {
+    let range = gridRange
+    guard let offered = offeredHeight else { return range.max }
+    return min(range.max, max(range.min, offered - headerHeight(width: width) - 20))
+  }
+
+  /// The tiles' own height, all rows.
+  private func contentHeight(_ width: CGFloat) -> CGFloat {
     let rows = rowHeights(width)
-    let grid = rows.reduce(0, +) + CGFloat(max(rows.count - 1, 0)) * 10 + 2
-    return min(35, max(line, offered - 20 - grid))
+    return rows.reduce(0, +) + CGFloat(max(rows.count - 1, 0)) * 10 + 2
   }
 
   private func columnWidth(_ width: CGFloat) -> CGFloat { max(150, (width - 2 - 16) / 3) }
@@ -378,9 +418,7 @@ final class TwinImportChooser: TwinImportStage {
   }
 
   override func height(width: CGFloat) -> CGFloat {
-    let rows = rowHeights(width)
-    let grid = rows.reduce(0, +) + CGFloat(max(rows.count - 1, 0)) * 10 + 2
-    return headerHeight(width: width) + 20 + grid
+    headerHeight(width: width) + 20 + viewportHeight(width: width)
   }
 
   override func layout() {
@@ -395,7 +433,9 @@ final class TwinImportChooser: TwinImportStage {
     }
     let w = columnWidth(width)
     let rows = rowHeights(width)
-    var y = hh + 20 + 1
+    scroll.frame = CGRect(x: 0, y: hh + 20, width: width, height: viewportHeight(width: width))
+    grid.frame = CGRect(x: 0, y: 0, width: width, height: max(contentHeight(width), scroll.frame.height))
+    var y: CGFloat = 1
     for (r, rowHeight) in rows.enumerated() {
       for c in 0..<3 {
         let k = r * 3 + c
