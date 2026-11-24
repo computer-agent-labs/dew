@@ -117,6 +117,9 @@ targetTemplates:
         SKIP_INSTALL: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
         CLANG_ENABLE_OBJC_ARC: YES
+        # Config/Helper-Info.plist's NSUserNotificationAlertStyle: macOS's default style for the notifications a helper
+        # posts. Only the Alerts helper posts any (below).
+        DEW_HELPER_NOTIFICATION_STYLE: banner
 
 targets:
   DewCore:
@@ -261,6 +264,10 @@ targets:
         PRODUCT_NAME: Dew Helper (Alerts)
         PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.helper.alerts
         INFOPLIST_FILE: Config/Helper-Info.plist
+        # Chromium shows a site's notifications that stay until dismissed (`requireInteraction`) and progress ones
+        # through this helper (the rest come from Dew itself, as banners): they default to Alerts, which stay on
+        # screen. People can change the style in System Settings › Notifications.
+        DEW_HELPER_NOTIFICATION_STYLE: alert
 
   # `dew`: drives a running Dew from the command line. Foundation and AppKit only, so it starts at once and runs from a
   # link on the PATH; it shares only the wire format with the app. The target isn't called `dew`: Xcode keeps a target's

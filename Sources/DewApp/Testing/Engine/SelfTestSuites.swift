@@ -460,6 +460,17 @@ extension SelfTestRunner {
     let elements = await eval(t.handle, "['usermedia', 'camera', 'microphone', 'geolocation'].map(n => document.createElement(n).constructor.name).join()")
     check("permission-elements-off", elements == "\"HTMLUnknownElement,HTMLUnknownElement,HTMLUnknownElement,HTMLUnknownElement\"",
           "elements=\(elements ?? "nil")")
+    // The "Dew Helper (Alerts)" app (sites' notifications that stay until dismissed) defaults to Alerts and shows as the
+    // app in macOS's notification prompt and System Settings: what macOS reads from its bundle.
+    let alertsHelper = Bundle.main.bundleURL.appendingPathComponent("Contents/Frameworks/Dew Helper (Alerts).app")
+    let alertsInfo = Bundle(url: alertsHelper)?.infoDictionary ?? [:]
+    let alertsStyle = alertsInfo["NSUserNotificationAlertStyle"] as? String
+    let alertsShownAs = FileManager.default.displayName(atPath: alertsHelper.path)
+    let appShownAs = FileManager.default.displayName(atPath: Bundle.main.bundlePath)
+    check("notifications-alerts-helper-is-dew-alerts",
+          alertsStyle == "alert" && alertsShownAs == appShownAs
+            && (alertsInfo["CFBundleIdentifier"] as? String)?.hasSuffix(".helper.alerts") == true,
+          "style=\(alertsStyle ?? "nil") shown as=\(alertsShownAs) app shown as=\(appShownAs) id=\(alertsInfo["CFBundleIdentifier"] ?? "nil")")
 
     // Audio service startup (device enumeration) can be slow on a loaded machine; measure it separately.
     let enumStart = Date()

@@ -84,7 +84,19 @@ if [[ "$bundle_id" == com.dewbrowser.macos.dev || "$bundle_id" == com.dewbrowser
   /usr/libexec/PlistBuddy -c "Delete :LSHasLocalizedDisplayName" "$APP/Contents/Info.plist" 2>/dev/null || true
   /usr/libexec/PlistBuddy -c "Add :LSHasLocalizedDisplayName bool true" "$APP/Contents/Info.plist"
 else
+  shown="$(/usr/libexec/PlistBuddy -c "Print :CFBundleName" "$APP/Contents/Info.plist")"
   rm -f "$STRINGS"
   /usr/libexec/PlistBuddy -c "Delete :LSHasLocalizedDisplayName" "$APP/Contents/Info.plist" 2>/dev/null || true
 fi
+# The Alerts helper (sites' notifications that stay until dismissed) shows as the app, as Chrome's
+# does: macOS's notification prompt and its row in System Settings › Notifications say "Dew" (a dev build's own
+# name in a dev build), not "Dew Helper (Alerts)". The same localized-name rule as the app's above: the plain names stay
+# the bundle's file name, which CEF finds the helper by, and the English localization is the app's name. Its bundle id
+# and executable don't change.
+ALERTS="$FW_DIR/Dew Helper (Alerts).app"
+mkdir -p "$ALERTS/Contents/Resources/en.lproj"
+printf '"CFBundleDisplayName" = "%s";\n"CFBundleName" = "%s";\n' "$shown" "$shown" > "$ALERTS/Contents/Resources/en.lproj/InfoPlist.strings"
+/usr/libexec/PlistBuddy -c "Delete :LSHasLocalizedDisplayName" "$ALERTS/Contents/Info.plist" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Add :LSHasLocalizedDisplayName bool true" "$ALERTS/Contents/Info.plist"
+codesign --force --sign "$IDENTITY" --timestamp=none "$ALERTS" >/dev/null
 codesign --force --sign "$IDENTITY" --timestamp=none --entitlements "$ROOT/Config/Dew.entitlements" "$APP" >/dev/null
