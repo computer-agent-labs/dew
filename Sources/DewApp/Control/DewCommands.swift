@@ -1056,6 +1056,7 @@ extension DewCommands {
         throw Failure("couldn't open the page")
       }
       placement?.place(id)
+      if placement != nil { noteSessionStep("Opened \(Self.clip(url.absoluteString, 80))") }
       if session != nil { showInSession(id) }
       try touchPage(created)
       summary = created
