@@ -1357,11 +1357,20 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
 
   /// The icon on its 28 pt chip (the accent's complement at 15 %, r10; the icon 15 pt medium in an 18 pt box), a `.dewPlain`
   /// button (the pointing hand over it; the arrow on Unsorted's): it opens the icon picker, and does nothing on Unsorted's
-  /// (disabled).
+  /// (disabled). Disabled, the system `.plain` style draws the whole label (the chip and its icon) at half opacity: Unsorted's
+  /// emoji and chip come out faded, as today's (measured: the chip's fill and the emoji both exactly halfway to
+  /// the card).
   final class IconChip: NSView {
     weak var app: AppState? { didSet { if app !== oldValue { observeImage() } } }
     var icon: IconSpec = .symbol(ShelfItem.unsortedIcon) { didSet { if icon != oldValue { observeImage() } } }
-    var isEnabled = true { didSet { setAccessibilityEnabled(isEnabled); if isEnabled != oldValue { TwinPointer.refresh(self) } } }
+    var isEnabled = true {
+      didSet {
+        setAccessibilityEnabled(isEnabled)
+        guard isEnabled != oldValue else { return }
+        layer?.opacity = isEnabled ? 1 : 0.5
+        TwinPointer.refresh(self)
+      }
+    }
     var action: (() -> Void)?
     private let glyph = TwinStillLayer()
     /// The glyph as last drawn (drawn as the icon, its image in the cache, the appearance or the scale
@@ -1480,8 +1489,12 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   /// Open (`StandardButtonStyle`: the accent desaturated, the accent hovered, r10, the background's colour on it):
   /// folder.badge.plus (folder.fill.badge.plus while hovered) and, once the card's been hovered for a second, "Open"
   /// fading in over half a second (rounded, body), as Archived's Revive. Disabled: no hover fill (`hovered` is the pointer
-  /// on it and enabled), no press, the arrow.
+  /// on it and enabled), no press, the arrow; its folder (and word) drawn faint on the fill, as today's disabled label
+  /// (`disabledInk`).
   final class OpenButton: TwinStandardButton {
+    /// A disabled Open's label against its fill: today's folder comes out at about a quarter of its full contrast on the
+    /// (already quartered) button, measured (26 % of the twin's at full; the fill itself matched exactly).
+    static let disabledInk: Float = 0.25
     /// Its app: the palette's colours are read from it into `colors` as they change (layout reads only that copy).
     weak var app: AppState? {
       didSet {
@@ -1499,7 +1512,9 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     /// Enabled or not under a still pointer: the hover fill comes or goes on the style's interactive spring.
     override var isEnabled: Bool {
       didSet {
-        guard isEnabled != oldValue, let colors, let layer else { return }
+        guard isEnabled != oldValue else { return }
+        content.layer?.opacity = isEnabled ? 1 : Self.disabledInk
+        guard let colors, let layer else { return }
         let rest = colors.accent.saturate(by: -30)
         hoveredColor = isEnabled ? colors.accent : rest
         let fill = hovering && isEnabled ? colors.accent : rest
