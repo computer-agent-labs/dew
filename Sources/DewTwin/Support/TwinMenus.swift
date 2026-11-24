@@ -111,6 +111,11 @@ enum TwinTabRowMenu {
     let selectionOrTab: [BrowserTab] = isSelectMode ? (workspace?.liveState.selection ?? [tab]) : [tab]
     let roots = selectionOrTab.selectionRoots
     var items: [DewMenuItem] = []
+    // A thread's chat in Agents: Archive or Unarchive, and Delete Chat….
+    if !isSelectMode, tab.dewPage == .agentThread, let thread = app.library.agentThread(tab: tab.id) {
+      let threadItems = AppExtras.appChat?.threadMenuItems(threadID: thread.id, app: app) ?? []
+      if !threadItems.isEmpty { items += threadItems + [.divider] }
+    }
     // One Undo for the pages it closes, started by the first that closes, as the keyboard's Mark as done (a locked page
     // in a selection is spared there, without "It's locked!"; one picked alone still asks). (TabRowMenuContent.markDone.)
     items.append(.button("Mark as done", systemImage: "checkmark") {
@@ -188,7 +193,7 @@ enum TwinTabRowMenu {
       .button(target.titleWithIcon()) { for (i, t) in roots.enumerated() { app.actions.moveTab(t, to: target, stackUndo: i != 0) } }
     } + [.divider, .button("Create new workspace") {
       // Private pages go to a new private workspace; the others to one named for its pages, then by Dew Agent (no more throwaway quick workspaces).
-      if tab.isPrivatePage {
+      if tab.isPrivatePage || app.library.agentThreadSourceIsPrivate(tab) {
         let ws = app.actions.createPrivateWorkspace(goTo: false)
         for (i, t) in roots.enumerated() { app.actions.moveTab(t, to: ws, stackUndo: i != 0) }
         app.actions.goToWorkspace(ws)
@@ -249,6 +254,15 @@ enum TwinWorkspaceMenu {
         .button("Show All Workspaces") { app.commandSystem?.env.run(.showAllWorkspaces) },
       ]
     }
+    if workspace.isAgents {
+      // Agents' name, icon and settings are Dew's too, and it's never archived or deleted. Its pages
+      // are threads' chats: no Clear.
+      return [
+        .button(workspace.titleWithIcon(), enabled: false) {},
+        .divider,
+        .button("Show All Workspaces") { app.commandSystem?.env.run(.showAllWorkspaces) },
+      ]
+    }
     return [
       .button("Settings for \(workspace.titleWithIcon())", enabled: false) {},
       .divider,
@@ -272,7 +286,13 @@ enum TwinWorkspaceMenu {
 @MainActor
 enum TwinFolderMenu {
   static func items(for folder: PageFolder, app: AppState) -> [DewMenuItem] {
-    var items: [DewMenuItem] = [
+    // A thread's folder in Agents: Archive or Unarchive, and Delete Chat….
+    var thread: [DewMenuItem] = []
+    if folder.workspace?.isAgents == true, let owner = app.library.agentThread(folder: folder.id) {
+      let threadItems = AppExtras.appChat?.threadMenuItems(threadID: owner.id, app: app) ?? []
+      if !threadItems.isEmpty { thread = threadItems + [.divider] }
+    }
+    var items: [DewMenuItem] = thread + [
       .button("New Page in Folder", systemImage: "plus") { app.actions.newPage(in: folder) },
       .button("Paste Link into Folder", systemImage: "doc.on.clipboard") { FolderLinkActions.paste(into: folder, app: app) },
       .button("New Divider", systemImage: "minus") {

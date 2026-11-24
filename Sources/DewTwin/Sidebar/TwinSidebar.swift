@@ -205,6 +205,8 @@ final class TwinSidebar: NSView {
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     guard externalDrop(sender) != [] else { return false }
     let workspace = Self.columnWorkspace(app)
+    // Agents' pages are its threads': a link dropped there opens nothing.
+    guard workspace?.isAgents != true else { return false }
     let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] ?? []
     for url in urls { app.actions.createTab(in: workspace, url: url, switchToTab: true) }
     return true
@@ -231,6 +233,8 @@ final class TwinSidebar: NSView {
   /// doesn't change when a drag brings Main's label.
   static func titleToList(of workspace: Workspace) -> CGFloat {
     let toRow = 12 - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
+    // The hub's list starts with New chat, as far from the title as an empty workspace's New Page.
+    if workspace.isAgents { return toRow }
     let hasMain = !workspace.primaryTabs.isEmpty || !workspace.folders.isEmpty
     let hasSide = !workspace.secondaryTabs.isEmpty
     // An empty workspace's unused New Page is in its button's place, as far from the title (`loneFreshNewPage`).
@@ -271,7 +275,10 @@ final class TwinSidebar: NSView {
 
   private func readShown() -> Shown {
     let workspace = Self.columnWorkspace(app)
-    let locked = app.preferences.lockedSectionEnabled
+    // With Classic sidebar on, the line with Tidy and Clear is a row above the list, never over the Agents hub's
+    // (`TabColumnView.showsActionsAboveList`): its rows are threads, which neither tidies nor clears.
+    // The hub's title then keeps `titleToList` from its list, as with the Locked section.
+    let locked = app.preferences.lockedSectionEnabled || workspace?.isAgents == true
     var shown = Shown(rowOn: app.workspaceRow.isOn, rowFrame: app.workspaceRow.rowFrame, lockedSection: locked)
     shown.fullScreen = app.isFullScreen
     if let workspace, app.actions.showsApplets(in: workspace) {
@@ -599,11 +606,15 @@ final class TwinSidebar: NSView {
     var title: String
     var badge: Bool
     var current: Bool
+    /// Agents: an agent waits on the person, or a chat works (its label says them).
+    var needsYou = false
+    var working = false
   }
 
   private func readBottomWorkspaces() -> [BottomWorkspace] {
     WorkspaceRowSlots.special(app).map {
-      BottomWorkspace(id: $0.id, title: $0.displayTitle, badge: $0.showBadge, current: $0 === app.currentWorkspace)
+      BottomWorkspace(id: $0.id, title: $0.displayTitle, badge: $0.showBadge, current: $0 === app.currentWorkspace,
+                      needsYou: $0.agentsNeedYou, working: $0.isAgents && !$0.isGrayedOut)
     }
   }
 

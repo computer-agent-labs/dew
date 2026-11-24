@@ -369,6 +369,11 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
   /// acts on the active window; another window brought forward meanwhile never gets it), and only if it can run there.
   static func run(_ item: SidebarCreateMenu.Item, in app: AppState) {
     guard !app.isClosed, app.isActiveWindow, item.isEnabled(in: app) else { return }
+    // In Agents a new page is a new chat: the hub's list has New chat, never New Page (its pages are threads').
+    if item.isNewChat(in: app) {
+      AppExtras.sidebar?.newHubChat(in: app)
+      return
+    }
     app.commandSystem?.env.run(item.command)
   }
 
@@ -450,7 +455,7 @@ final class SidebarCreateMenu: NSView {
       case .incognitoWorkspace: "New Incognito Workspace"
       // With pages selected, a new folder takes them (`AppState.newFolder`): it says so.
       case .folder: app.currentWorkspace?.isSelectMode == true ? "New Folder with Selected Pages" : "New Folder"
-      case .page: "New Page"
+      case .page: isNewChat(in: app) ? "New Chat" : "New Page"
       case .applet: "Add Applet…"
       }
     }
@@ -463,7 +468,11 @@ final class SidebarCreateMenu: NSView {
       }
     }
 
-    /// Mirrors the commands' own checks (`CommandEnvironment.run` doesn't look at a row's disabled flag).
+    /// The page row in Agents: it starts a chat there (`DewAgentChatController.newHubChat`).
+    @MainActor func isNewChat(in app: AppState) -> Bool { self == .page && app.currentWorkspace?.isAgents == true }
+
+    /// Mirrors the commands' own checks (`CommandEnvironment.run` doesn't look at a row's disabled flag). Agents' folders
+    /// are its threads' (`BrowserActions.newFolder` refuses one there).
     @MainActor func isEnabled(in app: AppState) -> Bool {
       switch self {
       case .folder: app.canMakeNewFolder
@@ -482,6 +491,9 @@ final class SidebarCreateMenu: NSView {
       case .applet: "square.grid.3x2"
       }
     }
+
+    /// The row's icon in `app`: Dew Agent's mark for the page row in Agents (a new chat).
+    @MainActor func symbol(in app: AppState) -> String { isNewChat(in: app) ? DewSymbol.dewAgent.rawValue : symbol }
   }
 
   /// Wide enough for "New Incognito Workspace" with its shortcut.
@@ -516,7 +528,9 @@ final class SidebarCreateMenu: NSView {
         hairlines.append(line)
       }
       let isEnabled = enabled.contains(item)
-      let row = Row(item: item, title: item.title(in: app), keys: keys?.glyphs(for: item.command), enabled: isEnabled)
+      // A new chat has no keys of its own (⌘T is New Page's).
+      let row = Row(item: item, title: item.title(in: app), keys: item.isNewChat(in: app) ? nil : keys?.glyphs(for: item.command),
+                    enabled: isEnabled, symbol: item.symbol(in: app))
       row.onHover = { [weak self] inside in
         guard let self, isEnabled else { return }
         if inside { self.selected = item } else if self.selected == item { self.selected = nil }
@@ -632,12 +646,14 @@ final class SidebarCreateMenu: NSView {
     private let title: NSTextField
     private let subtitle: NSTextField?
     private let keys: NSTextField?
+    private let symbol: String
     private var tracking: NSTrackingArea?
     private var shownSelected: Bool?
 
-    init(item: Item, title: String, keys: String?, enabled: Bool) {
+    init(item: Item, title: String, keys: String?, enabled: Bool, symbol: String) {
       self.item = item
       self.enabled = enabled
+      self.symbol = symbol
       self.title = Self.label(title, font: .systemFont(ofSize: 13, weight: .medium), color: .labelColor)
       subtitle = item.subtitle.map { Self.label($0, font: .systemFont(ofSize: 11), color: .secondaryLabelColor) }
       self.keys = keys.map { Self.label($0, font: .systemFont(ofSize: 12, weight: .medium), color: .secondaryLabelColor) }
@@ -687,7 +703,7 @@ final class SidebarCreateMenu: NSView {
       TwinLayerMotion.set(fill, "opacity", to: isSelected ? 1 : 0, animation: fade)
       // The icon at 15 pt regular, primary, centred in its 20 pt frame, 8 pt in.
       let iconBox = CGRect(x: 8, y: (bounds.height - 20) / 2, width: 20, height: 20)
-      if let image = TwinSymbols.image(item.symbol, pointSize: 15, weight: .regular, color: .labelColor, appearance: appearance, scale: scale) {
+      if let image = TwinSymbols.image(symbol, pointSize: 15, weight: .regular, color: .labelColor, appearance: appearance, scale: scale) {
         image.apply(to: icon)
         icon.bounds = CGRect(origin: .zero, size: image.size)
         icon.position = CGPoint(x: iconBox.midX, y: iconBox.midY)

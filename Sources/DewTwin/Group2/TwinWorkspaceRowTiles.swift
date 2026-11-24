@@ -373,6 +373,12 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     var isPrivate = false
     var incognitoIcon = false
     var showBadge = false
+    /// An agent waits on the person (`Workspace.agentsNeedYou`): the ✋ in the tile's corner.
+    var agentsNeedYou = false
+    /// Agents while a chat works (not grayed out): its glyph in the accent.
+    var agentsWorking = false
+    /// The bar's colour, the ✋'s ring.
+    var background = NSColor.clear
     var title = ""
     var settledIdle = false
     var showNumbers = false
@@ -399,6 +405,8 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
       isPrivate = ws.isPrivate
       incognitoIcon = ws.icon == Workspace.incognitoIcon
       showBadge = ws.showBadge
+      agentsNeedYou = ws.agentsNeedYou
+      agentsWorking = ws.isAgents && !ws.isGrayedOut
       title = ws.displayTitle
       settledIdle = controller.isSettledIdle
       showNumbers = app.sidebar.showWorkspaceNumbers
@@ -407,6 +415,7 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
       tileColor = palette.neutralSelection?.tile ?? palette.accentComplement.opacity(0.25)
       frameHighlight = palette.frameHighlight
       accent = palette.accent
+      background = palette.background
     }
   }
 
@@ -417,6 +426,8 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     var icon: WorkspaceIcon
     var loaded: NSImage?
     var grayed: Bool
+    /// Agents while a chat works: the accent (`SidebarIconView(color:)`).
+    var color: NSColor?
     var appearance: NSAppearance.Name
     var scale: CGFloat
   }
@@ -427,7 +438,8 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     isFocused = new.focused
     // Accessibility: its name, what's new about it, and whether it's the current one.
     var parts = [new.title]
-    if new.showBadge { parts.append("unread") }
+    if new.agentsNeedYou { parts.append("an agent needs you") }
+    if new.showBadge, !new.agentsNeedYou { parts.append("unread") }
     if new.isPrivate { parts.append("incognito") }
     if new.elsewhere { parts.append("in another window") }
     let label = parts.joined(separator: ", ")
@@ -510,10 +522,11 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     // Every icon in the same box (an emoji, a symbol and a picture take the same room): 15 pt (it was 18), in a frame
     // 20 pt at that scale.
     let iconShown: WorkspaceIcon = shown.icon ?? .symbolOrEmoji("plus")
-    let key = IconKey(icon: iconShown, loaded: shown.loaded, grayed: shown.grayedOut, appearance: appearance.name, scale: scale)
+    let key = IconKey(icon: iconShown, loaded: shown.loaded, grayed: shown.grayedOut, color: shown.agentsWorking ? shown.accent : nil,
+                      appearance: appearance.name, scale: scale)
     // Always there and empty (Quick): grayed out (`.saturation(0)`, baked into the picture).
     if drawnIcon?.key != key,
-       let drawn = TwinWorkspaceIcon.draw(iconShown, loaded: key.loaded, color: nil, fontSize: 15 * Self.iconScale, weight: .medium,
+       let drawn = TwinWorkspaceIcon.draw(iconShown, loaded: key.loaded, color: key.color, fontSize: 15 * Self.iconScale, weight: .medium,
                                           box: WorkspaceRowSlots.iconSize, imageCornerRadius: 4 * Self.iconScale,
                                           maxGlyphWidth: 20 * Self.iconScale, appearance: appearance, scale: scale)
         .map({ key.grayed ? TwinWorkspaceIcon.grayed($0, light: !ColorMath.isDark(appearance)) : $0 }) {
@@ -562,6 +575,18 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
   private func layoutCorner(cell: CGRect, appearance: NSAppearance, scale: CGFloat) {
     dot.isHidden = true
     corner.isHidden = true
+    if shown.agentsNeedYou {
+      // An agent waits on the person (2026-11-17): ✋, at full strength over the gray, the hand in the accent ringed
+      // in the bar's colour, over the tile's corner, not past it (`.offset(x: 1.5, y: -1.5)` from
+      // the top trailing corner; the ring reaches 1.5 pt round the glyph's frame).
+      guard let badge = TwinAgentsNeedYouBadge.image(accent: shown.accent, ring: shown.background, appearance: appearance, scale: scale) else { return }
+      corner.isHidden = false
+      corner.contents = badge.image
+      corner.contentsScale = scale
+      corner.frame = CGRect(x: cell.maxX - (badge.size.width - 3) + 1.5 - 1.5, y: cell.minY - 1.5 - 1.5,
+                            width: badge.size.width, height: badge.size.height)
+      return
+    }
     if shown.showBadge && !isSelected {
       dot.isHidden = false
       dot.backgroundColor = shown.accent.cgColor(in: appearance)

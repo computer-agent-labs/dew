@@ -617,7 +617,8 @@ final class TwinWorkspaceColumnPreview: NSView {
       applets = app.library.applets(for: ws).map(\.id)
       editsApplets = app.actions.editsApplets(in: ws)
       // Classic sidebar: the fixed line, or the list's own line and `titleToList` (what that reads).
-      lockedSection = app.preferences.lockedSectionEnabled
+      // Never the line over the Agents hub's list (`WorkspaceColumnPreview`'s `classicSidebar`).
+      lockedSection = app.preferences.lockedSectionEnabled || ws.isAgents
       if lockedSection { titleToList = TwinSidebar.titleToList(of: ws) }
     }
   }
@@ -675,8 +676,7 @@ final class TwinWorkspaceColumnPreview: NSView {
   /// `TabListController.makeRowContent`; nil for the line (`ActionsPreviewRow`, drawn only) and a drop area (clear).
   static func content(for row: SidebarRow, atTop: Bool, app: AppState) -> RowContent? {
     switch row.kind {
-    // The Agents hub's rows are its own port (pending, main d232ae139): nothing drawn in a preview.
-    case .actions, .lockDropArea, .emptyDropArea, .folderDropArea, .newChat, .hubHeader: return nil
+    case .actions, .lockDropArea, .emptyDropArea, .folderDropArea: return nil
     case .sideLockLine: return RowContent(app: app, kind: .sideLockLine)
     case .tab(let tab, let section):
       // The window's inputs as the list's page rows read them (`TwinRowInputs`: the palette, the preferences, the drag),
@@ -693,6 +693,8 @@ final class TwinWorkspaceColumnPreview: NSView {
     case .createPage(let section): return RowContent(app: app, kind: .createPage(section))
     case .folder(let folder): return RowContent(app: app, kind: .folder(folder, card: row.card))
     case .divider(let divider, let folder): return RowContent(app: app, kind: .divider(divider, folder, card: row.card))
+    case .newChat: return RowContent(app: app, kind: .newChat)
+    case let .hubHeader(section, count): return RowContent(app: app, kind: .hubHeader(section, count: count))
     }
   }
 
@@ -707,7 +709,6 @@ final class TwinWorkspaceColumnPreview: NSView {
     case .tab, .folder: return Metrics.tabRowPitch + card
     case .createPage, .emptyDropArea, .folderDropArea: return Metrics.tabRowPitch
     case .divider: return FolderMetrics.dividerRowHeight + card
-    // The Agents hub's rows (pending port): today's heights (TabListTable.rowHeight).
     case .newChat: return Metrics.tabRowPitch
     case .hubHeader: return TabListRowMetrics.dividerHeight(atTop: false)
     }

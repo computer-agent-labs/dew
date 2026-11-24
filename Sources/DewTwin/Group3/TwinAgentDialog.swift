@@ -1,0 +1,734 @@
+import AppKit
+import DewCore
+
+// An outside agent's asks as one dialog over the page in front (Content/Modals/AgentDialogCard.swift and the agent
+// modals, in AppKit): the permission to control a site, a file to give a site, turning
+// agents on. The words are today's static members, which `dew`, the menu bar and the specs read too.
+
+/// "Claude Code wants to control github.com", or "… wants to use tools from shop.example" (`AgentPermissionModalView`'s
+/// words and answers, under today's name): every answer in one view (2026-11-19): "Don't allow" (esc), where it
+/// applies ("This site ⌄", or every site), and the main answer, "Allow this session", with the rarer lengths in its list.
+@MainActor
+enum AgentPermissionModalView {
+  /// How long an answer lasts.
+  enum Length: Hashable { case once, session, always }
+
+  /// The lengths this caller can have (every site and a workspace: no once).
+  static func lengths(_ question: AgentQuestion, everySite: Bool) -> [Length] {
+    guard question.allowsLastingAnswers else { return [.once] }
+    if question.kind == .workspace || (everySite && question.allowsEverySite) { return [.session, .always] }
+    return [.once, .session, .always]
+  }
+
+  /// The main button's: this session where it can last, else once.
+  static func mainLength(_ lengths: [Length]) -> Length { lengths.contains(.session) ? .session : .once }
+
+  /// A button's or a row's words: what it grants, every site said out loud.
+  static func allowTitle(_ length: Length, everySite: Bool) -> String {
+    switch length {
+    case .once: return "Allow once"
+    case .session: return everySite ? "Allow every site" : "Allow this session"
+    case .always: return everySite ? "Always allow every site" : "Always allow"
+    }
+  }
+
+  /// What another agent's input hears when it tries the main button's list.
+  static let onlyYou = "Only you can choose how long an agent may control a site."
+
+  static func answer(_ length: Length) -> AgentAnswer {
+    switch length {
+    case .once: return .once
+    case .session: return .session
+    case .always: return .always
+    }
+  }
+
+  static func title(_ question: AgentQuestion, everySite: Bool = false) -> String {
+    "\(asker(question.agent)) wants to \(everySite && question.allowsEverySite ? "control every site" : question.wants)"
+  }
+
+  /// Who asks, in every agent ask's title, the menu bar and the notification: a known agent by
+  /// its name; anything else as the program it is, never as if the app or the program that ran it were the agent.
+  static func asker(_ agent: AgentIdentity, startsSentence: Bool = true) -> String {
+    let phrase: String
+    switch agent.kind {
+    case .agent: return agent.name
+    case .app: phrase = agent.name.isEmpty || agent.name == AgentIdentity.unknownAppName ? "A program in an unknown app" : "A program in \(agent.name)"
+    case .unknown:
+      phrase = agent.name.isEmpty || agent.name == AgentIdentity.unknownProgramName ? "An unknown program" : "A program from \(agent.name)"
+    }
+    return startsSentence ? phrase : phrase.prefix(1).lowercased() + phrase.dropFirst()
+  }
+
+  /// What "this session" is for this caller, said only where it isn't what anyone would guess.
+  static func sessionText(_ agent: AgentIdentity) -> String? {
+    guard !agent.isUpdatedApp, !agent.sessionIsShortcutRun, agent.sessionKind == .own, agent.kind == .unknown else { return nil }
+    return "Lasts while this \(agent.name) process runs."
+  }
+
+  /// For an app that isn't signed, or only ad hoc: that it isn't signed. For an updated app: why Dew can't check it. Nil
+  /// for a developer's app, macOS's own and agents.
+  static func signerText(_ agent: AgentIdentity) -> String? {
+    if agent.isUpdatedApp { return "\(agent.name) changed since it opened, so Dew can't check who made it." }
+    return agent.isUnsignedApp ? "This app isn't signed." : nil
+  }
+
+  /// The card's text: what `signerText` says first, on a line of its own, then what the answer allows, then how long
+  /// where that's said (`dew`'s refusals and the tests read it whole; the card shows the three apart).
+  static func text(_ question: AgentQuestion, everySite: Bool = false) -> String {
+    let allows = [allowsText(question, everySite: everySite), durationText(question)].compactMap { $0 }.joined(separator: " ")
+    guard let signer = signerText(question.agent) else { return allows }
+    return escaped(signer) + "\n\n" + allows
+  }
+
+  /// The card's markdown shows a path's `_` or `*` as typed.
+  static func escaped(_ text: String) -> String {
+    text.reduce(into: "") { out, character in
+      if "\\`*_[]<>#~".contains(character) { out.append("\\") }
+      out.append(character)
+    }
+  }
+
+  /// What an answer lets it do.
+  static func allowsText(_ question: AgentQuestion, everySite: Bool) -> String {
+    if question.kind == .workspace {
+      return "It can open and control **any site** in this workspace as you. Other workspaces stay private."
+    }
+    if question.kind == .tools {
+      return "\(question.site == AgentSite.unloadedPage ? "This page" : "This site") defines and runs those tools as you."
+    }
+    if question.site == AgentSite.unloadedPage {
+      return "It can read this page, click, type, and run scripts as you."
+    }
+    if everySite && question.allowsEverySite {
+      return "It can read, click, type, and run scripts as you. **That includes your mail and bank.**"
+    }
+    return "It can read pages, click, type, and run scripts as you."
+  }
+
+  /// How long a session lasts, where that needs saying; a page that hasn't loaded is "Allow once" alone.
+  static func durationText(_ question: AgentQuestion) -> String? {
+    question.site == AgentSite.unloadedPage ? nil : sessionText(question.agent)
+  }
+}
+
+/// "Codex wants to send example.com a file" (`AgentFileModalView`'s words, under today's name): each file and its folder
+/// (said once when they share one); the button says what it does ("Send 1 file").
+@MainActor
+enum AgentFileModalView {
+  /// The most files named; the rest are counted.
+  static let shown = 4
+
+  /// The list as text (`dew`'s refusals and the tests read it whole).
+  static func text(_ question: AgentFileQuestion) -> String { list(question) }
+
+  /// The files, up to four, then how many more; their folder said once when they share one ("From ~/Desktop/Shots").
+  static func listed(_ question: AgentFileQuestion) -> AgentDialogList {
+    let folder: (String) -> String = { ((($0 as NSString).deletingLastPathComponent) as NSString).abbreviatingWithTildeInPath }
+    let folders = Set(question.files.map(folder))
+    let shared = folders.count == 1 && question.files.count > 1 ? folders.first.flatMap { $0.isEmpty ? nil : $0 } : nil
+    let items = question.files.prefix(shown).map { path -> String in
+      let name = (path as NSString).lastPathComponent
+      return shared != nil || folder(path).isEmpty ? name : "\(name) in \(folder(path))"
+    }
+    return AgentDialogList(heading: shared.map { "From \($0)" }, items: items,
+                           more: question.files.count > shown ? "and \(question.files.count - shown) more" : nil)
+  }
+
+  static func list(_ question: AgentFileQuestion) -> String {
+    let listed = listed(question)
+    return ([listed.heading].compactMap { $0 } + listed.items + [listed.more].compactMap { $0 }).joined(separator: "\n")
+  }
+}
+
+/// "Let Claude Code use Dew?" (`AgentSwitchModalView`'s words, under today's name).
+@MainActor
+enum AgentSwitchModalView {
+  /// In a build without AI only the dew command turns on (Settings › Advanced › "Let agents control Dew").
+  static var text: String {
+    AppExtras.isPresent ? "Turns on AI agents and the dew command for every agent. Each site still asks first."
+      : "Turns on the dew command for every agent. Each site still asks first."
+  }
+
+  /// Its main button (design rule W5: a verb; the text says what it turns on).
+  static var turnOn: String { AppExtras.isPresent ? "Turn on AI agents" : "Allow" }
+}
+
+/// `AgentDialogCard.list`: a heading ("From ~/Desktop/Shots"), the items, and "and 2 more".
+struct AgentDialogList {
+  var heading: String?
+  var items: [String]
+  var more: String?
+}
+
+/// The dialogs, made for the modal layer (`PromptModalView`'s cases).
+@MainActor
+enum TwinAgentDialogs {
+  static func permission(app: AppState, question: AgentQuestion, answer: @escaping (AgentAnswer, Bool) -> Void) -> TwinAgentDialogCard {
+    let card = TwinAgentDialogCard(app: app, identifier: "modal.agentPermission")
+    // The card's own tag under `agentPermission.` (only the person answers it).
+    E2EViewFramesTwin.tag(card, "agentPermission.card")
+    var everySite = false
+    weak var shown = card
+    func refresh() {
+      guard let card = shown else { return }
+      let wide = everySite && question.allowsEverySite
+      let lengths = AgentPermissionModalView.lengths(question, everySite: wide)
+      let main = AgentPermissionModalView.mainLength(lengths)
+      // Don't allow, and the main answer with every length in its list (each row answers at once): the main one ticked
+      // first, then once, then always on its own past a line.
+      let row = { (length: AgentPermissionModalView.Length) in
+        TwinAgentDialogDropdown.item(AgentPermissionModalView.allowTitle(length, everySite: wide), checked: length == main) {
+          answer(AgentPermissionModalView.answer(length), wide)
+        }
+      }
+      let more = lengths.count < 2 ? [] : [row(main)] + lengths.filter { $0 != main && $0 != .always }.map(row)
+        + (lengths.contains(.always) ? [DewMenuItem.divider, row(.always)] : [])
+      let buttons = [
+        TwinPromptCard.Button(title: AgentPermissionModalView.allowTitle(main, everySite: wide), role: .mainAction, shortcutEnabled: false,
+                              more: more, moreLabel: "More ways to allow", morePersonOnly: more.isEmpty ? nil : AgentPermissionModalView.onlyYou) {
+          answer(AgentPermissionModalView.answer(main), wide)
+        },
+        TwinPromptCard.Button(title: "Don't allow", role: .cancelAction) { answer(.deny, false) },
+      ]
+      // Where it applies: this site or every site, beside the main answer; only where every site can be chosen.
+      var extra: TwinAgentDialogDropdown?
+      if question.allowsLastingAnswers && question.allowsEverySite {
+        extra = TwinAgentDialogDropdown(app: app, title: wide ? "Every site" : "This site", id: "agentPermission.scope", label: "Where", items: [
+          TwinAgentDialogDropdown.item("This site", checked: !wide) { everySite = false; refresh() },
+          TwinAgentDialogDropdown.item("Every site", checked: wide) { everySite = true; refresh() },
+        ])
+      }
+      // Every site chosen: the title says what would be granted.
+      card.show(icon: TwinAgentAskIcon.icon(for: question.agent), iconColor: TwinAgentAskIcon.colour(for: question.agent),
+                title: AgentPermissionModalView.title(question, everySite: wide), notice: AgentPermissionModalView.signerText(question.agent),
+                text: AgentPermissionModalView.allowsText(question, everySite: wide), list: nil, buttons: buttons,
+                footnote: AgentPermissionModalView.durationText(question), extra: extra)
+    }
+    refresh()
+    return card
+  }
+
+  static func files(app: AppState, question: AgentFileQuestion, answer: @escaping (Bool) -> Void) -> TwinAgentDialogCard {
+    let card = TwinAgentDialogCard(app: app, identifier: "modal.agentFiles")
+    // The button says what it does.
+    let buttons = [
+      TwinPromptCard.Button(title: question.files.count == 1 ? "Send 1 file" : "Send \(question.files.count) files", role: .mainAction,
+                            shortcutEnabled: false) { answer(true) },
+      TwinPromptCard.Button(title: "Don't allow", role: .cancelAction) { answer(false) },
+    ]
+    card.show(icon: TwinAgentAskIcon.icon(for: question.agent), iconColor: TwinAgentAskIcon.colour(for: question.agent), title: question.title,
+              notice: nil, text: nil, list: AgentFileModalView.listed(question), buttons: buttons, footnote: nil, extra: nil)
+    return card
+  }
+
+  static func turnOn(app: AppState, question: AgentSwitchQuestion, answer: @escaping (Bool) -> Void) -> TwinAgentDialogCard {
+    let card = TwinAgentDialogCard(app: app, identifier: "modal.agentSwitch")
+    // The button says what it does.
+    let buttons = [
+      TwinPromptCard.Button(title: AgentSwitchModalView.turnOn, role: .mainAction, shortcutEnabled: false) { answer(true) },
+      TwinPromptCard.Button(title: "Not now", role: .cancelAction) { answer(false) },
+    ]
+    card.show(icon: TwinAgentAskIcon.icon(for: question.agent), iconColor: TwinAgentAskIcon.colour(for: question.agent),
+              title: AgentSwitchQuestion.title(question.agent), notice: nil, text: AgentSwitchModalView.text, list: nil, buttons: buttons,
+              footnote: nil, extra: nil)
+    return card
+  }
+}
+
+/// An outside agent's ask as a dialog over the page in front (`AgentDialogCard`, in AppKit): one leading edge, the
+/// asker's icon (a 20 pt tile: an agent's own mark, else the plain symbol on the primary at 9 %, r5, a 0.5 pt hairline at
+/// 16 %) 10 pt before the title (15 pt semibold) on its baseline; a notice that must be read first (13 pt medium, 14 pt
+/// down); what the answer lets it do (13 pt, the primary at 85 %, 3 pt between lines, at most 440 pt wide, **bold** for
+/// the broad parts; 12 pt down, 10 after a notice); a list in its own well (r8, the primary at 5 %, 10 × 8 pt in: its
+/// heading 12 pt grey, its items 13 pt one line each cut in the middle, how many more 12 pt grey, 3 pt apart); how long a
+/// session lasts (12 pt grey, 12 pt down); then 22 pt down, at the trailing end, 10 apart: "Don't allow" with its esc,
+/// where it applies, and the main answer (its list of rarer answers joined to it), the safe one as tall as the main one.
+/// 524 pt wide, 24 pt in; a solid card in the theme's background (a step lighter in dark) with a 1 pt outline at 10 %, r18,
+/// raised with a soft shadow. No button answers Return; Esc is the way out.
+@MainActor
+final class TwinAgentDialogCard: TwinG3Modal {
+  static let width: CGFloat = 524
+  static let textWidth: CGFloat = 440
+  static let inset: CGFloat = 24
+
+  private let app: AppState
+  private let fill = TwinStillLayer()
+  private let outline = TwinStillShapeLayer()
+  private let iconTile = TwinStillLayer()
+  private let iconLayer = TwinStillLayer()
+  private let titleLabel = TwinWrapLabel(wrappingLabelWithString: "")
+  private let noticeLabel = TwinWrapLabel(wrappingLabelWithString: "")
+  private let textLabel = TwinWrapLabel(wrappingLabelWithString: "")
+  private let footnoteLabel = TwinWrapLabel(wrappingLabelWithString: "")
+  private let listWell = TwinStillLayer()
+  private var listLabels: [TwinLabel] = []
+  /// The list's first line is its heading (2 pt more under it).
+  private var hasHeading = false
+  private var decline: TwinAgentDialogDecline?
+  private var extra: NSView?
+  private var main: (any TwinPromptCardButtonView)?
+  private var specs: [TwinPromptCard.Button] = []
+  private var icon: TwinAgentAskIcon = .symbol("apple.terminal.fill")
+  private var iconColor: NSColor?
+  private var accent: NSColor
+  private var monitor: Any?
+  private var background: NSColor
+  private var paletteObservation: TwinObservation?
+
+  init(app: AppState, identifier: String) {
+    self.app = app
+    accent = app.palette.accent
+    background = app.palette.background
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.addSublayer(fill)
+    outline.fillColor = nil
+    outline.lineWidth = 1
+    outline.zPosition = 5
+    layer?.addSublayer(outline)
+    iconTile.cornerRadius = 5
+    iconTile.cornerCurve = .continuous
+    iconTile.borderWidth = 0.5
+    iconTile.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "borderColor": NSNull()]
+    layer?.addSublayer(iconTile)
+    iconLayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    iconLayer.contentsGravity = .resizeAspect
+    layer?.addSublayer(iconLayer)
+    for label in [titleLabel, noticeLabel, textLabel, footnoteLabel] {
+      label.isSelectable = false
+      addSubview(label)
+    }
+    titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+    titleLabel.setAccessibilityRole(.staticText)
+    E2EViewFramesTwin.tag(titleLabel, "contentModal.title")
+    noticeLabel.font = .systemFont(ofSize: 13, weight: .medium)
+    E2EViewFramesTwin.tag(noticeLabel, "agentDialog.notice")
+    textLabel.font = .systemFont(ofSize: 13)
+    E2EViewFramesTwin.tag(textLabel, "agentDialog.text")
+    footnoteLabel.font = .systemFont(ofSize: 12)
+    E2EViewFramesTwin.tag(footnoteLabel, "agentDialog.footnote")
+    listWell.cornerRadius = 8
+    listWell.cornerCurve = .continuous
+    listWell.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+    layer?.addSublayer(listWell)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    setAccessibilityIdentifier(identifier)
+    paletteObservation = TwinObservation(value: { [weak app] in app.map { [$0.palette.accent, $0.palette.background] } ?? [] }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.accent = self.app.palette.accent
+      self.background = self.app.palette.background
+      self.needsLayout = true
+    })
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  /// A solid card that draws its own shadow (`AgentDialogCard`'s `.shadow`): the modal layer adds no panel's.
+  override var drawsOwnShadow: Bool { true }
+
+  /// Its contents (made again when the dialog's state changes, as SwiftUI's body re-runs).
+  func show(icon: TwinAgentAskIcon, iconColor: NSColor?, title: String, notice: String?, text: String?, list: AgentDialogList?,
+            buttons: [TwinPromptCard.Button], footnote: String?, extra: NSView?) {
+    self.icon = icon
+    self.iconColor = iconColor
+    titleLabel.stringValue = title
+    setAccessibilityLabel(title)
+    noticeLabel.stringValue = notice ?? ""
+    noticeLabel.isHidden = notice == nil
+    if let text {
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.lineSpacing = 3
+      let marked = NSMutableAttributedString(attributedString: TwinPromptCard.markdown(text, strong: .bold))
+      let all = NSRange(location: 0, length: marked.length)
+      marked.addAttribute(.paragraphStyle, value: paragraph, range: all)
+      marked.addAttribute(.foregroundColor, value: NSColor.labelColor.opacity(0.85), range: all)
+      textLabel.attributedStringValue = marked
+    }
+    textLabel.isHidden = text == nil
+    footnoteLabel.stringValue = footnote ?? ""
+    footnoteLabel.isHidden = footnote == nil
+    for label in listLabels { label.removeFromSuperview() }
+    listLabels = []
+    listWell.isHidden = list == nil
+    hasHeading = list?.heading != nil
+    if let list {
+      func add(_ words: String, size: CGFloat, grey: Bool, middle: Bool) {
+        let label = TwinLabel(labelWithString: words)
+        label.font = .systemFont(ofSize: size)
+        label.textColor = grey ? .secondaryLabelColor : .labelColor
+        label.lineBreakMode = middle ? .byTruncatingMiddle : .byTruncatingTail
+        label.maximumNumberOfLines = 1
+        addSubview(label)
+        listLabels.append(label)
+      }
+      if let heading = list.heading { add(heading, size: 12, grey: true, middle: false) }
+      for item in list.items { add(item, size: 13, grey: false, middle: true) }
+      if let more = list.more { add(more, size: 12, grey: true, middle: false) }
+      E2EViewFramesTwin.tag(listLabels.first ?? self, "agentDialog.list")
+    }
+    decline?.removeFromSuperview()
+    main?.removeFromSuperview()
+    self.extra?.removeFromSuperview()
+    specs = buttons
+    if let way = buttons.first(where: { $0.role == .cancelAction }) {
+      let view = TwinAgentDialogDecline(app: app, spec: way)
+      addSubview(view)
+      decline = view
+    } else {
+      decline = nil
+    }
+    if let extra { addSubview(extra) }
+    self.extra = extra
+    if let spec = buttons.first(where: { $0.role == .mainAction }) {
+      let view = TwinPromptCard.makeButton(app: app, spec: spec)
+      view.showsKeys = false
+      addSubview(view)
+      main = view
+    } else {
+      main = nil
+    }
+    sizeChanged()
+  }
+
+  /// Esc presses the way out (`modalKeyHandling`); no button answers Return (it comes up on its own, maybe while typing).
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let monitor { NSEvent.removeMonitor(monitor) }
+    monitor = nil
+    guard window != nil else { return }
+    monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard let self, event.window === self.window else { return event }
+      if let editor = self.window?.firstResponder as? NSTextView, editor.hasMarkedText() { return event }
+      for spec in self.specs where !spec.triggerKeys.isEmpty {
+        if event.matches(keyCapTokens: spec.triggerKeys) {
+          spec.action()
+          return nil
+        }
+      }
+      return event
+    }
+  }
+
+  private var content: CGFloat { Self.width - 2 * Self.inset }
+
+  private func titleRowHeight() -> CGFloat {
+    titleLabel.preferredMaxLayoutWidth = content - 30 + 4
+    return max(20, ceil(titleLabel.intrinsicContentSize.height))
+  }
+
+  private func wrapped(_ label: TwinWrapLabel, width: CGFloat) -> CGFloat {
+    label.preferredMaxLayoutWidth = width + 4
+    return ceil(label.intrinsicContentSize.height)
+  }
+
+  private func listHeight() -> CGFloat {
+    guard !listLabels.isEmpty else { return 0 }
+    var h: CGFloat = 16 + (hasHeading ? 2 : 0)
+    for (k, label) in listLabels.enumerated() {
+      if k > 0 { h += 3 }
+      h += ceil(label.intrinsicContentSize.height)
+    }
+    return h
+  }
+
+  private var buttonHeight: CGFloat { max(main?.fittingSize.height ?? 0, 28) }
+
+  override var fittingSize: NSSize {
+    var h = Self.inset + titleRowHeight()
+    if !noticeLabel.isHidden { h += 14 + wrapped(noticeLabel, width: content) }
+    if !textLabel.isHidden { h += (noticeLabel.isHidden ? 12 : 10) + wrapped(textLabel, width: min(content, Self.textWidth)) }
+    if !listWell.isHidden { h += (textLabel.isHidden ? 14 : 10) + listHeight() }
+    if !footnoteLabel.isHidden { h += 12 + wrapped(footnoteLabel, width: content) }
+    h += 22 + buttonHeight + Self.inset
+    return NSSize(width: Self.width, height: ceil(h))
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    let scale = window?.backingScaleFactor ?? 2
+    // A solid card that follows the theme (a busy page never shows through what asks for access to it); in dark a step
+    // above the app's darkest grey. Raised with the page rows' downward shadow.
+    let shape = TwinShapes.continuous(bounds, radius: 18)
+    fill.frame = bounds
+    let base = background.usingColorSpace(.sRGB) ?? background
+    let card = dark ? base.blended(withFraction: 0.05, of: .white) ?? base : base
+    fill.backgroundColor = card.cgColor(in: appearance)
+    fill.cornerRadius = 18
+    fill.cornerCurve = .continuous
+    fill.shadowColor = NSColor.black.cgColor
+    fill.shadowOpacity = 0.18
+    fill.shadowRadius = 12
+    fill.shadowOffset = TwinShadow.offset(down: 6, for: fill)
+    fill.shadowPath = shape
+    outline.frame = bounds
+    outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
+    outline.strokeColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
+    let x = Self.inset
+    var y = Self.inset
+    // The title row: the icon's bottom 4 pt under the title's first baseline.
+    let th = titleRowHeight()
+    titleLabel.textColor = .labelColor
+    titleLabel.frame = CGRect(x: x + 30 - 2, y: y, width: content - 30 + 4, height: th)
+    let font = titleLabel.font ?? .systemFont(ofSize: 15, weight: .semibold)
+    let baseline = y + 1 + font.ascender
+    let tile = CGRect(x: x, y: (baseline + 4 - 20).rounded(), width: 20, height: 20)
+    iconTile.frame = tile
+    iconTile.borderColor = NSColor.labelColor.opacity(0.16).cgColor(in: appearance)
+    switch icon {
+    case .image(let image):
+      iconTile.backgroundColor = nil
+      iconLayer.contents = image
+      iconLayer.frame = tile
+    case .symbol(let name):
+      iconTile.backgroundColor = NSColor.labelColor.opacity(0.09).cgColor(in: appearance)
+      if let glyph = TwinSymbols.image(name, pointSize: 15, weight: .medium, color: iconColor ?? accent, appearance: appearance, scale: scale) {
+        TwinSymbols.clear(iconLayer)
+        iconLayer.contents = glyph.image
+        iconLayer.contentsScale = scale
+        iconLayer.frame = TwinPixel.centred(glyph.size, on: CGPoint(x: tile.midX, y: tile.midY), scale: scale)
+      }
+    }
+    y += th
+    if !noticeLabel.isHidden {
+      noticeLabel.textColor = .labelColor
+      let h = wrapped(noticeLabel, width: content)
+      noticeLabel.frame = CGRect(x: x - 2, y: y + 14, width: content + 4, height: h)
+      y += 14 + h
+    }
+    if !textLabel.isHidden {
+      let w = min(content, Self.textWidth)
+      let h = wrapped(textLabel, width: w)
+      y += noticeLabel.isHidden ? 12 : 10
+      textLabel.frame = CGRect(x: x - 2, y: y, width: w + 4, height: h)
+      y += h
+    }
+    if !listWell.isHidden {
+      y += textLabel.isHidden ? 14 : 10
+      let lh = listHeight()
+      listWell.frame = CGRect(x: x, y: y, width: content, height: lh)
+      listWell.backgroundColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+      var ly = y + 8
+      for (k, label) in listLabels.enumerated() {
+        if k > 0 { ly += 3 }
+        let s = label.intrinsicContentSize
+        label.frame = CGRect(x: x + 10 - 2, y: ly, width: min(s.width, content - 20 + 4), height: s.height)
+        ly += ceil(s.height) + (k == 0 && hasHeading ? 2 : 0)
+      }
+      y += lh
+    }
+    if !footnoteLabel.isHidden {
+      footnoteLabel.textColor = .secondaryLabelColor
+      let h = wrapped(footnoteLabel, width: content)
+      footnoteLabel.frame = CGRect(x: x - 2, y: y + 12, width: content + 4, height: h)
+      y += 12 + h
+    }
+    y += 22
+    // The trailing end, 10 apart: the way out, where it applies, the main answer (never narrower than 88 pt).
+    let bh = buttonHeight
+    var right = bounds.width - Self.inset
+    if let main {
+      let w = max(88, main.idealWidth)
+      main.frame = CGRect(x: right - w, y: y, width: w, height: bh)
+      right -= w + 10
+    }
+    if let extra {
+      let w = extra.fittingSize.width
+      extra.frame = CGRect(x: right - w, y: y, width: w, height: bh)
+      right -= w + 10
+    }
+    if let decline {
+      let w = decline.fittingSize.width
+      decline.frame = CGRect(x: right - w, y: y, width: w, height: bh)
+    }
+  }
+}
+
+/// The way out (`AgentDialogDecline`): as quiet as the main choice is loud but never looking switched off: its title
+/// (13 pt medium, the label's colour) and "esc" 8 pt after it (12 pt medium, grey: no key cap on a button), 12 pt in, on
+/// the primary at 7 % (11 % in dark), r8, at least 28 pt tall (as tall as the main answer in its row).
+@MainActor
+final class TwinAgentDialogDecline: NSView {
+  private let spec: TwinPromptCard.Button
+  private let fill = TwinStillLayer()
+  private let label = TwinLabel(labelWithString: "")
+  private let esc = TwinLabel(labelWithString: "esc")
+  private var hovering = false
+  private var pressed = false
+  private var tracking: NSTrackingArea?
+
+  init(app: AppState, spec: TwinPromptCard.Button) {
+    self.spec = spec
+    super.init(frame: .zero)
+    wantsLayer = true
+    fill.cornerRadius = 8
+    fill.cornerCurve = .continuous
+    fill.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+    layer?.addSublayer(fill)
+    label.font = .systemFont(ofSize: 13, weight: .medium)
+    label.stringValue = spec.title
+    addSubview(label)
+    esc.font = .systemFont(ofSize: 12, weight: .medium)
+    esc.setAccessibilityElement(false)
+    addSubview(esc)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel(spec.title)
+    let id = spec.testID ?? "promptModal.button.\(spec.title)"
+    setAccessibilityIdentifier(id)
+    E2EViewFramesTwin.tag(self, id)
+    TwinPointer.button(self)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func accessibilityChildren() -> [Any]? { [] }
+  override func accessibilityPerformPress() -> Bool { spec.action(); return true }
+
+  override var fittingSize: NSSize {
+    let ls = label.intrinsicContentSize, es = esc.intrinsicContentSize
+    return NSSize(width: ceil(12 + (ls.width - 4) + 8 + (es.width - 4) + 12), height: max(28, ls.height))
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    fill.frame = bounds
+    // (`.buttonStyle(.dewPlain)`: its press dims it a touch.)
+    fill.backgroundColor = NSColor.labelColor.opacity((dark ? 0.11 : 0.07) + (pressed ? 0.04 : 0)).cgColor(in: appearance)
+    label.textColor = .labelColor
+    esc.textColor = .secondaryLabelColor
+    let ls = label.intrinsicContentSize, es = esc.intrinsicContentSize
+    label.frame = CGRect(x: 12 - 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
+    esc.frame = CGRect(x: label.frame.maxX - 2 + 8 - 2, y: (bounds.height - es.height) / 2, width: es.width, height: es.height)
+  }
+
+  // Pointer action: none — a button
+  override func mouseDown(with event: NSEvent) { pressed = true; needsLayout = true }
+  // Pointer action: none — a button
+  override func mouseUp(with event: NSEvent) {
+    pressed = false
+    needsLayout = true
+    if bounds.contains(convert(event.locationInWindow, from: nil)) { spec.action() }
+  }
+}
+
+/// A button in the dialog's row that opens Dew's list of choices ("This site ⌄"; `AgentDialogDropdown`): a pop-up's
+/// outline (1 pt, the primary at 18 %, 24 % in dark, r8) on no fill (the primary at 6 % while its list is open), its
+/// words (13 pt medium, never cut) and a grey ⌄ (10 pt semibold) 6 pt after them, 12 pt in, at least 28 pt tall. Its list
+/// ticks the current choice; it's hidden from agents.
+@MainActor
+final class TwinAgentDialogDropdown: NSView {
+  private let app: AppState
+  private let id: String
+  private let label: String
+  private let items: [DewMenuItem]
+  private let fill = TwinStillLayer()
+  private let border = TwinStillShapeLayer()
+  private let title = TwinLabel(labelWithString: "")
+  private let chevron = TwinStillLayer()
+  private var list: TwinDewMenuList?
+  private var closedAt: Date?
+
+  init(app: AppState, title: String, id: String, label: String, items: [DewMenuItem]) {
+    self.app = app
+    self.id = id
+    self.label = label
+    self.items = items
+    super.init(frame: .zero)
+    wantsLayer = true
+    fill.cornerRadius = 8
+    fill.cornerCurve = .continuous
+    fill.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+    layer?.addSublayer(fill)
+    border.fillColor = nil
+    border.lineWidth = 1
+    layer?.addSublayer(border)
+    chevron.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(chevron)
+    self.title.font = .systemFont(ofSize: 13, weight: .medium)
+    self.title.stringValue = title
+    addSubview(self.title)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.popUpButton)
+    setAccessibilityLabel(label)
+    setAccessibilityValue(title)
+    setAccessibilityIdentifier(id)
+    E2EViewFramesTwin.tag(self, id)
+    TwinPointer.button(self)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func accessibilityChildren() -> [Any]? { [] }
+  override func accessibilityPerformPress() -> Bool { open(); return true }
+
+  /// A choice in its list: an unticked one carries a blank 16 pt image, so every title starts after the tick's column.
+  static func item(_ title: String, checked: Bool, action: @escaping @MainActor () -> Void) -> DewMenuItem {
+    DewMenuItem.button(title, image: checked ? nil : NSImage(size: NSSize(width: 16, height: 16)), checked: checked, action: action)
+  }
+
+  private var glyph: TwinSymbols.Rendered? {
+    TwinSymbols.image("chevron.down", pointSize: 10, weight: .semibold, color: .secondaryLabelColor, appearance: effectiveAppearance,
+                      scale: window?.backingScaleFactor ?? 2)
+  }
+
+  override var fittingSize: NSSize {
+    let ts = title.intrinsicContentSize
+    return NSSize(width: ceil(12 + (ts.width - 4) + 6 + (glyph?.size.width ?? 9) + 12), height: max(28, ts.height))
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    fill.frame = bounds
+    fill.backgroundColor = NSColor.labelColor.opacity(list != nil ? 0.06 : 0).cgColor(in: appearance)
+    border.frame = bounds
+    border.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 7.5)
+    border.strokeColor = NSColor.labelColor.opacity(dark ? 0.24 : 0.18).cgColor(in: appearance)
+    title.textColor = .labelColor
+    let ts = title.intrinsicContentSize
+    title.frame = CGRect(x: 12 - 2, y: (bounds.height - ts.height) / 2, width: ts.width, height: ts.height)
+    if let g = glyph {
+      g.apply(to: chevron)
+      chevron.frame = CGRect(x: title.frame.maxX - 2 + 6, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
+    }
+  }
+
+  private func open() {
+    if let list, list.isShown {
+      list.close()
+      return
+    }
+    if let closedAt, Date().timeIntervalSince(closedAt) < 0.3 { return }
+    DewToolTipCenter.shared.dismissAll()
+    let made = TwinDewMenuList(app: app, items: items, id: "\(id).list", label: label, hiddenFromAgents: true)
+    list = made
+    needsLayout = true
+    _ = made.present(from: self) { [weak self, weak made] in
+      guard let self, self.list === made else { return }
+      // Only a click outside (on this button, say) that closed it keeps the same click from opening it again; one closed
+      // by Esc or a row opens again at the next click, at once.
+      self.closedAt = NSApp.currentEvent?.type == .leftMouseDown ? Date() : nil
+      self.list = nil
+      self.needsLayout = true
+    }
+  }
+
+  // Pointer action: none — a button
+  override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button
+  override func mouseUp(with event: NSEvent) {
+    if bounds.contains(convert(event.locationInWindow, from: nil)) { open() }
+  }
+}
