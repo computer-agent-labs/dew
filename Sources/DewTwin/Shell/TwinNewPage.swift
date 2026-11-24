@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import DewCore
 
 /// A new page's backdrop in its card (NewPageBackgroundView.swift's `NewPageBackgroundView` + `NewPageBackdropView`, on
@@ -10,6 +11,12 @@ import DewCore
 /// be reached. While it shows, the palette takes its
 /// colours from it (`showsWallpaper`, `apply(wallpaper:)`); it's looked at again every minute, so one left on screen past
 /// midnight moves on to the next day's. An incognito new page is `TwinIncognitoNewPage`'s.
+///
+/// Frosted (`NewPageFrost`, main b09137479: a Dew Agent chat's tab, where the picture's dots fought the words over it): the
+/// picture blurred to its soft colours (28 pt, its edges keeping the picture's colour: SwiftUI's `opaque` blur), under a
+/// veil toward the window's appearance (white at 55 % in light, black at 50 % in dark). A still picture, so it's blurred
+/// once per size (Core Image, at a quarter of the screen's scale: nothing finer survives the blur) and shown stretched
+/// smooth; a gradient has nothing a 28 pt blur changes, so it only takes the veil.
 ///
 /// Three ways to draw the gradient, picked by the twin's render flag (`DEW_TWIN_RENDER`, `TwinRenderPath`): `public`
 /// (the default: the twin's own Metal shader doing RenderBox's arithmetic, public API only, the same bytes),
@@ -27,8 +34,23 @@ final class TwinNewPage: NSView {
   /// The dithered picture (`look.picture`), over the gradient's layer while the look has one: nearest-neighbour both ways
   /// (`.interpolation(.none)`), aspect fill in the box the backdrop reaches.
   private let picture = TwinStillLayer()
+  /// The frost's veil (`NewPageFrost`), over the picture or gradient while `frosted`.
+  private let veil = TwinStillLayer()
+  /// Under frosted glass (`NewPageBackgroundView(frosted:)`): a Dew Agent chat's tab.
+  var frosted = false {
+    didSet {
+      guard frosted != oldValue else { return }
+      drawn = nil
+      needsLayout = true
+    }
+  }
   /// What the picture was drawn for: drawn again only when one of these changes.
   private var drawn: (look: NewPageBackdrop.Look, size: CGSize, scale: CGFloat, reach: CGFloat)?
+  /// The frosted picture's context (`frostedPicture`).
+  private static let frostContext = CIContext()
+  /// The frost's blur, in points (`NewPageFrost.blurRadius`), and the veil's share (`NewPageFrost.veilOpacity`).
+  static let frostBlurRadius: CGFloat = 28
+  static func frostVeilOpacity(dark: Bool) -> CGFloat { dark ? 0.5 : 0.55 }
   /// What it draws: read when it appears, on a theme change and each minute, never in layout or drawing (port rule 1).
   private var look: NewPageBackdrop.Look
   private var timer: Timer?
@@ -59,6 +81,8 @@ final class TwinNewPage: NSView {
     picture.masksToBounds = true
     picture.isHidden = true
     layer?.addSublayer(picture)
+    veil.isHidden = true
+    layer?.addSublayer(veil)
     setAccessibilityIdentifier("content.newPageBackground")
     E2EViewFramesTwin.tag(self, "content.newPageBackground")
     observation = TwinObservation(read: { [weak self] in
@@ -163,12 +187,44 @@ final class TwinNewPage: NSView {
     TwinLayerMotion.set(self, frame: frame, animation: animation)
     TwinLayerMotion.set(gradient, frame: CGRect(origin: .zero, size: frame.size), animation: animation)
     if !picture.isHidden { TwinLayerMotion.set(picture, frame: pictureBox(frame.size), animation: animation) }
+    TwinLayerMotion.set(veil, frame: CGRect(origin: .zero, size: frame.size), animation: animation)
     draw(in: frame.size)
   }
 
   override func layout() {
     super.layout()
     draw(in: bounds.size)
+    // The frost's veil, toward the window's appearance (`NewPageFrost`'s colorScheme), over the whole backdrop.
+    veil.isHidden = !frosted
+    if veil.frame.size == .zero { veil.frame = bounds }
+    if frosted {
+      let dark = ColorMath.isDark(effectiveAppearance)
+      veil.backgroundColor = (dark ? NSColor.black : NSColor.white).withAlphaComponent(Self.frostVeilOpacity(dark: dark)).cgColor
+    }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    if frosted { needsLayout = true }
+  }
+
+  /// `art` as the picture layer draws it in `box` (aspect fill, centred, no smoothing), blurred by the frost's radius with
+  /// its edges kept (clamped before the blur, so they don't fade toward clear), at `scale` / 4.
+  private static func frostedPicture(_ art: CGImage, box: CGSize, scale: CGFloat) -> CGImage? {
+    let work = max(0.5, scale / 4)
+    let width = Int((box.width * work).rounded(.up)), height = Int((box.height * work).rounded(.up))
+    guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    let fill = max(CGFloat(width) / CGFloat(art.width), CGFloat(height) / CGFloat(art.height))
+    let drawn = CGSize(width: CGFloat(art.width) * fill, height: CGFloat(art.height) * fill)
+    context.interpolationQuality = .none
+    context.draw(art, in: CGRect(x: (CGFloat(width) - drawn.width) / 2, y: (CGFloat(height) - drawn.height) / 2,
+                                 width: drawn.width, height: drawn.height))
+    guard let still = context.makeImage() else { return nil }
+    let extent = CGRect(x: 0, y: 0, width: width, height: height)
+    let blurred = CIImage(cgImage: still).clampedToExtent().applyingGaussianBlur(sigma: Double(frostBlurRadius * work)).cropped(to: extent)
+    return frostContext.createCGImage(blurred, from: extent)
   }
 
   private func draw(in size: CGSize) {
@@ -181,9 +237,20 @@ final class TwinNewPage: NSView {
       // Today's `Image(decorative:).resizable().interpolation(.none).aspectRatio(contentMode: .fill)` in the backdrop's
       // GeometryReader, which reaches up past the card as the gradient's Canvas does (clipped to the card).
       gradient.contents = nil
-      picture.contents = art.image
+      let box = pictureBox(size)
+      if frosted, let frost = Self.frostedPicture(art.image, box: box.size, scale: scale) {
+        picture.contents = frost
+        picture.contentsGravity = .resize
+        picture.magnificationFilter = .linear
+        picture.minificationFilter = .linear
+      } else {
+        picture.contents = art.image
+        picture.contentsGravity = .resizeAspectFill
+        picture.magnificationFilter = .nearest
+        picture.minificationFilter = .nearest
+      }
       picture.contentsScale = scale
-      picture.frame = pictureBox(size)
+      picture.frame = box
       picture.isHidden = false
       drawn = (look, size, scale, reach)
       return

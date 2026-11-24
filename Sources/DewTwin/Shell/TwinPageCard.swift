@@ -839,6 +839,9 @@ final class TwinPageCard: NSView {
       view.removeFromSuperview()
       newPage = nil
     }
+    // A chat's words on frosted glass, not on the picture's dots (`NewPageBackgroundView(frosted:)`, main b09137479): an
+    // Dew Agent chat's tab, and a setup's live chat over the hub's page.
+    newPage?.frosted = page.dewPage == .agentThread || page.hubLiveChat != nil
     // The palette written ahead for a New Page (`updatePage`) that didn't come after all (another page took its place
     // before the root's layout): `showsWallpaper` goes back off, as the New Page's leaving would have put it.
     if paletteAhead {
