@@ -248,8 +248,12 @@ public extension ShellGeometry {
     return (card, CGRect(x: card.maxX + margin, y: card.minY + margin, width: column, height: buttonsHeight))
   }
 
-  /// What Peek blurs behind it: the page cards (the split screen's too), shrunk, not the sidebar.
-  var peekBlurred: [CGRect] { ([mainCard] + (sideCard.map { [$0] } ?? [])).map(Self.peekShrunk) }
+  /// What Peek blurs behind it in the root: the main card, shrunk, not the sidebar. The split screen's side card draws its
+  /// own blur in its host, so it slides with the card (`SideCardHost`); only the hover-mode drop target, a card the root
+  /// draws over the main one, is blurred here.
+  var peekBlurred: [CGRect] {
+    ([mainCard] + (input.rightPanelOverlay ? sideCard.map { [$0] } ?? [] : [])).map(Self.peekShrunk)
+  }
 }
 
 extension ShellGeometry.Input {
