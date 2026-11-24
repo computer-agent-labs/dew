@@ -128,7 +128,9 @@ final class SideCardHostView: NSView {
       return
     }
     generation &+= 1
-    guard let motion = AnimationPolicy.app(motion), given.place != nil else { return finish(shown: shown, slid: false) }
+    // The shell's motion as the main card gets it (already at the app's length: never through the policy again, which
+    // played the slide faster than the main card's edge on a close).
+    guard let motion, AnimationPolicy.app.enabled, given.place != nil else { return finish(shown: shown, slid: false) }
     let wasMoving = phase == .entering || phase == .leaving
     phase = shown ? .entering : .leaving
     // Its page is kept while it slides out (stored on the app, read by its next pane refresh; nothing observed).

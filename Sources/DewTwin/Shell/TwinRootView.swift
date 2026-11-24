@@ -636,7 +636,7 @@ final class TwinRootView: NSView {
           Self.fadeIn(sideViews, motion: bySlide ? nil : motion)
         }
       }
-    } else if sideHost.phase == .leaving || (sideHost.onScreen && AnimationPolicy.app(motion) != nil && open?.sideCard != nil) {
+    } else if sideHost.phase == .leaving || (sideHost.onScreen && motion != nil && AnimationPolicy.app.enabled && open?.sideCard != nil) {
       // Sliding out (`sideHost.update` below): it keeps what it shows where it rests until it has gone past the edge
       // (`sideSlidOut`); the page card holds its page meanwhile (`TwinPageCard.leaving`: no clicks, no VoiceOver).
       if !sideCard.isHidden { sideCardLeaving = true }
