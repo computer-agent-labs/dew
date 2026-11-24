@@ -75,7 +75,6 @@ enum TabListRowMetrics {
   static var sideLockLineHeight: CGFloat { actionsRowHeight(atTop: false) }
   /// "Drop here to lock" (`LockDropAreaView.height`): one line in its outline, with the drop areas' room around it;
   /// explaining (the tour's sidebar step, `EmptyAreaCopy.locked`), as tall as its words need.
-  @MainActor
   static func lockDropAreaHeight(width: CGFloat, explains: Bool = false) -> CGFloat {
     guard explains else { return 40 + 2 * emptyDropAreaVerticalInset }
     let text = EmptyAreaCopy.locked as NSString
