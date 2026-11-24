@@ -13,9 +13,10 @@ protocol TwinPromptCardButtonView: NSView {
 extension TwinPromptCard.ActionButton: TwinPromptCardButtonView {}
 
 extension TwinPromptCard {
-  /// The button for `spec` (`ContentModalActionButton`): a split one when it has more answers.
-  static func makeButton(app: AppState, spec: Button) -> any TwinPromptCardButtonView {
-    spec.more.isEmpty ? ActionButton(app: app, spec: spec) : SplitButton(app: app, spec: spec)
+  /// The button for `spec` (`ContentModalActionButton`): a split one when it has more answers. `splitPadding`: the split
+  /// one's answer's inset (`ContentModalActionButton.splitPadding`; the chat's setup card's Open keeps 10 pt each side).
+  static func makeButton(app: AppState, spec: Button, splitPadding: CGFloat = 15) -> any TwinPromptCardButtonView {
+    spec.more.isEmpty ? ActionButton(app: app, spec: spec) : SplitButton(app: app, spec: spec, splitPadding: splitPadding)
   }
 
   /// `ContentModalActionButton`'s split button (2026-11-17): the answer and an arrow with the others in Dew's list,
@@ -39,10 +40,10 @@ extension TwinPromptCard {
 
     var idealWidth: CGFloat { answer.idealWidth + 32 }
 
-    init(app: AppState, spec: Button) {
+    init(app: AppState, spec: Button, splitPadding: CGFloat = 15) {
       self.app = app
       self.spec = spec
-      answer = Part(app: app, role: spec.role, title: spec.title, symbol: nil, horizontalPadding: 15)
+      answer = Part(app: app, role: spec.role, title: spec.title, symbol: nil, horizontalPadding: splitPadding)
       arrow = Part(app: app, role: spec.role, title: nil, symbol: "chevron.down", horizontalPadding: 0)
       super.init(frame: .zero)
       wantsLayer = true
