@@ -216,6 +216,41 @@ struct AgentAskCard: View {
           .fixedSize(horizontal: false, vertical: true)
           .e2eFrame("agent.ask.text")
       }
+      // The exact words a message to another agent sends (Your agents), in a box of their own, and what's behind its ⓘ:
+      // as the modal card shows them.
+      if let message, !message.isEmpty {
+        CappedHeight(height: 220, minimum: 64) {
+          ViewThatFits(in: .vertical) {
+            messageText(message)
+            ScrollView { messageText(message) }
+          }
+        }
+        .layoutPriority(-1)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 1))
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel("Message: \(message)")
+        .e2eFrame("agent.ask.message")
+      }
+      if let info, !info.isEmpty {
+        VStack(alignment: .leading, spacing: 6) {
+          Button { showsInfo.toggle() } label: {
+            Image(systemName: showsInfo ? "info.circle.fill" : "info.circle").font(.system(size: 13))
+          }
+          .buttonStyle(.plain)
+          .foregroundStyle(.secondary)
+          .dewToolTip("More about this")
+          .accessibilityLabel(showsInfo ? "Less about this" : "More about this")
+          .e2eFrame("agent.ask.info")
+          if showsInfo {
+            Text(verbatim: info)
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+              .e2eFrame("agent.ask.infoText")
+          }
+        }
+      }
       if let url {
         Text(verbatim: url.absoluteString)
           .font(.system(size: 12))
