@@ -52,6 +52,7 @@ extension AppDelegate {
       isSwitchingAccountData = false
       do {
         try openAccountData(firstLaunch: false)
+        AppExtras.core?.accountOpened()
       } catch {
         let alert = NSAlert()
         alert.messageText = "Dew couldn't open its database"
