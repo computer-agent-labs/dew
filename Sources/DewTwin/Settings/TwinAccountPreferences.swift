@@ -776,7 +776,7 @@ final class TwinAccountCardPage: NSView {
 
   private static func shown(_ account: DewAccount) -> TwinMemberCardView.Content? {
     guard let card = TwinAccountPreferences.cardProfile(account) else { return nil }
-    return .init(name: MemberCard.name(for: card.profile), memberSince: card.profile.createdAt, mascot: MemberMascot.key(for: card.userID))
+    return .init(name: MemberCard.name(for: card.profile), memberSince: card.profile.createdAt, look: MemberMascot.look(for: card.userID))
   }
 
   private func sync() {
@@ -862,7 +862,8 @@ final class TwinAccountCardColumn: NSView {
     let row = CGFloat(buttons.count) * side + CGFloat(buttons.count - 1) * 8
     var x = (bounds.width - row) / 2
     for button in buttons {
-      button.frame = CGRect(x: x, y: card.frame.maxY + 16, width: side, height: side)
+      // 12 between the card and its buttons: 4 + 424 + 12 + 28 = 468 fits the 470 pt page.
+      button.frame = CGRect(x: x, y: card.frame.maxY + 12, width: side, height: side)
       if let glyph = button.content.subviews.first {
         glyph.frame = CGRect(x: (side - 16) / 2, y: (side - 16) / 2, width: 16, height: 16)
       }
