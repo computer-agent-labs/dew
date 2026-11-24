@@ -157,7 +157,7 @@ final class TwinSidebar: NSView {
     addSubview(actionsRow)
     addSubview(list)
     addSubview(panelHeader)
-    app.dragController.tabList = controller
+    // (The window's list is `app.dragController.tabList` once it's laid out: `layout()`.)
     TabListController.listen(controller)  // `tabRow.row.<page>` from this window's list (UIAnchors.resolvers)
     E2EViewFramesTwin.anchor(self, "sidebar")  // today's uiAnchor sidebar on SidebarContainer
     observation = TwinObservation(value: { [weak self] in self?.readListed() ?? Listed() }, changed: { [weak self] _ in
@@ -844,7 +844,20 @@ final class TwinSidebar: NSView {
     }
     TwinLayerMotion.set(list, frame: CGRect(x: left - bleed - o.x, y: y - o.y, width: columnWidth + 2 * bleed, height: max(0, bottom - y)),
                         animation: layoutMotion)
+    registerList()
     reportFrame()
+  }
+
+  /// The list becomes the window's (`app.dragController.tabList`) once it has its place, as today's `TabListTable` does
+  /// when SwiftUI first lays the sidebar out. Made with the window, before that, its clip is 0 pt tall: Tips, asking
+  /// whether the list overflows as the new window's first page opens, heard yes and opened Clear's hint ("Clean slate")
+  /// for a window that hasn't one page too many.
+  private var listRegistered = false
+  private func registerList() {
+    guard !listRegistered, list.frame.height > 0 else { return }
+    listRegistered = true
+    list.layoutSubtreeIfNeeded()
+    app.dragController.tabList = controller
   }
 
   /// `TabListTable.makeList`: a scroll view and its table, both driven by `controller`.
