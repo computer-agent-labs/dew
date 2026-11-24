@@ -169,8 +169,7 @@ extension UISuites {
       let agentKey = "claude-code"
       store.removeAll(agentKey: agentKey)
       ctx.onCleanup { store.removeAll(agentKey: agentKey) }
-      // Its first `dew open` (6.) starts its automatic session, in a window of its own: ending the session closes it, so
-      // the tests after this one aren't run in that window.
+      // Its sessions end with the test, their threads in Agents archived.
       ctx.onCleanup {
         for session in Self.agentSessions?(agentKey) ?? [] { _ = await dewArgs(["session", "end", session]) }
       }
@@ -204,7 +203,9 @@ extension UISuites {
       // 6. Every site: chosen on the question, another site doesn't ask; removing it in Settings asks again.
       let file = scratch.appendingPathComponent("every-site.html")
       try Data("<title>Every site</title><p>files</p>".utf8).write(to: file)
-      let fileOpened = await shell.run(["open", file.absoluteString, "--wait", "--timeout", "15"])
+      // In the person's workspace: a page in an agent run's own thread in Agents is that run's alone, and the next
+      // shell below is another run.
+      let fileOpened = await shell.run(["open", file.absoluteString, "--workspace", ws, "--wait", "--timeout", "15"])
       try ctx.require(fileOpened.status == 0, "dew open a file", fileOpened.stderr)
       let fileID = try ctx.unwrap((fileOpened.json as? [String: Any])?["id"] as? String, "the file page's id")
       shell.end()
