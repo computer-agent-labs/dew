@@ -442,6 +442,18 @@ struct TopBarLeftSegment: View {
     }
     .buttonStyle(TopBarButtonStyle())
     .dewToolTip([DewToolTip(sidebarToggleTitle, shortcut: app.keycaps(.toggleLeftPanel))])
+    // Pointer action: sidebar-toggle-menu
+    .contextMenu {
+      Menu("Sidebar Position") {
+        ForEach(SidebarPlacement.allCases, id: \.self) { placement in
+          Button {
+            app.sidebarPlacement = placement
+          } label: {
+            if placement == app.layout.sidebarPlacementShown { Label(placement.title, systemImage: "checkmark") } else { Text(placement.title) }
+          }
+        }
+      }
+    }
     .accessibilityIdentifier("topbar.sidebarToggle")
     .uiAnchor("topbar.sidebarToggle")
     // (The tour asks for a closed sidebar back here: `TourScript.openSidebar`.)

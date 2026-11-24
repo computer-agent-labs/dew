@@ -632,8 +632,13 @@ final class HintPresenter {
         // In the middle of what shows of the page: a floating sidebar over its left part isn't page (the card sat half
         // on it, frames of 2026-11-21).
         var area = page
-        if let side = HintAnchors.visibleFrame(.sidebarParts, in: window), side.maxX > area.minX, side.maxX + 8 + body.width <= area.maxX {
-          area = CGRect(x: side.maxX + 8, y: area.minY, width: area.maxX - side.maxX - 8, height: area.height)
+        // The same past a floating sidebar on the right, over the page's right part.
+        if let side = HintAnchors.visibleFrame(.sidebarParts, in: window) {
+          if side.midX < area.midX, side.maxX > area.minX, side.maxX + 8 + body.width <= area.maxX {
+            area = CGRect(x: side.maxX + 8, y: area.minY, width: area.maxX - side.maxX - 8, height: area.height)
+          } else if side.midX >= area.midX, side.minX < area.maxX, area.minX + body.width <= side.minX - 8 {
+            area = CGRect(x: area.minX, y: area.minY, width: side.minX - 8 - area.minX, height: area.height)
+          }
         }
         return HintCardLayout.centred(body: body, bounds: bounds, page: area).rounded()
       }

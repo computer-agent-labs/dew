@@ -170,11 +170,14 @@ public enum DewPointerActions {
           keywords: "new workspace cancel undo outside settings escape"),
 
     // Window edges, split screen, top bar
-    .init("sidebar-edge", how: "Move the pointer to the window's left edge while the sidebar is hidden",
+    .init("sidebar-edge", how: "Move the pointer to the window's edge on the sidebar's side (left or right) while the sidebar is hidden",
           does: "Shows the sidebar until the pointer leaves it.", commands: [.toggleLeftPanel], keywords: "show hidden sidebar edge reveal"),
     .init("top-bar-edge", how: "Move the pointer to the window's top edge while the top bar is hidden",
           does: "Shows the top bar until the pointer moves away.", commands: [.autoHideTopbar], keywords: "show hidden top bar edge reveal"),
-    .init("sidebar-resize", how: "Drag the sidebar's right edge",
+    .init("sidebar-toggle-menu", how: "Right-click the sidebar's toggle",
+          does: "Sidebar Position: puts the sidebar on another side of the window (as Settings › General › Sidebar position).",
+          settings: ["sidebar-position"], keywords: "sidebar position left right move side"),
+    .init("sidebar-resize", how: "Drag the sidebar's inner edge (the one beside the page)",
           does: "Resizes the sidebar; dragged narrow enough, it hides. Double-click the edge to hide or show it.",
           commands: [.toggleLeftPanel], keywords: "resize sidebar width edge hide"),
     .init("split-resize", how: "Drag the handle between split pages",

@@ -26,6 +26,9 @@ struct SidebarLayout: Equatable {
   var topBarMaxY: CGFloat
   var rowTop: CGFloat
   var cornerRadius: CGFloat
+  /// On the window's right (`ShellGeometry.Input.sidebarOnRight`): mirrored, hidden past the right edge.
+  var onRight: Bool
+  var windowWidth: CGFloat
 
   init(geometry: ShellGeometry) {
     shown = geometry.input.sidebarVisible
@@ -37,6 +40,8 @@ struct SidebarLayout: Equatable {
     topBarMaxY = geometry.topBar.maxY
     rowTop = TopBarView.rowTop(geometry)
     cornerRadius = geometry.sidebarPanelCornerRadius
+    onRight = geometry.input.sidebarOnRight
+    windowWidth = geometry.input.windowSize.width
   }
 }
 
@@ -61,15 +66,15 @@ struct SidebarContainer: View {
     let panel: CGRect? = placement == .floating ? layout.floatingPanel : nil
     let column = placement == .floating ? layout.floatingColumn : layout.dockedColumn
     let frame = panel ?? column
-    let onRight = geometry.input.sidebarOnRight
+    let onRight = layout.onRight
     VStack(spacing: 0) {
       if let panel, onRight {
         // On the right the stoplights stay on the strip's left; the panel heads with the sidebar's buttons, exactly
         // where the strip has them at its right end (`TopBarSidebarSegment`).
-        let inset = panel.minY - geometry.topBar.minY
-        TopBarLeftSegment(width: panel.width, rowTop: TopBarView.rowTop(geometry) - inset,
-                          height: geometry.topBar.maxY - panel.minY, minX: panel.minX, floating: true, editable: shown,
-                          parts: .sidebarButtons(outset: geometry.input.windowSize.width - panel.maxX))
+        let inset = panel.minY - layout.topBarMinY
+        TopBarLeftSegment(width: panel.width, rowTop: layout.rowTop - inset,
+                          height: layout.topBarMaxY - panel.minY, minX: panel.minX, floating: true, editable: shown,
+                          parts: .sidebarButtons(outset: layout.windowWidth - panel.maxX))
           .animationWrapper(.fastSnap, value: app.preferences.buttonLayout)
           .transition(.opacity)
       } else if let panel {
@@ -105,7 +110,7 @@ struct SidebarContainer: View {
     .transaction(value: placement) { if !wasShown { $0.animation = nil } }
     // Hidden: past the window's edge (its own side's), its shadow too, where no click or hover reaches it (while it
     // slides out it still takes the clicks on it, as a removed one did during its transition).
-    .offset(x: shown ? frame.minX : onRight ? geometry.input.windowSize.width + FloatingSidebarShadow.reach
+    .offset(x: shown ? frame.minX : onRight ? layout.windowWidth + FloatingSidebarShadow.reach
       : -(frame.maxX + FloatingSidebarShadow.reach))
     // The max glass twin: the hidden panel's live glass off while it waits past the window's edge (MaxGlassView.parked).
     .environment(\.maxGlassParked, parked && !shown)

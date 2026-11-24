@@ -485,8 +485,11 @@ extension Commands {
       }) { inv in inv.context.toggleSplitScreen() },
 
       CommandDefinition(.toggleLeftPanel, global: true, row: { env in
-        CommandRow(title: "\(env.context.chrome.leftPanelShowing ? "Close" : "Open") left panel", icon: .symbol("sidebar.left"), shiftOption: true,
-                   category: .splitScreen, keywords: "hide left panel", priority: .critical)
+        // "left panel" where it's on the left, as it always said; "sidebar" elsewhere.
+        let onLeft = env.context.sidebarPlacement == .left
+        return CommandRow(title: "\(env.context.chrome.leftPanelShowing ? "Close" : "Open") \(onLeft ? "left panel" : "sidebar")",
+                          icon: .symbol(onLeft ? "sidebar.left" : "sidebar.right"), shiftOption: true,
+                          category: .splitScreen, keywords: "hide left panel sidebar", priority: .critical)
       }) { inv in
         let chrome = inv.context.chrome
         guard chrome.walkthroughComplete else { return }

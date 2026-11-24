@@ -252,6 +252,36 @@ public struct ShellGeometry: Equatable, Sendable {
     let handleX = gutterX + 2
     let midY = mainHole.midY
     handle = CGRect(x: handleX, y: midY - 20, width: 4, height: 40)
+
+    // The docked column's resize edge: 8 pt across its inner edge on the left (as it always was); on the right, inside
+    // the column's own gap to the card, so it covers none of the page (its scrollbar), and clear of the split screen's
+    // handle where that waits in the same gap with the panel closed (its band, 6 pt above and below, stays the handle's).
+    if dockedSidebarShown {
+      let top = topBar.maxY
+      let edge = onRight
+        ? CGRect(x: dockedSidebarColumn.minX, y: top, width: Self.handleColumn, height: max(0, h - top))
+        : CGRect(x: dockedSidebarColumn.maxX - 4, y: top, width: 8, height: max(0, h - top))
+      sidebarResizeEdge = edge
+      let band = handle.insetBy(dx: 0, dy: -6)
+      sidebarResizeGap = edge.intersects(handle) ? band.minY...band.maxY : nil
+    } else {
+      sidebarResizeEdge = nil
+      sidebarResizeGap = nil
+    }
+  }
+
+  /// The docked sidebar's resize edge (`SidebarResizeDivider`), nil without a docked shown column.
+  public var sidebarResizeEdge: CGRect?
+  /// The rows of `sidebarResizeEdge` (window y) it leaves to the split screen's handle, nil when they don't meet.
+  public var sidebarResizeGap: ClosedRange<CGFloat>?
+
+  /// The parts of the resize edge that take the pointer.
+  public var sidebarResizeHitAreas: [CGRect] {
+    guard let edge = sidebarResizeEdge else { return [] }
+    guard let gap = sidebarResizeGap else { return [edge] }
+    return [CGRect(x: edge.minX, y: edge.minY, width: edge.width, height: max(0, gap.lowerBound - edge.minY)),
+            CGRect(x: edge.minX, y: gap.upperBound, width: edge.width, height: max(0, edge.maxY - gap.upperBound))]
+      .filter { $0.height > 0 }
   }
 }
 

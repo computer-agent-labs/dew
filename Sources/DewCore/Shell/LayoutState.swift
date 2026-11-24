@@ -205,6 +205,8 @@ public final class LayoutState {
   /// The sidebar is on the window's right edge (`SidebarPlacement`, an app-wide preference the app hands every window's
   /// layout; not saved here). The left panel's state above is the sidebar's on either side.
   public var sidebarOnRight: Bool = false
+  /// The placement as this window shows it.
+  public var sidebarPlacementShown: SidebarPlacement { sidebarOnRight ? .right : .left }
 
   /// Pointer is over the (floating) sidebar.
   public var hoveringLeftPanel: Bool = false

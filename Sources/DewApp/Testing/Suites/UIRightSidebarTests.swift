@@ -24,10 +24,12 @@ extension UISuites {
         app.setLeftPanel(showing: shown, floating: floating)
         app.sidebarPlacement = placement
       }
-      let ids = try await ctx.workspace(d, "Right sidebar", tree: [("main", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let ids = try await ctx.workspace(d, "Right sidebar", tree: [("main", []), ("other", [])],
+                                        urls: [try ctx.fixture("/nav/a.html"), try ctx.fixture("/nav/b.html")])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == ids.ws }, "workspace")
       await d.e2eSelectWorkspace(id: ids.ws)
       let mainID = try ctx.unwrap(ids["main"], "main page")
+      if let main = workspace.tabs.first(where: { $0.id.uuidString == mainID }) { app.actions.goToTab(main) }
       let browser = try await ctx.readyBrowser(d, w, mainID)
       let width = try ctx.unwrap(w.contentView, "content view").bounds.width
       let height = try ctx.unwrap(w.contentView, "content view").bounds.height
@@ -68,6 +70,24 @@ extension UISuites {
                    "the workspace tiles are on the window's outer edge, the page list beside the page",
                    "tiles \(NSStringFromRect(column)), title \(NSStringFromRect(title))")
       }
+
+      // The other workspace layout (the row, or the column): still docked on the right, beside the page.
+      let rowWas = app.preferences.enableWorkspaceRow
+      ctx.onCleanup {
+        app.preferences.enableWorkspaceRow = rowWas
+        app.workspaceRowSettingChanged()
+      }
+      app.preferences.enableWorkspaceRow = !rowWas
+      app.workspaceRowSettingChanged()
+      await ctx.sleep(0.8)
+      let otherLayout = try ctx.unwrap(sidebar(), "sidebar in the other workspace layout")
+      let otherTitle = try ctx.unwrap(E2EViewFrames.frame("sidebar.workspaceTitle", in: w), "workspace title, other layout")
+      ctx.expect(near(otherLayout.maxX, width) && otherTitle.minX > width - sidebarWidth,
+                 "\(app.workspaceRow.isOn ? "the workspace row" : "the workspace column"): the column on the right, its title in it",
+                 "sidebar \(NSStringFromRect(otherLayout)), title \(NSStringFromRect(otherTitle))")
+      app.preferences.enableWorkspaceRow = rowWas
+      app.workspaceRowSettingChanged()
+      await ctx.sleep(0.6)
 
       // Split screen: page, side page, then the column.
       let side = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
@@ -115,6 +135,81 @@ extension UISuites {
       let floatingCard = try ctx.unwrap(card(), "page card under the panel")
       ctx.expect(floatingCard == hiddenCard, "the panel lies over the page; the card doesn't move",
                  "\(NSStringFromRect(hiddenCard)) → \(NSStringFromRect(floatingCard))")
+
+      // Customize Buttons with the sidebar hidden: its buttons end the right-hand cluster; their drop area and the top
+      // bar's don't meet.
+      app.setLeftPanel(showing: false, floating: true)
+      await ctx.sleep(0.6)
+      app.customizeButtons()
+      try await ctx.waitUntil("customizing", timeout: 3) { app.buttonEditing.isEditing && app.buttonEditing.barFrames[.sidebar] != nil }
+      await ctx.sleep(0.5)
+      let frames = app.buttonEditing.barFrames
+      if let sidebarRow = frames[.sidebar] {
+        for (place, frame) in frames where place != .sidebar {
+          ctx.expect(!frame.intersects(sidebarRow), "the sidebar's drop area and the \(place.rawValue)'s don't meet",
+                     "\(NSStringFromRect(sidebarRow)) / \(NSStringFromRect(frame))")
+        }
+        ctx.expect(sidebarRow.midX > width / 2, "the sidebar's buttons are at the right end", NSStringFromRect(sidebarRow))
+      }
+      app.buttonEditing.done(refocus: false)
+      try await ctx.waitUntil("done customizing", timeout: 3) { !app.buttonEditing.isEditing }
+
+      // Drag-to-split: a page dragged from the docked right column onto the page opens it in split screen, between the page
+      // and the sidebar.
+      app.setLeftPanel(showing: true, floating: false)
+      await ctx.sleep(0.6)
+      let otherID = try ctx.unwrap(ids["other"], "other page")
+      let other = try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == otherID }, "other page")
+      let row = try ctx.unwrap(await ctx.rowFrame(d, otherID), "other page's row")
+      ctx.expect(row.minX > width - sidebarWidth, "its row is in the right column", NSStringFromRect(row))
+      let gesture = await E2EDragGesture.begin(at: NSPoint(x: row.midX, y: row.midY), in: w)
+      await gesture.move(to: NSPoint(x: row.midX - 60, y: row.midY), duration: 0.2)
+      try await ctx.waitUntil("the drop target opens over the page", timeout: 3) { panel.showHover }
+      await gesture.move(to: NSPoint(x: width - sidebarWidth - 120, y: height / 2), duration: 0.3)
+      await ctx.sleep(0.3)
+      await gesture.release()
+      try await ctx.waitUntil("dropped there, it's the side page", timeout: 5) { panel.showing && !panel.showHover && other.displayInSideView }
+      await ctx.sleep(0.6)
+      if let sideView = d.e2eBrowser(tabID: otherID)?.view.superview {
+        let f = sideView.convert(sideView.bounds, to: nil)
+        ctx.expect(f.maxX <= width - sidebarWidth + 0.5, "the side card ends where the column starts", NSStringFromRect(f))
+      }
+      app.toggleSplitScreen()
+      try await ctx.waitUntil("the split screen closes", timeout: 5) { !panel.showing }
+
+      // A second window, its sidebar hidden, and the setting changed back and forth: each window's sidebar moves sides,
+      // the hidden one past its new edge.
+      if let second = app.services.windows.openNewWindow(presentsSearch: false), let w2 = second.window {
+        ctx.onCleanup { w2.performClose(nil) }
+        await ctx.sleep(1.0)
+        second.setLeftPanel(showing: false, floating: true)
+        await ctx.sleep(0.6)
+        app.sidebarPlacement = .left
+        ctx.expect(!second.layout.sidebarOnRight, "the second window's sidebar went left too")
+        app.sidebarPlacement = .right
+        ctx.expect(second.layout.sidebarOnRight, "and right again")
+        await ctx.sleep(0.6)
+        let hidden2 = E2EViewFrames.frame("sidebar", in: w2, pastLeftEdge: true)
+        let w2Width = w2.contentView?.bounds.width ?? 0
+        ctx.expect(hidden2.map { $0.minX >= w2Width } ?? false, "its hidden sidebar waits past the right edge",
+                   hidden2.map(NSStringFromRect) ?? "none")
+        w2.performClose(nil)
+        await ctx.sleep(0.6)
+      } else {
+        ctx.log("no second window (could not open one)")
+      }
+
+      // A small window: the sidebar floats, hidden past the right edge, and docks again once wide.
+      let frameBefore = w.frame
+      ctx.onCleanup { w.setFrame(frameBefore, display: true) }
+      w.setFrame(NSRect(x: frameBefore.minX, y: frameBefore.minY, width: 900, height: frameBefore.height), display: true)
+      try await ctx.waitUntil("a small window floats it", timeout: 3) { layout.isSmallWindow && layout.leftPanelFloatingEnabled }
+      let smallWidth = try ctx.unwrap(w.contentView, "content view").bounds.width
+      try await ctx.waitUntil("hidden past the right edge", timeout: 3) { sidebar().map { $0.minX >= smallWidth } ?? false }
+      w.setFrame(frameBefore, display: true)
+      try await ctx.waitUntil("wide again, it docks on the right", timeout: 3) {
+        !layout.leftPanelFloatingEnabled && (sidebar().map { near($0.maxX, width) } ?? false)
+      }
     }
   }
 }

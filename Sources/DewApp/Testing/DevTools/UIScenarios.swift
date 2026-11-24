@@ -315,6 +315,7 @@ enum UIScenarios {
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
       toolbarrow, toolbarrowdark, toolbarrowplain, toolbarrowext, toolbarrowextdark, toolbarrownarrow,
       folders, foldersdark, foldershover, foldershoverdark, dividerhover, dividerhoverdark, folderpeek, folderpeekdark, folderpeekdivider,
+      sideswitchframes,
       wsrowrest, wsrowrestdark, wsrowbubble, wsrow, wsrowdark, wsrowcmd, wsrowcmddark, wsrowhidden, wsrownarrow, wsrowtwo, wsrowmany,
       wsrowclip, wsrowclipdark,
       peek, wshud, sitesettings, importsheet, importsheetmany, importsheetshort, importoptions, importoptionsdark, importoptionschrome, importempty, importpasswords, importpasswordsdark,
@@ -1767,6 +1768,28 @@ enum UIScenarios {
           }
         }
         try? log.write(to: UIScenarios.snapshotDir.appendingPathComponent("slideframes.txt"), atomically: true, encoding: .utf8)
+      case .sideswitchframes:
+        // Settings › General "Sidebar position" changed, left → right → left, with the sidebar hidden, then shown, each
+        // captured on every frame it can (`sideswitchframes-<hidden|shown>-<there|back>-f<NN>.png`): nothing sweeps across
+        // the page on the way.
+        var log = ""
+        for state in ["hidden", "shown"] {
+          app.setLeftPanel(showing: state == "shown", floating: state == "hidden")
+          try? await Task.sleep(for: .milliseconds(800))
+          for (way, placement) in [("there", SidebarPlacement.right), ("back", SidebarPlacement.left)] {
+            let start = Date()
+            app.sidebarPlacement = placement
+            for i in 0..<20 {
+              WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent(
+                String(format: "sideswitchframes-\(state)-\(way)-f%02d.png", i)))
+              log += String(format: "%@ %@ f%02d %4.0f ms\n", state, way, i, Date().timeIntervalSince(start) * 1000)
+              try? await Task.sleep(for: .milliseconds(4))
+            }
+            try? await Task.sleep(for: .milliseconds(600))
+          }
+        }
+        app.setLeftPanel(showing: true, floating: false)
+        try? log.write(to: UIScenarios.snapshotDir.appendingPathComponent("sideswitchframes.txt"), atomically: true, encoding: .utf8)
       case .focusopen:
         // Focus mode, then the sidebar peeking out as by the override key or the left edge: the panel, no top bar.
         app.toasts.post(app.focus.toggleFocusMode())

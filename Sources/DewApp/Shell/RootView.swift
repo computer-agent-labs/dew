@@ -238,9 +238,8 @@ struct RootView: View {
     // Docked on the frame, or floating as a panel over the page card and the rest of the chrome; hidden past the window's
     // edge, never removed, so showing it moves everything in it as one (`SidebarContainer`).
     SidebarContainer(layout: SidebarLayout(geometry: geo))
-    if geo.input.sidebarDocked && geo.input.sidebarVisible {
-      SidebarResizeDivider(x: geo.input.sidebarOnRight ? geo.sidebar.minX : geo.sidebar.maxX, onRight: geo.input.sidebarOnRight,
-                           top: geo.topBar.maxY, height: size.height - geo.topBar.maxY)
+    if let edge = geo.sidebarResizeEdge {
+      SidebarResizeDivider(edge: edge, gap: geo.sidebarResizeGap, onRight: geo.input.sidebarOnRight)
     }
 
     // "Customize Buttons" (`ButtonEditing`): the pages, dimmed, don't take clicks, and the panel hangs from the top
@@ -300,8 +299,6 @@ extension RootView {
 struct ShellMotionValues: Equatable {
   var sidebarVisible: Bool
   var sidebarDocked: Bool
-  /// The sidebar moved to the other side of the window (Settings › General "Sidebar position").
-  var sidebarOnRight: Bool
   /// The split screen's width; 0 in drag "hover mode" (the panel only overlays the main card).
   var rightWidth: CGFloat
   /// Only where the key-window fade applies (`KeyWindowDim`, or the whole root with `AppState.rootAnimationsWhole`);
@@ -312,7 +309,6 @@ struct ShellMotionValues: Equatable {
   @MainActor init(geo: ShellGeometry, app: AppState) {
     sidebarVisible = geo.input.sidebarVisible
     sidebarDocked = geo.input.sidebarDocked
-    sidebarOnRight = geo.input.sidebarOnRight
     rightWidth = app.rightPanel.showHover ? 0 : geo.input.rightPanelWidth
     showsThemePicker = app.showsThemePicker
   }
@@ -348,7 +344,6 @@ struct ShellAnimations: ViewModifier {
       // Docking a shown floating sidebar on its own too (a small window widened back: `LayoutState.isSmallWindow`): the
       // page card makes room, and the stoplights move from the card's inset to the docked column's.
       .animationWrapper(.fastSnap, value: values.sidebarDocked)
-      .animationWrapper(.fastSnap, value: values.sidebarOnRight)
       // The split-screen width animates when the panel really opens/closes; in drag "hover mode" the panel only
       // overlays the main card and the drop target fades in/out on its own (0.2 s).
       .animationWrapper(.fastSnap, value: values.rightWidth)

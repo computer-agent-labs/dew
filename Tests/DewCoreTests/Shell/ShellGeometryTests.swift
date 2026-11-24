@@ -332,4 +332,28 @@ final class ShellGeometryTests: XCTestCase {
                                      rightPanelWidth: 400, sidebarOnRight: true))
     XCTAssertEqual(hidden.sideHole, CGRect(x: 1040, y: 48, width: 392, height: 844), "as with the sidebar on the left")
   }
+
+  /// The docked column's resize edge: on the left, across the column's edge; on the
+  /// right inside the column's gap, over none of the page, and never over the split screen's handle, which waits in that
+  /// gap while the panel is closed.
+  func testResizeEdgeLeavesThePageAndTheSplitHandleAlone() {
+    let left = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true))
+    XCTAssertEqual(left.sidebarResizeEdge, CGRect(x: 311, y: 48, width: 8, height: 852))
+    XCTAssertEqual(left.sidebarResizeHitAreas, [CGRect(x: 311, y: 48, width: 8, height: 852)], "nothing in its way")
+
+    let right = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true, sidebarOnRight: true))
+    let areas = right.sidebarResizeHitAreas
+    XCTAssertEqual(areas.count, 2, "split around the closed handle's band")
+    for area in areas {
+      XCTAssertFalse(area.intersects(right.handle.insetBy(dx: 0, dy: -5)), "\(area) over the handle \(right.handle)")
+      XCTAssertGreaterThanOrEqual(area.minX, right.mainCard.maxX, "\(area): none of the page (its scrollbar)")
+      XCTAssertGreaterThanOrEqual(area.minX, right.dockedSidebarColumn.minX)
+    }
+
+    let split = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true, rightPanelWidth: 400,
+                                    sidebarOnRight: true))
+    XCTAssertEqual(split.sidebarResizeHitAreas.count, 1, "the handle is between the pages then")
+    XCTAssertNil(ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: true)).sidebarResizeEdge,
+                 "a floating panel has none")
+  }
 }

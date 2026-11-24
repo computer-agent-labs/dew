@@ -839,15 +839,15 @@ extension AppState: CommandContext {
     return HighRefreshRateWatch.shared?.setMode(mode) ?? false
   }
 
-  /// Every window's sidebar moves (the setting is app-wide), with the shell's motion.
+  /// Every window's sidebar moves (the setting is app-wide), at once: animated, a sidebar would sweep across the page
+  /// to the other side, a hidden one too, from past one edge to past the other.
   var sidebarPlacement: SidebarPlacement {
     get { preferences.sidebarPlacement }
     set {
       guard newValue != preferences.sidebarPlacement else { return }
-      withAppAnimation(.fastSnap) {
-        preferences.sidebarPlacement = newValue
-        for app in allWindows { app.layout.sidebarOnRight = newValue.isRight }
-      }
+      // Outside any animation; nothing in the shell animates the side changing by itself (`ShellAnimations`).
+      preferences.sidebarPlacement = newValue
+      for app in allWindows { app.layout.sidebarOnRight = newValue.isRight }
       for app in allWindows { app.updateMouseShield() }
     }
   }

@@ -7,11 +7,13 @@ import SwiftUI
 /// pointer; drag resizes live (rubber band past 350); release below 210 collapses to floating;
 /// double-click toggles the sidebar.
 struct SidebarResizeDivider: View {
-  let x: CGFloat
+  /// Its hit area (`ShellGeometry.sidebarResizeEdge`): across the column's inner edge on the left, inside the column's
+  /// gap on the right.
+  let edge: CGRect
+  /// Rows it leaves to the split screen's handle (window y), if they meet.
+  var gap: ClosedRange<CGFloat>?
   /// The sidebar is on the right: the divider is its leading edge, and dragging left widens it.
   var onRight = false
-  let top: CGFloat
-  let height: CGFloat
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   @State private var showPill = false
@@ -35,6 +37,7 @@ struct SidebarResizeDivider: View {
   var body: some View {
     let dragging = dragStartWidth != nil
     let half = Self.pillHeight * Self.dragScale / 2
+    let height = edge.height
     let y = min(max(pointerY ?? height / 2, half), max(half, height - half))
     ZStack {
       RoundedRectangle(cornerRadius: Self.pillWidth / 2)
@@ -49,11 +52,12 @@ struct SidebarResizeDivider: View {
         .scaleEffect(y: dragging ? Self.dragScale : 0.99)
         .opacity(dragging || showPill ? 1 : 0)
         .animationWrapper(.interactiveSpring(), value: dragging)
-        .position(x: 4 - Self.pillWidth / 2, y: y)
+        // On the right the card is left of the hit area (the column's gap): the pill's left edge on the card's edge.
+        .position(x: onRight ? Self.pillWidth / 2 : 4 - Self.pillWidth / 2, y: y)
     }
-    .frame(width: 8, height: height)
+    .frame(width: edge.width, height: edge.height)
     .e2eFrame("sidebar.divider")
-    .contentShape(Rectangle())
+    .contentShape(SidebarResizeHitShape(gap: gap.map { ($0.lowerBound - edge.minY)...($0.upperBound - edge.minY) }))
     .dewPointerStyle(.frameResize(position: onRight ? .leading : .trailing))
     // Pointer action: sidebar-resize
     .onContinuousHover(coordinateSpace: .local) { phase in
@@ -101,11 +105,24 @@ struct SidebarResizeDivider: View {
     .simultaneousGesture(TapGesture(count: 2).onEnded {
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel.toggle() }
     })
-    .offset(x: x - 4, y: top)
+    .offset(x: edge.minX, y: edge.minY)
   }
 
   /// How much a drag `dx` to the right widens the sidebar: as much on the left, as much narrower on the right.
   private func widening(_ dx: CGFloat) -> CGFloat { onRight ? -dx : dx }
+}
+
+/// The resize edge's hit area: all of it, but the rows `gap` (its own y) it leaves to the split screen's handle.
+private struct SidebarResizeHitShape: Shape {
+  let gap: ClosedRange<CGFloat>?
+
+  func path(in rect: CGRect) -> Path {
+    guard let gap else { return Path(rect) }
+    var path = Path()
+    path.addRect(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: max(0, gap.lowerBound - rect.minY)))
+    path.addRect(CGRect(x: rect.minX, y: gap.upperBound, width: rect.width, height: max(0, rect.maxY - gap.upperBound)))
+    return path
+  }
 }
 
 /// Split-screen handle: 4×40 pill r5, `background.highlighted(.medium)` → accent on hover/drag, visible even when
