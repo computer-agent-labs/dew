@@ -701,6 +701,10 @@ final class TwinWorkspaceColumn: NSView {
     /// a separate `DragGesture`, which doesn't take it).
     private var activatingPress: Int?  // the activating press's event number
     private var dragBlocked = false
+    /// This press picked the tile up: its release is the drop, not a click (today's `DragGesture` on the Button's label
+    /// takes the press once it starts, so the Button's action never runs; the twin's release over the tile went to the
+    /// dragged workspace: a tile picked up and put back switched there).
+    private var pickedUp = false
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
       activatingPress = (!(window?.isKeyWindow ?? true) || !NSApp.isActive) ? event?.eventNumber : nil
       return true
@@ -708,6 +712,7 @@ final class TwinWorkspaceColumn: NSView {
     // Pointer action: workspace-drag
     override func mouseDown(with event: NSEvent) {
       mouseDownPoint = convert(event.locationInWindow, from: nil)
+      pickedUp = false
       dragBlocked = activatingPress != nil && activatingPress == event.eventNumber  // only that press
       activatingPress = nil
       press.down(self)
@@ -720,6 +725,7 @@ final class TwinWorkspaceColumn: NSView {
       let at = convert(event.locationInWindow, from: nil)
       if hypot(at.x - start.x, at.y - start.y) >= 10 {
         mouseDownPoint = nil
+        pickedUp = true
         press.up(self)
         realignFramesForPickUp()
         app.dragController.beginWorkspaceDrag(workspace)
@@ -739,7 +745,9 @@ final class TwinWorkspaceColumn: NSView {
     override func mouseUp(with event: NSEvent) {
       press.up(self)
       mouseDownPoint = nil
-      guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+      let wasPickedUp = pickedUp
+      pickedUp = false
+      guard !wasPickedUp, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       // Quick's is Q (`AppState.pickWorkspace`; 2026-11-17).
       app.pickWorkspace(workspace)
     }
