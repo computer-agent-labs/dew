@@ -1,0 +1,171 @@
+import AppKit
+import DewCore
+
+/// Dew's own workspaces' tiles (Quick, Agents, Shared with me) draw their glyph like the All workspaces box
+/// (`SpecialWorkspaceGlyph`): quiet at rest, parts springing out on hover. The design's pictures come from here:
+/// every glyph, picked and backup, in the real sidebar, at rest and hovered, in Light and Dark.
+extension UISuites {
+  func addSpecialWorkspaceIconTests(_ s: E2ESuite) {
+    s.test("special workspace icons: Quick, Agents and Shared with me draw their glyphs in the sidebar's bottom bar; the picked glyphs and their backups at rest and hovered, Light and Dark",
+           timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let choice = SpecialWorkspaceGlyphChoice.shared
+      let (quickWas, agentsWas) = (choice.quick, choice.agents)
+      let (appearanceWas, schemeWas) = (NSApp.appearance, app.colorScheme)
+      // With the workspace row on, Dew's own sit in the sidebar's bottom bar, beside the All workspaces box.
+      let rowWasOn = app.preferences.enableWorkspaceRow
+      app.preferences.enableWorkspaceRow = true
+      app.workspaceRowSettingChanged()
+      let quick = app.actions.ensureQuick(), agents = app.actions.ensureAgents(), inbox = app.actions.ensureSharedWithMe()
+      // Shared with me holds a page.
+      let page = app.actions.createTab(in: inbox, url: try ctx.fixture("/nav/a.html"))
+      ctx.onCleanup {
+        choice.quick = quickWas
+        choice.agents = agentsWas
+        if let page { app.actions.removeTab(page, userInitiated: false, canUndo: false) }
+        app.preferences.enableWorkspaceRow = rowWasOn
+        app.workspaceRowSettingChanged()
+        NSApp.appearance = appearanceWas
+        app.colorScheme = schemeWas
+      }
+
+      @MainActor func tile(_ ws: Workspace) async throws -> NSRect {
+        let id = "sidebar.bottomWorkspace.\(ws.id.uuidString)"
+        try await ctx.waitUntil("\(ws.displayTitle)'s tile shows in the bottom bar", timeout: 5) { E2EViewFrames.frame(id, in: w) != nil }
+        return try ctx.unwrap(E2EViewFrames.frame(id, in: w), "\(ws.displayTitle)'s tile")
+      }
+      /// A tile at rest (the pointer away), then hovered once its parts are out.
+      @MainActor func shoot(_ ws: Workspace, _ name: String) async throws {
+        let frame = try await tile(ws)
+        await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.maxY + 220), in: w)
+        await ctx.sleep(0.8)
+        ctx.log("\(name): tile \(frame)")
+        _ = ctx.capture(w, "\(name)-rest")
+        await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.midY), in: w)
+        await ctx.sleep(1.2)
+        _ = ctx.capture(w, "\(name)-hovered")
+        await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.maxY + 220), in: w)
+        await ctx.sleep(0.6)
+      }
+
+      for dark in [false, true] {
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        app.colorScheme = dark ? .dark : .light
+        await ctx.sleep(0.6)
+        let look = dark ? "dark" : "light"
+        ctx.expectEqual(SpecialWorkspaceGlyph.glyph(for: inbox), .e3, "Shared with me draws E3")
+        try await shoot(inbox, "E3-shared-\(look)")
+        for glyph in SpecialWorkspaceGlyphChoice.quickGlyphs {
+          choice.quick = glyph
+          ctx.expectEqual(SpecialWorkspaceGlyph.glyph(for: quick), glyph, "Quick draws \(glyph.rawValue)")
+          try await shoot(quick, "\(glyph.rawValue)-quick-\(look)")
+        }
+        for glyph in SpecialWorkspaceGlyphChoice.agentsGlyphs {
+          choice.agents = glyph
+          ctx.expectEqual(SpecialWorkspaceGlyph.glyph(for: agents), glyph, "Agents draws \(glyph.rawValue)")
+          try await shoot(agents, "\(glyph.rawValue)-agents-\(look)")
+        }
+      }
+    }
+
+    s.test("special workspace icons: active states: Quick empty, with pages and current; Agents idle, working, needing the person and current; Shared with me with pages, unread and current; Light and Dark",
+           timeout: 400, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let choice = SpecialWorkspaceGlyphChoice.shared
+      let (quickWas, agentsWas) = (choice.quick, choice.agents)
+      let (appearanceWas, schemeWas) = (NSApp.appearance, app.colorScheme)
+      let rowWasOn = app.preferences.enableWorkspaceRow
+      let previous = app.currentWorkspace
+      app.preferences.enableWorkspaceRow = true
+      app.workspaceRowSettingChanged()
+      let quick = app.actions.ensureQuick(), agents = app.actions.ensureAgents(), inbox = app.actions.ensureSharedWithMe()
+      let badgeWas = inbox.showBadge
+      let inboxPage = app.actions.createTab(in: inbox, url: try ctx.fixture("/nav/a.html"))
+      var quickPage: BrowserTab?
+      let thread = AgentThread(title: "Icon states", sourceWorkspaceID: nil, sourceProfileID: nil, surface: .hub)
+      ctx.onCleanup {
+        choice.quick = quickWas
+        choice.agents = agentsWas
+        app.library.removeAgentThread(thread.id)
+        if let quickPage { app.actions.removeTab(quickPage, userInitiated: false, canUndo: false) }
+        if let inboxPage { app.actions.removeTab(inboxPage, userInitiated: false, canUndo: false) }
+        inbox.showBadge = badgeWas
+        if let previous { app.pickWorkspace(previous) }
+        app.preferences.enableWorkspaceRow = rowWasOn
+        app.workspaceRowSettingChanged()
+        NSApp.appearance = appearanceWas
+        app.colorScheme = schemeWas
+      }
+      // Quick's own pages are never closed: its empty look is shot only when it starts empty.
+      let quickStartsEmpty = quick.tabs.isEmpty
+      ctx.log("Quick starts with \(quick.tabs.count) pages")
+      // A workspace of the person's is current, so none of Dew's own is selected unless a state says so.
+      let home = try await ctx.workspace(d, "Icon states home", tree: [("a", [])])
+      @MainActor func goHome() async { if let ws = app.library.workspaces.first(where: { $0.id.uuidString == home.ws }) { app.pickWorkspace(ws) }; await ctx.sleep(0.4) }
+      await goHome()
+
+      @MainActor func shoot(_ ws: Workspace, _ name: String) async throws {
+        let id = "sidebar.bottomWorkspace.\(ws.id.uuidString)"
+        try await ctx.waitUntil("\(ws.displayTitle)'s tile shows in the bottom bar", timeout: 5) { E2EViewFrames.frame(id, in: w) != nil }
+        let frame = try ctx.unwrap(E2EViewFrames.frame(id, in: w), "\(ws.displayTitle)'s tile")
+        await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.maxY + 220), in: w)
+        await ctx.sleep(0.8)
+        ctx.log("\(name): tile \(frame), grayed \(ws.isGrayedOut), needs you \(ws.agentsNeedYou), badge \(ws.showBadge)")
+        _ = ctx.capture(w, name)
+      }
+      @MainActor func current(_ ws: Workspace, _ name: String) async throws {
+        app.pickWorkspace(ws)
+        await ctx.sleep(0.5)
+        try await shoot(ws, name)
+        await goHome()
+      }
+
+      for dark in [false, true] {
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        app.colorScheme = dark ? .dark : .light
+        await ctx.sleep(0.6)
+        let look = dark ? "dark" : "light"
+
+        // Shared with me: its plain look first, without the unread dot.
+        inbox.showBadge = false
+        try await shoot(inbox, "E3-shared-pages-\(look)")
+        inbox.showBadge = true
+        try await shoot(inbox, "E3-shared-unread-\(look)")
+        inbox.showBadge = false
+        try await current(inbox, "E3-shared-current-\(look)")
+
+        for glyph in SpecialWorkspaceGlyphChoice.quickGlyphs {
+          choice.quick = glyph
+          if let page = quickPage { app.actions.removeTab(page, userInitiated: false, canUndo: false); quickPage = nil }
+          if quickStartsEmpty {
+            try await ctx.waitUntil("Quick is empty", timeout: 3) { quick.isGrayedOut }
+            try await shoot(quick, "\(glyph.rawValue)-quick-empty-\(look)")
+          }
+          quickPage = app.actions.createTab(in: quick, url: try ctx.fixture("/nav/b.html"))
+          try await ctx.waitUntil("Quick holds a page", timeout: 3) { !quick.isGrayedOut }
+          try await shoot(quick, "\(glyph.rawValue)-quick-pages-\(look)")
+          try await current(quick, "\(glyph.rawValue)-quick-current-\(look)")
+        }
+
+        for glyph in SpecialWorkspaceGlyphChoice.agentsGlyphs {
+          choice.agents = glyph
+          app.library.removeAgentThread(thread.id)
+          try await ctx.waitUntil("no agent works", timeout: 3) { agents.isGrayedOut && !agents.agentsNeedYou }
+          try await shoot(agents, "\(glyph.rawValue)-agents-idle-\(look)")
+          app.library.addAgentThread(thread)
+          app.library.updateAgentThread(thread.id) { $0.state = .working }
+          try await ctx.waitUntil("an agent works", timeout: 3) { !agents.isGrayedOut }
+          try await shoot(agents, "\(glyph.rawValue)-agents-working-\(look)")
+          app.library.updateAgentThread(thread.id) { $0.state = .needsYou }
+          try await ctx.waitUntil("an agent needs the person", timeout: 3) { agents.agentsNeedYou }
+          try await shoot(agents, "\(glyph.rawValue)-agents-needs-you-\(look)")
+          app.library.updateAgentThread(thread.id) { $0.state = .working }
+          try await current(agents, "\(glyph.rawValue)-agents-current-\(look)")
+          app.library.removeAgentThread(thread.id)
+        }
+      }
+    }
+  }
+}
