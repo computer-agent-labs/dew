@@ -24,8 +24,9 @@ Waiting now: 0036 (website data inventory and clearing, below) and 0038:
   `RequestPermission` is only for shims): Dew asks at launch while macOS hasn't been asked for it (as
   Chrome and Brave do). Dew's side: with the export, `AgentNotifications` becomes the centre's delegate before
   `CefInitialize` and passes on responses and presentations for sites' notifications (`NotificationCenterSharing`, by
-  request identifier: Dew's start with `dew.`); without it nothing changes (banners stay on `NSUserNotificationCenter`).
-  Built and checked on a 158 dev engine on a build Mac, run on a test Mac (macOS 27.2.1).
+  Chromium's notification id in the user info; a click on a site's banner also brings Dew forward, which Chromium's UN
+  service asks macOS not to do); without it nothing changes (banners stay on `NSUserNotificationCenter`). Built and
+  checked on a 158 dev engine on a build Mac, run on a test Mac (macOS 27.2.1).
 
 Before 0036 and 0038: nothing waited. 0033 (Chrome's "Allow this time"), 0034 (Web Bluetooth asks macOS first) and 0035
 (extension installs into a profile with no page) moved to the top level together on 2026-11-20, with the official 158 engine that holds them (`4C4C4474-5555-3144-A165-6B8BA6BE6306`); their stories are in

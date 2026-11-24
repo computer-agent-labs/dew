@@ -40,7 +40,7 @@ extension SelfTestRunner {
     let shown = await waitUntilAsync(8) { delivered = await Self.delivered(titled: title); return delivered != nil }
     let state = await eval(page.handle, "note('\(title)')") ?? "nil"
     check("notifications-banner-after-un-use",
-          shown && delivered.map { NotificationCenterSharing.owner(ofRequest: $0.request.identifier) == .sites } == true,
+          shown && delivered.map { NotificationCenterSharing.owner(ofUserInfo: $0.request.content.userInfo) == .sites } == true,
           "delivered=\(shown) page (shown,clicks,closed,error)=\(state)")
     // Chromium's service runs while it has a notification up (it stops when none is left), and shares the centre.
     check("notifications-shared-delegate",
@@ -94,6 +94,26 @@ extension SelfTestRunner {
       check("notifications-dew-click-stays-dew", false, "Dew's own notification wasn't delivered")
     }
     center.removeDeliveredNotifications(withIdentifiers: [own])
+
+    // `SELFTEST_NOTIFICATION_REAL_CLICK=1` (a foreground run with something clicking Notification Center's banner while
+    // another app is in front): a real click on a site's banner brings Dew forward, whether or not the page's click
+    // handler calls window.focus().
+    if ProcessInfo.processInfo.environment["SELFTEST_NOTIFICATION_REAL_CLICK"] == "1" {
+      for focus in [false, true] {
+        let name = "Dew self-test click \(focus ? "focus" : "nofocus") \(UUID().uuidString.prefix(4))"
+        _ = await eval(page.handle, "notify('\(name)', false, \(focus))")
+        var clicked = false
+        for _ in 0..<120 where !clicked {
+          try? await Task.sleep(nanoseconds: 250_000_000)
+          clicked = (await eval(page.handle, "note('\(name)')") ?? "").split(separator: ",").dropFirst().first == "1"
+        }
+        let active = await waitUntil(3) { NSApp.isActive }
+        let stays = await Self.delivered(titled: name) != nil
+        check("notifications-real-click-activates-dew-\(focus ? "with" : "without")-focus", clicked && active,
+              "clicked=\(clicked) Dew active after=\(active) banner still in Notification Center=\(stays)")
+        _ = await eval(page.handle, "closeNote('\(name)')")
+      }
+    }
 
     // The page closes its banner: it leaves the centre.
     _ = await eval(page.handle, "closeNote('\(title)')")

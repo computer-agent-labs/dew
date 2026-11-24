@@ -3,23 +3,22 @@ import Foundation
 /// The macOS notification centre (UNUserNotificationCenter) has one delegate per process, and two kinds of notification
 /// share it: Dew's own (Dew Agent's and agents' questions) and sites' (Chromium posts them there with patch 0038).
 /// Dew's delegate is the centre's; Chromium hands it its own delegate when its notification service starts, and takes it
-/// back when the service stops. A response or presentation goes to whoever posted the notification, told by its request
-/// identifier: Dew's always start with `dew.`, Chromium's never do (`r|<profile>|<incognito>#<origin>#<id>`).
+/// back when the service stops. A response or presentation goes to whoever posted the notification, told by Chromium's
+/// own mark on its notifications: the notification id in their user info (`notificationId`, Chromium's
+/// `kNotificationId`, which patch 0038 also uses to leave Dew's notifications out of its own lists). Anything without it
+/// is Dew's, whatever its request identifier.
+///
+/// Chromium's `NotificationCategoryManager` sets the centre's whole category set (`setNotificationCategories:`) for its
+/// own action buttons, replacing any other: Dew's own notifications must not rely on categories of their own.
 public final class NotificationCenterSharing: @unchecked Sendable {
   public enum Owner: Equatable, Sendable { case dew, sites }
 
-  /// Dew's own notifications' request identifiers start with this (`dew.ask-human.…`, `dew.agent-ask.…`,
-  /// `dew.agent-permission.…`).
-  public static let dewIdentifierPrefix = "dew."
+  /// The user-info key Chromium puts its notification id under (`mac_notifications::kNotificationId`).
+  public static let chromiumNotificationIdKey = "notificationId"
 
-  public static func owner(ofRequest identifier: String) -> Owner {
-    identifier.hasPrefix(dewIdentifierPrefix) ? .dew : .sites
-  }
-
-  /// Chromium's when its user info carries Chromium's notification id (`notificationId`, Chromium's
-  /// `kNotificationId`); Dew's otherwise.
+  /// Chromium's when its user info carries Chromium's notification id; Dew's otherwise.
   public static func owner(ofUserInfo userInfo: [AnyHashable: Any]) -> Owner {
-    userInfo["notificationId"] is String ? .sites : .dew
+    userInfo[chromiumNotificationIdKey] is String ? .sites : .dew
   }
 
   private let lock = NSLock()
