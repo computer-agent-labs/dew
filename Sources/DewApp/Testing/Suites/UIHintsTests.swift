@@ -1395,6 +1395,10 @@ extension UISuites {
         hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false
       }
       env.run(.endWalkthrough)
+      if hints.isTourRunning || app.actions.playground != nil {
+        ctx.log("tour running \(hints.isTourRunning); Playground pages: "
+          + (app.actions.playground?.tabs.map { "\($0.titleForTabRow) practice=\($0.isPlaygroundPractice) page=\(String(describing: $0.dewPage))" }.joined(separator: ", ") ?? "none"))
+      }
       ctx.expect(!hints.isTourRunning && app.actions.playground == nil, "and ends as ever")
     }
 
