@@ -304,9 +304,11 @@ final class TwinReportSheet: NSView {
                           id: "report.includeSlow"))
       }
     }
-    if !b.samples.isEmpty {
-      rows.append(check(\.includeHealth, "Dew's health, last 2 hours: memory, CPU, energy, and the sites using the most memory", id: "report.includeHealth"))
-      rows.append(TwinReportHealthChart(samples: b.samples, app: app))
+    // Its label says what it holds (`bundle.healthLabel`, main 3ec692b3b: the freezes too, or only those); the chart only
+    // with samples.
+    if let label = b.healthLabel {
+      rows.append(check(\.includeHealth, label, id: "report.includeHealth"))
+      if !b.samples.isEmpty { rows.append(TwinReportHealthChart(samples: b.samples, app: app)) }
     }
     if !b.events.isEmpty {
       let problems = b.problems
