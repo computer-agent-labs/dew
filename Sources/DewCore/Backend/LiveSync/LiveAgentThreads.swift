@@ -206,6 +206,19 @@ extension LiveSyncRecords {
     return out
   }
 
+  /// Threads here, not retired, that don't sync for now (their source workspace removed, which an undo brings back), and
+  /// their events: a full comparison (`LiveSyncEngine.diffAll`, at a relaunch or sync turned on again) leaves their rows
+  /// alone, as a change does (`agentRecords`), so the other Macs keep them.
+  static func heldAgentRecords(_ sources: LiveSyncSources) -> Set<String> {
+    let library = sources.library
+    var out = Set<String>()
+    for thread in library.agentThreads where library.retiredAgentThreads[thread.id] == nil && agentThreadRecord(thread, in: sources) == nil {
+      out.insert(LiveRecordKey(agentThread, thread.id.uuidString).string)
+      for event in library.agentThreadEvents(thread.id) { out.insert(LiveRecordKey(agentEvent, event.id.uuidString).string) }
+    }
+    return out
+  }
+
   /// Every thread, event and retirement that syncs.
   static func allAgentRecords(_ sources: LiveSyncSources) -> [LiveRecordKey: LiveFields] {
     let library = sources.library

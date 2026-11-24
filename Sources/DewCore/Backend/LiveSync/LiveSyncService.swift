@@ -315,8 +315,8 @@ public final class LiveSyncService: LiveSyncTap {
   public func liveWrites(for drained: ModelChangeLog.Drained) -> LiveStateWrites? {
     guard let ledger else { return nil }
     if drained.library {
-      let all = everything()
-      ledger.mutate { LiveSyncEngine.diffAll(all, collections: structure, state: &$0, now: nowMS) }
+      let all = everything(), held = LiveSyncRecords.heldAgentRecords(sources)
+      ledger.mutate { LiveSyncEngine.diffAll(all, collections: structure, state: &$0, now: nowMS, held: held) }
     } else {
       let records = withoutViewerRows(withAgentChildren(withChildren(LiveSyncRecords.records(for: drained, in: sources))))
       if !records.isEmpty { ledger.mutate { LiveSyncEngine.diff(records, state: &$0, now: nowMS) } }
@@ -331,8 +331,8 @@ public final class LiveSyncService: LiveSyncTap {
   /// Every record against the server's (live sync turned on, a join).
   private func noteEverything() {
     healExtensions()
-    let all = everything()
-    ledger?.mutate { LiveSyncEngine.diffAll(all, collections: structure, state: &$0, now: nowMS) }
+    let all = everything(), held = LiveSyncRecords.heldAgentRecords(sources)
+    ledger?.mutate { LiveSyncEngine.diffAll(all, collections: structure, state: &$0, now: nowMS, held: held) }
     sweepRetiredAgentThreads()
     if let ledger, ledger.state.hasPending { schedulePush(urgent: LiveSyncEngine.hasUrgent(ledger.state)) }
     writeState()
