@@ -232,6 +232,13 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
   }
 
   private func textUpdated() {
+    // Typed up to the completion's last letter (the key replaced its selected remainder with that letter): it's all typed
+    // now, nothing of it completed. Read as the completion still, the last letter wasn't the bar's text ("notion.s"
+    // searched while the field showed "notion.so"), and the suggestions for that older text, a moment later, took the
+    // letter out of the field again or selected it as a completion (main 2d21c3c88).
+    if let suggestion = currentSuggestion, field.stringValue == suggestion, currentPrefix != suggestion, caretIsAtEnd {
+      currentPrefix = suggestion
+    }
     defer {
       let newText = field.stringValue == currentSuggestion ? currentPrefix : field.stringValue
       if newText != parent.text() {
@@ -246,16 +253,15 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
           lastRenderedText = kept
         }
       }
-      lastActionIsInsert = field.stringValue.count > lastEditedText.count || currentSuggestion != nil
-      lastEditedText = field.stringValue
+      // What's typed, less a completion shown after it: a key typed over the completion's selected remainder is typing,
+      // not deleting, though the field gets shorter ("notion.so" with "so" selected, then "c").
+      let typed = field.stringValue == currentSuggestion ? currentPrefix : field.stringValue
+      lastActionIsInsert = typed.count > lastEditedText.count || currentSuggestion != nil
+      lastEditedText = typed
     }
     guard !isComposing else { return }
     let value = field.stringValue
-    guard value.hasPrefix(currentPrefix) else {
-      updatePrefix(value)
-      textUpdated()
-      return
-    }
+    if !value.hasPrefix(currentPrefix) { updatePrefix(value) }
     if let suggestion = currentSuggestion, value != suggestion, value.isEmpty || !caretIsAtEnd || !suggestion.hasPrefix(value) {
       currentSuggestion = nil
     }
@@ -281,6 +287,15 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
     candidateSuggestions = candidateSuggestions.filter { $0.hasPrefix(prefix) }
   }
 
+  /// The inline completion the field shows (written in, its remainder selected) becomes what's typed: the bar searches it
+  /// and the caret goes to its end. False when the field shows none.
+  private func acceptCompletion() -> Bool {
+    guard let suggestion = currentSuggestion, field.stringValue == suggestion, currentPrefix != suggestion else { return false }
+    parent.setText(suggestion)
+    resetAndUpdateText(clearAutocomplete: false)
+    return true
+  }
+
   func controlTextDidEndEditing(_ obj: Notification) {}
 
   func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -303,9 +318,11 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
       NSCursor.setHiddenUntilMouseMoves(true)
     case #selector(NSResponder.moveRight(_:)):
       if let move = options.horizontalMove, move(true) { NSCursor.setHiddenUntilMouseMoves(true); return true }
-      guard let suggestion = currentSuggestion, field.stringValue == suggestion else { return false }
-      parent.setText(suggestion)
-      resetAndUpdateText(clearAutocomplete: false)
+      guard acceptCompletion() else { return false }
+    case #selector(NSResponder.moveToEndOfLine(_:)), #selector(NSResponder.moveToRightEndOfLine(_:)),
+         #selector(NSResponder.moveToEndOfParagraph(_:)), #selector(NSResponder.moveToEndOfDocument(_:)):
+      // ⌘→ over a completion takes it, as → does; otherwise the caret goes to the end as usual.
+      guard acceptCompletion() else { return false }
     case #selector(NSResponder.complete(_:)), #selector(NSResponder.cancelOperation(_:)):
       parent.cancel()
     case #selector(NSResponder.insertNewline(_:)):
@@ -326,6 +343,9 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
       if parent.onTab?(false) == true { return true }
       if let replace = parent.replaceSearchText {
         replace()
+      } else if acceptCompletion() {
+        // An inline completion with nothing grey after it (Go to's own address): Tab takes it, as → does. Moving the caret
+        // to its end only left the bar searching what was typed, and the next suggestions put that back.
       } else if textView.selectedRange().length > 0 {
         textView.selectedRange = NSRange(location: Self.length(field.stringValue), length: 0)
       } else {
@@ -349,6 +369,11 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
       }
       if currentSuggestion != nil { currentSuggestion = nil }
       if parent.text().isEmpty { parent.onEmptyDelete?() }
+      return false
+    case #selector(NSResponder.deleteForward(_:)), #selector(NSResponder.deleteWordForward(_:)),
+         #selector(NSResponder.deleteToEndOfLine(_:)), #selector(NSResponder.deleteToEndOfParagraph(_:)):
+      // fn-⌫ over a completion's selected remainder takes it away, as ⌫ does: it came straight back.
+      if currentSuggestion != nil { currentSuggestion = nil }
       return false
     default:
       guard let event = NSApp.currentEvent, event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76,
