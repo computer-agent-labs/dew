@@ -115,7 +115,7 @@ final class MiniWindowRegistry {
     let session = app.hints?.currentSessionID
     let alreadyOfferedInSession = session != nil ? offeredSearchTipSession == session : offeredSearchTipWithoutSession
     // Clear any stale pending offer left on a hidden/background mini-window from an earlier Tips session.
-    if external, !alreadyOfferedInSession, offeredSearchTipSession != nil {
+    if external, !alreadyOfferedInSession {
       clearSearchTip()
     }
     func markSearchTipOffered() {
