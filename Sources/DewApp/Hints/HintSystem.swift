@@ -1372,6 +1372,13 @@ final class HintSystem {
     refreshTour()
   }
 
+  /// The tour's Set Up with Dew step is up in this window and its setup hasn't started: Dew Agent's Set Up bubble shows for
+  /// it, though the setup was used before on this Mac or the chat is in Help mode (the card has no other way on).
+  func tourOffersDewAgentSetup(in app: AppState) -> Bool {
+    guard let run = tour, run.step == .dewAgentSetup, run.app === app else { return false }
+    return !run.dewAgentSetupRunning
+  }
+
   /// Dew Agent's Set Up with Dew bubble (`DewAgentSuggestionBubbles`), picked in the tour's window while its Set Up with
   /// Dew Agent step is up: that step's way on, as the card's Go ahead was. False otherwise: it starts as the command does.
   func tourDewAgentSetupPicked(in app: AppState) -> Bool {
@@ -1428,7 +1435,7 @@ final class HintSystem {
   /// The workspace the person was on when the tour took them to the Playground.
   private func home() -> Workspace? {
     guard let services, let id = defaults.string(forKey: Self.homeKey).flatMap(UUID.init(uuidString:)) else { return nil }
-    return services.library.workspaces.first { $0.id == id && !$0.isPlayground }
+    return services.library.workspaces.first { $0.id == id && !$0.isPlayground && !$0.isAgents }
   }
 
   private func beginStep(_ step: TourStep, cohort: TourCohort, resumed: Bool) {
@@ -1530,7 +1537,7 @@ final class HintSystem {
         // without the Locked section it is Pages and Side.)
         // Its row and the hop are one card now (`TourScript.copy(.workspaces, row:)`).
         out.insert(.workspaceRow)
-        let comesBackTo = home() ?? (app.currentWorkspace?.isPlayground == true ? nil : app.currentWorkspace)
+        let comesBackTo = home() ?? (app.currentWorkspace.map { $0.isPlayground || $0.isAgents } == true ? nil : app.currentWorkspace)
         // Ask Dew is everyone's, with AI off too: its card asks for AI first. Not without Dew Agent in the build.
         if !dewAgentAvailable || comesBackTo?.isPrivate == true { out.insert(.askDew) }
         // Set Up with Dew only when its tick was kept (with AI off too: the card asks for it).
@@ -1540,7 +1547,8 @@ final class HintSystem {
       switch run.step {
       case .lazySearch, .done, .sidebar, .split, .workspaceRow, .workspaces:
         // Made right after the workspace they're on, which is where they go back to.
-        if let current = app.currentWorkspace, !current.isPlayground { defaults.set(current.id.uuidString, forKey: Self.homeKey) }
+        // (Never the Playground, nor Agents: Dew Agent's hub, where its steps can't open the panel.)
+        if let current = app.currentWorkspace, !current.isPlayground, !current.isAgents { defaults.set(current.id.uuidString, forKey: Self.homeKey) }
         // The first step has all three pages (a tour starting again gets them back); later ones keep what the person did.
         let playground = actions.makePlayground(after: home() ?? app.currentWorkspace, restoringPages: run.step == TourStep.first)
         // Two pages side by side need the room (the `split` hint's own rule): in a narrow window the step is left out
@@ -1590,7 +1598,8 @@ final class HintSystem {
         }
         // Asked in their own workspace: a chat belongs to its workspace, and the Playground's would go with it at the
         // end of the tour, question and answer too. So the step before it (two pages side by side) is the Playground's last.
-        if app.currentWorkspace?.isPlayground == true {
+        // Agents too: it's Dew Agent's hub, where the panel doesn't open.
+        if app.currentWorkspace.map({ $0.isPlayground || $0.isAgents }) == true {
           actions.hints.automated {
             if let home = home(), !services.library.isShownInOtherWindow(home) {
               actions.goToWorkspace(home, userInitiated: false)
@@ -1614,7 +1623,8 @@ final class HintSystem {
           return dewAgentSetupAnswered()
         }
         // It sorts the person's own pages: asked from their own workspace, not the Playground.
-        if app.currentWorkspace?.isPlayground == true {
+        // Agents too: it's Dew Agent's hub, where the panel doesn't open.
+        if app.currentWorkspace.map({ $0.isPlayground || $0.isAgents }) == true {
           actions.hints.automated {
             if let home = home(), !services.library.isShownInOtherWindow(home) {
               actions.goToWorkspace(home, userInitiated: false)
@@ -1672,7 +1682,8 @@ final class HintSystem {
       // Dew Agent is open in the tour's window (its key, its button, "Ask Dew" in Lazy Search, "Show me"): they found
       // where to ask. Asking is theirs to do: the step never waits for a question or an answer. Gone to an incognito
       // workspace: the step goes. (AI off: the card asks for it.)
-      if app.currentWorkspace?.isPrivate == true { return send(.tourStepDone(.askDew)) }
+      // In Agents, Dew Agent's hub is open in the middle: found too.
+      if app.currentWorkspace?.isPrivate == true || app.currentWorkspace?.isAgents == true { return send(.tourStepDone(.askDew)) }
       // Held on Dew Agent's input for a beat before the next card (what to ask is theirs).
       if Self.showsDewAgent(app) { stepDone(.askDew, said: result(of: .askDew)) }
     }
