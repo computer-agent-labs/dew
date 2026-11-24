@@ -717,7 +717,9 @@ final class TwinAgentDialogDropdown: NSView {
     needsLayout = true
     _ = made.present(from: self) { [weak self, weak made] in
       guard let self, self.list === made else { return }
-      self.closedAt = Date()
+      // Only a click outside (on this button, say) that closed it keeps the same click from opening it again; one closed
+      // by Esc or a row opens again at the next click, at once.
+      self.closedAt = NSApp.currentEvent?.type == .leftMouseDown ? Date() : nil
       self.list = nil
       self.needsLayout = true
     }
