@@ -449,6 +449,86 @@ extension UISuites {
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), second.ws, "nothing was gone to")
     }
 
+    // A search narrows the matching cards, down to one, and they show in their places at once, not sliding there.
+    // Watched on
+    // screen from a strip opened in the middle of a row of cards (as a real profile's is): each key that narrows the
+    // matching cards, down to one, or brings them back, changes the strip in one frame, with nothing sliding after it.
+    s.test("workspace overview: a search that narrows or widens the cards shows them in their places at once, with no slide",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      ctx.onCleanup { env.modals.dismiss() }
+      let tag = "sl\(Int.random(in: 10_000...99_999))"
+      // A row of cards, five of them matching the tag between others that don't; "b" leaves the third and fifth of
+      // them, "bq" the fifth.
+      let pages: [[String]] = [["other1"], ["\(tag)a"], ["other2"], ["\(tag)a"], ["other3"], ["\(tag)b"], ["other4"],
+                               ["\(tag)a"], ["other5"], ["\(tag)a", "\(tag)bq"], ["other6"]]
+      var trees: [E2ETree] = []
+      for (i, titles) in pages.enumerated() {
+        let tree = try await ctx.workspace(d, "Overview slide \(i)", tree: titles.map { ($0, []) })
+        if titles.contains(where: { $0.hasPrefix(tag) }) { for id in tree.order { try await ctx.clickRow(d, w, id) } }
+        trees.append(tree)
+      }
+      let ids = try trees.map { try ctx.unwrap(UUID(uuidString: $0.ws), "a card's id") }
+      // Opened on a card in the middle: the strip is scrolled.
+      await d.e2eSelectWorkspace(id: trees[4].ws)
+      try await openOverview(ctx, env, w)
+      let state = try ctx.unwrap(WorkspaceOverviewState.shown, "the sheet's state")
+      let strip = try ctx.unwrap(E2EViewFrames.frame("workspaceOverview.strip", in: w), "the strip")
+      // Recorded only when asked for (`DEW_E2E_RECORD_VIDEO=1` in `DEW_E2E_APP_ENV`, for a before/after pair).
+      let recorder = E2EVideoRecorder.isRequested ? E2EVideoRecorder(window: w, rect: strip) : nil
+      ctx.onCleanup { _ = try? await recorder?.finish(to: ctx.artifactDirectory.appendingPathComponent("search-video")) }
+      @MainActor func shownCards() -> [Int] { (state.searchCards ?? []).compactMap { ids.firstIndex(of: $0.id) } }
+      @MainActor func xs() -> String {
+        shownCards().map { i in "\(i)@\(state.cardFrames[ids[i]].map { "\(Int($0.minX))" } ?? "-")" }.joined(separator: " ")
+      }
+
+      /// The strip's frames from `act` until the cards are `expected` and 0.6 s after: how many changed from the one
+      /// before. The first few that changed are kept as pictures.
+      @MainActor func changes(_ name: String, expected: [Int], _ act: () async -> Void) async throws -> Int {
+        // The pointer off the cards: a card rising under it is a change of its own.
+        await E2EInput.hover(to: NSPoint(x: 6, y: 6), in: w)
+        await ctx.sleep(0.6)
+        let before = xs()
+        let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: strip, keepsImages: true, thumbnails: true), "sampler")
+        try await ctx.firstCapture(sampler)
+        let t0 = ProcessInfo.processInfo.systemUptime
+        await act()
+        try await ctx.waitUntil("\(name): the cards \(expected) show", timeout: 3) { shownCards() == expected }
+        await ctx.sleep(0.6)
+        let samples = sampler.stop()
+        // Finer than a change of colour across the strip: a card's name and first row sliding over a few frames change
+        // little of a 64-pixel-wide thumbnail, and only a little each (main's slide, 2026-11-23: 0.3-0.7 % of it by more
+        // than 24 levels a frame, 1-8 % by more than 8).
+        let pairs = zip(samples.dropFirst(), samples).filter {
+          (E2EScreenSampler.changedFraction($0.thumb, $1.thumb, threshold: 8) ?? 0) > 0.005
+        }
+        ctx.log("\(name): \(pairs.count) of \(samples.count) captures changed, at " +
+                pairs.map { String(format: "%.0f", ($0.0.time - t0) * 1000) }.joined(separator: ", ") + " ms; cards (index@x) \(before) → \(xs())")
+        for (i, pair) in pairs.prefix(8).enumerated() {
+          guard let image = pair.0.image, let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { continue }
+          ctx.attach(png, name: String(format: "%@-%02d-%03.0fms.png", name, i, (pair.0.time - t0) * 1000), allowedWhenPrivate: true)
+        }
+        ctx.metric("wso.search.\(name)_frames_changed", samples: [Double(pairs.count)], unit: "count")
+        return pairs.count
+      }
+      @MainActor func key(_ c: Character) async { await E2EInput.press(c, in: w) }
+      // The tag as typed, a key at a time; then the keys that narrow it to one card, and the ones that bring them back.
+      for c in tag { await key(c); await ctx.sleep(0.05) }
+      try await ctx.waitUntil("the five matching cards show", timeout: 3) { shownCards() == [1, 3, 5, 7, 9] }
+      // One change is the cards going; a second, the next frame's rows or the card's raise. A slide is many.
+      let steps: [(String, [Int], () async -> Void)] = [
+        ("narrow-b", [5, 9], { await key("b") }),
+        ("narrow-q", [9], { await key("q") }),
+        ("widen-q", [5, 9], { await E2EInput.press(.delete, in: w) }),
+        ("widen-b", [1, 3, 5, 7, 9], { await E2EInput.press(.delete, in: w) }),
+      ]
+      for (name, expected, act) in steps {
+        let changed = try await changes(name, expected: expected, act)
+        ctx.expect(changed <= 2, "\(name): the cards are in their places at once", "\(changed) frames changed")
+      }
+    }
+
     s.test("workspace overview: a page held on the strip's edge brings in the cards past it and drops on one, its own card out of sight",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()

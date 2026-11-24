@@ -18,6 +18,9 @@ final class WorkspaceOverviewState {
   private(set) var highlight: UUID? { didSet { if highlight != oldValue { syncRaised() } } }
   /// The page selected with the keys during a search.
   private(set) var highlightedPage: UUID?
+  /// The highlight's last move came from the search's results changing (typing, a clear), not from a key: the strip
+  /// brings its card in at once, as the cards themselves change at once (`WorkspaceOverviewModalView.strip`).
+  @ObservationIgnored private(set) var highlightMovedBySearch = false
   /// The last card the pointer moved on, until a key moves the highlight (the pointer may stay on it), the strip slides
   /// cards under a still pointer, or the card leaves the strip. The pointer leaving it keeps it: crossing the gap to
   /// the next card, or going off the strip, doesn't drop the raise back to this window's own card, and a click or ↩
@@ -697,7 +700,7 @@ final class WorkspaceOverviewState {
     if let index = searchIndex(in: results) {
       highlightIndex = index
     } else {
-      selectSearchResult(firstSearchIndex(in: results, near: highlight), in: results)
+      selectSearchResult(firstSearchIndex(in: results, near: highlight), in: results, bySearch: true)
     }
   }
 
@@ -713,12 +716,14 @@ final class WorkspaceOverviewState {
     }
   }
 
-  private func setHighlight(_ index: Int = 0, card: UUID? = nil, page: UUID? = nil) {
+  private func setHighlight(_ index: Int = 0, card: UUID? = nil, page: UUID? = nil, bySearch: Bool = false) {
     // A key moves the raised card off the one the pointer was on (which may not get its hover's end: the arrows hide
     // the pointer and scroll the strip under it).
     hoveredCard = nil
     restingPointer = NSEvent.mouseLocation
     highlightIndex = index
+    // Before the highlight changes: the strip reads it as it sees the change.
+    if card != highlight { highlightMovedBySearch = bySearch }
     highlight = card
     highlightedPage = page
   }
@@ -728,15 +733,15 @@ final class WorkspaceOverviewState {
     results.firstIndex { $0.workspace == workspace } ?? results.firstIndex { $0.page != nil } ?? results.indices.first
   }
 
-  private func selectSearchResult(_ index: Int?, in results: [SearchResult]) {
-    guard let index else { setHighlight(); return }
+  private func selectSearchResult(_ index: Int?, in results: [SearchResult], bySearch: Bool = false) {
+    guard let index else { setHighlight(bySearch: bySearch); return }
     let result = results[index]
-    setHighlight(index, card: result.workspace, page: result.page)
+    setHighlight(index, card: result.workspace, page: result.page, bySearch: bySearch)
   }
 
   private func queryChanged() {
-    if let searchResults { selectSearchResult(firstSearchIndex(in: searchResults), in: searchResults) }
-    else { setHighlight() }
+    if let searchResults { selectSearchResult(firstSearchIndex(in: searchResults), in: searchResults, bySearch: true) }
+    else { setHighlight(bySearch: true) }
   }
 
   /// The card before or after the one pointed at or highlighted, or with neither this window's workspace's card

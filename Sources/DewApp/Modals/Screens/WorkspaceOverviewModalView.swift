@@ -189,6 +189,14 @@ struct WorkspaceOverviewModalView: View {
               .id(workspace.id)
           }
         }
+        // A search showing other cards changes the strip at once (the card left "moves left to the
+        // left-most position with an animation instead of just appearing there"): no card slides to its new place,
+        // and none fades out over it. The highlight moves with the search, so the card it lands on is raised in the
+        // same update, and its raise's animation (`WorkspaceOverviewCardView`) took the card's move along with it.
+        .transaction(value: order) { transaction in
+          transaction.animation = nil
+          transaction.disablesAnimations = true
+        }
         .padding(.horizontal, Self.horizontalInset)
         // Room over the cards for the raised one's shadow (the strip clips).
         .padding(.top, 6)
@@ -207,7 +215,14 @@ struct WorkspaceOverviewModalView: View {
       .onChange(of: size.width) { _, width in state.stripChanged(order: order, stripWidth: width) }
       .onChange(of: state.highlight) { _, card in
         guard let card else { return }
-        reveal(card, proxy: proxy)
+        if state.highlightMovedBySearch {
+          // The cards changed in this update: their frames are still the old ones, and the strip doesn't glide.
+          var still = Transaction()
+          still.disablesAnimations = true
+          withTransaction(still) { proxy.scrollTo(card) }
+        } else {
+          reveal(card, proxy: proxy)
+        }
       }
       .onChange(of: state.scrollStep) { _, step in
         guard let step else { return }
