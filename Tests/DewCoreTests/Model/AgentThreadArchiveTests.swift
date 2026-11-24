@@ -202,6 +202,46 @@ final class AgentThreadArchiveTests: XCTestCase {
     XCTAssertTrue(chat.workspace === hub, "its chat kept")
   }
 
+  /// An empty chat (the hub's New chat, never asked anything) isn't archived: marked as done, archived by hand or reached
+  /// by the sweep, it's deleted, with its tab, and no Undo: archive is only for chats something has happened in.
+  /// Asked one question, or named by the person, it archives as any chat does.
+  func testAnEmptyChatIsDeletedNotArchived() throws {
+    func empty(_ title: String? = nil) throws -> (AgentThread, BrowserTab) {
+      let thread = AgentThread(title: title, sourceWorkspaceID: nil, sourceProfileID: BrowserProfile.personalID, surface: .hub, createdAt: t0)
+      return (thread, try XCTUnwrap(actions.openAgentThread(thread)))
+    }
+
+    let (done, doneChat) = try empty()
+    actions.removeTab(doneChat)
+    XCTAssertNil(library.agentThread(done.id), "marked as done: deleted")
+    XCTAssertFalse(hub.tabs.contains { $0 === doneChat }, "its chat's tab gone")
+    XCTAssertEqual(fx.toasts.last?.title, "Empty chat removed")
+    XCTAssertEqual(fx.toasts.last?.showsUndo, false, "nothing to undo")
+
+    let (byHand, _) = try empty()
+    actions.archiveAgentThreads([byHand.id])
+    XCTAssertNil(library.agentThread(byHand.id), "archived by hand: deleted")
+
+    let (swept, _) = try empty()
+    let (named, _) = try empty()
+    actions.setAgentThreadTitle(named.id, "Ideas for Sam")
+    let (asked, _) = try kept()
+    // Empty as saved, but a PDF opened under its chat, or its chat live in memory (a question on its way, a setup in it).
+    let (withPage, withPageChat) = try empty()
+    actions.createTab(in: hub, url: URL(fileURLWithPath: "/tmp/Receipt.pdf"), switchToTab: true, parent: withPageChat)
+    let (live, _) = try empty()
+    actions.agentThreadIsLive = { $0 == live.id }
+    at(8 * day)
+    let before = fx.toasts.count
+    actions.sweepAgentThreads(announce: true)
+    XCTAssertNil(library.agentThread(swept.id), "swept: deleted")
+    XCTAssertNotNil(library.agentThread(named.id)?.archivedAt, "named by the person: archived")
+    XCTAssertNotNil(library.agentThread(asked.id)?.archivedAt, "asked something: archived")
+    XCTAssertNotNil(library.agentThread(withPage.id)?.archivedAt, "a page under its chat: archived, the page kept")
+    XCTAssertNotNil(library.agentThread(live.id)?.archivedAt, "live in its chat: archived")
+    XCTAssertEqual(fx.toasts.dropFirst(before).map(\.title), ["4 chats archived"], "only the archived ones announced")
+  }
+
   /// The hub showing the archived thread moves off it: its page beside the chat goes back to its folder, the next
   /// thread's chat takes the main pane (not marked read, not stamped as used).
   func testArchivingTheSelectedThreadMovesTheHubOff() throws {
