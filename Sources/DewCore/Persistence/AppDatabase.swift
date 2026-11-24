@@ -338,6 +338,12 @@ public struct AppDatabase: Sendable {
       try moveSnoozedPagesOutOfFamilies(db)
       try db.execute(sql: wakeSnoozedPagesSQL)
     }
+    // The account's extensions and defaults sync (`LiveExtensions.swift`): rows an earlier build took in are the
+    // account's, applied with the next sync (an extension uninstalled on another Mac goes here too), rather than taken
+    // for ones uninstalled here.
+    m.registerMigration("v22-extension-sync", foreignKeyChecks: .immediate) { db in
+      try applyLearnedRecords(db, keys: extensionRecordKeys)
+    }
     return m
   }
 
@@ -438,6 +444,8 @@ public struct AppDatabase: Sendable {
   static let tweakRecordKeys = "key LIKE 'tweak/%' OR key = 'tweaksettings/all'"
   /// The live-sync records `v9-command-settings` learned: the command settings, and the remapped commands.
   static let commandRecordKeys = "key = 'commandsettings/all' OR key LIKE 'remap/%'"
+  /// The live-sync records `v22-extension-sync` learned: the account's extensions, and its defaults.
+  static let extensionRecordKeys = "(key >= 'webext/' AND key < 'webext0') OR key = 'extdefaults/all'"
   /// The live-sync records `v16-bookmark-sync` learned: Shelves' rows (a range of the key's index, as
   /// `lockedSectionRecordsSQL`).
   static let bookmarkRecordKeys = "key >= 'bookmark/' AND key < 'bookmark0'"

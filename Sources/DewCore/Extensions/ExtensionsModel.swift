@@ -87,6 +87,16 @@ public final class ExtensionsModel {
   @ObservationIgnored public var mapsWorkspaceScopeToChrome = true
   /// Called after every settings change (scope, pins, defaults) — e.g. to re-sync separate-cookies workspaces.
   @ObservationIgnored public var onSettingsChange: (@MainActor () -> Void)?
+  /// Live sync brought extensions this Mac doesn't have (`syncedInstallsWanted`): the app installs them, quietly
+  /// (`ExtensionsSystem.installSyncedExtensions`).
+  @ObservationIgnored public var onSyncedInstallsWanted: (@MainActor () -> Void)?
+  /// Live sync brought another default password manager / ad blocker: the app picks it as Settings would (installing
+  /// one that isn't here, `ExtensionsSystem.takeSyncedDefault`). Unset (tests), `pickDefault` alone.
+  @ObservationIgnored public var onSyncedDefault: (@MainActor (String, ExtensionDefaultKind) -> Void)?
+  /// Extensions another Mac uninstalled, on their way out here: not taken back into the account meanwhile.
+  @ObservationIgnored private var syncedRemovals: Set<String> = []
+  /// The uninstalls another Mac's brought, one after another (tests wait on it).
+  @ObservationIgnored public private(set) var syncedUninstall: Task<Void, Never>?
 
   public init(controller: any ExtensionsController, persistence: any ExtensionSettingsPersistence) {
     self.controller = controller
@@ -96,6 +106,7 @@ public final class ExtensionsModel {
   }
 
   private func save() {
+    refreshAccount()
     persistence.save(settings)
     onSettingsChange?()
   }
@@ -127,6 +138,10 @@ public final class ExtensionsModel {
       if let scope = pendingScopes.removeValue(forKey: info.id) {
         apply(scope, to: info.id)
         if quietInstalls.remove(info.id) == nil { newlyInstalledID = info.id }
+      } else if let synced = settings.account[info.id], !info.isUnpacked {
+        // The account's (another Mac's install, or this Mac's own back after its engine profile went): where it's on
+        // and pinned there.
+        place(info.id, as: synced)
       } else if info.isEnabled, scope(of: info.id, in: nil) == .disabled {
         // Installed outside Dew (first launch, import, engine default flow): active everywhere.
         settings.globalActiveIDs.append(info.id)
@@ -154,6 +169,7 @@ public final class ExtensionsModel {
     // A default removed outside Dew (dew://extensions) hands back to Dew's own, as `uninstall` does; a pick not
     // installed yet (never known) waits for its install.
     let gone = Set(settings.knownIDs.filter { !ids.contains($0) })
+    noteAccountChanges(gone: gone)
     // Once a run: a saved default that's neither installed nor waiting for its install hands back to Dew's own. Earlier
     // builds saved a pick before its install, so a declined or abandoned one stayed the default: no password manager at
     // all. An installed but disabled one stays.
@@ -183,6 +199,162 @@ public final class ExtensionsModel {
   }
 
   public func info(_ id: String) -> ExtensionInfo? { installed.first { $0.id == id } }
+
+  // MARK: The account's extensions (live sync)
+
+  /// Whether an installed extension goes with the account (`webext` records): one from the Web Store, not unpacked, and
+  /// not a known ad blocker (the ad blocker choice decides those, `extdefaults`).
+  public nonisolated static func syncs(_ info: ExtensionInfo) -> Bool { !info.isUnpacked && syncs(id: info.id) }
+
+  public nonisolated static func syncs(id: String) -> Bool { ExtensionDefaults.isWebStoreID(id) && !ExtensionDefaults.isAdBlocker(id) }
+
+  /// The account's extensions as live sync's records carry them: every one of `settings.account`, but one this Mac has
+  /// unpacked under the same id (its folder's path gave it a store-shaped id: never sent, never taken).
+  public var syncedExtensions: [String: SyncedExtension] {
+    settings.account.filter { id, _ in Self.syncs(id: id) && info(id)?.isUnpacked != true }
+  }
+
+  /// The account's extensions this Mac hasn't got: what the app installs (`onSyncedInstallsWanted`). Not one the store
+  /// said it doesn't have (until its record changes), nor a default's pick waiting for its own install.
+  public var syncedInstallsWanted: [String] {
+    guard isInstalledListCurrent else { return [] }
+    let waiting = Set(pendingDefaults.values)
+    return syncedExtensions.filter { id, synced in info(id) == nil && !synced.notOnStore && !waiting.contains(id) }.keys.sorted()
+  }
+
+  /// The store has no extension by this id: not tried again until its record changes.
+  public func markNotOnStore(_ id: String) {
+    guard settings.account[id]?.notOnStore == false else { return }
+    settings.account[id]?.notOnStore = true
+    save()
+  }
+
+  /// Another Mac's record of an extension, whole (its fields merged over this Mac's by live sync): it's the account's,
+  /// placed as it says here when it's installed, else kept until it lands (`onSyncedInstallsWanted` installs it). The
+  /// default password manager / ad blocker stays on everywhere (`activateDefaultsEverywhere`): returns false when its
+  /// "on" wasn't taken (held, not sent back over the account's). One unpacked here isn't taken.
+  @discardableResult
+  public func takeSynced(_ id: String, _ synced: SyncedExtension) -> Bool {
+    guard Self.syncs(id: id), info(id)?.isUnpacked != true else { return true }
+    syncedRemovals.remove(id)
+    var synced = synced
+    synced.notOnStore = false
+    settings.account[id] = synced
+    var taken = true
+    if info(id) != nil {
+      if isDefault(id), synced.on != .everywhere {
+        taken = false
+        synced.on = .everywhere
+        synced.workspaces = [:]
+      }
+      place(id, as: synced)
+    }
+    save()
+    if info(id) == nil { onSyncedInstallsWanted?() }
+    return taken
+  }
+
+  /// Another Mac uninstalled it: it leaves the account here, and Chrome. `union` (this Mac joining the account): one
+  /// installed here stays, and goes up again (a new Mac's extensions join the account's, over an uninstall elsewhere).
+  public func takeSyncedRemoval(_ id: String, union: Bool) {
+    guard Self.syncs(id: id), info(id)?.isUnpacked != true else { return }
+    if union, info(id) != nil { return }
+    let had = settings.account.removeValue(forKey: id) != nil
+    guard info(id) != nil else {
+      if had { save() }
+      return
+    }
+    syncedRemovals.insert(id)
+    save()
+    let earlier = syncedUninstall
+    syncedUninstall = Task { [weak self] in
+      await earlier?.value
+      guard let self else { return }
+      do { try await uninstall(id) } catch {
+        Self.log.error("extensions: couldn't uninstall \(id, privacy: .public) as another Mac did: \(String(describing: error), privacy: .public)")
+      }
+      syncedRemovals.remove(id)
+    }
+  }
+
+  /// The default password manager / ad blocker as live sync carries it (`extdefaults`): the pick, the one waiting for
+  /// its install included (so a Mac installing the account's pick never sends its old one back over it). Dew's own ad
+  /// blocker is "dew" whether uBlock Origin Lite is in yet or not. Nil: this Mac's own (an unpacked extension), not sent.
+  public func syncedDefault(_ kind: ExtensionDefaultKind) -> String? {
+    let pick: String
+    switch kind {
+    case .passwordManager: pick = ExtensionDefaults.normalizedPasswordManager(pendingDefaults[kind] ?? settings.defaultPasswordManager)
+    case .adBlocker: pick = pendingDefaults[kind] ?? settings.defaultAdBlocker
+    }
+    if kind == .adBlocker, pick == ExtensionDefaults.recommendedAdBlockerID { return ExtensionDefaults.builtIn }
+    if info(pick)?.isUnpacked == true { return nil }
+    return pick
+  }
+
+  /// Another Mac's default: picked here as Settings picks it (`onSyncedDefault`). A value that isn't "dew", "off" or a
+  /// Web Store id isn't taken.
+  public func takeSyncedDefault(_ value: String, kind: ExtensionDefaultKind) {
+    let value = kind == .passwordManager ? ExtensionDefaults.normalizedPasswordManager(value) : value
+    guard value != syncedDefault(kind) else { return }
+    guard value == ExtensionDefaults.builtIn || value == ExtensionDefaults.off || ExtensionDefaults.isWebStoreID(value) else { return }
+    if let onSyncedDefault { onSyncedDefault(value, kind) } else { pickDefault(value, kind: kind) }
+  }
+
+  /// Where an extension is on and pinned, as the account has it (main's scopes: everywhere, some workspaces, off).
+  private func place(_ id: String, as synced: SyncedExtension) {
+    settings.globalActiveIDs.removeAll { $0 == id }
+    settings.globalPinnedIDs.removeAll { $0 == id }
+    for key in settings.workspaceActiveIDs.keys { settings.workspaceActiveIDs[key]?.removeAll { $0 == id } }
+    for key in settings.workspacePinnedIDs.keys { settings.workspacePinnedIDs[key]?.removeAll { $0 == id } }
+    switch synced.on {
+    case .everywhere:
+      settings.globalActiveIDs.append(id)
+      if synced.pinned { settings.globalPinnedIDs.append(id) }
+    case .workspaces:
+      for (workspace, pinned) in synced.workspaces.sorted(by: { $0.key < $1.key }) {
+        settings.workspaceActiveIDs[workspace, default: []].append(id)
+        if pinned { settings.workspacePinnedIDs[workspace, default: []].append(id) }
+      }
+    case .off:
+      break
+    }
+  }
+
+  /// An installed extension's place, from its lists.
+  private func placement(of id: String) -> SyncedExtension {
+    let name = info(id)?.name ?? settings.account[id]?.name ?? ""
+    if settings.globalActiveIDs.contains(id) { return SyncedExtension(name: name, on: .everywhere, pinned: settings.globalPinnedIDs.contains(id)) }
+    var workspaces: [String: Bool] = [:]
+    for (workspace, ids) in settings.workspaceActiveIDs where ids.contains(id) {
+      workspaces[workspace] = settings.workspacePinnedIDs[workspace]?.contains(id) == true
+    }
+    return SyncedExtension(name: name, on: workspaces.isEmpty ? .off : .workspaces, workspaces: workspaces)
+  }
+
+  /// The account's installed extensions keep their place up to date (what live sync sends), once Chrome's list is in.
+  private func refreshAccount() {
+    guard isInstalledListCurrent else { return }
+    for id in settings.account.keys where info(id).map({ Self.syncs($0) }) == true {
+      let place = placement(of: id)
+      if settings.account[id] != place { settings.account[id] = place }
+    }
+  }
+
+  /// Chrome's list is in: a new install that syncs joins the account (this Mac's own, or one installed before this
+  /// build: live sync sends it), and one that's gone leaves it (uninstalled here: dew://extensions's Remove, or Dew's
+  /// Uninstall). Unless every extension Dew knew went at once: that's the engine's profile lost (wiped, reset), not
+  /// the person's uninstalls, so they stay the account's and install again.
+  private func noteAccountChanges(gone: Set<String>) {
+    for info in installed where Self.syncs(info) && settings.account[info.id] == nil && !syncedRemovals.contains(info.id) {
+      settings.account[info.id] = placement(of: info.id)
+    }
+    let lostProfile = gone.count >= 2 && gone.count == settings.knownIDs.count
+    if lostProfile {
+      Self.log.error("extensions: all \(gone.count, privacy: .public) known extensions went at once: kept as the account's")
+      return
+    }
+    for id in gone { settings.account[id] = nil }
+  }
 
   // MARK: Queries
 

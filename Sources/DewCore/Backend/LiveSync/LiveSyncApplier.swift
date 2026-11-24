@@ -38,6 +38,9 @@ public struct LiveSyncApplier {
   /// The server has this record deleted (a tombstone this Mac took in): a bookmark row whose folder is gone for good
   /// moves instead of waiting for it.
   public var isDeletedOnServer: (LiveRecordKey) -> Bool = { _ in false }
+  /// This plan is a join's (the account's records coming to this Mac whole): an extension installed here that the account
+  /// uninstalled stays, and goes up again (a new Mac's extensions join the account's: `LiveExtensions.swift`).
+  public var extensionsUnion = false
 
   public init(sources: LiveSyncSources) {
     self.sources = sources
@@ -57,6 +60,7 @@ public struct LiveSyncApplier {
     run.tweaks()
     run.bookmarks()
     run.settings()
+    run.extensions()
     run.tips()
     return (run.result, run.summary)
   }
@@ -671,6 +675,14 @@ public struct LiveSyncApplier {
       summary.created += made.count
       summary.changed += touched.subtracting(made).count
       library.takeSyncedShelfItems(removing: removed, setting: touched.compactMap { items[$0] })
+    }
+
+    /// The account's extensions and defaults (`LiveExtensions.swift`), after the workspaces (a place in one names it).
+    mutating func extensions() {
+      let extensions = applier.applyExtensions(plan)
+      summary.changed += extensions.changed
+      for (key, fields) in extensions.declined { for field in fields { decline(key, field) } }
+      for key in extensions.failed { fail(key) }
     }
 
     /// The tips seen (`Tips.applySynced`: every time takes the larger). A delete of the record (Reset account) is let go:

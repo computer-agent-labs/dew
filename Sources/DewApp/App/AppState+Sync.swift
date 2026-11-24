@@ -51,6 +51,15 @@ extension AppState {
     live.asksJoin = { [weak sync] question in sync?.showJoinQuestion(question) }
     liveSync = live
     sync.live = live
+    connectExtensionsToLiveSync()
+  }
+
+  /// The account's extensions and defaults sync once both exist (`LiveSyncService.attachExtensions`: the extensions are
+  /// made after live sync at a launch, before it after an account switch).
+  func connectExtensionsToLiveSync() {
+    guard let live = liveSync, let extensions else { return }
+    live.attachExtensions(extensions.model)
+    live.onExtensionsJoined = { [weak extensions] in extensions?.accountExtensionsJoined() }
   }
 
   /// After the other Mac's changes: every window shows what's there now.

@@ -58,6 +58,15 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
   /// way, and the rest went up. Until then none of this Mac's bookmark rows is compared or sent, so a second Mac doesn't
   /// put a twin of every shelf beside the first's. Not kept across a "Reset account": the new account's rows meet again.
   public var shelvesJoined = false
+  /// This Mac's extensions have met the account's (`LiveExtensions.swift`): a sync went through with them since this
+  /// build. Until then its `webext` and `extdefaults` records the server has no row of go up dated older than the
+  /// account's (`firstTime(now:)`), so the account's rows win. Kept across a "Reset account"; a new account's state starts
+  /// without it.
+  public var webextJoined = false
+  /// This Mac is joining the account (a whole join) and its extensions haven't met the account's yet: an extension
+  /// installed here that the account uninstalled stays, and goes up again (`LiveSyncApplier.extensionsUnion`). Set when
+  /// a join starts, cleared once they met.
+  public var webextUnion = false
   /// The last sequence number pulled.
   public var cursor = 0
   public var base: [String: Base] = [:]
@@ -165,7 +174,7 @@ public enum LiveSyncEngine {
         // anything the server has, so the account's values (another Mac's, not pulled yet) win, as in a join
         // (`LiveSyncRecords.firstTime(now:)`); never before what this Mac already sent, so an edit made while its first
         // push is on its way stays the newer one.
-        let first = base == nil && LiveSyncRecords.isFirstSync(key, state)
+        let first = base == nil && (LiveSyncRecords.isFirstSync(key, state) || LiveSyncRecords.isExtensionsFirstSync(key, state))
         if first, key.collection == LiveSyncRecords.remap {
           if state.pending[k] != nil { state.pending[k] = nil; changed.insert(k) }
           continue

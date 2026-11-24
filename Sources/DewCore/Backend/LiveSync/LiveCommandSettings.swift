@@ -59,9 +59,12 @@ public extension LiveSyncRecords {
   /// id). The server takes any time from 0 up to its clock.
   nonisolated static func firstTime(now: Double) -> Double { max(1, 1e12 - now / 1000) }
 
-  /// The collections a whole library's records cover, for these sources: the command settings' only with the store.
-  nonisolated static func structure(withCommands: Bool) -> Set<String> {
-    withCommands ? structure : structure.subtracting(commandCollections)
+  /// The collections a whole library's records cover, for these sources: the command settings' only with the store, the
+  /// extensions' only with the model (`LiveExtensions.swift`).
+  nonisolated static func structure(withCommands: Bool, withExtensions: Bool = false) -> Set<String> {
+    var out = withCommands ? structure : structure.subtracting(commandCollections)
+    if withExtensions { out.formUnion(extensionCollections) }
+    return out
   }
 
   /// The command settings' records as this Mac has them now: none while untouched.

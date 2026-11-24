@@ -298,6 +298,7 @@ enum UIScenarios {
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       promptlocation, promptnotifications, promptclipboard, promptcamoldengine,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
+      extsyncadded, extsyncaddedone, extuninstalled, extuninstalledsynced,
       extlaunch, extlaunchdark, swipechain,
       wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag, wsoverviewend, wsoverviewlong, wsoverviewlongkeys,
       shelvesempty, shelves, shelvesdark, shelfpicker, shelfpickerdark, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead, shelvesexportcommand, shelvesexported, shelfrename, shelfrenameedit, shelfnameedit, newshelfedit,
@@ -330,6 +331,20 @@ enum UIScenarios {
           self == .extasksformore ? .permissions : .removal, extensionID: "aeblfdkhhhdcdjpifhhbdiojplfjncoa",
           lines: self == .extasksformore ? ["Read and change your bookmarks", "Read your browsing history"] : [])
         try? await Task.sleep(for: .milliseconds(500))
+      case .extsyncadded, .extsyncaddedone, .extuninstalled, .extuninstalledsynced:
+        // Live sync's extension toasts (light): the account's extensions came in from another Mac (three, one), and an
+        // uninstall here, with sync off and on (`SyncedExtensionInstalls`).
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        let toast: ToastRequest
+        switch self {
+        case .extsyncadded: toast = ExtensionsSystem.syncedInstallsToast(count: 3, firstName: "Dark Reader")
+        case .extsyncaddedone: toast = ExtensionsSystem.syncedInstallsToast(count: 1, firstName: "Dark Reader")
+        case .extuninstalled: toast = ExtensionsSystem.uninstalledToast(name: "Dark Reader", fromOtherMacs: false)
+        default: toast = ExtensionsSystem.uninstalledToast(name: "Dark Reader", fromOtherMacs: true)
+        }
+        app.extensions?.context.showToast(toast)
+        try? await Task.sleep(for: .milliseconds(600))
       case .extneedsyoutoast, .extneedsyou, .extneedsyouprompt:
         // uBlock Origin Lite's update asked for every site and Chrome turned it off (light): the one-time toast, its
         // greyed "!" icon pinned in the title row and in the manager, and Dew's prompt with what it asks for.
@@ -2052,6 +2067,10 @@ enum UIScenarios {
       case .extasksformore, .extasksremoval:
         app.extensions?.answerExtensionPrompt(allow: false)
         while app.modals.current != nil { app.modals.dismiss() }
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
+      case .extsyncadded, .extsyncaddedone, .extuninstalled, .extuninstalledsynced:
+        app.toasts.clearAll()
         app.preferences.colorScheme = .magic
         app.updatePalette()
       case .extneedsyoutoast, .extneedsyou, .extneedsyouprompt:
