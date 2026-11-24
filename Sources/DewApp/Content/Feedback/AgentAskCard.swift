@@ -49,7 +49,15 @@ struct AgentAskCard: View {
   /// the title on one line, the question in the answer's size, the buttons at the trailing end, the corners and surface
   /// of the chat's field under it. Off: Dew's centred prompt (the page's banner).
   var inline = false
+  /// `inline`: a quiet link at the leading end of the buttons' row (an outside agent's question: "Show the page").
+  var leadingLink: InlineLink?
   let buttons: [ContentModalButton]
+
+  struct InlineLink {
+    let title: String
+    let id: String
+    let action: () -> Void
+  }
   @Environment(Palette.self) private var palette
 
   private var textWidth: CGFloat? { fillsWidth ? nil : 220 }
@@ -233,21 +241,13 @@ struct AgentAskCard: View {
         .e2eFrame("agent.ask.message")
       }
       if let info, !info.isEmpty {
-        VStack(alignment: .leading, spacing: 6) {
-          Button { showsInfo.toggle() } label: {
-            Image(systemName: showsInfo ? "info.circle.fill" : "info.circle").font(.system(size: 13))
-          }
-          .buttonStyle(.plain)
-          .foregroundStyle(.secondary)
-          .dewToolTip("More about this")
-          .accessibilityLabel(showsInfo ? "Less about this" : "More about this")
-          .e2eFrame("agent.ask.info")
-          if showsInfo {
-            Text(verbatim: info)
-              .font(.caption)
-              .foregroundStyle(.secondary)
-              .fixedSize(horizontal: false, vertical: true)
-              .e2eFrame("agent.ask.infoText")
+        // With a row of two buttons, the ⓘ waits at its leading end (no line of its own); its words open above the row.
+        if infoInRow {
+          if showsInfo { infoText(info) }
+        } else {
+          VStack(alignment: .leading, spacing: 6) {
+            infoButton
+            if showsInfo { infoText(info) }
           }
         }
       }
@@ -299,6 +299,22 @@ struct AgentAskCard: View {
           }
         }
       }
+      // The agent asked for words back (`dew ask-human --reply`): they go with Done or Can't, so the field is the card's
+      // own, in the message box's well (an outside thread's field writes to the agent another way, `dew replies`).
+      if let reply {
+        TextField(options.isEmpty ? "Reply (optional)" : "Something else (optional)", text: reply, axis: .vertical)
+          .textFieldStyle(.plain)
+          .font(.system(size: AgentAskCard.inlineTextSize))
+          .lineLimit(1...4)
+          .onSubmit { if options.isEmpty || !reply.wrappedValue.isEmpty { buttons.first { $0.role == .mainAction }?.action() } }
+          .onExitCommand { buttons.first { $0.role == .cancelAction }?.action() }
+          .padding(.horizontal, 10)
+          .padding(.vertical, 7)
+          .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05)))
+          .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 1))
+          .accessibilityIdentifier(replyID)
+          .e2eFrame(replyID)
+      }
       if loneCancel != nil, !options.isEmpty {
         EmptyView()
       } else if stacksButtons || buttons.count > 2 {
@@ -309,6 +325,14 @@ struct AgentAskCard: View {
       } else if !buttons.isEmpty {
         // macOS order, the main one last, at the trailing end; as wide as the widest needs, together.
         HStack(spacing: 8) {
+          if infoInRow { infoButton }
+          if let leadingLink {
+            Button(leadingLink.title, action: leadingLink.action)
+              .buttonStyle(.link)
+              .font(.system(size: 13))
+              .accessibilityIdentifier(leadingLink.id)
+              .e2eFrame(leadingLink.id)
+          }
           Spacer(minLength: 0)
           ContentModalButtonRow(spacing: 8) {
             ForEach(Array(buttons.sorted { ContentModalCard<EmptyView>.rowOrder($0) < ContentModalCard<EmptyView>.rowOrder($1) }.enumerated()),
@@ -330,6 +354,30 @@ struct AgentAskCard: View {
     // A switch row under it (a site card's "Let auto mode decide sites"), inside the same surface.
     .modifier(InlineFooter(footer: footer))
     .background(AgentInlineCardSurface())
+  }
+
+  /// `inline`, two buttons side by side: the ⓘ goes at the row's leading end.
+  private var infoInRow: Bool {
+    inline && !(info ?? "").isEmpty && !buttons.isEmpty && !stacksButtons && buttons.count <= 2 && !(loneCancel != nil && !options.isEmpty)
+  }
+
+  private var infoButton: some View {
+    Button { showsInfo.toggle() } label: {
+      Image(systemName: showsInfo ? "info.circle.fill" : "info.circle").font(.system(size: 13))
+    }
+    .buttonStyle(.plain)
+    .foregroundStyle(.secondary)
+    .dewToolTip("More about this")
+    .accessibilityLabel(showsInfo ? "Less about this" : "More about this")
+    .e2eFrame("agent.ask.info")
+  }
+
+  private func infoText(_ info: String) -> some View {
+    Text(verbatim: info)
+      .font(.caption)
+      .foregroundStyle(.secondary)
+      .fixedSize(horizontal: false, vertical: true)
+      .e2eFrame("agent.ask.infoText")
   }
 
   /// The card's one button is its way out (Skip), and options answer it.
