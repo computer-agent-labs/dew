@@ -2,7 +2,9 @@ import AppKit
 import DewCore
 
 /// A new page's backdrop in its card (NewPageBackgroundView.swift's `NewPageBackgroundView` + `NewPageBackdropView`, on
-/// Core Animation): today's gradient (`NewPageLook`), 33 samples along its ray so it mixes in sRGB like CSS, linear along
+/// Core Animation): today's dithered picture where its look has one (`look.picture`, `BackdropArt`: the 4 daily
+/// backgrounds and 8 Custom presets), filling the space it reaches (aspect fill, centred) and scaled without smoothing
+/// so its dots stay crisp; else today's gradient (`NewPageLook`), 33 samples along its ray so it mixes in sRGB like CSS, linear along
 /// its angle or radial in its ellipse, the last colour carrying on past the end. Drawn by RenderBox as today's `Canvas`
 /// fill is (`TwinSwiftUIGradient`), so its bytes, dither included, are today's; Core Graphics only where RenderBox can't
 /// be reached. While it shows, the palette takes its
@@ -22,6 +24,9 @@ final class TwinNewPage: NSView {
   private var drawsWithRenderBox: Bool { !(gradient is TwinStillLayer) }
   /// Today's Canvas bytes: through RenderBox, or the public route's own shader.
   private var drawsTodaysBytes: Bool { drawsWithRenderBox || TwinGradientPath.chosen == .public }
+  /// The dithered picture (`look.picture`), over the gradient's layer while the look has one: nearest-neighbour both ways
+  /// (`.interpolation(.none)`), aspect fill in the box the backdrop reaches.
+  private let picture = TwinStillLayer()
   /// What the picture was drawn for: drawn again only when one of these changes.
   private var drawn: (look: NewPageBackdrop.Look, size: CGSize, scale: CGFloat, reach: CGFloat)?
   /// What it draws: read when it appears, on a theme change and each minute, never in layout or drawing (port rule 1).
@@ -47,6 +52,13 @@ final class TwinNewPage: NSView {
       gradient.contentsGravity = .resize
     }
     layer?.addSublayer(gradient)
+    picture.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
+    picture.contentsGravity = .resizeAspectFill
+    picture.magnificationFilter = .nearest
+    picture.minificationFilter = .nearest
+    picture.masksToBounds = true
+    picture.isHidden = true
+    layer?.addSublayer(picture)
     setAccessibilityIdentifier("content.newPageBackground")
     E2EViewFramesTwin.tag(self, "content.newPageBackground")
     observation = TwinObservation(read: { [weak self] in
@@ -140,11 +152,17 @@ final class TwinNewPage: NSView {
     needsLayout = true
   }
 
+  /// The picture's box: the card's, reaching up to the window's top as the backdrop does (`reachUp`).
+  private func pictureBox(_ size: CGSize) -> CGRect {
+    CGRect(x: 0, y: -reachUp, width: size.width, height: size.height + reachUp)
+  }
+
   /// The corner the card's clip has, and the frame, moved with the card (`TwinLayerMotion`).
   func place(_ frame: CGRect, cornerRadius: CGFloat, animation: Animation?) {
     layer?.cornerRadius = cornerRadius
     TwinLayerMotion.set(self, frame: frame, animation: animation)
     TwinLayerMotion.set(gradient, frame: CGRect(origin: .zero, size: frame.size), animation: animation)
+    if !picture.isHidden { TwinLayerMotion.set(picture, frame: pictureBox(frame.size), animation: animation) }
     draw(in: frame.size)
   }
 
@@ -159,6 +177,19 @@ final class TwinNewPage: NSView {
     let scale = window?.backingScaleFactor ?? 2
     let reach = drawsTodaysBytes ? reachUp : 0
     if let drawn, drawn.look == look, drawn.size == size, drawn.scale == scale, drawn.reach == reach { return }
+    if let art = look.picture {
+      // Today's `Image(decorative:).resizable().interpolation(.none).aspectRatio(contentMode: .fill)` in the backdrop's
+      // GeometryReader, which reaches up past the card as the gradient's Canvas does (clipped to the card).
+      gradient.contents = nil
+      picture.contents = art.image
+      picture.contentsScale = scale
+      picture.frame = pictureBox(size)
+      picture.isHidden = false
+      drawn = (look, size, scale, reach)
+      return
+    }
+    picture.isHidden = true
+    picture.contents = nil
 #if DEW_E2E
     E2EBackdropPath.current = drawsWithRenderBox ? "RenderBox" : TwinSwiftUIGradient.pathName
 #endif
