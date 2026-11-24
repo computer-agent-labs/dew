@@ -388,12 +388,14 @@ final class TwinLazySearch: NSView {
     r.add(TwinPaletteColors(palette))
     r.add(palette?.accentHereModifier)
     r.add(palette?.setting == .magic)
-    // The rows' icons, as they load (`CommandImageCache` entries are observable), and in dark mode their accents
-    // (`DarkFaviconPlate`).
+    // The rows' icons, as they load (`CommandImageCache` entries are observable), or as a look ends with none (a page's
+    // row then shows the Dew mark, not the square for "still looking": `IconGlyph.remote`: the edit
+    // address card's "already open in Pixel Two" kept the square), and in dark mode their accents (`DarkFaviconPlate`).
     let dark = ColorMath.isDark(effectiveAppearance)
     for option in model.flatOptions {
       guard let url = option.icon.imageURL else { continue }
       r.add(system.imageCache.image(for: url, offline: model.isPrivate))
+      r.add(system.imageCache.foundNothing(for: url))
       if dark { r.add(system.imageCache.accentColor(for: url, offline: true)) }
     }
     // The mode chips' icons and colours (`iconTint`).
