@@ -1375,7 +1375,8 @@ final class HintSystem {
   /// The tour's Set Up with Dew step is up in this window and its setup hasn't started: Dew Agent's Set Up bubble shows for
   /// it, though the setup was used before on this Mac or the chat is in Help mode (the card has no other way on).
   func tourOffersDewAgentSetup(in app: AppState) -> Bool {
-    guard let run = tour, run.step == .dewAgentSetup, run.app === app else { return false }
+    // Read through the card first: it's observed and `tour` isn't, so the bubble comes and goes with the step.
+    guard tourCard?.step == .dewAgentSetup, let run = tour, run.step == .dewAgentSetup, run.app === app else { return false }
     return !run.dewAgentSetupRunning
   }
 
