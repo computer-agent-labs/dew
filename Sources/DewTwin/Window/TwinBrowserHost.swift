@@ -52,11 +52,14 @@ final class TwinPageAttach {
       return
     }
     if let browser = runtime.browser(for: tab) {
-      if browser.view.superview !== container { SwitchCost.count("pane.attach") }
+      // While the page switches engine, the page it leaves stays until the new one's first document (`switchEngine`):
+      // `show` reads the same (`runtime.shownView(for:)`).
+      let shown = runtime.shownView(for: tab) ?? browser.view
+      if shown.superview !== container { SwitchCost.count("pane.attach") }
       if let show {
         show(browser)
       } else {
-        SwitchCost.measure("pane.show") { container.show(browser.view, frame: frame, containerSize: containerSize, animated: animated) }
+        SwitchCost.measure("pane.show") { container.show(shown, frame: frame, containerSize: containerSize, animated: animated) }
       }
     } else {
       // Creating a browser mutates observable state; never do it inside an update.

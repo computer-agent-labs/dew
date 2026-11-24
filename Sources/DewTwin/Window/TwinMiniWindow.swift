@@ -35,6 +35,8 @@ final class TwinMiniWindowRoot: NSView {
   private let trouble: TwinPageTroubleOverlay
   /// "Still waiting for <host>…" (`SlowPageOverlay`), under the trouble card; gone, with its toast, while that shows.
   private var slowPage: TwinSlowPageOverlay?
+  /// MiniWindowRootView's `ProtectedVideoBarOverlay`: WebKit routing's bar as this page's toast while the window shows it.
+  private var protectedVideo: TwinProtectedVideoBar?
   /// A Chromium page Dew can't open (`ErrorPageContent.showsInMiniWindow`): Dew's card (`TwinErrorPage`, as in a pane)
   /// over Chromium's error page and its "Your organization doesn't allow…", above "Still waiting…" and under the trouble
   /// card. Other errors keep Chromium's page, which retries by itself. A new card for each error (today's `.id(error)`).
@@ -171,6 +173,11 @@ final class TwinMiniWindowRoot: NSView {
     if window != nil {
       app.refreshDisplayedTabs(immediately: true)
       if pageQuestionShowing || commandModalShowing { controller?.questionDidChange(showing: true) }
+      if protectedVideo == nil { protectedVideo = TwinProtectedVideoBar(app: app, tab: tab) }
+    } else {
+      // Out of its window (closed, or the page back in a pane): the protected-video bar's toast goes with it.
+      protectedVideo?.end()
+      protectedVideo = nil
     }
   }
 

@@ -728,7 +728,7 @@ enum TwinGeneralPreferences {
   }
 
   /// Settings › Advanced (`AdvancedPreferencesView`): Performance (unloading pages, fading their icons, 120 FPS's menu, hardware
-  /// video on YouTube) and Experimental (the workspace row).
+  /// video on YouTube) and Experimental (the workspace row, protected video in WebKit).
   static func advanced(env: CommandEnvironment, app: AppState) -> NSView {
     let ctx = env.context
     let pref = { (key: AppPreference) -> TwinSettings.Control in
@@ -766,6 +766,9 @@ enum TwinGeneralPreferences {
           TwinSettings.Row(title: "Classic sidebar",
                            subtitle: "Keeps the sidebar as it is. Turn it off to try what's new: workspaces in a row under the title, and locked pages in their own section above Tidy and Clear.",
                            control: pref(.classicSidebar)),
+          TwinSettings.Row(title: "Play protected video with WebKit",
+                           subtitle: "Streaming sites open in a WebKit page, like Safari, so their protected video plays. If it can't play there, Dew tries Chromium, then offers Safari or Chrome.",
+                           control: pref(.playProtectedVideoWithWebKit)),
         ]),
       ]
     }

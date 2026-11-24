@@ -86,6 +86,8 @@ final class TwinPageCard: NSView {
   private var findBar: TwinFindBar?
   /// "Still waiting for <host>…" over a page that hasn't committed for 20 s (not while it's stuck or crashed).
   private var slowPage: TwinSlowPageOverlay?
+  /// PaneContent's `ProtectedVideoBarOverlay` (`.id(tab.id)`): WebKit routing's bar as the shown page's toast.
+  private var protectedVideo: TwinProtectedVideoBar?
   /// A stuck or crashed page's cover, over the slow page and under the find bar.
   private var trouble: TwinPageTroubleOverlay?
   /// A freed page's last picture while it comes back, under the slow page and the trouble cover.
@@ -650,6 +652,13 @@ final class TwinPageCard: NSView {
     slowPage?.topInset = max(0, bandHeight - frame.minY)
   }
 
+  /// The shown page's protected-video bar (a new one per page; nil: no live page here), its toast gone with it.
+  private func showProtectedVideoBar(_ tab: BrowserTab?) {
+    guard protectedVideo?.tab !== tab else { return }
+    protectedVideo?.end()
+    protectedVideo = tab.map { TwinProtectedVideoBar(app: app, tab: $0) }
+  }
+
   /// PaneContent's agent pointer (`AgentCursorOverlay`), over the page view's frame, under the band.
   private func showAgentCursor(_ tab: BrowserTab, frame: CGRect) {
     if agentCursor?.overlayTab !== tab {
@@ -940,6 +949,7 @@ final class TwinPageCard: NSView {
       findBar = nil
       slowPage?.removeFromSuperview()
       slowPage = nil
+      showProtectedVideoBar(nil)
       trouble?.removeFromSuperview()
       trouble = nil
       comeback?.removeFromSuperview()
@@ -1006,6 +1016,7 @@ final class TwinPageCard: NSView {
     showPrePaint(away ? nil : tab)
     showComeback(tab, frame: contentInClip)
     showSlowPage(tab, frame: contentInClip)
+    showProtectedVideoBar(tab)
     showTrouble(tab, frame: contentInClip)
     showDewAgentOverlays(tab, shown: !away && page.error == nil, frame: contentInClip)
     showLinkPreview(away ? nil : tab)
@@ -1018,20 +1029,22 @@ final class TwinPageCard: NSView {
     attach.update(tab, runtime: app.runtime, owned: owned, frame: contentInClip, containerSize: bounds.size,
                   animated: animated) { browser in
       LaunchMarks.mark("page.firstEngineView")
+      // While the page switches engine, the page it leaves stays until the new one's first document (`switchEngine`).
+      let shown = self.app.runtime.shownView(for: tab) ?? browser.view
       // Today's count (BrowserContainerView.show, from its `PageTopProbe`): a page joining while the top it is shown under
       // still stood elsewhere. The twin has no probe; its equivalent is a page joining in the root's pass that moves the
       // card's top (`topBeforePlace`).
-      if ShellPerfCounters.enabled, browser.view.superview !== self.container, let before = self.topBeforePlace,
+      if ShellPerfCounters.enabled, shown.superview !== self.container, let before = self.topBeforePlace,
          abs(before - self.contentInClip.minY) > 0.5 {
         ShellPerfCounters.attachesAtOtherTop += 1
         ShellPerfCounters.touch()
       }
       if let hold = self.shrinkHold {
-        SwitchCost.measure("pane.show") { self.container.show(browser.view, frame: hold.frame, containerSize: hold.size, animated: true) }
+        SwitchCost.measure("pane.show") { self.container.show(shown, frame: hold.frame, containerSize: hold.size, animated: true) }
       } else {
         self.lastShownFrame = self.contentInClip
         SwitchCost.measure("pane.show") {
-          self.container.show(browser.view, frame: self.contentInClip, containerSize: self.bounds.size, animated: animated)
+          self.container.show(shown, frame: self.contentInClip, containerSize: self.bounds.size, animated: animated)
         }
       }
     }

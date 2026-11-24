@@ -162,6 +162,7 @@ final class TwinToasts: NSView {
       reads.add(toast.action?.shortcutHint)
       reads.add(toast.action?.plain)
       reads.add(toast.secondaryAction?.title)
+      reads.add(toast.moreActions.map(\.title))
       reads.add(toast.progress)
       reads.add(toast.keys)
       reads.add(toast.keysLabel)
@@ -781,6 +782,9 @@ final class TwinToasts: NSView {
     private let dismiss = PillButton()
     private let primary = PillButton()
     private let secondary = PillButton()
+    /// A row of its own under the actions (`toast.moreActions`: WebKit routing's Try in WebKit / Load in Chromium), each a
+    /// secondary pill, 16 pt apart (`toast.moreAction.<i>`).
+    private var more: [PillButton] = []
     private let progressTrack = TwinStillLayer()
     private let progressBar = TwinStillLayer()
     private var caps: [CALayer] = []
@@ -800,7 +804,7 @@ final class TwinToasts: NSView {
     /// Undo toast ran out before the click).
     func leave() {
       leaving = true
-      for view in [self, dismiss, keysFrame, primary, secondary] as [NSView] { E2EViewFramesTwin.untag(view) }
+      for view in [self, dismiss, keysFrame, primary, secondary] as [NSView] + more { E2EViewFramesTwin.untag(view) }
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
@@ -917,6 +921,7 @@ final class TwinToasts: NSView {
       if let s = toast.struckText, !s.isEmpty { h += 5 + ceil(struck.intrinsicContentSize.height) }
       if !toast.keys.isEmpty { h += 5 + keysRowHeight }
       if toast.action != nil { h += 5 + ceil(primary.fittingSize.height) }
+      if toast.action != nil, !toast.moreActions.isEmpty, let pill = more.first { h += 5 + ceil(pill.fittingSize.height) }
       if toast.progress != nil { h += 5 + 5 + 3 }
       return h + 15
     }
@@ -995,6 +1000,22 @@ final class TwinToasts: NSView {
         secondary.showKeys([], colors: palette, appearance: appearance)
       } else {
         secondary.isHidden = true
+      }
+      // Under the action pills only (today's row sits in `if let action`).
+      let moreActions = toast.action == nil ? [] : toast.moreActions
+      while more.count > moreActions.count { more.removeLast().removeFromSuperview() }
+      while more.count < moreActions.count {
+        let index = more.count
+        let pill = PillButton()
+        pill.action = { [weak self] in if let id = self?.toast?.id { self?.app.toasts.performMoreAction(id: id, index: index) } }
+        pill.setAccessibilityIdentifier("toast.moreAction.\(index)")
+        E2EViewFramesTwin.tag(pill, "toast.moreAction.\(index)")
+        content.addSubview(pill)
+        more.append(pill)
+      }
+      for (pill, action) in zip(more, moreActions) {
+        pill.style(symbol: nil, title: action.title, color: .secondaryLabelColor, appearance: appearance)
+        pill.showKeys([], colors: palette, appearance: appearance)
       }
       progressTrack.isHidden = toast.progress == nil
       progressBar.isHidden = toast.progress == nil
@@ -1104,6 +1125,18 @@ final class TwinToasts: NSView {
           secondary.frame = CGRect(x: primary.frame.maxX + 16, y: y, width: ss.width, height: ss.height)
         }
         y += ps.height
+        if !more.isEmpty {
+          y += 5
+          var mx = left
+          var rowHeight: CGFloat = 0
+          for pill in more {
+            let s = pill.fittingSize
+            pill.frame = CGRect(x: mx, y: y, width: s.width, height: s.height)
+            mx += s.width + 16
+            rowHeight = max(rowHeight, s.height)
+          }
+          y += rowHeight
+        }
       }
       if let progress = toast.progress {
         y += 5 + 5
