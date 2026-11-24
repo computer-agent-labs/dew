@@ -977,6 +977,18 @@ final class TwinPreviewWindow: NSView {
     case .newPage:
       // Personal: the Custom theme's backdrop in place of the day's.
       let look = spec.customTheme?.newPageLook(dark: t.dark) ?? NewPageBackdrop.pick(on: Date()).look(dark: t.dark)
+      // A look with a picture (the day's dithered art, `BackdropArt`): today's `NewPageBackdropView` draws it instead of
+      // the gradient, `.resizable().interpolation(.none).aspectRatio(contentMode: .fill)` in the page's frame, clipped,
+      // as `TwinNewPage` does (the preview showed only the flat gradient).
+      if let art = look.picture {
+        let picture = d.layers.layer("page.new.picture", in: card, frame: area) { TwinStillLayer() }
+        picture.masksToBounds = true
+        picture.contentsGravity = .resizeAspectFill
+        picture.magnificationFilter = .nearest
+        picture.minificationFilter = .nearest
+        d.layers.contents(picture, art.image)
+        break
+      }
       // Today's `NewPageBackdropView` in the page's frame, clipped (no safe-area reach): its Canvas bytes, drawn as the New
       // Page draws them on the chosen route (`DEW_TWIN_RENDER`), in the preview's own frame and at the preview's pixel
       // scale. `public` (the default): the twin's Metal shader (`TwinGradientMetal`), never opaque, pinned top-left,

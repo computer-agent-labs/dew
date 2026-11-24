@@ -944,6 +944,9 @@ final class TwinSetupAppIconTile: TwinSetupButton {
     addSubview(card)
     picture.contentsGravity = .resize
     picture.minificationFilter = .trilinear
+    // Over the card (a subview, whose layer AppKit keeps in the subviews' order among this view's sublayers): under it, the
+    // card's fill (white at 85 % picked, in light) washed the icons out.
+    picture.zPosition = 1
     layer?.addSublayer(picture)
     addSubview(title)
     addSubview(detail)
