@@ -397,7 +397,7 @@ final class DewCommands {
   func listedTabs(in workspaceID: UUID?) throws -> [TabSummary] {
     let app = try app
     // A hub session's pages are its thread's own.
-    if workspaceID == nil, let own = sessionThreadPages() { return own.compactMap { app.tab($0.id) } }
+    if workspaceID == nil || workspaceID == Workspace.agentsWorkspaceId, let own = sessionThreadPages() { return own.compactMap { app.tab($0.id) } }
     guard let workspaceID = workspaceID ?? sessionWorkspace?.id ?? app.currentWorkspaceID else { return [] }
     return app.pages(inWorkspace: workspaceID)
   }
