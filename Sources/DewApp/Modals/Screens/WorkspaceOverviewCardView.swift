@@ -361,7 +361,10 @@ struct WorkspaceOverviewPageRow: View {
     // Pointer action: page-drag-to-workspace
     .contextMenu {
       if canMove {
-        let targets = moveTargets.filter { $0 !== tab.workspace }
+        // What the move allows for this page (`verdict`): a hub page whose chat's workspace is incognito now is private.
+        let targets = moveTargets.filter {
+          $0 !== tab.workspace && WorkspaceOverview.verdict(moving: tab, to: $0, in: state.app.library) == .allowed
+        }
         Menu("Move to") {
           ForEach(targets) { target in
             Button(target.titleWithIcon()) { state.move(tab.id, to: target.id) }

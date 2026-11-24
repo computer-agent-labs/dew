@@ -300,6 +300,7 @@ struct AgentMarkerLabel: View {
 /// (`dew ask-human`'s exit 11).
 struct AgentQuestionBanner: View {
   let question: AgentPresence.Question
+  @Environment(\.colorScheme) private var colorScheme
   /// Questions VoiceOver has read out: once each, though the banner is made again when it moves.
   @MainActor static var announced = Set<UUID>()
   /// The text's width as laid out.
@@ -348,8 +349,13 @@ struct AgentQuestionBanner: View {
       }
       message
       if question.allowsReply {
+        // A native field on the agent's glass, filled as Skip is, not a web form's bordered box.
         TextField("Reply (optional)", text: $reply)
-          .textFieldStyle(.roundedBorder)
+          .textFieldStyle(.plain)
+          .font(.system(size: 13))
+          .padding(.horizontal, 9)
+          .frame(height: 28)
+          .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(colorScheme == .dark ? Color.black.opacity(0.3) : Color.white.opacity(0.75)))
           .onSubmit { press(.mainAction) }
           .onExitCommand { press(.cancelAction) }
           .accessibilityIdentifier("agent.question.reply")
@@ -389,12 +395,13 @@ struct AgentQuestionBanner: View {
 
   /// The whole message; a long one scrolls in the banner.
   @ViewBuilder private var message: some View {
+    // One semibold line on the card (who needs you is its header): the message in the body's medium weight.
     let text = Text(question.message)
-      .font(.system(size: 15, weight: .semibold))
+      .font(.system(size: 14, weight: .medium))
       .foregroundStyle(.primary)
       .fixedSize(horizontal: false, vertical: true)
       .frame(maxWidth: .infinity, alignment: .leading)
-    let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+    let font = NSFont.systemFont(ofSize: 14, weight: .medium)
     let height = AgentPointingText.height(question.message, font, width: textWidth > 0 ? textWidth : (width ?? 440) - 32,
                                           lines: 1000)
     if height > Self.messageMaxHeight {
@@ -507,19 +514,22 @@ private struct AgentBannerButton: View {
   let colour: Color
   let ink: Color
   @State private var hovering = false
+  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
     configuration.label
       .font(.system(size: 13, weight: .semibold))
-      .foregroundStyle(main ? ink : Color.primary.opacity(0.8))
+      // Skip in the label's own colour on a neutral fill, as the agents' dialogs draw their way out (climb A):
+      // over the agent's tinted glass a see-through grey read as switched off.
+      .foregroundStyle(main ? ink : Color.primary)
       .padding(.horizontal, 13)
-      .frame(height: 28)
+      .frame(height: 30)
       .background {
         if main {
           shape.fill(colour.opacity(hovering ? 1 : 0.92))
         } else {
-          shape.fill(Color.primary.opacity(hovering ? 0.12 : 0.08))
+          shape.fill(colorScheme == .dark ? Color.black.opacity(hovering ? 0.4 : 0.3) : Color.white.opacity(hovering ? 0.9 : 0.75))
         }
       }
       .contentShape(shape)

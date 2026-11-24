@@ -19,6 +19,23 @@ struct TabRowMenuContent: View {
     // static: the switch is read from the preferences too, which the menu observes, as a flip of Classic sidebar keeps
     // the row (`RowUpdate.keep`).
     let _ = app.preferences.lockedSectionEnabled
+    // A thread's chat in Agents: Archive or Unarchive, and Delete Chat….
+    if !isSelectMode, tab.dewPage == .agentThread, let thread = app.library.agentThread(tab: tab.id) {
+      if thread.archivedAt != nil {
+        Button {
+          app.actions.unarchiveAgentThreads([thread.id])
+        } label: { Label("Unarchive", systemImage: "tray.and.arrow.up") }
+      } else {
+        Button {
+          app.actions.archiveAgentThreads([thread.id])
+          app.refreshDisplayedTabs()
+        } label: { Label("Archive", systemImage: "archivebox") }
+      }
+      Button {
+        app.actions.confirmDeleteAgentThread(thread.id)
+      } label: { Label("Delete Chat", systemImage: "trash") }
+      Divider()
+    }
     Button { markDone() } label: { Label("Mark as done", systemImage: "checkmark") }
     Button { for t in selectionOrTab { app.effects.unload(t) } } label: { Label("Free (unload)", systemImage: "bolt.fill") }
       .disabled(!isSelectMode && !tab.liveState.hasBrowser)
@@ -107,7 +124,7 @@ struct TabRowMenuContent: View {
       Button("Create new workspace") {
         let roots = self.roots
         // Private pages go to a new private workspace.
-        if tab.isPrivatePage {
+        if tab.isPrivatePage || app.library.agentThreadSourceIsPrivate(tab) {
           let ws = app.actions.createPrivateWorkspace(goTo: false)
           for (i, t) in roots.enumerated() { app.actions.moveTab(t, to: ws, stackUndo: i != 0) }
           app.actions.goToWorkspace(ws)

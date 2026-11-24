@@ -182,6 +182,9 @@ final class AppState {
   var showsThemePicker = false
   var windowWidth: CGFloat = 1200
 
+  /// The private side's values for this window that views follow (`hubSetupPane` in `Private/`), by name.
+  var observedExtraValues: [String: Any] = [:]
+
   /// Debounced (0.1 s) pages shown in the main / side panes (absorbs rapid j/k switching).
   private(set) var displayedPrimaryTab: BrowserTab?
   private(set) var displayedSecondaryTab: BrowserTab?
@@ -224,6 +227,15 @@ final class AppState {
 
     rightPanel.windowWidthProvider = { [weak self] in self?.windowWidth }
     rightPanel.didOpenStep = { [weak self] in self?.showSidePageAtOpenStep() }
+    // An entry on Ask Dew is decided, and counted as the person's use when it's theirs, once the panel is open or
+    // opening (the turn after: an open's width step comes after its entry), not only when the panel next draws
+    // (the panel's hooks), which a window that isn't drawing may not do for a while. Each entry is handled once.
+    rightPanel.onAssistantEntry = { [weak self] in
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        AppExtras.appChat?.assistantEntry(in: self)
+      }
+    }
     effects = AppEffects(app: self)
     dragController = DragController(app: self)
     edgeReveal = EdgeRevealController(app: self)
@@ -455,6 +467,12 @@ final class AppState {
       let left = Set([self.displayedPrimaryTab, self.displayedSecondaryTab].compactMap { $0?.id })
         .subtracting([primary, secondary].compactMap { $0?.id })
       if self.displayedPrimaryTab !== primary || self.displayedSecondaryTab !== secondary { SwitchCost.count("refresh.changedPanes") }
+      // A thread's chat a pane stops drawing: a quoted passage in it holds a screenshot off a moment longer, as the
+      // panel's does when it closes.
+      let keptThreads = Set([primary, secondary].compactMap { DewPage.agentThreadID($0?.url) })
+      let leftThreads = Set([self.displayedPrimaryTab, self.displayedSecondaryTab].compactMap { DewPage.agentThreadID($0?.url) })
+        .subtracting(keptThreads)
+      if !leftThreads.isEmpty { AppExtras.appChat?.panesLeft(leftThreads, in: self) }
       if self.displayedPrimaryTab !== primary { self.displayedPrimaryTab = primary }
       if self.displayedSecondaryTab !== secondary { self.displayedSecondaryTab = secondary }
       // A page's pop-up doesn't stay over the page shown now: it would take every click in the window (another window's

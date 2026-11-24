@@ -13,6 +13,14 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   /// Quick's name and icon, the same on every Mac.
   public nonisolated static let quickTitle = "Quick"
   public nonisolated static let quickIcon = "⚡️"
+  /// The Agents workspace, the hub: Dew's own, always there, where
+  /// agents' threads live, between Quick and Shared with me. The same id on every Mac, though it stays on this one in
+  /// Part 1 (not synced yet, `LiveSyncRecords.isSynced`).
+  public nonisolated static let agentsWorkspaceId = UUID(uuidString: "5D0A4E7B-91C3-4F26-B8E1-3A6C2F9D7B14")!
+  /// Its name, and the Dew Agent sparkle for its icon (`DewSymbol.dewAgent`, the custom symbol the tile draws), until the drawn
+  /// special icons come.
+  public nonisolated static let agentsTitle = "Agents"
+  public nonisolated static let agentsIcon = "dew.sparkle"
 
   public nonisolated let id: UUID
 
@@ -276,32 +284,42 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
 
   public var isSharedWithMe: Bool { id == Workspace.sharedWithMeWorkspaceId }
   public var isQuick: Bool { id == Workspace.quickWorkspaceId }
-  /// One of Dew's own workspaces, not the person's to rename, archive or reorder: Shared with me and Quick.
-  public var isSpecial: Bool { isSharedWithMe || isQuick }
+  /// The Agents workspace (the hub).
+  public var isAgents: Bool { id == Workspace.agentsWorkspaceId }
+  /// One of Dew's own workspaces, not the person's to rename, archive or reorder: Quick, Agents and Shared with me.
+  public var isSpecial: Bool { isSharedWithMe || isQuick || isAgents }
   /// Where it goes among the workspaces: the person's (0), then Dew's own, left to right in the sidebar's bottom bar
-  /// between All workspaces and "+": Quick (1), the agent workspace (2, its own thread's), Shared with me (3).
-  public var specialRank: Int { isQuick ? 1 : isSharedWithMe ? 3 : 0 }
+  /// between All workspaces and "+": Quick (1), Agents (2), Shared with me (3).
+  public var specialRank: Int { isQuick ? 1 : isAgents ? 2 : isSharedWithMe ? 3 : 0 }
   public var isSelectMode: Bool { !liveState.selection.isEmpty }
   public var onlyContainsFreshNewPage: Bool { tabs.isEmpty || (tabs.count == 1 && tabs[0].isFreshNewPage) }
   /// Not private, on a profile other than Personal.
   public var hasOwnDataStore: Bool { !isPrivate && profileID != nil }
 
-  /// Shared with me hides while it's empty; Quick never does (it's where Q goes, empty or not).
-  public var canHide: Bool { isSharedWithMe }
-  /// Dew's own workspace that's always there, while it holds nothing: its icon is grayed out.
-  public var isGrayedOut: Bool { isQuick && tabs.isEmpty }
-  public var shouldHide: Bool { canHide && tabs.isEmpty }
-  /// Hidden while it should hide and no window shows it.
-  public var isHidden: Bool {
-    guard shouldHide, let library else { return shouldHide }
-    return library.currentWorkspace !== self && !library.isShownInOtherWindow(self)
+  /// Dew's own workspace that's always there, while it holds nothing: its icon is grayed out. Agents
+  /// is grayed while no thread works, whatever pages it holds, and lit while one does (2026-11-17).
+  public var isGrayedOut: Bool {
+    if isAgents { return (library?.workingAgentThreadCount ?? 0) == 0 }
+    return isQuick && tabs.isEmpty
+  }
+  /// Agents, while one of its threads waits on the person: its tile shows ✋, seen from any workspace
+  /// drawn apart from the gray (`WorkspaceTileView`, `WorkspaceRowIcon`).
+  public var agentsNeedYou: Bool { isAgents && (library?.needsYouAgentThreadCount ?? 0) > 0 }
+
+  /// Chromium profile for a page of this workspace: private → an off-the-record context of the page's own, a child
+  /// of the workspace's profile (its extensions); otherwise its profile's (Personal: the shared one). In Agents, a page
+  /// of a thread's folder takes the profile of the workspace the thread was started from
+  /// (`BrowserLibrary.agentThreadProfile(forPage:)`): the one resolver every page's browser is made with
+  /// (`TabRuntime.expectedProfile`, Magic Previews). A page that may load nothing now: one of an Agents thread whose
+  /// sign-ins are gone (`BrowserLibrary.agentThreadBrowsingBlocked(forPage:)`). Asked before any browser is made for
+  /// it.
+  public func browsingBlocked(forPage tabID: UUID) -> Bool {
+    isAgents && library?.agentThreadBrowsingBlocked(forPage: tabID) == true
   }
 
-  /// Chromium profile for a page of this workspace: private → an off-the-record context of
-  /// the page's own, a child of the workspace's profile (its
-  /// extensions); otherwise its profile's (Personal: the shared one).
   public func profileKind(forPage tabID: UUID) -> ProfileKind {
-    persistentProfile ?? .incognito(id: tabID.uuidString, parent: privateParentID)
+    if isAgents, let kind = library?.agentThreadProfile(forPage: tabID) { return kind }
+    return persistentProfile ?? .incognito(id: tabID.uuidString, parent: privateParentID)
   }
 
   /// The profile a private page is an off-the-record child of: the workspace's profile's isolated id, nil for the shared
@@ -370,6 +388,9 @@ public enum FocusedPane: Sendable, Hashable { case app, primary, secondary }
 public final class WorkspaceLiveState {
   public enum EditingAttribute: String, Sendable { case title, icon, settings }
   public var focusedOn: FocusedPane = .primary
+  /// Agents only: its Archived section is open (it's folded at the bottom of the hub's sidebar until clicked). Not
+  /// kept.
+  public var archivedThreadsOpen = false
   /// Multi-select (ordered). Non-empty = select mode.
   public var selection: [BrowserTab] = []
   public var editingAttribute: EditingAttribute? {

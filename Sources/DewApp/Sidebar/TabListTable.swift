@@ -1174,6 +1174,15 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       guard let cell = table.view(atColumn: 0, row: index, makeIfNecessary: false) as? HostingCellView else { continue }
       configure(cell, for: row, atTop: isListTop(index, in: table))
     }
+    // The hub's labels: one under a card's last row is taller (`followsCard`), which a card's end changing above it moves.
+    for (i, row) in rows.enumerated() {
+      guard case .hubHeader = row.kind, let (table, index) = place(ofRow: i) else { continue }
+      NSAnimationContext.runAnimationGroup { ctx in
+        ctx.duration = 0
+        ctx.allowsImplicitAnimation = false
+        table.noteHeightOfRows(withIndexesChanged: IndexSet(integer: index))
+      }
+    }
   }
 
   /// What one table does for a row change, read before `rows` changes (the old rows' places on screen).
@@ -1325,6 +1334,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         : LockDropAreaView.height(width: table.bounds.width)
     case .tab, .createPage, .folder, .folderDropArea: return Metrics.tabRowPitch
     case .divider: return FolderMetrics.dividerRowHeight
+    case .newChat: return Metrics.tabRowPitch
+    // Under a folder's card, the card's room more above it: its label as far under the card's edge
+    // as Chats' is under New chat's row.
+    case .hubHeader: return TabListRowMetrics.dividerHeight(atTop: false) + (followsCard(index, in: table) ? FolderMetrics.cardEdgePadding : 0)
     case .emptyDropArea(let section):
       let natural = EmptyTabsDropAreaView.height(for: section, width: table.bounds.width,
                                                   quick: workspace?.isQuick == true && workspace?.tabs.isEmpty == true,
@@ -1366,6 +1379,14 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// The rows (of `rows`) whose height follows the list's width: the empty and lock drop areas, found once per row
   /// change, so a width change looks at those alone.
   private var widthRows: [Int]?
+
+  /// Row `index` of `table` comes right under a folder's card (its last row, with the card's room under it), in the list's
+  /// order: the Side section's first row is under Main's last.
+  private func followsCard(_ index: Int, in table: NSTableView) -> Bool {
+    let i = (table === sideTable ? sideStart : 0) + index
+    guard i > 0, let above = rows[safe: i - 1]?.card else { return false }
+    return above.paddingBottom > 0
+  }
 
   // MARK: The Side section's place
 
@@ -2495,6 +2516,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       DividerRowView(divider: divider, folder: folder, card: row.card)
     case .folderDropArea(let folder):
       FolderDropAreaRowView(folder: folder, card: row.card ?? .init(top: true, bottom: true))
+    case .newChat:
+      Color.clear.frame(height: Metrics.tabRowPitch)
+    case .hubHeader:
+      EmptyView()
     }
   }
 
@@ -2504,7 +2529,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   func isEmptySpace(row index: Int, in table: NSTableView) -> Bool {
     guard let listRow = row(index, in: table) else { return true }
     switch listRow.kind {
-    case .header, .actions, .lockDropArea, .sideLockLine, .createPage, .emptyDropArea: return true
+    case .header, .actions, .lockDropArea, .sideLockLine, .createPage, .emptyDropArea, .newChat, .hubHeader: return true
     case .tab, .folder, .divider, .folderDropArea: return false
     }
   }

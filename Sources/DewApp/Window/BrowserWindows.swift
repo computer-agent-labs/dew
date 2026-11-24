@@ -626,6 +626,10 @@ extension BrowserWindows: ActionEffects {
   func didSwitchWorkspace(from: Workspace?, to: Workspace) { activeEffects.didSwitchWorkspace(from: from, to: to) }
   func openMiniWindows(for tabs: [BrowserTab]) { activeEffects.openMiniWindows(for: tabs) }
   func openCommandBarForNewPage(inSide: Bool) { activeEffects.openCommandBarForNewPage(inSide: inSide) }
+  /// The runtime is the app's, shared by every window: any window's effects reach it. Without this the protocol's
+  /// default answers (nothing reopened), and a page moved out of an Agents thread's folder keeps that thread's
+  /// sign-ins.
+  func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool { activeEffects.reopenInWorkspaceProfile(tabs) }
 }
 
 extension BrowserWindows: TabRuntimeHost {

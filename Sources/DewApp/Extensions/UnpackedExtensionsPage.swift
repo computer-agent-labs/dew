@@ -7,9 +7,11 @@ import SwiftUI
 // folder, so it brings no macOS prompt by itself: only Add reads the folder.
 
 
-/// Dew's own page in a pane (`PaneCards`): `dew://unpacked-extensions`, `dew://acknowledgements`.
+/// Dew's own page in a pane (`PaneCards`): `dew://unpacked-extensions` and `dew://acknowledgements`.
 struct DewPageView: View {
   let page: DewPage
+  /// The tab it's drawn for: an agent thread's names its thread.
+  var tab: BrowserTab?
   @Environment(AppState.self) private var app
 
   var body: some View {
@@ -20,6 +22,8 @@ struct DewPageView: View {
       }
     case .acknowledgements:
       AcknowledgementsPageView()
+    case .agentThread:
+      EmptyView()
     case .findTheRaccoon:
       // Drawn by the pane itself (`PaneContent.page`, `RaccoonGamePage`): it needs its page, not only which one it is.
       EmptyView()

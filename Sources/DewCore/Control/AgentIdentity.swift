@@ -4,6 +4,10 @@ import Foundation
 /// connected (Claude Code, Codex, Cursor…), else the app that ran it (Terminal, iTerm2, VS Code…). Decided by the app from
 /// the socket's peer and its parents (`AgentIdentity.resolve`); nothing the client says about itself counts.
 public struct AgentIdentity: Sendable, Hashable, Codable {
+  /// The names Dew gives an asker it couldn't name (`AgentPermissionModalView.asker` says them as a program).
+  public static let unknownProgramName = "an unknown program"
+  public static let unknownAppName = "an unknown app"
+
   public enum Kind: String, Sendable, Codable {
     /// A known agent: Claude Code, Codex, Gemini CLI, Cursor, the Claude app…
     case agent
@@ -192,6 +196,17 @@ extension ProcessTable {
 /// with one of `bundleIdentifiers` that a developer signed as that app (`accepts`). Found by its app, its key carries the
 /// signer's team (`key(signer:)`), as any app's does.
 public struct KnownAgent: Sendable {
+  /// The mark an agent's ask shows: a known agent's, picked by its key, never by a name an app
+  /// or program gives itself (an unsigned "Claude Helper.app" would borrow Claude's). Nil for everything else.
+  public static func logoAsset(for agent: AgentIdentity) -> String? {
+    guard agent.kind == .agent else { return nil }
+    // "claude@TEAMID" for an agent found by its app: the known agent's key before the signer.
+    let key = agent.key.split(separator: "@").first.map(String.init) ?? agent.key
+    let marks = ["claude-code": "agent-claude", "claude": "agent-claude", "codex": "agent-codex", "openclaw": "agent-openclaw",
+                 "hermes-agent": "agent-hermes"]
+    return marks[key]
+  }
+
   public var key: String
   public var name: String
   var executables: [String] = []
@@ -321,7 +336,7 @@ extension AgentIdentity {
       pid = record.parent
     }
     guard let first = chain.first else {
-      return AgentIdentity(name: "an unknown program", key: "unknown", kind: .unknown, session: AgentSession(pid: peer, started: 0),
+      return AgentIdentity(name: Self.unknownProgramName, key: "unknown", kind: .unknown, session: AgentSession(pid: peer, started: 0),
                            sessionKind: .none)
     }
 
@@ -359,7 +374,7 @@ extension AgentIdentity {
       // A process that can't be told (no path, no app: an agent whose running executable was deleted, by an update or an
       // `rm`) ends the walk. Going on would hand it its terminal's answers and session.
       if process.path.isEmpty && process.app == nil {
-        return AgentIdentity(name: "an unknown program", key: "unknown", kind: .unknown, session: first.sessionValue, sessionKind: .none)
+        return AgentIdentity(name: Self.unknownProgramName, key: "unknown", kind: .unknown, session: first.sessionValue, sessionKind: .none)
       }
       if let refused, process.app?.path == refused { continue }
       // An app's bundle id comes first: the Claude app's executable is named Claude, and isn't Claude Code. It counts only
@@ -393,7 +408,7 @@ extension AgentIdentity {
       let signer = runSigner(from: index).signer
       // Its name as the person reads it: any app names itself, with whatever characters it likes.
       let name = [app.name, ((app.path as NSString).lastPathComponent as NSString).deletingPathExtension].lazy
-        .map(shown(name:)).first { !$0.isEmpty } ?? "an unknown app"
+        .map(shown(name:)).first { !$0.isEmpty } ?? Self.unknownAppName
       var identity = AgentIdentity(name: name, key: appKey(app, signer: signer), kind: .app,
                                    session: sessionProcess.sessionValue, sessionKind: index > 0 ? .started : .own,
                                    bundleIdentifier: app.identifier, signer: signer)
@@ -404,13 +419,13 @@ extension AgentIdentity {
     let outermost = chain.last ?? first
     // Only the tool itself, its shell gone: nothing to name, and nothing that lasts.
     if chain.count == 1 {
-      return AgentIdentity(name: "an unknown program", key: "unknown", kind: .unknown, session: first.sessionValue, sessionKind: .none)
+      return AgentIdentity(name: Self.unknownProgramName, key: "unknown", kind: .unknown, session: first.sessionValue, sessionKind: .none)
     }
     // Named by its executable only: one whose executable is unknown isn't named by its arguments.
     let name = (outermost.path as NSString).lastPathComponent
     // tmux, screen, SSH and cron are worth naming and last; any other program at the top (an `sh -c` whose parent went)
     // is shared by every such chain: no session, and no lasting answer.
-    return AgentIdentity(name: programNames[name] ?? (name.isEmpty ? "an unknown program" : name), key: "exe:" + (name.isEmpty ? "unknown" : name),
+    return AgentIdentity(name: programNames[name] ?? (name.isEmpty ? Self.unknownProgramName : name), key: "exe:" + (name.isEmpty ? "unknown" : name),
                          kind: .unknown, session: outermost.sessionValue, sessionKind: programNames[name] != nil ? .own : .none,
                          signer: signerOf(outermost))
   }

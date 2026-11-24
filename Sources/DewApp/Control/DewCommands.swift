@@ -96,6 +96,18 @@ final class DewCommands {
   /// Set round Dew Agent's `ask-human` while its chat is closed: the question is a notice on the page that opens the chat
   /// (`AgentPresence.Question.opensChat`), not the card with Done and Skip. Never from the socket.
   @TaskLocal static var opensChat: (@MainActor @Sendable (AppState?) -> Void)?
+  /// Set round a Dew Agent thread's commands: `open` without a workspace opens in its folder in Agents
+  /// wherever the chat was started. Never from the socket.
+  @TaskLocal static var threadPages: ThreadPages?
+
+  /// Where a Dew Agent thread's new pages go (`threadPages`): the hub, then into the thread's folder (`place`, right after
+  /// the page is made, before its browser is: it starts in the thread's sign-ins). `refusal`: why none may open (the
+  /// sign-ins it browses with are gone).
+  struct ThreadPages: Sendable {
+    var workspace: UUID
+    var refusal: String?
+    var place: @MainActor @Sendable (UUID) -> Void
+  }
 
   func handle(_ request: DewRequest, caller: AgentIdentity, stream: @escaping @Sendable (String) -> Void,
               notice: @escaping @Sendable (String) -> Void) async -> DewResponse {
@@ -826,6 +838,7 @@ extension DewCommands {
         if w.isPrivate { flags.append("private") }
         if w.isSpecial { flags.append("special") }
         if w.isQuick { flags.append("quick") }
+        if w.isAgents { flags.append("agents") }
         rows.append(["\(i + 1)", Self.shortID(w.id), "\(w.icon) \(w.title)", "\(w.tabCount) \("page".pluralize(count: w.tabCount))", flags.joined(separator: ",")])
         data.append(["number": i + 1, "id": w.id.uuidString, "title": w.title, "icon": w.icon, "pages": w.tabCount, "flags": flags])
       }
@@ -968,13 +981,20 @@ extension DewCommands {
     guard let text = args.rest(from: 0) else { throw Failure("usage: dew open <url or search>", code: 2) }
     let url = try url(from: text)
     let asked = Date()
-    if args[option: "workspace"] == nil { try ensureAutomaticSession() }
-    let workspaceID = try args[option: "workspace"].map { try workspace($0).id } ?? sessionWorkspace?.id
+    // A Dew Agent thread's page: in its folder in Agents, unless another workspace is named.
+    let thread = args[option: "workspace"] == nil ? Self.threadPages : nil
+    if let refusal = thread?.refusal { throw Failure(refusal) }
+    if args[option: "workspace"] == nil, thread == nil { try ensureAutomaticSession() }
+    let workspaceID = try args[option: "workspace"].map { try workspace($0).id } ?? thread?.workspace ?? sessionWorkspace?.id
     // In a session, never by switching the person's window: the session's own window shows it (`showInSession`).
     let inSession = workspaceID != nil && workspaceID == sessionWorkspace?.id
     guard let id = app.createTab(url: url, options: TabOpenOptions(inSide: args.has("side"), switchToTab: !args.has("background") && !inSession,
                                                                  createLast: true, workspaceID: workspaceID)),
           var summary = app.tab(id) else { throw Failure("couldn't open the page") }
+    if let thread {
+      thread.place(id)
+      summary = app.tab(id) ?? summary
+    }
     if inSession, !args.has("background"), !args.has("side") { showInSession(id) }
     try touchPage(summary)
     if args.has("wait") || args.has("settled") { summary = try await waitForLoad(summary, timeout: timeout(args), since: NavigationMark(url: nil, at: asked)) }

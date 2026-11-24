@@ -539,6 +539,12 @@ struct TabRowView: View {
       app.effects.presentPopup(popup, for: tab)
       return
     }
+    // Agents: a thread's chat opens in the middle, one of its pages beside it.
+    // An archived thread's chat clicked comes back to Chats (slice 4).
+    if workspace.isAgents, app.actions.openInHub(tab, click: true) {
+      app.refreshDisplayedTabs()
+      return
+    }
     // A page of another workspace than the window's goes to that workspace and page.
     let inPlace = workspace === app.currentWorkspace
     if tab.displayInSideView {
@@ -686,7 +692,9 @@ struct TabRowIcon: View {
   private var showActive: Bool {
     let shown = feedShown?.tabID == tab.id ? feedShown : nil
     let notLoaded = shown?.notLoaded ?? (tab.liveState.loadState == .notLoaded)
+    // An agent thread's icon carries its own state (`AgentThreadIcon`: gray at rest, the accent working or waiting).
     return !app.preferences.onlyColorLoadedTabIcons || isHighlighted || (!notLoaded && !(shown?.isNativePage ?? tab.isNativePage))
+      || tab.dewPage == .agentThread
   }
 
   var body: some View {
@@ -718,7 +726,7 @@ struct TabRowIcon: View {
         // A page with a Dew Agent report shows the report's emoji.
         Text(verbatim: emoji).font(.system(size: 13)).frame(width: 15, height: 15)
       } else {
-        TabFaviconView(tab: tab, size: Metrics.faviconSize, firstLoad: $firstLoad, countsRenders: true)
+        TabFaviconView(tab: tab, size: Metrics.faviconSize, firstLoad: $firstLoad, countsRenders: true, lit: isHighlighted)
       }
     }
     .transition(firstLoad ? .asymmetric(insertion: .identity, removal: .simplePivotY(reversed: isRenaming || hoveringLeftHalf, policy: animationPolicy))
@@ -760,6 +768,8 @@ struct TabFaviconView: View {
   var firstLoad: Binding<Bool>?
   /// A page row's (`SidebarRowRenderCounters`).
   var countsRenders = false
+  /// The open page's row, or the tab shown: an agent thread's icon takes the accent (`AgentThreadIcon`).
+  var lit = false
   @Environment(\.faviconLoader) private var loader
   /// In a page row of the list: that page's fields as the row shows them (`RowShownFields`), else none.
   @Environment(\.sidebarRowShown) private var feedShown
@@ -827,15 +837,22 @@ struct TabRowTitle: View {
     let rowTitle = shown?.title ?? tab.titleForTabRow
     let isNewPage = shown?.isNewPage ?? tab.isNewPage
     let fade = animationPolicy(UnseenRowFade.plays ? .easeInOut(duration: 0.1) : nil)
-    let dim = loaded && !isHighlighted ? 0.7 : 1.0
+    // An archived thread's row quieter than a live one's: you can tell where it lives.
+    let archivedThread = tab.dewPage == .agentThread && app.library.agentThread(tab: tab.id)?.archivedAt != nil
+    let dim = (loaded && !isHighlighted ? 0.7 : 1.0) * (archivedThread ? 0.6 : 1.0)
     let children = tab.collapseChildren
       ? tab.childTabs.filter { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }.count : 0
     // Find the Raccoon: a raccoon has this page's tab: trash where its name was. The row still opens its page on a click,
     // and its tooltip keeps the page's name.
-    let shownTitle = tab.liveState.takenByRaccoon ? RaccoonTrash.bits(for: tab.id).dropFirst().joined(separator: "  ")
-      : tab.liveState.pageReport?.title ?? rowTitle
+    let title = tab.liveState.takenByRaccoon ? RaccoonTrash.bits(for: tab.id).dropFirst().joined(separator: "  ")
+      : tab.liveState.pageReport?.title ?? rowTitle   // the report's title
+    // A thread's chat in Agents: "Dew Agent · " quiet before its words; on its folder's card, "Chat"
+    // (the folder's row has the name, and the thread's marks).
+    let thread = tab.dewPage == .agentThread ? app.library.agentThread(tab: tab.id) : nil
+    let onCard = thread?.folderID.flatMap { id in tab.workspace?.folder(withID: id) } != nil
+    let shownTitle = onCard ? "Chat" : title
     HStack {
-      Text(shownTitle)   // the report's title
+      (onCard ? Text("Chat") : Text(AgentThreadTitle.shown(title, agentName: thread?.agentName)))
         .truncationMode(.tail)
         .transaction { $0.animation = nil }
         .animation(fade) { $0.opacity(dim) }

@@ -62,6 +62,22 @@ public final class BrowserLibrary {
 
   /// Tweaks (`Tweak`), in Settings › Tweaks' order (`sortKey`). Changed through `BrowserLibrary+Tweaks.swift`.
   public internal(set) var tweaks: [Tweak] = [] { didSet { tweaksChanged() } }
+  /// Agents' threads (`AgentThread`, the Agents workspace), oldest first. Changed through
+  /// `BrowserLibrary+AgentThreads.swift`.
+  public internal(set) var agentThreads: [AgentThread] = []
+  /// Agents' pages whose folder (so whose thread, and whose sign-ins) changed this turn (`agentPageRefiled`).
+  @ObservationIgnored var refiledAgentPages: [BrowserTab] = []
+  /// Given those pages once the turn is over (`settleRefiledAgentPages`): the actions open each loaded one again in its
+  /// new profile when its browser is in another cookie jar (`ActionEffects.reopenInWorkspaceProfile`).
+  @ObservationIgnored public var onAgentPagesRefiled: (@MainActor ([BrowserTab]) -> Void)?
+  /// Threads archived or deleted here (`removeAgentThread`, `archivedAt` set): every panel showing one goes back to its
+  /// list and no workspace resumes it (`DewAgentChatController.agentThreadsLeft`): by hand,
+  /// by the 7-day sweep or deleted (`BrowserActions.archiveAgentThreads`, `deleteAgentThread`).
+  @ObservationIgnored public var onAgentThreadsLeft: (@MainActor ([UUID]) -> Void)?
+  /// A workspace archived or deleted (by the person, Set Up, or another Mac's records: `WorkspaceArchivalUseCase.archive`
+  /// and `remove`, `LiveSyncApplier`): its quick-access panel's last chat is forgotten, while the hub's threads and
+  /// their profile stay. Not for moves and reorders, which also take a workspace out of the list for a moment.
+  @ObservationIgnored public var onWorkspaceLeft: (@MainActor (UUID) -> Void)?
   /// Shelves (`ShelfItem`): every bookmark and folder, by id. Changed through
   /// `BrowserLibrary+Shelves.swift`.
   public internal(set) var shelfItems: [String: ShelfItem] = [:]
@@ -208,14 +224,34 @@ public final class BrowserLibrary {
     return ws
   }
 
+  /// The Agents workspace (the hub), made when it's missing (first launch, an import) and put back as Dew has it when it
+  /// isn't, as Quick is (Dew's own, always there, never hidden, its name and icon Dew's).
+  /// Recorded.
+  @discardableResult
+  public func ensureAgents() -> Workspace {
+    let ws = workspaces.first(where: \.isAgents) ?? archivedWorkspaces.first(where: \.isAgents) ?? Workspace(id: Workspace.agentsWorkspaceId)
+    if ws.title != Workspace.agentsTitle { ws.title = Workspace.agentsTitle }
+    if ws.icon != Workspace.agentsIcon { ws.icon = Workspace.agentsIcon }
+    if ws.iconURL != nil { ws.iconURL = nil }
+    if ws.isPrivate { ws.isPrivate = false }
+    // Personal: its folders' pages take the sign-ins of the workspace each thread was started from.
+    if ws.profileID != nil { ws.profileID = nil }
+    if ws.closesWhenEmpty { ws.closesWhenEmpty = false }
+    if ws.archivedTimestamp != nil { ws.archivedTimestamp = nil }
+    removeFromArchivedWorkspaces(ws)
+    if !workspaces.contains(ws) { addToWorkspaces(ws) }
+    syncWorkspaceOrder()
+    return ws
+  }
+
   /// Sends these workspaces' records again as this Mac has them, with the next changes (live sync, after another Mac's
   /// were applied: `LiveSyncApplySummary.republish`).
   public func republish(_ ids: Set<UUID>) {
     for id in ids { if let ws = workspace(withID: id) { changeLog.touch(ws) } }
   }
 
-  /// Live sync: the open workspaces in sort-key order (ties: id), Dew's own last in their fixed order: Quick, then Shared
-  /// with me (`Workspace.specialRank`). Recorded.
+  /// Live sync: the open workspaces in sort-key order (ties: id), Dew's own last in their fixed order: Junk drawer, then
+  /// Agents (`Workspace.specialRank`). Recorded.
   func syncWorkspaceOrder() {
     let sorted = workspaces.sorted {
       ($0.specialRank, $0.isSpecial ? 0 : $0.sortKey, $0.id.uuidString) < ($1.specialRank, $1.isSpecial ? 0 : $1.sortKey, $1.id.uuidString)
@@ -351,7 +387,7 @@ public final class BrowserLibrary {
   }
 
   /// The workspaces Settings › Profiles lists, and a profile can be picked for: open ones, not incognito (it never uses
-  /// a profile), "Shared with me" or Quick (Dew's own, on Personal for good).
+  /// a profile), Junk drawer or Agents (Dew's own, on Personal for good), nor the tour's Playground.
   public var profileListedWorkspaces: [Workspace] {
     workspaces.filter { !$0.isPrivate && !$0.isSpecial }
   }

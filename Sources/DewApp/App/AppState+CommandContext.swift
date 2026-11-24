@@ -1173,7 +1173,7 @@ extension AppState: CommandContext {
     return WorkspaceSummary(id: ws.id, title: ws.displayTitle, icon: iconName, iconURL: ws.iconURL, isSpecial: ws.isSpecial,
                             isPrivate: ws.isPrivate, hasOwnProfile: ws.hasOwnDataStore, closesWhenEmpty: ws.closesWhenEmpty,
                             archivedAt: ws.archivedTimestamp, tabCount: ws.tabs.count, lastAccessed: ws.liveState.lastAccessed,
-                            profileID: ws.profileID, isQuick: ws.isQuick)
+                            profileID: ws.profileID, isQuick: ws.isQuick, isAgents: ws.isAgents)
   }
 
   private func summary(of tab: BrowserTab) -> TabSummary {

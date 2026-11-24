@@ -33,10 +33,10 @@ extension Commands {
         inv.env.presentLazySearch()
       },
 
-      // Quick's name, icon and settings are Dew's.
+      // Quick's and Agents' names, icons and settings are Dew's: the person can't rename them.
       CommandDefinition(.editWorkspaceTitle, row: { env in
         CommandRow(title: "Rename workspace", subtitle: "change workspace name", icon: .symbol("paintbrush.pointed.fill"),
-                   disabled: env.context.currentWorkspace?.isQuick == true, category: .workspaces, keywords: "edit modify group", priority: .medium)
+                   disabled: env.context.currentWorkspace.map { $0.isQuick || $0.isAgents } == true, category: .workspaces, keywords: "edit modify group", priority: .medium)
       }) { inv in
         guard let id = inv.context.currentWorkspaceID else { return }
         inv.context.startEditingWorkspace(id, attribute: .title)
@@ -44,7 +44,7 @@ extension Commands {
 
       CommandDefinition(.editWorkspaceIcon, row: { env in
         CommandRow(title: "Change workspace icon", subtitle: "pick an emoji, an icon, or even upload your own image", icon: .symbol("face.smiling"),
-                   disabled: env.context.currentWorkspace?.isQuick == true, category: .workspaces, keywords: "edit choose pick rename modify icon image emoji", priority: .medium)
+                   disabled: env.context.currentWorkspace.map { $0.isQuick || $0.isAgents } == true, category: .workspaces, keywords: "edit choose pick rename modify icon image emoji", priority: .medium)
       }) { inv in
         guard let id = inv.context.currentWorkspaceID else { return }
         inv.context.startEditingWorkspace(id, attribute: .icon)
@@ -52,7 +52,7 @@ extension Commands {
 
       CommandDefinition(.editWorkspaceSettings, row: { env in
         CommandRow(title: "Edit workspace settings", subtitle: "profile, incognito…", icon: .symbol("gearshape.fill"),
-                   disabled: env.context.currentWorkspace?.isQuick == true, category: .workspaces, keywords: "edit preferences cookies anonymous private shared co-browsing", priority: .medium)
+                   disabled: env.context.currentWorkspace.map { $0.isQuick || $0.isAgents } == true, category: .workspaces, keywords: "edit preferences cookies anonymous private shared co-browsing", priority: .medium)
       }) { inv in
         guard let id = inv.context.currentWorkspaceID else { return }
         inv.context.startEditingWorkspace(id, attribute: .settings)

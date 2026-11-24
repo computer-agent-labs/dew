@@ -9,16 +9,17 @@ struct AgentSwitchModalView: View {
   let question: AgentSwitchQuestion
   let answer: (_ allow: Bool) -> Void
 
-  static let text = "This turns on AI agents in Dew. Each site still asks first."
+  static let text = "Turns on AI agents and the dew command for every agent. Each site still asks first."
 
   private var buttons: [ContentModalButton] {
-    [ContentModalButton(title: "Allow", role: .mainAction, shortcutEnabled: false) { answer(true) },
+    // The button says what it does.
+    [ContentModalButton(title: "Turn on AI agents", role: .mainAction, shortcutEnabled: false) { answer(true) },
      ContentModalButton(title: "Not now", role: .cancelAction) { answer(false) }]
   }
 
   var body: some View {
-    ContentModalCard(title: AgentSwitchQuestion.title(question.agent), icon: .icon("terminal"), text: Self.text, buttons: buttons)
-      .modalKeyHandling(buttons)
+    AgentDialogCard(icon: AgentAskIcon.icon(for: question.agent), iconColor: AgentAskIcon.colour(for: question.agent),
+                    title: AgentSwitchQuestion.title(question.agent), text: Self.text, buttons: buttons)
       .accessibilityIdentifier("modal.agentSwitch")
   }
 }

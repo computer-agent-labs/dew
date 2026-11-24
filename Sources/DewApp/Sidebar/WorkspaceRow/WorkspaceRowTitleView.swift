@@ -59,7 +59,8 @@ struct WorkspaceRowTitleView: View {
 
   /// The ⋯ shows while the title is hovered or its settings are open; the extensions move over for it
   /// (not an empty place kept for it).
-  private var settingsShown: Bool { titleHovered || editing != nil }
+  /// Never on Agents (Dew's own: its name, icon and profile aren't the person's to change, `editWorkspace` refuses them).
+  private var settingsShown: Bool { (titleHovered || editing != nil) && !workspace.isAgents }
 
   var body: some View {
     HStack(spacing: 0) {
@@ -150,7 +151,7 @@ struct WorkspaceRowTitleView: View {
     .layoutPriority(1)
     .accessibilityLabel(open ? "Hide workspaces" : "\(workspace.displayTitle), show workspaces")
     // The ⋯ shows only on hover: VoiceOver and the keyboard reach the settings from here too.
-    .accessibilityAction(named: "Workspace settings") { workspace.liveState.editingAttribute = .settings }
+    .accessibilityAction(named: "Workspace settings") { if !workspace.isAgents { workspace.liveState.editingAttribute = .settings } }
     .accessibilityHint(othersUnread ? "Another workspace has something new." : "")
     .accessibilityIdentifier("workspaceRow.toggle")
     .uiAnchor("workspaceRow.toggle")

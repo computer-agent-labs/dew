@@ -127,7 +127,6 @@ final class AgentPresence {
   private(set) var links: [UUID: [String: String]] = [:]
   /// Shows a page in front: the banner's notification and the panel's "Show" (the person's own click).
   @ObservationIgnored var showPage: (@MainActor (UUID) -> Void)?
-  /// Shows a workspace's Dew Agent chat in front: the notification of a question Dew Agent asks there.
   /// A Dew Agent chat (in Dew's own build) has a card waiting for the person (an approval or a hand-off), drawn in an
   /// open panel, seen or not: another agent's `dew press` or `dew ui` could answer it
   /// (`DewCommands.checkNoOpenQuestion`). Not while that chat's panel is closed: cards don't time out.

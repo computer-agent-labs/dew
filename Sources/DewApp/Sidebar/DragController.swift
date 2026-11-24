@@ -37,12 +37,15 @@ final class DragController {
 
   func beginTabDrag(_ tab: BrowserTab) {
     guard !app.sidebar.isDragging, let window, tab.workspace != nil else { return }
+    // A thread's chat stays first in its folder, in Agents: it isn't picked up.
+    if tab.dewPage == .agentThread, tab.workspace?.isAgents == true { return }
     notePickUp(inList: tabList?.rowIndex(ofTab: tab.id) != nil)
     let session = attachTabDrag(tab)
     app.layout.isDraggingSidebarItem = true
     // Open the split-screen drop target in hover mode for main tabs (restored at the end). Not for a page of another
     // workspace (dragged out of a hovered one's list): the split screen on screen is the current workspace's.
-    if !tab.displayInSideView && !app.rightPanel.showing && tab.workspace === app.currentWorkspace {
+    // (Not in Agents: its split screen is the page beside a thread's chat, which a click opens.)
+    if !tab.displayInSideView && !app.rightPanel.showing && tab.workspace === app.currentWorkspace && tab.workspace?.isAgents != true {
       app.rightPanel.showHover = true
       app.rightPanel.showing = true
       session.openedSplitScreenForDrag = true
@@ -55,7 +58,8 @@ final class DragController {
   /// A folder picked up by its row (one with pages): its pages move together, the folder with them, in this list only
   /// (no workspace tile, split screen, applets or mini-windows).
   func beginFolderDrag(_ folder: PageFolder) {
-    guard !app.sidebar.isDragging, folder.workspace === app.currentWorkspace,
+    // A thread's folder in Agents isn't moved by hand: the sections follow the threads.
+    guard !app.sidebar.isDragging, folder.workspace === app.currentWorkspace, folder.workspace?.isAgents != true,
           let session = TabDragSession(draggingFolder: folder) else { return }
     beginGroupDrag(session, preview: .folder(session, title: folder.displayName, icon: folder.icon, fallback: PageFolder.defaultSymbol,
                                              open: !folder.isCollapsed))
@@ -256,7 +260,18 @@ final class DragController {
     }
     // A folder or divider only moves in Main.
     let groupDrag = session.movesGroup
-    if listTakesIt, let hit = tabListHit(point) {
+    if listTakesIt, app.currentWorkspace?.isAgents == true, let hit = tabListHit(point) {
+      // Agents: a page lands only among its own thread's pages, under its chat; no drop merges
+      // threads, moves a chat, or reorders the sections (`AgentHub.accepts`). Not as a subpage there.
+      if !groupDrag, case .tab(let tab, _) = hit.row.kind,
+         AgentHub.accepts(session, over: tab, above: hit.fractionY < 0.5, library: app.library) {
+        if session.hoveredTarget != nil { session.hoveredTarget = nil }
+        haptic = session.updateVertical(over: tab, fractionY: hit.fractionY)
+        if session.draggedIsSubTab != false { session.draggedIsSubTab = false }
+      } else {
+        session.leaveTargets()
+      }
+    } else if listTakesIt, let hit = tabListHit(point) {
       switch hit.row.kind {
       case .emptyDropArea where groupDrag:
         session.leaveTargets()
@@ -321,6 +336,9 @@ final class DragController {
         }
       case .header:
         // Only a header with no row under it (`tabListHit` takes the row under a header).
+        session.leaveTargets()
+      case .newChat, .hubHeader:
+        // Agents' own rows (handled above): no target.
         session.leaveTargets()
       }
     } else if otherTargets, let target = registryHit(point), acceptsDrop(of: session.draggingTab, on: target) {
@@ -566,7 +584,12 @@ final class DragController {
 
   /// A workspace tile across the private browsing boundary is no target for the page (`BrowserActions.canMove`).
   private func acceptsDrop(of tab: BrowserTab, on target: SidebarDropTarget) -> Bool {
-    guard case .workspace(let id) = target, let workspace = app.library.workspace(withID: id) else { return true }
+    guard case .workspace(let id) = target, let workspace = app.library.workspace(withID: id) else {
+      // From Agents, only out to another workspace: its split screen and applets take no page by drag.
+      return tab.workspace?.isAgents != true
+    }
+    // Agents holds threads' pages: another workspace's page isn't dropped into it.
+    if workspace.isAgents { return false }
     return app.actions.canMove(tab, to: workspace)
   }
 

@@ -61,6 +61,8 @@ final class LockedSectionTests: XCTestCase {
       case .header(let s): return "#\(s.rawValue)"
       case .emptyDropArea(let s): return "drop.\(s.rawValue)"
       case .folderDropArea(let f): return "drop[\(f.name)]"
+      case .newChat: return "+chat"
+      case .hubHeader(let s, _): return "#\(s.rawValue)"
       }
     }
   }

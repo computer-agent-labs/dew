@@ -86,11 +86,19 @@ public final class BrowserActions {
   @ObservationIgnored public var onPagesTurnedPrivate: (@MainActor ([BrowserTab]) -> Void)?
   /// A workspace that just turned incognito: its Dew Agent chat's run stops, pages or none (nothing more of it goes out).
   @ObservationIgnored public var onWorkspaceTurnedPrivate: (@MainActor (Workspace) -> Void)?
+  /// Agents' threads about to be archived or deleted (`archiveAgentThreads`, `deleteAgentThread`): their runs stop and
+  /// their cards are answered as refused first. Set by the Dew Agent chat, which runs them.
+  @ObservationIgnored public var onAgentThreadsStopping: (@MainActor ([UUID]) -> Void)?
+  /// The clock Agents' archive reads: the 7-day sweep, and the times
+  /// archiving, bringing back and using a thread stamp. E2E sets it days ahead.
+  @ObservationIgnored public var agentClock: @MainActor () -> Date = { Date() }
 
   public init(library: BrowserLibrary, preferences: Preferences, effects: (any ActionEffects)? = nil) {
     self.library = library
     self.preferences = preferences
     self.effects = effects
+    // A page refiled in Agents opens again in its new thread's sign-ins.
+    library.onAgentPagesRefiled = { [weak self] pages in _ = self?.fx.reopenInWorkspaceProfile(pages) }
   }
 
   public var currentWorkspace: Workspace? { library.currentWorkspace }
@@ -272,6 +280,8 @@ public final class BrowserActions {
   /// ↓ / j. Wraps; skips collapsed children; non-user-initiated (successor after removal) stays within the family.
   public func goToNextTab(in workspace: Workspace? = nil, primary: Bool = true, userInitiated: Bool = true) {
     guard let workspace = workspace ?? library.currentWorkspace else { return }
+    // The hub's keys go through its rows, chats and pages.
+    if workspace.isAgents, userInitiated { return stepThroughHub(workspace, forward: true) }
     let tabList = navigationList(workspace, primary: primary)
     guard !tabList.isEmpty else { return }
     let sourceTab = primary ? workspace.primaryTab : workspace.secondaryTab
@@ -301,6 +311,7 @@ public final class BrowserActions {
   /// ↑ / k.
   public func goToPreviousTab(in workspace: Workspace? = nil, primary: Bool = true, userInitiated: Bool = true) {
     guard let workspace = workspace ?? library.currentWorkspace else { return }
+    if workspace.isAgents, userInitiated { return stepThroughHub(workspace, forward: false) }
     let tabList = navigationList(workspace, primary: primary)
     guard !tabList.isEmpty else { return }
     let sourceTab = primary ? workspace.primaryTab : workspace.secondaryTab
@@ -649,6 +660,8 @@ public final class BrowserActions {
                                      icon: "lock.fill", buttons: buttons))
       return false
     }
+    // A thread's chat in Agents isn't closed: it's archived. No page went, so no Undo stacked.
+    if markAgentThreadDone(chat: tab) { return false }
     return removingTab(tab, userInitiated: userInitiated, canUndo: canUndo, stackUndo: stackUndo)
   }
 
@@ -810,8 +823,18 @@ public final class BrowserActions {
   /// page moved or copied into a normal workspace would be saved, synced and added to history; a normal one moved into a
   /// private workspace keeps its shared-profile browser (cookies, storage) there. Moves and copies between workspaces of
   /// the same kind are unchanged.
+  /// A thread's chat goes only in its own thread's folder (Move to Folder, a drop).
+  func mayFile(_ root: BrowserTab, into folder: PageFolder) -> Bool {
+    guard root.dewPage == .agentThread, let thread = library.agentThread(tab: root.id) else { return true }
+    return thread.folderID == folder.id
+  }
+
   public func canMove(_ tab: BrowserTab, to workspace: Workspace) -> Bool {
-    tab.isPrivatePage == workspace.isPrivate
+    // A thread's chat stays in Agents (its pages may leave).
+    // A page of a thread whose source workspace is incognito now browses off the record: private when it leaves
+    // Agents too. Within Agents (a refile, an Undo) it stays as it is.
+    (tab.isPrivatePage || (!workspace.isAgents && library.agentThreadSourceIsPrivate(tab))) == workspace.isPrivate
+      && (tab.dewPage != .agentThread || workspace.isAgents)
   }
 
   /// Pages that just turned private (their workspace incognito): Dew Agent is off there. A report still
@@ -859,6 +882,10 @@ public final class BrowserActions {
     tab.overriddenTitle = trimmed.isEmpty ? nil : trimmed
     tab.overriddenTitleAddress = trimmed.isEmpty ? nil : tab.url.map(ShelfItem.addressKey)
     tab.overriddenTitleFromVisit = false  // the person's now, a visit's name kept as it was included
+    // A thread's chat renamed: the thread's name is the person's now, its folder's with it.
+    if !trimmed.isEmpty, tab.dewPage == .agentThread, let thread = library.agentThread(tab: tab.id) {
+      agentThreadRenamedByPerson(thread.id, as: trimmed)
+    }
   }
 
   /// The rename field left by a click elsewhere: what was typed is kept, as Return keeps it, but a name
@@ -935,8 +962,14 @@ public final class BrowserActions {
   /// it, or over a closed folder. Returns false for an ordinary move.
   private func applyFolderMove(of tab: BrowserTab, up: Bool) -> Bool {
     guard let workspace = tab.workspace, !workspace.folders.isEmpty else { return false }
+    // In Agents a thread's chat stays first in its folder, and a page moves only within its own thread's folder: the
+    // move is taken, and nothing changes.
+    if workspace.isAgents, tab.dewPage == .agentThread { return true }
     FolderLayout.normalize(workspace)
     guard let move = FolderLayout.move(tab, up: up) else { return false }
+    if workspace.isAgents {
+      guard case .join(let membership, _) = move, membership?.folderID == tab.folderID else { return true }
+    }
     switch move {
     case .join(let membership, let leaving):
       let folderBefore = FolderLayout.folder(of: tab)
@@ -1316,6 +1349,10 @@ public final class BrowserActions {
       FolderLayout.normalize(target)
       reorderForLockedList(tab)
       reopened = fx.reopenInWorkspaceProfile(moved)
+    } else if source.isAgents {
+      // Out of a thread's folder in Agents: it takes its new workspace's sign-ins at once, not at its next reload, so a
+      // page never stays in a thread's account where it was moved.
+      reopened = fx.reopenInWorkspaceProfile(moved)
     }
     guard canUndo else { return }
     // A move the person made (a rule's isn't undoable): suggestions count a link from another app moved (c2).
@@ -1469,7 +1506,10 @@ public final class BrowserActions {
       setPrimary(first, in: workspace)
     }
     workspace.showBadge = false
-    if workspace.secondaryTab == nil, !inOtherWindow { fx.setSplitScreen(open: false) }
+    // Ask Dew stays open: it's the new workspace's quick access now (a switch with it open is an entry,
+    // `DewAgentChatController.workspaceEntered`, which closes it in Agents, the hub having none).
+    let asksDew = fx.rightPanelShown.map { $0.showing && $0.view == .assistant } == true
+    if workspace.secondaryTab == nil, !inOtherWindow, !asksDew { fx.setSplitScreen(open: false) }
   }
 
   /// Next / previous and last accessed stay in this window: workspaces other windows show are skipped. Next / previous
@@ -1563,7 +1603,9 @@ public final class BrowserActions {
   public func createWorkspace(movingIn pages: [BrowserTab], goTo: Bool = true) -> Workspace {
     // On the pages' profile, so they keep their sign-ins (as `CreateWorkspaceUseCase` does for pages it's made with).
     let profile = pages.first?.workspace.flatMap { $0.isPrivate ? nil : ($0.profileID ?? BrowserProfile.personalID) }
-    let ws = createWorkspace(title: Self.provisionalTitle(for: pages), icon: "", profileID: profile, goTo: false)
+    // Named for the pages that can go in: an off-the-record page's site never names a normal workspace.
+    let named = pages.filter { !$0.isPrivatePage && !library.agentThreadSourceIsPrivate($0) }
+    let ws = createWorkspace(title: Self.provisionalTitle(for: named), icon: "", profileID: profile, goTo: false)
     for (i, page) in pages.enumerated() { moveTab(page, to: ws, stackUndo: i != 0) }
     if goTo {
       goToWorkspace(ws)
@@ -1606,14 +1648,14 @@ public final class BrowserActions {
     return createWorkspace(title: pick.title, icon: pick.icon, isPrivate: true, closesWhenEmpty: true, goTo: goTo)
   }
 
-  /// Rename / icon / settings; a user edit keeps an incognito workspace that closed when emptied. Not Quick: its name,
-  /// icon, profile and privacy are Dew's. A profile change (Incognito, or `ownProfile`: a
+  /// Rename / icon / settings; a user edit keeps an incognito workspace that closed when emptied. Not Quick or Agents:
+  /// their name, icon, profile and privacy are Dew's. A profile change (Incognito, or `ownProfile`: a
   /// profile of its own, keyed by the workspace's id, or back on Personal) applies at once: the workspace's open pages
   /// move to the new profile. An incognito workspace keeps its profile for when it
   /// isn't any more (`ownProfile` is ignored meanwhile).
   public func editWorkspace(_ ws: Workspace, title: String? = nil, icon: String? = nil, iconURL: URL?? = nil,
                             ownProfile: Bool? = nil, isPrivate: Bool? = nil, userInitiated: Bool = true) {
-    guard !ws.isQuick else { return }
+    guard !ws.isQuick, !ws.isAgents else { return }
     let profileBefore = ws.persistentProfile, parentBefore = ws.privateParentID
     let wasPrivate = ws.isPrivate
     if let title { ws.title = title }
@@ -1646,7 +1688,7 @@ public final class BrowserActions {
   /// Puts a workspace on a profile (nil or `BrowserProfile.personalID`: Personal). Its open pages move to it at once; an
   /// incognito workspace goes there when Incognito is turned off.
   public func setProfile(_ profileID: UUID?, for ws: Workspace) {
-    guard !ws.isQuick else { return }
+    guard !ws.isQuick, !ws.isAgents else { return }
     let profileBefore = ws.persistentProfile, parentBefore = ws.privateParentID
     ws.profileID = profileID
     workspaceProfileChanged(ws, from: profileBefore, parent: parentBefore)
@@ -1660,6 +1702,12 @@ public final class BrowserActions {
     // The workspace shows another set of applets: an open one gives the main pane back to its page.
     if ws === library.currentWorkspace, library.activeApplet != nil, library.activeApplet?.appletScope != ws.appletScope { leaveApplet() }
     fx.workspaceProfileDidChange(ws)
+    // Its threads' pages in Agents follow it into incognito (private handling wins); their profile otherwise stays
+    // the one they were started on.
+    if !ws.isAgents, library.agentThreads.contains(where: { $0.sourceWorkspaceID == ws.id }),
+       let hub = library.workspaces.first(where: \.isAgents) {
+      fx.workspaceProfileDidChange(hub)
+    }
     unloadUnshownApplets()
     // A profile's sites from before rules waited for a workspace: they're its rules now (as when one is made on it).
     library.adoptLegacyLinkRules()
@@ -1800,6 +1848,11 @@ public final class BrowserActions {
   /// home yet (2026-11-16). Personal always, never incognito, never archived or deleted.
   @discardableResult
   public func ensureQuick() -> Workspace { library.ensureQuick() }
+
+  /// Agents (fixed id, the Dew Agent sparkle, the middle of Dew's own; never hidden): where agents' threads are. Personal
+  /// always, never incognito, never archived or deleted.
+  @discardableResult
+  public func ensureAgents() -> Workspace { library.ensureAgents() }
 
   /// "Move this page out of Quick first": Lock in Quick.
   public static let moveOutOfQuickFirst = "Move this page out of Quick first."

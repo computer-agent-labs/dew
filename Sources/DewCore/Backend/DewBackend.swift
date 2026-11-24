@@ -168,6 +168,9 @@ public final class DewAgentSettings {
     autoModeChangedOutside = false
     autoMode = keepOn
   }
+  /// Set Up with Dew has been started on this Mac (`dewAgentSetupUsed`): its suggestion bubble goes, as it's been used
+  /// once.
+  public var setupUsed: Bool { didSet { defaults.set(setupUsed, forKey: Keys.setupUsed) } }
   /// Settings › AI: the "AI" switch and each feature's (Page Rename and Magic Previews under their original keys).
   public let ai: AIControls
   /// What the private repository keeps with these settings (`DewExtras`): Use your files' folders.
@@ -178,12 +181,14 @@ public final class DewAgentSettings {
     modelID = defaults.string(forKey: Keys.model) ?? Self.defaultModelID
     // Off until the seal says the stored "on" is Dew's own (`installAutoModeSeal`).
     autoMode = false
+    setupUsed = defaults.bool(forKey: Keys.setupUsed)
     ai = AIControls(defaults: defaults)
     tidyInstructions = defaults.string(forKey: Keys.tidyInstructions) ?? ""
   }
 
   public enum Keys {
     public static let model = "dewAgentModel"
+    public static let setupUsed = "dewAgentSetupUsed"
     public static let tidyInstructions = "tidyInstructions"
     public static let autoMode = "dewAgentAutoMode"
     public static let autoModeSeal = "dewAgentAutoModeSeal"

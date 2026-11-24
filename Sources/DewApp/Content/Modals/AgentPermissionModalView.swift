@@ -6,141 +6,210 @@ import SwiftUI
 /// behind another or in another workspace. No button answers Return: the question comes up on its own, maybe while the
 /// person is typing. Esc is Don't allow.
 ///
-/// Above the buttons the person picks what an allow covers: only this site (the default) or every site. "Allow once"
-/// is about the one command waiting, which is on this site anyway, so it's offered for this site only. A site's tools are
-/// asked about for that site alone.
+/// Every answer in one view (no "More choices" fold; then "3 buttons at the bottom right"): "Don't
+/// allow" (esc), where it applies ("This site ⌄", or every site), and the main answer, "Allow this session", with the
+/// rarer lengths in its list ("Allow once", "Always allow"), as the mini-window's "Keep in ⌄". Every site is its own
+/// pick, and then the title, the text (in bold) and the buttons all say "every site". "Allow once" is about the one
+/// command waiting, which is on this site anyway, so it's offered for this site only. A site's tools are asked about for
+/// that site alone; a workspace's endpoint has no once. A caller whose answer can't last gets "Allow once" alone.
 struct AgentPermissionModalView: View {
+  /// How long an answer lasts.
+  enum Length: Hashable { case once, session, always }
+
   let question: AgentQuestion
   /// The answer, and whether "Every site" was chosen.
   let answer: (AgentAnswer, Bool) -> Void
   @State private var everySite = false
 
+  private var wide: Bool { everySite && question.allowsEverySite }
+
+  /// The lengths this caller can have (every site and a workspace: no once).
+  static func lengths(_ question: AgentQuestion, everySite: Bool) -> [Length] {
+    guard question.allowsLastingAnswers else { return [.once] }
+    if question.kind == .workspace || (everySite && question.allowsEverySite) { return [.session, .always] }
+    return [.once, .session, .always]
+  }
+
+  /// The main button's: this session where it can last, else once.
+  static func mainLength(_ lengths: [Length]) -> Length { lengths.contains(.session) ? .session : .once }
+
+  /// A button's or a row's words: what it grants, every site said out loud.
+  static func allowTitle(_ length: Length, everySite: Bool) -> String {
+    switch length {
+    case .once: return "Allow once"
+    case .session: return everySite ? "Allow every site" : "Allow this session"
+    case .always: return everySite ? "Always allow every site" : "Always allow"
+    }
+  }
+
+  /// What another agent's input hears when it tries the main button's list.
+  static let onlyYou = "Only you can choose how long an agent may control a site."
+
+  private static func answer(_ length: Length) -> AgentAnswer {
+    switch length {
+    case .once: return .once
+    case .session: return .session
+    case .always: return .always
+    }
+  }
+
+  /// Don't allow, and the main answer with every length in its list (each row answers at once): the main one ticked
+  /// first, as the where list ticks its choice, then once, then always on its own past a line, so the broadest is a
+  /// deliberate pick.
   private var buttons: [ContentModalButton] {
-    let deny = ContentModalButton(title: "Don't allow", role: .cancelAction) { answer(.deny, false) }
-    let once = ContentModalButton(title: "Allow once", role: .secondaryAction) { answer(.once, false) }
-    // Nothing lasting to tie an answer to: once, or not.
-    guard question.allowsLastingAnswers else {
-      return [ContentModalButton(title: "Allow once", role: .mainAction, shortcutEnabled: false) { answer(.once, false) }, deny]
+    let wide = wide, lengths = Self.lengths(question, everySite: wide), main = Self.mainLength(lengths)
+    let row = { (length: Length) in
+      AgentDialogDropdown.item(Self.allowTitle(length, everySite: wide), checked: length == main) { answer(Self.answer(length), wide) }
     }
-    let everySite = everySite
-    // A workspace's endpoint lasts as long as the agent runs: no answer for one command.
-    if question.kind == .workspace {
-      return [ContentModalButton(title: "Allow for this session", role: .mainAction, shortcutEnabled: false) { answer(.session, false) },
-              ContentModalButton(title: "Always allow", role: .secondaryAction) { answer(.always, false) }, deny]
+    let more = lengths.count < 2 ? [] : [row(main)] + lengths.filter { $0 != main && $0 != .always }.map(row)
+      + (lengths.contains(.always) ? [DewMenuItem.divider, row(.always)] : [])
+    return [ContentModalButton(title: Self.allowTitle(main, everySite: wide), role: .mainAction, shortcutEnabled: false,
+                               more: more, moreLabel: "More ways to allow", morePersonOnly: more.isEmpty ? nil : Self.onlyYou) {
+              answer(Self.answer(main), wide)
+            },
+            ContentModalButton(title: "Don't allow", role: .cancelAction) { answer(.deny, false) }]
+  }
+
+  /// Where it applies: this site or every site, beside the main answer; only where every site can be chosen.
+  @ViewBuilder private var scope: some View {
+    if question.allowsLastingAnswers && question.allowsEverySite {
+      AgentDialogDropdown(title: wide ? "Every site" : "This site", id: "agentPermission.scope", label: "Where", items: [
+        AgentDialogDropdown.item("This site", checked: !wide) { everySite = false },
+        AgentDialogDropdown.item("Every site", checked: wide) { everySite = true },
+      ])
     }
-    return [ContentModalButton(title: "Allow for this session", role: .mainAction, shortcutEnabled: false) { answer(.session, everySite) },
-            ContentModalButton(title: "Always allow", role: .secondaryAction) { answer(.always, everySite) }]
-      + (everySite ? [] : [once]) + [deny]
   }
 
   static func title(_ question: AgentQuestion, everySite: Bool = false) -> String {
-    "\(question.agent.name) wants to \(everySite && question.allowsEverySite ? "control every site" : question.wants)"
+    "\(asker(question.agent)) wants to \(everySite && question.allowsEverySite ? "control every site" : question.wants)"
   }
 
-  /// What "this session" is for this caller (`AgentIdentity.SessionKind`).
-  static func sessionText(_ agent: AgentIdentity) -> String {
-    // What `signerText` says first: until it's reopened it can only be allowed once.
-    if agent.isUpdatedApp { return "Until then Dew can only allow it once." }
-    if agent.sessionIsShortcutRun && agent.sessionKind != .none { return "A session lasts for this run of the shortcut." }
-    switch (agent.sessionKind, agent.kind) {
-    case (.own, _): return "A session lasts until \(agent.name) quits."
-    case (.started, .app): return "A session lasts until that \(agent.name) window or tab closes."
-    case (.started, _): return "A session lasts until the \(agent.name) tab or connection that asked closes."
-    case (.none, _): return "Dew can't tell this program apart from others, so it can only allow it once."
+  /// Who asks, in every agent ask's title, the menu bar and the notification: a known agent by
+  /// its name; anything else as the program it is, never as if the app or the program that ran it were the agent.
+  static func asker(_ agent: AgentIdentity, startsSentence: Bool = true) -> String {
+    let phrase: String
+    switch agent.kind {
+    case .agent: return agent.name
+    case .app: phrase = agent.name.isEmpty || agent.name == AgentIdentity.unknownAppName ? "A program in an unknown app" : "A program in \(agent.name)"
+    case .unknown:
+      phrase = agent.name.isEmpty || agent.name == AgentIdentity.unknownProgramName ? "An unknown program" : "A program from \(agent.name)"
     }
+    return startsSentence ? phrase : phrase.prefix(1).lowercased() + phrase.dropFirst()
+  }
+
+  /// What "this session" is for this caller (`AgentIdentity.SessionKind`), said only where it isn't what anyone would
+  /// guess: a program Dew found above the command (sshd, tmux, cron) is the one process it tracks, which may outlive the
+  /// connection or job that asked. Nil otherwise: "Allow this session" and "Allow once" say
+  /// the rest (no explainer lines under the buttons).
+  static func sessionText(_ agent: AgentIdentity) -> String? {
+    guard !agent.isUpdatedApp, !agent.sessionIsShortcutRun, agent.sessionKind == .own, agent.kind == .unknown else { return nil }
+    return "Lasts while this \(agent.name) process runs."
   }
 
   /// For an app that isn't signed, or only ad hoc, whose name is only what its Info.plist says: that it isn't signed
   /// (said only for unsigned apps; 2026-11-14: without where it is, which stays in its key and in
-  /// Settings). For an updated app: why it's allowed only once. Nil for a developer's app, macOS's own and agents.
+  /// Settings). For an updated app: why Dew can't check it (without where it is either; "Allow once" alone
+  /// says the rest). Nil for a developer's app, macOS's own and agents.
   static func signerText(_ agent: AgentIdentity) -> String? {
-    // An updated app's card says where it is: a fake can rewrite its own program after it starts to look updated, and
-    // the person should still see which app on disk is asking.
-    if agent.isUpdatedApp, let place = agent.place {
-      return "\(agent.name) was updated since it opened, so Dew can't check who made it: \(place). Reopen it to allow it for longer."
-    }
-    return agent.isUnsignedApp ? "Not signed." : nil
+    if agent.isUpdatedApp { return "\(agent.name) changed since it opened, so Dew can't check who made it." }
+    return agent.isUnsignedApp ? "This app isn't signed." : nil
   }
 
-  /// The card's text: what `signerText` says first, on a line of its own, then what the answer allows.
+  /// The card's text: what `signerText` says first, on a line of its own, then what the answer allows, then how long
+  /// where that's said. (`dew`'s refusals and the tests read it whole; the card shows the three apart.)
   static func text(_ question: AgentQuestion, everySite: Bool = false) -> String {
-    let allows = allowsText(question, everySite: everySite)
+    let allows = [allowsText(question, everySite: everySite), durationText(question)].compactMap { $0 }.joined(separator: " ")
     guard let signer = signerText(question.agent) else { return allows }
-    // The card's text is markdown: a path's `_` or `*` is shown as typed.
-    let plain = signer.reduce(into: "") { text, character in
-      if "\\`*_[]<>#~".contains(character) { text.append("\\") }
-      text.append(character)
-    }
-    return plain + "\n\n" + allows
+    return escaped(signer) + "\n\n" + allows
   }
 
+  /// The card's markdown shows a path's `_` or `*` as typed.
+  static func escaped(_ text: String) -> String {
+    text.reduce(into: "") { out, character in
+      if "\\`*_[]<>#~".contains(character) { out.append("\\") }
+      out.append(character)
+    }
+  }
+
+  /// What an answer lets it do.
   static func allowsText(_ question: AgentQuestion, everySite: Bool) -> String {
     if question.kind == .workspace {
-      return "It could open **any site** in this workspace, signed in as you, and read and change those pages. "
-        + "Your other workspaces stay out of its reach. " + sessionText(question.agent)
+      return "It can open and control **any site** in this workspace as you. Other workspaces stay private."
     }
     if question.kind == .tools {
-      let unknown = question.site == AgentSite.unloadedPage
-      return "\(unknown ? "The page" : question.site) describes its tools and runs them itself, as you. "
-        + (unknown ? "Dew can't tell which site it's from, so it can only allow it once." : sessionText(question.agent))
+      return "\(question.site == AgentSite.unloadedPage ? "This page" : "This site") defines and runs those tools as you."
     }
     if question.site == AgentSite.unloadedPage {
-      return "It could read the page and click, type and run scripts in it, as you. Dew can't tell which site it's from, so it can only allow it once."
+      return "It can read this page, click, type, and run scripts as you."
     }
     if everySite && question.allowsEverySite {
-      return "It could read and control **every site** you're signed in to, your mail and bank included: click, type and run scripts in them, as you. "
-        + sessionText(question.agent)
+      return "It can read, click, type, and run scripts as you. **That includes your mail and bank.**"
     }
-    return "It could read your \(question.site) pages and click, type and run scripts in them, as you. " + sessionText(question.agent)
+    return "It can read pages, click, type, and run scripts as you."
   }
 
-  /// "Only github.com" for the site itself.
-  static func onlyLabel(_ site: String) -> String { site == "files" ? "Only files" : "Only \(site)" }
+  /// How long a session lasts, where that needs saying (`sessionText`); a page that hasn't loaded is "Allow once" alone.
+  static func durationText(_ question: AgentQuestion) -> String? {
+    question.site == AgentSite.unloadedPage ? nil : sessionText(question.agent)
+  }
+
 
   var body: some View {
-    ContentModalCard(title: Self.title(question, everySite: everySite), icon: .icon("terminal"), text: Self.text(question, everySite: everySite),
-                     buttons: buttons) {
-      if question.allowsEverySite {
-        AgentScopeChooser(only: Self.onlyLabel(question.site), everySite: $everySite)
-      }
+    AgentDialogCard(icon: AgentAskIcon.icon(for: question.agent), iconColor: AgentAskIcon.colour(for: question.agent),
+                    // How long a session lasts, on its own line, where that's said. Every site chosen: the title says
+                    // what would be granted (a title still naming the site under an every-site button
+                    // contradicted itself).
+                    title: Self.title(question, everySite: wide), notice: Self.signerText(question.agent),
+                    text: Self.allowsText(question, everySite: wide),
+                    buttons: buttons, footnote: Self.durationText(question)) {
+      scope
     }
-    .modalKeyHandling(buttons)
     .accessibilityIdentifier("modal.agentPermission")
+    // The card's own tag under `agentPermission.` (UIAnchors.personOnlyPrefixes): only the person answers it.
+    .e2eFrame("agentPermission.card")
   }
 }
 
-/// Only this site, or every site: two side-by-side choices, the selected one filled.
-private struct AgentScopeChooser: View {
-  @Environment(Palette.self) private var palette
-  let only: String
-  @Binding var everySite: Bool
+/// A button in the card's row that opens Dew's list of choices ("This site ⌄"; Dew's lists are its menus everywhere:
+/// drawn by Dew, hidden from agents), the current one ticked: a pop-up's outline on no fill, so it never reads as a
+/// second way out beside "Don't allow", the mini-window's ⌄ after its words.
+struct AgentDialogDropdown: View {
+  let title: String
+  let id: String
+  /// What VoiceOver calls it, before its value.
+  let label: String
+  let items: [DewMenuItem]
+  @State private var open = false
+  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
-    HStack(spacing: 2) {
-      option(only, selected: !everySite, id: "site") { everySite = false }
-      option("Every site", selected: everySite, id: "everySite") { everySite = true }
-    }
-    .padding(2)
-    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
-    .accessibilityElement(children: .contain)
-    .accessibilityLabel("Allow on")
-  }
-
-  private func option(_ title: String, selected: Bool, id: String, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      Text(title)
-        .font(.callout.weight(selected ? .semibold : .regular))
-        .lineLimit(1)
-        .truncationMode(.middle)
-        .foregroundStyle(selected ? Color.white : Color.primary)
-        .frame(maxWidth: .infinity, minHeight: 24)
-        .padding(.horizontal, 6)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(selected ? palette.accent : Color.clear))
-        .contentShape(Rectangle())
+    Button { open.toggle() } label: {
+      HStack(spacing: 6) {
+        // Short words ("This site", "Every site"), never cut: the title names the site whole (2026-11-22).
+        Text(verbatim: title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+          .centeredOnLetters(title, size: 13, weight: .medium)
+        Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+      }
+      .padding(.horizontal, 12)
+      .frame(minHeight: 28, maxHeight: .infinity)
+      .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(open ? 0.06 : 0)))
+      .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+        .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.24 : 0.18), lineWidth: 1))
+      .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
-    .accessibilityAddTraits(selected ? .isSelected : [])
-    .accessibilityIdentifier("agentPermission.scope.\(id)")
-    .e2eFrame("agentPermission.scope.\(id)")
+    .fixedSize(horizontal: true, vertical: false)
+    .opensMenu()
+    .dewMenuList(isPresented: $open, items: items, id: "\(id).list", label: label, hiddenFromAgents: true)
+    .accessibilityLabel(label)
+    .accessibilityValue(title)
+    .accessibilityIdentifier(id)
+    .e2eFrame(id)
+  }
+
+  /// A choice in its list. An unticked one carries a blank 16 pt image, so every title starts after the tick's column
+  /// (the list leaves no column for a row with neither: a handoff).
+  static func item(_ title: String, checked: Bool, action: @escaping @MainActor () -> Void) -> DewMenuItem {
+    DewMenuItem.button(title, image: checked ? nil : NSImage(size: NSSize(width: 16, height: 16)), checked: checked, action: action)
   }
 }

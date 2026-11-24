@@ -29,7 +29,7 @@ extension BrowserActions {
   public func canPinAsApplet(_ tab: BrowserTab) -> Bool {
     guard let workspace = tab.workspace, appletPlacesLeft(in: workspace) > 0 else { return false }
     return tab.url != nil && !tab.isNewPage && !tab.liveState.pendingDeletion
-      && tab.liveState.miniWindowID == nil
+      && tab.liveState.miniWindowID == nil && tab.dewPage != .agentThread && !library.agentThreadSourceIsPrivate(tab)
   }
 
   /// A workspace that shows `scope`'s set: the current one if it does, else the most recently used workspace on the

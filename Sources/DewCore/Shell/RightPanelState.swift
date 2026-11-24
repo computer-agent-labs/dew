@@ -106,6 +106,8 @@ public final class RightPanelState {
       if !changingExtensionSidePanel, case .modal(.extensionSidePanel(let id)) = oldValue, sideViewType != oldValue {
         extensionSidePanelLeft(id)
       }
+      // Switched to Ask Dew with the panel open: an entry of quick access.
+      if sideViewType == .assistant, oldValue != .assistant, isShowingOrOpening { noteAssistantEntry() }
       if sideViewType != oldValue {
         let left = oldValue
         leftSideView = (left, Date())
@@ -124,6 +126,46 @@ public final class RightPanelState {
     if case .modal(.extensionPopup) = sideViewType { return .extensions }
     if let saved = extensionSidePanelReturn { return saved.sideViewType }
     return sideViewType
+  }
+
+  // MARK: Ask Dew's quick access
+
+  /// Times the panel was entered on Ask Dew: opened on it, or switched to it while open. What the panel opens on is
+  /// checked on entry only; a chat already on screen never times out. Each entry is decided again
+  /// (`DewAgentChatController.panelView(in:)`); one window's never moves another's.
+  public private(set) var assistantEntry = 0
+  /// What quick access shows in this window now (`AgentPanelView`): transient, never saved. One chosen
+  /// while the panel is closed (`entry` nil) is what its next entry opens on.
+  public var agentPanel: AgentPanelShown?
+  /// Who made the latest entry: the person's counts as their use of the chat it opens on (once that's decided), however
+  /// they opened it (Ask Dew, the split handle, a side view given back); another agent's input, a card's automatic
+  /// opening (`openingAutomatically`) and a relaunch's restored panel don't.
+  @ObservationIgnored public private(set) var assistantEntryOrigin: AssistantEntryOrigin = .restore
+  /// The entry whose decision and use were handled (`DewAgentChatController.handleEntry`): each is handled once.
+  @ObservationIgnored public var assistantEntryHandled = 0
+  @ObservationIgnored private var automaticEntry = false
+  /// Each entry, as it's made (`noteAssistantEntry`): Ask Dew decides it and counts it as the person's use when theirs
+  /// (`DewAgentChatController.handleEntry`) without waiting for the panel to draw.
+  @ObservationIgnored public var onAssistantEntry: (@MainActor () -> Void)?
+
+  /// Opens or switches the panel for Dew itself (a card's fallback): its entry isn't the person's.
+  public func openingAutomatically(_ body: () -> Void) {
+    automaticEntry = true
+    defer { automaticEntry = false }
+    body()
+  }
+
+  /// The thread this window's list field starts (a chat nothing was asked in yet, `DewAgentChatController.draftThreads`):
+  /// its first question makes it a thread and the panel shows it.
+  @ObservationIgnored public var agentPanelDraft: UUID?
+
+  /// A new entry on Ask Dew: the panel opened on it or switched to it (here), or its window's workspace switched while
+  /// it's open (`DewAgentChatController.workspaceEntered`). A view chosen while the panel was closed is this entry's.
+  public func noteAssistantEntry() {
+    assistantEntryOrigin = automaticEntry ? .automatic : AgentInput.isActive ? .agent : .person
+    assistantEntry += 1
+    if agentPanel != nil, agentPanel?.entry == nil { agentPanel?.entry = assistantEntry }
+    onAssistantEntry?()
   }
 
   // MARK: Extension side panels
@@ -188,7 +230,13 @@ public final class RightPanelState {
   /// `maxWidth`, and treats anything below 200 as closed (0).
   public var width: CGFloat {
     get { storedWidth }
-    set { applyWidth(newValue, updatesContent: true) }
+    set {
+      // Opened by its width (the split handle dragged open) on Ask Dew: an entry, once.
+      // Not the scheduled second step of `showing = true` (that one counted already), nor a resize of an open panel.
+      let opens = !showing && pendingOpen == nil
+      applyWidth(newValue, updatesContent: true)
+      if opens, showing, sideViewType == .assistant { noteAssistantEntry() }
+    }
   }
 
   /// The width an open goes to now: `savedWidth`, capped at the window's share for the side view (`maxWidth`); 0 when the
@@ -295,6 +343,8 @@ public final class RightPanelState {
 
     // A pending open step is cancelled: closing within those 10 ms (the panel still "not showing") keeps it shut.
     let wasOpening = pendingOpen != nil
+    // Opened on Ask Dew (not one already open or opening): an entry of quick access.
+    if newValue, !showing, !wasOpening, sideViewType == .assistant { noteAssistantEntry() }
     pendingOpen?.cancel()
     pendingOpen = nil
     contentCollapsePending = false
@@ -353,4 +403,15 @@ public final class RightPanelState {
       contentWidth = width
     }
   }
+}
+
+/// Who opened the panel on Ask Dew (`RightPanelState.assistantEntryOrigin`).
+public enum AssistantEntryOrigin: Sendable {
+  /// As the last launch left it.
+  case restore
+  case person
+  /// Input another agent delivered (`AgentInput`).
+  case agent
+  /// Dew, for a card with nowhere else to go.
+  case automatic
 }

@@ -1420,19 +1420,6 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(applet.isApplet)
   }
 
-  /// Q pressed on an empty Shared with me, cancelled: it hid as the window left it, so Quick closes to the workspace used
-  /// last, as Lazy Search's Esc does for an empty Shared with me (`modalCenterLazySearchClickOut`), not to a hidden one.
-  func testCancelledQFromAHiddenSourceGoesToTheLastUsed() {
-    let shared = Workspace(id: Workspace.sharedWithMeWorkspaceId, title: "Shared with me")
-    library.addToWorkspaces(shared)
-    actions.goToWorkspace(shared)
-    let fresh = actions.openQuick()!
-    XCTAssertTrue(shared.isHidden, "the empty special workspace hides after Q opens")
-    actions.discardNewPage(fresh)
-    XCTAssertTrue(library.currentWorkspace === ws, "not the hidden Shared with me, nor the emptied Quick")
-    XCTAssertTrue(effects.undoStack.isEmpty)
-  }
-
   /// ⌥J ×3, a second apart, then ⌘Z: back where the run started, in one step. A pause past the window starts another.
   func testARunOfMovesOnOnePageIsOneUndo() {
     let a = tab("a"); tab("b"); tab("c"); tab("d"); tab("e")

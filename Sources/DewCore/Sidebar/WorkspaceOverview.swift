@@ -214,7 +214,7 @@ public enum WorkspaceOverview {
     guard canMove(tab), let source = tab.workspace, library.workspaces.contains(source),
           library.workspaces.contains(target), target.archivedTimestamp == nil else { return .unavailable }
     if source === target { return .sameWorkspace }
-    if tab.isPrivatePage != target.isPrivate { return .incognitoBoundary }
+    if (tab.isPrivatePage || library.agentThreadSourceIsPrivate(tab)) != target.isPrivate { return .incognitoBoundary }
     // Quick takes pages (those without a home yet, 2026-11-16); Shared with me doesn't.
     if target.isSharedWithMe { return .sharedWithMe }
     return .allowed

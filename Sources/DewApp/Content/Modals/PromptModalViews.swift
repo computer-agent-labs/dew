@@ -39,6 +39,9 @@ struct PromptModalView: View {
       AgentPermissionModalView(question: question) { answer, everySite in
         (NSApp.delegate as? AppDelegate)?.agentPermissions?.answer(question, answer, everySite: everySite)
       }
+      // Each question starts on this site, this session: what was picked for the last one (every site, always) never
+      // carries to the next, which SwiftUI would otherwise keep in the same place.
+      .id(question.id)
     case .agentSwitch(let question):
       AgentSwitchModalView(question: question) { allow in
         (NSApp.delegate as? AppDelegate)?.agentPermissions?.answer(question, allow: allow)

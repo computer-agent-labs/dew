@@ -333,6 +333,9 @@ public final class TabRuntime {
       return b
     }
     guard let url = tab.url, !tab.isNativePage else { return nil }
+    // An Agents thread's page whose sign-ins are gone loads nothing, in no other profile either: its pane stays
+    // empty until they're replaced. A page whose browser is recreated for it (`recreateBrowser`) is only unloaded.
+    if tab.workspace?.browsingBlocked(forPage: tab.id) == true { return nil }
     // WebKit routing (off: Chromium, nothing asked): a page on the DRM list opens in a WebKit page.
     let pageEngine = webKitRouting.isOn ? webKitRouting.initialEngine(for: tab, url: url) : .chromium
     let config = BrowserConfig(initialURL: nil, profile: expectedProfile(for: tab), backgroundColor: RGBA(r: 1, g: 1, b: 1),
@@ -379,7 +382,8 @@ public final class TabRuntime {
   /// wherever the page is (a page Chrome opened in a private page's context, adopted after that page was closed).
   /// Nothing of it is kept (history, icons, site settings) or given to Dew Agent.
   public func isPrivate(_ tab: BrowserTab) -> Bool {
-    tab.isPrivatePage || browsers[tab.id]?.profile.isIncognito == true
+    // A page of a thread whose source is incognito now browses off the record, loaded or not.
+    tab.isPrivatePage || browsers[tab.id]?.profile.isIncognito == true || library.agentThreadSourceIsPrivate(tab)
   }
 
   /// Dew Agent is off on `tab`: a private page, or a shared applet while a private workspace is current
@@ -734,6 +738,8 @@ public final class TabRuntime {
     if wasBlank, !tab.isNewPage, tab.isPrimary || tab.isSecondary { actions.newPageGotItsAddress(tab) }
     // Dew's own pages (New Page, a `DewPage`) are drawn by Dew: the page they replace goes, with its sound and history.
     if BrowserTab.isNewPageAddress(url.absoluteString) || DewPage.page(url) != nil { unload(tab); return }
+    // Blocked (an Agents thread whose sign-ins are gone): not in a browser that's still there either.
+    if tab.workspace?.browsingBlocked(forPage: tab.id) == true { unload(tab); return }
     if let b = browsers[tab.id] { b.load(url) } else { ensureBrowser(for: tab) }
     if let ws = tab.workspace { actions.noteNavigation(in: ws) }
   }
@@ -881,6 +887,8 @@ public final class TabRuntime {
       popup.close(force: true)
       return nil
     }
+    // Opened by a page of a thread's folder in Agents: in that folder, with its sign-ins, before it's adopted.
+    actions.inheritAgentThread(tab, from: source)
     adopt(popup, for: tab)
     // What its document holds comes with it (WebKit routing's funnel, and turning routing off, keep such a page).
     if webKitRouting.isOn || popup.pageEngine == .webkit { webKitRouting.pageAdopted(tab, edited: typed, replayable: !posted, pendingReplayable: !(pendingPost ?? posted), lock: lock) }
@@ -2199,6 +2207,7 @@ public final class TabRuntime {
       guard let workspace = destination(forPagesOf: source) else { child.close(force: true); return }
       // Another workspace is switched to only once the page has Chrome's child (`openChildTab`).
       if let tab = actions.createTab(in: workspace, url: url, switchToTab: workspace === library.currentWorkspace, displayInSideView: inSide) {
+        actions.inheritAgentThread(tab, from: source)
         adopt(child, for: tab)
         tab.liveState.opener = source
         didOpenPage(tab, from: source, foreground: true)

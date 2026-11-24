@@ -81,11 +81,13 @@ struct PressedInLight {
 /// (the new glass design), else the applet tiles' light chip; with the applets' and selected pages' emboss
 /// (`EmbossedEdges`: the soft shadow down and right, the thin light along the top and right side).
 struct EmbossedCardBackground: View {
+  /// The page rows' 10 pt; half its height for a capsule (Dew Agent's suggestions).
+  var cornerRadius: CGFloat = Metrics.tabRowCornerRadius
   @Environment(Palette.self) private var palette
   @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
     Group {
       if palette.glassFrame {
         FrameGlass(fill: palette.background, shape: shape, fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
@@ -94,6 +96,6 @@ struct EmbossedCardBackground: View {
         shape.fill(Color.white.opacity(colorScheme == .dark ? 0.06 : 0.42))
       }
     }
-    .embossed()
+    .embossed(cornerRadius: cornerRadius)
   }
 }

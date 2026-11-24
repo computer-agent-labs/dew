@@ -126,7 +126,7 @@ struct TopBarView: View {
         .allowsHitTesting(!peek)
         }
         // On the row as a whole, the view this `if` adds and removes: on its children the layout came and went with the
-        // default fade instead, the page running over fading icons (a675a6320).
+        // default fade instead, the page running over fading icons (370d6f36e).
         .transition(TopBarWipe.transition(fullScreen: app.isFullScreen, edgeToEdge: geometry.input.edgeToEdge))
       }
     }
@@ -421,7 +421,7 @@ struct TopBarMainSegment: View {
     }
     .frame(height: Metrics.topBarRowHeight)
     // Read here, not in `TopBarView`: what the pill shows (back / forward, a video, the passwords key…) re-runs this row
-    // alone (as 1ce468728 kept the title gap to the pill).
+    // alone (as 28458834c kept the title gap to the pill).
     .layoutValue(key: MainRowMinimum.self, value: minimumExtra.flatMap { extra in
       tab.map { extra + TitleBarPill.minimumWidth(tab: $0, side: false, app: app) }
     } ?? 0)
@@ -934,11 +934,15 @@ struct TitleBarPill: View {
             .frame(height: 30)
           }
           HStack(spacing: 4) {
-            TabFaviconView(tab: tab)
+            TabFaviconView(tab: tab, lit: true)
               .saturation(strikethrough ? 0.2 : 1)
               .animationWrapper(.easeInOut(duration: 0.2).delay(strikethrough ? 0.2 : 0), value: strikethrough)
             if !app.preferences.showURLInTitleBar, let title = tab.userFacingTitle {
-              Text(title)
+              // A thread's chat: "Dew Agent · " as quiet as the workspace's breadcrumb, its words read
+              // first.
+              let agentName = tab.dewPage == .agentThread ? app.library.agentThread(tab: tab.id)?.agentName : nil
+              threadTitleText(title, agentName: agentName,
+                              prefixColor: .primary.opacity(ink?.textOpacity(0.5) ?? 0.5))
                 .lineLimit(1)
                 .font(.system(.body).weight(.medium))
                 .foregroundColor(.primary.opacity(ink?.textOpacity(hoveringTitle != nil ? 1 : 0.8) ?? (hoveringTitle != nil ? 1 : 0.8)))
@@ -1532,4 +1536,12 @@ extension EnvironmentValues {
     get { self[TopBarLeftSegmentLeavingKey.self] }
     set { self[TopBarLeftSegmentLeavingKey.self] = newValue }
   }
+}
+
+/// A thread's name as a `Text` (`AgentThreadTitle` draws it in AppKit): the agent's name and " · " in `prefixColor`, its
+/// words in the colour the view gives the text, so the words read first.
+private func threadTitleText(_ name: String, agentName: String?, prefixColor: Color = .secondary) -> Text {
+  let shown = AgentThreadTitle.shown(name, agentName: agentName)
+  guard let agentName, let parts = AgentThreadTitle.parts(shown, agentName: agentName) else { return Text(verbatim: shown) }
+  return Text("\(Text(verbatim: parts.prefix).foregroundColor(prefixColor))\(Text(verbatim: parts.words))")
 }

@@ -6,7 +6,8 @@ import GRDB
 /// Since v5 (`DewStorageMigration`) every kind of item has its own table, one row per item: workspaces and their pages
 /// (fractional `sortKey` ordering, one-level `parentId`), folders and their dividers, profiles (and the deleted ones'
 /// ids), applets, site settings by host, "always open in" rules and the library's settings. Plus this Mac's own state
-/// (`appState`), history items/visits with an FTS5 index on (title, url), tags on history items, and Shelves (`bookmark`).
+/// (`appState`), history items/visits with an FTS5 index on (title, url), tags on history items, Shelves (`bookmark`) and
+/// agents' threads (`agentThread`).
 public struct AppDatabase: Sendable {
   public let writer: any DatabaseWriter
 
@@ -286,6 +287,45 @@ public struct AppDatabase: Sendable {
     // never synced.
     m.registerMigration("v18-site-engine", foreignKeyChecks: .immediate) { db in
       try db.alter(table: "site") { t in t.add(column: "engine", .text) }
+    }
+    // Agents' threads (`AgentThread`, the Agents workspace).
+    m.registerMigration("v18-agent-threads", foreignKeyChecks: .immediate) { db in
+      try db.create(table: "agentThread", options: [.ifNotExists]) { t in
+        t.primaryKey("id", .text)
+        t.column("agentKind", .text).notNull()
+        t.column("agentName", .text).notNull()
+        t.column("title", .text)
+        t.column("sourceWorkspaceId", .text)
+        t.column("sourceProfileId", .text)
+        t.column("surface", .text).notNull()
+        t.column("tabId", .text)
+        t.column("folderId", .text)
+        t.column("sessionId", .text)
+        t.column("externalConversationId", .text)
+        t.column("executionMacId", .text)
+        t.column("createdAt", .datetime).notNull()
+        t.column("lastMessageAt", .datetime)
+        t.column("lastActivityAt", .datetime)
+        t.column("readAt", .datetime)
+        t.column("archivedAt", .datetime)
+        t.column("state", .text).notNull().defaults(to: "idle")
+        t.column("runId", .text)
+        t.column("pendingRequest", .text)
+        t.column("transcript", .text)
+      }
+    }
+    // Whose a thread's name is (`AgentThread.titleSource`): a name the person gave it is never replaced by Dew Agent's after a
+    // relaunch.
+    m.registerMigration("v19-agent-thread-title-source", foreignKeyChecks: .immediate) { db in
+      // A database that ran this branch's earlier numbering (v16) already has it.
+      guard try !db.columns(in: "agentThread").contains(where: { $0.name == "titleSource" }) else { return }
+      try db.alter(table: "agentThread") { t in t.add(column: "titleSource", .text) }
+    }
+    // When the person last used a thread (`AgentThread.usedAt`): the 7-day sweep counts it, so a thread brought back
+    // from Archived isn't archived again after a relaunch.
+    m.registerMigration("v20-agent-thread-used-at", foreignKeyChecks: .immediate) { db in
+      guard try !db.columns(in: "agentThread").contains(where: { $0.name == "usedAt" }) else { return }
+      try db.alter(table: "agentThread") { t in t.add(column: "usedAt", .datetime) }
     }
     return m
   }

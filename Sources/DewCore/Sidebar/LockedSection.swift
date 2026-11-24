@@ -94,9 +94,10 @@ public enum LockedSection {
   // MARK: Clear
 
   /// Whether Clear closes `tab`: unlocked, and not above the hairline (an unlocked subpage of a locked page
-  /// stays with it). Unlocked pages in folders under the hairline and in the split screen go, as before.
+  /// stays with it). Unlocked pages in folders under the hairline and in the split screen go, as before. A thread's chat
+  /// in Agents never goes: only its row's Done archives it (`markAgentThreadDone`), so its thread keeps its row.
   public static func isClearTarget(_ tab: BrowserTab) -> Bool {
-    !tab.locked && !contains(tab)
+    !tab.locked && !contains(tab) && tab.dewPage != .agentThread
   }
 
   /// The pages Clear closes, in the workspace's order: what its hover strikes through, what its question counts, and

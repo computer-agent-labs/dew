@@ -133,7 +133,8 @@ struct WorkspaceRowIcon: View {
       // Every icon in the same box: an emoji, a symbol and a picture take the same room (the gaps were uneven).
       // 15 pt (2026-11-16; it was 18), the glyph, its corners and its slot with it.
       let k = WorkspaceRowSlots.iconSize / 18
-      SidebarIconView(icon: icon, color: nil,
+      // Agents while a chat works: its glyph in the accent, lit, not only less gray.
+      SidebarIconView(icon: icon, color: workspace.isAgents && !workspace.isGrayedOut ? palette.accent : nil,
                       font: .system(size: 15 * k).weight(.medium), size: WorkspaceRowSlots.iconSize, ignoreSizeForIcons: true,
                       imageCornerRadius: 4 * k, maxGlyphWidth: 20 * k)
         .frame(width: 20 * k, height: 20 * k)
@@ -141,7 +142,13 @@ struct WorkspaceRowIcon: View {
         .scaleEffect(shownElsewhere ? 0.92 : 1)
     }
     .overlay(alignment: .topTrailing) {
-      if workspace.showBadge && !isSelected {
+      if workspace.agentsNeedYou {
+        // An agent waits on the person (2026-11-17): ✋, at full strength over the gray; the hand symbol in the
+        // accent, ringed in the bar's colour.
+        AgentsNeedYouBadge(size: 11, ring: palette.background)
+          // Over the tile's corner, not past it.
+          .offset(x: 1.5, y: -1.5)
+      } else if workspace.showBadge && !isSelected {
         Circle().fill(palette.accent).frame(width: 6, height: 6).offset(x: 1, y: -1)
       } else if workspace.isPrivate && workspace.icon != Workspace.incognitoIcon {
         DewImage.symbol(.incognito).font(.system(size: 7)).foregroundStyle(Color.primary.opacity(0.6)).offset(x: 2, y: -2)
@@ -189,5 +196,27 @@ struct WorkspaceRowPressStyle: ButtonStyle {
           }
         }
     }
+  }
+}
+
+/// The Agents tile's ✋, seen from any workspace while an agent needs the person: the hand symbol in the accent, ringed in
+/// `ring` (the bar's colour) so it reads over the tile's corner at 1x. The ring is the glyph drawn 1.5 pt out in eight
+/// directions behind it. (The Agents hub's rows file declared it; this file is its one caller here.)
+private struct AgentsNeedYouBadge: View {
+  var size: CGFloat = 11
+  let ring: Color
+  @Environment(Palette.self) private var palette
+
+  var body: some View {
+    let glyph = Image(systemName: "hand.raised.fill").font(.system(size: size, weight: .semibold))
+    ZStack {
+      ForEach(0..<8, id: \.self) { i in
+        let angle = Double(i) * .pi / 4
+        glyph.foregroundStyle(ring).offset(x: 1.5 * cos(angle), y: 1.5 * sin(angle))
+      }
+      glyph.foregroundStyle(palette.accent)
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("An agent needs you")
   }
 }

@@ -1086,7 +1086,7 @@ struct PaneContent: View {
       // Dew's own page, on New Page's gradient, drawn here (never loaded in the engine).
       ZStack {
         NewPageBackgroundView()
-        DewPageView(page: dewPage).padding(.top, topInset)
+        DewPageView(page: dewPage, tab: tab).padding(.top, topInset)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .peekCutBack(peekInset, cornerRadius: cornerRadius)
