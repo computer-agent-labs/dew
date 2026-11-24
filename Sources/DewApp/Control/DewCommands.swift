@@ -400,7 +400,7 @@ final class DewCommands {
     if workspaceID == nil || workspaceID == Workspace.agentsWorkspaceId, let own = sessionThreadPages() { return own.compactMap { app.tab($0.id) } }
     // An outside agent without a hub session lists none of Agents: its pages are its threads'.
     if (workspaceID ?? sessionWorkspace?.id ?? app.currentWorkspaceID) == Workspace.agentsWorkspaceId, let caller = DewCaller.current,
-       Self.agentRun(caller) != nil || Self.forAgentTool, !DewCaller.isDewAgent(caller.key), Self.threadPages == nil { return [] }
+       Self.agentRun(caller) != nil || Self.forAgentTool, !caller.isDewAgent, Self.threadPages == nil { return [] }
     guard let workspaceID = workspaceID ?? sessionWorkspace?.id ?? app.currentWorkspaceID else { return [] }
     return app.pages(inWorkspace: workspaceID)
   }
