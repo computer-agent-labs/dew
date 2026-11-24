@@ -1,0 +1,76 @@
+import Foundation
+
+/// What happens in outside agents' threads (`AgentThreadEvent`). Every change goes
+/// through these, so each is logged (`ModelChangeLog.touchAgentThreadEvent`) and written with the next flush.
+extension BrowserLibrary {
+  /// A thread's events, oldest first (`AgentThreadEvent.inOrder`).
+  public func agentThreadEvents(_ threadID: UUID) -> [AgentThreadEvent] { agentThreadEvents[threadID] ?? [] }
+
+  public func agentThreadEvent(_ id: UUID) -> AgentThreadEvent? {
+    for events in agentThreadEvents.values { if let event = events.first(where: { $0.id == id }) { return event } }
+    return nil
+  }
+
+  /// Adds an event at the end of a kept thread, and moves the thread's times: a message (the agent's or the person's)
+  /// moves `lastMessageAt`, anything moves `lastActivityAt`. Nil for a thread that isn't kept.
+  @discardableResult
+  public func addAgentThreadEvent(_ threadID: UUID, kind: AgentThreadEvent.Kind, author: AgentThreadEvent.Author, text: String,
+                                  requestID: UUID? = nil, delivery: AgentThreadEvent.Delivery? = nil, id: UUID = UUID(),
+                                  now: Date = Date(), fromMac: String? = nil) -> AgentThreadEvent? {
+    guard agentThread(threadID) != nil else { return nil }
+    let event = AgentThreadEvent(id: id, threadID: threadID, kind: kind, author: author,
+                                 text: author == .agent ? AgentThreadEvent.clipped(text) : text, requestID: requestID,
+                                 createdAt: now, delivery: delivery, fromMac: fromMac)
+    agentThreadEvents[threadID, default: []].append(event)
+    agentThreadEvents[threadID]?.sort(by: AgentThreadEvent.inOrder)
+    changeLog.touchAgentThreadEvent(event.id)
+    updateAgentThread(threadID) { thread in
+      if kind != .step { thread.lastMessageAt = now }
+      thread.lastActivityAt = now
+    }
+    return event
+  }
+
+  /// Changes an event; recorded only when something changed.
+  public func updateAgentThreadEvent(_ id: UUID, _ change: (inout AgentThreadEvent) -> Void) {
+    for (threadID, events) in agentThreadEvents {
+      guard let i = events.firstIndex(where: { $0.id == id }) else { continue }
+      var event = events[i]
+      change(&event)
+      guard event != events[i] else { return }
+      agentThreadEvents[threadID]?[i] = event
+      changeLog.touchAgentThreadEvent(id)
+      return
+    }
+  }
+
+  /// The person's replies `dew replies` hasn't handed the agent yet, oldest first; with `claim`, handed over now (each
+  /// once), written before they're returned.
+  public func unclaimedAgentReplies(_ threadID: UUID, claim: Bool, now: Date = Date()) -> [AgentThreadEvent] {
+    let waiting = agentThreadEvents(threadID).filter(\.isPullable)
+    guard claim else { return waiting }
+    for reply in waiting {
+      updateAgentThreadEvent(reply.id) {
+        $0.claimedAt = now
+      }
+    }
+    return waiting.map { reply in agentThreadEvent(reply.id) ?? reply }
+  }
+
+  /// The events as saved, without recording changes (session restore). Repeated ids keep the first; events of threads
+  /// that aren't kept are left out.
+  public func restoreAgentThreadEvents(_ restored: [AgentThreadEvent]) {
+    var seen = Set<UUID>()
+    let kept = Set(agentThreads.map(\.id))
+    var byThread: [UUID: [AgentThreadEvent]] = [:]
+    for event in restored where kept.contains(event.threadID) && seen.insert(event.id).inserted {
+      byThread[event.threadID, default: []].append(event)
+    }
+    agentThreadEvents = byThread.mapValues { $0.sorted(by: AgentThreadEvent.inOrder) }
+  }
+
+  /// A thread removed: its events go with it (its rows go with the thread's, `ON DELETE CASCADE`).
+  func dropAgentThreadEvents(_ threadID: UUID) {
+    agentThreadEvents[threadID] = nil
+  }
+}

@@ -309,6 +309,15 @@ public final class SessionStore {
         batch.deleteAgentThreadIds.append(id.uuidString)
       }
     }
+    // Their events, item by item (a deleted thread's go with its row).
+    for id in drained.agentThreadEvents.sorted(by: { $0.uuidString < $1.uuidString }) {
+      if let event = library.agentThreadEvent(id) {
+        guard library.agentThread(event.threadID) != nil else { continue }
+        batch.upsertAgentThreadEvents.append(record(for: event))
+      } else {
+        batch.deleteAgentThreadEventIds.append(id.uuidString)
+      }
+    }
     guard !drained.library else {
       batch.libraryRows = libraryRows(library)
       return batch
@@ -444,6 +453,23 @@ public final class SessionStore {
                       transcript: thread.transcript, titleSource: thread.titleSource?.rawValue, usedAt: thread.usedAt)
   }
 
+  static func record(for event: AgentThreadEvent) -> AgentThreadEventRecord {
+    AgentThreadEventRecord(id: event.id.uuidString, threadId: event.threadID.uuidString, kind: event.kind.rawValue,
+                           author: event.author.rawValue, text: event.text, requestId: event.requestID?.uuidString,
+                           createdAt: event.createdAt, claimedAt: event.claimedAt, delivery: event.delivery?.rawValue,
+                           deliveryNote: event.deliveryNote, fromMac: event.fromMac)
+  }
+
+  /// An event from its row (nil when its id, thread, kind or author can't be read: a newer Dew's kind is left out).
+  static func agentThreadEvent(from r: AgentThreadEventRecord) -> AgentThreadEvent? {
+    guard let id = UUID(uuidString: r.id), let thread = UUID(uuidString: r.threadId), let kind = AgentThreadEvent.Kind(rawValue: r.kind),
+          let author = AgentThreadEvent.Author(rawValue: r.author) else { return nil }
+    return AgentThreadEvent(id: id, threadID: thread, kind: kind, author: author, text: r.text,
+                            requestID: r.requestId.flatMap(UUID.init(uuidString:)), createdAt: r.createdAt, claimedAt: r.claimedAt,
+                            delivery: r.delivery.flatMap(AgentThreadEvent.Delivery.init(rawValue:)), deliveryNote: r.deliveryNote,
+                            fromMac: r.fromMac)
+  }
+
   /// A thread from its row (nil without a readable id). A kind or surface a newer Dew wrote reads as an outside agent's.
   static func agentThread(from r: AgentThreadRecord) -> AgentThread? {
     guard let id = UUID(uuidString: r.id) else { return nil }
@@ -574,6 +600,7 @@ public final class SessionStore {
     /// Every bookmark row's id, read or not: the ones `bookmarks` couldn't take are held (`restoreShelves`).
     var bookmarkIDs: [String]
     var agentThreads: [AgentThreadRecord]
+    var agentThreadEvents: [AgentThreadEventRecord]
     var settings: [SettingRecord]
     var appState: [AppStateRecord]
 
@@ -592,6 +619,7 @@ public final class SessionStore {
                             bookmarks: try readable(BookmarkRecord.all(), db, skipped: &skipped),
                             bookmarkIDs: try String.fetchAll(db, sql: "SELECT id FROM \(BookmarkRecord.databaseTableName)"),
                             agentThreads: try readable(AgentThreadRecord.order(Column("createdAt")), db, skipped: &skipped),
+                            agentThreadEvents: try readable(AgentThreadEventRecord.order(Column("threadId"), Column("createdAt")), db, skipped: &skipped),
                             settings: try readable(SettingRecord.all(), db, skipped: &skipped),
                             appState: try readable(AppStateRecord.all(), db, skipped: &skipped))
       if skipped > 0 {
@@ -735,6 +763,7 @@ public final class SessionStore {
                                previewMode: setting(SettingKey.linkPreviewMode, as: String.self).flatMap(LinkPreviewMode.init(rawValue:)))
       library.restoreTweaks(rows.tweaks.compactMap(tweak(from:)), off: setting(SettingKey.tweaksOff, as: Bool.self) ?? false)
       library.restoreAgentThreads(rows.agentThreads.compactMap(agentThread(from:)))
+      library.restoreAgentThreadEvents(rows.agentThreadEvents.compactMap(agentThreadEvent(from:)))
     }
     // No run outlives its process: threads saved working or waiting are idle again (recorded, so their rows say so).
     library.settleInterruptedAgentThreads()

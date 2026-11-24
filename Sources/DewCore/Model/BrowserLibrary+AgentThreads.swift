@@ -111,6 +111,7 @@ extension BrowserLibrary {
   public func removeAgentThread(_ id: UUID) {
     guard let i = agentThreads.firstIndex(where: { $0.id == id }) else { return }
     agentThreads.remove(at: i)
+    dropAgentThreadEvents(id)
     changeLog.touchAgentThread(id)
     onAgentThreadsLeft?([id])
   }

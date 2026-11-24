@@ -125,6 +125,8 @@ final class AgentPresence {
   /// The agent runs (identity process keys) seen using each session: stopping one stops the other, and the panel shows
   /// them as one row. Kept until Dew quits.
   private(set) var links: [UUID: [String: String]] = [:]
+  /// When each hub session's thread goes quiet (`DewCommands.noteSessionActivity`): Working until then.
+  @ObservationIgnored var sessionQuiet: [UUID: Task<Void, Never>] = [:]
   /// Shows a page in front: the banner's notification and the panel's "Show" (the person's own click).
   @ObservationIgnored var showPage: (@MainActor (UUID) -> Void)?
   /// A Dew Agent chat (in Dew's own build) has a card waiting for the person (an approval or a hand-off), drawn in an
@@ -354,6 +356,9 @@ final class AgentPresence {
   }
 
   func question(on tabID: UUID) -> Question? { questions[tabID] }
+
+  /// Every question open now, oldest first.
+  var openQuestions: [Question] { questions.values.sorted { $0.askedAt < $1.askedAt } }
 
   // MARK: Clock
 

@@ -344,6 +344,23 @@ public struct AppDatabase: Sendable {
     m.registerMigration("v22-extension-sync", foreignKeyChecks: .immediate) { db in
       try applyLearnedRecords(db, keys: extensionRecordKeys)
     }
+    // What happens in outside agents' threads (`AgentThreadEvent`: `dew say`, asks and answers, replies and their
+    // delivery). An event goes with its thread.
+    m.registerMigration("v23-agent-thread-events", foreignKeyChecks: .immediate) { db in
+      try db.create(table: "agentThreadEvent", options: [.ifNotExists]) { t in
+        t.primaryKey("id", .text)
+        t.column("threadId", .text).notNull().indexed().references("agentThread", onDelete: .cascade)
+        t.column("kind", .text).notNull()
+        t.column("author", .text).notNull()
+        t.column("text", .text).notNull()
+        t.column("requestId", .text)
+        t.column("createdAt", .datetime).notNull()
+        t.column("claimedAt", .datetime)
+        t.column("delivery", .text)
+        t.column("deliveryNote", .text)
+        t.column("fromMac", .text)
+      }
+    }
     return m
   }
 

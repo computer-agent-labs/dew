@@ -194,6 +194,25 @@ public struct AgentThreadRecord: Codable, Sendable, Equatable, FetchableRecord, 
   public var usedAt: Date? = nil
 }
 
+/// An event in an outside agent's thread (`AgentThreadEvent`), oldest first per thread (`createdAt`, `id`). Goes with
+/// its thread (`ON DELETE CASCADE`).
+public struct AgentThreadEventRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
+  public static let databaseTableName = "agentThreadEvent"
+  public var id: String
+  public var threadId: String
+  /// `AgentThreadEvent.Kind`, `Author`.
+  public var kind: String
+  public var author: String
+  public var text: String
+  public var requestId: String?
+  public var createdAt: Date
+  public var claimedAt: Date?
+  /// `AgentThreadEvent.Delivery`.
+  public var delivery: String?
+  public var deliveryNote: String?
+  public var fromMac: String?
+}
+
 /// A setting the library keeps (`SettingKey`): its value as JSON.
 public struct SettingRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
   public static let databaseTableName = "setting"
@@ -385,6 +404,8 @@ public struct ChangeBatch: Sendable, Equatable {
   public var deleteBookmarkIds: [String] = []
   public var upsertAgentThreads: [AgentThreadRecord] = []
   public var deleteAgentThreadIds: [String] = []
+  public var upsertAgentThreadEvents: [AgentThreadEventRecord] = []
+  public var deleteAgentThreadEventIds: [String] = []
   public var settings: [SettingRecord] = []
   public var appState: [AppStateRecord] = []
   /// When non-nil, replaces every row the library holds besides the workspaces' (`ModelChangeLog.touchLibrary`).
@@ -435,6 +456,7 @@ public struct ChangeBatch: Sendable, Equatable {
     for id in deleteLinkRuleIds { _ = try LinkRuleRecord.deleteOne(db, key: id) }
     for id in deleteTweakIds { _ = try TweakRecord.deleteOne(db, key: id) }
     for id in deleteBookmarkIds { _ = try BookmarkRecord.deleteOne(db, key: id) }
+    for id in deleteAgentThreadEventIds { _ = try AgentThreadEventRecord.deleteOne(db, key: id) }
     for id in deleteAgentThreadIds { _ = try AgentThreadRecord.deleteOne(db, key: id) }
     for ws in upsertWorkspaces { try ws.upsert(db) }
     for tab in upsertTabs { try tab.upsert(db) }
@@ -448,6 +470,8 @@ public struct ChangeBatch: Sendable, Equatable {
     for tweak in upsertTweaks { try tweak.upsert(db) }
     for bookmark in upsertBookmarks { try bookmark.upsert(db) }
     for thread in upsertAgentThreads { try thread.upsert(db) }
+    // After their threads: an event's thread row is there first.
+    for event in upsertAgentThreadEvents { try event.upsert(db) }
     for setting in settings { try setting.upsert(db) }
     for s in appState { try s.upsert(db) }
     try libraryRows?.replace(db)

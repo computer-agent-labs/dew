@@ -65,6 +65,9 @@ public final class BrowserLibrary {
   /// Agents' threads (`AgentThread`, the Agents workspace), oldest first. Changed through
   /// `BrowserLibrary+AgentThreads.swift`.
   public internal(set) var agentThreads: [AgentThread] = []
+  /// What happened in outside agents' threads (`AgentThreadEvent`), by thread, oldest first (`seq`). Changed through
+  /// `BrowserLibrary+AgentThreadEvents.swift`.
+  public internal(set) var agentThreadEvents: [UUID: [AgentThreadEvent]] = [:]
   /// Agents' pages whose folder (so whose thread, and whose sign-ins) changed this turn (`agentPageRefiled`).
   @ObservationIgnored var refiledAgentPages: [BrowserTab] = []
   /// Given those pages once the turn is over (`settleRefiledAgentPages`): the actions open each loaded one again in its

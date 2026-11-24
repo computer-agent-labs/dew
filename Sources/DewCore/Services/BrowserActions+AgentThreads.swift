@@ -323,7 +323,7 @@ extension BrowserActions {
   }
 
   /// A thread's pages in the hub: its chat's tab, its folder's pages and their subpages.
-  func agentThreadPages(_ id: UUID, in hub: Workspace) -> [BrowserTab] {
+  public func agentThreadPages(_ id: UUID, in hub: Workspace) -> [BrowserTab] {
     hub.tabs.filter { library.agentThread(owning: $0)?.id == id }
   }
 

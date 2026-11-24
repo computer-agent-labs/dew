@@ -103,6 +103,10 @@ final class DewCommands {
   /// Where a Dew Agent thread's new pages go (`threadPages`): the hub, then into the thread's folder (`place`, right after
   /// the page is made, before its browser is: it starts in the thread's sign-ins). `refusal`: why none may open (the
   /// sign-ins it browses with are gone).
+  /// `--workspace Agents`: the hub's pages are its threads'.
+  static let agentsNotAWorkspace = Failure("Agents holds agents' threads, not pages of its own: open without --workspace, in your session "
+                                           + "(dew session start makes one), and the page goes in its thread's folder there", code: 2)
+
   struct ThreadPages: Sendable {
     var workspace: UUID
     var refusal: String?
@@ -392,6 +396,8 @@ final class DewCommands {
   /// The current workspace's pages in sidebar order, numbered from 1 as `dew tabs` shows them.
   func listedTabs(in workspaceID: UUID?) throws -> [TabSummary] {
     let app = try app
+    // A hub session's pages are its thread's own.
+    if workspaceID == nil, let own = sessionThreadPages() { return own.compactMap { app.tab($0.id) } }
     guard let workspaceID = workspaceID ?? sessionWorkspace?.id ?? app.currentWorkspaceID else { return [] }
     return app.pages(inWorkspace: workspaceID)
   }
@@ -987,11 +993,14 @@ extension DewCommands {
     guard let text = args.rest(from: 0) else { throw Failure("usage: dew open <url or search>", code: 2) }
     let url = try url(from: text)
     let asked = Date()
-    // A Dew Agent thread's page: in its folder in Agents, unless another workspace is named.
-    let thread = args[option: "workspace"] == nil ? Self.threadPages : nil
+    // A Dew Agent thread's page: in its folder in Agents, unless another workspace is named. An outside agent's session's
+    // page: in its thread's folder there.
+    if args[option: "workspace"] == nil, Self.threadPages == nil { try ensureAutomaticSession() }
+    let thread = args[option: "workspace"] == nil ? Self.threadPages ?? sessionThreadPlacement : nil
     if let refusal = thread?.refusal { throw Failure(refusal) }
-    if args[option: "workspace"] == nil, thread == nil { try ensureAutomaticSession() }
-    let workspaceID = try args[option: "workspace"].map { try workspace($0).id } ?? thread?.workspace ?? sessionWorkspace?.id
+    let named = try args[option: "workspace"].map { try workspace($0).id }
+    if named == Workspace.agentsWorkspaceId, Self.threadPages == nil { throw Self.agentsNotAWorkspace }
+    let workspaceID = named ?? thread?.workspace ?? sessionWorkspace?.id
     // In a session, never by switching the person's window: the session's own window shows it (`showInSession`).
     let inSession = workspaceID != nil && workspaceID == sessionWorkspace?.id
     guard let id = app.createTab(url: url, options: TabOpenOptions(inSide: args.has("side"), switchToTab: !args.has("background") && !inSession,
@@ -1029,13 +1038,18 @@ extension DewCommands {
     // An agent without a session navigating "the page": a page of its own, in its automatic session, not the person's.
     if args[option: "tab"] == nil { try ensureAutomaticSession() }
     let session = sessionWorkspace
-    let nothingOpen = session.map { $0.tabs.allSatisfy(\.liveState.pendingDeletion) } ?? ((app.activeTabID ?? app.primaryTabID) == nil)
+    let own = sessionThreadPages()
+    let nothingOpen = own.map(\.isEmpty) ?? session.map { $0.tabs.allSatisfy(\.liveState.pendingDeletion) }
+      ?? ((app.activeTabID ?? app.primaryTabID) == nil)
     if args[option: "tab"] == nil, nothingOpen {
-      // Nothing open: a new page, as the command bar would (in a session, there).
+      // Nothing open: a new page, as the command bar would (in a session, there; a hub session's in its thread's folder).
+      let placement = sessionThreadPlacement
+      if let refusal = placement?.refusal { throw Failure(refusal) }
       guard let id = app.createTab(url: url, options: TabOpenOptions(switchToTab: session == nil, createLast: true, workspaceID: session?.id)),
             let created = app.tab(id) else {
         throw Failure("couldn't open the page")
       }
+      placement?.place(id)
       if session != nil { showInSession(id) }
       try touchPage(created)
       summary = created
