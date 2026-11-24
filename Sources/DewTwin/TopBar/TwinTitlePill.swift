@@ -1025,11 +1025,16 @@ final class TwinTitlePill: NSView {
       Self.setHidden(breadcrumb, true)
     }
     let natural = crumbWidth + 15 + 4 + textWidth
-    let leftMin = left + 5, rightMin = bounds.width - right + 5 - 5
+    // The left one is today's `Spacer(minLength: leftControlsWidth)`, which counts an icon's width more than the controls
+    // drawn (5 pt zone and all): `left + 5` let a short title start 14 pt sooner than today's and keep more of its words
+    // ("Github –…" for today's "Github…", kit overflow at 760 pt).
+    let leftMin = leftControlsWidth(s), rightMin = bounds.width - right + 5 - 5
     let room = max(0, bounds.width - leftMin - rightMin - 10)
     let groupWidth = min(natural, room)
-    // Short of room, the breadcrumb and the title share it (neither under half while both need more).
-    let shownCrumb = crumbWidth == 0 ? 0 : min(crumbWidth, max(groupWidth / 2, groupWidth - (15 + 4 + textWidth)))
+    // Short of room, the breadcrumb and the title share it (neither under half while both need more): halves of what the
+    // `HStack(spacing: 5)` leaves them, the 5 pt between them neither's (`crumbWidth` carries it). Counted in the
+    // breadcrumb's half, a crumb a point or two over half was cut ("Ho…" where today keeps "Home", 760 pt).
+    let shownCrumb = crumbWidth == 0 ? 0 : min(crumbWidth, max((groupWidth - 5) / 2 + 5, groupWidth - (15 + 4 + textWidth)))
     // Centred in the pill when both sides' minimums allow, else pushed off the larger one.
     var x = (bounds.width - groupWidth) / 2
     x = max(x, leftMin + 5)
