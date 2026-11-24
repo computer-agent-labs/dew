@@ -16,14 +16,13 @@ struct NewPageBackgroundView: View {
       let look = Self.look(app.palette, on: timeline.date)
       NewPageBackdropView(look: look)
         .modifier(NewPageFrost(isOn: frosted))
-        .onAppear {
-          app.palette.apply(wallpaper: look.wallpaperColors)
-          app.palette.showsWallpaper = true
-        }
+        .onAppear { app.palette.apply(wallpaper: look.wallpaperColors) }
         .onChange(of: look) { _, look in app.palette.apply(wallpaper: look.wallpaperColors) }
     }
     .ignoresSafeArea()
-    .onDisappear { app.palette.showsWallpaper = false }
+    // Paired on the same view, and counted: another background going away leaves this one's wallpaper on.
+    .onAppear { app.palette.backdropAppeared() }
+    .onDisappear { app.palette.backdropDisappeared() }
     .accessibilityIdentifier("content.newPageBackground")
     .e2eFrame("content.newPageBackground")
   }
