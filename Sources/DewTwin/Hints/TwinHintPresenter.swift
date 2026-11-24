@@ -673,6 +673,9 @@ final class HintOverlayView: NSView {
   private var on = false
   /// The palette's colours the card was last drawn in.
   private var colours: (NSColor, NSColor)?
+  /// Its window closed: the layer is gone with it, as today's overlay disappears with its root (`onDisappear`).
+  private var windowClosed = false
+  private var closeWatch: NSObjectProtocol?
 
   private struct Inputs: Equatable {
     var card: HintCardModel?
@@ -701,13 +704,32 @@ final class HintOverlayView: NSView {
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+  /// The window closing takes the layer with it (today's `HintOverlay.onDisappear { presenter.close() }`): its presenter
+  /// closes (a card up there is withdrawn) and stops following the system, so a closed window held on to never shows a
+  /// card the system meant for another one.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let closeWatch { NotificationCenter.default.removeObserver(closeWatch) }
+    closeWatch = nil
+    guard let window else { return }
+    closeWatch = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.windowClosed = true
+        self.on = false
+        self.observation = nil
+        self.presenter.close()
+      }
+    }
+  }
+
   /// Laid over the window (`bounds`), the main page's card being `page`. `shown` false (the sign-in or setup card is
   /// up): the presenter closes, as today's overlay leaves the root.
   func place(frame: CGRect, page: CGRect, shown: Bool) {
     if self.frame != frame { self.frame = frame }
     spotlight.frame = bounds
     isHidden = !shown
-    guard shown else {
+    guard shown, !windowClosed else {
       if on {
         on = false
         observation = nil
