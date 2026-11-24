@@ -12,8 +12,9 @@ enum TabListDividerView {
 
 /// `LockDropAreaView.height(width:)` (Rows/TabListRowsViews.swift): "Drop here to lock" in its outline.
 enum LockDropAreaView {
-  // On the main actor, as main's `TabListRowMetrics.lockDropAreaHeight` now is (the twin's Debug build stopped here).
-  @MainActor static func height(width: CGFloat) -> CGFloat { TabListRowMetrics.lockDropAreaHeight(width: width) }
+  static func height(width: CGFloat, explains: Bool = false) -> CGFloat {
+    TabListRowMetrics.lockDropAreaHeight(width: width, explains: explains)
+  }
 }
 
 /// `WorkspaceActionsRow.rowHeight(atTop:)` (Rows/WorkspaceActionsRow.swift): the Tidy and Clear hairline's row.
