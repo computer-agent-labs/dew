@@ -1129,10 +1129,17 @@ final class HintMainButton: NSView {
     tracking = area
   }
 
+  // Pointer action: none — a tip card's button lights under the pointer, with the hand (`TwinHintPointer`)
+  override func mouseEntered(with event: NSEvent) { hover(true) }
   // Pointer action: none — a tip card's button lights under the pointer
-  override func mouseEntered(with event: NSEvent) { hovering = true; look() }
-  // Pointer action: none — a tip card's button lights under the pointer
-  override func mouseExited(with event: NSEvent) { hovering = false; look() }
+  override func mouseExited(with event: NSEvent) { hover(false) }
+
+  private func hover(_ now: Bool) {
+    hovering = now
+    look()
+    TwinHintPointer.button(now)
+    if HintChecks.enabled { HintChecks.buttonHover["main"] = now }
+  }
   // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) { pressed = true; look() }
   // Pointer action: none — a button
@@ -1228,10 +1235,17 @@ final class HintQuietButton: NSView {
     tracking = area
   }
 
+  // Pointer action: none — a tip card's button lights under the pointer, with the hand (`TwinHintPointer`)
+  override func mouseEntered(with event: NSEvent) { hover(true) }
   // Pointer action: none — a tip card's button lights under the pointer
-  override func mouseEntered(with event: NSEvent) { hovering = true; look(animated: true) }
-  // Pointer action: none — a tip card's button lights under the pointer
-  override func mouseExited(with event: NSEvent) { hovering = false; look(animated: true) }
+  override func mouseExited(with event: NSEvent) { hover(false) }
+
+  private func hover(_ now: Bool) {
+    hovering = now
+    look(animated: true)
+    TwinHintPointer.button(now)
+    if HintChecks.enabled { HintChecks.buttonHover["quiet"] = now }
+  }
   // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) { pressed = true; look(animated: false) }
   // Pointer action: none — a button

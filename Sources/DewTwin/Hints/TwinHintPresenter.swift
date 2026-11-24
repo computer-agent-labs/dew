@@ -103,7 +103,15 @@ final class HintPresenter {
   }
   private var said: Said?
   private var exit: Task<Void, Never>?
-  private var hovering = false
+  /// The pointer is on the card. The card owns it then (main 2d4fb8d1a): the page under the card gets no moves, so no
+  /// hover and no pointer of its own through the glass (the window's mouse shield, `AppState.updateMouseShield`).
+  private var hovering = false {
+    didSet {
+      guard hovering != oldValue, let app else { return }
+      app.pointerOnHintCard = hovering
+      app.updateMouseShield()
+    }
+  }
   private var shownAt: Date?
   /// Hints that ended here (answered, mastered, their control gone): never shown again, by token, for the engine those
   /// tokens are of (`HintSystem.tokenEpoch`).
