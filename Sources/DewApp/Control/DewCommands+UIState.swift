@@ -106,10 +106,8 @@ extension DewCommands {
     switch kind {
     case .assistant: return "Dew Agent"
     case .downloadManager: return "downloads"
-    case .agents: return "agents"
     case .cheatSheet: return "shortcuts"
     case .extensions: return "extensions"
-    default: return kind.rawValue
     }
   }
 

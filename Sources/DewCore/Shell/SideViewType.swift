@@ -30,13 +30,11 @@ public enum SideViewType: Hashable, Sendable, CaseIterable, RawRepresentable {
   case cheatSheet
   case downloadManager
   case assistant
-  /// Coding agents the person runs from Dew.
-  case agents
   case modal(SideViewModal)
 
-  /// The built-in side views in order (modal excluded), then Agents.
+  /// The side views in order (modal excluded).
   public static var allCases: [SideViewType] {
-    [.home, .sideWebView, .assistant, .cheatSheet, .extensions, .downloadManager, .agents]
+    [.home, .sideWebView, .assistant, .cheatSheet, .extensions, .downloadManager]
   }
 
   public var rawValue: String {
@@ -47,7 +45,6 @@ public enum SideViewType: Hashable, Sendable, CaseIterable, RawRepresentable {
     case .cheatSheet: return "cheatSheet"
     case .downloadManager: return "downloadManager"
     case .assistant: return "assistant"
-    case .agents: return "agents"
     case .modal: return "modal"
     }
   }
@@ -62,7 +59,6 @@ public enum SideViewType: Hashable, Sendable, CaseIterable, RawRepresentable {
     case "cheatSheet": self = .cheatSheet
     case "downloadManager": self = .downloadManager
     case "assistant": self = .assistant
-    case "agents": self = .agents
     default: self = .home
     }
   }
@@ -97,7 +93,6 @@ public enum SideViewType: Hashable, Sendable, CaseIterable, RawRepresentable {
     case .cheatSheet: return 0.4
     case .downloadManager: return 0.22
     case .assistant: return 0.4
-    case .agents: return 0.45
     case .modal: return 0.4
     }
   }

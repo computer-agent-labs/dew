@@ -2,13 +2,14 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// Dew's agents pages (`dew://agents` with its replays, `dew://agents/live`) and the Agents panel are the person's:
-/// they show every coding agent's threads and answer agents' questions, so what comes in through `dew` doesn't see or
-/// drive them. A window screenshot has a plain placeholder where they are.
-/// `dew ui` clicks, scrolls, typing and keys aimed at them are refused, and so are typing and keys while an agent's
-/// permission card has the keyboard (Return would answer it), the page commands (`text`, `html`, `js`, `screenshot
-/// --page`…) and opening the pages. A `dew` from an agent and one from the person at a terminal look the same, so this
-/// holds for every `dew` call; the person sees and uses them in Dew as ever.
+/// Dew's agents pages (`dew://agents`, `dew://agents/live`) and the coding agents' threads in the Agents hub
+/// (`dew://agent-thread/…`: their transcripts, permission cards and Stop) are the person's:
+/// they show coding agents' threads and answer agents' questions, so what comes in through `dew` doesn't see or drive
+/// them. A window screenshot has a
+/// plain placeholder where they are. `dew ui` clicks, scrolls, typing and keys aimed at them are refused, and so are
+/// typing and keys while an agent's permission card has the keyboard (Return would answer it), the page commands
+/// (`text`, `html`, `js`, `screenshot --page`…) and opening the pages. A `dew` from an agent and one from the person at
+/// a terminal look the same, so this holds for every `dew` call; the person sees and uses them in Dew as ever.
 ///
 /// Where they are on screen comes from a probe view behind each (`hiddenFromAgents()`), read when a command asks.
 @MainActor
@@ -20,11 +21,12 @@ enum HiddenFromAgents {
 
   /// Why a `dew` command can't do `what` here.
   static func refusal(_ what: String) -> String {
-    "\(what): Dew's agents pages (dew://agents) and Agents panel are hidden from agents. Only the person sees and uses them, in Dew"
+    "\(what): Dew's agents pages (dew://agents) and the agents' chats in Agents are hidden from agents. Only the person sees and uses them, in Dew"
   }
 
-  /// A page whose content is hidden (every native `dew://` page is one of the agents pages for now).
-  nonisolated static func hides(_ url: URL?) -> Bool { NativePages.isNative(url) }
+  /// A page whose content is hidden: every native `dew://` page (the agents pages for now), and an agent's thread's chat
+  /// in the hub (`dew://agent-thread/<id>`).
+  nonisolated static func hides(_ url: URL?) -> Bool { NativePages.isNative(url) || DewPage.agentThreadID(url) != nil }
 
   private final class Weak { weak var view: NSView?; init(_ view: NSView) { self.view = view } }
   private static var probes: [Weak] = []

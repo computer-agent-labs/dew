@@ -130,7 +130,6 @@ extension AppState: CommandContext {
     case .extensions: return .extensions
     case .downloadManager: return .downloadManager
     case .assistant: return .assistant
-    case .agents: return .agents
     default: return nil
     }
   }
@@ -463,8 +462,6 @@ extension AppState: CommandContext {
     case .extensions: type = .extensions
     case .downloadManager: type = .downloadManager
     case .assistant: type = .assistant
-    case .agents: type = .agents
-    default: return
     }
     withAppAnimation(.fastSnap) { rightPanel.toggleSideView(type) }
     refreshDisplayedTabs()

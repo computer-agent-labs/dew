@@ -213,7 +213,7 @@ public struct ExtensionSummary: Identifiable, Hashable, Sendable {
 
 /// Right-panel ("side view") content kinds commands toggle.
 public enum SideViewKind: String, Sendable, Hashable {
-  case cheatSheet, extensions, downloadManager, assistant, agents
+  case cheatSheet, extensions, downloadManager, assistant
 }
 
 /// Shell layout flags commands read.
