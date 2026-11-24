@@ -461,11 +461,15 @@ final class TwinModalSearchList: NSView {
       row.show(option, highlighted: k == highlight, primary: primary, colors: colors, cache: cache)
       row.optionHeld = optionHeld
     }
-    // Follow the rows' remote icons as they load: draw the rows again when one comes.
+    // Follow the rows' remote icons as they load: draw the rows again when one comes, or when a look ends with none (a
+    // page's row then shows the Dew mark, not the square for "still looking": `IconGlyph.remote` reads both: "already open in Pixel Two" kept the square).
     let urls = options.compactMap(\.icon.imageURL)
     iconObservation?.cancel()
-    iconObservation = urls.isEmpty || cache == nil ? nil : TwinObservation(value: { [weak cache] () -> [NSImage?] in
-      urls.map { cache?.image(for: $0, offline: false) }
+    iconObservation = urls.isEmpty || cache == nil ? nil : TwinObservation(value: { [weak cache] () -> [String] in
+      urls.map { url in
+        let image = cache?.image(for: url, offline: false)
+        return "\(image.map { ObjectIdentifier($0).hashValue } ?? 0)|\(cache?.foundNothing(for: url) == true)"
+      }
     }, changed: { [weak self] _ in self?.rebuild() })
     drawHeader()
     navigable?.update(config())
