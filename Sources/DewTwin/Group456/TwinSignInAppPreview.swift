@@ -253,11 +253,14 @@ class TwinSetupAppPreview: NSView {
 
 /// The app on the sign-in card (Account/SignInAppPreview.swift's `SignInAppPreview`): the
 /// example profile's window (`SetupPreviewSpec.example`), following the first-launch intro (`app.signInIntro`, today's
-/// `SignInIntroScope`).
+/// `SignInIntroScope`). The sidebar a new account gets: the workspace row and the Locked section with Classic sidebar off
+/// (the default for new accounts), the column with it on (2026-11-20).
 @MainActor
 final class TwinSignInAppPreview: TwinSetupAppPreview {
   init(app: AppState) {
-    super.init(app: app, spec: .example, shadowStyle: .glassPanelIntro)
+    var spec = SetupPreviewSpec.example
+    spec.workspaceRow = LockedSection.isEnabled
+    super.init(app: app, spec: spec, shadowStyle: .glassPanelIntro)
     followsIntro = true
   }
 
@@ -340,6 +343,14 @@ final class TwinPreviewWindow: NSView {
 
   /// The sidebar's page column: the window's default sidebar less the workspace column and its margins.
   static let columnWidth: CGFloat = 247
+  /// The workspace row (`SetupPreviewSpec.workspaceRow`): no column, so the sidebar's parts start 52 pt further left and
+  /// are as much wider, and 2 pt lower (`TabColumnView`: the applets no longer centre on the first tile).
+  private var row: Bool { spec.workspaceRow }
+  private var dx: CGFloat { row ? -SetupPreviewSpec.workspaceColumnRoom : 0 }
+  private var dy: CGFloat { row ? 2 : 0 }
+  private var columnWidth: CGFloat { Self.columnWidth - dx }
+  /// All workspaces' box in the sidebar's foot with the workspace row (`ClutterBoxGlyph`, closed).
+  private let footBox = TwinClutterBoxGlyph()
   private static let stoplights: [NSColor] = [NSColor(srgbRed: 1, green: 77 / 255, blue: 112 / 255, alpha: 1),
                                               NSColor(srgbRed: 1, green: 150 / 255, blue: 56 / 255, alpha: 1),
                                               NSColor(srgbRed: 146 / 255, green: 114 / 255, blue: 1, alpha: 1)]
@@ -572,7 +583,7 @@ final class TwinPreviewWindow: NSView {
     layers.begin(inner)
     targets = []
     titleBar(d, t)
-    workspaces(d, t)
+    if row { sidebarFoot(d, t) } else { workspaces(d, t) }
     applets(d, t)
     title(d, t)
     pages(d, t)
@@ -656,7 +667,8 @@ final class TwinPreviewWindow: NSView {
     ((t.dark ? spec.accentDark : nil) ?? spec.accent)?.nsColor ?? t.selected
   }
 
-  /// The app's own stoplights, the sidebar toggle, clean-up and Lazy Search.
+  /// The app's own stoplights, the sidebar toggle, clean-up and Lazy Search (with the workspace row, no clean-up: it's the
+  /// line's Clear, `WorkspaceActionsRow`).
   private func titleBar(_ d: TwinPreviewDraw, _ t: TwinPreviewTheme) {
     let root = base.content
     let size = Metrics.stoplightSize, gap = Metrics.stoplightSpacing
@@ -666,7 +678,8 @@ final class TwinPreviewWindow: NSView {
       let rect = CGRect(x: CGFloat(i) * (size + gap), y: 0, width: size, height: size)
       d.shape("lights.\(i)", in: lights, frame: rect, path: CGPath(ellipseIn: CGRect(origin: .zero, size: rect.size), transform: nil), fill: color)
     }
-    let tools: [(name: String, size: CGFloat, x: CGFloat)] = [("sidebar.left", 16, 82), ("tornado", 15, 237), ("magnifyingglass", 16, 275)]
+    var tools: [(name: String, size: CGFloat, x: CGFloat)] = [("sidebar.left", 16, 82), ("tornado", 15, 237), ("magnifyingglass", 16, 275)]
+    if row { tools.remove(at: 1) }
     for (k, tool) in tools.enumerated() {
       // `.signInReveal` on the Group: each icon comes in on its own.
       let box = d.group("tool.\(k)", in: root, frame: CGRect(x: tool.x, y: 13, width: 30, height: 30))
@@ -698,16 +711,30 @@ final class TwinPreviewWindow: NSView {
           opacity: spec.badges && spec.highlights.contains(where: \.isWorkspaces) ? 0 : 1)
   }
 
+  /// The workspace row's foot of the sidebar (`sidebarFoot`, as `SidebarView`'s): All workspaces' box (closed, 25 pt, the
+  /// muted ink at 50 %) in the bottom-left corner, "+" (15 pt medium, muted) in the bottom-right one, each centred in its
+  /// corner cell (`SidebarCornerButton.cell`), 8 pt above the window's foot, across the page column.
+  private func sidebarFoot(_ d: TwinPreviewDraw, _ t: TwinPreviewTheme) {
+    let cell = SidebarCornerButton.cell
+    let frame = CGRect(x: 60 + dx, y: SetupPreviewSpec.windowSize.height - 8 - cell, width: columnWidth, height: cell)
+    let g = d.group("foot", in: base.content, frame: frame)
+    let box = d.group("foot.box", in: g, frame: CGRect(x: 0, y: 0, width: cell, height: cell), opacity: 0.5)
+    if footBox.layer.superlayer !== box { box.addSublayer(footBox.layer) }
+    let size = 20 * SidebarCornerButton.scale
+    footBox.place(CGRect(x: (cell - size) / 2, y: (cell - size) / 2, width: size, height: size), color: t.muted, appearance: d.appearance)
+    d.ink("foot.plus", d.symbol("plus", size: 15, weight: .medium, color: t.muted), in: g, center: CGPoint(x: frame.width - cell / 2, y: cell / 2))
+  }
+
   /// The applets: two rows of three tiles (`AppletGrid`); an empty place is a carved well, or a "+" waiting for a pick.
   private func applets(_ d: TwinPreviewDraw, _ t: TwinPreviewTheme) {
     let root = base.content
-    let width = AppletGrid.tileWidth(columns: 3, width: Self.columnWidth)
+    let width = AppletGrid.tileWidth(columns: 3, width: columnWidth)
     let spacing = AppletGrid.columnSpacing(columns: 3)
     let height = AppletGrid.tileHeight
     let radius = Metrics.tabRowCornerRadius
     for index in 0..<6 {
       let row = index / 3, column = index % 3
-      let frame = CGRect(x: 60 + CGFloat(column) * (width + spacing), y: 47.5 + CGFloat(row) * (height + AppletGrid.rowSpacing),
+      let frame = CGRect(x: 60 + dx + CGFloat(column) * (width + spacing), y: 47.5 + dy + CGFloat(row) * (height + AppletGrid.rowSpacing),
                          width: width, height: height)
       let key = "applet.\(index)"
       let g = d.group(key, in: root, frame: frame)
@@ -729,8 +756,24 @@ final class TwinPreviewWindow: NSView {
     }
   }
 
-  /// The workspace's title and its icon, 6 pt apart, in a 229 × 35 box.
+  /// The workspace's title and its icon, 6 pt apart, in a 229 × 35 box; with the workspace row, the row's title
+  /// (`WorkspaceRowTitleView`): the workspace's icon (18 pt) in a page's favicon column, 8 pt, then its name (15 pt
+  /// semibold), 5 pt in, in a pill's height across the column.
   private func title(_ d: TwinPreviewDraw, _ t: TwinPreviewTheme) {
+    if row {
+      let frame = CGRect(x: 60 + dx, y: 153 + dy, width: columnWidth, height: Metrics.tabPillHeight)
+      let g = d.group("title", in: base.content, frame: frame)
+      targets.append((part: .previewTitle, layer: g))
+      var x = Metrics.tabPadding
+      if let icon = spec.titleIcon.flatMap({ TwinPreviewWorkspaceIcon.drawn($0, size: 18, color: .labelColor, d: d) }) {
+        d.ink("title.icon", icon, in: g, origin: CGPoint(x: x + (Metrics.leftIconWidth - icon.size.width) / 2, y: (frame.height - icon.size.height) / 2))
+        x += Metrics.leftIconWidth + 8
+      }
+      if let text = d.text(spec.title, size: 15, weight: .semibold, color: t.text, maxWidth: max(0, frame.width - x)) {
+        d.ink("title.text", text, in: g, origin: CGPoint(x: x, y: (frame.height - text.size.height) / 2))
+      }
+      return
+    }
     let frame = CGRect(x: 69, y: 153.5, width: Self.columnWidth - 18, height: Metrics.workspaceTitleHeight)
     let g = d.group("title", in: base.content, frame: frame)
     targets.append((part: .previewTitle, layer: g))
@@ -746,25 +789,28 @@ final class TwinPreviewWindow: NSView {
   }
 
   /// The pages, 40 pt rows from 200.5 down: pages, folders (their row, then their pages on a carved card, in line with
-  /// its icon) and New Page.
+  /// its icon) and New Page; with the workspace row, the Locked section's line right before New Page (`lockLine`), and no
+  /// lock on the rows above it (the place says they're locked: `TabRowView.showsLock`).
   private func pages(_ d: TwinPreviewDraw, _ t: TwinPreviewTheme) {
     let root = base.content
-    let width = Self.columnWidth
+    let width = columnWidth
     let pitch = Metrics.tabRowPitch
     let fill = accent(t)
-    var y: CGFloat = 200.5
+    let x0 = 60 + dx
+    var y: CGFloat = 200.5 + dy
     for (index, item) in spec.items.enumerated() {
       let key = "row.\(index)"
+      let showsLock = spec.lockLineIndex.map { index > $0 } ?? true
       switch item {
       case let .page(icon, title, locked, selected, child):
-        let g = d.group(key, in: root, frame: CGRect(x: 60, y: y, width: width, height: pitch))
+        let g = d.group(key, in: root, frame: CGRect(x: x0, y: y, width: width, height: pitch))
         targets.append((part: .row(index, folder: false), layer: g))
         TwinPreviewPageRow.draw("\(key).page", in: g, frame: CGRect(x: 0, y: 0, width: width, height: pitch), theme: t, favicon: icon,
-                                title: title, locked: locked, selected: selected, child: child, selectedFill: fill, d: d)
+                                title: title, locked: locked && showsLock, selected: selected, child: child, selectedFill: fill, d: d)
         y += pitch
       case let .folder(icon, name, pages):
         let card = pages.isEmpty ? 0 : CGFloat(pages.count) * pitch + 4
-        let g = d.group(key, in: root, frame: CGRect(x: 60, y: y, width: width, height: pitch + card))
+        let g = d.group(key, in: root, frame: CGRect(x: x0, y: y, width: width, height: pitch + card))
         targets.append((part: .row(index, folder: true), layer: g))
         let k = "\(key).folder"
         let middle = pitch / 2
@@ -785,13 +831,19 @@ final class TwinPreviewWindow: NSView {
             guard case let .page(icon, title, locked, selected, child) = page else { continue }
             TwinPreviewPageRow.draw("\(k).page.\(j)", in: g,
                                     frame: CGRect(x: cardFrame.minX + 4, y: pitch + 2 + CGFloat(j) * pitch, width: cardFrame.width - 8, height: pitch),
-                                    theme: t, favicon: icon, title: title, locked: locked, selected: selected, iconX: 20, child: child,
-                                    selectedFill: fill, d: d)
+                                    theme: t, favicon: icon, title: title, locked: locked && showsLock, selected: selected, iconX: 20,
+                                    child: child, selectedFill: fill, d: d)
           }
         }
         y += pitch + card
       case .newPage:
-        let g = d.group(key, in: root, frame: CGRect(x: 60, y: y, width: width, height: pitch))
+        if spec.lockLineIndex == index {
+          let line = d.group("\(key).lockLine", in: root, frame: CGRect(x: x0, y: y, width: width, height: spec.lockLineRoom))
+          targets.append((part: .row(index, folder: false), layer: line))
+          lockLine(line, width: width, d, t)
+          y += spec.lockLineRoom
+        }
+        let g = d.group(key, in: root, frame: CGRect(x: x0, y: y, width: width, height: pitch))
         targets.append((part: .row(index, folder: false), layer: g))
         d.ink("\(key).new.plus", d.symbol("plus", size: 15, color: t.muted), in: g, center: CGPoint(x: 10 + 7.5, y: pitch / 2))
         if let label = d.text("New Page", size: 15, color: t.muted, maxWidth: width - 35) {
@@ -799,6 +851,64 @@ final class TwinPreviewWindow: NSView {
         }
         y += pitch
       }
+    }
+  }
+
+  /// The Locked section's line (`lockLine`, as `WorkspaceActionsRow`): the lock it starts with while pages are above it
+  /// (11 pt medium, the text at 65 %, in a favicon's width 7 pt in), the hairline (the text at 14 %, 0.5 pt), Tidy's broom
+  /// (15 pt in a 26 pt box) and Clear (12 pt medium, 7 pt either side) at its end, 4 apart, in a 22 pt row with 6 pt above
+  /// and below; with nothing locked yet, "Drop here to lock" over it (`LockDropAreaView`: the lock, 11 pt semibold, and the
+  /// words, 13 pt medium, 6 apart, in the accent, centred in a dashed 1.5 pt outline at 75 % (5 on, 4 off), 5 pt above and
+  /// below, in its 50 pt).
+  private func lockLine(_ g: CALayer, width: CGFloat, _ d: TwinPreviewDraw, _ t: TwinPreviewTheme) {
+    let room = SetupPreviewSpec.lockLineRoomAround
+    var y: CGFloat = 0
+    if !spec.locksAboveLine {
+      let h = SetupPreviewSpec.lockDropHeight
+      let zone = CGRect(x: 0, y: 5, width: width, height: h - 10)
+      let outline = d.shape("drop.outline", in: g, frame: zone,
+                            path: TwinShapes.continuous(CGRect(origin: .zero, size: zone.size).insetBy(dx: 0.75, dy: 0.75),
+                                                        radius: Metrics.tabRowCornerRadius - 0.75),
+                            fill: nil, stroke: TwinSetupColors.accent.withAlphaComponent(0.75), lineWidth: 1.5)
+      outline.lineDashPattern = [5, 4]
+      let lock = d.symbol("lock.fill", size: 11, weight: .semibold, color: TwinSetupColors.accent)
+      let words = d.text("Drop here to lock", size: 13, weight: .medium, color: TwinSetupColors.accent, maxWidth: max(0, width - 30))
+      let total = (lock?.size.width ?? 0) + 6 + (words?.size.width ?? 0)
+      var x = (width - total) / 2
+      if let lock { d.ink("drop.lock", lock, in: g, origin: CGPoint(x: x, y: zone.midY - lock.size.height / 2)); x += lock.size.width + 6 }
+      if let words { d.ink("drop.words", words, in: g, origin: CGPoint(x: x, y: zone.midY - words.size.height / 2)) }
+      y = h
+    }
+    let lineH = SetupPreviewSpec.lockLineHeight
+    let mid = y + room + lineH / 2
+    let ink = t.text.withAlphaComponent(t.text.alphaComponent * 0.65)
+    var x = Metrics.tabContentInset - 7
+    if spec.locksAboveLine {
+      x += 7
+      if let lock = d.symbol("lock.fill", size: 11, weight: .medium, color: ink) {
+        d.ink("line.lock", lock, in: g, center: CGPoint(x: x + Metrics.faviconSize / 2, y: mid))
+      }
+      x += Metrics.faviconSize
+    }
+    let lineStart = x + (spec.locksAboveLine ? 6 : 7)
+    // The end: Clear (7 pt either side of its words), 4 pt after the broom's 26 pt box, `tabContentInset - 10` from the edge.
+    let right = width - (Metrics.tabContentInset - 10)
+    var end = right
+    if let clear = d.text("Clear", size: 12, weight: .medium, color: ink) {
+      end -= clear.size.width + 14
+      d.ink("line.clear", clear, in: g, origin: CGPoint(x: end + 7, y: mid - clear.size.height / 2))
+    }
+    end -= 4 + 26
+    if let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue),
+       let broom = TwinWorkspaceRowTile.tint(image, ink, pointSize: 15, appearance: d.appearance, scale: d.ink) {
+      let layer = d.group("line.broom", in: g, frame: CGRect(x: end + 13 - broom.size.width / 2, y: mid - 7.5, width: broom.size.width, height: 15))
+      d.layers.contents(layer, broom.image)
+      layer.contentsScale = d.ink
+    }
+    let lineEnd = end - 8
+    if lineEnd > lineStart {
+      let hair = d.group("line.hair", in: g, frame: CGRect(x: lineStart, y: mid - 0.25, width: lineEnd - lineStart, height: 0.5))
+      d.layers.color(hair, "backgroundColor", d.cg(t.text.withAlphaComponent(t.text.alphaComponent * 0.14)))
     }
   }
 
@@ -998,11 +1108,12 @@ final class TwinPreviewWindow: NSView {
   private func highlights(_ d: TwinPreviewDraw, _ t: TwinPreviewTheme) {
     let root = marks.content
     for (i, highlight) in spec.highlights.enumerated() {
-      let rect = highlight.rect
+      let lineRoom = spec.lineRoom(for: highlight)
+      let rect = highlight.rect(row: row, lineRoom: lineRoom)
       TwinPreviewHighlightRing.draw("ring.\(i)", in: root, frame: rect, cornerRadius: highlight.isWorkspaces ? 12 : 14,
                                     done: spec.checkBadges, d: d)
       guard spec.badges else { continue }
-      let center = highlight.badgeCenter
+      let center = highlight.badgeCenter(row: row, lineRoom: lineRoom)
       let size = SetupPreviewSpec.Highlight.badgeSize
       let local = CGRect(x: 0, y: 0, width: size, height: size)
       let circle = CGPath(ellipseIn: local, transform: nil)

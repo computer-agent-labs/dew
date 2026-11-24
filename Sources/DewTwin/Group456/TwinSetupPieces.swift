@@ -650,7 +650,8 @@ private final class TwinSetupBackButton: TwinSetupButton {
 // MARK: - Title and actions
 
 /// A step's title (the brand font 32 bold, one line, never cut) and the line under it (13.5 pt grey, 2 pt between lines), 8 pt
-/// apart (SetupPieces.swift's `SetupTitle`).
+/// apart (SetupPieces.swift's `SetupTitle`). An empty line isn't drawn and keeps no room, as SwiftUI leaves it out of its
+/// stack (no explainer line under a step's title unless it's needed).
 @MainActor
 final class TwinSetupTitle: TwinSetupBox {
   private let titleLabel = TwinSetupText.line("", font: TwinSignInFonts.display(32, bold: true))
@@ -687,7 +688,8 @@ final class TwinSetupTitle: TwinSetupBox {
   }
 
   override func height(width: CGFloat) -> CGFloat {
-    TwinSetupText.size(titleLabel).height + 8 + TwinSetupText.height(subtitleLabel, width: width)
+    let th = TwinSetupText.size(titleLabel).height
+    return subtitle.isEmpty ? th : th + 8 + TwinSetupText.height(subtitleLabel, width: width)
   }
 
   override func layout() {
@@ -695,13 +697,16 @@ final class TwinSetupTitle: TwinSetupBox {
     titleLabel.textColor = .labelColor
     let ts = TwinSetupText.size(titleLabel)
     TwinSetupText.place(titleLabel, x: 0, y: 0, width: ts.width)
+    subtitleLabel.isHidden = subtitle.isEmpty
+    guard !subtitle.isEmpty else { return }
     let sh = TwinSetupText.height(subtitleLabel, width: bounds.width)
     TwinSetupText.place(subtitleLabel, x: 0, y: ts.height + 8, width: bounds.width, height: sh)
   }
 }
 
 /// The step's main action (SetupPieces.swift's `SetupPrimaryButton` in `SignInCardButtonStyle(.action)`): flat mandarin,
-/// full width, 40 pt, r9, a soft mandarin shadow (30 %, r8, 3 down), its title 14 pt semibold in the paper/ink that sits
+/// full width, 40 pt, r9, no shadow (no glow under action buttons; gone on main with the Tips
+/// walkthrough, 4b2f50d89), its title 14 pt semibold in the paper/ink that sits
 /// on the accent, an optional symbol 7 pt after it (12 pt bold); never faded; Return presses it. While something runs,
 /// its progress fills it from the left in white at 22 % (ease-out 0.3 s), and it takes no clicks.
 @MainActor
@@ -726,10 +731,7 @@ final class TwinSetupPrimaryButton: TwinSetupButton {
     guardsRepeatClick = true
     fill.cornerCurve = .continuous
     fill.cornerRadius = 9
-    fill.shadowOpacity = 1
-    fill.shadowRadius = 8
     layer?.addSublayer(fill)
-    fill.shadowOffset = TwinShadow.offset(down: 3, for: fill)
     progressClip.cornerCurve = .continuous
     progressClip.cornerRadius = 9
     progressClip.masksToBounds = true
@@ -790,8 +792,6 @@ final class TwinSetupPrimaryButton: TwinSetupButton {
     let accent = TwinSetupColors.accent.cgColor(in: appearance)
     fill.frame = bounds
     fill.backgroundColor = accent
-    fill.shadowColor = TwinSetupColors.accent.opacity(0.3).cgColor(in: appearance)
-    fill.shadowPath = TwinShapes.continuous(bounds, radius: 9)
     progressClip.frame = bounds
     placeBar(animation: nil)
     let ink = TwinSetupColors.onAccent
@@ -968,12 +968,14 @@ class TwinSetupColumn: TwinSetupBox, TwinSetupLeavable {
 
 /// A step's card (SetupPieces.swift's `SetupCard`): its column on the left (the column's 310 pt and 34 either side), the
 /// app (or the member card) on the right, 20 pt in, on the window's glass (`SignInGlass`: the static background in
-/// Liquid Glass with its rim, `TwinPanelGlass`, as the sign-in card).
+/// Liquid Glass with its rim, `TwinPanelGlass`, as the sign-in card), with the neutral frost over it (`SetupNeutralFrost`;
+/// 2026-11-19) unless `-setupGlass tinted`.
 @MainActor
 final class TwinSetupCard: TwinSetupBox {
   let columnSlot = TwinSetupSlot()
   let rightSlot = TwinSetupSlot()
   private let glass: TwinPanelGlass
+  private let frost = TwinSetupNeutralFrost()
   var cornerRadius: CGFloat { didSet { needsLayout = true } }
 
   init(app: AppState, cornerRadius: CGFloat) {
@@ -983,6 +985,7 @@ final class TwinSetupCard: TwinSetupBox {
     glass.maxGlassOverDesktop = true   // the setup card is the window, right on the desktop (SetupCard)
     glass.fillColor = .staticBackground
     addSubview(glass)
+    if SetupGlassLook.neutral { addSubview(frost) }
     addSubview(columnSlot)
     addSubview(rightSlot)
   }
@@ -994,9 +997,43 @@ final class TwinSetupCard: TwinSetupBox {
     super.layout()
     glass.cornerRadius = cornerRadius
     glass.frame = bounds
+    frost.cornerRadius = cornerRadius
+    frost.frame = bounds
     let columnWidth = TwinSetupMetrics.columnWidth + 68
     columnSlot.frame = CGRect(x: 0, y: 0, width: columnWidth, height: bounds.height)
     rightSlot.frame = CGRect(x: columnWidth + 20, y: 20, width: max(0, bounds.width - columnWidth - 40), height: max(0, bounds.height - 40))
+  }
+}
+
+/// Which glass the setup and sign-in cards have (SetupPieces.swift's `SetupGlassLook`): neutral, or the
+/// desktop's colour through it with `-setupGlass tinted`.
+enum SetupGlassLook {
+  static let neutral = UserDefaults.standard.string(forKey: "setupGlass") != "tinted"
+}
+
+/// The neutral glass (SetupPieces.swift's `SetupNeutralFrost`): the card's own paper or ink over its glass (white 0.97 at
+/// 82 % in light, 0.13 at 86 % in dark), in the card's continuous corners, so only a breath of the desktop shows, as the
+/// intro's card is over its sheet. Over the whole glass, as SwiftUI's overlay on `SignInGlass` is; it takes no clicks.
+@MainActor
+final class TwinSetupNeutralFrost: TwinSetupDecor {
+  var cornerRadius: CGFloat = 0 { didSet { needsLayout = true } }
+  private let fill = TwinSetupLayers.quiet(CALayer())
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    fill.cornerCurve = .continuous
+    layer?.addSublayer(fill)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func layout() {
+    super.layout()
+    let dark = isDark
+    fill.frame = bounds
+    fill.cornerRadius = cornerRadius
+    fill.backgroundColor = NSColor(white: dark ? 0.13 : 0.97, alpha: dark ? 0.86 : 0.82).cgColor
   }
 }
 
