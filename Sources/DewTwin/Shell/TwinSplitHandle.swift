@@ -21,7 +21,9 @@ final class TwinSplitHandle: NSView {
   private var observation: TwinObservation?
   /// The pill's two fills, read outside layout (`place` runs in the root's layout pass: port rule 1).
   private var fills: (accent: NSColor, rest: NSColor) = (.clear, .clear)
-  private static let hiddenDesktopTest = TestLaunch.isBackground
+  /// `PointerStylePolicy.hiddenDesktopTest`: windows kept on their own desktop (background mode or `--dev-space`; main
+  /// 6f78bded3) set no pointer style.
+  private static let hiddenDesktopTest = TestLaunch.keepsOwnDesktop
 
   init(app: AppState) {
     self.app = app
