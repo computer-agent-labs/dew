@@ -360,6 +360,12 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
     }
   }
 
+  /// `.accessibilityIdentifier(id)` and `.e2eFrame(id)` on today's field: the id on the text field, the frame the field's.
+  func identify(_ id: String) {
+    field.setAccessibilityIdentifier(id)
+    E2EViewFramesTwin.tag(self, id)
+  }
+
   /// Empties the field (its ✕), as typing would.
   func clearText() {
     guard !field.stringValue.isEmpty else { return }
