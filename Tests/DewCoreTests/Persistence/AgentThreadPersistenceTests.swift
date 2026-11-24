@@ -139,5 +139,11 @@ final class AgentThreadPersistenceTests: XCTestCase {
   // MARK: Outside agents' events
 
 
-}
 
+  // MARK: Replies pushed into the agent's own chat
+
+
+
+  @MainActor final class Seen { var delivery: AgentThreadEvent.Delivery? }
+
+}
