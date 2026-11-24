@@ -1080,7 +1080,8 @@ final class TwinTabRow: NSView {
     /// Its parent's ✓ hovered, or Clean up hovered over a page Clear closes (the title struck through).
     var parentDonePreview = false
     var cleanUpStrikes = false
-    /// Dew Agent just named the page (`renameMarks.shimmering`): the title shimmers once.
+    /// Dew Agent just named the page (`TabLiveState.dewAgentNameShimmer`, a flag on the page: only its row reads it): the title
+    /// shimmers once.
     var dewAgentShimmer = false
     /// Today's pill would be its `ButtonStyle` button (`TabRowView.pillButton`): `TabRowView.pillPressTracking`
     /// (a plain static, read when the row is given its cell) or keyboard navigation on (`FullKeyboardAccess`, observed:
@@ -1234,6 +1235,8 @@ final class TwinTabRow: NSView {
       cleanUpStrikes = TabRowView.cleanUpHoverAllRows
         ? hoveringCleanUp() && LockedSection.isClearTarget(tab)
         : LockedSection.isClearTarget(tab) && hoveringCleanUp()
+      // The page's own flag, never a set every row reads: only this row redraws as it starts and ends.
+      dewAgentShimmer = tab.liveState.dewAgentNameShimmer
       pillPressTracking = TabRowView.pillPressTracking || (common?.keyboardNavigation ?? FullKeyboardAccess.shared.isOn)
     }
   }
