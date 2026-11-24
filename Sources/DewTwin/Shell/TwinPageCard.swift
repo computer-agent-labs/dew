@@ -496,6 +496,15 @@ final class TwinPageCard: NSView {
     for (layer, frame) in self.band.insideFrames(at: CGSize(width: inside.width, height: bandPixels)) {
       TwinLayerMotion.set(layer, frame: frame, animation: motion)
     }
+    // Its clip (the cut-back mask it keeps, the pane's size: `ToolbarBandFillView.cutBack`) on the same curve too. Today's
+    // band is laid out by SwiftUI on every frame of a slide and its mask follows it there; here the band's frame moves on
+    // the render server, so a mask set at the end size at once cut the band short of the card's edge while the card
+    // slid (main b37cebea7's test: the page 307 pt past the band as the sidebar opened).
+    if let mask = self.band.layer?.mask {
+      let inset = mask.frame.origin
+      TwinLayerMotion.set(mask, frame: CGRect(x: inset.x, y: inset.y, width: max(0, inside.width - 2 * inset.x),
+                                              height: max(0, inside.height - 2 * inset.y)), animation: motion)
+    }
     // The page's top rides the band's edge (PaneCard's `PageTopProbe` → `slidePageTop`): entering or leaving focus mode
     // it moves on the band's frames instead of jumping to its end on the first (a 40 pt jump).
     let topMoves = contentInClip.minY - oldTop
