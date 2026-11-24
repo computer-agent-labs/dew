@@ -60,10 +60,7 @@ final class TwinNewPage: NSView {
     picture.isHidden = true
     layer?.addSublayer(picture)
     setAccessibilityIdentifier("content.newPageBackground")
-    // Today's frame is taken after `.ignoresSafeArea()`: the box the backdrop reaches, up to the window's top (`reachUp`),
-    // which its picture fills. A view of that box carries the E2E frame (clipping doesn't change a frame).
-    addSubview(reachBox)
-    E2EViewFramesTwin.tag(reachBox, "content.newPageBackground")
+    E2EViewFramesTwin.tag(self, "content.newPageBackground")
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       _ = self.app.palette.setting
@@ -155,9 +152,6 @@ final class TwinNewPage: NSView {
     needsLayout = true
   }
 
-  /// The box the backdrop reaches (`pictureBox`), for its E2E frame.
-  private let reachBox = TwinNewPageReachBox()
-
   /// The picture's box: the card's, reaching up to the window's top as the backdrop does (`reachUp`).
   private func pictureBox(_ size: CGSize) -> CGRect {
     CGRect(x: 0, y: -reachUp, width: size.width, height: size.height + reachUp)
@@ -169,13 +163,11 @@ final class TwinNewPage: NSView {
     TwinLayerMotion.set(self, frame: frame, animation: animation)
     TwinLayerMotion.set(gradient, frame: CGRect(origin: .zero, size: frame.size), animation: animation)
     if !picture.isHidden { TwinLayerMotion.set(picture, frame: pictureBox(frame.size), animation: animation) }
-    reachBox.frame = pictureBox(frame.size)
     draw(in: frame.size)
   }
 
   override func layout() {
     super.layout()
-    reachBox.frame = pictureBox(bounds.size)
     draw(in: bounds.size)
   }
 
@@ -312,8 +304,3 @@ final class TwinNewPage: NSView {
   }
 }
 
-/// The new page backdrop's reached box (`TwinNewPage.reachBox`): no drawing, no clicks.
-final class TwinNewPageReachBox: NSView {
-  override var isFlipped: Bool { true }
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
