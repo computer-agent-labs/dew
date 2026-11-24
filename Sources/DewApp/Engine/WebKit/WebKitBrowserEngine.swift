@@ -183,6 +183,10 @@ final class WebKitBrowserEngine: BrowserEngine {
     }
     guard let id = storeIdentifier(for: profile) else { return }
     stores[id] = nil
+    // WebKit's class-level store calls crash (in the completion's hop back to the main run loop) when they are the
+    // process's first WebKit call: a relaunch with no WebKit page yet that deletes a profile. An API object first sets
+    // WebKit up; an in-memory store writes nothing.
+    _ = WKWebsiteDataStore.nonPersistent()
     do { try await WKWebsiteDataStore.remove(forIdentifier: id) } catch {
       // Still in use (a page closing): its data goes at least.
       await WKWebsiteDataStore(forIdentifier: id).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
