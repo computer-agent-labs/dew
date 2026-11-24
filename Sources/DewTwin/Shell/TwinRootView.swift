@@ -642,6 +642,14 @@ final class TwinRootView: NSView {
       if !sideCard.isHidden { sideCardLeaving = true }
     } else {
       hideSideCard(motion: nil)
+      // Past the edge, the page's card keeps to where it rests open (the window resized meanwhile): the next ⌘→ attaches
+      // its page a step before the slide's pass (its content width step, then the width), and there it's in place
+      // already, as today's shows it in place before it moves (`AppState.showSidePageAtOpenStep`), not where it rested
+      // before the resize for a run-loop turn (120 pt off the gutter, UIRightPanelClipTests' resized opening).
+      if sideCard.isHidden, let open, let card = open.sideCard, let content = open.sideContent, sideCard.cardInRoot != card {
+        sideCard.place(card: card, content: content, cornerRadius: open.cornerRadius, band: open.toolbarBand, peek: false,
+                       motion: nil, neighbour: nil)
+      }
       if state.keepsSideClosed, sideViews.holdsKeptSheet {
         // Closed (or hover mode, a page dragged with it closed) on the kept cheat sheet: it stays in the window,
         // past the edge with its host, gone at once (today's `SidePaneCard.parked`: opacity 0 in the close's first

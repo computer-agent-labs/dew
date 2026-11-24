@@ -121,7 +121,7 @@ final class TwinPageCard: NSView {
   /// The agent's marker where the card's edge has no room, Dew Agent's notice and a question's banner, over the pointer.
   private var agentPage: (any PageOverlay)?
   /// The card in the root's coordinates (`place`), for where the agent's label goes.
-  private var cardInRoot: CGRect = .zero
+  private(set) var cardInRoot: CGRect = .zero
   /// The card's faint fill (white 0.1 at 3 %) under the page, and its outline (primary at 5 %, 1 pt; the typing ring:
   /// the accent, 2 pt, with a 12 % glow) over it.
   private let fill = TwinCardEdges()
