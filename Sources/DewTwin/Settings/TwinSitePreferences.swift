@@ -683,17 +683,11 @@ final class TwinSitePreferencesView: NSView {
     items.append(.row(label, control, width))
   }
 
+  /// `DewPopUpPicker(label, …)` (main a29e95050): its menu holds the chosen item until it opens.
   private func popup(_ titles: [String], selected: Int, label: String, pick: @escaping (Int) -> Void) -> NSPopUpButton {
-    let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-    popup.addItems(withTitles: titles)
-    popup.selectItem(at: selected)
-    let target = TwinSettingsRowView.ActionTarget { [weak popup] in
-      guard let popup else { return }
-      pick(popup.indexOfSelectedItem)
-    }
-    popup.target = target
-    popup.action = #selector(TwinSettingsRowView.ActionTarget.run)
-    objc_setAssociatedObject(popup, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
+    let popup = TwinLazyPopUp()
+    popup.set(titles.map { TwinLazyPopUp.Choice($0) }, selected: selected)
+    popup.picked = pick
     popup.setAccessibilityLabel(label)
     return popup
   }
@@ -750,13 +744,13 @@ final class TwinSitePreferencesView: NSView {
     }
     for item in items {
       guard case let .row(_, control, _) = item else { continue }
-      guard let popup = control as? NSPopUpButton else { continue }
+      guard let popup = control as? TwinLazyPopUp else { continue }
       switch popup.accessibilityLabel() {
-      case "Zoom": popup.selectItem(at: zooms.firstIndex(of: editor.zoomPercent) ?? 5)
-      case "Load page as": popup.selectItem(at: agents.firstIndex(of: editor.userAgent) ?? 0)
+      case "Zoom": popup.show(selected: zooms.firstIndex(of: editor.zoomPercent) ?? 5)
+      case "Load page as": popup.show(selected: agents.firstIndex(of: editor.userAgent) ?? 0)
       default:
         if let kind = SitePermissionKind.allCases.first(where: { $0.rawValue == popup.accessibilityLabel() }) {
-          popup.selectItem(at: kind.options.firstIndex(of: editor.permission(kind)) ?? 0)
+          popup.show(selected: kind.options.firstIndex(of: editor.permission(kind)) ?? 0)
         }
       }
     }
@@ -840,17 +834,10 @@ final class TwinSitePreferencesView: NSView {
         y += 10
         let ch = control.intrinsicContentSize.height
         let h = max(26, ch)
-        // A picker in `.frame(width:)`: as wide as its widest choice (a pop-up's own width; measured: Auto-Play's "Allow"
-        // picker is 111 pt, Load page as's "Dew" 96), at most the slot, centred there on a whole pixel (at the slot's full
-        // width they were 9-24 pt wider than today's).
+        // A picker in `.frame(width:)`: `DewPopUpPicker` takes the width offered (main a29e95050), so the slot's whole
+        // width (SwiftUI's menu picker before it was its widest choice's, centred in the slot).
         let slotX = 14 + inner - width
-        if let popup = control as? NSPopUpButton {
-          let cw = min(width, ceil(popup.intrinsicContentSize.width))
-          let x = TwinPixel.round(slotX + (width - cw) / 2, scale: window?.backingScaleFactor ?? 2)
-          control.frame = CGRect(x: x, y: y + (h - ch) / 2, width: cw, height: ch)
-        } else {
-          control.frame = CGRect(x: slotX, y: y + (h - ch) / 2, width: width, height: ch)
-        }
+        control.frame = CGRect(x: slotX, y: y + (h - ch) / 2, width: width, height: ch)
         label.textColor = .labelColor
         let ls = label.intrinsicContentSize
         label.frame = CGRect(x: 14 - 2, y: y + (h - ls.height) / 2, width: min(ls.width, max(0, slotX - 10 - 14 + 4)), height: ls.height)

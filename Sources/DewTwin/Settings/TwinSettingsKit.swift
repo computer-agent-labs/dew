@@ -424,18 +424,12 @@ final class TwinSettingsRowView: NSView {
       toggle.target = target
       toggle.action = #selector(ActionTarget.run)
       objc_setAssociatedObject(toggle, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
-    case let .picker(_, _, selected, pick):
-      guard let popup = control as? NSPopUpButton else { return }
-      if popup.selectedTag() != selected() { _ = popup.selectItem(withTag: selected()) }
+    case let .picker(_, titles, selected, pick):
+      guard let popup = control as? TwinLazyPopUp else { return }
+      popup.set(Self.choices(titles, dividersBefore: newRow.pickerDividersBefore, symbols: newRow.pickerSymbols), selected: selected())
       let changed = self.changed
-      let target = ActionTarget { [weak popup] in
-        guard let popup else { return }
-        pick(popup.selectedTag())
-        changed()
-      }
-      popup.target = target
-      popup.action = #selector(ActionTarget.run)
-      objc_setAssociatedObject(popup, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
+      popup.picked = { pick($0); changed() }
+      popup.selected = selected
     case let .button(_, prominent, _, action):
       guard let button = control as? TwinStandardButton else { return }
       tintButton(button, prominent: prominent)
@@ -529,22 +523,17 @@ final class TwinSettingsRowView: NSView {
       E2EViewFramesTwin.tag(toggle, "preferences.toggle.\(id ?? row.title)")
       control = toggle
     case let .picker(id, titles, selected, pick):
-      let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+      // `DewPopUpPicker` (main a29e95050): its menu holds the chosen item until it opens.
+      let popup = TwinLazyPopUp()
       popup.isBordered = true
       popup.controlSize = .regular
-      Self.fill(popup, titles: titles, dividersBefore: row.pickerDividersBefore, symbols: row.pickerSymbols)
-      _ = popup.selectItem(withTag: selected())
-      let target = ActionTarget { [weak popup] in
-        guard let popup else { return }
-        pick(popup.selectedTag())
-        changed()
-      }
-      popup.target = target
-      popup.action = #selector(ActionTarget.run)
-      objc_setAssociatedObject(popup, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
+      popup.set(Self.choices(titles, dividersBefore: row.pickerDividersBefore, symbols: row.pickerSymbols), selected: selected())
+      popup.picked = { pick($0); changed() }
+      popup.selected = selected
       // On its cell too: VoiceOver reads a popup through its cell.
       TwinAccessibility.setLabel(row.title, on: popup)
       TwinAccessibility.setIdentifier("preferences.picker.\(id ?? row.title)", on: popup)
+      E2EViewFramesTwin.tag(popup, "preferences.picker.\(id ?? row.title)")
       control = popup
     case .spinner:
       let spinner = NSProgressIndicator()
@@ -625,14 +614,10 @@ final class TwinSettingsRowView: NSView {
   /// count), a divider above the ones `dividersBefore` names, an SF Symbol before the ones `symbols` names. A real pop-up
   /// button, so `dew ui click` lists its choices (dividers left out, the chosen one checked) and `dew ui pick` chooses
   /// one with Dew in the background, on macOS 27 too.
-  static func fill(_ popup: NSPopUpButton, titles: [String], dividersBefore: Set<Int>, symbols: [Int: String]) {
-    popup.removeAllItems()
-    for (index, title) in titles.enumerated() {
-      if dividersBefore.contains(index) { popup.menu?.addItem(.separator()) }
-      popup.addItem(withTitle: title)
-      guard let item = popup.lastItem else { continue }
-      item.tag = index
-      if let symbol = symbols[index] { item.image = menuImage(symbol) }
+  /// A picker row's choices (`DewChoice`s: titles, dividers, symbols) for its pop-up.
+  static func choices(_ titles: [String], dividersBefore: Set<Int>, symbols: [Int: String]) -> [TwinLazyPopUp.Choice] {
+    titles.enumerated().map { index, title in
+      TwinLazyPopUp.Choice(title, symbol: symbols[index], dividerBefore: dividersBefore.contains(index))
     }
   }
 
@@ -668,8 +653,9 @@ final class TwinSettingsRowView: NSView {
       let s = label.intrinsicContentSize
       return CGSize(width: s.width - 4 + 8 + 20, height: s.height + 4)
     }
-    // `.fixedSize()` in a `.frame(width: 180, alignment: .trailing)` slot: as wide as the chosen title, on the slot's right.
-    if let popup = control as? NSPopUpButton { return CGSize(width: Self.chosenWidth(popup), height: popup.intrinsicContentSize.height) }
+    // `.fixedSize()` in a `.frame(width: 180, alignment: .trailing)` slot: `DewPopUpPicker`'s ideal size, as wide as its
+    // widest choice (main a29e95050; before it, SwiftUI's menu picker took the chosen title's), on the slot's right.
+    if let popup = control as? TwinLazyPopUp { return popup.idealSize }
     if control is NSProgressIndicator { return CGSize(width: 16, height: 16) }
     return control.intrinsicContentSize
   }
@@ -703,18 +689,6 @@ final class TwinSettingsRowView: NSView {
     // A picker taller than the text sets the row's height (`settingsRowPadding`: 10 pt above and below the HStack).
     if control is NSPopUpButton { h = max(h, controlSize.height) }
     return max(40, h + 20)
-  }
-
-  /// A pop-up's width for its chosen title alone (SwiftUI's menu picker sizes to what it shows, not its widest choice).
-  static func chosenWidth(_ popup: NSPopUpButton) -> CGFloat {
-    guard let item = popup.selectedItem else { return popup.intrinsicContentSize.width }
-    let probe = NSPopUpButton(frame: .zero, pullsDown: false)
-    probe.isBordered = popup.isBordered
-    probe.controlSize = popup.controlSize
-    probe.font = popup.font
-    probe.addItem(withTitle: item.title)
-    probe.lastItem?.image = item.image
-    return ceil(probe.intrinsicContentSize.width)
   }
 
   override func layout() {

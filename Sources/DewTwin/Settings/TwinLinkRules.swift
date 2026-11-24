@@ -37,12 +37,12 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
   private let parts: Parts
   private let empty = TwinWrapLabel(wrappingLabelWithString: TwinLinkRulesCopy.empty)
   private var rules: [RuleRow] = []
-  private let addMatch = NSPopUpButton(frame: .zero, pullsDown: false)
+  private let addMatch = TwinLazyPopUp()
   private let addBox = NSView()
   private let addPrompt = TwinLabel(labelWithString: "Like github.com/acme")
   private let addField = NSTextField()
   private let addArrow = TwinStillLayer()
-  private let addWorkspace = NSPopUpButton(frame: .zero, pullsDown: false)
+  private let addWorkspace = TwinLazyPopUp()
   private let addButton = NSButton(title: "Add", target: nil, action: nil)
   private var choices: [WorkspaceSummary] = []
   private var targets: [Target] = []
@@ -74,11 +74,7 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
 
     // The add row.
     Self.matchMenu(addMatch, selected: state.match)
-    addMatch.target = makeTarget { [weak self] in
-      guard let self else { return }
-      self.state.match = LinkRule.Match.allCases[self.addMatch.indexOfSelectedItem]
-    }
-    addMatch.action = #selector(Target.run)
+    addMatch.picked = { [weak self] in self?.state.match = LinkRule.Match.allCases[$0] }
     addBox.wantsLayer = true
     addBox.layer?.cornerRadius = 6
     addBox.layer?.cornerCurve = .continuous
@@ -99,13 +95,12 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
     E2EViewFramesTwin.tag(addBox, "preferences.linkRules.new.text")
     tips.append(TwinToolTip(on: addBox, app: app, text: { "“Is exactly” wins over “contains”, then the longest text" }))
     layer?.addSublayer(addArrow)
-    addWorkspace.addItems(withTitles: choices.map { IconText.titleWithIcon($0) })
-    addWorkspace.target = makeTarget { [weak self] in
-      guard let self, self.choices.indices.contains(self.addWorkspace.indexOfSelectedItem) else { return }
-      self.state.workspaceID = self.choices[self.addWorkspace.indexOfSelectedItem].id
+    addWorkspace.set(choices.map { TwinLazyPopUp.Choice(IconText.titleWithIcon($0)) }, selected: nil)
+    addWorkspace.picked = { [weak self] index in
+      guard let self, self.choices.indices.contains(index) else { return }
+      self.state.workspaceID = self.choices[index].id
       self.updateAdd()
     }
-    addWorkspace.action = #selector(Target.run)
     addButton.bezelStyle = .push
     addButton.controlSize = .small
     addButton.target = makeTarget { [weak self] in self?.add() }
@@ -140,9 +135,9 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
     return open.filter { !$0.isBuiltIn } + open.filter(\.isSpecial)
   }
 
-  static func matchMenu(_ popup: NSPopUpButton, selected: LinkRule.Match) {
-    popup.addItems(withTitles: LinkRule.Match.allCases.map(\.title))
-    popup.selectItem(at: LinkRule.Match.allCases.firstIndex(of: selected) ?? 0)
+  /// `LinkRuleMatchPicker`: `DewPopUpPicker` (main a29e95050), its menu holding the chosen item until it opens.
+  static func matchMenu(_ popup: TwinLazyPopUp, selected: LinkRule.Match) {
+    popup.set(LinkRule.Match.allCases.map { TwinLazyPopUp.Choice($0.title) }, selected: LinkRule.Match.allCases.firstIndex(of: selected) ?? 0)
   }
 
   private var chosen: WorkspaceSummary? {
@@ -150,7 +145,7 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
   }
 
   private func updateAdd() {
-    if let chosen, let index = choices.firstIndex(where: { $0.id == chosen.id }) { addWorkspace.selectItem(at: index) }
+    addWorkspace.show(selected: chosen.flatMap { chosen in choices.firstIndex(where: { $0.id == chosen.id }) })
     addPrompt.isHidden = !addField.stringValue.isEmpty
     addButton.isEnabled = !addField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && chosen != nil
   }
@@ -259,11 +254,11 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
   final class RuleRow: NSView, NSTextFieldDelegate {
     private let rule: LinkRule
     private let context: any CommandContext
-    private let match = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let match = TwinLazyPopUp()
     private let box = NSView()
     private let field = NSTextField()
     private let arrow = TwinStillLayer()
-    private let workspace = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let workspace = TwinLazyPopUp()
     private let remove = TwinStillLayer()
     private let removeHit = NSView()
     private let line = NSView()
@@ -298,15 +293,12 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
       wantsLayer = true
       line.wantsLayer = true
       TwinLinkRulesView.matchMenu(match, selected: rule.match)
-      let matchTarget = Target { [weak self] in
+      match.picked = { [weak self] index in
         guard let self else { return }
         var edited = self.rule
-        edited.match = LinkRule.Match.allCases[self.match.indexOfSelectedItem]
+        edited.match = LinkRule.Match.allCases[index]
         self.context.updateLinkRule(edited)
       }
-      targets.append(matchTarget)
-      match.target = matchTarget
-      match.action = #selector(Target.run)
       // The filled 24 pt box every rule row and the add row share; long text ends in … in the middle.
       box.wantsLayer = true
       box.layer?.cornerRadius = 6
@@ -327,17 +319,14 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
       field.identifier = NSUserInterfaceItemIdentifier("preferences.linkRules.field.\(rule.id.uuidString)")
       box.addSubview(field)
       tips.append(TwinToolTip(on: box, app: app, text: { rule.text }))
-      workspace.addItems(withTitles: titles)
-      if let index = ids.firstIndex(of: rule.workspaceID) { workspace.selectItem(at: index) }
-      let workspaceTarget = Target { [weak self] in
-        guard let self, self.ids.indices.contains(self.workspace.indexOfSelectedItem) else { return }
+      // `LinkRuleWorkspacePicker`: `DewPopUpPicker`, no title when the rule's workspace isn't one of them.
+      workspace.set(titles.map { TwinLazyPopUp.Choice($0) }, selected: ids.firstIndex(of: rule.workspaceID))
+      workspace.picked = { [weak self] index in
+        guard let self, self.ids.indices.contains(index) else { return }
         var edited = self.rule
-        edited.workspaceID = self.ids[self.workspace.indexOfSelectedItem]
+        edited.workspaceID = self.ids[index]
         self.context.updateLinkRule(edited)
       }
-      targets.append(workspaceTarget)
-      workspace.target = workspaceTarget
-      workspace.action = #selector(Target.run)
       removeHit.setAccessibilityElement(true)
       removeHit.setAccessibilityRole(.button)
       removeHit.setAccessibilityLabel("Remove this rule")
