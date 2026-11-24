@@ -753,6 +753,13 @@ public struct LiveSyncApplier {
 
     // MARK: Agents' threads
 
+    /// This Mac's own thread whose source turned private: it stays here, local for good, whatever comes back of what it
+    /// took back from the server (its own retirement and tombstones).
+    func keptPrivate(_ id: UUID) -> Bool {
+      guard let thread = library.agentThread(id) else { return false }
+      return !thread.isRemote && thread.sourceIsPrivate == true
+    }
+
     /// Threads taken back on another Mac (deleted, or turned private there): kept as such here, and the thread goes with
     /// its tab, folder and pages. A delete of the record is let go (they're never deleted; a reset empties the account,
     /// and this Mac's go up again).
@@ -764,7 +771,7 @@ public struct LiveSyncApplier {
       }
       guard !retired.isEmpty else { return }
       library.takeRetiredAgentThreads(retired)
-      for id in retired.keys.sorted(by: { $0.uuidString < $1.uuidString }) where library.agentThread(id) != nil {
+      for id in retired.keys.sorted(by: { $0.uuidString < $1.uuidString }) where library.agentThread(id) != nil && !keptPrivate(id) {
         applier.deleteAgentThread(id)
         summary.deleted += 1
       }
@@ -776,7 +783,7 @@ public struct LiveSyncApplier {
     mutating func agentThreads() {
       let device = applier.sources.deviceID
       for key in deletes(LiveSyncRecords.agentThread) {
-        guard let id = UUID(uuidString: key.id), library.agentThread(id) != nil else { continue }
+        guard let id = UUID(uuidString: key.id), library.agentThread(id) != nil, !keptPrivate(id) else { continue }
         applier.deleteAgentThread(id)
         summary.deleted += 1
       }
@@ -833,7 +840,7 @@ public struct LiveSyncApplier {
     /// changed field by field (a reply's delivery, as the Mac that delivers it says). A taken-back thread's are let go.
     mutating func agentEvents() {
       for key in deletes(LiveSyncRecords.agentEvent) {
-        guard let id = UUID(uuidString: key.id), library.agentThreadEvent(id) != nil else { continue }
+        guard let id = UUID(uuidString: key.id), let event = library.agentThreadEvent(id), !keptPrivate(event.threadID) else { continue }
         library.removeAgentThreadEvent(id)
         summary.deleted += 1
       }
