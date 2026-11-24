@@ -7,6 +7,12 @@ import DewCore
 /// `TwinProtectedVideoBar`, with today's statics.
 typealias ProtectedVideoBarOverlay = TwinProtectedVideoBar
 
+/// The Dew Agent list's example prompts (DewAgentChatPanel.swift's `AgentPanelListView.examples`, main d232ae139): the twin's
+/// panel list is part of the Agents hub's port (pending); its suite reads the words.
+enum AgentPanelListView {
+  static let examples = ["Summarize this page", "Find the pricing", "Explain the highlight"]
+}
+
 /// UIMiniWindowPromptTests counts the views that take a page question's keys in the mini-window (today's
 /// `ContentKeyMonitor.MonitorView`, in the card SwiftUI put in the window): in the twin the card itself takes them
 /// (`TwinPromptCard`).
@@ -14,10 +20,8 @@ enum ContentKeyMonitor {
   typealias MonitorView = TwinPromptCard
 }
 
-/// The side card's own hosting view (SideCardHost.swift's `SideCardHostView`, main 6307a35f1): the twin's side card
-/// doesn't slide this way yet (its own port, pending), so no window holds one and its suites find none.
-final class SideCardHostView: NSView {
-  enum Phase: Equatable { case hidden, entering, shown, leaving }
-  var phase: Phase = .hidden
-  var shownTranslation: CGFloat { 0 }
+/// UIRightPanelClipTests.swift (rewritten for the side card's slide, main 6307a35f1) waits for that port
+/// (Config/twin-waiting.txt): its suite adds nothing here, and its tests count as not done.
+extension UISuites {
+  func addRightPanelClipTests(_ s: E2ESuite) {}
 }
