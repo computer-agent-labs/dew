@@ -202,7 +202,7 @@ final class PageHoverCardController {
     guard let window, let parent, let size, shownTab != nil else { return }
     let screen = (parent.screen ?? NSScreen.main)?.visibleFrame ?? parent.frame
     guard let layout = PageHoverCardLayout.place(size: size, pill: parent.convertToScreen(pill), sidebar: parent.convertToScreen(sidebar),
-                                                 window: parent.frame, screen: screen) else {
+                                                 window: parent.frame, screen: screen, mirrored: app.layout.sidebarOnRight) else {
       close(animated: false)
       return
     }

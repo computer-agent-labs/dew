@@ -110,6 +110,7 @@ extension UIAnchors {
     "theme": SettingPlace("Theme", .general),
     "animations": SettingPlace("Animations", .general),
     "always-show-top-bar": SettingPlace("Always show the top bar", .general),
+    "sidebar-position": SettingPlace("Sidebar position", .general),
     "url-in-title-bar": SettingPlace("Website name in the top bar", .general),
     "preview-links": SettingPlace("Show a link's address on hover", .pagesAndLinks),
     "peek-applet-links": SettingPlace("Peek links from pinned pages", .pagesAndLinks),

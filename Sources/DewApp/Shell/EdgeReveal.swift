@@ -101,12 +101,14 @@ final class EdgeRevealController {
   // MARK: Sidebar
 
   // Pointer action: sidebar-edge
-  private func handleSidebar(x: CGFloat, yFromTop: CGFloat, size: CGSize) {
+  private func handleSidebar(x windowX: CGFloat, yFromTop: CGFloat, size: CGSize) {
     guard layout.leftPanelFloatingEnabled else {
       revealedByHover = false
       cancelSidebarTimers()
       return
     }
+    // In from the sidebar's own edge of the window: the left one's, or the right one's mirrored.
+    let x = ShellGeometry.inFromSidebarEdge(windowX, windowWidth: size.width, sidebarOnRight: layout.sidebarOnRight)
     let inside = yFromTop >= 0 && yFromTop <= size.height
     if !layout.showLeftPanel {
       if x <= 1 && x >= -200 && inside {
@@ -254,7 +256,8 @@ final class EdgeRevealController {
     let size = window.frame.size
     let y = size.height - p.y
     guard y >= 0, y <= size.height else { return false }
-    return p.x >= -200 && p.x <= ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: layout.savedLeftPanelWidth)
+    let x = ShellGeometry.inFromSidebarEdge(p.x, windowWidth: size.width, sidebarOnRight: layout.sidebarOnRight)
+    return x >= -200 && x <= ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: layout.savedLeftPanelWidth)
   }
 
   // MARK: Top bar

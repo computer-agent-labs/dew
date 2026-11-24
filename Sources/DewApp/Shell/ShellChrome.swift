@@ -8,6 +8,8 @@ import SwiftUI
 /// double-click toggles the sidebar.
 struct SidebarResizeDivider: View {
   let x: CGFloat
+  /// The sidebar is on the right: the divider is its leading edge, and dragging left widens it.
+  var onRight = false
   let top: CGFloat
   let height: CGFloat
   @Environment(AppState.self) private var app
@@ -52,7 +54,7 @@ struct SidebarResizeDivider: View {
     .frame(width: 8, height: height)
     .e2eFrame("sidebar.divider")
     .contentShape(Rectangle())
-    .dewPointerStyle(.frameResize(position: .trailing))
+    .dewPointerStyle(.frameResize(position: onRight ? .leading : .trailing))
     // Pointer action: sidebar-resize
     .onContinuousHover(coordinateSpace: .local) { phase in
       switch phase {
@@ -76,7 +78,7 @@ struct SidebarResizeDivider: View {
         .onChanged { value in
           let start = dragStartWidth ?? app.layout.savedLeftPanelWidth
           if dragStartWidth == nil { dragStartWidth = start }
-          app.sidebar.liveResizeWidth = LayoutState.rubberBandedWidth(start + value.translation.width)
+          app.sidebar.liveResizeWidth = LayoutState.rubberBandedWidth(start + widening(value.translation.width))
         }
         .onEnded { value in
           let start = dragStartWidth ?? app.layout.savedLeftPanelWidth
@@ -85,7 +87,7 @@ struct SidebarResizeDivider: View {
           // not from its width before the drag.
           withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {
             app.sidebar.liveResizeWidth = nil
-            app.layout.leftPanelWidth = min(Metrics.sidebarMaxWidth, start + value.translation.width)
+            app.layout.leftPanelWidth = min(Metrics.sidebarMaxWidth, start + widening(value.translation.width))
           }
         }
     )
@@ -101,6 +103,9 @@ struct SidebarResizeDivider: View {
     })
     .offset(x: x - 4, y: top)
   }
+
+  /// How much a drag `dx` to the right widens the sidebar: as much on the left, as much narrower on the right.
+  private func widening(_ dx: CGFloat) -> CGFloat { onRight ? -dx : dx }
 }
 
 /// Split-screen handle: 4×40 pill r5, `background.highlighted(.medium)` → accent on hover/drag, visible even when

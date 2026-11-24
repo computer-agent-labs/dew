@@ -199,7 +199,7 @@ struct RootView: View {
     }
     SideCardHost(shown: shown, place: place, shadow: open.flatMap { SideCardShadow(app, open: $0) },
                  edgeGap: ShellGeometry.handleColumn + (geo.cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0),
-                 windowSize: size, app: app, motion: sideMotion, keptSide: keptSide)
+                 windowSize: size, cardsMaxX: geo.cardsMaxX, app: app, motion: sideMotion, keptSide: keptSide)
       .frame(width: size.width, height: size.height)
     // Hover mode (a main page dragged with the panel closed): the drop target over the main card in a card of its own, on
     // this path as before (its own rect and fade, no slide); a kept cheat sheet stays as it is meanwhile.
@@ -239,7 +239,8 @@ struct RootView: View {
     // edge, never removed, so showing it moves everything in it as one (`SidebarContainer`).
     SidebarContainer(layout: SidebarLayout(geometry: geo))
     if geo.input.sidebarDocked && geo.input.sidebarVisible {
-      SidebarResizeDivider(x: geo.sidebar.maxX, top: geo.topBar.maxY, height: size.height - geo.topBar.maxY)
+      SidebarResizeDivider(x: geo.input.sidebarOnRight ? geo.sidebar.minX : geo.sidebar.maxX, onRight: geo.input.sidebarOnRight,
+                           top: geo.topBar.maxY, height: size.height - geo.topBar.maxY)
     }
 
     // "Customize Buttons" (`ButtonEditing`): the pages, dimmed, don't take clicks, and the panel hangs from the top
@@ -299,6 +300,8 @@ extension RootView {
 struct ShellMotionValues: Equatable {
   var sidebarVisible: Bool
   var sidebarDocked: Bool
+  /// The sidebar moved to the other side of the window (Settings › General "Sidebar position").
+  var sidebarOnRight: Bool
   /// The split screen's width; 0 in drag "hover mode" (the panel only overlays the main card).
   var rightWidth: CGFloat
   /// Only where the key-window fade applies (`KeyWindowDim`, or the whole root with `AppState.rootAnimationsWhole`);
@@ -309,6 +312,7 @@ struct ShellMotionValues: Equatable {
   @MainActor init(geo: ShellGeometry, app: AppState) {
     sidebarVisible = geo.input.sidebarVisible
     sidebarDocked = geo.input.sidebarDocked
+    sidebarOnRight = geo.input.sidebarOnRight
     rightWidth = app.rightPanel.showHover ? 0 : geo.input.rightPanelWidth
     showsThemePicker = app.showsThemePicker
   }
@@ -344,6 +348,7 @@ struct ShellAnimations: ViewModifier {
       // Docking a shown floating sidebar on its own too (a small window widened back: `LayoutState.isSmallWindow`): the
       // page card makes room, and the stoplights move from the card's inset to the docked column's.
       .animationWrapper(.fastSnap, value: values.sidebarDocked)
+      .animationWrapper(.fastSnap, value: values.sidebarOnRight)
       // The split-screen width animates when the panel really opens/closes; in drag "hover mode" the panel only
       // overlays the main card and the drop target fades in/out on its own (0.2 s).
       .animationWrapper(.fastSnap, value: values.rightWidth)

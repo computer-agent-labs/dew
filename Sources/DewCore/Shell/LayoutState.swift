@@ -202,6 +202,10 @@ public final class LayoutState {
     return docked
   }
 
+  /// The sidebar is on the window's right edge (`SidebarPlacement`, an app-wide preference the app hands every window's
+  /// layout; not saved here). The left panel's state above is the sidebar's on either side.
+  public var sidebarOnRight: Bool = false
+
   /// Pointer is over the (floating) sidebar.
   public var hoveringLeftPanel: Bool = false
   /// The main window's corner radius (read from the window at launch; the page cards are concentric with it).

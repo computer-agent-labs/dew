@@ -61,8 +61,18 @@ struct SidebarContainer: View {
     let panel: CGRect? = placement == .floating ? layout.floatingPanel : nil
     let column = placement == .floating ? layout.floatingColumn : layout.dockedColumn
     let frame = panel ?? column
+    let onRight = geometry.input.sidebarOnRight
     VStack(spacing: 0) {
-      if let panel {
+      if let panel, onRight {
+        // On the right the stoplights stay on the strip's left; the panel heads with the sidebar's buttons, exactly
+        // where the strip has them at its right end (`TopBarSidebarSegment`).
+        let inset = panel.minY - geometry.topBar.minY
+        TopBarLeftSegment(width: panel.width, rowTop: TopBarView.rowTop(geometry) - inset,
+                          height: geometry.topBar.maxY - panel.minY, minX: panel.minX, floating: true, editable: shown,
+                          parts: .sidebarButtons(outset: geometry.input.windowSize.width - panel.maxX))
+          .animationWrapper(.fastSnap, value: app.preferences.buttonLayout)
+          .transition(.opacity)
+      } else if let panel {
         // The stoplights and the toggle exactly where the top bar has them on the band under the panel, the sidebar's
         // row ("Your buttons") at the panel's end.
         let inset = panel.minY - layout.topBarMinY
@@ -76,7 +86,8 @@ struct SidebarContainer: View {
           .transition(.opacity.combined(with: .offset(x: app.isFullScreen ? 0
             : TopBarLeftSegment.stoplightsInset - TopBarLeftSegment.cardStoplightsInset)))
       }
-      SidebarView()
+      // Its side from the geometry it's laid out with (a view input, so the mirror follows every change of it).
+      SidebarView(onRight: onRight)
         .frame(width: column.width, height: column.height)
     }
     // The panel's fig light's system zoom button: laid from here, which stays while the panel's header comes and goes.
@@ -92,9 +103,10 @@ struct SidebarContainer: View {
     }
     .offset(y: frame.minY)
     .transaction(value: placement) { if !wasShown { $0.animation = nil } }
-    // Hidden: past the window's left edge, its shadow too, where no click or hover reaches it (while it slides out it
-    // still takes the clicks on it, as a removed one did during its transition).
-    .offset(x: shown ? frame.minX : -(frame.maxX + FloatingSidebarShadow.reach))
+    // Hidden: past the window's edge (its own side's), its shadow too, where no click or hover reaches it (while it
+    // slides out it still takes the clicks on it, as a removed one did during its transition).
+    .offset(x: shown ? frame.minX : onRight ? geometry.input.windowSize.width + FloatingSidebarShadow.reach
+      : -(frame.maxX + FloatingSidebarShadow.reach))
     // The max glass twin: the hidden panel's live glass off while it waits past the window's edge (MaxGlassView.parked).
     .environment(\.maxGlassParked, parked && !shown)
     .environment(\.sidebarShown, shown)
@@ -155,14 +167,18 @@ extension EnvironmentValues {
 /// 5 pt bottom fade, the crash note or update card, then the player card). Drawn directly on the frame colour, or on the floating panel
 /// (`SidebarContainer`). The tab column lists the current workspace.
 struct SidebarView: View {
+  /// The sidebar is on the window's right (`ShellGeometry.Input.sidebarOnRight`): mirrored.
+  var onRight = false
   @Environment(AppState.self) private var app
 
   var body: some View {
     // Settings › Advanced › Experimental › "Classic sidebar" off: no column; the workspaces drop under the title
     // (`WorkspaceRowController`), and the column lists the current workspace.
     let row = app.workspaceRow.isOn
+    // On the right, mirrored: the workspace tiles on the window's outer edge, the list beside the page
+    // (2026-11-24). The rows inside keep reading left to right.
     HStack(alignment: .top, spacing: 0) {
-      if !row {
+      if !row, !onRight {
         WorkspaceListView()
           .frame(width: Metrics.workspaceTilePitch)
           .padding(.trailing, 8)
@@ -184,7 +200,7 @@ struct SidebarView: View {
           }
         }
         .animationWrapper(.fastSnap, value: app.nowPlaying.cardID)
-        .padding(.trailing, 8)
+        .padding(onRight ? .leading : .trailing, 8)
         .padding(.bottom, 8)
       } else if row {
         // No workspace at all: the column's "+" was the way to make one.
@@ -196,8 +212,13 @@ struct SidebarView: View {
       } else {
         Spacer()
       }
+      if !row, onRight {
+        WorkspaceListView()
+          .frame(width: Metrics.workspaceTilePitch)
+          .padding(.leading, 8)
+      }
     }
-    .padding(.leading, 8)
+    .padding(onRight ? .trailing : .leading, 8)
     .padding(.top, 1 + (row ? TabColumnView.rowTopExtra : 0))
     .coordinateSpace(name: WorkspaceRowSpace.name)
     .background { WorkspaceSidebarAnchor(controller: app.workspaceRow) }

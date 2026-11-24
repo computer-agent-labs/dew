@@ -203,6 +203,8 @@ public final class Preferences {
   }
   /// Tips ("Enable / Disable tips" command).
   public var enableNudges: Bool { didSet { defaults.set(enableNudges, forKey: Keys.enableNudges) } }
+  /// Where the sidebar sits (`SidebarPlacement`): app-wide, this Mac's only (live sync doesn't carry it).
+  public var sidebarPlacement: SidebarPlacement { didSet { defaults.set(sidebarPlacement.rawValue, forKey: Keys.sidebarPlacement) } }
   /// "Notifications — From webpages" (default: show all).
   public var notificationSetting: WebNotificationSetting { didSet { defaults.set(notificationSetting.rawValue, forKey: Keys.notificationSetting) } }
   /// "Glass Window Background" (Team section; default off).
@@ -305,6 +307,7 @@ public final class Preferences {
       enableNudges = true
     }
     notificationSetting = defaults.string(forKey: Keys.notificationSetting).flatMap(WebNotificationSetting.init(rawValue:)) ?? .all
+    sidebarPlacement = defaults.string(forKey: Keys.sidebarPlacement).flatMap(SidebarPlacement.init(rawValue:)) ?? .left
     glassBackground = defaults.object(forKey: Keys.glassBackground) as? Bool ?? false
     preferHardwareVideoOnYouTube = defaults.object(forKey: Keys.preferHardwareVideoOnYouTube) as? Bool ?? true
     playProtectedVideoWithWebKit = defaults.object(forKey: Keys.playProtectedVideoWithWebKit) as? Bool ?? true
@@ -469,6 +472,7 @@ public final class Preferences {
     public static let highRefreshRateMode = "highRefreshRateMode"
     public static let enableNudges = "enableNudges"
     public static let notificationSetting = "notificationSetting"
+    public static let sidebarPlacement = "sidebarPlacement"
     public static let glassBackground = "glassBackground"
     public static let preferHardwareVideoOnYouTube = "preferHardwareVideoOnYouTube"
     public static let preloadTopSites = "preloadTopSites"

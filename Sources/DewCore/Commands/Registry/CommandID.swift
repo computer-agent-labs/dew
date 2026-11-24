@@ -157,6 +157,9 @@ public extension CommandID {
   // MARK: Split screen / mini-window
   static let toggleLeftPanel: CommandID = "toggleLeftPanel"
   static let toggleRightPanel: CommandID = "toggleRightPanel"
+  /// "Move sidebar to the left / right" (`SidebarPlacement`): each listed only while the sidebar is elsewhere.
+  static let sidebarToLeft: CommandID = "sidebarToLeft"
+  static let sidebarToRight: CommandID = "sidebarToRight"
   static let sendToSideView: CommandID = "sendToSideView"
   static let sendToMainView: CommandID = "sendToMainView"
   static let toggleMainPagePopOut: CommandID = "toggleMainPagePopOut"

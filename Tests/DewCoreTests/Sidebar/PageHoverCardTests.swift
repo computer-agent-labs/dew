@@ -71,6 +71,25 @@ final class PageHoverCardTests: XCTestCase {
     XCTAssertFalse(layout.card.intersects(pill))
   }
 
+  /// A sidebar on the right (`SidebarPlacement.right`): past its left edge, toward the page; with no room there, past the
+  /// window's right edge.
+  func testWithTheSidebarOnTheRightItGoesPastItsLeftEdge() throws {
+    let sidebar = CGRect(x: window.maxX - 252, y: 104, width: 240, height: 700)
+    let pill = CGRect(x: sidebar.minX + 6, y: 700, width: 228, height: 36)
+    let layout = try XCTUnwrap(PageHoverCardLayout.place(size: size, pill: pill, sidebar: sidebar, window: window, screen: screen,
+                                                         mirrored: true))
+    XCTAssertTrue(layout.trailing, "toward the page")
+    XCTAssertEqual(layout.card.maxX, sidebar.minX - PageHoverCardMetrics.gap)
+    XCTAssertFalse(layout.card.intersects(pill))
+
+    let leftEdge = CGRect(x: 2, y: 100, width: 420, height: 760)
+    let narrow = CGRect(x: leftEdge.maxX - 252, y: 104, width: 240, height: 700)
+    let other = try XCTUnwrap(PageHoverCardLayout.place(size: size, pill: CGRect(x: narrow.minX + 6, y: 700, width: 228, height: 36),
+                                                        sidebar: narrow, window: leftEdge, screen: screen, mirrored: true))
+    XCTAssertFalse(other.trailing)
+    XCTAssertEqual(other.card.minX, leftEdge.maxX + PageHoverCardMetrics.gap, "past the window's right edge")
+  }
+
   func testWithNoRoomOnEitherSideThereIsNoCard() {
     let screen = CGRect(x: 0, y: 0, width: 400, height: 875)
     let window = CGRect(x: 0, y: 0, width: 400, height: 800)

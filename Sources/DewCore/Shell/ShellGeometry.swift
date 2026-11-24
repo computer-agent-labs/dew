@@ -43,14 +43,18 @@ public struct ShellGeometry: Equatable, Sendable {
     public var topBarShift: CGFloat
     /// The window's own corner radius (16 pt on macOS 26+, 10 pt before); the cards are concentric with it.
     public var windowCornerRadius: CGFloat
+    /// The sidebar is on the window's right edge (`SidebarPlacement.right`): everything about it mirrored, the split
+    /// screen's side card between the main card and it.
+    public var sidebarOnRight: Bool
 
     public init(windowSize: CGSize, sidebarWidth: CGFloat, sidebarDocked: Bool, sidebarVisible: Bool, topBarDocked: Bool = true,
                 topBarVisible: Bool = true, rightPanelWidth: CGFloat = 0, rightPanelOverlay: Bool = false, edgeToEdge: Bool = false,
-                topBarShift: CGFloat = 0, windowCornerRadius: CGFloat = ShellGeometry.defaultWindowCornerRadius) {
+                topBarShift: CGFloat = 0, windowCornerRadius: CGFloat = ShellGeometry.defaultWindowCornerRadius,
+                sidebarOnRight: Bool = false) {
       self.windowSize = windowSize; self.sidebarWidth = sidebarWidth; self.sidebarDocked = sidebarDocked
       self.sidebarVisible = sidebarVisible; self.topBarDocked = topBarDocked; self.topBarVisible = topBarVisible
       self.rightPanelWidth = rightPanelWidth; self.rightPanelOverlay = rightPanelOverlay; self.edgeToEdge = edgeToEdge
-      self.topBarShift = topBarShift; self.windowCornerRadius = windowCornerRadius
+      self.topBarShift = topBarShift; self.windowCornerRadius = windowCornerRadius; self.sidebarOnRight = sidebarOnRight
     }
   }
 
@@ -90,6 +94,19 @@ public struct ShellGeometry: Equatable, Sendable {
     floatingSidebarInset + sidebarWidth
   }
 
+  /// `x` (window coordinates, from the left) as the distance in from the sidebar's own edge of the window: itself for a
+  /// sidebar on the left, from the right edge for one on the right. The edge reveal, the floating panel's reach and the
+  /// list's column test it as they always did on the left.
+  public static func inFromSidebarEdge(_ x: CGFloat, windowWidth: CGFloat, sidebarOnRight: Bool) -> CGFloat {
+    sidebarOnRight ? windowWidth - x : x
+  }
+
+  /// Whether `x` is over the floating panel of a sidebar `sidebarWidth` wide, or the gap between it and its edge of the
+  /// window (tooltips under it, the list's column).
+  public static func isOverFloatingSidebar(_ x: CGFloat, windowWidth: CGFloat, sidebarWidth: CGFloat, sidebarOnRight: Bool) -> Bool {
+    inFromSidebarEdge(x, windowWidth: windowWidth, sidebarOnRight: sidebarOnRight) <= floatingSidebarPanelMaxX(sidebarWidth: sidebarWidth)
+  }
+
   /// The page's own radius inside a card, which sits 1 pt inside the card's outline (`PaneCard`). Also used for the
   /// video Picture-in-Picture window, so it looks like the page it came from.
   public static let cardOutlineInset: CGFloat = 1
@@ -115,6 +132,15 @@ public struct ShellGeometry: Equatable, Sendable {
   public var topBar: CGRect
   /// Width of the top bar's left segment (sidebar width when the docked sidebar is visible, else its intrinsic width).
   public var topBarLeftSegmentWidth: CGFloat?
+  /// A sidebar on the right, docked and shown: the width of its buttons' segment heading its column at the strip's right
+  /// end (its width). Nil otherwise: on the left, or a right sidebar hidden or floating, whose buttons end the right-hand
+  /// cluster on the rightmost card's band.
+  public var topBarSidebarSegmentWidth: CGFloat?
+  /// A sidebar on the right, docked and shown: its buttons' segment heads its column (with the top bar or without it).
+  public var showsTopBarSidebarSegment: Bool
+  /// Where the cards end on the right: the window's width, or the left edge of a docked right sidebar's column plus the
+  /// margin it keeps inside it (`SideCardHost` slides the side card out under it there).
+  public var cardsMaxX: CGFloat
   /// The left segment (stoplights, sidebar toggle, clean-up, Command Line, Lazy Search) shows: with the top bar, and over a visible
   /// docked sidebar while the top bar is hidden (it heads the sidebar column). The floating sidebar's panel has its own.
   public var showsTopBarLeftSegment: Bool
@@ -161,10 +187,15 @@ public struct ShellGeometry: Equatable, Sendable {
     let holeTop: CGFloat = input.topBarDocked ? contentTop : (input.topBarVisible ? barH + input.topBarShift : m)
     topBar = CGRect(x: 0, y: input.topBarShift, width: w, height: barH)
     let dockedSidebarShown = input.sidebarDocked && input.sidebarVisible
-    topBarLeftSegmentWidth = dockedSidebarShown ? input.sidebarWidth : nil
+    let onRight = input.sidebarOnRight
+    // On the right the strip's left segment is the stoplights alone, on the main card's band; the sidebar's own buttons
+    // head its column at the strip's other end (`topBarSidebarSegmentWidth`).
+    topBarLeftSegmentWidth = dockedSidebarShown && !onRight ? input.sidebarWidth : nil
+    topBarSidebarSegmentWidth = dockedSidebarShown && onRight ? input.sidebarWidth : nil
     let topBarShown = input.topBarDocked || input.topBarVisible
     showsTopBarMainSegment = topBarShown
-    showsTopBarLeftSegment = topBarShown || dockedSidebarShown
+    showsTopBarLeftSegment = topBarShown || (dockedSidebarShown && !onRight)
+    showsTopBarSidebarSegment = onRight && dockedSidebarShown
     topBarOverlaysPage = !input.topBarDocked && input.topBarVisible
 
     // A docked top bar takes everything under it down with it below a full-screen menu bar, at the same size: the bottom
@@ -173,17 +204,24 @@ public struct ShellGeometry: Equatable, Sendable {
     let windowBottom = h + (input.topBarDocked ? input.topBarShift : 0)
     let sidebarW = input.sidebarWidth
     let sidebarTop = topBar.maxY
-    dockedSidebarColumn = CGRect(x: 0, y: sidebarTop, width: sidebarW, height: max(0, windowBottom - sidebarTop))
+    // On the right, each rect is the left one's mirror image across the window.
+    let dockedX: CGFloat = onRight ? w - sidebarW : 0
+    dockedSidebarColumn = CGRect(x: dockedX, y: sidebarTop, width: sidebarW, height: max(0, windowBottom - sidebarTop))
     // Below a full-screen menu bar's shift like the strip; its header row stays in line with the top bar's.
     let inset = Self.floatingSidebarInset
-    floatingSidebarPanel = CGRect(x: inset, y: topBar.minY + inset, width: Self.floatingSidebarPanelMaxX(sidebarWidth: sidebarW) - inset,
+    let panelX: CGFloat = onRight ? w - Self.floatingSidebarPanelMaxX(sidebarWidth: sidebarW) : inset
+    floatingSidebarPanel = CGRect(x: panelX, y: topBar.minY + inset, width: Self.floatingSidebarPanelMaxX(sidebarWidth: sidebarW) - inset,
                                   height: max(0, windowBottom - topBar.minY - 2 * inset))
-    floatingSidebarColumn = CGRect(x: inset, y: sidebarTop, width: sidebarW, height: max(0, floatingSidebarPanel.maxY - sidebarTop))
+    floatingSidebarColumn = CGRect(x: panelX, y: sidebarTop, width: sidebarW, height: max(0, floatingSidebarPanel.maxY - sidebarTop))
     sidebarPanel = input.sidebarDocked ? nil : floatingSidebarPanel
     sidebar = input.sidebarDocked ? dockedSidebarColumn : floatingSidebarColumn
 
-    // Only a docked sidebar moves the page card; the floating one's panel lies over it.
-    let holeLeft: CGFloat = dockedSidebarShown ? sidebarW : m
+    // Only a docked sidebar moves the page cards; the floating one's panel lies over them. `right` is where the window's
+    // right edge is for the cards: the window's, or the docked right sidebar's left edge (its column keeps the gap to
+    // the card inside it, as the left one does).
+    let holeLeft: CGFloat = dockedSidebarShown && !onRight ? sidebarW : m
+    let right: CGFloat = dockedSidebarShown && onRight ? w - sidebarW + m : w
+    cardsMaxX = right
     let bottom = windowBottom - m
 
     // The cards start at the top margin under a shown top bar; the band fills the strip's height below that margin.
@@ -192,15 +230,15 @@ public struct ShellGeometry: Equatable, Sendable {
 
     // Never past the main card's left edge (plus the handle's gutter): the side card can't cover the docked sidebar, even
     // for a width that doesn't fit the window (`RightPanelState.fitToWindow()` keeps it to the window's share).
-    let rightW = min(input.rightPanelWidth, max(0, w - holeLeft - Self.handleColumn))
+    let rightW = min(input.rightPanelWidth, max(0, right - holeLeft - Self.handleColumn))
     let splitShrinksMain = rightW > 0 && !input.rightPanelOverlay
-    let mainRight = splitShrinksMain ? w - rightW - Self.handleColumn : w - m
+    let mainRight = splitShrinksMain ? right - rightW - Self.handleColumn : right - m
     mainContent = CGRect(x: holeLeft, y: contentTop, width: max(0, mainRight - holeLeft), height: max(0, bottom - contentTop))
     mainHole = CGRect(x: holeLeft, y: holeTop, width: max(0, mainRight - holeLeft), height: max(0, bottom - holeTop))
     mainCard = CGRect(x: holeLeft, y: cardTop, width: mainHole.width, height: max(0, bottom - cardTop))
 
     if rightW > 0 {
-      let side = CGRect(x: w - rightW, y: holeTop, width: max(0, rightW - m), height: max(0, bottom - holeTop))
+      let side = CGRect(x: right - rightW, y: holeTop, width: max(0, rightW - m), height: max(0, bottom - holeTop))
       sideHole = side
       sideContent = CGRect(x: side.minX, y: contentTop, width: side.width, height: max(0, bottom - contentTop))
       sideCard = CGRect(x: side.minX, y: cardTop, width: side.width, height: max(0, bottom - cardTop))
@@ -210,7 +248,7 @@ public struct ShellGeometry: Equatable, Sendable {
       sideCard = nil
     }
 
-    let gutterX = splitShrinksMain ? mainRight : w - m
+    let gutterX = splitShrinksMain ? mainRight : right - m
     let handleX = gutterX + 2
     let midY = mainHole.midY
     handle = CGRect(x: handleX, y: midY - 20, width: 4, height: 40)
@@ -276,7 +314,8 @@ extension ShellGeometry.Input {
               rightPanelOverlay: rightPanelOverlay,
               edgeToEdge: edgeToEdge,
               topBarShift: layout.shiftTopBarAmount(hasNotch: hasNotch),
-              windowCornerRadius: layout.windowCornerRadius)
+              windowCornerRadius: layout.windowCornerRadius,
+              sidebarOnRight: layout.sidebarOnRight)
   }
 }
 

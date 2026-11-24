@@ -273,6 +273,8 @@ public protocol CommandContext: AnyObject {
   func developerSpeed(_ control: DeveloperSpeed.Control) -> DeveloperSpeed
   func setDeveloperSpeed(_ control: DeveloperSpeed.Control, _ speed: DeveloperSpeed)
   var notificationSetting: WebNotificationSetting { get set }
+  /// Where the sidebar sits in every window (`SidebarPlacement`; app-wide, this Mac's only).
+  var sidebarPlacement: SidebarPlacement { get set }
   /// Settings › Advanced "High refresh rate" (`HighRefreshRate`).
   var highRefreshRate: HighRefreshRate { get }
   /// Changes "High refresh rate". True when pages follow it now; false when it takes a restart (an engine without

@@ -111,6 +111,12 @@ public enum DewSettings {
                }),
     .bool("animations", section: "General", title: "Allow animations", .enableAnimations),
     .bool("always-show-top-bar", section: "General", title: "Always show top bar", .enableAutoHideTopbar, inverted: true),
+    // App-wide and this Mac's only: not synced (`syncs`), each window keeping its own width and shown or hidden.
+    DewSetting("sidebar-position", section: "General", title: "Sidebar position",
+               kind: .choice(SidebarPlacement.allCases.map(\.rawValue)),
+               keywords: "sidebar side bar left right move page list tabs vertical position layout",
+               get: { $0.context.sidebarPlacement.rawValue },
+               set: { env, value in env.context.sidebarPlacement = SidebarPlacement(rawValue: value) ?? .left }),
     .bool("url-in-title-bar", section: "General", title: "Show the URL in the title bar", .showUrlInTitleBar),
     .bool("reduce-hints", section: "General", title: "Reduce informational hints", .reduceHints),
     .bool("tips", section: "General", title: "Tips", .enableNudges),
@@ -266,7 +272,7 @@ public enum DewSettings {
   /// The one AI setting a card may change is Tidy's instructions: it sends nothing new anywhere and
   /// only shapes how Tidy sorts, within Tidy's own rules.
   public static let helpCardKeys: Set<String> = [
-    "theme", "animations", "always-show-top-bar", "url-in-title-bar", "reduce-hints", "tips", "glass-background",
+    "theme", "animations", "always-show-top-bar", "sidebar-position", "url-in-title-bar", "reduce-hints", "tips", "glass-background",
     "locked-pages-first", "downloads-folder",
     "preview-links", "peek-applet-links", "peek-locked-page-links", "link-preview",
     "search-engine", "translation-language",

@@ -79,6 +79,9 @@ struct SideCardHost: NSViewRepresentable {
   /// From the main card's fill's right edge to the side card's left edge: the handle's gutter and the card's outline inset.
   let edgeGap: CGFloat
   let windowSize: CGSize
+  /// Where the cards end on the right (`ShellGeometry.cardsMaxX`): the window's width, or a docked right sidebar's
+  /// edge, past which the card slides out of sight under the sidebar instead of across it.
+  var cardsMaxX: CGFloat?
   let app: AppState
   let motion: SideCardMotion
   let keptSide: KeptSidePanel
@@ -88,14 +91,16 @@ struct SideCardHost: NSViewRepresentable {
     let view = SideCardHostView(motion: motion, given: given, root: root(given))
     view.app = app
     motion.hostView = view
-    view.update(shown: shown, transaction: context.transaction, windowWidth: windowSize.width, restCard: place?.card, edgeGap: edgeGap,
+    view.clip(toWidth: slideWidth)
+    view.update(shown: shown, transaction: context.transaction, windowWidth: slideWidth, restCard: place?.card, edgeGap: edgeGap,
                 initial: true)
     return view
   }
 
   func updateNSView(_ view: SideCardHostView, context: Context) {
     let wasAway = view.phase == .hidden
-    view.update(shown: shown, transaction: context.transaction, windowWidth: windowSize.width, restCard: place?.card, edgeGap: edgeGap)
+    view.clip(toWidth: slideWidth)
+    view.update(shown: shown, transaction: context.transaction, windowWidth: slideWidth, restCard: place?.card, edgeGap: edgeGap)
     // The hosted card watches the app's state itself: its root is given again, once per update, only for where it rests
     // (`SideCardPlace`, which follows the window's size: a live resize's step gives it again) and the environment values
     // it draws with. Handed over through an observable written in the root's transaction instead, the hosted card was
@@ -132,6 +137,9 @@ struct SideCardHost: NSViewRepresentable {
   }
 
   func sizeThatFits(_ proposal: ProposedViewSize, nsView: SideCardHostView, context: Context) -> CGSize? { windowSize }
+
+  /// How far right the card can be seen: it slides from (and to) just past there.
+  private var slideWidth: CGFloat { min(cardsMaxX ?? windowSize.width, windowSize.width) }
 
   /// What the hosted root was last given (`updateNSView`): where the card rests and the environment values it draws with.
   struct Given: Equatable {
@@ -371,10 +379,15 @@ private struct SideCardHostContent: View {
   private var shows: Bool { motion.present || keptSide.kept && SidePaneCard.keepsClosed(app) }
 }
 
-/// The side card's host view: a layer the render server slides (`sublayerTransform`'s x translation) while the card's
-/// own frames stay where it rests.
+/// The side card's host view: a layer the render server slides (`sublayerTransform`'s x translation, on `clipView`)
+/// while the card's own frames stay where it rests. `clipView` cuts it off at a docked right sidebar's edge, so it slides
+/// out under the sidebar, not across it.
 final class SideCardHostView: NSView {
   let hosting: NSHostingView<SideCardHostRoot>
+  /// Holds the card and its shadow, as wide as the card can be seen (`clip(toWidth:)`); the slide translates its
+  /// sublayers.
+  private let clipView = NSView()
+  private var clipWidth: CGFloat = .infinity
   /// What its root was last given (`SideCardHost.Given`): what `updateNSView` compares with.
   var given: SideCardHost.Given
   /// The card's levitation shadow, under it: shown only while it rests (faded in as it lands).
@@ -392,13 +405,14 @@ final class SideCardHostView: NSView {
     hosting = NSHostingView(rootView: root)
     super.init(frame: .zero)
     wantsLayer = true
+    clipView.wantsLayer = true
+    clipView.layer?.masksToBounds = true
     hosting.sizingOptions = []
     hosting.safeAreaRegions = []
-    hosting.autoresizingMask = [.width, .height]
-    shadowView.autoresizingMask = [.width, .height]
     shadowView.alphaValue = 0
-    addSubview(shadowView)
-    addSubview(hosting)
+    addSubview(clipView)
+    clipView.addSubview(shadowView)
+    clipView.addSubview(hosting)
   }
 
   @available(*, unavailable)
@@ -408,8 +422,17 @@ final class SideCardHostView: NSView {
 
   override func layout() {
     super.layout()
-    hosting.frame = bounds
-    shadowView.frame = bounds
+    clipView.frame = CGRect(x: 0, y: 0, width: min(clipWidth, bounds.width), height: bounds.height)
+    // The whole window's size, whatever the clip: the card is laid out in window coordinates.
+    hosting.frame = CGRect(origin: .zero, size: bounds.size)
+    shadowView.frame = CGRect(origin: .zero, size: bounds.size)
+  }
+
+  /// Cuts the card off at `width` (a docked right sidebar's edge; the window's width: not at all).
+  func clip(toWidth width: CGFloat) {
+    guard width != clipWidth else { return }
+    clipWidth = width
+    needsLayout = true
   }
 
   /// Out of the window: a slide under way ends where it was going (its timeout can't, holding this view weakly).
@@ -433,7 +456,7 @@ final class SideCardHostView: NSView {
 
   /// The card's translation now, as Core Animation shows it (0 at rest; the distance past the window's edge hidden).
   var shownTranslation: CGFloat {
-    let layer = layer?.presentation() ?? layer
+    let layer = clipView.layer?.presentation() ?? clipView.layer
     return (layer?.value(forKeyPath: Self.keyPath) as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
   }
 
@@ -459,7 +482,7 @@ final class SideCardHostView: NSView {
     self.restCard = restCard
     self.edgeGap = edgeGap
     self.windowWidth = windowWidth
-    guard let layer else { return }
+    guard let layer = clipView.layer else { return }
     let showing = motion.phase == .entering || motion.phase == .shown
     guard initial || shown != showing else {
       // Past the edge (hidden, a window or panel resized): keep it just past it.
@@ -488,7 +511,7 @@ final class SideCardHostView: NSView {
   /// The main card's right edge moved: while sliding, the card's left edge goes to it plus the gutter.
   func follow(mainEdge: CGFloat) {
     let phase = motion.phase
-    guard phase == .entering || phase == .leaving, let restCard, let layer else { return }
+    guard phase == .entering || phase == .leaving, let restCard, let layer = clipView.layer else { return }
     let x = min(max(mainEdge + edgeGap - restCard.minX, 0), away)
     if phase == .entering, x < 0.5 { return finish(shown: true) }
     if phase == .leaving, x > away - 0.5 { return finish(shown: false) }
@@ -497,7 +520,7 @@ final class SideCardHostView: NSView {
   }
 
   private func finish(shown: Bool) {
-    guard let layer else { return }
+    guard let layer = clipView.layer else { return }
     let landing = shown && motion.phase == .entering
     setTranslation(layer, shown ? 0 : away)
     motion.phase = shown ? .shown : .hidden

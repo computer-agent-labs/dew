@@ -263,6 +263,7 @@ final class AppState {
     Palette.writesEqualUpdates = Self.paletteWritesAlways
     palette = Palette(setting: preferences.colorScheme, systemIsDark: NSApp.effectiveAppearance.isDark)
     layout = LayoutState(store: layoutStore, autoHideTopBar: preferences.enableAutoHideTopBar)
+    layout.sidebarOnRight = preferences.sidebarPlacement.isRight
     focus = AppFocusState(layout: layout, scheduler: services.scheduler)
     let rightPanel = RightPanelState(store: layoutStore, scheduler: services.scheduler)
     // The open's width step right after the commit that carries its first step, not 10 ms later on a timer (`RightPanelOpen`).

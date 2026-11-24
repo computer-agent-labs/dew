@@ -34,6 +34,11 @@ struct TopBarLayout: Equatable {
   var dockedColumnMaxX: CGFloat
   var edgeToEdge: Bool
   var margin: CGFloat
+  /// The sidebar on the window's right (`ShellGeometry.Input.sidebarOnRight`), and its docked column's segment
+  /// (`topBarSidebarSegmentWidth`).
+  var sidebarOnRight: Bool
+  var sidebarSegmentWidth: CGFloat?
+  var showsSidebarSegment: Bool
 
   init(geometry: ShellGeometry) {
     leftSegmentWidth = geometry.topBarLeftSegmentWidth
@@ -42,13 +47,18 @@ struct TopBarLayout: Equatable {
     sidebarPanelShown = geometry.sidebarPanelShown
     rowTop = TopBarView.rowTop(geometry)
     if geometry.sideCard != nil, !geometry.input.rightPanelOverlay {
-      sideRowWidth = max(0, geometry.input.windowSize.width - geometry.mainCard.maxX)
+      // To the docked right sidebar's column, which has its own segment, else to the window's edge.
+      let end = geometry.topBarSidebarSegmentWidth != nil ? geometry.cardsMaxX - geometry.margin : geometry.input.windowSize.width
+      sideRowWidth = max(0, end - geometry.mainCard.maxX)
     } else {
       sideRowWidth = nil
     }
     dockedColumnMaxX = geometry.dockedSidebarColumn.maxX
     edgeToEdge = geometry.input.edgeToEdge
     margin = geometry.margin
+    sidebarOnRight = geometry.input.sidebarOnRight
+    sidebarSegmentWidth = geometry.topBarSidebarSegmentWidth
+    showsSidebarSegment = geometry.showsTopBarSidebarSegment
   }
 }
 
@@ -75,13 +85,15 @@ struct TopBarView: View {
     // update's that showed it (a removed view keeps getting its parents' environment while it leaves).
     let ways = segmentWays.update(now: leftSegmentWay(docked: sidebarVisible), shown: layout.showsLeftSegment)
     let rowTop = layout.rowTop
+    let onRight = layout.sidebarOnRight
     HStack(spacing: 0) {
-      if layout.showsLeftSegment {
+      // With the sidebar on the right it's the stoplights alone (none in full screen).
+      if layout.showsLeftSegment, !(onRight && app.isFullScreen) {
         // Over a docked sidebar it heads the column, on the frame; without one it sits on the main card's band. Under the
         // floating panel, which has its own, it keeps only its width (so the URL row stays put): its controls would show
         // through the panel's glass, and be found twice.
-        let covered = layout.sidebarPanelShown
-        TopBarLeftSegment(width: layout.leftSegmentWidth, rowTop: rowTop, editable: !covered)
+        let covered = layout.sidebarPanelShown && !onRight
+        TopBarLeftSegment(width: layout.leftSegmentWidth, rowTop: rowTop, editable: !covered, parts: onRight ? .stoplights : .all)
           .modifier(TopBarLeftBandModifier(onMainBand: !sidebarVisible))
           .opacity(covered ? 0 : 1)
           .allowsHitTesting(!covered)
@@ -96,10 +108,17 @@ struct TopBarView: View {
       if layout.showsMainSegment {
         // Isolated in `TopBarMainSegments` so tab switches, Magic band recolours, and Peek open/close do not
         // re-evaluate `TopBarView` or a docked `TopBarLeftSegment` (stoplights, sidebar buttons, window chrome).
-        TopBarMainSegments(sidebarVisible: sidebarVisible, rowTop: rowTop, sideRowWidth: layout.sideRowWidth)
+        TopBarMainSegments(sidebarVisible: sidebarVisible, rowTop: rowTop, sideRowWidth: layout.sideRowWidth, onRight: layout.sidebarOnRight,
+                           rightColumnDocked: layout.sidebarSegmentWidth != nil, sidebarPanelShown: layout.sidebarPanelShown)
           // On the row as a whole, the view this `if` adds and removes: on its children the layout came and went with the
           // default fade instead, the page running over fading icons (370d6f36e).
           .transition(TopBarWipe.transition(fullScreen: app.isFullScreen, edgeToEdge: layout.edgeToEdge))
+      }
+      // A sidebar on the right, docked and shown: its buttons (the toggle on the outer edge) head its column on the frame.
+      if layout.showsSidebarSegment, let width = layout.sidebarSegmentWidth {
+        if !layout.showsMainSegment { Spacer(minLength: 0) }
+        TopBarLeftSegment(width: width, rowTop: rowTop, parts: .sidebarButtons(outset: 0))
+          .transition(.opacity)
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -171,6 +190,11 @@ private struct TopBarMainSegments: View {
   let sidebarVisible: Bool
   let rowTop: CGFloat
   let sideRowWidth: CGFloat?
+  /// The sidebar on the right: with a docked column (`rightColumnDocked`) the cluster ends the card's inset before its
+  /// segment; otherwise the sidebar's buttons end the cluster (under its floating panel, only their room).
+  var onRight = false
+  var rightColumnDocked = false
+  var sidebarPanelShown = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
@@ -223,11 +247,22 @@ private struct TopBarMainSegments: View {
         }
         TopBarRightButtons()
           .layoutPriority(1)
+        // A right sidebar not docked and shown: its buttons end the cluster (under its floating panel, only their room).
+        if onRight, !rightColumnDocked {
+          let covered = sidebarPanelShown
+          TopBarLeftSegment(width: nil, rowTop: 0, editable: !covered, parts: .inlineSidebarButtons)
+            .padding(.leading, 10 - TopBarView.buttonsSpacing)
+            .opacity(covered ? 0 : 1)
+            .allowsHitTesting(!covered)
+            .accessibilityHidden(covered)
+            .layoutPriority(1)
+        }
       }
       .frame(height: Metrics.topBarRowHeight)
       .toolbarBand(sideWidth == nil ? mainTint : PaneToolbarTint.side(app, palette: palette))
       .padding(.leading, sideWidth == nil ? 0 : ShellGeometry.handleColumn + TopBarView.cardInset)
-      .padding(.trailing, 15)
+      // Before a right sidebar's docked column (which heads with its own buttons): the card's inset.
+      .padding(.trailing, onRight && rightColumnDocked ? TopBarView.cardInset : 15)
       .padding(.top, rowTop)
       .padding(.bottom, Metrics.topBarHeight - rowTop - Metrics.topBarRowHeight)
       .frame(width: sideWidth)
@@ -268,6 +303,29 @@ struct TopBarLeftSegment: View {
   /// Customizable ("Your buttons"): not the strip's segment while the floating panel covers it (the panel's is), nor the
   /// panel's while it's hidden (still mounted off screen): the two would register the same drop area.
   var editable = true
+  /// What it holds: everything (the sidebar on the left), or, with the sidebar on the right, the stoplights alone at the
+  /// strip's left end and the sidebar's buttons at its right end (`TopBarView`, the floating panel's header).
+  var parts: Parts = .all
+
+  enum Parts: Equatable {
+    case all
+    case stoplights
+    /// Mirrored: the sidebar's row, then its toggle on the outer edge. `outset`: from the segment's right edge to the
+    /// window's (the floating panel's inset), so the toggle sits where the strip's does.
+    case sidebarButtons(outset: CGFloat)
+    /// Mirrored, as buttons only (no band, padding or window chrome of its own): the end of the right-hand cluster while
+    /// a right sidebar isn't docked and shown.
+    case inlineSidebarButtons
+
+    var hasStoplights: Bool { !isMirrored }
+    var hasButtons: Bool { self != .stoplights }
+    var isMirrored: Bool {
+      switch self {
+      case .sidebarButtons, .inlineSidebarButtons: return true
+      case .all, .stoplights: return false
+      }
+    }
+  }
   /// The stoplights' distance from the window's left edge over a docked sidebar, on the frame.
   static let stoplightsInset: CGFloat = 15
   /// Their distance on the main card's band (the sidebar hidden) and on the floating panel over it: the space the
@@ -290,16 +348,31 @@ struct TopBarLeftSegment: View {
     return (onFrame || app.isFullScreen ? Self.stoplightsInset : Self.cardStoplightsInset) - minX
   }
 
+  /// Mirrored (the sidebar's buttons on the right): the toggle 15 pt in from the window's right edge, where the
+  /// right-hand cluster's last button ends, over the docked column, on a card's band or on the floating panel.
+  private var mirroredTrailing: CGFloat {
+    guard case .sidebarButtons(let outset) = parts else { return Metrics.appMargin }
+    return Self.stoplightsInset - outset
+  }
+
   var body: some View {
+    if parts == .inlineSidebarButtons {
+      buttons
+    } else {
+      segment
+    }
+  }
+
+  private var segment: some View {
     AtLeastWidthLayout(width: width) {
       HStack(spacing: 10) {
-        if !app.isFullScreen {
+        if parts.hasStoplights, !app.isFullScreen {
           TrafficLightsView().padding(.trailing, 5)
         }
-        buttons
+        if parts.hasButtons { buttons }
       }
-      .padding(.leading, leading)
-      .padding(.trailing, Metrics.appMargin)
+      .padding(.leading, parts.isMirrored ? Metrics.appMargin : leading)
+      .padding(.trailing, parts.isMirrored ? mirroredTrailing : Metrics.appMargin)
       .padding(.top, rowTop)
       .padding(.bottom, height - rowTop - Metrics.topBarRowHeight)
     }
@@ -312,7 +385,8 @@ struct TopBarLeftSegment: View {
     .background(TopBarWindowChrome(onHover: { _ in }, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar, setAlwaysShowTopBar: { on in
       app.preferences.enableAutoHideTopBar = !on
       app.layout.autoHideTopBar = !on
-    }, identifier: "topbar.dragStrip.left", customizeButtons: { [app] in app.customizeButtons() }))
+    }, identifier: parts.isMirrored ? "topbar.dragStrip.sidebar" : "topbar.dragStrip.left",
+       customizeButtons: { [app] in app.customizeButtons() }))
   }
 
   /// The buttons after the stoplights: the sidebar toggle, then the row's at the segment's end over a sidebar (on the
@@ -321,47 +395,57 @@ struct TopBarLeftSegment: View {
   private var buttons: some View {
     let editing = isEditing
     let items = BarButtons.shown(.sidebar, app: app)
+    let mirrored = parts.isMirrored
     HStack(spacing: 10) {
-      Button {
-        let wasShowing = app.layout.showLeftPanel
-        withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
-        if wasShowing && !app.layout.showLeftPanel && !app.focus.focusMode {
-          app.actions.hints.signal(.sidebarHidden)
-        }
-      } label: {
-        Image(systemName: "sidebar.left")
-      }
-      .buttonStyle(TopBarButtonStyle())
-      .dewToolTip([DewToolTip(sidebarToggleTitle, shortcut: app.keycaps(.toggleLeftPanel))])
-      .accessibilityIdentifier("topbar.sidebarToggle")
-      .uiAnchor("topbar.sidebarToggle")
-      // (The tour asks for a closed sidebar back here: `TourScript.openSidebar`.)
-      .hintAnchor(.sidebarToggle)
+      if !mirrored { toggle }
       // Left out when empty: it would still take the spacing before it.
       if !items.isEmpty || editing {
         // The spacer and the row as one: one gap after the toggle, not one either side of a spacer with nothing to
-        // take (the narrowest sidebar's row is Ask Dew and Lazy Search, whole, in what's left).
+        // take (the narrowest sidebar's row is Ask Dew and Lazy Search, whole, in what's left). Mirrored (the sidebar
+        // on the right), the spacer follows the row, the toggle last.
         HStack(spacing: 0) {
-          if sidebarVisible { Spacer(minLength: 0) }
+          if sidebarVisible, !mirrored { Spacer(minLength: 0) }
           // On the main card's band (the sidebar hidden) it folds as it would over the sidebar shown: it never takes the
           // page's row's room. Only as wide as its buttons there: a `.frame(maxWidth:)` took all of
           // that room, and the page's back button sat where the hidden sidebar would end, alone mid-bar (2026-11-26).
-          AtMostWidthLayout(width: sidebarVisible ? nil : bandRoom) {
+          // At the right-hand cluster's end (a right sidebar not docked) it takes only its buttons' room, next to them.
+          AtMostWidthLayout(width: sidebarVisible || parts == .inlineSidebarButtons ? nil : bandRoom) {
             row(items, editing: editing)
           }
           // Offered all the room after the toggle (the spacer takes what's left), so it folds only when short of it.
           .layoutPriority(1)
+          if sidebarVisible, mirrored { Spacer(minLength: 0) }
         }
         // Over the sidebar the spacer is in here: as the toggle's, so the toggle keeps its whole width before the spacer
         // takes any. On the band (no spacer) the row goes before the toggle, as it did.
         .layoutPriority(sidebarVisible ? 0 : 1)
       }
+      if mirrored { toggle }
     }
     // The whole row takes drops while customizing (left of the first: before it).
     .background {
       if editing { ButtonEditingProbe { app.buttonEditing.setBarProbe($0, present: $1, for: .sidebar) } }
     }
     .e2eFrame("topbar.sidebarRow")
+  }
+
+  /// The sidebar's toggle (`sidebar.left`, or `sidebar.right` with the sidebar on the right).
+  private var toggle: some View {
+    Button {
+      let wasShowing = app.layout.showLeftPanel
+      withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
+      if wasShowing && !app.layout.showLeftPanel && !app.focus.focusMode {
+        app.actions.hints.signal(.sidebarHidden)
+      }
+    } label: {
+      Image(systemName: parts.isMirrored ? "sidebar.right" : "sidebar.left")
+    }
+    .buttonStyle(TopBarButtonStyle())
+    .dewToolTip([DewToolTip(sidebarToggleTitle, shortcut: app.keycaps(.toggleLeftPanel))])
+    .accessibilityIdentifier("topbar.sidebarToggle")
+    .uiAnchor("topbar.sidebarToggle")
+    // (The tour asks for a closed sidebar back here: `TourScript.openSidebar`.)
+    .hintAnchor(.sidebarToggle)
   }
 
   /// The row's buttons as wide as the room lets them be: the first variant that fits (`ButtonFold`), its "…" listing the
@@ -428,8 +512,9 @@ struct TopBarLeftSegment: View {
 
   private var sidebarToggleTitle: String {
     let layout = app.layout
-    if layout.showLeftPanel { return !app.focus.focusMode && layout.leftPanelFloatingEnabled ? "Lock left panel" : "Hide left panel" }
-    return "Show left panel"
+    let name = layout.sidebarOnRight ? "sidebar" : "left panel"
+    if layout.showLeftPanel { return !app.focus.focusMode && layout.leftPanelFloatingEnabled ? "Lock \(name)" : "Hide \(name)" }
+    return "Show \(name)"
   }
 }
 

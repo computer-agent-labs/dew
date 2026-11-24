@@ -503,6 +503,19 @@ extension Commands {
         }
       },
 
+      // Settings › General "Sidebar position" from the command bar (every window's).
+      CommandDefinition(.sidebarToLeft, persistedID: false, row: { env in
+        guard env.context.sidebarPlacement != .left else { return nil }
+        return CommandRow(title: "Move sidebar to the left", icon: .symbol("sidebar.left"), category: .splitScreen,
+                          keywords: "sidebar position side left panel layout")
+      }) { inv in inv.context.sidebarPlacement = .left },
+
+      CommandDefinition(.sidebarToRight, persistedID: false, row: { env in
+        guard env.context.sidebarPlacement != .right else { return nil }
+        return CommandRow(title: "Move sidebar to the right", icon: .symbol("sidebar.right"), category: .splitScreen,
+                          keywords: "sidebar position side right panel layout")
+      }) { inv in inv.context.sidebarPlacement = .right },
+
       CommandDefinition(.sendToSideView, row: { env in
         CommandRow(title: "Send page to side", icon: .symbol("rectangle.righthalf.inset.fill.arrow.right"), disabled: env.context.primaryTabID == nil,
                    shiftOption: true, category: .splitScreen, keywords: "move tab", priority: .high)

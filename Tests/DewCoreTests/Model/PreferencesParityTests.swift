@@ -77,6 +77,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.allowSignInPrompts, "sites' sign-in prompts (FedCM) are on by default, as in Chrome")
     XCTAssertTrue(prefs.prefer60FPS, "the switch (Always) off; the choice is When plugged in (HighRefreshRateTests)")
     XCTAssertEqual(prefs.notificationSetting, .all)
+    XCTAssertEqual(prefs.sidebarPlacement, .left, "the sidebar where it always was")
     XCTAssertFalse(prefs.glassBackground)
     XCTAssertTrue(prefs.preferHardwareVideoOnYouTube, "on by default")
     XCTAssertTrue(prefs.preloadTopSites, "preload top sites while typing is on by default")
@@ -285,11 +286,14 @@ final class PreferencesParityTests: XCTestCase {
     let prefs = Preferences(defaults: defaults)
     prefs.notificationSetting = .currentWorkspace
     prefs.preferredLanguage = "French"
+    prefs.sidebarPlacement = .right
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.notificationSetting), "currentWorkspace")
     XCTAssertEqual(defaults.string(forKey: Preferences.Keys.preferredLanguage), "French")
+    XCTAssertEqual(defaults.string(forKey: Preferences.Keys.sidebarPlacement), "right")
     let reloaded = Preferences(defaults: defaults)
     XCTAssertEqual(reloaded.notificationSetting, .currentWorkspace)
     XCTAssertEqual(reloaded.preferredLanguage, "French")
+    XCTAssertEqual(reloaded.sidebarPlacement, .right)
   }
 
   func testDownloadsFolderAskMeFirstAndOther() {

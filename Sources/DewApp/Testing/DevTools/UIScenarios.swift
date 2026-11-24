@@ -10,6 +10,8 @@ import DewCore
 /// Launch flags (unknown flags are passed through by `LaunchOptions`):
 /// - `--ui-demo` seeds demo workspaces/tabs when the library is empty.
 /// - `--ui-demo-tabs=N` seeds N extra tabs (perf).
+/// - `--ui-sidebar-placement=right` puts the sidebar there first (Settings › General "Sidebar position"), so every
+///   scenario captures it on that side.
 /// - `--ui-scenario=a,b,…|all` runs scenarios, capturing the main window after each into
 ///   `--ui-snapshot-dir=<dir>` (PNG via in-process `CGWindowListCreateImage`; open popovers into `<name>-popover<i>.png`,
 ///   mini-windows into `<name>-mini<i>.png`),
@@ -144,6 +146,9 @@ enum UIScenarios {
     }
     if flags["ui-demo"] != nil || flags["ui-demo-tabs"] != nil {
       DemoContent.seed(app: app, extraTabs: flags["ui-demo-tabs"].flatMap { $0 }.flatMap(Int.init) ?? 0)
+    }
+    if let placement = flags["ui-sidebar-placement"].flatMap({ $0 }).flatMap(SidebarPlacement.init(rawValue:)) {
+      app.sidebarPlacement = placement
     }
     if let perfOut = flags["ui-perf"].flatMap({ $0 }) {
       Task { @MainActor in

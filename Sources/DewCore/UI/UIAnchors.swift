@@ -79,7 +79,7 @@ public enum UIAnchors {
   public static var registeredCount: Int { views.values.reduce(0) { $0 + $1.filter { $0.view != nil }.count } }
 
   /// Frame of the tagged view in `window` coordinates; nil when it isn't in that window, hidden or zero-sized, or past
-  /// the window's left edge (a hidden sidebar stays mounted there) unless `pastLeftEdge`. Above or below the window
+  /// either side edge of the window (a hidden sidebar stays mounted past its own) unless `pastLeftEdge`. Above or below the window
   /// counts: a control scrolled out of its list is scrolled back into sight from there.
   public static func frame(_ id: String, in window: NSWindow, pastLeftEdge: Bool = false) -> NSRect? {
     tagged(id, in: window, pastLeftEdge: pastLeftEdge)?.frame
@@ -91,7 +91,9 @@ public enum UIAnchors {
     for (view, local) in targets(id, in: window) {
       guard view.window === window, !view.isHiddenOrHasHiddenAncestor else { continue }
       let rect = view.convert(local, to: nil)
-      if rect.width > 0, rect.height > 0, pastLeftEdge || rect.maxX > 0 { return (view, rect) }
+      // On screen: not past the window's left edge, nor its right one (a hidden sidebar on the right waits there).
+      let inside = rect.maxX > 0 && rect.minX < (window.contentView?.bounds.width ?? .infinity)
+      if rect.width > 0, rect.height > 0, pastLeftEdge || inside { return (view, rect) }
     }
     return nil
   }

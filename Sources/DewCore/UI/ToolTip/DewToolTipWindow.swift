@@ -81,8 +81,11 @@ struct DewToolTipAnchor: NSViewRepresentable {
         ?? (parent.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light)
       measure.rootView = AnyView(DewToolTipBody(rows: rows, lines: lines).environment(palette))
       // No room on either side of the control: no tooltip, rather than one over it.
+      let anchorInWindow = anchor.convert(anchor.bounds, to: nil)
+      let mirrored = DewToolTipCenter.shared.mirroredSides(parent, NSPoint(x: anchorInWindow.midX, y: anchorInWindow.midY))
+      let placedSide: DewToolTipSide = !mirrored ? side : side == .trailing ? .leading : side == .leading ? .trailing : side
       guard let layout = DewToolTipLayout.place(body: measure.fittingSize, anchor: anchorOnScreen,
-                                                lane: DewToolTipLaneView.lane(around: anchor), screen: screen, side: side) else {
+                                                lane: DewToolTipLaneView.lane(around: anchor), screen: screen, side: placedSide) else {
         close(animated: false)
         return
       }

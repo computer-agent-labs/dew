@@ -93,6 +93,11 @@ struct GeneralPreferencesView: View {
         if let appIcons { AppIconPickerRow(choices: appIcons).settingsSearchAnchor(title: "App icon") }
         SettingsToggle("Animations", subtitle: "Turn them off to make Dew feel snappier.", isOn: pref(.enableAnimations))
           .uiAnchor("settings.animations")
+        // Every window's, this Mac's only (`SidebarPlacement`).
+        SettingsPicker("Sidebar position", subtitle: "Which side of the window the sidebar sits on.",
+                       selection: Binding(get: { _ = revision; return ctx.sidebarPlacement }, set: { ctx.sidebarPlacement = $0; revision += 1 }),
+                       choices: SidebarPlacement.allCases.map { DewChoice($0.title, $0) })
+          .uiAnchor("settings.sidebar-position")
         SettingsToggle("Always show the top bar", subtitle: "When off, move the pointer to the top of the window to bring it back.",
                        isOn: Binding(get: { _ = revision; return !ctx.boolPreference(.enableAutoHideTopbar) },
                                      set: { ctx.setBoolPreference(.enableAutoHideTopbar, !$0); revision += 1 }))

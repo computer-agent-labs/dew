@@ -839,6 +839,19 @@ extension AppState: CommandContext {
     return HighRefreshRateWatch.shared?.setMode(mode) ?? false
   }
 
+  /// Every window's sidebar moves (the setting is app-wide), with the shell's motion.
+  var sidebarPlacement: SidebarPlacement {
+    get { preferences.sidebarPlacement }
+    set {
+      guard newValue != preferences.sidebarPlacement else { return }
+      withAppAnimation(.fastSnap) {
+        preferences.sidebarPlacement = newValue
+        for app in allWindows { app.layout.sidebarOnRight = newValue.isRight }
+      }
+      for app in allWindows { app.updateMouseShield() }
+    }
+  }
+
   var notificationSetting: WebNotificationSetting {
     get { preferences.notificationSetting }
     set {

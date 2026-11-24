@@ -2679,9 +2679,16 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let rows = container.convert(container.bounds, to: nil).insetBy(dx: TabListContainerView.bleed, dy: 0)
     let layout = app.layout
     let width = app.sidebar.liveResizeWidth ?? layout.savedLeftPanelWidth
-    let edge = layout.leftPanelFloatingEnabled ? ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: width) : width
+    let reach = layout.leftPanelFloatingEnabled ? ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: width) : width
     var column = rows
-    column.size.width = max(rows.width, edge - rows.minX)
+    if layout.sidebarOnRight, let windowWidth = container.window?.contentView?.bounds.width {
+      // Mirrored: out to the column's left edge, where the page ends beside it.
+      let edge = windowWidth - reach
+      column.size.width = max(rows.width, rows.maxX - edge)
+      column.origin.x = min(rows.minX, edge)
+    } else {
+      column.size.width = max(rows.width, reach - rows.minX)
+    }
     return column
   }
 

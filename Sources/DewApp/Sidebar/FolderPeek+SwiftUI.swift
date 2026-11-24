@@ -296,7 +296,8 @@ struct FolderPeekAnchor: NSViewRepresentable {
             let size = state.bodySize else { return }
       let row = parent.convertToScreen(anchor.convert(anchor.bounds, to: nil)).insetBy(dx: -FolderPeekBubble.gap, dy: 0)
       let layout = FolderPeekLayout.place(body: size, anchor: row, screen: screen.visibleFrame,
-                                          cornerRadius: FolderPeekView.cornerRadius)
+                                          cornerRadius: FolderPeekView.cornerRadius,
+                                          leadingFirst: shown?.app.layout.sidebarOnRight ?? false)
       if state.layout != layout { state.layout = layout }
       let frame = layout.frame.insetBy(dx: -FolderPeekBubble.margin, dy: -FolderPeekBubble.margin)
       if window.frame != frame { window.setFrame(frame, display: true) }
