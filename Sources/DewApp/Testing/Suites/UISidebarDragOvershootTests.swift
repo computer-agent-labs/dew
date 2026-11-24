@@ -178,6 +178,12 @@ extension UISuites {
       try await ctx.waitUntil("p locked, first in the list", timeout: 3) {
         ctx.tab(d, m["p"])?.isLocked == true && ctx.order(d, m.ws).first == m["p"]
       }
+      // The list shows it: "Drop here to lock" (there until a page is locked) gone and the rows under
+      // it moved up into its room, so r is picked up where its row is drawn.
+      try await ctx.waitUntil("the list shows p locked: the lock drop area gone", timeout: 3) {
+        row("lockDrop") == nil && list.rows.first?.tab?.id.uuidString == m["p"]
+      }
+      await E2EInput.settle(0.3)
       before = d.e2eWorkspaces()
       g = try await pickUp(m["r"])
       let hairline = try ctx.unwrap(row("actions"), "the hairline").y
