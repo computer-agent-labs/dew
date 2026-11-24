@@ -6,9 +6,10 @@ import DewCore
 /// Got it (⏎) closes it; Earlier updates shows the releases before it in the same card, with Done (⏎) and Back (esc).
 /// What it holds is `WhatsNewCard` (`WhatsNewHistory.card(afterUpdateFrom:…)`, `menuCard`). It opens with what the person
 /// reported that the update fixed ("Fixed what you reported", "Added what you suggested": `DewFixedReports`), from their
-/// reports (looked at again as it shows). Notes are inline markdown (`code`, **bold**, *italic*). The notes area hugs the
-/// latest list (at most `notesHeight`), Earlier updates scrolls in that same height, and both fade at the top (16 pt) and
-/// bottom (32 pt) while there is more to scroll (0.15 s ease out).
+/// reports (looked at again as it shows). Notes are inline markdown (`code`, **bold**, *italic*). The notes area is one
+/// fixed height in both views, the update and Earlier updates (`notesHeight`: a heading over three two-line notes), so the
+/// card never changes size; each scrolls when longer and fades at the top (16 pt) and bottom (32 pt) while there is more
+/// to scroll (0.15 s ease out).
 /// The update card's switches and sizes the UI scenarios use (WhatsNewModalView.swift's `WhatsNewModalView.opensOnEarlier`,
 /// `notesHeight`): the twin's `TwinWhatsNew`'s.
 @MainActor
@@ -27,7 +28,20 @@ enum TwinWhatsNew {
 
   static let width: CGFloat = 500
   static let inset: CGFloat = 36
-  static let notesHeight: CGFloat = 272
+  /// A note's font size, the space between its wrapped lines, between notes, and under a release's heading.
+  static let noteSize: CGFloat = 13.5
+  static let noteLineSpacing: CGFloat = 2
+  static let noteSpacing: CGFloat = 8
+  static let headingSpacing: CGFloat = 6
+  /// The notes area's height in both views: a release's heading over three notes of two lines each (
+  /// the update and the earlier ones the same size, always six lines), from the fonts'
+  /// line heights (today's `WhatsNewModalView.notesHeight`).
+  static var notesHeight: CGFloat {
+    func line(_ font: NSFont) -> CGFloat { (font.ascender - font.descender + font.leading).rounded(.up) }
+    let heading = line(NSFont.systemFont(ofSize: noteSize, weight: .semibold))
+    let note = 2 * line(NSFont.systemFont(ofSize: noteSize)) + noteLineSpacing
+    return (heading + headingSpacing + 3 * note + 2 * noteSpacing).rounded(.up)
+  }
   static let cornerRadius: CGFloat = 18
   static let iconSize: CGFloat = 44
 
@@ -233,6 +247,8 @@ enum TwinWhatsNew {
       earlier.set(sections: [], then: releaseGroups(card.earlier, headings: true))
       latest.isHidden = showingEarlier
       earlier.isHidden = !showingEarlier
+      // The shown view's E2E frames: the notes area and its list.
+      for notes in [latest, earlier] { notes.tagE2E(notes === (showingEarlier ? earlier : latest)) }
       makeButtons()
       needsLayout = true
       superview?.needsLayout = true
@@ -281,11 +297,8 @@ enum TwinWhatsNew {
       return h
     }
 
-    /// The notes area: the latest list's height, at most `notesHeight`, in both views.
-    private func areaHeight(width: CGFloat) -> CGFloat {
-      let latestHeight = latest.contentHeight(width: width)
-      return latestHeight > 0 ? min(TwinWhatsNew.notesHeight, latestHeight) : TwinWhatsNew.notesHeight
-    }
+    /// The notes area: one fixed height in both views (`notesHeight`).
+    private func areaHeight(width: CGFloat) -> CGFloat { TwinWhatsNew.notesHeight }
 
     override var fittingSize: NSSize {
       let w = contentWidth
@@ -398,6 +411,15 @@ enum TwinWhatsNew {
     private var laidHeight: CGFloat = 0
     private var moreAbove = false
     private var moreBelow = false
+
+    /// `whatsNew.notes` (this area) and `whatsNew.list` (its rows) while it's the view shown.
+    func tagE2E(_ shown: Bool) {
+      E2EViewFramesTwin.untag(self)
+      E2EViewFramesTwin.untag(stack)
+      guard shown else { return }
+      E2EViewFramesTwin.tag(self, "whatsNew.notes")
+      E2EViewFramesTwin.tag(stack, "whatsNew.list")
+    }
 
     override init(frame: NSRect) {
       super.init(frame: frame)
