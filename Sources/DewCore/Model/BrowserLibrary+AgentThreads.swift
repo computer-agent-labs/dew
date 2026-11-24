@@ -142,9 +142,10 @@ extension BrowserLibrary {
       }
     }
     // A reply this Mac was pushing into its agent's own chat when Dew quit may have arrived: in doubt, never sent again
-    //. Another Mac's (`fromMac`) is that Mac's to deliver.
+    //. Another Mac's (`fromMac`) is that Mac's to deliver, unless this one reserved it (Continue
+    // in Dew claims it here).
     for events in agentThreadEvents.values {
-      for event in events where event.kind == .reply && event.delivery == .sending && event.fromMac == nil {
+      for event in events where event.kind == .reply && event.delivery == .sending && (event.fromMac == nil || event.claimedAt != nil) {
         updateAgentThreadEvent(event.id) {
           $0.delivery = .inDoubt
           $0.deliveryNote = "Dew closed while sending it, so it may have arrived. Dew won't send it again."
