@@ -1,6 +1,7 @@
 // Chromium engine lifecycle (CefInitialize / message pump / profiles / downloads / extensions).
 // Must not include C++ or CEF headers (imported by Swift).
 #import <Cocoa/Cocoa.h>
+#import <UserNotifications/UserNotifications.h>
 #import <DewEngine/DewBrowser.h>
 #import <DewEngine/DewTypes.h>
 
@@ -102,6 +103,12 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic) BOOL liveMainFrameRate;
 /// Pages draw at the display's rate from the start (with `liveMainFrameRate` on an engine with patch 0027).
 @property(nonatomic) BOOL mainFrameFullRate;
+/// This launch shows sites' notifications through macOS (not Chromium's own pop-ups): the app's notification centre
+/// delegate. On an engine with patch 0038 (export `dew_mac_notifications_un_v1`), Chromium posts sites' banners
+/// through UNUserNotificationCenter, and this delegate becomes the centre's before CefInitialize: Chromium hands it its
+/// own delegate (`-dew_addChromiumNotificationDelegate:`), and it passes on the responses for Chromium's
+/// notifications. Without the export nothing is set.
+@property(nonatomic, strong, nullable) id<UNUserNotificationCenterDelegate> notificationCenterDelegate;
 @end
 
 NS_SWIFT_UI_ACTOR
@@ -143,6 +150,11 @@ NS_SWIFT_UI_ACTOR
 /// Tests: how many layout changes of an adopted Chrome window are followed per second (10).
 + (void)setForeignLayoutBurstLimitForTesting:(NSInteger)limit;
 + (void)logLineForTesting:(NSString*)line;
+/// Writes `line` to dew-engine.log (no page addresses or titles in it).
++ (void)logLine:(NSString*)line;
+/// YES when this engine posts sites' banners through UNUserNotificationCenter (patch 0038) and the app's notification
+/// centre delegate was installed for it (`DewEngineSettings.notificationCenterDelegate`).
++ (BOOL)siteNotificationsUseUserNotifications;
 /// Tests: `address` as dew-engine.log writes it, in a published (`fullAddress` NO) or development build's form.
 + (NSString*)logAddressForTesting:(NSString*)address offTheRecord:(BOOL)offTheRecord fullAddress:(BOOL)fullAddress;
 /// Tests: a download's file `path` as dew-engine.log writes it.

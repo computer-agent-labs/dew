@@ -4,9 +4,32 @@ A patch here is on main but not yet in the release engine (`ThirdParty/cef/<dist
 release build): `scripts/build-codec-cef.sh` and the publisher's check only read `docs/engine-cef-patches/*.patch`,
 so releases go out without it. The app must fall back when the patch's exports are missing.
 
-Waiting now: 0036 (website data inventory and clearing). 0033 (Chrome's "Allow this time"), 0034 (Web Bluetooth asks macOS first) and 0035 (extension
-installs into a profile with no page) moved to the top level together on 2026-11-20, with the
-official 158 engine that holds them (`4C4C4474-5555-3144-A165-6B8BA6BE6306`); their stories are in `../README.md`.
+Waiting now: 0036 (website data inventory and clearing, below) and 0038:
+
+- `0038-site-notifications-through-usernotifications.patch` (sites' banners from Dew reach macOS).
+  Chromium 158 posts a site's banners from the browser process through `NSUserNotificationCenter`, and usernoted
+  refuses that API from an app that has used `UNUserNotificationCenter`, as Dew's own notifications do ("Legacy client …
+  connecting to modern client. You can't mix modern clients with legacy clients", then "Denying message" for every
+  post): a published Dew lost every site banner from its second launch on. Two files under
+  `chrome/services/mac_notifications/`. `mac_notification_provider_impl.mm`: in the browser process (no `--type`) the
+  provider binds Chromium's own `MacNotificationServiceUN` (upstream's, used for installed web apps' shims) on
+  `[UNUserNotificationCenter currentNotificationCenter]` instead of `MacNotificationServiceNS`; the "Alerts" helper, its
+  own bundle, keeps `NSUserNotificationCenter`. It also exports `dew_mac_notifications_un_v1` (returns 1).
+  `mac_notification_service_un.mm`, for the centre it now shares with Dew: the centre has one delegate per process, so
+  when the centre's delegate answers `-dew_addChromiumNotificationDelegate:` the service hands it its own delegate
+  instead of taking the centre's (and `-dew_removeChromiumNotificationDelegate:` at its end; otherwise as upstream);
+  delivered notifications without Chromium's id in their user info (Dew's own) are left out of
+  `GetDisplayedNotifications` and the start-up list; and `CloseAllNotifications` removes only Chromium's (by
+  identifier), not every delivered notification. The service still never asks macOS for permission by itself (upstream's
+  `RequestPermission` is only for shims): Dew asks at launch while macOS hasn't been asked for it (as
+  Chrome and Brave do). Dew's side: with the export, `AgentNotifications` becomes the centre's delegate before
+  `CefInitialize` and passes on responses and presentations for sites' notifications (`NotificationCenterSharing`, by
+  request identifier: Dew's start with `dew.`); without it nothing changes (banners stay on `NSUserNotificationCenter`).
+  Built and checked on a 158 dev engine on a build Mac, run on a test Mac (macOS 27.2.1).
+
+Before 0036 and 0038: nothing waited. 0033 (Chrome's "Allow this time"), 0034 (Web Bluetooth asks macOS first) and 0035
+(extension installs into a profile with no page) moved to the top level together on 2026-11-20, with the official 158 engine that holds them (`4C4C4474-5555-3144-A165-6B8BA6BE6306`); their stories are in
+`../README.md`.
 
 Before that, 0006 (system passkeys), 0029 (passkeys from a phone or a security key), 0030 (find
 scrolls to its match), 0031 (no quit hang behind macOS's Bluetooth alert) and 0032 (extension prompts asked in
