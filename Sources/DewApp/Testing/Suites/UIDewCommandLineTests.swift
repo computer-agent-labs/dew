@@ -1589,6 +1589,34 @@ extension UISuites {
       seen = await Self.keyboard(since: start)
       ctx.expectEqual(seen?.taken, 0, "nothing took the keyboard (a row's …)")
 
+      // A Settings picker (`DewPopUpPicker`: its menu holds the chosen item until it opens): listed whole, and a pick is
+      // the setting's. Settings › AI's Translate into, 83 languages.
+      let language = env.context.preferredLanguage
+      ctx.onCleanup { env.context.preferredLanguage = language }
+      let ai = try E2EDew.backend(ctx).ai
+      let aiWas = (ai.enabled, ai.isSwitchedOn(.rewrite))
+      ctx.onCleanup { ai.enabled = aiWas.0; ai.set(.rewrite, on: aiWas.1) }
+      ai.enabled = true
+      ai.set(.rewrite, on: true)  // the row is under Reword and translate
+      env.modals.present(.accountPreferences(.dewAgent))
+      let translate = try await ctx.visibleControl("preferences.picker.Preferred Language", in: w, "Translate into")
+      let translateAt = "\(Int(translate.midX)),\(Int(w.frame.height - translate.midY))"
+      start = Date()
+      result = await dew("ui", "click", translateAt)
+      items = listed(result)
+      ctx.expectEqual(result.status, 0, "dew ui click on Translate into lists it: \(result.stderr)")
+      ctx.expectEqual(items.count, TranslationLanguage.settingsChoices(current: language).count, "every language, not only the chosen one")
+      ctx.expectEqual(items.filter { $0["checked"] as? Bool == true }.count, 1, "one of them chosen")
+      let target = language == "German" ? "French" : "German"
+      let targetTitle = try ctx.unwrap(TranslationLanguage.all.first { $0.name == target }.map { "\($0.icon) \($0.name)" }, "its title")
+      result = await dew("ui", "pick", translateAt, targetTitle)
+      ctx.expectEqual(result.status, 0, "dew ui pick \(target): \(result.stderr)")
+      try await ctx.waitUntil("the setting followed", timeout: 3) { env.context.preferredLanguage == target }
+      seen = await Self.keyboard(since: start)
+      ctx.expectEqual(seen?.taken, 0, "nothing took the keyboard (a Settings picker)")
+      env.modals.dismiss()
+      try await ctx.waitUntil("Settings closed", timeout: 3) { env.modals.modal == nil }
+
       // A menu Dew draws itself (Settings › Profiles' …), listed from the items it's drawn from: a submenu's item.
       env.modals.present(.accountPreferences(.profiles))
       let profile = try ctx.unwrap(app.library.profiles.first, "a profile")

@@ -297,7 +297,7 @@ public struct SettingsToggle: View {
 }
 
 /// A menu row: the picker sits on the right edge at the one shared width. Its choices are data (`DewChoice`), so `dew ui`
-/// can list and pick them with Dew in the background (`DewPicker`).
+/// can list and pick them with Dew in the background; its menu is built only as it opens (`DewPopUpPicker`).
 public struct SettingsPicker<Selection: Hashable>: View {
   private let title: String
   private let subtitle: String?
@@ -322,10 +322,9 @@ public struct SettingsPicker<Selection: Hashable>: View {
     SettingsRow(title, subtitle: subtitle, warning: warning) {
       // Right-aligned in its slot, so every control in a card ends on the same edge.
       // Neutral, like a system menu: the accent is kept for switches, the selected tab and one primary button.
-      DewPicker(selection: $selection, choices: choices)
-        .pickerStyle(.menu)
-        .labelsHidden()
+      DewPopUpPicker(title, selection: $selection, choices: choices)
         .fixedSize()
+        .e2eFrame("preferences.picker.\(id ?? title)")
         .frame(width: width, alignment: .trailing)
         .accessibilityLabel(title)
         .accessibilityIdentifier("preferences.picker.\(id ?? title)")
