@@ -7,12 +7,6 @@ import DewCore
 /// `TwinProtectedVideoBar`, with today's statics.
 typealias ProtectedVideoBarOverlay = TwinProtectedVideoBar
 
-/// The Dew Agent list's example prompts (DewAgentChatPanel.swift's `AgentPanelListView.examples`, main d232ae139): the twin's
-/// panel list is part of the Agents hub's port (pending); its suite reads the words.
-enum AgentPanelListView {
-  static let examples = ["Summarize this page", "Find the pricing", "Explain the highlight"]
-}
-
 /// UIMiniWindowPromptTests counts the views that take a page question's keys in the mini-window (today's
 /// `ContentKeyMonitor.MonitorView`, in the card SwiftUI put in the window): in the twin the card itself takes them
 /// (`TwinPromptCard`).
