@@ -197,7 +197,7 @@ final class TwinSetupView: NSView {
     if welcomeChanged {
       showRight(welcome: welcome, animated: true)
     } else if welcome {
-      memberCard?.update(.init(name: system.memberName, memberSince: system.memberSince, mascot: system.memberLook.mascot))
+      memberCard?.update(.init(name: system.memberName, memberSince: system.memberSince, look: system.memberLook))
       if memberCard?.fixedTilt != system.memberCardTiltForSnapshots { memberCard?.fixedTilt = system.memberCardTiltForSnapshots }
     } else {
       let spec = system.twinPreviewSpec
@@ -272,7 +272,7 @@ final class TwinSetupView: NSView {
     let slot = card.rightSlot
     if welcome {
       // `MemberCard`: it fills the right side and tilts toward the pointer anywhere over it.
-      let cardView = TwinMemberCardView(content: .init(name: system.memberName, memberSince: system.memberSince, mascot: system.memberLook.mascot),
+      let cardView = TwinMemberCardView(content: .init(name: system.memberName, memberSince: system.memberSince, look: system.memberLook),
                                         idPrefix: "setup")
       cardView.followsPointer = system.memberCardFollowsPointer
       cardView.fixedTilt = system.memberCardTiltForSnapshots

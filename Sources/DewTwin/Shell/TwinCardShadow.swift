@@ -78,6 +78,7 @@ final class TwinCardShadow: NSView {
   /// What the pieces were last laid out for: a `show` of the same changes nothing.
   private struct Shown: Equatable {
     var cards: [Card]
+    var cutouts: [Card] = []
     var dark: Bool
     var scale: CGFloat
     var size: CGSize
@@ -118,14 +119,18 @@ final class TwinCardShadow: NSView {
   ///
   /// `gated`: whether "Enable animations" off makes the move instant (`TwinLayerMotion`'s rule). A shadow following a raw
   /// `withAnimation` of today's (the command bar's Tab press) passes false, so it keeps moving with its card.
-  func show(_ newCards: [Card], animation: Animation?, gated: Bool = true) {
+  ///
+  /// `cutouts`: cards that cut the shadow out but cast none here (`CardLevitationShadow`'s `cutouts`: theirs is drawn in
+  /// another layer, the sliding side card's in its own host, `SideCardHostView`).
+  func show(_ newCards: [Card], cutouts newCutouts: [Card] = [], animation: Animation?, gated: Bool = true) {
     let cards = newCards.filter { $0.cornerRadius > 0 }
+    let cutouts = newCutouts.filter { $0.cornerRadius > 0 }
     self.cards = cards
     guard let layer else { return }
     let dark = ColorMath.isDark(effectiveAppearance)
     let scale = window?.backingScaleFactor ?? 2
     // Nothing new: every set below would change nothing (a motion under way goes on), and baked pieces stay baked.
-    let now = Shown(cards: cards, dark: dark, scale: scale, size: bounds.size)
+    let now = Shown(cards: cards, cutouts: cutouts, dark: dark, scale: scale, size: bounds.size)
     guard now != shown else { return }
     shown = now
     if cornerHolder.superlayer !== layer { layer.addSublayer(cornerHolder) }
@@ -142,8 +147,9 @@ final class TwinCardShadow: NSView {
     while pieceLayers.count > cards.count { pieceLayers.removeLast().forEach { $0.removeFromSuperlayer() } }
     let reach = self.reach
     // A card's shadow reaching another card: the one mask, cutting every card out.
+    let all = cards + cutouts
     let overlaps = cards.indices.contains { i in
-      cards.indices.contains { j in i != j && cards[i].rect.insetBy(dx: -reach, dy: -reach).intersects(cards[j].rect) }
+      all.indices.contains { j in i != j && cards[i].rect.insetBy(dx: -reach, dy: -reach).intersects(all[j].rect) }
     }
     // The cards' own shadow, no card near another: the corner pieces are today's uncut slice under today's cut, on the
     // GPU (`showCut`).
@@ -188,7 +194,7 @@ final class TwinCardShadow: NSView {
     }
     let path = CGMutablePath()
     path.addRect(bounds.insetBy(dx: -reach, dy: -reach))
-    for card in cards {
+    for card in all {
       path.addPath(TwinShapes.roundedRect(card.rect, radius: card.coverRadius))
     }
     // Put on now. Its path moves with the cards from where they were when it was on, or the pieces carried the cut (it was
@@ -290,7 +296,7 @@ final class TwinCardShadow: NSView {
   /// Each card's eight pieces with every card's cover shape cut out (the mask's even-odd cut: one minus the covers'
   /// antialiased coverage), as `show` laid them out; an empty list for a card whose pieces are hidden.
   private func bakedPieces(_ shown: Shown) -> [[CGImage]]? {
-    let covers = shown.cards.map { (rect: $0.rect, path: TwinShapes.roundedRect($0.rect, radius: $0.coverRadius)) }
+    let covers = (shown.cards + shown.cutouts).map { (rect: $0.rect, path: TwinShapes.roundedRect($0.rect, radius: $0.coverRadius)) }
     var result: [[CGImage]] = []
     for card in shown.cards {
       guard let slice = Self.slice(style, cornerRadius: card.cornerRadius, coverRadius: card.coverRadius, dark: shown.dark,

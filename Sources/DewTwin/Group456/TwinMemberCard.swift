@@ -5,7 +5,7 @@ import DewCore
 /// the twin's card is `TwinMemberCardView`).
 @MainActor
 enum MemberCard {
-  static let size = CGSize(width: 256, height: 404)
+  static let size = CGSize(width: 256, height: 424)
   /// The notches' radius.
   static let notch: CGFloat = 15
   /// The most the card turns, either way, about each axis.
@@ -47,10 +47,12 @@ enum MemberCard {
 // MARK: - The card
 
 /// The member card (DewCore/Onboarding/MemberCard.swift's `MemberCard`, in AppKit and Core Animation; Welcome's right
-/// side, and Settings › Account's left): a ticket with its four corners notched, tinted Dew's peach in light and carbon in
-/// dark, the person's name big at the top left, their pixel mascot large under it (cut off by the card's right edge) with
-/// its pet name in a retro dialogue box, a rubber stamp of when they joined, and the app icon they picked. The card is
-/// drawn into one picture (`MemberCard.picture`): its look changes only with what it shows and the Mac's look. It tilts
+/// side, and Settings › Account's left): a ticket with its four corners notched, tinted Dew's peach in light
+/// and carbon in dark. A window leads at the top, always the same size, in one of two shapes (the 8-bit arch or the
+/// ticket) over one of eight pixel landscapes, with the person's pixel mascot in it; its pet name is a sticker stuck
+/// askew on the window's bottom-left corner. Their name sits under the window, then a rubber stamp of when they
+/// joined and the app icon they picked. Mascot, landscape and shape come from their user id (`MemberMascot.look(for:)`).
+/// The card is drawn into one picture (`MemberCard.picture`): its look changes only with what it shows and the Mac's look. It tilts
 /// toward the pointer anywhere over this view (the edge nearest the pointer coming forward, lifted 2.5 %) and settles
 /// flat when the pointer leaves (not under Reduce Motion or with animations off), a spring of 0.35 s at 0.8; its soft
 /// shadow falls downward only, moving away from the pointer and growing as it lifts.
@@ -59,7 +61,8 @@ final class TwinMemberCardView: NSView {
   struct Content: Equatable {
     var name: String
     var memberSince: Date?
-    var mascot: String
+    /// Its mascot, landscape and window shape (`MemberMascot.look(for:)`).
+    var look: MemberLook
   }
 
   private(set) var content: Content
@@ -76,6 +79,8 @@ final class TwinMemberCardView: NSView {
   private let picture = CALayer()
   private let nameProbe = Probe()
   private let mascotProbe = Probe()
+  private let landscapeProbe = Probe()
+  private let windowProbe = Probe()
   private var pointer = CGPoint.zero
   private var lifted = false
   private var tracking: NSTrackingArea?
@@ -112,6 +117,8 @@ final class TwinMemberCardView: NSView {
     layer?.addSublayer(container)
     addSubview(nameProbe)
     addSubview(mascotProbe)
+    addSubview(landscapeProbe)
+    addSubview(windowProbe)
     tagProbes()
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
@@ -130,9 +137,9 @@ final class TwinMemberCardView: NSView {
 
   func update(_ new: Content) {
     guard new != content else { return }
-    let mascotChanged = new.mascot != content.mascot
+    let lookChanged = new.look != content.look
     content = new
-    if mascotChanged { tagProbes() }
+    if lookChanged { tagProbes() }
     updateAccessibility()
     drawnKey = nil
     needsLayout = true
@@ -140,11 +147,13 @@ final class TwinMemberCardView: NSView {
 
   private func tagProbes() {
     E2EViewFramesTwin.tag(nameProbe, "\(idPrefix).memberName")
-    E2EViewFramesTwin.tag(mascotProbe, "\(idPrefix).mascot.\(content.mascot)")
+    E2EViewFramesTwin.tag(mascotProbe, "\(idPrefix).mascot.\(content.look.mascot)")
+    E2EViewFramesTwin.tag(landscapeProbe, "\(idPrefix).landscape.\(content.look.landscape.rawValue)")
+    E2EViewFramesTwin.tag(windowProbe, "\(idPrefix).window.\(content.look.window.rawValue)")
   }
 
   private func updateAccessibility() {
-    var parts = [content.name, MemberMascot.accessibilityLabel(content.mascot)]
+    var parts = [content.name, MemberMascot.accessibilityLabel(content.look.mascot)]
     if let since = content.memberSince { parts.append("Member since \(MemberCard.sinceText(since))") }
     parts.append("Dew")
     setAccessibilityLabel(parts.joined(separator: ", "))
@@ -176,7 +185,7 @@ final class TwinMemberCardView: NSView {
     let dark = isDark
     let scale = window?.backingScaleFactor ?? 2
     let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-    let key = "\(content.name)|\(content.memberSince?.timeIntervalSince1970 ?? -1)|\(content.mascot)|\(dark)|\(scale)|\(reduceTransparency)|\(TwinSetupLogo.shown)"
+    let key = "\(content.name)|\(content.memberSince?.timeIntervalSince1970 ?? -1)|\(content.look)|\(dark)|\(scale)|\(reduceTransparency)|\(TwinSetupLogo.shown)"
     if key != drawnKey {
       drawnKey = key
       picture.contents = MemberCard.picture(content, dark: dark, still: false, reduceTransparency: reduceTransparency, scale: scale,
@@ -185,7 +194,9 @@ final class TwinMemberCardView: NSView {
     }
     let parts = MemberCard.parts(content)
     nameProbe.frame = parts.name.offsetBy(dx: card.minX, dy: card.minY)
-    mascotProbe.frame = parts.mascot.intersection(CGRect(origin: .zero, size: MemberCard.size)).offsetBy(dx: card.minX, dy: card.minY)
+    mascotProbe.frame = parts.mascot.offsetBy(dx: card.minX, dy: card.minY)
+    landscapeProbe.frame = parts.window.offsetBy(dx: card.minX, dy: card.minY)
+    windowProbe.frame = parts.window.offsetBy(dx: card.minX, dy: card.minY)
     // Where the spring is now (a layout pass mid-motion never cuts it short; the shadow's ink follows the look).
     showTilt()
   }
@@ -449,68 +460,245 @@ extension MemberCard {
     return p
   }
 
-  // MARK: Its parts
+  // MARK: The window
 
-  /// The name's font: the brand font Heavy at `size`.
+  /// The window: at (20, 20), 216 × 194 pt, the same on every card (its size never changes).
+  static let window = CGRect(x: 20, y: 20, width: 216, height: 194)
+  /// The mascot's square in the window: 0.88 of its height, centred 6 pt to the right and sitting 6 pt into its bottom
+  /// edge, so its feet are cut by the window as if standing behind its sill.
+  static let mascotSide = (window.height * 0.88).rounded()
+  /// How far the pet-name sticker's top sits above the window's bottom edge: it straddles the edge.
+  static let stickerRise: CGFloat = 20
+
+  /// The mascot's square in the card (`MemberWindowView`'s padding).
+  static var mascotRect: CGRect {
+    CGRect(x: window.minX + (window.width - mascotSide) / 2 + 6, y: window.minY + window.height - mascotSide + 6,
+           width: mascotSide, height: mascotSide)
+  }
+
+  /// `MemberWindowShape` in `rect`: the ticket (notched corners, 16 pt) or the arch, a half circle across the top built
+  /// from 8 pt steps like 8-bit art, then straight sides down to a flat bottom.
+  static func windowPath(_ shape: MemberWindow, in rect: CGRect) -> CGPath {
+    switch shape {
+    case .ticket: return ticketPath(rect, notch: 16)
+    case .arch: return archPath(rect, step: 8)
+    }
+  }
+
+  /// `MemberWindowShape.arch`: each 8 pt row of the half circle is as wide as the circle at the row's lower edge, rounded
+  /// out to whole steps.
+  static func archPath(_ rect: CGRect, step: CGFloat) -> CGPath {
+    let radius = rect.width / 2
+    var rows: [(inset: CGFloat, top: CGFloat, bottom: CGFloat)] = []
+    var top: CGFloat = 0
+    while top < radius {
+      let bottom = min(radius, top + step)
+      let half = min(radius, (max(0, radius * radius - (radius - bottom) * (radius - bottom)).squareRoot() / step).rounded(.up) * step)
+      rows.append((radius - half, top, bottom))
+      top += step
+    }
+    var points = [CGPoint(x: 0, y: rect.height), CGPoint(x: 0, y: radius)]
+    for row in rows.reversed() { points += [CGPoint(x: row.inset, y: row.bottom), CGPoint(x: row.inset, y: row.top)] }
+    for row in rows { points += [CGPoint(x: rect.width - row.inset, y: row.top), CGPoint(x: rect.width - row.inset, y: row.bottom)] }
+    points += [CGPoint(x: rect.width, y: radius), CGPoint(x: rect.width, y: rect.height)]
+    let path = CGMutablePath()
+    path.addLines(between: points.map { CGPoint(x: rect.minX + $0.x, y: rect.minY + $0.y) })
+    path.closeSubpath()
+    return path
+  }
+
+  /// `MemberWindowView` at `frame`: the look's landscape (pixel art on a 2 pt grid, no smoothing), its mascot standing in
+  /// it (its vector art at the square's size, as today's `Image` draws it), cut to the look's shape; in dark a 1 pt
+  /// white 14 % rim inside the edge (a 2 pt stroke, half of it cut away by the shape).
+  static func drawWindow(_ cg: CGContext, _ look: MemberLook, dark: Bool, frame: CGRect) {
+    let shape = windowPath(look.window, in: frame)
+    cg.saveGState()
+    cg.addPath(shape)
+    cg.clip()
+    cg.interpolationQuality = .none
+    let none = [NSImageRep.HintKey.interpolation: NSNumber(value: NSImageInterpolation.none.rawValue)]
+    DewImage.nsImage(named: look.landscape.assetName)?
+      .draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: none)
+    let mascot = mascotRect.offsetBy(dx: frame.minX - window.minX, dy: frame.minY - window.minY)
+    DewImage.nsImage(named: MemberMascot.assetName(look.mascot))?
+      .draw(in: mascot, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: none)
+    if dark {
+      cg.addPath(shape)
+      cg.setStrokeColor(NSColor.white.withAlphaComponent(0.14).cgColor)
+      cg.setLineWidth(2)
+      cg.strokePath()
+    }
+    cg.restoreGState()
+  }
+
+  // MARK: The name
+
+  static let nameSize: CGFloat = 42
+  static let nameTracking: CGFloat = -0.8
+
+  /// The brand font Heavy at `size`.
   private static func nameFont(_ size: CGFloat) -> NSFont {
     _ = DewFont.registerBundledFonts()
     return NSFont(name: "BrandDisplay-Heavy", size: size) ?? .systemFont(ofSize: size, weight: .heavy)
   }
 
-  /// One line of the name, the brand font Heavy's own (ascender to descender, about 54 pt at 48).
-  private static let nameLine: CGFloat = {
-    let font = nameFont(48)
-    return ceil(font.ascender - font.descender + font.leading)
-  }()
+  /// A line of the brand font Heavy at `size`: ascender to descender and its leading, as SwiftUI's `Text` lays one out.
+  private static func lineHeight(_ size: CGFloat) -> CGFloat {
+    let font = nameFont(size)
+    return font.ascender - font.descender + font.leading
+  }
 
-  /// The name as drawn: the brand font Heavy 48, −0.8 tracking, up to two lines 220 pt wide, scaled down (to 60 % at most) until
-  /// it fits them (`.lineLimit(2).minimumScaleFactor(0.6)`).
-  static func nameText(_ name: String, dark: Bool) -> (text: NSAttributedString, size: CGSize) {
-    let paragraph = NSMutableParagraphStyle()
-    paragraph.lineBreakMode = .byWordWrapping
-    var factor: CGFloat = 1
-    while true {
-      let font = nameFont(48 * factor)
-      let text = NSAttributedString(string: name, attributes: [.font: font, .kern: -0.8 * factor, .foregroundColor: ink(dark: dark),
-                                                               .paragraphStyle: paragraph])
-      let box = text.boundingRect(with: CGSize(width: 220, height: CGFloat.greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading])
-      let longest = name.split(separator: " ").map { NSAttributedString(string: String($0), attributes: [.font: font, .kern: -0.8 * factor]).size().width }.max() ?? 0
-      if (box.height <= nameLine * 2 + 1 && longest <= 220) || factor <= 0.6 {
-        return (text, CGSize(width: 220, height: min(ceil(box.height), nameLine * 2)))
-      }
-      factor -= 0.02
+  /// The name's lines and its one size (`MemberCard.nameLayout`): whole on one line at 42 pt when it fits the window's
+  /// width, else broken at the space that keeps the longer line shortest. Both lines take one size, shrunk only as far
+  /// as the longer one needs (never under 0.6x). One long word breaks at a ".", "_" or "-" that fits at the floor size,
+  /// else anywhere. A longer line still too wide at 0.6x is cut off with "…": no third line.
+  static func nameLayout(_ name: String) -> (lines: [String], size: CGFloat) {
+    let font = nameFont(nameSize)
+    func width(_ text: String) -> CGFloat {
+      (text as NSString).size(withAttributes: [.font: font, .kern: nameTracking]).width
+    }
+    func fit(_ widest: CGFloat) -> CGFloat {
+      max((nameSize * 0.6).rounded(), min(nameSize, (nameSize * window.width / max(widest, 1)).rounded(.down)))
+    }
+    if width(name) <= window.width { return ([name], nameSize) }
+    let words = name.split(separator: " ").map(String.init)
+    let widest = { (lines: [String]) in lines.map(width).max() ?? 0 }
+    var splits = (1..<max(words.count, 1)).map { [words[..<$0].joined(separator: " "), words[$0...].joined(separator: " ")] }
+    if words.count == 1 {
+      // One word (an email's name part): whole while it fits at the floor size, else two lines at the ".", "_" or "-"
+      // that keeps the longer line shortest, or anywhere when no such break fits at the floor.
+      if width(name) * 0.6 <= window.width { return ([name], fit(width(name))) }
+      let characters = Array(name)
+      let cut = { (at: Int) in [String(characters[..<at]), String(characters[at...])] }
+      let marks = characters.indices.dropLast().filter { ".-_".contains(characters[$0]) }.map { cut($0 + 1) }
+      let fitting = marks.filter { widest($0) * 0.6 <= window.width }
+      splits = fitting.isEmpty ? (1..<characters.count).map(cut) : fitting
+    }
+    let best = splits.min { widest($0) < widest($1) } ?? [name]
+    return (best, fit(widest(best)))
+  }
+
+  /// One line of the name at 42 pt, the brand font Heavy's own (ascender to descender, about 48 pt), whole points.
+  private static let nameLine: CGFloat = ceil(lineHeight(nameSize))
+
+  /// The gap between the name's two lines: baselines 1.05x the size apart, tight as a heavy display face wants.
+  static func nameLineGap(_ size: CGFloat) -> CGFloat { (1.05 * size - nameLine * size / nameSize).rounded() }
+
+  /// The name's top: its first line centred on the mock's 40 pt line from y 242, as CSS lays a line out; a one-line
+  /// name drops by half a second line, so it sits as far from the window above as from the stamp below.
+  static func nameTop(_ layout: (lines: [String], size: CGFloat)) -> CGFloat {
+    242 + (40 - nameLine) / 2 + (layout.lines.count == 1 ? (1.05 * layout.size / 2).rounded() : 0)
+  }
+
+  /// Each line's box in the card (the VStack's rows, the window's width), its lines `nameLineGap` apart.
+  static func nameLines(_ name: String) -> (lines: [(text: String, rect: CGRect)], size: CGFloat) {
+    let layout = nameLayout(name)
+    let line = lineHeight(layout.size), gap = nameLineGap(layout.size)
+    var y = nameTop(layout)
+    var out: [(text: String, rect: CGRect)] = []
+    for text in layout.lines {
+      out.append((text, CGRect(x: window.minX, y: y, width: window.width, height: line)))
+      y += line + gap
+    }
+    return (out, layout.size)
+  }
+
+  /// The name's lines, each `Text` with `.lineLimit(1).minimumScaleFactor(0.9)`: shrunk to fit the window's width (to
+  /// 90 % at most), then cut off with "…".
+  private static func drawName(_ name: String, dark: Bool) {
+    let layout = nameLines(name)
+    for (text, rect) in layout.lines {
+      let width = (text as NSString).size(withAttributes: [.font: nameFont(layout.size), .kern: nameTracking]).width
+      let factor = width > rect.width ? max(0.9, rect.width / width) : 1
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.lineBreakMode = .byTruncatingTail
+      let drawn = NSAttributedString(string: text, attributes: [.font: nameFont(layout.size * factor), .kern: nameTracking * factor,
+                                                                .foregroundColor: ink(dark: dark), .paragraphStyle: paragraph])
+      let height = rect.height * factor
+      drawn.draw(with: CGRect(x: rect.minX, y: rect.minY + (rect.height - height) / 2, width: rect.width, height: height),
+                 options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine])
     }
   }
 
-  /// The pet name's box (`MemberPetBox`): Press Start 2P 9 pt, 0.5 tracking, in a 12 pt line, 7 × 9 pt in, then 2 more.
-  private static func petText(_ key: String) -> NSAttributedString {
-    _ = DewFont.registerBundledFonts()
-    let font = NSFont(name: DewFont.pixelPostScriptName, size: 9) ?? .monospacedSystemFont(ofSize: 9, weight: .regular)
-    return NSAttributedString(string: MemberMascot.name(key).uppercased(), attributes: [.font: font, .kern: 0.5, .foregroundColor: petInk])
-  }
+  // MARK: The pet-name sticker (`MemberPetBox`, `PixelWord`)
 
   private static let petInk = NSColor(srgbRed: 0x15 / 255, green: 0x17 / 255, blue: 0x1E / 255, alpha: 1)
+  private static let petSize: CGFloat = 9
 
-  static func petBoxSize(_ key: String) -> CGSize {
-    CGSize(width: ceil(petText(key).size().width) + 18 + 4, height: 12 + 14 + 4)
+  private static func pixelFont() -> NSFont {
+    _ = DewFont.registerBundledFonts()
+    return NSFont(name: DewFont.pixelPostScriptName, size: petSize) ?? .monospacedSystemFont(ofSize: petSize, weight: .regular)
   }
 
-  /// Where the name, the mascot and the pet-name box go in the card (`MemberCardLayout`).
-  static func parts(_ content: TwinMemberCardView.Content) -> (name: CGRect, mascot: CGRect, box: CGRect) {
-    let line = nameLine
-    let name = nameText(content.name, dark: false).size
-    let nameTop = 22 + (46 - line) / 2
-    let extra = max(0, name.height - line - 1)
-    let side = 236 - extra
-    let box = petBoxSize(content.mascot)
-    let art = TwinMascotArt.geometry(content.mascot)
-    let feet = 72 + extra + side * art.bottom
-    let artLeft = side * art.left(from: (side * art.bottom - box.height) / side, to: art.bottom)
-    let shift = min(48, max(0, 20 + box.width + 8 - (62 + extra + artLeft)))
-    let mascot = CGPoint(x: 62 + extra + shift, y: 72 + extra)
-    return (CGRect(x: 20, y: nameTop, width: 220, height: name.height),
-            CGRect(x: mascot.x, y: mascot.y, width: side, height: side),
-            CGRect(x: max(20, mascot.x + artLeft - 8 - box.width), y: feet - box.height, width: box.width, height: box.height))
+  /// `PixelWord.letters`: each letter's ink, where it starts in its cell and how wide it is (a cell's 6 pixels when the
+  /// font can't say), so letters sit one art pixel plus 0.5 pt apart by their own ink.
+  static func petLetters(_ text: String) -> [(character: Character, inkX: CGFloat, inkWidth: CGFloat)] {
+    let size = petSize, font = pixelFont()
+    return text.map { character in
+      var units = Array(String(character).utf16), glyphs = [CGGlyph](repeating: 0, count: units.count)
+      guard units.count == 1, CTFontGetGlyphsForCharacters(font, &units, &glyphs, 1) else {
+        return (character, size / 8, size * 6 / 8)
+      }
+      var rect = CGRect.zero
+      CTFontGetBoundingRectsForGlyphs(font, .horizontal, glyphs, &rect, 1)
+      return rect.width > 0 ? (character, rect.minX, rect.width) : (character, 0, size * 3 / 8)
+    }
+  }
+
+  private static var petSpacing: CGFloat { petSize / 8 + 0.5 }
+
+  /// The box: the word, 12 pt high, 7 × 9 pt in, then 2 more.
+  static func petBoxSize(_ key: String) -> CGSize {
+    let letters = petLetters(MemberMascot.name(key).uppercased())
+    let word = letters.reduce(0) { $0 + $1.inkWidth } + petSpacing * CGFloat(max(0, letters.count - 1))
+    return CGSize(width: word + 18 + 4, height: 12 + 14 + 4)
+  }
+
+  /// The sticker's box where it's stuck: 12 pt from the card's left, its top `stickerRise` above the window's bottom
+  /// (before its turn).
+  static func stickerRect(_ key: String, window: CGRect = MemberCard.window, cardLeft: CGFloat = 0) -> CGRect {
+    CGRect(origin: CGPoint(x: cardLeft + 12, y: window.maxY - stickerRise), size: petBoxSize(key))
+  }
+
+  /// The pet name stuck on askew (−8°, about its middle), with a hard printed edge in its own ink straight under it
+  /// (`.shadow(color: ink, radius: 0, y: 1.5)`, turned with it); the box (`MemberPetBox`): dark ink on white (r4),
+  /// inside a 2 pt dark border with a 1 pt dark line 4 pt in (r1), continuous corners, each `strokeBorder` inset by
+  /// half its width.
+  static func drawSticker(_ cg: CGContext, _ key: String, in frame: CGRect) {
+    cg.saveGState()
+    cg.translateBy(x: frame.midX, y: frame.midY)
+    cg.rotate(by: -8 * .pi / 180)
+    let rect = CGRect(x: -frame.width / 2, y: -frame.height / 2, width: frame.width, height: frame.height)
+    cg.addPath(TwinShapes.continuous(rect.offsetBy(dx: 0, dy: 1.5), radius: 4))
+    cg.setFillColor(petInk.cgColor)
+    cg.fillPath()
+    cg.addPath(TwinShapes.continuous(rect, radius: 4))
+    cg.setFillColor(NSColor.white.cgColor)
+    cg.fillPath()
+    cg.addPath(TwinShapes.continuous(rect.insetBy(dx: 1, dy: 1), radius: 3))
+    cg.setStrokeColor(petInk.cgColor)
+    cg.setLineWidth(2)
+    cg.strokePath()
+    cg.addPath(TwinShapes.continuous(rect.insetBy(dx: 4.5, dy: 4.5), radius: 0.5))
+    cg.setLineWidth(1)
+    cg.strokePath()
+    // `PixelWord`: each letter in a frame its ink's width, drawn from its ink's start, the row centred in its 12 pt line.
+    let font = pixelFont()
+    var x = rect.minX + 2 + 9
+    for letter in petLetters(MemberMascot.name(key).uppercased()) {
+      let text = NSAttributedString(string: String(letter.character), attributes: [.font: font, .foregroundColor: petInk])
+      let height = text.size().height
+      text.draw(at: CGPoint(x: x - letter.inkX, y: rect.minY + 2 + 7 + (12 - height) / 2))
+      x += letter.inkWidth + petSpacing
+    }
+    cg.restoreGState()
+  }
+
+  /// Where the name, the mascot, the landscape and the window go in the card, for the E2E probes.
+  static func parts(_ content: TwinMemberCardView.Content) -> (name: CGRect, mascot: CGRect, window: CGRect) {
+    let lines = nameLines(content.name).lines
+    let name = lines.reduce(CGRect.null) { $0.union($1.rect) }
+    return (name, mascotRect.intersection(window), window)
   }
 
   // MARK: The picture
@@ -559,19 +747,10 @@ extension MemberCard {
       cg.setFillColor(Swatch.peachCarbon.withAlphaComponent(tint).cgColor(in: appearance))
       cg.fill(card)
       if !still && !reduceTransparency { grain(cg, dark: dark) }
-      let parts = parts(content)
-      nameText(content.name, dark: dark).text.draw(with: parts.name, options: [.usesLineFragmentOrigin, .usesFontLeading])
-      // Pixel art, scaled without smoothing; the card's edge cuts its right side off. Its asset keeps its vector data
-      // (an SVG), so today's `Image` draws the paths at the card's size: drawn here the same, not a picture of it
-      // scaled (a 512 px raster resampled without smoothing to 472 px dropped columns and rows of its "pixels").
-      if let mascot = DewImage.nsImage(named: MemberMascot.assetName(content.mascot)) {
-        cg.saveGState()
-        cg.interpolationQuality = .none
-        mascot.draw(in: parts.mascot, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
-                    hints: [.interpolation: NSNumber(value: NSImageInterpolation.none.rawValue)])
-        cg.restoreGState()
-      }
-      petBox(cg, content.mascot, in: parts.box)
+      // The window, then the name under it, then the pet name stuck on the window's corner.
+      drawWindow(cg, content.look, dark: dark, frame: window)
+      drawName(content.name, dark: dark)
+      drawSticker(cg, content.look.mascot, in: stickerRect(content.look.mascot))
       if let since = content.memberSince { stamp(cg, since, dark: dark) }
       dewMark(cg, logo: logo, dark: dark, scale: scale)
       cg.restoreGState()
@@ -633,40 +812,23 @@ extension MemberCard {
     cg.fill(specks.dark.map { CGRect(origin: $0, size: CGSize(width: 1, height: 1)) })
   }
 
-  /// `MemberPetBox`: dark ink on white (r4), inside a 2 pt dark border with a 1 pt dark line 4 pt in (r1); continuous
-  /// corners, each `strokeBorder` inset by half its width (its radius with it).
-  private static func petBox(_ cg: CGContext, _ key: String, in rect: CGRect) {
-    cg.saveGState()
-    cg.addPath(TwinShapes.continuous(rect, radius: 4))
-    cg.setFillColor(NSColor.white.cgColor)
-    cg.fillPath()
-    cg.addPath(TwinShapes.continuous(rect.insetBy(dx: 1, dy: 1), radius: 3))
-    cg.setStrokeColor(petInk.cgColor)
-    cg.setLineWidth(2)
-    cg.strokePath()
-    cg.addPath(TwinShapes.continuous(rect.insetBy(dx: 4.5, dy: 4.5), radius: 0.5))
-    cg.setLineWidth(1)
-    cg.strokePath()
-    cg.restoreGState()
-    let text = petText(key)
-    let s = text.size()
-    text.draw(at: CGPoint(x: rect.minX + 2 + 9, y: rect.minY + 2 + 7 + (12 - s.height) / 2))
-  }
-
-  /// `MemberStamp`: "MEMBER SINCE" (8.5 pt bold, 1.4 tracking) over the month and year (the brand font Bold 17, 0.6), 2 pt apart,
-  /// 10 × 7 / 6 pt in, a 2 pt border (r7) and a 0.75 pt ring 2.75 pt outside it (r9.5), in mandarin ink at 88 %, turned
-  /// −7°; 20 pt in from the left and 22 up from the bottom. Continuous corners, as today's `RoundedRectangle`s.
+  /// `MemberStamp`: "MEMBER SINCE" (8.5 pt bold, 1.4 tracking; in light a deeper orange, #B5560C, about 3.5:1 on peach)
+  /// over the month and year (the brand font Bold 17, 0.6), 2 pt apart, 10 × 7 / 6 pt in, a 2 pt border (r7) and a
+  /// 0.75 pt ring 2.75 pt outside it (r9.5), in mandarin ink (full in dark, 88 % in light), turned −7°; 23.5 pt in from
+  /// the left (the turned ring then starts on the window's and the name's left edge) and 22 up from the bottom.
+  /// Continuous corners, as today's `RoundedRectangle`s.
   private static func stamp(_ cg: CGContext, _ date: Date, dark: Bool) {
     let ink = dark ? NSColor(srgbRed: 1, green: 180 / 255, blue: 114 / 255, alpha: 1) : NSColor(srgbRed: 233 / 255, green: 120 / 255, blue: 28 / 255, alpha: 1)
-    let caption = NSAttributedString(string: "MEMBER SINCE", attributes: [.font: NSFont.systemFont(ofSize: 8.5, weight: .bold), .kern: 1.4, .foregroundColor: ink])
+    let labelInk = dark ? ink : NSColor(srgbRed: 0xB5 / 255, green: 0x56 / 255, blue: 0x0C / 255, alpha: 1)
+    let caption = NSAttributedString(string: "MEMBER SINCE", attributes: [.font: NSFont.systemFont(ofSize: 8.5, weight: .bold), .kern: 1.4, .foregroundColor: labelInk])
     _ = DewFont.registerBundledFonts()
     let dateFont = NSFont(name: "BrandDisplay-Bold", size: 17) ?? .systemFont(ofSize: 17, weight: .bold)
     let value = NSAttributedString(string: sinceText(date), attributes: [.font: dateFont, .kern: 0.6, .foregroundColor: ink])
     let cs = caption.size(), vs = value.size()
     let box = CGSize(width: ceil(max(cs.width, vs.width)) + 20, height: ceil(cs.height + 2 + vs.height) + 13)
-    let frame = CGRect(x: 20, y: MemberCard.size.height - 22 - box.height, width: box.width, height: box.height)
+    let frame = CGRect(x: 23.5, y: MemberCard.size.height - 22 - box.height, width: box.width, height: box.height)
     cg.saveGState()
-    cg.setAlpha(0.88)
+    cg.setAlpha(dark ? 1 : 0.88)
     cg.beginTransparencyLayer(auxiliaryInfo: nil)
     cg.translateBy(x: frame.midX, y: frame.midY)
     cg.rotate(by: -7 * .pi / 180)
@@ -707,8 +869,8 @@ extension MemberCard {
     cg.restoreGState()
   }
 
-  /// The card as a PNG for sharing or saving (Arc's share and download): a still picture at 2x (512 × 808 px), its
-  /// notches transparent, 144 dpi so it shows at the card's own 256 × 404 pt.
+  /// The card as a PNG for sharing or saving (Arc's share and download): a still picture at 2x (512 × 848 px), its
+  /// notches transparent, 144 dpi so it shows at the card's own 256 × 424 pt.
   static func png(_ content: TwinMemberCardView.Content, dark: Bool, logo: CGImage?) -> Data? {
     guard let image = picture(content, dark: dark, still: true, reduceTransparency: false, scale: 2, logo: logo, margin: 0) else { return nil }
     let rep = NSBitmapImageRep(cgImage: image)
@@ -717,68 +879,31 @@ extension MemberCard {
   }
 }
 
-/// Where a mascot's art is in its square canvas (`MemberMascotArt`): its lowest opaque row, and each row's leftmost opaque
-/// pixel, read once from its pixels at 128 px (unsmoothed) and kept.
-@MainActor
-enum TwinMascotArt {
-  struct Geometry: Equatable {
-    var bottom: CGFloat
-    var lefts: [CGFloat]
-
-    func left(from top: CGFloat, to bottom: CGFloat) -> CGFloat {
-      guard !lefts.isEmpty else { return 0 }
-      let n = CGFloat(lefts.count)
-      let first = min(lefts.count - 1, max(0, Int((top * n).rounded(.down))))
-      let last = min(lefts.count - 1, max(first, Int((bottom * n).rounded(.up)) - 1))
-      return lefts[first...last].min() ?? 0
-    }
-  }
-
-  static let whole = Geometry(bottom: 1, lefts: [0])
-  private static var cache: [String: Geometry] = [:]
-
-  static func geometry(_ key: String) -> Geometry {
-    if let known = cache[key] { return known }
-    let found = measure(key) ?? whole
-    cache[key] = found
-    return found
-  }
-
-  private static func measure(_ key: String) -> Geometry? {
-    let n = 128
-    guard let image = DewImage.nsImage(named: MemberMascot.assetName(key)),
-          let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: n, pixelsHigh: n, bitsPerSample: 8, samplesPerPixel: 4,
-                                     hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: n * 4, bitsPerPixel: 32),
-          let context = NSGraphicsContext(bitmapImageRep: rep), let data = rep.bitmapData else { return nil }
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = context
-    context.imageInterpolation = .none
-    image.draw(in: NSRect(x: 0, y: 0, width: n, height: n))
-    NSGraphicsContext.restoreGraphicsState()
-    func opaque(_ x: Int, _ y: Int) -> Bool { data[(y * n + x) * 4 + 3] > 40 }
-    guard let bottom = (0..<n).reversed().first(where: { y in (0..<n).contains { opaque($0, y) } }) else { return nil }
-    let lefts = (0..<n).map { y in CGFloat((0..<n).first { opaque($0, y) } ?? n) / CGFloat(n) }
-    return Geometry(bottom: CGFloat(bottom + 1) / CGFloat(n), lefts: lefts)
-  }
-}
-
 #if DEBUG && DEW_E2E
-/// Snapshots: the 94 member-card mascots (`MemberMascot.all`, in order) on a sheet (SetupSnapshots+SwiftUI.swift's
-/// `MascotSheet`, in AppKit): ten across in 118 pt columns 8 apart, rows 10 apart, each mascot 100 pt as the card draws
-/// it (pixel art, no smoothing) over "<n>. <pet name>" and what it shows (10 pt medium, two lines, centred), 16 pt in,
-/// on the card's tint (`mascots-light.png`, `mascots-dark.png`).
+/// Snapshots: all 162 member-card mascots (`MemberMascot.all`, numbered in order) in their windows with their pet-name
+/// stickers, as the card draws them, one sheet per window shape (SetupSnapshots+SwiftUI.swift's `MascotSheet`, in AppKit:
+/// `mascots-<arch|ticket>-<light|dark>.png`). Mascot i stands in its kind's landscape pool[i % pool.count]. Twelve
+/// across in 134 pt columns 10 apart, rows 12 apart, each window (and its sticker) at 0.6 in a 130 × 131 box over
+/// "<n>. <pet name>" (10 pt medium, one line, centred), 16 pt in, on the card's tint; at 2x.
 @MainActor
 enum MascotSheet {
   static func write(dark: Bool) {
-    let columns = 10, cell = CGSize(width: 118, height: 100 + 4 + 28)
+    for window in MemberWindow.allCases { write(dark: dark, window: window) }
+  }
+
+  private static func write(dark: Bool, window shape: MemberWindow) {
+    let columns = 12, label = NSFont.systemFont(ofSize: 10, weight: .medium)
+    let labelHeight = ceil(label.ascender - label.descender + label.leading)
+    let cell = CGSize(width: 134, height: 131 + 2 + labelHeight)
     let rows = (MemberMascot.all.count + columns - 1) / columns
-    let size = CGSize(width: 16 * 2 + CGFloat(columns) * cell.width + CGFloat(columns - 1) * 8,
-                      height: 16 * 2 + CGFloat(rows) * cell.height + CGFloat(rows - 1) * 10)
+    let size = CGSize(width: 16 * 2 + CGFloat(columns) * cell.width + CGFloat(columns - 1) * 10,
+                      height: 16 * 2 + CGFloat(rows) * cell.height + CGFloat(rows - 1) * 12)
+    let scale: CGFloat = 2
     let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
-    guard let cg = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+    guard let cg = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
-    cg.translateBy(x: 0, y: size.height)
-    cg.scaleBy(x: 1, y: -1)
+    cg.translateBy(x: 0, y: size.height * scale)
+    cg.scaleBy(x: scale, y: -scale)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: cg, flipped: true)
     appearance.performAsCurrentDrawingAppearance {
@@ -791,20 +916,25 @@ enum MascotSheet {
       paragraph.alignment = .center
       paragraph.lineBreakMode = .byTruncatingTail
       for (index, mascot) in MemberMascot.all.enumerated() {
-        let x = 16 + CGFloat(index % columns) * (cell.width + 8), y = 16 + CGFloat(index / columns) * (cell.height + 10)
-        // Its vector paths at 100 pt, as the card draws them.
-        DewImage.nsImage(named: MemberMascot.assetName(mascot.key))?
-          .draw(in: CGRect(x: x + 9, y: y, width: 100, height: 100), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
-                hints: [.interpolation: NSNumber(value: NSImageInterpolation.none.rawValue)])
-        NSAttributedString(string: "\(index + 1). \(mascot.name)\n\(mascot.description)",
-                           attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: ink, .paragraphStyle: paragraph])
-          .draw(with: CGRect(x: x, y: y + 104, width: cell.width, height: 28), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        let x = 16 + CGFloat(index % columns) * (cell.width + 10), y = 16 + CGFloat(index / columns) * (cell.height + 12)
+        let pool = MemberLandscape.pool(space: MemberMascot.isSpace(mascot.key))
+        let look = MemberLook(mascot: mascot.key, landscape: pool[index % pool.count], window: shape)
+        // `MemberWindowSample` at 0.6 from its top-left: the window, and its sticker as on the card.
+        cg.saveGState()
+        cg.translateBy(x: x, y: y)
+        cg.scaleBy(x: 0.6, y: 0.6)
+        let frame = CGRect(origin: .zero, size: MemberCard.window.size)
+        MemberCard.drawWindow(cg, look, dark: dark, frame: frame)
+        MemberCard.drawSticker(cg, mascot.key, in: MemberCard.stickerRect(mascot.key, window: frame, cardLeft: -MemberCard.window.minX))
+        cg.restoreGState()
+        NSAttributedString(string: "\(index + 1). \(mascot.name)", attributes: [.font: label, .foregroundColor: ink, .paragraphStyle: paragraph])
+          .draw(with: CGRect(x: x, y: y + 131 + 2, width: cell.width, height: labelHeight), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
       }
     }
     NSGraphicsContext.restoreGraphicsState()
     guard let image = cg.makeImage(),
           let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
-    try? data.write(to: UIScenarios.snapshotDir.appendingPathComponent("mascots-\(dark ? "dark" : "light").png"))
+    try? data.write(to: UIScenarios.snapshotDir.appendingPathComponent("mascots-\(shape.rawValue)-\(dark ? "dark" : "light").png"))
   }
 }
 #endif

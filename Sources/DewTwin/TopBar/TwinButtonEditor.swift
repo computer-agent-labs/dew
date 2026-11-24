@@ -55,9 +55,10 @@ final class TwinButtonEditorLayer: NSView {
     return hit === self || hit === preview ? nil : hit
   }
 
-  /// The pages' holes, the main card's middle and the top bar's bottom (RootView's `geo`).
-  func place(_ geo: ShellGeometry) {
-    let now = (mainHole: geo.mainHole, sideHole: geo.sideHole, mainMidX: geo.mainCard.midX, top: geo.topBar.maxY)
+  /// The pages' holes, the main card's middle and the top bar's bottom (RootView's `geo`). The side page's shield only
+  /// once its card has landed (RootView's `SideLanded`: it slides in its own host, `SideCardHostView`).
+  func place(_ geo: ShellGeometry, sideLanded: Bool = true) {
+    let now = (mainHole: geo.mainHole, sideHole: sideLanded ? geo.sideHole : nil, mainMidX: geo.mainCard.midX, top: geo.topBar.maxY)
     if let geometry, geometry.mainHole == now.mainHole, geometry.sideHole == now.sideHole, geometry.mainMidX == now.mainMidX,
        geometry.top == now.top {
       return
