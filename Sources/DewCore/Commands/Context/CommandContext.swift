@@ -332,7 +332,8 @@ public protocol CommandContext: AnyObject {
   var profiles: [BrowserProfile] { get }
   /// Websites with stored data in a profile (`nil` = Personal, the shared one).
   func websiteDataRecords(profileID: UUID?) async -> [WebsiteDataRecord]
-  func clearWebsiteData(domains: [String]?, profileID: UUID?) async
+  @discardableResult
+  func clearWebsiteData(domains: [String]?, profileID: UUID?) async -> WebsiteDataClearResult
   func clearAllCookies()
   func clearHistory()
   /// History's Remove: these addresses leave history, with an Undo toast counting `pages` (History's rows; a row can
@@ -565,7 +566,7 @@ public extension CommandContext {
   func returnToMiniWindow(_ tabID: UUID) {}
   var profiles: [BrowserProfile] { [.personal()] }
   func websiteDataRecords(profileID: UUID?) async -> [WebsiteDataRecord] { [] }
-  func clearWebsiteData(domains: [String]?, profileID: UUID?) async {}
+  func clearWebsiteData(domains: [String]?, profileID: UUID?) async -> WebsiteDataClearResult { .failed }
   func clearAllCookies() {}
   func clearHistory() {}
   func removeHistory(urls: [URL], pages: Int, title: String?, restored: @escaping @MainActor () -> Void) {}

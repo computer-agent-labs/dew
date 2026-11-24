@@ -70,9 +70,11 @@ public final class RoutingEngine: BrowserEngine {
 
   public func setUserScripts(_ scripts: [UserScript]) { primary.setUserScripts(scripts) }
 
-  public func clearBrowsingData(profile: ProfileKind, since: Date?) async {
-    await primary.clearBrowsingData(profile: profile, since: since)
-    await webKitForData?.clearBrowsingData(profile: profile, since: since)
+  public func clearWebsiteData(profile: ProfileKind) async -> WebsiteDataClearResult {
+    let generation = accountGeneration
+    let primaryResult = await primary.clearWebsiteData(profile: profile)
+    guard accountGeneration == generation else { return .failed }
+    return primaryResult.combining(await webKitForData?.clearWebsiteData(profile: profile))
   }
 
   public func clearCookies(profile: ProfileKind) async -> Bool {
@@ -91,9 +93,12 @@ public final class RoutingEngine: BrowserEngine {
   public func webKitCookies(profile: ProfileKind) async -> [CookieRecord] { await webKitForData?.allCookies(profile: profile) ?? [] }
   public func flushCookies(profile: ProfileKind) async { await primary.flushCookies(profile: profile) }
 
-  public func deleteWebsiteData(sites: [String], profile: ProfileKind) async {
-    await primary.deleteWebsiteData(sites: sites, profile: profile)
-    await webKitForData?.deleteWebsiteData(sites: sites, profile: profile)
+  @discardableResult
+  public func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult {
+    let generation = accountGeneration
+    let primaryResult = await primary.deleteWebsiteData(sites: sites, profile: profile)
+    guard accountGeneration == generation else { return .failed }
+    return primaryResult.combining(await webKitForData?.deleteWebsiteData(sites: sites, profile: profile))
   }
 
   public func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
@@ -152,6 +157,15 @@ public final class RoutingEngine: BrowserEngine {
   public func shutdown() async {
     await webKit?.shutdown()
     await primary.shutdown()
+  }
+}
+
+extension WebsiteDataClearResult {
+  /// A profile's clear reaches both engines once WebKit has stores; neither engine can hide the other's incomplete clear.
+  func combining(_ other: Self?) -> Self {
+    if self == .failed || other == .failed { return .failed }
+    if self == .partial || other == .partial { return .partial }
+    return .cleared
   }
 }
 

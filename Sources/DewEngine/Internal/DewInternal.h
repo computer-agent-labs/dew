@@ -406,8 +406,7 @@ void DewForgetProfileExtensionStates(void);
 - (void)browserActivated:(DewBrowser*)browser;
 - (void)clearBrowsingDataImpl:(DewProfileKind)kind
                     profileID:(nullable NSString*)profileID
-                        since:(nullable NSDate*)since
-                   completion:(void (^)(void))completion;
+                   completion:(void (^)(BOOL cookiesCleared))completion;
 - (void)extensionsStarted;
 @property(nonatomic) BOOL allowChromeCommands;
 /// Runs `block` once the profile's request context is initialized (immediately for the shared profile).

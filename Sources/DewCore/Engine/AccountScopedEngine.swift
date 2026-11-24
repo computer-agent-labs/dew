@@ -53,9 +53,9 @@ public final class AccountScopedEngine: BrowserEngine {
     wrapped.setUserScripts(scripts)
   }
 
-  public func clearBrowsingData(profile: ProfileKind, since: Date?) async {
-    guard !refuse() else { return }
-    await wrapped.clearBrowsingData(profile: profile, since: since)
+  public func clearWebsiteData(profile: ProfileKind) async -> WebsiteDataClearResult {
+    guard !refuse() else { return .failed }
+    return await wrapped.clearWebsiteData(profile: profile)
   }
 
   public func clearCookies(profile: ProfileKind) async -> Bool {
@@ -83,9 +83,9 @@ public final class AccountScopedEngine: BrowserEngine {
     await wrapped.flushCookies(profile: profile)
   }
 
-  public func deleteWebsiteData(sites: [String], profile: ProfileKind) async {
-    guard !refuse() else { return }
-    await wrapped.deleteWebsiteData(sites: sites, profile: profile)
+  public func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult {
+    guard !refuse() else { return .failed }
+    return await wrapped.deleteWebsiteData(sites: sites, profile: profile)
   }
 
   public func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {

@@ -60,10 +60,10 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     })
   }
 
-  func clearBrowsingData(profile: ProfileKind, since: Date?) async {
+  func clearWebsiteData(profile: ProfileKind) async -> WebsiteDataClearResult {
     let (kind, id) = Self.coreProfile(profile)
-    await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-      core.clearBrowsingData(forProfile: kind, profileID: id, since: since) { c.resume() }
+    return await withCheckedContinuation { c in
+      core.clearWebsiteData(forProfile: kind, profileID: id) { c.resume(returning: Self.websiteDataClearResult($0)) }
     }
   }
 
@@ -97,10 +97,20 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     return list.map(Self.cookieRecord)
   }
 
-  func deleteWebsiteData(sites: [String], profile: ProfileKind) async {
+  @discardableResult
+  func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult {
     let (kind, id) = Self.coreProfile(profile)
-    _ = await withCheckedContinuation { (c: CheckedContinuation<Int, Never>) in
-      core.deleteWebsiteData(forSites: sites, profile: kind, profileID: id) { c.resume(returning: $0) }
+    return await withCheckedContinuation { c in
+      core.deleteWebsiteData(forSites: sites, profile: kind, profileID: id) { c.resume(returning: Self.websiteDataClearResult($0)) }
+    }
+  }
+
+  private static func websiteDataClearResult(_ result: DewWebsiteDataClearResult) -> WebsiteDataClearResult {
+    switch result {
+    case .cleared: return .cleared
+    case .partial: return .partial
+    case .failed: return .failed
+    @unknown default: return .failed
     }
   }
 

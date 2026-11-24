@@ -55,7 +55,7 @@ public extension BrowserEngine {
   }
   func allCookies(profile: ProfileKind) async -> [CookieRecord] { [] }
   func flushCookies(profile: ProfileKind) async {}
-  func deleteWebsiteData(sites: [String], profile: ProfileKind) async {}
+  func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult { .failed }
   func setThirdPartyCookiesAllowed(_ allowed: Bool) {}
   func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) {}
   func setPictureInPictureCorners(radius: CGFloat, continuous: Bool) {}

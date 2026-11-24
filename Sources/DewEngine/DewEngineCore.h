@@ -8,6 +8,12 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class DewEngineCore;
 
+typedef NS_ENUM(NSInteger, DewWebsiteDataClearResult) {
+  DewWebsiteDataClearResultCleared,
+  DewWebsiteDataClearResultPartial,
+  DewWebsiteDataClearResultFailed,
+};
+
 NS_SWIFT_UI_ACTOR
 @protocol DewEngineDelegate <NSObject>
 - (nullable NSURL*)engine:(DewEngineCore*)engine destinationForSuggestedFilename:(NSString*)filename mimeType:(NSString*)mimeType;
@@ -181,10 +187,9 @@ NS_SWIFT_UI_ACTOR
 
 - (void)setUserScripts:(NSArray<DewUserScript*>*)scripts;
 
-- (void)clearBrowsingDataForProfile:(DewProfileKind)kind
-                          profileID:(nullable NSString*)profileID
-                              since:(nullable NSDate*)since
-                         completion:(void (^)(void))completion;
+- (void)clearWebsiteDataForProfile:(DewProfileKind)kind
+                         profileID:(nullable NSString*)profileID
+                        completion:(void (^)(DewWebsiteDataClearResult result))completion;
 - (void)clearCookiesForProfile:(DewProfileKind)kind
                      profileID:(nullable NSString*)profileID
                     completion:(void (^)(BOOL cleared))completion;
@@ -205,11 +210,11 @@ NS_SWIFT_UI_ACTOR
                   completion:(void (^)(NSArray<DewCookie*>* cookies))completion;
 /// Deletes the cookies of `sites` (registrable domains: a cookie of "api.github.com" or ".github.com" belongs to
 /// "github.com") and clears the storage of their http(s) origins, with and without "www.", through a page of the
-/// profile (CDP Storage.clearDataForOrigin; skipped when no page of the profile is open).
+/// profile (CDP Storage.clearDataForOrigin; partial when storage couldn't be cleared).
 - (void)deleteWebsiteDataForSites:(NSArray<NSString*>*)sites
                           profile:(DewProfileKind)kind
                         profileID:(nullable NSString*)profileID
-                       completion:(void (^)(NSInteger deletedCookies))completion;
+                       completion:(void (^)(DewWebsiteDataClearResult result))completion;
 /// Writes a profile's pending cookie changes to disk (CefCookieManager::FlushStore).
 - (void)flushCookiesForProfile:(DewProfileKind)kind profileID:(nullable NSString*)profileID completion:(void (^)(void))completion;
 - (void)cookiesForURL:(NSURL*)url

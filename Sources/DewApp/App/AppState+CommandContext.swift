@@ -950,14 +950,17 @@ extension AppState: CommandContext {
   /// "Clear data (N websites)": those sites' cookies and storage; "Clear data (all websites)": the whole profile.
   /// The person's own act, so live sync sends the sites it empties marked `cleared`: the server takes them, however many
   /// (`LiveSyncService.websiteDataCleared`), and they go from the account's other Macs too.
-  func clearWebsiteData(domains: [String]?, profileID: UUID?) async {
-    guard let profile = websiteDataProfile(profileID) else { return }
+  @discardableResult
+  func clearWebsiteData(domains: [String]?, profileID: UUID?) async -> WebsiteDataClearResult {
+    guard let profile = library.profile(withID: profileID) else { return .failed }
+    let result: WebsiteDataClearResult
     if let domains {
-      await engine.deleteWebsiteData(sites: domains, profile: profile)
+      result = await engine.deleteWebsiteData(sites: domains, profile: profile.engineProfile)
     } else {
-      await engine.clearBrowsingData(profile: profile, since: nil)
+      result = await engine.clearWebsiteData(profile: profile.engineProfile)
     }
-    if let browserProfile = library.profile(withID: profileID) { liveSync?.websiteDataCleared(profile: browserProfile, sites: domains) }
+    if result.cookiesCleared { liveSync?.websiteDataCleared(profile: profile, sites: domains) }
+    return result
   }
 
   /// The command clears cookies throughout the open account, leaving other website storage in place.

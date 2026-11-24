@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import DewEngine
 
 /// Sync against the mock server (`scripts/mock-dew/sync.mjs`): live sync's records both ways (this Mac's edits up
 /// within seconds, another Mac's down, history and settings included), and Settings › Account's Sync tiles and the
@@ -604,6 +605,76 @@ final class DewSyncSuites: E2ESuiteProvider {
       s.test("a wipe doesn't spread; confirmed Clear all cookies clears Personal and named profiles and syncs",
              timeout: 180, requires: [.fixtures, .realEngine]) { ctx in try await Self.cookieWipe(ctx) }
     },
+    E2ESuite("website-data-clear", explicitOnly: true) { s in
+      s.summary = "Clear website data from disposable browser profiles, including closed sites with storage only"
+      s.test("website data: clear all reaches closed sites in the selected profile",
+             timeout: 90, requires: [.fixtures, .realEngine]) { ctx in
+        guard !E2EPrivacy.enabled else { try ctx.skip("clears website data only in a disposable profile") }
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let patches = DewEngineBootstrap.diagnostics(app.engine)["chromiumPatches"] as? [String] ?? []
+        let nativeClear = patches.contains { $0.contains("0036-clear-website-data") }
+        let expectedResult: WebsiteDataClearResult = nativeClear ? .cleared : .partial
+        let named = app.actions.createProfile(name: "Website data fixture")
+        ctx.onCleanup { app.actions.deleteProfile(named.id) }
+        let url = try ctx.fixture("/nav/a.html")
+        let marker = "dew-website-clear-\(UUID().uuidString)"
+        let populate = """
+          (async () => {
+            localStorage.setItem('\(marker)', 'yes');
+            const cache = await caches.open('\(marker)');
+            await cache.put('/test-value', new Response('yes'));
+            await new Promise((resolve, reject) => {
+              const request = indexedDB.open('\(marker)', 1);
+              request.onupgradeneeded = () => request.result.createObjectStore('value');
+              request.onsuccess = () => { request.result.close(); resolve(); };
+              request.onerror = () => reject(request.error);
+            });
+            return true;
+          })()
+          """
+        let storage = """
+          (async () => [
+            localStorage.getItem('\(marker)') === 'yes',
+            await caches.has('\(marker)'),
+            (await indexedDB.databases()).some(db => db.name === '\(marker)')
+          ])()
+          """
+        let expected = [JSONValue.bool(true), .bool(true), .bool(true)]
+        let erased = [JSONValue.bool(false), .bool(false), .bool(false)]
+        @MainActor func close(_ page: E2EBrowser) async throws {
+          page.handle.close(force: true)
+          try await ctx.waitUntil("fixture page closed") { page.probe.closed > 0 }
+        }
+        for profile in [ProfileKind.shared, named.engineProfile] {
+          let page = try await ctx.openBrowser(url, profile: profile, foreground: false)
+          let populated = try await ctx.js(page.handle, populate).bool
+          ctx.expectEqual(populated, true, "fixture prepared persistent website stores")
+          let seeded = try await ctx.js(page.handle, storage).array
+          ctx.expectEqual(seeded, expected, "local storage, Cache Storage and IndexedDB are present")
+          try await close(page)
+        }
+        let namedCookies = await app.websiteDataRecords(profileID: named.id)
+        ctx.expect(namedCookies.isEmpty, "the named profile started with storage only")
+
+        let namedClear = await app.clearWebsiteData(domains: nil, profileID: named.id)
+        ctx.expectEqual(namedClear, expectedResult, "0036 fully clears the profile; the stock fallback reports partial coverage")
+        let namedPage = try await ctx.openBrowser(url, profile: named.engineProfile, foreground: false)
+        let namedData = try await ctx.js(namedPage.handle, storage).array
+        ctx.expectEqual(namedData, nativeClear ? erased : expected, "the result matches the named profile's closed-site data")
+        try await close(namedPage)
+
+        let personalBefore = try await ctx.openBrowser(url, foreground: false)
+        let otherData = try await ctx.js(personalBefore.handle, storage).array
+        ctx.expectEqual(otherData, expected, "the other profile kept its website data")
+        try await close(personalBefore)
+
+        let personalClear = await app.clearWebsiteData(domains: nil, profileID: nil)
+        ctx.expectEqual(personalClear, expectedResult, "Personal uses the same successful or partial clear as a named profile")
+        let personalAfter = try await ctx.openBrowser(url, foreground: false)
+        let personalData = try await ctx.js(personalAfter.handle, storage).array
+        ctx.expectEqual(personalData, nativeClear ? erased : expected, "the result matches Personal's closed-site data")
+      }
+    },
     E2ESuite("sync-cookie-signout", explicitOnly: true) { s in
       s.summary = "Signing out with cookie sync on (run-e2e.sh launches it with --account-data): a site's sign-out syncs and stays; Log out of Dew sends nothing and leaves none of the account's cookies open; the next account gets none of them through 6 minutes of cookie checks (mock server)"
       s.test("a site's sign-out syncs and stays; Log out of Dew sends nothing and leaves none of the account's cookies open; the next account signed in here gets none of them",
@@ -804,16 +875,28 @@ final class DewSyncSuites: E2ESuiteProvider {
     }
     ctx.metric("wipe.b_clear_all_ms", Date().timeIntervalSince(started) * 1000)
 
-    // This Mac's own Clear all cookies, after its cookies are back: its empty sets go in, for the other Macs.
-    try await sites.writePage(b.handle)
-    _ = try await b.handle.evaluateJavaScript("document.cookie = '\(WipeSites.names[0])=1; path=/; max-age=604800; samesite=lax'; true", userGesture: false)
-    await sites.writeOthers()
-    try await ctx.waitUntil("the 7 test cookies are stored again", timeout: 10) { await sites.total() == 7 }
-    await live.checkCookies()
-    try await ctx.waitUntil("the 5 sets are on the server again", timeout: 15) {
-      rows = try await sites.rows(email)
-      return rows.count == 5 && rows.values.allSatisfy { $0.count > 0 }
+    func restoreCookieSets() async throws {
+      try await sites.writePage(b.handle)
+      _ = try await b.handle.evaluateJavaScript("document.cookie = '\(WipeSites.names[0])=1; path=/; max-age=604800; samesite=lax'; true", userGesture: false)
+      await sites.writeOthers()
+      try await ctx.waitUntil("the 7 test cookies are stored again", timeout: 10) { await sites.total() == 7 }
+      await live.checkCookies()
+      try await ctx.waitUntil("the 5 sets are on the server again", timeout: 15) {
+        rows = try await sites.rows(email)
+        return rows.count == 5 && rows.values.allSatisfy { $0.count > 0 }
+      }
     }
+    try await restoreCookieSets()
+    let device = try E2EDew.backend(ctx).config.deviceID
+    let settingsClear = await app.clearWebsiteData(domains: nil, profileID: nil)
+    ctx.expect(settingsClear.cookiesCleared, "Settings' clear removes cookies even on an engine with partial storage coverage")
+    try await ctx.waitUntil("Settings' clear reaches the server", timeout: 20) {
+      rows = try await sites.rows(email)
+      return rows.count == 5 && rows.values.allSatisfy { $0.count == 0 && $0.device == device }
+    }
+    try await restoreCookieSets()
+
+    // The separate Clear all cookies command also deletes a named profile's cookies without disturbing storage.
     let named = app.actions.createProfile(name: "Cookie clear fixture")
     let namedKey = LiveCookies.key(profileKey: LiveCookies.profileKey(named), site: "named-cookie-clear.example")
     let namedCookie = CookieRecord(domain: ".named-cookie-clear.example", name: "fixture", path: "/", value: "1",
@@ -838,7 +921,6 @@ final class DewSyncSuites: E2ESuiteProvider {
     let cookiesBeforeConfirmation = await sites.total()
     ctx.expectEqual(cookiesBeforeConfirmation, 7, "opening the confirmation does not clear cookies")
     if let window = app.window { ctx.capture(window, "clear-all-cookies-confirmation") }
-    let device = try E2EDew.backend(ctx).config.deviceID
     started = Date()
     confirmation.buttons[0].action()
     ctx.expect(env.modals.modal == nil, "the confirmation closes")

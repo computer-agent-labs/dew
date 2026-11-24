@@ -395,9 +395,10 @@ public final class PreviewCommandContext: CommandContext {
   public func bringWindowForwardFromMiniWindow() { miniWindowTabID = nil; record("bringWindowForward") }
   public func returnToMiniWindow(_ tabID: UUID) { miniWindowTabID = tabID; record("returnToMiniWindow(\(tabID))") }
   public func websiteDataRecords(profileID: UUID?) async -> [WebsiteDataRecord] { profileID == nil ? websiteData : [] }
-  public func clearWebsiteData(domains: [String]?, profileID: UUID?) async {
+  public func clearWebsiteData(domains: [String]?, profileID: UUID?) async -> WebsiteDataClearResult {
     if let domains { websiteData.removeAll { domains.contains($0.domain) } } else { websiteData = [] }
     record("clearWebsiteData(\(domains?.count ?? -1))")
+    return .cleared
   }
   public func clearAllCookies() { record("clearAllCookies") }
   public func clearHistory() { history = []; visits = []; record("clearHistory") }

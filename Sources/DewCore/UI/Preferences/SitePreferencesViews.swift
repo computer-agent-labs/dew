@@ -114,6 +114,8 @@ public struct SitePreferencesView: View {
   var tabID: UUID?
   @State private var resetHovered = false
   @State private var clearedWebsiteData = false
+  @State private var clearingWebsiteData = false
+  @State private var websiteDataClearProblem: String?
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dewPopoverClose) private var closePopover
 
@@ -208,13 +210,26 @@ public struct SitePreferencesView: View {
           // "Cleared" is a success message, so it stays full strength (not `.disabled`, which dims), without hover, and
           // does nothing.
           Button {
-            guard !clearedWebsiteData else { return }
-            clearedWebsiteData = true
-            Task { await env?.context.clearWebsiteData(domains: [host], profileID: profileID) }
+            guard !clearedWebsiteData, !clearingWebsiteData, let env else { return }
+            clearingWebsiteData = true
+            websiteDataClearProblem = nil
+            Task {
+              let result = await env.context.clearWebsiteData(domains: [host], profileID: profileID)
+              clearingWebsiteData = false
+              switch result {
+              case .cleared: clearedWebsiteData = true
+              case .partial: websiteDataClearProblem = "Cookies were cleared. Some other website data may still be stored."
+              case .failed: websiteDataClearProblem = "Dew couldn't finish clearing this website's data."
+              }
+            }
           } label: {
-            Text(clearedWebsiteData ? "Cleared" : "Clear").font(.callout).padding(.horizontal, 3)
+            Text(clearingWebsiteData ? "Clearing…" : clearedWebsiteData ? "Cleared" : "Clear")
+              .font(.callout).padding(.horizontal, 3)
           }
-          .buttonStyle(.simple(theme.accent, slim: true, disabled: clearedWebsiteData))
+          .buttonStyle(.simple(theme.accent, slim: true, disabled: clearedWebsiteData || clearingWebsiteData))
+        }
+        if let websiteDataClearProblem {
+          Text(websiteDataClearProblem).font(SettingsMetrics.subtitleFont).foregroundColor(.secondary)
         }
       }
     }

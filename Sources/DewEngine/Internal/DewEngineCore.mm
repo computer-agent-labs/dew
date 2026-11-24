@@ -2914,13 +2914,6 @@ static NSString* const kWebStoreCalloutScript =
   }
 }
 
-- (void)clearBrowsingDataForProfile:(DewProfileKind)kind
-                          profileID:(NSString*)profileID
-                              since:(NSDate*)since
-                         completion:(void (^)(void))completion {
-  [self clearBrowsingDataImpl:kind profileID:profileID since:since completion:completion];
-}
-
 // MARK: Downloads
 
 // Chromium numbers downloads per profile (workspaces with separate cookies and private pages each count from their own

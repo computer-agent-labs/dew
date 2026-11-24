@@ -28,6 +28,14 @@ scripts (its loaded documents keep their native watch after Dew Keychain is swit
 scripts get a no-op script run per batch of form changes. The `passwords (0026 native signal)` E2Es in the `cmd` suite
 are its gate; they are ENV-blocked on an engine without 0026.
 
+**0036** adds a profile-path scoped website-data remover. The app waits for the request context, and the engine refuses
+a path that does not resolve to a loaded regular profile. The callback reports whether every requested data type
+completed and whether cookies completed separately, so a partial clear can still sync deliberate cookie removal.
+Without the export, the app keeps its cookie/cache operation and reports partial coverage. The real-engine gate is
+`website-data-clear` with the pending patch and without it, plus `sync-cookie-wipe` for cookie propagation.
+Its export stays at the end of `chrome_browser_context.cc`, outside 0010's patch context, so the source manifest can
+reverse-check both patches independently.
+
 Before that: 0011, 0012, 0013, 0014, 0016, 0017, 0018, 0019, 0020 and 0021 waited here (from 2026-11-04 on) and moved
 to the top level together on 2026-11-11, with the official 156 engine that holds them (see `../8078/README.md`). 0015
 (top-strip copy) never landed here. `0009-page-discard-in-place.patch` waited here from 2026-10-30

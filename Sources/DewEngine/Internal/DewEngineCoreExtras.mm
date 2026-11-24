@@ -2,6 +2,8 @@
 #import "DewInternal.h"
 #include "DewQuitMarks.h"
 
+#include <dlfcn.h>
+
 #include "include/cef_cookie.h"
 #include "include/cef_parser.h"
 
@@ -402,11 +404,9 @@ static NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>* g_mediaOrigins;
 
 // MARK: Browsing data
 
-- (void)clearCookiesForProfile:(DewProfileKind)kind
-                     profileID:(NSString*)profileID
-                    completion:(void (^)(BOOL cleared))completion {
-  CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
-  CefRefPtr<CefCookieManager> manager = context ? context->GetCookieManager(nullptr) : nullptr;
+namespace {
+
+void FlushCookieManager(CefRefPtr<CefCookieManager> manager, void (^done)(BOOL)) {
   class Flushed : public CefCompletionCallback {
    public:
     explicit Flushed(void (^done)(BOOL)) : done_(done) {}
@@ -419,14 +419,63 @@ static NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>* g_mediaOrigins;
     void (^done_)(BOOL);
     IMPLEMENT_REFCOUNTING(Flushed);
   };
+  if (!manager->FlushStore(new Flushed(done))) {
+    done(NO);
+  }
+}
+
+using WebsiteDataClearDone = void (*)(void*, bool, bool);
+using WebsiteDataClearFn = bool (*)(const char*, void*, WebsiteDataClearDone);
+typedef void (^WebsiteDataClearCompletion)(DewWebsiteDataClearResult);
+
+WebsiteDataClearFn NativeWebsiteDataClear() {
+  static const auto clear = [] {
+    void* image = FrameworkImage();
+    return image ? reinterpret_cast<WebsiteDataClearFn>(dlsym(image, "dew_clear_website_data_v1")) : nullptr;
+  }();
+  return clear;
+}
+
+void NativeWebsiteDataCleared(void* callback, bool allCleared, bool cookiesCleared) {
+  WebsiteDataClearCompletion done = (__bridge_transfer WebsiteDataClearCompletion)callback;
+  const auto result = allCleared ? DewWebsiteDataClearResultCleared
+                                 : cookiesCleared ? DewWebsiteDataClearResultPartial : DewWebsiteDataClearResultFailed;
+  dispatch_async(dispatch_get_main_queue(), ^{ done(result); });
+}
+
+NSString* WebsiteDataParams(NSString* origin) {
+  NSData* json = [NSJSONSerialization dataWithJSONObject:@{@"origin": origin, @"storageTypes": @"all"} options:0 error:nil];
+  return [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+}
+
+NSString* WebOrigin(NSString* address) {
+  CefURLParts parts;
+  if (!CefParseURL(ToStd(address), parts)) {
+    return nil;
+  }
+  NSString* scheme = ToNS(CefString(&parts.scheme));
+  if (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"]) {
+    return nil;
+  }
+  return ToNS(CefString(&parts.origin));
+}
+
+}  // namespace
+
+- (void)clearCookiesForProfile:(DewProfileKind)kind
+                     profileID:(NSString*)profileID
+                    completion:(void (^)(BOOL cleared))completion {
+  CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
+  CefRefPtr<CefCookieManager> manager = context ? context->GetCookieManager(nullptr) : nullptr;
   class Deleted : public CefDeleteCookiesCallback {
    public:
     Deleted(CefRefPtr<CefCookieManager> manager, void (^done)(BOOL)) : manager_(manager), done_(done) {}
     void OnComplete(int count) override {
       // Flush the same manager, even if another account's profile has opened in the meantime.
-      if (count < 0 || !manager_->FlushStore(new Flushed(done_))) {
-        void (^done)(BOOL) = done_;
-        dispatch_async(dispatch_get_main_queue(), ^{ done(NO); });
+      if (count < 0) {
+        done_(NO);
+      } else {
+        FlushCookieManager(manager_, done_);
       }
     }
 
@@ -440,136 +489,154 @@ static NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>* g_mediaOrigins;
   }
 }
 
-- (void)clearBrowsingDataImpl:(DewProfileKind)kind
-                    profileID:(NSString*)profileID
-                        since:(NSDate*)since
-                   completion:(void (^)(void))completion {
-  CefRefPtr<CefRequestContext> ctx = [self existingRequestContextForKind:kind profileID:profileID];
-  if (!ctx) {
-    completion();  // a private page's context that is already gone: nothing left to clear
+- (void)clearWebsiteDataForProfile:(DewProfileKind)kind
+                         profileID:(NSString*)profileID
+                        completion:(WebsiteDataClearCompletion)completion {
+  auto clear = NativeWebsiteDataClear();
+  if (!clear) {
+    [self clearBrowsingDataImpl:kind
+                      profileID:profileID
+                     completion:^(BOOL cookiesCleared) {
+                       completion(cookiesCleared ? DewWebsiteDataClearResultPartial : DewWebsiteDataClearResultFailed);
+                     }];
     return;
   }
-  __block int remaining = 2;
-  void (^step)(void) = ^{
-    if (--remaining == 0) {
-      completion();
-    }
-  };
-  class Done : public CefCompletionCallback {
-   public:
-    explicit Done(void (^b)(void)) : b_(b) {}
-    void OnComplete() override {
-      void (^b)(void) = b_;
-      dispatch_async(dispatch_get_main_queue(), b);
-    }
-
-   private:
-    void (^b_)(void);
-    IMPLEMENT_REFCOUNTING(Done);
-  };
-  // Cookies: all, or only those created since `since`.
-  CefRefPtr<CefCookieManager> cookies = ctx->GetCookieManager(nullptr);
-  if (!since) {
-    [self clearCookiesForProfile:kind profileID:profileID completion:^(BOOL cleared) { step(); }];
-  } else {
-    class Visitor : public CefCookieVisitor {
-     public:
-      Visitor(double since, void (^done)(void)) : since_(since), done_(done) {}
-      ~Visitor() override {
-        void (^b)(void) = done_;
-        dispatch_async(dispatch_get_main_queue(), b);
-      }
-      bool Visit(const CefCookie& cookie, int count, int total, bool& deleteCookie) override {
-        double created = (double)cookie.creation.val / 1000000.0 - 11644473600.0;
-        deleteCookie = created >= since_;
-        return true;
-      }
-
-     private:
-      double since_;
-      void (^done_)(void);
-      IMPLEMENT_REFCOUNTING(Visitor);
-    };
-    __block BOOL cookiesDone = NO;  // the visitor's destructor reports even when VisitAllCookies refuses
-    void (^cookiesOnce)(void) = ^{
-      if (!cookiesDone) {
-        cookiesDone = YES;
-        step();
-      }
-    };
-    if (!cookies || !cookies->VisitAllCookies(new Visitor(since.timeIntervalSince1970, cookiesOnce))) {
-      cookiesOnce();
-    }
+  CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
+  if (!context || kind == DewProfileKindIncognito) {
+    completion(DewWebsiteDataClearResultFailed);
+    return;
   }
-  ctx->ClearHttpCache(new Done(step));
-  // Site storage (localStorage, IndexedDB, service workers, cache storage) of every origin currently open.
-  NSMutableSet* origins = [NSMutableSet set];
-  for (DewBrowser* b in [self allBrowsers]) {
-    if (DewBrowserIsInProfile(b, kind, profileID) && b.url.host) {
-      [origins addObject:[NSString stringWithFormat:@"%@://%@%@", b.url.scheme, b.url.host, b.url.port ? [NSString stringWithFormat:@":%@", b.url.port] : @""]];
-    }
-  }
-  if (kind == DewProfileKindShared && BrowserPipe::Get()->IsReady() && !self.settings.accountProfile) {
-    for (NSString* o in origins) {
-      std::string params = "{\"origin\":\"" + ToStd(o) + "\",\"storageTypes\":\"all\"}";
-      BrowserPipe::Get()->Send("Storage.clearDataForOrigin", params, "", nullptr);
-    }
-  } else if (kind == DewProfileKindShared) {
-    // The browser pipe's Storage domain is Chromium's global profile; an account's shared profile is cleared through
-    // one of its own pages.
-    DewBrowser* page = nil;
-    for (DewBrowser* b in [self allBrowsers]) {
-      if (DewBrowserIsInProfile(b, kind, profileID) && !b.isInternal) {
-        page = b;
-        break;
+  __block BOOL waiting = YES;
+  [self whenProfileReady:kind
+               profileID:profileID
+                     run:^{
+                       if (!waiting) {
+                         return;
+                       }
+                       waiting = NO;
+                       // Resolve the original context, never the profile that may have opened since.
+                       const std::string path = context->GetCachePath().ToString();
+                       void* callback = (__bridge_retained void*)[completion copy];
+                       if (!clear(path.c_str(), callback, &NativeWebsiteDataCleared)) {
+                         NativeWebsiteDataCleared(callback, false, false);
+                       }
+                     }];
+  // Account teardown can discard a queued readiness block. No deletion starts after this deadline.
+  if (waiting) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      if (waiting) {
+        waiting = NO;
+        completion(DewWebsiteDataClearResultFailed);
       }
-    }
-    for (NSString* o in origins) {
-      NSString* params = [NSString stringWithFormat:@"{\"origin\":\"%@\",\"storageTypes\":\"all\"}", o];
-      [page executeDevToolsMethod:@"Storage.clearDataForOrigin" paramsJSON:params completion:^(NSString*, NSString*){}];
-    }
+    });
   }
 }
 
+// The stock engine can clear cookies and HTTP cache. Its only bulk storage fallback is the shared profile's
+// open origins, so settings always report partial coverage when this path succeeds.
+- (void)clearBrowsingDataImpl:(DewProfileKind)kind
+                    profileID:(NSString*)profileID
+                   completion:(void (^)(BOOL cookiesCleared))completion {
+  CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
+  if (!context) {
+    completion(NO);
+    return;
+  }
+  dispatch_group_t steps = dispatch_group_create();
+  __block BOOL cookiesCleared = NO;
+  dispatch_group_enter(steps);
+  [self clearCookiesForProfile:kind
+                     profileID:profileID
+                    completion:^(BOOL success) {
+                      cookiesCleared = success;
+                      dispatch_group_leave(steps);
+                    }];
+  class CacheCleared : public CefCompletionCallback {
+   public:
+    explicit CacheCleared(dispatch_group_t steps) : steps_(steps) {}
+    void OnComplete() override { dispatch_group_leave(steps_); }
+
+   private:
+    dispatch_group_t steps_;
+    IMPLEMENT_REFCOUNTING(CacheCleared);
+  };
+  dispatch_group_enter(steps);
+  context->ClearHttpCache(new CacheCleared(steps));
+
+  if (kind == DewProfileKindShared) {
+    NSMutableSet<NSString*>* origins = [NSMutableSet set];
+    DewBrowser* page = nil;
+    for (DewBrowser* browser in [self allBrowsers]) {
+      if (!DewBrowserIsInProfile(browser, kind, profileID) || browser.isInternal || !browser.cefBrowser) {
+        continue;
+      }
+      NSString* origin = WebOrigin(browser.url.absoluteString);
+      if (origin.length) {
+        [origins addObject:origin];
+        page = browser;
+      }
+    }
+    for (NSString* origin in origins) {
+      [page executeDevToolsMethod:@"Storage.clearDataForOrigin" paramsJSON:WebsiteDataParams(origin)
+                      completion:^(NSString*, NSString*){}];
+    }
+  }
+  dispatch_group_notify(steps, dispatch_get_main_queue(), ^{ completion(cookiesCleared); });
+}
+
 - (void)deleteWebsiteDataForSites:(NSArray<NSString*>*)sites
-                          profile:(DewProfileKind)kind
-                        profileID:(NSString*)profileID
-                       completion:(void (^)(NSInteger deletedCookies))completion {
+                         profile:(DewProfileKind)kind
+                       profileID:(NSString*)profileID
+                      completion:(WebsiteDataClearCompletion)completion {
+  if (!sites.count) {
+    completion(DewWebsiteDataClearResultFailed);
+    return;
+  }
   NSMutableSet<NSString*>* wanted = [NSMutableSet set];
   for (NSString* site in sites) {
     [wanted addObject:site.lowercaseString];
   }
-  // Storage of the sites' origins, through any page of this profile.
+  NSMutableSet<NSString*>* origins = [NSMutableSet set];
+  for (NSString* site in wanted) {
+    for (NSString* candidate in @[site, [@"www." stringByAppendingString:site]]) {
+      for (NSString* scheme in @[@"http://", @"https://"]) {
+        NSString* origin = WebOrigin([scheme stringByAppendingString:candidate]);
+        if (origin.length) {
+          [origins addObject:origin];
+        }
+      }
+    }
+  }
   DewBrowser* page = nil;
-  for (DewBrowser* b in [self allBrowsers]) {
-    if (DewBrowserIsInProfile(b, kind, profileID)) {
-      page = b;
+  for (DewBrowser* browser in [self allBrowsers]) {
+    if (DewBrowserIsInProfile(browser, kind, profileID) && !browser.isInternal && browser.cefBrowser) {
+      page = browser;
       break;
     }
   }
-  for (NSString* site in wanted) {
-    for (NSString* origin in @[ [@"https://" stringByAppendingString:site], [@"https://www." stringByAppendingString:site],
-                                [@"http://" stringByAppendingString:site], [@"http://www." stringByAppendingString:site] ]) {
-      NSString* params = [NSString stringWithFormat:@"{\"origin\":\"%@\",\"storageTypes\":\"all\"}", origin];
-      [page executeDevToolsMethod:@"Storage.clearDataForOrigin" paramsJSON:params completion:^(NSString* result, NSString* error){}];
+  dispatch_group_t steps = dispatch_group_create();
+  __block BOOL storageCleared = page && origins.count;
+  if (page) {
+    for (NSString* origin in origins) {
+      dispatch_group_enter(steps);
+      [page executeDevToolsMethod:@"Storage.clearDataForOrigin" paramsJSON:WebsiteDataParams(origin)
+                      completion:^(NSString* result, NSString* error) {
+                        storageCleared = storageCleared && result != nil && !error;
+                        dispatch_group_leave(steps);
+                      }];
     }
   }
-  // Cookies whose domain belongs to one of the sites.
+
   class Visitor : public CefCookieVisitor {
    public:
-    Visitor(NSSet<NSString*>* sites, void (^done)(NSInteger)) : sites_(sites), done_(done) {}
-    ~Visitor() override {
-      void (^b)(NSInteger) = done_;
-      NSInteger n = deleted_;
-      dispatch_async(dispatch_get_main_queue(), ^{ b(n); });
-    }
-    bool Visit(const CefCookie& cookie, int count, int total, bool& deleteCookie) override {
+    Visitor(NSSet<NSString*>* sites, void (^done)(void)) : sites_(sites), done_(done) {}
+    ~Visitor() override { dispatch_async(dispatch_get_main_queue(), done_); }
+    bool Visit(const CefCookie& cookie, int, int, bool& deleteCookie) override {
       NSString* domain = [ToNS(CefString(&cookie.domain)).lowercaseString
           stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"."]];
       for (NSString* site in sites_) {
         if ([domain isEqualToString:site] || [domain hasSuffix:[@"." stringByAppendingString:site]]) {
           deleteCookie = true;
-          deleted_++;
           break;
         }
       }
@@ -578,27 +645,36 @@ static NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>* g_mediaOrigins;
 
    private:
     NSSet<NSString*>* sites_;
-    void (^done_)(NSInteger);
-    NSInteger deleted_ = 0;
+    void (^done_)(void);
     IMPLEMENT_REFCOUNTING(Visitor);
   };
+
   CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
   CefRefPtr<CefCookieManager> cookies = context ? context->GetCookieManager(nullptr) : nullptr;
-  __block BOOL called = NO;  // the visitor's destructor reports even when VisitAllCookies refuses
-  void (^once)(NSInteger) = ^(NSInteger deleted) {
-    if (!called) {
-      called = YES;
-      completion(deleted);
+  __block BOOL cookiesCleared = NO;
+  __block BOOL visiting = NO;
+  dispatch_group_enter(steps);
+  visiting = cookies && cookies->VisitAllCookies(new Visitor(wanted, ^{
+    // Refusal also releases the visitor.
+    if (visiting) {
+      FlushCookieManager(cookies, ^(BOOL success) {
+        cookiesCleared = success;
+        dispatch_group_leave(steps);
+      });
     }
-  };
-  if (!cookies || !cookies->VisitAllCookies(new Visitor([wanted copy], once))) {
-    once(0);
+  }));
+  if (!visiting) {
+    dispatch_group_leave(steps);
   }
+  dispatch_group_notify(steps, dispatch_get_main_queue(), ^{
+    completion(!cookiesCleared ? DewWebsiteDataClearResultFailed
+                              : storageCleared ? DewWebsiteDataClearResultCleared : DewWebsiteDataClearResultPartial);
+  });
 }
 
 - (void)deleteProfileData:(DewProfileKind)kind profileID:(NSString*)profileID completion:(void (^)(void))completion {
   if (kind == DewProfileKindShared) {
-    [self clearBrowsingDataImpl:kind profileID:nil since:nil completion:completion];
+    [self clearBrowsingDataImpl:kind profileID:nil completion:^(BOOL) { completion(); }];
     return;
   }
   for (DewBrowser* b in [self allBrowsers]) {
@@ -614,8 +690,7 @@ static NSMutableDictionary<NSString*, NSMutableSet<NSString*>*>* g_mediaOrigins;
   __weak DewEngineCore* weakSelf = self;
   [self clearBrowsingDataImpl:kind
                     profileID:profileID
-                        since:nil
-                   completion:^{
+                   completion:^(BOOL) {
                      [weakSelf setProfileFolder:profileID deleted:YES];
                      completion();
                    }];

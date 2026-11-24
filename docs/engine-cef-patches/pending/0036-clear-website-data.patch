@@ -1,0 +1,92 @@
+diff --git a/cef/libcef/browser/chrome/chrome_browser_context.cc b/cef/libcef/browser/chrome/chrome_browser_context.cc
+--- a/cef/libcef/browser/chrome/chrome_browser_context.cc
++++ b/cef/libcef/browser/chrome/chrome_browser_context.cc
+@@ -6,7 +6,9 @@
+
+ #include <memory>
+
++#include "base/memory/raw_ptr.h"
+ #include "base/threading/thread_restrictions.h"
++#include "base/time/time.h"
+ #include "cef/libcef/browser/net_service/proxy_url_loader_factory.h"
+ #include "cef/libcef/browser/prefs/browser_prefs.h"
+ #include "cef/libcef/browser/thread_util.h"
+@@ -16,6 +18,8 @@
+ #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
+ #include "chrome/browser/profiles/off_the_record_profile_impl.h"
+ #include "chrome/common/pref_names.h"
++#include "content/public/browser/browser_thread.h"
++#include "content/public/browser/browsing_data_remover.h"
+
+ namespace {
+
+@@ -264,3 +268,69 @@
+   profile_ = nullptr;
+   destroyed_ = true;
+ }
++
++namespace {
++
++using BrowsingDataRemover = content::BrowsingDataRemover;
++using WebsiteDataClearDone = void (*)(void*, bool, bool);
++
++// Chromium reports both completion and shutdown through the remover observer.
++class WebsiteDataClear final : public BrowsingDataRemover::Observer {
++ public:
++  WebsiteDataClear(BrowsingDataRemover* remover,
++                   void* context,
++                   WebsiteDataClearDone done)
++      : remover_(remover), context_(context), done_(done) {}
++
++  void Start() {
++    // Website stores and cache, without history, passwords, content settings
++    // or extension-origin data.
++    constexpr uint64_t mask =
++        BrowsingDataRemover::DATA_TYPE_COOKIES |
++        BrowsingDataRemover::DATA_TYPE_DOM_STORAGE |
++        BrowsingDataRemover::DATA_TYPE_CACHE |
++        BrowsingDataRemover::DATA_TYPE_MEDIA_LICENSES |
++        BrowsingDataRemover::DATA_TYPE_PRIVACY_SANDBOX |
++        BrowsingDataRemover::DATA_TYPE_DEVICE_BOUND_SESSIONS;
++    remover_->AddObserver(this);
++    remover_->RemoveAndReply(
++        base::Time(), base::Time::Max(), mask,
++        BrowsingDataRemover::ORIGIN_TYPE_UNPROTECTED_WEB |
++            BrowsingDataRemover::ORIGIN_TYPE_PROTECTED_WEB,
++        this);
++  }
++
++  void OnBrowsingDataRemoverDone(uint64_t failed_data_types) override {
++    remover_->RemoveObserver(this);
++    done_(context_, failed_data_types == 0,
++          !(failed_data_types & BrowsingDataRemover::DATA_TYPE_COOKIES));
++    delete this;
++  }
++
++ private:
++  const raw_ptr<BrowsingDataRemover> remover_;
++  void* const context_;
++  const WebsiteDataClearDone done_;
++};
++
++}  // namespace
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_clear_website_data_v1(const char* profile_path,
++                             void* context,
++                             WebsiteDataClearDone done) {
++  if (!content::BrowserThread::CurrentlyOn(content::BrowserThread::UI) ||
++      !g_browser_process || !profile_path || !*profile_path || !done) {
++    return false;
++  }
++  ProfileManager* manager = g_browser_process->profile_manager();
++  Profile* profile = manager
++      ? manager->GetProfileByPath(base::FilePath(profile_path))
++      : nullptr;
++  if (!profile || !profile->IsRegularProfile()) {
++    return false;
++  }
++  (new WebsiteDataClear(profile->GetBrowsingDataRemover(), context, done))
++      ->Start();
++  return true;
++}

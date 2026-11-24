@@ -860,13 +860,16 @@ final class WebKitRoutingTests: XCTestCase {
   func testDataClearingReachesBothEngines() async {
     let none = await routing.webKitCookies(profile: .shared)
     XCTAssertTrue(none.isEmpty)
-    await routing.clearBrowsingData(profile: .shared, since: nil)
+    let first = await routing.clearWebsiteData(profile: .shared)
+    XCTAssertEqual(first, .cleared)
     XCTAssertEqual(webKitMade, 0, "no WebKit store ever: nothing of WebKit is made to clear")
-    _ = await openTab("https://www.netflix.com/watch/1")
-    await routing.clearBrowsingData(profile: .shared, since: nil)
+    _ = routing.webKitEngine()
+    let second = await routing.clearWebsiteData(profile: .shared)
+    XCTAssertEqual(second, .cleared)
     XCTAssertEqual(chromium.clearedProfiles, [.shared, .shared])
     XCTAssertEqual(webKit.clearedProfiles, [.shared])
-    await routing.deleteWebsiteData(sites: ["netflix.com"], profile: .shared)
+    let selected = await routing.deleteWebsiteData(sites: ["netflix.com"], profile: .shared)
+    XCTAssertEqual(selected, .cleared)
     XCTAssertEqual(webKit.deletedWebsiteData.map { $0.sites }, [["netflix.com"]])
     // Preferences › Websites › Data lists the WebKit store's sites too.
     _ = await webKit.importCookies([cookie(".netflix.com", "NetflixId")], profile: .shared)
@@ -878,8 +881,38 @@ final class WebKitRoutingTests: XCTestCase {
       return MockBrowserEngine(loadDuration: .zero)
     }
     let made = webKitMade
-    await later.clearBrowsingData(profile: .shared, since: nil)
+    _ = await later.clearWebsiteData(profile: .shared)
     XCTAssertEqual(webKitMade, made + 1)
+  }
+
+  func testWebsiteDataResultsKeepIncompleteCoverageFromEitherEngine() {
+    let rows: [(WebsiteDataClearResult, WebsiteDataClearResult?, WebsiteDataClearResult)] = [
+      (.cleared, nil, .cleared), (.partial, nil, .partial), (.failed, nil, .failed),
+      (.cleared, .cleared, .cleared), (.partial, .cleared, .partial), (.cleared, .partial, .partial),
+      (.partial, .partial, .partial), (.failed, .cleared, .failed), (.cleared, .failed, .failed),
+      (.partial, .failed, .failed), (.failed, .partial, .failed), (.failed, .failed, .failed),
+    ]
+    for (primary, webKit, expected) in rows {
+      XCTAssertEqual(primary.combining(webKit), expected)
+    }
+  }
+
+  func testAClearDoesNotReachTheNextAccountsWebKitStore() async {
+    _ = routing.webKitEngine()
+    let marker = cookie("fixture.example", "marker")
+    for operation in ["cookies", "all", "site"] {
+      _ = await webKit.importCookies([marker], profile: .shared)
+      chromium.didClearData = { [unowned self] in self.routing.openProfiles(ofAccount: operation) }
+      let success: Bool
+      switch operation {
+      case "cookies": success = await routing.clearCookies(profile: .shared)
+      case "all": success = await routing.clearWebsiteData(profile: .shared).cookiesCleared
+      default: success = await routing.deleteWebsiteData(sites: ["fixture.example"], profile: .shared).cookiesCleared
+      }
+      XCTAssertFalse(success, operation)
+      let kept = await webKit.allCookies(profile: .shared)
+      XCTAssertEqual(kept, [marker], "\(operation): the old account's completion cannot clear the next account's store")
+    }
   }
 
   func testPrivatePagesGetTheirOwnContextInWebKit() async {
