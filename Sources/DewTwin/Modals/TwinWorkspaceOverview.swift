@@ -2289,7 +2289,11 @@ extension TwinWorkspaceOverview {
       if WorkspaceOverview.canMove(tab) {
         // Its own kind's workspaces (a page moves among its kind), its own left out.
         let incognito = workspace?.isPrivate ?? tab.isPrivatePage
-        let targets = WorkspaceOverview.moveTargets(in: state.app.library, incognito: incognito).filter { $0 !== tab.workspace }
+        // What the move allows for this page (`verdict`): a hub page whose chat's workspace is incognito now is private (main
+        // d232ae139).
+        let targets = WorkspaceOverview.moveTargets(in: state.app.library, incognito: incognito).filter {
+          $0 !== tab.workspace && WorkspaceOverview.verdict(moving: tab, to: $0, in: state.app.library) == .allowed
+        }
         let moves: [DewMenuItem] = targets.map { target in
           DewMenuItem.button(target.titleWithIcon()) { state.move(tab.id, to: target.id) }
         }
