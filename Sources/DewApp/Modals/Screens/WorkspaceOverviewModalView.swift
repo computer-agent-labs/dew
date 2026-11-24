@@ -46,7 +46,11 @@ struct WorkspaceOverviewModalView: View {
   /// name a few points in) reads as fading out, not as cut: at 40 pt its name stayed mostly whole (`wsoverviewend`).
   static let stripFadeLength: CGFloat = 64
 
+  /// How many times the sheet's body has been evaluated (the search spec counts them while the pointer picks rows).
+  static var bodies = 0
+
   var body: some View {
+    let _ = Self.bodies += 1
     let app = state.app
     let workspaces = WorkspaceOverview.workspaces(in: app.library)
     // A search is one pass over every workspace, here; without one each card lists its own workspace (and follows it).
@@ -213,8 +217,9 @@ struct WorkspaceOverviewModalView: View {
       .onDisappear { state.endDrawing() }
       .onChange(of: order) { _, order in state.stripChanged(order: order, stripWidth: size.width) }
       .onChange(of: size.width) { _, width in state.stripChanged(order: order, stripWidth: width) }
-      .onChange(of: state.highlight) { _, card in
-        guard let card else { return }
+      .modifier(WorkspaceOverviewStripReveal(state: state) { card in
+        // A card the pointer picked a row on is under the pointer: the strip stays put.
+        guard !state.highlightByPointer else { return }
         if state.highlightMovedBySearch {
           // The cards changed in this update: their frames are still the old ones, and the strip doesn't glide.
           var still = Transaction()
@@ -223,7 +228,7 @@ struct WorkspaceOverviewModalView: View {
         } else {
           reveal(card, proxy: proxy)
         }
-      }
+      })
       .onChange(of: state.scrollStep) { _, step in
         guard let step else { return }
         let fraction = cardAnchor(toEnd: step.towardEnd)
@@ -255,6 +260,19 @@ struct WorkspaceOverviewModalView: View {
     let fraction = cardAnchor(toEnd: toEnd)
     withAnimation(Motion.scaled(.easeOut(duration: 0.15))) {
       proxy.scrollTo(card, anchor: fraction.map { UnitPoint(x: $0, y: 0.5) })
+    }
+  }
+}
+
+/// The strip brings in the card the highlight moves to. Only this modifier reads the highlight: read in the strip's
+/// reader, the whole strip was made again at each move of it to another card, the pointer's across the cards included.
+private struct WorkspaceOverviewStripReveal: ViewModifier {
+  let state: WorkspaceOverviewState
+  let reveal: (UUID) -> Void
+
+  func body(content: Content) -> some View {
+    content.onChange(of: state.highlight) { _, card in
+      if let card { reveal(card) }
     }
   }
 }
