@@ -11,6 +11,8 @@ final class TestLaunchTests: XCTestCase {
       (["Dew", "--ui-demo"], true),
       (["Dew", "--e2e-background", "--e2e-space=12"], false),
       (["Dew", "--update-gate", "--skip-onboarding"], false),
+      // A dev copy's desktop (scripts/dev-app.sh): its windows' placement alone, not an automated run.
+      (["Dew", "--no-activate", "--dev-space=30"], false),
     ]
     for (arguments, suite) in cases {
       XCTAssertEqual(TestLaunch.runsSuite(arguments), suite, "\(arguments)")
@@ -25,6 +27,7 @@ final class TestLaunchTests: XCTestCase {
     XCTAssertTrue(TestLaunch.has("e2e-frames=off", in: arguments))
     XCTAssertEqual(TestLaunch.value("ui-date", in: arguments), "2026-11-22")
     XCTAssertNil(TestLaunch.value("e2e-space", in: arguments))
+    XCTAssertEqual(TestLaunch.value("dev-space", in: ["Dew", "--dev-space=30"]), "30")
     XCTAssertNil(TestLaunch.value("ui-date", in: ["Dew", "--ui-date="]), "an empty value is none, as LaunchOptions reads it")
   }
 

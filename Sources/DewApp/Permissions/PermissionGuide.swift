@@ -605,7 +605,7 @@ final class PermissionGuidePanel: NSPanel {
     becomesKeyOnlyIfNeeded = true
     // Not `.transient`: Stage Manager would pull it aside with Dew's windows. Background test runs keep it on their
     // own desktop.
-    collectionBehavior = TestLaunch.isBackground ? [.fullScreenAuxiliary, .ignoresCycle] : [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+    collectionBehavior = TestLaunch.keepsOwnDesktop ? [.fullScreenAuxiliary, .ignoresCycle] : [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
   }
 
   override var canBecomeKey: Bool { false }

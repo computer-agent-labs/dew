@@ -121,7 +121,7 @@ final class MiniWindowRegistry {
     let visible = screen.visibleFrame
     // The test desktop isn't the one showing in background mode: every window there counts.
     let shown = controllers.values.compactMap(\.window).filter {
-      $0.isVisible && !$0.isMiniaturized && !$0.styleMask.contains(.fullScreen) && ($0.isOnActiveSpace || TestLaunch.isBackground)
+      $0.isVisible && !$0.isMiniaturized && !$0.styleMask.contains(.fullScreen) && ($0.isOnActiveSpace || TestLaunch.keepsOwnDesktop)
         && Self.isOn(screen, $0.screen)
     }
     func taken(_ origin: NSPoint) -> Bool {
@@ -228,7 +228,7 @@ final class MiniWindowRegistry {
     // `.moveToActiveSpace` is on for both: until the wait below ends.
     var restoreSpaces: (() -> Void)?
     if window.isVisible, !window.isOnActiveSpace, !window.styleMask.contains(.fullScreen), !window.isMiniaturized,
-       !TestLaunch.isBackground, !window.collectionBehavior.contains(.moveToActiveSpace) {
+       !TestLaunch.keepsOwnDesktop, !window.collectionBehavior.contains(.moveToActiveSpace) {
       window.collectionBehavior.insert(.moveToActiveSpace)
       restoreSpaces = { [weak window] in window?.collectionBehavior.remove(.moveToActiveSpace) }
     }
@@ -604,7 +604,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     guard let window, let tab, tab.liveState.miniWindowID == id else { return }
     // A background test run's windows are on a desktop of their own, never seen: open and out of the Dock is on screen.
     let seen = window.isVisible && !window.isMiniaturized
-      && (TestLaunch.isBackground || (window.occlusionState.contains(.visible) && !Self.isBehindOwnWindow(window)))
+      && (TestLaunch.keepsOwnDesktop || (window.occlusionState.contains(.visible) && !Self.isBehindOwnWindow(window)))
     if tab.liveState.miniWindowOnScreen != seen { tab.liveState.miniWindowOnScreen = seen }
   }
 
@@ -920,7 +920,7 @@ enum PictureInPictureWindowController {
     panel.isFloatingPanel = true
     panel.level = .floating
     // Follows the user across Spaces — except in background test runs, where it stays on the app's own desktop.
-    panel.collectionBehavior = TestLaunch.isBackground ? [.fullScreenAuxiliary] : [.canJoinAllSpaces, .fullScreenAuxiliary]
+    panel.collectionBehavior = TestLaunch.keepsOwnDesktop ? [.fullScreenAuxiliary] : [.canJoinAllSpaces, .fullScreenAuxiliary]
     panel.title = browser.state.title.isEmpty ? "Picture in Picture" : browser.state.title
     let container = BrowserContainerView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
     container.autoresizingMask = [.width, .height]

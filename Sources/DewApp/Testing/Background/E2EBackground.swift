@@ -73,7 +73,7 @@ enum E2EBackground {
     return FileHandle(forWritingAtPath: path)
   }()
   static func log(_ s: @autoclosure () -> String) {
-    guard enabled || spaceID != nil, let h = logHandle else { return }
+    guard enabled, let h = logHandle else { return }   // a dev copy's `--dev-space` writes no log file
     h.write((String(format: "%.3f ", Date().timeIntervalSince1970) + s() + "\n").data(using: .utf8)!)
   }
   private static func describe(_ w: NSWindow) -> String {
