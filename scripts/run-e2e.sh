@@ -22,6 +22,8 @@
 #                   account-migration = two launches on one profile: account-migration-seed (data as a build from
 #                   before accounts keeps it, --account-data=off), then account-migration-verify (this build's update
 #                   with --account-data: everything is in the account's folder and profiles)
+#                   webkit-store-relaunch = two launches on one profile: webkit-store-write (a protected-video page
+#                   makes a profile's WebKit store), then webkit-store-delete (no WebKit page yet, Delete Profile)
 #                   engine-guard = three launches on one profile, all with --engine-data-guard: engine-guard-write
 #                   (a fresh root starts and Engine.json holds this build's Chromium, written before Chromium's first
 #                   file), engine-guard-kill (a fresh root again, SIGKILLed the moment Engine.json appears; judged by
@@ -125,6 +127,7 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
   case "$spec" in
     relaunch) PHASES=("persist-write:1" "persist-verify:0" "quit-clean:0") ;;
     window-relaunch) PHASES=("window-relaunch-seed:1" "window-relaunch-1:0" "window-relaunch-2:0" "window-relaunch-3:0") ;;
+    webkit-store-relaunch) PHASES=("webkit-store-write:1" "webkit-store-delete:0") ;;   # WebKitStoreRelaunchE2ESuites
     quit-marks)
       PHASES=("quit-marks-seed:1" "quit-marks-1:0" "quit-marks-2:0" "quit-marks-3:0" "quit-marks-4:0" "quit-marks-5:0" "quit-marks-6:0")
       [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_QUIT_MARKS=1 "* ]] || export DEW_E2E_APP_ENV="${DEW_E2E_APP_ENV:+$DEW_E2E_APP_ENV }DEW_QUIT_MARKS=1" ;;

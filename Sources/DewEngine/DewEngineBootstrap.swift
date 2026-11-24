@@ -241,6 +241,20 @@ public enum DewEngineBootstrap {
     (engine.underlying as? CEFBrowserEngine)?.core.pumpFreezes() ?? [:]
   }
 
+  /// Main-thread freezes (see `-[DewEngineCore mainFreezes]`): counts, lengths, how late input reached the main thread.
+  @MainActor public static func mainFreezes(_ engine: any BrowserEngine) -> [String: Any] {
+    (engine.underlying as? CEFBrowserEngine)?.core.mainFreezes() ?? [:]
+  }
+
+  /// Each recorded main-thread freeze, on the recorder's own thread (`+[DewEngineCore setMainFreezeHandler:]`): {at, ms, lines,
+  /// inputWaited, inFront}. One handler for the process; a later one replaces it.
+  @MainActor public static func onMainFreeze(_ handler: (@Sendable ([String: Any]) -> Void)?) {
+    DewEngineCore.setMainFreezeHandler(handler.map { h in { @Sendable record in h(record) } })
+  }
+
+  /// E2E: the main-thread freeze recorder's hourly limit starts over.
+  @MainActor public static func resetMainFreezeBudgetForTesting() { DewEngineCore.resetMainFreezeBudgetForTesting() }
+
   /// Extensions installed in an isolated profile (workspace with separate cookies); nil if unavailable (tests).
   @MainActor public static func isolatedProfileExtensions(_ engine: any BrowserEngine, profileID: String) async -> [ExtensionInfo]? {
     guard let e = engine.underlying as? CEFBrowserEngine else { return nil }

@@ -196,7 +196,8 @@ struct WorkspaceOverviewModalView: View {
         // A search showing other cards changes the strip at once (the card left "moves left to the
         // left-most position with an animation instead of just appearing there"): no card slides to its new place,
         // and none fades out over it. The highlight moves with the search, so the card it lands on is raised in the
-        // same update, and its raise's animation (`WorkspaceOverviewCardView`) took the card's move along with it.
+        // same update: its raise once eased the whole card, its move included. The raise now eases only the card's own
+        // look (`WorkspaceOverviewCardView`); this keeps any other animation in the update off the cards' change.
         .transaction(value: order) { transaction in
           transaction.animation = nil
           transaction.disablesAnimations = true

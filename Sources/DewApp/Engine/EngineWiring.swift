@@ -182,7 +182,11 @@ enum EngineWiring {
   /// WebKit page only (Settings › Advanced › Experimental "Play protected video with WebKit"; off, it never is).
   static func withWebKit(_ engine: any BrowserEngine, options: LaunchOptions) -> any BrowserEngine {
     let account = accountProfile(options), root = engineRoot(options)
-    return RoutingEngine(primary: engine) { WebKitBrowserEngine(account: account, dataRoot: root) }
+    // `webKitStoresUsed` goes in this data folder's settings, as its stores do: one run's WebKit page doesn't reach
+    // another data folder's runs (`.standard` for a person's install, as before).
+    return RoutingEngine(primary: engine, defaults: AppDelegate.profileDefaults(options)) {
+      WebKitBrowserEngine(account: account, dataRoot: root)
+    }
   }
 
   /// Chromium's root (`root_cache_path`). Each account's data of its own: `Accounts/Chromium`, every account's website

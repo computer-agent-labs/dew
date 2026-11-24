@@ -98,6 +98,7 @@ extension AppState {
   // MARK: Account
 
   var activeDownloadCount: Int { downloads.activeEntries.count }
+  var dewAgentRunningChatCount: Int { library.dewAgentRunningThreadCount }
 
   /// The command logs out at once, unless downloads are running: Log out opens no account's data in place,
   /// which stops them, so it asks first and says so.

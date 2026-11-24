@@ -721,6 +721,8 @@ extension DewCommands {
     lines.append("in front    " + (NSApp.isActive ? "yes" : "no (Dew is in the background)"))
     let freezes = DewEngineBootstrap.pumpFreezes(app.engine)
     lines.append("engine      " + Self.pumpFreezeLine(freezes))
+    let mainFreezes = DewEngineBootstrap.mainFreezes(app.engine)
+    lines.append("main thread " + Self.mainFreezeLine(mainFreezes))
     var data: [String: Any] = ["version": AppVersion.display(), "signedIn": signedIn, "requiresSignIn": app.requiresSignIn]
     data["setupShowing"] = app.onboarding != nil
     data["windows"] = open.count
@@ -733,6 +735,7 @@ extension DewCommands {
     data["focusMode"] = app.chrome.focusMode
     data["sidebarShowing"] = app.chrome.leftPanelShowing
     data["pumpFreezes"] = Self.pumpFreezeData(freezes)
+    data["mainFreezes"] = Self.mainFreezeData(mainFreezes)
     return Output(lines.joined(separator: "\n"), data: data)
   }
 
@@ -751,11 +754,37 @@ extension DewCommands {
     return line
   }
 
-  static func pumpFreezeData(_ freezes: [String: Any]) -> [String: Any] {
+  /// The main-thread freeze recorder's counts, and how late key presses reached the main thread.
+  static func mainFreezeLine(_ freezes: [String: Any]) -> String {
+    let count = (freezes["freezes"] as? Int) ?? 0
+    var line = count == 0 ? "no freezes of 250 ms or more" : "\(count) \("freeze".pluralize(count: count)) of 250 ms or more"
+    if let longest = freezes["longestMs"] as? Double, count > 0 { line += String(format: " (longest %.2f s)", longest / 1000) }
+    if let recorded = freezes["recorded"] as? Int, recorded > 0 {
+      line += "; \(recorded) recorded with stacks"
+      if let skipped = freezes["notRecorded"] as? Int, skipped > 0 { line += ", \(skipped) past the hourly limit" }
+    }
+    if let key = (freezes["input"] as? [String: Any])?["key"] as? [String: Any], let keys = key["count"] as? Int, keys > 0,
+       let delays = key["delays"] as? [String: Int] {
+      let late = ["<250ms", "<500ms", "<1s", ">=1s"].reduce(0) { $0 + (delays[$1] ?? 0) }
+      line += "; \(late) of \(keys) key \(keys == 1 ? "press" : "presses") reached it 100 ms late or more"
+    }
+    return line
+  }
+
+  static func pumpFreezeData(_ freezes: [String: Any]) -> [String: Any] { isoDate(freezes, in: "lastReport") }
+
+  /// `--json` can't carry a Date: the counts' start and the last record's time as ISO 8601.
+  static func mainFreezeData(_ freezes: [String: Any]) -> [String: Any] {
+    var data = isoDate(freezes, in: "lastRecord")
+    if let since = freezes["since"] as? Date { data["since"] = ISO8601DateFormatter().string(from: since) }
+    return data
+  }
+
+  private static func isoDate(_ freezes: [String: Any], in key: String) -> [String: Any] {
     var data = freezes
-    if var last = freezes["lastReport"] as? [String: Any], let at = last["at"] as? Date {
+    if var last = freezes[key] as? [String: Any], let at = last["at"] as? Date {
       last["at"] = ISO8601DateFormatter().string(from: at)
-      data["lastReport"] = last
+      data[key] = last
     }
     return data
   }

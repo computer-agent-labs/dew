@@ -649,6 +649,80 @@ extension UISuites {
       }
     }
 
+    // The raise eases a card's own look (its fill, emboss, lift) over 0.15 s, and nothing else that changes in the same
+    // update. Read on screen as the pointer moves
+    // onto another card's matching row: the card rises with the pointer, and the row's highlight comes in the same
+    // update. The row is lit at once; the card's fill under its rows goes up over the frames after.
+    s.test("workspace overview: a raise eases the card's own look, and a row highlighted with it is lit at once",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      ctx.onCleanup { env.modals.dismiss() }
+      let tag = "rs\(Int.random(in: 10_000...99_999))"
+      let first = try await ctx.workspace(d, "Overview raise one", tree: [("\(tag)one", [])])
+      for id in first.order { try await ctx.clickRow(d, w, id) }
+      let second = try await ctx.workspace(d, "Overview raise two", tree: [("\(tag)two", [])])
+      for id in second.order { try await ctx.clickRow(d, w, id) }
+      await d.e2eSelectWorkspace(id: first.ws)
+      try await openOverview(ctx, env, w)
+      await E2EInput.type(tag, in: w)
+      let row = try await shown(ctx, page(second["\(tag)two"]), in: w, "the other card's match")
+      let cardFrame = try await shown(ctx, card(second.ws), in: w, "the other card")
+      let strip = try ctx.unwrap(E2EViewFrames.frame("workspaceOverview.strip", in: w), "the strip")
+      let two = try ctx.unwrap(UUID(uuidString: second["\(tag)two"]), "the match's ID")
+      // The keys' match is the first card's; the pointer off the cards.
+      await E2EInput.hover(to: NSPoint(x: 6, y: 6), in: w)
+      await ctx.sleep(0.6)
+      ctx.expectEqual(WorkspaceOverviewState.shown?.raisedCard?.uuidString, first.ws, "the keys' card is raised first")
+      // The row lit, and the card's empty fill under its rows (clear of its edge, its outline and the list's fade).
+      let rowPart = row.insetBy(dx: 12, dy: 6)
+      let fillPart = NSRect(x: cardFrame.minX + 24, y: cardFrame.minY + 24, width: cardFrame.width - 48, height: 40)
+      let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: strip, keepsImages: true), "sampler")
+      try await ctx.firstCapture(sampler)
+      let t0 = ProcessInfo.processInfo.systemUptime
+      await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
+      try await ctx.waitUntil("the pointer's row is highlighted", timeout: 3) { WorkspaceOverviewState.shown?.highlightedPage == two }
+      await ctx.sleep(0.6)
+      let samples = sampler.stop()
+      ctx.expectEqual(WorkspaceOverviewState.shown?.raisedCard?.uuidString, second.ws, "the pointer's card is raised")
+
+      /// How far each capture from `t0` is between the part's look before and its settled look (0–1), and the change's
+      /// size (0–255 in the most changed channel of the part's mean colour).
+      func progress(_ part: NSRect) -> (full: Double, steps: [(time: Double, done: Double)]) {
+        let means = samples.compactMap { s in s.image.flatMap { E2EScreenSampler.mean(of: $0, part: part, of: strip, at: s.time) } }
+        guard let before = means.last(where: { $0.time < t0 }), let settled = means.last else { return (0, []) }
+        let full = settled.distance(to: before)
+        guard full > 0 else { return (0, []) }
+        return (full, means.filter { $0.time >= t0 }.map { ($0.time - t0, 1 - $0.distance(to: settled) / full) })
+      }
+      func between(_ steps: [(time: Double, done: Double)], _ low: Double, _ high: Double) -> [String] {
+        steps.filter { $0.done > low && $0.done < high }.map { String(format: "%.0f ms %.0f%%", $0.time * 1000, $0.done * 100) }
+      }
+      let lit = progress(rowPart), fill = progress(fillPart)
+      let litMid = between(lit.steps, 0.25, 0.75), fillMid = between(fill.steps, 0.15, 0.85)
+      ctx.log(String(format: "row: %.0f levels, part way: %@; card fill: %.0f levels, part way: %@", lit.full,
+                     litMid.joined(separator: ", "), fill.full, fillMid.joined(separator: ", ")))
+      // Frames of the change, for a before/after strip.
+      var last: E2EScreenSampler.Sample?
+      var kept = 0
+      for sample in samples where sample.time >= t0 - 0.05 && kept < 14 {
+        guard let image = sample.image else { continue }
+        if let last, let a = E2EScreenSampler.mean(of: image, part: fillPart, of: strip, at: 0),
+           let lastImage = last.image, let b = E2EScreenSampler.mean(of: lastImage, part: fillPart, of: strip, at: 0),
+           let c = E2EScreenSampler.mean(of: image, part: rowPart, of: strip, at: 0),
+           let e = E2EScreenSampler.mean(of: lastImage, part: rowPart, of: strip, at: 0),
+           a.distance(to: b) < 0.5 && c.distance(to: e) < 0.5 { continue }
+        last = sample
+        guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { continue }
+        ctx.attach(png, name: String(format: "raise-%02d-%+04.0fms.png", kept, (sample.time - t0) * 1000), allowedWhenPrivate: true)
+        kept += 1
+      }
+      ctx.expect(lit.full >= 8, "the row's highlight shows", String(format: "%.0f levels", lit.full))
+      ctx.expect(litMid.isEmpty, "the row is lit at once, not faded in with the card's raise", litMid.joined(separator: ", "))
+      ctx.expect(fill.full >= 2 && !fillMid.isEmpty, "the card's fill still eases up",
+                 String(format: "%.0f levels, part way: %@", fill.full, fillMid.joined(separator: ", ")))
+    }
+
     s.test("workspace overview: a page held on the strip's edge brings in the cards past it and drops on one, its own card out of sight",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()

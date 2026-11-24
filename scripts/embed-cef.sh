@@ -37,8 +37,19 @@ if [[ ! -d "$DEST" || ! -f "$STAMP" || "$(cat "$STAMP")" != "$SRC_ID" ]]; then
   codesign --force --sign "$IDENTITY" --timestamp=none "$DEST" >/dev/null
 fi
 
+# The helpers wear the app's icon (Activity Monitor, a macOS prompt naming one): its .icns alone, the one the app's asset
+# catalog made (AppIcon, or AppIconDev in local builds), not five more copies of the catalog. The bundle's date is touched:
+# macOS keeps an app's icon until that changes, and rsync keeps the built one's.
+ICON="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$APP/Contents/Info.plist" 2>/dev/null || true)"
 for H in "Dew Helper" "Dew Helper (GPU)" "Dew Helper (Renderer)" "Dew Helper (Plugin)" "Dew Helper (Alerts)"; do
   rsync -a --delete "$PRODUCTS/$H.app" "$FW_DIR/"
+  if [[ -n "$ICON" && -f "$APP/Contents/Resources/$ICON.icns" ]]; then
+    mkdir -p "$FW_DIR/$H.app/Contents/Resources"
+    cp "$APP/Contents/Resources/$ICON.icns" "$FW_DIR/$H.app/Contents/Resources/"
+    /usr/libexec/PlistBuddy -c "Delete :CFBundleIconFile" "$FW_DIR/$H.app/Contents/Info.plist" 2>/dev/null || true
+    /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string $ICON" "$FW_DIR/$H.app/Contents/Info.plist"
+    touch -c "$FW_DIR/$H.app"
+  fi
   codesign --force --sign "$IDENTITY" --timestamp=none "$FW_DIR/$H.app" >/dev/null
 done
 # The `dew` command line tool, in Contents/Helpers (its link on the PATH finds the app from there). Never in

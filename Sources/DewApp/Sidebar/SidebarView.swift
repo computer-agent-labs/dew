@@ -305,7 +305,7 @@ struct TabColumnView: View {
           .padding(.top, 8)
           .padding(.bottom, cardInset)
       } else if let version = app.readyUpdateVersion {
-        UpdateReadyCard(version: version) { app.updater?.restartToUpdate() }
+        UpdateReadyCard(version: version, dewAgentChats: app.library.dewAgentRunningThreadCount) { app.updater?.restartToUpdate() }
           .padding(.top, 8)
           .padding(.bottom, cardInset)
       }

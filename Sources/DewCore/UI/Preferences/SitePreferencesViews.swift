@@ -172,8 +172,8 @@ public struct SitePreferencesView: View {
           }
         }
         row(icon: "plus.magnifyingglass", title: "Zoom") {
-          DewPicker("Zoom", selection: Binding(get: { editor.zoomPercent }, set: { editor.setZoomPercent($0) }),
-                    choices: (5..<21).map { DewChoice("\($0 * 10)%", $0 * 10) })
+          DewPopUpPicker("Zoom", selection: Binding(get: { editor.zoomPercent }, set: { editor.setZoomPercent($0) }),
+                         choices: (5..<21).map { DewChoice("\($0 * 10)%", $0 * 10) })
           .frame(width: 80)
         }
       }
@@ -182,8 +182,8 @@ public struct SitePreferencesView: View {
       VStack(spacing: 10) {
         ForEach(SitePermissionKind.allCases, id: \.self) { kind in
           row(icon: kind.icon, title: kind.rawValue) {
-            DewPicker(kind.rawValue, selection: Binding(get: { editor.permission(kind) }, set: { editor.setPermission(kind, $0) }),
-                      choices: kind.options.map { DewChoice($0.text, $0) })
+            DewPopUpPicker(kind.rawValue, selection: Binding(get: { editor.permission(kind) }, set: { editor.setPermission(kind, $0) }),
+                           choices: kind.options.map { DewChoice($0.text, $0) })
             .frame(width: 120)
           }
         }
@@ -191,9 +191,8 @@ public struct SitePreferencesView: View {
 
       sectionTitle("Compatibility")
       row(icon: "globe", title: "Load page as") {
-        DewPicker("Load page as", selection: Binding(get: { editor.userAgent }, set: { editor.setUserAgent($0) }),
-                  choices: [DewChoice("Dew", nil)] + SiteUserAgent.titles.map { DewChoice($0, $0 as String?) })
-        .pickerStyle(.menu)
+        DewPopUpPicker("Load page as", selection: Binding(get: { editor.userAgent }, set: { editor.setUserAgent($0) }),
+                       choices: [DewChoice("Dew", nil)] + SiteUserAgent.titles.map { DewChoice($0, $0 as String?) })
         .frame(width: 120)
       }
 

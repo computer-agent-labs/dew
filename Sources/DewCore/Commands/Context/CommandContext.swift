@@ -368,6 +368,8 @@ public protocol CommandContext: AnyObject {
   func performBackendAction(_ action: BackendAction)
   /// Downloads running now (paused ones too): another account's data opening stops them.
   var activeDownloadCount: Int { get }
+  /// Dew Agent's chats with a run going (`BrowserLibrary.dewAgentRunningThreadCount`): "Quitting Dew?" says they stop.
+  var dewAgentRunningChatCount: Int { get }
   /// Help › Restart walkthrough: the tour again, in the Playground.
   func startWalkthrough()
   /// "Skip tour".
@@ -589,6 +591,7 @@ public extension CommandContext {
     showToast(ToastRequest(title: "Not available yet", subtitle: "This feature needs the Dew backend.", icon: "icloud.slash", sentiment: .negative))
   }
   var activeDownloadCount: Int { 0 }
+  var dewAgentRunningChatCount: Int { 0 }
   func startWalkthrough() {}
   func endWalkthrough() {}
   var hasWhatsNew: Bool { false }

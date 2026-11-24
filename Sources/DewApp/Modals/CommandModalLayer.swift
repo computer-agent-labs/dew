@@ -239,9 +239,11 @@ struct ScrollHitMemory {
   private weak var target: NSView?
   private var last: (time: TimeInterval, at: NSPoint)?
 
-  /// `view`'s hit test at `point`: for a scroll's later events, the view its first event found (`fresh` otherwise).
+  /// `view`'s hit test at `point`: for a scroll's later events, the view its first event found (`fresh` otherwise). Only
+  /// while a scroll event is being dispatched (`DewApplication.eventInDispatch`): a hit test asked between events (`dew ui
+  /// click` reading what's at a point, `DewBackgroundMenus`) is always fresh, never the target of a scroll that ended.
   mutating func hitTest(_ point: NSPoint, in view: NSView, fresh: (NSPoint) -> NSView?) -> NSView? {
-    guard let event = NSApp.currentEvent, event.type == .scrollWheel else { return fresh(point) }
+    guard let event = DewApplication.eventInDispatch, event.type == .scrollWheel else { return fresh(point) }
     let continues = event.phase == .changed || event.phase == .ended || event.phase == .cancelled || !event.momentumPhase.isEmpty
       // A wheel's ticks (no phases) close together, the pointer still, are one scroll too.
       || (event.phase.isEmpty && (last.map { event.timestamp - $0.time < 0.25 && $0.at == event.locationInWindow } ?? false))
@@ -509,7 +511,8 @@ struct CommandModalContent: View {
                       buttons: content.buttons, style: large ? .wide : .skinny)
 
     case .quitting:
-      ModalDialogView(title: "Quitting Dew?", icon: .symbol("👋"), text: AlertCatalogue.quitting(activeDownloads: env.context.activeDownloadCount),
+      ModalDialogView(title: "Quitting Dew?", icon: .symbol("👋"), text: AlertCatalogue.quitting(activeDownloads: env.context.activeDownloadCount,
+                                                                                    dewAgentChats: env.context.dewAgentRunningChatCount),
                       keyboardShortcuts: ["command", "Q"])
 
     case .setSearchEngine(let engine):

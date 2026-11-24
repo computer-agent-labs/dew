@@ -284,7 +284,10 @@ final class AppServices {
     // Quick: always there, nothing in it locked (a Mac on an earlier build may have sent one).
     actions.ensureQuick().settleQuick()
     // Agents (2026-11-17): always there, between Quick and Shared with me.
-    actions.ensureAgents()
+    // Agents: always there, after Junk drawer, in a build with agents (`AppExtras`).
+    if AppExtras.isPresent { actions.ensureAgents() }
+    // Agent runs the last quit cut off (or a crash): the private side carries on with them or asks.
+    library.interruptedAtLoad = []
     if library.promotedLegacyQuickWorkspaces > 0 {
       let count = library.promotedLegacyQuickWorkspaces
       library.promotedLegacyQuickWorkspaces = 0

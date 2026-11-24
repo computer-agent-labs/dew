@@ -17,6 +17,8 @@ public struct JournalEvent: Codable, Sendable, Equatable {
     case thermal, lowPower
     /// "Dew is slow right now".
     case slow
+    /// The main thread froze (`note`: how long). Not in the sheet's summary of problems.
+    case freeze
   }
 
   public var time: Date
@@ -65,6 +67,7 @@ extension JournalEvent.Kind {
     case .thermal: return "The Mac got hot"
     case .lowPower: return "Low Power Mode"
     case .slow: return "Dew was slow"
+    case .freeze: return "Dew froze"
     }
   }
 }

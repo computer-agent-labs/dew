@@ -55,7 +55,8 @@ enum E2EDew {
   /// what's drawn from them (the member card's mascot and Member since, Settings › Account) is the same in every run.
   @discardableResult
   static func signIn(_ ctx: E2EContext, email: String = "e2e@example.com", name: String = "E2E Tester", plan: String = "Free",
-                     limits: [String: Int]? = nil, newAccount: Bool = false, pinned: (userID: String, createdAtMs: Int)? = nil) async throws -> String {
+                     limits: [String: Int]? = nil, newAccount: Bool = false, pinned: (userID: String, createdAtMs: Int)? = nil,
+                     staysSignedIn: Bool = false) async throws -> String {
     let backend = try backend(ctx)
     if backend.account.isSignedIn { backend.account.logOut() }
     if !newAccount {
@@ -73,7 +74,8 @@ enum E2EDew {
     // Signed out again when the test ends (after its own cleanups, which may still need the account), so the next test
     // doesn't run signed in: Dew Agent then names each page as it's locked, and its title shimmer lays out every sidebar row
     // as it starts and 1.5 s later, which a test counting row layouts catches (hovering Clean up after a reports test).
-    ctx.onCleanup { if backend.account.isSignedIn { backend.account.logOut() } }
+    // `staysSignedIn`: a relaunch phase whose next launch carries on in the account (it signs out there).
+    if !staysSignedIn { ctx.onCleanup { if backend.account.isSignedIn { backend.account.logOut() } } }
     return try ctx.unwrap(backend.account.token, "session token")
   }
 

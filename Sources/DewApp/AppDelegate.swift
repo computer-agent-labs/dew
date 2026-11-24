@@ -916,6 +916,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // The windows open now come back at the next launch.
     services?.windows.prepareForQuit()
     QuitMarks.mark("quit.windowsSaved")
+    // Dew Agent's runs going now come back as interrupted, with Continue (saved before the flush).
+    if let services { AppExtras.core?.savingRunningChats(services) }
     appState?.shutdown()
     QuitMarks.mark("quit.sessionFlushed")
     services?.stopFlightRecorder(quitting: true)
@@ -1076,6 +1078,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     AppExtras.core?.terminating(services)
     QuitMarks.mark("quit.cropsDeleted")
     services?.hints?.stop(quitting: true)
+    // Done already when the quit came through `shutDownThenTerminate`; not when something terminates Dew directly.
+    if let services { AppExtras.core?.savingRunningChats(services) }
     appState?.shutdown()
     QuitMarks.mark("quit.sessionFlushedAgain")
     defer { QuitMarks.mark("app.willTerminateEnd") }

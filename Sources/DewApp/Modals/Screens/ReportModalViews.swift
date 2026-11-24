@@ -162,10 +162,9 @@ struct ReportSheetView: View {
               size: bundle.slow.reduce(0) { $0 + $1.bytes }, id: "report.includeSlow")
       }
     }
-    if !bundle.samples.isEmpty {
-      check($bundle.includeHealth, "Dew's health, last 2 hours: memory, CPU, energy, and the sites using the most memory",
-            id: "report.includeHealth")
-      ReportHealthChart(samples: bundle.samples).padding(.leading, 22)
+    if let label = bundle.healthLabel {
+      check($bundle.includeHealth, label, id: "report.includeHealth")
+      if !bundle.samples.isEmpty { ReportHealthChart(samples: bundle.samples).padding(.leading, 22) }
     }
     if !bundle.events.isEmpty {
       let problems = bundle.problems

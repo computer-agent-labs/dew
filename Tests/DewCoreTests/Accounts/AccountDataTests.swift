@@ -534,6 +534,8 @@ final class AccountDataTests: XCTestCase {
       MachineSettings.permissionResumeKey, "browserImport.pending",
       // Settings › App icon, and Nightly updates (the app's feed, read before any account is open).
       MachineSettings.appIconKey, NightlyUpdates.key,
+      // Whether WebKit stores were made (`RoutingEngine`, the engine's data calls reach WebKit when they were).
+      RoutingEngine.storesUsedKey,
       // Analytics' own (`AnalyticsClient`): this Mac's anonymous id, and what it already told.
       AnalyticsClient.Keys.anonymousID, AnalyticsClient.Keys.identifiedAs, AnalyticsClient.Keys.launched,
       AnalyticsClient.Keys.lastBuild, AnalyticsClient.Keys.lastActiveDay,

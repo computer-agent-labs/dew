@@ -20,7 +20,7 @@ public final class RoutingEngine: BrowserEngine {
   /// Bumped when the open account's profiles close or another account's open: work begun for one account (the cookie
   /// port) checks it before writing, so nothing of one account lands in another's store.
   public private(set) var accountGeneration = 0
-  static let storesUsedKey = "webKitStoresUsed"
+  nonisolated static let storesUsedKey = "webKitStoresUsed"
 
   public init(primary: any BrowserEngine, defaults: UserDefaults = .standard, makeWebKit: @escaping @MainActor () -> any BrowserEngine) {
     self.primary = primary
@@ -28,7 +28,8 @@ public final class RoutingEngine: BrowserEngine {
     self.makeWebKit = makeWebKit
   }
 
-  /// A WebKit store was made on this Mac (any run): data clearing must reach WebKit.
+  /// A WebKit store was made with these settings (any run): data clearing must reach WebKit. `defaults` is the launch's
+  /// profile settings: the Mac's for a person's install, a data folder's own for a launch with one.
   public var webKitStoresUsed: Bool { defaults.bool(forKey: Self.storesUsedKey) }
 
   /// The WebKit engine, made now if it isn't yet (the first WebKit page).
