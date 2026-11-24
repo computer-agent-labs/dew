@@ -203,7 +203,8 @@ struct AgentAskCard: View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(alignment: .firstTextBaseline, spacing: 7) {
         // The accent, as the hand on its row in the sidebar: one colour means "needs you" everywhere. A site card shows
-        // its site instead (favicon, else a neutral globe).
+        // its site instead (favicon, else a neutral globe). Bare (inside a card that says it needs you), none.
+        if !bare {
         Group {
           switch icon {
           case .icon(let name):
@@ -216,8 +217,9 @@ struct AgentAskCard: View {
           }
         }
         .accessibilityHidden(true)
+        }
         Text(verbatim: title)
-          .font(.system(size: AgentAskCard.inlineTitleSize, weight: .semibold))
+          .font(.system(size: bare ? 13 : AgentAskCard.inlineTitleSize, weight: bare ? .regular : .semibold))
           .fixedSize(horizontal: false, vertical: true)
           .accessibilityAddTraits(.isHeader)
       }
