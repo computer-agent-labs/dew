@@ -259,6 +259,9 @@ public final class ExtensionsModel {
     guard Self.syncs(id: id), info(id)?.isUnpacked != true else { return true }
     syncedRemovals.remove(id)
     forgetRemoval(id)
+    // The account has it again (installed again on another Mac): an uninstall of it still waiting here is dropped, or
+    // the next launch would uninstall it (its data with it) and install it again.
+    settings.pendingUninstalls.removeAll { $0 == id }
     var synced = synced
     synced.wontInstall = false
     settings.account[id] = synced
@@ -305,6 +308,11 @@ public final class ExtensionsModel {
     syncedUninstall = Task { [weak self] in
       await earlier?.value
       guard let self else { return }
+      // The account took it back meanwhile (`takeSynced`): it stays.
+      guard settings.pendingUninstalls.contains(id) else {
+        syncedRemovals.remove(id)
+        return
+      }
       do {
         try await uninstall(id)
       } catch {

@@ -70,13 +70,10 @@ final class ExtensionsSystem {
   @ObservationIgnored var isSetupShowing: () -> Bool = { false }
   /// Tests: the store defaults install from (else the engine and the Chrome Web Store).
   @ObservationIgnored var defaultsStore: (any WebStoreInstalling)?
-  /// The account's extensions installing from live sync (`SyncedExtensionInstalls`), and whether more came meanwhile.
-  @ObservationIgnored var syncedInstallRun: Task<Void, Never>?
-  @ObservationIgnored var syncedInstallsAgain = false
-  /// The next try of the account's extensions that didn't come in (an hour on).
+  /// The account's extensions installing from live sync (`SyncedExtensionInstalls`).
+  @ObservationIgnored var syncedInstaller: SyncedExtensionInstaller!
+  /// The next try of the account's extensions that didn't come in for now (an hour on).
   @ObservationIgnored var syncedRetry: Task<Void, Never>?
-  /// The account's extensions whose install failed for want of the store, and when (tried again hourly and at launch).
-  @ObservationIgnored var syncedFailures: [String: Date] = [:]
   /// Live sync carries this Mac's extensions to its other Macs (it's on).
   @ObservationIgnored var syncsWithOtherMacs: () -> Bool = { false }
   /// Live sync is on and hasn't brought the account's extensions and defaults yet (`LiveSyncService.awaitsAccountExtensions`).

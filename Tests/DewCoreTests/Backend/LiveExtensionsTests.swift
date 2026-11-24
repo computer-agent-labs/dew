@@ -257,6 +257,66 @@ final class LiveExtensionsSyncTests: XCTestCase {
     XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "off", "A doesn't send its private place back as the account's")
   }
 
+  /// A holds the account's "off" over its private place; then A's person puts it in a synced workspace: that goes up as
+  /// the account's "workspaces", and B gets it there.
+  func testAHeldOnDoesntSwallowALaterRealChange() async throws {
+    let secret = Fixture.workspace("Secret", in: a.library)
+    secret.isPrivate = true
+    let shared = Fixture.workspace("Shared", in: a.library)
+    a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    a.extensions!.move(darkReader, to: .workspace(secret.id), from: secret.id)
+    b.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    try await a.start()
+    try await b.start()
+    for mac in [b!, a!, b!, a!] {
+      await noted()
+      try await mac.round()
+    }
+    // B (which sees it nowhere: it's on only in A's private workspace) moves it to everywhere, then turns it off.
+    b.extensions!.move(darkReader, to: .global, from: nil)
+    await noted()
+    try await b.round()
+    try await a.round()
+    b.extensions!.move(darkReader, to: .disabled, from: nil)
+    await noted()
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "off")
+    XCTAssertTrue(a.extensions!.isActive(darkReader, in: secret.id))
+    a.extensions!.move(darkReader, to: .workspace(shared.id), from: shared.id)
+    await noted()
+    try await a.round()
+    try await b.round()
+    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "workspaces")
+    XCTAssertTrue(b.extensions!.isActive(darkReader, in: shared.id), "B has it in Shared")
+  }
+
+  /// B's uninstall for A failed and waits; then A installs it again: B's next launch keeps it (an uninstall would take its
+  /// data, and the account would install it again).
+  func testAPendingUninstallIsDroppedWhenTheAccountHasItAgain() async throws {
+    a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    b.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    try await a.start()
+    try await b.start()
+    try await a.round()
+    try await a.extensions!.uninstall(darkReader)
+    await noted()
+    try await a.round()
+    b.extensionsController!.uninstallError = TestUninstallError()
+    try await b.round()
+    await b.finishSyncedUninstalls()
+    XCTAssertEqual(b.extensions!.settings.pendingUninstalls, [darkReader])
+    a.install(darkReader, "Dark Reader")
+    await noted()
+    try await a.round()
+    try await b.round()
+    XCTAssertTrue(b.extensions!.settings.pendingUninstalls.isEmpty, "dropped: the account has it again")
+    b.extensionsController!.uninstallError = nil
+    let relaunched = ExtensionsModel(controller: b.extensionsController!, persistence: b.extensionsFile)
+    await relaunched.syncedUninstall?.value
+    XCTAssertNotNil(relaunched.info(darkReader), "kept")
+  }
+
   /// A's engine profile is wiped with Bitwarden as its password manager and uBlock Origin Lite as its blocker: the
   /// account's defaults stay, on every Mac; A's wait for their extensions again.
   func testAWipedEngineProfileKeepsTheAccountsDefaults() async throws {
@@ -485,3 +545,125 @@ final class LiveExtensionsSyncTests: XCTestCase {
 }
 
 private struct TestUninstallError: Error {}
+
+/// The store for the account's installs (`SyncedExtensionInstaller`): each id's answers in turn (the last one repeats),
+/// an install landing in the engine's list; one held waits for `release`.
+@MainActor
+private final class ScriptedStore: WebStoreInstalling {
+  enum Answer { case ok, unreachable, notOnStore, chrome(String) }
+  let controller: MockExtensionsController
+  let model: ExtensionsModel
+  var answers: [String: [Answer]] = [:]
+  private(set) var tries: [String: Int] = [:]
+  var held: Set<String> = []
+  private(set) var waiting: [String: CheckedContinuation<Void, Never>] = [:]
+
+  init(controller: MockExtensionsController, model: ExtensionsModel) {
+    self.controller = controller
+    self.model = model
+  }
+
+  private func answer(_ id: String) -> Answer {
+    let list = answers[id] ?? [.ok]
+    return list[min(max((tries[id] ?? 1) - 1, 0), list.count - 1)]
+  }
+
+  func release(_ id: String) {
+    held.remove(id)
+    waiting.removeValue(forKey: id)?.resume()
+  }
+
+  func currentManifest(_ id: String) async -> WebStoreManifest.Lookup {
+    tries[id, default: 0] += 1
+    if held.contains(id) { await withCheckedContinuation { waiting[id] = $0 } }
+    switch answer(id) {
+    case .unreachable: return .unreachable
+    case .notOnStore: return .notOnStore
+    default: return .manifest("{}")
+    }
+  }
+
+  func install(_ id: String, manifest: String, name: String) async -> (installed: Bool, result: String) {
+    guard case .chrome(let words) = answer(id) else {
+      controller.installed.append(LiveMac.storeExtension(id, name))
+      model.reloadInstalled()
+      return (true, "ok")
+    }
+    return (false, "error:\(words)")
+  }
+
+  func permissionWarnings(forManifest manifest: String) async -> [String]? { nil }
+  func isInstalled(_ id: String) async -> Bool { controller.installed.contains { $0.id == id } }
+}
+
+/// The queue of the account's installs (`SyncedExtensionInstaller`).
+@MainActor
+final class SyncedExtensionInstallerTests: XCTestCase {
+  private var controller: MockExtensionsController!
+  private var model: ExtensionsModel!
+  private var store: ScriptedStore!
+  private var installer: SyncedExtensionInstaller!
+  private var clock = Date(timeIntervalSince1970: 1_800_000_000)
+  private var retries = 0
+  private var landed: [[String]] = []
+  private let json = "bcjindcccaagfpapjjmafapmmgkkhgoa"
+
+  override func setUp() async throws {
+    controller = MockExtensionsController(sample: false)
+    model = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence())
+    store = ScriptedStore(controller: controller, model: model)
+    installer = SyncedExtensionInstaller(model: model) { [unowned self] in self.store }
+    installer.now = { [unowned self] in self.clock }
+    installer.scheduleRetry = { [unowned self] in self.retries += 1 }
+    installer.didLand = { [unowned self] in self.landed.append($0) }
+  }
+
+  private func wanted(_ ids: [String]) {
+    for id in ids { model.takeSynced(id, SyncedExtension(name: id)) }
+  }
+
+  func testWhatFailsForGoodIsntTriedAgainAndWhatFailsForNowWaitsForTheRetry() async {
+    store.answers = [bitwarden: [.notOnStore], darkReader: [.chrome("Manifest file is invalid")],
+                     grammarly: [.chrome("Download interrupted")], json: [.unreachable, .ok]]
+    wanted([bitwarden, darkReader, grammarly, json])
+    installer.start()
+    await installer.run?.value
+    XCTAssertEqual(model.settings.account[bitwarden]?.wontInstall, true, "not on the store")
+    XCTAssertEqual(model.settings.account[darkReader]?.wontInstall, true, "Chrome refused its manifest")
+    XCTAssertEqual(model.settings.account[grammarly]?.wontInstall, false, "a download interrupted is for now")
+    XCTAssertEqual(retries, 1, "the hourly retry")
+    // A row coming in meanwhile tries nothing again.
+    installer.start()
+    await installer.run?.value
+    XCTAssertEqual(store.tries[json], 1)
+    // The retry: what failed for now, once more.
+    clock += SyncedExtensionInstaller.retryInterval
+    installer.start(retrying: true)
+    await installer.run?.value
+    XCTAssertEqual(store.tries[json], 2)
+    XCTAssertEqual(store.tries[grammarly], 2)
+    XCTAssertEqual(store.tries[bitwarden], 1, "not again until its record changes")
+    XCTAssertNotNil(model.info(json))
+    XCTAssertEqual(landed, [[json]])
+    XCTAssertTrue(SyncedExtensionInstaller.isLasting("error:Extension is blocklisted"))
+    XCTAssertFalse(SyncedExtensionInstaller.isLasting("store unreachable"))
+    XCTAssertFalse(SyncedExtensionInstaller.isLasting("error:install failed"))
+  }
+
+  /// The hourly retry landing while a run is under way runs once that one ends.
+  func testARetryThatLandsMidRunRunsAfterIt() async {
+    store.answers = [darkReader: [.unreachable, .ok]]
+    store.held = [grammarly]
+    wanted([darkReader, grammarly])
+    installer.start()
+    for _ in 0..<1000 where store.waiting[grammarly] == nil { await Task.yield() }
+    XCTAssertEqual(store.tries[darkReader], 1, "failed for now before the held one")
+    installer.start(retrying: true)
+    store.release(grammarly)
+    await installer.run?.value
+    await installer.run?.value
+    XCTAssertEqual(store.tries[darkReader], 2, "tried again after the run")
+    XCTAssertNotNil(model.info(darkReader))
+    XCTAssertNotNil(model.info(grammarly))
+  }
+}
