@@ -91,9 +91,13 @@ extension AppDelegate {
       return
     }
     app.backend = backend
+    // This Mac's own threads' replies cut off mid-send at the last quit, now that it's known which Mac this is.
+    app.library.settleInterruptedReplies(thisMac: backend.config.deviceID)
+    // The private side's settings on the open account (Dew Agent coordinating the person's agents), sealed as below.
+    let launchOptions = options
+    AppExtras.backendWiring?.backendMade(backend, app: app) { Self.sealStore(options: launchOptions, name: $0) }
     backend.dewAgentSettings.installAutoModeSeal(DewAgentAutoModeSeal(store: Self.autoModeSealStore(options: options)))
-    // Only a build with Dew Agent asks about its auto mode.
-    if AppExtras.isPresent { confirmAutoModeChangedOutside(app: app, backend: backend) }
+    confirmAutoModeChangedOutside(app: app, backend: backend)
     if let accountData = app.accountData {
       backend.account.accountData = accountData
       // A session for another account, or Log out: the app opens that account's data (or none) in place.

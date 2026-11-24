@@ -141,10 +141,16 @@ extension BrowserLibrary {
         $0.pendingRequest = nil
       }
     }
-    // A reply this Mac was pushing into its agent's own chat when Dew quit may have arrived: in doubt, never sent again
-    //. Another Mac's (`fromMac`) is that Mac's to deliver, unless this one reserved it (Continue
-    // in Dew claims it here).
-    for events in agentThreadEvents.values {
+  }
+
+  /// After a load, once this Mac's id is known (`installBackend`): a reply this Mac was pushing into its agent's own chat
+  /// when Dew quit may have arrived: in doubt, never sent again. Only in threads this Mac runs
+  /// (`executionMacID`; nil: from before Macs were named): another Mac's thread is that Mac's to settle, its reservation
+  /// synced here included. Another Mac's reply (`fromMac`) is that Mac's to deliver,
+  /// unless this one reserved it (Continue in Dew claims it here).
+  public func settleInterruptedReplies(thisMac: String?) {
+    let owned = Set(agentThreads.filter { $0.executionMacID == nil || $0.executionMacID == thisMac }.map(\.id))
+    for (threadID, events) in agentThreadEvents where owned.contains(threadID) {
       for event in events where event.kind == .reply && event.delivery == .sending && (event.fromMac == nil || event.claimedAt != nil) {
         updateAgentThreadEvent(event.id) {
           $0.delivery = .inDoubt
