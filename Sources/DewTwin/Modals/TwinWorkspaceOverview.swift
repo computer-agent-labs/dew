@@ -371,6 +371,9 @@ final class TwinWorkspaceOverview: NSView {
   }
 
   private func applySheet() {
+    // The sheet evaluated again (`WorkspaceOverviewModalView.bodies`: the search spec counts them while the pointer picks
+    // rows).
+    WorkspaceOverviewModalView.bodies += 1
     guard let snapshot else { return }
     var next: [CardView] = []
     var live = Set<UUID>()
@@ -451,7 +454,8 @@ final class TwinWorkspaceOverview: NSView {
   private func followScroll() {
     if state.highlight != lastHighlight {
       lastHighlight = state.highlight
-      if let card = lastHighlight {
+      // A card the pointer picked a row on is under the pointer: the strip stays put (main 213d1cdd0).
+      if let card = lastHighlight, !state.highlightByPointer {
         if state.highlightMovedBySearch {
           // The search changed the cards in this update (they're in their new places at once): the strip brings the
           // card in at once too, the least move that shows it (`proxy.scrollTo(card)` with animations off).
@@ -627,6 +631,29 @@ final class TwinWorkspaceOverview: NSView {
   /// A view that takes no clicks (its tooltips' tracking areas still work).
   class PassThrough: Base {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  }
+
+  /// `.onContinuousHover` on a card's page rows during a search (`WorkspaceOverviewRowsHover`): on as the pointer comes
+  /// onto them or moves there, off as it leaves. It takes no clicks.
+  final class RowsHover: PassThrough {
+    var changed: ((Bool) -> Void)?
+    private var tracking: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — tells the search whether the pointer is on this card's page rows
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    // Pointer action: none — tells the search whether the pointer is on this card's page rows
+    override func mouseEntered(with event: NSEvent) { changed?(true) }
+    // Pointer action: none — tells the search whether the pointer is on this card's page rows
+    override func mouseMoved(with event: NSEvent) { changed?(true) }
+    // Pointer action: none — tells the search whether the pointer is on this card's page rows
+    override func mouseExited(with event: NSEvent) { changed?(false) }
   }
 
   /// A card's room as a button (`WorkspaceOverviewCardButtonStyle`: drawn as it is, no dimming while held): a click that
@@ -1022,6 +1049,10 @@ extension TwinWorkspaceOverview {
     private lazy var header = Header(app: app, state: state, workspace: workspace)
     private lazy var list = ListScroll()
     private lazy var listContent = Surface()
+    /// A card's page rows during a search, the gaps between them included (`WorkspaceOverviewRowsHover`): whether the
+    /// pointer is on them decides whether a page the pointer highlighted holds (`state.hoverRows`). One hover for the
+    /// card's rows, not one a row; a click in the gaps goes on to `listContent` (its workspace, as the room under the rows).
+    private lazy var rowsHover = RowsHover()
     private lazy var placeholder = Placeholder()
     private lazy var overlay = PassThrough()
     private lazy var stroke = TwinStillShapeLayer()
@@ -1194,6 +1225,11 @@ extension TwinWorkspaceOverview {
       list.documentView = listContent
       list.onScroll = { [weak self] in self?.materialize() }
       listContent.onClick = { [weak state, weak workspace] in if let workspace { state?.open(workspace) } }
+      rowsHover.changed = { [weak self] on in
+        guard let self, self.searching else { return }
+        self.state.hoverRows(self.workspace.id, on)
+      }
+      listContent.addSubview(rowsHover)
       list.isHidden = true
       clip.addSubview(list, positioned: .below, relativeTo: placeholderBuilt ? placeholder : overlay)
     }
@@ -1268,9 +1304,10 @@ extension TwinWorkspaceOverview {
       }
     }
 
-    /// The keys' page in the middle of the list (within its ends), at once.
+    /// The keys' page in the middle of the list (within its ends), at once; not a row the pointer picked
+    /// (`highlightByPointer`): it's under the pointer already (main 213d1cdd0's `WorkspaceOverviewRowReveal`).
     private func scrollToKeyedPage() {
-      guard searching, state.highlight == workspace.id, let page = state.highlightedPage else { return }
+      guard searching, state.highlight == workspace.id, let page = state.highlightedPage, !state.highlightByPointer else { return }
       layoutSubtreeIfNeeded()
       guard listBuilt, let i = rows.firstIndex(where: { $0.id == page.uuidString }), rowFrames.indices.contains(i) else { return }
       let clip = list.contentView.bounds.height
@@ -1511,6 +1548,8 @@ extension TwinWorkspaceOverview {
       let total = (rows.isEmpty ? 0 : y - 2) + 10
       let clipHeight = list.contentView.bounds.height
       listContent.frame = CGRect(x: 0, y: 0, width: width, height: max(total, clipHeight))
+      // The rows' own block (the modifier sits inside the list's 8 pt sides and 10 pt foot).
+      rowsHover.frame = rows.isEmpty ? .zero : CGRect(x: 8, y: 0, width: max(0, width - 16), height: y - 2)
       let maxY = max(0, listContent.frame.height - clipHeight)
       if list.contentView.bounds.minY > maxY {
         list.contentView.scroll(to: CGPoint(x: 0, y: maxY))
@@ -2045,8 +2084,9 @@ extension TwinWorkspaceOverview {
     private let pip = TwinWorkspaceOverview.still()
     private let pipHost = PassThrough()
     private let lock = TwinWorkspaceOverview.still()
-    /// The search's keys are on this page (`state.highlightedPage`, a matching row): the accent at 25 % behind it, the
-    /// row's own rounded rect (`Metrics.tabRowCornerRadius`).
+    /// The search's keys (or the pointer) are on this page (`state.highlightedPage`, a matching row): the accent at 25 %
+    /// behind it, the row's own rounded rect (`Metrics.tabRowCornerRadius`), at once (`.animation(nil, value:)`: a fill
+    /// fading in behind the pointer read as lag).
     private let highlight = TwinStillLayer()
     private var titleTip: TwinToolTip?
     private var pipTip: TwinToolTip?
@@ -2057,6 +2097,7 @@ extension TwinWorkspaceOverview {
     private var looks = Looks()
     private var downAt: NSPoint?
     private var didDrag = false
+    private var matchTracking: NSTrackingArea?
 
     init(app: AppState, state: WorkspaceOverviewState, tab: BrowserTab) {
       self.app = app
@@ -2095,6 +2136,8 @@ extension TwinWorkspaceOverview {
       looks = PageRow.read(tab, state: state)
       observation = TwinObservation(value: { [weak self] in self.map { PageRow.read($0.tab, state: $0.state) } }, changed: { [weak self] _ in
         guard let self else { return }
+        // A row evaluated again (`WorkspaceOverviewPageRow.bodies`: the search spec counts them while the pointer picks).
+        WorkspaceOverviewPageRow.bodies += 1
         self.looks = PageRow.read(self.tab, state: self.state)
         self.updateAccessibility()
         self.needsLayout = true
@@ -2121,7 +2164,9 @@ extension TwinWorkspaceOverview {
     private static func read(_ tab: BrowserTab, state: WorkspaceOverviewState) -> Looks {
       var looks = Looks(dragged: state.dragging?.tabID == tab.id, title: WorkspaceOverview.title(of: tab), host: tab.url?.host(),
                         emoji: tab.liveState.pageReport?.emoji, locked: tab.locked, poppedOut: tab.liveState.miniWindowID != nil,
-                        keyed: state.highlightedPage == tab.id)
+                        // Its own flag (`pageFlag`), so the highlight moving re-reads the two rows it moved between, not
+                        // every row (main 213d1cdd0).
+                        keyed: state.pageFlag(tab.id).highlighted)
       // Only without an emoji is the icon looked up (today's view reads the loader in the emoji's else).
       guard looks.emoji == nil else { return looks }
       switch FaviconLoader.shared.rowIcon(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
@@ -2248,6 +2293,30 @@ extension TwinWorkspaceOverview {
 
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    // `WorkspaceOverviewMatchHover`: a matching page's row during a search takes the highlight as the pointer moves on it
+    // (`state.hoverPage`), every move, not only its entry (a row that came under a resting pointer counts once the
+    // pointer moves on it). Other rows, and every row while nothing is typed, have no hover of their own.
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let matchTracking { removeTrackingArea(matchTracking) }
+      // Pointer action: none — moves the search highlight to the matching page under the pointer
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      matchTracking = area
+    }
+
+    private func pointerOnMatch() {
+      guard row?.isSearchMatch == true, let workspace = tab.workspace?.id else { return }
+      state.hoverPage(tab.id, on: workspace)
+    }
+
+    // Pointer action: none — moves the search highlight to the matching page under the pointer
+    override func mouseEntered(with event: NSEvent) { pointerOnMatch() }
+    // Pointer action: none — moves the search highlight to the matching page under the pointer
+    override func mouseMoved(with event: NSEvent) { pointerOnMatch() }
+    // Pointer action: none — leaving the row keeps the highlight (the last row pointed at or keyed to wins)
+    override func mouseExited(with event: NSEvent) {}
 
     // Pointer action: page-drag-to-workspace
     override func mouseDown(with event: NSEvent) {
@@ -2451,7 +2520,8 @@ extension TwinWorkspaceOverview {
 @MainActor enum WorkspaceOverviewModalView {
   /// The strip's cards 28 pt in (`WorkspaceOverviewState.updateDemand` reads it).
   static let horizontalInset = TwinWorkspaceOverview.horizontalInset
-  /// The sheet evaluation count the search spec reads (the twin does not count it yet).
+  /// How many times the sheet has been evaluated (`TwinWorkspaceOverview.applySheet`; the search spec counts them while
+  /// the pointer picks rows).
   static var bodies = 0
 }
 
@@ -2464,6 +2534,7 @@ extension TwinWorkspaceOverview {
 @MainActor enum WorkspaceOverviewPageRow {
   /// The pages whose rows carry an E2E probe (nil: every row's); the speed test keeps each card's first row's only.
   static var probedPages: Set<UUID>?
-  /// The row evaluation count the search spec reads (the twin does not count it yet).
+  /// How many times a row has been evaluated (`TwinWorkspaceOverview.PageRow`'s observation; the search spec counts them
+  /// while the pointer picks rows).
   static var bodies = 0
 }
