@@ -1,9 +1,10 @@
 #!/bin/zsh
 # A dev copy started in the background (scripts/dev-app.sh: `open -g`, --no-activate) must come up behind the app the
 # person is working in: its windows below that app's, and Dew not the front app. Judged from outside, with the window
-# server's list (CoreGraphics) and lsappinfo (no Apple Events, no Accessibility), over a few launches: a window that
-# comes up in front does so only some of the time. With `--windows`, each launch restores 3 windows (seeded with ⌥⌘N).
-# After the launch checks, the copy is brought forward: Dew must be the front app and a window of it key.
+# server's list (CoreGraphics), lsappinfo and `dew ui state` (TextEdit is raised through System Events), over a few
+# launches: a window that comes up in front does so only some of the time. With `--windows`, each launch restores 3 windows (seeded with ⌥⌘N).
+# After the launch checks, the copy is brought forward: Dew must be the front app, the window that was its active one
+# (the launch's main window) the key one, and the workspace in front unchanged (a restored window becoming key would switch it).
 # Run on a test Mac, after a build: `Tests/E2E/tools/background-launch-behind.sh [rounds] [--windows]`.
 # Exit 0 pass, 1 a launch came up in front or no key window after coming forward, 2 only ENV (nothing to judge).
 set -u
@@ -58,12 +59,17 @@ for round in {1..$ROUNDS}; do
   if [[ -z "$dew_top" || -z "$text_at" ]]; then print "  ENV: no window found (window list unavailable?)"; worse 2
   elif (( dew_top < text_at )); then print "  FAIL: a Dew window is above TextEdit's"; worse 1; fi
   # Coming forward afterwards: Dew is the front app and one of its windows is key.
+  ws_before=$(eval "$D ui state" 2>/dev/null | grep -E '^workspace ' | head -1)
   "$OUT/activate" $dew_pid; sleep 2
   front_pid=$(lsappinfo front | xargs -I{} lsappinfo info -only pid {} 2>/dev/null | grep -oE '[0-9]+' | head -1)
   print "  front app after activating Dew: pid ${front_pid:-?} (Dew's $dew_pid)"
-  keys=$(eval "$D ui state" 2>/dev/null | grep -cE '(^|[ ])main .*\(.*key')
+  state_after=$(eval "$D ui state" 2>/dev/null)
+  keys=$(print -r -- "$state_after" | grep -cE 'main .*\(active, key\)')   # the active window is the key one
+  ws_after=$(print -r -- "$state_after" | grep -E '^workspace ' | head -1)
   if [[ "${front_pid:-}" != "$dew_pid" ]]; then print "  ENV: another app took the front (a run beside this one): the key window can't be judged"; worse 2
-  elif [[ "${keys:-0}" -ge 1 ]]; then print "  brought forward: a main window is key"; else print "  FAIL: brought forward, no main window is key"; worse 1; fi
+  elif [[ "${keys:-0}" -lt 1 ]]; then print "  FAIL: brought forward, the launch's main window (the active one) is not key"; worse 1
+  elif [[ "$ws_before" != "$ws_after" ]]; then print "  FAIL: the workspace in front changed on coming forward: [$ws_before] -> [$ws_after]"; worse 1
+  else print "  brought forward: the active main window is key, workspace unchanged"; fi
   "$ROOT/scripts/dev-app.sh" stop --name $NAME --purge >/dev/null 2>&1
   kill $text_pid 2>/dev/null; sleep 2
 done
