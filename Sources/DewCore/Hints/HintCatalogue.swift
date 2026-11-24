@@ -533,9 +533,9 @@ public enum TourScript {
       // Playground.
       let back = "Now come back to the Playground. Click it, or press {keys2}."
       let backWithoutKey = "Now come back to the Playground. Click it, or swipe back."
-      // Show me goes there and back by itself (its second half showed Show me, then went on by
-      // itself; it is timed so it reads clearly).
-      let demo = "That's another workspace. Heading back to the Playground."
+      // Show me goes there; the card there says so, and its one button, Hop back, comes back (it
+      // came back by itself after 2.2 s, before a slow reader was done).
+      let demo = "That's another workspace."
       // With the row: one card for the row and the hop (the two cards and the switch between them were confusing). It
       // comes with the row open, and its ⋯ lit.
       if row {

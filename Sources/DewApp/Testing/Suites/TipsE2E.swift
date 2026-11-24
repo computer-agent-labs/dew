@@ -55,7 +55,7 @@ import DewCore
       var state = hints.state()
       state["ledger"] = nil
       ctx.log("Tips when \"\(what)\" gave up: \(DewCommands.json(state).replacingOccurrences(of: "\n", with: " "))")
-      if let p = HintPresenter.lastShown { ctx.log("presenter: stage \(p.stage)") }
+      if let p = HintPresenter.lastShown { ctx.log("presenter: \(p.debugState)") }
       throw error
     }
   }
@@ -97,9 +97,10 @@ import DewCore
   @discardableResult
   static func clickOnCard(_ ctx: E2EContext, _ hints: HintSystem, _ w: NSWindow, _ id: String,
                              film: E2EWindowFilm? = nil) async throws -> NSRect {
-    // On screen and at rest: a card on its way out takes no clicks.
+    // On screen and at rest: a card on its way out, or holding and gliding to the next step, takes no clicks.
     @MainActor func ready() -> Bool {
       onCard(w, id) != nil && HintPresenter.lastShown?.stage == .shown && cardPanel(w)?.alphaValue == 1
+        && HintPresenter.lastShown?.holding != true && HintPresenter.lastShown?.gliding != true
     }
     try await wait(ctx, hints, "the card's \(id) is on screen") { ready() }
     await ctx.sleep(0.5)
