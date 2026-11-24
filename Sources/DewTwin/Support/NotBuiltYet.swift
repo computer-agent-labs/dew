@@ -72,7 +72,7 @@ enum AgentPermissionModalView {
     "\(asker(question.agent)) wants to \(everySite && question.allowsEverySite ? "control every site" : question.wants)"
   }
 
-  /// How long an allow lasts (today's `Length`, main bc51b0f88): the asks' answers and their tests' names.
+  /// How long an allow lasts (today's `Length`, main d232ae139): the asks' answers and their tests' names.
   enum Length: Hashable { case once, session, always }
 
   /// The main answer's title for `length` (today's `allowTitle`): the twin's card is still the earlier one (the agent
