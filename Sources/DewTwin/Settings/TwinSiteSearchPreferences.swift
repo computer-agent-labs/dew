@@ -8,6 +8,10 @@ import DewCore
 /// keyword, and its footer; then the built-in keywords it finds, read-only, in groups ("Popular", then
 /// `SiteSearch.categories`: `SiteSearch.settingsGroups`), each at 50 % when one of theirs replaces it, which both rows
 /// say. The keyword column is 92 pt in both, so names and addresses line up.
+///
+/// In a sheet over Settings (`back` nil, today's `sheetBody`: sub-views are sheets) it's laid out as today's sheet is
+/// instead (`SheetBody`): your keywords, scrolling past 150 pt, the add row and the footer; then "Built in" as one card
+/// filling the rest of the sheet, the compact find field at its top and the groups scrolling inside it.
 @MainActor
 final class TwinSiteSearchPreferences: NSView {
   /// The keyword column (`SiteSearchPreferencesView.keywordWidth`).
@@ -18,7 +22,12 @@ final class TwinSiteSearchPreferences: NSView {
   private let env: CommandEnvironment
   /// nil in a sheet over Settings (its ✕ closes it).
   private let backLink: TwinBackLink?
-  private var page: TwinSettingsPage!
+  /// The page (`pageBody`), with "‹ General"; nil in a sheet.
+  private var page: TwinSettingsPage?
+  /// The sheet's layout (`sheetBody`); nil on the page.
+  private var sheet: SheetBody?
+  /// In a sheet: the person's keywords, so a change to them shows (`TwinSettingsPage`'s own observation on the page).
+  private var sheetObservation: TwinObservation?
   /// The person's rows, kept by what they show (`.id("\(keyword)|\(address)")`: a saved change makes a new row).
   private var keywordRows: [String: KeywordRow] = [:]
   private var builtInRows: [String: BuiltInRow] = [:]
@@ -36,10 +45,21 @@ final class TwinSiteSearchPreferences: NSView {
     addRow = AddRow(app: app, settings: env.settings)
     super.init(frame: .zero)
     if let backLink { addSubview(backLink) }
-    page = TwinSettingsPage(app: app, id: "siteSearch") { [weak self] in self?.groups() ?? [] }
-    addSubview(page)
+    if back == nil {
+      let sheet = SheetBody(app: app, addRow: addRow)
+      self.sheet = sheet
+      addSubview(sheet)
+      sheet.find.changed = { [weak self, weak sheet] in if let sheet { self?.found(sheet.find.text) } }
+      sheetObservation = TwinObservation(value: { [weak env] in env?.settings.settings.siteSearchShortcuts ?? [:] },
+                                         changed: { [weak self] _ in self?.showSheet() })
+      showSheet()
+    } else {
+      let page = TwinSettingsPage(app: app, id: "siteSearch") { [weak self] in self?.groups() ?? [] }
+      self.page = page
+      addSubview(page)
+      findRow.edited = { [weak self] text in self?.found(text) }
+    }
     addRow.sizeChanged = { [weak self, weak addRow] in if let addRow { self?.relayout(from: addRow) } }
-    findRow.edited = { [weak self] text in self?.found(text) }
   }
 
   /// The find field changed: the groups are made again with what it finds, once the turn's updates run (not inside the
@@ -52,7 +72,7 @@ final class TwinSiteSearchPreferences: NSView {
     TwinUpdateCycle.shared.enqueue { [weak self] in
       guard let self else { return }
       self.reloadQueued = false
-      self.page.reload()
+      if let page = self.page { page.reload() } else { self.showSheet() }
     }
   }
 
@@ -73,6 +93,35 @@ final class TwinSiteSearchPreferences: NSView {
 
   /// The page's height (`.frame(height: back == nil ? nil : SettingsMetrics.pageHeight, alignment: .top)`).
   override var fittingSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: SettingsMetrics.pageHeight) }
+
+  /// The sheet's rows from the settings and the find field: the person's keywords (a row kept by what it shows, as on the
+  /// page), the add row, and the built-in groups `find` narrows the list to. Rows still shown stay where they are in the
+  /// window (a field being typed in keeps the keys); only the gone ones leave.
+  private func showSheet() {
+    guard let sheet else { return }
+    let custom = env.settings.settings.siteSearchShortcuts
+    var keep: Set<String> = []
+    let own: [KeywordRow] = SiteSearchKeywords.entries(custom).map { entry in
+      let key = "\(entry.keyword)|\(entry.address)"
+      keep.insert(key)
+      let row = keywordRows[key] ?? KeywordRow(app: app, entry: entry, settings: env.settings)
+      row.sizeChanged = { [weak self, weak row] in if let row { self?.relayout(from: row) } }
+      keywordRows[key] = row
+      return row
+    }
+    // Rows no longer the sheet's (removed, or replaced by a saved change): a blur pending in one of them saves nothing.
+    for (key, row) in keywordRows where !keep.contains(key) { row.dropped = true }
+    keywordRows = keywordRows.filter { keep.contains($0.key) }
+    let groups: [(title: String, rows: [BuiltInRow])] = SiteSearch.settingsGroups(matching: find).map { group in
+      (group.title, group.sites.map { site in
+        let row = builtInRows[site.keyword] ?? BuiltInRow(app: app, site: site)
+        row.replaced = custom[site.keyword] != nil
+        builtInRows[site.keyword] = row
+        return row
+      })
+    }
+    sheet.show(own: own, builtIn: groups)
+  }
 
   private func groups() -> [TwinSettings.Group] {
     let custom = env.settings.settings.siteSearchShortcuts
@@ -117,7 +166,259 @@ final class TwinSiteSearchPreferences: NSView {
       backLink.frame = CGRect(x: 0, y: 0, width: bs.width, height: bs.height)
       top = bs.height + 8
     }
-    page.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
+    page?.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
+    sheet?.frame = bounds
+  }
+
+  // MARK: The sheet
+
+  /// `sheetBody`, in AppKit. `VStack(spacing: 16)`: "Your keywords" (`SettingsGroup`: its label, 8 pt, the card, 8 pt, the
+  /// footer), the card's keyword rows in a scroll view as tall as they are up to `keywordsMaxHeight` (150 pt), a hairline,
+  /// the add row; then "Built in", 8 pt, and one card to the sheet's bottom: the compact find field with the row padding
+  /// (14 × 10 pt), a hairline, and the groups scrolling under it (each a 12 pt grey label, 12 pt over it and 4 pt under,
+  /// then its rows with hairlines; 12 pt under the last), its last 24 pt fading.
+  final class SheetBody: NSView {
+    static let keywordsMaxHeight: CGFloat = 150
+
+    let find: TwinPrefSearchField
+    private let addRow: AddRow
+    private let ownLabel = TwinLabel(labelWithString: "Your keywords")
+    private let ownCard = Card()
+    private let ownScroll = NSScrollView()
+    private let ownColumn = TwinSettingsPage.Flipped()
+    private var ownRows: [KeywordRow] = []
+    private var ownHairlines: [CALayer] = []
+    private let addHairline = TwinStillLayer()
+    private let footer = TwinWrapLabel(wrappingLabelWithString: "In the address, %s is where your search goes.")
+    private let builtInLabel = TwinLabel(labelWithString: "Built in")
+    private let builtInCard = Card()
+    private let findHairline = TwinStillLayer()
+    private let builtInScroll = NSScrollView()
+    private let builtInColumn = TwinSettingsPage.Flipped()
+    private let fade = TwinStillGradientLayer()
+    private var groups: [(label: TwinLabel, rows: [BuiltInRow])] = []
+    private var groupLabels: [String: TwinLabel] = [:]
+    private var builtInHairlines: [CALayer] = []
+
+    init(app: AppState, addRow: AddRow) {
+      self.addRow = addRow
+      find = TwinPrefSearchField(app: app, placeholder: "Find a site or keyword")
+      super.init(frame: .zero)
+      for label in [ownLabel, builtInLabel] {
+        label.font = TwinSettings.groupLabelFont
+        // `.accessibilityAddTraits(.isHeader)`, named by its words.
+        label.setAccessibilityRole(NSAccessibility.Role(rawValue: "AXHeading"))
+        label.setAccessibilityLabel(label.stringValue)
+        addSubview(label)
+      }
+      footer.font = TwinSettings.subtitleFont
+      footer.isSelectable = false
+      addSubview(footer)
+      // Your keywords: `ScrollView(showsIndicators: false)`, bouncing only when there's more than fits.
+      for scroll in [ownScroll, builtInScroll] {
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = false
+        scroll.hasHorizontalScroller = false
+      }
+      ownScroll.verticalScrollElasticity = .automatic
+      ownScroll.documentView = ownColumn
+      ownColumn.wantsLayer = true
+      ownCard.addSubview(ownScroll)
+      ownCard.layer?.addSublayer(addHairline)
+      ownCard.addSubview(addRow)
+      addSubview(ownCard)
+      // Built in: the sheets' search field (Website data's, Agent access's).
+      find.compact = true
+      find.identify("preferences.siteSearch.find")
+      builtInCard.addSubview(find)
+      builtInCard.layer?.addSublayer(findHairline)
+      builtInScroll.documentView = builtInColumn
+      builtInColumn.wantsLayer = true
+      // `settingsBottomFade()`: the last 24 pt fade to clear.
+      fade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+      builtInScroll.wantsLayer = true
+      builtInScroll.layer?.mask = fade
+      E2EViewFramesTwin.tag(builtInScroll, "preferences.siteSearch.list")
+      builtInCard.addSubview(builtInScroll)
+      addSubview(builtInCard)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsLayout = true
+    }
+
+    /// The rows to show. A row already in its column stays in the window; the others come in, the gone ones leave.
+    func show(own: [KeywordRow], builtIn: [(title: String, rows: [BuiltInRow])]) {
+      let ownKept = Set(own.map(ObjectIdentifier.init))
+      for row in ownRows where !ownKept.contains(ObjectIdentifier(row)) { row.removeFromSuperview() }
+      for row in own where row.superview !== ownColumn { ownColumn.addSubview(row) }
+      ownRows = own
+      Self.lines(&ownHairlines, count: max(0, own.count - 1), in: ownColumn)
+
+      let shownRows = Set(builtIn.flatMap(\.rows).map(ObjectIdentifier.init))
+      let shownTitles = Set(builtIn.map(\.title))
+      for group in groups {
+        for row in group.rows where !shownRows.contains(ObjectIdentifier(row)) { row.removeFromSuperview() }
+        if !shownTitles.contains(group.label.stringValue) { group.label.removeFromSuperview() }
+      }
+      groups = []
+      for group in builtIn {
+        let label: TwinLabel
+        if let made = groupLabels[group.title] {
+          label = made
+        } else {
+          label = TwinLabel(labelWithString: group.title)
+          label.font = TwinSettings.groupLabelFont
+          groupLabels[group.title] = label
+        }
+        if label.superview !== builtInColumn { builtInColumn.addSubview(label) }
+        for row in group.rows where row.superview !== builtInColumn { builtInColumn.addSubview(row) }
+        groups.append((label: label, rows: group.rows))
+      }
+      Self.lines(&builtInHairlines, count: builtIn.reduce(0) { $0 + max(0, $1.rows.count - 1) }, in: builtInColumn)
+      needsLayout = true
+    }
+
+    /// `count` hairlines in `column`'s layer.
+    private static func lines(_ lines: inout [CALayer], count: Int, in column: NSView) {
+      while lines.count < count {
+        let line = TwinStillLayer()
+        column.layer?.addSublayer(line)
+        lines.append(line)
+      }
+      while lines.count > count { lines.removeLast().removeFromSuperlayer() }
+    }
+
+    /// `SettingsHairline`: primary 7 %, from the rows' text edge (14 pt) to the card's right edge.
+    private static func hairline(_ line: CALayer, y: CGFloat, width: CGFloat, appearance: NSAppearance) {
+      line.frame = CGRect(x: 14, y: y, width: max(0, width - 14), height: 1)
+      line.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+    }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      let width = bounds.width
+      var y: CGFloat = 0
+      // "Your keywords", 8 pt over its card (on the rows' text edge).
+      ownLabel.textColor = TwinSettings.secondaryText
+      let ol = ownLabel.intrinsicContentSize
+      ownLabel.frame = CGRect(x: 14 - 2, y: y, width: ol.width, height: ol.height)
+      y += ceil(ol.height) + 8
+      // The card: the keyword rows (scrolling past 150 pt), a hairline, the add row.
+      var cy: CGFloat = 0
+      ownScroll.isHidden = ownRows.isEmpty
+      addHairline.isHidden = ownRows.isEmpty
+      if !ownRows.isEmpty {
+        var ry: CGFloat = 0
+        for (k, row) in ownRows.enumerated() {
+          if k > 0 {
+            Self.hairline(ownHairlines[k - 1], y: ry, width: width, appearance: appearance)
+            ry += 1
+          }
+          let h = row.height(width: width)
+          row.frame = CGRect(x: 0, y: ry, width: width, height: h)
+          ry += h
+        }
+        let h = min(max(ry, 1), Self.keywordsMaxHeight)
+        ownScroll.frame = CGRect(x: 0, y: 0, width: width, height: h)
+        ownColumn.frame = CGRect(x: 0, y: 0, width: width, height: max(h, ry))
+        cy = h
+        Self.hairline(addHairline, y: cy, width: width, appearance: appearance)
+        cy += 1
+      }
+      let ah = addRow.height(width: width)
+      addRow.frame = CGRect(x: 0, y: cy, width: width, height: ah)
+      cy += ah
+      ownCard.frame = CGRect(x: 0, y: y, width: width, height: cy)
+      y += cy + 8
+      // Its footer, then 16 pt (`SettingsMetrics.groupSpacing - 8`).
+      footer.textColor = TwinSettings.secondaryText
+      let fh = ceil(footer.sizeThatFits(NSSize(width: width - 28 + 4, height: .greatestFiniteMagnitude)).height)
+      footer.frame = CGRect(x: 14 - 2, y: y, width: width - 28 + 4, height: fh)
+      y += fh + 16
+      // "Built in", 8 pt over its card, which takes the rest of the sheet.
+      builtInLabel.textColor = TwinSettings.secondaryText
+      let bl = builtInLabel.intrinsicContentSize
+      builtInLabel.frame = CGRect(x: 14 - 2, y: y, width: bl.width, height: bl.height)
+      y += ceil(bl.height) + 8
+      let cardHeight = max(0, bounds.height - y)
+      builtInCard.frame = CGRect(x: 0, y: y, width: width, height: cardHeight)
+      // The find field with the row padding (14 × 10 pt, 24 pt high: a 44 pt row), a hairline under it.
+      let fs = find.fittingSize
+      find.frame = CGRect(x: 14, y: 10, width: max(0, width - 28), height: fs.height)
+      let top = TwinSiteSearchPreferences.rowHeight(fs.height)
+      Self.hairline(findHairline, y: top, width: width, appearance: appearance)
+      let scrollTop = top + 1
+      let scrollHeight = max(0, cardHeight - scrollTop)
+      builtInScroll.frame = CGRect(x: 0, y: scrollTop, width: width, height: scrollHeight)
+      fade.frame = builtInScroll.bounds
+      let fadeHeight = max(1, scrollHeight)
+      fade.locations = [0, NSNumber(value: Double(max(0, fadeHeight - 24) / fadeHeight)), 1]
+      // The groups: each label 12 pt under what's above it and 4 pt over its rows; 12 pt under the last row.
+      var gy: CGFloat = 0
+      var line = 0
+      for group in groups {
+        group.label.textColor = TwinSettings.secondaryText
+        let ls = group.label.intrinsicContentSize
+        group.label.frame = CGRect(x: 14 - 2, y: gy + 12, width: ls.width, height: ls.height)
+        gy += 12 + ceil(ls.height) + 4
+        for (k, row) in group.rows.enumerated() {
+          if k > 0 {
+            Self.hairline(builtInHairlines[line], y: gy, width: width, appearance: appearance)
+            line += 1
+            gy += 1
+          }
+          let h = row.height(width: width)
+          row.frame = CGRect(x: 0, y: gy, width: width, height: h)
+          gy += h
+        }
+      }
+      gy += 12
+      builtInColumn.frame = CGRect(x: 0, y: 0, width: width, height: max(scrollHeight, gy))
+    }
+
+    /// `settingsCard()`: primary 4.5 % with a primary 8 % edge, r10 (continuous), its content clipped to it.
+    final class Card: NSView {
+      private let edge = TwinStillShapeLayer()
+
+      override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        edge.fillColor = nil
+        edge.lineWidth = 1
+        edge.zPosition = 10
+        layer?.addSublayer(edge)
+      }
+
+      @available(*, unavailable)
+      required init?(coder: NSCoder) { fatalError() }
+
+      override var isFlipped: Bool { true }
+
+      override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsLayout = true
+      }
+
+      override func layout() {
+        super.layout()
+        let appearance = effectiveAppearance
+        layer?.backgroundColor = NSColor.labelColor.opacity(0.045).cgColor(in: appearance)
+        edge.frame = bounds
+        edge.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
+        edge.strokeColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+      }
+    }
   }
 
   // MARK: Rows
