@@ -1395,8 +1395,12 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
     return ceil(probe.intrinsicContentSize.height)
   }()
 
+  /// Measured at the label's own width (`layout()`'s frame: 8 pt in from each side, plus the cell's 2 pt either side), so
+  /// its words get today's room (`.padding(.horizontal, 8)`: the tile less 16 pt). Measured 4 pt narrower (the tile less 16
+  /// with the cell's 2 pt either side inside it), "Grammar Helper" (about 95.5 pt) broke onto two lines in a 115 pt tile
+  /// where today keeps it on one.
   private func nameHeight(_ width: CGFloat) -> CGFloat {
-    name.preferredMaxLayoutWidth = max(0, width - 16)
+    name.preferredMaxLayoutWidth = max(0, width - 16 + 4)
     return max(Self.nameRoom, ceil(name.intrinsicContentSize.height))
   }
 
