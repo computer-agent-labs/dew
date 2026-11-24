@@ -307,13 +307,14 @@ extension BrowserActions {
   /// Deletes a thread (its row's menu, after `confirmDeleteAgentThread`): its work stops first, then the thread, its chat's
   /// tab, its folder and its pages go, without Undo and without a place in Recent Pages. Every panel showing it goes to
   /// its list (`BrowserLibrary.onAgentThreadsLeft`), and the hub's panes move off it.
-  public func deleteAgentThread(_ id: UUID) {
+  /// `retire`: taken back on every Mac for good (`BrowserLibrary.removeAgentThread`); live sync's removals don't.
+  public func deleteAgentThread(_ id: UUID, retire: Bool = true) {
     guard let thread = library.agentThread(id) else { return }
     onAgentThreadsStopping?([id])
     let hub = library.workspaces.first(where: \.isAgents)
     if let hub { stepHubOff([id], in: hub) }
     let pages = hub.map { agentThreadPages(id, in: $0) } ?? []
-    library.removeAgentThread(id)
+    library.removeAgentThread(id, retire: retire)
     keepingRecentlyClosed {
       for page in pages where page.workspace != nil && !page.liveState.pendingDeletion {
         removingTab(page, userInitiated: false, canUndo: false)

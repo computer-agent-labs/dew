@@ -52,7 +52,18 @@ extension AppState {
     // Agents' threads on the account's other Macs: a chat row each in the hub, with no folder,
     // and gone with their pages when taken away there.
     live.openAgentThread = { [weak self] thread in self?.actions.openAgentThread(thread) }
-    live.deleteAgentThread = { [weak self] id in self?.actions.deleteAgentThread(id) }
+    live.deleteAgentThread = { [weak self] id in self?.actions.deleteAgentThread(id, retire: false) }
+    // One of this Mac's own threads archived or brought back on another Mac: as here (its run stopped, its pages
+    // unloaded), at the time it was there.
+    live.archiveAgentThread = { [weak self] id, at in
+      guard let self else { return }
+      if let at {
+        actions.archiveAgentThreads([id], announce: false)
+        library.updateAgentThread(id) { $0.archivedAt = at }
+      } else {
+        actions.unarchiveAgentThreads([id])
+      }
+    }
     live.onRemoteDewAgentQuestion = { [weak self] thread, event in
       await self?.askDewFromAnotherMac(thread, event) ?? AgentDeliveryResult(.refused, note: "Dew closed before Dew Agent was asked")
     }

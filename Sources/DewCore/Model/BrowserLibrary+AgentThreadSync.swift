@@ -21,43 +21,63 @@ extension BrowserLibrary {
   // MARK: Which threads sync
 
   /// The thread may be on the account's records: another Mac's thread shown here, or one of this
-  /// Mac's whose source is known and not private: none by design (a hub or outside agent's thread), or a workspace that
-  /// syncs and isn't incognito. A source that's missing or not checked (a thread kept before this was, whose workspace
-  /// is gone) keeps it here. Never one taken back (`retiredAgentThreads`), nor one whose source is private now.
+  /// Mac's checked not private (`sourceIsPrivate == false`) whose source is eligible now (`agentSourceIsEligible`). A
+  /// source that's missing or not checked (a thread kept before this was) keeps it here. Never one taken back
+  /// (`retiredAgentThreads`), nor one whose source is private now.
   public func agentThreadSyncs(_ thread: AgentThread) -> Bool {
     guard retiredAgentThreads[thread.id] == nil else { return false }
     if thread.isRemote { return true }
-    guard thread.sourceIsPrivate != true else { return false }
-    guard let source = thread.sourceWorkspaceID else {
-      // Source-less by design: started in the hub, or an outside agent's. A panel thread always had a source.
-      return thread.surface != .panel || thread.sourceIsPrivate == false
-    }
-    guard let ws = workspace(withID: source) else {
-      // Gone since: checked when it was (it went up then), it keeps syncing; never checked, it stays here.
-      return thread.sourceIsPrivate == false
-    }
-    if ws.isPrivate { return false }
-    return thread.sourceIsPrivate == false || LiveSyncRecords.isSynced(ws, in: self)
+    return thread.sourceIsPrivate == false && agentSourceIsEligible(thread)
   }
 
-  /// Before a sync: every thread of this Mac's that may sync is marked checked and stamped with this Mac
-  /// (`executionMacID`, its name), once; one whose source turned private is marked so for good and taken back
-  /// (`retireAgentThread`), as is one an earlier pass let go up. Recorded, so the rows say so.
+  /// The thread's source as it is now: none by design (a hub or outside agent's thread), or a
+  /// workspace that's here and syncs (`LiveSyncRecords.isSynced`: not incognito, not kept off the account). A panel
+  /// thread always had a source, so one without is unverified; a source that's gone is too.
+  func agentSourceIsEligible(_ thread: AgentThread) -> Bool {
+    guard let source = thread.sourceWorkspaceID else { return thread.surface != .panel }
+    guard let ws = workspace(withID: source) else { return false }
+    return LiveSyncRecords.isSynced(ws, in: self)
+  }
+
+  /// The source is private for this thread's sake: incognito here, or turned incognito on another Mac (it's kept off the
+  /// account here since: `liveSyncDetachedWorkspaces`).
+  func agentSourceIsPrivate(_ thread: AgentThread) -> Bool {
+    guard let source = thread.sourceWorkspaceID, let ws = workspace(withID: source) else { return false }
+    return ws.isPrivate || liveSyncDetachedWorkspaces().contains(source.uuidString)
+  }
+
+  /// A workspace turned incognito (`Workspace.isPrivate`), sync on or not: this Mac's threads
+  /// started from it stay here for good, and one that was eligible (it may have gone up) is taken back everywhere.
+  func agentSourceTurnedPrivate(_ workspaceID: UUID) {
+    for thread in agentThreads where thread.sourceWorkspaceID == workspaceID { markAgentThreadPrivate(thread) }
+  }
+
+  private func markAgentThreadPrivate(_ thread: AgentThread, now: Date = Date()) {
+    guard !thread.isRemote, thread.sourceIsPrivate != true else { return }
+    let mayHaveGoneUp = thread.sourceIsPrivate == false
+    updateAgentThread(thread.id) { $0.sourceIsPrivate = true }
+    if mayHaveGoneUp { retireAgentThread(thread.id, now: now) }
+  }
+
+  /// Before a sync: every thread of this Mac's whose source is eligible is marked checked and stamped with
+  /// this Mac (`executionMacID`, its name), once, and a Dew Agent thread with no events yet has its last turns mirrored
+  /// before it first goes up (the backfill). One whose source turned private (here or on
+  /// another Mac) is marked so for good and taken back (`retireAgentThread`) if it may have gone up. Recorded, so the
+  /// rows say so.
   public func settleAgentThreadSync(device: String, deviceName: String, now: Date = Date()) {
     for thread in agentThreads where !thread.isRemote && retiredAgentThreads[thread.id] == nil {
-      let sourceIsPrivate = thread.sourceWorkspaceID.flatMap(workspace(withID:))?.isPrivate == true
-      if sourceIsPrivate {
-        // Turned private: it was eligible (it may have gone up), so it's taken back everywhere.
-        let mayHaveGoneUp = thread.sourceIsPrivate == false
-        updateAgentThread(thread.id) { $0.sourceIsPrivate = true }
-        if mayHaveGoneUp { retireAgentThread(thread.id, now: now) }
+      if agentSourceIsPrivate(thread) {
+        markAgentThreadPrivate(thread, now: now)
         continue
       }
-      guard agentThreadSyncs(thread) else { continue }
+      guard thread.sourceIsPrivate != true, agentSourceIsEligible(thread) else { continue }
       updateAgentThread(thread.id) {
         $0.sourceIsPrivate = false
         if $0.executionMacID == nil { $0.executionMacID = device }
         if $0.executionMacID == device, $0.executionMacName != deviceName { $0.executionMacName = deviceName }
+      }
+      if thread.kind == .dewAgent, agentThreadEvents(thread.id).isEmpty, let transcript = thread.transcript {
+        DewExtras.core?.mirrorDewAgentTurns(self, thread.id, transcript: transcript)
       }
     }
   }

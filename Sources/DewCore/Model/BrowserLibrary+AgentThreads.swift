@@ -116,11 +116,12 @@ extension BrowserLibrary {
     for observe in agentThreadsLeftObservers.values { observe(ids) }
   }
 
-  public func removeAgentThread(_ id: UUID) {
+  /// `retire`: one that may have gone up is taken back on every Mac, for good: its id stays retired. Not
+  /// for a thread live sync removes (another Mac took it off the account).
+  public func removeAgentThread(_ id: UUID, retire: Bool = true) {
     guard let i = agentThreads.firstIndex(where: { $0.id == id }) else { return }
-    // One that may have gone up is taken back on every Mac, for good: its id stays retired.
     let thread = agentThreads[i]
-    if thread.isRemote || thread.sourceIsPrivate == false || agentThreadSyncs(thread) { retireAgentThread(id) }
+    if retire, thread.isRemote || thread.sourceIsPrivate == false || agentThreadSyncs(thread) { retireAgentThread(id) }
     agentThreads.remove(at: i)
     dropAgentThreadEvents(id)
     changeLog.touchAgentThread(id)

@@ -14,27 +14,26 @@ extension LiveSyncRecords {
   public nonisolated static let maxRecordBytes = 16 * 1024 - 512
   /// A waiting request's words on a thread's record: the card says the rest.
   nonisolated static let maxPendingTitleBytes = 1024
+  /// A thread's words and its agent's name on its record (the person may name a chat at any length; the record must fit).
+  nonisolated static let maxTitleBytes = 1024
+  nonisolated static let maxNameBytes = 256
 
   // MARK: Threads
 
   /// A thread as its record, or nil when it doesn't sync (`BrowserLibrary.agentThreadSyncs`). This Mac's own thread names
-  /// this Mac when it has no Mac yet (stamped on its first upload, `settleAgentThreadSync`). `execution` is what its run
-  /// is doing, only ever written by the Mac that runs it (the service keeps another Mac's as the server has it).
+  /// this Mac when it has no Mac yet (stamped on its first upload, `settleAgentThreadSync`). Which Mac runs it and what
+  /// its run is doing (`execution`, `executionMac`, `executionMacName`) are only ever in the record of the Mac that runs it: another Mac's thread's
+  /// record leaves them out, so nothing of them is ever written from here, its server row or none. Its words are cut (`maxTitleBytes`), so a thread's record always fits.
   static func agentThreadRecord(_ thread: AgentThread, in sources: LiveSyncSources) -> LiveFields? {
     guard sources.library.agentThreadSyncs(thread) else { return nil }
-    let mac = thread.executionMacID ?? (thread.isRemote ? nil : sources.deviceID)
-    let macName = thread.executionMacName ?? (mac != nil && mac == sources.deviceID ? sources.deviceName : nil)
-    return [
+    var fields: LiveFields = [
       "kind": .string(thread.kind.rawValue),
-      "agentName": .string(thread.agentName),
-      "title": LiveValue(thread.title),
+      "agentName": .string(clipped(thread.agentName, to: maxNameBytes)),
+      "title": LiveValue(thread.title.map { clipped($0, to: maxTitleBytes) }),
       "titleSource": LiveValue(thread.titleSource?.rawValue),
       "sourceWorkspace": LiveValue(thread.sourceWorkspaceID),
       "sourceProfile": LiveValue(thread.sourceProfileID),
       "surface": .string(thread.surface.rawValue),
-      "executionMac": LiveValue(mac),
-      "executionMacName": LiveValue(macName),
-      "execution": executionValue(thread),
       "archived": LiveValue(seconds(thread.archivedAt)),
       "readAt": LiveValue(seconds(thread.readAt)),
       "usedAt": LiveValue(seconds(thread.usedAt)),
@@ -42,6 +41,12 @@ extension LiveSyncRecords {
       "lastMessage": LiveValue(seconds(thread.lastMessageAt)),
       "lastActivity": LiveValue(seconds(thread.lastActivityAt)),
     ]
+    guard !thread.isRemote else { return fields }
+    let mac = thread.executionMacID ?? sources.deviceID
+    fields["executionMac"] = LiveValue(mac)
+    fields["executionMacName"] = LiveValue(thread.executionMacName ?? (mac != nil && mac == sources.deviceID ? sources.deviceName : nil))
+    fields["execution"] = executionValue(thread)
+    return fields
   }
 
   /// What its run is doing: its state, run, and the request it waits on (its words cut to `maxPendingTitleBytes`).
@@ -53,9 +58,6 @@ extension LiveSyncRecords {
       "pendingTitle": LiveValue(thread.pendingRequest.map { clipped($0.title, to: maxPendingTitleBytes) }),
     ])
   }
-
-  /// The fields only the Mac running a thread writes.
-  nonisolated static let executionFields: Set<String> = ["execution", "executionMac", "executionMacName"]
 
   // MARK: Events
 

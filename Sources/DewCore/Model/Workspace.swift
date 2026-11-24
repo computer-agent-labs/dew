@@ -44,6 +44,8 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
         tab.privateWorkspaceID = isPrivate ? id : nil
         library?.changeLog.touch(tab)
       }
+      // Agents' threads started from it stay on this Mac for good, sync on or off.
+      if isPrivate { library?.agentSourceTurnedPrivate(id) }
     }
   }
   /// The profile (`BrowserProfile`) its pages and applets use: nil for Personal, the shared one. Kept while the workspace
