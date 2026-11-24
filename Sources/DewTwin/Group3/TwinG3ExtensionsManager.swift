@@ -1395,12 +1395,15 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
     return ceil(probe.intrinsicContentSize.height)
   }()
 
-  /// Measured at the label's own width (`layout()`'s frame: 8 pt in from each side, plus the cell's 2 pt either side), so
-  /// its words get today's room (`.padding(.horizontal, 8)`: the tile less 16 pt). Measured 4 pt narrower (the tile less 16
-  /// with the cell's 2 pt either side inside it), "Grammar Helper" (about 95.5 pt) broke onto two lines in a 115 pt tile
-  /// where today keeps it on one.
+  /// The name's field: today's room (`.padding(.horizontal, 8)`: the tile less 16 pt) plus the 4 pt a wrapping field keeps
+  /// either side of its text, and the half point past its width a SwiftUI line may run (else labels wrap early).
+  /// Measured and framed at this one width: at the tile less 16 (2 pt a side) "Grammar Helper" (about
+  /// 95.5 pt) broke onto two lines in a 115 pt tile, and framed 4 pt narrower than measured it drew "Grammar Help…", where
+  /// today keeps it whole on one line.
+  private static func nameFieldWidth(_ width: CGFloat) -> CGFloat { max(0, width - 16 + 8.5) }
+
   private func nameHeight(_ width: CGFloat) -> CGFloat {
-    name.preferredMaxLayoutWidth = max(0, width - 16 + 4)
+    name.preferredMaxLayoutWidth = Self.nameFieldWidth(width)
     return max(Self.nameRoom, ceil(name.intrinsicContentSize.height))
   }
 
@@ -1424,7 +1427,7 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
     y += 30 + 6
     let room = nameHeight(bounds.width)
     let n = min(room, ceil(name.intrinsicContentSize.height))
-    name.frame = CGRect(x: 8 - 2, y: y, width: bounds.width - 16 + 4, height: n)
+    name.frame = CGRect(x: 8 - 4.25, y: y, width: Self.nameFieldWidth(bounds.width), height: n)
     y += room
     if !needs.isHidden {
       needs.frame = CGRect(x: 8 - 2, y: y + 6, width: bounds.width - 16 + 4, height: ceil(needs.intrinsicContentSize.height))
