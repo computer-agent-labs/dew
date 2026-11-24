@@ -202,7 +202,7 @@ private enum HintCardPlanner {
           items.append((piece, CGSize(width: size + 7 + 4, height: size + 7)))
         }
       }
-      let height = items.map(\.size.height).max() ?? 0
+      let height = items.map { $0.size.height }.max() ?? 0
       var x: CGFloat = 0
       var pieces: [(HintDrawn, CGRect)] = []
       for item in items {
@@ -657,7 +657,7 @@ enum HintArt {
     context.clip()
     let stops = TwinEmboss.lightStops(for: size, peak: dark ? 0.28 : 0.55)
     if let gradient = CGGradient(colorsSpace: space, colors: stops.map { CGColor(srgbRed: 1, green: 1, blue: 1, alpha: CGFloat($0.opacity)) } as CFArray,
-                                 locations: stops.map(\.location)) {
+                                 locations: stops.map { $0.location }) {
       context.drawLinearGradient(gradient, start: card.origin, end: CGPoint(x: card.maxX, y: card.maxY), options: [])
     }
     context.restoreGState()
