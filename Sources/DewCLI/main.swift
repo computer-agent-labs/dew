@@ -96,6 +96,14 @@ while index < args.count {
   }
   index += 1
 }
+// A leading `--session` is the command's own argument, so Dew tells it from `DEW_SESSION` in the environment (how a person
+// hands a session to an agent).
+if let given = sessionOption, !commandArgs.isEmpty {
+  let separator = commandArgs.firstIndex(of: "--") ?? commandArgs.endIndex
+  commandArgs.insert(contentsOf: ["--session", given], at: separator)
+  sessionOption = nil
+}
+
 // `picked --wait` and `replies --wait` wait for the person (5 minutes unless their own --timeout says, which the loop
 // above covers).
 if commandArgs.first == "picked" || commandArgs.first == "replies", commandArgs.contains(where: { $0 == "--wait" || $0 == "--pick" }),
