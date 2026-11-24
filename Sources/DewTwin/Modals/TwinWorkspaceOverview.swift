@@ -19,9 +19,14 @@ import DewCore
 /// the mini-window's mark and the lock at the end; no fill of their own, hovered or shown: no page shows as picked),
 /// folder rows (30 pt + 4), dividers and the Side label (24 pt + 4, 12 pt semibold), or a placeholder. One card is raised (easeOut 0.15): the one under the pointer, else the keys' card, else the
 /// window's own workspace's; its whole fill (a white 5.5 % lift in the dark), the rows' emboss and a 7 pt shadow 3 pt
-/// down; the others at 60 % / 55 % dark with a 0.5 pt secondary 14 % edge. A click anywhere on a card (its name, a
-/// page, the room under them) goes to its workspace as it was left, with the pointing hand over it while no page is
-/// dragged.
+/// down; the others at 60 % / 55 % dark with a 0.5 pt secondary 14 % edge. A click on a card (its name, a page, the
+/// room under them) goes to its workspace as it was left, with the pointing hand over it while no page is dragged; under
+/// a search a row matching it opens its page. The raise stays on the last card pointed at while the pointer crosses the
+/// gap to the next (the state's `hover`).
+///
+/// Search (main c8e4abc2b, 2f937eab7): typing searches every workspace; ↑ / ↓ walk the matching pages (the keyed one
+/// in the accent at 25 % and scrolled to its card's middle) and ↩ opens it; a search's change of cards shows them in their
+/// places at once, and the strip brings the keys' card in at once too.
 ///
 /// While a page is dragged: the cards that may take it show the dashed drop outline and "Drop pages here" (12 pt medium,
 /// 36 pt, 10 pt in), lit (accent 12 %) under the page; the ones that can't step back to 45 %; all on easeOut 0.15. The
@@ -116,7 +121,9 @@ final class TwinWorkspaceOverview: NSView {
   private var theme = Theme()
   /// What the sheet's observation read last (`readSheet`): `opening`, the cards the strip shows as it opens (by id).
   private var snapshot: (workspaces: [Workspace], found: [UUID: WorkspaceOverview.Card]?, archived: Int, opening: Set<UUID>)?
-  private var lastQuery = ""
+  /// The search's results as last read (`readSheet`), and as last handed to the state (`applySheet`).
+  private var searchResults: [WorkspaceOverviewState.SearchResult]?
+  private var lastSearchResults: [WorkspaceOverviewState.SearchResult]?
   private var lastHighlight: UUID?
   private var lastScrollStep: WorkspaceOverviewState.ScrollStep?
   /// The sheet's size as the modal layer places it (`WorkspaceOverviewModalView`'s `size`): the strip is as wide.
@@ -348,11 +355,11 @@ final class TwinWorkspaceOverview: NSView {
   private func readSheet() {
     let library = app.library
     let workspaces = WorkspaceOverview.workspaces(in: library)
-    let searching = !WorkspaceOverview.Query(state.query).isEmpty
-    let found: [UUID: WorkspaceOverview.Card]? = searching
-      ? Dictionary(WorkspaceOverview.cards(in: library, current: state.current, query: state.query).map { ($0.id, $0) },
-                   uniquingKeysWith: { a, _ in a })
-      : nil
+    // Nil while browsing (`searchCards`): only a search builds every workspace's rows.
+    let searchCards = state.searchCards
+    let found = searchCards.map { Dictionary($0.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
+    // What the search's keys walk: each card's matching pages, or the card itself (`searchResults(in:)`).
+    searchResults = searchCards.map { state.searchResults(in: $0) }
     // The cards the strip shows as it opens, centred on this window's card (clamped at its ends): they show their name
     // and page count from the first frame (`inViewAtOpening`).
     let currentIndex = workspaces.firstIndex { $0.id == state.current?.id } ?? 0
@@ -403,10 +410,11 @@ final class TwinWorkspaceOverview: NSView {
     archivedButton.setAccessibilityLabel("Archived workspaces, \(snapshot.archived)")
     navigable.update(config())
     stripMayHaveChanged(width: drawingWidth)
-    // `.onChange(of: state.query)`.
-    if state.query != lastQuery {
-      lastQuery = state.query
-      state.queryChanged()
+    // `.onChange(of: results)`: the selection kept by identity as the rows change (the query's own change is the
+    // state's: `query`'s didSet).
+    if searchResults != lastSearchResults {
+      lastSearchResults = searchResults
+      if let searchResults { state.searchResultsChanged(searchResults) }
     }
     needsLayout = true
   }
@@ -443,7 +451,15 @@ final class TwinWorkspaceOverview: NSView {
   private func followScroll() {
     if state.highlight != lastHighlight {
       lastHighlight = state.highlight
-      if let card = lastHighlight { reveal(card) }
+      if let card = lastHighlight {
+        if state.highlightMovedBySearch {
+          // The search changed the cards in this update (they're in their new places at once): the strip brings the
+          // card in at once too, the least move that shows it (`proxy.scrollTo(card)` with animations off).
+          scrollStrip(to: card, anchor: nil, duration: nil, curve: Scroller.easeOut)
+        } else {
+          reveal(card)
+        }
+      }
     }
     if state.scrollStep != lastScrollStep {
       lastScrollStep = state.scrollStep
@@ -1045,6 +1061,9 @@ extension TwinWorkspaceOverview {
     private var verdictMotion = false
     private var rows: [WorkspaceOverview.Row] = []
     private var rowFrames: [CGRect] = []
+    /// Under a search: the keys' page on this card, scrolled to the list's middle as it changes (`ScrollViewReader`'s
+    /// `.onChange(of: state.highlightedPage, initial: true)` → `scrollTo(page, anchor: .center)`).
+    private var keyedPage: TwinObservation?
     private var rowViews: [String: RowBase] = [:]
 
     init(app: AppState, state: WorkspaceOverviewState, workspace: Workspace, inViewAtOpening: Bool) {
@@ -1239,6 +1258,28 @@ extension TwinWorkspaceOverview {
       look = currentLook()
       // What's read changes with the search: observed afresh.
       observe()
+      keyedPage?.cancel()
+      keyedPage = nil
+      if searching {
+        let id = workspace.id
+        keyedPage = TwinObservation(value: { [weak state] in state?.highlight == id ? state?.highlightedPage : nil },
+                                    changed: { [weak self] _ in self?.scrollToKeyedPage() })
+        RunLoop.main.perform { [weak self] in MainActor.assumeIsolated { self?.scrollToKeyedPage() } }
+      }
+    }
+
+    /// The keys' page in the middle of the list (within its ends), at once.
+    private func scrollToKeyedPage() {
+      guard searching, state.highlight == workspace.id, let page = state.highlightedPage else { return }
+      layoutSubtreeIfNeeded()
+      guard listBuilt, let i = rows.firstIndex(where: { $0.id == page.uuidString }), rowFrames.indices.contains(i) else { return }
+      let clip = list.contentView.bounds.height
+      let maxY = max(0, listContent.frame.height - clip)
+      let y = min(max(0, rowFrames[i].midY - clip / 2), maxY)
+      guard abs(list.contentView.bounds.minY - y) > 0.25 else { return }
+      list.contentView.scroll(to: CGPoint(x: 0, y: y))
+      list.reflectScrolledClipView(list.contentView)
+      materialize()
     }
 
     private func observe() {
@@ -1987,9 +2028,9 @@ extension TwinWorkspaceOverview {
 
   /// A page's row (`WorkspaceOverviewPageRow`): its icon and title (16 pt further in for a subpage, 14 in a folder), the
   /// mini-window's mark (11 pt, "In a mini-window") and the lock (10 pt) at the end, 8 pt apart, 8 pt in, 32 pt; no fill
-  /// of its own, hovered or shown (the card is what rises), nor a dimming while held (it would read as that page picked).
-  /// A click goes to its workspace as it was left (as anywhere on the card: the sheet picks a workspace, not a page); a
-  /// 4 pt move starts its drag (`WorkspaceOverviewState.beginDrag`, which follows the pointer from there); its menu's
+  /// of its own, hovered or shown (the card is what rises), nor a dimming while held, except the search's keyed match (the
+  /// accent at 25 %, selected to accessibility). A click on a row matching the search opens its page; on any other row,
+  /// its workspace as it was left (`state.open(_:matchesSearch:)`); a 4 pt move starts its drag (`WorkspaceOverviewState.beginDrag`, which follows the pointer from there); its menu's
   /// "Move to" moves it. Its whole title in a tooltip below while the row cuts it short or shows another name.
   final class PageRow: RowBase {
     private let app: AppState
@@ -2004,6 +2045,9 @@ extension TwinWorkspaceOverview {
     private let pip = TwinWorkspaceOverview.still()
     private let pipHost = PassThrough()
     private let lock = TwinWorkspaceOverview.still()
+    /// The search's keys are on this page (`state.highlightedPage`, a matching row): the accent at 25 % behind it, the
+    /// row's own rounded rect (`Metrics.tabRowCornerRadius`).
+    private let highlight = TwinStillLayer()
     private var titleTip: TwinToolTip?
     private var pipTip: TwinToolTip?
     private var observation: TwinObservation?
@@ -2021,6 +2065,9 @@ extension TwinWorkspaceOverview {
       super.init(frame: .zero)
       wantsLayer = true
       favicon.cornerCurve = .continuous
+      highlight.cornerCurve = .continuous
+      highlight.isHidden = true
+      layer?.addSublayer(highlight)
       layer?.addSublayer(favicon)
       layer?.addSublayer(pip)
       layer?.addSublayer(lock)
@@ -2067,11 +2114,14 @@ extension TwinWorkspaceOverview {
       var markPick: String?
       var locked = false
       var poppedOut = false
+      /// The search's keys are on this page (shown only on a matching row).
+      var keyed = false
     }
 
     private static func read(_ tab: BrowserTab, state: WorkspaceOverviewState) -> Looks {
       var looks = Looks(dragged: state.dragging?.tabID == tab.id, title: WorkspaceOverview.title(of: tab), host: tab.url?.host(),
-                        emoji: tab.liveState.pageReport?.emoji, locked: tab.locked, poppedOut: tab.liveState.miniWindowID != nil)
+                        emoji: tab.liveState.pageReport?.emoji, locked: tab.locked, poppedOut: tab.liveState.miniWindowID != nil,
+                        keyed: state.highlightedPage == tab.id)
       // Only without an emoji is the icon looked up (today's view reads the loader in the emoji's else).
       guard looks.emoji == nil else { return looks }
       switch FaviconLoader.shared.rowIcon(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
@@ -2088,6 +2138,7 @@ extension TwinWorkspaceOverview {
 
     override func show(_ row: WorkspaceOverview.Row, workspace: Workspace) {
       let changed = self.row?.isSubpage != row.isSubpage || self.row?.folderID != row.folderID || self.row?.isContext != row.isContext
+        || self.row?.isSearchMatch != row.isSearchMatch
       self.row = row
       self.workspace = workspace
       if changed { needsLayout = true }
@@ -2100,13 +2151,24 @@ extension TwinWorkspaceOverview {
       if looks.locked { parts.append("locked") }
       if row?.isSubpage == true { parts.append("subpage") }
       setAccessibilityLabel(parts.joined(separator: ", "))
+      // `.accessibilityAddTraits(highlighted ? .isSelected : [])`.
+      setAccessibilitySelected(isKeyed)
     }
+
+    /// A matching row the search's keys are on.
+    var isKeyed: Bool { looks.keyed && row?.isSearchMatch == true }
 
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
       layer?.opacity = looks.dragged ? 0.35 : 1
+      highlight.isHidden = !isKeyed
+      if isKeyed {
+        highlight.frame = bounds
+        highlight.cornerRadius = Metrics.tabRowCornerRadius
+        highlight.backgroundColor = colors.accent.opacity(0.25).cgColor(in: appearance)
+      }
       let midY = bounds.height / 2
       let size = Metrics.faviconSize
       let x0: CGFloat = 8 + (row?.isSubpage == true ? 16 : 0) + (row?.folderID != nil ? 14 : 0)
@@ -2214,7 +2276,8 @@ extension TwinWorkspaceOverview {
       let click = downAt != nil && !didDrag && inside
       downAt = nil
       didDrag = false
-      if click, let workspace = tab.workspace { state.open(workspace) }
+      // A row matching the search opens its page; any other row its workspace, as it was left.
+      if click { state.open(tab, matchesSearch: row?.isSearchMatch == true) }
     }
 
     /// Only "Move to" (a page that can't move has no menu): the sheet opens no page.
