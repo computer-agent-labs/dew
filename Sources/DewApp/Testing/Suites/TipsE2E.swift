@@ -95,7 +95,8 @@ import DewCore
   /// Clicks a control on the shown card: a press and a release handed to the panel, as the window server hands the
   /// pointer's. The card has come in by then (its buttons answer once it has).
   @discardableResult
-  static func clickOnCard(_ ctx: E2EContext, _ hints: HintSystem, _ w: NSWindow, _ id: String) async throws -> NSRect {
+  static func clickOnCard(_ ctx: E2EContext, _ hints: HintSystem, _ w: NSWindow, _ id: String,
+                             film: E2EWindowFilm? = nil) async throws -> NSRect {
     // On screen and at rest: a card on its way out takes no clicks.
     @MainActor func ready() -> Bool {
       onCard(w, id) != nil && HintPresenter.lastShown?.stage == .shown && cardPanel(w)?.alphaValue == 1
@@ -105,6 +106,8 @@ import DewCore
     try await wait(ctx, hints, "the card's \(id) is still on screen") { ready() }
     let panel = try ctx.unwrap(cardPanel(w), "the card's panel")
     let frame = try ctx.unwrap(E2EViewFrames.frame(id, in: panel), "\(id) on the card")
+    // (A film of the tour shows where the click landed: `E2EWindowFilm`.)
+    film?.click(at: w.convertPoint(fromScreen: panel.convertPoint(toScreen: NSPoint(x: frame.midX, y: frame.midY))))
     let panelFrame = panel.frame
     await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: panel)
     return panelFrame
