@@ -731,8 +731,8 @@ final class WorkspaceOverviewState {
     else { setHighlight() }
   }
 
-  /// The card before or after the one pointed at or highlighted; the first key starts on this window's workspace's
-  /// card (`WorkspaceOverview.cardKey`).
+  /// The card before or after the one pointed at or highlighted, or with neither this window's workspace's card
+  /// (`WorkspaceOverview.cardKey`).
   private func step(forward: Bool) {
     if let searchResults {
       if let index = searchIndex(in: searchResults) {

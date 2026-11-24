@@ -377,12 +377,15 @@ public enum WorkspaceOverview {
 
   // MARK: Keys
 
-  /// The card a key goes to (the sheet's keys pick a workspace, not a page), among the cards shown (`cards`, in the
-  /// strip's order) from the highlighted one at `at`: with none highlighted, the window's own workspace's card, else
-  /// the first; then the one before or after, stopping at the strip's ends. Nil with no card.
+  /// The card a key goes to (the sheet's keys pick a workspace, not a page, as a click does), among the cards shown
+  /// (`cards`, in the strip's order): the one before or after the highlighted
+  /// one at `at`, or with none highlighted the window's own workspace's card (the raised one, so the first key moves off
+  /// it), stopping at the strip's ends. The first card when nothing is highlighted and this workspace has no card. Nil
+  /// with no card.
   public static func cardKey(from at: Int?, cards: [UUID], current: UUID?, forward: Bool) -> Int? {
     guard !cards.isEmpty else { return nil }
-    guard let at, cards.indices.contains(at) else { return current.flatMap { cards.firstIndex(of: $0) } ?? 0 }
-    return min(max(at + (forward ? 1 : -1), 0), cards.count - 1)
+    let from = at.flatMap { cards.indices.contains($0) ? $0 : nil } ?? current.flatMap { cards.firstIndex(of: $0) }
+    guard let from else { return 0 }
+    return min(max(from + (forward ? 1 : -1), 0), cards.count - 1)
   }
 }

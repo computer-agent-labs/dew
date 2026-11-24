@@ -138,7 +138,7 @@ extension UISuites {
       }
     }
 
-    s.test("workspace overview: the workspace column's last tile opens it; the first arrow starts on this workspace's card, the arrows go a card at a time, ↩ goes to the card's workspace",
+    s.test("workspace overview: the workspace column's last tile opens it; the first arrow steps off this workspace's card, the arrows go a card at a time, ↩ goes to the card's workspace",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
@@ -197,8 +197,7 @@ extension UISuites {
         try await ctx.waitUntil(what, timeout: 3) { highlight() == id }
       }
       ctx.expect(highlight() == nil, "nothing is highlighted before a key")
-      try await press(toSecond, "the first arrow starts on this workspace's card", lands: first.ws)
-      try await press(toSecond, "an arrow goes to the card beside", lands: second.ws)
+      try await press(toSecond, "the first arrow goes from this workspace's card to the one beside", lands: second.ws)
       _ = ctx.capture(w, "workspace-overview-keys")
       try await press(toFirst, "the other arrow comes back", lands: first.ws)
       try await press(atFirst < atSecond ? .downArrow : .upArrow, "↑ / ↓ go a card at a time too", lands: second.ws)

@@ -436,18 +436,20 @@ final class WorkspaceOverviewTests: XCTestCase {
     XCTAssertEqual(env.modals.modal, .workspaceOverview, "over another sheet it opens")
   }
 
-  func testTheKeysStartOnThisWorkspacesCardAndStepACardAtATime() {
+  func testTheFirstKeyStepsOffThisWorkspacesCardThenACardAtATime() {
     let a = UUID(), b = UUID(), c = UUID()
     let cards = [a, b, c]
     func key(_ at: Int?, _ forward: Bool, current: UUID? = b, cards list: [UUID]? = nil) -> Int? {
       WorkspaceOverview.cardKey(from: at, cards: list ?? cards, current: current, forward: forward)
     }
-    // Nothing highlighted: either way starts on this workspace's card, else the first.
-    XCTAssertEqual(key(nil, true), 1, "this workspace's card")
-    XCTAssertEqual(key(nil, false), 1)
+    // Nothing highlighted: the first key steps off this workspace's card (already raised), else lands on the first.
+    XCTAssertEqual(key(nil, true), 2, "the card after this workspace's")
+    XCTAssertEqual(key(nil, false), 0, "the card before it")
+    XCTAssertEqual(key(nil, true, current: a), 1)
+    XCTAssertEqual(key(nil, false, current: a), 0, "stopping at the strip's end")
     XCTAssertEqual(key(nil, true, current: UUID()), 0, "the first card when this workspace has none (a search left it out)")
     XCTAssertEqual(key(nil, true, current: nil), 0)
-    XCTAssertEqual(key(7, true), 1, "a place that isn't one starts over")
+    XCTAssertEqual(key(7, true), 2, "a place that isn't one starts from this workspace's card")
     // A card at a time, stopping at the strip's ends.
     XCTAssertEqual(key(1, true), 2)
     XCTAssertEqual(key(1, false), 0)
