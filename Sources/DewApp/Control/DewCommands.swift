@@ -1116,6 +1116,8 @@ extension DewCommands {
     }
     let gone = asked.filter { app.tab($0.id) == nil || app.library.tab(withID: $0.id)?.liveState.pendingDeletion == true }
     let targets = asked.filter { t in !gone.contains { $0.id == t.id } }
+    // Each still its session's after the waits: the person may have moved one to another thread.
+    if waited != nil { for t in targets { try refuseOtherThreadsPage(t.id) } }
     let before = app.undoChangeCount
     for t in targets {
       app.closeTab(t.id, source: .commandLine, stackUndo: app.undoChangeCount > before, userInitiated: true, canUndo: true)

@@ -131,6 +131,8 @@ final class AgentPresence {
   @ObservationIgnored var sessionRunning: [UUID: Int] = [:]
   /// How many times each session has ended: a wait begun before an end fails even if Undo reopens it.
   @ObservationIgnored var sessionEnds: [UUID: Int] = [:]
+  /// Reply waits (`dew replies --wait`) under way in each hub session's thread.
+  @ObservationIgnored var sessionReplyWaits: [UUID: Int] = [:]
   /// Shows a page in front: the banner's notification and the panel's "Show" (the person's own click).
   @ObservationIgnored var showPage: (@MainActor (UUID) -> Void)?
   /// A Dew Agent chat (in Dew's own build) has a card waiting for the person (an approval or a hand-off), drawn in an

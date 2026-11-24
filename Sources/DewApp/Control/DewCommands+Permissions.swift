@@ -21,6 +21,8 @@ extension DewCommands {
     for _ in 0..<5 {
       guard let checked = site else { return nil }
       try await requireAgentAccess(toSite: checked, for: kind)
+      // The person may have moved the page to another thread in Agents while Dew asked.
+      try refuseOtherThreadsPage(summary.id)
       site = await currentSite(of: summary)
       if site == checked { return checked }
     }

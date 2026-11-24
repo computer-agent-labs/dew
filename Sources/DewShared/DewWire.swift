@@ -58,7 +58,7 @@ public enum DewWire {
   /// Whether an app with this bundle id is a Dew: the real app, or a dev or test copy (an id under either root).
   public static func isDew(bundleIdentifier: String?) -> Bool {
     guard let bundleIdentifier else { return false }
-    return bundleIdentifierRoots.contains { bundleIdentifier == $0 || bundleIdentifier.hasPrefix($0 + ".") }
+    return bundleIdentifier == productionBundleIdentifier || bundleIdentifier.hasPrefix(productionBundleIdentifier + ".")
   }
 
   /// "Dew" for the real app; "Dew (<id>)" for a copy with another bundle id (the folder a launch
@@ -105,6 +105,9 @@ public struct DewRequest: Codable, Sendable, Equatable {
   public var environment: [String: String]?
   /// The agent session the command belongs to (`DEW_SESSION`); a `--session` in `argv` wins.
   public var session: String?
+  /// `session` came from `DEW_SESSION` in the caller's environment, not a `--session` it gave: how a person hands a
+  /// session to an agent (`DewCommands.claimSession`). Nil from an older tool: an argument.
+  public var sessionFromEnvironment: Bool?
 
   public static let agentToolClient = "mcp"
   public static let connectVariables = ["PATH", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME"]
@@ -121,9 +124,12 @@ public struct DewRequest: Codable, Sendable, Equatable {
                               session: String? = nil,
                               environment: [String: String] = ProcessInfo.processInfo.environment) -> DewRequest {
     let connects = ["connect", "disconnect"].contains(argv.first?.lowercased() ?? "")
-    let session = session ?? environment["DEW_SESSION"].flatMap { $0.isEmpty ? nil : $0 }
-    return DewRequest(argv: argv, cwd: cwd, json: json, timeout: timeout, client: client,
-                      environment: connects ? environment.filter { connectVariables.contains($0.key) } : nil, session: session)
+    let fromEnvironment = session == nil ? environment["DEW_SESSION"].flatMap { $0.isEmpty ? nil : $0 } : nil
+    var request = DewRequest(argv: argv, cwd: cwd, json: json, timeout: timeout, client: client,
+                             environment: connects ? environment.filter { connectVariables.contains($0.key) } : nil,
+                             session: session ?? fromEnvironment)
+    request.sessionFromEnvironment = fromEnvironment != nil ? true : nil
+    return request
   }
 }
 

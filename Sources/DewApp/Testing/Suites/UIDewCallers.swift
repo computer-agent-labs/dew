@@ -14,6 +14,7 @@ extension UISuites {
                         client: String? = nil, session: String? = nil) async -> (status: Int32, json: Any?, stderr: String) {
     var request = DewRequest(argv: argv, cwd: NSTemporaryDirectory(), json: true, client: client)
     request.session = session
+    request.sessionFromEnvironment = session == nil ? nil : true
     let response = await DewCommands.$caller.withValue(identity) { [request] in
       await commands.handle(request)
     }
