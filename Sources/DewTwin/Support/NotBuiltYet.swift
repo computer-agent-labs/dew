@@ -65,43 +65,6 @@ enum AgentCursorDrawing {
   }
 }
 
-/// The agent permission modal (Content/Modals/AgentPermissionModalView.swift): its title, which `dew` prints, is the same.
-@MainActor
-enum AgentPermissionModalView {
-  static func title(_ question: AgentQuestion, everySite: Bool = false) -> String {
-    "\(asker(question.agent)) wants to \(everySite && question.allowsEverySite ? "control every site" : question.wants)"
-  }
-
-  /// How long an allow lasts (today's `Length`): the asks' answers and their tests' names.
-  enum Length: Hashable { case once, session, always }
-
-  /// The main answer's title for `length` (today's `allowTitle`): the twin's card is still the earlier one (the agent
-  /// asks' redesign goes with the Agents hub's port, pending); the suites name the buttons by it.
-  static func allowTitle(_ length: Length, everySite: Bool) -> String {
-    switch length {
-    case .once: return "Allow once"
-    case .session: return everySite ? "Allow every site" : "Allow this session"
-    case .always: return everySite ? "Always allow every site" : "Always allow"
-    }
-  }
-
-  /// Who asks, in every agent ask's title, the menu bar and the notification (today's `asker`): a known agent by its
-  /// name; anything else as the program it is. The shared asks read it.
-  static func asker(_ agent: AgentIdentity, startsSentence: Bool = true) -> String {
-    let phrase: String
-    switch agent.kind {
-    case .agent: return agent.name
-    case .app: phrase = agent.name.isEmpty || agent.name == AgentIdentity.unknownAppName ? "A program in an unknown app" : "A program in \(agent.name)"
-    case .unknown:
-      phrase = agent.name.isEmpty || agent.name == AgentIdentity.unknownProgramName ? "An unknown program" : "A program from \(agent.name)"
-    }
-    return startsSentence ? phrase : phrase.prefix(1).lowercased() + phrase.dropFirst()
-  }
-
-  /// The card's text (the twin's card is `TwinAgentPermissionModal`, its words `TwinAgentText`).
-  static func text(_ question: AgentQuestion, everySite: Bool = false) -> String { TwinAgentText.text(question, everySite: everySite) }
-}
-
 /// An agent's question on the page (Content/Feedback/AgentAskCard.swift): its VoiceOver announcement is the same.
 @MainActor
 enum AgentAskCard {

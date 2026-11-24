@@ -20,6 +20,10 @@ class TwinG3Modal: NSView {
   /// rimInset: 1)`): the modal layer's shadow goes round it at r17, as round a bare `TwinPromptCard`.
   var isR18Panel: Bool { promptCard != nil }
 
+  /// A card that draws its own shadow (an agent's dialog, `AgentDialogCard`): no panel glass for the layer's
+  /// `glassPanelShadow` to go round.
+  var drawsOwnShadow: Bool { false }
+
   /// Asks whoever places this view to place it again (its size changed with its state).
   func sizeChanged() {
     needsLayout = true
