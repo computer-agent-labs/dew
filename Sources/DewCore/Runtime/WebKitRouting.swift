@@ -500,9 +500,9 @@ public final class WebKitRouting {
 
 // MARK: The page's context menu: the manual exits
 
-/// "Open in WebKit" / "Open in Chromium" (saved for the site) and "Open in Safari" / "Open in Chrome" (Chrome only when
-/// it's installed), in a page's context menu while WebKit routing is on: for what the failure watcher misses (a "browser
-/// not supported" page). A Chromium page's menu is Chromium's (`contextMenuActionsFor`); a WebKit page's is WebKit's,
+/// "Open in WebKit" / "Open in Chromium" (saved for the site) on any web page, and "Open in Safari" / "Open in Chrome"
+/// (Chrome only when it's installed) on a page the DRM list matches (`DRMRouteMatcher`), in a page's context menu while
+/// WebKit routing is on: for what the failure watcher misses (a "browser not supported" page). A Chromium page's menu is Chromium's (`contextMenuActionsFor`); a WebKit page's is WebKit's,
 /// with the same items (`WebKitBrowserHandle`). On a right-click in the page itself (not a link, an image, a field or a
 /// selection, which have their own items).
 extension TabRuntime {
@@ -516,8 +516,10 @@ extension TabRuntime {
           context.selectionText?.isEmpty ?? true, let browser = browser(for: tab),
           let url = browser.state.url ?? tab.url, EngineRouter.isWeb(url) else { return [] }
     var items = [browser.pageEngine == .chromium ? ContextMenuAction(id: WebKitRoutingMenu.openWebKit.rawValue, title: "Open in WebKit")
-                                                 : ContextMenuAction(id: WebKitRoutingMenu.openChromium.rawValue, title: "Open in Chromium"),
-                 ContextMenuAction(id: WebKitRoutingMenu.openSafari.rawValue, title: "Open in Safari")]
+                                                 : ContextMenuAction(id: WebKitRoutingMenu.openChromium.rawValue, title: "Open in Chromium")]
+    // Another browser only where protected video is the point: a page the DRM list matches.
+    guard DRMRouteMatcher.shipped.match(url) != nil else { return items }
+    items.append(ContextMenuAction(id: WebKitRoutingMenu.openSafari.rawValue, title: "Open in Safari"))
     if webKitRouting.chromeInstalled() { items.append(ContextMenuAction(id: WebKitRoutingMenu.openChrome.rawValue, title: "Open in Chrome")) }
     return items
   }

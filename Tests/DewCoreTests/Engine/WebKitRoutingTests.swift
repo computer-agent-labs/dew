@@ -148,6 +148,23 @@ final class WebKitRoutingTests: XCTestCase {
 
   // MARK: Saved choices and the menu
 
+  /// The engine switch is on every web page's menu; Safari and Chrome only on a page the DRM list matches.
+  func testTheMenuOffersOtherBrowsersOnlyOnListedPages() async {
+    func ids(_ tab: BrowserTab) -> [String] {
+      runtime.contextMenuActions(for: tab, context: ContextMenuContext(pageURL: tab.url), keys: [TabRuntime.webKitRoutingMenuKey]).map(\.id)
+    }
+    let plain = await openTab("https://example.com/")
+    XCTAssertEqual(ids(plain), ["webkit.openWebKit"], "a plain page: the engine switch only")
+    let listed = await openTab("https://www.netflix.com/watch/1")
+    XCTAssertEqual(page(listed).pageEngine, .webkit)
+    XCTAssertEqual(ids(listed), ["webkit.openChromium", "webkit.openSafari", "webkit.openChrome"], "a listed page: all of them")
+    runtime.webKitRouting.chromeInstalled = { false }
+    XCTAssertEqual(ids(listed), ["webkit.openChromium", "webkit.openSafari"], "no Chrome: no Open in Chrome")
+    runtime.webKitRouting.open(plain, in: .webkit)
+    await settle()
+    XCTAssertEqual(ids(plain), ["webkit.openChromium"], "a plain page in WebKit: back to Chromium only")
+  }
+
   func testASavedChoiceWinsAndTheMenuSavesIt() async {
     let row = PagePreference(host: "netflix.com")
     row.engine = .chromium
