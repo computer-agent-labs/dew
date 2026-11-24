@@ -82,7 +82,9 @@ extension TwinPromptCard {
       answer.frame = CGRect(x: 0, y: 0, width: max(0, w - 32), height: bounds.height)
       arrow.frame = CGRect(x: w - 32, y: 0, width: 32, height: bounds.height)
       line.frame = CGRect(x: w - 32, y: 8, width: 1, height: max(0, bounds.height - 16))
-      line.backgroundColor = NSColor.white.withAlphaComponent(0.45).cgColor
+      // White on the main button's fill; the label's colour, faint, on a quiet one, where white vanishes (main d232ae139).
+      line.backgroundColor = spec.role == .mainAction ? NSColor.white.withAlphaComponent(0.45).cgColor
+        : NSColor.labelColor.withAlphaComponent(0.16).cgColor(in: effectiveAppearance)
     }
 
     /// The arrow: opens its list, or closes it when it's open.
@@ -167,14 +169,19 @@ extension TwinPromptCard {
         super.layout()
         let appearance = effectiveAppearance
         let c = TwinActionColors.colors(for: role, background: palette.background, accent: palette.accent)
-        let fill = pressed || held ? c.fill.darken(by: 14, invertInDarkMode: false)
+        // The quiet role draws as the agents' way out (`AgentDialogDecline`): its words in the label's colour on a light
+        // fill, never looking switched off (main d232ae139).
+        let quiet = role == .cancelAction
+        let dark = ColorMath.isDark(appearance)
+        let quietFill = NSColor.labelColor.withAlphaComponent((dark ? 0.11 : 0.07) + (pressed || held ? 0.08 : hovering ? 0.04 : 0))
+        let fill = quiet ? quietFill : pressed || held ? c.fill.darken(by: 14, invertInDarkMode: false)
           : hovering ? c.fill.darken(by: 7, invertInDarkMode: false) : c.fill
         // `.animation(.interactiveSpring(), value: hovered)`: only a change of the hover eases; the press and the rest at once.
         let hoverChanged = shownHovering.map { $0 != hovering } ?? false
         shownHovering = hovering
         TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: appearance),
                                 animation: hoverChanged ? AnimationPolicy.app(.interactiveSpring()) : nil)
-        let ink = hovering ? c.hoveredInk : c.ink
+        let ink = quiet ? NSColor.labelColor : hovering ? c.hoveredInk : c.ink
         label.textColor = ink
         let s = label.intrinsicContentSize
         let room = bounds.width - 2 * horizontalPadding

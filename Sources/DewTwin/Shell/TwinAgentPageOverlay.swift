@@ -839,13 +839,16 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
   private let message = TwinWrapLabel(wrappingLabelWithString: "")
   private let scroll = NSScrollView()
   private let reply: NSTextField?
+  /// The reply field's fill (a native field on the agent's glass).
+  private let replyFill = TwinStillLayer()
   private var buttons: [TwinAgentBannerButton] = []
   private var keyMonitor: Any?
   private let replied: (String) -> Void
   /// The palette's look, from its overlay's observation: `layout()` reads only this.
   var look: TwinAgentLook { didSet { if look != oldValue { needsLayout = true } } }
   static let messageMaxHeight: CGFloat = 240
-  private static let messageFont = NSFont.systemFont(ofSize: 15, weight: .semibold)
+  /// One semibold line on the card (who needs you is its header): the message in the body's medium weight (main d232ae139).
+  private static let messageFont = NSFont.systemFont(ofSize: 14, weight: .medium)
 
   private var colour: NSColor { TwinAgentColour.of(question.key, question.colour, else: look.accent) }
   private var ink: NSColor {
@@ -882,8 +885,16 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
     E2EViewFramesTwin.tag(scroll, "agent.question.message")
     if let reply {
       reply.placeholderString = "Reply (optional)"
-      reply.bezelStyle = .roundedBezel
+      // A native field on the agent's glass, filled as Skip is, not a web form's bordered box (main d232ae139): plain, 9 pt
+      // in, 28 pt tall, on white at 75 % (black at 30 % in dark), r7.
+      reply.isBezeled = false
+      reply.drawsBackground = false
+      reply.focusRingType = .none
       reply.font = .systemFont(ofSize: 13)
+      replyFill.cornerRadius = 7
+      replyFill.cornerCurve = .continuous
+      replyFill.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+      layer?.addSublayer(replyFill)
       reply.delegate = self
       reply.setAccessibilityIdentifier("agent.question.reply")
       E2EViewFramesTwin.tag(reply, "agent.question.reply")
@@ -993,7 +1004,7 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
     let inner = max(0, width - 32)
     let headerH = TwinPixel.round(16 + headerHeight(scale: window?.backingScaleFactor ?? 2), scale: window?.backingScaleFactor ?? 2) - 16
     let messageH = min(messageHeight(width: inner), Self.messageMaxHeight)
-    let replyH = reply.map { ceil($0.intrinsicContentSize.height) + 10 } ?? 0
+    let replyH: CGFloat = reply == nil ? 0 : 28 + 10
     return NSSize(width: width, height: 16 + headerH + 10 + messageH + replyH + 10 + TwinAgentBannerButton.height + 16)
   }
 
@@ -1029,9 +1040,12 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
     scroll.hasVerticalScroller = full > Self.messageMaxHeight
     y += shown + 10
     if let reply {
+      replyFill.frame = CGRect(x: 16, y: y, width: inner, height: 28)
+      replyFill.backgroundColor = (ColorMath.isDark(appearance) ? NSColor.black.withAlphaComponent(0.3) : NSColor.white.withAlphaComponent(0.75))
+        .cgColor(in: appearance)
       let h = ceil(reply.intrinsicContentSize.height)
-      reply.frame = CGRect(x: 16, y: y, width: inner, height: h)
-      y += h + 10
+      reply.frame = CGRect(x: 16 + 9, y: y + (28 - h) / 2, width: max(0, inner - 18), height: h)
+      y += 28 + 10
     }
     var right = bounds.width - 16
     for button in buttons.reversed() {
@@ -1056,7 +1070,7 @@ enum AgentQuestionBannerAnnounced {
 /// pointer); pressed, 97 %.
 @MainActor
 final class TwinAgentBannerButton: NSView {
-  static let height: CGFloat = 28
+  static let height: CGFloat = 30
   private let main: Bool
   private let label = TwinLabel(labelWithString: "")
   private let fill = TwinStillLayer()
@@ -1079,7 +1093,7 @@ final class TwinAgentBannerButton: NSView {
     self.action = action
     super.init(frame: .zero)
     wantsLayer = true
-    fill.cornerRadius = 7
+    fill.cornerRadius = 8
     fill.cornerCurve = .continuous
     fill.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
     layer?.addSublayer(fill)
@@ -1102,9 +1116,12 @@ final class TwinAgentBannerButton: NSView {
     super.layout()
     let appearance = effectiveAppearance
     fill.frame = bounds
+    // Skip in the label's own colour on a neutral fill, as the agents' dialogs draw their way out (climb A): over
+    // the agent's tinted glass a see-through grey read as switched off.
+    let dark = ColorMath.isDark(appearance)
     fill.backgroundColor = main ? colour.withAlphaComponent(hovering ? 1 : 0.92).cgColor(in: appearance)
-      : NSColor.labelColor.withAlphaComponent(hovering ? 0.12 : 0.08).cgColor(in: appearance)
-    label.textColor = main ? ink : NSColor.labelColor.withAlphaComponent(0.8)
+      : (dark ? NSColor.black.withAlphaComponent(hovering ? 0.4 : 0.3) : NSColor.white.withAlphaComponent(hovering ? 0.9 : 0.75)).cgColor(in: appearance)
+    label.textColor = main ? ink : NSColor.labelColor
     let s = label.intrinsicContentSize
     label.frame = CGRect(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
   }
