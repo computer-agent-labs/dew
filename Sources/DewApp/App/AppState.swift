@@ -166,6 +166,9 @@ final class AppState {
   var isFullScreen = false
   /// Windows presenting this window's pages in HTML fullscreen, one per page (see `HTMLFullscreen.swift`).
   var htmlFullscreenWindows: [HTMLFullscreenWindowController] = []
+  /// This window's pages the engine's own fullscreen window took (WebKit's), kept while it shows them, shown here or
+  /// not any more (the pane went to another page): closing this window ends their fullscreen (`engineFullscreenTabs`).
+  @ObservationIgnored var engineFullscreenTabIDs: Set<UUID> = []
   /// Picture in Picture asked from a page's full screen, waiting for the page to leave it (`togglePictureInPicture(of:)`).
   @ObservationIgnored var pictureInPictureAfterFullscreen: (tabID: UUID, request: UUID, task: Task<Void, Never>)?
   var isKeyWindow = true

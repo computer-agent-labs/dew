@@ -115,12 +115,22 @@ final class WebKitBrowserEngine: BrowserEngine {
     configuration.preferences.isElementFullscreenEnabled = true
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
     configuration.allowsAirPlayForMediaPlayback = true
+    // Picture in Picture (Dew's toggle and the page's own): off by default for an app's WebKit (private; Dew turns it on).
+    Self.setPrivatePreference("allowsPictureInPictureMediaPlayback", true, in: configuration.preferences)
     let page = WebKitBrowserHandle(id: BrowserID(Self.idBase + nextID), profile: config.profile, configuration: configuration,
                                    backgroundColor: config.backgroundColor, engine: self)
     page.applyColorScheme(colorScheme)
     if let url = config.initialURL { page.load(url) }
     pages.append(WeakPage(page: page))
     return page
+  }
+
+  /// A private `WKPreferences` setting (`_set<Key>:`, found by key-value coding), only where this macOS's WebKit has it:
+  /// a key it doesn't know would throw.
+  static func setPrivatePreference(_ key: String, _ value: Bool, in preferences: WKPreferences) {
+    let setter = "_set" + key.prefix(1).uppercased() + key.dropFirst() + ":"
+    guard preferences.responds(to: NSSelectorFromString(setter)) else { return }
+    preferences.setValue(value, forKey: key)
   }
 
   /// WebKit pages' ids sit far above Chromium's (`BrowserID`), so the two never meet in Dew's tables.

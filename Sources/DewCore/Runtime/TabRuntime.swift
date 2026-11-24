@@ -492,6 +492,7 @@ public final class TabRuntime {
     live.mediaDismissed = false
     live.isFullscreen = false
     live.fullscreenExitPending = false
+    leaveEngineFullscreenWindow(live)
     live.startedFirstLoad = false
     live.findResult = nil
     live.findOpensBackward = false
@@ -608,6 +609,7 @@ public final class TabRuntime {
     live.mediaDismissed = false
     live.isFullscreen = false
     live.fullscreenExitPending = false
+    leaveEngineFullscreenWindow(live)
     live.startedFirstLoad = false
     live.findResult = nil
     live.findOpensBackward = false
@@ -1017,6 +1019,21 @@ public final class TabRuntime {
     actions.goToTab(tab, userInitiated: false)
     didOpenPage(tab, from: source, foreground: true)
     return tab
+  }
+
+  /// The page's browser went (closed, replaced, unloaded): no engine window shows it any more.
+  private func leaveEngineFullscreenWindow(_ live: TabLiveState) {
+    guard live.inEngineFullscreenWindow else { return }
+    live.inEngineFullscreenWindow = false
+    live.inFullscreenWindow = false
+  }
+
+  /// The page whose browser shows its fullscreen in `window`, the engine's own (`BrowserHandle.ownFullscreenWindow`).
+  public func tab(inOwnFullscreenWindow window: NSWindow) -> BrowserTab? {
+    for (id, browser) in browsers where browser.ownFullscreenWindow === window {
+      if let tab = findTab(id) { return tab }
+    }
+    return nil
   }
 
   /// Chromium let the page in the Peek `popup` go full screen, inside the card: the host makes it a page of its own (a
@@ -1795,6 +1812,12 @@ public final class TabRuntime {
     if changed.contains(.fullscreen) {
       live.isFullscreen = state.isFullscreen
       if !state.isFullscreen { live.fullscreenExitPending = false }
+      // The engine's own window (WebKit's) shows the page: it's in a fullscreen window, which the shell then doesn't
+      // open (`AppState.htmlFullscreenRequests`), until that window has given the page back.
+      if state.isInOwnFullscreenWindow != live.inEngineFullscreenWindow {
+        live.inEngineFullscreenWindow = state.isInOwnFullscreenWindow
+        live.inFullscreenWindow = state.isInOwnFullscreenWindow
+      }
     }
     if changed.contains(.colors) {
       live.themeColor = state.themeColor
@@ -2375,6 +2398,7 @@ public final class TabRuntime {
       tab.liveState.mediaDismissed = false
       tab.liveState.mediaPausedAt = nil
       tab.liveState.hasBrowser = false; tab.liveState.isDiscarded = false; tab.liveState.loadState = .notLoaded; tab.liveState.isFullscreen = false; tab.liveState.fullscreenExitPending = false
+      leaveEngineFullscreenWindow(tab.liveState)
       tab.liveState.mainContentLoadedAt = nil; tab.liveState.navigationPendingSince = nil
       tab.liveState.trouble = nil; tab.liveState.troublePicture = nil
     }

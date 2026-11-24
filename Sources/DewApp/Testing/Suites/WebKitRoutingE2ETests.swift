@@ -561,6 +561,186 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
                    "\(first.line) at \(after) s")
       }
 
+      // Picture in Picture shows a window on every desktop: only with the app in front.
+      s.test("Picture in Picture on a WebKit page: Dew's shortcut in and out; the page's own shows in Dew; the card's ✕ closes it", timeout: 90,
+             requires: web.union([.foreground])) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/media/fullscreen.html", query: ["src": "mp4"])
+        ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit")
+        ctx.onCleanup { if tab.liveState.isInPictureInPicture { b.exitPictureInPicture() } }
+        try await ctx.waitUntil("the video plays", timeout: 10) { tab.liveState.hasVideo }
+        app.commandSystem?.env.run(.togglePipInMainPage, keyboardShortcut: true)
+        try await ctx.waitUntil("Dew's shortcut takes the video to Picture in Picture", timeout: 8) { tab.liveState.isInPictureInPicture }
+        ctx.expectEqual(try await Self.js(b, "document.pictureInPictureElement ? document.pictureInPictureElement.id : null") as? String, "v",
+                        "the page's video is in it")
+        await ctx.sleep(1)
+        if let screen = w.screen { _ = ctx.captureScreen(screen, "webkit-pip") }
+        app.commandSystem?.env.run(.togglePipInMainPage, keyboardShortcut: true)
+        try await ctx.waitUntil("and back", timeout: 8) { !tab.liveState.isInPictureInPicture }
+        // The page's own (its button would call this): Dew hears it from WebKit.
+        _ = try await Self.js(b, "document.getElementById('v').requestPictureInPicture().then(() => true)")
+        try await ctx.waitUntil("the page's own Picture in Picture shows in Dew", timeout: 8) { tab.liveState.isInPictureInPicture }
+        // The player card's ✕: closes it, never opens one.
+        b.exitPictureInPicture()
+        try await ctx.waitUntil("✕ closes it", timeout: 8) { !tab.liveState.isInPictureInPicture }
+        b.exitPictureInPicture()
+        await ctx.sleep(1)
+        ctx.expect(!tab.liveState.isInPictureInPicture, "nothing opened it again")
+      }
+
+      // The card's Picture in Picture shows a window on every desktop: only with the app in front.
+      s.test("the player card for a WebKit page: its media session (title, artist, a video), play and pause, and Picture in Picture from the card",
+             timeout: 120, requires: web.union([.foreground])) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let tree = try await ctx.workspace(d, "WebKit player", tree: [("player", []), ("other", [])],
+                                           urls: [try ctx.fixture("/media/session.html", ["mode": "video", "src": "mp4"]), try ctx.fixture("/tab", ["n": "other"])])
+        try await ctx.clickRow(d, w, tree["player"])
+        let b = try await ctx.readyBrowser(d, w, tree["player"], fixtureReady: false, timeout: 30)
+        ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit")
+        let tab = try ctx.unwrap(UUID(uuidString: tree["player"]).flatMap { app.library.tab(withID: $0) }, "the player's tab")
+        ctx.onCleanup { if tab.liveState.isInPictureInPicture { b.exitPictureInPicture() } }
+        _ = try await Self.js(b, "document.getElementById('play').click(), true")
+        try await ctx.waitUntil("the page plays, with a media session", timeout: 10) { tab.liveState.mediaSession?.isPlaying == true }
+        let session = try ctx.unwrap(tab.liveState.mediaSession, "the session")
+        ctx.expect(session.title.hasPrefix("Track 1") && session.artist == "The Fixtures", "title and artist from navigator.mediaSession",
+                   "\(session.title) / \(session.artist)")
+        ctx.expect(session.hasVideo && !session.canGoNext && !session.canGoPrevious, "a video, no next or previous")
+        await d.e2eSelectTab(id: tree["other"])
+        try await ctx.waitUntil("the card shows for the WebKit page", timeout: 6) { app.nowPlaying.card?.id == tab.id }
+        await ctx.sleep(0.5)
+        _ = ctx.capture(w, "webkit-player-card")
+        app.nowPlaying.togglePlay()
+        try await ctx.waitUntil("the card's pause pauses it", timeout: 5) { tab.liveState.mediaSession?.isPlaying == false }
+        ctx.expectEqual(try await Self.js(b, "document.getElementById('a').paused") as? Bool, true, "the page's video is paused")
+        app.nowPlaying.togglePlay()
+        try await ctx.waitUntil("and its play plays it again", timeout: 5) { tab.liveState.mediaSession?.isPlaying == true }
+        app.nowPlaying.togglePictureInPicture()
+        try await ctx.waitUntil("the card's Picture in Picture", timeout: 8) { tab.liveState.isInPictureInPicture }
+        await ctx.sleep(1)
+        if let screen = w.screen { _ = ctx.captureScreen(screen, "webkit-player-card-pip") }
+        app.nowPlaying.togglePictureInPicture()
+        try await ctx.waitUntil("and back", timeout: 8) { !tab.liveState.isInPictureInPicture }
+        _ = try await Self.js(b, "document.getElementById('end').click(), true")
+        try await ctx.waitUntil("its media over, the session ends", timeout: 8) { tab.liveState.mediaSession == nil }
+      }
+
+      // Full screen takes the screen (a Space of its own): only with the app in front.
+      s.test("fullscreen on a WebKit page: one window, WebKit's own, past the shell's old 3 s give-up; the pane shows the card; Esc, ⌘W, ⌃⌘F and the page's button bring it back; Picture in Picture from it; closing the page ends it",
+             timeout: 180, requires: web.union([.foreground])) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/media/fullscreen.html", query: ["src": "mp4"])
+        ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit")
+        let page = try ctx.unwrap(b as? WebKitBrowserHandle, "the WebKit page")
+        ctx.onCleanup {
+          if tab.liveState.isInPictureInPicture { b.exitPictureInPicture() }
+          if tab.liveState.isFullscreen { b.exitFullscreen() }
+        }
+        @MainActor func fullScreenWindows() -> [NSWindow] { NSApp.windows.filter { $0.isVisible && $0.styleMask.contains(.fullScreen) } }
+        @MainActor func enter(_ name: String) async throws -> NSWindow {
+          _ = try await Self.js(b, "document.getElementById('enter').click(), true")
+          try await ctx.waitUntil("\(name): the page in WebKit's own fullscreen window", timeout: 10) {
+            tab.liveState.isFullscreen && tab.liveState.inEngineFullscreenWindow && b.ownFullscreenWindow?.styleMask.contains(.fullScreen) == true
+          }
+          await ctx.sleep(0.5)
+          return try ctx.unwrap(b.ownFullscreenWindow, "WebKit's window")
+        }
+        @MainActor func back(_ name: String) async throws {
+          try await ctx.waitUntil("\(name): the page back in its pane", timeout: 10) {
+            !tab.liveState.isFullscreen && !tab.liveState.inFullscreenWindow && b.ownFullscreenWindow == nil && page.webView.superview === b.view
+              && b.view.window === w
+          }
+          ctx.expectEqual(try await Self.js(b, "!!document.fullscreenElement") as? Bool, false, "\(name): the page left fullscreen")
+          ctx.expect(fullScreenWindows().isEmpty, "\(name): no window left in full screen")
+          await ctx.sleep(1)
+        }
+
+        // While WebKit takes the page and gives it back, the browser window is never the video window for Dew's keys
+        // (⌘W there closes the page, as it always does): sampled through the way in and the way out.
+        @MainActor final class Samples { var all = 0, moving = 0, browserAsVideo = 0 }
+        let samples = Samples()
+        let sampler = Task { @MainActor in
+          while !Task.isCancelled {
+            samples.all += 1
+            if page.webView.fullscreenState == .enteringFullscreen || page.webView.fullscreenState == .exitingFullscreen { samples.moving += 1 }
+            if app.commandSystem?.resolver.snapshot(for: w).window == .other(htmlFullscreenTabID: tab.id) { samples.browserAsVideo += 1 }
+            try? await Task.sleep(for: .milliseconds(5))
+          }
+        }
+        var fs = try await enter("the page's button")
+        ctx.expect(app.htmlFullscreenWindows.isEmpty, "the shell opened no window of its own")
+        ctx.expectEqual(fullScreenWindows().count, 1, "one window in full screen")
+        // The shell's window must not give up after 3 s and take the page out with it.
+        await ctx.sleep(4)
+        ctx.expect(tab.liveState.isFullscreen && fullScreenWindows().count == 1, "still in full screen after 4 s")
+        ctx.expectEqual(fs.title, "HTML fullscreen", "WebKit's window is named after the page")
+        ctx.expectEqual(app.commandSystem?.resolver.snapshot(for: fs).window, .other(htmlFullscreenTabID: tab.id),
+                        "Dew's keys see it as the page's video window")
+        if let screen = fs.screen { _ = ctx.captureScreen(screen, "webkit-fullscreen") }
+        _ = ctx.capture(w, "webkit-fullscreen-pane")
+        await E2EInput.press(.escape, in: fs)
+        try await back("Esc")
+        sampler.cancel()
+        ctx.log("key-window samples: \(samples.all), \(samples.moving) while WebKit moved the page")
+        ctx.expectEqual(samples.browserAsVideo, 0, "the browser window never counted as the video window")
+
+        fs = try await enter("again")
+        await E2EInput.press("w", modifiers: .command, in: fs)
+        try await back("⌘W")
+        ctx.expect(app.library.tab(withID: tab.id) != nil && !tab.liveState.pendingDeletion, "⌘W didn't close the page")
+
+        _ = try await enter("again")
+        app.toggleFullScreen()
+        try await back("⌃⌘F")
+
+        _ = try await enter("again")
+        _ = try await Self.js(b, "document.getElementById('exit').click(), true")
+        try await back("the page's exit button")
+
+        // The pane goes to another page while WebKit's window shows this one: leaving full screen still gives the page
+        // back to its view, out of any window then, and it shows when its pane does.
+        _ = try await enter("before the pane switches")
+        let workspaceID = try ctx.unwrap(tab.workspace?.id.uuidString, "the page's workspace")
+        let otherID = await d.e2eCreateTab(url: try ctx.fixture("/tab", ["n": "other"]), workspaceID: workspaceID, parentID: nil, select: true)
+        try await ctx.waitUntil("the pane shows another page", timeout: 5) { app.displayedPrimaryTab?.id.uuidString == otherID }
+        ctx.log("after the pane switched: fullscreen \(tab.liveState.isFullscreen), in WebKit's window \(tab.liveState.inEngineFullscreenWindow)")
+        ctx.expect(tab.liveState.isFullscreen && b.ownFullscreenWindow != nil, "still in full screen once the pane switched")
+        if let window = b.ownFullscreenWindow { await E2EInput.press(.escape, in: window) }
+        try await ctx.waitUntil("out of full screen, the pane on another page", timeout: 10) {
+          !tab.liveState.isFullscreen && !tab.liveState.inFullscreenWindow && b.ownFullscreenWindow == nil && page.webView.superview === b.view
+            && fullScreenWindows().isEmpty
+        }
+        await d.e2eSelectTab(id: tab.id.uuidString)
+        try await ctx.waitUntil("back on it, the page shows in its pane", timeout: 5) { page.webView.window === w }
+        await ctx.sleep(1)
+        _ = ctx.capture(w, "webkit-fullscreen-after-pane-switch")
+
+        // The same, then the browser window closes (`closeHTMLFullscreenWindows`, as its `windowWillClose` calls it):
+        // the page it no longer shows leaves WebKit's window too.
+        _ = try await enter("before the pane switches and the window closes")
+        await d.e2eSelectTab(id: otherID)
+        try await ctx.waitUntil("the pane shows the other page again", timeout: 5) { app.displayedPrimaryTab?.id.uuidString == otherID }
+        app.closeHTMLFullscreenWindows()
+        try await ctx.waitUntil("the closing window ends the full screen of the page it no longer shows", timeout: 10) {
+          !tab.liveState.isFullscreen && !tab.liveState.inFullscreenWindow && b.ownFullscreenWindow == nil && fullScreenWindows().isEmpty
+        }
+        await d.e2eSelectTab(id: tab.id.uuidString)
+        try await ctx.waitUntil("back on it, the page shows in its pane", timeout: 5) { page.webView.window === w }
+        await ctx.sleep(1)
+
+        _ = try await enter("again")
+        app.commandSystem?.env.run(.togglePipInMainPage, keyboardShortcut: true)
+        try await ctx.waitUntil("Picture in Picture from full screen: out of it first", timeout: 12) {
+          tab.liveState.isInPictureInPicture && !tab.liveState.isFullscreen && !tab.liveState.inFullscreenWindow
+        }
+        app.commandSystem?.env.run(.togglePipInMainPage, keyboardShortcut: true)
+        try await ctx.waitUntil("and back", timeout: 8) { !tab.liveState.isInPictureInPicture }
+
+        _ = try await enter("again")
+        let id = tab.id.uuidString
+        await d.e2eCloseTab(id: id)
+        try await ctx.waitUntil("closing the page ends its full screen", timeout: 10) { fullScreenWindows().isEmpty }
+      }
+
       s.test("the matcher: p99 under 10 µs on 10,000 URLs, the shipped list and 500 more rules", timeout: 120, requires: [.realEngine]) { ctx in
         var rules = DRMRouteList.rules
         for i in 0..<500 {

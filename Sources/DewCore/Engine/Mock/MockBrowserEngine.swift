@@ -513,8 +513,9 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   }
   public func setIgnoresMouseMoves(_ ignore: Bool) { ignoresMouseMoves = ignore }
   public func exitFullscreen() {
-    guard state.isFullscreen else { return }
+    guard state.isFullscreen || state.isInOwnFullscreenWindow else { return }
     state.isFullscreen = false
+    state.isInOwnFullscreenWindow = false
     notify(.fullscreen)
   }
   public func focusContent() { view.window?.makeFirstResponder(view) }
@@ -842,6 +843,14 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
 
   public func simulateHTMLFullscreen(_ on: Bool) {
     state.isFullscreen = on
+    notify(.fullscreen)
+  }
+
+  /// Fullscreen in the engine's own window, as WebKit shows it: `fullscreen` false with `window` true is that window
+  /// still taking the page back.
+  public func simulateOwnFullscreenWindow(fullscreen: Bool, window: Bool) {
+    state.isFullscreen = fullscreen
+    state.isInOwnFullscreenWindow = window
     notify(.fullscreen)
   }
 

@@ -36,7 +36,8 @@ struct MiniWindowRootView: View {
 
   var body: some View {
     GeometryReader { proxy in
-      let fullscreen = tab.liveState.isFullscreen
+      // Not when the engine shows the fullscreen in its own window (WebKit's): the mini-window stays as it is.
+      let fullscreen = tab.liveState.isFullscreen && !tab.liveState.inEngineFullscreenWindow
       let header = MiniWindowHeaderView.height
       let cardFrame = fullscreen ? CGRect(origin: .zero, size: proxy.size)
         : CGRect(x: 8, y: header, width: proxy.size.width - 16, height: proxy.size.height - header - 8)
@@ -65,6 +66,12 @@ struct MiniWindowRootView: View {
           .overlay {
             if !fullscreen {
               PeekCardEdges(role: .outline, color: Color.primary.opacity(0.05), lineWidth: 1, cornerRadius: radius, inset: peekInset)
+            }
+            // Over the engine's placeholder while its own window shows the page (as in a pane, `PaneCard`).
+            if tab.liveState.inEngineFullscreenWindow {
+              PoppedOutPlaceholderView(tab: tab)
+                .background(palette.background)
+                .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
             }
           }
           .withElevation(fullscreen ? .base : .low)

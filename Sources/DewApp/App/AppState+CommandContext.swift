@@ -603,6 +603,8 @@ extension AppState: CommandContext {
       key.toggleFullScreen(nil)
     } else if let video = services.windows?.open.flatMap(\.htmlFullscreenWindows).first(where: { $0.window === key }) {
       video.end()
+    } else if let tab = runtime.tab(inOwnFullscreenWindow: key) {
+      runtime.browser(for: tab)?.exitFullscreen()  // the engine's own video window (WebKit's)
     } else if services.windows?.open.contains(where: { $0.window === key }) == true || Self.canGoFullScreen(key) {
       key.toggleFullScreen(nil)
     }

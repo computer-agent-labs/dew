@@ -41,6 +41,10 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   /// The page's alert / confirm / prompt waiting for an answer: answered "cancel" and taken down when the page closes.
   private var dialogs: [WebKitJSDialog] = []
   private let messages: WebKitMessageProxy
+  /// The documents' media sessions (the player card's), and the frame each document reported from: its play / pause
+  /// go there.
+  private var sessions = WebKitMediaSessions()
+  private var sessionFrames: [String: WKFrameInfo] = [:]
 
   init(id: BrowserID, profile: ProfileKind, configuration: WKWebViewConfiguration, backgroundColor: RGBA, engine: WebKitBrowserEngine) {
     self.id = id
@@ -53,6 +57,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitPageScripts.drmHandler)
     controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitPageScripts.mediaHandler)
     controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitPageScripts.editHandler)
+    controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitPageScripts.sessionHandler)
     let container = WebKitPageContainer(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     container.wantsLayer = true
     container.layer?.backgroundColor = backgroundColor.nsColor.cgColor
@@ -107,7 +112,11 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     s.themeColor = webView.themeColor.flatMap(Self.rgba)
     s.pageBackgroundColor = webView.underPageBackgroundColor.flatMap(Self.rgba)
     s.isFullscreen = webView.fullscreenState == .inFullscreen || webView.fullscreenState == .enteringFullscreen
+    // WebKit presents fullscreen itself: the web view moves to its own window, in a Space of its own, and back.
+    s.isInOwnFullscreenWindow = webView.fullscreenState != .notInFullscreen
     set(s, fields)
+    // That window is named after the page (Mission Control, the Window menu), as the shell's fullscreen window is.
+    if webView.fullscreenState == .inFullscreen, let window = ownFullscreenWindow, window.title != s.title { window.title = s.title }
   }
 
   private func set(_ next: BrowserState, _ fields: BrowserState.Fields) {
@@ -181,6 +190,12 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     webView.window?.makeFirstResponder(webView)
   }
   func setIgnoresMouseMoves(_ ignore: Bool) {}
+  /// Only while the web view is out of the page's container: entering, WebKit says so before it moves the view, and
+  /// leaving, it puts the view back and waits for a paint before it says it's out. Its window then is the browser
+  /// window (or the mini-window), never the video window.
+  var ownFullscreenWindow: NSWindow? {
+    webView.fullscreenState == .notInFullscreen || webView.superview === view ? nil : webView.window
+  }
   func exitFullscreen() {
     guard webView.fullscreenState != .notInFullscreen else { return }
     webView.evaluateJavaScript("document.exitFullscreen && document.exitFullscreen()", in: nil, in: .page) { _ in }
@@ -220,6 +235,12 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     set(s, .audio)
   }
   func mediaControl(_ action: MediaControlAction) {
+    // The session's own element, in its own document (a frame's too).
+    if action == .play || action == .pause, let document = sessions.current?.document, let frame = sessionFrames[document] {
+      webView.evaluateJavaScript(WebKitPageScripts.mediaControl(action.rawValue, document: document), in: frame,
+                                 in: WebKitPageScripts.world) { _ in }
+      return
+    }
     let call: String
     switch action {
     case .play: call = "play()"
@@ -229,7 +250,26 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     webView.evaluateJavaScript("(() => { const e = document.querySelector('video,audio'); e && e.\(call); })()", in: nil,
                                in: WebKitPageScripts.world) { _ in }
   }
-  func togglePictureInPicture() {}
+  /// Out of the page's Picture in Picture when it has one, else the largest playing video into it (as a Chromium page's
+  /// toggle chooses, `DewBrowser -togglePictureInPicture`). WebKit gives Dew's scripts a user gesture.
+  func togglePictureInPicture() {
+    guard !closed else { return }
+    if state.isInPictureInPicture { return exitPictureInPicture() }
+    // A frame's video in Picture in Picture is the page's too (`isInPictureInPicture`): out above, whatever frame.
+    webView.callAsyncJavaScript(WebKitPageScripts.togglePictureInPicture, arguments: [:], in: nil, in: WebKitPageScripts.world, completionHandler: nil)
+  }
+
+  /// Closes the page's Picture in Picture, in any frame, and never opens one (the player card's ✕). Not while the page is
+  /// in fullscreen: WebKit's call would end that too. `closeAllMediaPresentations` never gets a completion here: macOS
+  /// 15's WebKit calls it off the main thread, and a closure written in this main-actor class traps there.
+  func exitPictureInPicture() {
+    guard !closed, state.isInPictureInPicture else { return }
+    if webView.fullscreenState == .notInFullscreen {
+      webView.closeAllMediaPresentations(completionHandler: nil)
+    } else {
+      webView.evaluateJavaScript(WebKitPageScripts.leavePictureInPicture, in: nil, in: WebKitPageScripts.world) { _ in }
+    }
+  }
 
   // MARK: Scripts
 
@@ -256,6 +296,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
 
   func close(force: Bool) {
     guard !closed else { return }
+    // Its fullscreen window or Picture in Picture goes with it (WebKit's own windows, which hold the web view).
+    if webView.fullscreenState != .notInFullscreen || state.isInPictureInPicture { webView.closeAllMediaPresentations(completionHandler: nil) }
     closed = true
     observations.removeAll()
     webView.stopLoading()
@@ -292,6 +334,13 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
       s.hasProtectedVideo = (o["p"] ?? false) || (!main && s.hasProtectedVideo)
       s.isAudible = (o["a"] ?? false) || (!main && s.isAudible)
       set(s, [.media, .audio])
+    case WebKitPageScripts.sessionHandler:
+      guard let document = WebKitMediaSessions.document(in: body) else { return }
+      sessionFrames[document] = frame
+      guard sessions.apply(body, isMainFrame: frame.isMainFrame) else { return }
+      var s = state
+      s.mediaSession = sessions.current?.session
+      set(s, .mediaSession)
     case WebKitPageScripts.editHandler:
       // Something typed into a field: a reload would lose it (the funnel's unsaved-input check).
       delegate?.browserUserDidEdit(self)
@@ -472,7 +521,11 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     s.hasProtectedVideo = false
     s.isAudible = false
     s.isCrashed = false
-    set(s, [.url, .loading, .content, .media, .crash])
+    // The old document's sessions, its frames' too, went with it.
+    sessions.reset()
+    sessionFrames.removeAll()
+    s.mediaSession = nil
+    set(s, [.url, .loading, .content, .media, .crash, .mediaSession])
     delegate?.browserDidStartMainDocument(self)
     showWhenPainted()
     engine?.observeWebKitToken(webView)
@@ -496,6 +549,20 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     s.isLoading = false
     set(s, [.crash, .loading])
     delegate?.browser(self, renderProcessTerminated: "crashed")
+  }
+}
+
+// MARK: Picture in Picture
+
+extension WebKitBrowserHandle {
+  /// WebKit's private UI delegate call (`WKUIDelegatePrivate`, macOS 10.13 on): a video of the page, in any frame, went
+  /// into Picture in Picture or came back, whoever asked (Dew's toggle, the page's own button, WebKit's controls).
+  @objc(_webView:hasVideoInPictureInPictureDidChange:)
+  func webView(_ webView: WKWebView, hasVideoInPictureInPictureDidChange inPictureInPicture: Bool) {
+    guard !closed, state.isInPictureInPicture != inPictureInPicture else { return }
+    var s = state
+    s.isInPictureInPicture = inPictureInPicture
+    set(s, .media)
   }
 }
 

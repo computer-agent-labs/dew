@@ -143,6 +143,7 @@ public extension BrowserHandle {
   func focusContent(unlessMovedFrom responder: NSResponder?) { focusContent() }
   /// The engine the page runs in (`WebKitBrowserHandle` says WebKit).
   var pageEngine: PageEngine { .chromium }
+  var ownFullscreenWindow: NSWindow? { nil }
   /// What the page can do (`PageCapabilities`): a Chromium page as its engine.
   var capabilities: PageCapabilities { .engine }
 

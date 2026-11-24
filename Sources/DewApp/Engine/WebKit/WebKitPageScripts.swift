@@ -16,6 +16,7 @@ import WebKit
 ///   coming back starts the whole wait again); a seek, another source or the element leaving the document ends it. Only the browser's own events (`isTrusted`);
 /// - what the page plays (`media`): a video, a protected video (one with media keys: no snapshot is taken of the page
 ///   then), and sound;
+/// - each document's media session (`dewSession`, the player card's: `WebKitMediaSessions`), and its play / pause;
 /// - the first edit typed into a field of the document (`edit`): the funnel's unsaved-input check; said again when the
 ///   document comes back from the back/forward cache (its commit is a new one for the app);
 /// - the first paint (`painted`): two animation frames after its document committed, so the view shows once there's
@@ -27,6 +28,11 @@ enum WebKitPageScripts {
   static let drmHandler = "dewDRM"
   static let mediaHandler = "dewMedia"
   static let editHandler = "dewEdit"
+  static let sessionHandler = "dewSession"
+  /// The watcher's play / pause for its document's session (`WebKitBrowserHandle.mediaControl`), in `world`.
+  static func mediaControl(_ action: String, document: String) -> String {
+    "window.__dewMediaControl && window.__dewMediaControl('\(action)', '\(document)')"
+  }
 
   static var userScripts: [WKUserScript] {
     [WKUserScript(source: watcher, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world)]
@@ -36,6 +42,45 @@ enum WebKitPageScripts {
   static let twoFrames = """
   return await new Promise(r => { const t = setTimeout(() => r(false), 1500); \
   requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); r(true); })); });
+  """
+
+  /// Picture in Picture in or out (`WebKitBrowserHandle.togglePictureInPicture`), the way a Chromium page's toggle does
+  /// it: out when the document has one; else the main frame's videos (shadow roots too) that can go, playing before
+  /// paused, heard before muted, then the largest; out of the page's fullscreen first. Says what it did: 'exited',
+  /// 'entered', 'no-video' or 'failed'.
+  static let togglePictureInPicture = """
+  const pip = v => v.webkitPresentationMode === 'picture-in-picture';
+  const all = [];
+  const collect = root => { root.querySelectorAll('video').forEach(v => all.push(v));
+    root.querySelectorAll('*').forEach(e => { if (e.shadowRoot) collect(e.shadowRoot); }); };
+  collect(document);
+  const current = document.pictureInPictureElement || all.find(pip);
+  if (current) {
+    if (document.pictureInPictureElement) await document.exitPictureInPicture(); else current.webkitSetPresentationMode('inline');
+    return 'exited';
+  }
+  const can = v => v.readyState > 0 && !v.disablePictureInPicture &&
+    (!v.webkitSupportsPresentationMode || v.webkitSupportsPresentationMode('picture-in-picture'));
+  const vids = all.filter(can);
+  if (!vids.length) return 'no-video';
+  const area = v => { const r = v.getBoundingClientRect(); return r.width * r.height; };
+  const heard = v => !v.paused && !v.muted && v.volume > 0 ? 1 : 0;
+  vids.sort((a, b) => (b.paused ? 0 : 1) - (a.paused ? 0 : 1) || heard(b) - heard(a) || area(b) - area(a));
+  if (document.fullscreenElement || document.webkitFullscreenElement) {
+    await (document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen());
+    await new Promise(r => setTimeout(r, 500));
+  }
+  try { await vids[0].requestPictureInPicture(); return 'entered'; } catch (e) {}
+  try { vids[0].webkitSetPresentationMode('picture-in-picture'); return 'entered'; } catch (e) { return 'failed'; }
+  """
+
+  /// The main frame's video out of Picture in Picture, never in (`WebKitBrowserHandle.exitPictureInPicture` while the
+  /// page is in fullscreen).
+  static let leavePictureInPicture = """
+  (() => { try {
+    if (document.pictureInPictureElement) { document.exitPictureInPicture().catch(() => {}); return; }
+    document.querySelectorAll('video').forEach(v => { if (v.webkitPresentationMode === 'picture-in-picture') v.webkitSetPresentationMode('inline'); });
+  } catch (e) {} })()
   """
 
   static var watcher: String {
@@ -137,24 +182,78 @@ enum WebKitPageScripts {
       for (const t of ['beforeinput', 'input']) document.addEventListener(t, onEdit, true);
       // Back from the back/forward cache: the app's commit for it starts clean, so what was typed is said again.
       window.addEventListener('pageshow', e => { if (e.persisted && edited) post('\(editHandler)', {}); }, true);
-      // What plays: reported when it changes.
+      // What plays: reported when it changes. With it, the document's media session (`sessionHandler`,
+      // `WebKitMediaSessions`), kept as a Chromium page's observer keeps it (`kMediaObserver`): a session starts with
+      // sound the person could hear from an element (not one under 5 s: a chat's ding), follows that element while it's
+      // paused, and ends when it has ended, been emptied or left the page, unless the player is already loading what's
+      // next (a source, or the page still says it has media). Title and artist are what the page told
+      // `navigator.mediaSession`. Unlike Chromium's: no Web Audio session and no next / previous (the page's own
+      // AudioContext and action handlers aren't seen from this world), and elements in shadow roots or out of the
+      // document are seen only when their events reach the document.
+      const docId = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+      const known = new Set();
+      let current = null, lastPlayer = null, lastSession = 'null';
+      const clip = v => (typeof v === 'string' ? v : '').slice(0, 200);
+      const audibleNow = el => !el.paused && !el.ended && el.readyState > 1 && !el.muted && el.volume > 0;
+      const hasSrc = el => { try { return !!(el.getAttribute('src') || el.srcObject || el.querySelector('source[src]')); } catch (e) { return false; } };
+      const declaresMedia = () => { try { return !!(navigator.mediaSession && navigator.mediaSession.metadata); } catch (e) { return false; } };
+      const loadingNext = el => !el.ended && !el.error && el.readyState < 3 && el.isConnected && (hasSrc(el) || declaresMedia());
+      const session = () => {
+        if (!current) return null;
+        let title = '', artist = '';
+        try { const m = navigator.mediaSession && navigator.mediaSession.metadata; if (m) { title = clip(m.title); artist = clip(m.artist); } } catch (e) {}
+        const video = current.tagName === 'VIDEO' && current.isConnected && current.readyState > 0 && !current.disablePictureInPicture &&
+          document.pictureInPictureEnabled;
+        return { p: !current.paused && !current.ended ? 1 : 0, t: title, a: artist, c: video ? 1 : 0 };
+      };
+      const tellSession = force => {
+        const now = JSON.stringify(session());
+        if (now === lastSession && !force) return;
+        lastSession = now;
+        post('\(sessionHandler)', { d: docId, s: JSON.parse(now) });
+      };
+      // The card's play / pause, for this document's session only.
+      Object.defineProperty(window, '__dewMediaControl', { configurable: true, value: (action, d) => {
+        const el = current || lastPlayer;
+        if (d !== docId || !el) return;
+        if (action === 'play') { const r = el.play(); if (r && r.catch) r.catch(() => {}); } else if (action === 'pause') el.pause();
+      } });
       let last = '', pending = false;
       const compute = () => {
         pending = false;
-        let video = false, prot = false, audible = false;
-        document.querySelectorAll('video,audio').forEach(el => {
+        let video = false, prot = false, audible = false, sounding = null;
+        const els = new Set(known);
+        document.querySelectorAll('video,audio').forEach(el => els.add(el));
+        els.forEach(el => {
+          if (!el.isConnected) { known.delete(el); if (current === el) current = null; return; }
           const playing = !el.paused && !el.ended && el.readyState > 1;
           if (el.tagName === 'VIDEO' && playing) video = true;
           if (el.tagName === 'VIDEO' && keysOf(el)) prot = true;
-          if (playing && !el.muted && el.volume > 0) audible = true;
+          if (playing && !el.muted && el.volume > 0) {
+            audible = true;
+            if (!(el.duration < 5) && (!sounding || el === current)) sounding = el;
+          }
         });
         const now = (video ? '1' : '0') + (prot ? '1' : '0') + (audible ? '1' : '0');
         if (now !== last) { last = now; post('\(mediaHandler)', { v: video, p: prot, a: audible }); }
+        if (sounding && !(current && audibleNow(current))) current = sounding;
+        if (current && (current.ended || current.readyState === 0) && !loadingNext(current)) { lastPlayer = current; current = null; }
+        if (!current && lastPlayer) { if (loadingNext(lastPlayer)) current = lastPlayer; else if (!lastPlayer.isConnected) lastPlayer = null; }
+        if (current) lastPlayer = null;
+        tellSession(false);
       };
       const schedule = () => { if (!pending) { pending = true; setTimeout(compute, 50); } };
-      for (const t of ['play', 'playing', 'pause', 'ended', 'emptied', 'volumechange', 'loadeddata', 'encrypted', 'waitingforkey'])
-        document.addEventListener(t, schedule, true);
-      setInterval(() => { if (last !== '' && last !== '000') schedule(); }, 2000);
+      const onMedia = e => { if (isMedia(e.target)) known.add(e.target); schedule(); };
+      for (const t of ['play', 'playing', 'pause', 'ended', 'emptied', 'volumechange', 'loadeddata', 'loadedmetadata', 'encrypted',
+                       'waitingforkey', 'durationchange', 'canplay', 'loadstart'])
+        document.addEventListener(t, onMedia, true);
+      // Looked at again while something plays or a session lasts: its metadata, or its element leaving the page, says
+      // nothing.
+      setInterval(() => { if ((last !== '' && last !== '000') || lastSession !== 'null') schedule(); }, 2000);
+      // The document goes (a frame taken out, the page left): its session ends; back from the back/forward cache, it's
+      // said again.
+      window.addEventListener('pagehide', () => { if (lastSession !== 'null') post('\(sessionHandler)', { d: docId, s: null }); }, true);
+      window.addEventListener('pageshow', e => { if (e.persisted) tellSession(true); }, true);
     })();
     """
   }

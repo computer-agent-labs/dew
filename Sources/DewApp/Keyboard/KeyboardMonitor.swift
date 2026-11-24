@@ -303,6 +303,8 @@ final class KeyboardMonitor {
   /// Keys a list open over the page takes before anything else (address and card suggestions' ↑ ↓ ⏎ ⎋, the person's
   /// own presses): true = taken.
   var listKeys: (@MainActor (NSEvent) -> Bool)?
+  /// ⌘W in a window that isn't Dew's (`KeyboardFocusSnapshot.Window.other`): it closes, unless the shell says otherwise.
+  var closeKeyWindow: @MainActor (NSWindow) -> Void = { $0.performClose(nil) }
 
   private func keyDown(_ event: NSEvent) -> NSEvent? {
     if gameTakes(event) {
@@ -350,7 +352,7 @@ final class KeyboardMonitor {
     case .consume:
       return nil
     case .consumeAndCloseKeyWindow:
-      (event.window ?? NSApp.keyWindow)?.performClose(nil)
+      if let window = event.window ?? NSApp.keyWindow { closeKeyWindow(window) }
       return nil
     }
   }

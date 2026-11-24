@@ -153,6 +153,10 @@ public struct BrowserState: Equatable, Sendable {
   public var isMuted: Bool = false
   /// HTML fullscreen (element.requestFullscreen).
   public var isFullscreen: Bool = false
+  /// The engine shows the page's fullscreen in a window of its own (WebKit's, in its own Space): the shell presents no
+  /// window for it, and the page counts as shown there. Still true while that window takes the page back (`isFullscreen`
+  /// is false by then). Told with `.fullscreen`.
+  public var isInOwnFullscreenWindow: Bool = false
   /// `<meta name="theme-color">` if present.
   public var themeColor: RGBA?
   /// Sampled color of the top rows of the rendered page ("Magic" theme input); nil when the strip isn't uniform.
@@ -694,6 +698,8 @@ public struct PageCapabilities: Sendable, Equatable {
   /// While true, mouse-move/hover events are not delivered to the page (the floating sidebar's panel, modals over content).
   func setIgnoresMouseMoves(_ ignore: Bool)
   func exitFullscreen()
+  /// The engine's own fullscreen window while the page is in it (`BrowserState.isInOwnFullscreenWindow`), else nil.
+  var ownFullscreenWindow: NSWindow? { get }
 
   /// Find in page, as Chrome's find bar does: a new search (`findNext` false) starts on its first match, a step
   /// (`findNext` true) goes to the next (`forward`) or previous match, a step with another text is a new search, and a
