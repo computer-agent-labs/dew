@@ -22,6 +22,12 @@
 	<key>NSAppleScriptEnabled</key><true/>
 	<key>OSAScriptingDefinition</key><string>Dew.sdef</string>
 	<key>NSHighResolutionCapable</key><true/>
+	<!-- WebKit pages (WebKit routing) load http:// too: without it App Transport Security refuses a site's
+	     plain-http first hop before its redirect to https. Dew's own requests keep ATS. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key><true/>
+	</dict>
 	<key>NSCameraUsageDescription</key><string>Websites you visit in Dew can ask to use your camera.</string>
 	<key>NSMicrophoneUsageDescription</key><string>Websites you visit in Dew can ask to use your microphone.</string>
 	<key>NSLocationUsageDescription</key><string>Websites you visit in Dew can ask for your location.</string>

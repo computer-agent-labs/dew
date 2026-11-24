@@ -406,6 +406,8 @@ struct RaccoonPlayButton: View {
   var prominent = false
   /// The side pane's offer has the raccoon and the game's name right above it, so its button says where it plays.
   var title = "🦝 Play Find the Raccoon"
+  /// As wide as what it's stacked with (the card's buttons, `ErrorPageView`), not its title.
+  var fillSpace = false
   /// The page whose "No internet!" card the button is on: the game closes when it loads again.
   var offeredBy: BrowserTab?
 
@@ -414,7 +416,7 @@ struct RaccoonPlayButton: View {
 
   var body: some View {
     ContentNavigationButton(title: title, style: prominent ? .mainAlt : .cancelOn(palette.background),
-                            fillSpace: false) { app.playFindTheRaccoon(offeredBy: offeredBy) }
+                            fillSpace: fillSpace) { app.playFindTheRaccoon(offeredBy: offeredBy) }
       .accessibilityIdentifier(RaccoonGame.playButtonID)
       .e2eFrame(RaccoonGame.playButtonID)
   }

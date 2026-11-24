@@ -14,6 +14,7 @@ struct ErrorPageView: View {
   let error: LoadError
 
   @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
   @State private var seed = UInt64.random(in: .min ... .max)
   @State private var showContent = false
   @State private var cardSize = CGSize.zero
@@ -21,6 +22,12 @@ struct ErrorPageView: View {
   private var content: ErrorPageContent? {
     ErrorPageContent.make(code: error.code, url: error.failedURL ?? tab.url,
                          canGoBack: app.runtime.canGoBack(tab), seed: seed)
+  }
+
+  /// A WebKit page's card offers Chromium (`WebKitRouting.offersChromium`): the page's own menu can't open over the card.
+  /// The tab's engine is read first so the card follows a switch.
+  private var offersChromium: Bool {
+    tab.liveState.pageEngine == .webkit && app.runtime.webKitRouting.offersChromium(onErrorOf: tab)
   }
 
   /// The card offers the game: no internet, and room for its button (`RaccoonGame.fits`).
@@ -47,20 +54,32 @@ struct ErrorPageView: View {
             .frame(maxWidth: 600)
         }
 
+        // One set: every button as wide as the widest (each fills the stack, which is only as wide as its widest).
         VStack(spacing: compact ? 6 : 10) {
           ContentNavigationButton(title: content.action.rawValue, style: tab.displayInSideView ? .mainAlt : .main,
-                                  fillSpace: false, action: performAction)
+                                  action: performAction)
             .e2eFrame("content.errorPage.action")
           if offersGame {
             // Chrome has its dinosaur; Dew has raccoons.
-            RaccoonPlayButton(offeredBy: tab)
+            RaccoonPlayButton(fillSpace: true, offeredBy: tab)
+          }
+          if offersChromium {
+            ContentNavigationButton(title: Self.openInChromium, style: .cancelOn(palette.background), action: openInChromium)
+              .accessibilityIdentifier("content.errorPage.openInChromium")
+              .e2eFrame("content.errorPage.openInChromium")
           }
         }
+        .fixedSize(horizontal: true, vertical: false)
         .padding(.top, compact ? 0 : 10)
       }
     }
     .padding(10)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .contentShape(Rectangle())
+    // Pointer action: error-card-right-click
+    .contextMenu {
+      if offersChromium { Button(Self.openInChromium, action: openInChromium) }
+    }
     .onAppear { showContent = true }
     .scaleEffect(showContent ? 1 : 0.01)
     .opacity(showContent ? 1 : 0)
@@ -69,6 +88,11 @@ struct ErrorPageView: View {
     .e2eFrame("content.errorPage")
     .onGeometryChange(for: CGSize.self) { $0.size } action: { cardSize = $0 }
   }
+
+  static let openInChromium = "Open in Chromium"
+
+  /// As the page menu's "Open in Chromium": saved for the site, and the failed address loads in Chromium.
+  private func openInChromium() { app.runtime.webKitRouting.open(tab, in: .chromium) }
 
   private func performAction() {
     guard let action = content?.action else { return }

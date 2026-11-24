@@ -328,6 +328,51 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
                         "a listed Chromium page's menu: the three exits together")
       }
 
+      s.test("a WebKit page that fails to load: its error card offers Open in Chromium, as a button and on a right-click; the button loads the failed address in Chromium",
+             timeout: 120, requires: web.union([.foreground])) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        let down = try ctx.unwrap(f.comebackOrigin, "comeback origin").appending(path: "nav/b.html")
+        await f.setComeback(up: false)
+        ctx.onCleanup {
+          await f.setComeback(up: false)
+          if let row = app.library.pagePreference(for: down) { row.engine = nil }
+        }
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/drm/plain.html")
+        ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit")
+        // A server that's down (not listed: the page stays in WebKit): Dew's card in place of the page.
+        b.load(down)
+        try await ctx.waitUntil("the WebKit page's error card", timeout: 20) { tab.liveState.loadState.error != nil }
+        ctx.expectEqual(app.runtime.browser(for: tab)?.pageEngine, .webkit, "still the WebKit page")
+        // On screen (its frame is read again below: the card scales in from nothing).
+        _ = try await ctx.visibleControl("content.errorPage.openInChromium", in: w, "the card's Open in Chromium", timeout: 5)
+        await Self.captureBoth(ctx, app, w, "error-card-open-in-chromium")
+        // Right-click the card away from its text and buttons: Dew's menu with the same exit.
+        let card = try ctx.unwrap(E2EViewFrames.frame("content.errorPage", in: w), "the card")
+        let menu = await Self.captureContextMenu(ctx, w, "webkit-routing-error-card-menu") {
+          await E2EInput.click(at: NSPoint(x: card.maxX - 40, y: card.minY + 40), in: w, button: .right)
+        }
+        ctx.log("the card's menu as shown: \(menu.titles) (picture \(menu.saved ? "kept" : "not taken"))")
+        ctx.expectEqual(menu.titles, ["Open in Chromium"], "the card's right-click menu")
+        // The button: the failed address, not the page WebKit still holds (/drm/plain.html: the failed load never
+        // committed), loads in Chromium, now that the server's back.
+        let up = await f.setComeback(up: true)
+        ctx.expect(up, "the server is back")
+        // The menu has closed and the card is in place: the button's frame now.
+        await ctx.sleep(0.5)
+        let button = try await ctx.visibleControl("content.errorPage.openInChromium", in: w, "the card's Open in Chromium", timeout: 5)
+        await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+        let loaded = await ctx.poll(timeout: 20) {
+          app.runtime.browser(for: tab)?.pageEngine == .chromium && tab.liveState.loadState == .loaded(nil) && tab.title == "Nav B"
+        }
+        if !loaded {
+          let now = app.runtime.browser(for: tab)
+          ctx.log("after the click: engine \(String(describing: now?.pageEngine)), load \(tab.liveState.loadState), page url \(String(describing: now?.state.url)), failed \(String(describing: now?.state.lastError?.failedURL)), tab url \(String(describing: tab.url)), title \(tab.title)")
+        }
+        ctx.expect(loaded, "the page loaded in Chromium")
+        ctx.expectEqual(app.library.pagePreference(for: down)?.engine, .chromium, "saved for the site, as the page menu's")
+        ctx.expect(!app.runtime.webKitRouting.offersChromium(onErrorOf: tab), "a Chromium page: no card exit")
+      }
       s.test("the sign-in carry-over: a listed site's cookies in Chromium reach its first WebKit page, checked against the page's own read", timeout: 90,
              requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: false)

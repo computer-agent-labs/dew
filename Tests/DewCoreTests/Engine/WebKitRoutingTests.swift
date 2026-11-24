@@ -213,6 +213,41 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(page(visit).pageEngine, .chromium, "Back in the visit keeps the bar's engine over the saved choice")
   }
 
+  /// A WebKit page whose load failed (Dew's error card in place of the page; WebKit leaves its document at about:blank):
+  /// the card offers Chromium, and the exit loads the failed address there, saved for the site. A Chromium page's card, a
+  /// card with the switch off, and a card for no internet or a host that doesn't resolve don't offer it.
+  func testAFailedWebKitPageOpensItsFailedAddressInChromium() async {
+    let tab = await openTab("https://www.netflix.com/watch/1")
+    XCTAssertEqual(page(tab).pageEngine, .webkit)
+    XCTAssertFalse(runtime.webKitRouting.offersChromium(onErrorOf: tab), "a page that loaded: no card")
+    // No internet, or a host that doesn't resolve: Chromium would fail too, and the saved choice would outlast the outage.
+    for (code, what) in [(-106, "no internet"), (-105, "a host that doesn't resolve")] {
+      page(tab).simulateNavigation(to: URL(string: "https://error.test/\(code)")!, userGesture: true, isRedirect: false)
+      await settle()
+      XCTAssertEqual(page(tab).state.lastError?.code, code)
+      XCTAssertFalse(runtime.webKitRouting.offersChromium(onErrorOf: tab), "\(what): no Chromium on the card")
+    }
+    let failed = URL(string: "https://error.test/-2")!
+    page(tab).simulateNavigation(to: failed, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .webkit, "an unlisted page stays in the page's engine")
+    XCTAssertEqual(page(tab).state.lastError?.failedURL, failed)
+    page(tab).simulateAddressChange(to: URL(string: "about:blank")!)
+    XCTAssertTrue(runtime.webKitRouting.offersChromium(onErrorOf: tab))
+    runtime.preferences.playProtectedVideoWithWebKit = false
+    XCTAssertFalse(runtime.webKitRouting.offersChromium(onErrorOf: tab), "off: no exit on the card")
+    runtime.preferences.playProtectedVideoWithWebKit = true
+    let menu = runtime.contextMenuActions(for: tab, context: ContextMenuContext(pageURL: tab.url), keys: [TabRuntime.webKitRoutingMenuKey])
+    XCTAssertEqual(menu.map(\.id), ["webkit.openChromium"], "the page menu has it too, for the failed address")
+    runtime.webKitRouting.open(tab, in: .chromium)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .chromium)
+    XCTAssertEqual(page(tab).loadedURLs.last, failed, "the failed address, not about:blank")
+    XCTAssertEqual(library.pagePreference(for: failed)?.engine, .chromium, "saved for the site, as the menu's")
+    XCTAssertNotNil(page(tab).state.lastError, "it fails in Chromium too here")
+    XCTAssertFalse(runtime.webKitRouting.offersChromium(onErrorOf: tab), "a Chromium page's card")
+  }
+
   /// The second browser: the default when it's one that plays protected video and is installed, else the list's order.
   func testTheOtherBrowserIsTheDefaultOrTheFirstInstalled() {
     let rows: [(name: String, default: String?, installed: Set<String>, expected: String?)] = [
