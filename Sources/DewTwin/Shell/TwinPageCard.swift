@@ -611,6 +611,9 @@ final class TwinPageCard: NSView {
     // Incognito decides what an empty pane shows too (a new private workspace has no page: its New Page is the incognito
     // one), so it's read before the page is: read after, a pane with no page never saw the palette turn incognito.
     r.add(app.palette.incognito)
+    // The hub's middle: a setup started there over a chat with words draws its own chat here (today's `page` reads
+    // `hubSetupShown` in its body, so the pane redraws when it comes or goes). Read before the page: the hub may show none.
+    if pane == .main { r.add(AppExtras.shell?.hubLiveChat(app)) }
     guard let tab = liveTab else { return r }
     r.add(tab.isNewPage)
     r.add(tab.dewPage)
@@ -961,14 +964,16 @@ final class TwinPageCard: NSView {
     appliedTab = tab
     container.layer?.cornerRadius = contentRadius
     if let report = reportLayer as? any PageReportOverlay, report.followedTab !== tab { report.follow(tab) }
-    // A New Page or one of Dew's own pages (`isNativePage`): drawn here, never loaded in the engine.
-    guard let tab, !page.isNativePage else {
+    // A New Page or one of Dew's own pages (`isNativePage`): drawn here, never loaded in the engine. A setup's live chat
+    // in the hub's middle takes this place whatever the page under it is (today's `page`'s first branch).
+    let live = page.hubLiveChat != nil
+    guard let tab, !page.isNativePage, !live else {
       attach.release(frame: contentInClip)
       poppedOut?.removeFromSuperview()
       poppedOut = nil
       // Dew's own page sits on New Page's backdrop, in incognito too (`NewPageBackgroundView`); Find the Raccoon's on its
       // own night sky instead.
-      showNewPage(page.dewPage != .findTheRaccoon, dewPage: page.dewPage != nil)
+      showNewPage(live || page.dewPage != .findTheRaccoon, dewPage: live || page.dewPage != nil)
       showDewPage(page.dewPage)
       findBar?.removeFromSuperview()
       findBar = nil
