@@ -534,6 +534,36 @@ final class TwinBasicButton: NSView {
     return NSSize(width: s.width - 4, height: s.height)
   }
 
+  /// The middle of the symbol's ink, down from the top of its `fittingSize` frame (points): what a glyph beside a line of
+  /// text is centred by (rule: an icon beside text sits on the text's centre line). Nil for a title.
+  var inkMiddle: CGFloat? {
+    guard let symbol, let r = rendered else { return nil }
+    let key = "\(symbol)|\(pointSize)|\(weight.rawValue)|\(r.scale)"
+    if let known = Self.inkMiddles[key] { return known }
+    let w = r.image.width, h = r.image.height
+    guard w > 0, h > 0 else { return nil }
+    var pixels = [UInt8](repeating: 0, count: w * h * 4)
+    let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+      guard let context = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+      context.draw(r.image, in: CGRect(x: 0, y: 0, width: w, height: h))
+      return true
+    }
+    guard drawn else { return nil }
+    // The context's rows run from the top of the picture.
+    var top = h, bottom = -1
+    for row in 0..<h where (0..<w).contains(where: { pixels[row * w * 4 + $0 * 4 + 3] > 32 }) {
+      top = min(top, row)
+      bottom = max(bottom, row)
+    }
+    guard bottom >= top else { return nil }
+    let middle = (CGFloat(top) + CGFloat(bottom + 1)) / 2 / r.scale * (r.size.height * r.scale / CGFloat(h))
+    Self.inkMiddles[key] = middle
+    return middle
+  }
+
+  private static var inkMiddles: [String: CGFloat] = [:]
+
   override func layout() {
     super.layout()
     if let r = rendered {
