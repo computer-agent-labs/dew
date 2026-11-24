@@ -119,12 +119,14 @@ extension BrowserLibrary {
 
   // MARK: Another Mac's replies
 
-  /// Replies and answers typed on another Mac for one of this Mac's threads, waiting to be delivered here (`fromMac` another Mac, `sending`), oldest first.
+  /// Replies and answers typed on another Mac for one of this Mac's threads, waiting to be delivered here (`fromMac`
+  /// another Mac, `sending`), oldest first. One claimed here (Continue in Dew reserved it, `dew replies` took it) is
+  /// theirs to settle.
   public func remoteAgentEventsToDeliver(device: String) -> [AgentThreadEvent] {
     agentThreads.filter { !$0.isRemote }.flatMap { thread in
       agentThreadEvents(thread.id).filter { event in
         event.author == .person && (event.kind == .reply || event.kind == .answer) && event.delivery == .sending
-          && event.fromMac != nil && event.fromMac != device
+          && event.fromMac != nil && event.fromMac != device && event.claimedAt == nil
       }
     }.sorted(by: AgentThreadEvent.inOrder)
   }

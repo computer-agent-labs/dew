@@ -159,15 +159,28 @@ extension LiveSyncRecords {
     let library = sources.library
     var out: [LiveRecordKey: LiveFields?] = [:]
     var threads = drained.agentThreads
+    var events = drained.agentThreadEvents
     if !drained.workspaces.isEmpty {
       let changed = Set(drained.workspaces.map(\.id))
-      for thread in library.agentThreads where thread.sourceWorkspaceID.map(changed.contains) == true { threads.insert(thread.id) }
+      for thread in library.agentThreads where thread.sourceWorkspaceID.map(changed.contains) == true {
+        threads.insert(thread.id)
+        // Its source back (an undo): its events as they are now, changes made while it didn't sync included.
+        if library.agentThreadSyncs(thread) { events.formUnion(library.agentThreadEvents(thread.id).map(\.id)) }
+      }
     }
     for id in threads {
       out[LiveRecordKey(agentThread, id.uuidString)] = .some(library.agentThread(id).flatMap { agentThreadRecord($0, in: sources) })
     }
-    for id in drained.agentThreadEvents {
-      out[LiveRecordKey(agentEvent, id.uuidString)] = .some(library.agentThreadEvent(id).flatMap { agentEventRecord($0, in: library) })
+    for id in events {
+      let key = LiveRecordKey(agentEvent, id.uuidString)
+      guard let event = library.agentThreadEvent(id) else {
+        out[key] = .some(nil)
+        continue
+      }
+      // A thread that doesn't sync now writes nothing of its events: only its retirement takes them off the account
+      // (`withAgentChildren`), not a source that's gone for a while.
+      guard let thread = library.agentThread(event.threadID), library.agentThreadSyncs(thread) else { continue }
+      out[key] = .some(agentEventRecord(event, in: library))
     }
     if drained.settings.contains(SettingKey.retiredAgentThreads) {
       for id in library.retiredAgentThreads.keys { out[LiveRecordKey(agentRetired, id.uuidString)] = .some(agentRetiredRecord(id, in: library)) }

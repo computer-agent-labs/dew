@@ -78,8 +78,8 @@ public final class LiveSyncService: LiveSyncTap {
   /// it (tests), the reply is pull.
   @ObservationIgnored public var onRemoteOutsideReply: (@MainActor (AgentThread, AgentThreadEvent, @escaping @MainActor () -> Bool) async
     -> AgentDeliveryResult)?
-  /// Replies handed to a run here in this launch and still unconfirmed (`.sending`): its run settles them, so they aren't
-  /// taken for ones cut off by a quit. Not kept: after a relaunch, a claimed `sending` reply is in doubt.
+  /// Replies handed to a run here in this launch and still unconfirmed (`.sending`, or `.queued` for after its turn): its
+  /// run settles them, so they aren't taken for ones cut off by a quit. Not kept: after a relaunch, a claimed `sending` reply is in doubt.
   @ObservationIgnored private var withRunHere: Set<UUID> = []
   /// An answer typed on another Mac to a question one of this Mac's agents asks (`dew ask-human`, by `requestID`): given
   /// to it if the question is still open here (the first answer wins).
@@ -414,7 +414,8 @@ public final class LiveSyncService: LiveSyncTap {
     records.filter { key, fields in fields == nil || !isViewerRow(key) }
   }
 
-  /// Agents' threads' writes chosen for a push, checked again right before it's sent (a wait came between): a record of a thread taken back since, or of this Mac's thread whose source is private now, stays out
+  /// Agents' threads' writes chosen for a push, checked again right before it's sent (a wait came between): a record
+  /// of a thread taken back since, or of this Mac's thread that doesn't sync now, stays out
   /// (the retirement's tombstones replace it with the next change). Deletes always go.
   func agentWritesStillAllowed(_ changes: [LiveChange]) -> [LiveChange] {
     changes.filter { change in
@@ -425,7 +426,8 @@ public final class LiveSyncService: LiveSyncTap {
           ?? UUID(uuidString: change.id).flatMap { library.agentThreadEvent($0) }?.threadID
           ?? ledger?.state.base[key.string].flatMap { LiveSyncRecords.agentThreadID(of: key, fields: $0.fields) }
       guard let thread, library.retiredAgentThreads[thread] == nil, let kept = library.agentThread(thread) else { return false }
-      return kept.isRemote || (kept.sourceIsPrivate != true && !library.agentSourceIsPrivate(kept))
+      // This Mac's: its source still eligible in full, not only not private (a source deleted during the wait).
+      return kept.isRemote || library.agentThreadSyncs(kept)
     }
   }
 
@@ -510,6 +512,11 @@ public final class LiveSyncService: LiveSyncTap {
     guard isActive, let ledger else { return }
     let device = config.deviceID
     let here = config.deviceName
+    // A run's own until it settles them.
+    withRunHere = withRunHere.filter { id in
+      let delivery = library.agentThreadEvent(id)?.delivery
+      return delivery == .sending || delivery == .queued
+    }
     for event in library.remoteAgentEventsToDeliver(device: device) {
       guard isActive, self.ledger === ledger, account.ownsOpenData else { return }
       guard let claimed = library.agentThreadEvent(event.id), claimed.delivery == .sending,
@@ -540,7 +547,8 @@ public final class LiveSyncService: LiveSyncTap {
         let still: @MainActor () -> Bool = { [weak self] in self?.mayStillDeliver(id, ledger: ledger) ?? false }
         if let deliver = onRemoteOutsideReply {
           result = await deliver(thread, current, still)
-          if result.delivery == .sending { withRunHere.insert(id) }
+          // Sent or kept for after its turn: the run settles it, through `sending` again.
+          if result.delivery == .sending || result.delivery == .queued { withRunHere.insert(id) }
         } else {
           library.deliverRemoteReply(current)
           result = AgentDeliveryResult(library.agentThreadEvent(current.id)?.delivery ?? .pull, note: nil)
