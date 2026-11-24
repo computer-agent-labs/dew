@@ -475,21 +475,67 @@ final class HintHostingView: NSHostingView<AnyView> {
     tracking = area
   }
 
+  // The hosting view gets them too: SwiftUI's own hover (the card's buttons lighting up, their pointer) is driven
+  // through these, and a card that kept them to itself left "Later" and "Got it!" dead under the pointer. Whether the
+  // pointer is on the card is settled first: a button's hover that ends inside `super` as the pointer leaves the card
+  // then sets no pointer over the page.
   // Pointer action: none — a tip card knows the pointer is on it (it stays up while read)
-  override func mouseEntered(with event: NSEvent) { hover(at: event) }
+  override func mouseEntered(with event: NSEvent) {
+    hover(at: event)
+    super.mouseEntered(with: event)
+  }
   // Pointer action: none — the same
-  override func mouseMoved(with event: NSEvent) { hover(at: event) }
+  override func mouseMoved(with event: NSEvent) {
+    hover(at: event)
+    super.mouseMoved(with: event)
+  }
   // Pointer action: none — the same
-  override func mouseExited(with event: NSEvent) { setHovering(false) }
+  override func mouseExited(with event: NSEvent) {
+    setHovering(false)
+    super.mouseExited(with: event)
+  }
 
-  private func hover(at event: NSEvent) { setHovering(contains(convert(event.locationInWindow, from: nil))) }
+  private func hover(at event: NSEvent) {
+    let inside = contains(convert(event.locationInWindow, from: nil))
+    setHovering(inside)
+    // On the card, its own pointer each move: nothing under it sets one meanwhile (the page is shielded).
+    if inside { HintPointer.show() }
+  }
 
   private func setHovering(_ inside: Bool) {
     guard inside != hovering else { return }
     hovering = inside
+    // Off the card is off its buttons too, whatever their hover says yet (a removed button may never say it ended).
+    HintPointer.onCard = inside
+    if !inside { HintPointer.reset() }
     onHover?(inside)
   }
 
   /// The card went away under a still pointer: no exit comes.
   func endHover() { setHovering(false) }
+}
+
+/// The card's pointer: the hand on its buttons, the arrow elsewhere on it. The panel is never key, and AppKit keeps
+/// cursor rects for the key window only, so SwiftUI's pointer style (`dewButtonPointer`, every other Dew button's) never
+/// shows on a card: it sets its own, as the sidebar's "+" does over a popover (`SidebarCreateMenu`).
+@MainActor
+enum HintPointer {
+  /// A card's button is under the pointer (its hover: `HintButtonStyle`, `HintLinkStyle`).
+  private static var onButton = false
+  /// The pointer is on a card (`HintHostingView`). Only then is the pointer the card's to set: a button's hover can end
+  /// after the pointer has left the card, and the arrow then would cover the page's own pointer until its next move.
+  static var onCard = false
+
+  static func button(_ hovering: Bool) {
+    onButton = hovering
+    show()
+  }
+
+  static func show() {
+    guard onCard, !TestLaunch.isBackground else { return }
+    (onButton ? NSCursor.pointingHand : NSCursor.arrow).set()
+  }
+
+  /// The pointer went off the card: no button of it is under the pointer.
+  static func reset() { onButton = false }
 }

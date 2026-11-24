@@ -715,6 +715,102 @@ extension UISuites {
       }
     }
 
+    // The card owns the pointer. The bug this guards: the page under it got the pointer's moves through the card,
+    // its hover and its own pointer showing through the glass, and "Later" never lit up under the pointer. With the
+    // real pointer (HID moves, which the window server routes as a person's): the page under the card hears nothing
+    // while the pointer is on the card, what it lit at the card's edge goes out, the card's buttons light up with the
+    // hand, and the page has the pointer back once it leaves the card.
+    s.test("tips: the pointer on a card is the card's: the page under it gets no moves or hover, its buttons light up with the hand",
+           timeout: 90, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (_, hints) = try tips(ctx)
+      let ids = try await ctx.workspace(d, "Under a card", tree: [("u", [])], urls: [try ctx.fixture("/cursor/under-card.html")])
+      let tabID = try ctx.unwrap(ids["u"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      let browser = try await ctx.readyBrowser(d, w, tabID)
+      try await ctx.env.ensureForeground(w)
+      await ctx.sleep(0.5)
+
+      let source = CGEventSource(stateID: .hidSystemState)
+      /// The real pointer to `point` (the window's) in small steps, as a person's hand moves it.
+      @MainActor func hid(to point: NSPoint) async {
+        let target = w.convertPoint(toScreen: point), start = NSEvent.mouseLocation
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        let n = max(1, Int((hypot(target.x - start.x, target.y - start.y) / 6).rounded(.up)))
+        for i in 1...n {
+          let t = CGFloat(i) / CGFloat(n)
+          let p = CGPoint(x: start.x + (target.x - start.x) * t, y: top - (start.y + (target.y - start.y) * t))
+          CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+          try? await Task.sleep(nanoseconds: 8_000_000)
+        }
+        await ctx.sleep(0.35)
+      }
+      /// What the page has had of the pointer: its moves, and the cell it lights ("": none; "?": the page didn't answer).
+      @MainActor func page() async -> (moves: Int, hovered: String) {
+        let r = try? await ctx.js(browser, "({moves: window.__moves, hovered: window.__hovered()})")
+        return (r?["moves"].int ?? -1, r?["hovered"].string ?? "?")
+      }
+      @MainActor func pointerLook() -> String { UISuites.cursorName(NSCursor.currentSystem) }
+
+      HintChecks.buttonHover = [:]
+      bringFindPageCard(hints)
+      try await wait(ctx, hints, "the card is on screen") { hints.isCardOnScreen && cardPanel(w) != nil }
+      try await wait(ctx, hints, "and at rest") { HintPresenter.lastShown?.stage == .shown && cardPanel(w)?.alphaValue == 1 }
+      await ctx.sleep(0.5)
+      let panel = try ctx.unwrap(cardPanel(w), "the card's panel")
+      @MainActor func inWindow(_ r: NSRect) -> NSRect { w.convertFromScreen(panel.convertToScreen(r)) }
+      let room = HintPresenter.shownRoom
+      let whole = w.convertFromScreen(panel.frame)
+      let card = NSRect(x: whole.minX + room.left, y: whole.minY + room.bottom, width: whole.width - room.left - room.right,
+                        height: whole.height - room.top - room.bottom)
+      let later = inWindow(try ctx.unwrap(E2EViewFrames.frame("hint.card.later", in: panel), "Later on the card"))
+      let gotIt = inWindow(try ctx.unwrap(E2EViewFrames.frame("hint.card.gotIt", in: panel), "Got it! on the card"))
+      let pageRect = browser.view.convert(browser.view.bounds, to: nil)
+      // The page right under the card, clear of its tip and its clear room.
+      let below = NSPoint(x: card.midX, y: card.minY - 24)
+      ctx.expect(pageRect.contains(below), "the page lies under the card", "page \(pageRect), card \(card)")
+      ctx.log("card \(card), Later \(later), Got it! \(gotIt), page \(pageRect)")
+
+      // On the page by the card: the page has the pointer (its moves, a lit cell, its crosshair).
+      await hid(to: below)
+      let onPage = await page()
+      ctx.expect(!onPage.hovered.isEmpty, "the page lights the cell under the pointer", "hovered '\(onPage.hovered)'")
+      ctx.log("on the page: \(onPage), pointer \(pointerLook())")
+
+      // Onto the card, across its edge, then about on it: the page hears none of it.
+      await hid(to: NSPoint(x: card.midX, y: card.minY + card.height * 0.6))
+      let entered = await page()
+      await hid(to: NSPoint(x: card.minX + card.width * 0.3, y: card.minY + card.height * 0.7))
+      await hid(to: NSPoint(x: card.minX + card.width * 0.7, y: card.minY + card.height * 0.5))
+      let onCard = await page()
+      ctx.log("on the card: entered \(entered), after moving about \(onCard), pointer \(pointerLook())")
+      ctx.expectEqual(onCard.moves, entered.moves, "the page gets no moves while the pointer is on the card")
+      ctx.expectEqual(onCard.hovered, "", "nothing on the page stays lit under the card")
+      ctx.expectEqual(pointerLook(), "arrow", "the card's own pointer, not the page's crosshair")
+      _ = w.screen.map { ctx.captureScreen($0, "tips-card-pointer-on-card") }
+
+      // "Later" and "Got it!" light up under the pointer, with the hand.
+      await hid(to: NSPoint(x: later.midX, y: later.midY))
+      ctx.expectEqual(HintChecks.buttonHover["quiet"], true, "Later lights up under the pointer")
+      ctx.expectEqual(pointerLook(), "hand", "with the hand over Later")
+      let onLater = await page()
+      ctx.expectEqual(onLater.moves, entered.moves, "and the page still hears nothing")
+      _ = w.screen.map { ctx.captureScreen($0, "tips-card-later-hover") }
+      await hid(to: NSPoint(x: gotIt.midX, y: gotIt.midY))
+      ctx.expectEqual(HintChecks.buttonHover["quiet"], false, "Later goes out once the pointer leaves it")
+      ctx.expectEqual(HintChecks.buttonHover["main"], true, "Got it! lights up under the pointer")
+      ctx.expectEqual(pointerLook(), "hand", "with the hand over Got it!")
+
+      // Back on the page: it has the pointer again.
+      await hid(to: below)
+      await hid(to: NSPoint(x: below.x + 30, y: below.y - 10))
+      let back = await page()
+      ctx.log("back on the page: \(back), pointer \(pointerLook())")
+      ctx.expect(back.moves > onCard.moves, "the page gets the pointer's moves once it's off the card", "\(back.moves) after \(onCard.moves)")
+      ctx.expect(!back.hovered.isEmpty, "and lights the cell under it again", "hovered '\(back.hovered)'")
+      ctx.expect(hints.card != nil, "the card is still up (hover answers nothing)")
+    }
+
     // A card left alone goes after 12 s, unread; the pointer on it holds that, and the 12 s start again when the
     // pointer leaves. (Tips' clock is moved: nothing waits 12 s.)
     s.test("tips: a card left unread goes after 12 s, not while the pointer is on it", requires: [.shellDriver]) { ctx in

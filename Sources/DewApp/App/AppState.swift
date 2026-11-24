@@ -142,6 +142,9 @@ final class AppState {
   @ObservationIgnored private(set) var isClosed = false
   /// The window (set by `MainWindowController`).
   @ObservationIgnored weak var window: NSWindow?
+  /// The pointer is on this window's Tips card (`HintPresenter`): the card covers the page under it, which gets no
+  /// moves meanwhile (`updateMouseShield`).
+  @ObservationIgnored var pointerOnHintCard = false
   /// This window's layer for Find the Raccoon's raccoons out at the sidebar (`RaccoonLayerView`).
   @ObservationIgnored weak var raccoonLayer: RaccoonLayerView?
   /// Find the Raccoon is on screen in this window: the window is in the Dark theme while it is, whatever the theme

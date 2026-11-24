@@ -779,8 +779,12 @@ private struct HintButtonBody: View {
       .scaleEffect(configuration.isPressed ? 0.97 : 1)
       .animation(.easeOut(duration: Motion.duration(0.12)), value: configuration.isPressed)
       .animation(.easeOut(duration: Motion.duration(0.12)), value: hovering)
-      // Pointer action: none — a tip card's button lights under the pointer
-      .onHover { hovering = $0 }
+      // Pointer action: none — a tip card's button lights under the pointer, with the hand (`HintPointer`)
+      .onHover {
+        hovering = $0
+        HintPointer.button($0)
+      }
+      .onChange(of: hovering) { _, now in if HintChecks.enabled { HintChecks.buttonHover["main"] = now } }
   }
 }
 
@@ -815,8 +819,12 @@ private struct HintLinkBody: View {
       .padding(.horizontal, -8)
       .contentShape(Rectangle())
       .animation(.easeOut(duration: Motion.duration(0.12)), value: hovering)
-      // Pointer action: none — a tip card's button lights under the pointer
-      .onHover { hovering = $0 }
+      // Pointer action: none — a tip card's button lights under the pointer, with the hand (`HintPointer`)
+      .onHover {
+        hovering = $0
+        HintPointer.button($0)
+      }
+      .onChange(of: hovering) { _, now in if HintChecks.enabled { HintChecks.buttonHover["quiet"] = now } }
   }
 }
 
