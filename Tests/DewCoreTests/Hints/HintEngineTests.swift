@@ -11,7 +11,8 @@ final class HintEngineTests: XCTestCase {
     var now = Date(timeIntervalSince1970: 1_800_000_000)
     var context = HintContext(stats: [.pagesInWorkspace: 30, .unlockedPagesInWorkspace: 30, .clearablePagesInWorkspace: 30,
                                       .workspaces: 1, .windowWidth: 1400],
-                              flags: [.dewAgentOn, .regularWorkspace, .globalSearchReady, .splitClosed],
+                              flags: [.dewAgentOn, .regularWorkspace, .globalSearchReady, .splitClosed,
+                                      .sidebarFooterFree, .previewsOn, .agentQuestionWaiting],
                               visibleAnchors: Set(HintAnchorID.allCases))
     var log: [HintEffect] = []
 
@@ -1361,5 +1362,34 @@ final class HintEngineTests: XCTestCase {
     rig.context.visibleAnchors = [.allWorkspacesButton]
     rig.send(.contextChanged, after: 1)
     XCTAssertEqual(rig.wake()?.hint, .overview, "once the anchor comes into view, the safety net presents")
+  }
+
+  func testCompactTipWaitsWhenSidebarFooterUnavailable() {
+    var rig = Rig()
+    rig.send(.setupFinished(cohort: .fresh, tour: false))
+    rig.use(31 * 60)
+    rig.context.flags.remove(.sidebarFooterFree)
+    rig.send(.signal(.pageSavedToShelves), after: 1)
+    XCTAssertTrue(rig.engine.openChances.contains(.shelves), "chance stays open while sidebar footer is hidden")
+    XCTAssertNil(rig.wake(after: 3), "does not present while footer is unavailable")
+    XCTAssertTrue(rig.engine.openChances.contains(.shelves), "chance is not dropped")
+    rig.context.flags.insert(.sidebarFooterFree)
+    rig.send(.contextChanged, after: 1)
+    XCTAssertEqual(rig.wake(after: 2)?.hint, .shelves, "presents once sidebar footer becomes free")
+  }
+
+  func testReplyFromAnywhereRechecksLiveAgentQuestion() {
+    var rig = Rig()
+    rig.send(.setupFinished(cohort: .fresh, tour: false))
+    rig.use(31 * 60)
+    rig.send(.signal(.agentWaiting), after: 1)
+    XCTAssertTrue(rig.engine.openChances.contains(.agentsReplyAnywhere))
+    // Question answered or timed out before settle delay fires: strip must not show.
+    rig.context.flags.remove(.agentQuestionWaiting)
+    XCTAssertNil(rig.wake(after: 3), "does not show after waiting question cleared")
+    // When a question is still waiting, it presents normally.
+    rig.context.flags.insert(.agentQuestionWaiting)
+    rig.send(.contextChanged, after: 1)
+    XCTAssertEqual(rig.wake(after: 2)?.hint, .agentsReplyAnywhere, "presents while question is still waiting")
   }
 }

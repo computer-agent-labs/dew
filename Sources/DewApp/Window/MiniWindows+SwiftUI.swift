@@ -16,6 +16,7 @@ struct MiniWindowRootView: View {
   var setFullScreen: (Bool) -> Void = { _ in }
   /// A question came up over the page (true) or the last one went away.
   var questionDidChange: (Bool) -> Void = { _ in }
+  @State private var searchTipHovered = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
@@ -196,12 +197,19 @@ struct MiniWindowRootView: View {
           SidebarTipCardView(model: tip, gotIt: {
             window.offersSearchTip = false
             app.hints?.retireContextualTip(.lazyAnywhere, mastered: false)
-          })
+          }, onHover: { searchTipHovered = $0 })
             .frame(width: 264)
             .shadow(color: Color.black.opacity(0.22), radius: 14, y: 6)
             .padding(14)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             .transition(.opacity)
+            // Auto-fade untouched after 6 s (matching sidebar footer strips), pausing while hovered or under VoiceOver.
+            .task(id: searchTipHovered) {
+              guard !searchTipHovered, !NSWorkspace.shared.isVoiceOverEnabled else { return }
+              try? await Task.sleep(for: .seconds(6))
+              guard !Task.isCancelled, !searchTipHovered, !NSWorkspace.shared.isVoiceOverEnabled else { return }
+              window.offersSearchTip = false
+            }
         }
       }
       // Mission Control is open: the whole window lightly blurred under the overlay's card.

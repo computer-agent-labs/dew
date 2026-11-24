@@ -635,6 +635,7 @@ public struct HintEngine: Sendable {
     let record = storedRecord(definition.id, chance.command)
     guard record.retired == nil, (record.notBefore ?? .distantPast) <= now, tourAllows(definition) else { return false }
     if context.reduceHints, !definition.showsWhenReduced { return false }
+    if definition.style == .compact, !context.flags.contains(.sidebarFooterFree) { return false }
     if let anchor = definition.anchor, !context.visibleAnchors.contains(anchor) { return false }
     let liveCondition = chance.fromNet ? definition.netNeeds : definition.trigger
     if !stateHolds(liveCondition, context: context) { return false }

@@ -10,6 +10,11 @@ import Observation
 @Observable
 final class MiniWindowRegistry {
   private var controllers: [UUID: MiniWindowController] = [:]
+  /// Count of external-link mini-windows opened in this session, independent of whether Dew was active when the
+  /// first link arrived (so a suppressed intro tip does not also block the Search from any app strip).
+  @ObservationIgnored private var externalOpensCount = 0
+  /// Show the Search from any app strip at most once per session across external mini-windows.
+  @ObservationIgnored private var offeredSearchTipThisSession = false
   static let sizeKey = "popoutInitialFrameSize"
   var isShowingTeachingTip: Bool {
     controllers.values.contains { $0.isShowingIntroTip || $0.isShowingSearchTip }
@@ -103,17 +108,25 @@ final class MiniWindowRegistry {
     for modal in app.modals.take(for: tab.id) { controller.modals.present(modal, for: tab.id) }
     // Its pop-up left unseen when its mini-window closed with the close light comes back with it.
     if let popup = app.effects.unseenPopup(of: tab) { controller.modals.present(.popup(popup, sourceTabID: tab.id), for: tab.id) }
-    // The first link from another app shows `MiniWindowExternalTip` (once: `Tips`).
+    // The first link from another app shows `MiniWindowExternalTip` (once: `Tips`). Track external opens separately so
+    // an intro suppressed while Dew was inactive does not also block the Search from any app strip on subsequent links.
+    if external { externalOpensCount += 1 }
+    let mayOfferSearchTip = external && !offeredSearchTipThisSession
+      && !controllers.values.contains(where: { $0.state.offersSearchTip })
+      && app.hints?.miniWindowSearchTip() != nil
     if external, app.tips.shouldShow(.miniWindowLinks) {
       if app.hints?.mayShowOtherTeaching() ?? true {
         app.tips.markSeen(.miniWindowLinks)
         controller.state.showsTip = true
         app.hints?.otherTeachingShown()
+      } else if externalOpensCount >= 2, mayOfferSearchTip {
+        offeredSearchTipThisSession = true
+        controller.state.offersSearchTip = true
       }
-    } else if external, !controllers.values.contains(where: { $0.state.offersSearchTip }),
-              app.hints?.miniWindowSearchTip() != nil {
-      // Keep one pending Search from any app offer across open mini-windows; if an intro tip is still visibly showing
+    } else if mayOfferSearchTip, externalOpensCount >= 2 || !app.tips.shouldShow(.miniWindowLinks) {
+      // Keep one pending Search from any app offer once per session; if an intro tip is still visibly showing
       // elsewhere, rendering defers until that intro tip clears.
+      offeredSearchTipThisSession = true
       controller.state.offersSearchTip = true
     }
     controller.showWindow(nil)

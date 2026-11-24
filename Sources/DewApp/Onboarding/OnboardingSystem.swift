@@ -196,13 +196,37 @@ final class OnboardingSystem {
       agentConnectErrors = []
       return true
     }
+    let shellAgents = Array(chosen.filter(\.hasShell))
+    let mcpAgents = Array(chosen.filter { !$0.hasShell })
+    var plans: [(plan: DewConnect.Plan, isShell: Bool)] = []
+    if !shellAgents.isEmpty {
+      plans.append((DewConnect.plan(.init(agents: shellAgents, parts: [.command, .skill]), dew: dew, on: machine), true))
+    }
+    if !mcpAgents.isEmpty {
+      plans.append((DewConnect.plan(.init(agents: mcpAgents, parts: [.command, .mcp]), dew: dew, on: machine), false))
+    }
+    // Check conflicts and shell PATH problems before writing anything, so a blocked or conflicting agent never leaves
+    // partial connections or CLI control enabled if the user clicks Not now.
+    var preflightErrors: [String] = []
+    for entry in plans {
+      for step in entry.plan.steps where step.action == .blocked || step.action == .leftAlone {
+        let who = step.agents.isEmpty ? "Dew CLI" : step.agents.map(\.displayName).joined(separator: ", ")
+        let fallback = step.action == .leftAlone ? "existing config left alone" : "could not update config"
+        preflightErrors.append("\(who): \(step.reason ?? fallback)")
+      }
+      if entry.isShell, !entry.plan.notes.isEmpty {
+        preflightErrors.append(contentsOf: entry.plan.notes)
+      }
+    }
+    if !preflightErrors.isEmpty {
+      agentConnectErrors = preflightErrors
+      return false
+    }
     var commandOK = true
     var agentConnected = false
     var failures: [String] = []
-    func run(_ agents: [DewConnect.Agent], parts: Set<DewConnect.Step.Kind>) {
-      guard !agents.isEmpty else { return }
-      let plan = DewConnect.plan(.init(agents: agents, parts: parts), dew: dew, on: machine)
-      let result = DewConnect.apply(plan, dew: dew, on: machine)
+    for entry in plans {
+      let result = DewConnect.apply(entry.plan, dew: dew, on: machine)
       for step in result.steps {
         switch step.action {
         case .blocked, .failed, .leftAlone:
@@ -219,14 +243,15 @@ final class OnboardingSystem {
         }
       }
     }
-    run(Array(chosen.filter(\.hasShell)), parts: [.command, .skill])
-    run(Array(chosen.filter { !$0.hasShell }), parts: [.command, .mcp])
-    if commandOK && agentConnected {
-      env.context.setBoolPreference(.allowCommandLineControl, true)
-    }
     if !failures.isEmpty {
+      if commandOK && agentConnected {
+        failures.append("Some selected agents connected, but CLI control stays off until all errors are resolved or skipped.")
+      }
       agentConnectErrors = failures
       return false
+    }
+    if commandOK && agentConnected {
+      env.context.setBoolPreference(.allowCommandLineControl, true)
     }
     agentConnectErrors = []
     return true

@@ -1571,7 +1571,7 @@ public final class BrowserActions {
     if switched, userInitiated {
       if workspace.isQuick { hints.signal(.quickOpened) }
       if workspace.isAgents { hints.signal(.agentsHubOpened) }
-      if !workspace.isPrivate { hints.signal(.workspaceSwitched) }
+      hints.signal(.workspaceSwitched)
     }
     if workspace.primaryTab == nil && workspace.secondaryTab == nil, let first = workspace.primaryTabs.first {
       setPrimary(first, in: workspace)

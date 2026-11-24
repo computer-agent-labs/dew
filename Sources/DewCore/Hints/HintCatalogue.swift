@@ -294,10 +294,10 @@ public enum HintCatalogue {
       mastery: [.workspaceArchived],
       copy: HintCopy(icon: "archivebox", title: "Archive finished spaces",
                      body: "Tuck finished projects away without losing their pages. Right-click a workspace to archive it.")),
-    // Hold Command over links for Link Previews when Dew Agent is on (zero wands/stars).
+    // Hold Command over links for Link Previews when previews are enabled (zero wands/stars).
     HintDefinition(
       id: .magicPreviews, priority: 2, style: .compact, on: [.linkOpenedPage],
-      trigger: .all([.count(.linkOpenedPage, atLeast: 5, within: .session), .flag(.askDewOn)]),
+      trigger: .all([.count(.linkOpenedPage, atLeast: 5, within: .session), .flag(.previewsOn)]),
       mastery: [.magicPreviewUsed],
       copy: HintCopy(icon: "doc.text.magnifyingglass", title: "Link Previews",
                      body: "Hold {keys} over any link to preview a quick summary before opening it.",
@@ -357,7 +357,7 @@ public enum HintCatalogue {
     // Inside Agents hub D: Reply to waiting agents from Lazy Search anywhere.
     HintDefinition(
       id: .agentsReplyAnywhere, priority: 4, style: .compact, on: [.agentWaiting],
-      trigger: .all([.count(.agentWaiting, atLeast: 1, within: .session), .flag(.regularWorkspace)]),
+      trigger: .all([.count(.agentWaiting, atLeast: 1, within: .session), .flag(.regularWorkspace), .flag(.agentQuestionWaiting)]),
       mastery: [.agentRepliedFromSearch],
       copy: HintCopy(icon: "text.bubble", title: "Reply from anywhere",
                      body: "Open Lazy Search, type agents, then hit {keys} to jump straight to any waiting thread.",

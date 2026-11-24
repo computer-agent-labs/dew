@@ -116,15 +116,6 @@ final class HintSystem {
   @ObservationIgnored private var lastActivity: Date?
   @ObservationIgnored private var menuTracking = false
 
-  // The pages the person keeps coming back to (in memory, this session only: nothing about a page is written down).
-  @ObservationIgnored private var picks: [UUID: Int] = [:]
-  @ObservationIgnored private var picksSession: Date?
-  @ObservationIgnored private var keptOffered: Set<UUID> = []
-  /// The page the Lock hint is about: it shows only while that page is the one in front.
-  @ObservationIgnored private var lockTarget: UUID?
-  /// The page the Lock card that is up is about. Its own: `lockTarget` moves on to the next page the person keeps
-  /// coming back to, which may be the very page that comes to the front under the card.
-  @ObservationIgnored private var lockCardPage: UUID?
   /// The qualifying page and workspace a shown Folder card points at.
   @ObservationIgnored private var folderCardPage: UUID?
   @ObservationIgnored private var folderCardWorkspace: UUID?
@@ -239,7 +230,6 @@ final class HintSystem {
     reporter.onLazySearchPick = { [weak self] id in self?.lazySearchPicked(id) }
     reporter.onPageDone = { [weak self] id in self?.practicePageDone(id) }
     reporter.onSideOpened = { [weak self] id in self?.sideOpened(id) }
-    reporter.onPageSwitch = { [weak self] id, _ in self?.pagePicked(id) }
     // A `dew` command's own task, and the keys and clicks it posts (and what those set off right after): not the person.
     reporter.isAutomatedElsewhere = { [weak self] in
       DewCommands.caller != nil || AppActivation.dewCommandsRunning > 0
@@ -681,9 +671,14 @@ final class HintSystem {
     if !app.splitScreenShowsSideTab { context.flags.insert(.splitClosed) }
     // Dew Agent can be asked (Settings › AI), and answers someone signed in.
     if askDewOn { context.flags.insert(.askDewOn) }
+    if services.backend?.ai.isOn(.previews) == true { context.flags.insert(.previewsOn) }
     if services.backend?.account.isSignedIn == true { context.flags.insert(.signedIn) }
     if app.nowPlaying.card != nil { context.flags.insert(.mediaCardVisible) }
-    if askDewOn || !services.library.agentThreads.isEmpty || !AgentPresence.shared.marks.isEmpty {
+    if !(NSApp.keyWindow is MiniWindow), app.layout.showLeftPanel, app.crashNote == nil, app.readyUpdateVersion == nil {
+      context.flags.insert(.sidebarFooterFree)
+    }
+    if AppExtras.hints?.agentQuestionWaiting == true { context.flags.insert(.agentQuestionWaiting) }
+    if services.preferences.allowCommandLineControl || !services.library.agentThreads.isEmpty || AppExtras.hints?.agentMarksShown == true {
       context.flags.insert(.hasConnectedAgent)
     }
     // The workspaces the person made or was given: not incognito ones or Dew's own (Quick, Shared with me, the Playground).
@@ -858,18 +853,14 @@ final class HintSystem {
     services?.windows.open.first { $0.window?.windowNumber == number }?.currentWorkspace?.primaryTab
   }
 
-  /// The Lock and Folder cards point at a specific row ("this page"): if the page or workspace moved on, withdraw as
+  /// The Folder card points at a specific row ("this page"): if the page or workspace moved on, withdraw as
   /// nobody's choice rather than pointing at the wrong page.
   private func checkLockCard() {
-    guard let card, !card.mastered else { return }
-    if card.hint == .lock, pageInFront(ofWindow: card.windowNumber)?.id != lockCardPage {
-      cardEnded(token: card.token, .withdrawn, visibleFor: 0)
-    } else if card.hint == .folder {
-      let ws = services?.windows.open.first { $0.window?.windowNumber == card.windowNumber }?.currentWorkspace
-      let stillValid = ws?.id == folderCardWorkspace
-        && ws?.tabs.contains(where: { $0.id == folderCardPage && !$0.locked && $0.folderID == nil }) == true
-      if !stillValid { cardEnded(token: card.token, .withdrawn, visibleFor: 0) }
-    }
+    guard let card, !card.mastered, card.hint == .folder else { return }
+    let ws = services?.windows.open.first { $0.window?.windowNumber == card.windowNumber }?.currentWorkspace
+    let stillValid = ws?.id == folderCardWorkspace
+      && ws?.tabs.contains(where: { $0.id == folderCardPage && !$0.locked && $0.folderID == nil }) == true
+    if !stillValid { cardEnded(token: card.token, .withdrawn, visibleFor: 0) }
   }
 
   // MARK: Effects out
@@ -993,19 +984,6 @@ final class HintSystem {
     guard let wording = words(definition.copy, command: effectiveCommand) else {
       return send(.notPresented(token: token))
     }
-    // The Lock hint is about the page in front (never in Quick or built-ins): one that can be locked.
-    if presentation.hint == .lock {
-      guard let ws = app.currentWorkspace, !ws.isPrivate, !ws.isBuiltIn,
-            let page = ws.primaryTab, !page.locked, !page.isApplet else {
-        return send(.notPresented(token: token))
-      }
-      if let target = lockTarget, target != page.id {
-        // Revisit triggered for a different page that is no longer in front: don't point at the wrong page.
-        lockTarget = nil
-        return send(.notPresented(token: token))
-      }
-      lockTarget = page.id
-    }
     // The Folder hint must point at an actual qualifying loose page in a regular workspace.
     if presentation.hint == .folder {
       setRowTargets(for: app, window)
@@ -1031,7 +1009,6 @@ final class HintSystem {
       disarm(.cardFade)
       cardShownAt = nil
       cardHovered = false
-      if presentation.hint == .lock { lockCardPage = lockTarget; lockTarget = nil }
       card = model
       // No card UI answering (it isn't there, or its window went): as if it couldn't be placed.
       arm(.cardAnswer, after: 3)
@@ -1268,7 +1245,7 @@ final class HintSystem {
   /// Site Search or Ask Hindsight card shown right beside the matching Lazy Search row.
   func lazySearchSideTip(for model: LazySearchModel) -> HintCardModel? {
     _ = contextualRevision
-    guard isEnabled, !stopped, services?.preferences.enableNudges == true, !isTourRunning else { return nil }
+    guard isEnabled, !stopped, services?.preferences.enableNudges == true, services?.preferences.reduceHints == false, !isTourRunning else { return nil }
     if model.siteSearchTip != nil, !engine.isRetired(.siteSearch) {
       return contextualModel(.siteSearch)
     }
@@ -1278,10 +1255,10 @@ final class HintSystem {
     return nil
   }
 
-  /// Search from any app (⌥⌘N) strip shown once on a 2nd+ external Mini Window.
+  /// Search from any app (⌥⌘N) strip shown once per session on a 2nd+ external Mini Window.
   func miniWindowSearchTip() -> HintCardModel? {
     _ = contextualRevision
-    guard isEnabled, !stopped, services?.preferences.enableNudges == true, !isTourRunning,
+    guard isEnabled, !stopped, services?.preferences.enableNudges == true, services?.preferences.reduceHints == false, !isTourRunning,
           env?.shortcuts.searchFromAnyAppShortcut != nil, !engine.isRetired(.lazyAnywhere) else { return nil }
     return contextualModel(.lazyAnywhere)
   }
@@ -1321,24 +1298,6 @@ final class HintSystem {
     guard NSWorkspace.shared.isVoiceOverEnabled, let window = keyApp?.window else { return }
     NSAccessibility.post(element: window, notification: .announcementRequested,
                          userInfo: [.announcement: "\(title). \(body)", .priority: NSAccessibilityPriorityLevel.medium.rawValue])
-  }
-
-  // MARK: Counting pages the person keeps coming back to
-
-  /// A page the person picked (a sidebar click, a key, Lazy Search). One that has been around for over a day, isn't
-  /// locked and was picked four times this session is one they keep: a chance for the Lock hint.
-  private func pagePicked(_ id: UUID) {
-    if picksSession != engine.ledger.sessionStartedAt {
-      picksSession = engine.ledger.sessionStartedAt
-      picks = [:]
-      keptOffered = []
-    }
-    picks[id, default: 0] += 1
-    guard picks[id, default: 0] >= 4, !keptOffered.contains(id), let tab = services?.library.tab(withID: id), !tab.locked, !tab.isApplet,
-          let ws = tab.workspace, !ws.isPrivate, !ws.isBuiltIn, now.timeIntervalSince(tab.createdAt) > 86_400 else { return }
-    keptOffered.insert(id)
-    lockTarget = id
-    send(.signal(.keptPageRevisited))
   }
 
   // MARK: Settings and commands
@@ -2357,10 +2316,8 @@ final class HintSystem {
     // (Without the crucial hints' safety nets: a test that uses Dew for half an hour is offered nothing by itself.)
     engine.pacing.safetyNets = false
     tokenEpoch = Self.newTokenEpoch()
-    picks = [:]
-    keptOffered = []
-    lockTarget = nil
-    lockCardPage = nil
+    folderCardPage = nil
+    folderCardWorkspace = nil
     lastKeyDown = nil
     lastActivity = nil
     statOverrides = [:]
@@ -2391,14 +2348,11 @@ final class HintSystem {
       cardShownAt = nil
       cardHovered = false
     }
-    lockCardPage = nil
     folderCardPage = nil
     folderCardWorkspace = nil
     if let model {
       setRowTargets(inWindow: model.windowNumber)
-      if model.hint == .lock {
-        lockCardPage = HintAnchors.targets[model.windowNumber]?[.activePageRow]
-      } else if model.hint == .folder {
+      if model.hint == .folder {
         folderCardPage = HintAnchors.targets[model.windowNumber]?[.folderTarget]
         folderCardWorkspace = services?.windows.open.first { $0.window?.windowNumber == model.windowNumber }?.currentWorkspace?.id
       }

@@ -203,7 +203,7 @@ private struct LazySearchSideTipModifier: ViewModifier {
               hints.retireContextualTip(sideModel.hint, mastered: false)
             }
             .e2eFrame("lazySearch.sideTip")
-            .offset(y: -92)
+            .offset(y: max(-92, -barTopOffset + 8))
           }
         }
       }

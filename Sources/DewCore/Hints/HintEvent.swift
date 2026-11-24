@@ -194,6 +194,12 @@ public enum HintFlag: String, Codable, Sendable {
   case hasConnectedAgent
   /// The sidebar Now Playing card is currently shown in this window.
   case mediaCardVisible
+  /// The key main window's sidebar footer is open and free of higher-priority cards (update / crash note).
+  case sidebarFooterFree
+  /// Link Previews (hold Command over a link) is enabled in Settings › AI.
+  case previewsOn
+  /// At least one agent question is currently waiting for a reply in Lazy Search.
+  case agentQuestionWaiting
 }
 
 /// A control a hint points at. The app reports which are on screen (`HintContext.visibleAnchors`): a hint never
