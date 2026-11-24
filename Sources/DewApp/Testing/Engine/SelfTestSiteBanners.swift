@@ -95,22 +95,40 @@ extension SelfTestRunner {
     }
     center.removeDeliveredNotifications(withIdentifiers: [own])
 
-    // `SELFTEST_NOTIFICATION_REAL_CLICK=1` (a foreground run with something clicking Notification Center's banner while
-    // another app is in front): a real click on a site's banner brings Dew forward, whether or not the page's click
-    // handler calls window.focus().
+    // `SELFTEST_NOTIFICATION_REAL_CLICK=1` (a foreground run, Notification Center running): a real click on a site's
+    // banner brings Dew forward, whether or not the page's click handler calls window.focus(). Finder comes forward
+    // first and Dew must be in the background before the banner is posted; the run then clicks the banner itself,
+    // through Notification Center's accessibility tree (`pressNotificationBanner`: AXPress on the banner, as a person's
+    // click; needs Accessibility for this Dew, which the Mac hosts grant the dev id), and macOS hands the click to Dew.
     if ProcessInfo.processInfo.environment["SELFTEST_NOTIFICATION_REAL_CLICK"] == "1" {
       for focus in [false, true] {
+        let checkName = "notifications-real-click-activates-dew-\(focus ? "with" : "without")-focus"
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate()
+        let inBackground = await waitUntil(5) { !NSApp.isActive }
+        guard inBackground else {
+          envBlocked(checkName, "Dew stayed in front after Finder was brought forward: nothing to show")
+          continue
+        }
+        guard AXIsProcessTrusted() else {
+          envBlocked(checkName, "this Dew has no Accessibility permission: it can't click the banner")
+          continue
+        }
         let name = "Dew self-test click \(focus ? "focus" : "nofocus") \(UUID().uuidString.prefix(4))"
         _ = await eval(page.handle, "notify('\(name)', false, \(focus))")
-        var clicked = false
-        for _ in 0..<120 where !clicked {
+        var pressed = false, activeBefore = true
+        for _ in 0..<40 where !pressed {
           try? await Task.sleep(nanoseconds: 250_000_000)
-          clicked = (await eval(page.handle, "note('\(name)')") ?? "").split(separator: ",").dropFirst().first == "1"
+          activeBefore = NSApp.isActive
+          pressed = Self.pressNotificationBanner(containing: name)
+        }
+        let clicked = await waitUntilAsync(8) {
+          (await self.eval(page.handle, "note('\(name)')") ?? "").split(separator: ",").dropFirst().first == "1"
         }
         let active = await waitUntil(3) { NSApp.isActive }
         let stays = await Self.delivered(titled: name) != nil
-        check("notifications-real-click-activates-dew-\(focus ? "with" : "without")-focus", clicked && active,
-              "clicked=\(clicked) Dew active after=\(active) banner still in Notification Center=\(stays)")
+        check(checkName, pressed && !activeBefore && clicked && active,
+              "banner pressed=\(pressed) Dew active before=\(activeBefore) page clicked=\(clicked) Dew active after=\(active) "
+                + "banner still in Notification Center=\(stays)")
         _ = await eval(page.handle, "closeNote('\(name)')")
       }
     }
@@ -135,6 +153,29 @@ extension SelfTestRunner {
     return (UNNotificationResponse.self as AnyObject)
       .perform(make, with: notification, with: UNNotificationDefaultActionIdentifier)?
       .takeUnretainedValue() as? UNNotificationResponse
+  }
+
+  /// Presses (AXPress, a click) the banner or Notification Center entry whose accessibility label contains `text`, in
+  /// Notification Center's own accessibility tree. False when there's none yet, or this process isn't trusted.
+  static func pressNotificationBanner(containing text: String) -> Bool {
+    guard let center = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first
+    else { return false }
+    func attribute(_ element: AXUIElement, _ name: String) -> AnyObject? {
+      var value: AnyObject?
+      AXUIElementCopyAttributeValue(element, name as CFString, &value)
+      return value
+    }
+    func find(_ element: AXUIElement, depth: Int) -> AXUIElement? {
+      let label = [kAXTitleAttribute, kAXDescriptionAttribute].compactMap { attribute(element, $0) as? String }.joined(separator: " ")
+      if (attribute(element, kAXRoleAttribute) as? String) == kAXGroupRole, label.contains(text) { return element }
+      guard depth < 14 else { return nil }
+      for child in (attribute(element, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
+        if let found = find(child, depth: depth + 1) { return found }
+      }
+      return nil
+    }
+    guard let banner = find(AXUIElementCreateApplication(center.processIdentifier), depth: 0) else { return false }
+    return AXUIElementPerformAction(banner, kAXPressAction as CFString) == .success
   }
 
   /// Polls an async condition every 50 ms until it holds or `timeout` passes.
