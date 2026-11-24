@@ -9,7 +9,7 @@ import DewCore
 /// its angle or radial in its ellipse, the last colour carrying on past the end. Drawn by RenderBox as today's `Canvas`
 /// fill is (`TwinSwiftUIGradient`), so its bytes, dither included, are today's; Core Graphics only where RenderBox can't
 /// be reached. While it shows, the palette takes its
-/// colours from it (`showsWallpaper`, `apply(wallpaper:)`); it's looked at again every minute, so one left on screen past
+/// colours from it (`apply(wallpaper:)`, and `showsWallpaper` while any backdrop is counted shown); it's looked at again every minute, so one left on screen past
 /// midnight moves on to the next day's. An incognito new page is `TwinIncognitoNewPage`'s.
 ///
 /// Frosted (`NewPageFrost`, main b09137479: a Dew Agent chat's tab, where the picture's dots fought the words over it): the
@@ -154,6 +154,9 @@ final class TwinNewPage: NSView {
   private func appeared() {
     look = NewPageLook.look(app.palette)
     Self.writePalette(app)
+    // Counted (`Palette.backdropAppeared`, main 5cf3d3a35): two backdrops can show at once (a Dew Agent chat's tab and the
+    // one replacing it, a page beside another), and one going away mustn't turn the wallpaper off under the other.
+    app.palette.backdropAppeared()
     timer?.invalidate()
     timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.refresh() }
@@ -164,7 +167,8 @@ final class TwinNewPage: NSView {
   private func disappeared() {
     timer?.invalidate()
     timer = nil
-    app.palette.showsWallpaper = false
+    // `NewPageBackgroundView.onDisappear`'s `backdropDisappeared`: off only when no other backdrop still shows.
+    app.palette.backdropDisappeared()
   }
 
   private func refresh() {

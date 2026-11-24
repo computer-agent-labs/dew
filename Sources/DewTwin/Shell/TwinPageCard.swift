@@ -846,10 +846,14 @@ final class TwinPageCard: NSView {
     // Dew Agent chat's tab, and a setup's live chat over the hub's page.
     newPage?.frosted = page.dewPage == .agentThread || page.hubLiveChat != nil
     // The palette written ahead for a New Page (`updatePage`) that didn't come after all (another page took its place
-    // before the root's layout): `showsWallpaper` goes back off, as the New Page's leaving would have put it.
+    // before the root's layout): `showsWallpaper` goes back to what the counted backdrops say (off unless another shows),
+    // as the New Page's leaving would have put it; the count itself stays as it was.
     if paletteAhead {
       paletteAhead = false
-      if newPage == nil { app.palette.showsWallpaper = false }
+      if newPage == nil {
+        app.palette.backdropAppeared()
+        app.palette.backdropDisappeared()
+      }
     }
   }
 
