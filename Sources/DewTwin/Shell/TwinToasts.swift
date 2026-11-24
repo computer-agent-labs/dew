@@ -839,7 +839,8 @@ final class TwinToasts: NSView {
       text.isSelectable = false
       for view in [title, text, struck, keysLabel, dismiss, primary, secondary, keysFrame] as [NSView] { content.addSubview(view) }
       for l in [progressTrack, progressBar] { l.cornerRadius = 1.5; l.zPosition = 1; content.layer?.addSublayer(l) }
-      dismiss.action = { [weak self] in if let id = self?.toast?.id { self?.app.toasts.dismiss(id: id) } }
+      // (A tip's toast hears the ✕ as Got it: `dismissByPerson`.)
+      dismiss.action = { [weak self] in if let id = self?.toast?.id { self?.app.toasts.dismissByPerson(id: id) } }
       primary.action = { [weak self] in if let id = self?.toast?.id { self?.app.toasts.performAction(id: id) } }
       secondary.action = { [weak self] in if let id = self?.toast?.id { self?.app.toasts.performSecondaryAction(id: id) } }
       // ToastStackView's action pills: their ids and E2E frames (UIToastUndoTests, the Workspaces sheet's Undo).
@@ -982,8 +983,20 @@ final class TwinToasts: NSView {
       keysLabel.stringValue = toast.keysLabel ?? ""
       keysLabel.font = .systemFont(ofSize: 13)
       keysLabel.textColor = .secondaryLabelColor
-      // `ContentKeyCapRow`: in macOS's order (⌥⌘←).
-      capsDrawn = toast.keys.isEmpty ? [] : TwinKeycap.row(toast.keys, size: 20, style: .secondary, colors: palette, appearance: appearance, scale: scale)
+      // `ContentKeyCapRow`: in macOS's order (⌥⌘←). A tip's toast has the Tips cards' keys: Lazy Search's clear glass
+      // keys (`HintGlassKey`, 18 pt), in the same order.
+      if toast.glassKeys {
+        let more = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        capsDrawn = ShortcutModifiers.menuOrdered(toast.keys).compactMap {
+          HintGlassKey.drawn($0, height: 18, more: more, appearance: appearance, scale: scale)
+        }
+        keysFrame.setAccessibilityElement(true)
+        keysFrame.setAccessibilityRole(.staticText)
+        keysFrame.setAccessibilityLabel(TwinKeycap.spokenKeys(toast.keys))
+      } else {
+        capsDrawn = toast.keys.isEmpty ? [] : TwinKeycap.row(toast.keys, size: 20, style: .secondary, colors: palette, appearance: appearance, scale: scale)
+        keysFrame.setAccessibilityElement(false)
+      }
       dismiss.isHidden = !toast.showsDismissButton
       dismiss.style(symbol: "multiply", title: nil, color: NSColor.secondaryLabelColor.opacity(0.9), appearance: appearance)
       if let action = toast.action {

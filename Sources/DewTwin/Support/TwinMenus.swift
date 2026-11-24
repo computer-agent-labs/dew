@@ -70,13 +70,16 @@ enum TwinTabRowMenu {
     var items: [DewMenuItem] = [.divider]
     items.append(.button(shared != nil ? "Turn into Divider" : "Turn into Folder", systemImage: shared != nil ? "minus" : "folder.badge.plus") {
       switch app.actions.group(roots) {
-      case .folder(let folder)?: app.sidebar.renamingFolderItemID = folder.id
+      case .folder(let folder)?:
+        app.sidebar.renamingFolderItemID = folder.id
+        app.actions.hints.signal(.folderMade)
       case .divider(let divider)?: app.sidebar.renamingFolderItemID = divider.id
       case nil: break
       }
     })
+    // Not the tour's Playground.
     let elsewhere = app.library.visibleWorkspaces.filter {
-      $0 !== workspace && !$0.isSharedWithMe && app.actions.canMove(tab, to: $0) && !FolderLayout.shownFolders(of: $0).isEmpty
+      $0 !== workspace && !$0.isSharedWithMe && !$0.isPlayground && app.actions.canMove(tab, to: $0) && !FolderLayout.shownFolders(of: $0).isEmpty
     }
     let here = FolderLayout.shownFolders(of: workspace).filter { $0 !== shared }
     let entries = { (folders: [PageFolder]) -> [DewMenuItem] in
@@ -119,8 +122,8 @@ enum TwinTabRowMenu {
     // One Undo for the pages it closes, started by the first that closes, as the keyboard's Mark as done (a locked page
     // in a selection is spared there, without "It's locked!"; one picked alone still asks). (TabRowMenuContent.markDone.)
     items.append(.button("Mark as done", systemImage: "checkmark") {
-      let before = app.undoChangeCount
-      for t in roots { app.actions.removeTab(t, stackUndo: app.undoChangeCount > before, showLockWarning: !isSelectMode) }
+      // (Tips hear a page marked done by the pointer: `markDoneByPointer`.)
+      app.markDoneByPointer(roots, showLockWarning: !isSelectMode)
       if isSelectMode, let ws = workspace { app.actions.clearSelection(in: ws) }
     })
     items.append(.button("Free (unload)", systemImage: "bolt.fill", enabled: isSelectMode || tab.liveState.hasBrowser) {
@@ -187,9 +190,11 @@ enum TwinTabRowMenu {
       items.append(.button("Pin as Applet", systemImage: "square.grid.3x2", enabled: app.actions.canPinAsApplet(tab)) { app.actions.pinAsApplet(tab) })
     }
     // Not across the private browsing boundary (`BrowserActions.canMove`). Quick takes pages too (pages without a home yet;
-    // 2026-11-16), not Shared with me.
-    let targets = app.library.visibleWorkspaces.filter { $0 !== workspace && !$0.isSharedWithMe && app.actions.canMove(tab, to: $0) }
-    items.append(.menu("Move to…", systemImage: "arrow.left.arrow.right", targets.map { target in
+    // 2026-11-16), not Shared with me or the tour's Playground; the tour's practice pages stay in the Playground.
+    let targets = app.library.visibleWorkspaces.filter {
+      $0 !== workspace && !$0.isSharedWithMe && !$0.isPlayground && app.actions.canMove(tab, to: $0)
+    }
+    items.append(.menu("Move to…", systemImage: "arrow.left.arrow.right", enabled: !roots.contains(where: \.isPlaygroundPractice), targets.map { target in
       .button(target.titleWithIcon()) { for (i, t) in roots.enumerated() { app.actions.moveTab(t, to: target, stackUndo: i != 0) } }
     } + [.divider, .button("Create new workspace") {
       // Private pages go to a new private workspace; the others to one named for its pages, then by Dew Agent (no more throwaway quick workspaces).
@@ -273,8 +278,8 @@ enum TwinWorkspaceMenu {
       // Something Clean up would close: not a locked or Locked-section page (`LockedSection.isClearTarget`).
       .button("Clean up", enabled: workspace.tabs.contains(where: LockedSection.isClearTarget)) { app.actions.confirmClearWorkspace(workspace) },
       workspace.closesWhenEmpty
-        ? .button("Delete", enabled: !workspace.isSpecial) { app.actions.deleteWorkspace(workspace) }
-        : .button("Archive", enabled: !workspace.isSpecial) { app.actions.archiveWorkspace(workspace) },
+        ? .button("Delete", enabled: !workspace.isBuiltIn) { app.actions.deleteWorkspace(workspace) }
+        : .button("Archive", enabled: !workspace.isBuiltIn) { app.actions.archiveWorkspace(workspace) },
       .divider,
       // The Workspaces sheet: every workspace with its pages (`WorkspaceOverviewModalView`).
       .button("Show All Workspaces") { app.commandSystem?.env.run(.showAllWorkspaces) },

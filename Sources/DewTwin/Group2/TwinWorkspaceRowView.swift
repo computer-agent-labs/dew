@@ -69,6 +69,8 @@ final class TwinWorkspaceRowView: NSView {
   }
   private var planIDs = PlanIDs()
   private var planObservation: TwinObservation?
+  /// Whether Tips can point at the row (open, taking the pointer).
+  private var hintObservation: TwinObservation?
   /// The visible slots last handed to the controller (written only when they change).
   private var shownVisibleSlots: Range<Int>?
 
@@ -166,6 +168,12 @@ final class TwinWorkspaceRowView: NSView {
       _ = app.palette.resolvedColorScheme
     }, changed: { [weak self] _ in self?.syncColors() })
     syncColors()
+    // Tips point at the open row (WorkspaceRowPlacement's `.hintAnchor(.workspaceRow, when: controller.isInteractive)`).
+    hintObservation = TwinObservation(value: { [weak self] in self?.controller?.isInteractive ?? false }, changed: { [weak self] _ in
+      guard let self else { return }
+      HintAnchors.tag(self, .workspaceRow, when: self.controller?.isInteractive ?? false)
+    })
+    HintAnchors.tag(self, .workspaceRow, when: controller.isInteractive)
     needsLayout = true
   }
 

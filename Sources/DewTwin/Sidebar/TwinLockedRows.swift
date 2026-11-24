@@ -369,6 +369,8 @@ final class TwinLockDropArea: NSView {
     wantsLayer = true
     addSubview(frameHost)
     E2EViewFramesTwin.tag(frameHost, "sidebar.lockDropArea")
+    // The tour's sidebar step rings it, one part at a time (`.hintAnchor(.sidebarLocked)`).
+    HintAnchors.tag(frameHost, .sidebarLocked)
     layer?.addSublayer(outline.layer)
     glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(glyph)

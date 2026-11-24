@@ -705,7 +705,7 @@ final class TwinMiniWindowActions: NSView {
     }
     done.action = { [weak self] in
       guard let self else { return }
-      if self.tab.locked || self.tab.isApplet { self.app.effects.returnFromMiniWindow(self.tab) } else { self.app.actions.removeTab(self.tab) }
+      if self.tab.locked || self.tab.isApplet { self.app.effects.returnFromMiniWindow(self.tab) } else { self.app.markDoneByPointer([self.tab]) }
     }
     popIn.action = { [weak self] in
       guard let self else { return }
@@ -1010,12 +1010,15 @@ final class TwinMiniWindowActions: NSView {
   }
 }
 
-/// A link from another app's first mini-window (`MiniWindowExternalTip`): "Links from other apps open here" (body
-/// semibold) and its keys (callout, 90 %), white where it reads on the accent (else a dark ink), on the accent (r9),
-/// 9 pt above and below, 12 pt in, 26 at the right for ✕; 260 pt wide; Apple's big shadow.
+/// A link from another app's first mini-window (`MiniWindowExternalTip`): "Fresh from another app" (body semibold), where
+/// links from other apps open and where this page is kept, that a site can always go to one workspace (a waypoint; not
+/// for a private page), and its keys (callout, 80 %), 5 pt apart, white where it reads on the accent (else a dark ink), on
+/// the accent (r9), 9 pt above and below, 12 pt in, 26 at the right for ✕; 290 pt wide; Apple's big shadow.
 @MainActor
 final class TwinMiniWindowTip: NSView {
-  private let titleLabel = TwinLabel(labelWithString: "Links from other apps open here")
+  private let titleLabel = TwinLabel(labelWithString: "Fresh from another app")
+  private let textLabel = TwinWrapLabel(wrappingLabelWithString: "")
+  private let siteLabel = TwinWrapLabel(wrappingLabelWithString: "")
   private let keysLabel = TwinWrapLabel(wrappingLabelWithString: "")
   private let close = NSButton()
   private let dismiss: () -> Void
@@ -1040,10 +1043,17 @@ final class TwinMiniWindowTip: NSView {
     layer?.insertSublayer(wide, at: 0)
     wideShape.shadowOffset = TwinShadow.offset(down: 4, for: wideShape)
     titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-    keysLabel.font = .systemFont(ofSize: 12)
+    for label in [textLabel, siteLabel, keysLabel] { label.font = .systemFont(ofSize: 12) }
     let shortcuts = app.commandSystem?.env.shortcuts
-    let keys = [shortcuts?.glyphs(for: .toggleMainPagePopOut).map { "\($0) keeps it in \(tab.workspace?.displayTitle ?? "its workspace")" },
+    // Each half only with its key: a command without a shortcut has nothing to teach.
+    let keys = [shortcuts?.glyphs(for: .toggleMainPagePopOut).map { "\($0) keeps it open" },
                 shortcuts?.glyphs(for: .doneMainPage).map { "\($0) when you're done" }].compactMap { $0 }
+    let home = tab.workspace?.displayTitle ?? "its workspace"
+    textLabel.stringValue = "Links from other apps open in this small window. This one is kept in \(home)."
+    // Not for a private page: rules are saved, and its site stays private (`openInWorkspace`).
+    let site = tab.workspace?.isPrivate == true ? nil : LinkRule.siteText(for: tab.url)
+    siteLabel.stringValue = site.map { "Always want \($0) in one workspace? Pick it in the list up here and keep Remember on. That's a waypoint." } ?? ""
+    siteLabel.isHidden = site == nil
     keysLabel.stringValue = keys.joined(separator: " · ")
     keysLabel.isHidden = keys.isEmpty
     close.isBordered = false
@@ -1055,7 +1065,7 @@ final class TwinMiniWindowTip: NSView {
     close.setAccessibilityIdentifier("miniWindow.tip.dismiss")
     // `.dewPlain`: the pointing hand.
     TwinPointer.button(close) { [weak self] in self?.close.isEnabled ?? false }
-    for view in [titleLabel, keysLabel, close] as [NSView] { addSubview(view) }
+    for view in [titleLabel, textLabel, siteLabel, keysLabel, close] as [NSView] { addSubview(view) }
     setAccessibilityIdentifier("miniWindow.tip")
     E2EViewFramesTwin.tag(self, "miniWindow.tip.\(tab.id.uuidString)")
     E2EViewFramesTwin.tag(close, "miniWindow.tip.dismiss")
@@ -1096,11 +1106,11 @@ final class TwinMiniWindowTip: NSView {
   @objc private func tapClose() { dismiss() }
 
   override var fittingSize: NSSize {
-    let width: CGFloat = 260
+    let width: CGFloat = 290
     let ts = titleLabel.intrinsicContentSize
     var h = 9 + ts.height
-    if !keysLabel.isHidden {
-      h += 2 + keysLabel.sizeThatFits(NSSize(width: width - 12 - 26 + 4, height: .greatestFiniteMagnitude)).height
+    for label in [textLabel, siteLabel, keysLabel] where !label.isHidden {
+      h += 5 + label.sizeThatFits(NSSize(width: width - 12 - 26 + 4, height: .greatestFiniteMagnitude)).height
     }
     return NSSize(width: width, height: ceil(h + 9))
   }
@@ -1126,13 +1136,17 @@ final class TwinMiniWindowTip: NSView {
     layoutWideShadow()
     let ink = NSColor.white.readable(on: accent)
     titleLabel.textColor = ink
-    keysLabel.textColor = ink.opacity(0.9)
+    textLabel.textColor = ink
+    siteLabel.textColor = ink
+    keysLabel.textColor = ink.opacity(0.8)
     close.contentTintColor = NSColor.white.readable(on: accent, minimum: Contrast.icon, opacity: 0.8).opacity(0.8)
     let ts = titleLabel.intrinsicContentSize
     titleLabel.frame = CGRect(x: 12 - 2, y: 9, width: min(ts.width, bounds.width - 12 - 26 + 4), height: ts.height)
-    if !keysLabel.isHidden {
-      let ks = keysLabel.sizeThatFits(NSSize(width: bounds.width - 12 - 26 + 4, height: .greatestFiniteMagnitude))
-      keysLabel.frame = CGRect(x: 12 - 2, y: titleLabel.frame.maxY + 2, width: ks.width, height: ks.height)
+    var y = titleLabel.frame.maxY
+    for label in [textLabel, siteLabel, keysLabel] where !label.isHidden {
+      let size = label.sizeThatFits(NSSize(width: bounds.width - 12 - 26 + 4, height: .greatestFiniteMagnitude))
+      label.frame = CGRect(x: 12 - 2, y: y + 5, width: size.width, height: size.height)
+      y = label.frame.maxY
     }
     close.frame = CGRect(x: bounds.width - 8 - 14, y: 8, width: 14, height: 14)
   }

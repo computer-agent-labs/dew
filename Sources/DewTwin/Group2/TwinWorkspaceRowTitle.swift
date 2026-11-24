@@ -26,6 +26,8 @@ final class TwinWorkspaceRowTitle: NSView {
   /// `RoundedRectangle(style: .continuous).fill` byte for byte (measured: 0 px at six sizes; the
   /// twin's path, `TwinShapes.continuous`, was 33-54 levels off at every corner).
   private let fill = TwinStillLayer()
+  /// The ⋯ lit in the accent while the tour's Workspaces card names it.
+  private let tourLit = CAShapeLayer()
   private let name = TwinLabel(labelWithString: "")
   private let icon = TwinStillLayer()
   private let hat = TwinStillLayer()
@@ -37,6 +39,8 @@ final class TwinWorkspaceRowTitle: NSView {
   private var hovering = false
   private var tracking: NSTrackingArea?
   private var observation: TwinObservation?
+  /// Whether Tips can point at the title for the row (the row isn't open over it).
+  private var hintObservation: TwinObservation?
   private let settings: TwinWorkspaceSettingsPresenter
   private var shownWorkspaceID: UUID?
   /// A click on the ⋯ while the popover is open closes it (the popover's own outside-click close comes first).
@@ -69,6 +73,10 @@ final class TwinWorkspaceRowTitle: NSView {
     fill.actions = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull()]
     fill.cornerCurve = .continuous
     layer?.addSublayer(fill)
+    tourLit.actions = ["path": NSNull(), "hidden": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull()]
+    tourLit.lineWidth = 1
+    tourLit.isHidden = true
+    layer?.addSublayer(tourLit)
     addSubview(bubble)
     for l in [icon, hat, dot] {
       l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull()]
@@ -107,6 +115,13 @@ final class TwinWorkspaceRowTitle: NSView {
       self.needsLayout = true
     })
     sync()
+    // Tips point at the workspaces from the title while the row isn't open (`.hintAnchor(.workspaceRow, when:
+    // !app.workspaceRow.isInteractive)`).
+    hintObservation = TwinObservation(value: { [weak self] in self?.app.workspaceRow.isInteractive ?? false }, changed: { [weak self] _ in
+      guard let self else { return }
+      HintAnchors.tag(self, .workspaceRow, when: !self.app.workspaceRow.isInteractive)
+    })
+    HintAnchors.tag(self, .workspaceRow, when: !app.workspaceRow.isInteractive)
   }
 
   @available(*, unavailable)
@@ -167,6 +182,8 @@ final class TwinWorkspaceRowTitle: NSView {
     /// number that fit (`titleInlineLimit(fit:)` for 0…3; more fit counts as 3).
     var extraIconWidth: CGFloat = 0
     var inlineLimits: [Int] = []
+    /// The tour's Workspaces card names the ⋯: it shows without the pointer, lit (`HintSystem.tourShowsWorkspaceMenu`).
+    var tourPointsAtSettings = false
   }
 
   private var shown = Shown()
@@ -186,6 +203,7 @@ final class TwinWorkspaceRowTitle: NSView {
       shown.glassOpacityDark = palette.frameGlassFillOpacity(dark: true)
     }
     shown.sidebarShown = app.layout.sidebarVisible
+    shown.tourPointsAtSettings = app.hints?.tourShowsWorkspaceMenu(inWindow: app.window?.windowNumber) == true
     guard let ws = app.currentWorkspace else { return shown }
     shown.workspace = ws.id
     shown.title = ws.displayTitle
@@ -207,8 +225,9 @@ final class TwinWorkspaceRowTitle: NSView {
   }
 
   private var editing: WorkspaceLiveState.EditingAttribute? { shown.editing }
-  /// The ⋯ shows while the title is hovered or its settings are open.
-  private var settingsShown: Bool { (hovering || editing != nil) && !shown.isAgents }
+  /// The ⋯ shows while the title is hovered or its settings are open, and while the tour's card names it; never on
+  /// Agents.
+  private var settingsShown: Bool { (hovering || editing != nil || shown.tourPointsAtSettings) && !shown.isAgents }
 
   /// Outside layout, after each change (`.onChange(of: workspace.id)` and the popover's binding): another workspace in the
   /// column ends the old one's editing and brings its extensions; the settings popover opens or closes with the
@@ -281,6 +300,16 @@ final class TwinWorkspaceRowTitle: NSView {
     // `.padding(.vertical, Metrics.tabPadding)` round the button: its chip and its clicks inside that.
     more.frame = moreFrame.insetBy(dx: 0, dy: Metrics.tabPadding)
     more.editing = editing != nil
+    // Lit in the accent while the tour's card names it: a 22 % fill with a 1 pt accent line, 5 pt in from the title's
+    // top and bottom.
+    tourLit.isHidden = !shown.tourPointsAtSettings
+    if shown.tourPointsAtSettings {
+      let lit = moreFrame.insetBy(dx: 0, dy: 5)
+      tourLit.frame = bounds
+      tourLit.path = TwinShapes.continuousAsSwiftUI(lit.insetBy(dx: 0.5, dy: 0.5), radius: Metrics.tabActionCornerRadius - 0.5)
+      tourLit.fillColor = shown.accent.opacity(0.22).cgColor(in: appearance)
+      tourLit.strokeColor = shown.accent.cgColor(in: appearance)
+    }
     if shownSettings != showsMore {
       let animated = shownSettings != nil
       shownSettings = showsMore

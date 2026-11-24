@@ -855,6 +855,11 @@ final class TwinModalSearchList: NSView {
       return out
     }
 
+    /// Takes the pointer (a list's own pill); the tour's line over Lazy Search's bar doesn't (`.allowsHitTesting(false)`).
+    var takesClicks = true
+
+    override func hitTest(_ point: NSPoint) -> NSView? { takesClicks ? super.hitTest(point) : nil }
+
     override var isFlipped: Bool { true }
     override var fittingSize: NSSize { NSSize(width: TwinModalSearchList.width, height: 30 + 10) }
 
@@ -1030,13 +1035,17 @@ enum TwinListModals {
       }
       env.context.selectedTabIDs = []
     }
-    let options = env.context.visibleWorkspaces.filter { $0.isPrivate == movesPrivate }.enumerated().map { index, workspace in
+    // One of the tour's practice pages is among them: those stay in the Playground, so there's nowhere to offer.
+    let movesPractice = target.tabIDs.contains { PlaygroundPages.isPractice(env.context.tab($0)?.url) }
+    let workspaces = movesPractice ? [] : env.context.visibleWorkspaces.filter { $0.isPrivate == movesPrivate }
+    let options = workspaces.enumerated().map { index, workspace in
       TwinModalOption(title: workspace.title, icon: workspace.iconSpec, shortcutLabels: ["\(index + 1)"]) { move(workspace.id) }
     }
     let createID = UUID()
     let favorites = ["🐵", "💼", "📖", "💻", "💬", "📆", "🧬", "❤️", "✉️", "🧭", "🦄", "🎲", "📈", "✅", "📝", "👀", "🥑", "🧠", "🚀", "😇"]
     return list("Move page to", "", "arrow.up.arrow.down", true, primary, 250, nil, .standard, options, { text in
-      [TwinModalOption(id: createID, title: "Create new workspace", icon: .symbol("plus"), applyCircleMask: false, shortcutLabels: ["+"]) {
+      if movesPractice { return [] }
+      return [TwinModalOption(id: createID, title: "Create new workspace", icon: .symbol("plus"), applyCircleMask: false, shortcutLabels: ["+"]) {
         let newID: UUID?
         if text.isEmpty, movesPrivate {
           newID = env.context.createPrivateWorkspace()

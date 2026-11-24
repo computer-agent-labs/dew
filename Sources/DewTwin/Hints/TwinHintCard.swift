@@ -1,0 +1,1261 @@
+import AppKit
+import DewCore
+
+// The Tips cards (UI/Hints/HintCardView.swift and TourCardView.swift, in AppKit): one card in two sizes, made of Dew's
+// own parts. The hint card is the small size ("Got it!" and "Later"), the tour's the large one (step dots, a 22 pt title,
+// "Skip tour" and "Show me"); both are this file's pieces, laid out with today's stacks' spacings and drawn in one pass:
+// - The surface is a toast's with the cards' last design round: the frame's own colour, solid ("the card's fill
+//   solid, so nothing behind it can be read"), with the rows' emboss on its outline, tip included. Today's glass under
+//   that fill shows nothing through it, so the twin lays the fill alone.
+// - The title is the setup's face (the brand font bold), the words the system's, with Lazy Search's clear glass keys in the
+//   sentence (`HintGlassKey`), the caps of one shortcut never parted (`HintBodyText`'s runs and `HintFlow`).
+// - The last row is the setup's pair: the quiet action as words at the left, the main one a small flat button at the
+//   right (`HintActions`).
+// The design switches of the review build (`HintLook`, read in a debug build only) aren't drawn here: the twin
+// draws each switch's default, which is all a published build has.
+
+/// The colours a card's parts are drawn in (`HintInk`).
+struct HintInk {
+  var title: NSColor
+  var body: NSColor
+  /// The main button ("Got it!", "Show me", "Done") and the ✓'s disc: the fill and what sits on it.
+  var mainFill: NSColor
+  var mainLabel: NSColor
+  /// The quiet action ("Later", "Skip tour").
+  var quietLabel: NSColor
+
+  /// On the card, for a card whose colour is `colour` (the accent; a tour step's).
+  @MainActor
+  static func onCard(_ palette: Palette, colour: NSColor? = nil, increasedContrast: Bool) -> HintInk {
+    let colour = colour ?? palette.accent
+    return HintInk(title: .labelColor, body: NSColor.labelColor.opacity(increasedContrast ? 1 : 0.8), mainFill: colour,
+                   mainLabel: onAccentFill(palette, on: colour, increasedContrast: increasedContrast),
+                   quietLabel: NSColor.labelColor.opacity(increasedContrast ? 1 : 0.7))
+  }
+
+  /// Ink on a part filled with the accent or a tour step's colour: the frame's colour, as on the setup's main action;
+  /// with Increase Contrast its lightness moves until it reads at 7:1 on `fill` (the fill is never reshaded).
+  @MainActor
+  static func onAccentFill(_ palette: Palette, on fill: NSColor? = nil, increasedContrast: Bool = false) -> NSColor {
+    increasedContrast ? palette.background.readable(on: fill ?? palette.accent, minimum: 7) : palette.background
+  }
+}
+
+extension TourStep {
+  /// The step's colour (TourCardView.swift's `TourStep.colour`): the accent on every step (`HintLook.stepColour`'s
+  /// default), a colour per step in the review build's other look.
+  @MainActor
+  func colour(_ palette: Palette) -> NSColor {
+    if HintLook.stepColour == .accent { return palette.accent }
+    return switch self {
+    case .lazySearch, .workspaceRow, .workspaces, .finale: palette.accent
+    case .done, .askDew, .dewAgentSetup: palette.accentComplement
+    case .sidebar, .split: palette.accentAlt
+    }
+  }
+}
+
+/// A card's title face: the setup's (the brand font bold), as `HintType.titleNSFont` measures it.
+@MainActor
+enum HintType {
+  static func titleFont(_ size: CGFloat) -> NSFont {
+    let system = NSFont.systemFont(ofSize: size, weight: .bold)
+    if HintLook.titleFace == .rounded {
+      return system.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? system
+    }
+    return TwinSignInFonts.display(size, bold: true)
+  }
+}
+
+// MARK: - What a card draws
+
+/// One thing a card draws in its words' layer, in the card's top-left coordinates.
+private enum HintDrawn {
+  case text(NSAttributedString, CGRect)
+  case key(String, CGRect, more: Bool)
+  case icon(String, CGRect, ink: NSColor, size: CGFloat)
+  /// A step dot (a capsule).
+  case capsule(CGRect, NSColor)
+  /// A symbol in a colour (the step's result ✓).
+  case symbol(String, CGRect, NSColor, pointSize: CGFloat, weight: NSFont.Weight)
+}
+
+/// A card's button (`HintActions.Action`): its words, its E2E and accessibility id, and what it does.
+struct HintCardAction {
+  var title: String
+  var id: String
+  var perform: () -> Void
+}
+
+/// A card laid out at its own size: what it draws, where its buttons go, and where the ✓ of a hint just done goes.
+private struct HintCardPlan {
+  var size: CGSize = .zero
+  var drawn: [HintDrawn] = []
+  var quiet: (HintCardAction, CGRect)?
+  var main: (HintCardAction, CGRect, wide: Bool)?
+  /// The ✓'s disc, where "Got it!" was (a hint just done).
+  var check: CGRect?
+  /// The step dots (for their accessibility) and the step's result line.
+  var dots: CGRect?
+  var result: CGRect?
+  /// The title's frame (one heading to VoiceOver).
+  var title: CGRect = .zero
+}
+
+/// The pieces of a card's words that stay together on a line (`HintBodyText`'s runs, line for line).
+private enum HintPiece: Hashable {
+  case word(String)
+  case keys([String])
+  case icon(String)
+}
+
+@MainActor
+private enum HintCardPlanner {
+  static let mainHeight: CGFloat = 34
+  static let wideHeight: CGFloat = 40
+
+  static func wordFont(_ size: CGFloat) -> NSFont { .systemFont(ofSize: size) }
+
+  /// The text's height as SwiftUI sets one line of it.
+  static func lineHeight(_ font: NSFont) -> CGFloat { ceil(NSLayoutManager().defaultLineHeight(for: font)) }
+
+  static func runs(_ parts: [HintTextPart]) -> [[HintPiece]] {
+    var runs: [[HintPiece]] = []
+    var joins = false
+    var quoted = false
+    func add(_ piece: HintPiece) {
+      if joins, !runs.isEmpty { runs[runs.count - 1].append(piece) } else { runs.append([piece]) }
+    }
+    // Key caps and a control's icon stay on the line with the word before them, unless that word ends a sentence.
+    func addKeeping(_ piece: HintPiece) {
+      if !joins, let last = runs.last, !endsSentence(last), case .word = last.last {
+        runs[runs.count - 1].append(.word(" "))
+        runs[runs.count - 1].append(piece)
+      } else {
+        add(piece)
+      }
+    }
+    for part in parts {
+      switch part {
+      case .text(let text):
+        guard !text.isEmpty else { continue }
+        if text.hasPrefix(" ") { joins = false }
+        for word in text.split(separator: " ", omittingEmptySubsequences: true).map(String.init) {
+          let mark = !word.contains { $0.isLetter || $0.isNumber }
+          if !joins, !runs.isEmpty, quoted || mark {
+            runs[runs.count - 1].append(.word(" " + word))
+          } else {
+            add(.word(word))
+          }
+          joins = false
+          if let open = word.lastIndex(of: "“") {
+            quoted = !word[open...].contains("”")
+          } else if word.contains("”") {
+            quoted = false
+          }
+        }
+        joins = !text.hasSuffix(" ")
+      case .keys(let keys):
+        guard !keys.isEmpty else { continue }
+        addKeeping(.keys(keys))
+        joins = true
+      case .icon(let name):
+        addKeeping(.icon(name))
+        joins = true
+      }
+    }
+    return runs
+  }
+
+  static func endsSentence(_ run: [HintPiece]) -> Bool {
+    for piece in run.reversed() {
+      guard case .word(let word) = piece, word.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
+      let bare = word.trimmingCharacters(in: CharacterSet(charactersIn: " ”’\"')"))
+      return bare.hasSuffix(".") || bare.hasSuffix("?") || bare.hasSuffix("!")
+    }
+    return false
+  }
+
+  /// The words with their key caps, at `width` from `origin` (`HintBodyText` in `HintFlow`): their drawing and height.
+  static func body(_ parts: [HintTextPart], ink: NSColor, size: CGFloat, width: CGFloat, origin: CGPoint, more: Bool,
+                   into drawn: inout [HintDrawn]) -> CGFloat {
+    let font = wordFont(size)
+    let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
+    let wordHeight = lineHeight(font)
+    let space = (size * 0.25).rounded()
+    let lineHeight = (size * 1.42 * 2).rounded() / 2
+    // Each run as one piece: its parts side by side (an HStack with no spacing), centred on its height.
+    struct Placed { var drawn: [(HintDrawn, CGRect)]; var size: CGSize }
+    var placed: [Placed] = []
+    for run in runs(parts) {
+      var items: [(kind: HintPiece, size: CGSize)] = []
+      for piece in run {
+        switch piece {
+        case .word(let word):
+          let w = (word as NSString).size(withAttributes: [.font: font]).width
+          items.append((piece, CGSize(width: w, height: wordHeight)))
+        case .keys(let keys):
+          let caps = ShortcutModifiers.menuOrdered(keys).map { HintGlassKey.size(key: $0, height: size + 5) }
+          let w = caps.map(\.width).reduce(0, +) + CGFloat(max(0, caps.count - 1)) * 3
+          items.append((piece, CGSize(width: w, height: caps.map(\.height).max() ?? 0)))
+        case .icon:
+          items.append((piece, CGSize(width: size + 7 + 4, height: size + 7)))
+        }
+      }
+      let height = items.map { $0.size.height }.max() ?? 0
+      var x: CGFloat = 0
+      var pieces: [(HintDrawn, CGRect)] = []
+      for item in items {
+        let frame = CGRect(x: x, y: (height - item.size.height) / 2, width: item.size.width, height: item.size.height)
+        switch item.kind {
+        case .word(let word):
+          pieces.append((.text(NSAttributedString(string: word, attributes: attributes), frame), frame))
+        case .keys(let keys):
+          var kx = frame.minX
+          for key in ShortcutModifiers.menuOrdered(keys) {
+            let cap = HintGlassKey.size(key: key, height: size + 5)
+            let capFrame = CGRect(x: kx, y: (height - cap.height) / 2, width: cap.width, height: cap.height)
+            pieces.append((.key(key, capFrame, more: more), capFrame))
+            kx += cap.width + 3
+          }
+        case .icon(let name):
+          let box = CGRect(x: frame.minX + 2, y: frame.minY, width: size + 7, height: size + 7)
+          pieces.append((.icon(name, box, ink: ink, size: size), box))
+        }
+        x += item.size.width
+      }
+      placed.append(Placed(drawn: pieces, size: CGSize(width: ceil(x), height: ceil(height))))
+    }
+    // `HintFlow`: left to right, wrapping at `width`, each line `lineHeight` tall (or its tallest piece), the pieces
+    // centred on it.
+    var lines: [(items: [Int], width: CGFloat, height: CGFloat)] = [([], 0, lineHeight)]
+    for (index, run) in placed.enumerated() {
+      var line = lines[lines.count - 1]
+      let lead = line.items.isEmpty ? 0 : space
+      if !line.items.isEmpty, line.width + lead + run.size.width > width {
+        lines.append(([index], run.size.width, max(lineHeight, run.size.height)))
+        continue
+      }
+      line.items.append(index)
+      line.width += lead + run.size.width
+      line.height = max(line.height, run.size.height)
+      lines[lines.count - 1] = line
+    }
+    var y = origin.y
+    for line in lines {
+      var x = origin.x
+      for index in line.items {
+        let run = placed[index]
+        let top = y + (line.height - run.size.height) / 2
+        for (item, _) in run.drawn { drawn.append(item.offset(x: x, y: top)) }
+        x += run.size.width + space
+      }
+      y += line.height
+    }
+    return y - origin.y
+  }
+
+  /// The hint card (`HintCardView`) or the tour's (`TourCardView`), at its own size.
+  static func plan(_ content: HintPresenter.Content, palette: Palette, side: HintCardSide?, celebrating: Bool,
+                   actions: HintCardActions) -> HintCardPlan {
+    let more = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    let m = HintCardMetrics.self
+    var plan = HintCardPlan()
+    let tip = m.tipLength
+    let inset = CGPoint(x: m.padding + (side == .leading ? tip : 0), y: m.padding + (side == .top ? tip : 0))
+    var y = inset.y
+    let width: CGFloat
+    switch content {
+    case .hint(let model):
+      width = m.textWidth
+      let ink = HintInk.onCard(palette, increasedContrast: more)
+      // The title: its first line, the rest under it at the card's full width, 19 pt (17 and tighter past two lines).
+      let title = titleLines(model.title)
+      let font = HintType.titleFont(title.size)
+      let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink.title]
+      let first = NSAttributedString(string: title.first, attributes: attributes)
+      let firstHeight = lineHeight(font)
+      plan.drawn.append(.text(first, CGRect(x: inset.x, y: y, width: width, height: firstHeight)))
+      var titleHeight = max(firstHeight, 26)
+      if let rest = title.rest {
+        let restText = NSAttributedString(string: rest, attributes: attributes)
+        let bounds = restText.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
+                                           options: [.usesLineFragmentOrigin, .usesFontLeading])
+        let top = y + titleHeight + (title.tight ? -1 : 0)
+        plan.drawn.append(.text(restText, CGRect(x: inset.x, y: top, width: width, height: ceil(bounds.height))))
+        titleHeight = top + ceil(bounds.height) - y
+      }
+      plan.title = CGRect(x: inset.x, y: y, width: width, height: titleHeight)
+      y += titleHeight + 6
+      y += body(model.bodyParts, ink: ink.body, size: 14, width: width, origin: CGPoint(x: inset.x, y: y), more: more, into: &plan.drawn)
+      y += 12
+      let row = CGRect(x: inset.x, y: y, width: width, height: mainHeight)
+      if celebrating {
+        plan.check = CGRect(x: row.maxX - 26, y: row.midY - 13, width: 26, height: 26)
+      }
+      plan.quiet = (HintCardAction(title: "Later", id: "hint.card.later", perform: actions.later), row)
+      plan.main = (HintCardAction(title: "Got it!", id: "hint.card.gotIt", perform: actions.gotIt), row, false)
+      y += mainHeight
+    case .tour(let model):
+      width = model.step == .workspaces ? m.narrowTextWidth : m.textWidth
+      let colour = model.step.colour(palette)
+      let ink = HintInk.onCard(palette, colour: colour, increasedContrast: more)
+      let showsDots = model.step != .finale
+      if showsDots {
+        // The setup's dots, small (`TourStepDots`, `HintLook.dotStyle`'s default): this step a 24 pt bar in its colour.
+        var x = inset.x
+        for i in 1...max(model.stepCount, 1) {
+          let w: CGFloat = i == model.stepIndex ? 24 : 7
+          plan.drawn.append(.capsule(CGRect(x: x, y: y, width: w, height: 7),
+                                     i == model.stepIndex ? colour : NSColor.labelColor.opacity(0.35)))
+          x += w + 6
+        }
+        plan.dots = CGRect(x: inset.x, y: y, width: x - 6 - inset.x, height: 7)
+        y += 7 + 12
+      }
+      let font = HintType.titleFont(HintLook.tourTitle)
+      let titleText = NSAttributedString(string: model.title, attributes: [.font: font, .foregroundColor: ink.title])
+      let titleHeight = ceil(titleText.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
+                                                    options: [.usesLineFragmentOrigin, .usesFontLeading]).height)
+      plan.drawn.append(.text(titleText, CGRect(x: inset.x, y: y, width: width, height: titleHeight)))
+      plan.title = CGRect(x: inset.x, y: y, width: width, height: titleHeight)
+      y += titleHeight
+      // No small line under the title; a tour picked up after a quit says so there, in the setup's grey.
+      if model.resumed {
+        let sub = NSAttributedString(string: "Picking up where you left off",
+                                     attributes: [.font: NSFont.systemFont(ofSize: 13),
+                                                  .foregroundColor: NSColor.labelColor.opacity(more ? 1 : 0.55)])
+        let h = ceil(sub.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
+                                      options: [.usesLineFragmentOrigin, .usesFontLeading]).height)
+        plan.drawn.append(.text(sub, CGRect(x: inset.x, y: y + 6, width: width, height: h)))
+        y += 6 + h
+      }
+      y += 12
+      y += body(model.bodyParts, ink: ink.body, size: 14, width: width, origin: CGPoint(x: inset.x, y: y), more: more, into: &plan.drawn)
+      y += 16
+      if let result = model.result {
+        // "✓ Marked as done": the step's result, in its colour, the height of the buttons' row.
+        let resultColour = colour.readable(on: palette.background, minimum: more ? 7 : Contrast.text)
+        let text = NSAttributedString(string: result, attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .medium),
+                                                                   .foregroundColor: resultColour])
+        let symbol = CGRect(x: inset.x, y: y + (mainHeight - 17) / 2, width: 17, height: 17)
+        plan.drawn.append(.symbol("checkmark.circle.fill", symbol, resultColour, pointSize: 14, weight: .medium))
+        let words = CGRect(x: symbol.maxX + 6, y: y + (mainHeight - lineHeight(NSFont.systemFont(ofSize: 14))) / 2,
+                           width: width - 23, height: lineHeight(NSFont.systemFont(ofSize: 14)))
+        plan.drawn.append(.text(text, words))
+        plan.result = CGRect(x: inset.x, y: y, width: width, height: mainHeight)
+        y += mainHeight
+      } else if model.step == .finale {
+        let row = CGRect(x: inset.x, y: y, width: width, height: wideHeight)
+        plan.main = (HintCardAction(title: "Start browsing", id: "tour.card.finish", perform: actions.finish), row, true)
+        y += wideHeight
+      } else {
+        let row = CGRect(x: inset.x, y: y, width: width, height: mainHeight)
+        if model.step == .dewAgentSetup {
+          plan.quiet = (HintCardAction(title: "Not now", id: "tour.card.notNow", perform: actions.notNow), row)
+          if model.needsAI { plan.main = (HintCardAction(title: "Turn on AI", id: "tour.card.goAhead", perform: actions.goAhead), row, false) }
+        } else if model.step == .askDew, model.needsAI {
+          plan.quiet = (HintCardAction(title: "Not now", id: "tour.card.notNow", perform: actions.notNow), row)
+          plan.main = (HintCardAction(title: "Turn on AI", id: "tour.card.showMe", perform: actions.showMe), row, false)
+        } else {
+          plan.quiet = (HintCardAction(title: "Skip tour", id: "tour.card.skip", perform: actions.skip), row)
+          if !model.demo {
+            let title = model.needsAI ? "Turn on AI" : model.step == .sidebar ? "Next" : "Show me"
+            plan.main = (HintCardAction(title: title, id: "tour.card.showMe", perform: actions.showMe), row, false)
+          }
+        }
+        y += mainHeight
+      }
+    }
+    plan.size = CGSize(width: ceil(width + 2 * m.padding + (side == .leading || side == .trailing ? tip : 0)),
+                       height: ceil(y + m.padding + (side == .bottom ? tip : 0)))
+    return plan
+  }
+
+  /// The title as it is set (`HintCardView.titleLines`): its first line, the rest under it at the card's full width.
+  private static func titleLines(_ title: String) -> (first: String, rest: String?, size: CGFloat, tight: Bool) {
+    func lines(size: CGFloat) -> (first: String, rest: String?, restLines: Int) {
+      let font = HintType.titleFont(size)
+      func width(_ text: String) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: font]).width) }
+      let beside = HintCardMetrics.textWidth - 1
+      let words = title.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+      var first = "", taken = 0
+      for word in words {
+        let next = first.isEmpty ? word : first + " " + word
+        if !first.isEmpty, width(next) > beside { break }
+        first = next
+        taken += 1
+      }
+      let rest = words.dropFirst(taken).joined(separator: " ")
+      guard !rest.isEmpty else { return (first, nil, 0) }
+      let bounds = (rest as NSString).boundingRect(with: CGSize(width: HintCardMetrics.textWidth, height: .greatestFiniteMagnitude),
+                                                   options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
+      let line = font.ascender - font.descender + font.leading
+      return (first, rest, max(1, Int((bounds.height / line).rounded())))
+    }
+    let usual = lines(size: 19)
+    guard usual.restLines > 1 else { return (usual.first, usual.rest, 19, false) }
+    let smaller = lines(size: 17)
+    return (smaller.first, smaller.rest, 17, true)
+  }
+}
+
+private extension HintDrawn {
+  func offset(x: CGFloat, y: CGFloat) -> HintDrawn {
+    switch self {
+    case .text(let text, let r): .text(text, r.offsetBy(dx: x, dy: y))
+    case .key(let key, let r, let more): .key(key, r.offsetBy(dx: x, dy: y), more: more)
+    case .icon(let name, let r, let ink, let size): .icon(name, r.offsetBy(dx: x, dy: y), ink: ink, size: size)
+    case .capsule(let r, let c): .capsule(r.offsetBy(dx: x, dy: y), c)
+    case .symbol(let name, let r, let c, let p, let w): .symbol(name, r.offsetBy(dx: x, dy: y), c, pointSize: p, weight: w)
+    }
+  }
+}
+
+/// What a card's buttons do (the presenter's: "Got it!", "Later", the tour's).
+struct HintCardActions {
+  var gotIt: () -> Void = {}
+  var later: () -> Void = {}
+  var skip: () -> Void = {}
+  var showMe: () -> Void = {}
+  var finish: () -> Void = {}
+  var goAhead: () -> Void = {}
+  var notNow: () -> Void = {}
+}
+
+// MARK: - The glass key
+
+/// A key of Lazy Search's glass (`HintGlassKey`): lit from above, embossed as the selected page row, its side showing
+/// under it, clear (no tint). The same room round the glyph on all four sides, measured on what shows of it, and its face
+/// centred on the line of words; the side is drawn under the face and takes no room.
+@MainActor
+enum HintGlassKey {
+  /// How much of the key's side shows under its face.
+  static let travel: CGFloat = 2
+
+  private struct Metrics { var glyph: CGFloat; var shown: CGFloat; var room: CGFloat; var radius: CGFloat }
+
+  private static func metrics(_ height: CGFloat) -> Metrics {
+    let glyph = (height * 0.58).rounded()
+    let shown = NSFont.systemFont(ofSize: glyph, weight: .semibold).capHeight
+    let room = ((height - shown) / 2 * 2).rounded() / 2
+    return Metrics(glyph: glyph, shown: shown, room: room, radius: (height * 0.28).rounded())
+  }
+
+  private static func glyphSize(_ key: String, _ m: Metrics) -> CGSize {
+    switch KeyGlyph.face(for: key) {
+    case .symbol(let symbol):
+      return symbolImage(symbol, pointSize: m.glyph, weight: .semibold)?.size ?? CGSize(width: m.shown, height: m.shown)
+    case .text(let text):
+      return (text as NSString).size(withAttributes: [.font: roundedFont(m.glyph)])
+    }
+  }
+
+  static func roundedFont(_ size: CGFloat) -> NSFont {
+    let system = NSFont.systemFont(ofSize: size, weight: .semibold)
+    return system.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? system
+  }
+
+  static func symbolImage(_ name: String, pointSize: CGFloat, weight: NSFont.Weight) -> NSImage? {
+    NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+      .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight))
+  }
+
+  /// The key's face: as wide as its glyph and its room, never narrower than it is tall.
+  static func size(key: String, height: CGFloat) -> CGSize {
+    let m = metrics(height)
+    let glyph = glyphSize(key, m)
+    return CGSize(width: ceil(max(glyph.width + m.room * 2, m.shown + m.room * 2)), height: m.shown + m.room * 2)
+  }
+
+  /// The key as a picture for a layer (a tip's toast: `TwinKeycap.place` lays it out): its face `layout`, the side and
+  /// the emboss's shadow in its margin.
+  static func drawn(_ key: String, height: CGFloat, more: Bool, appearance: NSAppearance, scale: CGFloat) -> TwinKeycap.Drawn? {
+    let face = size(key: key, height: height)
+    let margin = TwinEmboss.reach
+    let canvas = CGSize(width: face.width + 2 * margin, height: face.height + 2 * margin)
+    let pixelsW = Int((canvas.width * scale).rounded(.up)), pixelsH = Int((canvas.height * scale).rounded(.up))
+    guard pixelsW > 0, pixelsH > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    context.translateBy(x: 0, y: CGFloat(pixelsH))
+    context.scaleBy(x: scale, y: -scale)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+    appearance.performAsCurrentDrawingAppearance {
+      draw(key, in: CGRect(origin: CGPoint(x: margin, y: margin), size: face), more: more, dark: ColorMath.isDark(appearance), scale: scale)
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    guard let image = context.makeImage() else { return nil }
+    return TwinKeycap.Drawn(image: image, layout: face, margin: margin)
+  }
+
+  /// Draws the key with its face in `face`, in the current (flipped) context.
+  static func draw(_ key: String, in face: CGRect, more: Bool, dark: Bool, scale: CGFloat) {
+    guard let context = NSGraphicsContext.current?.cgContext else { return }
+    let m = metrics(face.height)
+    let radius = m.radius
+    // The side, under the face.
+    context.saveGState()
+    context.addPath(TwinShapes.continuousAsSwiftUI(face.offsetBy(dx: 0, dy: travel).insetBy(dx: -0.5, dy: -0.5), radius: radius + 0.5))
+    context.setFillColor(NSColor.black.withAlphaComponent(dark ? 0.4 : 0.14).cgColor)
+    context.fillPath()
+    context.restoreGState()
+    // The rows' emboss: its shadow outside the face, its light inside the top and the right side.
+    if let shadow = TwinEmboss.shadowImage(size: face.size, cornerRadius: radius, dark: dark, scale: scale) {
+      let reach = TwinEmboss.reach
+      HintArt.drawUpright(shadow, in: face.insetBy(dx: -reach, dy: -reach))
+    }
+    let outline = TwinShapes.continuousAsSwiftUI(face, radius: radius)
+    context.saveGState()
+    context.addPath(outline)
+    context.clip()
+    let top = NSColor.white.withAlphaComponent(dark ? 0.17 : 0.95), bottom = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.55)
+    if let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [top.cgColor, bottom.cgColor] as CFArray,
+                                 locations: [0, 1]) {
+      context.drawLinearGradient(gradient, start: CGPoint(x: face.midX, y: face.minY), end: CGPoint(x: face.midX, y: face.maxY), options: [])
+    }
+    context.restoreGState()
+    let line: CGFloat = more ? 1 : 0.5
+    context.addPath(TwinShapes.continuousAsSwiftUI(face.insetBy(dx: line / 2, dy: line / 2), radius: radius - line / 2))
+    context.setStrokeColor(NSColor.labelColor.opacity(more ? 0.4 : dark ? 0.1 : 0.08).cgColor)
+    context.setLineWidth(line)
+    context.strokePath()
+    if let light = TwinEmboss.lightImage(size: face.size, cornerRadius: radius, dark: dark, scale: scale) {
+      HintArt.drawUpright(light, in: face)
+    }
+    // The glyph, its box the face's middle, the cap height tall.
+    let ink = NSColor.labelColor.opacity(more ? 1 : 0.85)
+    let box = face.insetBy(dx: m.room, dy: m.room)
+    switch KeyGlyph.face(for: key) {
+    case .symbol(let symbol):
+      guard let image = symbolImage(symbol, pointSize: m.glyph, weight: .semibold) else { return }
+      let rect = CGRect(x: face.midX - image.size.width / 2, y: box.midY - image.size.height / 2, width: image.size.width,
+                        height: image.size.height)
+      HintArt.drawTinted(image, in: rect, color: ink)
+    case .text(let text):
+      let font = roundedFont(m.glyph)
+      let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink])
+      let size = string.size()
+      let lineHeight = font.ascender - font.descender
+      string.draw(at: CGPoint(x: face.midX - size.width / 2, y: box.midY - lineHeight / 2))
+    }
+  }
+}
+
+// MARK: - Drawing helpers
+
+@MainActor
+enum HintArt {
+  /// A picture with row 0 at its top, upright in the current flipped context.
+  static func drawUpright(_ image: CGImage, in rect: CGRect) {
+    NSImage(cgImage: image, size: rect.size).draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+  }
+
+  /// A template symbol in `color`, upright in the current flipped context.
+  static func drawTinted(_ image: NSImage, in rect: CGRect, color: NSColor) {
+    let tinted = NSImage(size: image.size, flipped: false) { bounds in
+      image.draw(in: bounds)
+      color.set()
+      bounds.fill(using: .sourceAtop)
+      return true
+    }
+    tinted.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+  }
+
+  /// The shadow of `path` (top-down points in a canvas of `canvas` size) at `alpha`, moved by `offset` (to the nearest
+  /// pixel, as a layer lands on whole pixels), blurred as a Gaussian of `sigma` (SwiftUI's radius as its sigma, as the
+  /// twin's other shadows), and only outside `path`: premultiplied black, row 0 at the top.
+  static func outsideShadow(_ path: CGPath, canvas: CGSize, alpha: CGFloat, offset: CGSize, sigma: CGFloat, scale: CGFloat) -> CGImage? {
+    let pixelsW = Int((canvas.width * scale).rounded(.up)), pixelsH = Int((canvas.height * scale).rounded(.up))
+    guard pixelsW > 0, pixelsH > 0 else { return nil }
+    let count = pixelsW * pixelsH
+    func coverage(_ path: CGPath, alpha: CGFloat, dx: CGFloat, dy: CGFloat) -> [Float]? {
+      var mask = [UInt8](repeating: 0, count: count)
+      let drawn = mask.withUnsafeMutableBytes { bytes -> Bool in
+        guard let context = CGContext(data: bytes.baseAddress, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: pixelsW,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
+        context.translateBy(x: 0, y: CGFloat(pixelsH))
+        context.scaleBy(x: scale, y: -scale)
+        context.translateBy(x: dx, y: dy)
+        context.setAlpha(alpha)
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.addPath(path)
+        context.fillPath()
+        return true
+      }
+      return drawn ? mask.map { Float($0) / 255 } : nil
+    }
+    let dx = (offset.width * scale).rounded() / scale, dy = (offset.height * scale).rounded() / scale
+    guard var plane = coverage(path, alpha: alpha, dx: dx, dy: dy), let inside = coverage(path, alpha: 1, dx: 0, dy: 0) else { return nil }
+    TwinEmboss.gaussianBlur(&plane, width: pixelsW, height: pixelsH, sigma: Float(sigma * scale))
+    var rgba = [UInt8](repeating: 0, count: count * 4)
+    for i in 0..<count { rgba[i * 4 + 3] = UInt8(max(0, min(255, (plane[i] * (1 - inside[i]) * 255).rounded()))) }
+    return rgba.withUnsafeMutableBytes { bytes in
+      guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let context = CGContext(data: bytes.baseAddress, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: pixelsW * 4,
+                                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+      return context.makeImage()
+    }
+  }
+
+  private struct SurfaceKey: Hashable {
+    var width: CGFloat
+    var height: CGFloat
+    var shape: String
+    var dark: Bool
+    var fill: [CGFloat]
+    var scale: CGFloat
+  }
+  private static var surfaces: [SurfaceKey: CGImage] = [:]
+  /// How far past the card its surface's picture reaches (the emboss's shadow).
+  static let surfaceReach: CGFloat = 8
+
+  /// The card's surface (`HintCardSurface` with `HintEmboss`): the fill in the card's shape, the quiet shadow outside it
+  /// (down and a little right), and the thin light just inside its top edge and right side, the tip left unlit. Drawn
+  /// `surfaceReach` past the card all round.
+  static func surface(size: CGSize, shape: HintCardShape, fill: CGColor, dark: Bool, scale: CGFloat) -> CGImage? {
+    let key = SurfaceKey(width: size.width, height: size.height, shape: "\(shape)", dark: dark, fill: fill.components ?? [], scale: scale)
+    if let cached = surfaces[key] { return cached }
+    let reach = surfaceReach
+    let canvas = CGSize(width: size.width + 2 * reach, height: size.height + 2 * reach)
+    let card = CGRect(origin: CGPoint(x: reach, y: reach), size: size)
+    let outline = shape.path(in: card)
+    let pixelsW = Int((canvas.width * scale).rounded(.up)), pixelsH = Int((canvas.height * scale).rounded(.up))
+    guard pixelsW > 0, pixelsH > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    // The emboss's shadow (drawn before the flip: its rows run top-down already).
+    if let shadow = outsideShadow(outline, canvas: canvas, alpha: dark ? 0.45 : 0.115, offset: CGSize(width: 0.75, height: 1.25),
+                                  sigma: 1.5, scale: scale) {
+      context.draw(shadow, in: CGRect(x: 0, y: 0, width: pixelsW, height: pixelsH))
+    }
+    context.translateBy(x: 0, y: CGFloat(pixelsH))
+    context.scaleBy(x: scale, y: -scale)
+    context.addPath(outline)
+    context.setFillColor(fill)
+    context.fillPath()
+    // The light: a line twice its width on the outline, cut to its inner half, over the top and the right side only
+    // (what's above the diagonal from the top left to the bottom right), the tip's part left out.
+    let light = CGMutablePath()
+    light.move(to: CGPoint(x: card.minX - 20, y: card.minY - 20))
+    light.addLine(to: CGPoint(x: card.maxX + 20, y: card.minY - 20))
+    light.addLine(to: CGPoint(x: card.maxX + 20, y: card.maxY + 20))
+    light.addLine(to: CGPoint(x: card.maxX, y: card.maxY))
+    light.addLine(to: CGPoint(x: card.minX, y: card.minY))
+    light.closeSubpath()
+    var region: CGPath = light
+    if let tip = tipRect(shape, size: size) { region = light.subtracting(CGPath(rect: tip.offsetBy(dx: reach, dy: reach), transform: nil)) }
+    context.saveGState()
+    context.addPath(outline)
+    context.clip()
+    context.addPath(region)
+    context.clip()
+    context.addPath(outline)
+    context.setLineWidth(1.5)
+    context.replacePathWithStrokedPath()
+    context.clip()
+    let stops = TwinEmboss.lightStops(for: size, peak: dark ? 0.28 : 0.55)
+    if let gradient = CGGradient(colorsSpace: space, colors: stops.map { CGColor(srgbRed: 1, green: 1, blue: 1, alpha: CGFloat($0.opacity)) } as CFArray,
+                                 locations: stops.map { $0.location }) {
+      context.drawLinearGradient(gradient, start: card.origin, end: CGPoint(x: card.maxX, y: card.maxY), options: [])
+    }
+    context.restoreGState()
+    guard let image = context.makeImage() else { return nil }
+    if surfaces.count >= 16 { surfaces.removeAll() }
+    surfaces[key] = image
+    return image
+  }
+
+  /// The tip's part of the card, and a hair of the edge it stands on: left without the light (`HintEmboss.tipRect`).
+  private static func tipRect(_ shape: HintCardShape, size: CGSize) -> CGRect? {
+    guard let side = shape.side, let tip = shape.tip else { return nil }
+    let m = HintCardMetrics.self
+    let along = side == .top || side == .bottom ? size.width : size.height
+    let span: ClosedRange<CGFloat>
+    switch tip {
+    case .centered(let c): span = (c - m.tipHalfWidth - 1)...(c + m.tipHalfWidth + 1)
+    case .corner(let atEnd): span = atEnd ? (along - m.tailLength - 1)...(along + 1) : -1...(m.tailLength + 1)
+    }
+    let depth = m.tipLength + 1.5
+    switch side {
+    case .top: return CGRect(x: span.lowerBound, y: -1, width: span.upperBound - span.lowerBound, height: depth + 1)
+    case .bottom: return CGRect(x: span.lowerBound, y: size.height - depth, width: span.upperBound - span.lowerBound, height: depth + 1)
+    case .leading: return CGRect(x: -1, y: span.lowerBound, width: depth + 1, height: span.upperBound - span.lowerBound)
+    case .trailing: return CGRect(x: size.width - depth, y: span.lowerBound, width: depth + 1, height: span.upperBound - span.lowerBound)
+    }
+  }
+
+  private struct ShadowKey: Hashable { var width: CGFloat; var height: CGFloat; var shape: String; var dark: Bool; var soft: Bool; var scale: CGFloat }
+  private static var shadows: [ShadowKey: CGImage] = [:]
+
+  /// The card's shadow in the window (`HintCardShadow`), outside its outline only: one soft shadow falling down and a
+  /// little right; the tour card's in a dark window closer and fainter. `reach` past the card all round.
+  static func cardShadow(size: CGSize, shape: HintCardShape, dark: Bool, soft: Bool, scale: CGFloat) -> CGImage? {
+    let key = ShadowKey(width: size.width, height: size.height, shape: "\(shape)", dark: dark, soft: soft, scale: scale)
+    if let cached = shadows[key] { return cached }
+    let reach = HintCardShadowMetrics.reach
+    let canvas = CGSize(width: size.width + 2 * reach, height: size.height + 2 * reach)
+    let outline = shape.path(in: CGRect(origin: CGPoint(x: reach, y: reach), size: size))
+    let image = outsideShadow(outline, canvas: canvas, alpha: soft ? 0.16 : dark ? 0.3 : 0.14,
+                              offset: soft ? CGSize(width: 1, height: 3) : CGSize(width: 2, height: 7), sigma: soft ? 10 : 16, scale: scale)
+    if let image {
+      if shadows.count >= 16 { shadows.removeAll() }
+      shadows[key] = image
+    }
+    return image
+  }
+}
+
+enum HintCardShadowMetrics {
+  /// How far the shadow reaches past the card (past the blur's tail: radius 18, 7 down).
+  static let reach: CGFloat = 48
+}
+
+// MARK: - The card
+
+/// A Tips card: its surface, its words and its buttons, at its own size, and its entrance and exit (`HintStageEffect`):
+/// it starts 4 % larger at its tip's point and settles to size as its fill and words come in; leaving, it fades a touch
+/// smaller; mastered, the ✓ takes the buttons' place, then the card shrinks back to its control. With Reduce Motion or
+/// animations off, nothing moves: fades only.
+@MainActor
+final class HintCardView: NSView {
+  let content: HintPresenter.Content
+  let side: HintCardSide?
+  let tip: HintCardTip?
+  private let palette: Palette
+  private let actions: HintCardActions
+  private let surface = TwinStillLayer()
+  private let words = HintWordsView()
+  private var quiet: HintQuietButton?
+  private var main: HintMainButton?
+  private let check = CALayer()
+  private var plan = HintCardPlan()
+  private(set) var stage: HintStage = .hidden
+  /// Where the card is tied to its control, in its unit square.
+  var home = CGPoint(x: 0.5, y: 0.5)
+
+  override var isFlipped: Bool { true }
+
+  init(content: HintPresenter.Content, side: HintCardSide?, tip: HintCardTip?, palette: Palette, actions: HintCardActions) {
+    self.content = content
+    self.side = side
+    self.tip = tip
+    self.palette = palette
+    self.actions = actions
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.masksToBounds = false
+    layer?.addSublayer(surface)
+    addSubview(words)
+    check.isHidden = true
+    plan = HintCardPlanner.plan(content, palette: palette, side: side, celebrating: false, actions: actions)
+    words.drawn = plan.drawn
+    if let (action, row) = plan.quiet {
+      let button = HintQuietButton(action: action)
+      button.frame = CGRect(x: row.minX - 8, y: row.minY, width: button.fittingWidth, height: row.height)
+      addSubview(button)
+      quiet = button
+    }
+    if let (action, row, wide) = plan.main {
+      let button = HintMainButton(action: action, wide: wide)
+      let w = wide ? row.width : button.fittingWidth
+      button.frame = CGRect(x: row.maxX - w, y: row.minY, width: w, height: row.height)
+      addSubview(button)
+      main = button
+    }
+    layer?.addSublayer(check)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    if case .hint = content {
+      setAccessibilityLabel("Tip")
+      setAccessibilityIdentifier("hint.card")
+    } else {
+      setAccessibilityLabel("Walkthrough")
+      setAccessibilityIdentifier("tour.card")
+    }
+    words.title = content.title
+    words.titleFrame = plan.title
+    words.dots = plan.dots.map { ($0, content.stepText) }
+    words.result = plan.result
+    if plan.result != nil { E2EViewFramesTwin.tag(words.resultView, "tour.card.result") }
+    restyle()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  /// The card's size, its tip included.
+  var size: CGSize { plan.size }
+
+  /// Measures `content` as it would be drawn (`HintPresenter.bodySize`), without a tip.
+  static func measure(_ content: HintPresenter.Content, palette: Palette) -> CGSize {
+    HintCardPlanner.plan(content, palette: palette, side: nil, celebrating: false, actions: HintCardActions()).size
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    restyle()
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    restyle()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil { restyle() }
+  }
+
+  /// The card's colours follow its window's light or dark (the panel's appearance).
+  func restyle() {
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    let reach = HintArt.surfaceReach
+    if let image = HintArt.surface(size: plan.size, shape: HintCardShape(side: side, tip: tip),
+                                   fill: palette.background.cgColor(in: appearance), dark: dark, scale: scale) {
+      surface.contents = image
+      surface.contentsScale = scale
+    }
+    surface.frame = CGRect(x: -reach, y: -reach, width: plan.size.width + 2 * reach, height: plan.size.height + 2 * reach)
+    words.frame = bounds
+    words.needsDisplay = true
+    quiet?.restyle(palette: palette)
+    main?.restyle(palette: palette, colour: content.colour(palette))
+  }
+
+  override func layout() {
+    super.layout()
+    words.frame = bounds
+  }
+
+  /// A click anywhere on the card lands on it: only its buttons act.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  // MARK: Stage
+
+  /// The card's entrance or exit to `stage`, on `animation` (`HintStageEffect.animation(to:)`; nil: at once). Fill and
+  /// words come in faster than the card settles (`HintAppears`), so it reads as whole before it has stopped moving.
+  func setStage(_ next: HintStage, animated: Bool) {
+    let before = stage
+    stage = next
+    guard let layer else { return }
+    let moves = animated && AnimationPolicy.app.enabled && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    var scale: CGFloat = 1
+    if moves || !animated {
+      switch next {
+      case .hidden: scale = AnimationPolicy.app.enabled && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? HintCardMetrics.settleScale : 1
+      case .leaving: scale = moves ? 0.97 : 1
+      case .home: scale = moves ? 0.2 : 1
+      case .shown, .mastered: scale = 1
+      }
+    }
+    let gone = next == .leaving || next == .home
+    let opacity: CGFloat = next == .hidden || gone ? 0 : 1
+    let curve = animated ? HintStageMotion.animation(to: next) : nil
+    // In: the fill and the words over 0.14 s (`HintAppears`, through the policy); out: on the stage's own curve.
+    let fade: Animation? = animated ? (next == .shown && before == .hidden ? AnimationPolicy.app(.easeOut(duration: HintStageMotion.appearTime)) : curve) : nil
+    // motion: the tip cards' timing is tuned by hand (card, then circle, then arrow), and paced by the tour's own waits
+    TwinLayerMotion.set(layer, "opacity", to: opacity, animation: fade, gated: false)
+    let about = next == .leaving ? CGPoint(x: 0.5, y: 0.5) : home
+    // motion: the tip cards' timing is tuned by hand (card, then circle, then arrow), and paced by the tour's own waits
+    TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: Self.scale(scale, about: about, of: self)), animation: curve, gated: false)
+    if next == .mastered, before != .mastered { celebrate(animated: animated) }
+  }
+
+  /// A scale of `view`'s layer by `s` about `unit` (in its unit square, from its top left), whatever its anchor and its
+  /// layer's orientation.
+  static func scale(_ s: CGFloat, about unit: CGPoint, of view: NSView) -> CATransform3D {
+    guard let layer = view.layer, s != 1 else { return CATransform3DIdentity }
+    let size = view.bounds.size
+    // The point from the layer's anchor, in the layer's own coordinates (top-down when its contents are flipped).
+    let flipped = layer.contentsAreFlipped()
+    let px = unit.x * size.width, py = (flipped ? unit.y : 1 - unit.y) * size.height
+    let dx = px - layer.anchorPoint.x * size.width, dy = py - layer.anchorPoint.y * size.height
+    var t = CATransform3DMakeTranslation(dx, dy, 0)
+    t = CATransform3DScale(t, s, s, 1)
+    return CATransform3DTranslate(t, -dx, -dy, 0)
+  }
+
+  /// Just done: the ✓ stands where "Got it!" was, and the buttons go (a spring, or a fade with Reduce Motion).
+  private func celebrate(animated: Bool) {
+    guard case .hint = content, let row = plan.main?.1 else { return }
+    let disc = CGRect(x: row.maxX - 26, y: row.midY - 13, width: 26, height: 26)
+    let ink = HintInk.onCard(palette, increasedContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    check.frame = disc
+    check.cornerRadius = 13
+    check.backgroundColor = ink.mainFill.cgColor(in: appearance)
+    if let image = HintGlassKey.symbolImage("checkmark", pointSize: 12, weight: .heavy) {
+      let tinted = NSImage(size: disc.size, flipped: false) { bounds in
+        let r = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width,
+                       height: image.size.height)
+        image.draw(in: r)
+        ink.mainLabel.resolved(in: appearance).set()
+        r.fill(using: .sourceAtop)
+        return true
+      }
+      check.contents = tinted.layerContents(forContentsScale: scale)
+      check.contentsScale = scale
+      check.contentsGravity = .center
+    }
+    check.isHidden = false
+    let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    // The ✓'s spring (`HintCardView`'s `.animation(... value: celebrating)`), through the policy.
+    let spring = animated ? AnimationPolicy.app(reduce ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.62)) : nil
+    check.opacity = 0
+    if !reduce {
+      check.transform = CATransform3DMakeScale(0.4, 0.4, 1)
+      TwinLayerMotion.replace(check, "transform", to: NSValue(caTransform3D: CATransform3DIdentity), animation: spring, gated: false)
+    }
+    TwinLayerMotion.set(check, "opacity", to: 1, animation: spring, gated: false)
+    for button in [quiet, main] as [NSView?] {
+      guard let button, let layer = button.layer else { continue }
+      TwinLayerMotion.set(layer, "opacity", to: 0, animation: spring, gated: false)
+      button.isHidden = spring == nil
+    }
+  }
+}
+
+/// The stage's animations (`HintStageEffect.animation(to:)`): the settle in, the fade out, the shrink home.
+@MainActor
+enum HintStageMotion {
+  /// How long the card takes to settle (about a quarter of a second, the words in before that).
+  static let settleTime = 0.26
+  /// What comes in over the card at its entrance (`HintAppears.time`).
+  static let appearTime = 0.14
+
+  static func animation(to stage: HintStage) -> Animation {
+    let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    switch stage {
+    case .shown:
+      if reduceMotion || HintLook.entrance == .fade { return .easeOut(duration: 0.22) }
+      return HintLook.entrance == .rise ? .spring(response: 0.45, dampingFraction: 0.86) : .timingCurve(0.2, 0.8, 0.2, 1, duration: settleTime)
+    case .home: return reduceMotion ? .easeOut(duration: 0.2) : .easeIn(duration: 0.3)
+    case .hidden, .leaving, .mastered: return .easeOut(duration: 0.16)
+    }
+  }
+}
+
+/// The card's title, words, dots and result, drawn in one pass (they take no clicks).
+@MainActor
+private final class HintWordsView: NSView {
+  var drawn: [HintDrawn] = [] { didSet { needsDisplay = true } }
+  var title = ""
+  var titleFrame: CGRect = .zero
+  var dots: (CGRect, String)?
+  var result: CGRect? { didSet { resultView.frame = result ?? .zero; resultView.isHidden = result == nil } }
+  /// The step's result line, as a frame of its own (`tour.card.result`).
+  let resultView = NSView()
+
+  override var isFlipped: Bool { true }
+
+  init() {
+    super.init(frame: .zero)
+    wantsLayer = true
+    layerContentsRedrawPolicy = .onSetNeedsDisplay
+    resultView.isHidden = true
+    addSubview(resultView)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func draw(_ dirtyRect: NSRect) {
+    let dark = ColorMath.isDark(effectiveAppearance)
+    let scale = window?.backingScaleFactor ?? 2
+    for item in drawn {
+      switch item {
+      case .text(let text, let rect):
+        // (A hair wider and taller than measured, so no line wraps or drops where it was measured to fit.)
+        text.draw(with: CGRect(x: rect.minX, y: rect.minY, width: rect.width + 1, height: rect.height + 4),
+                  options: [.usesLineFragmentOrigin, .usesFontLeading])
+      case .key(let key, let rect, let more):
+        HintGlassKey.draw(key, in: rect, more: more, dark: dark, scale: scale)
+      case .icon(let name, let rect, let ink, let size):
+        // The control's own icon, as its button lights on hover: the ⋯ upright and bold, a row's ✓.
+        NSGraphicsContext.current?.cgContext.addPath(TwinShapes.continuousAsSwiftUI(rect, radius: 5))
+        NSGraphicsContext.current?.cgContext.setFillColor(ink.opacity(0.1).cgColor)
+        NSGraphicsContext.current?.cgContext.fillPath()
+        let done = name == "done"
+        if let image = HintGlassKey.symbolImage(done ? "checkmark" : "ellipsis", pointSize: size, weight: .bold) {
+          let glyph = done ? image : image.rotated(by: -90)
+          let r = CGRect(x: rect.midX - glyph.size.width / 2, y: rect.midY - glyph.size.height / 2, width: glyph.size.width, height: glyph.size.height)
+          HintArt.drawTinted(glyph, in: r, color: ink)
+        }
+      case .capsule(let rect, let colour):
+        colour.setFill()
+        NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
+      case .symbol(let name, let rect, let colour, let pointSize, let weight):
+        if let image = HintGlassKey.symbolImage(name, pointSize: pointSize, weight: weight) {
+          let r = CGRect(x: rect.midX - image.size.width / 2, y: rect.midY - image.size.height / 2, width: image.size.width, height: image.size.height)
+          HintArt.drawTinted(image, in: r, color: colour)
+        }
+      }
+    }
+  }
+
+  // One heading to VoiceOver, however its lines are set; the words as one text; the dots as "Step 2 of 5".
+  override func isAccessibilityElement() -> Bool { false }
+  override func accessibilityChildren() -> [Any]? {
+    func element(_ rect: CGRect, _ label: String) -> TwinViewRectElement {
+      let element = TwinViewRectElement()
+      element.setAccessibilityRole(.staticText)
+      element.setAccessibilityLabel(label)
+      element.setAccessibilityParent(self)
+      element.setAccessibilityFrameInParentSpace(rect)
+      element.rectInParent = rect
+      return element
+    }
+    var children: [Any] = []
+    let heading = element(titleFrame, title)
+    heading.setAccessibilityRoleDescription("heading")
+    children.append(heading)
+    if let (rect, label) = dots {
+      let step = element(rect, label)
+      step.setAccessibilityIdentifier("tour.card.step")
+      children.append(step)
+    }
+    return children
+  }
+}
+
+private extension HintPresenter.Content {
+  var title: String {
+    switch self {
+    case .hint(let model): model.title
+    case .tour(let model): model.title
+    }
+  }
+
+  var stepText: String {
+    if case .tour(let model) = self { return "Step \(model.stepIndex) of \(model.stepCount)" }
+    return ""
+  }
+}
+
+private extension NSImage {
+  /// The image turned by `degrees` (counterclockwise when positive) about its middle.
+  func rotated(by degrees: CGFloat) -> NSImage {
+    let turned = abs(degrees.truncatingRemainder(dividingBy: 180)) == 90
+    let out = turned ? CGSize(width: size.height, height: size.width) : size
+    return NSImage(size: out, flipped: false) { bounds in
+      let transform = NSAffineTransform()
+      transform.translateX(by: bounds.midX, yBy: bounds.midY)
+      transform.rotate(byDegrees: degrees)
+      transform.translateX(by: -self.size.width / 2, yBy: -self.size.height / 2)
+      transform.concat()
+      self.draw(in: CGRect(origin: .zero, size: self.size))
+      return true
+    }
+  }
+}
+
+private extension NSColor {
+  func resolved(in appearance: NSAppearance) -> NSColor {
+    var color = self
+    appearance.performAsCurrentDrawingAppearance { color = self.usingColorSpace(.extendedSRGB) ?? self }
+    return color
+  }
+}
+
+// MARK: - Buttons
+
+/// A card's main action (`HintButtonStyle`, the setup's main action in small): as wide as its words, flat in the
+/// card's colour, a touch lighter under the pointer, pressed a touch smaller. Across the card on the last card.
+@MainActor
+final class HintMainButton: NSView {
+  private let action: HintCardAction
+  private let wide: Bool
+  private let fill = CAShapeLayer()
+  private let label = TwinLabel(labelWithString: "")
+  private var hovering = false
+  private var pressed = false
+  private var tracking: NSTrackingArea?
+
+  override var isFlipped: Bool { true }
+
+  init(action: HintCardAction, wide: Bool) {
+    self.action = action
+    self.wide = wide
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.addSublayer(fill)
+    label.stringValue = action.title
+    label.font = .systemFont(ofSize: 13, weight: .semibold)
+    label.maximumNumberOfLines = 1
+    label.alignment = .center
+    addSubview(label)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel(action.title)
+    setAccessibilityIdentifier(action.id)
+    E2EViewFramesTwin.tag(self, action.id)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  var fittingWidth: CGFloat { ceil(label.intrinsicContentSize.width) + 32 }
+
+  func restyle(palette: Palette, colour: NSColor) {
+    let appearance = effectiveAppearance
+    fill.fillColor = colour.cgColor(in: appearance)
+    label.textColor = HintInk.onAccentFill(palette, on: colour, increasedContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    fill.frame = bounds
+    fill.path = TwinShapes.continuousAsSwiftUI(bounds, radius: 12)
+    let h = label.intrinsicContentSize.height
+    label.frame = CGRect(x: 0, y: (bounds.height - h) / 2, width: bounds.width, height: h)
+  }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — a tip card's button lights under the pointer
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  // Pointer action: none — a tip card's button lights under the pointer
+  override func mouseEntered(with event: NSEvent) { hovering = true; look() }
+  // Pointer action: none — a tip card's button lights under the pointer
+  override func mouseExited(with event: NSEvent) { hovering = false; look() }
+  // Pointer action: none — a button
+  override func mouseDown(with event: NSEvent) { pressed = true; look() }
+  // Pointer action: none — a button
+  override func mouseDragged(with event: NSEvent) {
+    let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+    if inside != pressed { pressed = inside; look() }
+  }
+  // Pointer action: none — a button
+  override func mouseUp(with event: NSEvent) {
+    let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+    pressed = false
+    look()
+    if inside { action.perform() }
+  }
+
+  override func accessibilityPerformPress() -> Bool {
+    action.perform()
+    return true
+  }
+
+  /// Lighter under the pointer or pressed, and pressed a touch smaller (0.12 s, easing out).
+  private func look() {
+    guard let layer else { return }
+    let curve = Animation.easeOut(duration: Motion.duration(0.12))
+    // motion: the setup's button: lighter and smaller pressed, 0.12 s at the app's length
+    TwinLayerMotion.set(fill, "opacity", to: hovering || pressed ? 0.9 : 1, animation: curve, gated: false)
+    // motion: the same
+    TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: HintCardView.scale(pressed ? 0.97 : 1, about: CGPoint(x: 0.5, y: 0.5), of: self)),
+                            animation: curve, gated: false)
+  }
+}
+
+/// A card's quiet action ("Later", "Skip tour"; `HintLinkStyle`): words, with a faint fill under the pointer that reaches
+/// 8 pt past them, the words lined up with the card's text column.
+@MainActor
+final class HintQuietButton: NSView {
+  private let action: HintCardAction
+  private let fill = CAShapeLayer()
+  private let label = TwinLabel(labelWithString: "")
+  private var hovering = false
+  private var pressed = false
+  private var tracking: NSTrackingArea?
+
+  override var isFlipped: Bool { true }
+
+  init(action: HintCardAction) {
+    self.action = action
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.addSublayer(fill)
+    label.stringValue = action.title
+    label.maximumNumberOfLines = 1
+    label.font = .systemFont(ofSize: 13, weight: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? .medium : .regular)
+    addSubview(label)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel(action.title)
+    setAccessibilityIdentifier(action.id)
+    E2EViewFramesTwin.tag(self, action.id)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  var fittingWidth: CGFloat { ceil(label.intrinsicContentSize.width) + 16 }
+
+  /// `HintLink`'s look (`HintLook.quiet`'s default, "light"): 13 pt regular at 60 %; with Increase Contrast, 13 pt medium
+  /// in full ink.
+  func restyle(palette: Palette) {
+    let more = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    label.font = .systemFont(ofSize: 13, weight: more ? .medium : .regular)
+    label.textColor = more ? HintInk.onCard(palette, increasedContrast: true).quietLabel : NSColor.labelColor.opacity(0.6)
+    look()
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    fill.frame = bounds
+    fill.path = TwinShapes.continuousAsSwiftUI(bounds, radius: 12)
+    let size = label.intrinsicContentSize
+    label.frame = CGRect(x: 8, y: (bounds.height - size.height) / 2, width: bounds.width - 16, height: size.height)
+  }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — a tip card's button lights under the pointer
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  // Pointer action: none — a tip card's button lights under the pointer
+  override func mouseEntered(with event: NSEvent) { hovering = true; look(animated: true) }
+  // Pointer action: none — a tip card's button lights under the pointer
+  override func mouseExited(with event: NSEvent) { hovering = false; look(animated: true) }
+  // Pointer action: none — a button
+  override func mouseDown(with event: NSEvent) { pressed = true; look(animated: false) }
+  // Pointer action: none — a button
+  override func mouseDragged(with event: NSEvent) {
+    let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+    if inside != pressed { pressed = inside; look(animated: false) }
+  }
+  // Pointer action: none — a button
+  override func mouseUp(with event: NSEvent) {
+    let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+    pressed = false
+    look(animated: false)
+    if inside { action.perform() }
+  }
+
+  override func accessibilityPerformPress() -> Bool {
+    action.perform()
+    return true
+  }
+
+  private func look(animated: Bool = false) {
+    let alpha: Double = pressed ? 0.12 : hovering ? 0.07 : 0
+    fill.fillColor = NSColor.labelColor.opacity(max(alpha, 0.0001)).cgColor(in: effectiveAppearance)
+    // motion: the setup's quiet button lights under the pointer over 0.12 s at the app's length
+    TwinLayerMotion.set(fill, "opacity", to: alpha > 0 ? 1 : 0, animation: animated ? .easeOut(duration: Motion.duration(0.12)) : nil, gated: false)
+  }
+}

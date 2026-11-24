@@ -36,6 +36,8 @@ final class TwinPanelHeader: NSView {
       for (button, id) in [(sidebarToggle, "topbar.sidebarToggle"), (lazySearch, "topbar.lazySearch")] {
         if isHiddenWhenOut { E2EViewFramesTwin.untag(button) } else { E2EViewFramesTwin.tag(button, id) }
       }
+      // (Its Lazy Search is one Tips can point at only while it shows, as its E2E frame.)
+      HintAnchors.tag(lazySearch, .lazySearchButton, when: !isHiddenWhenOut)
     }
   }
 
@@ -64,6 +66,7 @@ final class TwinPanelHeader: NSView {
     for view in [chrome, lights, rowProbe, sidebarToggle, row] as [NSView] { addSubview(view) }
     row.barProbe = rowProbe
     row.tipsShowWhen = { [weak self] in !(self?.isHiddenWhenOut ?? true) }
+    HintAnchors.tag(lazySearch, .lazySearchButton)
     // The row's buttons glide to a new layout (a drop changes it outside `withAnimation`, `ButtonEditing.dragEnded`).
     row.onChange = { [weak self] motion in
       guard let self else { return }

@@ -66,6 +66,9 @@ final class TwinRootView: NSView {
   private var setupCard: TwinSetupView?
   /// The theme picker, over the shell, under the modals (RootView's `ThemePickerPanel`).
   private let themePicker: TwinThemePickerPanel
+  /// Tips: the shown card's shadow, and its circle and arrow to the control it's about (the card itself is in a panel of
+  /// its own over the window, `HintPresenter`). Over the shell, under the modals; takes no clicks (RootView's `HintOverlay`).
+  private let hintOverlay: HintOverlayView
   /// The shell's own modals (a Peek, a page's question, a pop-up), under the command modals.
   private let shellModals: TwinShellModalLayer
   /// An extension's popup by its icon (group 3's layer; RootView's anchored popup layer): over the pages and the floating
@@ -119,6 +122,7 @@ final class TwinRootView: NSView {
     shellModals = AppState.peekInRoot ? TwinShellModalLayer(app: app) : ModalLayerHostingView(app: app)
     extensionPopups = Group3Shell.anchoredPopupLayer(app: app)
     themePicker = TwinThemePickerPanel(app: app)
+    hintOverlay = HintOverlayView(app: app)
     state = ShellState(app)
     presence = Presence(app)
     super.init(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
@@ -146,6 +150,7 @@ final class TwinRootView: NSView {
     addSubview(buttonEditor)
     addSubview(workspaceSwitcher)
     if let extensionPopups { addSubview(extensionPopups) }
+    addSubview(hintOverlay)
     addSubview(themePicker)
     // Mission Control is open: the whole window lightly blurred under the overlay's card (`MissionControlBlurLayer`, the
     // root's `.overlay`): over the shell, under the layers today's app draws beside its root (Peek and the pages'
@@ -680,6 +685,8 @@ final class TwinRootView: NSView {
     // The HUD lays itself out in its own layout(): no nested layout inside Root's.
     step("workspaceSwitcher") { workspaceSwitcher.place(frame: bounds, sidebarVisible: geo.input.sidebarVisible, motion: motion) }
     step("welcomeCard") { placeWelcomeCard() }
+    // Tips' layer: not while the sign-in or setup card is up (today's `if !app.showsWelcomeCard`).
+    step("hintOverlay") { hintOverlay.place(frame: bounds, page: geo.mainCard, shown: !presence.showsWelcomeCard) }
     themePicker.isHidden = presence.showsWelcomeCard
     themePicker.frame = bounds
     // ModalLayer: not while signed out.

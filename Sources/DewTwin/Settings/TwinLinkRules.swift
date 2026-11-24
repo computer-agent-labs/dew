@@ -134,10 +134,10 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
     }
   }
 
-  /// The workspaces a rule can name: the open ones but incognito ones, then "Shared with me".
+  /// The workspaces a rule can name: the open ones but incognito ones and the tour's Playground, then "Shared with me".
   static func choices(_ context: any CommandContext) -> [WorkspaceSummary] {
     let open = context.workspaces.filter { !$0.isPrivate }
-    return open.filter { !$0.isSpecial } + open.filter(\.isSpecial)
+    return open.filter { !$0.isBuiltIn } + open.filter(\.isSpecial)
   }
 
   static func matchMenu(_ popup: NSPopUpButton, selected: LinkRule.Match) {
@@ -564,7 +564,7 @@ enum TwinWaypoints {
                     setDefault: @escaping () -> Void) -> TwinSettingsSheet {
     let ctx = env.context
     // "Other links open in" (was Pages & Links' "Preferred workspace"): no incognito workspace, Quick too, then "Shared with me".
-    let workspaces = ctx.workspaces.filter { (!$0.isSpecial || $0.isQuick) && !$0.isPrivate }
+    let workspaces = ctx.workspaces.filter { (!$0.isBuiltIn || $0.isQuick) && !$0.isPrivate }
     var places: [(String, PagePreference.OpenInWorkspace)] = workspaces.map { (IconText.titleWithIcon($0), .workspace(workspaceId: $0.id.uuidString)) }
     if let shared = ctx.workspaces.first(where: { $0.isSpecial && !$0.isQuick }) { places.append((IconText.titleWithIcon(shared), .sharedWithMe)) }
     let fallback = TwinSettings.Row(title: "Other links open in", subtitle: "Links that match no waypoint.",

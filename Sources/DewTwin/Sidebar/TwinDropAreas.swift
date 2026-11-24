@@ -34,6 +34,8 @@ final class TwinEmptyDropArea: NSView {
   private let outline = TwinDropOutline()
   private let text = TwinWrapLabel(wrappingLabelWithString: "")
   private let glyph = TwinStillLayer()
+  /// The outline's rect: the tour's sidebar step rings it, one part at a time (`.hintAnchor(.sidebarSide / .sidebarPages)`).
+  private let hintArea = HintAnchorSpot()
   private var observation: TwinObservation?
   private var wasTargeted = false
 
@@ -52,6 +54,8 @@ final class TwinEmptyDropArea: NSView {
     // Lines break where they're full, as today's `Text` does (no strategy evening them out).
     text.lineBreakStrategy = []
     addSubview(text)
+    addSubview(hintArea)
+    HintAnchors.tag(hintArea, section == .side ? .sidebarSide : .sidebarPages)
     shown = Shown(self)
     observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, changed: { [weak self] _ in
       self?.update()
@@ -87,6 +91,7 @@ final class TwinEmptyDropArea: NSView {
   func show(_ section: TabListSection) {
     guard section != self.section else { return }
     self.section = section
+    HintAnchors.tag(hintArea, section == .side ? .sidebarSide : .sidebarPages)
     // What it watches is read for the new section now, and that's what it compares with next.
     shown = Shown(self)
     wasTargeted = shown.targeted
@@ -111,6 +116,7 @@ final class TwinEmptyDropArea: NSView {
     let inset = TabListRowMetrics.emptyDropAreaVerticalInset
     let area = CGRect(x: 0, y: inset, width: bounds.width, height: max(0, bounds.height - 2 * inset))
     outline.update(area, in: bounds, color: color, lit: shown.targeted, appearance: appearance)
+    hintArea.frame = area
     let ink = color.highlighted(.mild)
     if shownText?.section != section || shownText?.quick != shown.quick || shownText?.quickKeys != shown.quickKeys || shownText?.ink != ink {
       shownText = (section, shown.quick, shown.quickKeys, ink)

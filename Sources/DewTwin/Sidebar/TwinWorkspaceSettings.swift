@@ -49,6 +49,8 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   /// only this.
   private struct Shown: Equatable {
     var isPrivate = false
+    /// The tour's Playground: never incognito, and stays on Personal (`BrowserActions.editWorkspace`).
+    var playground = false
     var icon: WorkspaceIcon?
     var title: String?
     /// The icon's picture once it has loaded (a site icon, an image).
@@ -67,6 +69,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     @MainActor init(_ view: TwinWorkspaceSettings) {
       let workspace = view.workspace, app = view.app
       isPrivate = workspace.isPrivate
+      playground = workspace.isPlayground
       icon = workspace.workspaceIcon
       loaded = TwinWorkspaceIcon.loadedImage(workspace.workspaceIcon)
       title = workspace.title
@@ -304,7 +307,8 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     if let profile = shown.profile {
       profileButton.show(profile, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
     }
-    profileButton.isEnabledButton = !shown.isPrivate
+    profileButton.isEnabledButton = !shown.isPrivate && !shown.playground
+    incognito.isEnabled = !shown.playground
     field.focusOnDemand = editing != .title
     if editing == .title, window?.firstResponder !== field.currentEditor() { window?.makeFirstResponder(field) }
     needsLayout = true
@@ -510,7 +514,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     }
     profileLabel.textColor = .labelColor
     row(profileLabel, profileHelp, dimmed: shown.isPrivate, profileButton, profileButton.fittingSize, height: profileRowHeight)
-    incognitoLabel.textColor = shown.isPrivate ? .labelColor : .secondaryLabelColor
+    incognitoLabel.textColor = (shown.isPrivate ? NSColor.labelColor : .secondaryLabelColor).opacity(shown.playground ? 0.5 : 1)
     let ss = incognito.intrinsicContentSize
     row(incognitoLabel, incognitoHelp, dimmed: false, incognitoBox, ss, height: incognitoRowHeight)
     incognito.frame = CGRect(origin: .zero, size: ss)
