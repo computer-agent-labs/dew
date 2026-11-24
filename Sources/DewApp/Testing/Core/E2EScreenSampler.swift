@@ -1,11 +1,26 @@
 import AppKit
 
-/// When something reaches the screen in one of our windows: a background thread captures a region of the window as the
-/// window server has it (`CGWindowListCreateImage`), back to back, with the time each capture returned, until `stop()`.
-/// The thread runs in the capture helper (`E2ECaptureHelper`), a process of its own, so the captures never stall the
-/// app's Core Animation commits; where the helper can't capture, in the app (like `E2ECapture`: no Screen Recording
-/// permission for our own windows).
+/// When something reaches the screen in one of our windows: background threads capture a region of the window as the
+/// window server has it, back to back, with the time each capture returned, until `stop()`. How (`Method`): on a
+/// window-server connection of the sampler's own (`E2EWindowConnection`), so the captures never stall the app's Core
+/// Animation commits; where its SPI is missing, with `CGWindowListCreateImage` on the app's main connection (like
+/// `E2ECapture`: no Screen Recording permission for our own windows), said once in the running test's log.
 final class E2EScreenSampler: @unchecked Sendable {
+  /// How a sampler captures. `DEW_E2E_SAMPLER=connection|app` in the app's environment (set through `DEW_E2E_APP_ENV`)
+  /// picks one for every sampler; `connection` falls back to `app` where its SPI is missing.
+  enum Method: String, Sendable {
+    /// In the app, on a window-server connection of its own (`E2EWindowConnection`): about 1.4 ms a capture idle, 2 ms
+    /// during an animation.
+    case connection
+    /// In the app, with `CGWindowListCreateImage` on the app's main connection: can stall the app's commits (0.5 s).
+    /// The baseline for comparing the two.
+    case app
+
+    static let chosen: Method = {
+      ProcessInfo.processInfo.environment["DEW_E2E_SAMPLER"].flatMap(Method.init(rawValue:)) ?? .connection
+    }()
+  }
+
   struct Sample: @unchecked Sendable, CustomStringConvertible {
     let time: TimeInterval
     /// The region's mean colour, 0–255 per channel.
@@ -38,69 +53,97 @@ final class E2EScreenSampler: @unchecked Sendable {
   private let lock = NSLock()
   private var samples: [Sample] = []
   private var stopped = false
-  private let finished = DispatchSemaphore(value: 0)
+  private let finished = DispatchGroup()
 
   /// Samples `rect` (window coordinates) of `window`; `keepsImages` keeps each capture (a frame strip); `grid` > 0 also
   /// keeps each capture's `grid` × `grid` cells (`Sample.cells`); `thumbnails` keeps a small copy of every capture,
-  /// changed or not (`changedFraction`).
-  @MainActor init?(window: NSWindow, rect: NSRect, keepsImages: Bool = false, grid: Int = 0, thumbnails: Bool = false) {
-    guard Self.createImage != nil, window.windowNumber > 0, let primary = NSScreen.screens.first else { return nil }
+  /// changed or not (`changedFraction`). `method`: how, falling back as `Method` says (default: `Method.chosen`).
+  @MainActor init?(window: NSWindow, rect: NSRect, keepsImages: Bool = false, grid: Int = 0, thumbnails: Bool = false,
+                   method wanted: Method = .chosen) {
+    guard window.windowNumber > 0, let primary = NSScreen.screens.first else { return nil }
     // Global display coordinates: top-left origin of the primary display.
     let onScreen = window.convertToScreen(rect)
     let region = CGRect(x: onScreen.minX, y: primary.frame.maxY - onScreen.maxY, width: onScreen.width, height: onScreen.height)
     let windowID = UInt32(window.windowNumber)
-    if let client = E2ECaptureHelper.client() {
-      let answer = client.start(windowID: windowID, region: region, keepsImages: keepsImages, grid: grid, thumbnails: thumbnails,
-                                onSample: { [self] in appendFromHelper($0) })
-      if case .started(let id) = answer {
-        helper = (client, id)
-        return
-      }
-      // Captured in the app from here: none of the helper's samples, so one sampler never mixes the two.
-      lock.withLock { helperDropped = true; samples.removeAll() }
+    // The connection's SPI is there or not for the whole run: a capture that comes back empty (a window just ordered in,
+    // not composited yet) is skipped by the loop, never a reason to change method.
+    if wanted == .connection, let connection = E2EWindowConnection.shared {
+      method = .connection
+      start(keepsImages: keepsImages, grid: grid, thumbnails: thumbnails) { connection.capture(region, of: windowID) }
+      return
     }
+    if wanted == .connection { Self.noteFallback() }
+    guard Self.createImage != nil else { return nil }
+    method = .app
+    start(keepsImages: keepsImages, grid: grid, thumbnails: thumbnails) { Self.windowListImage(region, of: windowID) }
+  }
+
+  /// How this sampler captures (after any fallback; set once, in `init`).
+  private(set) var method: Method = .app
+
+  private static let noteLock = NSLock()
+  nonisolated(unsafe) private static var notedFallback = false
+  nonisolated(unsafe) private static var notes: [String] = []
+
+  /// What happened with the samplers since the last call, for the running test's log (the runner takes it after each
+  /// test).
+  static func takeNotes() -> [String] {
+    noteLock.withLock {
+      defer { notes = [] }
+      return notes
+    }
+  }
+
+  /// Once a run: samplers asked for their own connection but its SPI is missing, so they capture on the app's main
+  /// connection, where a capture can stall the app's commits.
+  private static func noteFallback() {
+    let text = "the screen sampler has no window-server connection of its own (SkyLight's SPI is missing): samplers capture "
+      + "in the app on its main connection, which can stall its commits (0.5 s)"
+    let first: Bool = noteLock.withLock {
+      guard !notedFallback else { return false }
+      notedFallback = true
+      notes.append(text)
+      return true
+    }
+    if first { FileHandle.standardError.write(Data("dew e2e: \(text)\n".utf8)) }
+  }
+
+  /// The capture thread. One is enough on the sampler's own connection: a capture every 10–11 ms (p90 12–13 ms) during
+  /// an animation, under a 60 Hz refresh, so `wso-speed`'s on-screen scores (`seesEveryFrame`) are as with two
+  /// (exclusive runs on two test Macs: two loops came every 5.5 ms and scored the same). At 120 Hz (8.3 ms a
+  /// refresh) one loop's 10–13 ms gaps won't see every frame, nor would two loops' p90 of 9.4 ms: testing 120 Hz needs
+  /// two loops again, or better, such as one capture thread feeding several processing threads.
+  private func start(keepsImages: Bool, grid: Int, thumbnails: Bool, capture: @escaping @Sendable () -> CGImage?) {
+    finished.enter()
     let thread = Thread { [self] in
-      Self.captureLoop(region: region, windowID: windowID, keepsImages: keepsImages, grid: grid, thumbnails: thumbnails,
-                       isStopped: { isStopped }) { append($0) }
-      finished.signal()
+      Self.captureLoop(capture: capture, keepsImages: keepsImages, grid: grid, thumbnails: thumbnails,
+                       isStopped: { isStopped }) { sample in lock.withLock { samples.append(sample) } }
+      finished.leave()
     }
     thread.qualityOfService = .userInteractive
     thread.start()
   }
 
-  /// The capture helper's session, when it takes the captures.
-  private var helper: (client: E2ECaptureHelper.Client, id: UInt32)?
-  /// The helper didn't start this sampler's session: its samples, late ones too, aren't kept (under `lock`).
-  private var helperDropped = false
-  /// The captures run in the capture helper's process, not the app's.
-  var inHelper: Bool { helper != nil }
-
-  /// The last capture whose image was kept, shared by the loops of one sampler (the capture helper runs two).
-  final class KeptFrames: @unchecked Sendable {
-    private let lock = NSLock()
-    private var last: Sample?
-    /// Whether to keep `sample`'s image: it differs from the last kept one (memory: a whole window per capture).
-    func keeps(_ sample: Sample) -> Bool {
-      lock.withLock {
-        if let last, sample.distance(to: last) < 0.5 { return false }
-        last = sample
-        return true
-      }
-    }
+  /// `CGWindowListCreateImage` of `region` (window-server coordinates) of `windowID`.
+  private static func windowListImage(_ region: CGRect, of windowID: UInt32) -> CGImage? {
+    // kCGWindowListOptionIncludingWindow; kCGWindowImageBoundsIgnoreFraming | kCGWindowImageNominalResolution.
+    createImage?(region, 1 << 3, windowID, 1 << 0 | 1 << 4)?.takeRetainedValue()
   }
 
-  /// Captures `region` (window-server coordinates) of the window `windowID` back to back until `isStopped`, handing each
-  /// sample to `emit`: in the app, or in the capture helper.
-  static func captureLoop(region: CGRect, windowID: UInt32, keepsImages: Bool, grid: Int, thumbnails: Bool, kept: KeptFrames = KeptFrames(),
-                          isStopped: () -> Bool, emit: (Sample) -> Void) {
+  /// Captures back to back with `capture` until `isStopped`, handing each sample to `emit`.
+  private static func captureLoop(capture: () -> CGImage?, keepsImages: Bool, grid: Int, thumbnails: Bool,
+                                  isStopped: () -> Bool, emit: (Sample) -> Void) {
+    var lastKept: Sample?
     while !isStopped() {
-      // kCGWindowListOptionIncludingWindow; kCGWindowImageBoundsIgnoreFraming | kCGWindowImageNominalResolution.
-      let image = createImage?(region, 1 << 3, windowID, 1 << 0 | 1 << 4)?.takeRetainedValue()
+      let image = capture()
       let time = ProcessInfo.processInfo.systemUptime
       if let image, var sample = mean(of: image, at: time) {
         if grid > 0 { sample.cells = cells(of: image, side: grid) }
-        // Images only of frames that changed.
-        if keepsImages, kept.keeps(sample) { sample.image = image }
+        // Images only of frames that changed (memory: a whole window per capture).
+        if keepsImages, lastKept.map({ sample.distance(to: $0) >= 0.5 }) ?? true {
+          sample.image = image
+          lastKept = sample
+        }
         if thumbnails { sample.thumb = thumbnail(of: image) }
         emit(sample)
       }
@@ -115,14 +158,10 @@ final class E2EScreenSampler: @unchecked Sendable {
   /// How many captures are in so far.
   var count: Int { lock.withLock { samples.count } }
 
-  /// The samples so far, oldest first; the thread is done once this returns.
+  /// The samples so far, oldest first; the threads are done once this returns.
   func stop() -> [Sample] {
-    if let helper {
-      helper.client.stop(helper.id)
-    } else if !lock.withLock({ stopped }) {
-      lock.withLock { stopped = true }
-      finished.wait()
-    }
+    lock.withLock { stopped = true }
+    finished.wait()
     return lock.withLock { samples }
   }
 
@@ -163,15 +202,6 @@ final class E2EScreenSampler: @unchecked Sendable {
   }
 
   private var isStopped: Bool { lock.withLock { stopped } }
-  private func append(_ sample: Sample) { lock.withLock { samples.append(sample) } }
-  /// From the capture helper's reader thread. Its two loops' samples can arrive a little out of time order: each goes in
-  /// at its time, so the samples stay oldest first.
-  private func appendFromHelper(_ sample: Sample) {
-    lock.withLock {
-      guard !helperDropped else { return }
-      samples.insert(sample, at: samples.lastIndex { $0.time <= sample.time }.map { $0 + 1 } ?? 0)
-    }
-  }
 
   /// The mean colour of `part` (window coordinates) in a capture of `rect` (a sample's `image`): two regions read from
   /// one frame.
