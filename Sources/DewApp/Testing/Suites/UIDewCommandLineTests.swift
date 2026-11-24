@@ -1105,8 +1105,9 @@ extension UISuites {
     // folder in dew tabs, and the accessibility ids of the create menu's "+", a folder row (with its open/closed value),
     // the top strip a person drags the window by, an extension's button (by its id, "active" or "inactive"), and the
     // page rows and workspace tiles in both sidebars (Classic sidebar on: the workspace column; off: the workspace row).
+    // Foreground: its windows must be on a shown desktop (accessibility lists no others).
     s.test("dew cli: ui state's layout, a page's folder and the runner's accessibility ids",
-           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { [self] ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
@@ -1494,8 +1495,9 @@ extension UISuites {
 
     // An agent can still use Dew's menus in the background. A click lists the menu's items without
     // opening it, and `ui pick` runs one as choosing it would.
+    // Foreground: its windows must be on a shown desktop (on a hidden one, ui click lists no items).
     s.test("dew cli: ui click lists a menu's items with Dew in the background and ui pick picks one, so the app in front keeps the keyboard",
-           timeout: 90, requires: [.shellDriver]) { [self] ctx in
+           timeout: 90, requires: [.shellDriver, .foreground]) { [self] ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")

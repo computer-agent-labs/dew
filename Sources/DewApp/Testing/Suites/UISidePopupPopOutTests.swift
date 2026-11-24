@@ -9,8 +9,9 @@ import DewCore
 /// Side page, shown in Main; then its section's pane showed it, behind its mini-window, as "Page open in mini-window".)
 extension UISuites {
   func addSidePopupPopOutTests(_ s: E2ESuite) {
+    // Foreground: its windows must be on a shown desktop (on a hidden one, the click opens no pop-up).
     s.test("popup: popped out from a Main or Side page, it's the page's subpage after its subpages, only in its mini-window; the main window keeps the opener",
-           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let panel = app.rightPanel
