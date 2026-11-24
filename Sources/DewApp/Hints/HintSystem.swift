@@ -778,8 +778,8 @@ final class HintSystem {
         _ = compact.app?.readyUpdateVersion
         _ = compact.app?.crashNote
       }
-      // The Lock and Folder cards point at specific rows: another page or workspace coming to the front is heard too.
-      if let card, card.hint == .lock || card.hint == .folder { _ = pageInFront(ofWindow: card.windowNumber) }
+      // The Folder card points at a specific row: another page or workspace coming to the front is heard too.
+      if let card, card.hint == .folder { _ = pageInFront(ofWindow: card.windowNumber) }
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in
         guard let self, self.quietWatch == watch else { return }
@@ -1254,6 +1254,9 @@ final class HintSystem {
     }
     return nil
   }
+
+  /// Start timestamp of the current Tips session (advances after 30 min of inactivity).
+  var currentSessionID: Date? { engine.ledger.sessionStartedAt }
 
   /// Search from any app (⌥⌘N) strip shown once per session on a 2nd+ external Mini Window.
   func miniWindowSearchTip() -> HintCardModel? {

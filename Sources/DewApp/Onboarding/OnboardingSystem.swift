@@ -174,6 +174,7 @@ final class OnboardingSystem {
     let valid = agents.filter { detectedAgents.contains($0) }
     guard !valid.isEmpty else { return }
     agentConnectErrors = []
+    pathWarningAcknowledged = false
     let allSelected = valid.allSatisfy { selectedAgents.contains($0) }
     if allSelected {
       for agent in valid { selectedAgents.remove(agent) }
@@ -185,14 +186,26 @@ final class OnboardingSystem {
   func skipAgents() {
     selectedAgents = []
     agentConnectErrors = []
+    pathWarningAcknowledged = false
     model.advance()
   }
 
-  private func applySelectedAgents() -> Bool {
+  private var pathWarningAcknowledged = false
+
+  private func applySelectedAgents() async -> Bool {
     guard agentsLoaded else { return false }
     let chosen = selectedAgents.intersection(detectedAgents)
     guard !chosen.isEmpty, agentsForSnapshots == nil,
-          let machine = agentConnect.machine, let dew = DewConnectModel.thisDew?() else {
+          let dew = DewConnectModel.thisDew?() else {
+      agentConnectErrors = []
+      pathWarningAcknowledged = false
+      return true
+    }
+    // Reload login-shell PATH and config state when retrying after an earlier error or PATH warning.
+    if !agentConnectErrors.isEmpty {
+      await agentConnect.load()
+    }
+    guard let machine = agentConnect.machine else {
       agentConnectErrors = []
       return true
     }
@@ -205,21 +218,30 @@ final class OnboardingSystem {
     if !mcpAgents.isEmpty {
       plans.append((DewConnect.plan(.init(agents: mcpAgents, parts: [.command, .mcp]), dew: dew, on: machine), false))
     }
-    // Check conflicts and shell PATH problems before writing anything, so a blocked or conflicting agent never leaves
-    // partial connections or CLI control enabled if the user clicks Not now.
-    var preflightErrors: [String] = []
+    // Check conflicts before writing anything, so a blocked or conflicting agent never leaves partial connections or
+    // CLI control enabled if the user clicks Not now.
+    var conflictErrors: [String] = []
+    var pathNotes: [String] = []
     for entry in plans {
       for step in entry.plan.steps where step.action == .blocked || step.action == .leftAlone {
         let who = step.agents.isEmpty ? "Dew CLI" : step.agents.map(\.displayName).joined(separator: ", ")
         let fallback = step.action == .leftAlone ? "existing config left alone" : "could not update config"
-        preflightErrors.append("\(who): \(step.reason ?? fallback)")
+        conflictErrors.append("\(who): \(step.reason ?? fallback)")
       }
       if entry.isShell, !entry.plan.notes.isEmpty {
-        preflightErrors.append(contentsOf: entry.plan.notes)
+        pathNotes.append(contentsOf: entry.plan.notes)
       }
     }
-    if !preflightErrors.isEmpty {
-      agentConnectErrors = preflightErrors
+    if !conflictErrors.isEmpty {
+      pathWarningAcknowledged = false
+      agentConnectErrors = conflictErrors + pathNotes
+      return false
+    }
+    // Report shell PATH issues once so the user can fix their profile and retry (reloading PATH above), or click
+    // Connect again to connect anyway and finish PATH setup later in Settings without getting trapped in Setup.
+    if !pathNotes.isEmpty, !pathWarningAcknowledged {
+      pathWarningAcknowledged = true
+      agentConnectErrors = pathNotes + ["Fix your shell PATH and click Connect again, or click Connect again to continue and finish PATH later in Settings."]
       return false
     }
     var commandOK = true
@@ -254,6 +276,7 @@ final class OnboardingSystem {
       env.context.setBoolPreference(.allowCommandLineControl, true)
     }
     agentConnectErrors = []
+    pathWarningAcknowledged = false
     return true
   }
 
@@ -383,7 +406,6 @@ final class OnboardingSystem {
   private func canLeave(_ page: OnboardingPage) async -> Bool {
     switch page {
     case .apps: applyPickedApps()
-    case .agents: return applySelectedAgents()
     case .browsing: installDewAdBlocker()
     case .defaultBrowser: return await makeDewDefault()
     case .welcome: keepInDockIfAsked()
