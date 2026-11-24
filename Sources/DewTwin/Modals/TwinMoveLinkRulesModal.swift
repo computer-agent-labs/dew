@@ -12,6 +12,8 @@ final class TwinMoveLinkRulesModal: NSView {
   private let workspaceID: UUID
   private var ticked: Set<UUID>?
   private var dialog: TwinWideDialog?
+  /// The height the layer offers the card (the window's less its top): the list gives way first.
+  var maxHeight: CGFloat? { didSet { if maxHeight != oldValue { dialog?.maxHeight = maxHeight } } }
   private let list = RulesList()
 
   init(app: AppState, env: CommandEnvironment, workspaceID: UUID) {
@@ -59,6 +61,7 @@ final class TwinMoveLinkRulesModal: NSView {
     let new = TwinWideDialog(app: app, title: "Move links to \(title)?", iconSpec: .symbol("arrow.triangle.branch"),
                              text: "These links open in \(profile)’s other workspaces. Tick the ones that should open here.",
                              buttons: buttons, content: list, identifier: "modal.moveLinkRules")
+    new.maxHeight = maxHeight
     dialog?.removeFromSuperview()
     addSubview(new)
     dialog = new
