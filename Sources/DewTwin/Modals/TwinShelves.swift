@@ -92,6 +92,16 @@ final class TwinShelves: NSView {
   static let headHeight: CGFloat = captionLineHeight + 5
   static var totalCardHeight: CGFloat { headHeight + cardHeight }
 
+  /// The field has the keyboard again by the time its end of editing is handled. A focused field that is resized
+  /// (`NSTextField.setFrameSize`, as the sheet's first layout gives a field focused before it its frame) ends its editing
+  /// and starts it again at once, posting "did end editing" though the keyboard never left; SwiftUI's focus state never
+  /// changes for that. Read on the next turn, so a real focus loss (a click elsewhere, Tab, the sheet closing) still
+  /// finds the field without its editor.
+  static func stillEditing(_ field: NSTextField?) -> Bool {
+    guard let field, let editor = field.currentEditor() else { return false }
+    return field.window?.firstResponder === editor
+  }
+
   private let env: CommandEnvironment
   private let app: AppState
   private let glass: TwinPanelGlass
@@ -926,13 +936,14 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     if commit { env.context.shelfLibrary?.renameShelfItem(shelfID, to: draft) }
   }
 
-  /// A click away renames (`onChange(of: titleFocused)`).
+  /// A click away renames (`onChange(of: titleFocused)`): the focus gone, not an editing session AppKit ends and starts
+  /// again itself (`TwinShelves.stillEditing`).
   func controlTextDidEndEditing(_ notification: Notification) {
     guard renaming, (notification.object as? NSTextField) === renameField else { return }
     let field = renameField
     // Out of the field editor's own notification first.
     DispatchQueue.main.async { [weak self, weak field] in
-      guard let self, self.renameField === field else { return }
+      guard let self, self.renameField === field, !TwinShelves.stillEditing(field) else { return }
       self.endRename(commit: true)
     }
   }
@@ -1233,12 +1244,13 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       showButtons()
     }
 
-    /// Focus gone elsewhere keeps the name (`onChange(of: focusedRow)`).
+    /// Focus gone elsewhere keeps the name (`onChange(of: focusedRow)`); an editing session AppKit ends and starts again
+    /// itself isn't focus gone (`TwinShelves.stillEditing`).
     func controlTextDidEndEditing(_ notification: Notification) {
       guard let field, (notification.object as? NSTextField) === field else { return }
       let id = page.id
       DispatchQueue.main.async { [weak self, weak field] in
-        guard let self, let field, self.field === field else { return }
+        guard let self, let field, self.field === field, !TwinShelves.stillEditing(field) else { return }
         self.onEditEnd?(id, field.stringValue)
       }
     }
