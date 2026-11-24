@@ -328,9 +328,9 @@ struct AgentAskCard: View {
     HStack(spacing: 8) {
       if infoInRow { infoButton }
       if let leadingLink {
+        // The hub's quiet chip, not a blue link: one accent colour on the card.
         Button(leadingLink.title, action: leadingLink.action)
-          .buttonStyle(.link)
-          .font(.system(size: 13))
+          .buttonStyle(AskLinkChipStyle())
           .accessibilityIdentifier(leadingLink.id)
           .e2eFrame(leadingLink.id)
       }
@@ -506,6 +506,24 @@ private struct AskOptionFlow: Layout {
 }
 
 /// An option's chip: its words on a rounded `background`, ringed in `accent` while pressed.
+/// The quiet chip a card's leading link is drawn as (one accent colour on the card, nothing like a web page).
+private struct AskLinkChipStyle: ButtonStyle {
+  static let height: CGFloat = 24
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .font(.system(size: 12, weight: .medium))
+      .foregroundStyle(Color.primary.opacity(0.85))
+      .lineLimit(1)
+      .padding(.horizontal, 10)
+      .frame(height: Self.height)
+      .background { EmbossedCardBackground(cornerRadius: Self.height / 2) }
+      .opacity(configuration.isPressed ? 0.7 : 1)
+      .contentShape(Capsule())
+      .dewButtonPointer()
+  }
+}
+
 private struct AskOptionStyle: ButtonStyle {
   let accent: Color
   let background: Color
