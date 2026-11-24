@@ -27,6 +27,13 @@ final class TwinModalLayer: NSView {
   /// model (`reopen`). The main window's layer only: a mini-window's makes its bar afresh each time (a kept card there would
   /// stay in every mini-window). `DEW_COMMAND_CARD_FRESH=1` (`CommandModalLayer.rebuildsCommandBar`): made afresh.
   private var keptBar: TwinLazySearch?
+  /// The tour's first step, while it has Lazy Search open: its line over the bar, in the bar's own 💡 pill
+  /// (CommandModalLayer's `ModalHintPill(title: hints.lazySearchLine)` overlay), and what it says.
+  private var tourLine: TwinModalSearchList.HintPill?
+  private var tourLineText: String?
+  /// The line as its observation last read it (`layout()` reads this, not the hints).
+  private var wantedTourLine: String?
+  private var tourLineObservation: TwinObservation?
   private var keepsCommandBar: Bool { miniWindowTabID == nil && !CommandModalLayer.rebuildsCommandBar }
   /// The content last placed (the import panel's stage changes ease; a new one is placed at once).
   private weak var placedContent: NSView?
@@ -112,6 +119,12 @@ final class TwinModalLayer: NSView {
       r.add(self.isActiveWindowsLayer)
       return r
     }, changed: { [weak self] _ in self?.sync() })
+    wantedTourLine = app.hints?.lazySearchLine
+    tourLineObservation = TwinObservation(value: { [weak app] in app?.hints?.lazySearchLine }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.wantedTourLine = self.app.hints?.lazySearchLine
+      self.needsLayout = true
+    })
   }
 
   @available(*, unavailable)
@@ -184,6 +197,26 @@ final class TwinModalLayer: NSView {
     self.topBarHeight = topBarHeight
     frame = CGRect(origin: .zero, size: size)
     needsLayout = true
+  }
+
+  /// The tour's line over Lazy Search's bar by its own height and a gap (40 pt, 6 pt: `ModalHintPill.lineHeight`), over the
+  /// bar, not in its layout, taking no clicks; it comes up and fades in after 0.25 s over 0.3 s, as the bar's own pill.
+  private func placeTourLine(over bar: CGRect?) {
+    let line = bar == nil ? nil : wantedTourLine
+    if line != tourLineText {
+      tourLine?.removeFromSuperview()
+      tourLine = nil
+      tourLineText = line
+      if let line {
+        let pill = TwinModalSearchList.HintPill(app: app, hint: .init(title: line, showAfter: 0.25, fadeInDuration: 0.3))
+        pill.takesClicks = false
+        E2EViewFramesTwin.tag(pill, "lazySearch.tourLine")
+        addSubview(pill)
+        tourLine = pill
+      }
+    }
+    guard let bar, let tourLine else { return }
+    tourLine.frame = CGRect(x: bar.minX, y: bar.minY - 40 - 6, width: bar.width, height: 40)
   }
 
   /// `y` on the window's pixel grid (SwiftUI rounds a view's origin to its display's pixels).
@@ -339,6 +372,7 @@ final class TwinModalLayer: NSView {
     backdrop.frame = bounds
     recentPages?.frame = bounds
     guard let content, let modal = shownModal, !(content is TwinEmptyModal) else {
+      placeTourLine(over: nil)
       panelShadow.isHidden = true
       return
     }
@@ -401,6 +435,7 @@ final class TwinModalLayer: NSView {
     let placeMotion = stageMotion ?? searchMotion
     placedContent = content
     TwinLayerMotion.set(content, frame: frame, animation: placeMotion)
+    placeTourLine(over: content is TwinLazySearch && shown ? frame : nil)
     // Lazy Search's card draws its shadow round its own frame (`lazySearchDrawsOwnShadow`; not with
     // `DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY=1`, nor before macOS 26): placed here, on the card's motion, and none of the layer's.
     let search = content as? TwinLazySearch

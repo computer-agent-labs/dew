@@ -54,6 +54,8 @@ final class TwinAllWorkspacesButton: NSView {
     })
     shown = read()
     E2EViewFramesTwin.tag(self, "sidebar.allWorkspaces")
+    // Tips' "The bird's-eye view" points at it.
+    HintAnchors.tag(self, .allWorkspacesButton)
   }
 
   @available(*, unavailable)

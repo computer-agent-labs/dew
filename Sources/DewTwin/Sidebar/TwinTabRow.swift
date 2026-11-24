@@ -330,7 +330,8 @@ final class TwinTabRow: NSView {
       button.action = { [weak self] in
         guard let self else { return }
         self.setHoveringDone(false)
-        self.app.actions.removeTab(self.tab)
+        // (Tips hear a page marked done by the pointer: `markDoneByPointer`.)
+        self.app.markDoneByPointer([self.tab])
       }
       button.onHover = { [weak self] on in self?.setHoveringDone(on) }
       tip = { [unowned button, unowned self] in
@@ -577,7 +578,9 @@ final class TwinTabRow: NSView {
     needsLayout = true
   }
 
-  private var showsDone: Bool { hovered && !shown.locked && !shown.renaming }
+  /// ✓ shows on a hovered row, unlocked and not being renamed; and, without the pointer, on the practice page the tour's
+  /// Done step points at ("click its ✓": `HintSystem.tourDoneRow`).
+  private var showsDone: Bool { (hovered || shown.tourDone) && !shown.locked && !shown.renaming }
 
   /// The lock shows on a row hovered a moment (to lock it), and on a locked one: always where nothing else says it's
   /// locked (a page not yet in its place), but above a line (the Locked section, the Side section's
@@ -641,6 +644,10 @@ final class TwinTabRow: NSView {
       return action(kind).map { ($0, false) }
     }
     lockButton?.isOn = shown.locked
+    // The tour's Done step rings this ✓ itself (`.hintAnchor(.practiceDoneButton, of: tab.id)`).
+    if let doneButton {
+      if showsDone { HintAnchors.tag(doneButton, .practiceDoneButton, of: tab.id) } else { HintAnchors.untag(doneButton) }
+    }
     audioButton?.shownSymbol = shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill"
     audioButton?.setAccessibilityLabel(shown.muted ? "Unmute page" : "Mute page")
     miniButton?.shownSymbol = miniHovered ? "pip.exit" : "pip"
@@ -732,7 +739,7 @@ final class TwinTabRow: NSView {
   // Pointer action: page-middle-click
   override func otherMouseUp(with event: NSEvent) {
     guard event.buttonNumber == 2, bounds.contains(convert(event.locationInWindow, from: nil)) else { super.otherMouseUp(with: event); return }
-    app.actions.removeTab(tab)
+    app.markDoneByPointer([tab])
   }
 
   @available(*, unavailable)
@@ -1053,6 +1060,8 @@ final class TwinTabRow: NSView {
     /// `TabRowIcon.showActive`.
     var faviconActive = true
     var renaming = false
+    /// The tour's Done step points at this page's ✓ (`HintSystem.tourDoneRow`).
+    var tourDone = false
     var selectMode = false
     var selected = false
     var parentSelected = false
@@ -1183,6 +1192,7 @@ final class TwinTabRow: NSView {
       // Only the list's own row renames its page (TabRowView's `!preview`): a swipe preview's copy (the current
       // workspace's own, parked hidden behind the real column) would take the keys from the row's field as it opened.
       renaming = !row.drawOnly && (common.map(\.renamingTabID) ?? app.sidebar.renamingTabID) == tab.id
+      tourDone = app.hints?.tourDoneRow == tab.id
       if let space {
         let chosen = space.selection
         selectMode = !chosen.isEmpty

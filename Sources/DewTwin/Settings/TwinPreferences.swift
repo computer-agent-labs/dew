@@ -673,8 +673,10 @@ enum TwinGeneralPreferences {
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { !settings.settings.blockAccidentalQuitProtection },
                                             set: { settings.settings.blockAccidentalQuitProtection = !$0 })),
           TwinSettings.Row(title: "Tips and shortcut hints", subtitle: "Small notes that point out features and their keys.",
-                           control: .toggle(id: "Fewer hints", disabled: false, disabledValue: false, get: { !ctx.boolPreference(.reduceHints) },
-                                            set: { ctx.setBoolPreference(.reduceHints, !$0) })),
+                           // The one Tips switch (`enableNudges`, as `dew settings tips`): off, no tour offer, no hints and no
+                           // shortcut nudges. The row keeps its id from when it was bound to `reduceHints`, which it no longer writes.
+                           control: .toggle(id: "Fewer hints", disabled: false, disabledValue: false, get: { ctx.boolPreference(.enableNudges) },
+                                            set: { ctx.setBoolPreference(.enableNudges, $0) })),
           TwinSettings.Row(title: "Page previews", subtitle: "Rest the pointer on a page in the sidebar to see it.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.pagePreviews) },
                                             set: { ctx.setBoolPreference(.pagePreviews, $0) })),

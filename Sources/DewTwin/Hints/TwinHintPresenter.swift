@@ -537,7 +537,13 @@ final class HintPresenter {
     let scheme = app.palette.resolvedColorScheme == .dark ? NSAppearance.Name.darkAqua : .aqua
     if panel.appearance?.name != scheme { panel.appearance = NSAppearance(named: scheme) }
     if panel.level != window.level { panel.level = window.level }
+  }
+
+  /// The palette changed (the theme, the accent): the card and its drawing in the window follow it, as today's panel
+  /// root and spotlight read the palette from their environment.
+  func restyle() {
     hosting?.card?.restyle()
+    spotlight?.sync(animated: false)
   }
 
   private func observe(_ window: NSWindow) {
@@ -665,11 +671,16 @@ final class HintOverlayView: NSView {
   private var page: CGRect = .zero
   private var observation: TwinObservation?
   private var on = false
+  /// The palette's colours the card was last drawn in.
+  private var colours: (NSColor, NSColor)?
 
   private struct Inputs: Equatable {
     var card: HintCardModel?
     var tour: TourCardModel?
     var dark: Bool
+    /// The colours a card is drawn in (today's panel root reads the palette from its environment).
+    var background: NSColor?
+    var accent: NSColor?
   }
 
   override var isFlipped: Bool { true }
@@ -710,12 +721,20 @@ final class HintOverlayView: NSView {
       on = true
       observation = TwinObservation(value: { [weak self] () -> Inputs in
         guard let self else { return Inputs(dark: false) }
-        return Inputs(card: self.app.hints?.card, tour: self.app.hints?.tourCard, dark: self.app.palette.resolvedColorScheme == .dark)
+        let palette = self.app.palette
+        return Inputs(card: self.app.hints?.card, tour: self.app.hints?.tourCard, dark: palette.resolvedColorScheme == .dark,
+                      background: palette.background, accent: palette.accent)
       }, changed: { [weak self] _ in
         guard let self else { return }
+        let colours = (self.app.palette.background, self.app.palette.accent)
+        if colours.0 != self.colours?.0 || colours.1 != self.colours?.1 {
+          self.colours = colours
+          self.presenter.restyle()
+        }
         self.presenter.update(app: self.app, page: self.page)
         self.spotlight.sync(animated: true)
       })
+      colours = (app.palette.background, app.palette.accent)
       presenter.update(app: app, page: page)
     } else if moved {
       presenter.update(app: app, page: page)

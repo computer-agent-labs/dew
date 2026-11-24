@@ -391,7 +391,7 @@ final class HintSpotlightView: NSView {
       try? await Task.sleep(for: .seconds(moves ? Self.lead : 0.12))
       guard let self, !Task.isCancelled, self.connector === group else { return }
       self.drawn = true
-      let all = [lineLayer, wing1, wing2] + circlePieces.map(\.0)
+      let all = [lineLayer, wing1, wing2] + circlePieces.map { $0.0 }
       guard moves else {
         CATransaction.begin()
         CATransaction.setDisableActions(true)

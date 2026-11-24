@@ -62,6 +62,9 @@ final class TwinWorkspaceActions: NSView {
     // The broom's own frame and id (`.e2eFrame("sidebar.tidy")`, `.accessibilityIdentifier("sidebar.tidy")`).
     E2EViewFramesTwin.tag(broom, "sidebar.tidy")
     broom.setAccessibilityIdentifier("sidebar.tidy")
+    // Tips point at the broom and at Clear (`.hintAnchor(.tidyBroom)`, `.hintAnchor(.clearButton)`).
+    HintAnchors.tag(broom, .tidyBroom)
+    HintAnchors.tag(clear, .clearButton)
     E2EViewFramesTwin.tag(self, "sidebar.workspaceActions")
     setAccessibilityElement(true)
     setAccessibilityRole(.group)

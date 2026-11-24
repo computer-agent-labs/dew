@@ -88,6 +88,9 @@ final class TwinTopBar: NSView {
     for view in [leftChrome, lights, sidebarProbe, sidebarToggle, sidebarRow] as [NSView] { leftSegment.addSubview(view) }
     for view in [mainChrome, rightChrome, mainPill, sidePill, rightCluster] as [NSView] { mainSegment.addSubview(view) }
     E2EViewFramesTwin.tag(sidebarProbe, "topbar.sidebarRow")
+    // Tips point at Lazy Search's and Dew Agent's buttons (TopBarView's `.hintAnchor(.lazySearchButton)`, `.dewAgentButton`).
+    HintAnchors.tag(lazySearch, .lazySearchButton)
+    HintAnchors.tag(dewAgent, .dewAgentButton)
     sidebarRow.barProbe = sidebarProbe
     for cluster in [rightCluster, sidebarRow] {
       cluster.onChange = { [weak self] motion in self?.relayout(motion) }

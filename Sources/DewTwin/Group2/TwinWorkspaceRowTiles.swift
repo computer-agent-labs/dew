@@ -337,6 +337,8 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     setAccessibilityElement(true)
     setAccessibilityIdentifier("workspaceRow.tile.\(workspace.id.uuidString)")
     E2EViewFramesTwin.tag(self, "workspaceRow.tile.\(workspace.id.uuidString)")
+    // The tour's Workspaces step rings the tile of the workspace to go back to (WorkspaceRowTile's `.hintAnchor`).
+    HintAnchors.tag(self, .homeWorkspaceTile, of: workspace.id)
     let tip = TwinToolTip(on: self, app: app, side: .below) { [weak self] in
       guard let self, !self.inBottomBar, self.controller.isSettledIdle else { return [] }
       return [self.tip]

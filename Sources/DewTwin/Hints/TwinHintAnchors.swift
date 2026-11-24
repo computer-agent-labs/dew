@@ -120,3 +120,11 @@ enum HintAnchors {
     return nil
   }
 }
+
+/// An empty view that stands for a part Tips point at where the twin draws that part with several views of its own
+/// (the sidebar's parts: today's `TabColumnView`, one view there). Takes no clicks and says nothing to VoiceOver.
+final class HintAnchorProbe: NSView {
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func isAccessibilityElement() -> Bool { false }
+  override func accessibilityChildren() -> [Any]? { [] }
+}

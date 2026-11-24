@@ -112,6 +112,8 @@ final class TwinWorkspaceColumn: NSView {
     // ScrollView and NewWorkspaceButton, read by `AppState.e2eDropFrames`).
     E2EViewFramesTwin.tag(scroll, "sidebar.workspaceColumn")
     E2EViewFramesTwin.tag(plus, "sidebar.newWorkspaceButton")
+    // Tips point at the workspaces: the tiles and the "+" under them (WorkspaceListView's `.hintAnchor(.workspaceRow)`).
+    HintAnchors.tag(column, .workspaceRow)
     column.addSubview(plus)
     plus.action = { [weak app] in app?.actions.createWorkspace(title: "", icon: "", editTitle: true) }
     plusTip = TwinToolTip(on: plus, app: app, side: .trailing) { [weak self] in
@@ -147,6 +149,8 @@ final class TwinWorkspaceColumn: NSView {
       tile.isNew = true
       // E2E: the tile as it is now, outside a drag too (today's `.e2eFrame` outside the label: no press bounce).
       E2EViewFramesTwin.tag(tile, "sidebar.workspaceTile.\(id.uuidString)")
+      // The tour's Workspaces step rings the tile of the workspace to go back to (`.hintAnchor(.homeWorkspaceTile, of:)`).
+      HintAnchors.tag(tile, .homeWorkspaceTile, of: id)
       tiles[id] = tile
     }
     for (id, tile) in tiles where !wanted.contains(id) {

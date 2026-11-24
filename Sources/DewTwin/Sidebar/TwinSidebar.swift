@@ -33,6 +33,9 @@ final class TwinSidebar: NSView {
   private let workspaceTitle: TwinWorkspaceTitle
   private let workspaceColumn: TwinWorkspaceColumn
   private let actionsRow: TwinWorkspaceActions
+  /// The page column's parts as one frame (`TabColumnView`'s `.hintAnchor(.sidebarParts)`): the tour's sidebar step
+  /// rings them, top to bottom.
+  private let hintParts = HintAnchorProbe()
   private var lockedObservation: TwinObservation?
   private let applets: TwinApplets
   private var observation: TwinObservation?
@@ -148,6 +151,8 @@ final class TwinSidebar: NSView {
     addSubview(panelBackground)
     addSubview(workspaceColumn)
     addSubview(applets)
+    addSubview(hintParts)
+    HintAnchors.tag(hintParts, .sidebarParts)
     addSubview(workspaceTitle)
     addSubview(actionsRow)
     addSubview(list)
@@ -741,6 +746,10 @@ final class TwinSidebar: NSView {
       o = swipeView.frame.origin
       rowView?.frame = shown.rowFrame
     }
+    // Tips' frame for the column's parts: from its top to the player card (or the slot's end), the column's width.
+    let partsEnd = nowPlaying.map { cardFrame($0).minY - 8 } ?? slotBottom(c)
+    hintParts.frame = CGRect(x: left, y: c.minY + 1, width: columnWidth, height: max(0, partsEnd - c.minY - 1))
+    hintParts.isHidden = !hasWorkspace
     // TabColumnView: the applets (when shown) and 16 pt, the title (36), then with Classic sidebar on 2 pt, the actions row
     // (22) and 8 − 2 pt to the list (its rows' pills are 2 pt inside them); with the Locked section, `titleToList` to the
     // list.

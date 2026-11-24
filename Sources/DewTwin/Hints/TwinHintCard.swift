@@ -468,6 +468,28 @@ enum HintGlassKey {
     return CGSize(width: ceil(max(glyph.width + m.room * 2, m.shown + m.room * 2)), height: m.shown + m.room * 2)
   }
 
+  /// The key as a picture for a layer (a tip's toast: `TwinKeycap.place` lays it out): its face `layout`, the side and
+  /// the emboss's shadow in its margin.
+  static func drawn(_ key: String, height: CGFloat, more: Bool, appearance: NSAppearance, scale: CGFloat) -> TwinKeycap.Drawn? {
+    let face = size(key: key, height: height)
+    let margin = TwinEmboss.reach
+    let canvas = CGSize(width: face.width + 2 * margin, height: face.height + 2 * margin)
+    let pixelsW = Int((canvas.width * scale).rounded(.up)), pixelsH = Int((canvas.height * scale).rounded(.up))
+    guard pixelsW > 0, pixelsH > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    context.translateBy(x: 0, y: CGFloat(pixelsH))
+    context.scaleBy(x: scale, y: -scale)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+    appearance.performAsCurrentDrawingAppearance {
+      draw(key, in: CGRect(origin: CGPoint(x: margin, y: margin), size: face), more: more, dark: ColorMath.isDark(appearance), scale: scale)
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    guard let image = context.makeImage() else { return nil }
+    return TwinKeycap.Drawn(image: image, layout: face, margin: margin)
+  }
+
   /// Draws the key with its face in `face`, in the current (flipped) context.
   static func draw(_ key: String, in face: CGRect, more: Bool, dark: Bool, scale: CGFloat) {
     guard let context = NSGraphicsContext.current?.cgContext else { return }
@@ -578,7 +600,8 @@ enum HintArt {
   }
 
   private struct SurfaceKey: Hashable {
-    var size: CGSize
+    var width: CGFloat
+    var height: CGFloat
     var shape: String
     var dark: Bool
     var fill: [CGFloat]
@@ -592,7 +615,7 @@ enum HintArt {
   /// (down and a little right), and the thin light just inside its top edge and right side, the tip left unlit. Drawn
   /// `surfaceReach` past the card all round.
   static func surface(size: CGSize, shape: HintCardShape, fill: CGColor, dark: Bool, scale: CGFloat) -> CGImage? {
-    let key = SurfaceKey(size: size, shape: "\(shape)", dark: dark, fill: fill.components ?? [], scale: scale)
+    let key = SurfaceKey(width: size.width, height: size.height, shape: "\(shape)", dark: dark, fill: fill.components ?? [], scale: scale)
     if let cached = surfaces[key] { return cached }
     let reach = surfaceReach
     let canvas = CGSize(width: size.width + 2 * reach, height: size.height + 2 * reach)
@@ -663,13 +686,13 @@ enum HintArt {
     }
   }
 
-  private struct ShadowKey: Hashable { var size: CGSize; var shape: String; var dark: Bool; var soft: Bool; var scale: CGFloat }
+  private struct ShadowKey: Hashable { var width: CGFloat; var height: CGFloat; var shape: String; var dark: Bool; var soft: Bool; var scale: CGFloat }
   private static var shadows: [ShadowKey: CGImage] = [:]
 
   /// The card's shadow in the window (`HintCardShadow`), outside its outline only: one soft shadow falling down and a
   /// little right; the tour card's in a dark window closer and fainter. `reach` past the card all round.
   static func cardShadow(size: CGSize, shape: HintCardShape, dark: Bool, soft: Bool, scale: CGFloat) -> CGImage? {
-    let key = ShadowKey(size: size, shape: "\(shape)", dark: dark, soft: soft, scale: scale)
+    let key = ShadowKey(width: size.width, height: size.height, shape: "\(shape)", dark: dark, soft: soft, scale: scale)
     if let cached = shadows[key] { return cached }
     let reach = HintCardShadowMetrics.reach
     let canvas = CGSize(width: size.width + 2 * reach, height: size.height + 2 * reach)
@@ -778,6 +801,11 @@ final class HintCardView: NSView {
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
     restyle()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil { restyle() }
   }
 
   /// The card's colours follow its window's light or dark (the panel's appearance).
@@ -944,7 +972,9 @@ private final class HintWordsView: NSView {
     for item in drawn {
       switch item {
       case .text(let text, let rect):
-        text.draw(with: rect.insetBy(dx: 0, dy: 0), options: [.usesLineFragmentOrigin, .usesFontLeading])
+        // (A hair wider and taller than measured, so no line wraps or drops where it was measured to fit.)
+        text.draw(with: CGRect(x: rect.minX, y: rect.minY, width: rect.width + 1, height: rect.height + 4),
+                  options: [.usesLineFragmentOrigin, .usesFontLeading])
       case .key(let key, let rect, let more):
         HintGlassKey.draw(key, in: rect, more: more, dark: dark, scale: scale)
       case .icon(let name, let rect, let ink, let size):
@@ -1155,6 +1185,7 @@ final class HintQuietButton: NSView {
     layer?.addSublayer(fill)
     label.stringValue = action.title
     label.maximumNumberOfLines = 1
+    label.font = .systemFont(ofSize: 13, weight: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? .medium : .regular)
     addSubview(label)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
