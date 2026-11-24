@@ -14,16 +14,10 @@ enum ContentKeyMonitor {
   typealias MonitorView = TwinPromptCard
 }
 
-/// The side card's own hosting view (SideCardHost.swift's `SideCardHostView`, main 93a7b3f2e): the twin's side card
+/// The side card's own hosting view (SideCardHost.swift's `SideCardHostView`, main 6307a35f1): the twin's side card
 /// doesn't slide this way yet (its own port, pending), so no window holds one and its suites find none.
 final class SideCardHostView: NSView {
   enum Phase: Equatable { case hidden, entering, shown, leaving }
   var phase: Phase = .hidden
   var shownTranslation: CGFloat { 0 }
-}
-
-/// UIHintsTests.swift waits for the twin's Tips (Config/twin-waiting.txt): its suite adds nothing here, and its tests
-/// count as not done.
-extension UISuites {
-  func addHintsTests(_ s: E2ESuite) {}
 }

@@ -35,7 +35,7 @@ final class TwinSidebar: NSView {
   private let actionsRow: TwinWorkspaceActions
   /// The page column's parts as one frame (`TabColumnView`'s `.hintAnchor(.sidebarParts)`): the tour's sidebar step
   /// rings them, top to bottom.
-  private let hintParts = HintAnchorProbe()
+  private let hintParts = HintAnchorSpot()
   private var lockedObservation: TwinObservation?
   private let applets: TwinApplets
   private var observation: TwinObservation?

@@ -35,7 +35,7 @@ final class TwinEmptyDropArea: NSView {
   private let text = TwinWrapLabel(wrappingLabelWithString: "")
   private let glyph = TwinStillLayer()
   /// The outline's rect: the tour's sidebar step rings it, one part at a time (`.hintAnchor(.sidebarSide / .sidebarPages)`).
-  private let hintArea = HintAnchorProbe()
+  private let hintArea = HintAnchorSpot()
   private var observation: TwinObservation?
   private var wasTargeted = false
 
