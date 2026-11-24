@@ -393,6 +393,13 @@ final class TwinModalLayer: NSView {
       height = dimensions.height ?? search.fittingHeight
     } else if content is TwinPromptCard || wide {
       (content as? TwinPromptCard)?.maxHeight = dimensions.height
+      // A wide dialog is offered what's left under its top, as today's layer pads the card down inside a window-tall
+      // frame: its content gives way (Move links' list, `ScrollView.frame(maxHeight: 280)`, shrinks) so the card ends at
+      // the window's bottom with its buttons showing; uncapped, the card ran past it and hid Move / Not now.
+      let offered = dimensions.height ?? bounds.height - ModalLayout.topOffset(for: modal, windowHeight: bounds.height)
+        - (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
+      (content as? TwinWideDialog)?.maxHeight = offered
+      (content as? TwinMoveLinkRulesModal)?.maxHeight = offered
       height = content.fittingSize.height
     } else if content is TwinModalSearchList || content is TwinRenameTabModal || content is TwinAppletPicker || content is TwinPreferences
                 || content is TwinG3Modal {
