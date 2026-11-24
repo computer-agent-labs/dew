@@ -409,6 +409,24 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertTrue(pipeline.handleUnconsumedKeyDown(greaterThan(), snapshot: page))
   }
 
+  /// A page marked as done, then ⌘Z: nothing came back. Traditional's default is "Always the website", and after
+  /// the close the next page has the keyboard: ⌘Z goes to it first (layer-behind), it passes on it, and the second pass
+  /// skipped ⌘Z under that preference, so the Edit menu's Undo took the key and sent `undo:` to the page. The toast's
+  /// Undo names ⌘Z there.
+  func testCommandZAPagePassesOnIsDewUndoInTraditional() {
+    env.setMappingMode(.traditional)
+    XCTAssertEqual(env.settings.settings.shortcutPreference, .preferWebsite, "Traditional's default")
+    XCTAssertEqual(pipeline.handleKeyDown(down("z", .command), snapshot: page), .passThrough, "the page has ⌘Z first")
+    XCTAssertTrue(pipeline.handleUnconsumedKeyDown(down("z", .command), snapshot: page), "the page passed on it: Dew's undo")
+    XCTAssertTrue(context.log.contains("undo"))
+    XCTAssertFalse(pipeline.handleUnconsumedKeyDown(down("z", .command), snapshot: typingInPage), "a field's ⌘Z stays its own")
+    // Focus mode keeps the page's: the sidebar is hidden, so a ⌘Z a web app passes on mustn't undo a step out of sight.
+    context.chrome.focusMode = true
+    let undos = context.log.filter { $0 == "undo" }.count
+    XCTAssertFalse(pipeline.handleUnconsumedKeyDown(down("z", .command), snapshot: page), "Focus mode, website preferred")
+    XCTAssertEqual(context.log.filter { $0 == "undo" }.count, undos)
+  }
+
   func testCommandZWhileTypingIsTheFieldsUndo() {
     XCTAssertFalse(pipeline.handleUnconsumedKeyDown(down("z", .command), snapshot: typingInPage), "⌘Z in a field undoes typing (Edit menu)")
     XCTAssertFalse(context.log.contains("undo"))

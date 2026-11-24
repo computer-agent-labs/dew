@@ -1794,7 +1794,7 @@ extension LazySearchModel {
     guard let id = option.shelfItemID else { return false }
     removedShelfItemIDs.insert(id)
     // Undo while the bar is open (the toast's Undo leaves it open, ⌘Z too): the row comes back at once.
-    env.context.removeFromShelves([id], toastTitle: "Removed from Shelves", subtitle: option.title) { [weak self] in
+    env.context.removeFromShelves([id], toastTitle: "Removed from Shelves", menuName: "Remove from Shelves", subtitle: option.title) { [weak self] in
       guard let self, self.removedShelfItemIDs.remove(id) != nil else { return }
       self.refreshSnapshot()
     }

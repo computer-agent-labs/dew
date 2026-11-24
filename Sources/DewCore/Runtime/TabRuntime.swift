@@ -979,7 +979,7 @@ public final class TabRuntime {
     // Closed at a sign-in's step ("check your email": the mail's magic link signs in in another page): its page shows
     // whatever it is now. Closed at the sign-in page itself (changed their mind): the page is left as it was.
     if signIn?.signingIn == true, LeftoverPages.hasSignInStepWord(url) { reload(source) }
-    actions.fx.registerUndo(title: BrowserActions.peekClosedTitle, stack: false, undo: { [weak self, weak source] in
+    actions.fx.registerUndo(title: BrowserActions.peekClosedTitle, menuName: "Close Peek", stack: false, undo: { [weak self, weak source] in
       guard let self, let source else { return }
       self.showInPeek(url, over: source, signIn: signIn)
     }, cleanup: nil)

@@ -284,8 +284,8 @@ public protocol CommandContext: AnyObject {
   /// Shelves modal show and change. Default: none.
   var shelfLibrary: BrowserLibrary? { get }
   /// Takes these off Shelves (`BrowserLibrary.removeShelfItems`), with an Undo toast (`toastTitle`, `subtitle`) that puts
-  /// them back; ⌘Z too. `restored` runs once Undo put them back.
-  func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?, restored: @escaping @MainActor () -> Void)
+  /// them back; ⌘Z too, and Edit ▸ Undo ("Undo \(menuName)"). `restored` runs once Undo put them back.
+  func removeFromShelves(_ ids: [String], toastTitle: String, menuName: String, subtitle: String?, restored: @escaping @MainActor () -> Void)
   /// The shelf picker's pick (`BrowserLibrary.movePages`): the pages to `folderID` and only there. When that took copies
   /// off other places, a "Moved to <placeName>" toast with Undo (which also takes `folderID` away when the pick made it,
   /// `madeShelf`, and it's left empty).
@@ -470,12 +470,12 @@ public extension CommandContext {
   func removeLinkRule(id: UUID) {}
   var tweakLibrary: BrowserLibrary? { nil }
   var shelfLibrary: BrowserLibrary? { nil }
-  func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?, restored: @escaping @MainActor () -> Void) {
+  func removeFromShelves(_ ids: [String], toastTitle: String, menuName: String, subtitle: String?, restored: @escaping @MainActor () -> Void) {
     shelfLibrary?.removeShelfItems(ids)
   }
   /// No one to tell when Undo puts them back.
-  func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?) {
-    removeFromShelves(ids, toastTitle: toastTitle, subtitle: subtitle, restored: {})
+  func removeFromShelves(_ ids: [String], toastTitle: String, menuName: String, subtitle: String?) {
+    removeFromShelves(ids, toastTitle: toastTitle, menuName: menuName, subtitle: subtitle, restored: {})
   }
   func moveOnShelves(_ pages: [ShelfPickerRequest.Page], to folderID: String, placeName: String, madeShelf: Bool) {
     shelfLibrary?.movePages(pages.map { ($0.url, $0.title) }, to: folderID, madeShelf: madeShelf)

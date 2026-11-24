@@ -382,8 +382,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
                           sticky: toast.sticky, showsDismissButton: toast.sticky, action: action))
   }
 
-  func registerUndo(title: String, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
-    app.undoStack.push(title: title, stackUndo: stack, undo: undo, cleanup: cleanup ?? {})
+  func registerUndo(title: String, menuName: String?, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
+    app.undoStack.push(title: title, menuName: menuName, stackUndo: stack, undo: undo, cleanup: cleanup ?? {})
   }
   var undoChangeCount: Int? { app.undoStack.changeCount }
   func removeLastUndo() { app.undoStack.removeLast() }

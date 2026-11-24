@@ -414,7 +414,7 @@ public final class PreviewCommandContext: CommandContext {
     lastRemovedHistory = nil
     restored()
   }
-  public func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?, restored: @escaping @MainActor () -> Void) {
+  public func removeFromShelves(_ ids: [String], toastTitle: String, menuName: String, subtitle: String?, restored: @escaping @MainActor () -> Void) {
     lastRemovedShelfItems = (shelfLibrary?.removeShelfItems(ids) ?? [], restored)
     record("removeFromShelves(\(ids.count))")
   }

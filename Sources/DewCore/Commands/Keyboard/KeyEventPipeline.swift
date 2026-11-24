@@ -335,7 +335,6 @@ public final class KeyEventPipeline {
     let state = env.guaranteedMappingState(snapshot)
     let mapping = env.shortcuts.mapping(for: state)
     let pairs = mapping.pairs
-    let preferDew = env.currentShortcutMode == .preferDew
     // "Always the website": every shortcut with ⌥ or ⌃ the page passed on too, as Chromium runs any browser shortcut the
     // page didn't consume. Not single keys (⇧ or none): Chrome has none, and Blink reports a key-down it didn't cancel
     // as unhandled even when it acts on the key later (Space scrolls on keypress), so D or Space would run in both.
@@ -344,9 +343,11 @@ public final class KeyEventPipeline {
     for tier in matchTiers(event, keys: shortcutCharacters(event)) {
       for pair in pairs {
         let shortcut = pair.shortcut
-        // A page ignoring ⌘Z doesn't trigger Dew undo while the website is preferred, nor while a field is being
-        // edited: there ⌘Z is the Edit menu's (undo typing), like ⌘C / ⌘V.
-        guard (preferDew && !snapshot.editableFocused) || keyboard.overrideMode || shortcut != Shortcut("z", .command) else { continue }
+        // ⌘Z the page passed on is Dew's undo, also under "Always the website" (whose page had it first); not while a
+        // field is being edited (there it undoes typing, like ⌘C / ⌘V are the field's), nor in Focus mode while the
+        // website is preferred (`commandZMayUndo`).
+        guard shortcut != Shortcut("z", .command) || keyboard.overrideMode
+                || (!snapshot.editableFocused && env.commandZMayUndo(snapshot)) else { continue }
         let shortcutFlags = shortcut.matchingModifiers(overrideFlag: env.overrideFlag)
         // Typing in a field: Chromium reports a typed character's key-down as unhandled (WebKit counted it as handled),
         // so without this `>` typed into a page's field ran ⇧> "Make subpage". Only ⌘ shortcuts, or override mode. Dew's

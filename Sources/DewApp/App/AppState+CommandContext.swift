@@ -824,10 +824,10 @@ extension AppState: CommandContext {
     }
   }
 
-  func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?, restored: @escaping @MainActor () -> Void) {
+  func removeFromShelves(_ ids: [String], toastTitle: String, menuName: String, subtitle: String?, restored: @escaping @MainActor () -> Void) {
     let removed = library.removeShelfItems(ids)
     guard !removed.isEmpty else { return }
-    effects.registerUndo(title: toastTitle, stack: false, undo: { [weak self] in
+    effects.registerUndo(title: toastTitle, menuName: menuName, stack: false, undo: { [weak self] in
       self?.library.restoreRemovedShelfItems(removed)
       restored()
     }, cleanup: nil)
@@ -837,7 +837,7 @@ extension AppState: CommandContext {
     let move = library.movePages(pages.map { ($0.url, $0.title) }, to: folderID, madeShelf: madeShelf)
     guard move.removedCopies > 0 else { return }
     let title = "Moved to \(placeName)"
-    effects.registerUndo(title: title, stack: false, undo: { [weak self] in self?.library.undoMove(move) }, cleanup: nil)
+    effects.registerUndo(title: title, menuName: "Move to Shelf", stack: false, undo: { [weak self] in self?.library.undoMove(move) }, cleanup: nil)
     effects.present(toast: ActionToast(title: title, subtitle: pages.count == 1 ? pages[0].title : "\(pages.count) pages",
                                        icon: "books.vertical", showsUndo: true))
   }
@@ -983,7 +983,7 @@ extension AppState: CommandContext {
       guard let removed = try? await history.remove(urls: urls), !removed.isEmpty else { return }
       let toastTitle = pages == 1 ? "Removed from history" : "Removed \(pages) pages from history"
       // ⌘Z or the toast's Undo, also once History is closed.
-      effects.registerUndo(title: toastTitle, stack: false, undo: { [weak self] in
+      effects.registerUndo(title: toastTitle, menuName: "Remove from History", stack: false, undo: { [weak self] in
         // Back in History's list at once, as the removal left it at once (waiting for the database first made Undo start
         // a quarter second late); the database catches up behind it.
         restored()

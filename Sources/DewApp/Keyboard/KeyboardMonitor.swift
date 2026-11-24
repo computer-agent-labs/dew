@@ -264,7 +264,10 @@ final class KeyboardMonitor {
   /// Offers a re-dispatched ⌘ key-down to the main menu (Edit ▸ Copy, Paste, …; actions go to the first responder,
   /// the page's view).
   private func performMenuKeyEquivalent(_ event: NSEvent) -> Bool {
-    guard event.modifierFlags.contains(.command), NSApp.mainMenu?.performKeyEquivalent(with: menuEvent(event)) == true else { return false }
+    guard event.modifierFlags.contains(.command) else { return false }
+    MenuBarBuilder.offeringKeyEquivalent = true
+    defer { MenuBarBuilder.offeringKeyEquivalent = false }
+    guard NSApp.mainMenu?.performKeyEquivalent(with: menuEvent(event)) == true else { return false }
     menuKeyEquivalents += 1
     return true
   }
