@@ -224,6 +224,10 @@ final class TwinSidebar: NSView {
 
   /// SidebarView's `titleToActions`: the title's pill 2 pt above the line, or Main's label next to a Side section.
   static let titleToActions: CGFloat = 2
+  /// SidebarView's `appletsToTitle` and `actionsToFirstPage` (`titleToFirstPage` 12 − 4): the gaps Tips' line from the
+  /// workspaces crosses the sidebar in (`HintPresenter.clearHeight`).
+  static let appletsToTitle: CGFloat = 16
+  static let actionsToFirstPage: CGFloat = 12 - 4
 
   /// SidebarView's `titleToList(of:)`: the room under the title's pill to the list. 2 pt to the line or to Main's
   /// label (next to a Side section); 12 pt less the row's own 2 pt above its pill to a first locked page, or to the New
