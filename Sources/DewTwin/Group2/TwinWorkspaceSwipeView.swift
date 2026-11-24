@@ -650,10 +650,15 @@ final class TwinWorkspaceColumnPreview: NSView {
       .prefix(max(1, Int(size.height / Metrics.tabRowPitch) + 1))
     actions.isHidden = shown.lockedSection
     for (index, row) in built.enumerated() {
-      // The line drawn only (`WorkspaceActionsPreview`); drop areas clear (`PreviewRow`: `Color.clear` at the row's pitch).
+      // The line drawn only (`WorkspaceActionsPreview`); "Drop here to lock" as the list's; other drop areas clear
+      // (`PreviewRow`: `Color.clear` at the row's pitch).
       let view: NSView
       if case .actions = row.kind {
         view = ActionsPreviewRow(info: shown.actions, atTop: index == 0)
+      } else if case .lockDropArea(taken: false) = row.kind {
+        // "Drop here to lock", there at rest until a page is locked, as the list draws it (`PreviewRow`, main 93f692df5):
+        // a blank row in its place made the hand-over to the real column jump.
+        view = TwinLockDropArea(app: app, preview: true)
       } else {
         view = Self.content(for: row, atTop: index == 0, app: app)?.view(reusing: nil) ?? NSView()
         // Its New Page button reads this workspace's sections, not the shown one's (`CreatePageButtonView.workspace`).
@@ -705,6 +710,7 @@ final class TwinWorkspaceColumnPreview: NSView {
     case .header: return TabListRowMetrics.dividerHeight(atTop: atTop)
     case .actions: return TabListRowMetrics.actionsRowHeight(atTop: atTop)
     case .sideLockLine: return TabListRowMetrics.sideLockLineHeight
+    case .lockDropArea(taken: false): return TabListRowMetrics.lockDropAreaHeight(width: 0)
     case .lockDropArea: return Metrics.tabRowPitch
     case .tab, .folder: return Metrics.tabRowPitch + card
     case .createPage, .emptyDropArea, .folderDropArea: return Metrics.tabRowPitch

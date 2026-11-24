@@ -350,10 +350,12 @@ final class TwinSideLockLine: NSView {
 
 /// "Drop here to lock" (`LockDropAreaView`): lock.fill (11 pt semibold) and the text (13 pt medium) 6 pt apart, centred, in
 /// the accent a mild step lighter, in the dashed outline lit while a page is over it (`.lockedSection`); 5 pt above and
-/// below it in its row (`TabListRowMetrics.lockDropAreaHeight`).
+/// below it in its row (`TabListRowMetrics.lockDropAreaHeight`). In a swipe's preview (`preview`, `\.sidebarPreview`,
+/// main 93f692df5): never lit, no Tips anchor (a neighbouring preview shows mid-swipe) and its own test id.
 @MainActor
 final class TwinLockDropArea: NSView {
   private let app: AppState
+  private let preview: Bool
   private let outline = TwinDropOutline()
   private let glyph = TwinStillLayer()
   private let label = TwinLabel(labelWithString: "Drop here to lock")
@@ -361,16 +363,17 @@ final class TwinLockDropArea: NSView {
   private let frameHost = TwinPassThroughView()
   private var observation: TwinObservation?
 
-  init(app: AppState) {
+  init(app: AppState, preview: Bool = false) {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("lockDropArea.init", launchTally) }
     self.app = app
+    self.preview = preview
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(frameHost)
-    E2EViewFramesTwin.tag(frameHost, "sidebar.lockDropArea")
-    // The tour's sidebar step rings it, one part at a time (`.hintAnchor(.sidebarLocked)`).
-    HintAnchors.tag(frameHost, .sidebarLocked)
+    E2EViewFramesTwin.tag(frameHost, preview ? "sidebar.lockDropArea.preview" : "sidebar.lockDropArea")
+    // The tour's sidebar step rings it, one part at a time (`.hintAnchor(.sidebarLocked, when: !preview)`).
+    if !preview { HintAnchors.tag(frameHost, .sidebarLocked) }
     layer?.addSublayer(outline.layer)
     glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(glyph)
@@ -378,21 +381,23 @@ final class TwinLockDropArea: NSView {
     label.lineBreakMode = .byTruncatingTail
     addSubview(label)
     setAccessibilityElement(false)
-    shown = Shown(app)
-    observation = TwinObservation(value: { [weak self] in self.map { Shown($0.app) } ?? Shown() }, changed: { [weak self] _ in
+    shown = Shown(app, preview: preview)
+    observation = TwinObservation(value: { [weak self] in self.map { Shown($0.app, preview: $0.preview) } ?? Shown() },
+                                  changed: { [weak self] _ in
       guard let self else { return }
-      self.shown = Shown(self.app)
+      self.shown = Shown(self.app, preview: self.preview)
       self.needsLayout = true
     })
   }
 
-  /// Whether a page is over it and the accent, kept from their observation: `layout()` reads only these.
+  /// Whether a page is over it and the accent, kept from their observation: `layout()` reads only these. A preview's is
+  /// never lit (`LockDropAreaView(isTargeted: false)`).
   private struct Shown: Equatable {
     var lit = false
     var color = NSColor.clear
     init() {}
-    @MainActor init(_ app: AppState) {
-      lit = app.sidebar.tabDrag?.hoveredTarget == .lockedSection
+    @MainActor init(_ app: AppState, preview: Bool) {
+      lit = !preview && app.sidebar.tabDrag?.hoveredTarget == .lockedSection
       color = app.palette.accent
     }
   }
