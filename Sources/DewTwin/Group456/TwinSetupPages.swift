@@ -162,7 +162,7 @@ final class TwinSetupView: NSView {
       if self.model.page == .welcome {
         _ = self.system.memberName
         _ = self.system.memberSince
-        _ = self.system.memberLook.mascot
+        _ = self.system.memberLook
         _ = self.system.memberCardTiltForSnapshots
       } else {
         _ = self.system.twinPreviewSpec
