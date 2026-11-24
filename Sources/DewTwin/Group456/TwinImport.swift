@@ -471,6 +471,9 @@ final class TwinPrefGridTile: NSView {
   private let textLines: Int?
   private var hovering = false
   private var tracking: NSTrackingArea?
+  /// Where the pointer was as the tile came into its window, until it moves: the enter AppKit sends a tracking area made
+  /// under a still pointer isn't a hover. Today's `.cmdHover` lights a tile only once the pointer moves onto it (the picker's tiles are made under the pointer resting mid-window, and Chrome's came up lit).
+  private var arrivedUnder: NSPoint?
   /// The theme's colours (the port rule: read by `paletteObservation`, not in `layout()`).
   private var colors: TwinPaletteColors
   private var paletteObservation: TwinObservation?
@@ -584,7 +587,7 @@ final class TwinPrefGridTile: NSView {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
     // Pointer action: none — the hover look
-    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
@@ -593,12 +596,25 @@ final class TwinPrefGridTile: NSView {
     super.viewDidMoveToWindow()
     // `.cmdHover`'s `.onDisappear { action(false) }`.
     if window == nil, hovering { hovering = false }
+    arrivedUnder = window == nil ? nil : NSEvent.mouseLocation
   }
 
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  override func mouseEntered(with event: NSEvent) {
+    if let at = arrivedUnder, NSEvent.mouseLocation == at { return }
+    arrivedUnder = nil
+    hovering = true
+    needsLayout = true
+  }
+  // Pointer action: none — the hover look (the pointer moving on a tile it rested on as the tile came)
+  override func mouseMoved(with event: NSEvent) {
+    guard !hovering, arrivedUnder.map({ NSEvent.mouseLocation != $0 }) ?? true else { return }
+    arrivedUnder = nil
+    hovering = true
+    needsLayout = true
+  }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseExited(with event: NSEvent) { arrivedUnder = nil; hovering = false; needsLayout = true }
   // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
   // Pointer action: none — a button
