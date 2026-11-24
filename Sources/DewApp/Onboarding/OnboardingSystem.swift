@@ -135,6 +135,7 @@ final class OnboardingSystem {
   }
 
   func loadAgentsIfNeeded() async {
+    agentApplyEpoch &+= 1
     if let scripted = agentsForSnapshots {
       detectedAgents = scripted
       if !agentsLoaded {
@@ -173,6 +174,7 @@ final class OnboardingSystem {
   func toggleAgentGroup(_ agents: [DewConnect.Agent]) {
     let valid = agents.filter { detectedAgents.contains($0) }
     guard !valid.isEmpty else { return }
+    agentApplyEpoch &+= 1
     agentConnectErrors = []
     pathWarningAcknowledged = false
     let allSelected = valid.allSatisfy { selectedAgents.contains($0) }
@@ -184,6 +186,7 @@ final class OnboardingSystem {
   }
 
   func skipAgents() {
+    agentApplyEpoch &+= 1
     selectedAgents = []
     agentConnectErrors = []
     pathWarningAcknowledged = false
@@ -191,22 +194,33 @@ final class OnboardingSystem {
   }
 
   private var pathWarningAcknowledged = false
+  private var agentApplyEpoch = 0
 
   private func applySelectedAgents() async -> Bool {
     guard agentsLoaded else { return false }
-    let chosen = selectedAgents.intersection(detectedAgents)
-    guard !chosen.isEmpty, agentsForSnapshots == nil,
+    guard !selectedAgents.intersection(detectedAgents).isEmpty, agentsForSnapshots == nil,
           let dew = DewConnectModel.thisDew?() else {
       agentConnectErrors = []
       pathWarningAcknowledged = false
       return true
     }
+    agentApplyEpoch &+= 1
+    let epoch = agentApplyEpoch
     // Reload login-shell PATH and config state when retrying after an earlier error or PATH warning.
     if !agentConnectErrors.isEmpty {
       await agentConnect.load()
     }
+    // Re-check page and apply epoch after awaiting: skipping, toggling, or navigating away/back invalidates this attempt.
+    guard model.page == .agents, epoch == agentApplyEpoch else { return false }
+    let chosen = selectedAgents.intersection(detectedAgents)
+    guard !chosen.isEmpty else {
+      agentConnectErrors = []
+      pathWarningAcknowledged = false
+      return true
+    }
     guard let machine = agentConnect.machine else {
       agentConnectErrors = []
+      pathWarningAcknowledged = false
       return true
     }
     let shellAgents = Array(chosen.filter(\.hasShell))
@@ -241,7 +255,7 @@ final class OnboardingSystem {
     // Connect again to connect anyway and finish PATH setup later in Settings without getting trapped in Setup.
     if !pathNotes.isEmpty, !pathWarningAcknowledged {
       pathWarningAcknowledged = true
-      agentConnectErrors = pathNotes + ["Fix your shell PATH and click Connect again, or click Connect again to continue and finish PATH later in Settings."]
+      agentConnectErrors = pathNotes + ["Click Connect again to continue now, or fix your shell PATH first (you can also finish PATH later in Settings)."]
       return false
     }
     var commandOK = true

@@ -114,6 +114,10 @@ final class MiniWindowRegistry {
     // an intro suppressed while Dew was inactive does not also block the Search from any app strip on subsequent links.
     let session = app.hints?.currentSessionID
     let alreadyOfferedInSession = session != nil ? offeredSearchTipSession == session : offeredSearchTipWithoutSession
+    // Clear any stale pending offer left on a hidden/background mini-window from an earlier Tips session.
+    if external, !alreadyOfferedInSession, offeredSearchTipSession != nil {
+      clearSearchTip()
+    }
     func markSearchTipOffered() {
       if let session { offeredSearchTipSession = session } else { offeredSearchTipWithoutSession = true }
     }
