@@ -3735,4 +3735,16 @@ static NSInteger DewFileDescriptorLimit() {
   return dew::PumpWatchStats();
 }
 
+- (NSDictionary<NSString*, id>*)mainFreezes {
+  return dew::MainFreezeStats();
+}
+
++ (void)setMainFreezeHandler:(void (^)(NSDictionary<NSString*, id>*))handler {
+  dew::MainFreezeSetHandler(handler);
+}
+
++ (void)resetMainFreezeBudgetForTesting {
+  dew::MainFreezeResetBudgetForTesting();
+}
+
 @end

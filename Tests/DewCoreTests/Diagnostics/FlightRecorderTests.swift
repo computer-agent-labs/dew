@@ -96,10 +96,12 @@ final class FlightRecorderTests: XCTestCase {
     let text = ReportFlightData.journalText([
       JournalEvent(time: Date(timeIntervalSince1970: 0), kind: .pageNotResponding, site: "example.com"),
       JournalEvent(time: Date(timeIntervalSince1970: 60), kind: .memoryRelief, count: 3, bytes: 512 << 20, note: "warning"),
+      JournalEvent(time: Date(timeIntervalSince1970: 61), kind: .freeze, note: MainFreeze(time: .now, ms: 412, lines: []).lengthNote),
     ], timeZone: utc)
     XCTAssertEqual(text, """
       1970-01-01 00:00:00 +00:00 A page stopped responding (example.com)
       1970-01-01 00:01:00 +00:00 Memory clean-up (3 pages, 512 MB, warning)
+      1970-01-01 00:01:01 +00:00 Dew froze (0.41 s)
 
       """)
   }
@@ -120,6 +122,7 @@ final class FlightRecorderTests: XCTestCase {
     }
     XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "written every 5 minutes")
     journal.note(.pageCrashed, site: "example.com", at: now)
+    recorder.add(MainFreeze(time: now, ms: 412, lines: ["main thread held 0.41 s", "  3 Dew +0x1a2b"]))
     recorder.saveNow()
     let firstWrite = try Data(contentsOf: file).count
     recorder.record(census, mac: .init(), dew: .init())
@@ -128,6 +131,7 @@ final class FlightRecorderTests: XCTestCase {
     XCTAssertGreaterThan(try Data(contentsOf: file).count, firstWrite, "appended, not rewritten")
     XCTAssertEqual(lines.filter { $0.hasPrefix("{\"s\"") }.count, 6, "each sample once")
     XCTAssertEqual(lines.filter { $0.hasPrefix("{\"e\"") }.count, 1, "each event once")
+    XCTAssertEqual(lines.filter { $0.hasPrefix("{\"f\"") }.count, 1, "each freeze once")
 
     // The next launch, 23 hours on: everything is still there, and the file is rewritten with only that.
     now = now.addingTimeInterval(23 * 3600)
@@ -136,6 +140,7 @@ final class FlightRecorderTests: XCTestCase {
     next.load()
     XCTAssertEqual(next.samples.count, 6)
     XCTAssertEqual(journal2.events().map(\.site), ["example.com"])
+    XCTAssertEqual(next.freezes.map(\.lines), [["main thread held 0.41 s", "  3 Dew +0x1a2b"]], "freezes come back too")
     XCTAssertEqual(next.spans.count, 1, "the earlier run's span")
 
     // Past a day on: older samples go as new ones come.
@@ -143,6 +148,55 @@ final class FlightRecorderTests: XCTestCase {
     next.record(census, mac: .init(), dew: .init())
     XCTAssertEqual(next.samples.count, 1)
     XCTAssertEqual(next.samples(since: now.addingTimeInterval(-60)).count, 1)
+    next.add(MainFreeze(time: now, ms: 300, lines: []))
+    XCTAssertEqual(next.freezes.map(\.ms), [300], "and the day-old freeze with them")
+  }
+
+  /// A report's freezes.txt: newest first, whole records within the cap, redacted like the log, none without freezes.
+  func testTheFreezesFileIsNewestFirstRedactedAndCapped() throws {
+    XCTAssertNil(ReportFlightData.freezesAttachment([], totals: nil), "no recorder: no file")
+    let utc = TimeZone(identifier: "UTC")!
+    let old = MainFreeze(time: Date(timeIntervalSince1970: 0), ms: 300, lines: ["main thread held 0.30 s"])
+    let new = MainFreeze(time: Date(timeIntervalSince1970: 60), ms: 410,
+                         lines: ["main thread held 0.41 s", "  2 Dew +0x10 https://mail.example.com/u/0/#inbox?x=1"])
+    let file = try XCTUnwrap(ReportFlightData.freezesAttachment([old, new], totals: nil, timeZone: utc))
+    XCTAssertEqual(file.kind, .sample)
+    XCTAssertEqual(file.name, "freezes.txt")
+    let text = try XCTUnwrap(file.text)
+    let newAt = try XCTUnwrap(text.range(of: "Freeze at 1970-01-01 00:01:00 +00:00 (0.41 s)"))
+    let oldAt = try XCTUnwrap(text.range(of: "Freeze at 1970-01-01 00:00:00 +00:00 (0.30 s)"))
+    XCTAssertLessThan(newAt.lowerBound, oldAt.lowerBound, "newest first")
+    XCTAssertFalse(text.contains("/u/0"), "redacted: an address keeps its site only")
+    XCTAssertTrue(text.contains("https://mail.example.com"))
+    // Room for the newest only: the older one is left out, and the file says so.
+    let header = try XCTUnwrap(ReportFlightData.freezesAttachment([new], totals: nil, timeZone: utc)?.text)
+    let capped = try XCTUnwrap(ReportFlightData.freezesAttachment([old, new], totals: nil, timeZone: utc, limit: header.utf8.count + 10)?.text)
+    XCTAssertTrue(capped.contains("(0.41 s)"))
+    XCTAssertFalse(capped.contains("(0.30 s)"))
+    XCTAssertTrue(capped.contains("1 older freeze left out"))
+  }
+
+  /// Every report carries the recorder's totals, with or without a record in the last day: freezes by length (recorded
+  /// or only counted) and how late each kind of input reached the main thread, in the engine's bucket order.
+  func testTheFreezesFileStartsWithTheTotalsAndGoesWithNoRecords() throws {
+    let utc = TimeZone(identifier: "UTC")!
+    XCTAssertNil(MainFreezeTotals(engineStats: ["installed": false]), "no recorder: no totals")
+    let stats: [String: Any] = [
+      "installed": true, "since": Date(timeIntervalSince1970: 0), "freezes": 3, "longestMs": 1420.0, "recorded": 2,
+      "notRecorded": 1, "nestedWaits": 4,
+      "freezeLengthNames": ["250-500ms", "0.5-1s", "1-2s"], "freezeLengths": ["1-2s": 1, "250-500ms": 2, "0.5-1s": 0],
+      "delayNames": ["<16ms", "<250ms", ">=1s"],
+      "input": ["click": ["count": 0, "delays": [String: Int](), "maxMs": 0.0],
+                "key": ["count": 12, "delays": ["<16ms": 9, "<250ms": 2, ">=1s": 1], "maxMs": 1406.0]],
+    ]
+    let totals = try XCTUnwrap(MainFreezeTotals(engineStats: stats))
+    let text = try XCTUnwrap(ReportFlightData.freezesAttachment([], totals: totals, timeZone: utc)?.text)
+    XCTAssertTrue(text.contains("Since Dew started (1970-01-01 00:00:00 +00:00):"))
+    XCTAssertTrue(text.contains("  3 freezes: 250-500ms 2, 0.5-1s 0, 1-2s 1; longest 1.42 s\n"))
+    XCTAssertTrue(text.contains("  2 recorded with stacks, 1 counted only (past six an hour)\n"))
+    XCTAssertTrue(text.contains("  4 waits in a menu or modal window, not counted as freezes\n"))
+    XCTAssertTrue(text.contains("  key presses 12: <16ms 9, <250ms 2, >=1s 1; worst 1406 ms\n  clicks 0\n"), "key first, then clicks")
+    XCTAssertTrue(text.contains("No freezes recorded in the last day."))
   }
 
   /// Another account's data opens while the file is still being read: the old account's events don't reach the shared

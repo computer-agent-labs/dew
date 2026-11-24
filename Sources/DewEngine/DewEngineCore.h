@@ -401,6 +401,18 @@ NS_SWIFT_UI_ACTOR
 /// that took 2 s or more), `reports` (freeze reports written to dew-engine.log), `lastReport` {number, turn, pipeWrite,
 /// at, log} once there is one, `watchdogTicks`. Any thread; resets nothing.
 - (NSDictionary<NSString*, id>*)pumpFreezes;
+/// Main-thread freezes (the main thread 250 ms or more without passing a run-loop checkpoint while awake), counted from
+/// `since` (an NSDate: when the recorder was installed): `freezes`, `freezeLengths` (by length; `freezeLengthNames` and
+/// `delayNames` give the buckets' order), `longestMs`, `recorded` (records with stacks), `notRecorded` (past the hourly limit),
+/// `nestedWaits` (asleep in a run loop the recorder can't see: not freezes), `input` {key, click, scroll, gesture:
+/// {count, delays by bucket, maxMs}} (how late input reached the main thread), `checkpoints`, `watcherTicks`,
+/// `watcherParks`, `watcherCPUMs` (the watcher thread's CPU time), `lastRecord` {at, ms}. Any thread; resets nothing.
+- (NSDictionary<NSString*, id>*)mainFreezes;
+/// Called on the recorder's own thread once per recorded freeze, with {at (NSDate), ms, lines (the record as text: stacks,
+/// timings, the Mac's state; no page content), inputWaited, inFront}. One handler; nil removes it.
++ (void)setMainFreezeHandler:(nullable void (^)(NSDictionary<NSString*, id>* record))handler;
+/// E2E: the hourly limit starts over.
++ (void)resetMainFreezeBudgetForTesting;
 - (NSArray<DewBrowser*>*)allBrowsers;
 @end
 
