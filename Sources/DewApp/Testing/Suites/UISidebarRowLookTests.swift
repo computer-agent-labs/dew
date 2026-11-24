@@ -43,13 +43,14 @@ extension UISuites {
       try ctx.require(settled, "earlier tests' pages have finished closing in the engine", RenameCloses.describe(ctx, app))
       ctx.log("pages of earlier tests still closing in the engine when the wait began: \(max(0, closing))")
       let f = try ctx.unwrap(await ctx.rowFrame(d, t["b"]), "row b")
-      try ctx.require(app.currentWorkspace?.id.uuidString == t.ws, "the test's workspace is current at the double-click",
-                      app.currentWorkspace?.title ?? "none")
-      // What happened, when the rename fails: every change to the rename, the window's keys and the key window, and
-      // what each click hit, timed from the first mouse-down. Said, with a capture, only on a failure, before the cleanup.
+      // What happened, when the rename fails: every write to the rename, the window's keys and the key window, and
+      // each click, timed from the first mouse-down. Said, with a capture, only on a failure, before the cleanup.
       let trace = RenameTrace(app, w, names: ["a": t["a"], "b": t["b"]])
       ctx.onCleanup { trace.stop() }
+      let before = ctx.assertions.count
       do {
+        try ctx.require(app.currentWorkspace?.id.uuidString == t.ws, "the test's workspace is current at the double-click",
+                        app.currentWorkspace?.title ?? "none")
         await E2EInput.click(at: NSPoint(x: f.minX + min(70, f.width / 3), y: f.midY), in: w, clickCount: 2)
         try await ctx.waitUntil("the double-click renames b", timeout: 3) { app.sidebar.renamingTabID?.uuidString == t["b"] }
         await ctx.sleep(0.8)
@@ -63,7 +64,7 @@ extension UISuites {
         trace.report(ctx, w, RenameCloses.describe(ctx, app))
         throw error
       }
-      if ctx.assertions.contains(where: { !$0.passed }) { trace.report(ctx, w, RenameCloses.describe(ctx, app)) }
+      if ctx.assertions.dropFirst(before).contains(where: { !$0.passed }) { trace.report(ctx, w, RenameCloses.describe(ctx, app)) }
       trace.stop()
     }
 
@@ -381,48 +382,77 @@ private enum RenameCloses {
   }
 }
 
-/// The rename test's trace: from the double-click on, every change to `renamingTabID`, to the window's first
-/// responder and to the key window, and what each mouse-down and -up hit, with times from the first mouse-down. Observed
-/// as they happen (the rename through Observation, the keys through KVO and the key window's notice) and sampled on every
-/// turn of the main run loop too, so a change inside the click helper's own settle still shows. It only records; the
-/// test says it on a failure.
+/// The rename test's trace: from the double-click on, every write to `renamingTabID`, every change to the window's
+/// first responder and to the key window, and each mouse-down and -up, timed from the first mouse-down (or from the
+/// trace's start when none came).
+/// - The rename, at each write. Observation tells a watch once, just before a write: the watch reads the value there (the
+///   one before) and arms itself again at once, so a write undone in the same turn (nil → b → nil) shows as two writes.
+///   What a write left is the next write's value before, or the next look's. (The watch reads inside the writer; none of
+///   the rename's writers is inside another Observation watch, which would otherwise take that read as its own too.)
+/// - The keys and the key window, looked at on every turn of the main run loop (as it starts, wakes and sleeps, and
+///   after the turn's drawing commit) and at the key window's notice: a change undone inside one turn doesn't show.
+///   Compared by object, named by class. No KVO on the window, which would change its class for the rest of the run.
+/// - Clicks: the local monitor only notes each as AppKit routes it, with no hit test there. What a mouse-down will hit is
+///   looked up as the click helper posts it (`WindowInput.onDispatch`), outside AppKit's routing; a mouse-up goes to the
+///   view that took the mouse-down, so it has no lookup of its own.
+/// It only records, so a pass says nothing. The test reports it on a failure; the test's cleanup stops it.
 @MainActor
 private final class RenameTrace {
+  /// What one look saw: objects by identity, so two fields or two windows of one class still differ.
+  private struct Look: Equatable {
+    var rename: UUID?
+    var responder: ObjectIdentifier?
+    var field: ObjectIdentifier?
+    var fieldHidden = false
+    var key: ObjectIdentifier?
+  }
+
   private let app: AppState
   private weak var window: NSWindow?
   private let names: [String: String]
   private var lines: [(ns: UInt64, text: String)] = []
   private var origin: UInt64?
   private let startNs = e2eNowNs()
-  private var last: (rename: String, responder: String, key: String)?
+  private var last: Look?
+  private var said = (keys: "", key: "")
+  /// The latest write to the rename: its line, waiting for the value the write left.
+  private var openWrite: (line: Int, was: UUID?)?
   private var monitor: Any?
   private var keyObserver: NSObjectProtocol?
-  private var responderObservation: NSKeyValueObservation?
-  private var loopObserver: CFRunLoopObserver?
+  private var loopObservers: [CFRunLoopObserver] = []
+  private let dispatchBefore: (@MainActor (NSEvent) -> Void)?
   private var stopped = false
 
   init(_ app: AppState, _ window: NSWindow, names: [String: String]) {
     self.app = app
     self.window = window
     self.names = names
+    dispatchBefore = WindowInput.onDispatch
     sample("start")
     watchRename()
-    responderObservation = window.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in
-      MainActor.assumeIsolated { self?.sample("kvo") }
-    }
-    keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: nil) { [weak self] note in
-      let key = (note.object as? NSWindow).map { String(describing: type(of: $0)) } ?? "?"
-      MainActor.assumeIsolated { self?.add("key window became \(key)"); self?.sample("key") }
+    keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: nil) { [weak self] _ in
+      MainActor.assumeIsolated { self?.sample("key notice") }
     }
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] event in
-      MainActor.assumeIsolated { self?.click(event) }
+      MainActor.assumeIsolated { self?.delivered(event) }
       return event
     }
-    let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.allActivities.rawValue, true, 0) { [weak self] _, _ in
-      MainActor.assumeIsolated { self?.sample("turn") }
+    let before = dispatchBefore
+    WindowInput.onDispatch = { [weak self] event in
+      before?(event)
+      self?.posted(event)
     }
-    loopObserver = observer
-    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    // As each turn starts, wakes and sleeps (before the drawing commit), and once more after that commit.
+    let turns: [(CFRunLoopActivity, CFIndex)] = [(.allActivities, 0), (.beforeWaiting, .max)]
+    for (activities, order) in turns {
+      let observer = CFRunLoopObserverCreateWithHandler(nil, activities.rawValue, true, order) { [weak self] _, _ in
+        MainActor.assumeIsolated { self?.sample("turn") }
+      }
+      if let observer {
+        loopObservers.append(observer)
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+      }
+    }
   }
 
   func stop() {
@@ -430,9 +460,9 @@ private final class RenameTrace {
     stopped = true
     if let monitor { NSEvent.removeMonitor(monitor) }
     if let keyObserver { NotificationCenter.default.removeObserver(keyObserver) }
-    responderObservation?.invalidate()
-    if let loopObserver { CFRunLoopRemoveObserver(CFRunLoopGetMain(), loopObserver, .commonModes) }
-    monitor = nil; keyObserver = nil; responderObservation = nil; loopObserver = nil
+    WindowInput.onDispatch = dispatchBefore
+    for observer in loopObservers { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+    monitor = nil; keyObserver = nil; loopObservers = []
   }
 
   /// Logs the trace and captures the window, before the test's cleanup takes its workspaces away.
@@ -440,7 +470,8 @@ private final class RenameTrace {
     sample("report")
     stop()
     let zero = origin ?? startNs
-    ctx.log("rename trace (ms from the first mouse-down; \(engine)):")
+    let from = origin == nil ? "the trace's start, no mouse-down came" : "the first mouse-down"
+    ctx.log("rename trace (ms from \(from); \(engine)):")
     for line in lines {
       ctx.log(String(format: "  rename trace %+8.1f ", (Double(line.ns) - Double(zero)) / 1e6) + line.text)
     }
@@ -457,55 +488,100 @@ private final class RenameTrace {
     return names.first { $0.value == id.uuidString }?.key ?? "other page"
   }
 
-  private func responder() -> String {
-    guard let r = window?.firstResponder else { return "nil" }
-    var text = String(describing: type(of: r))
-    if let editor = r as? NSTextView, let field = editor.delegate as? NSView {
-      text += "(\(type(of: field))\(field.isHiddenOrHasHiddenAncestor ? ", hidden" : ""))"
+  /// A short tag for an object, so two of one class tell apart in the log.
+  private func tag(_ object: AnyObject) -> String { "#" + String(String(UInt(bitPattern: ObjectIdentifier(object)), radix: 16).suffix(5)) }
+
+  private func look() -> Look {
+    let responder = window?.firstResponder
+    let field = (responder as? NSTextView)?.delegate as? NSView
+    return Look(rename: app.sidebar.renamingTabID, responder: responder.map(ObjectIdentifier.init),
+                field: field.map(ObjectIdentifier.init), fieldHidden: field?.isHiddenOrHasHiddenAncestor ?? false,
+                key: NSApp.keyWindow.map(ObjectIdentifier.init))
+  }
+
+  private func keys() -> String {
+    guard let responder = window?.firstResponder else { return "nil" }
+    var text = "\(type(of: responder)) \(tag(responder))"
+    if let field = (responder as? NSTextView)?.delegate as? NSView {
+      text += " (\(type(of: field)) \(tag(field))\(field.isHiddenOrHasHiddenAncestor ? ", hidden" : ""))"
     }
     return text
   }
 
   private func keyWindow() -> String {
     guard let key = NSApp.keyWindow else { return "none" }
-    return key === window ? "the test's window" : String(describing: type(of: key))
+    return key === window ? "the test's window" : "\(type(of: key)) \(tag(key))"
   }
 
-  /// Records what changed since the last look.
+  /// Records what changed since the last look. Names are built only for a change.
   private func sample(_ via: String) {
     guard !stopped else { return }
-    let now = (rename: name(app.sidebar.renamingTabID), responder: responder(), key: keyWindow())
-    defer { last = now }
+    let now = look()
     guard let last else {
-      add("at start: renaming \(now.rename), keys \(now.responder), key window \(now.key), shown page \(name(app.focusedTab?.id))")
+      said = (keys(), keyWindow())
+      add("at start: renaming \(name(now.rename)), keys \(said.keys), key window \(said.key), shown page \(name(app.focusedTab?.id))")
+      self.last = now
       return
     }
-    if now.rename != last.rename { add("renaming \(last.rename) → \(now.rename) (\(via))") }
-    if now.responder != last.responder { add("keys \(last.responder) → \(now.responder) (\(via))") }
-    if now.key != last.key { add("key window \(last.key) → \(now.key) (\(via))") }
+    if let open = openWrite {
+      closeWrite(open, left: now.rename)
+    } else if now.rename != last.rename {
+      add("renaming \(name(last.rename)) → \(name(now.rename)) (\(via), no write seen)")
+    }
+    if now.responder != last.responder || now.field != last.field || now.fieldHidden != last.fieldHidden {
+      let text = keys()
+      add("keys \(said.keys) → \(text) (\(via))")
+      said.keys = text
+    }
+    if now.key != last.key {
+      let text = keyWindow()
+      add("key window \(said.key) → \(text) (\(via))")
+      said.key = text
+    }
+    self.last = now
   }
 
-  /// Observation's change notice comes before the change: the value is read on the next turn, and the watch armed again.
-  private func watchRename() {
-    guard !stopped else { return }
-    withObservationTracking { _ = app.sidebar.renamingTabID } onChange: { [weak self] in
-      // On the main thread, which sets it: when the change came, even one undone in the same turn.
-      MainActor.assumeIsolated { self?.add("renaming about to change") }
-      DispatchQueue.main.async { MainActor.assumeIsolated { self?.sample("observed"); self?.watchRename() } }
+  /// Arms the rename's watch and returns the value it read.
+  @discardableResult
+  private func watchRename() -> UUID? {
+    withObservationTracking { app.sidebar.renamingTabID } onChange: { [weak self] in
+      // On the main thread, inside the write, before the value changes.
+      MainActor.assumeIsolated { self?.renameWillChange() }
     }
   }
 
-  private func click(_ event: NSEvent) {
-    guard !stopped, let window, event.window === window else { return }
-    if event.type == .leftMouseDown, origin == nil { origin = e2eNowNs() }
-    let frame = window.contentView?.superview
-    var hit = frame?.hitTest(event.locationInWindow)
+  private func renameWillChange() {
+    guard !stopped else { return }
+    let was = watchRename()
+    if let open = openWrite { closeWrite(open, left: was) }
+    add("renaming \(name(was)) → …")
+    openWrite = (lines.count - 1, was)
+  }
+
+  /// Fills in the value a write left, on its own line (timed at the write).
+  private func closeWrite(_ open: (line: Int, was: UUID?), left: UUID?) {
+    lines[open.line].text = "renaming \(name(open.was)) → \(name(left)) (written)"
+    openWrite = nil
+    last?.rename = left
+  }
+
+  /// The click helper is posting `event`: what a mouse-down will hit, looked up here, before AppKit routes it.
+  private func posted(_ event: NSEvent) {
+    guard !stopped, event.type == .leftMouseDown, let window, event.windowNumber == window.windowNumber else { return }
+    var hit = window.contentView?.superview?.hitTest(event.locationInWindow)
     var chain: [String] = []
     while let view = hit, chain.count < 5 { chain.append(String(describing: type(of: view))); hit = view.superview }
-    let kind = event.type == .leftMouseDown ? "down" : "up"
-    add("mouse-\(kind) \(event.clickCount) hit \(chain.joined(separator: " < ")); workspace "
-        + "\(app.currentWorkspace?.title ?? "none"), shown page \(name(app.focusedTab?.id))")
-    sample("click")
+    add("mouse-down \(event.clickCount) posted, to hit \(chain.joined(separator: " < "))")
+  }
+
+  /// AppKit is routing `event` (its local monitors come first): noted, nothing looked up.
+  private func delivered(_ event: NSEvent) {
+    guard !stopped, let window, event.window === window else { return }
+    if event.type == .leftMouseDown {
+      if origin == nil { origin = e2eNowNs() }
+      add("mouse-down \(event.clickCount) delivered; workspace \(app.currentWorkspace?.title ?? "none"), shown page \(name(app.focusedTab?.id))")
+    } else {
+      add("mouse-up \(event.clickCount) delivered (to the view that took the mouse-down)")
+    }
   }
 }
-
