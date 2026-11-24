@@ -858,8 +858,8 @@ final class WebKitRoutingTests: XCTestCase {
   }
 
   func testDataClearingReachesBothEngines() async {
-    let none = await routing.webKitCookies(profile: .shared)
-    XCTAssertTrue(none.isEmpty)
+    let none = await routing.websiteDataInventory(profile: .shared)
+    XCTAssertTrue(none.records.isEmpty)
     let first = await routing.clearWebsiteData(profile: .shared)
     XCTAssertEqual(first, .cleared)
     XCTAssertEqual(webKitMade, 0, "no WebKit store ever: nothing of WebKit is made to clear")
@@ -873,8 +873,9 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(webKit.deletedWebsiteData.map { $0.sites }, [["netflix.com"]])
     // Preferences › Websites › Data lists the WebKit store's sites too.
     _ = await webKit.importCookies([cookie(".netflix.com", "NetflixId")], profile: .shared)
-    let listed = await routing.webKitCookies(profile: .shared)
-    XCTAssertEqual(listed.map(\.name), ["NetflixId"])
+    let listed = await routing.websiteDataInventory(profile: .shared)
+    XCTAssertEqual(listed.records, [WebsiteDataRecord(domain: "netflix.com", kinds: ["Cookies"])])
+    XCTAssertFalse(listed.includesSiteStorage, "WebKit rows don't hide Chromium's fallback limitation")
     // Another run: the stores are there, so clearing makes the WebKit engine to reach them.
     let later = RoutingEngine(primary: MockBrowserEngine(loadDuration: .zero), defaults: defaults) { [unowned self] in
       self.webKitMade += 1

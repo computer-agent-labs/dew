@@ -1181,10 +1181,12 @@ public enum WebsiteDataClearResult: Equatable, Sendable {
   /// Every cookie in a profile's store, expired ones excluded (engine → model, docs/cookies.md). CEF reports partitioned
   /// (CHIPS) cookies without their partition key.
   func allCookies(profile: ProfileKind) async -> [CookieRecord]
+  /// Lists stored website data on demand, including sites with no open page.
+  func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory
   /// Writes a profile's pending cookie changes to disk.
   func flushCookies(profile: ProfileKind) async
-  /// Deletes the stored data of some sites (registrable domains) in a profile: their cookies, and the storage
-  /// (local storage, IndexedDB, cache storage, service workers) of their http(s) origins with and without "www.".
+  /// Deletes cookies and site storage for the selected site keys in one profile.
+  /// Engines without storage-aware filtering can report partial coverage.
   @discardableResult
   func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult
   /// Per-origin content setting (camera, mic, geolocation, notifications, autoplay, popups, ads…). Camera / microphone

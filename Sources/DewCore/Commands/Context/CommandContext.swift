@@ -331,7 +331,7 @@ public protocol CommandContext: AnyObject {
   /// The profiles (`BrowserProfile`), Personal first.
   var profiles: [BrowserProfile] { get }
   /// Websites with stored data in a profile (`nil` = Personal, the shared one).
-  func websiteDataRecords(profileID: UUID?) async -> [WebsiteDataRecord]
+  func websiteDataInventory(profileID: UUID?) async -> WebsiteDataInventory
   @discardableResult
   func clearWebsiteData(domains: [String]?, profileID: UUID?) async -> WebsiteDataClearResult
   func clearAllCookies()
@@ -565,7 +565,7 @@ public extension CommandContext {
   func bringWindowForwardFromMiniWindow() {}
   func returnToMiniWindow(_ tabID: UUID) {}
   var profiles: [BrowserProfile] { [.personal()] }
-  func websiteDataRecords(profileID: UUID?) async -> [WebsiteDataRecord] { [] }
+  func websiteDataInventory(profileID: UUID?) async -> WebsiteDataInventory { WebsiteDataInventory() }
   func clearWebsiteData(domains: [String]?, profileID: UUID?) async -> WebsiteDataClearResult { .failed }
   func clearAllCookies() {}
   func clearHistory() {}

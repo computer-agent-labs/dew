@@ -1,16 +1,12 @@
 import SwiftUI
 
-/// Preferences › Websites › Data: sites with stored data per profile (Personal, then every
-/// other profile with data), multi-select, "Clear data (all websites)" /
-/// "Clear data (N websites)".
+/// Preferences › Websites › Data. Load just the selected profile's records when the sheet opens or the selection changes.
 struct WebsiteDataManagerView: View {
   let env: CommandEnvironment
   /// The page's intro line (a sheet's subtitle).
   static let intro = "Websites store data that can track you. Clearing it can sign you out."
 
-  @State private var loaded = false
-  /// (profile id or nil = Personal, records sorted by domain).
-  @State private var stores: [(UUID?, [WebsiteDataRecord])] = []
+  @State private var inventory: WebsiteDataInventory?
   @State private var selectedStore: UUID?
   @State private var searchText = ""
   @State private var showDropDown = false
@@ -20,7 +16,7 @@ struct WebsiteDataManagerView: View {
   @State private var clearProblem: String?
 
   private var visibleRecords: [WebsiteDataRecord] {
-    let records = stores.first { $0.0 == selectedStore }?.1 ?? []
+    let records = inventory?.records ?? []
     let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     return query.isEmpty ? records : records.filter { $0.domain.contains(query) }
   }
@@ -31,33 +27,48 @@ struct WebsiteDataManagerView: View {
   }
 
   var body: some View {
-    SettingsListPage(intro: Self.intro, searchPlaceholder: "Search websites",
+    VStack(alignment: .leading, spacing: 5) {
+      if inventory?.includesSiteStorage == false {
+        Text("This Chromium engine lists cookies only. Other website data may still be stored.")
+          .font(SettingsMetrics.subtitleFont)
+          .foregroundStyle(.secondary)
+          .e2eFrame("preferences.websiteData.limitedInventory")
+      }
+      SettingsListPage(intro: Self.intro, searchPlaceholder: "Search websites",
                      searchText: $searchText,
-                     state: !loaded ? .loading : visibleRecords.isEmpty
-                       ? .empty(searchText.isEmpty ? "No websites with cookies" : "No websites match “\(searchText)”") : .rows,
+                     state: inventory == nil ? .loading : visibleRecords.isEmpty
+                       ? .empty(searchText.isEmpty ? "No website data listed" : "No websites match “\(searchText)”") : .rows,
                      // Nothing picked clears the whole profile, every login in it: asked first (2026-11-06).
                      actionTitle: buttonTitle, actionID: "websites.clearData", action: { if toClear.isEmpty { confirmClearAll = true } else { clear() } },
-                     showsActionWhenEmpty: searchText.isEmpty, actionDisabled: !loaded || clearing) {
-      SettingsMenuButton(title: profileTitle(selectedStore), hasChoices: stores.count > 1, isPresented: $showDropDown, id: "websites.profile") {
-        ForEach(stores.map(\.0), id: \.self) { id in
-          SettingsMenuCell(title: storeProfile(id).name, selected: selectedStore == id, select: {
-            selectedStore = id
-            toClear = []
-            showDropDown = false
-          }) { ProfileBadge(profile: storeProfile(id), size: 18) }
+                     showsActionWhenEmpty: searchText.isEmpty, actionDisabled: inventory == nil || clearing) {
+        SettingsMenuButton(title: profileTitle(selectedStore), hasChoices: env.context.profiles.count > 1,
+                           isPresented: $showDropDown, id: "websites.profile") {
+          ForEach(env.context.profiles) { profile in
+            let id = profile.isPersonal ? nil : profile.id
+            SettingsMenuCell(title: profile.name, selected: selectedStore == id, select: {
+              if id != selectedStore {
+                inventory = nil
+                selectedStore = id
+                toClear = []
+              }
+              showDropDown = false
+            }) { ProfileBadge(profile: profile, size: 18) }
+          }
         }
-      }
-    } rows: {
-      ForEach(Array(visibleRecords.enumerated()), id: \.element.id) { index, record in
-        if index > 0 { SettingsHairline() }
-        SettingsSelectableRow(icon: URL(string: "https://\(record.domain)").map { .favicon(page: $0, fallback: "globe") } ?? .symbol("globe"),
-                              title: record.domain, subtitle: record.kinds.sorted().joined(separator: ", "),
-                              selected: toClear.contains(record.domain), hoverEnabled: !showDropDown) {
-          if toClear.contains(record.domain) { toClear.remove(record.domain) } else { toClear.insert(record.domain) }
+        .disabled(clearing)
+      } rows: {
+        ForEach(Array(visibleRecords.enumerated()), id: \.element.id) { index, record in
+          if index > 0 { SettingsHairline() }
+          SettingsSelectableRow(icon: URL(string: "https://\(record.domain)").map { .favicon(page: $0, fallback: "globe") } ?? .symbol("globe"),
+                                title: record.domain, subtitle: record.kinds.joined(separator: ", "),
+                                selected: toClear.contains(record.domain), hoverEnabled: !showDropDown) {
+            if toClear.contains(record.domain) { toClear.remove(record.domain) } else { toClear.insert(record.domain) }
+          }
+          .disabled(clearing)
         }
       }
     }
-    .task { await load() }
+    .task(id: selectedStore) { await load(selectedStore) }
     .confirmationDialog("Clear all website data?", isPresented: $confirmClearAll) {
       Button("Clear all website data", role: .destructive) { clear() }
     } message: {
@@ -78,17 +89,10 @@ struct WebsiteDataManagerView: View {
 
   private func profileTitle(_ id: UUID?) -> String { "\(storeProfile(id).name) profile" }
 
-  private func load() async {
-    let ctx = env.context
-    let defaults = await ctx.websiteDataRecords(profileID: nil).sorted { $0.domain < $1.domain }
-    var loadedStores: [(UUID?, [WebsiteDataRecord])] = [(nil, defaults)]
-    for profile in ctx.profiles where !profile.isPersonal {
-      let records = await ctx.websiteDataRecords(profileID: profile.id).sorted { $0.domain < $1.domain }
-      loadedStores.append((profile.id, records))
-    }
-    stores = loadedStores
-    if let selectedStore, !stores.contains(where: { $0.0 == selectedStore }) { self.selectedStore = nil }
-    loaded = true
+  private func load(_ store: UUID?) async {
+    let result = await env.context.websiteDataInventory(profileID: store)
+    guard !Task.isCancelled, selectedStore == store else { return }
+    inventory = result
   }
 
   private func clear() {
@@ -98,7 +102,7 @@ struct WebsiteDataManagerView: View {
     clearing = true
     Task {
       let result = await env.context.clearWebsiteData(domains: domains, profileID: store)
-      await load()
+      await load(store)
       if selectedStore == store { toClear.formIntersection(visibleRecords.map(\.domain)) }
       switch result {
       case .cleared: break

@@ -394,7 +394,9 @@ public final class PreviewCommandContext: CommandContext {
   public func modalPresentationDidChange(isPresented: Bool) { modalPresented = isPresented; record("modalPresented(\(isPresented))") }
   public func bringWindowForwardFromMiniWindow() { miniWindowTabID = nil; record("bringWindowForward") }
   public func returnToMiniWindow(_ tabID: UUID) { miniWindowTabID = tabID; record("returnToMiniWindow(\(tabID))") }
-  public func websiteDataRecords(profileID: UUID?) async -> [WebsiteDataRecord] { profileID == nil ? websiteData : [] }
+  public func websiteDataInventory(profileID: UUID?) async -> WebsiteDataInventory {
+    WebsiteDataInventory(records: profileID == nil ? websiteData : [], includesSiteStorage: true)
+  }
   public func clearWebsiteData(domains: [String]?, profileID: UUID?) async -> WebsiteDataClearResult {
     if let domains { websiteData.removeAll { domains.contains($0.domain) } } else { websiteData = [] }
     record("clearWebsiteData(\(domains?.count ?? -1))")

@@ -97,6 +97,18 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     return list.map(Self.cookieRecord)
   }
 
+  func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory {
+    let (kind, id) = Self.coreProfile(profile)
+    let json: String? = await withCheckedContinuation { c in
+      core.websiteData(profile: kind, profileID: id) { c.resume(returning: $0) }
+    }
+    guard let json, let sites = try? JSONDecoder().decode([String: [String]].self, from: Data(json.utf8)) else {
+      return WebsiteDataInventory(records: WebsiteDataCatalog.records(from: await allCookies(profile: profile)))
+    }
+    return WebsiteDataInventory(records: sites.keys.sorted().map { WebsiteDataRecord(domain: $0, kinds: sites[$0] ?? []) },
+                                includesSiteStorage: true)
+  }
+
   @discardableResult
   func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult {
     let (kind, id) = Self.coreProfile(profile)

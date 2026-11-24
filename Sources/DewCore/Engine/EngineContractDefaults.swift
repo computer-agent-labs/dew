@@ -54,6 +54,9 @@ public extension BrowserEngine {
     await setCookies(cookies.compactMap(\.httpCookie), profile: profile)
   }
   func allCookies(profile: ProfileKind) async -> [CookieRecord] { [] }
+  func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory {
+    WebsiteDataInventory(records: WebsiteDataCatalog.records(from: await allCookies(profile: profile)))
+  }
   func flushCookies(profile: ProfileKind) async {}
   func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult { .failed }
   func setThirdPartyCookiesAllowed(_ allowed: Bool) {}

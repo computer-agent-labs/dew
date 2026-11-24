@@ -378,7 +378,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         app.runtime.unload(tab)
       }
 
-      s.test("website data: cookie-only clearing keeps WebKit storage and a full clear reaches only its profile", timeout: 90, requires: web) { ctx in
+      s.test("website data: a WebKit storage-only site is listed and can be cleared without touching other profiles", timeout: 90, requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
         let (_, page) = try await Self.open(ctx, app, d, w, "/drm/plain.html")
         let engine = try ctx.unwrap(app.runtime.engine.routing?.webKit as? WebKitBrowserEngine, "WebKit engine")
@@ -400,12 +400,20 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expectEqual(otherBefore.count, 1, "the other profile kept its cookie")
         let kept = try await Self.js(page, "localStorage.getItem('dew-clear-fixture')") as? String
         ctx.expectEqual(kept, "keep", "cookie-only clearing preserves WebKit local storage")
-        let result = await app.clearWebsiteData(domains: nil, profileID: nil)
-        ctx.expect(result.cookiesCleared, "full clearing completed the cookie portion in both engines")
+        let inventory = await app.websiteDataInventory(profileID: nil)
+        let row = try ctx.unwrap(inventory.records.first { $0.domain == host }, "the WebKit storage-only site is listed")
+        ctx.expect(row.kinds.contains("Local Storage") && !row.kinds.contains("Cookies"), "the row shows storage despite zero cookies")
+        let result = await app.clearWebsiteData(domains: [row.domain], profileID: nil)
+        ctx.expect(result.cookiesCleared, "selected clearing completed the cookie portion in both engines")
         let erased = try await Self.js(page, "localStorage.getItem('dew-clear-fixture')") as? String
-        ctx.expect(erased == nil, "full clearing removes WebKit local storage")
+        ctx.expect(erased == nil, "selected clearing removes WebKit local storage")
         let otherAfter = await engine.allCookies(profile: other)
-        ctx.expectEqual(otherAfter.count, 1, "full clearing preserves the other profile")
+        ctx.expectEqual(otherAfter.count, 1, "selected clearing preserves the other profile")
+        _ = try await Self.js(page, "localStorage.setItem('dew-clear-fixture', 'keep')")
+        let fullClear = await app.clearWebsiteData(domains: nil, profileID: nil)
+        ctx.expect(fullClear.cookiesCleared, "full clearing completes the cookie portion in both engines")
+        let erasedByFullClear = try await Self.js(page, "localStorage.getItem('dew-clear-fixture')") as? String
+        ctx.expect(erasedByFullClear == nil, "full clearing removes WebKit local storage")
       }
 
       s.test("FairPlay: the lab fixture plays with keys in a routed WebKit page (physical Mac)", timeout: 120, requires: web) { ctx in

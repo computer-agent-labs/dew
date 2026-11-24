@@ -1,26 +1,34 @@
 diff --git a/cef/libcef/browser/chrome/chrome_browser_context.cc b/cef/libcef/browser/chrome/chrome_browser_context.cc
 --- a/cef/libcef/browser/chrome/chrome_browser_context.cc
 +++ b/cef/libcef/browser/chrome/chrome_browser_context.cc
-@@ -6,7 +6,9 @@
+@@ -4,9 +4,14 @@
 
+ #include "cef/libcef/browser/chrome/chrome_browser_context.h"
+
++#include <map>
  #include <memory>
 
++#include "base/functional/bind.h"
++#include "base/json/json_writer.h"
 +#include "base/memory/raw_ptr.h"
  #include "base/threading/thread_restrictions.h"
 +#include "base/time/time.h"
  #include "cef/libcef/browser/net_service/proxy_url_loader_factory.h"
  #include "cef/libcef/browser/prefs/browser_prefs.h"
  #include "cef/libcef/browser/thread_util.h"
-@@ -16,6 +18,8 @@
+@@ -16,6 +21,11 @@
  #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
  #include "chrome/browser/profiles/off_the_record_profile_impl.h"
  #include "chrome/common/pref_names.h"
++#include "components/browsing_data/content/browsing_data_model.h"
 +#include "content/public/browser/browser_thread.h"
++#include "content/public/browser/browsing_data_filter_builder.h"
 +#include "content/public/browser/browsing_data_remover.h"
++#include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 
  namespace {
 
-@@ -264,3 +268,69 @@
+@@ -264,3 +274,178 @@
    profile_ = nullptr;
    destroyed_ = true;
  }
@@ -30,6 +38,56 @@ diff --git a/cef/libcef/browser/chrome/chrome_browser_context.cc b/cef/libcef/br
 +using BrowsingDataRemover = content::BrowsingDataRemover;
 +using WebsiteDataClearDone = void (*)(void*, bool, bool);
 +
++using WebsiteDataListDone = void (*)(void*, const char*);
++using WebsiteDataFilter = content::BrowsingDataFilterBuilder;
++
++std::string WebsiteDataSiteKey(const std::string& host) {
++  std::string site = net::registry_controlled_domains::GetDomainAndRegistry(
++      host, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
++  return site.empty() ? host : site;
++}
++
++void WebsiteDataListed(void* context,
++                       WebsiteDataListDone done,
++                       std::unique_ptr<BrowsingDataModel> model) {
++  using Type = BrowsingDataModel::StorageType;
++  enum Kind { kCookie = 1, kLocal = 2, kQuota = 4 };
++  std::map<std::string, int> sites;
++  for (const auto& entry : *model) {
++    const auto origin =
++        BrowsingDataModel::GetOriginForDataKey(entry.data_key.get());
++    if (!origin.GetURL().SchemeIsHTTPOrHTTPS()) {
++      continue;
++    }
++    const auto& types = entry.data_details->storage_types;
++    const int kinds = (types.Has(Type::kCookie) ? kCookie : 0) |
++                      (types.Has(Type::kLocalStorage) ? kLocal : 0) |
++                      (types.Has(Type::kQuotaStorage) &&
++                               entry.data_details->storage_size > 0
++                           ? kQuota
++                           : 0);
++    if (kinds != 0) {
++      sites[WebsiteDataSiteKey(origin.host())] |= kinds;
++    }
++  }
++  base::DictValue rows;
++  for (const auto& [site, kinds] : sites) {
++    base::ListValue labels;
++    if (kinds & kCookie) {
++      labels.Append("Cookies");
++    }
++    if (kinds & kLocal) {
++      labels.Append("Local Storage");
++    }
++    if (kinds & kQuota) {
++      labels.Append("Site storage");
++    }
++    rows.Set(site, std::move(labels));
++  }
++  const auto json = base::WriteJson(rows);
++  done(context, json ? json->c_str() : nullptr);
++}
++
 +// Chromium reports both completion and shutdown through the remover observer.
 +class WebsiteDataClear final : public BrowsingDataRemover::Observer {
 + public:
@@ -38,7 +96,7 @@ diff --git a/cef/libcef/browser/chrome/chrome_browser_context.cc b/cef/libcef/br
 +                   WebsiteDataClearDone done)
 +      : remover_(remover), context_(context), done_(done) {}
 +
-+  void Start() {
++  void Start(std::unique_ptr<WebsiteDataFilter> filter) {
 +    // Website stores and cache, without history, passwords, content settings
 +    // or extension-origin data.
 +    constexpr uint64_t mask =
@@ -48,12 +106,21 @@ diff --git a/cef/libcef/browser/chrome/chrome_browser_context.cc b/cef/libcef/br
 +        BrowsingDataRemover::DATA_TYPE_MEDIA_LICENSES |
 +        BrowsingDataRemover::DATA_TYPE_PRIVACY_SANDBOX |
 +        BrowsingDataRemover::DATA_TYPE_DEVICE_BOUND_SESSIONS;
++    constexpr uint64_t web = BrowsingDataRemover::ORIGIN_TYPE_UNPROTECTED_WEB |
++                             BrowsingDataRemover::ORIGIN_TYPE_PROTECTED_WEB;
 +    remover_->AddObserver(this);
++    if (filter) {
++      // The model lists cookies and DOM/quota stores. Clear those stores for
++      // the selected site across its schemes, ports and subdomains.
++      remover_->RemoveWithFilterAndReply(
++          base::Time(), base::Time::Max(),
++          BrowsingDataRemover::DATA_TYPE_COOKIES |
++              BrowsingDataRemover::DATA_TYPE_DOM_STORAGE,
++          web, std::move(filter), this);
++      return;
++    }
 +    remover_->RemoveAndReply(
-+        base::Time(), base::Time::Max(), mask,
-+        BrowsingDataRemover::ORIGIN_TYPE_UNPROTECTED_WEB |
-+            BrowsingDataRemover::ORIGIN_TYPE_PROTECTED_WEB,
-+        this);
++        base::Time(), base::Time::Max(), mask, web, this);
 +  }
 +
 +  void OnBrowsingDataRemoverDone(uint64_t failed_data_types) override {
@@ -69,24 +136,74 @@ diff --git a/cef/libcef/browser/chrome/chrome_browser_context.cc b/cef/libcef/br
 +  const WebsiteDataClearDone done_;
 +};
 +
++Profile* WebsiteDataProfile(const char* path) {
++  if (!content::BrowserThread::CurrentlyOn(content::BrowserThread::UI) ||
++      !g_browser_process || !path || !*path) {
++    return nullptr;
++  }
++  ProfileManager* manager = g_browser_process->profile_manager();
++  Profile* profile = manager
++      ? manager->GetProfileByPath(base::FilePath(path))
++      : nullptr;
++  return profile && profile->IsRegularProfile() && !profile->ShutdownStarted()
++             ? profile
++             : nullptr;
++}
++
 +}  // namespace
 +
 +extern "C" __attribute__((visibility("default"))) bool
 +dew_clear_website_data_v1(const char* profile_path,
 +                             void* context,
 +                             WebsiteDataClearDone done) {
-+  if (!content::BrowserThread::CurrentlyOn(content::BrowserThread::UI) ||
-+      !g_browser_process || !profile_path || !*profile_path || !done) {
-+    return false;
-+  }
-+  ProfileManager* manager = g_browser_process->profile_manager();
-+  Profile* profile = manager
-+      ? manager->GetProfileByPath(base::FilePath(profile_path))
-+      : nullptr;
-+  if (!profile || !profile->IsRegularProfile()) {
++  Profile* profile = WebsiteDataProfile(profile_path);
++  if (!profile || !done) {
 +    return false;
 +  }
 +  (new WebsiteDataClear(profile->GetBrowsingDataRemover(), context, done))
-+      ->Start();
++      ->Start(nullptr);
++  return true;
++}
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_list_website_data_v1(const char* profile_path,
++                            void* context,
++                            WebsiteDataListDone done) {
++  Profile* profile = WebsiteDataProfile(profile_path);
++  if (!profile || !done) {
++    return false;
++  }
++  BrowsingDataModel::BuildFromDisk(
++      profile, nullptr, base::BindOnce(&WebsiteDataListed, context, done));
++  return true;
++}
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_clear_sites_website_data_v1(const char* profile_path,
++                                   const char* const* sites,
++                                   size_t count,
++                                   void* context,
++                                   WebsiteDataClearDone done) {
++  Profile* profile = WebsiteDataProfile(profile_path);
++  if (!profile || !sites || count == 0 || !done) {
++    return false;
++  }
++  auto filter = WebsiteDataFilter::Create(
++      WebsiteDataFilter::Mode::kDelete,
++      WebsiteDataFilter::OriginMatchingMode::kOriginInAllContexts);
++  for (size_t i = 0; i < count; ++i) {
++    if (!sites[i] || !*sites[i]) {
++      return false;
++    }
++    const std::string site(sites[i]);
++    GURL url("https://" + site + "/");
++    // A stale or malformed selection must never expand into a wider site.
++    if (!url.is_valid() || url.host() != site || WebsiteDataSiteKey(site) != site) {
++      return false;
++    }
++    filter->AddRegisterableDomain(site);
++  }
++  (new WebsiteDataClear(profile->GetBrowsingDataRemover(), context, done))
++      ->Start(std::move(filter));
 +  return true;
 +}

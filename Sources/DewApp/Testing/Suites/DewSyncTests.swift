@@ -608,15 +608,22 @@ final class DewSyncSuites: E2ESuiteProvider {
     E2ESuite("website-data-clear", explicitOnly: true) { s in
       s.summary = "Clear website data from disposable browser profiles, including closed sites with storage only"
       s.test("website data: clear all reaches closed sites in the selected profile",
-             timeout: 90, requires: [.fixtures, .realEngine]) { ctx in
+             timeout: 120, requires: [.fixtures, .realEngine, .shellDriver]) { ctx in
         guard !E2EPrivacy.enabled else { try ctx.skip("clears website data only in a disposable profile") }
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let (_, window) = try await ctx.shell()
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        ctx.onCleanup { env.modals.dismiss() }
         let patches = DewEngineBootstrap.diagnostics(app.engine)["chromiumPatches"] as? [String] ?? []
         let nativeClear = patches.contains { $0.contains("0036-clear-website-data") }
         let expectedResult: WebsiteDataClearResult = nativeClear ? .cleared : .partial
         let named = app.actions.createProfile(name: "Website data fixture")
         ctx.onCleanup { app.actions.deleteProfile(named.id) }
         let url = try ctx.fixture("/nav/a.html")
+        let host = try ctx.unwrap(url.host, "fixture host")
+        var otherComponents = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        otherComponents?.host = host == "localhost" ? "127.0.0.1" : "localhost"
+        let otherURL = try ctx.unwrap(otherComponents?.url, "distinct loopback site on the same nondefault port")
         let marker = "dew-website-clear-\(UUID().uuidString)"
         let populate = """
           (async () => {
@@ -645,16 +652,61 @@ final class DewSyncSuites: E2ESuiteProvider {
           page.handle.close(force: true)
           try await ctx.waitUntil("fixture page closed") { page.probe.closed > 0 }
         }
-        for profile in [ProfileKind.shared, named.engineProfile] {
-          let page = try await ctx.openBrowser(url, profile: profile, foreground: false)
+        for (address, profile) in [(url, ProfileKind.shared), (url, named.engineProfile), (otherURL, .shared)] {
+          let page = try await ctx.openBrowser(address, profile: profile, foreground: false)
           let populated = try await ctx.js(page.handle, populate).bool
           ctx.expectEqual(populated, true, "fixture prepared persistent website stores")
           let seeded = try await ctx.js(page.handle, storage).array
           ctx.expectEqual(seeded, expected, "local storage, Cache Storage and IndexedDB are present")
           try await close(page)
+          page.host.window.orderOut(nil)
         }
-        let namedCookies = await app.websiteDataRecords(profileID: named.id)
-        ctx.expect(namedCookies.isEmpty, "the named profile started with storage only")
+
+        let cookies = await app.engine.allCookies(profile: .shared)
+        ctx.expect(cookies.isEmpty, "both Personal sites have storage and zero cookies")
+        let inventory = await app.websiteDataInventory(profileID: nil)
+        ctx.expectEqual(inventory.includesSiteStorage, nativeClear, "inventory knows whether Chromium can enumerate stores")
+        env.modals.present(.accountPreferences(.websiteSettings(.manageWebsiteData)))
+        let clearButton = "preferences.button.websites.clearData"
+        try await ctx.waitUntil("Website Data loaded", timeout: 15) {
+          E2EViewFrames.frame(clearButton, in: window) != nil
+        }
+        if nativeClear {
+          let row = try ctx.unwrap(inventory.records.first { $0.domain == host }, "closed, cookie-free site is listed")
+          ctx.expectEqual(Set(row.kinds), ["Local Storage", "Site storage"], "Local Storage and quota storage are listed")
+          let anchor = "preferences.row.\(host)"
+          try await ctx.waitUntil("closed site's actual Settings row") { E2EViewFrames.frame(anchor, in: window) != nil }
+          let frame = try ctx.unwrap(E2EViewFrames.frame(anchor, in: window), "storage-only row frame")
+          await E2EInput.click(at: CGPoint(x: frame.midX, y: frame.midY), in: window)
+          await ctx.sleep(0.25)
+          try ctx.require(ctx.capture(window, "storage-only-site-selected-before") != nil, "captured the selected storage-only row")
+          let button = try ctx.unwrap(E2EViewFrames.frame(clearButton, in: window), "selected clear button")
+          await E2EInput.click(at: CGPoint(x: button.midX, y: button.midY), in: window)
+          try await ctx.waitUntil("selected site's row alone disappears", timeout: 20) {
+            E2EViewFrames.frame(anchor, in: window) == nil &&
+              E2EViewFrames.frame("preferences.row.\(otherURL.host ?? "")", in: window) != nil
+          }
+          await ctx.sleep(0.25)
+          try ctx.require(ctx.capture(window, "selected-site-cleared-other-site-still-listed") != nil, "captured the remaining row")
+        } else {
+          ctx.expect(inventory.records.isEmpty, "older Chromium cannot list these storage-only sites")
+          try await ctx.waitUntil("stock inventory notice") {
+            E2EViewFrames.frame("preferences.websiteData.limitedInventory", in: window) != nil
+          }
+          try ctx.require(ctx.capture(window, "stock-engine-incomplete-inventory") != nil, "captured the stock inventory notice")
+        }
+        env.modals.dismiss()
+
+        if nativeClear {
+          for (address, profile, expectedData) in [(url, ProfileKind.shared, erased), (otherURL, .shared, expected),
+                                                  (url, named.engineProfile, expected)] {
+            let page = try await ctx.openBrowser(address, profile: profile, foreground: false)
+            let contents = try await ctx.js(page.handle, storage).array
+            ctx.expectEqual(contents, expectedData, "selected clear reaches its nondefault port and preserves the other site and profile")
+            try await close(page)
+            page.host.window.orderOut(nil)
+          }
+        }
 
         let namedClear = await app.clearWebsiteData(domains: nil, profileID: named.id)
         ctx.expectEqual(namedClear, expectedResult, "0036 fully clears the profile; the stock fallback reports partial coverage")
@@ -663,14 +715,15 @@ final class DewSyncSuites: E2ESuiteProvider {
         ctx.expectEqual(namedData, nativeClear ? erased : expected, "the result matches the named profile's closed-site data")
         try await close(namedPage)
 
-        let personalBefore = try await ctx.openBrowser(url, foreground: false)
+        let personalURL = nativeClear ? otherURL : url
+        let personalBefore = try await ctx.openBrowser(personalURL, foreground: false)
         let otherData = try await ctx.js(personalBefore.handle, storage).array
-        ctx.expectEqual(otherData, expected, "the other profile kept its website data")
+        ctx.expectEqual(otherData, expected, "clearing the named profile does not change Personal")
         try await close(personalBefore)
 
         let personalClear = await app.clearWebsiteData(domains: nil, profileID: nil)
         ctx.expectEqual(personalClear, expectedResult, "Personal uses the same successful or partial clear as a named profile")
-        let personalAfter = try await ctx.openBrowser(url, foreground: false)
+        let personalAfter = try await ctx.openBrowser(personalURL, foreground: false)
         let personalData = try await ctx.js(personalAfter.handle, storage).array
         ctx.expectEqual(personalData, nativeClear ? erased : expected, "the result matches Personal's closed-site data")
       }

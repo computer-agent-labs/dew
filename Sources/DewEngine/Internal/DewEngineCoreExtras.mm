@@ -3,6 +3,7 @@
 #include "DewQuitMarks.h"
 
 #include <dlfcn.h>
+#include <vector>
 
 #include "include/cef_cookie.h"
 #include "include/cef_parser.h"
@@ -426,7 +427,10 @@ void FlushCookieManager(CefRefPtr<CefCookieManager> manager, void (^done)(BOOL))
 
 using WebsiteDataClearDone = void (*)(void*, bool, bool);
 using WebsiteDataClearFn = bool (*)(const char*, void*, WebsiteDataClearDone);
+using WebsiteDataClearSitesFn = bool (*)(const char*, const char* const*, size_t, void*, WebsiteDataClearDone);
+using WebsiteDataListFn = bool (*)(const char*, void*, void (*)(void*, const char*));
 typedef void (^WebsiteDataClearCompletion)(DewWebsiteDataClearResult);
+typedef void (^WebsiteDataListCompletion)(NSString*);
 
 WebsiteDataClearFn NativeWebsiteDataClear() {
   static const auto clear = [] {
@@ -440,6 +444,12 @@ void NativeWebsiteDataCleared(void* callback, bool allCleared, bool cookiesClear
   WebsiteDataClearCompletion done = (__bridge_transfer WebsiteDataClearCompletion)callback;
   const auto result = allCleared ? DewWebsiteDataClearResultCleared
                                  : cookiesCleared ? DewWebsiteDataClearResultPartial : DewWebsiteDataClearResultFailed;
+  dispatch_async(dispatch_get_main_queue(), ^{ done(result); });
+}
+
+void NativeWebsiteDataListed(void* callback, const char* json) {
+  WebsiteDataListCompletion done = (__bridge_transfer WebsiteDataListCompletion)callback;
+  NSString* result = json ? [NSString stringWithUTF8String:json] : nil;
   dispatch_async(dispatch_get_main_queue(), ^{ done(result); });
 }
 
@@ -501,32 +511,61 @@ NSString* WebOrigin(NSString* address) {
                      }];
     return;
   }
+  [self withWebsiteDataProfile:kind profileID:profileID run:^(CefRefPtr<CefRequestContext> context) {
+    const std::string path = context->GetCachePath().ToString();
+    void* callback = (__bridge_retained void*)[completion copy];
+    if (!clear(path.c_str(), callback, &NativeWebsiteDataCleared)) {
+      NativeWebsiteDataCleared(callback, false, false);
+    }
+  } unavailable:^{ completion(DewWebsiteDataClearResultFailed); }];
+}
+
+- (void)websiteDataForProfile:(DewProfileKind)kind
+                    profileID:(NSString*)profileID
+                   completion:(WebsiteDataListCompletion)completion {
+  static const auto list = reinterpret_cast<WebsiteDataListFn>(dlsym(FrameworkImage(), "dew_list_website_data_v1"));
+  if (!list) {
+    completion(nil);
+    return;
+  }
+  [self withWebsiteDataProfile:kind profileID:profileID run:^(CefRefPtr<CefRequestContext> context) {
+    const std::string path = context->GetCachePath().ToString();
+    // Keep the original profile alive until its asynchronous storage reads finish.
+    WebsiteDataListCompletion done = ^(NSString* json) {
+      (void)context;
+      completion(json);
+    };
+    void* callback = (__bridge_retained void*)[done copy];
+    if (!list(path.c_str(), callback, &NativeWebsiteDataListed)) {
+      NativeWebsiteDataListed(callback, nullptr);
+    }
+  } unavailable:^{ completion(nil); }];
+}
+
+// Await the selected profile, holding its context even if the account changes.
+- (void)withWebsiteDataProfile:(DewProfileKind)kind
+                     profileID:(NSString*)profileID
+                           run:(void (^)(CefRefPtr<CefRequestContext>))run
+                   unavailable:(void (^)(void))unavailable {
   CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
   if (!context || kind == DewProfileKindIncognito) {
-    completion(DewWebsiteDataClearResultFailed);
+    unavailable();
     return;
   }
   __block BOOL waiting = YES;
-  [self whenProfileReady:kind
-               profileID:profileID
-                     run:^{
-                       if (!waiting) {
-                         return;
-                       }
-                       waiting = NO;
-                       // Resolve the original context, never the profile that may have opened since.
-                       const std::string path = context->GetCachePath().ToString();
-                       void* callback = (__bridge_retained void*)[completion copy];
-                       if (!clear(path.c_str(), callback, &NativeWebsiteDataCleared)) {
-                         NativeWebsiteDataCleared(callback, false, false);
-                       }
-                     }];
-  // Account teardown can discard a queued readiness block. No deletion starts after this deadline.
+  [self whenProfileReady:kind profileID:profileID run:^{
+    if (!waiting) {
+      return;
+    }
+    waiting = NO;
+    run(context);
+  }];
+  // Account teardown can discard a queued readiness block. No work starts after this deadline.
   if (waiting) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
       if (waiting) {
         waiting = NO;
-        completion(DewWebsiteDataClearResultFailed);
+        unavailable();
       }
     });
   }
@@ -592,6 +631,28 @@ NSString* WebOrigin(NSString* address) {
     completion(DewWebsiteDataClearResultFailed);
     return;
   }
+  static const auto clear = reinterpret_cast<WebsiteDataClearSitesFn>(
+      dlsym(FrameworkImage(), "dew_clear_sites_website_data_v1"));
+  if (clear) {
+    [self withWebsiteDataProfile:kind profileID:profileID run:^(CefRefPtr<CefRequestContext> context) {
+      std::vector<std::string> names;
+      names.reserve(sites.count);
+      for (NSString* site in sites) {
+        names.push_back(ToStd(site.lowercaseString));
+      }
+      std::vector<const char*> keys;
+      keys.reserve(names.size());
+      for (const auto& name : names) {
+        keys.push_back(name.c_str());
+      }
+      const std::string path = context->GetCachePath().ToString();
+      void* callback = (__bridge_retained void*)[completion copy];
+      if (!clear(path.c_str(), keys.data(), keys.size(), callback, &NativeWebsiteDataCleared)) {
+        NativeWebsiteDataCleared(callback, false, false);
+      }
+    } unavailable:^{ completion(DewWebsiteDataClearResultFailed); }];
+    return;
+  }
   NSMutableSet<NSString*>* wanted = [NSMutableSet set];
   for (NSString* site in sites) {
     [wanted addObject:site.lowercaseString];
@@ -615,13 +676,11 @@ NSString* WebOrigin(NSString* address) {
     }
   }
   dispatch_group_t steps = dispatch_group_create();
-  __block BOOL storageCleared = page && origins.count;
   if (page) {
     for (NSString* origin in origins) {
       dispatch_group_enter(steps);
       [page executeDevToolsMethod:@"Storage.clearDataForOrigin" paramsJSON:WebsiteDataParams(origin)
                       completion:^(NSString* result, NSString* error) {
-                        storageCleared = storageCleared && result != nil && !error;
                         dispatch_group_leave(steps);
                       }];
     }
@@ -667,8 +726,7 @@ NSString* WebOrigin(NSString* address) {
     dispatch_group_leave(steps);
   }
   dispatch_group_notify(steps, dispatch_get_main_queue(), ^{
-    completion(!cookiesCleared ? DewWebsiteDataClearResultFailed
-                              : storageCleared ? DewWebsiteDataClearResultCleared : DewWebsiteDataClearResultPartial);
+    completion(cookiesCleared ? DewWebsiteDataClearResultPartial : DewWebsiteDataClearResultFailed);
   });
 }
 

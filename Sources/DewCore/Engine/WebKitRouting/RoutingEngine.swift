@@ -88,9 +88,15 @@ public final class RoutingEngine: BrowserEngine {
   public func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int { await primary.setCookies(cookies, profile: profile) }
   public func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int { await primary.importCookies(cookies, profile: profile) }
   public func allCookies(profile: ProfileKind) async -> [CookieRecord] { await primary.allCookies(profile: profile) }
-  /// The WebKit store's cookies of `profile` (Preferences › Websites › Data lists their sites beside Chromium's); none
-  /// when no WebKit store was ever made. `allCookies` stays Chromium's (sync and export read it).
-  public func webKitCookies(profile: ProfileKind) async -> [CookieRecord] { await webKitForData?.allCookies(profile: profile) ?? [] }
+  public func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory {
+    let generation = accountGeneration
+    var inventory = await primary.websiteDataInventory(profile: profile)
+    guard accountGeneration == generation else { return WebsiteDataInventory() }
+    let webKit = await webKitForData?.websiteDataInventory(profile: profile)
+    guard accountGeneration == generation else { return WebsiteDataInventory() }
+    inventory.records = WebsiteDataCatalog.merged(inventory.records + (webKit?.records ?? []))
+    return inventory
+  }
   public func flushCookies(profile: ProfileKind) async { await primary.flushCookies(profile: profile) }
 
   @discardableResult

@@ -78,6 +78,12 @@ public final class AccountScopedEngine: BrowserEngine {
     return await wrapped.allCookies(profile: profile)
   }
 
+  public func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory {
+    guard !refuse() else { return WebsiteDataInventory() }
+    let inventory = await wrapped.websiteDataInventory(profile: profile)
+    return isOpen ? inventory : WebsiteDataInventory()
+  }
+
   public func flushCookies(profile: ProfileKind) async {
     guard !refuse() else { return }
     await wrapped.flushCookies(profile: profile)
