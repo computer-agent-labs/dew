@@ -202,7 +202,7 @@ public struct SitePreferencesView: View {
         tweaksSection(library: library, host: host, tabID: tabID)
       }
 
-      if showsWebsiteData, let host = editor.host, let profile = editor.websiteDataProfile, let profileID = Self.profileID(of: profile) {
+      if showsWebsiteData, let site = editor.websiteDataSite, let profile = editor.websiteDataProfile, let profileID = Self.profileID(of: profile) {
         sectionTitle("Website data")
         HStack(spacing: 0) {
           Text("Cookies, cache & local storage").font(SettingsMetrics.titleFont)
@@ -214,7 +214,7 @@ public struct SitePreferencesView: View {
             clearingWebsiteData = true
             websiteDataClearProblem = nil
             Task {
-              let result = await env.context.clearWebsiteData(domains: [host], profileID: profileID)
+              let result = await env.context.clearWebsiteData(domains: [site], profileID: profileID)
               clearingWebsiteData = false
               switch result {
               case .cleared: clearedWebsiteData = true
