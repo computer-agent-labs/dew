@@ -89,9 +89,27 @@ final class SideCardHostView: NSView {
   var onScreen: Bool { phase == .entering || phase == .shown }
 
   /// The card's translation (0 at rest; past the window's edge hidden). The model value, as every view of the twin's
-  /// reads its end at once: the window server shows the slide (the main card's frames read the same way).
+  /// reads its end at once: the window server shows the slide (the main card's frames read the same way, so the gutter
+  /// between their views holds at every run-loop activity).
+  ///
+  /// Today's (`SideCardHostView.shownTranslation`) is where Core Animation shows it: its translation follows the main
+  /// card's edge as SwiftUI moves it, so its model is where it is now. A ⌘→ pressed again while it slides (an open
+  /// calling off a close, or the other way) is the one time the twin's model says something else: it still holds the
+  /// end of the slide the app has called off, until the root's next layout takes the new end (an open's, after its
+  /// width step) and goes on from where the slide has got to (additive: no jump on screen, as today's follows the main
+  /// card back). Today reads where the card is at that press, not where the called-off slide would have ended; so
+  /// does this, from the presentation, until that layout.
   var shownTranslation: CGFloat {
-    (layer?.value(forKeyPath: Self.keyPath) as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
+    guard let layer else { return 0 }
+    let shown = reversalPending ? layer.presentation() ?? layer : layer
+    return (shown.value(forKeyPath: Self.keyPath) as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
+  }
+
+  /// Sliding one way while the app now asks for the other (⌘→ pressed again mid-slide), not yet laid out.
+  private var reversalPending: Bool {
+    guard phase == .entering || phase == .leaving, let panel = app?.rightPanel else { return false }
+    let asked = panel.isShowingOrOpening && !panel.showHover
+    return asked != (phase == .entering)
   }
 
   /// Clicks and hover reach the card only while it's on screen (not sliding out or past the edge), and only on it.
