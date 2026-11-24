@@ -77,6 +77,8 @@ public final class BrowserLibrary {
   /// list and no workspace resumes it (`DewAgentChatController.agentThreadsLeft`): by hand,
   /// by the 7-day sweep or deleted (`BrowserActions.archiveAgentThreads`, `deleteAgentThread`).
   @ObservationIgnored public var onAgentThreadsLeft: (@MainActor ([UUID]) -> Void)?
+  /// Others told about the same threads leaving, by owner (`DewCommands`: an outside agent's session ends with its thread).
+  @ObservationIgnored public var agentThreadsLeftObservers: [String: @MainActor ([UUID]) -> Void] = [:]
   /// A workspace archived or deleted (by the person, Set Up, or another Mac's records: `WorkspaceArchivalUseCase.archive`
   /// and `remove`, `LiveSyncApplier`): its quick-access panel's last chat is forgotten, while the hub's threads and
   /// their profile stay. Not for moves and reorders, which also take a workspace out of the list for a moment.

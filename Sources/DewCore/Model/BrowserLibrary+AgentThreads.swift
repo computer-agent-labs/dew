@@ -105,7 +105,12 @@ extension BrowserLibrary {
     let archived = agentThreads[i].archivedAt == nil && thread.archivedAt != nil
     agentThreads[i] = thread
     changeLog.touchAgentThread(id)
-    if archived { onAgentThreadsLeft?([id]) }
+    if archived { agentThreadsLeft([id]) }
+  }
+
+  private func agentThreadsLeft(_ ids: [UUID]) {
+    onAgentThreadsLeft?(ids)
+    for observe in agentThreadsLeftObservers.values { observe(ids) }
   }
 
   public func removeAgentThread(_ id: UUID) {
@@ -113,7 +118,7 @@ extension BrowserLibrary {
     agentThreads.remove(at: i)
     dropAgentThreadEvents(id)
     changeLog.touchAgentThread(id)
-    onAgentThreadsLeft?([id])
+    agentThreadsLeft([id])
   }
 
   /// The threads as saved, without recording changes (session restore), oldest first. Repeated ids keep the first.

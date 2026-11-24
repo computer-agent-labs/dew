@@ -127,6 +127,8 @@ final class AgentPresence {
   private(set) var links: [UUID: [String: String]] = [:]
   /// When each hub session's thread goes quiet (`DewCommands.noteSessionActivity`): Working until then.
   @ObservationIgnored var sessionQuiet: [UUID: Task<Void, Never>] = [:]
+  /// Each hub session's thread's commands running now: it goes quiet only once the last has finished.
+  @ObservationIgnored var sessionRunning: [UUID: Int] = [:]
   /// Shows a page in front: the banner's notification and the panel's "Show" (the person's own click).
   @ObservationIgnored var showPage: (@MainActor (UUID) -> Void)?
   /// A Dew Agent chat (in Dew's own build) has a card waiting for the person (an approval or a hand-off), drawn in an

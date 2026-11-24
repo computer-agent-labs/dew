@@ -398,6 +398,9 @@ final class DewCommands {
     let app = try app
     // A hub session's pages are its thread's own.
     if workspaceID == nil || workspaceID == Workspace.agentsWorkspaceId, let own = sessionThreadPages() { return own.compactMap { app.tab($0.id) } }
+    // An outside agent without a hub session lists none of Agents: its pages are its threads'.
+    if (workspaceID ?? sessionWorkspace?.id ?? app.currentWorkspaceID) == Workspace.agentsWorkspaceId, let caller = DewCaller.current,
+       Self.agentRun(caller) != nil, !DewCaller.isDewAgent(caller.key), Self.threadPages == nil { return [] }
     guard let workspaceID = workspaceID ?? sessionWorkspace?.id ?? app.currentWorkspaceID else { return [] }
     return app.pages(inWorkspace: workspaceID)
   }
@@ -1003,14 +1006,16 @@ extension DewCommands {
     let workspaceID = named ?? thread?.workspace ?? sessionWorkspace?.id
     // In a session, never by switching the person's window: the session's own window shows it (`showInSession`).
     let inSession = workspaceID != nil && workspaceID == sessionWorkspace?.id
-    guard let id = app.createTab(url: url, options: TabOpenOptions(inSide: args.has("side"), switchToTab: !args.has("background") && !inSession,
+    let hubSession = thread != nil && Self.threadPages == nil
+    guard let id = app.createTab(url: url, options: TabOpenOptions(inSide: args.has("side") && !hubSession, switchToTab: !args.has("background") && !inSession,
                                                                  createLast: true, workspaceID: workspaceID)),
           var summary = app.tab(id) else { throw Failure("couldn't open the page") }
     if let thread {
       thread.place(id)
       summary = app.tab(id) ?? summary
     }
-    if inSession, !args.has("background"), !args.has("side") { showInSession(id) }
+    if inSession, !args.has("background"), !args.has("side") || hubSession { showInSession(id) }
+    if hubSession { noteSessionStep("Opened \(Self.clip(url.absoluteString, 80))") }
     try touchPage(summary)
     if args.has("wait") || args.has("settled") { summary = try await waitForLoad(summary, timeout: timeout(args), since: NavigationMark(url: nil, at: asked)) }
     return try await settleAfter(args, summary, began: asked, Output("opened \(Self.shortID(id)) \(url.absoluteString)",
@@ -1021,7 +1026,8 @@ extension DewCommands {
     let began = Date()
     try requireBrowser()
     var t = try tab(args.positionals.first)
-    try app.goToTab(t.id)
+    // A hub session's page is its own page in front, never the person's window moved.
+    if sessionThread != nil, isOwnSessionPage(t.id) { showInSession(t.id) } else { try app.goToTab(t.id) }
     if args.has("settled") { t = try await waitForLoad(t, timeout: timeout(args)) }
     return try await settleAfter(args, t, began: began, Output("now on \(Self.clip(t.overriddenTitle ?? t.title))", data: ["id": t.id.uuidString]))
   }
