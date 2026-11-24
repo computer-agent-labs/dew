@@ -94,6 +94,12 @@ extension UISuites {
       let typing = undoItem("edit-menu-undo-typing")
       ctx.expectEqual(typing.title, "Undo Typing", "a field's typing")
       ctx.expect(typing.enabled, "Undo Typing is enabled")
+      // And it undoes it: ⌘Z (through Edit ▸ Undo, the window's undo manager) takes typing back. The bar's inline
+      // completion edits the field too, so the step undone may leave a letter and its completion ("h" → "hulu.com").
+      await E2EInput.press("z", modifiers: .command, in: w)
+      let undone = await ctx.poll(timeout: 2) { c.e2eCommandBarText != "hello" }
+      ctx.expect(undone, "⌘Z undoes the typing", "the field shows “\(c.e2eCommandBarText)”")
+      ctx.expect(c.e2eIsCommandBarOpen, "the command bar stays open")
       env.modals.dismiss()
     }
   }
