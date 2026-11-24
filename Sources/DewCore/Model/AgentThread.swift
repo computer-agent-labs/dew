@@ -148,7 +148,8 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
   /// chats something happened in: an empty one marked as done, archived by hand or reached by the sweep is deleted instead,
   /// unless its chat is live or a page opened under it (`BrowserActions.archiveAgentThreads`).
   public var isEmpty: Bool {
-    kind == .dewAgent && sessionID == nil && transcript == nil && lastMessageAt == nil && lastActivityAt == nil && state == .idle
+    // Another Mac's thread is that Mac's to throw away: deleting it here would retire it for the whole account (part 4).
+    !isRemote && kind == .dewAgent && sessionID == nil && transcript == nil && lastMessageAt == nil && lastActivityAt == nil && state == .idle
       && runID == nil && pendingRequest == nil && folderID == nil && titleSource != .person
   }
 
