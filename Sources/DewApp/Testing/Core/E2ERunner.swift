@@ -138,9 +138,8 @@ final class E2ERunner {
         // Whatever the test's end (passed, failed, timed out, cancelled), no key or button it or its cleanups left down
         // reaches the next.
         r.log += await E2EHeldModifiers.releaseLeftovers(after: "\(suite.name)/\(test.name)", outputDirectory: outputDirectory).map { "⚠︎ \($0)" }
-        // The capture helper ending, refusing or not answering during the test or its cleanups: why a sampler's samples
-        // stopped early or came from the app.
-        r.log += E2ECaptureHelper.takeNotes().map { "⚠︎ \($0)" }
+        // A screen sampler that couldn't capture on its own connection (once a run): its captures can stall the app.
+        r.log += E2EScreenSampler.takeNotes().map { "⚠︎ \($0)" }
         results.append(r)
         if E2EPrivacy.enabled {
           e2eLog.notice("\(r.status.rawValue, privacy: .public) \(suite.name, privacy: .public)/\(test.name, privacy: .public) \(Int(r.durationMs))ms \(r.reason ?? "", privacy: .private)")

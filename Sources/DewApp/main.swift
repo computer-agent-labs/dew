@@ -102,11 +102,6 @@ final class DewApplication: DewEngineApplication {
   }
 }
 
-// A test run's capture helper: this process is that helper, nothing else (E2EHooks).
-#if DEW_E2E
-E2EHooks.runCaptureHelperIfAsked()
-#endif
-
 // A `dew` link made before the command moved to Contents/Helpers reaches this executable (on a case-insensitive disk
 // Contents/MacOS/dew is Contents/MacOS/Dew). It never starts Dew: it fixes the link where it can, says so, and fails.
 if DewInstaller.startedAsOldTool(arguments: CommandLine.arguments) {

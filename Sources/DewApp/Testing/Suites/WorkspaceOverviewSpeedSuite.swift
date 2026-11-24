@@ -717,7 +717,7 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
   }
 
   /// Whether captures this close together score the on-screen frames: every displayed frame must be seen by at least one
-  /// capture, so 9 in 10 of them come less than a refresh apart (the capture helper's two loops: about two a frame).
+  /// capture, so 9 in 10 of them come less than a refresh apart (the sampler on its own connection: about one every 10–11 ms).
   static func seesEveryFrame(_ samples: [E2EScreenSampler.Sample], refresh: TimeInterval) -> Bool {
     let spacing = zip(samples.dropFirst(), samples).map { $0.time - $1.time }.sorted()
     guard !spacing.isEmpty else { return false }
