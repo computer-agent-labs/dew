@@ -533,7 +533,9 @@ final class TwinDownloadsSide: NSView {
       wantsLayer = true
       layer?.cornerRadius = 5
       layer?.cornerCurve = .continuous
+      // `.lineLimit(2)`: a name longer than two lines ends its second in "…" ("Setup Assistant.c…"), not cut off.
       name.maximumNumberOfLines = 2
+      name.cell?.truncatesLastVisibleLine = true
       detail.lineBreakMode = .byTruncatingMiddle
       for button in [openButton, undo, keep, cancel] { addSubview(button) }
       openButton.action = { [weak self] in self?.openOrShow() }
