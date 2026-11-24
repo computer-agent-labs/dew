@@ -133,8 +133,71 @@ final class WebKitBrowserEngine: BrowserEngine {
     preferences.setValue(value, forKey: key)
   }
 
-  /// WebKit pages' ids sit far above Chromium's (`BrowserID`), so the two never meet in Dew's tables.
+  /// WebKit pages' ids sit far above Chromium's (`BrowserID`), so the two never meet in Dew's tables. Downloads' too
+  /// (`DownloadItem.id`, Chromium's count from 1).
   static let idBase = 1_000_000_000
+
+  // MARK: Downloads
+
+  /// Downloads under way, held until they end (a page's `WKDownload` outlives the page).
+  private var downloads: [Int: WebKitDownload] = [:]
+  private var nextDownloadID = 0
+  /// Names given to downloads under way: free on disk until WebKit writes, so not given twice meanwhile.
+  private var reservedPaths: Set<String> = []
+
+  /// A `WKDownload` a page started (a navigation or response that saves, its context menu's Download items).
+  /// `startedByPage`: false for one the person started from Dew (the context menu), which Chrome's limit on a page's own
+  /// downloads doesn't count (`WebKitBrowserHandle.mayStartDownload`).
+  func adopt(_ download: WKDownload, from page: WebKitBrowserHandle?, startedByPage: Bool = true) {
+    nextDownloadID += 1
+    let item = WebKitDownload(id: Self.idBase + nextDownloadID, download: download, page: page, startedByPage: startedByPage, engine: self)
+    downloads[item.id] = item
+  }
+
+  /// Data WebKit hands over to save (the PDF viewer's save button).
+  func save(_ data: Data, suggestedFilename: String, mimeType: String, url: URL?, from page: WebKitBrowserHandle?) {
+    nextDownloadID += 1
+    let item = WebKitDownload(id: Self.idBase + nextDownloadID, data: data, suggestedFilename: suggestedFilename, mimeType: mimeType,
+                              url: url, page: page, engine: self)
+    downloads[item.id] = item
+  }
+
+  func downloadEnded(_ item: WebKitDownload) { downloads[item.id] = nil }
+
+  /// Sites' kept answers to the "Download multiple files" question (Remember for this site), per profile, for this run:
+  /// Chromium keeps its own, which a WebKit page can't read.
+  private var automaticDownloads: [(profile: ProfileKind, host: String, allow: Bool)] = []
+  func rememberedAutomaticDownloads(host: String, profile: ProfileKind) -> Bool? {
+    automaticDownloads.last { $0.host == host && $0.profile.isSameJar(as: profile) }?.allow
+  }
+  func rememberAutomaticDownloads(_ allow: Bool, host: String, profile: ProfileKind) {
+    forgetAutomaticDownloads(of: profile, host: host)
+    automaticDownloads.append((profile, host, allow))
+  }
+  private func forgetAutomaticDownloads(of profile: ProfileKind?, host: String? = nil) {
+    automaticDownloads.removeAll { kept in
+      (profile.map { kept.profile.isSameJar(as: $0) } ?? true) && (host.map { kept.host == $0 } ?? true)
+    }
+  }
+
+  /// A free name for `name` in `folder` (`DownloadNaming`, made if missing), held until the download ends.
+  func reserveDestination(in folder: URL, name: String) -> URL {
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let fm = FileManager.default
+    return reserve(DownloadNaming.uniqueDestination(in: folder, name: name) { [reservedPaths] in
+      reservedPaths.contains($0) || fm.fileExists(atPath: $0)
+    })
+  }
+  @discardableResult func reserve(_ url: URL) -> URL {
+    reservedPaths.insert(url.path)
+    return url
+  }
+  func release(_ url: URL) { reservedPaths.remove(url.path) }
+
+  /// Cancels the downloads of `profile`'s pages (its pages and store go), or all.
+  private func cancelDownloads(of profile: ProfileKind? = nil) {
+    for item in Array(downloads.values) where profile.map({ item.profile?.isSameJar(as: $0) ?? false }) ?? true { item.cancel() }
+  }
 
   /// A page closed: a private context with no page left is emptied and let go (nothing of it stays in memory).
   func pageClosed(_ page: WebKitBrowserHandle) {
@@ -142,6 +205,7 @@ final class WebKitBrowserEngine: BrowserEngine {
     guard case .incognito(let id, _) = page.profile,
           !livePages.contains(where: { if case .incognito(let other, _) = $0.profile { return other == id } else { return false } }),
           let store = privateStores.removeValue(forKey: id) else { return }
+    forgetAutomaticDownloads(of: page.profile)
     store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
   }
 
@@ -215,6 +279,8 @@ final class WebKitBrowserEngine: BrowserEngine {
   }
 
   func deleteProfileData(_ profile: ProfileKind) async {
+    cancelDownloads(of: profile)
+    forgetAutomaticDownloads(of: profile)
     for page in livePages where page.profile.isSameJar(as: profile) { page.close(force: true) }
     if case .incognito(let id, _) = profile {
       privateStores[id]?.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
@@ -246,6 +312,8 @@ final class WebKitBrowserEngine: BrowserEngine {
   }
 
   func closeAccountProfiles() async {
+    cancelDownloads()
+    forgetAutomaticDownloads(of: nil)
     for page in livePages { page.close(force: true) }
     privateStores.removeAll()
     stores.removeAll()

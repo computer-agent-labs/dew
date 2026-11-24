@@ -461,6 +461,172 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expect(erasedByFullClear == nil, "full clearing removes WebKit local storage")
       }
 
+      s.test("downloads: a WebKit page's attachment (one WebKit could show too), a file it can't show, <a download>, blob: and data: exports and a ⌥-click save through Dew's downloads, named and quarantined as Chromium's; the page stays; progress and cancel; Ask me first asks; a second unclicked one asks (Not now, Always allow for the site, dew dialog deny)",
+             // Foreground: a person's clicks on the page (the limit counts them, ⌥-click) reach a WebKit page only in front.
+             timeout: 180, requires: web.union([.foreground])) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let folder = try Self.downloadsFolder(ctx, app)
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/downloads/")
+        ctx.expectEqual(b.pageEngine, .webkit, "the downloads page is in WebKit")
+        try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+        let page = try ctx.unwrap(b.state.url, "the page's address")
+        let rows: [(selector: String, name: String, label: String)] = [
+          ("#attachment", "e2e-attachment.txt", "an attachment WebKit could show"), ("#pdf", "e2e-document.pdf", "a PDF attachment"),
+          ("#raw", "raw.bin", "a type WebKit can't show, no Content-Disposition"), ("#attr", "e2e-renamed.txt", "<a download>"),
+          ("#blob", "e2e-blob.txt", "a blob: export"), ("#data", "e2e-data.txt", "a data: export"),
+          ("#attachment", "e2e-attachment (1).txt", "the same name again"),
+        ]
+        // Real clicks: a page's download nobody clicked for counts against Chrome's limit (the steps further down).
+        try await ctx.waitUntil("the WebKit page shows", timeout: 15) { !b.state.awaitsFirstDraw && app.runtime.shownView(for: tab) === b.view }
+        for row in rows {
+          try await ctx.step(row.label) {
+            let original = row.name.replacingOccurrences(of: " (1)", with: "")
+            let point = try await Self.linkPoint(ctx, b, String(row.selector.dropFirst()))
+            let entry = try await Self.download(ctx, app, original) { await E2EInput.click(at: point, in: w) }
+            try Self.expectSaved(ctx, entry, as: row.name, in: folder, from: b, page: page)
+            if row.name == "e2e-attachment.txt" {
+              ctx.expectEqual((try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(row.name).path)[.size] as? Int) ?? -1,
+                              4096, "its size")
+            }
+          }
+        }
+        try await ctx.step("a ⌥-click on a link saves it") {
+          // A real click (a script's carries no modifier or button into WebKit's navigation action).
+          let point = try await Self.linkPoint(ctx, b, "plain")
+          let entry = try await Self.download(ctx, app, "plain.txt") { await E2EInput.click(at: point, in: w, modifiers: .option) }
+          try Self.expectSaved(ctx, entry, as: "plain.txt", in: folder, from: b, page: page)
+        }
+        // The downloads list and the last one's toast, as a person sees them.
+        let commands = try ctx.unwrap(app.commandSystem, "commands")
+        commands.env.run(.toggleDownloadsManager)
+        ctx.onCleanup { if app.rightPanel.sideViewType == .downloadManager { commands.env.run(.toggleDownloadsManager) } }
+        try await ctx.waitUntil("the downloads list shows", timeout: 5) { app.rightPanel.sideViewType == .downloadManager }
+        await ctx.sleep(0.8)
+        _ = ctx.capture(w, "webkit-downloads-list")
+
+        try await ctx.step("a slow one shows its progress; cancelled, its part goes") {
+          let before = Set(app.downloads.entries.map(\.id))
+          await E2EInput.click(at: try await Self.linkPoint(ctx, b, "slow"), in: w)
+          var entry: DownloadEntry?
+          try await ctx.waitUntil("e2e-large.bin under way", timeout: 15) {
+            entry = app.downloads.entries.first { !before.contains($0.id) && $0.source.originalName == "e2e-large.bin" }
+            return (entry?.received ?? 0) > 2_000_000
+          }
+          let running = try ctx.unwrap(entry, "the slow download")
+          ctx.expectEqual(running.total, 20_971_520, "its size from Content-Length")
+          let part = folder.appendingPathComponent("e2e-large.bin" + DownloadNaming.partialSuffix)
+          ctx.expect(FileManager.default.fileExists(atPath: part.path), "written as a part while under way")
+          ctx.expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("e2e-large.bin").path), "not under its name yet")
+          await ctx.sleep(0.5)
+          _ = ctx.capture(w, "webkit-downloads-progress")
+          running.item?.cancel()
+          try await ctx.waitUntil("cancelled", timeout: 5) { running.state == .cancelled }
+          await ctx.sleep(1)
+          ctx.expect(!FileManager.default.fileExists(atPath: part.path), "its part removed")
+          ctx.expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("e2e-large.bin").path), "nothing saved")
+        }
+
+        // Ask me first (no folder set): the folder question, as for Chromium's; none chosen, nothing saved anywhere.
+        try await ctx.step("Ask me first: asked; cancelled, nothing saves") {
+          await E2EInput.click(at: Self.emptyPoint(in: b.view), in: w)   // a person's click: the download isn't one nobody clicked for
+          app.preferences.downloadsFolder = nil
+          ctx.onCleanup { for panel in NSApp.windows.compactMap({ $0 as? NSOpenPanel }) where panel.isVisible { panel.cancel(nil) } }
+          let name = "webkit-ask-\(UUID().uuidString.prefix(8).lowercased()).txt"
+          let before = Set(app.downloads.entries.map(\.id))
+          let href = try ctx.fixture("/download/attachment", ["name": name, "size": "64"]).absoluteString
+          _ = try await ctx.js(b, "(() => { const a = document.createElement('a'); a.href = \(Self.quoted(href)); document.body.appendChild(a); a.click(); a.remove(); return true })()")
+          @MainActor func question() -> NSOpenPanel? {
+            NSApp.windows.lazy.compactMap { $0 as? NSOpenPanel }.first { $0.isVisible && $0.message == "Choose download folder" }
+          }
+          try await ctx.waitUntil("the folder question", timeout: 10) { question() != nil }
+          question()?.cancel(nil)
+          await ctx.sleep(1)
+          ctx.expect(app.downloads.entries.allSatisfy { before.contains($0.id) }, "nothing in the downloads list")
+          let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+          for dir in [folder, downloads] {
+            for file in [name, name + DownloadNaming.partialSuffix] {
+              ctx.expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent(file).path), "no \(file) in \(dir.lastPathComponent)")
+            }
+          }
+          ctx.expectEqual(b.state.url, page, "the page stayed")
+        }
+
+        try await ctx.step("`dew dialog deny`'s answer (no button on the card sends it): the page's next ones nobody clicked for are turned down, clicks or not, without asking again") {
+          app.preferences.downloadsFolder = folder
+          let (other, o) = try await Self.openDownloadsPage(ctx, app, d, w, "deny")
+          _ = try await Self.download(ctx, app, "deny-1.txt") { try await Self.startUnclicked(ctx, o, "deny-1.txt") }
+          let before = Set(app.downloads.entries.map(\.id))
+          try await Self.startUnclicked(ctx, o, "deny-2.txt")
+          try await ctx.waitUntil("the question", timeout: 10) { Self.downloadQuestions(app, other).count == 1 }
+          _ = try Self.answerDownloadQuestion(ctx, app, other, decision: .deny, remember: false)
+          await E2EInput.click(at: Self.emptyPoint(in: o.view), in: w)   // a click doesn't undo the answer
+          try await Self.startUnclicked(ctx, o, "deny-3.txt")
+          await ctx.sleep(2)
+          ctx.expect(Self.downloadQuestions(app, other).isEmpty, "not asked again")
+          ctx.expect(app.downloads.entries.allSatisfy { before.contains($0.id) }, "nothing more in the list")
+          for name in ["deny-2.txt", "deny-3.txt"] {
+            for file in [name, name + DownloadNaming.partialSuffix] {
+              ctx.expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent(file).path), "no \(file)")
+            }
+          }
+        }
+
+        try await ctx.step("a second download nobody clicked for asks Download multiple files: Not now asks again next time; Always allow lets the page's next ones go") {
+          let (allowTab, a) = try await Self.openDownloadsPage(ctx, app, d, w, "allow")
+          let page = try ctx.unwrap(a.state.url, "the page's address")
+          await E2EInput.click(at: Self.emptyPoint(in: a.view), in: w)   // a person's click on the page: one more may go
+          try Self.expectSaved(ctx, try await Self.download(ctx, app, "auto-1.txt") { try await Self.startUnclicked(ctx, a, "auto-1.txt") },
+                               as: "auto-1.txt", in: folder, from: a, page: page)
+          let before = Set(app.downloads.entries.map(\.id))
+          try await Self.startUnclicked(ctx, a, "auto-2.txt")
+          try await ctx.waitUntil("the question", timeout: 10) { Self.downloadQuestions(app, allowTab).count == 1 }
+          ctx.expect(app.downloads.entries.allSatisfy { before.contains($0.id) }, "nothing saved while it asks")
+          let (kinds, notNow) = try Self.answerDownloadQuestion(ctx, app, allowTab, allow: false)
+          ctx.expectEqual(kinds, [.multipleDownloads], "Download multiple files")
+          ctx.expectEqual(notNow, "Not now", "the card's refusal")
+          await ctx.sleep(1)
+          ctx.expect(app.downloads.entries.allSatisfy { before.contains($0.id) }, "Not now: auto-2.txt not saved")
+          try await Self.startUnclicked(ctx, a, "auto-3.txt")
+          try await ctx.waitUntil("asked again", timeout: 10) { Self.downloadQuestions(app, allowTab).count == 1 }
+          let (_, always) = try Self.answerDownloadQuestion(ctx, app, allowTab, allow: true)
+          ctx.expectEqual(always, "Always allow", "the card's allow")
+          try await ctx.waitUntil("auto-3.txt saved", timeout: 15) {
+            app.downloads.entries.contains { !before.contains($0.id) && $0.source.originalName == "auto-3.txt" && $0.state == .completed }
+          }
+          ctx.expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("auto-3.txt").path), "auto-3.txt is there")
+          _ = try await Self.download(ctx, app, "auto-4.txt") { try await Self.startUnclicked(ctx, a, "auto-4.txt") }
+          ctx.expect(Self.downloadQuestions(app, allowTab).isEmpty, "allowed: not asked again")
+        }
+
+        try await ctx.step("Always allow holds for the site: another of its pages isn't asked") {
+          let (keptTab, k) = try await Self.openDownloadsPage(ctx, app, d, w, "kept")
+          _ = try await Self.download(ctx, app, "kept-1.txt") { try await Self.startUnclicked(ctx, k, "kept-1.txt") }
+          _ = try await Self.download(ctx, app, "kept-2.txt") { try await Self.startUnclicked(ctx, k, "kept-2.txt") }
+          ctx.expect(Self.downloadQuestions(app, keptTab).isEmpty, "not asked")
+        }
+      }
+
+      s.test("downloads: the WebKit page's context menu Download Linked File saves through Dew's downloads", timeout: 90,
+             requires: web.union([.foreground])) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let folder = try Self.downloadsFolder(ctx, app)
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/downloads/")
+        ctx.expectEqual(b.pageEngine, .webkit, "the downloads page is in WebKit")
+        try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+        try await ctx.waitUntil("the WebKit page shows", timeout: 15) { !b.state.awaitsFirstDraw && app.runtime.shownView(for: tab) === b.view }
+        let page = try ctx.unwrap(b.state.url, "the page's address")
+        await ctx.sleep(0.5)
+        let point = try await Self.linkPoint(ctx, b, "plain")
+        var picked: [String] = []
+        let entry = try await Self.download(ctx, app, "plain.txt") {
+          picked = await Self.pickInContextMenu(ctx, identifier: "WKMenuItemIdentifierDownloadLinkedFile") {
+            await E2EInput.click(at: point, in: w, button: .right)
+          }
+          ctx.log("the link's menu: \(picked)")
+        }
+        try Self.expectSaved(ctx, entry, as: "plain.txt", in: folder, from: b, page: page)
+      }
+
       s.test("FairPlay: the lab fixture plays with keys in a routed WebKit page (physical Mac)", timeout: 120, requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
         let (tab, b) = try await Self.open(ctx, app, d, w, "/drm/fairplay.html")
@@ -834,6 +1000,151 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
     let b = try await ctx.readyBrowser(d, w, id, fixtureReady: false, timeout: 30)
     let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "page tab")
     return (tab, b)
+  }
+
+  // MARK: Downloads
+
+  /// Downloads go to a fresh folder of the run's (never the person's Downloads), Rename downloads off (names checked);
+  /// both put back after.
+  @MainActor static func downloadsFolder(_ ctx: E2EContext, _ app: AppState) throws -> URL {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "e2e-webkit-downloads-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let saved = app.preferences.downloadsFolder
+    app.preferences.downloadsFolder = folder
+    if let settings = try? E2EDew.backend(ctx).dewAgentSettings {
+      let tidy = settings.ai.isSwitchedOn(.tidyDownloads)
+      settings.ai.set(.tidyDownloads, on: false)
+      ctx.onCleanup { settings.ai.set(.tidyDownloads, on: tidy) }
+    }
+    ctx.onCleanup {
+      app.preferences.downloadsFolder = saved
+      app.downloads.clearInactive()
+      try? FileManager.default.removeItem(at: folder)
+    }
+    return folder
+  }
+
+  /// The download `start` begins, once complete in Dew's downloads list (`name`: the name it was offered).
+  @MainActor static func download(_ ctx: E2EContext, _ app: AppState, _ name: String, start: () async throws -> Void) async throws -> DownloadEntry {
+    let before = Set(app.downloads.entries.map(\.id))
+    try await start()
+    var entry: DownloadEntry?
+    do {
+      try await ctx.waitUntil("\(name) saved", timeout: 15) {
+        entry = app.downloads.entries.first { !before.contains($0.id) && $0.source.originalName == name }
+        return entry?.state == .completed
+      }
+    } catch {
+      ctx.log("new downloads: \(app.downloads.entries.filter { !before.contains($0.id) }.map { "\($0.source.originalName) \($0.state)" })")
+      throw error
+    }
+    return try ctx.unwrap(entry, name)
+  }
+
+  /// Saved as a Chromium page's download is: in the folder under `name`, no part left, Dew's toast, a WebKit download
+  /// Dew knows `b`'s page for, quarantined by Dew (not WebKit's networking process) as a web download with the page in "Where from";
+  /// the page didn't move.
+  @MainActor static func expectSaved(_ ctx: E2EContext, _ entry: DownloadEntry, as name: String, in folder: URL, from b: any BrowserHandle,
+                                     page: URL) throws {
+    let file = folder.appendingPathComponent(name)
+    ctx.expectEqual(entry.destination?.resolvingSymlinksInPath().path, file.resolvingSymlinksInPath().path, "saved in the folder as \(name)")
+    ctx.expect(FileManager.default.fileExists(atPath: file.path), "\(name) is there")
+    ctx.expect(!FileManager.default.fileExists(atPath: file.path + DownloadNaming.partialSuffix), "no part left")
+    ctx.expect(entry.id > WebKitBrowserEngine.idBase, "a WebKit download", "\(entry.id)")
+    ctx.expectEqual(entry.source.pageURL, page, "Dew knows the page it came from (its originating browser)")
+    let app = (NSApp.delegate as? AppDelegate)?.appState
+    ctx.expect(app?.toasts.toasts.contains { $0.id == "download.\(entry.id).done" } == true, "Download complete! shows")
+    let quarantine = (try? file.resourceValues(forKeys: [.quarantinePropertiesKey]))?.quarantineProperties ?? [:]
+    let agent = quarantine["LSQuarantineAgentName"] as? String
+    ctx.expect(agent != nil && agent != "com.apple.WebKit.Networking", "quarantined by Dew", agent ?? "no quarantine")
+    ctx.expectEqual(quarantine["LSQuarantineType"] as? String, "LSQuarantineTypeWebDownload", "as a web download")
+    let size = getxattr(file.path, "com.apple.metadata:kMDItemWhereFroms", nil, 0, 0, 0)
+    var whereFrom: [String] = []
+    if size > 0 {
+      var bytes = Data(count: size)
+      _ = bytes.withUnsafeMutableBytes { getxattr(file.path, "com.apple.metadata:kMDItemWhereFroms", $0.baseAddress, size, 0, 0) }
+      whereFrom = (try? PropertyListSerialization.propertyList(from: bytes, format: nil)) as? [String] ?? []
+    }
+    ctx.expect(whereFrom.contains(page.absoluteString), "the page in Where from", "\(whereFrom)")
+    ctx.expectEqual(b.state.url, page, "the page stayed")
+  }
+
+  /// A point on the link with id `id` (its start, at the page's zoom), in window coordinates.
+  @MainActor static func linkPoint(_ ctx: E2EContext, _ b: any BrowserHandle, _ id: String) async throws -> NSPoint {
+    let r = try await ctx.js(b, "(() => { const r = document.getElementById('\(id)').getBoundingClientRect(); return {x: r.left + 8, y: r.top + r.height / 2} })()")
+    let zoom = pow(1.2, b.state.zoomLevel)
+    let x = try ctx.unwrap(r["x"].double, "the link's box") * zoom, y = try ctx.unwrap(r["y"].double, "the link's box") * zoom
+    let view = b.view
+    return view.convert(NSPoint(x: x, y: view.isFlipped ? y : view.bounds.height - y), to: nil)
+  }
+
+  /// A download the page starts with no click of a person's (a script's link click to an attachment).
+  @MainActor static func startUnclicked(_ ctx: E2EContext, _ b: any BrowserHandle, _ name: String) async throws {
+    let href = try ctx.fixture("/download/attachment", ["name": name, "size": "64"]).absoluteString
+    _ = try await ctx.js(b, "(() => { const a = document.createElement('a'); a.href = \(quoted(href)); document.body.appendChild(a); a.click(); a.remove(); return true })()")
+  }
+
+  /// The page's questions up in any window (Download multiple files).
+  @MainActor static func downloadQuestions(_ app: AppState, _ tab: BrowserTab) -> [(ModalPresenter, ModalPresenter.Modal)] {
+    app.allWindows.map(\.modals).flatMap { presenter in
+      presenter.stack.filter { $0.isPermissionPrompt && presenter.asker(of: $0) == tab.id }.map { (presenter, $0) }
+    }
+  }
+
+  /// Answers the page's question as its card's button does (`PromptCopy.permissionAnswers`: Always allow, or Not now) and
+  /// takes it down; its kinds and the button's title.
+  @MainActor static func answerDownloadQuestion(_ ctx: E2EContext, _ app: AppState, _ tab: BrowserTab, allow: Bool) throws
+    -> (Set<PermissionKind>, String) {
+    let (presenter, modal) = try ctx.unwrap(downloadQuestions(app, tab).last, "the question")
+    guard case .permission(let request, _) = modal else { try ctx.fail("not a permission question: \(modal.id)") }
+    let answers = PromptCopy.permissionAnswers(canAllowOnce: request.canAllowOnce)
+    request.respond(allow ? .allow : answers.refusal, remember: answers.remember(allow: allow, toggle: false))
+    presenter.remove(id: modal.id)
+    return (request.kinds, allow ? answers.allowTitle : answers.refuseTitle)
+  }
+
+  /// Answers the page's question with `decision` as it is (`dew dialog`'s answers, which the card's buttons don't all send).
+  @MainActor static func answerDownloadQuestion(_ ctx: E2EContext, _ app: AppState, _ tab: BrowserTab, decision: PermissionDecision,
+                                                remember: Bool) throws -> Set<PermissionKind> {
+    let (presenter, modal) = try ctx.unwrap(downloadQuestions(app, tab).last, "the question")
+    guard case .permission(let request, _) = modal else { try ctx.fail("not a permission question: \(modal.id)") }
+    request.respond(decision, remember: remember)
+    presenter.remove(id: modal.id)
+    return request.kinds
+  }
+
+  /// Another downloads page of the fixture's site in WebKit, loaded and showing.
+  @MainActor static func openDownloadsPage(_ ctx: E2EContext, _ app: AppState, _ d: any E2EShellDriving, _ w: NSWindow,
+                                           _ n: String) async throws -> (BrowserTab, any BrowserHandle) {
+    let (tab, b) = try await open(ctx, app, d, w, "/downloads/", query: ["n": n])
+    ctx.expectEqual(b.pageEngine, .webkit, "in WebKit")
+    try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+    try await ctx.waitUntil("the page shows", timeout: 15) { !b.state.awaitsFirstDraw && app.runtime.shownView(for: tab) === b.view }
+    return (tab, b)
+  }
+
+  /// Opens a context menu (`open`) and picks its item with `identifier` from inside the menu's tracking loop; the menu's
+  /// item identifiers.
+  @MainActor static func pickInContextMenu(_ ctx: E2EContext, identifier: String, open: () async -> Void) async -> [String] {
+    @MainActor final class Pick { var ids: [String] = [], done = false }
+    let pick = Pick()
+    let token = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+      guard let menu = note.object as? NSMenu, menu.supermenu == nil else { return }
+      nonisolated(unsafe) let tracked = menu
+      let timer = Timer(timeInterval: 0.4, repeats: false) { _ in
+        MainActor.assumeIsolated {
+          pick.ids = tracked.items.compactMap { $0.identifier?.rawValue }
+          if let i = tracked.items.firstIndex(where: { $0.identifier?.rawValue == identifier }) { tracked.performActionForItem(at: i) }
+          tracked.cancelTracking()
+          pick.done = true
+        }
+      }
+      RunLoop.main.add(timer, forMode: .common)
+    }
+    defer { NotificationCenter.default.removeObserver(token) }
+    await open()
+    _ = await ctx.poll(timeout: 6, interval: 0.1) { pick.done }
+    return pick.ids
   }
 
   /// `s` as a JavaScript string literal.

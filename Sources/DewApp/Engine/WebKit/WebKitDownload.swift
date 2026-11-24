@@ -1,0 +1,271 @@
+import AppKit
+import CoreServices
+import DewCore
+import WebKit
+
+/// A WebKit page's download as Dew's `DownloadItem`, saved and reported the way `DewEngineCore` saves and reports
+/// Chromium's (`BrowserEngineDelegate`): a page that never downloads refuses it first, then "Ask me first" asks for a
+/// folder (none cancels), else the delegate's folder or ~/Downloads; the name is made free there (`DownloadNaming`). It
+/// is reported once it has a place, then as it goes and once it ends. One the page started itself is held to Chrome's
+/// limit on a page's own downloads first (`WebKitBrowserHandle.mayStartDownload`). WebKit writes "name.crdownload" (WebKit itself would
+/// write the final name from the first byte) and the file takes its name once complete; a cancelled or failed one's part
+/// is removed. The complete file is quarantined as Chromium's are: by Dew, as a web download, with where it came from
+/// (the file's and the page's http(s) addresses), never a private page's.
+///
+/// From a `WKDownload` (a navigation or a response that saves, the context menu's Download items), or from data WebKit
+/// hands over (the PDF viewer's save: `WebKitDownload(data:)`). There is no Safe Browsing (`danger` is `.none`), and
+/// pausing isn't offered (WebKit can only stop a download and start a new one from its resume data).
+@MainActor
+final class WebKitDownload: NSObject, DownloadItem {
+  let id: Int
+  private(set) var url: URL?
+  private(set) var suggestedFilename = "download"
+  private(set) var destination: URL?
+  private(set) var receivedBytes: Int64 = 0
+  private(set) var totalBytes: Int64 = -1
+  private(set) var state: DownloadState = .inProgress
+  private(set) var mimeType = ""
+  let originatingBrowser: BrowserID?
+  var danger: DownloadDanger { .none }
+
+  private let download: WKDownload?
+  private let data: Data?
+  private weak var engine: WebKitBrowserEngine?
+  private weak var page: WebKitBrowserHandle?
+  /// Started by the page itself (a link, a response, a script), not the person from Dew's UI: Chrome's limit on a page's
+  /// own downloads applies (`WebKitBrowserHandle.mayStartDownload`).
+  private let startedByPage: Bool
+  /// The page's profile (nil: no page known); its downloads go when its data does (`WebKitBrowserEngine`).
+  let profile: ProfileKind?
+  private var isPrivate: Bool { profile?.isIncognito ?? false }
+  /// The page it came from (`kLSQuarantineOriginURLKey`): its document, not a load under way (the one that became this
+  /// download), when that's an http(s) page.
+  private let pageURL: URL?
+  /// Where WebKit writes until it's complete (`destination` + `DownloadNaming.partialSuffix`).
+  private var partial: URL?
+  /// Reported to the engine's delegate (`didStartDownload`): it has a place.
+  private var reported = false
+  private var progressWatch: [NSKeyValueObservation] = []
+  private var updateScheduled = false
+
+  init(id: Int, download: WKDownload, page: WebKitBrowserHandle?, startedByPage: Bool, engine: WebKitBrowserEngine) {
+    self.id = id
+    self.download = download
+    data = nil
+    self.engine = engine
+    self.page = page
+    self.startedByPage = startedByPage
+    originatingBrowser = page?.id
+    profile = page?.profile
+    pageURL = page?.committedURL ?? page?.state.url
+    url = download.originalRequest?.url
+    super.init()
+    download.delegate = self
+  }
+
+  /// Data WebKit hands over to save (the PDF viewer's save button): saved as a download that completes at once.
+  init(id: Int, data: Data, suggestedFilename: String, mimeType: String, url: URL?, page: WebKitBrowserHandle?, engine: WebKitBrowserEngine) {
+    self.id = id
+    download = nil
+    self.data = data
+    self.engine = engine
+    self.page = page
+    startedByPage = false
+    originatingBrowser = page?.id
+    profile = page?.profile
+    pageURL = page?.committedURL ?? page?.state.url
+    self.url = url
+    self.mimeType = mimeType
+    super.init()
+    if !suggestedFilename.isEmpty { self.suggestedFilename = suggestedFilename }
+    totalBytes = Int64(data.count)
+    Task { @MainActor in
+      guard let partial = await self.place() else { return }
+      do {
+        try data.write(to: partial, options: .withoutOverwriting)
+        self.receivedBytes = Int64(data.count)
+        self.finish()
+      } catch {
+        self.end(.failed(error.localizedDescription))
+      }
+    }
+  }
+
+  // MARK: DownloadItem
+
+  func cancel() {
+    guard state == .inProgress || state == .paused else { return }
+    // WebKit may write a last chunk before it stops: its part goes again once it has.
+    download?.cancel { [partial] _ in if let partial { try? FileManager.default.removeItem(at: partial) } }
+    end(.cancelled)
+  }
+  func pause() {}
+  func resume() {}
+  @discardableResult func keepDangerous() -> Bool { false }
+
+  // MARK: Where it goes
+
+  /// Its place (where WebKit writes), once refused, asked and named as Chromium's; nil: it doesn't download, ended
+  /// without a report.
+  private func place() async -> URL? {
+    guard let engine, let delegate = engine.delegate else {
+      end(.cancelled)
+      return nil
+    }
+    if let browser = originatingBrowser, delegate.engine(engine, refusesDownloadFrom: browser) {
+      end(.cancelled)
+      return nil
+    }
+    // Before Ask me first, as Chrome asks: a second download nobody clicked for asks "Download multiple files".
+    if startedByPage, let page, !(await page.mayStartDownload()) {
+      end(.cancelled)
+      return nil
+    }
+    guard state == .inProgress else { return nil }
+    let name = suggestedFilename, mime = mimeType
+    let asked: URL?? = await withCheckedContinuation { continuation in
+      let once = ResumeOnce(continuation)
+      let asks = delegate.engine(engine, chooseDestinationFor: name, mimeType: mime) { folder in once.resume(.some(folder)) }
+      if !asks { once.resume(nil) }
+    }
+    guard state == .inProgress else { return nil }
+    let final: URL
+    switch asked {
+    case .some(nil):
+      end(.cancelled)   // no folder chosen
+      return nil
+    case .some(let folder?):
+      final = engine.reserveDestination(in: folder, name: name)
+    case nil:
+      if let chosen = delegate.engine(engine, destinationFor: name, mimeType: mime) {
+        final = chosen.hasDirectoryPath ? engine.reserveDestination(in: chosen, name: name) : engine.reserve(chosen)
+      } else {
+        let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+          ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
+        final = engine.reserveDestination(in: downloads, name: name)
+      }
+    }
+    destination = final
+    let partial = URL(fileURLWithPath: final.path + DownloadNaming.partialSuffix)
+    self.partial = partial
+    reported = true
+    delegate.engine(engine, didStartDownload: self)
+    return partial
+  }
+
+  // MARK: The end
+
+  /// Complete: the part takes its name (a free one, should a file have taken it meanwhile) and is quarantined.
+  private func finish() {
+    guard state == .inProgress, let partial, let final = destination, let engine else { return }
+    var target = final
+    if FileManager.default.fileExists(atPath: target.path) {
+      engine.release(final)
+      target = engine.reserveDestination(in: final.deletingLastPathComponent(), name: final.lastPathComponent)
+    }
+    do {
+      try FileManager.default.moveItem(at: partial, to: target)
+    } catch {
+      engine.release(target)
+      end(.failed(error.localizedDescription))
+      return
+    }
+    destination = target
+    quarantine(target)
+    let size = (try? FileManager.default.attributesOfItem(atPath: target.path)[.size] as? NSNumber)?.int64Value
+    receivedBytes = size ?? receivedBytes
+    if totalBytes < 0 { totalBytes = receivedBytes }
+    end(.completed)
+  }
+
+  /// Ended: reported (when it was), its part removed unless complete, its name freed and let go by the engine.
+  private func end(_ next: DownloadState) {
+    guard state == .inProgress || state == .paused else { return }
+    state = next
+    progressWatch.removeAll()
+    if next != .completed, let partial { try? FileManager.default.removeItem(at: partial) }
+    if let destination { engine?.release(destination) }
+    if reported, let engine { engine.delegate?.engine(engine, downloadDidUpdate: self) }
+    engine?.downloadEnded(self)
+  }
+
+  /// As Chromium's quarantine (`quarantine_mac.mm`): a web download by Dew (the agent LaunchServices fills in), with the
+  /// file's and the page's addresses in the quarantine record and Finder's "Where from", for http(s) ones of a page
+  /// that isn't private. WebKit's own record (its networking process, no address) is replaced.
+  private func quarantine(_ file: URL) {
+    func web(_ u: URL?) -> URL? { ["http", "https"].contains(u?.scheme?.lowercased() ?? "") ? u : nil }
+    let from = isPrivate ? nil : web(url)
+    let page = isPrivate ? nil : web(pageURL)
+    var properties: [String: Any] = [kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String]
+    if let from { properties[kLSQuarantineDataURLKey as String] = from }
+    if let page { properties[kLSQuarantineOriginURLKey as String] = page }
+    var values = URLResourceValues()
+    values.quarantineProperties = properties
+    var target = file
+    try? target.setResourceValues(values)
+    let whereFrom = [from, page].compactMap { $0?.absoluteString }
+    guard !whereFrom.isEmpty,
+          let plist = try? PropertyListSerialization.data(fromPropertyList: whereFrom, format: .binary, options: 0) else { return }
+    _ = plist.withUnsafeBytes { setxattr(file.path, "com.apple.metadata:kMDItemWhereFroms", $0.baseAddress, plist.count, 0, 0) }
+  }
+
+  // MARK: Progress
+
+  private func watchProgress(_ download: WKDownload) {
+    let p = download.progress
+    let changed: (Progress, NSKeyValueObservedChange<Int64>) -> Void = { [weak self] _, _ in
+      DispatchQueue.main.async { MainActor.assumeIsolated { self?.progressChanged() } }
+    }
+    progressWatch = [p.observe(\.completedUnitCount, changeHandler: changed), p.observe(\.totalUnitCount, changeHandler: changed)]
+  }
+
+  /// Reported at most 10 times a second (WebKit's progress moves with every chunk); the end is reported at once.
+  private func progressChanged() {
+    guard state == .inProgress, let download else { return }
+    receivedBytes = download.progress.completedUnitCount
+    let total = download.progress.totalUnitCount
+    totalBytes = total > 0 ? total : -1
+    guard reported, !updateScheduled else { return }
+    updateScheduled = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.updateScheduled = false
+        guard self.state == .inProgress, let engine = self.engine else { return }
+        engine.delegate?.engine(engine, downloadDidUpdate: self)
+      }
+    }
+  }
+}
+
+extension WebKitDownload: WKDownloadDelegate {
+  func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
+    if !suggestedFilename.isEmpty { self.suggestedFilename = suggestedFilename }
+    mimeType = response.mimeType ?? ""
+    url = url ?? response.url
+    if response.expectedContentLength > 0 { totalBytes = response.expectedContentLength }
+    guard let partial = await place() else { return nil }
+    watchProgress(download)
+    return partial
+  }
+
+  func downloadDidFinish(_ download: WKDownload) {
+    receivedBytes = download.progress.completedUnitCount
+    finish()
+  }
+
+  func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+    end(.failed(error.localizedDescription))
+  }
+}
+
+/// A continuation resumed once (the folder ask may answer before it returns, or twice).
+@MainActor
+private final class ResumeOnce<T: Sendable> {
+  private var continuation: CheckedContinuation<T, Never>?
+  init(_ continuation: CheckedContinuation<T, Never>) { self.continuation = continuation }
+  func resume(_ value: T) {
+    continuation?.resume(returning: value)
+    continuation = nil
+  }
+}

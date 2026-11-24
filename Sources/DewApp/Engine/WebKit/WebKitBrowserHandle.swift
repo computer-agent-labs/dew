@@ -5,8 +5,9 @@ import WebKit
 /// One WebKit page (`WebKitBrowserEngine`) behind Dew's `BrowserHandle`: a `WKWebView` in a view of the page's colour.
 /// Loading, history and state come from WebKit's own properties; navigation policy (with the request's method and body),
 /// popups (WebKit's configuration, so `window.opener` holds), dialogs and the media watcher (`WebKitPageScripts`) go to
-/// the delegate as a Chromium page's do. Permission requests are denied, DevTools, view source and printing do nothing,
-/// downloads don't start (the page stays), and the page can't be freed in place: `capabilities` says so. No snapshot is
+/// the delegate as a Chromium page's do. Downloads save as Chromium's (`WebKitDownloadPolicy`, `WebKitDownload`).
+/// Permission requests are denied, DevTools, view source and printing do nothing, and the page can't be freed in place:
+/// `capabilities` says so. No snapshot is
 /// taken while it shows protected video. The web view stays transparent until its first document has drawn (`painted`),
 /// so the page's colour shows until then, never a white frame (transparent, not hidden: WebKit runs no animation frames
 /// for a hidden view, so the paint check could never see one).
@@ -310,6 +311,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
       dialog.respond(accept: false, text: nil)
     }
     dialogs.removeAll()
+    downloadQuestion?.respond(.dismiss, remember: false)
     view.removeFromSuperview()
     engine?.pageClosed(self)
     delegate?.browserDidClose(self)
@@ -408,6 +410,51 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     focusAtReveal = nil
   }
 
+  // MARK: Downloads the page starts
+
+  /// Chrome's limit on downloads the page starts by itself (`AutomaticDownloadLimit`), for the site of its document.
+  private var downloadLimit = AutomaticDownloadLimit()
+  private var downloadLimitHost: String?
+  /// Dew's "Download multiple files" question while it's up: downloads started meanwhile wait for its answer too.
+  private var downloadQuestion: WebKitDownloadsQuestion?
+
+  /// The page's document now: the back-forward list's current entry, which follows an in-page address change
+  /// (`pushState`, a single-page app's), where the last commit doesn't.
+  var committedURL: URL? { webView.backForwardList.currentItem?.url ?? state.documentURL }
+
+  /// A click or key press on the page (`DewWebView`): it may start one more download.
+  fileprivate func userInteracted() { downloadLimit.userInteracted() }
+
+  /// Whether a download the page started may go on, asking Dew's question where Chrome's limit would. The site's kept
+  /// answer (Remember for this site) is the engine's, for this run.
+  func mayStartDownload() async -> Bool {
+    guard !closed else { return false }
+    let host = committedURL?.host?.lowercased()
+    if host != downloadLimitHost {
+      downloadLimitHost = host
+      downloadLimit.leftSite()
+    }
+    let remembered = host.flatMap { engine?.rememberedAutomaticDownloads(host: $0, profile: profile) }
+    switch downloadLimit.downloadStarting(remembered: remembered) {
+    case .allow: return true
+    case .refuse: return false
+    case .ask: break
+    }
+    if let asking = downloadQuestion { return await asking.answer() }
+    let question = WebKitDownloadsQuestion(origin: committedURL)
+    downloadQuestion = question
+    question.onAnswer = { [weak self] decision, remember in
+      guard let self else { return }
+      self.downloadQuestion = nil
+      let allow: Bool? = decision == .allow ? true : decision == .deny ? false : nil
+      // The page may have gone to another site meanwhile: the answer is the asking site's.
+      if host == self.downloadLimitHost { self.downloadLimit.answered(allow: allow) }
+      if remember, let allow, let host { self.engine?.rememberAutomaticDownloads(allow, host: host, profile: self.profile) }
+    }
+    if let delegate { delegate.browser(self, requestsPermission: question) } else { question.respond(.deny, remember: false) }
+    return await question.answer()
+  }
+
   // MARK: Errors
 
   /// A WebKit (NSURL) error as Chromium's net error the error page knows.
@@ -459,6 +506,15 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
 extension WebKitBrowserHandle: WKNavigationDelegate {
   func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
     guard let url = navigationAction.request.url, let delegate else { return .allow }
+    // `<a download>`, a blob: or data: export, a ⌥-click: saved, the page stays (a download, not a navigation: no
+    // link rule or routing asks about it). A page that never downloads refuses it as it starts (`WebKitDownload`).
+    let flags = navigationAction.modifierFlags
+    if WebKitDownloadPolicy.actionSaves(shouldPerformDownload: navigationAction.shouldPerformDownload,
+                                        isLinkClick: navigationAction.navigationType == .linkActivated, button: navigationAction.buttonNumber,
+                                        option: flags.contains(.option), command: flags.contains(.command), shift: flags.contains(.shift),
+                                        control: flags.contains(.control)) {
+      return .download
+    }
     let transition: String
     switch navigationAction.navigationType {
     case .linkActivated: transition = "link"
@@ -485,9 +541,31 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     }
   }
 
+  /// An attachment, or what WebKit can't show, saves as on a Chromium page (`WebKitDownloadPolicy.response`).
   func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
-    // Downloads don't start in a WebKit page (Chromium's do): what WebKit can't show is left where it is.
-    navigationResponse.canShowMIMEType ? .allow : .cancel
+    let response = navigationResponse.response
+    let http = response as? HTTPURLResponse
+    switch WebKitDownloadPolicy.response(canShowMIMEType: navigationResponse.canShowMIMEType, mimeType: response.mimeType,
+                                         contentDisposition: http?.value(forHTTPHeaderField: "Content-Disposition"), statusCode: http?.statusCode) {
+    case .show: return .allow
+    case .download: return .download
+    case .cancel: return .cancel
+    }
+  }
+
+  func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+    engine?.adopt(download, from: self)
+  }
+
+  func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+    // The page stays where it was, as a Chromium page does, before the download is reported (WebKit's `url` still says
+    // the load's address until its provisional load ends). A new page with no document yet is the download's.
+    if navigationResponse.isForMainFrame, let document = committedURL, state.url != document {
+      var s = state
+      s.url = document
+      set(s, .url)
+    }
+    engine?.adopt(download, from: self)
   }
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -628,6 +706,19 @@ extension WebKitBrowserHandle: WKUIDelegate {
                type: WKMediaCaptureType) async -> WKPermissionDecision {
     .deny
   }
+
+  /// The context menu's Download Linked File, Download Image and Download Video (WebKit's private UI delegate call:
+  /// without it WebKit's download has no delegate and never starts).
+  @objc(_webView:contextMenuDidCreateDownload:)
+  func webView(_ webView: WKWebView, contextMenuDidCreateDownload download: WKDownload) {
+    engine?.adopt(download, from: self, startedByPage: false)
+  }
+
+  /// The PDF viewer's save button (WebKit's private UI delegate call): its data saves as a download.
+  @objc(_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:)
+  func webView(_ webView: WKWebView, saveDataToFile data: Data, suggestedFilename: String, mimeType: String, originatingURL url: URL?) {
+    engine?.save(data, suggestedFilename: suggestedFilename, mimeType: mimeType, url: url, from: self)
+  }
 }
 
 /// The page's view, holding its web view and, during an engine switch to it, the page being left on top
@@ -651,6 +742,14 @@ final class DewWebView: WKWebView {
   var revealed = false
 
   override func hitTest(_ point: NSPoint) -> NSView? { revealed ? super.hitTest(point) : nil }
+  // A person's click or key press on the page (`WebKitBrowserHandle.mayStartDownload`); WebKit handles the event as before.
+  // Pointer action: none — counts a person's click for the page's download limit
+  override func mouseDown(with event: NSEvent) { page?.userInteracted(); super.mouseDown(with: event) }
+  // Pointer action: none — counts a person's click for the page's download limit
+  override func rightMouseDown(with event: NSEvent) { page?.userInteracted(); super.rightMouseDown(with: event) }
+  // Pointer action: none — counts a person's click for the page's download limit
+  override func otherMouseDown(with event: NSEvent) { page?.userInteracted(); super.otherMouseDown(with: event) }
+  override func keyDown(with event: NSEvent) { page?.userInteracted(); super.keyDown(with: event) }
   override var acceptsFirstResponder: Bool { revealed && super.acceptsFirstResponder }
   override func becomeFirstResponder() -> Bool { revealed && super.becomeFirstResponder() }
   override func isAccessibilityElement() -> Bool { revealed && super.isAccessibilityElement() }
@@ -718,6 +817,34 @@ final class WebKitJSDialog: JSDialogRequest {
   func respond(accept: Bool, text: String?) {
     continuation?.resume(returning: (accept, text))
     continuation = nil
+  }
+}
+
+/// Dew's "Download multiple files" question for a WebKit page (`WebKitBrowserHandle.mayStartDownload`), answered once:
+/// every download waiting on it hears the answer.
+@MainActor
+final class WebKitDownloadsQuestion: PermissionRequest {
+  let origin: URL?
+  var kinds: Set<PermissionKind> { [.multipleDownloads] }
+  var onAnswer: (@MainActor (PermissionDecision, Bool) -> Void)?
+  private var allowed: Bool?
+  private var waiting: [CheckedContinuation<Bool, Never>] = []
+
+  init(origin: URL?) { self.origin = origin }
+
+  func respond(_ decision: PermissionDecision, remember: Bool) {
+    guard allowed == nil else { return }
+    let allow = decision == .allow
+    allowed = allow
+    onAnswer?(decision, remember)
+    onAnswer = nil
+    for continuation in waiting { continuation.resume(returning: allow) }
+    waiting.removeAll()
+  }
+
+  func answer() async -> Bool {
+    if let allowed { return allowed }
+    return await withCheckedContinuation { waiting.append($0) }
   }
 }
 
