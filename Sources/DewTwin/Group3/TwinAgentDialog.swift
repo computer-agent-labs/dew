@@ -549,8 +549,9 @@ final class TwinAgentDialogCard: TwinG3Modal {
 }
 
 /// The way out (`AgentDialogDecline`): as quiet as the main choice is loud but never looking switched off: its title
-/// (13 pt medium, the label's colour) and "esc" 8 pt after it (12 pt medium, grey: no key cap on a button), 12 pt in, on
-/// the primary at 7 % (11 % in dark), r8, at least 28 pt tall (as tall as the main answer in its row).
+/// (13 pt medium, the label's colour) and "esc" 8 pt after it (12 pt medium, grey: no key cap on a button) only when Esc
+/// answers it (an agent's own prompt's Deny takes clicks only; main e4b7096e5), 12 pt in, on the primary at 7 % (11 % in
+/// dark), r8, at least 28 pt tall (as tall as the main answer in its row).
 @MainActor
 final class TwinAgentDialogDecline: NSView {
   private let spec: TwinPromptCard.Button
@@ -574,6 +575,7 @@ final class TwinAgentDialogDecline: NSView {
     addSubview(label)
     esc.font = .systemFont(ofSize: 12, weight: .medium)
     esc.setAccessibilityElement(false)
+    esc.isHidden = !spec.triggerKeys.contains("esc")
     addSubview(esc)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
@@ -593,7 +595,8 @@ final class TwinAgentDialogDecline: NSView {
 
   override var fittingSize: NSSize {
     let ls = label.intrinsicContentSize, es = esc.intrinsicContentSize
-    return NSSize(width: ceil(12 + (ls.width - 4) + 8 + (es.width - 4) + 12), height: max(28, ls.height))
+    let key = esc.isHidden ? 0 : 8 + (es.width - 4)
+    return NSSize(width: ceil(12 + (ls.width - 4) + key + 12), height: max(28, ls.height))
   }
 
   override func layout() {
@@ -606,7 +609,9 @@ final class TwinAgentDialogDecline: NSView {
     label.textColor = .labelColor
     esc.textColor = .secondaryLabelColor
     let ls = label.intrinsicContentSize, es = esc.intrinsicContentSize
-    label.frame = CGRect(x: 12 - 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
+    // Wider than its words (a row's buttons at one width): they sit in its middle, as SwiftUI's frame centres the HStack.
+    let lead = max(0, (bounds.width - fittingSize.width) / 2)
+    label.frame = CGRect(x: lead + 12 - 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
     esc.frame = CGRect(x: label.frame.maxX - 2 + 8 - 2, y: (bounds.height - es.height) / 2, width: es.width, height: es.height)
   }
 
