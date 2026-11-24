@@ -839,8 +839,10 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
   private let message = TwinWrapLabel(wrappingLabelWithString: "")
   private let scroll = NSScrollView()
   private let reply: NSTextField?
-  /// The reply field's fill (a native field on the agent's glass).
-  private let replyFill = TwinStillLayer()
+  /// The reply field's fill (a native field on the agent's glass): a view between the glass and the field. As a sublayer
+  /// of this view it went under the glass (a subview, whose layer AppKit keeps in the subviews' order among this view's
+  /// sublayers): the field had no fill or edge.
+  private let replyFill = NSView()
   private var buttons: [TwinAgentBannerButton] = []
   private var keyMonitor: Any?
   private let replied: (String) -> Void
@@ -891,10 +893,10 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
       reply.drawsBackground = false
       reply.focusRingType = .none
       reply.font = .systemFont(ofSize: 13)
-      replyFill.cornerRadius = 7
-      replyFill.cornerCurve = .continuous
-      replyFill.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
-      layer?.addSublayer(replyFill)
+      replyFill.wantsLayer = true
+      replyFill.layer?.cornerRadius = 7
+      replyFill.layer?.cornerCurve = .continuous
+      addSubview(replyFill)
       reply.delegate = self
       reply.setAccessibilityIdentifier("agent.question.reply")
       E2EViewFramesTwin.tag(reply, "agent.question.reply")
@@ -1041,7 +1043,7 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
     y += shown + 10
     if let reply {
       replyFill.frame = CGRect(x: 16, y: y, width: inner, height: 28)
-      replyFill.backgroundColor = (ColorMath.isDark(appearance) ? NSColor.black.withAlphaComponent(0.3) : NSColor.white.withAlphaComponent(0.75))
+      replyFill.layer?.backgroundColor = (ColorMath.isDark(appearance) ? NSColor.black.withAlphaComponent(0.3) : NSColor.white.withAlphaComponent(0.75))
         .cgColor(in: appearance)
       let h = ceil(reply.intrinsicContentSize.height)
       reply.frame = CGRect(x: 16 + 9, y: y + (28 - h) / 2, width: max(0, inner - 18), height: h)
