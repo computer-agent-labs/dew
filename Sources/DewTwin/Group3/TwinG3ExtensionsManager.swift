@@ -1395,15 +1395,23 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
     return ceil(probe.intrinsicContentSize.height)
   }()
 
-  /// The name's field: today's room (`.padding(.horizontal, 8)`: the tile less 16 pt) plus the 4 pt a wrapping field keeps
-  /// either side of its text, and the half point past its width a SwiftUI line may run (else labels wrap early).
-  /// Measured and framed at this one width: at the tile less 16 (2 pt a side) "Grammar Helper" (about
-  /// 95.5 pt) broke onto two lines in a 115 pt tile, and framed 4 pt narrower than measured it drew "Grammar Help…", where
-  /// today keeps it whole on one line.
-  private static func nameFieldWidth(_ width: CGFloat) -> CGFloat { max(0, width - 16 + 8.5) }
+  /// Whether the name fits on one line in today's room (`.padding(.horizontal, 8)`: the tile less 16 pt), by its bare
+  /// width as SwiftUI's `Text` decides it (a line may run half a point past). AppKit's wrapping field decides it with
+  /// its own insets, and they differ between measuring and drawing: measured at the tile less 16, "Grammar Helper"
+  /// (about 95.5 pt) broke onto two lines in a 115 pt tile, and in a field 4 pt wider it measured one line but drew
+  /// "Grammar Help…", where today keeps it whole on one line.
+  private func fitsOneLine(_ width: CGFloat) -> Bool { nameWidth <= width - 16 + 0.5 }
 
+  /// The name's width on one line, to the pixel (2x) as SwiftUI's `Text` rounds it.
+  private lazy var nameWidth: CGFloat = ceil(NSAttributedString(string: info.name, attributes: [.font: Self.nameFont]).size().width * 2) / 2
+
+  /// One line: the field held to one line and given the tile less 2 pt a side (centred, so the words sit where today's
+  /// do, with the wrapping field's own insets well clear). Two: the field wraps at the tile less 16 (with the cell's
+  /// 2 pt either side), which breaks "uBlock Origin Lite" where today does.
   private func nameHeight(_ width: CGFloat) -> CGFloat {
-    name.preferredMaxLayoutWidth = Self.nameFieldWidth(width)
+    let one = fitsOneLine(width)
+    name.maximumNumberOfLines = one ? 1 : 2
+    name.preferredMaxLayoutWidth = one ? max(0, width - 4) : max(0, width - 16)
     return max(Self.nameRoom, ceil(name.intrinsicContentSize.height))
   }
 
@@ -1427,7 +1435,8 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
     y += 30 + 6
     let room = nameHeight(bounds.width)
     let n = min(room, ceil(name.intrinsicContentSize.height))
-    name.frame = CGRect(x: 8 - 4.25, y: y, width: Self.nameFieldWidth(bounds.width), height: n)
+    name.frame = fitsOneLine(bounds.width) ? CGRect(x: 2, y: y, width: max(0, bounds.width - 4), height: n)
+      : CGRect(x: 8 - 2, y: y, width: bounds.width - 16 + 4, height: n)
     y += room
     if !needs.isHidden {
       needs.frame = CGRect(x: 8 - 2, y: y + 6, width: bounds.width - 16 + 4, height: ceil(needs.intrinsicContentSize.height))
