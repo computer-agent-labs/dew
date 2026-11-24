@@ -1085,7 +1085,8 @@ struct PaneContent: View {
     } else if let tab, let dewPage = tab.dewPage {
       // Dew's own page, on New Page's gradient, drawn here (never loaded in the engine).
       ZStack {
-        NewPageBackgroundView()
+        // A Dew Agent chat's tab: its words on frosted glass, not on the picture's dots (`NewPageFrost`).
+        NewPageBackgroundView(frosted: dewPage == .agentThread)
         DewPageView(page: dewPage, tab: tab).padding(.top, topInset)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
