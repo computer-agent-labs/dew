@@ -34,8 +34,9 @@ struct ModalOption: Identifiable {
   }
 }
 
-/// Keyboard/mouse highlight shared by the list and the text field: hover is ignored for 0.2 s after
-/// the list appears or scrolls under the mouse.
+/// Keyboard/mouse highlight shared by the list and the text field: a hover takes the highlight only
+/// once the pointer has moved since the rows last changed under it (`RestingPointer`: the list appeared, the text changed,
+/// the keyboard scrolled it).
 @MainActor
 @Observable
 final class HighlightState {
@@ -43,21 +44,25 @@ final class HighlightState {
   /// ⌥ is held: rows with an `optionAction` say what it does (`optionRightText`).
   var optionHeld = false
   @ObservationIgnored var byMouse = false
-  @ObservationIgnored private(set) var blockHover = false
-  @ObservationIgnored private let unblock = DelayedAction()
+  @ObservationIgnored private var pointer = RestingPointer()
 
-  func blockHoverBriefly(_ seconds: TimeInterval = 0.2) {
-    blockHover = true
-    unblock.schedule(after: seconds) { [weak self] in self?.blockHover = false }
-  }
+  /// Made as the list is: it appears under the pointer where it is now.
+  init() { pointer.rest() }
 
-  func setBlockHover(_ blocked: Bool) {
-    unblock.cancel()
-    blockHover = blocked
+  /// The rows change under the pointer now.
+  func rest() { pointer.rest() }
+
+  /// The field's text, resting the pointer as it changes: set here, before the view draws the rows the new text gives
+  /// (a new row's hover can come in the same update).
+  func resting(_ text: Binding<String>) -> Binding<String> {
+    Binding(get: { text.wrappedValue }, set: { [self] in
+      if $0 != text.wrappedValue { rest() }
+      text.wrappedValue = $0
+    })
   }
 
   func hover(_ index: Int) {
-    guard !blockHover, self.index != index else { return }
+    guard pointer.pointerMoved(), self.index != index else { return }
     byMouse = true
     self.index = index
   }
@@ -199,7 +204,7 @@ struct ModalSearchList<SettingsView: View>: View {
                   .foregroundColor(text.isEmpty ? Color.secondary.opacity(0.5) : .primary)
               }
               NavigableTextField(
-                placeholder: placeholder, text: $text, fontSize: 20 * style.scale, insertionColor: primary ? theme.accent : theme.accentAlt,
+                placeholder: placeholder, text: highlight.resting($text), fontSize: 20 * style.scale, insertionColor: primary ? theme.accent : theme.accentAlt,
                 options: .init(numberOfOptions: searched.count, highlightedIndex: $highlight.index, choose: choose),
                 cancel: dismiss, disabled: taskComplete != nil)
               .clipped()
@@ -346,12 +351,12 @@ struct ModalOptionList: View {
         .padding(.bottom, 8)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
       }
-      .onAppear { highlight.blockHoverBriefly() }
       .onChange(of: highlight.index) { previous, index in
         guard !highlight.byMouse else { highlight.byMouse = false; return }
         guard !options.isEmpty else { return }
         let target = index > previous ? min(index + 1, options.count - 1) : max(index - 1, 0)
-        highlight.blockHoverBriefly()
+        // The keyboard scrolls the rows under the pointer.
+        highlight.rest()
         proxy.scrollTo(options[target].id)
       }
     }

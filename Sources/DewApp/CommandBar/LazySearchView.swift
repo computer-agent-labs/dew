@@ -192,8 +192,8 @@ struct LazySearchView: View {
     }
     if highlight.index != 0 { highlight.index = 0 }
     highlight.byMouse = false
-    // As the list's appearing does for a new card: the rows under a resting pointer don't take the highlight at once.
-    highlight.blockHoverBriefly()
+    // The rows under a resting pointer don't take the highlight: the new model rested it as it built them
+    // (`LazySearchModel.restingPointer`).
   }
 
   // MARK: Header
@@ -491,13 +491,13 @@ struct LazySearchView: View {
       // Then the gone rows leave: in a plain stack the card shrinks smoothly (layout and slide cancel out); a lazy
       // stack doesn't animate layout, so there the swap is instant, and seamless.
       .animationWrapper(reduceMotion || lazy ? nil : .smooth(duration: 0.3), value: model.historyLeavesFinished)
-      .onAppear { highlight.blockHoverBriefly() }
       .onChange(of: model.highlightedIndex) { previous, index in
         guard !highlight.byMouse else { highlight.byMouse = false; return }
         let options = model.flatOptions
         guard !options.isEmpty else { return }
         let target = index > previous ? min(index + 1, options.count - 1) : max(index - 1, 0)
-        highlight.blockHoverBriefly()
+        // The keyboard scrolls the rows under the pointer.
+        model.restingPointer.rest()
         proxy.scrollTo(options[target].id)
       }
     }
@@ -615,9 +615,10 @@ struct LazySearchView: View {
           .modifier(LazySearchRowTap(enabled: option.style != .answer) {
             if !option.disabled && !model.pickOnClick(option) { model.choose(at: index) }
           })
-          // Pointer action: none — highlights the row
+          // Pointer action: none — highlights the row, once the pointer has moved since the rows last changed under it
+          // (`RestingPointer`)
           .onHover { hovering in
-            guard hovering, !highlight.blockHover, model.highlightedIndex != index else { return }
+            guard hovering, model.restingPointer.pointerMoved(), model.highlightedIndex != index else { return }
             highlight.byMouse = true
             model.highlightedIndex = index
           }

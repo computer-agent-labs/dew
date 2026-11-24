@@ -1224,6 +1224,76 @@ extension UISuites {
       try await ctx.waitUntil("and it's gone", timeout: 3) { (await state()["questions"] as? [String])?.isEmpty ?? true }
     }
 
+    // The person's pointer resting where the bar's rows open while an agent opens the bar and types: the rows come in
+    // under the pointer, and the first row keeps the highlight (before, the row under the pointer took it once the list's
+    // 0.2 s block had run out, and ⏎ opened that row). Down moves it as usual; the pointer moving onto a row highlights
+    // that row. Foreground: the real pointer, which a background run's windows never have under them.
+    s.test("dew cli: the bar's rows coming in under a resting pointer leave the first row highlighted until the pointer moves",
+           timeout: 60, requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { [self] ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      @MainActor func bar() async -> [String: Any]? { (await dew("ui", "state").json as? [String: Any])?["commandBar"] as? [String: Any] }
+      @MainActor func selected() async -> Int? { await bar()?["selected"] as? Int }
+      let ws = await d.e2eCreateWorkspace(title: "Resting pointer")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws); env.modals.dismiss() }
+      await d.e2eSelectWorkspace(id: ws)
+      _ = await dew("open", try ctx.fixture("/nav/a.html").absoluteString, "--wait", "--timeout", "15")
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let offCard = NSPoint(x: content.bounds.midX, y: 12)
+      @MainActor func openAndType() async throws {
+        ctx.expectEqual(await dew("run", "lazySearch").status, 0, "dew run lazySearch")
+        try await ctx.waitUntil("the bar shows", timeout: 3) { await bar() != nil }
+        ctx.expectEqual(await dew("ui", "type", "nav").status, 0, "dew ui type")
+        try await ctx.waitUntil("the typing and three rows or more", timeout: 3) {
+          let b = await bar()
+          return b?["text"] as? String == "nav" && (b?["rowCount"] as? Int ?? 0) >= 3
+        }
+      }
+      @MainActor func close() async throws {
+        env.modals.dismiss()
+        try await ctx.waitUntil("the bar closed", timeout: 3) { await bar() == nil }
+      }
+
+      // Where rows 2 and 3 open: with the pointer off the card first, then down it a few points at a time.
+      await E2EInput.hover(to: offCard, in: w)
+      try await openAndType()
+      let card = try ctx.unwrap(E2EViewFrames.frame("lazySearch.card", in: w), "the bar's card")
+      var spots: [Int: NSPoint] = [:]
+      for y in stride(from: card.maxY - 4, to: card.minY, by: -5) where spots[3] == nil {
+        await E2EInput.hover(to: NSPoint(x: card.midX, y: y), in: w)
+        await ctx.sleep(0.08)
+        if let row = await selected(), spots[row] == nil { spots[row] = NSPoint(x: card.midX, y: y - 15) }
+      }
+      let second = try ctx.unwrap(spots[2], "row 2 under the pointer"), third = try ctx.unwrap(spots[3], "row 3 under the pointer")
+      try await close()
+      ctx.log("window \(w.frame), card \(card), row 2 at \(second), row 3 at \(third)")
+
+      // The pointer comes to rest where row 3 opens, with the bar closed; the agent opens the bar and types.
+      await E2EInput.hover(to: NSPoint(x: third.x - 40, y: third.y + 60), in: w)
+      await E2EInput.hover(to: third, in: w)
+      await ctx.sleep(0.5)
+      try await openAndType()
+      await ctx.sleep(0.5)
+      ctx.expectEqual(await selected(), 1, "the rows came in under the resting pointer: the first row keeps the highlight")
+      ctx.expectEqual(await dew("ui", "key", "down").status, 0, "dew ui key down")
+      try? await ctx.waitUntil("Down: the second row", timeout: 2) { await selected() == 2 }
+      await ctx.sleep(0.3)
+      ctx.expectEqual(await selected(), 2, "Down: the second row, and it stays under the still pointer")
+
+      // The pointer moves: over row 2, then onto row 3, which takes the highlight.
+      await E2EInput.hover(to: second, in: w)
+      await E2EInput.hover(to: third, in: w)
+      try? await ctx.waitUntil("the pointer moved onto row 3", timeout: 2) { await selected() == 3 }
+      ctx.expectEqual(await selected(), 3, "the pointer moved onto row 3: it has the highlight")
+      try await close()
+      // The next test that needs the front starts with the real pointer off where the bar's rows open.
+      await E2EInput.hover(to: offCard, in: w)
+    }
+
     // What the speed runner outside the app aims at and checks by (no titles): the shell's frames in ui state, a page's
     // folder in dew tabs, and the accessibility ids of the create menu's "+", a folder row (with its open/closed value),
     // the top strip a person drags the window by, an extension's button (by its id, "active" or "inactive"), and the

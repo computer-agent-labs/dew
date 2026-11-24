@@ -66,6 +66,23 @@ final class LazySearchModelTests: XCTestCase {
 
   // MARK: Typing
 
+  /// A row's hover takes the highlight only once the pointer has moved since the rows last changed under it. Before, a
+  /// pointer resting where the bar's rows open took the highlight from the first row as the typed rows came in.
+  func testARowsHoverWaitsForThePointerToMoveSinceTheRowsChanged() {
+    var pointer = CGPoint(x: 500, y: 400)
+    let model = makeModel()
+    model.restingPointer = RestingPointer { pointer }
+    model.searchText = "git"
+    XCTAssertFalse(model.restingPointer.pointerMoved(), "typed rows under a still pointer: its hover is the rows moving")
+    pointer.x += 0.5
+    XCTAssertFalse(model.restingPointer.pointerMoved(), "within a point, it still rests")
+    pointer.y -= 3
+    XCTAssertTrue(model.restingPointer.pointerMoved(), "moved: a hover takes the highlight")
+    XCTAssertTrue(model.restingPointer.pointerMoved(), "and every hover after it")
+    model.searchText = "gith"
+    XCTAssertFalse(model.restingPointer.pointerMoved(), "the rows changed again under it: resting again")
+  }
+
   func testTypingRanksOpenTabsAsPages() {
     let model = makeModel()
     model.searchText = "git"
