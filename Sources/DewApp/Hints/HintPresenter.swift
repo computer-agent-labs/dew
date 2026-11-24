@@ -125,7 +125,15 @@ final class HintPresenter {
   }
   @ObservationIgnored private var said: Said?
   @ObservationIgnored private var exit: Task<Void, Never>?
-  @ObservationIgnored private var hovering = false
+  /// The pointer is on the card. The card owns it then: the page under the card gets no moves, so no hover and no
+  /// pointer of its own through the glass (the window's mouse shield, `AppState.updateMouseShield`).
+  @ObservationIgnored private var hovering = false {
+    didSet {
+      guard hovering != oldValue, let app else { return }
+      app.pointerOnHintCard = hovering
+      app.updateMouseShield()
+    }
+  }
   @ObservationIgnored private var shownAt: Date?
   /// Hints that ended here (answered, mastered, their control gone): never shown again, even while the system still
   /// has them (a mastered one stays its model until its exit is over). By token, for the engine those tokens are of
