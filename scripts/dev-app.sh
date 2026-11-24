@@ -272,7 +272,7 @@ typeset -a open_flags=(-n -g) behind=(--no-activate)
 # person is meant to try (--foreground, --real-profile, --first-launch) or with --this-desktop.
 typeset -a desktop_args=()
 if (( ! foreground && ! this_desktop && ! real )) && [[ "$config" == Debug ]]; then
-  picked="$(unset DEW_E2E_DESKTOP; export DEW_E2E_BACKGROUND=1; source "$ROOT/scripts/e2e-background.sh" 2>&1; print -r -- "$BG_ARGS_STR")"
+  picked="$(unset DEW_E2E_DESKTOP DEW_E2E_HIDDEN_DISPLAY DEW_E2E_PRIMARY_DISPLAY; export DEW_E2E_BACKGROUND=1; source "$ROOT/scripts/e2e-background.sh" 2>&1; print -r -- "$BG_ARGS_STR")"
   if [[ "$picked" == *--e2e-space=* ]]; then
     desktop_args=("--dev-space=${${picked##*--e2e-space=}%% *}")
   else
