@@ -135,7 +135,8 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
 
   // MARK: Edit ▸ Undo
 
-  /// Set while `KeyboardMonitor` offers a key the page passed on to the menu: the menu runs it as the key, not a click.
+  /// Set while `KeyboardMonitor` offers a key the page passed on to the menu: the menu runs it as the key, not a click,
+  /// and Undo leaves Dew's undo to the second pass that came first (`commandZReachesDewUndo`).
   static var offeringKeyEquivalent = false
 
   /// ⌘Z itself: AppKit asking the menu for that key equivalent (the current event stays the last one taken from the queue,
@@ -155,7 +156,8 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
       fieldUndoTitle = manager.undoMenuItemTitle
     }
     return EditUndo.resolve(snapshot: snapshot, fieldUndoTitle: fieldUndoTitle, dewTitle: (env.context as? AppState)?.undoStack.menuTitle,
-                            byKey: byKey, keyReachesDewUndo: env.commandZReachesDewUndo(snapshot))
+                            byKey: byKey,
+                            keyReachesDewUndo: env.commandZReachesDewUndo(snapshot, pagePassedOnIt: Self.offeringKeyEquivalent))
   }
 
   @objc private func editUndo(_ sender: NSMenuItem) {
