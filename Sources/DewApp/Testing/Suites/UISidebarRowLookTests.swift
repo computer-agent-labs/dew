@@ -565,13 +565,14 @@ private final class RenameTrace {
     last?.rename = left
   }
 
-  /// The click helper is posting `event`: what a mouse-down will hit, looked up here, before AppKit routes it.
+  /// The click helper is posting `event`: what a mouse-down is expected to hit, looked up here, one turn before AppKit
+  /// routes it (a prediction, not the receiver AppKit picks).
   private func posted(_ event: NSEvent) {
     guard !stopped, event.type == .leftMouseDown, let window, event.windowNumber == window.windowNumber else { return }
     var hit = window.contentView?.superview?.hitTest(event.locationInWindow)
     var chain: [String] = []
     while let view = hit, chain.count < 5 { chain.append(String(describing: type(of: view))); hit = view.superview }
-    add("mouse-down \(event.clickCount) posted, to hit \(chain.joined(separator: " < "))")
+    add("mouse-down \(event.clickCount) posted, expected to hit \(chain.joined(separator: " < "))")
   }
 
   /// AppKit is routing `event` (its local monitors come first): noted, nothing looked up.
