@@ -205,7 +205,10 @@ public struct SitePreferencesView: View {
       if showsWebsiteData, let site = editor.websiteDataSite, let profile = editor.websiteDataProfile, let profileID = Self.profileID(of: profile) {
         sectionTitle("Website data")
         HStack(spacing: 0) {
-          Text("Cookies, cache & local storage").font(SettingsMetrics.titleFont)
+          Text("Cookies and storage for \(site)")
+            .font(SettingsMetrics.titleFont)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.trailing, 8)
           Spacer(minLength: 0)
           // "Cleared" is a success message, so it stays full strength (not `.disabled`, which dims), without hover, and
           // does nothing.
