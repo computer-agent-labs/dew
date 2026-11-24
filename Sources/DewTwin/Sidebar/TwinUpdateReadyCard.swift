@@ -47,6 +47,9 @@ final class TwinEmbossedCard: NSView {
     // and its layer landed above the wash, which then barely tinted the restart button (253,241,225 against
     // today's 255,226,190). Only the restart button sets a wash.
     wash.zPosition = 1
+    // The emboss's light over both (`.embossed`'s overlay is over the card's glass and the wash): under the glass's layer
+    // it showed through at about a sixth, the card's top and right rim near invisible in dark (29 against today's 65).
+    emboss.light.zPosition = 2
     sync(Shown(app.palette))
     observation = TwinObservation(value: { [weak self] in self.map { Shown($0.app.palette) } ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
