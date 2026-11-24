@@ -1788,6 +1788,7 @@ extension UISuites {
             try await filmPress(ctx, film, app, hints, w, "notNow") { try await clickOnCard(ctx, hints, w, "tour.card.notNow") }
           } else {
             await filmCard(ctx, film, app, hints, w, next: "Set up my browser (in Dew Agent's list)")
+            // ("Set up my browser" in Dew Agent's list.)
             let prompt = "dewAgent.chat.example.setup"
             _ = await ctx.poll(timeout: 6) { E2EViewFrames.frame(prompt, in: w) != nil }
             try await filmPress(ctx, film, app, hints, w, "pickSetupPrompt", moments: [0.15, 0.5, 1.0, 2.0, 3.0]) {
