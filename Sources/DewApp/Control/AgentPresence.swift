@@ -129,6 +129,8 @@ final class AgentPresence {
   @ObservationIgnored var sessionQuiet: [UUID: Task<Void, Never>] = [:]
   /// Each hub session's thread's commands running now: it goes quiet only once the last has finished.
   @ObservationIgnored var sessionRunning: [UUID: Int] = [:]
+  /// Threads whose agent waits for the person's reply now (`dew replies --wait`): not Working, not counted as running.
+  @ObservationIgnored var sessionWaitingForReply: Set<UUID> = []
   /// Sessions that ended because their thread was archived: they run again if it comes back (Undo, Unarchive).
   @ObservationIgnored var endedWithArchive: Set<UUID> = []
   /// Shows a page in front: the banner's notification and the panel's "Show" (the person's own click).
