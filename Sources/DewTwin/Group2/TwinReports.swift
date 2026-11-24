@@ -453,7 +453,9 @@ final class TwinReportSheet: NSView {
       y += p.sent + 16
       for label in parts(s) {
         let h = (label as! TwinWrappingLabel).height(for: width, available: .greatestFiniteMagnitude)
-        label.frame = CGRect(x: 0, y: y, width: width, height: h)
+        // 1 pt out: the wrapping field's own inset put its words 1 pt right of "Sent with it" and the editor (measured);
+        // today's `Text` starts on the column.
+        label.frame = CGRect(x: -1, y: y, width: width, height: h)
         y += h + 16
       }
       // Send and Cancel together on the left, 2 pt out.
@@ -788,7 +790,9 @@ final class TwinReportSheet: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
-    func height(for width: CGFloat, available: CGFloat) -> CGFloat { 18 }
+    /// The `HStack`'s height: its callout line (15 pt), as today's; 18 put "Sent with it" 1.5 pt and its rows 3 pt lower
+    /// (measured).
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat { SentRow.line }
 
     override func layout() {
       super.layout()
@@ -802,8 +806,12 @@ final class TwinReportSheet: NSView {
     }
   }
 
-  /// A part that goes, one row: its symbol in a 14 pt column (secondary), 8 pt, its title (one line, cut in the middle).
+  /// A part that goes, one row: its symbol in a 14 pt column (secondary), 8 pt, its title (one line, cut in the middle);
+  /// a callout line tall (`line`), the symbol centred on it.
   final class SentRow: NSView, TwinDialogContent {
+    /// The rows' height: SwiftUI's callout line (12 pt), so the rows sit 23 pt apart under `spacing: 8`, as today's (16
+    /// spaced them 1 pt looser each).
+    static let line: CGFloat = 15
     private let icon = TwinStillLayer()
     private let label: NSTextField
     private let name: String
@@ -830,16 +838,16 @@ final class TwinReportSheet: NSView {
     override var isFlipped: Bool { true }
 
     func height(for width: CGFloat, available: CGFloat) -> CGFloat {
-      guard wraps else { return 16 }
+      guard wraps else { return Self.line }
       label.preferredMaxLayoutWidth = width - 22
-      return max(16, ceil(label.intrinsicContentSize.height))
+      return max(Self.line, ceil(label.intrinsicContentSize.height))
     }
 
     override func layout() {
       super.layout()
       if let image = TwinSymbols.image(name, pointSize: 12, color: .secondaryLabelColor, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: icon)
-        icon.frame = CGRect(x: 7 - image.size.width / 2, y: 8 - image.size.height / 2, width: image.size.width, height: image.size.height)
+        icon.frame = CGRect(x: 7 - image.size.width / 2, y: (Self.line - image.size.height) / 2, width: image.size.width, height: image.size.height)
       }
       label.preferredMaxLayoutWidth = bounds.width - 22
       let s = label.intrinsicContentSize
