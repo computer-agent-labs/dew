@@ -2522,13 +2522,13 @@ extension TwinWorkspaceOverview {
   static let horizontalInset = TwinWorkspaceOverview.horizontalInset
   /// How many times the sheet has been evaluated (`TwinWorkspaceOverview.applySheet`; the search spec counts them while
   /// the pointer picks rows).
-  static var bodies = 0
+  nonisolated(unsafe) static var bodies = 0
 }
 
 @MainActor enum WorkspaceOverviewCardView {
   /// How many times a card has been evaluated (`TwinWorkspaceOverview.CardView.apply`; the speed test counts them while
   /// the strip moves).
-  static var bodies = 0
+  nonisolated(unsafe) static var bodies = 0
 }
 
 @MainActor enum WorkspaceOverviewPageRow {
@@ -2536,5 +2536,5 @@ extension TwinWorkspaceOverview {
   static var probedPages: Set<UUID>?
   /// How many times a row has been evaluated (`TwinWorkspaceOverview.PageRow`'s observation; the search spec counts them
   /// while the pointer picks rows).
-  static var bodies = 0
+  nonisolated(unsafe) static var bodies = 0
 }
