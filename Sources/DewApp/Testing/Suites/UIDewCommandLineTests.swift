@@ -274,6 +274,125 @@ extension UISuites {
 
     // A temporary workspace asked for is Quick, the one inbox for pages without a home: nothing is
     // made, and scripts that ask for one keep working. It switches as `workspaces go` does, without Lazy Search.
+    // A page shows a control before it takes clicks: openai.com's shop draws Add to cart greyed out until its cart has
+    // loaded, and a click then does nothing while dew says it clicked. A named target is pressed once it's actionable
+    // (shown, on, on top, still), found again when the page replaces it, and refused with what stopped it; what Dew Agent's
+    // gate judged is what's pressed.
+    s.test("dew cli: click waits for its target to take clicks, refuses one that never does, and presses only what was judged",
+           timeout: 150, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let commands = try ctx.unwrap(delegate.dewCommands, "the dew commands")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      let ws = await d.e2eCreateWorkspace(title: "Dew click")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let opened = await dew("open", try ctx.fixture("/nav/a.html").absoluteString, "--wait", "--timeout", "15")
+      try ctx.require(opened.status == 0, "dew open", opened.stderr)
+      let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "the page's id")
+      let browser = try await commands.browser(try commands.tab(id))
+      @MainActor func js(_ script: String) async -> Any? { await dew("js", script, "--tab", id).json }
+      // Every control the page gets: which got a click, trusted or not, by id.
+      _ = await js("window.__clicks = []; document.addEventListener('click', e => { const b = e.target.closest('[id]'); __clicks.push((b ? b.id : '?') + (e.isTrusted ? '' : ':untrusted')); }, true); 1")
+      @MainActor func clicks() async -> String { await js("(() => { const c = __clicks.join(','); __clicks = []; return c; })()") as? String ?? "?" }
+      @MainActor func put(_ html: String) async {
+        _ = await js("document.getElementById('stage')?.remove(); document.body.insertAdjacentHTML('afterbegin', `<div id=stage style=\"padding:40px\">\(html)</div>`); 1")
+      }
+      // Runs a click and, once Dew is waiting on its target (seen in Dew's world: never by a timer started before the
+      // click), changes the page.
+      @MainActor func whenBlocked(_ args: [String], then change: String) async throws -> DewResult {
+        let held = "Object.entries(self.__dewClick || {}).filter(([k, p]) => p.why).map(([k]) => k)"
+        let before = Set((try? await commands.evaluateInDewWorld(browser, held)) as? [String] ?? [])
+        // Out of the task as text (a result's JSON isn't Sendable), read back as JSON here.
+        let running = Task { let r = await dewArgs(args); return (status: r.status, stderr: r.stderr, stdout: r.stdout) }
+        try await ctx.waitUntil("the click waits on its target", timeout: 8) {
+          ((try? await commands.evaluateInDewWorld(browser, held)) as? [String] ?? []).contains { !before.contains($0) }
+        }
+        _ = await js(change)
+        let r = await running.value
+        return (r.status, try? JSONSerialization.jsonObject(with: Data(r.stdout.utf8), options: [.fragmentsAllowed]), r.stderr, r.stdout)
+      }
+
+      // 1. Disabled until the page is ready, and replaced twice on the way (React draws it again): the one there at the
+      // end gets one trusted click, and the answer says it waited.
+      await put("<div id=cartbox><button id=cart disabled>Add to cart</button></div>")
+      let added = try await whenBlocked(["click", "text=Add to cart", "--tab", id], then: """
+        const box = document.getElementById('cartbox'); box.innerHTML = '<button id=cart disabled>Add to cart</button>';
+        setTimeout(() => { box.innerHTML = '<button id=cart>Add to cart</button>'; }, 50); 1
+        """)
+      ctx.expect(added.status == 0 && (added.json as? [String: Any])?["waitedFor"] as? String == "enabled", "a click on a button the page turns on later waits for it",
+                 "\(added.status) \(added.stdout) \(added.stderr)")
+      ctx.expectEqual(await clicks(), "cart", "the button there at the end got one trusted click")
+
+      // 2. Never on (and not taking pointer events while off): refused when the time's up, nothing pressed.
+      await put("<button id=never disabled style=\"pointer-events:none\">Check out</button>")
+      let never = await dew("click", "text=Check out", "--tab", id, "--timeout", "2")
+      ctx.expect(never.status == 1 && never.stderr.contains("is disabled") && never.stderr.contains("nothing was pressed"), "one that stays disabled is refused",
+                 "\(never.status) \(never.stdout) \(never.stderr)")
+      ctx.expectEqual(await clicks(), "", "and nothing got a click")
+
+      // 3. Three that say the same: the one that's on gets it, not a smaller disabled one or a see-through one.
+      await put("<button id=bag-on style=\"padding:20px\">Add to bag</button><button id=bag-off disabled style=\"font-size:9px\">Add to bag</button><button id=bag-ghost style=\"opacity:0;font-size:6px\">Add to bag</button>")
+      ctx.expectEqual(await dew("click", "text=Add to bag", "--tab", id).status, 0, "dew click text= with a disabled and a see-through twin")
+      ctx.expectEqual(await clicks(), "bag-on", "the one that's on got it")
+
+      // 4. Under a cover: clicked once the cover goes; under one that stays, refused, and the cover got nothing.
+      await put("<button id=under>Under the cover</button><div id=cover style=\"position:fixed;inset:0;z-index:99\"></div>")
+      let uncovered = try await whenBlocked(["click", "text=Under the cover", "--tab", id], then: "document.getElementById('cover').remove(); 1")
+      ctx.expect(uncovered.status == 0 && (uncovered.json as? [String: Any])?["waitedFor"] as? String == "uncovered", "a covered button is clicked once uncovered",
+                 "\(uncovered.status) \(uncovered.stdout) \(uncovered.stderr)")
+      ctx.expectEqual(await clicks(), "under", "it got the click")
+      await put("<button id=under>Under the cover</button><div id=cover style=\"position:fixed;inset:0;z-index:99\"></div>")
+      let covered = await dew("click", "text=Under the cover", "--tab", id, "--timeout", "2")
+      ctx.expect(covered.status == 1 && covered.stderr.contains("is covered by"), "one that stays covered is refused", "\(covered.status) \(covered.stderr)")
+      ctx.expectEqual(await clicks(), "", "and the cover got no click")
+
+      // 5. A cover the pointer brings (a menu that opens on hover): nothing is pressed.
+      await put("<button id=hover style=\"margin-left:300px\">Hover me</button>")
+      _ = await js("document.getElementById('hover').addEventListener('pointermove', () => { if (!document.getElementById('hover-cover')) document.body.insertAdjacentHTML('beforeend', '<div id=hover-cover style=\"position:fixed;inset:0;z-index:99\"></div>'); }); 1")
+      let hovered = await dew("click", "text=Hover me", "--tab", id)
+      ctx.expect(hovered.status == 1 && hovered.stderr.contains("Nothing was pressed"), "a cover the pointer brings stops the press", "\(hovered.status) \(hovered.stderr)")
+      ctx.expectEqual(await clicks(), "", "nothing got a click")
+      _ = await js("document.getElementById('hover-cover')?.remove(); 1")
+
+      // 6. --settled after a press that changed nothing says so; one that changed something doesn't.
+      await put("<button id=marked aria-disabled=true>Pay later</button><button id=inert-later disabled>Do nothing</button><label><input id=box type=checkbox> Box</label>")
+      _ = await js("document.getElementById('marked').focus(); 1")
+      let marked = await dew("click", "text=Pay later", "--tab", id, "--settled")
+      ctx.expect(marked.status == 0 && (marked.json as? [String: Any])?["ariaDisabled"] as? Bool == true && (marked.json as? [String: Any])?["noEffect"] as? Bool == true,
+                 "a press on a button marked off that does nothing: clicked, and said nothing changed", "\(marked.status) \(marked.stdout) \(marked.stderr)")
+      let quiet = try await whenBlocked(["click", "text=Do nothing", "--tab", id, "--settled"], then: "document.getElementById('inert-later').disabled = false; 1")
+      ctx.expect(quiet.status == 0 && (quiet.json as? [String: Any])?["noEffect"] as? Bool == true,
+                 "a waited-for button that does nothing: its waiting isn't taken for the press's doing", "\(quiet.status) \(quiet.stdout) \(quiet.stderr)")
+      let box = await dew("click", "#box", "--tab", id, "--settled")
+      ctx.expect(box.status == 0 && (box.json as? [String: Any])?["noEffect"] == nil, "a checkbox that ticks: no such note", "\(box.status) \(box.stdout)")
+      // A link that opens a page of its own changes nothing on this one, but did something.
+      await put("<a id=away href=\"/nav/b.html\" target=_blank>Open it</a>")
+      let away = await dew("click", "text=Open it", "--tab", id, "--settled")
+      ctx.expect(away.status == 0 && (away.json as? [String: Any])?["noEffect"] == nil, "a link that opened a page: no such note", "\(away.status) \(away.stdout)")
+      _ = await clicks()
+
+      // An option of a list nobody can use now (inert): not picked.
+      await put("<div inert><select id=size><option>Small</option><option>Big</option></select></div>")
+      let inertPick = await dew("click", "text=Big", "--tab", id)
+      ctx.expect(inertPick.status == 1, "an option of an inert list isn't picked", "\(inertPick.status) \(inertPick.stdout) \(inertPick.stderr)")
+      ctx.expectEqual(await js("document.getElementById('size').value") as? String, "Small", "and the list still says Small")
+
+      // 7. A ref to a button in a disabled <fieldset>: the snapshot says it's disabled; the click waits for it.
+      await put("<fieldset id=fs disabled><button id=in-fs>Inside the set</button></fieldset>")
+      let items = ((await dew("snapshot", "--tab", id)).json as? [String: Any])?["items"] as? [[String: Any]] ?? []
+      let inFS = try ctx.unwrap(items.first { $0["name"] as? String == "Inside the set" }, "the button in the set")
+      ctx.expect((inFS["states"] as? [String])?.contains("disabled") == true, "the snapshot says it's disabled", "\(inFS)")
+      let n = try ctx.unwrap(inFS["ref"] as? Int, "its ref")
+      let viaRef = try await whenBlocked(["click", "@\(n)", "--tab", id], then: "document.getElementById('fs').disabled = false; 1")
+      ctx.expect(viaRef.status == 0, "a ref clicked once its set is on", "\(viaRef.status) \(viaRef.stderr)")
+      ctx.expectEqual(await clicks(), "in-fs", "it got the click")
+
+      // 8. What Dew Agent's gate judged is what's pressed, in a build with Dew Agent (`judgedClickChecks`).
+      try await Self.judgedClickChecks?(ctx, commands, browser, id, js, put, clicks)
+    }
+
     s.test("dew cli: workspaces new --temporary answers with Quick and makes nothing", timeout: 60,
            requires: [.shellDriver, .commandDriver]) { [self] ctx in
       let (d, _) = try await ctx.shell()
@@ -858,9 +977,9 @@ extension UISuites {
       // A link with no box of its own, its picture positioned out of it, is still clicked; a display:contents box isn't.
       ctx.expectEqual(await dew("click", "#zero", "--tab", id).status, 0, "dew click on a link whose picture is positioned out of it")
       ctx.expectEqual(await dew("js", "location.hash", "--tab", id).json as? String, "#zero-hit", "and it was followed")
-      let contents = await dew("click", "#contents-only", "--tab", id)
+      let contents = await dew("click", "#contents-only", "--tab", id, "--timeout", "1")
       ctx.expect(contents.status == 1 && contents.stderr.contains("is hidden"), "a display:contents box is refused", contents.stderr)
-      let ghost = await dew("click", "#ghost", "--tab", id)
+      let ghost = await dew("click", "#ghost", "--tab", id, "--timeout", "1")
       ctx.expect(ghost.status == 1 && ghost.stderr.contains("is hidden"), "a selector for an input hidden with its label is refused", ghost.stderr)
       ctx.expectEqual(await dew("js", "document.getElementById('ghost').checked", "--tab", id).json as? Bool, false, "and it's untouched")
       // The clicks above scrolled the page to what they clicked: back to where the last snapshot was.
@@ -873,7 +992,7 @@ extension UISuites {
       // Its label hidden too now: nothing shows of it, so it's refused, and it's gone from the next snapshot.
       let menu = try ref("Show menu")
       _ = await dew("js", "document.querySelector('label[for=menu]').style.display = 'none'; 1", "--tab", id)
-      let hidden = await dew("click", "@\(menu)", "--tab", id)
+      let hidden = await dew("click", "@\(menu)", "--tab", id, "--timeout", "1")
       ctx.expect(hidden.status == 1 && hidden.stderr.contains("hidden now"), "a ref whose label went is refused", hidden.stderr)
       let after = ((await dew("snapshot", "--tab", id)).json as? [String: Any])?["items"] as? [[String: Any]] ?? []
       ctx.expect(!after.contains { $0["name"] as? String == "Show menu" }, "and it's left out")
