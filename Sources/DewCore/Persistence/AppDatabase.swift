@@ -364,7 +364,7 @@ public struct AppDatabase: Sendable {
     // Agents' threads on every Mac of the account: the name of the Mac a thread runs
     // on, whether its source was private (nil: not known, a thread kept before this: it stays here until its source is
     // checked), another Mac's thread shown here; and another Mac's reply this Mac took to deliver.
-    m.registerMigration("v23-agent-thread-sync", foreignKeyChecks: .immediate) { db in
+    m.registerMigration("v24-agent-thread-sync", foreignKeyChecks: .immediate) { db in
       let threadColumns = Set(try db.columns(in: "agentThread").map(\.name))
       try db.alter(table: "agentThread") { t in
         if !threadColumns.contains("executionMacName") { t.add(column: "executionMacName", .text) }

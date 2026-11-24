@@ -71,6 +71,16 @@ public final class LiveSyncService: LiveSyncTap {
   /// Dew Agent is asked, after every wait (this account's sync, the claim, the thread, its privacy).
   @ObservationIgnored public var onRemoteDewAgentQuestion: (@MainActor (AgentThread, AgentThreadEvent, @escaping @MainActor () -> Bool) async
     -> AgentDeliveryResult)?
+  /// A reply typed on another Mac to one of this Mac's outside agents' threads: on the same one path as a reply typed
+  /// here: a run Dew started (`AgentRun.send`), else the thread's bound conversation (T3
+  /// Code), else `pull` (`BrowserLibrary.deliverRemoteReply`). What became of it; `.sending` while a run still has it
+  /// unconfirmed (its run says the rest). Its third argument is live sync's check, called right before it goes. Without
+  /// it (tests), the reply is pull.
+  @ObservationIgnored public var onRemoteOutsideReply: (@MainActor (AgentThread, AgentThreadEvent, @escaping @MainActor () -> Bool) async
+    -> AgentDeliveryResult)?
+  /// Replies handed to a run here in this launch and still unconfirmed (`.sending`): its run settles them, so they aren't
+  /// taken for ones cut off by a quit. Not kept: after a relaunch, a claimed `sending` reply is in doubt.
+  @ObservationIgnored private var withRunHere: Set<UUID> = []
   /// An answer typed on another Mac to a question one of this Mac's agents asks (`dew ask-human`, by `requestID`): given
   /// to it if the question is still open here (the first answer wins).
   @ObservationIgnored public var onRemoteAnswer: (@MainActor (AgentThread, AgentThreadEvent) -> AgentDeliveryResult)?
@@ -277,6 +287,7 @@ public final class LiveSyncService: LiveSyncTap {
     deleteAgentThread = nil
     archiveAgentThread = nil
     onRemoteDewAgentQuestion = nil
+    onRemoteOutsideReply = nil
     onRemoteAnswer = nil
   }
 
@@ -492,7 +503,7 @@ public final class LiveSyncService: LiveSyncTap {
   /// Replies and answers typed on another Mac for this Mac's threads: each is claimed here and the claim
   /// written before anything is done with it (a claim that isn't saved lets it go, for the next sync),
   /// then checked (this account's sync, this Mac's thread, still syncing, not archived) and delivered once: an
-  /// outside agent's reply through `deliverRemoteReply`, a Dew Agent thread's as a new question through Dew Agent's guards, an
+  /// outside agent's reply on the thread's one path (`onRemoteOutsideReply`), a Dew Agent thread's as a new question through Dew Agent's guards, an
   /// answer to the question it names if that's still open. One claimed before and still `sending` was cut off half-way:
   /// `inDoubt`, never sent again.
   func deliverRemoteAgentEvents() async {
@@ -504,6 +515,8 @@ public final class LiveSyncService: LiveSyncTap {
       guard let claimed = library.agentThreadEvent(event.id), claimed.delivery == .sending,
             library.agentThread(claimed.threadID)?.isRemote == false else { continue }
       if claimed.dispatchedAt != nil {
+        // A run here has it and hasn't said yet: its run settles it.
+        if withRunHere.contains(claimed.id) { continue }
         settleDelivery(claimed.id, .inDoubt, note: nil)
         continue
       }
@@ -522,8 +535,16 @@ public final class LiveSyncService: LiveSyncTap {
       var result = AgentDeliveryResult(.refused, note: "\(thread.agentName) on \(here) can't take it")
       switch (thread.kind, current.kind) {
       case (.outside, .reply):
-        library.deliverRemoteReply(current)
-        result = AgentDeliveryResult(library.agentThreadEvent(current.id)?.delivery ?? .pull, note: nil)
+        // One path, as a reply typed here: checked again right before it goes, after any wait.
+        let id = current.id
+        let still: @MainActor () -> Bool = { [weak self] in self?.mayStillDeliver(id, ledger: ledger) ?? false }
+        if let deliver = onRemoteOutsideReply {
+          result = await deliver(thread, current, still)
+          if result.delivery == .sending { withRunHere.insert(id) }
+        } else {
+          library.deliverRemoteReply(current)
+          result = AgentDeliveryResult(library.agentThreadEvent(current.id)?.delivery ?? .pull, note: nil)
+        }
       case (.dewAgent, .reply):
         // Dew Agent waits (its models, the person's sign-in): all of it checked again right before it's asked.
         let id = current.id

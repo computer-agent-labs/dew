@@ -192,7 +192,7 @@ public struct AgentThreadRecord: Codable, Sendable, Equatable, FetchableRecord, 
   public var titleSource: String? = nil
   /// `AgentThread.usedAt` (`v20-agent-thread-used-at`).
   public var usedAt: Date? = nil
-  /// `AgentThread.executionMacName`, `sourceIsPrivate`, `isRemote` (`v23-agent-thread-sync`).
+  /// `AgentThread.executionMacName`, `sourceIsPrivate`, `isRemote` (`v24-agent-thread-sync`).
   public var executionMacName: String? = nil
   public var sourceIsPrivate: Bool? = nil
   public var remote: Bool? = nil
@@ -215,7 +215,7 @@ public struct AgentThreadEventRecord: Codable, Sendable, Equatable, FetchableRec
   public var delivery: String?
   public var deliveryNote: String?
   public var fromMac: String?
-  /// `AgentThreadEvent.dispatchedAt` (`v23-agent-thread-sync`).
+  /// `AgentThreadEvent.dispatchedAt` (`v24-agent-thread-sync`).
   public var dispatchedAt: Date? = nil
 }
 

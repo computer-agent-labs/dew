@@ -72,7 +72,11 @@ extension AppState {
       }
       return await chat.askFromAnotherMac(thread, event, still: still, in: self)
     }
-    live.onRemoteAnswer = { [weak self] _, event in
+    // Another Mac's reply to an outside agent's thread here: the thread's one path.
+    live.onRemoteOutsideReply = { thread, event, still in
+      await AppExtras.appChat?.outsideReplyFromAnotherMac(thread, event, still: still) ?? AgentDeliveryResult(.refused)
+    }
+    live.onRemoteAnswer = { _, event in
       AppExtras.appChat?.answerFromAnotherMac(event) ?? AgentDeliveryResult(.refused)
     }
     liveSync = live
