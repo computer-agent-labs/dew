@@ -144,13 +144,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   /// Shows the window key and in front, in full screen when `fullScreen` (nil: as the active window was, `fullScreenKey`).
   /// The sign-in card never is: it enters full screen once signed in.
-  func showAndRestoreFullScreen(_ fullScreen: Bool? = nil) {
+  func showAndRestoreFullScreen(_ fullScreen: Bool? = nil, behindOtherApps: Bool = false) {
     guard let window else { return }
     LaunchMarks.mark("window.show")
     LaunchMarks.beforeFirstShow(window)
-    // Started in the background (`--no-activate`, `--background`, a test run) with another app in front: behind its
-    // windows, as `openWindow(behindEverything:)` does. `makeKeyAndOrderFront` puts an inactive app's window over them.
-    if AppActivation.suppressedAtLaunch, !NSApp.isActive { window.orderBack(nil) } else { window.makeKeyAndOrderFront(nil) }
+    if behindOtherApps {
+      // A launch in the background (`--no-activate`, `--background`, a test run) with another app in front: the window
+      // goes behind that app's windows, as `openWindow(behindEverything:)` puts one; `makeKeyAndOrderFront` would put
+      // an inactive app's window over them. The windows restored before it stay under it.
+      window.orderBack(nil)
+      for other in NSApp.windows where other !== window && other.isVisible && other is MainWindow {
+        other.order(.below, relativeTo: window.windowNumber)
+      }
+    } else {
+      window.makeKeyAndOrderFront(nil)
+    }
     LaunchMarks.mark("window.shown")
     restoreFullScreen(fullScreen)
   }

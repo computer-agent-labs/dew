@@ -194,7 +194,10 @@ final class BrowserWindows {
     for entry in saved {
       guard let id = entry.workspaceID, let workspace = library.workspaces.first(where: { $0.id == id }),
             window(showing: workspace) == nil, !entries.contains(where: { $0.app.windowID == entry.id }) else { continue }
-      openWindow(showing: workspace, frame: NSRectFromString(entry.frame), makeKey: false, windowID: entry.id)
+      // A launch in the background: behind the other apps' windows, not over the one in front (`orderFront` is the
+      // branch with no window of ours showing yet).
+      openWindow(showing: workspace, frame: NSRectFromString(entry.frame), makeKey: false,
+                 behindEverything: AppActivation.suppressedAtLaunch && !NSApp.isActive, windowID: entry.id)
     }
     restoring = false
     saveWindows()

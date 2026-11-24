@@ -293,7 +293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                         heldBack: introHeldBack || !firstLaunch)
         signInIntro?.onFinished = { [weak self] in self?.signInIntro = nil }
         LaunchMarks.mark("signInIntro.decided")
-        controller.showAndRestoreFullScreen()
+        controller.showAndRestoreFullScreen(behindOtherApps: AppActivation.suppressedAtLaunch && !NSApp.isActive)
         LaunchMarks.mark("window.fullScreenRestored")
       }
       // The window's own later steps (`later`, made above; not with `DEW_AFTER_SHOW_SAME_TURN=1`).
