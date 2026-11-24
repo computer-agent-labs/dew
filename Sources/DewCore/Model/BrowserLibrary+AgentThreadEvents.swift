@@ -57,6 +57,32 @@ extension BrowserLibrary {
     return waiting.map { reply in agentThreadEvent(reply.id) ?? reply }
   }
 
+  /// "Continue in Dew" takes this reply only while it's still the agent's to pull (the person's,
+  /// waiting, unclaimed), and in the same step, so a `dew replies` poll and a Continue never both get it. Reserved, it's
+  /// `sending` and claimed: no poll hands it over. Nil when it isn't pullable any more (a poll claimed it first).
+  public func reserveAgentReply(_ id: UUID, note: String, now: Date = Date()) -> AgentThreadEvent? {
+    guard let event = agentThreadEvent(id), event.isPullable else { return nil }
+    updateAgentThreadEvent(id) {
+      $0.claimedAt = now
+      $0.delivery = .sending
+      $0.deliveryNote = note
+    }
+    return agentThreadEvent(id)
+  }
+
+  /// A reserved reply given back after a definite failure before anything reached the agent: pull again, unclaimed, so
+  /// the next `dew replies` takes it. Only one still reserved (`sending` or `queued`, claimed): one the agent may have
+  /// had stays as it is.
+  public func releaseAgentReply(_ id: UUID, note: String) {
+    guard let event = agentThreadEvent(id), event.kind == .reply, event.author == .person, event.claimedAt != nil,
+          event.delivery == .sending || event.delivery == .queued else { return }
+    updateAgentThreadEvent(id) {
+      $0.delivery = .pull
+      $0.claimedAt = nil
+      $0.deliveryNote = note
+    }
+  }
+
   /// The events as saved, without recording changes (session restore). Repeated ids keep the first; events of threads
   /// that aren't kept are left out.
   public func restoreAgentThreadEvents(_ restored: [AgentThreadEvent]) {
