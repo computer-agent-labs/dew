@@ -64,6 +64,9 @@ struct AgentAskCard: View {
   }
   @Environment(Palette.self) private var palette
 
+  /// A bare card's buttons' widest (side by side, each the same width).
+  static let bareButtonWidth: CGFloat = 140
+
   private var textWidth: CGFloat? { fillsWidth ? nil : 220 }
 
   private func messageText(_ message: String) -> some View {
@@ -312,12 +315,15 @@ struct AgentAskCard: View {
       } else if bare, !buttons.isEmpty {
         // Inside a narrow card (the live wall's): side by side, each half the card's width (the rule: buttons
         // that sit together are side by side at one width), never one above another.
+        // At most `bareButtonWidth` each, on the card's trailing edge (half a wide card made them
+        // web-page wide).
         HStack(spacing: 8) {
+          Spacer(minLength: 0)
           ForEach(Array(rowButtons.enumerated()), id: \.offset) { _, button in
             if button.role == .mainAction {
-              ContentModalActionButton(button: button, minWidth: 0).frame(maxWidth: .infinity)
+              ContentModalActionButton(button: button, minWidth: 0).frame(maxWidth: Self.bareButtonWidth)
             } else {
-              AgentDialogDecline(button: button, fills: true).frame(maxWidth: .infinity)
+              AgentDialogDecline(button: button, fills: true).frame(maxWidth: Self.bareButtonWidth)
             }
           }
         }
