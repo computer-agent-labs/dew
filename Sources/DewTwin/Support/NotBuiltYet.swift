@@ -72,7 +72,7 @@ enum AgentPermissionModalView {
     "\(asker(question.agent)) wants to \(everySite && question.allowsEverySite ? "control every site" : question.wants)"
   }
 
-  /// How long an allow lasts (today's `Length`): the asks' answers and their tests' names.
+  /// How long an allow lasts (today's `Length`, main bc51b0f88): the asks' answers and their tests' names.
   enum Length: Hashable { case once, session, always }
 
   /// The main answer's title for `length` (today's `allowTitle`): the twin's card is still the earlier one (the agent
@@ -85,8 +85,7 @@ enum AgentPermissionModalView {
     }
   }
 
-  /// Who asks, in every agent ask's title, the menu bar and the notification (today's `asker`): a known agent by its
-  /// name; anything else as the program it is. The shared asks read it.
+  /// Who asks, in every agent ask's title, the menu bar and the notification (today's `asker`, main d232ae139): a known agent by its name; anything else as the program it is. The shared asks read it.
   static func asker(_ agent: AgentIdentity, startsSentence: Bool = true) -> String {
     let phrase: String
     switch agent.kind {

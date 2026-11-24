@@ -14,8 +14,8 @@ import QuartzCore
 /// window dimmed (black 30 % dark / 14 % light) in its 16 pt corners, and the card on glass (r14, white 17 % / 95.7 % at
 /// 96 %, a 0.5 pt line inside its edge of white 10 % / black 6 %, a shadow of black 25 %, r24, 10 down): the query (18 pt)
 /// by its magnifying glass (20 pt medium) in a 60 pt row, 20.5 pt in, a half-strength divider, then 45 pt rows in 8 pt: the
-/// search in the engine picked (selected: embossed in the page's colour), Dew Agent's while AI is on, and a page. Its frame
-/// is the preview window's.
+/// search in the engine picked (selected: embossed in the page's colour), Dew Agent's while AI is on (the selected one on the
+/// AI step, `aiLit`), and a page. Its frame is the preview window's.
 @MainActor
 final class TwinPreviewLazySearch: NSView {
   static let query = "best pastel de nata in lisbon"
@@ -67,8 +67,8 @@ final class TwinPreviewLazySearch: NSView {
     dim.layer?.backgroundColor = NSColor.black.withAlphaComponent(t.dark ? 0.3 : 0.14).cgColor
     CATransaction.commit()
 
-    var rows = [Row(key: "search", icon: .icon(search.searchIcon), title: Self.query, hint: search.search, selected: true)]
-    if search.ai { rows.append(Row(key: "ai", icon: .symbol("sparkles"), title: "Ask AI about this page", hint: "Tab")) }
+    var rows = [Row(key: "search", icon: .icon(search.searchIcon), title: Self.query, hint: search.search, selected: !(search.aiLit && search.ai))]
+    if search.ai { rows.append(Row(key: "ai", icon: .symbol("sparkles"), title: "Ask AI about this page", hint: "Tab", selected: search.aiLit)) }
     rows.append(Row(key: "page", icon: .icon(.asset("nytcooking")), title: "Pastéis de nata · NYT Cooking", hint: "Open page"))
 
     let frame = SetupPreviewSpec.lazySearchFrame

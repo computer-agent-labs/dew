@@ -25,19 +25,29 @@ enum PreviewAdPage {
   ]
 }
 
-/// One choice among a few on the basics steps (`SetupChip`): three to a row, a name never shrunk or cut.
-enum SetupChip {
-  static let spacing: CGFloat = 8
-  static let width: CGFloat = (TwinSetupMetrics.columnWidth - 2 * spacing) / 3
-  static let height: CGFloat = 42
-  static let fontSize: CGFloat = 12.5
-  /// The room for a name: the chip less 6 pt each side.
-  static let nameWidth = width - 12
+/// One choice among a few on Search your way (`SetupWideTile`): two to a row, a name never shrunk or cut.
+enum SetupWideTile {
+  static let spacing: CGFloat = 10
+  static let width: CGFloat = (TwinSetupMetrics.columnWidth - spacing) / 2
+  static let height: CGFloat = 64
+  static let fontSize: CGFloat = 13.5
+  /// The room for a name: the tile less its 14 pt inset, the 22 pt icon and its 10 pt gap, and 10 pt at its end (the check
+  /// sits in the corner, above the name's line).
+  static let nameWidth = width - 14 - 22 - 10 - 10
 
-  /// `title` fits a chip at its full size.
+  /// `title` fits a tile at its full size.
   static func fits(_ title: String) -> Bool {
     (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: .semibold)]).width <= nameWidth
   }
+}
+
+/// The AI step's lines (SetupBasicsPages.swift's `AIColumn.groups`): what each of Settings › AI's groups does, in a line.
+enum AIColumn {
+  static let groups: [(symbol: String, title: String, detail: String)] = [
+    ("bubble.left.and.text.bubble.right", "Dew Agent", "Ask questions or run tasks"),
+    ("text.magnifyingglass", "Reading", "Previews, summaries, rewording"),
+    ("folder", "Organizing", "Names and tidies your pages"),
+  ]
 }
 
 /// A setting row's detail line (`SetupRowDetail`): its size and its room.
@@ -82,20 +92,21 @@ final class TwinSetupSectionLabel: TwinSetupDecor {
   }
 }
 
-/// One choice among a few (`SetupChip`): its icon (16 pt) over its name (12.5 pt semibold), 4 pt apart, on a choice's card
-/// (10 pt corners), the picked one raised with the ring and its check (14 pt, 5 pt in).
+/// One choice among a few (`SetupWideTile`): its icon (22 pt) beside its name (13.5 pt semibold, one line), 10 pt apart and
+/// 14 pt in, on a choice's card (12 pt corners), the picked one raised with the ring and its check (16 pt, 6 pt in, in the
+/// top trailing corner).
 @MainActor
-final class TwinSetupChip: TwinSetupButton {
+final class TwinSetupWideTile: TwinSetupButton {
   var selected: Bool { didSet { if selected != oldValue { apply() } } }
-  private let card = TwinSetupSelectableCard(selected: false, cornerRadius: 10)
+  private let card = TwinSetupSelectableCard(selected: false, cornerRadius: 12)
   private let favicon: TwinSetupFaviconView
   private let label: NSTextField
-  private let radio = TwinSetupRadio(on: true, size: 14)
+  private let radio = TwinSetupRadio(on: true, size: 16)
 
   init(id: String, title: String, icon: SetupPreviewSpec.Icon, selected: Bool, pick: @escaping () -> Void) {
     self.selected = selected
-    favicon = TwinSetupFaviconView(icon, size: 16)
-    label = TwinSetupText.line(title, font: .systemFont(ofSize: SetupChip.fontSize, weight: .semibold))
+    favicon = TwinSetupFaviconView(icon, size: 22)
+    label = TwinSetupText.line(title, font: .systemFont(ofSize: SetupWideTile.fontSize, weight: .semibold))
     super.init(press: .signIn, action: pick)
     addSubview(card)
     addSubview(favicon)
@@ -120,12 +131,11 @@ final class TwinSetupChip: TwinSetupButton {
     super.layout()
     card.frame = bounds
     label.textColor = .labelColor
+    favicon.frame = CGRect(x: 14, y: (bounds.height - 22) / 2, width: 22, height: 22)
     let ls = TwinSetupText.size(label)
-    let top = (bounds.height - (16 + 4 + ls.height)) / 2
-    favicon.frame = CGRect(x: (bounds.width - 16) / 2, y: top, width: 16, height: 16)
-    let w = min(ls.width, bounds.width)
-    TwinSetupText.place(label, x: (bounds.width - w) / 2, y: top + 16 + 4, width: w)
-    radio.frame = CGRect(x: bounds.width - 5 - 14, y: 5, width: 14, height: 14)
+    let x = favicon.frame.maxX + 10
+    TwinSetupText.place(label, x: x, y: (bounds.height - ls.height) / 2, width: min(ls.width, max(0, bounds.width - x)))
+    radio.frame = CGRect(x: bounds.width - 6 - 16, y: 6, width: 16, height: 16)
   }
 }
 
@@ -287,20 +297,71 @@ final class TwinSetupStack: TwinSetupBox {
 
 // MARK: - Search your way
 
-/// Search your way (SetupBasicsPages.swift's `SearchColumn`): Search with (the engines usable at first, as chips, three to
-/// a row) and the AI switch.
+/// Search your way (SetupBasicsPages.swift's `SearchColumn`; 2026-11-19: still cramped): the
+/// search engines Setup offers (`SearchEngine.setupChoices`: Brave Search in Ecosia's place) as wide tiles, two to a
+/// row, 10 apart. No AI switch: AI is its own step.
 @MainActor
 final class TwinSearchColumn: TwinSetupPageColumn {
-  private let searchChips: [(SearchEngine, TwinSetupChip)]
-  private let ai: TwinSetupSettingRow
+  private let tiles: [(SearchEngine, TwinSetupWideTile)]
+
+  /// A tile's test id: the engine's saved value, or its name for Brave Search (saved as its address).
+  static func id(_ engine: SearchEngine) -> String { engine == .brave ? "brave" : engine.rawValue }
 
   init(app: AppState, system: OnboardingSystem) {
     let settings = system.settings
-    searchChips = SearchEngine.allCases.filter(\.usableAsInitialDefault).map { engine in
-      (engine, TwinSetupChip(id: "setup.search.\(engine.rawValue)", title: engine.displayTitle, icon: OnboardingSystem.twinIcon(for: engine),
-                             selected: settings.preferredSearchEngine == engine) { [weak system] in system?.setSearchEngine(engine) })
+    tiles = SearchEngine.setupChoices.map { engine in
+      (engine, TwinSetupWideTile(id: "setup.search.\(TwinSearchColumn.id(engine))", title: engine.displayTitle,
+                                 icon: OnboardingSystem.twinIcon(for: engine), selected: settings.preferredSearchEngine == engine) {
+        [weak system] in system?.setSearchEngine(engine)
+      })
     }
-    ai = TwinSetupSettingRow(id: "setup.basics.ai", title: "AI features", state: TwinSearchColumn.aiState(system)) { [weak system] in
+    let primary = TwinSetupPrimaryButton(title: "Continue") { [weak system] in
+      guard let system else { return }
+      Task { await system.model.next() }
+    }
+    super.init(app: app, system: system, title: "Search your way", subtitle: "", primary: primary)
+    let views = tiles.map(\.1)
+    let stack = TwinSetupStack(parts: views) { _ in
+      let w = SetupWideTile.width, h = SetupWideTile.height, gap = SetupWideTile.spacing
+      let frames = views.enumerated().map { k, tile in
+        (tile as NSView, CGRect(x: CGFloat(k % 2) * (w + gap), y: CGFloat(k / 2) * (h + gap), width: w, height: h))
+      }
+      let rows = (views.count + 1) / 2
+      return (frames, CGFloat(rows) * h + CGFloat(max(0, rows - 1)) * gap)
+    }
+    setContent(stack, animation: nil)
+    start()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func readState() {
+    super.readState()
+    _ = system.settings.preferredSearchEngine
+  }
+
+  override func refresh(animation: Animation?) {
+    super.refresh(animation: animation)
+    let picked = system.settings.preferredSearchEngine
+    for (engine, tile) in tiles { tile.selected = picked == engine }
+  }
+}
+
+// MARK: - AI
+
+/// AI, your call (SetupBasicsPages.swift's `AIColumn`): the one switch Settings › AI has above every feature's, then
+/// "What it does" 20 pt under it and Settings' groups as 44 pt rows 8 apart (a 15 pt medium grey symbol in a 24 pt box,
+/// its name 13.5 pt semibold over its line 11.5 pt grey, 11 apart, 12 pt in, on a choice's card), dimmed to 45 % while
+/// AI is off (ease-in-out 0.2 s at the app's length, a raw `.animation`, so not gated).
+@MainActor
+final class TwinAIColumn: TwinSetupPageColumn {
+  private let ai: TwinSetupSettingRow
+  private let groups = TwinSetupBox()
+  private var shownOn: Bool?
+
+  init(app: AppState, system: OnboardingSystem) {
+    ai = TwinSetupSettingRow(id: "setup.basics.ai", title: "AI features", state: TwinAIColumn.aiState(system)) { [weak system] in
       guard let system else { return }
       system.setAI(!system.aiOn)
     }
@@ -308,24 +369,21 @@ final class TwinSearchColumn: TwinSetupPageColumn {
       guard let system else { return }
       Task { await system.model.next() }
     }
-    super.init(app: app, system: system, title: "Search your way", subtitle: "Where your searches and questions go.", primary: primary)
-    let searchLabel = TwinSetupSectionLabel("Search with")
-    let search = searchChips.map(\.1), ai = self.ai
-    let stack = TwinSetupStack(parts: [searchLabel] + search + [ai]) { width in
-      var out: [(NSView, CGRect)] = []
-      var y: CGFloat = 0
-      let h0 = searchLabel.height(width: width)
-      out.append((searchLabel, CGRect(x: 0, y: y, width: width, height: h0)))
-      y += h0
-      let w = SetupChip.width, h = SetupChip.height, gap = SetupChip.spacing
-      for (k, chip) in search.enumerated() {
-        out.append((chip, CGRect(x: CGFloat(k % 3) * (w + gap), y: y + CGFloat(k / 3) * (h + gap), width: w, height: h)))
-      }
-      let rows = (search.count + 2) / 3
-      y += CGFloat(rows) * h + CGFloat(max(0, rows - 1)) * gap
-      y += 18
-      out.append((ai, CGRect(x: 0, y: y, width: width, height: 48)))
-      return (out, y + 48)
+    super.init(app: app, system: system, title: "AI, your call", subtitle: "", primary: primary)
+    let rows = AIColumn.groups.map { TwinSetupAIGroupRow(symbol: $0.symbol, title: $0.title, detail: $0.detail) }
+    for row in rows { groups.addSubview(row) }
+    let label = TwinSetupSectionLabel("What it does")
+    let ai = self.ai, groups = self.groups
+    let stack = TwinSetupStack(parts: [ai, label, groups]) { width in
+      var out: [(NSView, CGRect)] = [(ai, CGRect(x: 0, y: 0, width: width, height: 48))]
+      var y: CGFloat = 48 + 20
+      let lh = label.height(width: width)
+      out.append((label, CGRect(x: 0, y: y, width: width, height: lh)))
+      y += lh
+      for (k, row) in rows.enumerated() { row.frame = CGRect(x: 0, y: CGFloat(k) * (44 + 8), width: TwinSetupMetrics.columnWidth, height: 44) }
+      let gh = CGFloat(rows.count) * 44 + CGFloat(max(0, rows.count - 1)) * 8
+      out.append((groups, CGRect(x: 0, y: y, width: width, height: gh)))
+      return (out, y + gh)
     }
     setContent(stack, animation: nil)
     start()
@@ -336,22 +394,65 @@ final class TwinSearchColumn: TwinSetupPageColumn {
 
   private static func aiState(_ system: OnboardingSystem) -> TwinSetupSettingRow.State {
     let on = system.aiOn
-    return .init(detail: "Dew Agent, previews, smart names", toggle: on, symbol: "sparkles",
+    return .init(detail: on ? "On · tune each in Settings" : "Off across Dew", toggle: on, symbol: "sparkles",
                  symbolColor: on ? TwinSetupColors.grape : .secondaryLabelColor)
   }
 
   override func readState() {
     super.readState()
-    let settings = system.settings
-    _ = settings.preferredSearchEngine
     _ = system.aiOn
   }
 
   override func refresh(animation: Animation?) {
     super.refresh(animation: animation)
-    let settings = system.settings
-    for (engine, chip) in searchChips { chip.selected = settings.preferredSearchEngine == engine }
     ai.update(Self.aiState(system), animation: animation)
+    let on = system.aiOn
+    guard on != shownOn, let layer = groups.layer else { return }
+    // `.opacity(on ? 1 : 0.45).animation(Motion.scaled(.easeInOut(duration: 0.2)), value: on)`: at once the first time.
+    let animated = shownOn != nil
+    shownOn = on
+    TwinLayerMotion.set(layer, "opacity", to: on ? 1 : 0.45, animation: animated ? Motion.scaled(.easeInOut(duration: 0.2)) : nil, gated: false)
+  }
+}
+
+/// One of the AI step's groups (`AIColumn`'s rows): what a group of Settings › AI does, read as one element.
+@MainActor
+final class TwinSetupAIGroupRow: TwinSetupDecor {
+  private let card = TwinSetupSelectableCard(selected: false, cornerRadius: 12)
+  private let icon: TwinSetupSymbol
+  private let titleLabel: NSTextField
+  private let detailLabel: NSTextField
+
+  init(symbol: String, title: String, detail: String) {
+    icon = TwinSetupSymbol(symbol, pointSize: 15, weight: .medium, color: .secondaryLabelColor, frameWidth: 24)
+    titleLabel = TwinSetupText.line(title, font: .systemFont(ofSize: 13.5, weight: .semibold))
+    detailLabel = TwinSetupText.line(detail, font: .systemFont(ofSize: SetupRowDetail.size), color: .secondaryLabelColor)
+    super.init(frame: .zero)
+    addSubview(card)
+    addSubview(icon)
+    addSubview(titleLabel)
+    addSubview(detailLabel)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.staticText)
+    setAccessibilityLabel("\(title), \(detail)")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func layout() {
+    super.layout()
+    card.frame = bounds
+    icon.color = .secondaryLabelColor
+    icon.frame = CGRect(x: 12, y: (bounds.height - 24) / 2, width: 24, height: 24)
+    titleLabel.textColor = .labelColor
+    detailLabel.textColor = .secondaryLabelColor
+    let x: CGFloat = 12 + 24 + 11
+    let room = max(0, bounds.width - 12 - x)
+    let ts = TwinSetupText.size(titleLabel), ds = TwinSetupText.size(detailLabel)
+    let top = (bounds.height - (ts.height + 1 + ds.height)) / 2
+    TwinSetupText.place(titleLabel, x: x, y: top, width: min(ts.width, room))
+    TwinSetupText.place(detailLabel, x: x, y: top + ts.height + 1, width: min(ds.width, room))
   }
 }
 
@@ -381,7 +482,7 @@ final class TwinBrowsingColumn: TwinSetupPageColumn {
       guard let system else { return }
       Task { await system.model.next() }
     }
-    super.init(app: app, system: system, title: "Browse in peace", subtitle: "Good to go as is. Change them in Settings.", primary: primary)
+    super.init(app: app, system: system, title: "Browse in peace", subtitle: "", primary: primary)
     passwords.action = { [weak self] in
       guard let self else { return }
       self.passwordsMenu.toggle(id: "setup.passwordsMenu", choices: Self.passwordChoices(self.system), under: self.passwords)
@@ -408,6 +509,13 @@ final class TwinBrowsingColumn: TwinSetupPageColumn {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  /// `.onAppear { system.adBlockerStartsOff() }`: the step starts with the blocker off, once a setup
+  /// (so they have the time to see the ad go away when they turn it on).
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil { system.adBlockerStartsOff() }
+  }
+
   private static func adBlockerState(_ system: OnboardingSystem) -> TwinSetupSettingRow.State {
     let on = system.adBlockerOn
     return .init(detail: on ? system.adBlockerExtensionName ?? "Blocks ads and trackers" : "Shows ads", toggle: on,
@@ -430,8 +538,8 @@ final class TwinBrowsingColumn: TwinSetupPageColumn {
       } else {
         detail = "Dew Keychain, synced"
       }
-    case ExtensionDefaults.off: detail = "Not filled in"
-    default: detail = name ?? "An extension"
+    case ExtensionDefaults.off: detail = "Dew autofill off"
+    default: detail = name ?? "Extension"
     }
     let off = current == ExtensionDefaults.off
     return .init(detail: detail, toggle: nil, symbol: off ? "key.slash" : "key", symbolColor: off ? .secondaryLabelColor : TwinSetupColors.accent)
@@ -788,7 +896,7 @@ final class TwinAppIconColumn: TwinSetupPageColumn {
       guard let system else { return }
       Task { await system.model.next() }
     }
-    super.init(app: app, system: system, title: "Pick your icon", subtitle: "How Dew looks in your Dock. Change it any time in Settings.",
+    super.init(app: app, system: system, title: "Pick your icon", subtitle: "",
                primary: primary)
     let views = tiles.map(\.1)
     let stack = TwinSetupStack(parts: views) { _ in
@@ -894,7 +1002,7 @@ final class TwinSetupPersonalTile: TwinSetupButton {
   init(app: AppState, spec: SetupPreviewSpec, magicTint: NSColor, action: @escaping () -> Void) {
     thumbnail = TwinSetupLookThumbnail(app: app, look: .custom, spec: spec, magicTint: magicTint)
     titleLabel = TwinSetupText.line(ColorSchemeSetting.custom.title, font: .systemFont(ofSize: 13.5, weight: .semibold))
-    detailLabel = TwinSetupText.wrapping("Your own colours and light", font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
+    detailLabel = TwinSetupText.wrapping("Custom colors, light or dark", font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
     super.init(press: .signIn, action: action)
     addSubview(card)
     addSubview(thumbnail)
@@ -915,7 +1023,7 @@ final class TwinSetupPersonalTile: TwinSetupButton {
       self.on = on
       card.selected = on
       radio.isHidden = !on
-      detailLabel.stringValue = on ? "Your colours. Click to change them" : "Your own colours and light"
+      detailLabel.stringValue = on ? "Your colors. Click to edit" : "Custom colors, light or dark"
       setAccessibilitySelected(on)
       needsLayout = true
     }

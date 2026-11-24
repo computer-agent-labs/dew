@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 // SwiftUI's side (the `.hintAnchor(...)` modifiers and their NSViewRepresentable) is in HintAnchors+SwiftUI.swift, so the
-// AppKit twin (docs/appkit-twin.md) compiles HintSystem's anchors without SwiftUI.
+// AppKit twin compiles HintSystem's anchors without SwiftUI.
 
 /// Where the controls Tips point at are on screen: an always-on copy of the `E2EViewFrames` idea (that one only exists
 /// under `--e2e`). A control tags itself with `.hintAnchor(...)`; the tag is a background view that takes no clicks and

@@ -71,14 +71,20 @@ extension OnboardingSystem {
         spec.accentDark = SetupPreviewColor(red: dark.r, green: dark.g, blue: dark.b, opacity: dark.a).opacity(0.45)
       }
     }
-    if model.page == .basics {
-      spec.overlay = .lazySearch(twinLazySearchLook)
+    if model.page == .basics || model.page == .ai {
+      // The AI step lights Dew Agent's row (it comes and goes with the switch), Search your way the search's.
+      var look = twinLazySearchLook
+      look.aiLit = model.page == .ai
+      spec.overlay = .lazySearch(look)
     }
     // macOS's prompt, until Dew is the default (then there's nothing to confirm). While the real one is up, not the
     // picture (two prompts at once, the picture's looking like the one to click): the preview waits for it instead.
     if model.page == .defaultBrowser, !dewIsDefault {
       spec.overlay = askingForDefault ? .macOSAsking : .defaultBrowserAlert(current: defaultBrowserName ?? "Safari")
     }
+    // The sidebar as the app will show it: a new account's comes with the workspace row (Classic sidebar off; the
+    // Locked section follows the same switch), one already set the way it was keeps its column.
+    spec.workspaceRow = app?.preferences.lockedSectionEnabled ?? LockedSection.isEnabled
     return spec
   }
 
@@ -250,9 +256,8 @@ final class TwinSetupView: NSView {
       return TwinLookColumn(app: app, system: system)
     case .appIcon: return TwinAppIconColumn(app: app, system: system)
     case .basics: return TwinSearchColumn(app: app, system: system)
+    case .ai: return TwinAIColumn(app: app, system: system)
     case .browsing: return TwinBrowsingColumn(app: app, system: system)
-    // The AI step's column is its own port (pending, with the setup screens' port): nothing drawn yet.
-    case .ai: return NSView()
     case .defaultBrowser: return TwinDefaultBrowserColumn(app: app, system: system)
     case .welcome: return TwinWelcomeColumn(app: app, system: system)
     }
@@ -374,7 +379,7 @@ private final class TwinImportPickColumn: TwinSetupPageColumn {
       if system.selectedBrowser == nil { system.startFresh() } else { Task { await system.showWhatComesOver() } }
     }
     let secondary = TwinSetupSecondaryButton(title: "Start fresh", id: "setup.startFresh") { [weak system] in system?.startFresh() }
-    super.init(app: app, system: system, title: "Bring it all over", subtitle: "Tabs, passwords and history, as you had them.",
+    super.init(app: app, system: system, title: "Bring it all over", subtitle: "",
                primary: primary, secondary: secondary)
     start()
   }
@@ -619,8 +624,7 @@ private final class TwinImportWhatColumn: TwinSetupPageColumn {
 
   override func refresh(animation: Animation?) {
     super.refresh(animation: animation)
-    titleView.update(title: done ? "All moved in" : "What comes over",
-                     subtitle: done ? "Right where you had it." : "Untick anything you’d rather leave in \(sourceName).")
+    titleView.update(title: done ? "All moved in" : "What comes over", subtitle: "")
     let p = primaryState()
     primary.update(title: p.title, progress: p.progress, action: p.action, animation: animation)
     let state = contentState()
@@ -688,7 +692,7 @@ private final class TwinImportWhatColumn: TwinSetupPageColumn {
     // ticked goes into Personal, each other into a Dew profile of its name. Hidden once it's done, and with one profile.
     let profiles = done ? [] : system.importProfiles.map { profile -> ProfileState in
       let on = system.isProfileOn(profile)
-      return ProfileState(id: profile.id, name: profile.name, on: on, destination: on ? system.importDestination(profile) ?? "Its own profile" : nil)
+      return ProfileState(id: profile.id, name: profile.name, on: on, destination: on ? system.importDestination(profile) ?? "New profile" : nil)
     }
     return ContentState(scanning: flow?.scanning == true && rows.allSatisfy { $0.count == nil }, profiles: profiles, rows: states,
                         callout: callout(), hits: stage == .what)
@@ -704,21 +708,21 @@ private final class TwinImportWhatColumn: TwinSetupPageColumn {
       return Callout(icon: "lock.fill", title: "Dew needs access to \(browser.displayName)’s data", detail: "Turn it on in System Settings.",
                      actions: waitActions(flow, settings: .browserData), e2e: "setup.importWaiting")
     } else if flow.access == .waitingForFullDiskAccess {
-      return Callout(icon: "lock.shield.fill", title: "Waiting for Full Disk Access", detail: "Drag Dew into the list that opened, then turn it on",
+      return Callout(icon: "lock.shield.fill", title: "Waiting for Full Disk Access", detail: "Drag Dew into the list that opened, then turn it on.",
                      actions: waitActions(flow, settings: .fullDiskAccess), e2e: "setup.importWaiting")
     } else if done {
       return Callout(icon: "checkmark", title: "\(browser.displayName) stays as it was", detail: "Nothing there was changed or deleted.", done: true)
     } else if let prompt = flow.activePrompt ?? flow.upcomingPrompts.first {
       switch prompt {
       case .keychain:
-        return Callout(icon: "key.fill", title: "Your Mac will ask for your password", detail: "The one you unlock it with. Then click **Allow**",
+        return Callout(icon: "key.fill", title: "Your Mac will ask for your password", detail: "The one you unlock it with. Then click **Allow**.",
                        e2e: "setup.importHeadsUp")
       case .browserData:
         // macOS 27: the folder's open panel (Authorize), Files & Folders only after a closed panel.
         return Callout(icon: "lock.fill", title: "Let Dew read \(browser.displayName)’s data",
-                       detail: "Choose **Authorize** in the window that opens", e2e: "setup.importHeadsUp")
+                       detail: "Click **Authorize** in the window that opens.", e2e: "setup.importHeadsUp")
       case .fullDiskAccess:
-        return Callout(icon: "lock.shield.fill", title: "Let Dew read \(browser.displayName)", detail: "Choose **Authorize** in the window that opens",
+        return Callout(icon: "lock.shield.fill", title: "Let Dew read \(browser.displayName)", detail: "Click **Authorize** in the window that opens.",
                        e2e: "setup.importHeadsUp")
       }
     }
@@ -1111,7 +1115,7 @@ private final class TwinPickAppsColumn: TwinSetupPageColumn {
       Task { await system.model.next() }
     }
     let secondary = TwinSetupSecondaryButton(title: "Not now", id: "setup.skipApps") { [weak system] in system?.skipApps() }
-    super.init(app: app, system: system, title: "Pick your apps", subtitle: "One click away, at the top of your sidebar.", primary: primary,
+    super.init(app: app, system: system, title: "Pick your apps", subtitle: "", primary: primary,
                secondary: secondary)
     setContent(grid, animation: nil)
     start()
@@ -1139,7 +1143,7 @@ private final class TwinPickAppsColumn: TwinSetupPageColumn {
     let picked = system.pickedApps.count
     let left = system.appletPlaces - picked
     let places = system.appletPlaces
-    if picked == 0 { return places == 0 ? "Your applets are full" : "Room for \(places) app\(places == 1 ? "" : "s")" }
+    if picked == 0 { return places == 0 ? "No app slots left" : "Pick up to \(places) app\(places == 1 ? "" : "s")" }
     return left > 0 ? "\(picked) picked · room for \(left) more" : "\(picked) picked · that’s all of them"
   }
 }
@@ -1273,7 +1277,7 @@ private final class TwinLookColumn: TwinSetupPageColumn {
       guard let system else { return }
       Task { await system.model.next() }
     }
-    super.init(app: app, system: system, title: "Pick your look", subtitle: "Change it any time in Settings.", primary: primary)
+    super.init(app: app, system: system, title: "Pick your look", subtitle: "", primary: primary)
     // Magic and System side by side, Personal under them (main's 900f2d86e: Light and Dark are the picker's sun and moon).
     let looks: [(ColorSchemeSetting, String)] = [(.magic, "Tinted by each site"), (.system, "Follows your Mac")]
     tiles = looks.map { look, detail in
@@ -1408,403 +1412,6 @@ private final class TwinSetupLookTile: TwinSetupButton {
   }
 }
 
-// MARK: - The basics
-
-/// The basics (SetupPages.swift's `BasicsColumn`): five 150 × 80 tiles, two to a row 10 apart: Search (a menu of the
-/// engines), Ad blocker and AI (switches), Passwords and Shortcuts (menus). Each says the setting, its
-/// value and what it means; the whole tile opens the menu or flips the switch.
-@MainActor
-private final class TwinBasicsColumn: TwinSetupPageColumn {
-  fileprivate struct TileState: Equatable {
-    var detail: String
-    var toggle: Bool?
-    var value: TwinSetupBasicsValue.State
-  }
-
-  private let tiles: [TwinSetupBasicsTile]
-
-  init(app: AppState, system: OnboardingSystem) {
-    let initial = TwinBasicsColumn.states(system)
-    tiles = [
-      TwinSetupBasicsTile(id: "search", label: "Search", state: initial[0], choices: { [weak system] in system.map { TwinBasicsColumn.searchChoices($0) } ?? [] }),
-      TwinSetupBasicsTile(id: "adBlocker", label: "Ad blocker", state: initial[1], flip: { [weak system] in
-        guard let provider = system?.extensionDefaults else { return }
-        let on = provider.currentAdBlocker != ExtensionDefaults.off
-        provider.setDefaultAdBlocker(on ? ExtensionDefaults.off : ExtensionDefaults.builtIn)
-      }),
-      TwinSetupBasicsTile(id: "ai", label: "AI", state: initial[2], flip: { [weak system] in
-        guard let system else { return }
-        system.setAI(!system.aiOn)
-      }),
-      TwinSetupBasicsTile(id: "passwords", label: "Passwords", state: initial[3], choices: { [weak system] in system.map { TwinBasicsColumn.passwordChoices($0) } ?? [] }),
-      TwinSetupBasicsTile(id: "shortcuts", label: "Shortcuts", state: initial[4], choices: { [weak system] in system.map { TwinBasicsColumn.shortcutChoices($0) } ?? [] }),
-    ]
-    let primary = TwinSetupPrimaryButton(title: "Continue") { [weak system] in
-      guard let system else { return }
-      Task { await system.model.next() }
-    }
-    super.init(app: app, system: system, title: "The basics", subtitle: "Good to go as is. Change them in Settings.", primary: primary)
-    setContent(TwinSetupBasicsGrid(tiles: tiles), animation: nil)
-    start()
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override func readState() {
-    super.readState()
-    _ = Self.states(system)
-    TwinSetupLogo.observe()
-  }
-
-  override func refresh(animation: Animation?) {
-    super.refresh(animation: animation)
-    for (tile, state) in zip(tiles, Self.states(system)) { tile.update(state, animation: animation) }
-  }
-
-  /// The five tiles' details, switches and values, in order: Search, Ad blocker, AI, Passwords, Shortcuts.
-  static func states(_ system: OnboardingSystem) -> [TileState] {
-    let settings = system.settings
-    let provider = system.extensionDefaults
-    // Search.
-    let search = TileState(detail: "From the address bar", value: .init(text: settings.preferredSearchEngine.displayTitle,
-                                                                        icon: OnboardingSystem.twinIcon(for: settings.preferredSearchEngine)))
-    // The ad blocker: on unless it's off; an extension's name when one blocks.
-    let blocker = provider?.currentAdBlocker ?? ExtensionDefaults.builtIn
-    let blocks = blocker != ExtensionDefaults.off
-    let extensionName = blocker == ExtensionDefaults.builtIn || !blocks ? nil : provider?.adBlockerChoices.first { $0.id == blocker }?.title
-    let adBlocker = TileState(detail: blocks ? extensionName ?? "Blocks ads and trackers" : "Shows ads", toggle: blocks,
-                              value: .init(text: blocks ? "On" : "Off", symbol: blocks ? "checkmark.shield.fill" : "shield.slash",
-                                           color: blocks ? .systemGreen : .secondaryLabelColor))
-    let aiOn = system.aiOn
-    let ai = TileState(detail: "Dew Agent, previews, names", toggle: aiOn,
-                       value: .init(text: aiOn ? "On" : "Off", symbol: "sparkles", color: aiOn ? TwinSetupColors.grape : .secondaryLabelColor))
-    // Passwords: Dew's own (with the logo), none, or an extension.
-    let current = provider?.currentPasswordManager ?? ExtensionDefaults.builtIn
-    let choice = provider?.passwordManagerChoices.first { $0.id == current }
-    let passwordsDetail: String
-    switch current {
-    case ExtensionDefaults.builtIn:
-      // "2,145 from Chrome" when the import brought passwords; with a browser's name too long for the line ("ChatGPT
-      // Atlas"), "2,145 imported"; else what the built-in one is.
-      if let imported = system.importedPasswords {
-        let from = "\(imported.count) from \(imported.source)"
-        passwordsDetail = TwinSetupBasicsDetail.fits(from) ? from : "\(imported.count) imported"
-      } else {
-        passwordsDetail = "Built in, synced"
-      }
-    case ExtensionDefaults.off: passwordsDetail = "Not filled in"
-    default: passwordsDetail = "An extension"
-    }
-    let passwordsValue: TwinSetupBasicsValue.State = current == ExtensionDefaults.builtIn
-      ? .init(text: "Dew", logo: true)
-      : .init(text: current == ExtensionDefaults.off ? "None" : choice?.title ?? "Extension", symbol: "key.fill", color: .secondaryLabelColor)
-    let passwords = TileState(detail: passwordsDetail, value: passwordsValue)
-    let shortcuts = TileState(detail: settings.shortcutMappingMode == .modern ? "Single keys, no ⌘" : "Like other browsers",
-                              value: .init(text: settings.shortcutMappingMode.title, symbol: "keyboard", color: .labelColor))
-    return [search, adBlocker, ai, passwords, shortcuts]
-  }
-
-  // The menus: the real choices, the current one ticked.
-
-  static func searchChoices(_ system: OnboardingSystem) -> [TwinSetupMenuChoice] {
-    SearchEngine.allCases.filter(\.usableAsInitialDefault).map { engine in
-      TwinSetupMenuChoice(title: engine.displayTitle, icon: OnboardingSystem.twinIcon(for: engine),
-                          selected: system.settings.preferredSearchEngine == engine) { [weak system] in system?.setSearchEngine(engine) }
-    }
-  }
-
-  static func passwordChoices(_ system: OnboardingSystem) -> [TwinSetupMenuChoice] {
-    guard let provider = system.extensionDefaults else { return [] }
-    let current = provider.currentPasswordManager
-    return provider.passwordManagerChoices.map { choice in
-      TwinSetupMenuChoice(title: choice.title, selected: choice.id == current) { provider.setDefaultPasswordManager(choice.id) }
-    }
-  }
-
-  static func shortcutChoices(_ system: OnboardingSystem) -> [TwinSetupMenuChoice] {
-    [TwinSetupMenuChoice(title: "Modern: single keys, no ⌘", selected: system.settings.shortcutMappingMode == .modern) { [weak system] in
-      system?.setShortcutMode(.modern)
-    },
-     TwinSetupMenuChoice(title: "Traditional: ⌘ keys, as in other browsers", selected: system.settings.shortcutMappingMode == .traditional) {
-       [weak system] in system?.setShortcutMode(.traditional)
-     }]
-  }
-}
-
-/// The basics' tiles, two to a row, 10 apart.
-@MainActor
-private final class TwinSetupBasicsGrid: TwinSetupBox {
-  private let tiles: [TwinSetupBasicsTile]
-
-  init(tiles: [TwinSetupBasicsTile]) {
-    self.tiles = tiles
-    super.init(frame: .zero)
-    for tile in tiles { addSubview(tile) }
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override func height(width: CGFloat) -> CGFloat {
-    let rows = CGFloat((tiles.count + 1) / 2)
-    return rows * 80 + max(0, rows - 1) * 10
-  }
-
-  override func layout() {
-    super.layout()
-    for (k, tile) in tiles.enumerated() {
-      tile.frame = CGRect(x: CGFloat(k % 2) * 160, y: CGFloat(k / 2) * 90, width: 150, height: 80)
-    }
-  }
-}
-
-/// A basic's value (SetupPages.swift's `SetupBasicsValue`): its icon (a favicon, 14 pt for a solid square mark like
-/// Perplexity's so it weighs the same as the airy ones, else 16; a 13 pt semibold symbol in its colour; or the logo) in a
-/// 16 pt box, 6 pt, and its name, the tile's biggest text (16 pt semibold, down to 75 % before it's cut).
-@MainActor
-fileprivate final class TwinSetupBasicsValue: TwinSetupDecor {
-  struct State: Equatable {
-    var text: String
-    var icon: SetupPreviewSpec.Icon?
-    var symbol: String?
-    var color: NSColor = .secondaryLabelColor
-    var logo = false
-  }
-
-  let state: State
-  private let favicon: TwinSetupFaviconView?
-  private let symbolView: TwinSetupSymbol?
-  private let logoLayer: CALayer?
-  private let label: NSTextField
-  /// Follows the icon pick for `logoLayer` (the port rule: its picture is set here, never in `layout()`).
-  private var logoObservation: TwinObservation?
-
-  init(_ state: State) {
-    self.state = state
-    favicon = state.icon.map { TwinSetupFaviconView($0, size: $0 == .asset("perplexity") ? 14 : 16) }
-    symbolView = state.symbol.map { TwinSetupSymbol($0, pointSize: 13, weight: .semibold, color: state.color, frameWidth: 16) }
-    logoLayer = state.logo ? TwinSetupLayers.quiet(TwinStillLayer()) : nil
-    label = TwinSetupText.line(state.text, font: .systemFont(ofSize: 16, weight: .semibold))
-    super.init(frame: .zero)
-    if let favicon { addSubview(favicon) }
-    if let symbolView { addSubview(symbolView) }
-    if let logoLayer {
-      logoLayer.contentsGravity = .resizeAspect
-      logoLayer.contents = TwinSetupLogo.image()
-      layer?.addSublayer(logoLayer)
-      logoObservation = TwinObservation(value: { TwinSetupLogo.shown }, changed: { [weak logoLayer] _ in logoLayer?.contents = TwinSetupLogo.image() })
-    }
-    addSubview(label)
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  private var parts: Int { [favicon != nil, symbolView != nil, logoLayer != nil].filter { $0 }.count }
-
-  override var intrinsicContentSize: NSSize {
-    NSSize(width: CGFloat(parts) * (16 + 6) + TwinSetupText.size(label).width, height: max(16, TwinSetupText.size(label).height))
-  }
-
-  override func layout() {
-    super.layout()
-    var x: CGFloat = 0
-    let midY = bounds.height / 2
-    if let favicon {
-      favicon.frame = CGRect(x: x, y: midY - 8, width: 16, height: 16)
-      x += 16 + 6
-    }
-    if let symbolView {
-      let s = symbolView.intrinsicContentSize
-      symbolView.frame = CGRect(x: x, y: midY - s.height / 2, width: 16, height: s.height)
-      x += 16 + 6
-    }
-    if let logoLayer {
-      logoLayer.frame = CGRect(x: x, y: midY - 8, width: 16, height: 16)
-      x += 16 + 6
-    }
-    let room = max(0, bounds.width - x)
-    label.font = TwinSetupText.fitting([state.text], font: .systemFont(ofSize: 16, weight: .semibold), width: room, minimumScale: 0.75)
-    label.textColor = .labelColor
-    let s = TwinSetupText.size(label)
-    TwinSetupText.place(label, x: x, y: midY - s.height / 2, width: min(s.width, room))
-  }
-}
-
-/// A basic's last line fits (SetupPages.swift's `SetupBasicsDetail`): 11.5 pt in the tile's 130 pt, so no tile's line
-/// shrinks or is cut off.
-enum TwinSetupBasicsDetail {
-  static let size: CGFloat = 11.5
-  static let width: CGFloat = 130
-
-  static func fits(_ text: String) -> Bool {
-    (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size)]).width <= width
-  }
-}
-
-/// One of the basics (SetupPages.swift's `SetupBasicsTile`), three levels of type: the setting (12 pt medium grey), 4 pt,
-/// its value with a switch or the menu's chevrons on the right (a 24 pt row the menu hangs from), 4 pt, what it means
-/// (11.5 pt grey, one line); 10 pt in across, 9 down, on a choice's card. The whole tile opens the menu or flips the
-/// switch.
-@MainActor
-private final class TwinSetupBasicsTile: TwinSetupButton {
-  let id: String
-  private let label: String
-  private let choices: (() -> [TwinSetupMenuChoice])?
-  private let flip: (() -> Void)?
-  private let card = TwinSetupSelectableCard(selected: false, cornerRadius: 12)
-  private let labelField: NSTextField
-  private let detailLabel: NSTextField
-  private let anchor = TwinSetupMenuAnchor()
-  private var valueView: TwinSetupBasicsValue
-  private let toggleSwitch: TwinSetupSwitch?
-  private let chevron: TwinSetupSymbol?
-
-  init(id: String, label: String, state: TwinBasicsColumn.TileState, choices: (() -> [TwinSetupMenuChoice])? = nil, flip: (() -> Void)? = nil) {
-    self.id = id
-    self.label = label
-    self.choices = choices
-    self.flip = flip
-    labelField = TwinSetupText.line(label, font: .systemFont(ofSize: 12, weight: .medium), color: .secondaryLabelColor)
-    detailLabel = TwinSetupText.line(state.detail, font: .systemFont(ofSize: 11.5), color: .secondaryLabelColor)
-    valueView = TwinSetupBasicsValue(state.value)
-    if let on = state.toggle {
-      toggleSwitch = TwinSetupSwitch(on: on)
-      chevron = nil
-    } else {
-      toggleSwitch = nil
-      chevron = TwinSetupSymbol("chevron.up.chevron.down", pointSize: 10, weight: .bold, color: .secondaryLabelColor)
-    }
-    super.init(press: .signIn, action: {})
-    action = { [weak self] in
-      guard let self else { return }
-      if let flip = self.flip { flip() } else if let choices = self.choices { TwinSetupMenu.show(choices(), under: self.anchor) }
-    }
-    // A tile whose press opens its menu: with Dew in the background `dew ui click` lists the choices instead.
-    if flip == nil, let choices { opensMenu { TwinSetupMenu.items(choices()) } }
-    addSubview(card)
-    addSubview(labelField)
-    addSubview(anchor)
-    anchor.addSubview(valueView)
-    if let toggleSwitch { anchor.addSubview(toggleSwitch) }
-    if let chevron { anchor.addSubview(chevron) }
-    addSubview(detailLabel)
-    applyAccessibility(state)
-    E2EViewFramesTwin.tag(self, "setup.basics.\(id)")
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  private func applyAccessibility(_ state: TwinBasicsColumn.TileState) {
-    setAccessibilityLabel("\(label), \(state.value.text), \(state.detail)")
-  }
-
-  func update(_ state: TwinBasicsColumn.TileState, animation: Animation?) {
-    if state.value != valueView.state {
-      valueView.removeFromSuperview()
-      valueView = TwinSetupBasicsValue(state.value)
-      anchor.addSubview(valueView)
-      needsLayout = true
-    }
-    if detailLabel.stringValue != state.detail {
-      detailLabel.stringValue = state.detail
-      needsLayout = true
-    }
-    if let on = state.toggle { toggleSwitch?.update(on: on, animation: animation) }
-    applyAccessibility(state)
-  }
-
-  override func layout() {
-    super.layout()
-    card.frame = bounds
-    labelField.textColor = .secondaryLabelColor
-    detailLabel.textColor = .secondaryLabelColor
-    let w = bounds.width - 20
-    let ls = TwinSetupText.size(labelField)
-    TwinSetupText.place(labelField, x: 10, y: 9, width: min(ls.width, w))
-    anchor.frame = CGRect(x: 10, y: 9 + ls.height + 4, width: w, height: 24)
-    var trailing: CGFloat = 0
-    if let toggleSwitch {
-      toggleSwitch.frame = CGRect(x: w - 30, y: (24 - 18) / 2, width: 30, height: 18)
-      trailing = 30
-    } else if let chevron {
-      let s = chevron.intrinsicContentSize
-      chevron.frame = CGRect(x: w - s.width, y: (24 - s.height) / 2, width: s.width, height: s.height)
-      trailing = s.width
-    }
-    let vs = valueView.intrinsicContentSize
-    let vw = min(vs.width, max(0, w - trailing - 6))
-    valueView.frame = CGRect(x: 0, y: (24 - vs.height) / 2, width: vw, height: vs.height)
-    let ds = TwinSetupText.size(detailLabel)
-    TwinSetupText.place(detailLabel, x: 10, y: anchor.frame.maxY + 4, width: min(ds.width, w))
-  }
-}
-
-/// A choice in a basic's menu (SetupPages.swift's `SetupMenuChoice`).
-struct TwinSetupMenuChoice {
-  let title: String
-  var icon: SetupPreviewSpec.Icon?
-  let selected: Bool
-  let pick: () -> Void
-}
-
-/// The view a basic's menu hangs from (SetupPages.swift's `SetupMenuAnchor`: the tile's 24 pt value row).
-@MainActor
-final class TwinSetupMenuAnchor: TwinSetupDecor {}
-
-/// A basic's menu, under its row (SetupPages.swift's `SetupMenu`: an AppKit menu, the system's look, keys and
-/// checkmarks; the icons at 16 pt).
-@MainActor
-enum TwinSetupMenu {
-  static func show(_ choices: [TwinSetupMenuChoice], under view: NSView?) {
-    guard let view, !choices.isEmpty else { return }
-    let menu = NSMenu()
-    let target = Target(choices: choices)
-    for (index, choice) in choices.enumerated() {
-      let item = NSMenuItem(title: choice.title, action: #selector(Target.pick(_:)), keyEquivalent: "")
-      item.target = target
-      item.tag = index
-      item.state = choice.selected ? .on : .off
-      item.image = choice.icon.flatMap(image(for:))
-      menu.addItem(item)
-    }
-    // Just under the row: below its bottom edge (flipped here).
-    withExtendedLifetime(target) {
-      _ = menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY + 4 : -4), in: view)
-    }
-  }
-
-  /// The choices as `dew ui` lists and picks them (`NSView.opensMenu(_:)`): what the menu shows.
-  static func items(_ choices: [TwinSetupMenuChoice]) -> [DewMenuItem] {
-    choices.map { choice in
-      .button(choice.title, image: choice.icon.flatMap(image(for:)), checked: choice.selected) { choice.pick() }
-    }
-  }
-
-  private static func image(for icon: SetupPreviewSpec.Icon) -> NSImage? {
-    let image: NSImage?
-    switch icon {
-    case .asset(let name): image = NSImage(named: "signin-fav-\(name)")
-    case .dew: image = NSApp.applicationIconImage
-    case let .site(page, favicon):
-      // A site's icon not fetched yet (Ecosia's, the first time the menu opens): a magnifier, so the row lines up.
-      image = FaviconLoader.shared.rowImage(engineImage: nil, faviconURL: favicon, pageURL: page, isPrivate: false)
-        ?? NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
-    }
-    guard let copy = image?.copy() as? NSImage else { return nil }
-    copy.size = NSSize(width: 16, height: 16)
-    return copy
-  }
-
-  @MainActor final class Target: NSObject {
-    let choices: [TwinSetupMenuChoice]
-    init(choices: [TwinSetupMenuChoice]) { self.choices = choices }
-    @objc func pick(_ sender: NSMenuItem) { choices[sender.tag].pick() }
-  }
-}
-
 // MARK: - Default browser
 
 /// Make it the default (SetupPages.swift's `DefaultBrowserColumn`): today's browser (its icon at 80 pt, its name) → Dew,
@@ -1825,7 +1432,7 @@ private final class TwinDefaultBrowserColumn: TwinSetupPageColumn {
       guard let system else { return }
       Task { await system.model.next() }
     }
-    super.init(app: app, system: system, title: "Make it the default", subtitle: "Links from Mail and Slack open in Dew.", primary: primary)
+    super.init(app: app, system: system, title: "Make it the default", subtitle: "Links from Mail, Slack, and other apps will open in Dew.", primary: primary)
     start()
   }
 
@@ -1844,7 +1451,7 @@ private final class TwinDefaultBrowserColumn: TwinSetupPageColumn {
   override func refresh(animation: Animation?) {
     super.refresh(animation: animation)
     let already = system.dewIsDefault
-    titleView.update(title: "Make it the default", subtitle: already ? "Dew opens your links already." : "Links from Mail and Slack open in Dew.")
+    titleView.update(title: "Make it the default", subtitle: already ? "Dew is already your default." : "Links from Mail, Slack, and other apps will open in Dew.")
     primary.update(title: already ? "Continue" : system.askingForDefault ? "Waiting for your Mac…" : "Make Dew my default", progress: nil,
                    animation: animation)
     setSecondary(already ? nil : notNow)
@@ -1881,9 +1488,9 @@ private final class TwinSetupDefaultBrowserContent: TwinSetupBox, TwinSetupFlexi
     check = already ? TwinSetupLayers.quiet(TwinStillLayer()) : nil
     if declined && !already {
       callout = TwinSetupPromptCallout(icon: "exclamationmark", title: "Dew isn’t your default yet",
-                                       detail: "Try again, or pick it later in System Settings › Desktop & Dock")
+                                       detail: "Try again, or pick it later in System Settings › Desktop & Dock.")
     } else if !already {
-      callout = TwinSetupPromptCallout(icon: "cursorarrow", title: "Your Mac will ask you to confirm", detail: "Then click **Use “Dew”**")
+      callout = TwinSetupPromptCallout(icon: "cursorarrow", title: "Your Mac will ask you to confirm", detail: "Then click **Use “Dew”**.")
     } else {
       callout = nil
     }
@@ -1964,16 +1571,16 @@ private final class TwinSetupDefaultBrowserContent: TwinSetupBox, TwinSetupFlexi
 
 /// The finale (SetupPages.swift's `WelcomeColumn`), bookending the sign-in: its logo where the steps were (37 pt down),
 /// then between two equal spaces "you’re in, <first name>" (the brand font 50 bold at its own line height, down to 60 %,
-/// the sign-in's three strokes after it) 40 pt down and "Welcome home. Here’s your member card." 14 pt under it; then,
-/// unless Dew is in the Dock already, "Keep Dew in the Dock" (an 18 pt tick, 13 pt) 20 pt above what follows; then, when
-/// the import brought enough pages and AI is on (`offersSetup`), "Set Up with Dew" (the tick, on at first) 20 pt above
-/// Let's go.
+/// the sign-in's three strokes after it) 40 pt down and "Welcome home." 14 pt under it; then, unless Dew is in the Dock
+/// already, "Keep Dew in the Dock" (an 18 pt tick, 13 pt) 20 pt above what follows; then, when an import brought pages
+/// (any) or bookmarks a setup reads (`offersSetup`, AI on or off), "Set Up with Dew" (the tick, on at
+/// first) 20 pt above Let's go.
 @MainActor
 private final class TwinWelcomeColumn: TwinSetupBox, TwinSetupLeavable {
   private let system: OnboardingSystem
   private let logo = TwinSignInLogo()
   private let titleView: TwinSetupWelcomeTitle
-  private let subtitle = TwinSetupText.wrapping("Welcome home. Here’s your member card.", font: .systemFont(ofSize: 13.5), color: .secondaryLabelColor)
+  private let subtitle = TwinSetupText.wrapping("Welcome home.", font: .systemFont(ofSize: 13.5), color: .secondaryLabelColor)
   private let keepInDock: TwinSetupKeepInDock
   private let setUpWithDew: TwinSetupDewAgentTick
   private let primary: TwinSetupPrimaryButton
@@ -2007,7 +1614,7 @@ private final class TwinWelcomeColumn: TwinSetupBox, TwinSetupLeavable {
       _ = self.system.keepInDock
       _ = self.system.offersSetup
       _ = self.system.setUpWithDew
-      _ = self.system.importSummary?.tabs
+      _ = self.system.setupCounts
       TwinSetupLogo.observe()
     }, changed: { [weak self] _ in self?.refresh() })
   }
@@ -2027,7 +1634,7 @@ private final class TwinWelcomeColumn: TwinSetupBox, TwinSetupLeavable {
     keepInDock.isHidden = !system.offersKeepInDock
     keepInDock.on = system.keepInDock
     setUpWithDew.isHidden = !system.offersSetup
-    setUpWithDew.update(on: system.setUpWithDew, pages: system.importSummary?.tabs ?? 0)
+    setUpWithDew.update(on: system.setUpWithDew, sorts: system.setupCounts.text)
     logo.needsLayout = true
     needsLayout = true
   }
@@ -2148,14 +1755,15 @@ private final class TwinSetupWelcomeTitle: TwinSetupDecor {
 }
 
 /// "Set Up with Dew" (`WelcomeColumn`, `offersSetup`): the 18 pt tick at the top, 9 pt, then the command's name (13 pt)
-/// and 2 pt under it "Sorts your N pages. You check it first." (12 pt grey, wrapping). Today's is a `.dewPlain` button (the
+/// and 2 pt under it "Sorts <what>. You check it first." (12 pt grey, wrapping; what it sorts, live: `setupCounts.text`,
+/// "your 19 pages and 1,300 bookmarks"). Today's is a `.dewPlain` button (the
 /// pointing hand); VoiceOver hears On or Off.
 @MainActor
 private final class TwinSetupDewAgentTick: TwinSetupButton {
   private let checkbox: TwinSetupCheckbox
   private let title = TwinSetupText.line("Set Up with Dew", font: .systemFont(ofSize: 13))
   private let detail = TwinSetupText.wrapping("", font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
-  private var pages = -1
+  private var sorts: String?
 
   init(on: Bool, action: @escaping () -> Void) {
     checkbox = TwinSetupCheckbox(on: on, size: 18)
@@ -2170,12 +1778,12 @@ private final class TwinSetupDewAgentTick: TwinSetupButton {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  func update(on: Bool, pages: Int) {
+  func update(on: Bool, sorts: String) {
     checkbox.on = on
     setAccessibilityValue(on ? "On" : "Off")
-    guard pages != self.pages else { return }
-    self.pages = pages
-    detail.stringValue = "Sorts your \(pages) pages. You check it first."
+    guard sorts != self.sorts else { return }
+    self.sorts = sorts
+    detail.stringValue = "Sorts \(sorts). You check it first."
     // SwiftUI joins the label's words: the name, then the line under it.
     setAccessibilityLabel("Set Up with Dew, " + detail.stringValue)
     needsLayout = true
