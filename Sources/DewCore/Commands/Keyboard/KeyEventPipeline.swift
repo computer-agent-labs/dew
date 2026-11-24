@@ -694,6 +694,7 @@ public final class KeyEventPipeline {
     guard !event.isARepeat else { return .consume }
     QuitMarks.mark("quit.keyDown")
     // Quit protection off quits at once, unless downloads are running: the card says they'll stop (as Log out's does).
+    // Dew Agent working doesn't hold it: its chats come back with Continue.
     if env.modals.modal == .quitting || (env.settings.settings.blockAccidentalQuitProtection && context.activeDownloadCount == 0) {
       quit()
       return consumed(event)

@@ -1421,6 +1421,8 @@ final class UISuites: E2ESuiteProvider {
                                  "incognitoURLs": urls.map(\.absoluteString).joined(separator: " ")])
         ctx.log("incognito workspace at \(app.library.workspaces.firstIndex(of: ws) ?? -1) in the rail, \(tabs.count) pages")
       }
+      // Dew Agent's: a run going when Dew quits, a report on a side page (Private/).
+      s.addTests(at: "beforeTree")
       s.test("shell: build and record the tree, then quit through applicationWillTerminate", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
         let (d, w) = try await ctx.shell()
         _ = try await ctx.workspace(d, "Persist B", tree: [("b1", []), ("b2", ["b2a"])], keep: true)
@@ -1566,6 +1568,8 @@ final class UISuites: E2ESuiteProvider {
         ctx.expect(!summary.appCrashed, "the app itself didn't crash")
         ctx.expectEqual(CrashReports.lastRun(in: app.defaults)?.pid, ProcessInfo.processInfo.processIdentifier, "this launch is on record now")
       }
+      // After the tree's checks: Dew Agent's run cut off by the quit (Private/).
+      s.addTests(at: "afterTree")
       // Last: it closes the restored second window.
       addWindowsPersistVerifyTest(s)
     }

@@ -509,7 +509,8 @@ struct CommandModalContent: View {
                       buttons: content.buttons, style: large ? .wide : .skinny)
 
     case .quitting:
-      ModalDialogView(title: "Quitting Dew?", icon: .symbol("👋"), text: AlertCatalogue.quitting(activeDownloads: env.context.activeDownloadCount),
+      ModalDialogView(title: "Quitting Dew?", icon: .symbol("👋"), text: AlertCatalogue.quitting(activeDownloads: env.context.activeDownloadCount,
+                                                                                    dewAgentChats: env.context.dewAgentRunningChatCount),
                       keyboardShortcuts: ["command", "Q"])
 
     case .setSearchEngine(let engine):
