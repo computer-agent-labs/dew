@@ -3,7 +3,7 @@ import DewCore
 
 /// The shell's own modal layer (Shell/ShellChrome.swift's `ModalLayer`, in AppKit): over the shell while
 /// `app.modals.current` is set, taking clicks only then. A Peek: a clear backdrop (a click there closes it) and the page
-/// cards blurred and dimmed behind it (`peekBlurred`), then the Peek's card. Anything else: grey at 30 % in luminosity
+/// cards blurred and dimmed behind it (`peekBlurred`: the main card; the side card's blur is its host's, so it slides with it), then the Peek's card. Anything else: grey at 30 % in luminosity
 /// (with a hole for a shown sidebar when a page asks a question), a click there answers no / closes / asks to close a
 /// pop-up (`backdropTapped`), then the modal's card.
 ///

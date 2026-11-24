@@ -131,6 +131,27 @@ final class SideCardHostView: NSView {
     if phase == .hidden { set(away, animation: nil) }
   }
 
+  /// Behind a Peek, its blur and dim over the card (`SideCardHostContent`'s `PeekBlurView`, main 1a01b4edd): here, so it
+  /// slides with the card (in the root's modal layer it stayed where the card rests while the card slid in and out). As the
+  /// modal layer's (`TwinPeekBlur`), it comes and goes with the Peek and shrinks onto the cut-back card as it opens.
+  private var peekBlur: TwinPeekBlur?
+
+  /// The Peek's blur over the card where it rests (`card`, shrunk by `ShellGeometry.peekShrunk`), or none. From the
+  /// root's layout pass.
+  func showPeekBlur(_ card: CGRect?, cornerRadius: CGFloat) {
+    guard let card else {
+      peekBlur?.removeFromSuperview()
+      peekBlur = nil
+      return
+    }
+    if peekBlur == nil {
+      let blur = TwinPeekBlur(cornerRadius: cornerRadius)
+      addSubview(blur, positioned: .below, relativeTo: probe)
+      peekBlur = blur
+    }
+    peekBlur?.place(ShellGeometry.peekShrunk(card))
+  }
+
   /// The card's shadow where it rests, cut out by the main card beside it (it never falls on it); `animation` moves it
   /// with the card (a Peek's spring, a divider drag).
   func showShadow(_ side: TwinCardShadow.Card?, main: TwinCardShadow.Card, animation: Animation?) {

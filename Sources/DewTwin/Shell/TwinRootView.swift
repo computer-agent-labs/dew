@@ -670,6 +670,9 @@ final class TwinRootView: NSView {
     }
     // In and out by the slide: the main card's right edge moves by this much in this change, the card with it.
     sideHost.update(shown: shown, motion: motion, mainMove: geo.mainCard.maxX - (previousMainCard ?? geo.mainCard).maxX)
+    // Behind a Peek, the side card's blur is its host's, so it slides with it (main 1a01b4edd: the modal layer's
+    // `peekBlurred` keeps the main card, and hover mode's drop target); not while it's past the edge (hidden, parked).
+    sideHost.showPeekBlur(peek && sideHost.phase != .hidden ? open?.sideCard : nil, cornerRadius: geo.cornerRadius)
     // SidePaneCard's hover mode: the drop target over the side card's place, fading in and out.
     step("splitDropTarget") { splitDropTarget.show(state.showHover ? geo.sideCard : nil, cornerRadius: geo.cornerRadius) }
     // SplitHandleView: always laid out (off the window's edge while the panel is shut), between the cards and the bars.
