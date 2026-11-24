@@ -298,8 +298,9 @@ extension TabListController {
     case .folder(let folder): return RowContent(app: app, kind: .folder(folder, card: row.card))
     case .divider(let divider, let folder): return RowContent(app: app, kind: .divider(divider, folder, card: row.card))
     case .folderDropArea(let folder): return RowContent(app: app, kind: .folderDropArea(folder, card: row.card ?? .init(top: true, bottom: true)))
-    // The Agents workspace's hub rows (main bc51b0f88, `NewChatRowView`, `AgentHubHeaderRow`): its own port, pending.
-    default: return RowContent(app: app, kind: .notBuilt("the Agents hub's rows"))
+    // The Agents workspace's hub rows (main d232ae139, `NewChatRowView`, `AgentHubHeaderRow`): its own port, pending.
+    case .newChat: return RowContent(app: app, kind: .notBuilt("the Agents hub's New chat row"))
+    case .hubHeader: return RowContent(app: app, kind: .notBuilt("the Agents hub's section header"))
     }
   }
 }
