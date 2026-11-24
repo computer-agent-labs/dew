@@ -525,18 +525,25 @@ final class TwinSignInWelcomeButton: NSView {
   }
 }
 
-/// The card's glass in the intro (SignInCard.swift's `SignInIntroGlass`; at rest `SignInGlass`, the panel glass filled with
-/// the static background): it comes in over the ripple's sheet (dark: its frost ahead of its tint, the tint passing
-/// through a smoky violet to the ink, so the desktop is frosted out before it darkens; or, with `glassRadial`, condensing
-/// from the words outward in a soft-edged disc), a band of light crosses it (20°, added), and the sunrise's glow lingers
-/// low in it as the sheet leaves; all under the type. Use it as the card's glass (`cornerRadius` the window's); each
-/// frame sets only opacities, gradients and a mask.
+/// The card's glass in the intro (SignInCard.swift's `SignInIntroGlass`; at rest `SignInGlass`, the panel glass filled
+/// with the static background): it comes in over the ripple's sheet (dark: its frost ahead of its tint, the tint
+/// passing through a smoky violet to the ink, so the desktop is frosted out before it darkens; or, with `glassRadial`,
+/// condensing from the words outward in a soft-edged disc), a band of light crosses it (20°, added), and the sunrise's
+/// glow lingers low in it as the sheet leaves; all under the type. Use it as the card's glass (`cornerRadius` the
+/// window's); each frame sets only opacities, gradients and a mask. At rest the setup card's neutral frost lies over it
+/// (`SetupNeutralFrost`, the pick): the intro is left as it is, and after it the frost fades in (ease-in-out 0.6 s, a
+/// raw `withAnimation`, so not gated) rather than switching under the intro's last frame; a card that never played the
+/// intro has it at once.
 ///
 /// Not built yet: the radial condensing (`glassRadial`, off in the chosen timing) masks the glass view with a gradient,
 /// which Apple's glass may not honour (`TwinStub` when it's used).
 @MainActor
 final class TwinSignInIntroGlass: NSView {
   private let app: AppState
+  /// The neutral frost over the glass at rest, and whether the intro played in this card (the frost then fades in once).
+  private let neutral = TwinSetupNeutralFrost()
+  private var introPlayed = false
+  private var frostIn = false
   /// `SignInGlass`: the glass at rest, and in the intro's plain fade.
   private let rest: TwinPanelGlass
   /// Dark's frost (`shape.fill(.clear).liquidGlass(in: shape)`), from macOS 26.
@@ -566,6 +573,8 @@ final class TwinSignInIntroGlass: NSView {
     wantsLayer = true
     rest.fillColor = .staticBackground
     addSubview(rest)
+    neutral.isHidden = true
+    addSubview(neutral)
     if #available(macOS 26, *) {
       let glass = TwinGlassView()
       glass.overDesktop = true   // the card is the window, right on the desktop (SignInCard)
@@ -635,6 +644,8 @@ final class TwinSignInIntroGlass: NSView {
     let appearance = effectiveAppearance
     rest.frame = bounds
     rest.cornerRadius = cornerRadius
+    neutral.frame = bounds
+    neutral.cornerRadius = cornerRadius
     if #available(macOS 26, *), let glass = frost as? TwinGlassView {
       glass.frame = bounds
       glass.cornerRadius = cornerRadius
@@ -657,6 +668,20 @@ final class TwinSignInIntroGlass: NSView {
     update()
   }
 
+  /// At rest: the neutral frost over the glass, fading in once after the intro played here (`.opacity(introPlayed &&
+  /// !frostIn ? 0 : 1)` with its `onAppear` `withAnimation(.easeInOut(duration: 0.6))`), else at once.
+  private func showNeutralFrost() {
+    guard SetupGlassLook.neutral, let layer = neutral.layer else { return }
+    neutral.isHidden = false
+    if introPlayed, !frostIn {
+      frostIn = true
+      layer.opacity = 0
+      TwinLayerMotion.set(layer, "opacity", to: 1, animation: .easeInOut(duration: 0.6), gated: false)
+    } else if !introPlayed {
+      layer.opacity = 1   // after the fade the model is already 1, and its motion runs on
+    }
+  }
+
   /// The glass at this moment of the intro (every frame: opacities, gradients, a mask; no layout).
   private func update() {
     let dark = ColorMath.isDark(effectiveAppearance)
@@ -671,8 +696,12 @@ final class TwinSignInIntroGlass: NSView {
       if rest.layer?.mask != nil { rest.layer?.mask = nil }
       frost?.isHidden = true
       for layer in [tint, darkRim, lightRim, clip] as [CALayer] { layer.isHidden = true }
+      showNeutralFrost()
       return
     }
+    introPlayed = true
+    neutral.isHidden = true
+    neutral.layer?.opacity = 0
     let timing = IntroTiming.current
     let frame = reveal.frame
     let size = bounds.size
