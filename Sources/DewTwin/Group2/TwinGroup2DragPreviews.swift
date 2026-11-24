@@ -4,7 +4,8 @@ import DewCore
 /// The previews a dragged workspace tile and a dragged applet hang from the cursor with (Sidebar/DragController+SwiftUI.swift's
 /// `.workspace` and `.applet` cases, Rows/WorkspaceViews.swift's `WorkspaceDragPreviewView` and AppletsSectionView.swift's
 /// `AppletDragPreviewView`, in AppKit), for the drag panel (`DragPreviewPanel.show`): each is the panel's whole size with its
-/// tile centred in it, as the panel's hosting view centred today's.
+/// tile where today's panel puts its content (`.frame(width:height:alignment: .top)`): the workspace tile at the top, centred
+/// across; the applet's, its panel's own size, filling it.
 @MainActor
 enum TwinGroup2DragPreviews {
   struct Preview {
@@ -80,7 +81,9 @@ final class TwinWorkspaceDragPreview: NSView {
     self.app = app
     self.workspace = workspace
     let side = Metrics.workspaceTileSize
-    tile = CGRect(x: (panel.width - side) / 2, y: (panel.height - side) / 2, width: side, height: side)
+    // At the panel's top, centred across (`content.frame(width:height:alignment: .top)` in today's panel): centred both
+    // ways it hung 68.5 pt lower under the pointer than today's.
+    tile = CGRect(x: (panel.width - side) / 2, y: 0, width: side, height: side)
     super.init(frame: CGRect(origin: .zero, size: panel))
     wantsLayer = true
     for l in [fill, icon, cornerHalo, cornerGlow, corner] as [CALayer] {
