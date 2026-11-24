@@ -23,6 +23,9 @@ struct RowContent {
     case sideLockLine
     /// "Drop here to lock"; `taken`: only its room past a page's row, drawn empty (the page's row took its place).
     case lockDropArea(taken: Bool)
+    /// The Agents hub's New chat and a section's label (the private side's: `SidebarExtras.hubRow`).
+    case newChat
+    case hubHeader(AgentHubSection, count: Int)
     case notBuilt(String)
   }
 
@@ -126,11 +129,16 @@ struct RowContent {
       // Taken: the room left by the page's row, which took its place (`if !taken { LockDropAreaCell() }`).
       if taken { return current.flatMap { type(of: $0) == NSView.self ? $0 : nil } ?? NSView() }
       return (current as? TwinLockDropArea) ?? TwinLockDropArea(app: app)
+    case .newChat, .hubHeader:
+      // The Agents hub's rows are the private side's (`SidebarExtras.hubRow`); without it, an empty row.
+      return AppExtras.sidebar?.hubRow(kind, reusing: current, app: app)
+        ?? current.flatMap { type(of: $0) == NSView.self ? $0 : nil } ?? NSView()
     case .notBuilt(let what):
       TwinStub.notBuilt(what)
       return current.flatMap { $0 is TwinTabRow || $0 is TwinCardedTabRow || $0 is TwinFolderRow || $0 is TwinSectionLabel || $0 is TwinCreatePageRow
         || $0 is TwinDividerRow || $0 is TwinCardedFolderRow || $0 is TwinEmptyDropArea || $0 is TwinFolderDropArea
-        || $0 is TwinActionsListRow || $0 is TwinSideLockLine || $0 is TwinLockDropArea ? nil : $0 } ?? NSView()
+        || $0 is TwinActionsListRow || $0 is TwinSideLockLine || $0 is TwinLockDropArea
+        || AppExtras.sidebar?.isHubRow($0) == true ? nil : $0 } ?? NSView()
     }
   }
 }
@@ -298,8 +306,8 @@ extension TabListController {
     case .folder(let folder): return RowContent(app: app, kind: .folder(folder, card: row.card))
     case .divider(let divider, let folder): return RowContent(app: app, kind: .divider(divider, folder, card: row.card))
     case .folderDropArea(let folder): return RowContent(app: app, kind: .folderDropArea(folder, card: row.card ?? .init(top: true, bottom: true)))
-    // The Agents workspace's hub rows (main bc51b0f88, `NewChatRowView`, `AgentHubHeaderRow`): its own port, pending.
-    default: return RowContent(app: app, kind: .notBuilt("the Agents hub's rows"))
+    case .newChat: return RowContent(app: app, kind: .newChat)
+    case let .hubHeader(section, count): return RowContent(app: app, kind: .hubHeader(section, count: count))
     }
   }
 }

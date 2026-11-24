@@ -58,9 +58,14 @@ final class TwinSidebarBottomWorkspaceButton: NSView {
   /// No exit comes when the sidebar slides away from under a still pointer.
   func resetHover() { tile.bottomBarHovered = false }
 
-  /// Its name (unread when it has something new), and whether it's the current workspace.
+  /// Its name and what its tile's mark says (`SidebarBottomWorkspaceButton.accessibilityLabel`): Agents' ✋ (an agent
+  /// waits on the person) or its working state, else unread; and whether it's the current workspace.
   func refreshAccessibility() {
-    setAccessibilityLabel(workspace.showBadge ? "\(workspace.displayTitle), unread" : workspace.displayTitle)
+    var parts = [workspace.displayTitle]
+    if workspace.agentsNeedYou { parts.append("an agent needs you") }
+    if workspace.isAgents, !workspace.isGrayedOut { parts.append("working") }
+    if workspace.showBadge, !workspace.agentsNeedYou { parts.append("unread") }
+    setAccessibilityLabel(parts.joined(separator: ", "))
     let selected = workspace === app.currentWorkspace
     if isAccessibilitySelected() != selected { setAccessibilitySelected(selected) }
   }

@@ -129,6 +129,8 @@ final class TwinWorkspaceTitle: NSView {
     /// Its image once loaded (`TwinWorkspaceIcon.loadedImage`): drawn again then, and handed to the drawing.
     var loadedIcon: NSImage?
     var editing = false
+    /// The Agents workspace: its settings are Dew's (`editWorkspace` refuses them), so neither the ⋯ nor a click opens them.
+    var isAgents = false
     /// What's edited: the icon picker grows the popover (`fittingSize`), which follows only when the presenter is asked
     /// again (the 🚀 cell sat below a popover still the settings' size, and a click there closed it).
     var editingAttribute: WorkspaceLiveState.EditingAttribute?
@@ -158,6 +160,7 @@ final class TwinWorkspaceTitle: NSView {
     shown.loadedIcon = TwinWorkspaceIcon.loadedImage(ws.workspaceIcon)
     shown.editing = ws.liveState.editingAttribute != nil
     shown.editingAttribute = ws.liveState.editingAttribute
+    shown.isAgents = ws.isAgents
     if let extensions = app.extensions {
       shown.extraIconWidth = extensions.titleExtraIconWidth(in: ws.id)
       shown.inlineLimits = (0...3).map { extensions.titleInlineLimit(fit: $0, in: ws.id) }
@@ -282,7 +285,7 @@ final class TwinWorkspaceTitle: NSView {
     setTitle(shown.title)
     let box = Metrics.workspaceTitleIconSize
     let iconWidth: CGFloat = iconFrame == nil ? 0 : box
-    let showsMore = hovering || editing
+    let showsMore = (hovering || editing) && !shown.isAgents
     let moreWidth: CGFloat = showsMore ? Metrics.leftIconWidth : 0
     let leading = Metrics.tabContentInset - 1 + hatWidth
     let textSize = title.intrinsicContentSize
@@ -384,7 +387,7 @@ final class TwinWorkspaceTitle: NSView {
 
   /// `toggleSettings`: a click that just closed the popover (outside it, on this title) doesn't open it again.
   private func toggleSettings() {
-    guard let ws = shownWorkspace else { return }
+    guard let ws = shownWorkspace, !ws.isAgents else { return }
     if let closedAt, Date().timeIntervalSince(closedAt) < 0.3 { self.closedAt = nil; return }
     ws.liveState.editingAttribute = ws.liveState.editingAttribute == nil ? .settings : nil
   }

@@ -249,6 +249,15 @@ enum TwinWorkspaceMenu {
         .button("Show All Workspaces") { app.commandSystem?.env.run(.showAllWorkspaces) },
       ]
     }
+    if workspace.isAgents {
+      // Agents' name, icon and settings are Dew's too, and it's never archived or deleted. Its pages
+      // are threads' chats: no Clear.
+      return [
+        .button(workspace.titleWithIcon(), enabled: false) {},
+        .divider,
+        .button("Show All Workspaces") { app.commandSystem?.env.run(.showAllWorkspaces) },
+      ]
+    }
     return [
       .button("Settings for \(workspace.titleWithIcon())", enabled: false) {},
       .divider,
