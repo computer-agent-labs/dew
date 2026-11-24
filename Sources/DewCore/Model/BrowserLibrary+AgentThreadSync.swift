@@ -48,15 +48,20 @@ extension BrowserLibrary {
 
   /// A workspace turned incognito (`Workspace.isPrivate`), sync on or not: this Mac's threads
   /// started from it stay here for good, and one that was eligible (it may have gone up) is taken back everywhere.
+  /// Another Mac's thread from it is taken back too, as turned private: kept in
+  /// `retiredAgentThreads`, so the Mac that runs it hears it even if the workspace is public again before it syncs, and
+  /// keeps it, private. Its copy here goes at the next sync (`LiveSyncService`).
   func agentSourceTurnedPrivate(_ workspaceID: UUID) {
-    for thread in agentThreads where thread.sourceWorkspaceID == workspaceID { markAgentThreadPrivate(thread) }
+    for thread in agentThreads where thread.sourceWorkspaceID == workspaceID {
+      if thread.isRemote { retireAgentThread(thread.id, sourcePrivate: true) } else { markAgentThreadPrivate(thread) }
+    }
   }
 
   private func markAgentThreadPrivate(_ thread: AgentThread, now: Date = Date()) {
     guard !thread.isRemote, thread.sourceIsPrivate != true else { return }
     let mayHaveGoneUp = thread.sourceIsPrivate == false
     updateAgentThread(thread.id) { $0.sourceIsPrivate = true }
-    if mayHaveGoneUp { retireAgentThread(thread.id, now: now) }
+    if mayHaveGoneUp { retireAgentThread(thread.id, now: now, sourcePrivate: true) }
   }
 
   /// Before a sync: every thread of this Mac's whose source is eligible is marked checked and stamped with
@@ -85,19 +90,25 @@ extension BrowserLibrary {
   /// Takes a thread back for good, on every Mac: deleted, or its source turned private. Its id is kept
   /// (`retiredAgentThreads`, synced as `agentretired`), so no Mac's late write shows or delivers it again; live sync takes
   /// what of it went up back (tombstones). The thread itself stays where the caller leaves it (a private one stays here).
-  public func retireAgentThread(_ id: UUID, now: Date = Date()) {
+  /// `sourcePrivate`: taken back because its source turned private (`privatelyRetiredAgentThreads`).
+  public func retireAgentThread(_ id: UUID, now: Date = Date(), sourcePrivate: Bool = false) {
     guard retiredAgentThreads[id] == nil else { return }
     retiredAgentThreads[id] = now
+    if sourcePrivate { privatelyRetiredAgentThreads.insert(id) }
     changeLog.touchSetting(SettingKey.retiredAgentThreads)
   }
 
-  /// Another Mac's retirements, as they come (`LiveSyncApplier`): kept, never sent back as this Mac's change.
-  func takeRetiredAgentThreads(_ retired: [UUID: Date]) {
+  /// Another Mac's retirements, as they come (`LiveSyncApplier`, or a push's answer): kept, never sent back as this
+  /// Mac's change. One of this Mac's own threads taken back because its source turned private there stays here, private
+  /// for good; the applier takes away any other.
+  func takeRetiredAgentThreads(_ retired: [UUID: Date], sourcePrivate: Set<UUID> = []) {
     var changed = false
     for (id, at) in retired where retiredAgentThreads[id] == nil {
       retiredAgentThreads[id] = at
+      if sourcePrivate.contains(id) { privatelyRetiredAgentThreads.insert(id) }
       changed = true
     }
+    for id in sourcePrivate where agentThread(id)?.isRemote == false { updateAgentThread(id) { $0.sourceIsPrivate = true } }
     if changed { changeLog.touchSetting(SettingKey.retiredAgentThreads) }
   }
 

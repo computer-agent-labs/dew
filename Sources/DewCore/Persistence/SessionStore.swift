@@ -402,7 +402,9 @@ public final class SessionStore {
       library.globalPinnedExtensionIds.isEmpty ? nil : DewStorageMigration.encode(library.globalPinnedExtensionIds)
     case SettingKey.retiredAgentThreads:
       library.retiredAgentThreads.isEmpty ? nil
-        : DewStorageMigration.encode(Dictionary(uniqueKeysWithValues: library.retiredAgentThreads.map { ($0.key.uuidString, $0.value.timeIntervalSince1970) }))
+        : DewStorageMigration.encode(RetiredAgentThreadsSetting(
+          at: Dictionary(uniqueKeysWithValues: library.retiredAgentThreads.map { ($0.key.uuidString, $0.value.timeIntervalSince1970) }),
+          sourcePrivate: library.privatelyRetiredAgentThreads.map(\.uuidString).sorted()))
     default: nil
     }
     return SettingRecord(key: key, value: value)
@@ -782,8 +784,11 @@ public final class SessionStore {
                                previewMode: setting(SettingKey.linkPreviewMode, as: String.self).flatMap(LinkPreviewMode.init(rawValue:)))
       library.restoreTweaks(rows.tweaks.compactMap(tweak(from:)), off: setting(SettingKey.tweaksOff, as: Bool.self) ?? false)
       library.restoreAgentThreads(rows.agentThreads.compactMap(agentThread(from:)))
-      library.retiredAgentThreads = Dictionary((setting(SettingKey.retiredAgentThreads, as: [String: Double].self) ?? [:])
+      let retired = setting(SettingKey.retiredAgentThreads, as: RetiredAgentThreadsSetting.self)
+      library.retiredAgentThreads = Dictionary((retired?.at ?? [:])
         .compactMap { id, at in UUID(uuidString: id).map { ($0, Date(timeIntervalSince1970: at)) } }, uniquingKeysWith: { a, _ in a })
+      library.privatelyRetiredAgentThreads = Set((retired?.sourcePrivate ?? []).compactMap(UUID.init(uuidString:)))
+        .intersection(library.retiredAgentThreads.keys)
       library.restoreAgentThreadEvents(rows.agentThreadEvents.compactMap(agentThreadEvent(from:)))
     }
     // No run outlives its process: threads saved working or waiting are idle again (recorded, so their rows say so).

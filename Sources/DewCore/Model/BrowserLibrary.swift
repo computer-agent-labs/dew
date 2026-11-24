@@ -72,6 +72,9 @@ public final class BrowserLibrary {
   /// Never shown again here, from any Mac's late writes; synced (`agentretired`), kept across "Reset account" and the
   /// server's tombstone expiry. Changed through `retireAgentThread`.
   public internal(set) var retiredAgentThreads: [UUID: Date] = [:]
+  /// Of those, the ones taken back because their source turned private (on any Mac): the Mac that runs one keeps it,
+  /// private, rather than deleting it. Saved and synced with them (`agentretired`'s `private`).
+  public internal(set) var privatelyRetiredAgentThreads: Set<UUID> = []
   /// Agents' pages whose folder (so whose thread, and whose sign-ins) changed this turn (`agentPageRefiled`).
   @ObservationIgnored var refiledAgentPages: [BrowserTab] = []
   /// Given those pages once the turn is over (`settleRefiledAgentPages`): the actions open each loaded one again in its

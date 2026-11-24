@@ -307,6 +307,8 @@ struct AgentQuestionBanner: View {
   @State private var textWidth: CGFloat = 0
   /// The reply field's text (`AgentPageOverlay` keeps it).
   @Binding var reply: String
+  /// Why the reply can't be taken as typed (too long for its thread's synced record).
+  @State private var problem: String?
   /// It was asked with `--point`: the place is marked on the page (drawn, not something VoiceOver reads).
   var pointsOut = false
   /// Placed by the place it marks (`AgentQuestionPlace`): its width.
@@ -358,8 +360,16 @@ struct AgentQuestionBanner: View {
           .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(colorScheme == .dark ? Color.black.opacity(0.3) : Color.white.opacity(0.75)))
           .onSubmit { press(.mainAction) }
           .onExitCommand { press(.cancelAction) }
+          .onChange(of: reply) { _, _ in problem = nil }
           .accessibilityIdentifier("agent.question.reply")
           .e2eFrame("agent.question.reply")
+        if let problem {
+          Text(problem)
+            .font(.system(size: 12))
+            .foregroundStyle(Color.red)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("agent.question.problem")
+        }
       }
       HStack(spacing: 8) {
         Spacer(minLength: 0)
@@ -443,7 +453,7 @@ struct AgentQuestionBanner: View {
   }
 
   private func answer(_ answer: AgentPresence.Answer) {
-    AgentPresence.shared.answerByPerson(question.id, answer)
+    problem = AgentPresence.shared.answerByPerson(question.id, answer)
   }
 }
 

@@ -233,9 +233,18 @@ public enum SettingKey {
   public static let globalPinnedExtensionIds = "globalPinnedExtensionIds"
   /// `BrowserLibrary.tweaksOff`.
   public static let tweaksOff = "tweaksOff"
-  /// `BrowserLibrary.retiredAgentThreads`: agents' threads deleted or turned private, by id, with when (seconds).
+  /// `BrowserLibrary.retiredAgentThreads`: agents' threads deleted or turned private, by id, with when (seconds), and
+  /// which were turned private (`privatelyRetiredAgentThreads`): `RetiredAgentThreadsSetting`.
   public static let retiredAgentThreads = "retiredAgentThreads"
   public static let all = [defaultProfileId, linkPreviewMode, globalPinnedExtensionIds, tweaksOff, retiredAgentThreads]
+}
+
+/// The setting `SettingKey.retiredAgentThreads` holds.
+struct RetiredAgentThreadsSetting: Codable {
+  /// By id, when (seconds).
+  var at: [String: Double]
+  /// Those taken back because their source turned private.
+  var sourcePrivate: [String]?
 }
 
 public struct AppStateRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {

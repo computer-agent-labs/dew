@@ -345,12 +345,20 @@ final class AgentPresence {
   /// What another agent's command hears when it tries to answer a page's question (`answerByPerson`).
   static let onlyYouAnswer = "Only you can answer this."
 
+  /// Why the person's typed answer can't be taken as it is, or nil (`DewCommands`: too long for its thread's synced
+  /// record).
+  @ObservationIgnored var answerProblem: (@MainActor (Question, Answer) -> String?)?
+
   /// The banner's Done or Skip (a click, ↩, esc): the person's alone. Input another agent delivers (`AgentInput`:
   /// `dew ui click`, `press`) is refused and the question stays up, beyond `dew` refusing those while it's open
-  /// (`checkNoOpenQuestion`), as Dew Agent's cards do.
-  func answerByPerson(_ questionID: UUID, _ answer: Answer) {
-    if AgentInput.refuse(Self.onlyYouAnswer) { return }
+  /// (`checkNoOpenQuestion`), as Dew Agent's cards do. Words that can't be taken as they are (`answerProblem`) leave it up
+  /// too: what to do instead, for the card to show.
+  @discardableResult
+  func answerByPerson(_ questionID: UUID, _ answer: Answer) -> String? {
+    if AgentInput.refuse(Self.onlyYouAnswer) { return nil }
+    if let question = questions.values.first(where: { $0.id == questionID }), let problem = answerProblem?(question, answer) { return problem }
     resolve(questionID, answer)
+    return nil
   }
 
   /// Answers a question once; later answers (a click after the timeout) do nothing.
