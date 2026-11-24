@@ -25,12 +25,19 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
   /// one installed here that syncs, and the other Macs' not installed here yet. A record goes with each, so an install
   /// that hasn't landed (or failed) is never taken for an uninstall; an uninstall here (or on another Mac) takes it out.
   public var account: [String: SyncedExtension] = [:]
+  /// The account's extensions uninstalled here (by the person: Dew's Uninstall, dew://extensions): the only way a
+  /// `webext` record is deleted. One missing from `account` otherwise (a lost or unreadable file) deletes nothing.
+  /// Forgotten once the server has the delete, or when it's the account's again.
+  public var removedHere: [String] = []
+  /// Another Mac's uninstalls not done here yet (Chrome refused, the data closed, Dew quit): tried again at the next
+  /// launch, and never taken back into the account meanwhile.
+  public var pendingUninstalls: [String] = []
 
   public init() {}
 
   enum CodingKeys: String, CodingKey {
     case globalActiveIDs, globalPinnedIDs, workspaceActiveIDs, workspacePinnedIDs, defaultPasswordManager, defaultAdBlocker
-    case knownIDs, pendingDefaults, account
+    case knownIDs, pendingDefaults, account, removedHere, pendingUninstalls
   }
 
   public init(from decoder: any Decoder) throws {
@@ -43,7 +50,9 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
     defaultAdBlocker = ExtensionDefaults.normalizedBuiltIn(try c.decodeIfPresent(String.self, forKey: .defaultAdBlocker) ?? ExtensionDefaults.builtIn)
     knownIDs = try c.decodeIfPresent([String].self, forKey: .knownIDs) ?? []
     pendingDefaults = try c.decodeIfPresent([String: String].self, forKey: .pendingDefaults) ?? [:]
-    account = try c.decodeIfPresent([String: SyncedExtension].self, forKey: .account) ?? [:]
+    account = (try? c.decodeIfPresent([String: SyncedExtension].self, forKey: .account)) ?? [:]
+    removedHere = (try? c.decodeIfPresent([String].self, forKey: .removedHere)) ?? []
+    pendingUninstalls = (try? c.decodeIfPresent([String].self, forKey: .pendingUninstalls)) ?? []
   }
 }
 

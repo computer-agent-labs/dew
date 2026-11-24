@@ -93,7 +93,7 @@ extension ExtensionsSystem {
     defaultsLaunchCheckWaits = false
     installDewAdBlocker(announce: false)
     for (kind, id) in model.pendingDefaults { installDefaultExtension(id, kind: kind, announce: false) }
-    installSyncedExtensions()
+    installSyncedExtensions(retrying: true)
   }
 
   private func makeInstaller(_ id: String) -> DefaultExtensionInstaller {

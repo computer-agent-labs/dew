@@ -12,29 +12,32 @@ public struct SyncedExtension: Codable, Equatable, Sendable {
   public var on: On
   /// Pinned while it's on everywhere (`ExtensionSettings.globalPinnedIDs`).
   public var pinned: Bool
-  /// While it's on in some workspaces: each workspace's id (`UUID.uuidString`) → pinned there.
+  /// While it's on in some workspaces: each workspace's id (`UUID.uuidString`) → pinned there. Also this Mac's place in
+  /// a workspace it keeps unsynced (private, incognito, Agents), whatever the account's `on`: never another Mac's to change.
   public var workspaces: [String: Bool]
-  /// This Mac's only, never synced: the store had no extension by this id, so it isn't tried again until the account's
-  /// record of it changes.
-  public var notOnStore: Bool
+  /// This Mac's only, never synced: its install can't succeed here (the store has no extension by this id, or Chrome
+  /// refused it), so it isn't tried again until the account's record of it changes.
+  public var wontInstall: Bool
 
-  public init(name: String, on: On = .everywhere, pinned: Bool = false, workspaces: [String: Bool] = [:], notOnStore: Bool = false) {
+  public init(name: String, on: On = .everywhere, pinned: Bool = false, workspaces: [String: Bool] = [:], wontInstall: Bool = false) {
     self.name = name
     self.on = on
     self.pinned = pinned
     self.workspaces = workspaces
-    self.notOnStore = notOnStore
+    self.wontInstall = wontInstall
   }
 
-  private enum CodingKeys: String, CodingKey { case name, on, pinned, workspaces, notOnStore }
+  private enum CodingKeys: String, CodingKey { case name, on, pinned, workspaces, wontInstall }
 
+  /// Tolerant: a value this build doesn't know (a newer one's `on`, after a downgrade) reads as on everywhere rather than
+  /// failing the whole of `extensions.json`.
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
-    name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
-    on = try c.decodeIfPresent(On.self, forKey: .on) ?? .everywhere
-    pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
-    workspaces = try c.decodeIfPresent([String: Bool].self, forKey: .workspaces) ?? [:]
-    notOnStore = try c.decodeIfPresent(Bool.self, forKey: .notOnStore) ?? false
+    name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+    on = ((try? c.decodeIfPresent(String.self, forKey: .on)) ?? nil).flatMap(On.init(rawValue:)) ?? .everywhere
+    pinned = (try? c.decodeIfPresent(Bool.self, forKey: .pinned)) ?? false
+    workspaces = (try? c.decodeIfPresent([String: Bool].self, forKey: .workspaces)) ?? [:]
+    wontInstall = (try? c.decodeIfPresent(Bool.self, forKey: .wontInstall)) ?? false
   }
 
   /// Where it's on and pinned, without the name and this Mac's own flag.

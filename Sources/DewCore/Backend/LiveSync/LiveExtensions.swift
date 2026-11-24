@@ -76,11 +76,16 @@ public extension LiveSyncRecords {
     }
   }
 
+  /// The most workspace fields a record carries: the server takes 40 fields a change, and `name`, `on` and `pinned` go
+  /// with a new record. Past it, the first by id go (the same ones every time, so it never sends back and forth).
+  nonisolated static let maxWorkspaceFields = 37
+
   /// `kept`: a workspace whose place stays this Mac's (left out).
   nonisolated static func webextRecord(_ synced: SyncedExtension, kept: (String) -> Bool = { _ in false }) -> LiveFields {
     var record: LiveFields = ["name": .string(synced.name), "on": .string(synced.on.rawValue), "pinned": .bool(synced.on == .everywhere && synced.pinned)]
     if synced.on == .workspaces {
-      for (workspace, pinned) in synced.workspaces where !kept(workspace) {
+      let places = synced.workspaces.filter { !kept($0.key) }.sorted { $0.key < $1.key }.prefix(maxWorkspaceFields)
+      for (workspace, pinned) in places {
         if let field = workspaceField(workspace) { record[field] = .string(pinned ? "pinned" : "on") }
       }
     }
@@ -116,8 +121,10 @@ public extension LiveSyncRecords {
       default: synced.workspaces[workspace] = nil
       }
     }
-    // Moving to everywhere or off leaves no workspace's place (as the manager's move does here).
-    if synced.on != .workspaces { synced.workspaces = [:] }
+    // Moving to everywhere or off leaves no workspace's place (as the manager's move does here), but for one this Mac
+    // keeps unsynced: that place is this Mac's own, whatever the account's `on` (Merging: private workspaces here are
+    // never changed by a record).
+    if synced.on != .workspaces { synced.workspaces = synced.workspaces.filter { kept($0.key) } }
     if synced.on != .everywhere { synced.pinned = false }
     return synced
   }
@@ -139,7 +146,10 @@ extension LiveSyncApplier {
   /// The extensions and defaults the plan brings (`LiveExtensions.swift`). Returns how many records changed, the fields
   /// declined (a default's "on": it stays on everywhere here, held), and the records that failed.
   func applyExtensions(_ plan: LiveApplyPlan) -> (changed: Int, declined: [LiveRecordKey: Set<String>], failed: Set<LiveRecordKey>) {
-    guard let model = sources.extensions else { return (0, [:], []) }
+    // Without the model (not attached yet), or before Chrome's list is in (the launch's first moments), they wait.
+    guard let model = sources.extensions else {
+      return (0, [:], Set(plan.upserts.keys).union(plan.deletes).filter { LiveSyncRecords.extensionCollections.contains($0.collection) })
+    }
     // Before Chrome's list is in (the launch's first moments), what's installed here isn't known: nothing is placed,
     // uninstalled or picked from a guess. They wait (unapplied), and go once the list is in (`LiveSyncService.noteExtensions`).
     guard model.isInstalledListCurrent else {
@@ -151,7 +161,8 @@ extension LiveSyncApplier {
     var failed = Set<LiveRecordKey>()
     let kept = { (id: String) in LiveSyncRecords.keepsExtensions(ofWorkspace: id, in: library) }
     for key in plan.deletes.filter({ $0.collection == LiveSyncRecords.webext }).sorted() {
-      model.takeSyncedRemoval(key.id, union: extensionsUnion)
+      // Kept over the account's uninstall (a join): its record goes up again.
+      if model.takeSyncedRemoval(key.id, union: extensionsUnion) { library.changeLog.touchSetting(LiveSyncRecords.extensionsSetting) }
       changed += 1
     }
     for (key, fields) in plan.upserts.filter({ $0.key.collection == LiveSyncRecords.webext }).sorted(by: { $0.key < $1.key }) {

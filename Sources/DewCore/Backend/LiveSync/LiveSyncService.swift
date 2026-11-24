@@ -27,8 +27,11 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored public var onExtensionsJoined: (@MainActor () -> Void)?
   /// Live sync is on and this Mac's extensions haven't met the account's yet: the account's default ad blocker may still
   /// be on its way (Dew's own ad blocker waits for it, so it never installs over an account's "off").
+  /// Also before it has started, when it's about to (sync is on for this account: `refresh` starts it).
   public var awaitsAccountExtensions: Bool {
-    guard isActive, sources.extensions != nil else { return false }
+    guard sources.extensions != nil else { return false }
+    let wanted = !isStopped && account.ownsOpenData && sync?.autoSync.contains(.session) == true && sync?.currentAccountID != nil
+    guard isActive || wanted else { return false }
     return !(ledger?.state.webextJoined ?? false)
   }
   /// The WebSocket doorbell answers (else polling).
@@ -289,6 +292,7 @@ public final class LiveSyncService: LiveSyncTap {
 
   /// Every record against the server's (live sync turned on, a join).
   private func noteEverything() {
+    healExtensions()
     let all = everything()
     ledger?.mutate { LiveSyncEngine.diffAll(all, collections: structure, state: &$0, now: nowMS) }
     if let ledger, ledger.state.hasPending { schedulePush(urgent: LiveSyncEngine.hasUrgent(ledger.state)) }
@@ -410,12 +414,49 @@ public final class LiveSyncService: LiveSyncTap {
   /// Chrome's list (`LiveSyncApplier.applyExtensions`) are applied once it's in.
   private func noteExtensions() {
     guard let ledger, let model = sources.extensions else { return }
+    healExtensions()
     let records = keepingUnknown(LiveSyncRecords.extensionRecords(sources))
     ledger.mutate { LiveSyncEngine.diffAll(records, collections: LiveSyncRecords.extensionCollections, state: &$0, now: nowMS) }
+    // Uninstalls the server has (its row deleted, or it never had one, nothing pending): forgotten.
+    let confirmed = Set(model.settings.removedHere.filter { id in
+      let k = LiveRecordKey(LiveSyncRecords.webext, id).string
+      return ledger.state.pending[k] == nil && (ledger.state.base[k]?.isDeleted ?? true)
+    })
+    if !confirmed.isEmpty { model.forgetRemovals(confirmed) }
     if ledger.state.hasPending { schedulePush(urgent: LiveSyncEngine.hasUrgent(ledger.state)) }
     let waiting = ledger.state.unapplied.contains { k in LiveRecordKey(string: k).map { LiveSyncRecords.extensionCollections.contains($0.collection) } ?? false }
     if waiting, model.isInstalledListCurrent, !running, !ledger.state.joining {
       Task { [weak self] in await self?.applyUnapplied(); self?.noteExtensionsJoined() }
+    }
+  }
+
+  /// Rows of the account this Mac's extensions don't hold (`extensions.json` lost or unreadable: it started without them)
+  /// are taken in again rather than sent over: an extension's row missing from the account here (not uninstalled here,
+  /// nor another Mac's uninstall waiting) and, after a launch without the file, the defaults. They wait (unapplied) and
+  /// apply once Chrome's list is in.
+  private func healExtensions() {
+    guard let ledger, let model = sources.extensions, !ledger.state.joining else { return }
+    let removed = Set(model.settings.removedHere).union(model.settings.pendingUninstalls)
+    var heal: [String] = []
+    for (k, base) in ledger.state.base where !base.isDeleted && !ledger.state.unapplied.contains(k) {
+      guard let key = LiveRecordKey(string: k) else { continue }
+      if key.collection == LiveSyncRecords.webext {
+        guard model.settings.account[key.id] == nil, !removed.contains(key.id), ExtensionsModel.syncs(id: key.id),
+              model.info(key.id)?.isUnpacked != true, ledger.state.pending[k] == nil else { continue }
+        heal.append(k)
+      } else if key == LiveSyncRecords.extDefaultsKey, model.startedWithoutSettings {
+        heal.append(k)
+      }
+    }
+    if model.startedWithoutSettings { model.tookAccountDefaults() }
+    guard !heal.isEmpty else { return }
+    ledger.mutate { state -> Set<String> in
+      for k in heal {
+        state.unapplied.insert(k)
+        state.shown[k] = nil
+        state.pending[k] = nil
+      }
+      return Set(heal)
     }
   }
 
@@ -462,11 +503,14 @@ public final class LiveSyncService: LiveSyncTap {
     var out = records
     let kept = { [library] (id: String) in LiveSyncRecords.keepsExtensions(ofWorkspace: id, in: library) }
     let prefix = LiveSyncRecords.webext + "/"
+    let removed = Set(model.settings.removedHere)
     for (k, base) in ledger.state.base where !base.isDeleted && k.hasPrefix(prefix) {
       guard let key = LiveRecordKey(string: k) else { continue }
       if let fields = out[key] {
         out[key] = LiveSyncRecords.keepingWorkspaceFields(fields, base: base.fields, kept: kept)
-      } else if !ExtensionsModel.syncs(id: key.id) || model.info(key.id)?.isUnpacked == true {
+      } else if !removed.contains(key.id) {
+        // Only an uninstall here deletes a record: one missing from the account otherwise (a lost file, an extension
+        // this Mac never takes, another Mac's uninstall waiting) keeps the row as it is.
         out[key] = base.fields
       }
     }

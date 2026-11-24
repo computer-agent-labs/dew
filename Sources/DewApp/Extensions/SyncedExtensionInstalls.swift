@@ -7,8 +7,9 @@ import DewCore
 /// is. Each lands where the account has it on and pinned (`ExtensionsModel.reloadInstalled`), one at a time, with one
 /// toast for the lot once they're in.
 ///
-/// One that doesn't come in stays the account's (its record isn't taken for an uninstall): tried again at the next launch
-/// and every hour while Dew runs. One the store doesn't have isn't tried again until its record changes.
+/// One that doesn't come in for want of the store (offline, unreachable) stays the account's (its record isn't taken for an
+/// uninstall): tried again at the next launch and every hour while Dew runs, not at every row that comes in meanwhile.
+/// One whose install can't succeed here (not on the store, Chrome refused it) isn't tried again until its record changes.
 extension ExtensionsSystem {
   /// The toast once the account's extensions came in: "Added 3 extensions", "From your other Macs."
   static func syncedInstallsToast(count: Int, firstName: String) -> ToastRequest {
@@ -26,6 +27,13 @@ extension ExtensionsSystem {
   func installLiveSyncHooks() {
     model.onSyncedInstallsWanted = { [weak self] in self?.installSyncedExtensions() }
     model.onSyncedDefault = { [weak self] id, kind in self?.takeSyncedDefault(id, kind: kind) }
+    model.onDefaultsWaiting = { [weak self] in self?.reinstallDefaults() }
+  }
+
+  /// The engine's profile was lost: the defaults' extensions install again (`ExtensionsModel.keepDefaultsOfLostProfile`).
+  func reinstallDefaults() {
+    installDewAdBlocker(announce: false)
+    for (kind, id) in model.pendingDefaults { installDefaultExtension(id, kind: kind, announce: false) }
   }
 
   /// Another Mac's default password manager / ad blocker, picked here as Settings picks it: one not installed waits for
@@ -42,15 +50,16 @@ extension ExtensionsSystem {
   }
 
   /// Installs the account's extensions this Mac hasn't got (`ExtensionsModel.syncedInstallsWanted`), one at a time.
-  func installSyncedExtensions() {
+  /// `retrying`: the launch's look and the hourly retry, which try again what failed for want of the store; otherwise
+  /// (a row coming in) one that failed less than an hour ago waits for those.
+  func installSyncedExtensions(retrying: Bool = false) {
     guard installsDefaultExtensions else { return }
+    if retrying { syncedFailures = [:] }
     if syncedInstallRun != nil {
       syncedInstallsAgain = true
       return
     }
-    guard !model.syncedInstallsWanted.isEmpty else { return }
-    syncedRetry?.cancel()
-    syncedRetry = nil
+    guard !wantedSyncedInstalls().isEmpty else { return }
     syncedInstallRun = Task { @MainActor [weak self] in
       await self?.runSyncedInstalls()
     }
@@ -63,20 +72,28 @@ extension ExtensionsSystem {
     var retry = false
     repeat {
       syncedInstallsAgain = false
-      for id in model.syncedInstallsWanted where !tried.contains(id) {
+      for id in wantedSyncedInstalls() where !tried.contains(id) {
         tried.insert(id)
         let installer = DefaultExtensionInstaller(id: id, name: model.settings.account[id]?.name ?? id, store: store)
         switch await installer.install() {
         case .installed:
           landed.append(id)
         case .failed(let reason):
-          if reason == "not on the store" { model.markNotOnStore(id) } else { retry = true }
           // The account's data closed, or Dew quits: the rest wait for the next launch.
           if ImportExtensionInstaller.stoppingResults.contains(reason) {
             syncedInstallRun = nil
             return
           }
+          if reason == "store unreachable" {
+            // For want of the store: the hourly retry and the next launch try again.
+            syncedFailures[id] = Date()
+            retry = true
+          } else {
+            // Not on the store, or Chrome refused it: not again until its record changes.
+            model.markWontInstall(id)
+          }
         case .declined, .idle, .installing:
+          syncedFailures[id] = Date()
           retry = true
         }
       }
@@ -87,12 +104,18 @@ extension ExtensionsSystem {
       let name = model.info(first)?.name ?? model.settings.account[first]?.name ?? "An extension"
       context.showToast(Self.syncedInstallsToast(count: landed.count, firstName: name))
     }
-    if retry {
+    if retry, syncedRetry == nil {
       syncedRetry = Task { @MainActor [weak self] in
         do { try await Task.sleep(for: .seconds(3600)) } catch { return }
         self?.syncedRetry = nil
-        self?.installSyncedExtensions()
+        self?.installSyncedExtensions(retrying: true)
       }
     }
+  }
+
+  /// What to install now: the account's wanted ones, but one that failed for want of the store in the last hour.
+  private func wantedSyncedInstalls() -> [String] {
+    let hourAgo = Date().addingTimeInterval(-3600)
+    return model.syncedInstallsWanted.filter { (syncedFailures[$0] ?? .distantPast) < hourAgo }
   }
 }

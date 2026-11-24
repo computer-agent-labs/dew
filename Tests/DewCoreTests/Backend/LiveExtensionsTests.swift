@@ -28,6 +28,22 @@ final class LiveExtensionsRecordsTests: XCTestCase {
     XCTAssertTrue(record.keys.allSatisfy { $0.range(of: "^[a-zA-Z][a-zA-Z0-9]{0,39}$", options: .regularExpression) != nil })
   }
 
+  /// A record carries at most 37 workspace fields (the server takes 40 a change), the same ones each time.
+  func testARecordCarriesAtMost37WorkspacesTheSameOnesEachTime() {
+    let many = Dictionary(uniqueKeysWithValues: (0..<45).map { _ in (UUID().uuidString, false) })
+    let record = LiveSyncRecords.webextRecord(SyncedExtension(name: "x", on: .workspaces, workspaces: many))
+    XCTAssertEqual(record.count, 40)
+    XCTAssertEqual(LiveSyncRecords.webextRecord(SyncedExtension(name: "x", on: .workspaces, workspaces: many)), record)
+  }
+
+  /// A value this build doesn't know (a newer build's, after a downgrade) doesn't empty `extensions.json`.
+  func testAnUnknownValueDoesntEmptyTheFile() throws {
+    let json = #"{"defaultPasswordManager":"nngceckbapebfimnlniiiahkandclblb","account":{"eimadpbcbfnmbkopoojfekhnkhdbieeh":{"name":"Dark Reader","on":"somewhere"}}}"#
+    let settings = try JSONDecoder().decode(ExtensionSettings.self, from: Data(json.utf8))
+    XCTAssertEqual(settings.account[darkReader]?.on, .everywhere)
+    XCTAssertEqual(settings.defaultPasswordManager, bitwarden)
+  }
+
   /// A change's fields go over this Mac's copy: another workspace's place stays, a kept workspace's isn't taken, and
   /// moving to everywhere leaves no workspace.
   func testFieldsMergeOverThisMacsCopy() {
@@ -209,6 +225,131 @@ final class LiveExtensionsSyncTests: XCTestCase {
     }
   }
 
+  /// On only in A's private workspace: B (which can't see it) keeps the account's "workspaces" instead of sending "off",
+  /// and A's place stays through the round trips, and through B turning it off for real.
+  func testAPrivateOnlyPlaceSurvivesRoundTripsAndAnOffElsewhere() async throws {
+    let secret = Fixture.workspace("Secret", in: a.library)
+    secret.isPrivate = true
+    a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    a.extensions!.move(darkReader, to: .workspace(secret.id), from: secret.id)
+    b.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    try await a.start()
+    try await b.start()
+    for mac in [b!, a!, b!, a!] {
+      await noted()
+      try await mac.round()
+    }
+    XCTAssertTrue(a.extensions!.isActive(darkReader, in: secret.id), "A's private place stays")
+    XCTAssertNotEqual(row(darkReader)?.fields["on"] as? String, "off", "B didn't send off")
+    // B moves it to everywhere, then turns it off: A's private place is still A's.
+    b.extensions!.move(darkReader, to: .global, from: nil)
+    await noted()
+    try await b.round()
+    try await a.round()
+    b.extensions!.move(darkReader, to: .disabled, from: nil)
+    await noted()
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "off")
+    XCTAssertTrue(a.extensions!.isActive(darkReader, in: secret.id), "off elsewhere leaves A's private place")
+    await noted()
+    try await a.round()
+    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "off", "A doesn't send its private place back as the account's")
+  }
+
+  /// A's engine profile is wiped with Bitwarden as its password manager and uBlock Origin Lite as its blocker: the
+  /// account's defaults stay, on every Mac; A's wait for their extensions again.
+  func testAWipedEngineProfileKeepsTheAccountsDefaults() async throws {
+    var settings = ExtensionSettings()
+    settings.defaultPasswordManager = bitwarden
+    settings.defaultAdBlocker = ubol
+    a.extensionsFile.save(settings)
+    b.extensionsFile.save(settings)
+    let all = [LiveMac.storeExtension(darkReader, "Dark Reader"), LiveMac.storeExtension(bitwarden, "Bitwarden"),
+               LiveMac.storeExtension(ubol, "uBlock Origin Lite")]
+    a.useExtensions(all)
+    b.useExtensions(all)
+    try await a.start()
+    try await b.start()
+    try await a.round()
+    try await b.round()
+    a.extensionsController!.installed = []
+    a.extensions!.reloadInstalled()
+    XCTAssertEqual(a.extensions!.pendingDefaults[.passwordManager], bitwarden, "waits for Bitwarden again")
+    XCTAssertEqual(a.extensions!.settings.defaultAdBlocker, ExtensionDefaults.builtIn, "Dew's own again: it installs again")
+    await noted()
+    try await a.round()
+    try await b.round()
+    let d = server.row(LiveSyncRecords.extDefaults, LiveSyncRecords.extDefaultsID)?.fields
+    XCTAssertEqual(d?["passwordManager"] as? String, bitwarden)
+    XCTAssertEqual(d?["adBlocker"] as? String, "dew")
+    XCTAssertEqual(b.extensions!.settings.defaultPasswordManager, bitwarden)
+    XCTAssertEqual(b.extensions!.settings.defaultAdBlocker, ubol, "B's blocker stays")
+  }
+
+  /// Another Mac's uninstall that doesn't go through here (Chrome refuses) never brings the extension back to the account;
+  /// the next launch tries again.
+  func testAFailedSyncedUninstallDoesntResurrectTheRecordAndIsTriedAgain() async throws {
+    a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    b.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    try await a.start()
+    try await b.start()
+    try await a.round()
+    try await a.extensions!.uninstall(darkReader)
+    await noted()
+    try await a.round()
+    b.extensionsController!.uninstallError = TestUninstallError()
+    try await b.round()
+    await b.finishSyncedUninstalls()
+    b.extensions!.reloadInstalled()
+    await noted()
+    try await b.round()
+    try await a.round()
+    XCTAssertNotNil(row(darkReader)?.deletedAt, "B didn't bring it back")
+    XCTAssertTrue(a.extensions!.syncedInstallsWanted.isEmpty)
+    XCTAssertEqual(b.extensions!.settings.pendingUninstalls, [darkReader], "kept for the next launch")
+    // The next launch: Chrome takes it this time.
+    b.extensionsController!.uninstallError = nil
+    let relaunched = ExtensionsModel(controller: b.extensionsController!, persistence: b.extensionsFile)
+    await relaunched.syncedUninstall?.value
+    XCTAssertNil(relaunched.info(darkReader))
+    XCTAssertTrue(relaunched.settings.pendingUninstalls.isEmpty)
+  }
+
+  /// A's extensions.json is lost (emptied) and it launches before Chrome's list is in: nothing of the account's is
+  /// uninstalled anywhere, and A takes the account's set back.
+  func testALostExtensionsFileUninstallsNothingAndTakesTheAccountsBack() async throws {
+    let both = [LiveMac.storeExtension(darkReader, "Dark Reader"), LiveMac.storeExtension(grammarly, "Grammarly")]
+    a.useExtensions(both)
+    b.useExtensions(both)
+    try await a.start()
+    try await b.start()
+    try await a.round()
+    try await b.round()
+    a.extensionsFile.save(ExtensionSettings())
+    let controller = MockExtensionsController(sample: false)
+    controller.installed = both
+    controller.isInstalledListCurrent = false
+    let fresh = ExtensionsModel(controller: controller, persistence: a.extensionsFile)
+    a.extensionsOlderBuild = true
+    try await a.relaunch()
+    a.live.attachExtensions(fresh)
+    await noted()
+    try await a.round()
+    XCTAssertNil(row(darkReader)?.deletedAt)
+    XCTAssertNil(row(grammarly)?.deletedAt)
+    try await b.round()
+    await b.finishSyncedUninstalls()
+    XCTAssertEqual(b.extensionsController!.installed.count, 2, "B keeps them")
+    // Chrome's list comes in: the account's set is A's again.
+    controller.isInstalledListCurrent = true
+    fresh.reloadInstalled()
+    await noted()
+    try await a.round()
+    XCTAssertEqual(Set(fresh.syncedExtensions.keys), [darkReader, grammarly])
+    XCTAssertNil(row(darkReader)?.deletedAt)
+  }
+
   /// A private workspace's place is this Mac's: it never reaches the record.
   func testAPrivateWorkspacesPlaceStaysOnItsMac() async throws {
     let secret = Fixture.workspace("Secret", in: a.library)
@@ -342,3 +483,5 @@ final class LiveExtensionsSyncTests: XCTestCase {
     XCTAssertEqual(server.row(LiveSyncRecords.extDefaults, LiveSyncRecords.extDefaultsID)?.fields["adBlocker"] as? String, "off")
   }
 }
+
+private struct TestUninstallError: Error {}
