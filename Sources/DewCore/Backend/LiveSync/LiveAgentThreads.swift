@@ -71,7 +71,12 @@ extension LiveSyncRecords {
   /// one too long for a record never got in (`agentReplyTooLong`); an agent's were cut when they were kept.
   static func agentEventRecord(_ event: AgentThreadEvent, in library: BrowserLibrary) -> LiveFields? {
     guard let thread = library.agentThread(event.threadID), library.agentThreadSyncs(thread) else { return nil }
-    let fields = agentEventFields(event)
+    var fields = agentEventFields(event)
+    // A delivery's long note (another app's words) is cut to the room the reply leaves, never the reply.
+    if !fits(fields), let note = event.deliveryNote {
+      fields["deliveryNote"] = .string("")
+      fields["deliveryNote"] = .string(clipped(note, to: maxRecordBytes - recordBytes(fields)))
+    }
     return fits(fields) ? fields : nil
   }
 
@@ -169,7 +174,18 @@ extension LiveSyncRecords {
       }
     }
     for id in threads {
-      out[LiveRecordKey(agentThread, id.uuidString)] = .some(library.agentThread(id).flatMap { agentThreadRecord($0, in: sources) })
+      let key = LiveRecordKey(agentThread, id.uuidString)
+      guard let thread = library.agentThread(id) else {
+        out[key] = .some(nil)
+        continue
+      }
+      if let fields = agentThreadRecord(thread, in: sources) {
+        out[key] = .some(fields)
+      } else if library.retiredAgentThreads[id] != nil {
+        out[key] = .some(nil)
+      }
+      // Here but not syncing now (its source workspace removed, which an undo brings back): nothing is written, so the
+      // other Macs keep it and its events; taking it off the account is its retirement's.
     }
     for id in events {
       let key = LiveRecordKey(agentEvent, id.uuidString)
@@ -180,7 +196,9 @@ extension LiveSyncRecords {
       // A thread that doesn't sync now writes nothing of its events: only its retirement takes them off the account
       // (`withAgentChildren`), not a source that's gone for a while.
       guard let thread = library.agentThread(event.threadID), library.agentThreadSyncs(thread) else { continue }
-      out[key] = .some(agentEventRecord(event, in: library))
+      // One that can't fit even with its note cut isn't written: a tombstone would take it off the other Macs.
+      guard let fields = agentEventRecord(event, in: library) else { continue }
+      out[key] = .some(fields)
     }
     if drained.settings.contains(SettingKey.retiredAgentThreads) {
       for id in library.retiredAgentThreads.keys { out[LiveRecordKey(agentRetired, id.uuidString)] = .some(agentRetiredRecord(id, in: library)) }

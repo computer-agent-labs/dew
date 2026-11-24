@@ -419,16 +419,38 @@ public final class LiveSyncService: LiveSyncTap {
   /// (the retirement's tombstones replace it with the next change). Deletes always go.
   func agentWritesStillAllowed(_ changes: [LiveChange]) -> [LiveChange] {
     changes.filter { change in
-      guard change.delete == nil, change.collection == LiveSyncRecords.agentThread || change.collection == LiveSyncRecords.agentEvent else { return true }
-      let key = LiveRecordKey(change.collection, change.id)
-      let thread: UUID? = change.collection == LiveSyncRecords.agentThread ? UUID(uuidString: change.id)
-        : change.set?["thread"]?.first?.string.flatMap(UUID.init(uuidString:))
-          ?? UUID(uuidString: change.id).flatMap { library.agentThreadEvent($0) }?.threadID
-          ?? ledger?.state.base[key.string].flatMap { LiveSyncRecords.agentThreadID(of: key, fields: $0.fields) }
-      guard let thread, library.retiredAgentThreads[thread] == nil, let kept = library.agentThread(thread) else { return false }
-      // This Mac's: its source still eligible in full, not only not private (a source deleted during the wait).
-      return kept.isRemote || library.agentThreadSyncs(kept)
+      guard change.delete == nil, Self.isAgentWrite(change.collection) else { return true }
+      return agentWriteAllowed(LiveRecordKey(change.collection, change.id),
+                               thread: change.set?["thread"]?.first?.string.flatMap(UUID.init(uuidString:)))
     }
+  }
+
+  /// The pending writes `agentWritesStillAllowed` would keep out now: left out before a push's limits, so they can't
+  /// fill it and leave the rest behind for good.
+  func blockedAgentWrites(_ state: LiveSyncState) -> Set<String> {
+    var blocked = Set<String>()
+    let prefixes = [LiveSyncRecords.agentThread + "/", LiveSyncRecords.agentEvent + "/"]
+    for (k, pending) in state.pending where pending.delete == nil && prefixes.contains(where: k.hasPrefix) {
+      guard let key = LiveRecordKey(string: k),
+            !agentWriteAllowed(key, thread: pending.fields["thread"]?.value.string.flatMap(UUID.init(uuidString:))) else { continue }
+      blocked.insert(k)
+    }
+    return blocked
+  }
+
+  private static func isAgentWrite(_ collection: String) -> Bool {
+    collection == LiveSyncRecords.agentThread || collection == LiveSyncRecords.agentEvent
+  }
+
+  /// A thread's or event's record (`named`: the thread an event's write names) may go up now.
+  private func agentWriteAllowed(_ key: LiveRecordKey, thread named: UUID?) -> Bool {
+    let thread: UUID? = key.collection == LiveSyncRecords.agentThread ? UUID(uuidString: key.id)
+      : named
+        ?? UUID(uuidString: key.id).flatMap { library.agentThreadEvent($0) }?.threadID
+        ?? ledger?.state.base[key.string].flatMap { LiveSyncRecords.agentThreadID(of: key, fields: $0.fields) }
+    guard let thread, library.retiredAgentThreads[thread] == nil, let kept = library.agentThread(thread) else { return false }
+    // This Mac's: its source still eligible in full, not only not private (a source deleted during the wait).
+    return kept.isRemote || library.agentThreadSyncs(kept)
   }
 
   /// The events of `threads` the server has, or that wait to go up.
@@ -1011,12 +1033,14 @@ public final class LiveSyncService: LiveSyncTap {
       // At most 500 changes and about 3 MB a push (the server takes 4).
       let includeCookies = syncsCookies
       var budget = Self.pushBytes
-      let chosen = Self.within(&budget, LiveSyncEngine.changes(ledger.state, includeCookies: includeCookies))
+      let chosen = Self.within(&budget, LiveSyncEngine.changes(ledger.state, includeCookies: includeCookies,
+                                                               skipping: blockedAgentWrites(ledger.state)))
       // What the changes were made from (a cookie check may note more while the visits are read).
       let sent = ledger.state.pending
       let fetched = try await pendingVisits(limit: 500 - chosen.count)
       guard same() else { return }
-      // Agents' threads' privacy and retirements as they are now, after the wait.
+      // Agents' threads' privacy and retirements as they are now, after the wait: checked again, as a source may have
+      // gone during it.
       let changes = agentWritesStillAllowed(chosen)
       // The setting can change while visits are read. Reselect with cookies off before starting a new request.
       if includeCookies, !syncsCookies {
