@@ -37,7 +37,8 @@ final class WebKitRoutingTests: XCTestCase {
     preferences.playProtectedVideoWithWebKit = true
     opened = []
     runtime.webKitRouting.openInApp = { [unowned self] url, app in self.opened.append((url, app)); return true }
-    runtime.webKitRouting.chromeInstalled = { true }
+    runtime.webKitRouting.isInstalled = { $0 == "com.google.Chrome" }
+    runtime.webKitRouting.defaultBrowser = { "com.apple.Safari" }
   }
 
   private func settle() async {
@@ -148,7 +149,7 @@ final class WebKitRoutingTests: XCTestCase {
 
   // MARK: Saved choices and the menu
 
-  /// The engine switch is on every web page's menu; Safari and Chrome only on a page the DRM list matches.
+  /// The engine switch is on every web page's menu; Safari and another browser only on a page the DRM list matches.
   func testTheMenuOffersOtherBrowsersOnlyOnListedPages() async {
     func ids(_ tab: BrowserTab) -> [String] {
       runtime.contextMenuActions(for: tab, context: ContextMenuContext(pageURL: tab.url), keys: [TabRuntime.webKitRoutingMenuKey]).map(\.id)
@@ -157,9 +158,16 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(ids(plain), ["webkit.openWebKit"], "a plain page: the engine switch only")
     let listed = await openTab("https://www.netflix.com/watch/1")
     XCTAssertEqual(page(listed).pageEngine, .webkit)
-    XCTAssertEqual(ids(listed), ["webkit.openChromium", "webkit.openSafari", "webkit.openChrome"], "a listed page: all of them")
-    runtime.webKitRouting.chromeInstalled = { false }
-    XCTAssertEqual(ids(listed), ["webkit.openChromium", "webkit.openSafari"], "no Chrome: no Open in Chrome")
+    XCTAssertEqual(ids(listed), ["webkit.openChromium", "webkit.openSafari", "webkit.openOtherBrowser"], "a listed page: all of them")
+    runtime.webKitRouting.isInstalled = { ["com.google.Chrome", "com.brave.Browser"].contains($0) }
+    runtime.webKitRouting.defaultBrowser = { "com.brave.Browser" }
+    let menu = runtime.contextMenuActions(for: listed, context: ContextMenuContext(pageURL: listed.url), keys: [TabRuntime.webKitRoutingMenuKey])
+    XCTAssertEqual(menu.last?.title, "Open in Brave", "the default browser, by name")
+    runtime.performContextMenuAction("webkit.openSafari", tab: listed, context: ContextMenuContext(pageURL: listed.url))
+    runtime.performContextMenuAction("webkit.openOtherBrowser", tab: listed, context: ContextMenuContext(pageURL: listed.url))
+    XCTAssertEqual(opened.map(\.1), [WebKitRouting.safariBundleID, "com.brave.Browser"], "the page goes to Safari, then to that browser")
+    runtime.webKitRouting.isInstalled = { _ in false }
+    XCTAssertEqual(ids(listed), ["webkit.openChromium", "webkit.openSafari"], "none installed: no second browser")
     runtime.webKitRouting.open(plain, in: .webkit)
     await settle()
     XCTAssertEqual(ids(plain), ["webkit.openChromium"], "a plain page in WebKit: back to Chromium only")
@@ -205,6 +213,25 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(page(visit).pageEngine, .chromium, "Back in the visit keeps the bar's engine over the saved choice")
   }
 
+  /// The second browser: the default when it's one that plays protected video and is installed, else the list's order.
+  func testTheOtherBrowserIsTheDefaultOrTheFirstInstalled() {
+    let rows: [(name: String, default: String?, installed: Set<String>, expected: String?)] = [
+      ("default Brave, Chrome too", "com.brave.Browser", ["com.google.Chrome", "com.brave.Browser"], "Brave"),
+      ("default Safari: the list's order", "com.apple.Safari", ["com.google.Chrome", "com.brave.Browser"], "Chrome"),
+      ("default Safari, Edge and Firefox", "com.apple.Safari", ["org.mozilla.firefox", "com.microsoft.edgemac"], "Edge"),
+      ("Vivaldi and Opera before Arc and Dia", nil, ["company.thebrowser.Browser", "company.thebrowser.dia", "com.vivaldi.Vivaldi"], "Vivaldi"),
+      ("default Dew: the list's order", "com.dewbrowser.macos", ["company.thebrowser.Browser", "com.operasoftware.Opera"], "Opera"),
+      ("only Firefox", "com.apple.Safari", ["org.mozilla.firefox"], "Firefox"),
+      ("default Firefox, Chrome too", "org.mozilla.firefox", ["com.google.Chrome", "org.mozilla.firefox"], "Firefox"),
+      ("the default's id in another case", "com.google.chrome", ["com.brave.Browser", "com.google.Chrome"], "Chrome"),
+      ("plain Chromium plays no protected video", "org.chromium.Chromium", ["org.chromium.Chromium"], nil),
+      ("none", "com.apple.Safari", [], nil),
+    ]
+    for row in rows {
+      XCTAssertEqual(WebKitRouting.otherBrowser(default: row.default, installed: row.installed.contains)?.name, row.expected, row.name)
+    }
+  }
+
   // MARK: The funnel
 
   func testWebKitFailureReloadsInChromiumAndIsSaved() async {
@@ -218,7 +245,7 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertNil(tab.liveState.protectedVideoBar)
     report(tab, chromiumFails)
     XCTAssertEqual(tab.liveState.protectedVideoBar?.offer, .init(tryWebKit: false, tryChromium: false), "tried in WebKit this visit")
-    XCTAssertEqual(tab.liveState.protectedVideoBar?.chromeInstalled, true)
+    XCTAssertEqual(tab.liveState.protectedVideoBar?.otherBrowser?.name, "Chrome", "the bar's second browser")
     // The next visit to the site goes to Chromium (until Dew updates).
     let next = await openTab("https://www.netflix.com/watch/2")
     XCTAssertEqual(page(next).pageEngine, .chromium)

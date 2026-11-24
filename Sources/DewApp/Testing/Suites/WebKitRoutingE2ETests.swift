@@ -13,7 +13,8 @@ import WebKit
 /// - Tests/Fixtures/drm/fairplay.html: the DRM lab's FairPlay fixture (EZDRM's public demo stream and licence server);
 ///   `?lic=deny` refuses the licence. FairPlay plays only on a physical Mac (a virtual one makes no licence request):
 ///   those two are for physical Macs.
-/// Open in Safari / Chrome are recorded (`WebKitRouting.openInApp`), never opened on the test Mac.
+/// Open in Safari / Brave are recorded (`WebKitRouting.openInApp`), never opened on the test Mac; Brave is the only other
+/// browser installed as far as the tests go (`setUp`).
 final class WebKitRoutingE2ESuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("webkit-routing", explicitOnly: true) { s in
@@ -171,7 +172,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expect(after < 2.5, "released by the new page's draw, before the 3 s backstop", String(format: "%.2f s", after))
       }
 
-      s.test("the funnel: a WebKit stall loads the page in Chromium by itself (nothing saved); Chromium fails too, the bar offers Safari and Chrome", timeout: 180, requires: web) { ctx in
+      s.test("the funnel: a WebKit stall loads the page in Chromium by itself (nothing saved); Chromium fails too, the bar offers Safari and another browser", timeout: 180, requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
         var openedApps: [String] = []
         app.runtime.webKitRouting.openInApp = { _, id in openedApps.append(id); return true }
@@ -198,9 +199,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         }
         let toast = try ctx.unwrap(app.toasts.visibleToasts.first { $0.id == toastID }, "toast")
         ctx.expectEqual(toast.action?.title, "Open in Safari", "toast.action?.title")
-        let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: WebKitRouting.chromeBundleID) != nil
-        ctx.log("Chrome installed: \(chrome)")
-        ctx.expectEqual(toast.secondaryAction?.title, chrome ? "Open in Chrome" : nil, "Open in Chrome only when it's installed")
+        ctx.expectEqual(toast.secondaryAction?.title, "Open in Brave", "the other browser that's installed")
         await Self.captureBoth(ctx, app, w, "bar-after-both-failed")
         // Open in Safari: the page's address goes to Safari (recorded), the bar goes.
         app.toasts.performAction(id: toastID)
@@ -212,7 +211,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expect(c !== again, "another page")
       }
 
-      s.test("a Chromium page whose EME fails shows the bar with Try in WebKit; the menu's engine switch is there and saved, Safari and Chrome only on a listed page",
+      s.test("a Chromium page whose EME fails shows the bar with Try in WebKit; the menu's engine switch is there and saved, no Safari or other browser off the list",
              timeout: 120, requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
         var openedApps: [String] = []
@@ -227,7 +226,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           app.toasts.visibleToasts.first { $0.id == toastID }?.moreActions.map(\.title) == ["Try in WebKit"]
         }
         await Self.captureBoth(ctx, app, w, "bar-try-in-webkit")
-        // The menu's items on a page (not a link): an unlisted page has the engine switch only, not Safari or Chrome.
+        // The menu's items on a page (not a link): an unlisted page has the engine switch only, not Safari or Brave.
         let items = app.runtime.contextMenuActions(for: tab, context: ContextMenuContext(pageURL: b.state.url))
         let ids = items.map(\.id).filter { $0.hasPrefix("webkit.") }
         ctx.expectEqual(ids, ["webkit.openWebKit"], "an unlisted page: Open in WebKit only")
@@ -250,24 +249,12 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         app.runtime.performContextMenuAction("webkit.openChromium", tab: tab, context: ContextMenuContext(pageURL: k.state.url))
         try await ctx.waitUntil("back in Chromium", timeout: 15) { app.runtime.browser(for: tab)?.pageEngine == .chromium }
         ctx.expectEqual(app.library.pagePreference(for: url)?.engine, .chromium, "saved again")
-        // A listed page (in WebKit, by the list): the engine switch, Safari and Chrome.
-        let (listedTab, listed) = try await Self.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "listed-menu"])
-        ctx.expectEqual(listed.pageEngine, .webkit, "listed: WebKit")
-        try await ctx.waitUntil("the listed page's document is in", timeout: 15) { !listed.state.isLoading && listed.state.url != nil }
-        let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: WebKitRouting.chromeBundleID) != nil
-        let listedIDs = app.runtime.contextMenuActions(for: listedTab, context: ContextMenuContext(pageURL: listed.state.url)).map(\.id)
-          .filter { $0.hasPrefix("webkit.") }
-        ctx.expectEqual(listedIDs, ["webkit.openChromium", "webkit.openSafari"] + (chrome ? ["webkit.openChrome"] : []),
-                        "a listed page: Open in Chromium, Safari, Chrome")
-        app.runtime.performContextMenuAction("webkit.openSafari", tab: listedTab, context: ContextMenuContext(pageURL: listed.state.url))
-        ctx.expectEqual(openedApps.last, WebKitRouting.safariBundleID, "openedApps.last")
       }
 
-      s.test("the page's real context menu (Chromium's and WebKit's): Open in WebKit or Chromium on any page, Safari and Chrome only on a listed page; picking Open in WebKit moves the page",
+      s.test("the page's real context menu (Chromium's and WebKit's): Open in WebKit or Chromium on any page, Safari and another browser only on a listed page; picking Open in WebKit moves the page",
              timeout: 150, requires: web.union([.foreground])) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
-        let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: WebKitRouting.chromeBundleID) != nil
-        let others = ["Open in Safari"] + (chrome ? ["Open in Chrome"] : [])
+        let others = ["Open in Safari", "Open in Brave"]
         let (tab, b) = try await Self.open(ctx, app, d, w, "/drm/plain.html", alt: true)
         ctx.expectEqual(b.pageEngine, .chromium, "b.pageEngine")
         let url = try ctx.unwrap(b.state.url, "url")
@@ -292,7 +279,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         let menu = DewEngineBootstrap.diagnostics(b)["lastContextMenu"] as? [String] ?? []
         ctx.log("the page's menu: \(menu)")
         ctx.expect(menu.contains("Open in WebKit"), "Open in WebKit in an unlisted page's menu", "\(menu)")
-        ctx.expect(!menu.contains { others.contains($0) }, "no Safari or Chrome in an unlisted page's menu", "\(menu)")
+        ctx.expect(!menu.contains { others.contains($0) }, "no Safari or Brave in an unlisted page's menu", "\(menu)")
         ctx.expectEqual(app.library.pagePreference(for: url)?.engine, .webkit, "saved for the site")
         // The WebKit page's own menu (WebKit's, with Dew's items): Open in Chromium only, the page isn't listed.
         let k = try ctx.unwrap(app.runtime.browser(for: tab), "the WebKit page")
@@ -305,10 +292,12 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         }
         ctx.log("the WebKit page's menu as shown: \(webShot.titles) (picture \(webShot.saved ? "kept" : "not taken"))")
         ctx.expect(webShot.titles.contains("Open in Chromium") && !webShot.titles.contains { others.contains($0) },
-                   "an unlisted WebKit page's menu: Open in Chromium, no Safari or Chrome", "\(webShot.titles)")
+                   "an unlisted WebKit page's menu: Open in Chromium, no Safari or Brave", "\(webShot.titles)")
 
         // A listed page: WebKit by the list, its menu with all the exits; then in Chromium (its menu's Open in Chromium),
-        // Chromium's menu with all of them too.
+        // Chromium's menu with all of them too. The alt page's saved choice goes first: saved choices are per host, and the
+        // fixture's two origins share one.
+        if let row = app.library.pagePreference(for: url) { row.engine = nil }
         let (listedTab, listed) = try await Self.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "listed-menu"])
         ctx.expectEqual(listed.pageEngine, .webkit, "listed: WebKit")
         let listedURL = try ctx.unwrap(listed.state.url, "listed url")
@@ -322,7 +311,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         }
         ctx.log("the listed WebKit page's menu as shown: \(listedWebShot.titles) (picture \(listedWebShot.saved ? "kept" : "not taken"))")
         ctx.expect(listedWebShot.titles.contains("Open in Chromium") && others.allSatisfy { listedWebShot.titles.contains($0) },
-                   "a listed WebKit page's menu: Open in Chromium, Safari, Chrome", "\(listedWebShot.titles)")
+                   "a listed WebKit page's menu: Open in Chromium, Safari, Brave", "\(listedWebShot.titles)")
         app.runtime.performContextMenuAction("webkit.openChromium", tab: listedTab, context: ContextMenuContext(pageURL: listedURL))
         try await ctx.waitUntil("the listed page is in Chromium", timeout: 15) { app.runtime.browser(for: listedTab)?.pageEngine == .chromium }
         let lc = try ctx.unwrap(app.runtime.browser(for: listedTab), "the listed Chromium page")
@@ -547,14 +536,22 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
     DRMRouteMatcher.e2eHosts = [host]
     let was = app.preferences.playProtectedVideoWithWebKit
     if let on { setSwitch(app, on) }
-    let openInApp = app.runtime.webKitRouting.openInApp
+    let routing = app.runtime.webKitRouting
+    let otherBrowserID = Self.otherBrowserID
+    let (openInApp, isInstalled, defaultBrowser) = (routing.openInApp, routing.isInstalled, routing.defaultBrowser)
+    // The second browser doesn't depend on what the test Mac has: only Brave, and Safari the default.
+    routing.isInstalled = { $0 == otherBrowserID }
+    routing.defaultBrowser = { WebKitRouting.safariBundleID }
     ctx.onCleanup {
       DRMRouteMatcher.e2eHosts = []
       setSwitch(app, was)
-      app.runtime.webKitRouting.openInApp = openInApp
+      (routing.openInApp, routing.isInstalled, routing.defaultBrowser) = (openInApp, isInstalled, defaultBrowser)
     }
     return (app, d, w)
   }
+
+  /// The one other browser `setUp` says is installed ("Open in Brave").
+  static let otherBrowserID = "com.brave.Browser"
 
   /// The switch, as Settings sets it (`AppState.preferenceDidChange`): Chromium's watch follows it.
   @MainActor static func setSwitch(_ app: AppState, _ on: Bool) {
