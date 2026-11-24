@@ -42,6 +42,7 @@ enum SidebarEmptySpaceMenu {
     menu.addItem(ClosureMenuAction.item(title: "New Folder", symbol: "folder.badge.plus") { [weak app, weak workspace] in
       guard let app, let workspace, let folder = app.actions.createFolder(in: workspace) else { return }
       app.sidebar.renamingFolderItemID = folder.id
+      app.actions.hints.signal(.folderMade)
     })
     // In the Locked section, above the hairline: the pages put in it are locked (`LockedSection`).
     if LockedSection.isEnabled {
@@ -72,14 +73,22 @@ enum TabListRowMetrics {
   static func actionsRowHeight(atTop: Bool) -> CGFloat { (atTop ? 0 : actionsRoomBelow) + actionsHeight + actionsRoomBelow }
   /// The Side section's line over its locked pages (`SideLockLine.rowHeight`).
   static var sideLockLineHeight: CGFloat { actionsRowHeight(atTop: false) }
-  /// "Drop here to lock" (`LockDropAreaView.height`): one line in its outline, with the drop areas' room around it.
-  static func lockDropAreaHeight(width: CGFloat) -> CGFloat { 40 + 2 * emptyDropAreaVerticalInset }
+  /// "Drop here to lock" (`LockDropAreaView.height`): one line in its outline, with the drop areas' room around it;
+  /// explaining (the tour's sidebar step, `EmptyAreaCopy.locked`), as tall as its words need.
+  @MainActor
+  static func lockDropAreaHeight(width: CGFloat, explains: Bool = false) -> CGFloat {
+    guard explains else { return 40 + 2 * emptyDropAreaVerticalInset }
+    let text = EmptyAreaCopy.locked as NSString
+    let h = text.boundingRect(with: NSSize(width: max(100, width - 36 - 17), height: 200), options: [.usesLineFragmentOrigin],
+                              attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).height
+    return ceil(h) + 24 + 2 * emptyDropAreaVerticalInset
+  }
 
   /// A section's "Drop a page here" area: its text's height at `width`, the icon's room when it shows one.
   @MainActor
   static func emptyDropAreaHeight(for section: TabListSection, width: CGFloat, icon: Bool = false, quick: Bool = false,
-                                  quickKeys: String? = nil) -> CGFloat {
-    let text = EmptyAreaCopy.text(for: section, quick: quick, quickKeys: quickKeys) as NSString
+                                  quickKeys: String? = nil, explains: Bool = false) -> CGFloat {
+    let text = EmptyAreaCopy.text(for: section, quick: quick, quickKeys: quickKeys, explains: explains) as NSString
     let h = text.boundingRect(with: NSSize(width: max(100, width - 36), height: 200), options: [.usesLineFragmentOrigin],
                               attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).height
     return ceil(h) + 36 + 2 * emptyDropAreaVerticalInset + (icon ? SideSectionPlacement.dropAreaIconRoom : 0)

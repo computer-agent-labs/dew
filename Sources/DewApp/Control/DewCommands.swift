@@ -96,6 +96,18 @@ final class DewCommands {
   /// Set round Dew Agent's `ask-human` while its chat is closed: the question is a notice on the page that opens the chat
   /// (`AgentPresence.Question.opensChat`), not the card with Done and Skip. Never from the socket.
   @TaskLocal static var opensChat: (@MainActor @Sendable (AppState?) -> Void)?
+  /// Set round a Dew Agent thread's commands: `open` without a workspace opens in its folder in Agents
+  /// wherever the chat was started. Never from the socket.
+  @TaskLocal static var threadPages: ThreadPages?
+
+  /// Where a Dew Agent thread's new pages go (`threadPages`): the hub, then into the thread's folder (`place`, right after
+  /// the page is made, before its browser is: it starts in the thread's sign-ins). `refusal`: why none may open (the
+  /// sign-ins it browses with are gone).
+  struct ThreadPages: Sendable {
+    var workspace: UUID
+    var refusal: String?
+    var place: @MainActor @Sendable (UUID) -> Void
+  }
 
   func handle(_ request: DewRequest, caller: AgentIdentity, stream: @escaping @Sendable (String) -> Void,
               notice: @escaping @Sendable (String) -> Void) async -> DewResponse {
@@ -604,6 +616,12 @@ extension DewCommands {
     Command(name: "setup", usage: "setup [digest [--budget n] | pages <group>… | check <plan> | apply <plan> | undo]",
             summary: "Set up with Dew: what setup sees (every workspace and page it may change, with ids), a plan checked or applied as Dew Agent's would be, or the last setup undone.") { dew, args in try dew.setup(args) },
     Command(name: "history", usage: "history [<search>] [--limit n]", summary: "Pages you've visited, most visited first.") { dew, args in try dew.historyList(args) },
+    // Tips, for tests and for seeing why a hint did or didn't show (DewCommands+Hints.swift)
+    Command(name: "hints", usage: hintsUsage,
+            summary: "Tips (the tour and the hints): their state as the engine has it (what's showing, open chances, the tour's step, why it's quiet), "
+              + "fire: an event as if the person had done it, advance: moves Tips' clock (use: as if Dew was used meanwhile), reset: Reset tips.") { dew, args in
+      try dew.hints(args)
+    },
     Command(name: "batch", usage: "batch [<file> | -] [--keep-going] [--timeout s] [--max-chars n]",
             summary: "Runs many commands in one call, in order: one per line as typed after dew, or JSON lines {\"args\": […]}. Stops at the first that fails (--keep-going: runs the rest).") { _, _ in
       // `handle` runs it: it answers with every step's output and its own exit status.
@@ -826,6 +844,7 @@ extension DewCommands {
         if w.isPrivate { flags.append("private") }
         if w.isSpecial { flags.append("special") }
         if w.isQuick { flags.append("quick") }
+        if w.isAgents { flags.append("agents") }
         rows.append(["\(i + 1)", Self.shortID(w.id), "\(w.icon) \(w.title)", "\(w.tabCount) \("page".pluralize(count: w.tabCount))", flags.joined(separator: ",")])
         data.append(["number": i + 1, "id": w.id.uuidString, "title": w.title, "icon": w.icon, "pages": w.tabCount, "flags": flags])
       }
@@ -863,7 +882,7 @@ extension DewCommands {
       return Output("renamed to \(model.displayTitle)", data: ["id": w.id.uuidString, "title": model.displayTitle])
     case "archive":
       let w = try namedWorkspace(rest, "archive", partialTitles: false)
-      guard !w.isSpecial else { throw Failure("\(w.title) is one of Dew's own and can't be archived") }
+      guard !w.isBuiltIn else { throw Failure("\(w.title) is one of Dew's own and can't be archived") }
       app.archiveWorkspace(w.id)
       return Output("archived \(w.title)", data: ["id": w.id.uuidString])
     case "unarchive":
@@ -872,7 +891,7 @@ extension DewCommands {
       return Output("brought back \(w.title)", data: ["id": w.id.uuidString])
     case "delete":
       let w = try namedWorkspace(rest, "delete", partialTitles: false)
-      guard !w.isSpecial else { throw Failure("\(w.title) is one of Dew's own and can't be deleted") }
+      guard !w.isBuiltIn else { throw Failure("\(w.title) is one of Dew's own and can't be deleted") }
       app.deleteWorkspace(w.id, undoable: true)
       return Output("deleted \(w.title) (dew run undoLastAction brings it back)", data: ["id": w.id.uuidString])
     case "next":
@@ -968,13 +987,20 @@ extension DewCommands {
     guard let text = args.rest(from: 0) else { throw Failure("usage: dew open <url or search>", code: 2) }
     let url = try url(from: text)
     let asked = Date()
-    if args[option: "workspace"] == nil { try ensureAutomaticSession() }
-    let workspaceID = try args[option: "workspace"].map { try workspace($0).id } ?? sessionWorkspace?.id
+    // A Dew Agent thread's page: in its folder in Agents, unless another workspace is named.
+    let thread = args[option: "workspace"] == nil ? Self.threadPages : nil
+    if let refusal = thread?.refusal { throw Failure(refusal) }
+    if args[option: "workspace"] == nil, thread == nil { try ensureAutomaticSession() }
+    let workspaceID = try args[option: "workspace"].map { try workspace($0).id } ?? thread?.workspace ?? sessionWorkspace?.id
     // In a session, never by switching the person's window: the session's own window shows it (`showInSession`).
     let inSession = workspaceID != nil && workspaceID == sessionWorkspace?.id
     guard let id = app.createTab(url: url, options: TabOpenOptions(inSide: args.has("side"), switchToTab: !args.has("background") && !inSession,
                                                                  createLast: true, workspaceID: workspaceID)),
           var summary = app.tab(id) else { throw Failure("couldn't open the page") }
+    if let thread {
+      thread.place(id)
+      summary = app.tab(id) ?? summary
+    }
     if inSession, !args.has("background"), !args.has("side") { showInSession(id) }
     try touchPage(summary)
     if args.has("wait") || args.has("settled") { summary = try await waitForLoad(summary, timeout: timeout(args), since: NavigationMark(url: nil, at: asked)) }

@@ -284,7 +284,7 @@ extension DewCommands {
                   + "until they hand it back. Page commands wait for it", code: AgentExit.asking)
   }
 
-  /// Set Up with Dew's preview is the person's (Apply, Change…, ⌘↩): while it's up in any window, Dew's own UI takes no
+  /// Set Up with Dew's preview is the person's (Apply, Edit in chat, ⌘↩): while it's up in any window, Dew's own UI takes no
   /// clicks, typing or keys from dew, as `dew dialog` refuses it.
   func requireNoSetupPreview() throws {
     let open = (try? app)?.allWindows ?? []

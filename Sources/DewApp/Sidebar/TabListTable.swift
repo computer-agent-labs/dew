@@ -1123,6 +1123,15 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       guard let cell = table.view(atColumn: 0, row: index, makeIfNecessary: false) as? HostingCellView else { continue }
       configure(cell, for: row, atTop: isListTop(index, in: table))
     }
+    // The hub's labels: one under a card's last row is taller (`followsCard`), which a card's end changing above it moves.
+    for (i, row) in rows.enumerated() {
+      guard case .hubHeader = row.kind, let (table, index) = place(ofRow: i) else { continue }
+      NSAnimationContext.runAnimationGroup { ctx in
+        ctx.duration = 0
+        ctx.allowsImplicitAnimation = false
+        table.noteHeightOfRows(withIndexesChanged: IndexSet(integer: index))
+      }
+    }
   }
 
   /// What one table does for a row change, read before `rows` changes (the old rows' places on screen).
@@ -1258,6 +1267,11 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     return index == 0 || (index == 1 && Self.isActions(rows.first))
   }
 
+  /// The tour's sidebar step is on: the drop areas say what their parts are for, and are as tall as that takes.
+  private var explainsSections: Bool {
+    app.sidebar.tabDrag == nil && workspace?.liveState.showsSections == true && !HintLook.sidebarOneAtATime
+  }
+
   private func rowHeight(_ row: SidebarRow, in table: NSTableView, at index: Int) -> CGFloat {
     // The first and last rows of a folder's card: its room above and under them too.
     let card = (row.card?.paddingTop ?? 0) + (row.card?.paddingBottom ?? 0)
@@ -1270,15 +1284,19 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .actions: return TabListRowMetrics.actionsRowHeight(atTop: index == 0)
     case .sideLockLine: return TabListRowMetrics.sideLockLineHeight
     case .lockDropArea(let taken):
-      return taken ? TabListRowMetrics.lockDropAreaHeight(width: table.bounds.width) - Metrics.tabRowPitch
-        : TabListRowMetrics.lockDropAreaHeight(width: table.bounds.width)
+      let height = TabListRowMetrics.lockDropAreaHeight(width: table.bounds.width, explains: explainsSections)
+      return taken ? height - Metrics.tabRowPitch : height
     case .tab, .createPage, .folder, .folderDropArea: return Metrics.tabRowPitch
     case .divider: return FolderMetrics.dividerRowHeight
+    case .newChat: return Metrics.tabRowPitch
+    // Under a folder's card, the card's room more above it (`AgentHubHeaderRow`): its label as far under the card's edge
+    // as Chats' is under New chat's row.
+    case .hubHeader: return TabListRowMetrics.dividerHeight(atTop: false) + (followsCard(index, in: table) ? FolderMetrics.cardEdgePadding : 0)
     case .emptyDropArea(let section):
       let natural = TabListRowMetrics.emptyDropAreaHeight(for: section, width: table.bounds.width,
                                                           quick: workspace?.isQuick == true && workspace?.tabs.isEmpty == true,
-                                                          quickKeys: app.glyphs(.goToQuick))
-      return section == .side ? max(natural, sideDropAreaHeight ?? 0) : natural
+                                                          quickKeys: app.glyphs(.goToQuick), explains: explainsSections)
+      return section == .side && !explainsSections ? max(natural, sideDropAreaHeight ?? 0) : natural
     }
   }
 
@@ -1315,6 +1333,14 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// The rows (of `rows`) whose height follows the list's width: the empty and lock drop areas, found once per row
   /// change, so a width change looks at those alone.
   private var widthRows: [Int]?
+
+  /// Row `index` of `table` comes right under a folder's card (its last row, with the card's room under it), in the list's
+  /// order: the Side section's first row is under Main's last.
+  private func followsCard(_ index: Int, in table: NSTableView) -> Bool {
+    let i = (table === sideTable ? sideStart : 0) + index
+    guard i > 0, let above = rows[safe: i - 1]?.card else { return false }
+    return above.paddingBottom > 0
+  }
 
   // MARK: The Side section's place
 
@@ -1392,6 +1418,13 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// The height of `table`'s rows, laid out in full.
   private static func contentHeight(of table: NSTableView) -> CGFloat {
     table.numberOfRows > 0 ? table.rect(ofRow: table.numberOfRows - 1).maxY : 0
+  }
+
+  /// The Main list has more rows than its part of the sidebar shows: it scrolls. (Tips: "too many pages" is this,
+  /// whatever their number.)
+  var mainListOverflows: Bool {
+    guard let table, let clip = container?.main.scroll.contentView else { return false }
+    return Self.contentHeight(of: table) > clip.bounds.height + 1
   }
 
   // MARK: Scrolling under a dragged page
@@ -2416,7 +2449,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   func isEmptySpace(row index: Int, in table: NSTableView) -> Bool {
     guard let listRow = row(index, in: table) else { return true }
     switch listRow.kind {
-    case .header, .actions, .lockDropArea, .sideLockLine, .createPage, .emptyDropArea: return true
+    case .header, .actions, .lockDropArea, .sideLockLine, .createPage, .emptyDropArea, .newChat, .hubHeader: return true
     case .tab, .folder, .divider, .folderDropArea: return false
     }
   }
@@ -2425,9 +2458,19 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 }
 
 enum EmptyAreaCopy {
+  /// What each part of the sidebar is for, as the tour's sidebar step shows it in the part's own drop area.
+  static let locked = "Locked pages are the ones you keep. Clear never closes them."
+  static func explained(_ section: TabListSection) -> String {
+    switch section {
+    case .main: return "Pages are what you're on today. Mark them as done (✓) when you're done."
+    case .side: return "Side is for a second page, right beside the first."
+    }
+  }
+
   /// `quick`: empty Quick's line (`ShortcutSentences.quickEmpty`), with Go to Quick's keys when it has some
-  /// (`quickKeys`, `AppState.glyphs(.goToQuick)`).
-  static func text(for section: TabListSection, quick: Bool = false, quickKeys: String? = nil) -> String {
+  /// (`quickKeys`, `AppState.glyphs(.goToQuick)`). `explains`: the tour's sidebar step's line instead.
+  static func text(for section: TabListSection, quick: Bool = false, quickKeys: String? = nil, explains: Bool = false) -> String {
+    if explains { return explained(section) }
     if quick && section == .main { return ShortcutSentences.quickEmpty(keys: quickKeys) }
     switch section {
     case .main: return "Drop a page here to show it in the main area"

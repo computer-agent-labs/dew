@@ -1,0 +1,1244 @@
+import XCTest
+@testable import DewCore
+
+/// The Tips engine, driven by scripts of events with the time passed in.
+final class HintEngineTests: XCTestCase {
+  // MARK: - Harness
+
+  /// An engine and a clock: `at(_:)` moves the clock on by seconds and sends an event.
+  struct Rig {
+    var engine: HintEngine
+    var now = Date(timeIntervalSince1970: 1_800_000_000)
+    var context = HintContext(stats: [.pagesInWorkspace: 30, .unlockedPagesInWorkspace: 30, .workspaces: 1, .windowWidth: 1400],
+                              flags: [.dewAgentOn], visibleAnchors: Set(HintAnchorID.allCases))
+    var log: [HintEffect] = []
+
+    /// `nets`: the crucial hints' safety nets (`HintDefinition.byUse`) are on. Off for the tests that aren't about
+    /// them, so that using Dew for a while offers nothing by itself.
+    init(ledger: HintLedger = HintLedger(), pacing: HintPacing = HintPacing(), nets: Bool = false) {
+      var pacing = pacing
+      if !nets { pacing.safetyNets = false }
+      var utc = Calendar(identifier: .gregorian)
+      utc.timeZone = TimeZone(secondsFromGMT: 0)!
+      engine = HintEngine(ledger: ledger, pacing: pacing, calendar: utc)
+    }
+
+    /// A card the engine asked for that no test has looked at yet (it may come with any event, once things settle).
+    var offer: HintPresentation?
+
+    @discardableResult
+    mutating func send(_ event: HintEvent, after seconds: TimeInterval = 0) -> [HintEffect] {
+      now += seconds
+      let effects = engine.handle(event, context: context, now: now)
+      log += effects
+      for effect in effects {
+        if case .present(let presentation) = effect { offer = presentation }
+        if case .withdraw = effect { offer = nil }
+      }
+      return effects
+    }
+
+    /// Uses Dew for `seconds` (something every minute), so active time passes.
+    /// Back from another app, and a New Page right after: the moment for "Lazy Search from any app".
+    mutating func comeBackAndOpenANewPage(after seconds: TimeInterval = 5) {
+      send(.signal(.cameBackToDew), after: seconds)
+      send(.signal(.newPageOpened), after: 2)
+    }
+
+    mutating func use(_ seconds: TimeInterval) {
+      var left = seconds
+      while left > 0 {
+        let step = min(60, left)
+        send(.activity, after: step)
+        left -= step
+      }
+    }
+
+    /// A profile past setup with no tour, used long enough that a hint may show.
+    static func settled(pacing: HintPacing = HintPacing(), nets: Bool = false) -> Rig {
+      var rig = Rig(pacing: pacing, nets: nets)
+      rig.send(.launched(ordinary: true))
+      rig.send(.setupFinished(cohort: .fresh, tour: false))
+      rig.use(31 * 60)
+      return rig
+    }
+
+    /// Sends the wake the engine asked for, and returns what it then wants shown.
+    mutating func wake(after seconds: TimeInterval = 1.5) -> HintPresentation? {
+      send(.wake, after: seconds)
+      defer { offer = nil }
+      return offer
+    }
+
+    /// Three ✓ clicks: the Done key's hint is due.
+    mutating func threeDones() { for _ in 0..<3 { send(.signal(.doneByPointer), after: 2) } }
+
+    /// The hint shows and is acknowledged as on screen.
+    @discardableResult
+    mutating func show() -> HintPresentation? {
+      guard let presentation = wake() else { return nil }
+      send(.presented(token: presentation.token))
+      return presentation
+    }
+  }
+
+  private func presents(_ effects: [HintEffect]) -> [HintID] {
+    effects.compactMap { if case .present(let p) = $0 { return p.hint } else { return nil } }
+  }
+
+  // MARK: - Triggers
+
+  func testThreePointerDonesOfferTheDoneKey() {
+    var rig = Rig.settled()
+    rig.send(.signal(.doneByPointer), after: 2)
+    rig.send(.signal(.doneByPointer), after: 2)
+    XCTAssertEqual(rig.engine.openChances, [])
+    let effects = rig.send(.signal(.doneByPointer), after: 2)
+    XCTAssertEqual(rig.engine.openChances, [.doneKey])
+    XCTAssertTrue(effects.contains(.wake(after: 1.5)), "it waits for things to settle")
+    XCTAssertEqual(rig.wake()?.hint, .doneKey)
+  }
+
+  func testNothingShowsBeforeTheSettleDelay() {
+    var rig = Rig.settled()
+    rig.threeDones()
+    XCTAssertNil(rig.wake(after: 0.5))
+    XCTAssertEqual(rig.wake(after: 1.0)?.hint, .doneKey)
+  }
+
+  func testDoingTheThingRetiresAHintThatNeverShowed() {
+    var rig = Rig.settled()
+    rig.send(.signal(.doneByKey), after: 1)
+    rig.send(.signal(.doneByKey), after: 1)
+    XCTAssertEqual(rig.engine.ledger.records["done-key"]?.retired, .mastered)
+    rig.threeDones()
+    XCTAssertNil(rig.wake())
+    XCTAssertEqual(rig.engine.ledger.stats.outcomes["done-key"]?["masteredUnshown"], 1)
+  }
+
+  func testMasteryNeedsItsCount() {
+    var rig = Rig.settled()
+    rig.send(.signal(.doneByKey), after: 1)
+    XCTAssertNil(rig.engine.ledger.records["done-key"]?.retired, "once could be an accident")
+  }
+
+  func testFindPageNeedsABusySidebar() {
+    var rig = Rig.settled()
+    rig.context.stats[.pagesInWorkspace] = 5
+    for page in 0..<6 { rig.send(.pageSwitched(page: page, via: .pointer), after: 3) }
+    XCTAssertEqual(rig.engine.openChances, [])
+    rig.context.stats[.pagesInWorkspace] = 12
+    rig.send(.pageSwitched(page: 9, via: .pointer), after: 3)
+    XCTAssertEqual(rig.engine.openChances, [.findPage])
+  }
+
+  func testFindPageCountsOnlyTheLastThreeMinutes() {
+    var rig = Rig.settled()
+    for page in 0..<4 { rig.send(.pageSwitched(page: page, via: .pointer), after: 50) }
+    rig.send(.pageSwitched(page: 7, via: .pointer), after: 50)
+    XCTAssertEqual(rig.engine.openChances, [], "the first click is over three minutes old")
+  }
+
+  func testKeySwitchesDontCountAsPointerSwitches() {
+    var rig = Rig.settled()
+    for page in 0..<8 { rig.send(.pageSwitched(page: page, via: .key), after: 3) }
+    XCTAssertEqual(rig.engine.openChances, [])
+  }
+
+  func testFlippingBetweenTwoPagesOffersTheWayBack() {
+    var rig = Rig.settled()
+    for i in 0..<5 { rig.send(.pageSwitched(page: i % 2, via: .key), after: 5) }
+    XCTAssertEqual(rig.engine.ledger.totals["flipBetweenTwoPages"], 1)
+    // The key back to the page just left, and (no tour was taken here) the tour's split screen again.
+    XCTAssertEqual(rig.engine.openChances, [.boomerang, .split])
+    XCTAssertEqual(rig.wake()?.hint, .boomerang, "the higher priority first")
+  }
+
+  func testThreePagesInTurnAreNotAFlip() {
+    var rig = Rig.settled()
+    for i in 0..<9 { rig.send(.pageSwitched(page: i % 3, via: .key), after: 5) }
+    XCTAssertNil(rig.engine.ledger.totals["flipBetweenTwoPages"])
+  }
+
+  func testSplitNeedsAWideWindow() {
+    var rig = Rig.settled()
+    for _ in 0..<5 { rig.send(.activity, after: 86_400) }
+    rig.context.stats[.windowWidth] = 800
+    for i in 0..<5 { rig.send(.pageSwitched(page: i % 2, via: .key), after: 5) }
+    XCTAssertEqual(rig.engine.openChances, [.boomerang])
+  }
+
+  func testAnUnknownStatNeverHolds() {
+    var rig = Rig.settled()
+    rig.context.stats = [:]
+    for page in 0..<8 { rig.send(.pageSwitched(page: page, via: .pointer), after: 3) }
+    rig.send(.signal(.pageOpened))
+    XCTAssertEqual(rig.engine.openChances, [])
+  }
+
+  func testCheatSheetAfterSixDifferentKeys() {
+    var rig = Rig.settled()
+    for _ in 0..<5 { rig.send(.activity, after: 86_400) }
+    rig.use(60)
+    for (i, id) in ["a", "b", "c", "d", "e"].enumerated() {
+      rig.send(.command(CommandID(id), via: .key), after: Double(i + 1))
+    }
+    XCTAssertEqual(rig.engine.openChances, [])
+    rig.send(.command(CommandID("a"), via: .key), after: 1)
+    XCTAssertEqual(rig.engine.openChances, [], "the same key twice is one key")
+    rig.send(.command(CommandID("f"), via: .key), after: 1)
+    XCTAssertEqual(rig.engine.openChances, [.cheatSheet])
+    rig.send(.signal(.cheatSheetOpened), after: 1)
+    XCTAssertEqual(rig.engine.ledger.records["cheat-sheet"]?.retired, .mastered)
+  }
+
+  // MARK: - Quiet moments
+
+  func testEveryBusyReasonHoldsAHintBack() {
+    let reasons: [HintBusy] = [.typing, .pointer, .modal, .focusMode, .miniWindow, .privatePage, .media, .inactive, .agent, .attention,
+                               .resizing]
+    for reason in reasons {
+      var rig = Rig.settled()
+      rig.context.busy = reason
+      rig.threeDones()
+      XCTAssertNil(rig.wake(), "\(reason) must hold the hint back")
+      rig.context.busy = []
+      XCTAssertEqual(rig.wake(after: 5)?.hint, .doneKey, "and it shows once \(reason) is over")
+    }
+  }
+
+  func testAChanceIsGoneAfterTwoMinutes() {
+    var rig = Rig.settled()
+    rig.context.busy = .typing
+    rig.threeDones()
+    for _ in 0..<30 { XCTAssertNil(rig.wake(after: 5)) }
+    rig.context.busy = []
+    XCTAssertNil(rig.wake(after: 5), "never carried over to a later moment")
+    XCTAssertEqual(rig.engine.openChances, [])
+  }
+
+  func testTypingTakesAVisibleCardDownWithoutBlame() {
+    var rig = Rig.settled()
+    rig.threeDones()
+    let shown = rig.show()!
+    rig.use(10)
+    rig.context.busy = .typing
+    let effects = rig.send(.contextChanged)
+    XCTAssertTrue(effects.contains(.withdraw(token: shown.token, mastered: false)))
+    let record = rig.engine.ledger.records["done-key"]
+    XCTAssertNil(record?.retired)
+    XCTAssertEqual(record?.unreads, 0)
+    XCTAssertEqual(record?.laters, 0)
+    XCTAssertNil(rig.engine.visibleHint)
+  }
+
+  func testAClickOrAResizeDoesNotTakeACardDown() {
+    for reason in [HintBusy.pointer, .resizing] {
+      var rig = Rig.settled()
+      rig.threeDones()
+      rig.show()
+      rig.context.busy = reason
+      XCTAssertEqual(rig.send(.contextChanged).filter { if case .withdraw = $0 { return true } else { return false } }, [])
+      XCTAssertEqual(rig.engine.visibleHint, .doneKey)
+    }
+  }
+
+  func testACardTakenDownAtOnceNeverCounted() {
+    var rig = Rig.settled()
+    rig.threeDones()
+    rig.show()
+    rig.context.busy = .modal
+    rig.send(.contextChanged, after: 1)
+    XCTAssertEqual(rig.engine.ledger.impressions, [])
+    XCTAssertEqual(rig.engine.ledger.records["done-key"]?.shows, 0)
+  }
+
+  func testACardKnockedDownThreeTimesCountsAsUnread() {
+    var pacing = HintPacing()
+    pacing.gaps = [0, 0, 0, 0, 0]
+    var rig = Rig.settled(pacing: pacing)
+    for round in 1...3 {
+      rig.context.busy = []
+      rig.threeDones()
+      XCTAssertNotNil(rig.show(), "round \(round)")
+      rig.context.busy = .typing
+      rig.send(.contextChanged, after: 1)
+      XCTAssertEqual(rig.engine.ledger.impressions, round < 3 ? [] : rig.engine.ledger.impressions)
+      // Not for half an hour.
+      rig.context.busy = []
+      rig.threeDones()
+      XCTAssertNil(rig.wake(), "round \(round): it doesn't pop straight back")
+      rig.send(.launched(ordinary: true), after: 31 * 60); rig.use(180)
+    }
+    let record = rig.engine.ledger.records["done-key"]
+    XCTAssertEqual(record?.unreads, 1, "the third time counts as shown and not read")
+    XCTAssertEqual(rig.engine.ledger.impressions.count, 1)
+  }
+
+  func testAHintWaitsForItsControl() {
+    var rig = Rig.settled()
+    rig.context.visibleAnchors = []
+    for page in 0..<6 { rig.send(.pageSwitched(page: page, via: .pointer), after: 3) }
+    XCTAssertEqual(rig.engine.openChances, [.findPage])
+    XCTAssertNil(rig.wake(after: 5), "the sidebar is hidden: it never opens it")
+    rig.context.visibleAnchors = [.lazySearchButton]
+    rig.send(.contextChanged, after: 1)
+    XCTAssertEqual(rig.wake()?.hint, .findPage)
+  }
+
+  // MARK: - Pacing
+
+  func testNoHintInTheFirstMinutesAfterSetup() {
+    var rig = Rig()
+    rig.send(.launched(ordinary: true))
+    rig.send(.setupFinished(cohort: .fresh, tour: false))
+    rig.use(3 * 60)
+    rig.threeDones()
+    XCTAssertNil(rig.wake())
+    rig.use(3 * 60)
+    rig.threeDones()
+    XCTAssertEqual(rig.wake()?.hint, .doneKey, "five minutes of use on")
+  }
+
+  func testNoHintBeforeSetupIsFinished() {
+    var rig = Rig()
+    rig.send(.launched(ordinary: true))
+    rig.use(40 * 60)
+    rig.threeDones()
+    XCTAssertNil(rig.wake())
+  }
+
+  func testNoHintInTheFirstTwoMinutesAfterLaunch() {
+    var rig = Rig.settled()
+    rig.send(.launched(ordinary: true), after: 3600)
+    rig.threeDones()
+    XCTAssertNil(rig.wake())
+    rig.use(120)
+    rig.threeDones()
+    XCTAssertEqual(rig.wake()?.hint, .doneKey)
+  }
+
+  func testTwoActiveHoursBetweenHints() {
+    var rig = Rig.settled()
+    rig.threeDones()
+    let first = rig.show()!
+    rig.send(.ended(token: first.token, .gotIt, visibleFor: 5), after: 5)
+    for page in 0..<6 { rig.send(.pageSwitched(page: page, via: .pointer), after: 3) }
+    XCTAssertNil(rig.wake(), "too soon after the last one")
+    rig.use(2 * 3600)
+    for page in 0..<6 { rig.send(.pageSwitched(page: page, via: .pointer), after: 3) }
+    XCTAssertEqual(rig.wake()?.hint, .findPage)
+  }
+
+  func testTimeAwayIsNotActiveTime() {
+    var rig = Rig.settled()
+    rig.threeDones()
+    let first = rig.show()!
+    rig.send(.ended(token: first.token, .gotIt, visibleFor: 5), after: 5)
+    // A night's sleep, then two minutes of use.
+    rig.send(.activity, after: 10 * 3600)
+    rig.use(3 * 60)
+    for page in 0..<6 { rig.send(.pageSwitched(page: page, via: .pointer), after: 3) }
+    XCTAssertNil(rig.wake(), "ten hours away aren't two hours of use")
+  }
+
+  func testAClockSetBackCountsNoTime() {
+    var rig = Rig.settled()
+    let before = rig.engine.ledger.activeSeconds
+    rig.send(.activity, after: -5000)
+    XCTAssertEqual(rig.engine.ledger.activeSeconds, before)
+    rig.send(.activity, after: 30)
+    XCTAssertEqual(rig.engine.ledger.activeSeconds, before + 30)
+  }
+
+  func testAtMostFourADay() {
+    var pacing = HintPacing()
+    pacing.gaps = [0, 0, 0, 0, 0]
+    var rig = Rig.settled(pacing: pacing)
+    // Per-command hints make an endless supply.
+    func tryOne(_ rig: inout Rig, _ n: Int) -> Bool {
+      for _ in 0..<3 { rig.send(.shortcutChance(CommandID("c\(n)"), classic: false), after: 2) }
+      guard let card = rig.show() else { return false }
+      rig.send(.ended(token: card.token, .gotIt, visibleFor: 5), after: 5)
+      return true
+    }
+    for n in 1...4 { XCTAssertTrue(tryOne(&rig, n), "\(n)") }
+    XCTAssertFalse(tryOne(&rig, 5), "a fifth one the same day")
+    rig.send(.activity, after: 86_400)
+    rig.use(180)
+    XCTAssertTrue(tryOne(&rig, 6), "the day after")
+  }
+
+  func testThreeUnreadHintsDoubleTheGap() {
+    var pacing = HintPacing()
+    pacing.perDay = 10
+    var rig = Rig.settled(pacing: pacing)
+    for n in 0..<3 {
+      for _ in 0..<3 { rig.send(.shortcutChance(CommandID("c\(n)"), classic: false), after: 2) }
+      let card = rig.show()!
+      rig.send(.ended(token: card.token, .timedOut, visibleFor: 12), after: 12)
+      rig.use(10 * 60)
+    }
+    XCTAssertEqual(rig.engine.ledger.backoff, 1)
+    for _ in 0..<3 { rig.send(.shortcutChance(CommandID("x"), classic: false), after: 2) }
+    XCTAssertNil(rig.wake(), "ten minutes are no longer enough")
+    rig.use(10 * 60)
+    for _ in 0..<3 { rig.send(.shortcutChance(CommandID("x"), classic: false), after: 2) }
+    XCTAssertEqual(rig.wake()?.hint, .shortcut)
+  }
+
+  func testAHintThatWorkedResetsTheGap() {
+    var rig = Rig.settled()
+    var ledger = rig.engine.ledger
+    ledger.backoff = 3
+    rig.engine = HintEngine(ledger: ledger, pacing: rig.engine.pacing)
+    rig.threeDones()
+    let card = rig.show()!
+    rig.send(.ended(token: card.token, .timedOut, visibleFor: 12), after: 12)
+    rig.send(.signal(.doneByKey), after: 60)
+    rig.send(.signal(.doneByKey), after: 5)
+    XCTAssertEqual(rig.engine.ledger.backoff, 0)
+    XCTAssertEqual(rig.engine.ledger.stats.outcomes["done-key"]?["masteredAfterShown"], 1)
+  }
+
+  // MARK: - Endings
+
+  func testGotItRetires() {
+    var rig = Rig.settled()
+    rig.threeDones()
+    let card = rig.show()!
+    rig.send(.ended(token: card.token, .gotIt, visibleFor: 4), after: 4)
+    XCTAssertEqual(rig.engine.ledger.records["done-key"]?.retired, .gotIt)
+    XCTAssertNil(rig.engine.visibleHint)
+  }
+
+  func testLaterComesBackAfterADayThenThreeThenRetires() {
+    var pacing = HintPacing()
+    pacing.gaps = [0, 0, 0, 0, 0]; pacing.perDay = 50
+    var rig = Rig.settled(pacing: pacing)
+    func later(_ rig: inout Rig) -> Bool {
+      rig.threeDones()
+      guard let card = rig.show() else { return false }
+      rig.send(.ended(token: card.token, .later, visibleFor: 4), after: 4)
+      return true
+    }
+    XCTAssertTrue(later(&rig))
+    rig.send(.launched(ordinary: true), after: 12 * 3600); rig.use(180)
+    XCTAssertFalse(later(&rig), "half a day: too soon")
+    rig.send(.launched(ordinary: true), after: 12 * 3600 + 60); rig.use(180)
+    XCTAssertTrue(later(&rig), "a day: back")
+    rig.send(.launched(ordinary: true), after: 2 * 86_400); rig.use(180)
+    XCTAssertFalse(later(&rig))
+    rig.send(.launched(ordinary: true), after: 86_400 + 60); rig.use(180)
+    XCTAssertTrue(later(&rig))
+    XCTAssertEqual(rig.engine.ledger.records["done-key"]?.retired, .later, "a third Later means no")
+  }
+
+  func testUnreadThreeTimesRetires() {
+    var pacing = HintPacing()
+    pacing.gaps = [0, 0, 0, 0, 0]
+    var rig = Rig.settled(pacing: pacing)
+    for time in 1...3 {
+      rig.threeDones()
+      let card = rig.show()!
+      rig.send(.ended(token: card.token, .timedOut, visibleFor: 12), after: 12)
+      XCTAssertEqual(rig.engine.ledger.records["done-key"]?.retired, time == 3 ? .unread : nil, "\(time)")
+      rig.threeDones()
+      XCTAssertNil(rig.wake(), "not the same day")
+      rig.send(.launched(ordinary: true), after: 86_400 + 60); rig.use(180)
+    }
+  }
+
+  func testDoingItWhileTheCardIsUpSendsItHome() {
+    var rig = Rig.settled()
+    rig.threeDones()
+    let card = rig.show()!
+    rig.send(.signal(.doneByKey), after: 3)
+    let effects = rig.send(.signal(.doneByKey), after: 3)
+    XCTAssertTrue(effects.contains(.withdraw(token: card.token, mastered: true)))
+    XCTAssertEqual(rig.engine.ledger.records["done-key"]?.retired, .mastered)
+  }
+
+  func testAStaleTokenIsIgnored() {
+    var rig = Rig.settled()
+    rig.threeDones()
+    let card = rig.show()!
+    rig.send(.ended(token: card.token + 7, .gotIt, visibleFor: 4))
+    XCTAssertEqual(rig.engine.visibleHint, .doneKey)
+    XCTAssertNil(rig.engine.ledger.records["done-key"]?.retired)
+  }
+
+  func testACardThatCouldNotShowCostsNothing() {
+    var rig = Rig.settled()
+    rig.threeDones()
+    let card = rig.wake()!
+    rig.send(.notPresented(token: card.token))
+    XCTAssertNil(rig.engine.visibleHint)
+    XCTAssertEqual(rig.engine.ledger.impressions, [])
+    XCTAssertNil(rig.engine.ledger.records["done-key"]?.retired)
+  }
+
+  func testOneCardAtATimeAndTheHigherPriorityFirst() {
+    var rig = Rig.settled()
+    rig.context.stats[.pagesInWorkspace] = 30
+    rig.send(.signal(.pageOpened), after: 1)          // workspace (priority 2)
+    rig.threeDones()                                  // done-key (priority 3)
+    XCTAssertEqual(Set(rig.engine.openChances), [.doneKey, .workspace])
+    // The workspace hint was first to wait; the Done key outranks it only among chances not yet picked.
+    let first = rig.show()!
+    XCTAssertEqual(first.hint, .workspace)
+    XCTAssertEqual(presents(rig.send(.wake, after: 2)), [], "never two at once")
+  }
+
+  // MARK: - Settings
+
+  func testTipsOffShowsNothingButStillLearns() {
+    var rig = Rig.settled()
+    rig.context.tipsOn = false
+    rig.threeDones()
+    XCTAssertNil(rig.wake())
+    rig.send(.signal(.doneByKey)); rig.send(.signal(.doneByKey))
+    XCTAssertEqual(rig.engine.ledger.records["done-key"]?.retired, .mastered, "turning Tips back on won't teach what's known")
+  }
+
+  func testTurningTipsOffTakesTheCardDown() {
+    var rig = Rig.settled()
+    rig.threeDones()
+    let card = rig.show()!
+    rig.context.tipsOn = false
+    XCTAssertTrue(rig.send(.contextChanged, after: 5).contains(.withdraw(token: card.token, mastered: false)))
+  }
+
+  func testReduceHintsDropsShortcutNudgesAndHalvesTheDay() {
+    var pacing = HintPacing()
+    pacing.gaps = [0, 0, 0, 0, 0]
+    var rig = Rig.settled(pacing: pacing)
+    rig.context.reduceHints = true
+    for _ in 0..<3 { rig.send(.shortcutChance(.lazySearch, classic: false), after: 2) }
+    XCTAssertNil(rig.wake(after: 5), "no shortcut nudges under Reduce hints")
+    rig.threeDones()
+    let card = rig.show()!
+    rig.send(.ended(token: card.token, .gotIt, visibleFor: 5), after: 5)
+    for page in 0..<6 { rig.send(.pageSwitched(page: page, via: .pointer), after: 3) }
+    let second = rig.show()!
+    XCTAssertEqual(second.hint, .findPage)
+    rig.send(.ended(token: second.token, .gotIt, visibleFor: 5), after: 5)
+    rig.send(.signal(.lookedLost), after: 3)
+    XCTAssertNil(rig.wake(), "two a day")
+  }
+
+  func testResetStartsOverWithoutPoppingAnything() {
+    var rig = Rig.settled()
+    rig.threeDones()
+    let card = rig.show()!
+    rig.send(.ended(token: card.token, .gotIt, visibleFor: 5), after: 5)
+    rig.send(.reset)
+    XCTAssertEqual(rig.engine.ledger.records, [:])
+    XCTAssertEqual(rig.engine.ledger.totals, [:])
+    XCTAssertEqual(rig.engine.ledger.impressions.count, 1, "the pacing is kept")
+    rig.threeDones()
+    XCTAssertNil(rig.wake(), "still two active hours from the last hint")
+    rig.use(2 * 3600)
+    rig.threeDones()
+    XCTAssertEqual(rig.wake()?.hint, .doneKey, "and then it's taught again")
+  }
+
+  // MARK: - Shortcut nudges
+
+  func testShortcutNudgeAfterThreeChancesNamesItsCommand() {
+    var rig = Rig.settled()
+    rig.send(.shortcutChance(.lazySearch, classic: false), after: 2)
+    rig.send(.shortcutChance(.lazySearch, classic: false), after: 2)
+    XCTAssertEqual(rig.engine.openChances, [])
+    rig.send(.shortcutChance(.lazySearch, classic: false), after: 2)
+    let card = rig.wake()
+    XCTAssertEqual(card?.hint, .shortcut)
+    XCTAssertEqual(card?.command, .lazySearch)
+  }
+
+  func testUsingTheKeyTwiceRetiresThatCommandsNudgeOnly() {
+    var rig = Rig.settled()
+    for _ in 0..<3 { rig.send(.shortcutChance(.lazySearch, classic: false), after: 2) }
+    rig.send(.command(.lazySearch, via: .key), after: 1)
+    rig.send(.command(.lazySearch, via: .key), after: 1)
+    XCTAssertEqual(rig.engine.ledger.shortcuts["shortcut:lazySearch"]?.retired, .mastered)
+    XCTAssertNil(rig.wake())
+    for _ in 0..<3 { rig.send(.shortcutChance(.focusMode, classic: false), after: 2) }
+    XCTAssertEqual(rig.wake()?.command, .focusMode)
+  }
+
+  func testGotItOnAShortcutNudgeIsPerCommand() {
+    var pacing = HintPacing()
+    pacing.gaps = [0, 0, 0, 0, 0]
+    var rig = Rig.settled(pacing: pacing)
+    for _ in 0..<3 { rig.send(.shortcutChance(.lazySearch, classic: false), after: 2) }
+    let card = rig.show()!
+    rig.send(.ended(token: card.token, .gotIt, visibleFor: 5), after: 5)
+    XCTAssertEqual(rig.engine.ledger.shortcuts["shortcut:lazySearch"]?.retired, .gotIt)
+    XCTAssertNil(rig.engine.ledger.records["shortcut"], "the hint itself lives on for other commands")
+    for _ in 0..<3 { rig.send(.shortcutChance(.focusMode, classic: true), after: 2) }
+    XCTAssertEqual(rig.wake()?.hint, .dewWay)
+  }
+
+  /// Someone who already uses a command's key, before any chance to be told about it: the two uses count, and opening
+  /// the panel by pointer later teaches them nothing they know.
+  func testKeyUsesBeforeTheFirstChanceCount() {
+    var rig = Rig.settled()
+    rig.send(.command(.lazySearch, via: .key), after: 1)
+    rig.send(.command(.lazySearch, via: .key), after: 1)
+    XCTAssertEqual(rig.engine.ledger.shortcuts["shortcut:lazySearch"]?.retired, .mastered)
+    XCTAssertEqual(rig.engine.ledger.shortcuts["dew-way:lazySearch"]?.retired, .mastered, "they know the Dew way too")
+    for _ in 0..<3 { rig.send(.shortcutChance(.lazySearch, classic: false), after: 2) }
+    for _ in 0..<3 { rig.send(.shortcutChance(.lazySearch, classic: true), after: 2) }
+    XCTAssertEqual(rig.engine.openChances, [])
+    XCTAssertNil(rig.wake())
+    // One use isn't knowing it yet.
+    rig.send(.command(.focusMode, via: .key), after: 1)
+    for _ in 0..<3 { rig.send(.shortcutChance(.focusMode, classic: false), after: 2) }
+    XCTAssertEqual(rig.wake()?.command, .focusMode)
+  }
+
+  /// Only so many per-command records are kept: a key use or two goes before a record that was given a chance or
+  /// retired.
+  func testPerCommandRecordsAreCappedAndTheLeastToldGoFirst() {
+    var pacing = HintPacing()
+    pacing.shortcutRecords = 4
+    var rig = Rig.settled(pacing: pacing)
+    rig.send(.shortcutChance(.lazySearch, classic: false), after: 2)
+    for id in ["a", "b", "c", "d", "e"] { rig.send(.command(CommandID(id), via: .key), after: 1) }
+    XCTAssertEqual(rig.engine.ledger.shortcuts.count, 4)
+    XCTAssertEqual(rig.engine.ledger.shortcuts["shortcut:lazySearch"]?.chances.count, 1, "the command with a chance stays")
+  }
+
+  /// ⌘Z where Dew has Z: a key, so it counts towards knowing shortcuts, but using it again never retires the hint
+  /// that teaches Z.
+  func testAClassicKeyNeverRetiresTheDewWay() {
+    var rig = Rig.settled()
+    for _ in 0..<3 {
+      rig.send(.command(.focusMode, via: .classicKey), after: 2)
+      rig.send(.shortcutChance(.focusMode, classic: true))
+    }
+    XCTAssertNil(rig.engine.ledger.shortcuts["dew-way:focusMode"]?.retired)
+    XCTAssertEqual(rig.engine.ledger.keyCommands, ["focusMode"])
+    XCTAssertEqual(rig.wake()?.hint, .dewWay)
+    rig.send(.command(.focusMode, via: .key), after: 1)
+    rig.send(.command(.focusMode, via: .key), after: 1)
+    XCTAssertEqual(rig.engine.ledger.shortcuts["dew-way:focusMode"]?.retired, .mastered, "the Dew key, twice")
+  }
+
+  /// Running a command isn't doing what it's for (the cheat sheet's toggle may close it, Tidy may fail): only the
+  /// signal sent where it succeeded retires a hint.
+  func testRunningACommandAloneRetiresNothing() {
+    var rig = Rig.settled()
+    rig.send(.command(.toggleCheatSheet, via: .key), after: 1)
+    rig.send(.command(.tidyWorkspace, via: .pointer), after: 1)
+    XCTAssertNil(rig.engine.ledger.records["cheat-sheet"]?.retired)
+    XCTAssertNil(rig.engine.ledger.records["tidy"]?.retired)
+    rig.send(.signal(.tidyUsed), after: 1)
+    XCTAssertEqual(rig.engine.ledger.records["tidy"]?.retired, .mastered)
+  }
+
+  func testOldChancesFallOutOfTheWeek() {
+    var rig = Rig.settled()
+    rig.send(.shortcutChance(.lazySearch, classic: false), after: 2)
+    rig.send(.shortcutChance(.lazySearch, classic: false), after: 2)
+    rig.send(.shortcutChance(.lazySearch, classic: false), after: 8 * 86_400)
+    XCTAssertEqual(rig.engine.openChances, [])
+  }
+
+  // MARK: - The tour
+
+  func testSetupStartsTheTourAndStepsFollowWhatThePersonDoes() {
+    var rig = Rig()
+    rig.send(.launched(ordinary: true))
+    var effects = rig.send(.setupFinished(cohort: .imported, tour: true))
+    XCTAssertTrue(effects.contains(.tour(.show(.sidebar, cohort: .imported, resumed: false))), "where things live comes first")
+    effects = rig.send(.tourStepDone(.done), after: 5)
+    XCTAssertFalse(effects.contains { if case .tour = $0 { return true } else { return false } }, "not this step's action")
+    // The tour's order: sidebar, search, done, workspace, hop, split, Dew Agent; then Set Up
+    // with Dew, when its tick was kept, before "You're all set!".
+    let order: [TourStep] = [.sidebar, .lazySearch, .done, .workspaceRow, .workspaces, .split, .askDew, .dewAgentSetup, .finale]
+    XCTAssertEqual(TourStep.allCases, order)
+    XCTAssertEqual(TourStep.first, order.first)
+    for (step, next) in zip(order, order.dropFirst()) {
+      effects = rig.send(.tourStepDone(step), after: 5)
+      XCTAssertTrue(effects.contains(.tour(.show(next, cohort: .imported, resumed: false))), "\(step) then \(next)")
+    }
+    XCTAssertEqual(rig.engine.ledger.totals, [:], "practice isn't mastery")
+    XCTAssertNil(rig.wake())
+  }
+
+  func testSkippingEndsTheTourAndHintsWaitFiveMinutes() {
+    var rig = Rig()
+    rig.send(.launched(ordinary: true))
+    rig.send(.setupFinished(cohort: .fresh, tour: true))
+    rig.send(.tourStepDone(.sidebar), after: 5)
+    rig.send(.tourStepDone(.lazySearch), after: 5)
+    XCTAssertTrue(rig.send(.tourSkip, after: 5).contains(.tour(.end(completed: false))))
+    XCTAssertEqual(rig.engine.ledger.tour.status, .skipped)
+    XCTAssertEqual(rig.engine.ledger.stats.toursSkippedAt, ["done": 1])
+    rig.use(3 * 60)
+    rig.threeDones()
+    XCTAssertNil(rig.wake())
+    rig.use(3 * 60)
+    rig.threeDones()
+    XCTAssertEqual(rig.wake()?.hint, .doneKey, "a skipped step's hint stays live")
+  }
+
+  func testTheTourComesBackOnceAfterAQuitThenGivesUp() {
+    var rig = Rig()
+    rig.send(.launched(ordinary: true))
+    rig.send(.setupFinished(cohort: .fresh, tour: true))
+    rig.send(.tourStepDone(.sidebar), after: 5)
+    rig.send(.tourStepDone(.lazySearch), after: 5)
+    var effects = rig.send(.launched(ordinary: true), after: 600)
+    XCTAssertTrue(effects.contains(.tour(.show(.done, cohort: .fresh, resumed: true))))
+    effects = rig.send(.launched(ordinary: true), after: 600)
+    XCTAssertTrue(effects.contains(.tour(.end(completed: false))))
+    XCTAssertEqual(rig.engine.ledger.tour.status, .skipped)
+  }
+
+  /// Tips switched off mid-tour: the tour is silent (the app shows none of it), so opening Dew isn't a chance it was
+  /// given. It keeps its step, and counts launches again once Tips are back on.
+  func testATourKeepsItsStepWhileTipsAreOff() {
+    var rig = Rig()
+    rig.send(.launched(ordinary: true))
+    rig.send(.setupFinished(cohort: .fresh, tour: true))
+    rig.send(.tourStepDone(.sidebar), after: 5)
+    rig.send(.tourStepDone(.lazySearch), after: 5)
+    rig.context.tipsOn = false
+    for _ in 0..<4 {
+      let effects = rig.send(.launched(ordinary: true), after: 86_400)
+      XCTAssertFalse(effects.contains(.tour(.end(completed: false))))
+    }
+    XCTAssertEqual(rig.engine.ledger.tour.status, .active)
+    XCTAssertEqual(rig.engine.ledger.tour.step, .done)
+    XCTAssertEqual(rig.engine.ledger.tour.launchesWithoutProgress, 0)
+    rig.context.tipsOn = true
+    XCTAssertTrue(rig.send(.launched(ordinary: true), after: 600).contains(.tour(.show(.done, cohort: .fresh, resumed: true))))
+    XCTAssertTrue(rig.send(.launched(ordinary: true), after: 600).contains(.tour(.end(completed: false))), "then twice, as ever")
+  }
+
+  func testProgressAfterAResumeGivesTheTourAnotherLaunch() {
+    var rig = Rig()
+    rig.send(.launched(ordinary: true))
+    rig.send(.setupFinished(cohort: .fresh, tour: true))
+    rig.send(.launched(ordinary: true), after: 600)
+    rig.send(.tourStepDone(.sidebar), after: 5)
+    let effects = rig.send(.launched(ordinary: true), after: 600)
+    XCTAssertTrue(effects.contains(.tour(.show(.lazySearch, cohort: .fresh, resumed: true))))
+  }
+
+  func testAnUpdaterRestartOrACrashNeverCountsAgainstTheTour() {
+    var rig = Rig()
+    rig.send(.launched(ordinary: true))
+    rig.send(.setupFinished(cohort: .fresh, tour: true))
+    for _ in 0..<4 {
+      let effects = rig.send(.launched(ordinary: false), after: 600)
+      XCTAssertTrue(effects.contains(.tour(.show(.sidebar, cohort: .fresh, resumed: true))))
+    }
+    XCTAssertEqual(rig.engine.ledger.tour.status, .active)
+  }
+
+  func testRestartRunsTheTourAgainAndTakesAHintDown() {
+    var rig = Rig.settled()
+    rig.threeDones()
+    let card = rig.show()!
+    let effects = rig.send(.tourRestart(cohort: .fresh), after: 5)
+    XCTAssertTrue(effects.contains(.withdraw(token: card.token, mastered: false)))
+    XCTAssertTrue(effects.contains(.tour(.show(.sidebar, cohort: .fresh, resumed: false))))
+    XCTAssertEqual(rig.engine.ledger.stats.toursStarted, 1)
+  }
+
+  func testAReturningAccountGetsNoTour() {
+    var rig = Rig()
+    rig.send(.launched(ordinary: true))
+    let effects = rig.send(.setupFinished(cohort: .imported, tour: false))
+    XCTAssertFalse(effects.contains { if case .tour = $0 { return true } else { return false } })
+    XCTAssertEqual(rig.engine.ledger.tour.status, .notStarted)
+    XCTAssertTrue(rig.engine.ledger.setupFinished)
+  }
+
+  // MARK: - Set off by what the person does
+
+  /// Someone who took the tour to its end, a few minutes on.
+  private func toured(nets: Bool = false, pacing: HintPacing = HintPacing()) -> Rig {
+    var rig = Rig(pacing: pacing, nets: nets)
+    rig.context.stats[.pagesInWorkspace] = 8
+    rig.context.stats[.unlockedPagesInWorkspace] = 8
+    rig.send(.launched(ordinary: true))
+    rig.send(.setupFinished(cohort: .fresh, tour: true))
+    rig.send(.tourFinish, after: 60)
+    rig.use(6 * 60)
+    return rig
+  }
+
+  func testComingBackToDewAndOpeningANewPageOffersLazySearchFromAnywhereRightThen() {
+    var rig = toured()
+    rig.send(.signal(.cameBackToDew), after: 5)
+    XCTAssertEqual(rig.engine.openChances, [], "only back: nothing yet")
+    rig.send(.signal(.newPageOpened), after: 90)
+    XCTAssertEqual(rig.engine.openChances, [], "a New Page long after coming back isn't about the other app")
+    rig.comeBackAndOpenANewPage()
+    let card = rig.show()
+    XCTAssertEqual(card?.hint, .lazyAnywhere, "a second and a half after coming back")
+    rig.send(.signal(.searchedFromAnyApp), after: 30)
+    XCTAssertEqual(rig.engine.ledger.records["lazy-anywhere"]?.retired, .mastered)
+    XCTAssertTrue(rig.log.contains(.withdraw(token: card!.token, mastered: true)), "done once: the card goes")
+  }
+
+  /// The bird's-eye view comes with the third workspace: made, or (someone who imported theirs) gone to.
+  func testAThirdWorkspaceOffersTheWorkspacesSheet() {
+    var rig = toured()
+    rig.send(.signal(.workspaceSwitched), after: 5)
+    XCTAssertEqual(rig.engine.openChances, [], "one workspace: nothing to look over")
+    rig.context.stats[.workspaces] = 2
+    rig.send(.signal(.workspaceCreated), after: 5)
+    XCTAssertEqual(rig.engine.openChances, [], "two: the row shows both")
+    rig.context.stats[.workspaces] = 3
+    rig.send(.signal(.workspaceCreated), after: 5)
+    let card = rig.show()
+    XCTAssertEqual(card?.hint, .overview)
+    rig.send(.command(.showAllWorkspaces, via: .other), after: 20)
+    XCTAssertEqual(rig.engine.ledger.records["overview"]?.retired, .mastered, "opened once, by its tile or its key")
+    var imported = toured()
+    imported.context.stats[.workspaces] = 4
+    imported.send(.signal(.workspaceSwitched), after: 5)
+    XCTAssertEqual(imported.wake()?.hint, .overview, "the first switch of someone who brought their workspaces over")
+  }
+
+  func testSomeoneWhoAlreadySearchesFromAnyAppIsNeverTold() {
+    var rig = toured()
+    rig.send(.signal(.searchedFromAnyApp), after: 5)
+    rig.comeBackAndOpenANewPage()
+    XCTAssertEqual(rig.engine.openChances, [])
+  }
+
+  func testTheToursStepsAreNotRepeatedToSomeoneWhoTookIt() {
+    var rig = toured()
+    rig.threeDones()
+    for page in 0..<6 { rig.send(.pageSwitched(page: page, via: .pointer), after: 3) }
+    for i in 0..<5 { rig.send(.pageSwitched(page: i % 2, via: .key), after: 5) }
+    XCTAssertEqual(rig.engine.openChances, [.boomerang], "no Done key, no Stay Lazy, no split screen")
+  }
+
+  func testTheThirdLinkOpenedAsAPageOffersPeek() {
+    var rig = toured()
+    rig.send(.signal(.linkOpenedPage), after: 5)
+    rig.send(.signal(.linkOpenedPage), after: 5)
+    XCTAssertEqual(rig.engine.openChances, [])
+    rig.send(.signal(.linkOpenedPage), after: 5)
+    XCTAssertEqual(rig.wake()?.hint, .peek)
+    var other = toured()
+    other.send(.signal(.peekOpened), after: 5)
+    for _ in 0..<3 { other.send(.signal(.linkOpenedPage), after: 5) }
+    XCTAssertEqual(other.engine.openChances, [], "someone who peeks already")
+  }
+
+  func testAVideoThatJustBeganOffersPopOutThoughItPlays() {
+    var rig = toured()
+    rig.context.busy = [.media]
+    rig.send(.signal(.videoStarted), after: 5)
+    let card = rig.show()
+    XCTAssertEqual(card?.hint, .popOut, "the video doesn't hold back the hint about it")
+    rig.send(.contextChanged, after: 2)
+    XCTAssertEqual(rig.engine.visibleHint, .popOut, "nor takes it down")
+    rig.context.busy = [.media, .typing]
+    rig.send(.contextChanged, after: 1)
+    XCTAssertNil(rig.engine.visibleHint, "typing does")
+    // Any other hint waits for the video.
+    var other = toured()
+    other.context.busy = [.media]
+    other.comeBackAndOpenANewPage()
+    XCTAssertNil(other.wake())
+  }
+
+  func testPoppingAPageOutByAnyWayRetiresItsHint() {
+    var rig = toured()
+    rig.send(.command(.toggleMainPagePopOut, via: .other), after: 5)
+    XCTAssertEqual(rig.engine.ledger.records["pop-out"]?.retired, .mastered)
+    rig.send(.signal(.videoStarted), after: 5)
+    XCTAssertEqual(rig.engine.openChances, [])
+  }
+
+  func testHidingTheSidebarOffersFocusModeAndUsingItRetiresIt() {
+    var rig = toured()
+    rig.send(.command(.toggleLeftPanel, via: .other), after: 5)
+    XCTAssertEqual(rig.wake()?.hint, .focus)
+    rig.send(.command(.focusMode, via: .key), after: 5)
+    XCTAssertEqual(rig.engine.ledger.records["focus"]?.retired, .mastered)
+  }
+
+  func testTheWayBackTakesTwoUsesToLearn() {
+    var rig = toured()
+    rig.send(.command(.previousLastAccessedPage, via: .key), after: 5)
+    XCTAssertNil(rig.engine.ledger.records["boomerang"]?.retired)
+    rig.send(.command(.previousLastAccessedPage, via: .key), after: 5)
+    XCTAssertEqual(rig.engine.ledger.records["boomerang"]?.retired, .mastered)
+  }
+
+  /// "Too many pages" is the list no longer fitting the sidebar, whatever the number: a folder for a site's pages,
+  /// then the broom, then Clear, one at a time.
+  func testAPageListThatNoLongerFitsOffersAFolderThenTheBroomThenClear() {
+    var pacing = HintPacing()
+    pacing.gaps = [0, 0, 0, 0, 0]
+    var rig = toured(pacing: pacing)
+    rig.context.stats[.pagesInWorkspace] = 40
+    rig.send(.signal(.pageOpened), after: 5)
+    XCTAssertEqual(rig.engine.openChances, [], "forty pages that fit are not too many")
+    rig.context.stats[.pageListOverflows] = 1
+    rig.context.stats[.pagesOfOneSite] = 2
+    rig.send(.signal(.pageOpened), after: 5)
+    XCTAssertEqual(rig.engine.openChances, [.clear, .tidy], "no site has three pages: no folder")
+    rig = toured(pacing: pacing)
+    rig.context.stats[.pageListOverflows] = 1
+    rig.context.stats[.pagesOfOneSite] = 3
+    rig.send(.signal(.pageOpened), after: 5)
+    var card = rig.show()!
+    XCTAssertEqual(card.hint, .folder)
+    rig.send(.ended(token: card.token, .gotIt, visibleFor: 5), after: 5)
+    rig.send(.signal(.pageOpened), after: 5)
+    card = rig.show()!
+    XCTAssertEqual(card.hint, .tidy)
+    rig.send(.signal(.workspaceCleared), after: 5)
+    XCTAssertEqual(rig.engine.ledger.records["tidy"]?.retired, .mastered, "Clear is breathing room too")
+    XCTAssertEqual(rig.engine.ledger.records["clear"]?.retired, .mastered)
+  }
+
+  func testWithoutDewAgentTheListThatNoLongerFitsOffersClear() {
+    var rig = toured()
+    rig.context.flags = []
+    rig.context.stats[.pageListOverflows] = 1
+    rig.send(.signal(.pageOpened), after: 5)
+    XCTAssertEqual(rig.wake()?.hint, .clear)
+  }
+
+  func testCarryingAPageToAnotherWorkspaceOffersALinkRule() {
+    var rig = toured()
+    rig.send(.signal(.pageMovedToWorkspace), after: 5)
+    XCTAssertEqual(rig.wake()?.hint, .sendHome)
+    var other = toured()
+    other.send(.signal(.linkRuleSaved), after: 5)
+    other.send(.signal(.pageMovedToWorkspace), after: 5)
+    XCTAssertEqual(other.engine.openChances, [])
+  }
+
+  func testLeavingLazySearchEmptyHandedOffersHistory() {
+    var rig = toured()
+    rig.send(.signal(.lookedLost), after: 5)
+    XCTAssertEqual(rig.wake()?.hint, .history)
+    rig.send(.command(.lazySearchHistory, via: .key), after: 5)
+    XCTAssertEqual(rig.engine.ledger.records["history"]?.retired, .mastered)
+  }
+
+  func testAMomentThatCannotShowIsGoneUntilItComesAgain() {
+    var rig = toured()
+    rig.context.busy = [.typing]
+    rig.comeBackAndOpenANewPage()
+    XCTAssertNil(rig.wake())
+    rig.context.busy = []
+    rig.send(.contextChanged, after: 200)
+    XCTAssertEqual(rig.engine.openChances, [], "over two minutes on: not about what they're doing any more")
+    rig.comeBackAndOpenANewPage()
+    XCTAssertEqual(rig.wake()?.hint, .lazyAnywhere, "the next time they come back")
+  }
+
+  func testAMoreImportantMomentGoesFirstWhileAnotherSettles() {
+    var rig = toured()
+    for i in 0..<5 { rig.send(.pageSwitched(page: i % 2, via: .key), after: 5) }
+    XCTAssertEqual(rig.engine.waitingHint, .boomerang)
+    rig.send(.signal(.keptPageRevisited), after: 1)
+    XCTAssertEqual(rig.engine.waitingHint, .lock, "the page they keep is what they went back and forth to")
+    XCTAssertEqual(rig.wake()?.hint, .lock)
+  }
+
+  func testTenMinutesOfUseBetweenTwoHints() {
+    var rig = toured()
+    rig.comeBackAndOpenANewPage()
+    let card = rig.show()!
+    rig.send(.ended(token: card.token, .gotIt, visibleFor: 5), after: 5)
+    rig.send(.signal(.lookedLost), after: 5)
+    XCTAssertNil(rig.wake(), "one at a time, and a breather after")
+    rig.use(10 * 60)
+    rig.send(.signal(.lookedLost), after: 5)
+    XCTAssertEqual(rig.wake()?.hint, .history)
+  }
+
+  // MARK: - The crucial ones' safety net
+
+  /// The crucial hints show within the first hours of use even when their moment never came: Lazy Search from any app
+  /// by half an hour, Lock by an hour, Clear by two.
+  func testTheCrucialHintsShowWithinTheFirstHoursOfUse() {
+    var rig = toured(nets: true)
+    rig.context.flags = []
+    rig.use(20 * 60)
+    XCTAssertEqual(rig.engine.openChances, [], "26 minutes of use")
+    rig.use(5 * 60)
+    var card = rig.show()!
+    XCTAssertEqual(card.hint, .lazyAnywhere)
+    rig.send(.ended(token: card.token, .gotIt, visibleFor: 5), after: 5)
+    rig.use(20 * 60)
+    XCTAssertEqual(rig.engine.openChances, [], "51 minutes")
+    rig.use(10 * 60)
+    card = rig.show()!
+    XCTAssertEqual(card.hint, .lock)
+    rig.send(.ended(token: card.token, .gotIt, visibleFor: 5), after: 5)
+    rig.use(50 * 60)
+    XCTAssertEqual(rig.engine.openChances, [], "under two hours")
+    rig.use(15 * 60)
+    card = rig.show()!
+    XCTAssertEqual(card.hint, .clear)
+    rig.send(.ended(token: card.token, .gotIt, visibleFor: 5), after: 5)
+    rig.context.stats[.workspaces] = 3
+    rig.use(50 * 60)
+    XCTAssertEqual(rig.engine.openChances, [], "under three hours")
+    rig.use(15 * 60)
+    XCTAssertEqual(rig.wake()?.hint, .overview, "three workspaces and never looked over")
+  }
+
+  func testTheSafetyNetShowsAHintOnceAndNeverOneAlreadyLearned() {
+    var rig = toured(nets: true)
+    rig.send(.signal(.searchedFromAnyApp), after: 5)
+    rig.send(.signal(.pageLocked), after: 5)
+    rig.send(.signal(.workspaceCleared), after: 5)
+    rig.use(3 * 3600)
+    XCTAssertEqual(rig.engine.openChances, [], "all three learned before their time")
+    var other = toured(nets: true)
+    other.use(25 * 60)
+    let card = other.show()!
+    XCTAssertEqual(card.hint, .lazyAnywhere)
+    other.send(.ended(token: card.token, .later, visibleFor: 5), after: 5)
+    other.send(.launched(ordinary: true), after: 2 * 86_400); other.use(20 * 60)
+    XCTAssertFalse(other.engine.openChances.contains(.lazyAnywhere), "shown once: from here on only its moment brings it back")
+  }
+
+  func testTheSafetyNetWaitsForAWorkspaceWorthIt() {
+    var rig = toured(nets: true)
+    rig.context.stats[.pagesInWorkspace] = 2
+    rig.context.stats[.unlockedPagesInWorkspace] = 2
+    rig.send(.signal(.searchedFromAnyApp), after: 5)
+    rig.use(3 * 3600)
+    XCTAssertEqual(rig.engine.openChances, [], "two pages: nothing to lock or clear")
+  }
+
+  // MARK: - Sessions, days, saving
+
+  func testSessionsAndActiveDays() {
+    var rig = Rig()
+    rig.send(.launched(ordinary: true))
+    XCTAssertEqual(rig.engine.ledger.sessions, 1)
+    rig.use(600)
+    XCTAssertEqual(rig.engine.ledger.sessions, 1)
+    rig.send(.activity, after: 31 * 60)
+    XCTAssertEqual(rig.engine.ledger.sessions, 2, "half an hour away starts a new session")
+    XCTAssertEqual(rig.engine.ledger.activeDays, 1)
+    rig.send(.activity, after: 86_400)
+    XCTAssertEqual(rig.engine.ledger.activeDays, 2)
+  }
+
+  func testSessionCountsStartOverEachSession() {
+    var rig = Rig.settled()
+    rig.send(.signal(.doneByPointer)); rig.send(.signal(.doneByPointer))
+    rig.send(.launched(ordinary: true), after: 3600)
+    rig.use(180)
+    rig.send(.signal(.doneByPointer), after: 2)
+    XCTAssertEqual(rig.engine.openChances, [], "two yesterday and one today aren't three in a row")
+  }
+
+  func testTimePassingAloneIsNotWorthSaving() {
+    var rig = Rig.settled()
+    XCTAssertEqual(rig.send(.activity, after: 30), [])
+    XCTAssertEqual(rig.send(.contextChanged, after: 30), [])
+    XCTAssertTrue(rig.send(.signal(.doneByPointer), after: 1).contains(.save))
+  }
+
+  func testTheLedgerRoundTripsThroughTheStore() throws {
+    var rig = Rig.settled()
+    rig.threeDones()
+    let card = rig.show()!
+    rig.send(.ended(token: card.token, .later, visibleFor: 4), after: 4)
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("hints-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = HintStore(userDataDirectory: directory)
+    XCTAssertEqual(store.load(), HintLedger(), "no file: an empty ledger")
+    XCTAssertTrue(store.save(rig.engine.ledger))
+    XCTAssertEqual(store.load(), rig.engine.ledger)
+  }
+
+  func testALedgerFromANewerDewOrABrokenFileTurnsTipsOff() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("hints-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let store = HintStore(userDataDirectory: directory)
+    try Data(#"{"schema": 99}"#.utf8).write(to: store.url)
+    XCTAssertNil(store.load())
+    XCTAssertEqual(store.find(), .newer)
+    try Data(#"{"schema": 99, "tour": "something this build can't read"}"#.utf8).write(to: store.url)
+    XCTAssertEqual(store.find(), .newer, "a newer Dew's, whatever else it holds")
+    try Data("not json".utf8).write(to: store.url)
+    XCTAssertNil(store.load())
+    XCTAssertEqual(store.find(), .unreadable)
+    try Data(#"{"schema": 1}"#.utf8).write(to: store.url)
+    XCTAssertEqual(store.load(), HintLedger(), "missing keys take their defaults")
+    try FileManager.default.removeItem(at: store.url)
+    XCTAssertEqual(store.find(), .ledger(HintLedger()), "no file yet: an empty ledger")
+  }
+
+  /// Reset tips on a ledger that can't be read puts a fresh one in its place, so Tips can run again; a newer Dew's
+  /// file, and one that reads fine, are never replaced this way.
+  func testResetReplacesALedgerThatCannotBeReadAndOnlyThat() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("hints-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let store = HintStore(userDataDirectory: directory)
+    try Data("{ cut short".utf8).write(to: store.url)
+    XCTAssertEqual(store.replaceUnreadable(), HintLedger())
+    XCTAssertEqual(store.find(), .ledger(HintLedger()), "readable from now on")
+    XCTAssertNil(store.replaceUnreadable(), "nothing to replace any more")
+
+    let newer = Data(#"{"schema": 99}"#.utf8)
+    try newer.write(to: store.url)
+    XCTAssertNil(store.replaceUnreadable())
+    XCTAssertEqual(try Data(contentsOf: store.url), newer, "a newer Dew's ledger is left as it is")
+
+    var learned = HintLedger()
+    learned.sessions = 7
+    XCTAssertTrue(store.save(learned))
+    XCTAssertNil(store.replaceUnreadable())
+    XCTAssertEqual(store.load()?.sessions, 7, "a readable ledger is Reset tips' own to clear, not replaced")
+  }
+
+  func testNoAddressOrTitleCanReachTheLedger() throws {
+    // The ledger's whole vocabulary: signals, hint ids, command ids, numbers and times. Its encoding is checked for
+    // anything that looks like a page.
+    var rig = Rig.settled()
+    for page in 0..<6 { rig.send(.pageSwitched(page: page * 7919, via: .pointer), after: 3) }
+    rig.send(.command(.lazySearch, via: .key))
+    let data = try JSONEncoder().encode(rig.engine.ledger)
+    let text = String(decoding: data, as: UTF8.self)
+    XCTAssertFalse(text.contains("http"))
+    XCTAssertFalse(text.contains("7919"), "page numbers are never kept")
+  }
+
+  // MARK: - The catalogue
+
+  func testAHintWithoutAKeyPointsAtItsControlOrStaysAway() {
+    let find = HintCatalogue.definition(.findPage)!.copy
+    XCTAssertTrue(find.text(hasKey: true)!.contains("{keys}"))
+    XCTAssertFalse(find.text(hasKey: false)!.contains("{keys}"))
+    XCTAssertNil(HintCatalogue.definition(.doneKey)!.copy.text(hasKey: false), "a hint about a key has nothing to say without one")
+    XCTAssertEqual(HintCatalogue.definition(.tidy)!.copy.text(hasKey: false), HintCatalogue.definition(.tidy)!.copy.body)
+    for step in TourStep.allCases {
+      XCTAssertFalse(TourScript.copy(step, cohort: .fresh).text(hasKey: false).contains("{keys}"))
+    }
+  }
+
+  func testEveryHintIsWellFormed() {
+    let ids = HintCatalogue.all.map(\.id)
+    XCTAssertEqual(Set(ids).count, ids.count, "ids are unique")
+    for definition in HintCatalogue.all {
+      XCTAssertFalse(definition.copy.title.isEmpty)
+      // Short enough to stay a hint: a long card reads as a dialog.
+      XCTAssertLessThanOrEqual(definition.copy.title.count, HintCatalogue.titleLimit, "\(definition.id): \(definition.copy.title)")
+      XCTAssertFalse(definition.copy.title.contains("\n"), "\(definition.id): a title is one line")
+      for body in [definition.copy.body, definition.copy.bodyWithoutKey].compactMap({ $0 }) {
+        XCTAssertLessThanOrEqual(body.count, HintCatalogue.bodyLimit, "\(definition.id): \(body)")
+      }
+      XCTAssertLessThanOrEqual(definition.copy.body.components(separatedBy: ". ").count, 2, "\(definition.id): two sentences at most")
+      if definition.copy.body.contains("{keys}") { XCTAssertNotNil(definition.command ?? (definition.on.isEmpty ? .lazySearch : nil), "\(definition.id) names keys") }
+      if definition.style == .card { XCTAssertNotNil(definition.anchor, "\(definition.id): a card points at something") }
+      if !definition.on.isEmpty || !definition.onCommands.isEmpty {
+        XCTAssertFalse(definition.mastery.isEmpty && definition.masteryCommands.isEmpty, "\(definition.id) can be learned")
+      }
+      // A crucial hint's safety net shows it without its moment: it must make sense then.
+      if definition.byUse != nil { XCTAssertFalse(definition.repeatsTour, "\(definition.id)") }
+    }
+    for step in TourStep.allCases {
+      for cohort in [TourCohort.fresh, .imported] {
+        let copy = TourScript.copy(step, cohort: cohort)
+        XCTAssertFalse(copy.title.isEmpty)
+        if copy.body.contains("{keys}") { XCTAssertNotNil(copy.command) }
+        // A second key is a second command's, and every sentence has a form without keys.
+        if (copy.body + (copy.bodyAway ?? "")).contains("{keys2}") { XCTAssertNotNil(copy.command2) }
+        for away in [false, true] { XCTAssertFalse(copy.text(hasKey: false, away: away).contains("{keys"), "\(step)") }
+      }
+    }
+    XCTAssertEqual(HintCatalogue.titleLimit, 26)
+    XCTAssertEqual(HintCatalogue.bodyLimit, 95)
+    // The tour's cards keep to the hints' title limit and their own for the words, in every variant.
+    XCTAssertEqual(TourScript.bodyLimit, 150)
+    for step in TourStep.allCases {
+      for cohort in [TourCohort.fresh, .imported] {
+        for dewAgent in [true, false] {
+          for row in [true, false] {
+            let copy = TourScript.copy(step, cohort: cohort, dewAgent: dewAgent, row: row)
+            XCTAssertLessThanOrEqual(copy.title.count, HintCatalogue.titleLimit, copy.title)
+            for body in [copy.body, copy.bodyWithoutKey, copy.bodyWithoutControl ?? "", copy.bodyAway ?? "", copy.bodyAwayWithoutKey ?? ""] {
+              // (The ⋯'s icon is one mark on the card.)
+              XCTAssertLessThanOrEqual(body.replacingOccurrences(of: "{more}", with: "⋯").replacingOccurrences(of: "{done}", with: "✓").count, TourScript.bodyLimit, body)
+            }
+          }
+        }
+      }
+    }
+    XCTAssertTrue(TourScript.copy(.finale, cohort: .fresh).body.hasSuffix("Ask Dew any time."))
+    // What Dew Agent is for, said on its card (2026-11-17): how to do something, a change, a task.
+    for word in ["how", "change", "done for you"] { XCTAssertTrue(TourScript.copy(.askDew, cohort: .fresh).body.contains(word), word) }
+    // With the workspace row the Workspaces step is two cards: open the row, then move between them.
+    XCTAssertEqual(TourScript.copy(.workspaceRow, cohort: .fresh).anchor, .workspaceRow)
+    // With the row, the row and the hop are one card: it names the ⋯ too.
+    XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh, row: true).title, "Workspaces")
+    XCTAssertTrue(TourScript.copy(.workspaces, cohort: .fresh, row: true).body.contains("{more}"))
+    XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh).title, "Workspaces")
+    XCTAssertEqual(TourScript.copy(.sidebar, cohort: .fresh).anchor, .sidebarParts)
+    XCTAssertTrue(TourScript.copy(.workspaceRow, cohort: .fresh).body.contains("{more}"), "the workspace's settings are named, by their icon")
+    // The sidebar one part at a time: four cards, top to bottom, each ringing its own part, each within the limits.
+    let parts = (0..<TourStep.sidebarParts(locked: true)).map { TourScript.sidebarPart($0) }
+    XCTAssertEqual(parts.map(\.anchor), [.sidebarLocked, .sidebarPages, .sidebarSide], "not the applets: setup teaches them")
+    // Without the Locked section (Classic sidebar on, as a new account starts): Pages and Side.
+    XCTAssertEqual((0..<TourStep.sidebarParts(locked: false)).map { TourScript.sidebarPart($0, locked: false).anchor }, [.sidebarPages, .sidebarSide])
+    for part in parts {
+      XCTAssertLessThanOrEqual(part.title.count, HintCatalogue.titleLimit, part.title)
+      XCTAssertLessThanOrEqual(part.body.count, TourScript.bodyLimit, part.body)
+      XCTAssertNil(part.command, "nothing to press: Next")
+    }
+    XCTAssertFalse(TourScript.copy(.finale, cohort: .fresh, dewAgent: false).body.contains("Dew Agent"), "Ask Dew off: not named")
+    XCTAssertEqual(TourStep.allCases, [.sidebar, .lazySearch, .done, .workspaceRow, .workspaces, .split, .askDew, .dewAgentSetup, .finale],
+                   "ask last, then Set Up with Dew")
+    // Set Up with Dew points at its prompt in Dew Agent's list; with AI off it points at nothing and says AI must be on (its
+    // button turns it on). Ask Dew the same: the step stays with AI off.
+    XCTAssertEqual(TourScript.copy(.dewAgentSetup, cohort: .imported).anchor, .dewAgentSetupPrompt)
+    let askOff = TourScript.copy(.askDew, cohort: .fresh, dewAgent: false)
+    XCTAssertNil(askOff.anchor)
+    XCTAssertTrue(askOff.body.hasSuffix("Turn on AI first."), askOff.body)
+    XCTAssertLessThanOrEqual(askOff.body.count, TourScript.bodyLimit)
+    let setupOff = TourScript.copy(.dewAgentSetup, cohort: .imported, dewAgent: false)
+    XCTAssertNil(setupOff.anchor)
+    XCTAssertTrue(setupOff.body.hasSuffix("Turn on AI first."), setupOff.body)
+    // It names what it would sort, live, and what Dew Agent reads to do it, before it starts.
+    let counted = TourScript.copy(.dewAgentSetup, cohort: .imported, setup: SetupCounts(pages: 214, bookmarks: 1_300))
+    XCTAssertEqual(counted.body, "Dew Agent can sort your 214 pages and 1,300 bookmarks into workspaces. It reads them and your site visits. Pick “Set up my browser”.")
+    let most = TourScript.copy(.dewAgentSetup, cohort: .imported, setup: SetupCounts(pages: 12_345, bookmarks: 7_200))
+    XCTAssertLessThanOrEqual(most.body.count, TourScript.bodyLimit, most.body)
+    XCTAssertLessThanOrEqual(counted.body.count, TourScript.bodyLimit)
+    XCTAssertEqual(SetupCounts(pages: 0, bookmarks: 7_200).text, "your 5,000 of 7,200 bookmarks", "more than a setup reads: says so")
+    XCTAssertEqual(SetupCounts(pages: 1, bookmarks: 0).text, "your 1 page")
+    // Hop: both keys (up and down), and the second half asks them back with the key that goes down.
+    for row in [true, false] {
+      let hop = TourScript.copy(.workspaces, cohort: .fresh, row: row)
+      XCTAssertEqual([hop.command, hop.command2], [.previousWorkspace, .nextWorkspace])
+      XCTAssertTrue(hop.body.contains("{keys}/{keys2}"), "one ⌘ for both: \(hop.body)")
+      XCTAssertTrue(hop.text(hasKey: true, away: true).contains("come back to the Playground"))
+    }
+    XCTAssertTrue(TourScript.copy(.split, cohort: .fresh).body.contains("drag this page to the right side"), "the words")
+    XCTAssertTrue(TourScript.copy(.workspaceRow, cohort: .fresh).body.hasPrefix("Give each project its own workspace"))
+    XCTAssertTrue(TourScript.copy(.workspaces, cohort: .imported).body.contains("came over"), "an import's spaces are named")
+    XCTAssertEqual(TourScript.copy(.askDew, cohort: .fresh).anchor, .dewAgentButton)
+    // Each step rings the exact control it asks for: the ✓ on the row, the tile to go back to.
+    XCTAssertEqual(TourScript.copy(.done, cohort: .fresh).anchor, .practiceDoneButton)
+    for cohort in [TourCohort.fresh, .imported] { XCTAssertEqual(TourScript.copy(.workspaces, cohort: cohort).anchor, .homeWorkspaceTile) }
+    let ask = TourScript.copy(.askDew, cohort: .fresh)
+    XCTAssertFalse(ask.text(hasKey: false, hasControl: false).contains("up here"), "nothing to point at: no \"up here\"")
+    XCTAssertLessThanOrEqual(ask.text(hasKey: false, hasControl: false).count, TourScript.bodyLimit)
+  }
+}

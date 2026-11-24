@@ -279,6 +279,7 @@ public enum WorkspaceArchivalUseCase {
     library.removeFromWorkspaces(workspace)
     library.addToArchivedWorkspaces(workspace)
     workspace.archivedTimestamp = timestamp
+    library.onWorkspaceLeft?(workspace.id)
   }
 
   public static func unarchive(_ workspace: Workspace, in library: BrowserLibrary) {
@@ -293,6 +294,7 @@ public enum WorkspaceArchivalUseCase {
     } else {
       library.removeFromWorkspaces(workspace)
     }
+    library.onWorkspaceLeft?(workspace.id)
   }
 
   public static func restoreIndex(forOriginalIndex originalIndex: Int, in library: BrowserLibrary) -> Int {

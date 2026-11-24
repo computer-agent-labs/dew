@@ -64,6 +64,18 @@ public struct SetupRecord: Codable, Equatable, Sendable {
     public var removedTo: [UUID: UUID] = [:]
   }
 
+  /// A page setup made from a bookmark, as it left it: Put it back takes it away only while it's still so.
+  public struct MadePage: Codable, Equatable, Sendable {
+    public var page: UUID
+    public var workspace: UUID
+    public var folder: UUID?
+    public var divider: UUID?
+    public var locked: Bool
+    public var url: URL?
+    public var title: String?
+    public var ownTitle: String?
+  }
+
   public var id = UUID()
   public var date: Date
   /// The order before of the workspaces setup can see (ids): private ones and Dew's own aren't setup's.
@@ -88,6 +100,8 @@ public struct SetupRecord: Codable, Equatable, Sendable {
   public var appletsSeen: [UUID: Date] = [:]
   /// Rules a new one replaced (the same text), as they were.
   public var rulesReplaced: [LinkRule] = []
+  /// Pages made from bookmarks (nil in a record from before setup read bookmarks).
+  public var madePages: [MadePage]?
 
   // What the toast says.
   public var movedPages = 0

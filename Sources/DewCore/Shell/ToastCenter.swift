@@ -46,11 +46,19 @@ public struct Toast: Identifiable, Sendable {
   /// A quieter second action after `action`, its title alone in the secondary colour ("Stop" after "Try Again"). It
   /// doesn't dismiss the toast: its `perform` decides (the slow page's toast turns into "Stopped loading").
   public var secondaryAction: Action?
+  /// More quiet actions, on a row of their own under `action` and `secondaryAction`, in `secondaryAction`'s look (the
+  /// protected video bar's Try in WebKit). Each dismisses the toast, then runs.
+  public var moreActions: [Action] = []
   /// Download progress 0…1, or `nil` for no progress bar.
   public var progress: Double?
   /// Key caps under the title, after `keysLabel`: a nudge naming its key ("Hit ⌥ N", "Hold fn").
   public var keys: [String]
   public var keysLabel: String?
+  /// The keys as a tip's are: Lazy Search's clear glass (`HintGlassKey`), not the toasts' solid caps.
+  public var glassKeys: Bool
+  /// The person took it away themselves (its ✕, or "Clear all"): a compact hint counts that as "Got it!". Not called when
+  /// the app removes it (`ToastCenter.dismiss`).
+  public var onDismiss: (@MainActor @Sendable () -> Void)?
 
   /// - Parameter showsDismissButton: defaults to `sticky || action == nil`.
   public init(
@@ -66,7 +74,9 @@ public struct Toast: Identifiable, Sendable {
     secondaryAction: Action? = nil,
     progress: Double? = nil,
     keys: [String] = [],
-    keysLabel: String? = nil
+    keysLabel: String? = nil,
+    glassKeys: Bool = false,
+    onDismiss: (@MainActor @Sendable () -> Void)? = nil
   ) {
     self.id = id
     self.title = title
@@ -81,6 +91,8 @@ public struct Toast: Identifiable, Sendable {
     self.progress = progress
     self.keys = keys
     self.keysLabel = keysLabel
+    self.glassKeys = glassKeys
+    self.onDismiss = onDismiss
   }
 }
 
@@ -172,6 +184,13 @@ public final class ToastCenter {
     scheduleDismissal()
   }
 
+  /// The toast's ✕: removes it and tells it the person did (`Toast.onDismiss`).
+  public func dismissByPerson(id: Toast.ID) {
+    let onDismiss = toasts.first { $0.id == id }?.onDismiss
+    dismiss(id: id)
+    onDismiss?()
+  }
+
   /// Performs a toast's main action and dismisses it.
   public func performAction(id: Toast.ID) {
     guard let action = toasts.first(where: { $0.id == id })?.action else { return }
@@ -184,6 +203,13 @@ public final class ToastCenter {
     toasts.first(where: { $0.id == id })?.secondaryAction?.perform()
   }
 
+  /// Performs one of a toast's `moreActions` (by index): the toast goes, then it runs.
+  public func performMoreAction(id: Toast.ID, index: Int) {
+    guard let actions = toasts.first(where: { $0.id == id })?.moreActions, actions.indices.contains(index) else { return }
+    dismiss(id: id)
+    actions[index].perform()
+  }
+
   /// Removes every non-sticky toast (what auto-dismiss does).
   public func clearNonSticky() {
     guard toasts.contains(where: { !$0.sticky }) else { return }
@@ -193,10 +219,12 @@ public final class ToastCenter {
 
   /// "Clear all": removes every toast, including sticky ones, and resets the hover state.
   public func clearAll() {
+    let told = toasts.compactMap(\.onDismiss)
     toasts.removeAll()
     showsClearAll = false
     isHovered = false
     scheduleDismissal()
+    for onDismiss in told { onDismiss() }
   }
 
   /// Edits a live toast in place (download progress, title after completion). Returns `false` if no

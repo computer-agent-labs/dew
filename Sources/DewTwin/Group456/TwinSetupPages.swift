@@ -58,7 +58,7 @@ extension OnboardingSystem {
     case .appIcon:
       // The Dock under the window, the icon picked in it.
       spec.overlay = .dock(icon: appIcon.rawValue)
-    case .look, .basics, .defaultBrowser, .welcome:
+    case .look, .basics, .ai, .defaultBrowser, .welcome:
       break
     }
     if model.page != .importData, colorScheme == .magic { spec.frameTint = twinMagicTint.opacity(0.15) }
@@ -156,7 +156,7 @@ final class TwinSetupView: NSView {
       if self.model.page == .welcome {
         _ = self.system.memberName
         _ = self.system.memberSince
-        _ = self.system.memberMascot
+        _ = self.system.memberLook.mascot
         _ = self.system.memberCardTiltForSnapshots
       } else {
         _ = self.system.twinPreviewSpec
@@ -191,7 +191,7 @@ final class TwinSetupView: NSView {
     if welcomeChanged {
       showRight(welcome: welcome, animated: true)
     } else if welcome {
-      memberCard?.update(.init(name: system.memberName, memberSince: system.memberSince, mascot: system.memberMascot))
+      memberCard?.update(.init(name: system.memberName, memberSince: system.memberSince, mascot: system.memberLook.mascot))
       if memberCard?.fixedTilt != system.memberCardTiltForSnapshots { memberCard?.fixedTilt = system.memberCardTiltForSnapshots }
     } else {
       let spec = system.twinPreviewSpec
@@ -251,6 +251,8 @@ final class TwinSetupView: NSView {
     case .appIcon: return TwinAppIconColumn(app: app, system: system)
     case .basics: return TwinSearchColumn(app: app, system: system)
     case .browsing: return TwinBrowsingColumn(app: app, system: system)
+    // The AI step's column is its own port (pending, with the setup screens' port): nothing drawn yet.
+    case .ai: return NSView()
     case .defaultBrowser: return TwinDefaultBrowserColumn(app: app, system: system)
     case .welcome: return TwinWelcomeColumn(app: app, system: system)
     }
@@ -265,7 +267,7 @@ final class TwinSetupView: NSView {
     let slot = card.rightSlot
     if welcome {
       // `MemberCard`: it fills the right side and tilts toward the pointer anywhere over it.
-      let cardView = TwinMemberCardView(content: .init(name: system.memberName, memberSince: system.memberSince, mascot: system.memberMascot),
+      let cardView = TwinMemberCardView(content: .init(name: system.memberName, memberSince: system.memberSince, mascot: system.memberLook.mascot),
                                         idPrefix: "setup")
       cardView.followsPointer = system.memberCardFollowsPointer
       cardView.fixedTilt = system.memberCardTiltForSnapshots

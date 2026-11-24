@@ -81,6 +81,8 @@ final class AppState {
     get { services.onboarding }
     set { services.onboarding = newValue }
   }
+  /// Tips: the tour and the hints, shared by every window (`HintSystem`).
+  var hints: HintSystem? { services.hints }
   /// Signed out → the sign-in card, signed in → setup (still the card), then the browser.
   /// Automation explicitly opts out; account E2E turns this on for the welcome-window tests.
   var enforcesAccountGate: Bool {
@@ -181,6 +183,9 @@ final class AppState {
   var showsThemePicker = false
   var windowWidth: CGFloat = 1200
 
+  /// The private side's values for this window that views follow (`hubSetupPane` in `Private/`), by name.
+  var observedExtraValues: [String: Any] = [:]
+
   /// Debounced (0.1 s) pages shown in the main / side panes (absorbs rapid j/k switching).
   private(set) var displayedPrimaryTab: BrowserTab?
   private(set) var displayedSecondaryTab: BrowserTab?
@@ -193,7 +198,6 @@ final class AppState {
   @ObservationIgnored private var nextTurnRefreshGeneration = 0
   /// When a next-turn refresh was last asked for: switches closer together than the debounce are a burst (a held j).
   @ObservationIgnored private var lastNextTurnRequest: TimeInterval = 0
-  @ObservationIgnored private var focusTask: Task<Void, Never>?
   /// Page the last `focusDisplayedPage` pass was for: a pass for the same page (not a switch) leaves the keyboard focus
   /// in an extension popup.
   @ObservationIgnored private var focusPassTabID: UUID?
@@ -227,6 +231,15 @@ final class AppState {
 
     rightPanel.windowWidthProvider = { [weak self] in self?.windowWidth }
     rightPanel.didOpenStep = { [weak self] in self?.showSidePageAtOpenStep() }
+    // An entry on Ask Dew is decided, and counted as the person's use when it's theirs, once the panel is open or
+    // opening (the turn after: an open's width step comes after its entry), not only when the panel next draws
+    // (the panel's hooks), which a window that isn't drawing may not do for a while. Each entry is handled once.
+    rightPanel.onAssistantEntry = { [weak self] in
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        AppExtras.appChat?.assistantEntry(in: self)
+      }
+    }
     effects = AppEffects(app: self)
     dragController = DragController(app: self)
     edgeReveal = EdgeRevealController(app: self)
@@ -280,7 +293,6 @@ final class AppState {
     keptCheatSheet = nil
     displayDebounce?.cancel()
     nextTurnRefreshPending = false
-    focusTask?.cancel()
     displayedPrimaryTab = nil
     displayedSecondaryTab = nil
     commandHold.uninstall()
@@ -372,7 +384,6 @@ final class AppState {
     presentationHolds += 1
     displayDebounce?.cancel()
     nextTurnRefreshPending = false
-    focusTask?.cancel()
     presentationHold = PresentationHold(generation: holdGeneration, cover: holdCover(),
                                         focusedSecondary: currentWorkspace?.liveState.focusedOn == .secondary)
   }
@@ -458,10 +469,19 @@ final class AppState {
       let ws = self.currentWorkspace
       // Observation notifies on every write: re-writing the same tabs re-rendered the panes on every refresh
       // (e.g. twice per sidebar drag, when the split-screen drop target opens and closes).
-      let primary = self.mainPaneTab, secondary = self.splitScreenShowsSideTab ? ws?.secondaryTab : nil
+      // The side card sliding out (⌘→ closing, `SideCardHost`) keeps the page it shows until it has gone past the window's
+      // edge: let go after the close's 100 ms debounce, it left the card with part of its slide still to go.
+      let primary = self.mainPaneTab
+      let secondary = self.splitScreenShowsSideTab ? ws?.secondaryTab : self.sideCardSlidingOut ? self.displayedSecondaryTab : nil
       let left = Set([self.displayedPrimaryTab, self.displayedSecondaryTab].compactMap { $0?.id })
         .subtracting([primary, secondary].compactMap { $0?.id })
       if self.displayedPrimaryTab !== primary || self.displayedSecondaryTab !== secondary { SwitchCost.count("refresh.changedPanes") }
+      // A thread's chat a pane stops drawing: a quoted passage in it holds a screenshot off a moment longer, as the
+      // panel's does when it closes.
+      let keptThreads = Set([primary, secondary].compactMap { DewPage.agentThreadID($0?.url) })
+      let leftThreads = Set([self.displayedPrimaryTab, self.displayedSecondaryTab].compactMap { DewPage.agentThreadID($0?.url) })
+        .subtracting(keptThreads)
+      if !leftThreads.isEmpty { AppExtras.appChat?.panesLeft(leftThreads, in: self) }
       if self.displayedPrimaryTab !== primary { self.displayedPrimaryTab = primary }
       if self.displayedSecondaryTab !== secondary { self.displayedSecondaryTab = secondary }
       // A page's pop-up doesn't stay over the page shown now: it would take every click in the window (another window's
@@ -550,6 +570,18 @@ final class AppState {
   static let sidePaneDebounces = ProcessInfo.processInfo.environment["DEW_SIDE_PAGE_DEBOUNCE"] == "1"
   /// A side-pane refresh was asked for in drag "hover mode" and none since it ended.
   @ObservationIgnored private var sideHoverSeen = false
+  /// The side card is sliding out (`SideCardHostView`): the side pane's refresh keeps its page until it has gone, then
+  /// lets it go (`sideCardSlidOut`).
+  @ObservationIgnored private(set) var sideCardSlidingOut = false
+
+  /// The side card started sliding out (`true`) or has gone or come back (`false`): its page is kept while it slides,
+  /// and the side pane is refreshed once it has gone.
+  func sideCardSliding(out: Bool, gone: Bool = false) {
+    guard out != sideCardSlidingOut else { return }
+    sideCardSlidingOut = out
+    // Its page is let go on the next turn (not the close's 100 ms debounce: the slide is over).
+    if gone { refreshDisplayedTabs(nextTurn: true) }
+  }
   /// When the first side-pane refresh after a hover mode was asked for (system uptime).
   @ObservationIgnored private var sideHoverEndedAt: TimeInterval = -1
 
@@ -684,10 +716,7 @@ final class AppState {
       && (switchFinishPending || (isActiveWindow && lastWorkspaceID != nil && currentWorkspace?.id != lastWorkspaceID))
     // Every window's pages and the mini-windows' are on screen (`BrowserWindows.syncVisibility`).
     SwitchCost.measure("engine.syncVisibility") { services.windows.syncVisibility(hidingOthers: !showOnly) }
-    guard !requiresSignIn, onboarding == nil, !isClosed else {
-      focusTask?.cancel()
-      return
-    }
+    guard !requiresSignIn, onboarding == nil, !isClosed else { return }
     if showOnly {
       releaseKeysFromPagesLeftBehind()
       finishSwitchAfterCommit()
@@ -710,7 +739,7 @@ final class AppState {
 
   /// A switch's show-only turn leaves the page left behind on screen until the commit, and with it the keyboard: a key
   /// already queued behind the switch would reach it. The window takes the keyboard now, as that page's hide does
-  /// (`DewBrowser -setVisible:`); the new page gets it in the focus pass, 50 ms later, as always.
+  /// (`DewBrowser -setVisible:`); the new page gets it in the focus pass, at the end of this refresh.
   private func releaseKeysFromPagesLeftBehind() {
     guard let window, let responder = window.firstResponder as? NSView else { return }
     let shown = Set(windowVisibleTabs.map(\.id))
@@ -786,8 +815,17 @@ final class AppState {
     lastActiveTabID = focusedTab?.id
   }
 
-  /// A command modal closed: give the page its keyboard focus back.
-  func refocusDisplayedPage() { focusDisplayedPage() }
+  /// A command modal closed: give the page its keyboard focus back, on the next turn. The modal's views go in the
+  /// update after the close, and the command bar's field lets go of the keyboard only then
+  /// (`NavigableNSTextField.leave`): a pass in the close's own turn would find the field still holding it and leave the
+  /// page without the keyboard.
+  func refocusDisplayedPage() {
+    // Not once the window closed or a swipe chain holds the presentation meanwhile (its release syncs and focuses).
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !self.isClosed, self.presentationHold == nil else { return }
+      self.focusDisplayedPage()
+    }
+  }
 
   /// The window became key: a focus pass that found it in the background runs now, when no view has the focus (the
   /// window itself is the first responder), with the pass's own rules (a modal up, a New Page: nothing).
@@ -820,31 +858,33 @@ final class AppState {
     return !leavesSidebarOpen(modal)
   }
 
-  /// After a switch the page becomes first responder (50 ms, cancellable) unless the user is typing in our chrome
-  /// (rename field, command bar) or a modal is up (old InternalWebView behaviour), or the buttons are being customized.
-  /// A refresh that isn't a page switch also leaves the focus in an extension popup.
+  /// After a switch the page becomes first responder at once, in the switch's turn (as Chromium's `BrowserView` restores
+  /// the new tab's focus in `OnActiveTabChanged`), unless the user is typing in our chrome (rename field, command bar) or
+  /// a modal is up, or the buttons are being customized. A refresh that isn't a page
+  /// switch also leaves the focus in an extension popup. A burst of switches (a held j or ⌃Tab) needs no wait of its own:
+  /// the displayed tabs' 100 ms debounce shows, and so focuses, only the page it ends on. Deliberately no extra wait: one
+  /// would send a key typed right after a quick page loads to Dew instead.
   ///
   /// The docked extension popup: opening it shows the right panel, which refreshes the displayed tabs (100 ms debounce)
   /// and ended here ~150 ms after the popup had taken the keyboard focus — the page took it back, and typing into the
   /// popup's field (a password manager's search) ran Dew single-key shortcuts on the page instead. Switching pages
   /// with the popup still docked focuses the new page, as before.
   private func focusDisplayedPage() {
-    focusTask?.cancel()
-    focusTask = Task { @MainActor [weak self] in
-      do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
-      guard let self else { return }
-      self.focusWhenKey = false
-      guard !self.requiresSignIn, self.onboarding == nil, !self.isAnyModalShowing, !self.buttonEditing.isEditing,
-            let tab = self.focusedTab, !tab.isNewPage, let window = self.window else { return }
-      guard window.isKeyWindow else {
-        self.focusWhenKey = true
-        return
-      }
-      if window.firstResponder is NSTextView { return }
-      let switched = self.focusPassTabID != tab.id
-      self.focusPassTabID = tab.id
-      if !switched, let responder = window.firstResponder, self.extensions?.popupBrowser(containing: responder) != nil { return }
-      SwitchCost.measure("focus.content") { self.runtime.browser(for: tab)?.focusContent() }
+    focusWhenKey = false
+    guard !requiresSignIn, onboarding == nil, !isAnyModalShowing, !buttonEditing.isEditing,
+          let tab = focusedTab, !tab.isNewPage, let window else { return }
+    guard window.isKeyWindow else {
+      focusWhenKey = true
+      return
+    }
+    if window.firstResponder is NSTextView { return }
+    let switched = focusPassTabID != tab.id
+    focusPassTabID = tab.id
+    if !switched, let responder = window.firstResponder, extensions?.popupBrowser(containing: responder) != nil { return }
+    SwitchCost.measure("focus.content") {
+      let browser = runtime.browser(for: tab)
+      // Automatic: a WebKit page not shown yet takes it at its reveal only if nobody moved the keyboard meanwhile.
+      browser?.focusContent(unlessMovedFrom: window.firstResponder)
     }
   }
 
@@ -912,10 +952,15 @@ final class AppState {
     case .orderedLockedTabList:
       // Turned on (with Classic sidebar on): every workspace's locked pages first, as before.
       if preferences.orderedLockedTabList { actions.orderLockedTabsFirst() }
-    case .showLinksOnHover, .enableAutomaticPageSuspension, .reduceHints, .pagePreviews,
-         .showUrlInTitleBar, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
+    case .enableNudges, .reduceHints:
+      hints?.settingsChanged()
+    case .showLinksOnHover, .enableAutomaticPageSuspension, .pagePreviews,
+         .showUrlInTitleBar, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
          .peekLockedPageLinks, .suggestions:
       break
+    case .playProtectedVideoWithWebKit:
+      // WebKit routing reads its switch at each navigation (`WebKitRouting.isOn`); off, its pages go back to Chromium.
+      runtime.webKitRouting.settingChanged()
     case .prefer60FPS:
       // The switch (`dew settings high-refresh-rate`) moved "High refresh rate" to Always or Off.
       HighRefreshRateWatch.shared?.setMode(preferences.highRefreshRate)
@@ -962,7 +1007,8 @@ final class AppState {
   var undoChangeCount: Int { undoStack.changeCount }
 
   func undo() {
-    if let title = undoStack.undo() {
+    // What an Undo puts back isn't the person doing it again: Tips count nothing of it.
+    if let title = actions.hints.automated({ undoStack.undo() }) {
       // Its toast may show in another window (it was made there).
       for app in allWindows { app.toasts.dismiss(id: "undo.\(title)") }
     }
@@ -983,6 +1029,24 @@ final class AppState {
   // MARK: Convenience used by views
 
   func open(_ url: URL, in tab: BrowserTab) { runtime.navigate(tab, to: url) }
+
+  /// A ✓ or a menu's "Mark as done": the pages go, and Tips hear of one pointer Done however many pages it took (none
+  /// when nothing went: a locked page asks first).
+  func markDoneByPointer(_ tabs: [BrowserTab], showLockWarning: Bool = true) {
+    var done = false
+    let before = undoChangeCount
+    for tab in tabs {
+      actions.removeTab(tab, stackUndo: undoChangeCount > before, showLockWarning: showLockWarning)
+      done = done || tab.liveState.pendingDeletion
+    }
+    if done { actions.hints.signal(.doneByPointer) }
+  }
+
+  /// A click on a page's row brought another page to the front (`before`: the one that was): a pointer switch for Tips.
+  func noteSidebarClick(before: UUID?) {
+    guard let now = focusedTab?.id, now != before else { return }
+    actions.hints.pageSwitched(now, via: .pointer)
+  }
 }
 
 struct CommandBarRequest: Sendable, Equatable {

@@ -224,12 +224,19 @@ struct TabColumnView: View {
   /// without pages (it has no hairline). From the model, so it doesn't change when a drag brings Main's label.
   static func titleToList(of workspace: Workspace) -> CGFloat {
     let toRow = titleToFirstPage - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
+    // The hub's list starts with New chat, as far from the title as an empty workspace's New Page.
+    if workspace.isAgents { return toRow }
     let hasMain = !workspace.primaryTabs.isEmpty || !workspace.folders.isEmpty
     let hasSide = !workspace.secondaryTabs.isEmpty
     // An empty workspace's unused New Page is in its button's place, as far from the title (`loneFreshNewPage`).
     if !hasMain && !hasSide || SidebarRowsBuilder.showsLoneFreshNewPage(workspace) { return toRow }
     if hasMain && hasSide { return titleToActions }
     return LockedSection.isShown(in: workspace) ? toRow : titleToActions
+  }
+  /// With Classic sidebar on, the hairline with Tidy and Clear is a view above the list (`WorkspaceActionsRow`); never
+  /// over the Agents hub's: its rows are threads, which neither tidies nor clears.
+  static func showsActionsAboveList(_ workspace: Workspace, app: AppState) -> Bool {
+    !app.preferences.lockedSectionEnabled && !workspace.isAgents
   }
   /// No footer under the column (sync went, as auto-sync does it; ⌘ went to the top bar, then into Lazy Search): what's
   /// last in it ends level with the workspace column's last tile (All workspaces, under Shared with me). The column ends 8 pt above the sidebar's
@@ -257,14 +264,15 @@ struct TabColumnView: View {
       Group {
         if row {
           WorkspaceRowTitleView(workspace: workspace)
+            .hintAnchor(.workspaceRow, when: !app.workspaceRow.isInteractive)
         } else {
           WorkspaceTitleView(workspace: workspace)
         }
       }
         .padding(.top, showsApplets || row ? 0 : (Metrics.workspaceTileSize - Metrics.tabPillHeight) / 2)
-        .padding(.bottom, app.preferences.lockedSectionEnabled ? Self.titleToList(of: workspace)
-                                                               : Self.titleToActions)
-      if !app.preferences.lockedSectionEnabled {
+        .padding(.bottom, Self.showsActionsAboveList(workspace, app: app) ? Self.titleToActions
+                                                                          : Self.titleToList(of: workspace))
+      if Self.showsActionsAboveList(workspace, app: app) {
         // With Classic sidebar on, as before the Locked section: Arc's hairline with Tidy's broom and Clear at its end
         // (2026-11-07), between the title and the pages, above the list.
         // (Its own room under it, `WorkspaceActionsRow.roomBelow`, is the 8 pt above the first page's pill.)
@@ -278,6 +286,8 @@ struct TabColumnView: View {
         .padding(.horizontal, -TabListContainerView.bleed)
         // Pointer action: sidebar-drop
         .onDrop(of: [.url, .fileURL], isTargeted: nil) { providers in
+          // Agents' pages are its threads': a link dropped there opens nothing.
+          guard !workspace.isAgents else { return false }
           for provider in providers {
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
               guard let url else { return }
@@ -300,6 +310,8 @@ struct TabColumnView: View {
           .padding(.bottom, cardInset)
       }
     }
+    // The tour's sidebar step rings the parts, top to bottom.
+    .hintAnchor(.sidebarParts)
     .animationWrapper(.fastSnap, value: app.readyUpdateVersion)
     .animationWrapper(.fastSnap, value: app.crashNote)
   }
@@ -325,6 +337,8 @@ struct WorkspaceListView: View {
           NewWorkspaceButton(hasWorkspaces: !regular.isEmpty)
             .padding(.vertical, 1)
         }
+        // Tips point at the workspaces: the tiles and the "+" under them.
+        .hintAnchor(.workspaceRow)
         .padding(.vertical, -3)
         .padding(.horizontal, 3)
         .animationWrapper(.easeInOut(duration: 0.1), value: projected.map(\.id))
@@ -402,7 +416,7 @@ struct SidebarBottomWorkspaceButton: View {
     .dewToolTip([tooltip], side: .above)
     // Pointer action: workspace-menu
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
-    .accessibilityLabel(workspace.showBadge ? "\(workspace.displayTitle), unread" : workspace.displayTitle)
+    .accessibilityLabel(accessibilityLabel)
     .accessibilityAddTraits(workspace === app.currentWorkspace ? [.isButton, .isSelected] : .isButton)
     .e2eFrame("sidebar.bottomWorkspace.\(workspace.id.uuidString)")
     .background(GeometryReader { g in
@@ -416,6 +430,15 @@ struct SidebarBottomWorkspaceButton: View {
   private var tooltip: DewToolTip {
     let number = WorkspaceRowSlots.numbers(app)[workspace.id]
     return DewToolTip(workspace.displayTitle, shortcut: number.map { app.keycaps(.goToWorkspace($0 - 1)) } ?? [])
+  }
+
+  /// Its name, and what its tile's mark says: Agents' ✋ (an agent waits on the person) or its working state, else unread.
+  private var accessibilityLabel: String {
+    var parts = [workspace.displayTitle]
+    if workspace.agentsNeedYou { parts.append("an agent needs you") }
+    if workspace.isAgents, !workspace.isGrayedOut { parts.append("working") }
+    if workspace.showBadge, !workspace.agentsNeedYou { parts.append("unread") }
+    return parts.joined(separator: ", ")
   }
 }
 
@@ -456,6 +479,8 @@ struct AllWorkspacesButton: View {
     .accessibilityLabel("All workspaces")
     .dewToolTip([DewToolTip("All workspaces", shortcut: app.keycaps(.showAllWorkspaces))], side: .trailing)
     .uiAnchor("sidebar.allWorkspaces")
+    // Tips' "The bird's-eye view" points at it.
+    .hintAnchor(.allWorkspacesButton)
     .padding(compact ? 0 : 3)
   }
 }
@@ -498,6 +523,8 @@ struct WorkspaceTileButton: View {
     // The pointing hand on every tile: a click on the current one still acts (closes the right panel without a side
     // page, clears the badge).
     .dewPointerStyle(.link)
+    // The tour's Workspaces step rings the tile of the workspace to go back to.
+    .hintAnchor(.homeWorkspaceTile, of: workspace.id)
     // Inside the padding: the tip sits by the tile.
     .dewToolTip([tooltip], side: .trailing)
     // E2E: the tile as it is now, outside a drag too (`SidebarUIState.e2eDropFrames`), without the press's bounce.
@@ -601,6 +628,12 @@ struct WorkspaceContextMenuContent: View {
         .disabled(!workspace.tabs.contains(where: LockedSection.isClearTarget))
       Divider()
       Button("Show All Workspaces") { app.commandSystem?.env.run(.showAllWorkspaces) }
+    } else if workspace.isAgents {
+      // Agents' name, icon and settings are Dew's too, and it's never archived or deleted. Its
+      // pages are threads' chats: no Clear.
+      Text(workspace.titleWithIcon())
+      Divider()
+      Button("Show All Workspaces") { app.commandSystem?.env.run(.showAllWorkspaces) }
     } else {
       settings
     }
@@ -616,9 +649,9 @@ struct WorkspaceContextMenuContent: View {
     Button("Clean up") { app.actions.confirmClearWorkspace(workspace) }
       .disabled(!workspace.tabs.contains(where: LockedSection.isClearTarget))
     if workspace.closesWhenEmpty {
-      Button("Delete") { app.actions.deleteWorkspace(workspace) }.disabled(workspace.isSpecial)
+      Button("Delete") { app.actions.deleteWorkspace(workspace) }.disabled(workspace.isBuiltIn)
     } else {
-      Button("Archive") { app.actions.archiveWorkspace(workspace) }.disabled(workspace.isSpecial)
+      Button("Archive") { app.actions.archiveWorkspace(workspace) }.disabled(workspace.isBuiltIn)
     }
     Divider()
     // The Workspaces sheet: every workspace with its pages (`WorkspaceOverviewModalView`).
@@ -645,6 +678,7 @@ private struct WorkspaceRowPlacement: View {
       surface: NSColor(palette.background), highlight: .white, dark: dark,
       glassOpacity: palette.glassFrame ? palette.frameGlassFillOpacity(dark: dark) : nil))
       .frame(width: max(1, frame.width), height: max(WorkspaceRowController.rowHeight, frame.height))
+      .hintAnchor(.workspaceRow, when: controller.isInteractive)
       .allowsHitTesting(controller.isVisible)
       .accessibilityHidden(!controller.isInteractive)
       // Laid out there (not offset: an offset platform view's frame and its drawing can part).

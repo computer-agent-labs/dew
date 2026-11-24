@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import GRDB
 
 // The setup's fake home: shared by the setup's snapshots (SetupSnapshots) and its E2E (SetupFlowTests, DewSetupDewAgentTests),
 // in a file of its own, which both apps (today's and the AppKit twin) compile.
@@ -86,5 +87,113 @@ enum SetupFixtureHome {
       ["global": [:] as [String: Any]], ["items": items, "spaces": spaces, "topAppsContainerIDs": [["default": [:] as [String: Any]], "fav"]],
     ]]]).write(to: support.appendingPathComponent("Arc/StorableSidebar.json"))
     return home
+  }
+
+  /// An Ardia in `home` (`setupardia`): Chrome's profile as its engine's `Default`, and its own `session.json` (as
+  /// Ardia 0.2.48 writes it) with two profiles on that data. Personal 🌿: four Top Apps, Figma, Linear and Notion pinned,
+  /// a pinned Reading group, two open tabs. Work 💼 (sharing Personal's data and Top Apps): Linear pinned, a split view.
+  static func addArdia(to home: URL) throws {
+    let fm = FileManager.default
+    let support = home.appendingPathComponent("Library/Application Support")
+    let app = support.appendingPathComponent("com.ardia.browser")
+    try fm.createDirectory(at: app.appendingPathComponent("Chromium"), withIntermediateDirectories: true)
+    try fm.copyItem(at: support.appendingPathComponent("Google/Chrome/Default"), to: app.appendingPathComponent("Chromium/Default"))
+    try JSONSerialization.data(withJSONObject: ["profile": ["info_cache": ["Default": ["name": "Your Ardia"]]]])
+      .write(to: app.appendingPathComponent("Chromium/Local State"))
+    var tabs: [[String: Any]] = []
+    func tab(_ id: String, _ profile: String, _ url: String, _ title: String, _ pin: String? = nil, key: String? = nil) -> String {
+      var tab: [String: Any] = ["id": id, "windowId": "w", "profileId": profile, "url": url, "title": title,
+                                "pin": pin.map { ["as": $0] } ?? NSNull(), "page": ["kind": "asleep"]]
+      if let key { tab["pinKey"] = key }
+      tabs.append(tab)
+      return id
+    }
+    let order = [
+      tab("mail", "default", "https://mail.google.com/", "Gmail", "tile"), tab("cal", "default", "https://calendar.google.com/", "Google Calendar", "tile"),
+      tab("wa", "default", "https://web.whatsapp.com/", "WhatsApp", "tile"), tab("spot", "default", "https://open.spotify.com/", "Spotify", "tile"),
+      tab("w-mail", "work", "https://mail.google.com/", "Gmail", "tile", key: "mail"),
+      tab("figma", "default", "https://www.figma.com/files", "Figma – Launch site", "row"), tab("linear", "default", "https://linear.app/", "Linear", "row"),
+      tab("notion", "default", "https://www.notion.so/", "Notion – Home", "row"),
+      tab("verge", "default", "https://www.theverge.com/", "The Verge", "row"), tab("nyt", "default", "https://cooking.nytimes.com/", "NYT Cooking", "row"),
+      tab("w-linear", "work", "https://linear.app/team", "Linear – Team", "row"),
+      tab("airbnb", "default", "https://www.airbnb.com/lisbon", "Lisbon · Stays · Airbnb"), tab("insta", "default", "https://www.instagram.com/", "Instagram"),
+      tab("doc", "work", "https://docs.google.com/document/", "Launch plan"), tab("sheet", "work", "https://docs.google.com/spreadsheets/", "Launch numbers"),
+    ]
+    try JSONSerialization.data(withJSONObject: [
+      "version": 11,
+      "profiles": ["default": ["id": "default", "name": "Personal", "icon": "🌿", "shareTopApps": true],
+                   "work": ["id": "work", "name": "Work", "icon": "💼", "dataId": "default", "shareTopApps": true]],
+      "profileOrder": ["default", "work"],
+      "windows": [["id": "w", "profileId": "default", "tabIds": order, "activeTabIds": ["default": "airbnb"]]],
+      "tabs": tabs,
+      "groups": [["id": "g", "windowId": "w", "profileId": "default", "name": "Reading", "pinned": true, "tabIds": ["verge", "nyt"]]],
+      "splits": [["id": "s", "windowId": "w", "orientation": "horizontal", "slots": [["size": 0.5, "tabId": "doc"], ["size": 0.5, "tabId": "sheet"]]]],
+    ] as [String: Any]).write(to: app.appendingPathComponent("session.json"))
+  }
+
+  /// A Dia in `home` (`setupdia`): Chrome's profile as Dia's `Default` ("Work"), and its `tabs.db` encrypted as Dia does
+  /// with the fixture's "Safe Storage" password: three pins, two windows, a tab group with one inside it, a split view.
+  static func addDia(to home: URL) throws {
+    let fm = FileManager.default
+    let data = home.appendingPathComponent("Library/Application Support/Dia/User Data")
+    let profile = data.appendingPathComponent("Default")
+    try fm.createDirectory(at: data, withIntermediateDirectories: true)
+    try fm.copyItem(at: home.appendingPathComponent("Library/Application Support/Google/Chrome/Default"), to: profile)
+    try JSONSerialization.data(withJSONObject: ["profile": ["info_cache": ["Default": ["name": "Work"]]]])
+      .write(to: data.appendingPathComponent("Local State"))
+    let key = DiaTabsReader.databaseKey(safeStorageKey: ChromiumCookieDecryptor(password: FixtureChromeHome.safeStoragePassword).key,
+                                        profileDirectoryName: "Default", database: "tabs")
+    var configuration = Configuration()
+    configuration.prepareDatabase { db in try db.execute(sql: DiaTabsReader.keyPragma(key)) }
+    let queue = try DatabaseQueue(path: DiaTabsReader.tabsDatabase(profile: profile).path, configuration: configuration)
+    try queue.write { db in
+      try db.execute(sql: #"""
+        CREATE TABLE nodes (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, entity_id TEXT NOT NULL, parent_id INTEGER,
+          "order" INTEGER NOT NULL, deleted_at DATETIME, space_id TEXT NOT NULL DEFAULT '');
+        CREATE TABLE tab_groups (id TEXT PRIMARY KEY NOT NULL, title TEXT);
+        CREATE TABLE content_panes (id TEXT PRIMARY KEY NOT NULL, custom_title TEXT);
+        CREATE TABLE web_contents (id INTEGER PRIMARY KEY AUTOINCREMENT, content_pane_id NOT NULL, url TEXT NOT NULL, title TEXT);
+        CREATE TABLE live_folders (group_id TEXT PRIMARY KEY NOT NULL);
+        CREATE TABLE meeting_tab_groups (group_id TEXT PRIMARY KEY NOT NULL);
+        """#)
+      var next = 0, orders: [Int64?: Int] = [:]
+      func node(_ kind: String, _ parent: Int64?) throws -> (id: Int64, entity: String) {
+        next += 1
+        let order = orders[parent, default: 0]
+        orders[parent] = order + 1
+        try db.execute(sql: #"INSERT INTO nodes (kind, entity_id, parent_id, "order") VALUES (?, ?, ?, ?)"#,
+                       arguments: [kind, "\(kind)-\(next)", parent, order])
+        return (db.lastInsertedRowID, "\(kind)-\(next)")
+      }
+      func tab(_ parent: Int64, _ pages: (String, String)...) throws {
+        let tab = try node("tab", parent)
+        for (url, title) in pages {
+          let pane = try node("content_pane", tab.id)
+          try db.execute(sql: "INSERT INTO content_panes (id) VALUES (?)", arguments: [pane.entity])
+          try db.execute(sql: "INSERT INTO web_contents (content_pane_id, url, title) VALUES (?, ?, ?)", arguments: [pane.entity, url, title])
+        }
+      }
+      func group(_ title: String, _ parent: Int64) throws -> Int64 {
+        let group = try node("group", parent)
+        try db.execute(sql: "INSERT INTO tab_groups (id, title) VALUES (?, ?)", arguments: [group.entity, title])
+        return group.id
+      }
+      let pins = try node("favorites", nil).id
+      try tab(pins, ("https://mail.google.com/", "Gmail"))
+      try tab(pins, ("https://calendar.google.com/", "Google Calendar"))
+      try tab(pins, ("https://open.spotify.com/", "Spotify"))
+      let first = try node("window", nil).id
+      try tab(first, ("https://www.figma.com/files", "Figma – Launch site"))
+      let launch = try group("Launch", first)
+      try tab(launch, ("https://linear.app/", "Linear"))
+      try tab(launch, ("https://www.notion.so/", "Notion – Home"))
+      let reading = try group("Reading", launch)
+      try tab(reading, ("https://www.theverge.com/", "The Verge"))
+      try tab(first, ("https://docs.google.com/document/", "Launch plan"), ("https://docs.google.com/spreadsheets/", "Launch numbers"))
+      let second = try node("window", nil).id
+      try tab(second, ("https://www.airbnb.com/lisbon", "Lisbon · Stays · Airbnb"))
+      try tab(second, ("https://www.instagram.com/", "Instagram"))
+    }
+    try queue.close()
   }
 }

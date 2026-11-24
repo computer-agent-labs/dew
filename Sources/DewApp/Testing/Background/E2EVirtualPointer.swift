@@ -207,7 +207,8 @@ enum E2EVirtualPointer {
       var numbers = NSWindow.windowNumbers(options: [.allSpaces]) ?? []
       if below > 0, let i = numbers.firstIndex(where: { $0.intValue == below }) { numbers = Array(numbers[(i + 1)...]) }
       for number in numbers {
-        guard let w = NSApp.window(withWindowNumber: number.intValue), w.isVisible, w.alphaValue > 0, !w.ignoresMouseEvents,
+        guard let w = NSApp.window(withWindowNumber: number.intValue), w.isVisible, w.alphaValue > 0,
+              !(E2EHiddenDisplay.current?.ignoresVirtualMouseEvents(w) ?? w.ignoresMouseEvents),
               w.frame.contains(point) else { continue }
         return number.intValue
       }

@@ -160,6 +160,40 @@ public struct BookmarkRecord: Codable, Sendable, Equatable, FetchableRecord, Per
   public var keepsTitle: Bool = false
 }
 
+/// An agent's thread (`AgentThread`, the Agents workspace), oldest first (`createdAt`). Its
+/// waiting request as JSON (`AgentThread.PendingRequest`), its chat as JSON (`DewAgentChat.Snapshot`).
+public struct AgentThreadRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
+  public static let databaseTableName = "agentThread"
+  public var id: String
+  /// `AgentThread.Kind`.
+  public var agentKind: String
+  public var agentName: String
+  public var title: String?
+  public var sourceWorkspaceId: String?
+  public var sourceProfileId: String?
+  /// `AgentThread.Surface`.
+  public var surface: String
+  public var tabId: String?
+  public var folderId: String?
+  public var sessionId: String?
+  public var externalConversationId: String?
+  public var executionMacId: String?
+  public var createdAt: Date
+  public var lastMessageAt: Date?
+  public var lastActivityAt: Date?
+  public var readAt: Date?
+  public var archivedAt: Date?
+  /// `AgentThread.State`.
+  public var state: String
+  public var runId: String?
+  public var pendingRequest: String?
+  public var transcript: String?
+  /// `AgentThread.TitleSource` (`v19-agent-thread-title-source`).
+  public var titleSource: String? = nil
+  /// `AgentThread.usedAt` (`v20-agent-thread-used-at`).
+  public var usedAt: Date? = nil
+}
+
 /// A setting the library keeps (`SettingKey`): its value as JSON.
 public struct SettingRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
   public static let databaseTableName = "setting"
@@ -201,6 +235,8 @@ public struct SiteRecord: Codable, Sendable, Equatable, FetchableRecord, Persist
   public var zoomFactor: Double?
   public var userAgent: String?
   public var openIn: String?
+  /// "chromium" / "webkit" (`PageEngine`): the engine the person chose for the site. Not synced.
+  public var engine: String? = nil
 }
 
 extension SiteRecord {
@@ -347,6 +383,8 @@ public struct ChangeBatch: Sendable, Equatable {
   public var deleteTweakIds: [String] = []
   public var upsertBookmarks: [BookmarkRecord] = []
   public var deleteBookmarkIds: [String] = []
+  public var upsertAgentThreads: [AgentThreadRecord] = []
+  public var deleteAgentThreadIds: [String] = []
   public var settings: [SettingRecord] = []
   public var appState: [AppStateRecord] = []
   /// When non-nil, replaces every row the library holds besides the workspaces' (`ModelChangeLog.touchLibrary`).
@@ -397,6 +435,7 @@ public struct ChangeBatch: Sendable, Equatable {
     for id in deleteLinkRuleIds { _ = try LinkRuleRecord.deleteOne(db, key: id) }
     for id in deleteTweakIds { _ = try TweakRecord.deleteOne(db, key: id) }
     for id in deleteBookmarkIds { _ = try BookmarkRecord.deleteOne(db, key: id) }
+    for id in deleteAgentThreadIds { _ = try AgentThreadRecord.deleteOne(db, key: id) }
     for ws in upsertWorkspaces { try ws.upsert(db) }
     for tab in upsertTabs { try tab.upsert(db) }
     for folder in upsertFolders { try folder.upsert(db) }
@@ -408,6 +447,7 @@ public struct ChangeBatch: Sendable, Equatable {
     for rule in upsertLinkRules { try rule.upsert(db) }
     for tweak in upsertTweaks { try tweak.upsert(db) }
     for bookmark in upsertBookmarks { try bookmark.upsert(db) }
+    for thread in upsertAgentThreads { try thread.upsert(db) }
     for setting in settings { try setting.upsert(db) }
     for s in appState { try s.upsert(db) }
     try libraryRows?.replace(db)

@@ -828,11 +828,48 @@ final class KeyEventPipelineTests: XCTestCase {
 
   // MARK: Classic shortcuts
 
-  func testModernClassicAliasShowsNudge() {
+  /// ⌘Z where Dew has Z: the command runs, and Tips get a chance to teach the Dew way (the engine shows it after a
+  /// few, not every time: `HintID.dewWay`). No toast of the pipeline's own any more.
+  func testModernClassicAliasIsAChanceForTheDewWay() {
     context.focusedArea = .app
+    var events: [HintEvent] = []
+    env.hints.sink = { events.append($0) }
     XCTAssertEqual(pipeline.handleKeyDown(down("z", .command), snapshot: appChrome), .consume)
     XCTAssertTrue(context.log.contains("undo"))
-    XCTAssertEqual(context.toasts.last?.shortcut, Shortcut("z"))
+    let command = env.lastExecutedCommandID!
+    XCTAssertEqual(events.filter(Self.isCommandOrChance), [.command(command, via: .classicKey), .shortcutChance(command, classic: true)])
+    XCTAssertEqual(env.shortcuts.displayShortcut(for: command), Shortcut("z"), "the key the hint names")
+    XCTAssertTrue(context.toasts.isEmpty)
+  }
+
+  /// A command's own key is a key: counted, no chance.
+  func testACommandsOwnKeyIsReportedAsAKey() {
+    context.focusedArea = .app
+    var events: [HintEvent] = []
+    env.hints.sink = { events.append($0) }
+    XCTAssertEqual(pipeline.handleKeyDown(down("z"), snapshot: appChrome), .consume)
+    XCTAssertEqual(events.filter(Self.isCommandOrChance), [.command(env.lastExecutedCommandID!, via: .key)])
+  }
+
+  private static func isCommandOrChance(_ event: HintEvent) -> Bool {
+    switch event {
+    case .command, .shortcutChance: return true
+    default: return false
+    }
+  }
+
+  /// Nothing is reported for a script, an agent or the `dew` tool (`HintReporter.automated`).
+  func testNothingIsReportedWhileSomeoneElseActs() {
+    context.focusedArea = .app
+    var events: [HintEvent] = []
+    env.hints.sink = { events.append($0) }
+    env.hints.automated { env.run(.newPage) }
+    env.hints.isAutomatedElsewhere = { true }
+    env.run(.newPage)
+    XCTAssertTrue(events.isEmpty, "\(events)")
+    env.hints.isAutomatedElsewhere = nil
+    env.run(.newPage)
+    XCTAssertEqual(events, [.command(.newPage, via: .other)])
   }
 
   func testUnmappedClassicShortcutShowsAboutShortcuts() {

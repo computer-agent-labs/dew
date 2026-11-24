@@ -93,7 +93,7 @@ extension UISuites {
         if round == 2 { panel.sideViewType = .home }
         // Open with ⌘→: attached (and focused) on the next turn; a key typed then lands in its field.
         await ctx.sleep(0.3)
-        // The close focused the main page (its focus pass, 50 ms after the refresh, made it the focused pane): pick the
+        // The close focused the main page (its focus pass, at the end of the refresh, made it the focused pane): pick the
         // side pane again, as a click on it would, so the reopened side page is the one that takes the keys.
         workspace.liveState.focusedOn = .secondary
         let asks = nextTurnAsks(), immediate = immediateAsks()
@@ -114,9 +114,14 @@ extension UISuites {
           }
         }
         ctx.expect(app.focusedTab === side, "round \(round): the side page is the focused pane")
-        // The keyboard follows in the focus pass (50 ms after the attach): type once the side page has it.
+        // The keyboard follows in the focus pass (at the attach's refresh): type once the side page has it.
         try await ctx.waitUntil("round \(round): the side page has the keyboard", timeout: 2) {
           (w.firstResponder as? NSView)?.isDescendant(of: browser.view) == true
+        }
+        // The page puts the focus back in its field when it gets the keyboard, and reports that a few ms later: a key typed
+        // before the report runs Dew's single-key shortcut (`k`, Go up a page) instead.
+        try await ctx.waitUntil("round \(round): the side page reported its field focused again", timeout: 2) {
+          browser.state.isEditableFocused
         }
         E2EInput.pressNow(.character("k")!, in: w)
         let typed = await ctx.poll(timeout: 2) {

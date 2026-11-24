@@ -309,7 +309,9 @@ public final class KeyEventPipeline {
       env.settings.settings.pageKeptShortcutToastKeys.removeAll { $0 == shown.key }
       lastPageKeptToast = nil
     }
-    env.run(match.id, keyboardShortcut: true, eventCharacters: event.characters)
+    // A classic alias is a key, but not the one "the Dew way" teaches (`HintVia.classicKey`).
+    env.run(match.id, keyboardShortcut: true, eventCharacters: event.characters,
+            via: env.classicAliasCommand(for: match.shortcut) == nil ? .key : .classicKey)
     env.classicShortcutNudgeIfNeeded(for: match.shortcut)
     return consumed(event)
   }
@@ -427,7 +429,8 @@ public final class KeyEventPipeline {
         }
         // Held, the Workspaces sheet's keys open it once (and close it once, step 9b): no opening and closing in turns.
         if event.isARepeat, pair.id == .showAllWorkspaces { return consumed(event) }
-        env.run(pair.id, keyboardShortcut: true, eventCharacters: event.characters)
+        env.run(pair.id, keyboardShortcut: true, eventCharacters: event.characters,
+                via: env.classicAliasCommand(for: shortcut) == nil ? .key : .classicKey)
         env.classicShortcutNudgeIfNeeded(for: shortcut)
         return consumed(event)
       }

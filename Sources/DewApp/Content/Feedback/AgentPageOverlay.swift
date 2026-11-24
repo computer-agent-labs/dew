@@ -80,12 +80,15 @@ struct AgentEdgeGlows: View {
   let geometry: ShellGeometry
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  /// The side card's own: only once it has landed (it slides in its own host, `SideCardHost`), read only while there's
+  /// one to draw, so a landing re-renders nothing here otherwise.
+  @Environment(SideCardMotion.self) private var sideMotion: SideCardMotion?
 
   var body: some View {
     ZStack(alignment: .topLeading) {
       if !ModalLayer.peekShown(app) {
         glow(for: app.displayedPrimaryTab, card: geometry.mainCard)
-        if let side = geometry.sideCard { glow(for: app.displayedSecondaryTab, card: side) }
+        if let side = geometry.sideCard { glow(for: app.displayedSecondaryTab, card: side, side: true) }
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -93,10 +96,11 @@ struct AgentEdgeGlows: View {
   }
 
   @ViewBuilder
-  private func glow(for tab: BrowserTab?, card: CGRect) -> some View {
+  private func glow(for tab: BrowserTab?, card: CGRect, side: Bool = false) -> some View {
     let presence = AgentPresence.shared
     if let tab, let mark = presence.marks[tab.id], presence.questions[tab.id] == nil, presence.pauses[tab.id] == nil,
-       presence.markersHidden == 0, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow {
+       presence.markersHidden == 0, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow,
+       !side || sideMotion?.landed ?? true {
       let colour = AgentPresence.colour(of: mark.key, mark.colour, else: palette.accent)
       Group {
         if AgentGlowDrawing.swiftUI {
@@ -162,25 +166,29 @@ struct AgentEdgeLabels: View {
   let geometry: ShellGeometry
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  /// The side card's own: only once it has landed (it slides in its own host, `SideCardHost`), read only while there's
+  /// one to draw, so a landing re-renders nothing here otherwise.
+  @Environment(SideCardMotion.self) private var sideMotion: SideCardMotion?
 
   var body: some View {
     ZStack(alignment: .topLeading) {
       if !ModalLayer.peekShown(app) {
         label(for: app.displayedPrimaryTab, card: geometry.mainCard)
-        if let side = geometry.sideCard { label(for: app.displayedSecondaryTab, card: side) }
+        if let side = geometry.sideCard { label(for: app.displayedSecondaryTab, card: side, side: true) }
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
   }
 
   @ViewBuilder
-  private func label(for tab: BrowserTab?, card: CGRect) -> some View {
+  private func label(for tab: BrowserTab?, card: CGRect, side: Bool = false) -> some View {
     let presence = AgentPresence.shared
     if let tab, presence.markersHidden == 0 {
       let notice = presence.questions[tab.id].flatMap { $0.isNotice ? $0 : nil }
       let mark = presence.questions[tab.id] == nil || notice != nil ? presence.marks[tab.id] : nil
       // The mark or notice first: `room` reads the title's gap, which moves on every frame the title does.
-      if mark != nil || notice != nil, let room = AgentEdgeLabel.room(for: tab.id, card: card, band: geometry.toolbarBand) {
+      if mark != nil || notice != nil, !side || sideMotion?.landed ?? true,
+         let room = AgentEdgeLabel.room(for: tab.id, card: card, band: geometry.toolbarBand) {
         HStack(spacing: 6) {
           if let mark {
             let colour = AgentPresence.colour(of: mark.key, mark.colour, else: palette.accent)
@@ -292,6 +300,7 @@ struct AgentMarkerLabel: View {
 /// (`dew ask-human`'s exit 11).
 struct AgentQuestionBanner: View {
   let question: AgentPresence.Question
+  @Environment(\.colorScheme) private var colorScheme
   /// Questions VoiceOver has read out: once each, though the banner is made again when it moves.
   @MainActor static var announced = Set<UUID>()
   /// The text's width as laid out.
@@ -340,8 +349,13 @@ struct AgentQuestionBanner: View {
       }
       message
       if question.allowsReply {
+        // A native field on the agent's glass, filled as Skip is, not a web form's bordered box.
         TextField("Reply (optional)", text: $reply)
-          .textFieldStyle(.roundedBorder)
+          .textFieldStyle(.plain)
+          .font(.system(size: 13))
+          .padding(.horizontal, 9)
+          .frame(height: 28)
+          .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(colorScheme == .dark ? Color.black.opacity(0.3) : Color.white.opacity(0.75)))
           .onSubmit { press(.mainAction) }
           .onExitCommand { press(.cancelAction) }
           .accessibilityIdentifier("agent.question.reply")
@@ -381,12 +395,13 @@ struct AgentQuestionBanner: View {
 
   /// The whole message; a long one scrolls in the banner.
   @ViewBuilder private var message: some View {
+    // One semibold line on the card (who needs you is its header): the message in the body's medium weight.
     let text = Text(question.message)
-      .font(.system(size: 15, weight: .semibold))
+      .font(.system(size: 14, weight: .medium))
       .foregroundStyle(.primary)
       .fixedSize(horizontal: false, vertical: true)
       .frame(maxWidth: .infinity, alignment: .leading)
-    let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+    let font = NSFont.systemFont(ofSize: 14, weight: .medium)
     let height = AgentPointingText.height(question.message, font, width: textWidth > 0 ? textWidth : (width ?? 440) - 32,
                                           lines: 1000)
     if height > Self.messageMaxHeight {
@@ -499,19 +514,22 @@ private struct AgentBannerButton: View {
   let colour: Color
   let ink: Color
   @State private var hovering = false
+  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
     configuration.label
       .font(.system(size: 13, weight: .semibold))
-      .foregroundStyle(main ? ink : Color.primary.opacity(0.8))
+      // Skip in the label's own colour on a neutral fill, as the agents' dialogs draw their way out (climb A):
+      // over the agent's tinted glass a see-through grey read as switched off.
+      .foregroundStyle(main ? ink : Color.primary)
       .padding(.horizontal, 13)
-      .frame(height: 28)
+      .frame(height: 30)
       .background {
         if main {
           shape.fill(colour.opacity(hovering ? 1 : 0.92))
         } else {
-          shape.fill(Color.primary.opacity(hovering ? 0.12 : 0.08))
+          shape.fill(colorScheme == .dark ? Color.black.opacity(hovering ? 0.4 : 0.3) : Color.white.opacity(hovering ? 0.9 : 0.75))
         }
       }
       .contentShape(shape)

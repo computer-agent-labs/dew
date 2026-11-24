@@ -31,6 +31,9 @@
 6. No harness file sits deeper than `Sources/DewApp/Testing/*/*` (or the AppKit twin's `Sources/DewTwin/Testing/*/*`):
    Release leaves out exactly those two levels (project.yml's `DEW_HARNESS_EXCLUDES_Release`, Config/Twin.xcconfig's
    for the twin; Xcode's `*` stops at `/`), so a deeper file would ship.
+7. The DRM routing table (Sources/DewCore/Engine/WebKitRouting/DRMRouteList.swift) is what docs/drm/drm-sites.json
+   compiles to (`scripts/generate-drm-routes.py --check`: the list's lint and generator, docs/drm/README.md). Checked
+   for the checkout's own root only.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -317,6 +320,17 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
     return new, old, unused, problems, len(files), marks
 
 
+def drm_routes(root):
+    """Rule 7: the committed DRM routing table matches the list (only for this script's own checkout)."""
+    if os.path.realpath(root) != os.path.realpath(REPO):
+        return []
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("dew_drm_routes", os.path.join(REPO, "scripts/generate-drm-routes.py"))
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    return [] if gen.main(["--check", "--quiet"]) == 0 else ["the DRM routing table is stale (scripts/generate-drm-routes.py)"]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Dew's source-text rules (no system tooltips, pointer-action marks, "
                                                  "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where "
@@ -335,6 +349,7 @@ def main(argv=None):
                   f"{listed - spare}: take {spare} off")
         else:
             print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]}, which is gone or fixed now: take it off the list")
+    problems += drm_routes(args.root)
     for problem in problems:
         print(f"lint: {problem}")
     ok = not new and not problems

@@ -15,6 +15,8 @@ public final class CommandImageCache {
     fileprivate(set) var image: NSImage?
     /// `nil` = not extracted yet; `.some(nil)` = the image has no accent.
     fileprivate(set) var accent: ThemeAccentColor??
+    /// A load ended with no image (a later image replaces it; a retry after `failureRetryInterval` doesn't clear it).
+    fileprivate(set) var foundNothing = false
     @ObservationIgnored fileprivate var loading = false
     /// When the last load found nothing: no new try until `failureRetryInterval` has passed (a draw after that tries
     /// again; it was never retried, so icons missed while offline stayed fallbacks until relaunch).
@@ -63,6 +65,10 @@ public final class CommandImageCache {
     if offline { loadOffline(url, into: entry) } else { load(url, into: entry) }
     return nil
   }
+
+  /// Whether `url`'s icon was looked for and not found (not: still loading, or not asked for yet): a page's icon then
+  /// shows the Dew mark (`IconGlyph`, `DewMark.fallbackSymbol`).
+  public func foundNothing(for url: URL) -> Bool { entries[url]?.foundNothing == true }
 
   public func store(_ image: NSImage, for url: URL) {
     let entry = entry(url)
@@ -130,8 +136,10 @@ public final class CommandImageCache {
     Task { @MainActor [weak self] in
       var image = url.isFileURL ? NSImage(contentsOf: url) : nil
       if image == nil { image = await self?.loader?(url) }
-      // (Asked again: the URL may have become a private page's icon while the loader looked.)
-      if image == nil, self?.allowsNetwork == true, self?.isOfflineOnly?(url) != true, url.scheme == "https" || url.scheme == "http" {
+      // (Asked again: the URL may have become a private page's icon while the loader looked.) Not Google's fallback
+      // service: the loader asked it, and its "unknown site" 404 is no icon (`FaviconFetch.isGoogleFallback`).
+      if image == nil, self?.allowsNetwork == true, self?.isOfflineOnly?(url) != true, url.scheme == "https" || url.scheme == "http",
+         !FaviconFetch.isGoogleFallback(url) {
         // Ephemeral: the loader (shared HTTP cache) already failed for this URL, and it may be a private page's icon.
         if let session = self?.fallbackSession, let (data, response) = try? await session.data(from: url),
            (response as? HTTPURLResponse)?.statusCode == 200 {
@@ -139,7 +147,11 @@ public final class CommandImageCache {
         }
       }
       entry.loading = false
-      guard let image else { entry.failedAt = self?.now() ?? Date(); return }
+      guard let image else {
+        entry.failedAt = self?.now() ?? Date()
+        entry.foundNothing = true
+        return
+      }
       await Self.publish(image, into: entry)
     }
   }
@@ -154,7 +166,10 @@ public final class CommandImageCache {
       var image = url.isFileURL ? NSImage(contentsOf: url) : nil
       if image == nil { image = await self?.offlineLoader?(url) }
       entry.loading = false
-      guard let image else { return }
+      guard let image else {
+        entry.foundNothing = true
+        return
+      }
       await Self.publish(image, into: entry)
     }
   }

@@ -78,7 +78,10 @@ struct SetupTitle: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(title).font(DewFont.display(32, weight: .bold)).foregroundStyle(.primary).lineLimit(1).fixedSize()
-      Text(subtitle).font(.system(size: 13.5)).foregroundStyle(.secondary).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+      // An empty one isn't drawn (no explainer line under a step's title unless it's needed).
+      if !subtitle.isEmpty {
+        Text(subtitle).font(.system(size: 13.5)).foregroundStyle(.secondary).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+      }
     }
   }
 }
@@ -173,7 +176,32 @@ struct SetupCard<Column: View, Right: View>: View {
     .background {
       SignInGlass(cornerRadius: cornerRadius)
         .environment(\.maxGlassOverDesktop, true)   // the setup card is the window, right on the desktop
+        .overlay {
+          // Neutral: the desktop's colour frosted out of the card. `-setupGlass tinted` shows the old look to compare.
+          if SetupGlassLook.neutral { SetupNeutralFrost(cornerRadius: cornerRadius) }
+        }
     }
+  }
+}
+
+/// Which glass the setup and sign-in cards have: neutral (the pick, 2026-11-19), or the desktop's colour through
+/// it with `-setupGlass tinted`, to compare.
+enum SetupGlassLook {
+  static let neutral = UserDefaults.standard.string(forKey: "setupGlass") != "tinted"
+}
+
+/// The neutral glass: the card's own paper or ink over its glass, so only a breath of the desktop shows, as the intro's
+/// card is over its sheet. The rim stays the glass's.
+struct SetupNeutralFrost: View {
+  let cornerRadius: CGFloat
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let dark = colorScheme == .dark
+    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+      .fill(dark ? Color(white: 0.13) : Color(white: 0.97))
+      .opacity(dark ? 0.86 : 0.82)
+      .allowsHitTesting(false)
   }
 }
 

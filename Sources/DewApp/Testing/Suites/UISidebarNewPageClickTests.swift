@@ -194,7 +194,7 @@ extension UISuites {
               }
             }!
             let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: region, thumbnails: true), "sampler")
-            await ctx.sleep(0.15)
+            try await ctx.firstCapture(sampler, settle: 0.15)
             CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
             // As the rig clicks: the pointer moved there with it, down and up at once (from the up).
             if let e = E2EInput.mouseEvent(.mouseMoved, at: point, in: w, clickCount: 0, pressure: 0) { E2EInput.dispatch(e, via: .post) }

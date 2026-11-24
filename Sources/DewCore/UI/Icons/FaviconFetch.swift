@@ -75,6 +75,13 @@ public enum FaviconFetch {
     }
   }
 
+  /// Google's favicon service (`FaviconLoader.faviconURL(forSite:)`, `FaviconURL.forPage`): Dew's fallback for a page
+  /// whose own icon isn't known. A site it has no icon for, it answers with 404 and a globe of its own: no icon
+  /// (`FaviconLoader.fetch`), so the row shows the Dew mark.
+  public static func isGoogleFallback(_ url: URL) -> Bool {
+    url.host()?.lowercased() == "www.google.com" && url.path() == "/s2/favicons"
+  }
+
   /// A response without an image: worth another try for a request timeout, a rate limit or a server error.
   public static func retry(afterStatus status: Int) -> Retry {
     status == 408 || status == 429 || (500...599).contains(status) ? .brief : .never

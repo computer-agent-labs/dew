@@ -59,7 +59,10 @@ struct WorkspaceRowTitleView: View {
 
   /// The ⋯ shows while the title is hovered or its settings are open; the extensions move over for it
   /// (not an empty place kept for it).
-  private var settingsShown: Bool { titleHovered || editing != nil }
+  /// Never on Agents (Dew's own: its name, icon and profile aren't the person's to change, `editWorkspace` refuses them).
+  private var settingsShown: Bool { (titleHovered || editing != nil || tourPointsAtSettings) && !workspace.isAgents }
+  /// The tour's Workspaces card names the ⋯: it shows without the pointer, lit (`HintSystem.tourShowsWorkspaceMenu`).
+  private var tourPointsAtSettings: Bool { app.hints?.tourShowsWorkspaceMenu(inWindow: app.window?.windowNumber) == true }
 
   var body: some View {
     HStack(spacing: 0) {
@@ -150,7 +153,7 @@ struct WorkspaceRowTitleView: View {
     .layoutPriority(1)
     .accessibilityLabel(open ? "Hide workspaces" : "\(workspace.displayTitle), show workspaces")
     // The ⋯ shows only on hover: VoiceOver and the keyboard reach the settings from here too.
-    .accessibilityAction(named: "Workspace settings") { workspace.liveState.editingAttribute = .settings }
+    .accessibilityAction(named: "Workspace settings") { if !workspace.isAgents { workspace.liveState.editingAttribute = .settings } }
     .accessibilityHint(othersUnread ? "Another workspace has something new." : "")
     .accessibilityIdentifier("workspaceRow.toggle")
     .uiAnchor("workspaceRow.toggle")
@@ -195,6 +198,15 @@ struct WorkspaceRowTitleView: View {
     .buttonStyle(.tabIcon)
     .frame(width: Self.moreWidth)
     .padding(.vertical, Metrics.tabPadding)
+    // Lit in the accent while the tour's card names it.
+    .background {
+      if tourPointsAtSettings {
+        RoundedRectangle(cornerRadius: Metrics.tabActionCornerRadius, style: .continuous)
+          .fill(palette.accent.opacity(0.22))
+          .overlay(RoundedRectangle(cornerRadius: Metrics.tabActionCornerRadius, style: .continuous).strokeBorder(palette.accent, lineWidth: 1))
+          .padding(.vertical, 5)
+      }
+    }
     // It toggles the settings: a click on it that cancels a new workspace goes through.
     .background(NewWorkspaceClickCancel.SettingsToggleArea())
     // Pointer action: none — the hover look

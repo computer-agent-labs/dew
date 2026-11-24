@@ -6,6 +6,9 @@ extension AppState {
   /// shows its pop-up; a side page shows in the side pane (or toggles it, or takes the focus); the current main page takes
   /// the focus; any other page is gone to. SwiftUI-free, so the AppKit twin's row does the same.
   func clickTabRow(_ tab: BrowserTab, appletOpen: Bool) {
+    // Tips: a click that brings another page to the front is a pointer switch (whichever branch below does it).
+    let before = focusedTab?.id
+    defer { noteSidebarClick(before: before) }
     // Pointer action: page-command-click
     if NSApp.currentEvent?.modifierFlags.contains(.command) == true {
       actions.toggleSelection(tab)
@@ -21,6 +24,12 @@ extension AppState {
     if let popup = runtime.popupHandle(for: tab) {
       actions.goToTab(tab)
       effects.presentPopup(popup, for: tab)
+      return
+    }
+    // Agents: a thread's chat opens in the middle, one of its pages beside it.
+    // An archived thread's chat clicked comes back to Chats.
+    if workspace.isAgents, actions.openInHub(tab, click: true) {
+      refreshDisplayedTabs()
       return
     }
     // A page of another workspace than the window's goes to that workspace and page.

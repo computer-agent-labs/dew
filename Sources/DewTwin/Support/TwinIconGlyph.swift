@@ -4,7 +4,9 @@ import DewCore
 /// An `IconSpec` drawn as an image (DewCore/UI/Icons/IconGlyph.swift's `IconGlyph`, in Core Graphics), by the same rules:
 /// glyphs (SF Symbols, the catalog's own, emoji) in a `size` × `height` box and never clipped to it, a symbol at the
 /// font's size (or, `templateRendering`, scaled to fit the box), a loaded remote image filled into the box and clipped to
-/// `imageCornerRadius`; an image not loaded yet shows its fallback glyph.
+/// `imageCornerRadius`; an image not loaded yet shows its fallback glyph. The Dew mark's fallback (`DewMark.fallbackSymbol`:
+/// a page's icon in Lazy Search and the command bar) is the quiet placeholder while the image is still looked for, and the
+/// Dew mark once it's known to be missing (`CommandImageCache.foundNothing`; `DewMarkGlyph`, `FaviconPlaceholder`).
 ///
 /// Not built yet: the faint plate behind a see-through site icon, the shortcuts icon (`TwinStub`).
 @MainActor
@@ -55,12 +57,19 @@ enum TwinIconGlyph {
     case .custom(let name):
       return custom(name, style, appearance: appearance, scale: scale)
     case .favicon(let page, let fallback):
-      if let url = FaviconURL.forPage(page), let image = cache?.image(for: url, wantsAccent: style.wantsAccent, offline: offline) {
+      let url = FaviconURL.forPage(page)
+      if let url, let image = cache?.image(for: url, wantsAccent: style.wantsAccent, offline: offline) {
         return remote(image, style, scale: scale, plateOn: appearance)
+      }
+      if fallback == DewMark.fallbackSymbol, let url, let cache, !cache.foundNothing(for: url) {
+        return placeholder(style, appearance: appearance, scale: scale)
       }
       return text(fallback, style, appearance: appearance, scale: scale)
     case .image(let url, let fallback):
       if let image = cache?.image(for: url, wantsAccent: style.wantsAccent, offline: offline) { return remote(image, style, scale: scale) }
+      if fallback == DewMark.fallbackSymbol, let cache, !cache.foundNothing(for: url) {
+        return placeholder(style, appearance: appearance, scale: scale)
+      }
       return text(fallback, style, appearance: appearance, scale: scale)
     case .asset(let name):
       guard let image = NSImage(named: name) else { return nil }
@@ -70,8 +79,35 @@ enum TwinIconGlyph {
     }
   }
 
+  /// `DewMarkGlyph(size:height:)`: the mark of the pick as last applied (`DewImage.logoChoice`), square, fitted in the
+  /// `size` × `height` box and centred, in the surface's Light or Dark.
+  private static func dewMark(_ style: Style, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
+    let side = min(style.size, style.height)
+    guard side > 0, let image = TwinDewMark.image(points: side, icon: DewImage.logoChoice, appearance: appearance, scale: scale) else {
+      return nil
+    }
+    return Drawn(image: image, frame: CGRect(x: (style.size - side) / 2, y: (style.height - side) / 2, width: side, height: side),
+                 scale: scale)
+  }
+
+  /// `FaviconPlaceholder(size:)` in the box: `app.fill` stretched to `size` square at 10 %, centred.
+  private static func placeholder(_ style: Style, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
+    let side = style.size
+    let pixels = Int((side * scale).rounded())
+    guard pixels > 0, let symbol = TwinSymbols.image("app.fill", pointSize: side, color: .labelColor, appearance: appearance, scale: scale),
+          let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    context.setAlpha(0.1)
+    context.interpolationQuality = .high
+    context.draw(symbol.image, in: CGRect(x: 0, y: 0, width: pixels, height: pixels))
+    guard let image = context.makeImage() else { return nil }
+    return Drawn(image: image, frame: CGRect(x: 0, y: (style.height - side) / 2, width: side, height: side), scale: scale)
+  }
+
   private static func text(_ name: String, _ style: Style, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
     guard !name.isEmpty else { return nil }
+    if name == DewMark.fallbackSymbol { return dewMark(style, appearance: appearance, scale: scale) }
     let box = CGSize(width: style.size, height: style.height)
     switch IconTextKind.classify(name) {
     case .emoji(let emoji):

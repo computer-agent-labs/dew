@@ -32,10 +32,10 @@ final class ModalPresenter {
     case agentPermission(AgentQuestion)
     /// "Let Claude Code use Dew?" while AI agents are off (`AgentPermissions.askToTurnOn`): only the person answers it.
     case agentSwitch(AgentSwitchQuestion)
-    /// "Codex wants to give example.com a file" (`AgentPermissions.askToGiveFiles`): only the person answers it.
+    /// "Codex wants to send example.com a file" (`AgentPermissions.askToGiveFiles`): only the person answers it.
     case agentFiles(AgentFileQuestion)
-    /// Set Up with Dew's preview ("Your new setup", `SetupPreviewSheet`): Apply, Change… or Not now. Closed without
-    /// one, its card in the chat keeps Open preview.
+    /// Set Up with Dew's preview ("Your new setup", `SetupPreviewSheet`), opened from its card's Open: Apply, Edit in
+    /// chat or Not now. Closed without one, the card in the chat still waits.
     case setupPreview(any SetupPreviewModal)
 
     /// Dew's own questions about agents, which only the person answers.
@@ -59,7 +59,8 @@ final class ModalPresenter {
     var id: String {
       switch self {
       case .whatsNew: return "whatsNew"
-      case .setupPreview: return "setupPreview"
+      // Each proposal's own: closing or replacing one never takes another chat's.
+      case .setupPreview(let model): return model.sheetID
       case .agentPermission(let q): return "agent.\(q.id.uuidString)"
       case .agentSwitch(let q): return "agentSwitch.\(q.id.uuidString)"
       case .agentFiles(let q): return "agentFiles.\(q.id.uuidString)"
@@ -489,7 +490,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     }
     app.refreshDisplayedTabs(immediately: true)
     app.updateNotificationMuting()
-    // Into incognito: a voice question for Dew Agent being recorded is dropped.
+    // Into incognito: a voice question for Dew Agent being recorded is dropped. Ask Dew open: the new workspace's quick
+    // access is entered; none in the hub.
     AppExtras.appChat?.workspaceSwitched(in: app)
   }
 
@@ -645,6 +647,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     // Not for a private page: rules are saved, and its site stays private.
     if remember, tab.workspace?.isPrivate != true, let site = LinkRule.siteText(for: tab.url) {
       app.library.saveLinkRule(LinkRule(text: site, workspaceID: workspace.id))
+      app.actions.hints.signal(.linkRuleSaved)
     }
     tab.liveState.openingFromExternalLink = false
     if workspace !== tab.workspace, miniWindows.showsAlreadyOpenPage(tab) {

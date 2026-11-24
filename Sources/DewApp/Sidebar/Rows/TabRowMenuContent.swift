@@ -19,6 +19,23 @@ struct TabRowMenuContent: View {
     // static: the switch is read from the preferences too, which the menu observes, as a flip of Classic sidebar keeps
     // the row (`RowUpdate.keep`).
     let _ = app.preferences.lockedSectionEnabled
+    // A thread's chat in Agents: Archive or Unarchive, and Delete Chat….
+    if !isSelectMode, tab.dewPage == .agentThread, let thread = app.library.agentThread(tab: tab.id) {
+      if thread.archivedAt != nil {
+        Button {
+          app.actions.unarchiveAgentThreads([thread.id])
+        } label: { Label("Unarchive", systemImage: "tray.and.arrow.up") }
+      } else {
+        Button {
+          app.actions.archiveAgentThreads([thread.id])
+          app.refreshDisplayedTabs()
+        } label: { Label("Archive", systemImage: "archivebox") }
+      }
+      Button {
+        app.actions.confirmDeleteAgentThread(thread.id)
+      } label: { Label("Delete Chat", systemImage: "trash") }
+      Divider()
+    }
     Button { markDone() } label: { Label("Mark as done", systemImage: "checkmark") }
     Button { for t in selectionOrTab { app.effects.unload(t) } } label: { Label("Free (unload)", systemImage: "bolt.fill") }
       .disabled(!isSelectMode && !tab.liveState.hasBrowser)
@@ -97,8 +114,8 @@ struct TabRowMenuContent: View {
     }
     Menu {
       // Not across the private browsing boundary (`BrowserActions.canMove`).
-      // Quick takes pages too (pages without a home yet; 2026-11-16), not Shared with me.
-      ForEach(app.library.visibleWorkspaces.filter { $0 !== workspace && !$0.isSharedWithMe && app.actions.canMove(tab, to: $0) }) { target in
+      // Quick takes pages too (pages without a home yet; 2026-11-16), not Shared with me or the tour's Playground.
+      ForEach(app.library.visibleWorkspaces.filter { $0 !== workspace && !$0.isSharedWithMe && !$0.isPlayground && app.actions.canMove(tab, to: $0) }) { target in
         Button(target.titleWithIcon()) {
           for (i, t) in roots.enumerated() { app.actions.moveTab(t, to: target, stackUndo: i != 0) }
         }
@@ -107,7 +124,7 @@ struct TabRowMenuContent: View {
       Button("Create new workspace") {
         let roots = self.roots
         // Private pages go to a new private workspace.
-        if tab.isPrivatePage {
+        if tab.isPrivatePage || app.library.agentThreadSourceIsPrivate(tab) {
           let ws = app.actions.createPrivateWorkspace(goTo: false)
           for (i, t) in roots.enumerated() { app.actions.moveTab(t, to: ws, stackUndo: i != 0) }
           app.actions.goToWorkspace(ws)
@@ -118,6 +135,8 @@ struct TabRowMenuContent: View {
     } label: {
       Label("Move to…", systemImage: "arrow.left.arrow.right")
     }
+    // The tour's practice pages stay in the Playground.
+    .disabled(roots.contains(where: \.isPlaygroundPractice))
     Divider()
     Menu {
       if isSelectMode {
@@ -166,8 +185,7 @@ struct TabRowMenuContent: View {
   /// One Undo for the pages it closes, started by the first that closes, as the keyboard's Mark as done (a locked page
   /// in a selection is spared there, without "It's locked!"; one picked alone still asks).
   private func markDone() {
-    let before = app.undoChangeCount
-    for t in roots { app.actions.removeTab(t, stackUndo: app.undoChangeCount > before, showLockWarning: !isSelectMode) }
+    app.markDoneByPointer(roots, showLockWarning: !isSelectMode)
     if isSelectMode, let ws = workspace { app.actions.clearSelection(in: ws) }
   }
 }

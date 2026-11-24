@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-/// Readers for a Chromium-family profile directory (Chrome, Brave, Arc, Edge, Opera, Vivaldi, Sidekick). Pure and
+/// Readers for a Chromium-family profile directory (Chrome, Brave, Arc, Edge, Opera, Vivaldi, Ardia, Sidekick). Pure and
 /// synchronous: run them off the main actor.
 public enum ChromiumImportReader {
   /// Chromium timestamps: microseconds since 1601-01-01 UTC.

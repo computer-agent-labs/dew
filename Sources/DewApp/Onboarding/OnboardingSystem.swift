@@ -76,14 +76,29 @@ final class OnboardingSystem {
   /// The "Set Up with Dew" tick: on by default when it shows (`offersSetup`). Set Up with Dew starts
   /// once the card gives way, after the SigmaOS offer, and the walkthrough waits for it.
   var setUpWithDew = true
-  /// Pages an import must bring for the welcome card to offer Set Up with Dew.
-  static let setupMinimumPages = 15
+  /// Pages an import must bring for the welcome card to offer Set Up with Dew: any (it was 15, which hid it
+  /// after an 8-page Arc import).
+  static let setupMinimumPages = 1
 
-  /// The welcome card offers Set Up with Dew: an import landed with enough pages, and Ask Dew is on.
+  /// The welcome card offers Set Up with Dew: an import from any browser brought pages, or bookmarks a setup reads
+  /// and no tabs. With AI off too (2026-11-19): the walkthrough's card asks for AI to be
+  /// turned on when it comes to it.
   var offersSetup: Bool {
-    guard let summary = importSummary, summary.tabs >= Self.setupMinimumPages, let app, app.backend?.ai.isOn(.chat) == true else { return false }
-    return AppExtras.onboarding?.setUpWithDew(app) != nil
+    guard let summary = importSummary, let app, AppExtras.onboarding?.setUpWithDew(app) != nil else { return false }
+    return summary.tabs >= Self.setupMinimumPages || (summary.bookmarks > 0 && setupCounts.bookmarks > 0)
   }
+
+  /// What Set Up with Dew would sort, as the library is now (the tick's "your 214 pages and 1,300 bookmarks"): read
+  /// again only when Shelves or the import changed, as the card draws often.
+  var setupCounts: SetupCounts {
+    guard let library = app?.library else { return SetupCounts(pages: 0, bookmarks: 0) }
+    let key = "\(library.shelvesVersion)|\(importSummary?.tabs ?? -1)|\(library.workspaces.count)"
+    if let cached = cachedSetupCounts, cached.key == key { return cached.counts }
+    let counts = SetupCounts(library: library)
+    cachedSetupCounts = (key, counts)
+    return counts
+  }
+  @ObservationIgnored private var cachedSetupCounts: (key: String, counts: SetupCounts)?
   /// Dew is already in the Dock: the tick is left out (read when the welcome card shows).
   private(set) var isInDock = false
   /// Dew can be kept there: it's in an Applications folder (not run from its disk image or Downloads). Read with
@@ -214,19 +229,31 @@ final class OnboardingSystem {
     }
   }
 
+  var hasPendingWalkthrough: Bool { FileManager.default.fileExists(atPath: walkthroughMarker.path) }
+
   private func finish() {
     store.markCompleted()
     // The short setup has no Browse in peace: the pick (on by default) installs now.
     installDewAdBlocker()
+    let setsUp = offersSetup && setUpWithDew
+    let broughtSpaces = importSummary.map { $0.browser.importsSpaces && $0.workspaces > 0 } ?? false
     onFinished()
-    if startsWalkthroughOnCompletion { env.context.startWalkthrough() }
+    let cohort: TourCohort = broughtSpaces ? .imported : .fresh
+    // The walkthrough first, and Set Up with Dew near its end, asked on its own card (`TourStep.dewAgentSetup`).
+    let tours = app?.hints?.setupFinished(cohort: cohort, tour: startsWalkthroughOnCompletion, dewAgentSetup: setsUp) ?? false
+    // No walkthrough (Tips off, a returning account): the tick starts it now, as the command does.
+    guard setsUp, !tours, let app, let setUpWithDew = AppExtras.onboarding?.setUpWithDew(app) else { return }
+    setUpWithDew(app, false)
   }
 
   /// Launched with the walkthrough still waiting for a setup from the last run (it quit first): the walkthrough now.
   func resumeWalkthroughIfWaiting() {
     guard !needsOnboarding, FileManager.default.fileExists(atPath: walkthroughMarker.path) else { return }
-    try? FileManager.default.removeItem(at: walkthroughMarker)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.env.context.startWalkthrough() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+      guard let self else { return }
+      try? FileManager.default.removeItem(at: self.walkthroughMarker)
+      self.app?.hints?.setupFinished(cohort: .fresh, tour: true)
+    }
   }
 
   /// The route was taken (`follow(_:)`): a later check-in doesn't change it under the user.
@@ -266,7 +293,7 @@ final class OnboardingSystem {
     // Before a relaunch: the path as it was (the library now holds the apps setup added, which mustn't take Pick your
     // apps away), else what it brought.
     if importLanded { model.showsApps = keptShowsApps ?? (libraryAppletCount == 0); return }
-    model.showsApps = !(importFlow?.browser?.importsSpaces ?? false)
+    model.showsApps = !(importFlow?.browser?.importsSidebar ?? false)
   }
 
   private var libraryAppletCount: Int { app.map { $0.library.applets(for: $0.library.currentWorkspace).count } ?? 0 }
@@ -608,6 +635,17 @@ final class OnboardingSystem {
   /// extension), not Dew's own in its place.
   @ObservationIgnored private var adBlockerBeforeOff: String?
 
+  /// Browse in peace starts with the ad blocker off, once a setup, so the person has time to turn it on and see the ad
+  /// go away: the ad stays on the page until they turn the
+  /// blocker on and it pops. Left off, it stays off: that's their choice on the page. Not again once the ad has popped.
+  @ObservationIgnored private var adBlockerStartedOff = false
+
+  func adBlockerStartsOff() {
+    guard !adBlockerStartedOff, !PreviewAdPage.popped else { return }
+    adBlockerStartedOff = true
+    if adBlockerOn { setAdBlocker(on: false) }
+  }
+
   /// Browse in peace's switch: off, or back to what blocked ads before (Dew's own the first time). Dew's own installs
   /// once the person leaves the page with it on (`installDewAdBlocker`), not while they're deciding.
   func setAdBlocker(on: Bool) {
@@ -700,15 +738,17 @@ final class OnboardingSystem {
   /// When the account started (its first sign-in), if the backend says.
   var memberSince: Date? { accountForSnapshots.map(\.memberSince) ?? env.backend?.account.profile?.createdAt }
 
-  /// The card's mascot (`MemberMascot`): the account's own, from its user id; the raccoon without one.
-  var memberMascot: String {
-    MemberMascot.key(for: accountForSnapshots.map(\.userID) ?? env.backend?.account.profile?.userID)
+  /// The card's look (`MemberMascot.look(for:)`): the account's own mascot, landscape and window, from its user id;
+  /// Nibbles on a starry night in the arch without one.
+  var memberLook: MemberLook {
+    MemberMascot.look(for: accountForSnapshots.map(\.userID) ?? env.backend?.account.profile?.userID)
   }
 
   private func keepInDockIfAsked() {
     guard keepInDock, offersKeepInDock, allowsDockChange else { return }
     if dock.add(Bundle.main.bundleURL, bundleID: Bundle.main.bundleIdentifier) { isInDock = true }
   }
+
 }
 
 // MARK: The Dock

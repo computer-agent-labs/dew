@@ -80,10 +80,11 @@ public struct LiveSyncApplier {
 
     var library: BrowserLibrary { applier.library }
 
-    /// A workspace this Mac keeps unsynced (incognito here, or turned incognito on another Mac): nothing applies to it.
+    /// A workspace this Mac keeps unsynced (incognito here, or turned incognito on another Mac, Agents, or the tour's
+    /// Playground): nothing applies to it, its pages and folders included.
     func isKept(_ ws: Workspace?) -> Bool {
       guard let ws else { return false }
-      return ws.isPrivate || detached.contains(ws.id.uuidString)
+      return ws.isPrivate || ws.isAgents || ws.isPlayground || detached.contains(ws.id.uuidString)
     }
 
     func upserts(_ collection: String) -> [(key: LiveRecordKey, fields: LiveFields)] {
@@ -141,7 +142,7 @@ public struct LiveSyncApplier {
         guard let id = UUID(uuidString: key.id), let ws = library.workspace(withID: id), !isKept(ws) else { continue }
         // Quick is never deleted: this Mac's record goes back, so a Mac where it was deleted gets it again.
         if ws.isQuick { fail(key); summary.republish.insert(id); continue }
-        if !ws.isSpecial { gone.append(ws) }
+        if !ws.isBuiltIn { gone.append(ws) }
       }
       if !gone.isEmpty {
         applier.willRemoveWorkspaces(gone)
@@ -150,12 +151,18 @@ public struct LiveSyncApplier {
           library.removeFromWorkspaces(ws)
           library.removeFromArchivedWorkspaces(ws)
           if library.currentWorkspace === ws { library.currentWorkspace = library.regularVisibleWorkspaces.first }
+          library.onWorkspaceLeft?(ws.id)
           summary.deleted += 1
         }
       }
       var reorder = false
       for (key, f) in upserts(LiveSyncRecords.workspace) {
-        guard let id = UUID(uuidString: key.id), id != Workspace.sharedWithMeWorkspaceId else { fail(key); continue }
+        // Agents is this Mac's in Part 1, and "Shared with me" and the tour's Playground are each
+        // Mac's: a record under one of their ids (a later build's, or another build's mistake) makes and changes nothing.
+        guard let id = UUID(uuidString: key.id), id != Workspace.sharedWithMeWorkspaceId, id != Workspace.agentsWorkspaceId,
+              id != Workspace.playgroundWorkspaceID else {
+          fail(key); continue
+        }
         // Quick's name, icon, profile, place and being open are Dew's: it's made here as it always is, and a record saying
         // otherwise (an incognito one too) gets this Mac's back. Its order (its place is `specialRank`'s) and pinned
         // extensions are taken as they come, so two Macs agree and don't send it back and forth.
@@ -214,6 +221,8 @@ public struct LiveSyncApplier {
           if !library.archivedWorkspaces.contains(workspace) {
             library.addToArchivedWorkspaces(workspace)
             if library.currentWorkspace === workspace { library.currentWorkspace = library.regularVisibleWorkspaces.first }
+            // Archived on another Mac: its panel's last chat goes, as here.
+            library.onWorkspaceLeft?(workspace.id)
           }
         } else {
           library.removeFromArchivedWorkspaces(workspace)
@@ -242,6 +251,8 @@ public struct LiveSyncApplier {
       for (key, f) in upserts(LiveSyncRecords.folder) {
         guard let id = UUID(uuidString: key.id) else { fail(key); continue }
         let existing = allWorkspaces.lazy.compactMap { $0.folder(withID: id) }.first
+        // A folder of a workspace kept here (Agents' too) stays where it is, whatever workspace the record names.
+        if isKept(existing?.workspace) { fail(key); continue }
         guard let ws = (f["workspace"]?.uuid).flatMap(library.workspace(withID:)) ?? existing?.workspace, !isKept(ws) else { fail(key); continue }
         let folder = existing ?? PageFolder(id: id)
         if let from = folder.workspace, from !== ws { from.removeFolder(folder) }
@@ -274,6 +285,8 @@ public struct LiveSyncApplier {
       for (key, f) in upserts(LiveSyncRecords.divider) {
         guard let id = UUID(uuidString: key.id) else { fail(key); continue }
         let existing = divider(id)
+        // A divider of a folder kept here (Agents' too) stays where it is, whatever folder the record names.
+        if isKept(existing?.folder?.workspace) { fail(key); continue }
         let target = (f["folder"]?.uuid).flatMap { fid in allWorkspaces.lazy.compactMap { $0.folder(withID: fid) }.first } ?? existing?.folder
         guard let folder = target, folder.workspace != nil, !isKept(folder.workspace) else { fail(key); continue }
         let d = existing ?? PageDivider(id: id)

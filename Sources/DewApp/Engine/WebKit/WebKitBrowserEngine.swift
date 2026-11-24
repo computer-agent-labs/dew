@@ -1,0 +1,234 @@
+import AppKit
+import CryptoKit
+import DewCore
+import WebKit
+
+/// Dew's WebKit engine: system `WKWebView` pages for WebKit routing
+/// (FairPlay). Made by `RoutingEngine` on the first WebKit page, never at launch. Each profile has its own store:
+/// `WKWebsiteDataStore(forIdentifier:)` with an id fixed per account and profile (shared, a workspace's isolated one),
+/// a private page's context `.nonPersistent()`, shared with the pages it opens and emptied when its last page closes.
+/// Extensions, content settings and DevTools are Chromium's only: a WebKit page has none (`PageCapabilities.none`).
+@MainActor
+final class WebKitBrowserEngine: BrowserEngine {
+  weak var delegate: (any BrowserEngineDelegate)?
+  let extensions: any ExtensionsController = WebKitNoExtensions()
+  var versionDescription: String { "WebKit (system, Safari \(SafariShapedUserAgent.installedSafariVersion() ?? "?"))" }
+
+  /// The open account's folder name: its stores are its own (`openProfiles(ofAccount:)`).
+  private var account: String?
+  /// Dew's website data folder: WebKit keeps its stores in the app's own library, so a test run's or a dev copy's data
+  /// folder keys its stores apart from the person's.
+  private let dataRoot: String
+  private var colorScheme: BrowserColorScheme = .system
+  private var pages: [WeakPage] = []
+  private var privateStores: [String: WKWebsiteDataStore] = [:]
+  /// The persistent profiles' stores of the open account, made once each: pages and the cookie port share one.
+  private var stores: [UUID: WKWebsiteDataStore] = [:]
+  private var nextID = 0
+  /// `applicationNameForUserAgent` of every page; nil: the stock user agent. Set when a page is made, so its
+  /// redirects and popups keep it. Its WebKit token is WebKit's frozen one until the first page's own user agent was
+  /// read (`observeWebKitToken`): a WebKit that sends another token gets it on its later pages.
+  private(set) lazy var applicationName: String? = SafariShapedUserAgent.applicationName(safariVersion: safariVersion)
+  private lazy var safariVersion = SafariShapedUserAgent.installedSafariVersion()
+  private var tokenObserved = false
+
+  /// Reads the stock WebKit token from a page's own user agent, once per run.
+  func observeWebKitToken(_ webView: WKWebView) {
+    guard !tokenObserved else { return }
+    tokenObserved = true
+    webView.evaluateJavaScript("navigator.userAgent") { [weak self] result, _ in
+      MainActor.assumeIsolated {
+        guard let self, let ua = result as? String, let token = SafariShapedUserAgent.webKitToken(inUserAgent: ua),
+              token != SafariShapedUserAgent.frozenWebKitToken else { return }
+        self.applicationName = SafariShapedUserAgent.applicationName(safariVersion: self.safariVersion, webKitToken: token)
+      }
+    }
+  }
+
+  private struct WeakPage { weak var page: WebKitBrowserHandle? }
+
+  init(account: String?, dataRoot: URL) {
+    self.account = account
+    self.dataRoot = dataRoot.standardizedFileURL.path
+  }
+
+  var livePages: [WebKitBrowserHandle] {
+    pages = pages.filter { $0.page != nil }
+    return pages.compactMap(\.page)
+  }
+
+  // MARK: Stores
+
+  /// The store's fixed id for a persistent profile of the open account.
+  func storeIdentifier(for profile: ProfileKind) -> UUID? { Self.storeIdentifier(dataRoot: dataRoot, account: account, profile: profile) }
+
+  static func storeIdentifier(dataRoot: String, account: String?, profile: ProfileKind) -> UUID? {
+    let key: String
+    switch profile {
+    case .shared: key = "shared"
+    case .isolated(let id): key = "isolated:" + id
+    case .incognito: return nil
+    }
+    var bytes = Array(SHA256.hash(data: Data("dew-webkit-store|\(dataRoot)|\(account ?? "")|\(key)".utf8)).prefix(16))
+    bytes[6] = (bytes[6] & 0x0F) | 0x50  // a name-based UUID (version 5's bits)
+    bytes[8] = (bytes[8] & 0x3F) | 0x80
+    return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10],
+                       bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+  }
+
+  func store(for profile: ProfileKind) -> WKWebsiteDataStore {
+    if case .incognito(let id, _) = profile {
+      if let store = privateStores[id] { return store }
+      let store = WKWebsiteDataStore.nonPersistent()
+      privateStores[id] = store
+      return store
+    }
+    let id = storeIdentifier(for: profile)!
+    if let store = stores[id] { return store }
+    let store = WKWebsiteDataStore(forIdentifier: id)
+    stores[id] = store
+    return store
+  }
+
+  /// A store that exists now, never one made for asking: an incognito context without pages has none.
+  private func existingStore(for profile: ProfileKind) -> WKWebsiteDataStore? {
+    if case .incognito(let id, _) = profile { return privateStores[id] }
+    return store(for: profile)
+  }
+
+  // MARK: Pages
+
+  func createBrowser(_ config: BrowserConfig) -> any BrowserHandle {
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = store(for: config.profile)
+    return makePage(configuration: configuration, config: config)
+  }
+
+  /// A page with `configuration` (a popup's is WebKit's own, which keeps `window.opener`).
+  func makePage(configuration: WKWebViewConfiguration, config: BrowserConfig, opener: WebKitBrowserHandle? = nil) -> WebKitBrowserHandle {
+    nextID += 1
+    // A popup's configuration is its opener's copy, with the opener's content controller: the page's own scripts and
+    // message handlers go on a controller of its own (adding a handler name twice throws).
+    if opener != nil { configuration.userContentController = WKUserContentController() }
+    configuration.applicationNameForUserAgent = applicationName
+    configuration.mediaTypesRequiringUserActionForPlayback = []
+    configuration.preferences.isElementFullscreenEnabled = true
+    configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+    configuration.allowsAirPlayForMediaPlayback = true
+    let page = WebKitBrowserHandle(id: BrowserID(Self.idBase + nextID), profile: config.profile, configuration: configuration,
+                                   backgroundColor: config.backgroundColor, engine: self)
+    page.applyColorScheme(colorScheme)
+    if let url = config.initialURL { page.load(url) }
+    pages.append(WeakPage(page: page))
+    return page
+  }
+
+  /// WebKit pages' ids sit far above Chromium's (`BrowserID`), so the two never meet in Dew's tables.
+  static let idBase = 1_000_000_000
+
+  /// A page closed: a private context with no page left is emptied and let go (nothing of it stays in memory).
+  func pageClosed(_ page: WebKitBrowserHandle) {
+    pages.removeAll { $0.page == nil || $0.page === page }
+    guard case .incognito(let id, _) = page.profile,
+          !livePages.contains(where: { if case .incognito(let other, _) = $0.profile { return other == id } else { return false } }),
+          let store = privateStores.removeValue(forKey: id) else { return }
+    store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
+  }
+
+  func setUserScripts(_ scripts: [UserScript]) {
+    // Dew's page scripts are written for Chromium's main world (`window.dew`); a WebKit page runs only its own
+    // (`WebKitPageScripts`).
+  }
+
+  // MARK: Data
+
+  func clearBrowsingData(profile: ProfileKind, since: Date?) async {
+    guard let store = existingStore(for: profile) else { return }
+    await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: since ?? .distantPast)
+  }
+
+  func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int {
+    let store = store(for: profile).httpCookieStore
+    for cookie in cookies { await store.setCookie(cookie) }
+    return cookies.count
+  }
+
+  func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int {
+    await setCookies(cookies.compactMap(\.httpCookie), profile: profile)
+  }
+
+  func allCookies(profile: ProfileKind) async -> [CookieRecord] {
+    guard let store = existingStore(for: profile) else { return [] }
+    return await store.httpCookieStore.allCookies().map(CookieRecord.init(httpCookie:))
+  }
+
+  func deleteWebsiteData(sites: [String], profile: ProfileKind) async {
+    guard let store = existingStore(for: profile), !sites.isEmpty else { return }
+    let wanted = Set(sites.map { $0.lowercased() })
+    let types = WKWebsiteDataStore.allWebsiteDataTypes()
+    let records = await store.dataRecords(ofTypes: types).filter { record in
+      let name = record.displayName.lowercased()
+      return wanted.contains(name) || wanted.contains(SiteMatching.site(of: name))
+    }
+    guard !records.isEmpty else { return }
+    await store.removeData(ofTypes: types, for: records)
+  }
+
+  func deleteProfileData(_ profile: ProfileKind) async {
+    for page in livePages where page.profile.isSameJar(as: profile) { page.close(force: true) }
+    if case .incognito(let id, _) = profile {
+      privateStores[id]?.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
+      privateStores[id] = nil
+      return
+    }
+    guard let id = storeIdentifier(for: profile) else { return }
+    stores[id] = nil
+    do { try await WKWebsiteDataStore.remove(forIdentifier: id) } catch {
+      // Still in use (a page closing): its data goes at least.
+      await WKWebsiteDataStore(forIdentifier: id).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+    }
+  }
+
+  // Content settings are Chromium's (a WebKit page's permission requests are denied).
+  func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {}
+  func clearContentSetting(_ kind: ContentSettingKind, origin: URL, ifCurrently value: ContentSettingValue, profile: ProfileKind) {}
+  func reconcileContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {}
+  func contentSetting(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> ContentSettingValue { .default }
+  func contentSettingIsAllowedOnce(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> Bool { false }
+
+  func setColorScheme(_ scheme: BrowserColorScheme) {
+    colorScheme = scheme
+    for page in livePages { page.applyColorScheme(scheme) }
+  }
+
+  func closeAccountProfiles() async {
+    for page in livePages { page.close(force: true) }
+    privateStores.removeAll()
+    stores.removeAll()
+  }
+
+  func openProfiles(ofAccount account: String) { self.account = account }
+
+  func shutdown() async {
+    for page in livePages { page.close(force: true) }
+  }
+}
+
+/// A WebKit page has no extensions (they're Chromium's).
+@MainActor
+final class WebKitNoExtensions: ExtensionsController {
+  struct Unsupported: Error, CustomStringConvertible { var description: String { "WebKit pages have no extensions" } }
+  var installed: [ExtensionInfo] { [] }
+  var onChange: (@MainActor () -> Void)?
+  var onInstallRequest: (@MainActor (any ExtensionInstallRequest) -> Void)?
+  var webStoreURL: URL { URL(string: "https://chromewebstore.google.com/")! }
+  func refresh() async {}
+  func setEnabled(_ id: String, enabled: Bool) async throws { throw Unsupported() }
+  func acceptNewPermissions(_ id: String) async throws { throw Unsupported() }
+  func uninstall(_ id: String) async throws { throw Unsupported() }
+  func loadUnpacked(at url: URL) async throws -> String { throw Unsupported() }
+  func actionState(_ id: String, for tab: any BrowserHandle) -> ExtensionActionState? { nil }
+  func openAction(_ id: String, for tab: any BrowserHandle, presentation: ExtensionPopupPresentation) async throws -> (any BrowserHandle)? {
+    throw Unsupported()
+  }
+}

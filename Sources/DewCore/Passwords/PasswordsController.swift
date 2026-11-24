@@ -77,7 +77,7 @@ public final class PasswordsController {
 
   @ObservationIgnored public let store: any PasswordStore
   @ObservationIgnored private var offsets: [String: CGPoint] = [:]
-  @ObservationIgnored private var recentUsernames: [UUID: (site: String, username: String, date: Date)] = [:]
+  @ObservationIgnored private var recentUsernames: [UUID: (host: String, username: String, date: Date)] = [:]
   @ObservationIgnored private var hideTasks: [UUID: Task<Void, Never>] = [:]
   @ObservationIgnored private var cachedCredentials: [SavedCredential]?
   /// When the store last refused to list logins (`allCredentials`).
@@ -150,14 +150,14 @@ public final class PasswordsController {
     switch message {
     case let .fields(token, _):
       tabsWithLoginFields.insert(tabID)
-      if let pageHost = SiteMatching.host(of: mainFrameURL(tabID)), SiteMatching.sameSite(pageHost, frameHost),
+      if let pageHost = SiteMatching.host(of: mainFrameURL(tabID)), SiteMatching.samePasswordSite(pageHost, frameHost),
          !(reportedForms[tabID]?.isMainFrame == true && !isMainFrame) {
         reportedForms[tabID] = (token, frameOrigin, isMainFrame)
       }
 
     case let .focus(token, field, rect, dpr, empty, typed):
       guard empty else { hide(tabID: tabID, token: token); return true }
-      guard let pageHost = SiteMatching.host(of: mainFrameURL(tabID)), SiteMatching.sameSite(pageHost, frameHost) else { return true }
+      guard let pageHost = SiteMatching.host(of: mainFrameURL(tabID)), SiteMatching.samePasswordSite(pageHost, frameHost) else { return true }
       cancelHide(tabID)
       let credentials = credentials(forPageHost: frameHost, typedUsername: typed)
       guard !credentials.isEmpty || !importedPasswords else {
@@ -215,13 +215,13 @@ public final class PasswordsController {
       }
 
     case let .username(_, username):
-      recentUsernames[tabID] = (SiteMatching.site(of: frameHost), username, now())
+      recentUsernames[tabID] = (frameHost, username, now())
 
     case let .submit(_, rawUsername, password):
       // Signed out, a save would only fail ("Sign in to save passwords"): no prompt.
       guard store.canSave else { return true }
       var username = rawUsername
-      if username.isEmpty, let recent = recentUsernames[tabID], recent.site == SiteMatching.site(of: frameHost),
+      if username.isEmpty, let recent = recentUsernames[tabID], SiteMatching.samePasswordSite(recent.host, frameHost),
          now().timeIntervalSince(recent.date) < 600 {
         username = recent.username
       }
@@ -300,7 +300,8 @@ public final class PasswordsController {
     guard let target = fillTarget(tabID) else { throw FillError.noLoginField }
     guard let pageURL = mainFrameURL(tabID), let pageOrigin = Self.originString(pageURL), let pageHost = SiteMatching.host(of: pageURL),
           let frameHost = SiteMatching.host(of: URL(string: target.frameOrigin)),
-          SiteMatching.sameSite(pageHost, frameHost), SiteMatching.sameSite(credential.host, frameHost) else { throw FillError.notSameSite }
+          SiteMatching.samePasswordSite(pageHost, frameHost),
+          SiteMatching.samePasswordSite(credential.host, frameHost) else { throw FillError.notSameSite }
     guard let password = try? store.password(host: credential.host, username: credential.username) else { throw FillError.missingPassword }
     runScript(tabID, PasswordsPageScript.dispatchScript(.fill(origin: target.frameOrigin, pageOrigin: pageOrigin, token: target.token,
                                                               username: credential.username, password: password)))
@@ -310,7 +311,7 @@ public final class PasswordsController {
   public func canFill(tabID: UUID, credential: SavedCredential) -> Bool {
     guard let target = fillTarget(tabID), let pageHost = SiteMatching.host(of: mainFrameURL(tabID)),
           let frameHost = SiteMatching.host(of: URL(string: target.frameOrigin)) else { return false }
-    return SiteMatching.sameSite(pageHost, frameHost) && SiteMatching.sameSite(credential.host, frameHost)
+    return SiteMatching.samePasswordSite(pageHost, frameHost) && SiteMatching.samePasswordSite(credential.host, frameHost)
   }
 
   // MARK: Save prompt

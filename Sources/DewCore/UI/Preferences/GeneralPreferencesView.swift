@@ -51,10 +51,13 @@ struct GeneralPreferencesView: View {
                        isOn: Binding(get: { !settings.settings.blockAccidentalQuitProtection },
                                      set: { settings.settings.blockAccidentalQuitProtection = !$0 }))
           .uiAnchor("settings.quit-protection")
+        // The one Tips switch (`enableNudges`, as `dew settings tips`): off, no tour offer, no hints and no shortcut
+        // nudges. The row keeps its id from when it was bound to `reduceHints` ("Fewer hints"), which it no longer
+        // writes: that setting (slower tooltips, fewer hints) stays whatever it was.
         SettingsToggle("Tips and shortcut hints", subtitle: "Small notes that point out features and their keys.", id: "Fewer hints",
-                       isOn: Binding(get: { _ = revision; return !ctx.boolPreference(.reduceHints) },
-                                     set: { ctx.setBoolPreference(.reduceHints, !$0); revision += 1 }))
-          .uiAnchor("settings.reduce-hints")
+                       isOn: Binding(get: { _ = revision; return ctx.boolPreference(.enableNudges) },
+                                     set: { ctx.setBoolPreference(.enableNudges, $0); revision += 1 }))
+          .uiAnchor("settings.tips")
         SettingsToggle("Page previews", subtitle: "Rest the pointer on a page in the sidebar to see it.", isOn: pref(.pagePreviews))
           .uiAnchor("settings.page-previews")
         SettingsToggle("Suggestions", subtitle: "Dew suggests a change when you repeat something.", isOn: pref(.suggestions))

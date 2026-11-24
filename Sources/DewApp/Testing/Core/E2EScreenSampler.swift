@@ -112,6 +112,9 @@ final class E2EScreenSampler: @unchecked Sendable {
   /// The samples so far, oldest first, while it goes on sampling.
   var snapshot: [Sample] { lock.withLock { samples } }
 
+  /// How many captures are in so far.
+  var count: Int { lock.withLock { samples.count } }
+
   /// The samples so far, oldest first; the thread is done once this returns.
   func stop() -> [Sample] {
     if let helper {
@@ -218,5 +221,18 @@ final class E2EScreenSampler: @unchecked Sendable {
     for i in stride(from: 0, to: buffer.count, by: 4) { r += Double(buffer[i]); g += Double(buffer[i + 1]); b += Double(buffer[i + 2]) }
     let n = Double(side * side)
     return Sample(time: time, r: r / n, g: g / n, b: b / n)
+  }
+}
+
+extension E2EContext {
+  /// Waits for `sampler`'s first capture (up to 2 s), then `settle` more, before the action it watches: a test
+  /// that compares with a frame from before the action needs one in by then. A host's first capture of a session can
+  /// take 0.3–0.5 s (measured), longer than a fixed pause would allow for. No sampler (it couldn't
+  /// start): only the pause.
+  func firstCapture(_ sampler: E2EScreenSampler?, settle: TimeInterval = 0.05) async throws {
+    if let sampler {
+      try require(await poll(timeout: 2) { sampler.count > 0 }, "the screen sampler's first capture", "none in 2 s")
+    }
+    await sleep(settle)
   }
 }

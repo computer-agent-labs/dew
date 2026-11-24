@@ -851,7 +851,7 @@ extension DewCommands {
   func fillingEngineFrames(_ snapshot: DewSnapshot, _ pageID: UUID, _ browser: any BrowserHandle) async -> DewSnapshot {
     guard !Self.engineFramesOff, snapshot.items.contains(where: { $0.kind == .frame && $0.seenInto == false }),
           let scheme = URL(string: snapshot.url)?.scheme?.lowercased(), scheme == "https" || scheme == "http",
-          (try? app.runtime.engine.canReadPageContent) == true else { return snapshot }
+          (try? app.runtime.engine.canReadPageContent) == true, browser.capabilities.canReadPageContent else { return snapshot }
     if let quiet = engineFramesQuietUntil[pageID], quiet.until > Date(), quiet.document == snapshot.document {
       return snapshot.sayingEngineDidntAnswer()
     }

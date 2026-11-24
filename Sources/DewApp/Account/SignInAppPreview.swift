@@ -4,7 +4,13 @@ import SwiftUI
 
 /// The app on the sign-in card: the example profile's window (`SetupPreviewSpec.example`).
 struct SignInAppPreview: View {
-  var body: some View { SetupAppPreview(spec: .example) }
+  var body: some View {
+    // The sidebar a new account gets: the workspace row and the Locked section with Classic sidebar off (the default
+    // for new accounts), the column with it on.
+    var spec = SetupPreviewSpec.example
+    spec.workspaceRow = LockedSection.isEnabled
+    return SetupAppPreview(spec: spec)
+  }
 }
 
 /// The app on the sign-in and setup card: a window rebuilt from the app's own parts at their real sizes (`Metrics`,
@@ -108,16 +114,12 @@ struct PreviewFavicon: View {
     case .asset(let name):
       Image("signin-fav-\(name)").resizable().interpolation(.high)
     case .dew:
-      if let mark = DewImage.nsImage(named: DewImage.markName(DewImage.logoChoice, points: size)) {
-        Image(nsImage: mark).resizable().interpolation(.high).aspectRatio(1, contentMode: .fit).frame(width: size, height: size)
-      }
+      DewMarkImage(size: size)
     case let .site(page, favicon):
-      if let image = loader.rowImage(engineImage: nil, faviconURL: favicon, pageURL: page, isPrivate: false) {
-        Image(nsImage: image).resizable().interpolation(.high)
-      } else {
-        if let mark = DewImage.nsImage(named: DewImage.markName(DewImage.logoChoice, points: size)) {
-          Image(nsImage: mark).resizable().interpolation(.high).aspectRatio(1, contentMode: .fit).frame(width: size, height: size)
-        }
+      switch loader.rowIcon(engineImage: nil, faviconURL: favicon, pageURL: page, isPrivate: false) {
+      case .image(let image): Image(nsImage: image).resizable().interpolation(.high)
+      case .loading: FaviconPlaceholder(size: size)
+      case .none: DewMarkImage(size: size)
       }
     }
   }
@@ -217,6 +219,12 @@ struct PreviewWindow: View {
   let spec: SetupPreviewSpec
   /// The sidebar's page column: the window's default sidebar less the workspace column and its margins.
   private static let columnWidth: CGFloat = 247
+  /// The workspace row (`SetupPreviewSpec.workspaceRow`): no column, so the sidebar's parts start 52 pt further left and
+  /// are as much wider, and 2 pt lower (`TabColumnView`: the applets no longer centre on the first tile).
+  private var row: Bool { spec.workspaceRow }
+  private var dx: CGFloat { row ? -SetupPreviewSpec.workspaceColumnRoom : 0 }
+  private var dy: CGFloat { row ? 2 : 0 }
+  private var columnWidth: CGFloat { Self.columnWidth - dx }
   @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
@@ -224,17 +232,30 @@ struct PreviewWindow: View {
     let size = SetupPreviewSpec.windowSize
     ZStack(alignment: .topLeading) {
       titleBar(t)
-      workspaces(t)
+      if row { sidebarFoot(t) } else { workspaces(t) }
       applets(t)
       // The workspace's title, then its pages.
-      HStack(spacing: 6) {
-        Text(verbatim: spec.title).font(.system(size: 15, weight: .medium)).foregroundStyle(t.text).lineLimit(1)
-        if let icon = spec.titleIcon { PreviewWorkspaceIcon(icon: icon, size: 15) }
+      Group {
+        if row {
+          // The row's title (`WorkspaceRowTitleView`): the workspace's icon in a page's favicon column, then its name.
+          HStack(spacing: 8) {
+            if let icon = spec.titleIcon { PreviewWorkspaceIcon(icon: icon, size: 18).frame(width: Metrics.leftIconWidth) }
+            Text(verbatim: spec.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(t.text).lineLimit(1)
+          }
+          .padding(.leading, Metrics.tabPadding)
+          .frame(width: columnWidth, height: Metrics.tabPillHeight, alignment: .leading)
+          .offset(x: 60 + dx, y: 153 + dy)
+        } else {
+          HStack(spacing: 6) {
+            Text(verbatim: spec.title).font(.system(size: 15, weight: .medium)).foregroundStyle(t.text).lineLimit(1)
+            if let icon = spec.titleIcon { PreviewWorkspaceIcon(icon: icon, size: 15) }
+          }
+          .frame(width: Self.columnWidth - 18, height: Metrics.workspaceTitleHeight, alignment: .leading)
+          .offset(x: 69, y: 153.5)
+        }
       }
-      .frame(width: Self.columnWidth - 18, height: Metrics.workspaceTitleHeight, alignment: .leading)
-      .offset(x: 69, y: 153.5)
       .signInReveal(.previewTitle)
-      pages(t).frame(width: Self.columnWidth).offset(x: 60, y: 200.5)
+      pages(t).frame(width: columnWidth).offset(x: 60 + dx, y: 200.5 + dy)
       page(t).signInReveal(.page).offset(x: 316, y: 9)
       if let toast = spec.toast { self.toast(toast, t) }
       highlights
@@ -285,7 +306,10 @@ struct PreviewWindow: View {
       .signInReveal(.previewStoplights)
       Group {
         Image(systemName: "sidebar.left").font(.system(size: 16)).foregroundStyle(t.icon).frame(width: 30, height: 30).offset(x: 82, y: 13)
-        Image(systemName: "tornado").font(.system(size: 15)).foregroundStyle(t.icon).frame(width: 30, height: 30).offset(x: 237, y: 13)
+        // (With the workspace row, Clean up is the line's Clear: `WorkspaceActionsRow`.)
+        if !row {
+          Image(systemName: "tornado").font(.system(size: 15)).foregroundStyle(t.icon).frame(width: 30, height: 30).offset(x: 237, y: 13)
+        }
         Image(systemName: "magnifyingglass").font(.system(size: 16)).foregroundStyle(t.icon).frame(width: 30, height: 30).offset(x: 275, y: 13)
       }
       .signInReveal(.previewToolbar)
@@ -311,10 +335,24 @@ struct PreviewWindow: View {
     .offset(x: 11, y: 49)
   }
 
+  /// The workspace row's foot of the sidebar (`SidebarView`): All workspaces in the bottom-left corner, "+" in the
+  /// bottom-right one.
+  private func sidebarFoot(_ t: PreviewTheme) -> some View {
+    let cell = SidebarCornerButton.cell
+    return HStack(spacing: 0) {
+      ClutterBoxGlyph(open: false, size: 20 * SidebarCornerButton.scale).foregroundStyle(t.muted).opacity(0.5)
+        .frame(width: cell, height: cell)
+      Spacer(minLength: 0)
+      Image(systemName: "plus").font(.system(size: 15, weight: .medium)).foregroundStyle(t.muted).frame(width: cell, height: cell)
+    }
+    .frame(width: columnWidth)
+    .offset(x: 60 + dx, y: SetupPreviewSpec.windowSize.height - 8 - cell)
+  }
+
   /// The applets: two rows of three tiles (`AppletGrid`); an empty place is a carved well, or a dashed "+" waiting for a
   /// pick.
   private func applets(_ t: PreviewTheme) -> some View {
-    let tileWidth = AppletGrid.tileWidth(columns: 3, width: Self.columnWidth)
+    let tileWidth = AppletGrid.tileWidth(columns: 3, width: columnWidth)
     return VStack(spacing: AppletGrid.rowSpacing) {
       ForEach(0..<2, id: \.self) { row in
         HStack(spacing: AppletGrid.columnSpacing(columns: 3)) {
@@ -344,7 +382,7 @@ struct PreviewWindow: View {
         }
       }
     }
-    .offset(x: 60, y: 47.5)
+    .offset(x: 60 + dx, y: 47.5 + dy)
   }
 
   private func pages(_ t: PreviewTheme) -> some View {
@@ -353,7 +391,9 @@ struct PreviewWindow: View {
       ForEach(Array(spec.items.enumerated()), id: \.offset) { index, item in
         switch item {
         case let .page(icon, title, locked, selected, child):
-          PreviewPageRow(theme: t, favicon: icon, title: title, locked: locked, selected: selected, child: child, selectedFill: fill)
+          // Above the line the place says they're locked: no lock on the row (`TabRowView.showsLock`).
+          PreviewPageRow(theme: t, favicon: icon, title: title, locked: locked && (spec.lockLineIndex.map { index > $0 } ?? true),
+                         selected: selected, child: child, selectedFill: fill)
             .signInReveal(.row(index, folder: false))
         case let .folder(icon, name, pages):
           // A folder: its row, then its pages on a card, in line with its icon.
@@ -373,8 +413,9 @@ struct PreviewWindow: View {
               VStack(spacing: 0) {
                 ForEach(Array(pages.enumerated()), id: \.offset) { _, page in
                   if case let .page(icon, title, locked, selected, child) = page {
-                    PreviewPageRow(theme: t, favicon: icon, title: title, locked: locked, selected: selected, iconX: 20, child: child,
-                                   selectedFill: fill)
+                    // A locked folder above the line: its pages carry no lock either.
+                    PreviewPageRow(theme: t, favicon: icon, title: title, locked: locked && (spec.lockLineIndex.map { index > $0 } ?? true),
+                                   selected: selected, iconX: 20, child: child, selectedFill: fill)
                   }
                 }
               }
@@ -388,6 +429,7 @@ struct PreviewWindow: View {
           }
           .signInReveal(.row(index, folder: true))
         case .newPage:
+          if spec.lockLineIndex == index { lockLine(t).signInReveal(.row(index, folder: false)) }
           HStack(spacing: 0) {
             Image(systemName: "plus").font(.system(size: 15)).foregroundStyle(t.muted).frame(width: 15).padding(.leading, 10)
             Text(verbatim: "New Page").font(.system(size: 15)).foregroundStyle(t.muted).padding(.leading, 10)
@@ -410,6 +452,48 @@ struct PreviewWindow: View {
           .signInReveal(.row(index, folder: false))
         }
       }
+    }
+  }
+
+  /// The Locked section's line (`WorkspaceActionsRow`): the lock it starts with while pages are above it, the hairline,
+  /// Tidy's broom and Clear at its end; with nothing locked yet, "Drop here to lock" over it (`LockDropAreaView`).
+  private func lockLine(_ t: PreviewTheme) -> some View {
+    let room = SetupPreviewSpec.lockLineRoomAround
+    return VStack(spacing: 0) {
+      if !spec.locksAboveLine {
+        HStack(spacing: 6) {
+          Image(systemName: "lock.fill").font(.system(size: 11, weight: .semibold))
+          Text(verbatim: "Drop here to lock").font(.system(size: 13, weight: .medium)).lineLimit(1)
+        }
+        .foregroundStyle(SetupColors.accent)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+          RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
+            .strokeBorder(SetupColors.accent.opacity(0.75), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+        }
+        .padding(.vertical, 5)
+        .frame(height: SetupPreviewSpec.lockDropHeight)
+      }
+      HStack(spacing: 0) {
+        if spec.locksAboveLine {
+          Image(systemName: "lock.fill").font(.system(size: 11, weight: .medium)).foregroundStyle(t.text.opacity(0.65))
+            .frame(width: Metrics.faviconSize)
+            .padding(.leading, 7)
+        }
+        Rectangle().fill(t.text.opacity(0.14)).frame(height: 0.5)
+          .padding(.leading, spec.locksAboveLine ? 6 : 7)
+          .padding(.trailing, 8)
+        HStack(spacing: 4) {
+          DewImage.symbol(.tidyBroom).resizable().renderingMode(.template).foregroundStyle(t.text.opacity(0.65))
+            .frame(width: 15, height: 15).frame(width: 26)
+          Text(verbatim: "Clear").font(.system(size: 12, weight: .medium)).foregroundStyle(t.text.opacity(0.65)).padding(.horizontal, 7)
+        }
+        .fixedSize()
+      }
+      .padding(.leading, Metrics.tabContentInset - 7)
+      .padding(.trailing, Metrics.tabContentInset - 10)
+      .frame(height: SetupPreviewSpec.lockLineHeight)
+      .padding(.vertical, room)
     }
   }
 
@@ -487,12 +571,12 @@ struct PreviewWindow: View {
   /// landed, keeping its symbol.
   private var highlights: some View {
     ForEach(Array(spec.highlights.enumerated()), id: \.offset) { _, highlight in
-      let rect = highlight.rect
+      let rect = highlight.rect(row: row, lineRoom: spec.lineRoom(for: highlight))
       PreviewHighlightRing(cornerRadius: highlight.isWorkspaces ? 12 : 14, done: spec.checkBadges)
         .frame(width: rect.width, height: rect.height)
         .offset(x: rect.minX, y: rect.minY)
       if spec.badges {
-        let center = highlight.badgeCenter
+        let center = highlight.badgeCenter(row: row, lineRoom: spec.lineRoom(for: highlight))
         let size = SetupPreviewSpec.Highlight.badgeSize
         Image(systemName: highlight.badge)
           .font(.system(size: 13.5, weight: .heavy))

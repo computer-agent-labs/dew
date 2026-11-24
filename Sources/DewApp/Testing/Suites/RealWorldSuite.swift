@@ -583,7 +583,7 @@ final class RealWorldSuites: E2ESuiteProvider {
             _ = await ctx.poll(timeout: 5) { ctx.isDisplayed(d, w, page) }
             await ctx.sleep(0.4)
             let sampler = E2EScreenSampler(window: w, rect: cardRegion)
-            await ctx.sleep(0.05)
+            try await ctx.firstCapture(sampler)
             for event in CommandTrackSuites.keyEvents("t", modifiers: .command, in: w) { E2EInput.dispatch(event) }
             let alone = await ctx.poll(timeout: 3, interval: 0.005) {
               guard let o = system.monitor.lastCommandBarOpening, o.session == system.env.modals.modalID else { return false }
@@ -625,7 +625,7 @@ final class RealWorldSuites: E2ESuiteProvider {
           await ctx.sleep(0.4)
           let content = try ctx.unwrap(w.contentView, "content view")
           let sampler = E2EScreenSampler(window: w, rect: content.convert(content.bounds, to: nil), keepsImages: true)
-          await ctx.sleep(0.05)
+          try await ctx.firstCapture(sampler)
           for event in CommandTrackSuites.keyEvents("t", modifiers: .command, in: w) { E2EInput.dispatch(event) }
           _ = await ctx.poll(timeout: 3) { c.e2eIsCommandBarOpen }
           await ctx.sleep(0.25)

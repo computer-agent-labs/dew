@@ -34,8 +34,8 @@ struct AgentAskCard: View {
   /// As wide as it's given, its two buttons side by side (Dew Agent's card in its chat, 2026-11-06); else the skinny
   /// card with its buttons stacked (the page's banner).
   var fillsWidth = false
-  /// Its buttons one above another even when it fills the width: three answers with long names ("Allow on this site for
-  /// this chat") don't fit side by side in the chat.
+  /// Its buttons one above another even when it fills the width: three answers with long names ("Allow for this
+  /// chat") don't fit side by side in the chat.
   var stacksButtons = false
   /// `ContentModalCard.titleFits`: Dew Agent's cards.
   var titleFits = false
@@ -45,7 +45,12 @@ struct AgentAskCard: View {
   var icon: ContentModalIcon = .icon("hand.raised.fill")
   /// The icon's colour when it isn't the agent's (a site card's globe: neutral, the site's own place).
   var iconColour: Color?
+  /// In a chat's column (Dew Agent's card): one leading edge with the conversation, the hand and
+  /// the title on one line, the question in the answer's size, the buttons at the trailing end, the corners and surface
+  /// of the chat's field under it. Off: Dew's centred prompt (the page's banner).
+  var inline = false
   let buttons: [ContentModalButton]
+  @Environment(Palette.self) private var palette
 
   private var textWidth: CGFloat? { fillsWidth ? nil : 220 }
 
@@ -61,6 +66,21 @@ struct AgentAskCard: View {
   }
 
   var body: some View {
+    Group {
+      if inline { inlineCard } else { modalCard }
+    }
+    .background(ContentKeyMonitor { event in
+      guard let window = event.window, !AgentAskCard.personIsTyping(in: window) else { return false }
+      for button in buttons where !button.triggerShortcuts.isEmpty && event.matches(keyCapTokens: button.triggerShortcuts) {
+        button.action()
+        return true
+      }
+      return false
+    })
+    .onAppear { if let announcement { Self.announce(announcement) } }
+  }
+
+  private var modalCard: some View {
     ContentModalCard(title: title, icon: icon, iconColor: iconColour ?? colour, buttons: buttons, contentSpacing: 0,
                      width: fillsWidth ? nil : Metrics.modalWidthSkinny, buttonsSideBySide: fillsWidth && !stacksButtons,
                      titleFits: titleFits, footer: footer) {
@@ -164,16 +184,129 @@ struct AgentAskCard: View {
       }
       .padding(.top, 18)
     }
-    .background(ContentKeyMonitor { event in
-      guard let window = event.window, !AgentAskCard.personIsTyping(in: window) else { return false }
-      for button in buttons where !button.triggerShortcuts.isEmpty && event.matches(keyCapTokens: button.triggerShortcuts) {
-        button.action()
-        return true
-      }
-      return false
-    })
-    .onAppear { if let announcement { Self.announce(announcement) } }
   }
+
+  /// `inline`: the card in a chat's column.
+  private var inlineCard: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .firstTextBaseline, spacing: 7) {
+        // The accent, as the hand on its row in the sidebar: one colour means "needs you" everywhere. A site card shows
+        // its site instead (favicon, else a neutral globe).
+        Group {
+          switch icon {
+          case .icon(let name):
+            Image(systemName: name)
+              .font(.system(size: 13, weight: .semibold))
+              .foregroundStyle(iconColour ?? palette.accent)
+          case .image:
+            ContentIconPrime(icon: icon, size: 14)
+              .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
+          }
+        }
+        .accessibilityHidden(true)
+        Text(verbatim: title)
+          .font(.system(size: AgentAskCard.inlineTitleSize, weight: .semibold))
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityAddTraits(.isHeader)
+      }
+      if let text, !text.isEmpty {
+        Text(verbatim: text)
+          .font(.system(size: AgentAskCard.inlineTextSize))
+          .foregroundStyle(.primary)
+          .fixedSize(horizontal: false, vertical: true)
+          .e2eFrame("agent.ask.text")
+      }
+      if let url {
+        Text(verbatim: url.absoluteString)
+          .font(.system(size: 12))
+          .foregroundStyle(.secondary)
+          .lineLimit(3)
+          .textSelection(.enabled)
+      }
+      if let path {
+        Text(verbatim: path)
+          .font(.system(size: 12))
+          .foregroundStyle(.secondary)
+          .lineLimit(8)
+          .truncationMode(.middle)
+          .textSelection(.enabled)
+          .e2eFrame("agent.ask.path")
+      }
+      if !options.isEmpty {
+        HStack(alignment: .center, spacing: 8) {
+          AskOptionFlow(spacing: 6) {
+            ForEach(options, id: \.self) { option in
+              Button { onOption(option) } label: { Text(verbatim: option) }
+                // A veil, as the start screen's examples: the same "pick one" look.
+              .buttonStyle(AskOptionStyle(accent: colour, background: Color.primary.opacity(0.06)))
+                .accessibilityIdentifier("agent.ask.option.\(option)")
+                .e2eFrame("agent.ask.option.\(option)")
+            }
+          }
+          .accessibilityElement(children: .contain)
+          .accessibilityLabel("Options")
+          // The options answer it: a lone way out (Skip) is a quiet word at the end of their row, not a button under them.
+          if let skip = loneCancel {
+            Spacer(minLength: 8)
+            Button(action: skip.action) {
+              HStack(spacing: 6) {
+                Text(skip.title).foregroundStyle(.secondary).font(.system(size: 13))
+                // Its key beside it, quieter.
+                AgentEscCap()
+              }
+              .padding(.horizontal, 6)
+              .frame(height: 26)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.dewPlain)
+            .accessibilityIdentifier(skip.testID ?? "promptModal.button.\(skip.title)")
+            .e2eFrame(skip.testID ?? "promptModal.button.\(skip.title)")
+          }
+        }
+      }
+      if loneCancel != nil, !options.isEmpty {
+        EmptyView()
+      } else if stacksButtons || buttons.count > 2 {
+        VStack(spacing: 6) {
+          ForEach(Array(buttons.enumerated()), id: \.offset) { _, button in ContentModalActionButton(button: button, minWidth: 0) }
+        }
+        .padding(.top, 4)
+      } else if !buttons.isEmpty {
+        // macOS order, the main one last, at the trailing end; as wide as the widest needs, together.
+        HStack(spacing: 8) {
+          Spacer(minLength: 0)
+          ContentModalButtonRow(spacing: 8) {
+            ForEach(Array(buttons.sorted { ContentModalCard<EmptyView>.rowOrder($0) < ContentModalCard<EmptyView>.rowOrder($1) }.enumerated()),
+                    id: \.offset) { _, button in
+              // The way out as the agents' dialogs draw it: never looking switched off.
+              // Both as wide as the widest (the same spacing on every Dew Agent card, a short Skip included).
+              if button.role == .cancelAction { AgentDialogDecline(button: button, fills: true) } else { ContentModalActionButton(button: button, minWidth: 0) }
+            }
+          }
+          // Each as wide as the widest title needs ("Don't allow" with its esc cap), never cut, at least the usual width.
+          .frame(minWidth: CGFloat(buttons.count) * AgentAskCard.inlineButtonWidth + CGFloat(buttons.count - 1) * 8)
+          .fixedSize()
+        }
+        .padding(.top, 4)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(14)
+    // A switch row under it (a site card's "Let auto mode decide sites"), inside the same surface.
+    .modifier(InlineFooter(footer: footer))
+    .background(AgentInlineCardSurface())
+  }
+
+  /// The card's one button is its way out (Skip), and options answer it.
+  private var loneCancel: ContentModalButton? {
+    guard inline, !options.isEmpty, buttons.count == 1, buttons[0].role == .cancelAction else { return nil }
+    return buttons[0]
+  }
+
+  static let inlineTitleSize: CGFloat = 14
+  /// The answer's size.
+  static var inlineTextSize: CGFloat { 14 }
+  static let inlineButtonWidth: CGFloat = 128
 
   /// Said by VoiceOver at once, over what it was reading: the person is needed. Quote marks aren't read out.
   static func announce(_ text: String) {
@@ -193,6 +326,26 @@ struct AgentAskCard: View {
       view = current.superview
     }
     return false
+  }
+}
+
+/// The surface of a card in a chat's column: the chat field's, its corners, outline and shadow.
+extension AgentAskCard { typealias InlineCardSurface = AgentInlineCardSurface }
+
+/// Dew Agent's cards' surface in the chat, shared with the setup's receipt and the job card: Dew's embossed glass, as the
+/// suggestions, the "now" list and the setup's card.
+struct AgentInlineCardSurface: View {
+  var body: some View { EmbossedCardBackground(cornerRadius: FolderMetrics.cardCornerRadius) }
+}
+
+/// `AgentAskCard.footer` under an inline card's content, in its surface.
+private struct InlineFooter: ViewModifier {
+  let footer: ContentModalSwitch?
+  func body(content: Content) -> some View {
+    VStack(spacing: 0) {
+      content
+      if let footer { ContentModalSwitchRow(row: footer).padding(.horizontal, 14).padding(.bottom, 10) }
+    }
   }
 }
 

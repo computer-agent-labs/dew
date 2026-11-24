@@ -51,8 +51,7 @@ extension UISuites {
         return try ctx.unwrap(permissions.switchQuestion, "the open question")
       }
       @MainActor func press(_ title: String) async throws {
-        let button = try await ctx.visibleControl("promptModal.button.\(title)", in: w, title)
-        await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+        try await AgentDialogE2E.answer(ctx, title, in: w)
       }
 
       // What only describes Dew answers without asking (`dew mcp` reads the catalogue as its client starts).
@@ -100,7 +99,7 @@ extension UISuites {
       let retry = run("tabs")
       await ctx.sleep(0.5)
       ctx.expectEqual(cards(), 1, "still one card")
-      try await press("Allow")
+      try await press("Turn on AI agents")
       let allowed = await retry.value
       ctx.expectEqual(allowed.status, 0, "Allow: the command ran (\(allowed.stderr))")
       ctx.expect(app.preferences.allowCommandLineControl, "Allow turned the switch on")

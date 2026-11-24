@@ -82,6 +82,8 @@ final class CommandSystem {
       self.monitor.commandBarPresented()
       if !model.snapshot.tabIndexesMade { self.makeSnapshotIndexesAfterCommit(model, session: modalID) }
     }
+    // Tips: the bar that just closed held a few words and nothing was picked (its model outlives it until the next one).
+    env.closedLazySearchWasLeftEmpty = { [weak self] in self?.lazySearchSession?.model.wasLeftEmpty ?? false }
     // A key opened the bar: its card is laid out now, so its field takes the keyboard before the next key is read.
     monitor.layOutCommandBar = { [weak self] in self?.modalHostingView?.layoutSubtreeIfNeeded() }
     env.modalDismissing = { [weak self] modal, next in
@@ -220,6 +222,7 @@ final class CommandSystem {
   /// indexed). A reload can have removed pages: until it's indexed, the next presentation indexes it itself.
   func historyDidChange(reloaded: Bool = false) {
     if reloaded { env.lazySearchCache.forgetIndexedHistory() }
+    currentLazySearchModel?.refreshAppScopesFromLiveHistory()
     historyRewarm.schedule(after: 2) { [weak self] in self?.prewarmLazySearch() }
   }
 

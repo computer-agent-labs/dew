@@ -56,6 +56,25 @@ enum UIScenarios {
   static var extensionsBeforeScenario: (installed: [ExtensionInfo], settings: ExtensionSettings)?
   /// The side panel's width before `extensions` / `extensionsempty` / `extensionsscroll` set it to the usual 400 pt.
   static var panelWidthBeforeScenario: CGFloat?
+  /// The pages with no icon of their own the `dewmark…` scenarios add (`addMarkPages`).
+  static var markPages: [BrowserTab] = []
+  /// The app icon before `dewmarklive` switched it (its reset picks it again).
+  static var iconBefore: AppIconController.Choice?
+
+  /// Pages with no icon of their own, in `ws`: a New Page (shown) and Acknowledgements (Dew's own), a site with no
+  /// favicon (no such site: Google's service has nothing for it either), and a file on the Mac.
+  static func addMarkPages(app: AppState, in ws: Workspace) {
+    let pages: [(URL, String)] = [(BrowserTab.newPageURL, "New Page"), (URL(string: "dew://acknowledgements")!, "Acknowledgements"),
+                                  (URL(string: "https://wiki.intranet.invalid/")!, "Team wiki"),
+                                  (URL(fileURLWithPath: "/Users/me/notes.html"), "notes.html")]
+    for (url, title) in pages {
+      let tab = BrowserTab(url: url, title: title)
+      ws.addToTabs(tab)
+      markPages.append(tab)
+    }
+    if let newPage = markPages.first { app.actions.goToTab(newPage) }
+    app.refreshDisplayedTabs(immediately: true)
+  }
   /// The incognito workspace the `wsoverview…` scenarios add.
   static var overviewIncognito: Workspace?
   /// The workspaces `wsoverviewlong…` adds, so the strip runs past the sheet (their reset deletes them).
@@ -72,6 +91,10 @@ enum UIScenarios {
   /// locator back and removes the home).
   static var importLocatorBefore: BrowserImportLocator?
   static var importHome: URL?
+  /// `importsheetmany` / `importsheetshort`: the importer's SigmaOS tile hook and the window's frame before (their reset
+  /// puts them back).
+  static var importLegacyBefore: (() -> Void)??
+  static var importWindowBefore: (window: NSWindow, frame: NSRect)?
   /// The page `visitname*` / `hindsight*` found the shown tab on, for after.
   static var visitNameTabURL: URL?
 
@@ -136,6 +159,8 @@ enum UIScenarios {
         await scenario.perform(app: app, window: window)
         try? await Task.sleep(for: .milliseconds(700))
         WindowSnapshot.write(window: window, to: dir.appendingPathComponent("\(name).png"))
+        // A Tips card floats in a panel of its own: drawn into the snapshot where it is (`<name>-card.png`: close up).
+        HintScenarios.writeSnapshot(name: name, window: window, dir: dir)
         // Popovers are windows of their own (Workspace Settings, tooltips): `<name>-popover<i>.png`.
         let popovers = NSApp.windows.filter {
           $0 !== window && $0.isVisible && ($0 is DewToolTipWindow || String(describing: type(of: $0)).contains("Popover"))
@@ -244,9 +269,9 @@ enum UIScenarios {
 
   enum Scenario: String, CaseIterable {
     case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
-      keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, extensionsempty, extensionsscroll, miniwindow,
+      keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, extensionsempty, extensionsscroll, miniwindow, minilinktip,
       wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
-      commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps,
+      commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia, setupdia,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark, extghost,
       extghostback, extghostfloat, extghostinstall, extghostswitch, commandlocked, commandlockedside,
       appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
@@ -264,9 +289,9 @@ enum UIScenarios {
       folders, foldersdark, foldershover, foldershoverdark, dividerhover, dividerhoverdark, folderpeek, folderpeekdark, folderpeekdivider,
       wsrowrest, wsrowrestdark, wsrowbubble, wsrow, wsrowdark, wsrowcmd, wsrowcmddark, wsrowhidden, wsrownarrow, wsrowtwo, wsrowmany,
       wsrowclip, wsrowclipdark,
-      peek, wshud, sitesettings, importsheet, importoptions, importoptionsdark, importoptionschrome, importempty, renamemodal, listmodal, lockedurl,
+      peek, wshud, sitesettings, importsheet, importsheetmany, importsheetshort, importoptions, importoptionsdark, importoptionschrome, importempty, renamemodal, listmodal, lockedurl,
       guidedrop, guidelow, guidescreen, guideswitch, guidemic, guidefolders, guidefoldersindew, guidefoldersclosed, guidegranted, guidelater,
-      guideindew, guiderelaunch, guideclosed, guidedark,
+      guideindew, guiderelaunch, guideclosed, guidedark, signin, signindark, dewmark, dewmarkdark, dewmarkoverview, dewmarkoverviewdark, dewmarklive, dewmarkloading, dewmarksearch, dewmarksearchdark,
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
       setupchromeauthorize, importchromeauthorize, importchromewaiting,
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
@@ -278,7 +303,10 @@ enum UIScenarios {
       shelvesempty, shelves, shelvesdark, shelfpicker, shelfpickerdark, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead, shelvesexportcommand, shelvesexported, shelfrename, shelfrenameedit, shelfnameedit, newshelfedit,
       visitnamehere, visitnameleft, visitnameback, hindsightread, hindsightaddress,
       quickempty, quickemptyrebound, quickemptyunbound, quickemptylive, quickemptynarrowed, quickemptywidened, shelvesemptyunbound,
-      bookmarksempty, bookmarksemptyunbound
+      bookmarksempty, bookmarksemptyunbound,
+      hintcard, hintcarddark, hintrow, hintrowdark, hintlong, hintnarrow, hintmastered, hintclick, hintchecks, hintrealclick, hintentrance, tourdraw,
+      tourstep1, tourstep1dark, tourstep2, tourstep2dark, tourstep3, tourstep3dark, tourstep4, tourstep5, tourstep5dark, toursidebar, toursidebar2, toursidebar3, toursidebar4, tourrow, tourhop, tourhopback,
+      tourfinale, tourfinaledark
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -322,6 +350,13 @@ enum UIScenarios {
         }
         if self == .extneedsyouprompt { app.extensions?.reviewNewPermissions(ubol) }
         try? await Task.sleep(for: .milliseconds(500))
+      case .hintcard, .hintcarddark, .hintrow, .hintrowdark, .hintlong, .hintnarrow, .hintmastered, .hintclick, .hintchecks, .hintrealclick, .hintentrance, .tourdraw,
+           .tourstep1, .tourstep1dark, .tourstep2, .tourstep2dark, .tourstep3, .tourstep3dark, .tourstep4, .tourstep5, .tourstep5dark, .toursidebar, .toursidebar2, .toursidebar3, .toursidebar4, .tourrow, .tourhop, .tourhopback,
+           .tourfinale, .tourfinaledark:
+        // The Tips cards over the demo data (`HintScenarios`): the hint card beside Lazy Search's button and beside the
+        // active page's row, a long one, one in the narrowest window, one going home, one clicked; the tour's three steps
+        // and its last card. Light, and `…dark`. `hintentrance` and `tourdraw` record the motion as frames.
+        await HintScenarios.perform(rawValue, app: app, window: window)
       case .guidedrop, .guidelow, .guidescreen, .guideswitch, .guidemic, .guidefolders, .guidefoldersindew, .guidefoldersclosed, .guidegranted,
            .guidelater, .guideindew, .guiderelaunch, .guideclosed, .guidedark:
         // The guide's strip in each of its states, docked to a stand-in for System Settings' window
@@ -537,16 +572,96 @@ enum UIScenarios {
       case .dark:
         app.preferences.colorScheme = .dark
         app.updatePalette()
+      case .dewmark, .dewmarkdark, .dewmarkoverview, .dewmarkoverviewdark:
+        // Pages with no icon of their own (`addMarkPages`), in the sidebar (`…overview`: and in the Workspaces sheet),
+        // light or dark.
+        app.preferences.colorScheme = rawValue.hasSuffix("dark") ? .dark : .light
+        app.updatePalette()
+        if let ws { UIScenarios.addMarkPages(app: app, in: ws) }
+        if self == .dewmarkoverview || self == .dewmarkoverviewdark { app.commandSystem?.env.modals.present(.workspaceOverview) }
+        try? await Task.sleep(for: .milliseconds(900))
+      case .dewmarkloading:
+        // Two sites this profile has never seen, a real one (Wikipedia) and one with no icon anywhere: pictures in the first
+        // moments, while their icons are still looked for (`dewmarkloading-<ms>.png`: the quiet placeholder, not the Dew
+        // mark), then this scenario's own once they've settled (Wikipedia's icon, the made-up site's mark).
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        if let ws {
+          for (url, title) in [("https://www.wikipedia.org/", "Wikipedia"), ("https://no-icon.intranet.invalid/", "Fresh site")] {
+            let tab = BrowserTab(url: URL(string: url)!, title: title)
+            ws.addToTabs(tab)
+            UIScenarios.markPages.append(tab)
+          }
+        }
+        app.refreshDisplayedTabs(immediately: true)
+        var waited = 0
+        for ms in [16, 50, 100, 200] {
+          try? await Task.sleep(for: .milliseconds(ms - waited))
+          waited = ms
+          WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent("dewmarkloading-\(ms)ms.png"))
+        }
+        try? await Task.sleep(for: .milliseconds(2500))
+      case .dewmarksearch, .dewmarksearchdark:
+        // Lazy Search with "wiki" in its field over the `dewmark` pages: the open made-up site ("Team wiki") has no icon, so
+        // its row shows the Dew mark; light or dark.
+        app.preferences.colorScheme = self == .dewmarksearchdark ? .dark : .light
+        app.updatePalette()
+        if let ws { UIScenarios.addMarkPages(app: app, in: ws) }
+        try? await Task.sleep(for: .milliseconds(1500))
+        app.openCommandBar?(CommandBarRequest(mode: .search))
+        try? await Task.sleep(for: .milliseconds(400))
+        app.commandSystem?.currentLazySearchModel?.searchText = "wiki"
+        try? await Task.sleep(for: .milliseconds(2000))
+      case .dewmarklive:
+        // Live, in one window with nothing rebuilt: the `dewmark` pages, then the app icon switched through all five, then
+        // back to Dew's and the look light → dark → light, a picture after each (`dewmarklive-<step>.png`).
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        if let ws { UIScenarios.addMarkPages(app: app, in: ws) }
+        try? await Task.sleep(for: .milliseconds(900))
+        UIScenarios.iconBefore = AppIconController.shared.choice
+        var step = 0
+        func picture(_ name: String) async {
+          try? await Task.sleep(for: .milliseconds(600))
+          step += 1
+          WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent(String(format: "dewmarklive-%02d-%@.png", step, name)))
+        }
+        for choice: AppIconController.Choice in [.dew, .luna, .mars, .nebula, .neptune, .dew] {
+          AppIconController.shared.select(choice)
+          await picture("icon-\(choice.rawValue)")
+        }
+        for scheme: ColorSchemeSetting in [.dark, .light] {
+          app.preferences.colorScheme = scheme
+          app.updatePalette()
+          await picture("look-\(scheme.rawValue)")
+        }
+      case .signin, .signindark:
+        // The Sign in to Dew card, signed out, over the window (its Dew mark above the heading); light or dark.
+        app.preferences.colorScheme = self == .signindark ? .dark : .light
+        app.updatePalette()
+        app.commandSystem?.env.modals.present(.signIn)
+        try? await Task.sleep(for: .milliseconds(700))
       case .confirm:
         if let ws { app.actions.confirmClearWorkspace(ws) }
       case .whatsnew, .whatsnewearlier:
-        // After an update from 0.0.3: the card is about 0.0.4, and 0.0.3 is under Earlier updates
-        // (`whatsnewearlier` opens there).
+        // After an update from 0.0.3: the card is about 0.0.4, a short update, and 0.0.3 and 0.0.2 are under
+        // Earlier updates, in the same fixed notes height: 0.0.3's heading over its three two-line notes, then the rest
+        // scrolls (`whatsnewearlier` opens there).
+        app.preferences.colorScheme = .light
+        app.updatePalette()
         WhatsNewModalView.opensOnEarlier = self == .whatsnewearlier
         let history = WhatsNewHistory(releases: [
           .init(build: 5, version: "0.0.4", notes: ["Sign-in prompts now show in the mini-window you're using",
                                                     "Extension popups open right under their icon"]),
-          .init(build: 4, version: "0.0.3", notes: ["The side panel always stays inside the window"]),
+          .init(build: 4, version: "0.0.3", notes: [
+            "The side panel always stays inside the window, even after you resize it or move it to another display",
+            "In the Workspaces sheet, cards you scroll to show their pages, and the ones you pass stop loading them",
+            "Quick Search finds open pages in every workspace, and the pages you closed today too",
+          ]),
+          .init(build: 3, version: "0.0.2", notes: [
+            "Drag the divider between split pages to resize them, or double-click it to give both pages the same width",
+            "Pages you pin keep their place after a relaunch",
+          ]),
         ])
         app.modals.present(.whatsNew(history.card(afterUpdateFrom: 4, currentBuild: 5, currentVersion: "0.0.4")))
         try? await Task.sleep(for: .milliseconds(300))
@@ -573,7 +688,9 @@ enum UIScenarios {
         app.modals.present(.whatsNew(history.card(afterUpdateFrom: 47, currentBuild: 48, currentVersion: "0.0.47")))
         if self == .whatsnewlongend {
           try? await Task.sleep(for: .milliseconds(500))
-          UIScenarios.scrollToBottom(in: window.contentView, height: WhatsNewModalView.notesHeight)
+          // The scroll view holding the notes list, whatever its height.
+          let notes = E2EViewFrames.tagged("whatsNew.list", in: window)?.view.enclosingScrollView
+          UIScenarios.scrollToBottom(in: notes, height: notes?.contentView.bounds.height ?? 0)
           try? await Task.sleep(for: .milliseconds(500))
         }
       case .whatsnewcode, .whatsnewcodedark:
@@ -709,6 +826,10 @@ enum UIScenarios {
         await SetupSnapshots.run(app: app, window: window)
       case .setupapps:
         await SetupSnapshots.runApps(app: app, window: window)
+      case .setupardia:
+        await SetupSnapshots.runArdia(app: app, window: window)
+      case .setupdia:
+        await SetupSnapshots.runDia(app: app, window: window)
       case .setupchromeauthorize, .importchromeauthorize:
         await SetupSnapshots.runChromeAuthorize(app: app, window: window, inSetup: self == .setupchromeauthorize, name: rawValue)
       case .importchromewaiting:
@@ -988,6 +1109,13 @@ enum UIScenarios {
         app.rightPanel.showing = true
       case .miniwindow:
         if let t = ws?.primaryTabs.first { app.effects.openMiniWindows(for: [t]) }
+      case .minilinktip:
+        // A link from another app in its mini-window, with its first-time tip (`MiniWindowExternalTip`).
+        if let t = ws?.primaryTabs.first {
+          app.effects.openMiniWindows(for: [t], external: true)
+          app.effects.miniWindows.showTipForScenario()
+          try? await Task.sleep(for: .milliseconds(600))
+        }
       case .wsicon:
         ws?.liveState.editingAttribute = .icon
       case .wsiconanim:
@@ -1296,9 +1424,16 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(400))
       case .sitesettings:
         app.commandSystem?.env.modals.present(.preferencesList)
-      case .importsheet:
+      case .importsheet, .importsheetmany, .importsheetshort:
         // The browser picker with tiles of every text length (none, one line, two), as on a Mac with many browsers. An
-        // empty home, so the picker's own scan finds nothing to write over these summaries.
+        // empty home, so the picker's own scan finds nothing to write over these summaries. `importsheetmany`: every
+        // browser and the SigmaOS tile (six rows: the grid stops at 330 pt and scrolls under its title);
+        // `importsheetshort`: those in a 440 pt window (the grid gives way, down to one row).
+        if self == .importsheetshort {
+          UIScenarios.importWindowBefore = (window, window.frame)
+          window.setFrame(NSRect(x: window.frame.minX, y: window.frame.maxY - 440, width: window.frame.width, height: 440), display: true)
+          try? await Task.sleep(for: .milliseconds(400))
+        }
         guard let importer = app.commandSystem?.importer else {
           app.commandSystem?.env.modals.present(.syncBrowserView(importTypes: nil))
           break
@@ -1310,12 +1445,17 @@ enum UIScenarios {
         importer.locator = BrowserImportLocator(homeDirectory: home)
         importer.presentImport()
         let tabs = "open tabs · history · logins"
-        let tiles: [(ImportBrowser, String?, ImportPermission?)] = [
+        var tiles: [(ImportBrowser, String?, ImportPermission?)] = [
           (.safari, nil, .fullDiskAccess), (.chrome, nil, nil), (.arc, "2 spaces · 7 pinned · 4 favorites", nil),
-          (.dia, "history · logins", nil), (.brave, nil, nil), (.firefox, nil, nil), (.edge, nil, nil), (.comet, tabs, nil),
+          (.dia, "2 profiles · open tabs · bookmarks", nil), (.brave, nil, nil), (.firefox, nil, nil), (.edge, nil, nil), (.comet, tabs, nil),
           (.opera, nil, nil), (.vivaldi, nil, nil), (.helium, tabs, nil), (.aside, "open tabs · bookmarks · history", nil),
-          (.sidekick, tabs, nil),
+          (.ardia, "2 profiles · 5 pinned · 4 top apps", nil), (.sidekick, tabs, nil),
         ]
+        if self != .importsheet {
+          tiles += [(.zen, nil, nil), (.atlas, tabs, nil), (.orion, "bookmarks · history", nil)]
+          UIScenarios.importLegacyBefore = .some(importer.importLegacySigmaOS)
+          importer.importLegacySigmaOS = importer.importLegacySigmaOS ?? {}
+        }
         importer.currentFlow?.browsers = tiles.map { browser, summary, permission in
           ImportBrowserOption(browser: browser, isInstalled: true, hasData: true, isDefault: false, permission: permission, summary: summary)
         }
@@ -1926,6 +2066,10 @@ enum UIScenarios {
         app.toasts.clearAll()
         app.preferences.colorScheme = .magic
         app.updatePalette()
+      case .hintcard, .hintcarddark, .hintrow, .hintrowdark, .hintlong, .hintnarrow, .hintmastered, .hintclick, .hintchecks, .hintrealclick, .hintentrance, .tourdraw,
+           .tourstep1, .tourstep1dark, .tourstep2, .tourstep2dark, .tourstep3, .tourstep3dark, .tourstep4, .tourstep5, .tourstep5dark, .toursidebar, .toursidebar2, .toursidebar3, .toursidebar4, .tourrow, .tourhop, .tourhopback,
+           .tourfinale, .tourfinaledark:
+        await HintScenarios.reset(rawValue, app: app, window: app.window)
       case .folderguide, .folderguidefirst, .folderguidesecond, .folderguidelow:
         ImportFolderPanel.cancel()
         app.preferences.colorScheme = .magic
@@ -1953,14 +2097,12 @@ enum UIScenarios {
         let v = app.displayedPrimaryTab.flatMap { app.runtime.browser(for: $0)?.view }
         let log = "afterEsc fullscreenTab=\(!app.htmlFullscreenTabs.isEmpty) windowFS=\(window.styleMask.contains(.fullScreen)) view=\(v.map { $0.convert($0.bounds, to: nil) } ?? .zero)\n"
         if let h = FileHandle(forWritingAtPath: "/tmp/dew-ui-htmlfs.txt") { h.seekToEndOfFile(); h.write(log.data(using: .utf8)!); h.closeFile() }
-      case .onboarding, .setup, .setupapps, .setupchromeauthorize, .importchromeauthorize, .importchromewaiting:
+      case .onboarding, .setup, .setupapps, .setupardia, .setupdia, .setupchromeauthorize, .importchromeauthorize, .importchromewaiting:
         app.onboarding = nil
         app.commandSystem?.importer?.dismiss()
         SetupSnapshots.undo()
         NSApp.appearance = nil
-      case .whatsnew, .whatsnewearlier:
-        app.modals.remove(id: "whatsNew")
-      case .whatsnewlong, .whatsnewlongend, .whatsnewcode, .whatsnewcodedark:
+      case .whatsnew, .whatsnewearlier, .whatsnewlong, .whatsnewlongend, .whatsnewcode, .whatsnewcodedark:
         app.modals.remove(id: "whatsNew")
         app.preferences.colorScheme = .magic
         app.updatePalette()
@@ -2158,6 +2300,20 @@ enum UIScenarios {
       case .dark:
         app.preferences.colorScheme = .magic
         app.updatePalette()
+      case .dewmark, .dewmarkdark, .dewmarkoverview, .dewmarkoverviewdark, .dewmarklive, .dewmarkloading, .dewmarksearch, .dewmarksearchdark:
+        if let icon = UIScenarios.iconBefore { AppIconController.shared.select(icon) }
+        UIScenarios.iconBefore = nil
+        app.commandSystem?.env.modals.dismiss()
+        for tab in UIScenarios.markPages { tab.workspace?.removeFromTabs(tab) }
+        UIScenarios.markPages = []
+        if let first = app.currentWorkspace?.primaryTabs.first { app.actions.goToTab(first) }
+        app.refreshDisplayedTabs(immediately: true)
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
+      case .signin, .signindark:
+        app.commandSystem?.env.modals.dismiss()
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .toasts, .toastshover, .toastsdark, .toastkeys, .toastkeysdark, .savefailed, .savefaileddark:
         app.toasts.clearAll()
         app.toasts.isHovered = false
@@ -2167,7 +2323,7 @@ enum UIScenarios {
         }
       case .find:
         app.focusedTab?.liveState.isFinding = false
-      case .miniwindow:
+      case .miniwindow, .minilinktip:
         for t in app.effects.miniWindowTabs { app.effects.miniWindows.close(tabID: t.id) }
       case .wsicon, .wssettings, .wsrename, .wsiconanim:
         app.currentWorkspace?.liveState.editingAttribute = nil
@@ -2229,9 +2385,14 @@ enum UIScenarios {
         app.layout.showLeftPanel = true
       case .sitesettings, .renamemodal:
         app.commandSystem?.env.modals.dismiss()
-      case .importsheet:
-        app.commandSystem?.env.modals.dismiss()
-        guard let importer = app.commandSystem?.importer else { break }
+      case .importsheet, .importsheetmany, .importsheetshort:
+        if let before = UIScenarios.importWindowBefore { before.window.setFrame(before.frame, display: true) }
+        UIScenarios.importWindowBefore = nil
+        // The importer's own dismiss: it lets go of the flow too, so the next scenario's browsers go into its new one.
+        guard let importer = app.commandSystem?.importer else { app.commandSystem?.env.modals.dismiss(); break }
+        importer.dismiss()
+        if let legacy = UIScenarios.importLegacyBefore { importer.importLegacySigmaOS = legacy }
+        UIScenarios.importLegacyBefore = nil
         if let locator = UIScenarios.importLocatorBefore { importer.locator = locator }
         UIScenarios.importLocatorBefore = nil
         if let home = UIScenarios.importHome { try? FileManager.default.removeItem(at: home) }

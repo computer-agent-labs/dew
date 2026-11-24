@@ -188,12 +188,68 @@ resolve_phases() {
 (( ${#PHASE_ARGS} )) || ( resolve_phases ) || exit 2
 (( LIST_PHASES )) && { resolve_phases; for p in "${PHASES[@]}"; do print -r -- "${p%:*}"; done; exit 0 }
 
+# A hidden-display run uses a sealed app of its own, no profile and no whole-screen capture.
+HIDDEN_DISPLAY=0
+if [[ -n ${DEW_E2E_HIDDEN_DISPLAY:-} ]]; then
+  HIDDEN_DISPLAY=1
+  if (( ${#PHASE_ARGS} )); then
+    SPEC="${PHASE_ARGS[1]}"
+    BUILD=0
+  fi
+  if [[ $BUILD != 0 || $OPEN != 0 || $KEEP != 0 || $MOCK != 0 || -z "$APP_OVERRIDE" || -n "$SOURCE_PROFILE$EXTRA" ||
+        ${DEW_E2E_SCREEN_CAPTURE:-} == 1 || ${DEW_E2E_APP_ENV:-} != "" || $SPEC != (ai-controls|dew-agent-tidy-design) ||
+        $FG_TESTS == only ]]; then   # 'only' would run zero tests of the two reviewed specs and pass
+    log "background test waits: the display canary needs a sealed bare app and a reviewed background spec"
+    exit 75
+  fi
+  APP_OVERRIDE="${APP_OVERRIDE:A}"
+  app_plist="$APP_OVERRIDE/Contents/Info.plist"
+  # The plist key holds DEW_E2E_CONDITION: DEW_E2E only where the harness (and so the guard) is compiled in, empty in
+  # Release and E2E=off builds.
+  if [[ $(/usr/libexec/PlistBuddy -c 'Print :DewE2EHiddenDisplayVersion' "$app_plist" 2>/dev/null) != DEW_E2E ||
+        $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_plist" 2>/dev/null) != com.dewbrowser.macos.dev.hiddendisplay ]]; then
+    log "background test waits: app does not implement the display guard or has the wrong bundle ID"
+    exit 75
+  fi
+  if (( ${#PHASE_ARGS} )) && ! /usr/bin/codesign --verify --deep --strict "$APP_OVERRIDE"; then
+    log "background test waits: background app signature does not seal the bundle"
+    exit 75
+  fi
+fi
+if [[ -n ${DEW_E2E_DISPLAY_EVIDENCE_DIR:-} && ( $DEW_E2E_DISPLAY_EVIDENCE_DIR != /* || ! -d $DEW_E2E_DISPLAY_EVIDENCE_DIR ) ]]; then
+  log "display evidence directory unavailable"
+  exit 75
+fi
+
 DERIVED="$ROOT/build/DerivedData"
 APP="$DERIVED/Build/Products/$CONFIG/Dew.app"
 [[ -n "$APP_OVERRIDE" ]] && APP="$APP_OVERRIDE"
 
 # The launch timeout for TOTAL tests when no --timeout was given: DEW_E2E_TIMEOUT_PER_TEST each, at least the default.
 e2e_timeout_for() { print -r -- $(( $1 * DEW_E2E_TIMEOUT_PER_TEST > DEW_E2E_TIMEOUT ? $1 * DEW_E2E_TIMEOUT_PER_TEST : DEW_E2E_TIMEOUT )) }
+
+# The phase output path identifies this invocation even if the app never wrote its pid.
+stop_unconfirmed_display_launch() {
+  local out="$1" pid command waiting i
+  local -a pids=()
+  while read -r pid command; do
+    [[ $command == "$APP/Contents/MacOS/Dew "* && " $command " == *" --e2e-output=$out "* ]] || continue
+    kill -TERM "$pid" 2>/dev/null && pids+=("$pid")
+  done < <(ps -ww -axo pid=,command=)
+  (( ${#pids} )) || return 0
+  for i in {1..30}; do
+    waiting=0
+    for pid in "${pids[@]}"; do kill -0 "$pid" 2>/dev/null && waiting=1; done
+    (( waiting )) || return 0
+    sleep 0.1
+  done
+  for pid in "${pids[@]}"; do
+    command="$(ps -ww -o command= -p "$pid" 2>/dev/null)"
+    if [[ $command == "$APP/Contents/MacOS/Dew "* && " $command " == *" --e2e-output=$out "* ]]; then
+      kill -KILL "$pid" 2>/dev/null
+    fi
+  done
+}
 
 # ---- one app launch (runs inside the GUI lock) ----
 # $1 = e2e spec, $2 = output dir, $3 = 1 to reset the profile
@@ -224,6 +280,10 @@ run_app() {
   (( DEW_E2E_MOCK )) && args+=(--mock-engine)
   [[ -n "$DEW_E2E_EXTRA" ]] && args+=(${(z)DEW_E2E_EXTRA})
   [[ -n "${DEW_E2E_PHASE_EXTRA:-}" ]] && args+=(${(z)DEW_E2E_PHASE_EXTRA})
+  if [[ -n ${DEW_E2E_DISPLAY_EVIDENCE_DIR:-} ]]; then
+    args+=(--e2e-display-evidence)
+    (( HIDDEN_DISPLAY )) || args+=("--e2e-front-display=${DEW_E2E_FRONT_DISPLAY:-}")
+  fi
   print -r -- "${args[*]}" > "$out/arguments.txt"
   # The profile lock made unavailable (a folder where its file goes): that launch must read its database serially.
   if [[ "$spec" == launch-lock-unavailable ]]; then rm -f "$PROFILE/Dew.lock"; mkdir -p "$PROFILE/Dew.lock"; fi
@@ -281,11 +341,27 @@ run_app() {
       --data-before "$out/data-before.tsv"
     return $?
   fi
+  if (( HIDDEN_DISPLAY )) && [[ -e "${DEW_GUI_LOCK_DIR:-$HOME/Developer/dew-gui}/.gui-paused" ]]; then
+    log "background test waits: GUI runs are paused"
+    return 75
+  fi
   open -n "${app_env[@]}" "${app_out[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
   # Wait for the runner to write its pid.
   local pid=""
-  for i in {1..600}; do [[ -s "$out/pid" ]] && { pid="$(<"$out/pid")"; break; }; sleep 0.1; done
+  for i in {1..600}; do
+    [[ -s "$out/pid" ]] && { pid="$(<"$out/pid")"; break; }
+    if (( HIDDEN_DISPLAY )) && [[ -s "$out/hidden-display-blocked" ]]; then
+      log "background test waits: $(<"$out/hidden-display-blocked")"
+      return 75
+    fi
+    sleep 0.1
+  done
   if [[ -z "$pid" ]]; then
+    if (( HIDDEN_DISPLAY )); then
+      stop_unconfirmed_display_launch "$out"
+      log "background test waits: app did not confirm a guarded launch"
+      return 75
+    fi
     log "app did not start (no pid file after 60s)"
     # Launch stress: a launch stuck before the runner starts is sampled and ended too (none of it is left running).
     if [[ "$spec" == launch-stress-* ]]; then
@@ -300,6 +376,11 @@ run_app() {
   fi
   log "app pid $pid"
   local start=$SECONDS last="" limit=$DEW_E2E_TIMEOUT scaled=$DEW_E2E_TIMEOUT_GIVEN
+  if (( HIDDEN_DISPLAY )) && [[ ! -s "$out/hidden-display-ready" ]]; then
+    stop_unconfirmed_display_launch "$out"
+    log "background test waits: the app did not confirm display isolation"
+    return 75
+  fi
   while kill -0 "$pid" 2>/dev/null; do
     if (( SECONDS - start > limit )); then
       log "TIMEOUT after ${limit}s — terminating pid $pid"
@@ -473,6 +554,10 @@ run_app() {
     process.exit(tests.some(t => t.status === "failed") ? 1 : 0);
   ' "$out" "$out/quit-requested" "$exit_ms" "$crash_count" "${(j:, :)crash_names}" "$PROFILE/Chromium/dew-engine.log"
   local ext=$?
+  if (( HIDDEN_DISPLAY )) && { [[ -e "$out/hidden-display-blocked" ]] || [[ ! -s "$out/hidden-display-window" ]]; }; then
+    log "background test waits: $(cat "$out/hidden-display-blocked" 2>/dev/null || print 'no verified background window')"
+    return 75
+  fi
   if [[ -s "$out/done" ]]; then
     local rc="$(<"$out/done")"
     (( ext && rc < 1 )) && rc=1
@@ -503,6 +588,7 @@ for n in {2..100}; do
   DEST="$ROOT/artifacts/e2e/$TS-$n"
 done
 WORK="$(mktemp -d "$SCRATCH/dew-e2e-$TS-XXXX")" || exit 2
+[[ -z ${DEW_E2E_DISPLAY_EVIDENCE_DIR:-} ]] || print -r -- "$DEST" > "$DEW_E2E_DISPLAY_EVIDENCE_DIR/artifacts"
 PROFILE="$(mktemp -d "$SCRATCH/dew-e2e-profile-$TS-XXXX")" || exit 2
 
 # ---- real-profile mode: a private clone of the source profile + its preferences suite ----
@@ -579,6 +665,8 @@ for (( pi = 1; pi <= ${#PHASES}; pi++ )); do
   # in the foreground, side by side with other background runs in background mode. Stress and perf suites run alone
   # either way (`all` has stress in it).
   queue_mode=(); [[ "$DEW_BG" != 0 && ",$spec," != *,(all|stress|perf|uiperf)* ]] && queue_mode=(--background)
+  (( ! HIDDEN_DISPLAY )) || queue_mode=(--hidden-display)
+  [[ -z ${DEW_E2E_DISPLAY_EVIDENCE_DIR:-} ]] || print -r -- "$out" > "$DEW_E2E_DISPLAY_EVIDENCE_DIR/phase"
   DEW_E2E_PHASE_EXTRA="${PHASE_EXTRA[$spec]:-}" \
     "$ROOT/scripts/with-gui-lock.sh" $queue_mode "$0" --launch-phase "$spec" "$out" "$reset" ${${CONFIG:#Debug}:+--release}; prc=$?
   RESULTS+=("$out/results.json")

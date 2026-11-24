@@ -22,6 +22,30 @@ extension DewAccountSuites {
   }
 
   @MainActor
+  /// Runs `body` with Classic sidebar off (the workspace row and the Locked section, as a new account's app has them),
+  /// then puts it back. Automated runs start with it on.
+  static func withWorkspaceRow(_ app: AppState, _ body: () async throws -> Void) async throws {
+    let was = app.preferences.classicSidebar
+    app.setBoolPreference(.classicSidebar, false)
+    defer { app.setBoolPreference(.classicSidebar, was) }
+    try await Task.sleep(for: .milliseconds(500))
+    try await body()
+  }
+
+  /// The setup's dots in this build: every page (Pick your apps only when `apps`) less those it leaves out
+  /// (`OnboardingModel.leftOut`: AI and Connect agents in a build without them, Sync without Dew's server).
+  @MainActor
+  static func dots(_ setup: OnboardingSystem, apps: Bool) -> Int {
+    (apps ? 11 : 10) - setup.model.leftOut().count
+  }
+
+  /// `page`'s dot in this build: `full`, its dot with every page on the path, less the pages left out before it.
+  @MainActor
+  static func dot(_ setup: OnboardingSystem, _ page: OnboardingPage, full: Int) -> Int {
+    let before = OnboardingPage.allCases.prefix { $0 != page }
+    return full - setup.model.leftOut().filter { before.contains($0) }.count
+  }
+
   static func click(_ id: String, _ what: String, in w: NSWindow, _ ctx: E2EContext) async throws {
     let frame = try await ctx.visibleControl(id, in: w, what)
     await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
@@ -66,7 +90,7 @@ extension DewAccountSuites {
       try await Self.pick(.arc, setup, in: w, ctx)
       let arcRow = try ctx.unwrap(setup.sources.first { $0.browser == .arc }, "Arc among the browsers")
       ctx.expect(arcRow.hasData && arcRow.summary?.contains("3 spaces") == true, "Arc's summary counted", arcRow.summary ?? "nil")
-      ctx.expectEqual(setup.model.stepCount, 7, "Arc brings its favorites as applets: seven steps, no Pick your apps")
+      ctx.expectEqual(setup.model.stepCount, 8, "Arc brings its favorites as applets: eight steps, no Pick your apps")
       ctx.expect(E2EViewFrames.frame("setup.back", in: w) == nil, "no chevron on the first step")
       ctx.capture(w, "setup-import-pick")
       let continueFrame = try await ctx.visibleControl("setup.primary", in: w, "Continue with Arc")
@@ -80,8 +104,14 @@ extension DewAccountSuites {
       ctx.expect(flow.selectedTypes.contains(.extensions) && flow.selectedTypes.contains(.session), "the sidebar ticked, extensions too")
       ctx.expectEqual(flow.upcomingPrompts.first, .keychain, "the password heads-up comes first")
       _ = try await ctx.visibleControl("setup.importHeadsUp", in: w, "the heads-up before macOS asks")
+      // The step slides in from 12 pt to the right while the last one fades: measure once it's the only one, at rest.
+      try await ctx.waitUntil("the step's slide ended", timeout: 3) {
+        let frames = E2EViewFrames.frames("setup.primary", in: w)
+        return frames.count == 1 && abs(frames[0].minX - continueFrame.minX) < 0.5
+      }
       let bring = try await ctx.visibleControl("setup.primary", in: w, "Bring it over")
-      ctx.expect(abs(bring.midY - continueFrame.midY) < 1, "the main action keeps its place from step to step")
+      ctx.expect(abs(bring.midY - continueFrame.midY) < 1, "the main action keeps its place from step to step",
+                 "Continue at y \(continueFrame.midY), Bring it over at y \(bring.midY)")
       ctx.expect(setup.previewSpec.badges && !setup.previewSpec.highlights.isEmpty, "the preview marks where each row lands")
       ctx.capture(w, "setup-import-what")
       await E2EInput.click(at: NSPoint(x: bring.midX, y: bring.midY), in: w)
@@ -95,7 +125,7 @@ extension DewAccountSuites {
       let applets = summary.applets
       // Pick your apps comes only when no applets came over and the profile has none (a real profile may be full).
       let showsApps = applets == 0 && appletsBefore == 0
-      ctx.expectEqual(setup.model.stepCount, showsApps ? 8 : 7, "Pick your apps comes only when no applets came over")
+      ctx.expectEqual(setup.model.stepCount, showsApps ? 9 : 8, "Pick your apps comes only when no applets came over")
       ctx.expect(setup.previewSpec.checkBadges && !setup.previewSpec.highlights.isEmpty && setup.previewSpec.page == .newPage,
                  "the preview shows the user's library, its rings and badges green")
       ctx.expect(!setup.model.canGoBack, "no way back from a finished import")
@@ -124,6 +154,11 @@ extension DewAccountSuites {
       ctx.expect(extensions.unpackedRecord.entries.allSatisfy { extensions.model.info($0.id) == nil }, "none loaded")
       ctx.expect(flow.folderCount == 2, "counted for their page", "\(flow.folderCount)")
       ctx.capture(w, "setup-import-done")
+      // A new account's sidebar (Classic sidebar off): the preview has the workspace row, its rings and badges in reach.
+      try await Self.withWorkspaceRow(app) {
+        ctx.expect(setup.previewSpec.workspaceRow, "the preview draws the workspace row")
+        ctx.capture(w, "setup-import-done-row")
+      }
       try await Self.click("setup.primary", "Continue", in: w, ctx)
       if setup.model.page == .apps { try await Self.click("setup.skipApps", "Skip for now", in: w, ctx) }
 
@@ -183,30 +218,62 @@ extension DewAccountSuites {
       try await ctx.waitUntil("Dew's own again", timeout: 2) { icons.choice == .dew }
       try await Self.click("setup.primary", "Continue", in: w, ctx)
 
-      // Search your way: every choice on the page, picked with the pointer; Lazy Search shows them where the app opens it.
+      // Search your way: the search engine, every choice on the page, picked with the pointer; Lazy Search shows it where
+      // the app opens it. Brave Search is offered, Ecosia isn't (it stays in Settings).
       _ = try await ctx.visibleControl("setup.page.basics", in: w, "Search your way")
       let env = try ctx.unwrap(app.commandSystem?.env, "commands")
+      ctx.expect(E2EViewFrames.frame("setup.search.brave", in: w) != nil && E2EViewFrames.frame("setup.search.ecosia", in: w) == nil,
+                 "Brave Search's tile, not Ecosia's")
       try await Self.click("setup.search.duckDuckGo", "DuckDuckGo", in: w, ctx)
-      if setup.aiOn { try await Self.click("setup.basics.ai", "AI's switch", in: w, ctx) }
-      try await ctx.waitUntil("AI's switch turns it off", timeout: 2) { !setup.aiOn }
       ctx.expectEqual(env.settings.settings.preferredSearchEngine, .duckDuckGo, "search engine")
-      ctx.expect(!backend.ai.enabled && !backend.ai.isOn(.names) && !backend.ai.isOn(.previews) && backend.ai.isSwitchedOn(.names),
-                 "AI off: every feature, each keeping its own switch")
       if case .lazySearch(let search) = setup.previewSpec.overlay {
-        ctx.expect(search.search == "DuckDuckGo" && !search.ai, "Lazy Search shows the picks",
-                   "\(search)")
+        ctx.expect(search.search == "DuckDuckGo" && !search.aiLit, "Lazy Search shows the pick, its search row lit", "\(search)")
       } else {
         ctx.expect(false, "Lazy Search shows over the window on Search your way")
       }
-      // Every engine's name fits its chip at full size (nothing shrunk or cut).
-      for name in SearchEngine.allCases.filter(\.usableAsInitialDefault).map(\.displayTitle) {
-        ctx.expect(SetupChip.fits(name), "\"\(name)\" fits its chip")
+      // Every engine's name fits its tile at full size (nothing shrunk or cut).
+      for name in SearchEngine.setupChoices.map(\.displayTitle) {
+        ctx.expect(SetupWideTile.fits(name), "\"\(name)\" fits its tile")
+      }
+      for look in [ColorSchemeSetting.light, .dark] {
+        setup.colorScheme = look
+        try await Task.sleep(for: .milliseconds(400))
+        ctx.capture(w, "setup-search-\(look.rawValue)")
+      }
+      try await Self.withWorkspaceRow(app) { ctx.capture(w, "setup-search-row-light") }
+      setup.colorScheme = .light
+      try await Self.click("setup.primary", "Continue", in: w, ctx)
+
+      // AI: its own step, the one switch; off turns every feature off, each keeping its own switch.
+      // Lazy Search lights Dew Agent's row while it's on.
+      _ = try await ctx.visibleControl("setup.page.ai", in: w, "AI")
+      ctx.expectEqual(setup.model.step, showsApps ? 6 : 5, "AI: after Search your way")
+      if setup.aiOn, case .lazySearch(let search) = setup.previewSpec.overlay {
+        ctx.expect(search.ai && search.aiLit, "on: Dew Agent's row shows, lit", "\(search)")
+        for look in [ColorSchemeSetting.light, .dark] {
+          setup.colorScheme = look
+          try await Task.sleep(for: .milliseconds(400))
+          ctx.capture(w, "setup-ai-on-\(look.rawValue)")
+        }
+        setup.colorScheme = .light
+      }
+      if setup.aiOn { try await Self.click("setup.basics.ai", "AI's switch", in: w, ctx) }
+      try await ctx.waitUntil("AI's switch turns it off", timeout: 2) { !setup.aiOn }
+      ctx.expect(!backend.ai.enabled && !backend.ai.isOn(.names) && !backend.ai.isOn(.previews) && backend.ai.isSwitchedOn(.names),
+                 "AI off: every feature, each keeping its own switch")
+      if case .lazySearch(let search) = setup.previewSpec.overlay {
+        ctx.expect(search.search == "DuckDuckGo" && !search.ai, "off: Dew Agent's row goes", "\(search)")
+      } else {
+        ctx.expect(false, "Lazy Search shows over the window on the AI step")
+      }
+      for group in AIColumn.groups {
+        ctx.expect(SetupRowDetail.fits(group.detail), "\"\(group.detail)\" fits its row")
       }
       // And every row's line, at its size: none is cut (a long browser name says "imported" instead).
-      for line in ["Dew Agent, previews, smart names", "Blocks ads and trackers", "Shows ads"] {
+      for line in ["Blocks ads and trackers", "Shows ads", "On · tune each in Settings", "Off across Dew", "Ask questions or run tasks"] {
         ctx.expect(SetupRowDetail.fits(line), "\"\(line)\" fits its row")
       }
-      for line in ["Dew Keychain, synced", "Not filled in", "Dew Keychain · 214 from Arc", "Dew Keychain · 2,145 imported"] {
+      for line in ["Dew Keychain, synced", "Dew autofill off", "Dew Keychain · 214 from Arc", "Dew Keychain · 2,145 imported"] {
         ctx.expect(SetupRowDetail.fits(line, chevron: true), "\"\(line)\" fits the passwords row")
       }
       ctx.expect(!SetupRowDetail.fits("Dew Keychain · 2,145 from ChatGPT Atlas", chevron: true),
@@ -214,21 +281,25 @@ extension DewAccountSuites {
       for look in [ColorSchemeSetting.light, .dark] {
         setup.colorScheme = look
         try await Task.sleep(for: .milliseconds(400))
-        ctx.capture(w, "setup-search-\(look.rawValue)")
+        ctx.capture(w, "setup-ai-off-\(look.rawValue)")
       }
       setup.colorScheme = .light
       try await Self.click("setup.primary", "Continue", in: w, ctx)
 
-      // Browse in peace: the spam ad shows, then the ad blocker (on) pops it; off brings it back, on pops it again. The
-      // password managers open in Dew's glass, not AppKit's menu; Traditional is a card.
+      // Browse in peace: the ad blocker starts off and the spam ad stays, so there's time to try it; on pops it, off
+      // brings it back, on pops it again. The password managers open in Dew's glass,
+      // not AppKit's menu; Traditional is a card.
       _ = try await ctx.visibleControl("setup.page.browsing", in: w, "Browse in peace")
-      ctx.expectEqual(setup.model.step, showsApps ? 6 : 5, "Browse in peace: after Search your way")
+      ctx.expectEqual(setup.model.step, showsApps ? 7 : 6, "Browse in peace: after AI")
+      try await ctx.waitUntil("the blocker starts off", timeout: 2) { !setup.adBlockerOn }
+      ctx.expect(setup.previewSpec.page == .adDemo && !setup.previewSpec.adBlocked && extensions.currentAdBlocker == ExtensionDefaults.off,
+                 "the ad page, with the blocker off")
+      await ctx.sleep(1.5)
+      ctx.expect(E2EViewFrames.frame("setup.adDemo.ad", in: w) != nil, "the ad stays until they turn the blocker on")
+      try await Self.click("setup.basics.adBlocker", "the ad blocker's switch", in: w, ctx)
+      try await ctx.waitUntil("on: the ad pops", timeout: 4) { E2EViewFrames.frame("setup.adDemo.ad", in: w) == nil }
+      ctx.expect(setup.adBlockerOn, "on is saved")
       let blockerBefore = extensions.currentAdBlocker
-      ctx.expect(setup.adBlockerOn && setup.previewSpec.page == .adDemo && setup.previewSpec.adBlocked,
-                 "the ad page, with the blocker on", blockerBefore)
-      try await ctx.waitUntil("the blocker pops the ad after a moment", timeout: 4) {
-        E2EViewFrames.frame("setup.adDemo.ad", in: w) == nil
-      }
       // Settled: the bits gone, the text closed up, the note showing.
       await ctx.sleep(0.7)
       ctx.capture(w, "setup-browsing-clean")
@@ -339,7 +410,7 @@ extension DewAccountSuites {
 
       // Default browser: never changed in a test; Not now moves on.
       _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "Default browser")
-      ctx.expectEqual(setup.model.step, showsApps ? 7 : 6, "Default browser's step: after Look, Pick your icon and the basics' two")
+      ctx.expectEqual(setup.model.step, showsApps ? 8 : 7, "Default browser's step: after Look, Pick your icon and the basics' three")
       if setup.dewIsDefault {
         try await Self.click("setup.primary", "Continue", in: w, ctx)
       } else {
@@ -398,7 +469,7 @@ extension DewAccountSuites {
       try await Self.waitForSetupCard(w, app, ctx)
       try await Self.click("setup.startFresh", "Start fresh", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps")
-      ctx.expectEqual(setup.model.stepCount, 8, "no import: Pick your apps is on the path, eight steps")
+      ctx.expectEqual(setup.model.stepCount, 9, "no import: Pick your apps is on the path, nine steps")
       ctx.expectEqual(setup.model.step, 2, "Pick your apps is the second step")
       ctx.expect(setup.importSummary == nil && app.library.workspaces.allSatisfy { restore.workspaces.contains($0.id) }, "nothing was imported")
       // The preview zooms in on the applets as the page comes.
@@ -482,14 +553,14 @@ extension DewAccountSuites {
       setup.model.go(to: .basics)
       try await Task.sleep(for: .milliseconds(500))
       try await doubleClick("setup.primary", "Continue on Search your way")
-      ctx.expectEqual(setup.model.page, .browsing, "a double-click on Continue moves one page: Browse in peace")
-      try await doubleClick("setup.back", "Back on Browse in peace")
+      ctx.expectEqual(setup.model.page, .ai, "a double-click on Continue moves one page: AI")
+      try await doubleClick("setup.back", "Back on AI")
       ctx.expectEqual(setup.model.page, .basics, "a double-click on Back moves one page: Search your way")
       setup.model.complete()
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
     }
 
-    s.test("setup: a new account gets its mascot from its user id, on the Welcome card and in Settings › Account",
+    s.test("setup: a new account gets its card's look from its user id, on the Welcome card and in Settings › Account",
            requires: ui) { ctx in
       try await E2EDew.resetMock(ctx)
       let backend = try E2EDew.backend(ctx)
@@ -506,7 +577,7 @@ extension DewAccountSuites {
         await Self.waitForWindowToSettle(w, ctx)
       }
       let userID = try ctx.unwrap(backend.account.profile?.userID, "the new account's user id")
-      let mascot = MemberMascot.key(for: userID)
+      let look = MemberMascot.look(for: userID), mascot = look.mascot
       let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
       setup.allowsDockChange = false
       try await ctx.env.ensureForeground(w)
@@ -517,6 +588,9 @@ extension DewAccountSuites {
       _ = try await ctx.visibleControl("setup.memberName", in: w, "the member card's name")
       // The art drawn is the account's own (by its key), on the card and then in Settings.
       _ = try await ctx.visibleControl("setup.mascot.\(mascot)", in: w, "the account's mascot (\(MemberMascot.name(mascot))) on the card")
+      // In its own landscape and window shape.
+      _ = try await ctx.visibleControl("setup.landscape.\(look.landscape.rawValue)", in: w, "the account's landscape on the card")
+      _ = try await ctx.visibleControl("setup.window.\(look.window.rawValue)", in: w, "the account's window shape on the card")
       // The page's slide in settled, so the capture shows Welcome, not the page it left.
       await ctx.sleep(0.6)
       ctx.capture(w, "setup-welcome-mascot")
@@ -527,12 +601,14 @@ extension DewAccountSuites {
       // Settings › Account: their member card on the left, with the same mascot, and who they are beside it.
       app.commandSystem?.env.modals.present(.accountPreferences(.account))
       _ = try await ctx.visibleControl("account.mascot.\(mascot)", in: w, "the same mascot on the member card in Settings › Account", timeout: 5)
+      _ = try await ctx.visibleControl("account.landscape.\(look.landscape.rawValue)", in: w, "the same landscape in Settings › Account")
+      _ = try await ctx.visibleControl("account.window.\(look.window.rawValue)", in: w, "the same window shape in Settings › Account")
       let card = try await ctx.visibleControl("account.memberCard", in: w, "the member card in Settings › Account")
       let name = try await ctx.visibleControl("account.name", in: w, "who they are")
       ctx.expect(card.maxX < name.minX, "the card stands left of the groups", "card \(card), name \(name)")
       await ctx.sleep(0.4)
       ctx.capture(w, "account-mascot")
-      // Download: a click saves the card's picture where downloads go, as a 512 × 808 px PNG named for them.
+      // Download: a click saves the card's picture where downloads go, as a 512 × 848 px PNG named for them.
       let context = try ctx.unwrap(app.commandSystem?.env.context, "the command context")
       let savedFolder = context.downloadsFolder
       let folder = FileManager.default.temporaryDirectory.appendingPathComponent("card-download-\(UUID().uuidString)")
@@ -547,7 +623,7 @@ extension DewAccountSuites {
       let file = folder.appendingPathComponent(MemberCard.fileName(for: "Mascot Tester"))
       try await ctx.waitUntil("the card saved", timeout: 5) { FileManager.default.fileExists(atPath: file.path) }
       let picture = NSBitmapImageRep(data: (try? Data(contentsOf: file)) ?? Data())
-      ctx.expectEqual(picture.map { "\($0.pixelsWide)×\($0.pixelsHigh)" }, "512×808", "the saved card's size")
+      ctx.expectEqual(picture.map { "\($0.pixelsWide)×\($0.pixelsHigh)" }, "512×848", "the saved card's size")
       // Copy: the same picture on the clipboard (this Mac's clipboard comes back after).
       let savedClipboard = (NSPasteboard.general.pasteboardItems ?? []).map { item in
         item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
@@ -565,7 +641,7 @@ extension DewAccountSuites {
       await E2EInput.click(at: NSPoint(x: copy.midX, y: copy.midY), in: w)
       try await ctx.waitUntil("the card copied", timeout: 5) { NSPasteboard.general.data(forType: .png) != nil }
       let copied = NSPasteboard.general.data(forType: .png).flatMap { NSBitmapImageRep(data: $0) }
-      ctx.expectEqual(copied.map { "\($0.pixelsWide)×\($0.pixelsHigh)" }, "512×808", "the copied card's size")
+      ctx.expectEqual(copied.map { "\($0.pixelsWide)×\($0.pixelsHigh)" }, "512×848", "the copied card's size")
       ctx.expect(NSPasteboard.general.readObjects(forClasses: [NSImage.self])?.count == 1, "pasting gives one image")
     }
 
@@ -672,7 +748,7 @@ extension DewAccountSuites {
       app.onboarding = again
       _ = try await ctx.visibleControl("setup.page.basics", in: w, "Search your way again, not the browsers", timeout: 5)
       ctx.expectEqual(again.model.page, .basics, "picks up at Search your way")
-      ctx.expectEqual(again.model.stepCount, 8, "Start fresh's path: Pick your apps on it")
+      ctx.expectEqual(again.model.stepCount, 9, "Start fresh's path: Pick your apps on it")
       ctx.expectEqual(again.model.step, 5, "the fifth dot")
       ctx.expect(again.startedFresh, "Start fresh remembered: the preview shows the user's own library")
       ctx.capture(w, "setup-resumed-basics")
@@ -736,7 +812,7 @@ extension DewAccountSuites {
       app.onboarding = again
       _ = try await ctx.visibleControl("setup.page.look", in: w, "Look again", timeout: 5)
       ctx.expect(again.importLanded, "the import is remembered: the preview keeps the user's library")
-      ctx.expectEqual(again.model.stepCount, 8, "Pick your apps still on the path, though the library has GitHub now")
+      ctx.expectEqual(again.model.stepCount, 9, "Pick your apps still on the path, though the library has GitHub now")
       try await Self.click("setup.back", "Back", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.apps", in: w, "Back to Pick your apps")
       ctx.expectEqual(again.pickedApps, ["github"], "GitHub shows picked")
@@ -925,7 +1001,7 @@ extension DewAccountSuites {
       NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
       try await ctx.waitUntil("imported once the switch is on", timeout: 30) { setup.model.importStage == .done && flow.stage != .importing }
       ctx.expect((flow.summary?.historyItems ?? 0) > 0, "history came in")
-      ctx.expectEqual(setup.model.stepCount, appletsBefore == 0 ? 8 : 7, "Chrome brings no applets: Pick your apps unless the profile has some")
+      ctx.expectEqual(setup.model.stepCount, appletsBefore == 0 ? 9 : 8, "Chrome brings no applets: Pick your apps unless the profile has some")
     }
 
     // Back from a wait went straight back to it (the page followed the flow every 150 ms), and a wait

@@ -675,7 +675,8 @@ final class TwinWorkspaceColumnPreview: NSView {
   /// `TabListController.makeRowContent`; nil for the line (`ActionsPreviewRow`, drawn only) and a drop area (clear).
   static func content(for row: SidebarRow, atTop: Bool, app: AppState) -> RowContent? {
     switch row.kind {
-    case .actions, .lockDropArea, .emptyDropArea, .folderDropArea: return nil
+    // The Agents hub's rows are its own port (pending, main d232ae139): nothing drawn in a preview.
+    case .actions, .lockDropArea, .emptyDropArea, .folderDropArea, .newChat, .hubHeader: return nil
     case .sideLockLine: return RowContent(app: app, kind: .sideLockLine)
     case .tab(let tab, let section):
       // The window's inputs as the list's page rows read them (`TwinRowInputs`: the palette, the preferences, the drag),
@@ -706,6 +707,9 @@ final class TwinWorkspaceColumnPreview: NSView {
     case .tab, .folder: return Metrics.tabRowPitch + card
     case .createPage, .emptyDropArea, .folderDropArea: return Metrics.tabRowPitch
     case .divider: return FolderMetrics.dividerRowHeight + card
+    // The Agents hub's rows (pending port): today's heights (TabListTable.rowHeight).
+    case .newChat: return Metrics.tabRowPitch
+    case .hubHeader: return TabListRowMetrics.dividerHeight(atTop: false)
     }
   }
 

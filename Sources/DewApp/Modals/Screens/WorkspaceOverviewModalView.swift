@@ -4,11 +4,10 @@ import SwiftUI
 
 /// "Workspaces" (`Modal.workspaceOverview`; Arc's Library "Space viewer"), a workspace viewer that pages can be
 /// dragged between: a sheet in the Archived Workspaces family with every open workspace as a card listing its
-/// pages (`WorkspaceOverview`). A click anywhere on a card goes to its workspace (the card rises under the pointer); a
+/// pages (`WorkspaceOverview`). A click on a card goes to its workspace (the card rises under the pointer); a
 /// page dragged onto another card moves there (with its subpages), the sheet staying up and the move's toast offering
-/// Undo; a page's right-click menu moves it without a drag. Typing searches every workspace; the arrows walk the cards
-/// (← / → only while nothing is typed; ⇥ / ⇧⇥ always), ↩ goes to the card's workspace, ⎋ clears the search, then
-/// closes.
+/// Undo; a page's right-click menu moves it without a drag. Typing searches every workspace. Click or use ↑ / ↓ and ↩
+/// to open a matching page. When browsing, the arrows walk workspace cards. ⎋ clears the search, then closes.
 ///
 /// The cards are a plain row, not a lazy one: every card has a frame to drop on, wherever the strip is. The strip opens
 /// on this window's card in its first layout, and only that card's pages are drawn in the first frame; the cards beside
@@ -50,12 +49,10 @@ struct WorkspaceOverviewModalView: View {
   var body: some View {
     let app = state.app
     let workspaces = WorkspaceOverview.workspaces(in: app.library)
-    let searching = !WorkspaceOverview.Query(state.query).isEmpty
     // A search is one pass over every workspace, here; without one each card lists its own workspace (and follows it).
-    let found: [UUID: WorkspaceOverview.Card]? = searching
-      ? Dictionary(WorkspaceOverview.cards(in: app.library, current: state.current, query: state.query).map { ($0.id, $0) },
-                   uniquingKeysWith: { a, _ in a })
-      : nil
+    let searchCards = state.searchCards
+    let found = searchCards.map { Dictionary($0.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
+    let results = searchCards.map { state.searchResults(in: $0) }
     let archived = app.library.archivedWorkspaces.count
     VStack(spacing: 0) {
       header(archived: archived)
@@ -84,7 +81,9 @@ struct WorkspaceOverviewModalView: View {
       // Its views are down: the modal layer, hidden as it closed, shows again after this frame.
       state.app.commandSystem?.modalLayerShowsAfterCommit()
     }
-    .onChange(of: state.query) { _, _ in state.queryChanged() }
+    .onChange(of: results) { _, results in
+      if let results { state.searchResultsChanged(results) }
+    }
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Workspaces")
   }
@@ -190,6 +189,14 @@ struct WorkspaceOverviewModalView: View {
               .id(workspace.id)
           }
         }
+        // A search showing other cards changes the strip at once (the card left "moves left to the
+        // left-most position with an animation instead of just appearing there"): no card slides to its new place,
+        // and none fades out over it. The highlight moves with the search, so the card it lands on is raised in the
+        // same update, and its raise's animation (`WorkspaceOverviewCardView`) took the card's move along with it.
+        .transaction(value: order) { transaction in
+          transaction.animation = nil
+          transaction.disablesAnimations = true
+        }
         .padding(.horizontal, Self.horizontalInset)
         // Room over the cards for the raised one's shadow (the strip clips).
         .padding(.top, 6)
@@ -208,7 +215,14 @@ struct WorkspaceOverviewModalView: View {
       .onChange(of: size.width) { _, width in state.stripChanged(order: order, stripWidth: width) }
       .onChange(of: state.highlight) { _, card in
         guard let card else { return }
-        reveal(card, proxy: proxy)
+        if state.highlightMovedBySearch {
+          // The cards changed in this update: their frames are still the old ones, and the strip doesn't glide.
+          var still = Transaction()
+          still.disablesAnimations = true
+          withTransaction(still) { proxy.scrollTo(card) }
+        } else {
+          reveal(card, proxy: proxy)
+        }
       }
       .onChange(of: state.scrollStep) { _, step in
         guard let step else { return }
@@ -284,7 +298,7 @@ struct WorkspaceOverviewCardSlot: View {
   @ViewBuilder private var content: some View {
     let flag = state.drawFlag(workspace.id)
     if searching, let found {
-      WorkspaceOverviewCardView(state: state, card: found, moveTargets: moveTargets, drawsRows: flag.on)
+      WorkspaceOverviewCardView(state: state, card: found, moveTargets: moveTargets, drawsRows: flag.on, searching: true)
     } else if flag.on, let card = WorkspaceOverview.card(for: workspace, current: state.current) {
       WorkspaceOverviewCardView(state: state, card: card, moveTargets: moveTargets, drawsRows: true,
                                 glides: state.glidesRows(workspace.id))

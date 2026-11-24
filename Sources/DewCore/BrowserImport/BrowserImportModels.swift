@@ -3,7 +3,7 @@ import Foundation
 /// A browser Dew can import from. Declaration order is the grid order:
 /// the browsers people switch from most first, then the other Chromium ones.
 public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable, Hashable {
-  case safari, chrome, arc, dia, brave, firefox, zen, edge, comet, atlas, orion, opera, vivaldi, helium, aside, sidekick
+  case safari, chrome, arc, dia, brave, firefox, zen, edge, comet, atlas, orion, opera, vivaldi, helium, aside, ardia, sidekick
 
   /// How the data is stored: Chromium's profile folders, Firefox's (Zen is a Firefox), Safari's or Orion's (WebKit).
   public enum Family: Sendable { case safari, chromium, firefox, orion }
@@ -27,6 +27,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .vivaldi: return "Vivaldi"
     case .helium: return "Helium"
     case .aside: return "Aside"
+    case .ardia: return "Ardia"
     case .sidekick: return "Sidekick"
     }
   }
@@ -67,6 +68,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .vivaldi: return "v.circle.fill"
     case .helium: return "asterisk"
     case .aside: return "circle.circle"
+    case .ardia: return "sun.horizon.fill"
     case .edge: return "e.circle.fill"
     case .firefox: return "f.circle.fill"
     }
@@ -90,6 +92,8 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .vivaldi: return ["com.vivaldi.Vivaldi"]
     case .helium: return ["net.imput.helium"]
     case .aside: return ["at.studio.AsideBrowser"]
+    // Its nightly is a Sparkle channel of the same app, not an app of its own.
+    case .ardia: return ["com.ardia.browser"]
     case .edge: return ["com.microsoft.edgemac", "com.microsoft.edgemac.Beta", "com.microsoft.edgemac.Dev"]
     }
   }
@@ -117,6 +121,9 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .vivaldi: return "Library/Application Support/Vivaldi"
     case .helium: return "Library/Application Support/net.imput.helium"
     case .aside: return "Library/Application Support/Aside"
+    // Ardia's app keeps its own files (its tabs and sidebar in `session.json`, `ArdiaSessionParser`) in a folder named
+    // after its bundle id, the engine's profiles in `Chromium` inside it (`Default`, `Profile <id>`).
+    case .ardia: return "Library/Application Support/com.ardia.browser/Chromium"
     case .edge: return "Library/Application Support/Microsoft Edge"
     }
   }
@@ -138,8 +145,6 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
   public var supportedTypes: [ImportDataType] {
     switch self {
     case .arc: return [.session, .history, .cookies, .passwords, .extensions]
-    // Dia keeps its tabs and sidebar in encrypted stores, and has no bookmarks.
-    case .dia: return [.history, .cookies, .passwords, .extensions]
     // Atlas's cookies and passwords are encrypted with a key only OpenAI's apps can read.
     case .atlas: return [.session, .bookmarks, .history]
     case .safari, .firefox, .zen: return [.session, .bookmarks, .history, .cookies]
@@ -148,8 +153,35 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     }
   }
 
-  /// Arc and Zen: spaces become workspaces one to one (pinned → locked pages, favorites / essentials → applets).
-  public var importsSpaces: Bool { self == .arc || self == .zen }
+  /// What it can bring (Setup's line before the count is in): a sidebar's own parts in the browser's words, else from
+  /// `supportedTypes`, the first three of tabs, bookmarks, passwords, history, logins and extensions ("Tabs, bookmarks
+  /// and passwords").
+  public var broughtLine: String {
+    switch self {
+    case .arc: return "Spaces, pinned tabs and favorites"
+    case .zen: return "Spaces, pinned tabs and essentials"
+    case .ardia: return "Profiles, pinned tabs and top apps"
+    case .dia: return "Pins, tabs and tab groups"
+    default: break
+    }
+    let words: [(ImportDataType, String)] = [(.session, "tabs"), (.bookmarks, "bookmarks"), (.passwords, "passwords"),
+                                             (.history, "history"), (.cookies, "logins"), (.extensions, "extensions")]
+    let list = words.filter { supportedTypes.contains($0.0) }.prefix(3).map(\.1)
+    guard let last = list.last else { return "" }
+    let line = list.count == 1 ? last : list.dropLast().joined(separator: ", ") + " and " + last
+    return line.prefix(1).uppercased() + line.dropFirst()
+  }
+
+  /// Arc, Zen and Ardia: spaces (Ardia's profiles) become workspaces one to one (pinned → locked pages, favorites /
+  /// essentials / Top Apps → applets).
+  public var importsSpaces: Bool { self == .arc || self == .zen || self == .ardia }
+
+  /// Its tabs come from a sidebar with applets (Arc's, Zen's and Ardia's spaces, Dia's pins and windows: `ImportedSidebar`),
+  /// not Chromium's or Firefox's windows. Dia's windows are named like other browsers' ("Dia window N").
+  public var importsSidebar: Bool { importsSpaces || self == .dia }
+
+  /// Its open tabs are encrypted with the "Safe Storage" key too (Dia's `tabs.db`): the Keychain is asked for them.
+  public var encryptsTabs: Bool { self == .dia }
 
   /// macOS 27 keeps these browsers' data folders from other apps (sandboxd's default rules; Arc, Zen and the other
   /// Chromiums aren't on the list). Every read is turned down, listing the folder itself included. On 27.0.1 that showed
@@ -177,7 +209,9 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     guard supportedTypes.contains(type) else { return [] }
     if family == .safari { return [.fullDiskAccess] }
     var result: [ImportPermission] = dataFolderIsProtected ? [.browserData] : []
-    if (type == .cookies || type == .passwords), family == .chromium, safeStorageService != nil { result.append(.keychain) }
+    if type == .cookies || type == .passwords || (type == .session && encryptsTabs), family == .chromium, safeStorageService != nil {
+      result.append(.keychain)
+    }
     return result
   }
 
@@ -238,8 +272,10 @@ public enum ImportDataType: String, CaseIterable, Sendable, Hashable, Codable {
     }
   }
 
-  /// The title for `browser`'s data ("Spaces & pinned tabs" for Arc and Zen).
+  /// The title for `browser`'s data ("Spaces, pinned tabs & favorites" for Arc and Zen, in their own words for Ardia and Dia).
   public func title(for browser: ImportBrowser) -> String {
+    if self == .session, browser == .ardia { return "Profiles, pinned tabs & top apps" }
+    if self == .session, browser == .dia { return "Pins, tabs & tab groups" }
     if self == .session, browser.importsSpaces { return "Spaces, pinned tabs & favorites" }
     return title
   }

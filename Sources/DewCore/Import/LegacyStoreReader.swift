@@ -41,13 +41,11 @@ public struct LegacyStoreReader: Sendable {
   ///     to bound import time. Items tagged by the user are always imported on top of the cap.
   ///   - maxVisitsPerItem: Keep at most this many (most recent) visits per history item. The
   ///     score and `visitCount` still reflect all visits.
-  ///   - now: Reference time for "is this tab snoozed".
   ///   - preferredUserID: When the store holds several `UserData` rows, import the one with this
   ///     `userId` (the account id SigmaOS saved) if present.
   public func read(
     maxHistoryItems: Int = 20_000,
     maxVisitsPerItem: Int = 100,
-    now: Date = Date(),
     preferredUserID: UUID? = nil
   ) throws -> LegacySnapshot {
     guard FileManager.default.fileExists(atPath: storeURL.path) else { throw LegacyStoreReaderError.storeNotFound }
@@ -64,7 +62,6 @@ public struct LegacyStoreReader: Sendable {
     let options = LegacyExtraction.Options(
       maxHistoryItems: max(0, maxHistoryItems),
       maxVisitsPerItem: max(0, maxVisitsPerItem),
-      now: now,
       preferredUserID: preferredUserID
     )
     do {
@@ -96,7 +93,6 @@ struct LegacyExtraction {
   struct Options: Sendable {
     var maxHistoryItems: Int
     var maxVisitsPerItem: Int
-    var now: Date
     var preferredUserID: UUID?
   }
 
@@ -348,7 +344,7 @@ struct LegacyExtraction {
     for (row, archivedFlag) in included {
       let id = resolveID(row.id, entity: "Workspace", pk: row.pk)
       idByPK[row.pk] = id
-      let mapping = LegacyTabMapping.map(rawTabsByWorkspace[row.pk]?.tabs ?? [], now: options.now)
+      let mapping = LegacyTabMapping.map(rawTabsByWorkspace[row.pk]?.tabs ?? [])
       stats.tabs += mapping.tabs.count
       stats.skippedFreshNewPages += mapping.skippedFreshNewPages
       stats.skippedUnresolvableTabs += mapping.skippedUnresolvable
@@ -358,11 +354,9 @@ struct LegacyExtraction {
       stats.reorderedChildren += mapping.reorderedChildren
 
       // Active tab per pane: `Workspace.primaryTab`/`secondaryTab`, falling back to the inverse
-      // `BrowserTab.primaryIn`/`secondaryIn`. Dropped when the tab was skipped or is snoozed.
+      // `BrowserTab.primaryIn`/`secondaryIn`. Dropped when the tab was skipped.
       func activeTab(_ pk: Int64?, fallback: Int64?) -> UUID? {
-        guard let tab = (pk.flatMap { mapping.tabsByPK[$0] }) ?? (fallback.flatMap { mapping.tabsByPK[$0] }),
-              tab.list != .snoozed else { return nil }
-        return tab.id
+        ((pk.flatMap { mapping.tabsByPK[$0] }) ?? (fallback.flatMap { mapping.tabsByPK[$0] }))?.id
       }
       let tabs = rawTabsByWorkspace[row.pk]
       workspaces.append(LegacyWorkspace(
@@ -410,12 +404,12 @@ struct LegacyExtraction {
     }
     let hasOrder = has("ZTAB", "Z_FOK_WORKSPACE")
     if !hasOrder { warn("Column ZTAB.Z_FOK_WORKSPACE missing; tabs in creation order") }
-    for column in ["ZREPORTDATA", "ZCOLLAPSECHILDREN", "ZLOCKEDURL", "ZSNOOZEDATE"] where !has("ZTAB", column) {
+    for column in ["ZREPORTDATA", "ZCOLLAPSECHILDREN", "ZLOCKEDURL"] where !has("ZTAB", column) {
       warn("Column ZTAB.\(column) missing (older store); using defaults")
     }
     let names = [
       "Z_PK", "ZWORKSPACE", "ZID", "ZURL", "ZTITLE", "ZOVERRIDDENTITLE", "ZFAVICON", "ZDISPLAYINSIDEVIEW", "ZISSHARED",
-      "ZLOCKED", "ZLOCKEDURL", "ZCOLLAPSECHILDREN", "ZSNOOZEDATE", "ZPARENT", "ZPRIMARYIN", "ZSECONDARYIN",
+      "ZLOCKED", "ZLOCKEDURL", "ZCOLLAPSECHILDREN", "ZPARENT", "ZPRIMARYIN", "ZSECONDARYIN",
     ]
     let report = has("ZTAB", "ZREPORTDATA") ? "(ZREPORTDATA IS NOT NULL) AS HASREPORT" : "0 AS HASREPORT"
     let order = hasOrder ? "ZWORKSPACE, Z_FOK_WORKSPACE, Z_PK" : "ZWORKSPACE, Z_PK"
@@ -437,7 +431,6 @@ struct LegacyExtraction {
         locked: row.dbValue("ZLOCKED").bool,
         lockedURL: row.dbValue("ZLOCKEDURL").string,
         collapseChildren: row.dbValue("ZCOLLAPSECHILDREN").bool,
-        snoozeDate: row.dbValue("ZSNOOZEDATE").referenceDate,
         parentPK: row.dbValue("ZPARENT").int64,
         hasReportData: row.dbValue("HASREPORT").bool
       )

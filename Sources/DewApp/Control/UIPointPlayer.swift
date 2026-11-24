@@ -238,7 +238,10 @@ final class UIPointPlayer {
       [shown[other.key], cardFrame(of: other.key)].compactMap { $0 }
     }
     avoid += GuidePlayer.shared.drawn
-    if let panel = DewUIPointer.locate("commandBar.panel", main: main)?.screen { avoid.append(panel.insetBy(dx: -8, dy: -8)) }
+    // Lazy Search's panel only while it's open, as the guide player does: looked for on every tick, it cost each one.
+    if app.commandSystem?.currentLazySearchModel != nil, let panel = DewUIPointer.locate("commandBar.panel", main: main)?.screen {
+      avoid.append(panel.insetBy(dx: -8, dy: -8))
+    }
     let moved = shown[entry.key] != box || !drawing.card.isVisible || avoided[entry.key] != avoid
     shown[entry.key] = box
     avoided[entry.key] = avoid

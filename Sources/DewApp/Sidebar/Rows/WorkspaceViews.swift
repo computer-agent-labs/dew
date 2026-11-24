@@ -93,7 +93,12 @@ struct WorkspaceTileView: View {
             }
           }
         }
-        if workspace.showBadge && !isSelected {
+        if workspace.agentsNeedYou {
+          // An agent waits on the person, drawn apart from the gray: full strength on a grayed tile too. The hand
+          // symbol in the accent, ringed in the bar's colour.
+          AgentsNeedYouBadge(size: 11, ring: palette.background)
+            .padding([.top, .trailing], -4)
+        } else if workspace.showBadge && !isSelected {
           Circle()
             .fill(palette.accent)
             .frame(width: 8, height: 8)
@@ -188,7 +193,8 @@ struct WorkspaceTitleView: View {
 
   /// The ⋯ shows while the title is hovered or its settings are open; the extensions move over for it
   /// (with the workspace row on or off).
-  private var moreShown: Bool { hovering || editing != nil }
+  /// Never on Agents: its settings are Dew's (`editWorkspace` refuses them), so neither the ⋯ nor a click opens them.
+  private var moreShown: Bool { (hovering || editing != nil) && !workspace.isAgents }
 
   /// The pinned icons that fit beside the whole title, at most three: as the sidebar narrows they go one at a time
   /// (3, 2, 1) before the name shortens (2026-11-10). The ⋯'s room counts though it only shows on hover.
@@ -200,6 +206,7 @@ struct WorkspaceTitleView: View {
   }
 
   private func toggleSettings() {
+    guard !workspace.isAgents else { return }
     if let closedAt, Date().timeIntervalSince(closedAt) < 0.3 { return }
     workspace.liveState.editingAttribute = editing == nil ? .settings : nil
   }
@@ -394,7 +401,8 @@ struct WorkspaceSettingsPopover: View {
       // new profile (`BrowserActions.setProfile`). Disabled while Incognito is on (every private page is separate); the
       // workspace goes back to it when Incognito is turned off.
       profileRow
-      toggle("Incognito", help: WorkspaceProfileTexts.incognitoHint,
+      // (The tour's Playground is never incognito and stays on Personal: `BrowserActions.editWorkspace`.)
+      toggle("Incognito", help: WorkspaceProfileTexts.incognitoHint, disabled: workspace.isPlayground,
              isOn: Binding(get: { workspace.isPrivate }, set: { on in
                app.actions.editWorkspace(workspace, isPrivate: on, userInitiated: false)
              }))
@@ -513,8 +521,8 @@ struct WorkspaceSettingsPopover: View {
         workspace.liveState.editingAttribute = nil
         app.commandSystem?.env.modals.present(.accountPreferences(.profiles))
       })
-      .disabled(workspace.isPrivate)
-      .opacity(workspace.isPrivate ? 0.5 : 1)
+      .disabled(workspace.isPrivate || workspace.isPlayground)
+      .opacity(workspace.isPrivate || workspace.isPlayground ? 0.5 : 1)
     }
     .uiAnchor("workspaceSettings.profile")
   }
@@ -681,5 +689,27 @@ struct WorkspaceDragPreviewView: View {
   var body: some View {
     WorkspaceTileView(workspace: workspace, isSelected: true, isDropTarget: false, isDragPlaceholder: false, number: nil)
       .frame(width: 38, height: 38)
+  }
+}
+
+/// The Agents tile's ✋, seen from any workspace while an agent needs the person: the hand symbol in the accent, ringed in
+/// `ring` (the bar's colour) so it reads over the tile's corner at 1x. The ring is the glyph drawn 1.5 pt out in eight
+/// directions behind it. (The Agents hub's rows file declared it; this file is its one caller here.)
+private struct AgentsNeedYouBadge: View {
+  var size: CGFloat = 11
+  let ring: Color
+  @Environment(Palette.self) private var palette
+
+  var body: some View {
+    let glyph = Image(systemName: "hand.raised.fill").font(.system(size: size, weight: .semibold))
+    ZStack {
+      ForEach(0..<8, id: \.self) { i in
+        let angle = Double(i) * .pi / 4
+        glyph.foregroundStyle(ring).offset(x: 1.5 * cos(angle), y: 1.5 * sin(angle))
+      }
+      glyph.foregroundStyle(palette.accent)
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("An agent needs you")
   }
 }

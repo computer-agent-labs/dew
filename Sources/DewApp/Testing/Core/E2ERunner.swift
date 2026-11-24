@@ -202,12 +202,19 @@ final class E2ERunner {
     environment.noteBackgroundActive()   // active already as it starts (background mode)
     let coveredBefore = WindowInput.coveredSpots.count
     let windowsBefore = E2ELeftoverWindows.open()
+    let transientsBefore = E2ELeftoverWindows.transients()
     // Not in an explicit suite: a relaunch phase (persist-write) leaves its window's layout on purpose for the next
     // launch to find, and the window saves it as it changes.
     let sidebarBefore = suite.explicitOnly ? nil : E2ELeftoverWindows.sidebar()
+    // Not in an explicit suite either: a relaunch phase can leave a workspace for the next launch to find.
+    let workspacesBefore = suite.explicitOnly ? nil : E2ELeftoverWorkspaces.snapshot()
     let signpost = e2eSignposter.beginInterval("test", id: e2eSignposter.makeSignpostID(), "\(suite.name, privacy: .public)/\(test.name, privacy: .public)")
     let outcome = await withTimeout(test.timeout, {
-      defer { ctx.bodyEndedMs = ctx.elapsedMs }
+      self.displayEvidenceEvent("test-start", test: "\(suite.name)/\(test.name)")
+      defer {
+        ctx.bodyEndedMs = ctx.elapsedMs
+        self.displayEvidenceEvent("test-end", test: "\(suite.name)/\(test.name)")
+      }
       try await test.body(ctx)
     })
     let outcomeAtMs = ctx.bodyEndedMs ?? ctx.elapsedMs
@@ -301,7 +308,10 @@ final class E2ERunner {
     // After the failure's capture, which shows them.
     for line in await E2ELeftoverWindows.closeLeftovers(after: "\(suite.name)/\(test.name)", before: windowsBefore + ctx.keptOpenWindows,
                                                         outputDirectory: outputDirectory) { ctx.log("⚠︎ \(line)") }
+    for line in await E2ELeftoverWindows.closeTransients(after: "\(suite.name)/\(test.name)", before: transientsBefore,
+                                                         outputDirectory: outputDirectory) { ctx.log("⚠︎ \(line)") }
     for line in E2ELeftoverWindows.restoreSidebar(after: "\(suite.name)/\(test.name)", before: sidebarBefore) { ctx.log("⚠︎ \(line)") }
+    for line in E2ELeftoverWorkspaces.report(after: "\(suite.name)/\(test.name)", before: workspacesBefore) { ctx.log("⚠︎ \(line)") }
     return E2ETestResult(suite: suite.name, name: test.name, status: status, reason: reason, startedAt: started,
                          durationMs: Double(e2eNowNs() - t0) / 1e6, assertions: ctx.assertions, steps: ctx.steps, metrics: ctx.metrics,
                          artifacts: ctx.artifacts, log: ctx.logLines, tags: test.tags, focusEvidence: focusEvidence)
@@ -544,9 +554,34 @@ final class E2ERunner {
     }
     """
 
+  private func displayEvidenceEvent(_ event: String, test: String) {
+    guard CommandLine.arguments.contains("--e2e-display-evidence") else { return }
+    let file = outputDirectory.appendingPathComponent("display-tests.tsv")
+    let prefix = "--e2e-front-display="
+    let expected = CommandLine.arguments.first { $0.hasPrefix(prefix) }
+      .flatMap { UUID(uuidString: String($0.dropFirst(prefix.count))) }
+    var key = NSApp.keyWindow == nil ? "none" : "other"
+    if let expected, let number = NSApp.keyWindow?.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+       number.uint32Value == CGMainDisplayID(),
+       let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue(),
+       UUID(uuidString: CFUUIDCreateString(nil, uuid) as String) == expected {
+      key = "primary"
+    }
+    let line = "\(e2eNowNs())\t\(event)\t\(test)\t\(NSApp.isActive)\t\(environment.focusIntervals.count)\t\(key)\n"
+    if let handle = try? FileHandle(forWritingTo: file) {
+      defer { try? handle.close() }
+      _ = try? handle.seekToEnd()
+      try? handle.write(contentsOf: Data(line.utf8))
+    } else {
+      try? line.write(to: file, atomically: true, encoding: .utf8)
+    }
+  }
+
   private func finish(exitCode code: Int32, note: String? = nil) async {
     guard !finished else { return }
     finished = true
+    E2EHiddenDisplay.current?.finish()
+    displayEvidenceEvent("finish", test: "-")
     if let note { e2eLog.error("\(note, privacy: .public)") }
     writeResults(complete: true, exitCode: code)
     try? "\(code)\n".write(to: outputDirectory.appendingPathComponent("done"), atomically: true, encoding: .utf8)

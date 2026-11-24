@@ -7,8 +7,10 @@ import SwiftUI
 struct RootView: View {
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
-  /// The cheat sheet has been shown in this window: from then on it stays in the window while closed (`sidePlace`).
+  /// The cheat sheet has been shown in this window: from then on it stays in the window while closed (`SideCardHost`).
   @State private var keptSide = KeptSidePanel()
+  /// Where the right panel's side card is in its own host (`SideCardHost`): the parts drawn round it here follow it.
+  @State private var sideMotion = SideCardMotion()
   /// This window is opaque under the max glass twin's own glass (the desktop picture or the plain frame); false while it's
   /// see-through with live glass (`MaxGlassWallpaperView` decides, per window, as the backdrop and the desktop change).
   @State private var wallpaperBacked = false
@@ -60,6 +62,12 @@ struct RootView: View {
         if !app.requiresSignIn, app.isActiveWindow, let extensions = app.extensions {
           extensions.anchoredPopupLayer(windowSize: proxy.size, topBarBottom: geo.topBar.maxY)
         }
+        // Tips: the shown card's shadow, and the ring and line to the control it's about (the card itself is in a panel
+        // of its own over the window, `HintPresenter`). Over the shell, under the modals; takes no clicks.
+        if !app.showsWelcomeCard {
+          HintOverlay(page: geo.mainCard)
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
         // The theme picker, over the shell and under the modals: the window around it is its preview.
         if !app.showsWelcomeCard, app.showsThemePicker {
           ThemePickerPanel(windowSize: proxy.size)
@@ -105,6 +113,8 @@ struct RootView: View {
       }
       // For the parts that fade with the key state themselves (`keyWindowFade`): the dim and the stoplights.
       .environment(\.shellMotion, whole ? nil : motion)
+      // Where the side card is in its host, for the parts drawn round it (agents' glows and labels).
+      .environment(sideMotion)
       .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
       // Mission Control is open: the whole window lightly blurred under the overlay's card (`MissionControlOverlays`).
       .overlay { MissionControlBlurLayer { app.missionControlBlur } }
@@ -169,10 +179,9 @@ struct RootView: View {
     FrameBackground(focusGlass: focusGlass, cornerRadius: app.layout.windowCornerRadius)
       .environment(\.maxGlassOverDesktop, true)   // the frame sits right on the desktop
 
-    // Content layer. The cards' levitation shadow is one layer under them all, cut out by each, so the side card's
-    // doesn't fall on the main page (none edge to edge: radius 0).
-    CardLevitationShadow(cards: shadowCards(geo), style: WindowCorners.style)
-      .animation(AnimationPolicy.app(PeekModalContainer.openSpring), value: ModalLayer.peekShown(app))
+    // Content layer. The main card's levitation shadow, under it and cut out by both cards (none edge to edge: radius 0);
+    // the side card's is in its host (`SideCardHost`).
+    CardShadows(geo: geo)
     // Each card's typing halo is cut out over the other card only when they sit side by side (docked split). A side card
     // over the main one (hover mode, `rightPanelOverlay`) would cut away nearly all of a halo; there, a glow may fall on
     // the other card as its levitation shadow does.
@@ -180,22 +189,29 @@ struct RootView: View {
     PaneCard(pane: .main, card: geo.mainCard, band: geo.toolbarBand, content: geo.mainContent, cornerRadius: geo.cornerRadius,
              neighbour: sideBySide ? geo.sideCard : nil)
       .dewToolTipUnderPanel()
-    // Shown, or the cheat sheet kept closed (`sidePlace`): one place in the tree either way, so closing and opening
-    // it again never takes its views out of the window.
-    let side = sidePlace(geo, size: size)
-    if let side {
-      SidePaneCard(card: side.card, band: side.band, content: side.content, cornerRadius: geo.cornerRadius,
-                   isOverlay: !side.parked && app.rightPanel.showHover, neighbour: sideBySide ? geo.mainCard : nil,
-                   parked: side.parked)
-        .dewToolTipUnderPanel()
-        // Kept closed, it goes at once when another side view takes the panel (nothing of it is drawn to fade out).
-        .transition(side.parked ? .identity : .opacity)
+    // The side card (a page, a side view, the kept cheat sheet) in a host of its own over the window: ⌘→ slides it in
+    // from past the window's right edge and out again on Core Animation, beside the main card (`SideCardHost`). It's
+    // always there, so the kept cheat sheet's views never leave the window either.
+    let shown = app.rightPanel.showing && !app.rightPanel.showHover
+    let open = openGeometry(geo, size: size, shown: shown)
+    let place = open.flatMap { open in
+      open.sideCard.flatMap { card in
+        open.sideContent.map {
+          SideCardPlace(card: card, content: $0, band: open.toolbarBand, cornerRadius: geo.cornerRadius, mainCard: open.mainCard,
+                        peekShown: ModalLayer.peekShown(app))
+        }
+      }
     }
-    // Hover mode (a page dragged with the panel closed) over a kept cheat sheet: the drop target in a card of its own, the
-    // cheat sheet's staying as it is (it would be made again at the drop).
-    if side?.parked == true, app.rightPanel.showHover, let card = geo.sideCard, let content = geo.sideContent {
+    SideCardHost(shown: shown, place: place, shadow: open.flatMap { SideCardShadow(app, open: $0) },
+                 edgeGap: ShellGeometry.handleColumn + (geo.cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0),
+                 windowSize: size, app: app, motion: sideMotion, keptSide: keptSide)
+      .frame(width: size.width, height: size.height)
+    // Hover mode (a main page dragged with the panel closed): the drop target over the main card in a card of its own, on
+    // this path as before (its own rect and fade, no slide); a kept cheat sheet stays as it is meanwhile.
+    if app.rightPanel.showHover, let card = geo.sideCard, let content = geo.sideContent {
       SidePaneCard(card: card, band: geo.toolbarBand, content: content, cornerRadius: geo.cornerRadius, isOverlay: true)
         .dewToolTipUnderPanel()
+        .transition(.opacity)
     }
     // Override key dim over each web area; like the modal layers, the fading dim
     // must not take clicks once the override key is released.
@@ -205,7 +221,7 @@ struct RootView: View {
         .placed(in: geo.mainHole)
         .allowsHitTesting(env.keyboard.overrideMode)
       if let sideHole = geo.sideHole {
-        OverrideDimView(env: env, area: .side)
+        OverrideDimView(env: env, area: .side, sideMotion: sideMotion)
           .clipShape(RoundedRectangle(cornerRadius: geo.cornerRadius, style: WindowCorners.style))
           .placed(in: sideHole)
           .allowsHitTesting(env.keyboard.overrideMode)
@@ -236,7 +252,7 @@ struct RootView: View {
     // bar, centred on the main card.
     if app.buttonEditing.isEditing {
       ButtonEditingShield().placed(in: geo.mainHole)
-      if let sideHole = geo.sideHole { ButtonEditingShield().placed(in: sideHole) }
+      if let sideHole = geo.sideHole { SideLanded(motion: sideMotion) { ButtonEditingShield().placed(in: sideHole) } }
       // Centred on the main card, kept inside the window (a narrow one with the sidebar shown has the card off centre).
       let panelWidth = min(ButtonEditorPanel.width, size.width - 16)
       let panelMid = min(max(geo.mainCard.midX, panelWidth / 2 + 8), size.width - panelWidth / 2 - 8)
@@ -259,38 +275,21 @@ struct RootView: View {
       .frame(width: size.width, height: size.height)
   }
 
-  /// The cards casting the levitation shadow: the main card, and the side card unless it's the drop target.
-  /// The cards' shadows; behind a Peek, of the cards shrunk under it (`PaneCard`).
-  private func shadowCards(_ geo: ShellGeometry) -> [CardLevitationShadow.Card] {
-    let peek = ModalLayer.peekShown(app)
-    let main = PaneCard.shadowCard(card: peek ? ShellGeometry.peekShrunk(geo.mainCard) : geo.mainCard, cornerRadius: geo.cornerRadius)
-    guard let sideCard = geo.sideCard.map({ peek && PaneToolbarTint.sideShowsPage(app) ? ShellGeometry.peekShrunk($0) : $0 }),
-          let side = SidePaneCard.shadowCard(app, card: sideCard, cornerRadius: geo.cornerRadius) else {
-      return [main]
+  /// Where the side card rests when open: the open panel's place, or, closed, the place it opens at (also the kept
+  /// cheat sheet's, hidden: `SidePaneCard.parked`). Nil when the panel can't open.
+  /// The shell laid out with the right panel open, where the side card rests (`SideCardHost`): this one while it's open,
+  /// else at the panel's width; nil when it can't open.
+  private func openGeometry(_ geo: ShellGeometry, size: CGSize, shown: Bool) -> ShellGeometry? {
+    if shown, geo.sideCard != nil {
+      if SidePaneCard.keepsClosed(app) { keptSide.kept = true }
+      return geo
     }
-    return [main, side]
-  }
-
-  /// Where the side card goes: the open panel's place, or, for a closed cheat sheet shown before in this window, the place
-  /// it opens at, hidden (`SidePaneCard.parked`).
-  private func sidePlace(_ geo: ShellGeometry, size: CGSize) -> SidePaneCard.Place? {
-    let hover = app.rightPanel.showHover
-    let parks = keptSide.kept && SidePaneCard.keepsClosed(app)
-    if let card = geo.sideCard, let content = geo.sideContent, !(parks && hover) {
-      if !hover, SidePaneCard.keepsClosed(app) { keptSide.kept = true }
-      return SidePaneCard.Place(card: card, content: content, band: geo.toolbarBand, parked: false)
-    }
-    // Closed, opening (its width comes a step later: `RightPanelState.openStepDelay`), or open only for a drag's drop
-    // target (hover mode).
-    guard parks else { return nil }
     let width = app.rightPanel.openWidth
     guard width > 0 else { return nil }
     var open = input(size: size)
     open.rightPanelWidth = width
     open.rightPanelOverlay = false
-    let opened = ShellGeometry(open)
-    guard let card = opened.sideCard, let content = opened.sideContent else { return nil }
-    return SidePaneCard.Place(card: card, content: content, band: opened.toolbarBand, parked: true)
+    return ShellGeometry(open)
   }
 
   private func input(size: CGSize) -> ShellGeometry.Input { .shell(of: app, windowSize: size) }

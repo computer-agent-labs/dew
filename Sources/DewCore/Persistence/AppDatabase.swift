@@ -6,7 +6,8 @@ import GRDB
 /// Since v5 (`DewStorageMigration`) every kind of item has its own table, one row per item: workspaces and their pages
 /// (fractional `sortKey` ordering, one-level `parentId`), folders and their dividers, profiles (and the deleted ones'
 /// ids), applets, site settings by host, "always open in" rules and the library's settings. Plus this Mac's own state
-/// (`appState`), history items/visits with an FTS5 index on (title, url), tags on history items, and Shelves (`bookmark`).
+/// (`appState`), history items/visits with an FTS5 index on (title, url), tags on history items, Shelves (`bookmark`) and
+/// agents' threads (`agentThread`).
 public struct AppDatabase: Sendable {
   public let writer: any DatabaseWriter
 
@@ -282,8 +283,127 @@ public struct AppDatabase: Sendable {
       }
       try markVisitNames(db)
     }
+    // A site's engine the person chose ("Open in WebKit" / "Open in Chromium", `PagePreference.engine`): this Mac's only,
+    // never synced.
+    m.registerMigration("v18-site-engine", foreignKeyChecks: .immediate) { db in
+      try db.alter(table: "site") { t in t.add(column: "engine", .text) }
+    }
+    // Agents' threads (`AgentThread`, the Agents workspace).
+    m.registerMigration("v18-agent-threads", foreignKeyChecks: .immediate) { db in
+      try db.create(table: "agentThread", options: [.ifNotExists]) { t in
+        t.primaryKey("id", .text)
+        t.column("agentKind", .text).notNull()
+        t.column("agentName", .text).notNull()
+        t.column("title", .text)
+        t.column("sourceWorkspaceId", .text)
+        t.column("sourceProfileId", .text)
+        t.column("surface", .text).notNull()
+        t.column("tabId", .text)
+        t.column("folderId", .text)
+        t.column("sessionId", .text)
+        t.column("externalConversationId", .text)
+        t.column("executionMacId", .text)
+        t.column("createdAt", .datetime).notNull()
+        t.column("lastMessageAt", .datetime)
+        t.column("lastActivityAt", .datetime)
+        t.column("readAt", .datetime)
+        t.column("archivedAt", .datetime)
+        t.column("state", .text).notNull().defaults(to: "idle")
+        t.column("runId", .text)
+        t.column("pendingRequest", .text)
+        t.column("transcript", .text)
+      }
+    }
+    // Whose a thread's name is (`AgentThread.titleSource`): a name the person gave it is never replaced by Dew Agent's after a
+    // relaunch.
+    m.registerMigration("v19-agent-thread-title-source", foreignKeyChecks: .immediate) { db in
+      // A database that ran this branch's earlier numbering (v16) already has it.
+      guard try !db.columns(in: "agentThread").contains(where: { $0.name == "titleSource" }) else { return }
+      try db.alter(table: "agentThread") { t in t.add(column: "titleSource", .text) }
+    }
+    // When the person last used a thread (`AgentThread.usedAt`): the 7-day sweep counts it, so a thread brought back
+    // from Archived isn't archived again after a relaunch.
+    m.registerMigration("v20-agent-thread-used-at", foreignKeyChecks: .immediate) { db in
+      guard try !db.columns(in: "agentThread").contains(where: { $0.name == "usedAt" }) else { return }
+      try db.alter(table: "agentThread") { t in t.add(column: "usedAt", .datetime) }
+    }
+    // Snooze is retired: every snoozed page wakes, quietly, where a wake put it. A snoozed page kept its
+    // place in the workspace's order (a snoozed subpage was moved out after its family first), so it's back in Main or
+    // Side by its side, its snoozed subpages under it; one an earlier build left between another page's subpages goes
+    // right after that family instead, never splitting it (`moveSnoozedPagesOutOfFamilies`). As a wake did: a page leaves
+    // a folder whose lock changed while it slept, so it doesn't sit on the other side of the Locked section's hairline.
+    // Unlike a wake, that holds with Classic sidebar on too, on purpose: a migration can't read the preference.
+    // The `snoozeDate` column stayed, NULL, for the builds before it; `v36-snooze-column-gone` drops it.
+    m.registerMigration("v21-snooze-retired", foreignKeyChecks: .immediate) { db in
+      try moveSnoozedPagesOutOfFamilies(db)
+      try db.execute(sql: wakeSnoozedPagesSQL)
+    }
     return m
   }
+
+  /// `v21-snooze-retired`, first: a snoozed page of its own between another page and that page's last subpage goes,
+  /// with its own subpages, right after that family. A database can hold one there: snoozing a subpage once only
+  /// cleared its parent and left it where it stood. Woken there it would cut the family at load, the subpages after it
+  /// pages of their own. "Of its
+  /// own" as load reads it (`TabTreeRepair.link`): every page but one right under its parent, the last page of its own
+  /// above it. Several in one family keep their order (the last one moves first). Only snoozed pages move; the fewest
+  /// rows take new sort keys (`SortKey.rekeyed`), else the workspace's are spaced again.
+  static func moveSnoozedPagesOutOfFamilies(_ db: Database) throws {
+    struct Page { let id: String; var key: Double; let parent: String?; let side: Bool; let snoozed: Bool }
+    let sql = """
+      SELECT id, workspaceId, sortKey, parentId, displayInSideView, snoozeDate IS NOT NULL AS snoozed FROM tab
+        WHERE workspaceId IN (SELECT workspaceId FROM tab WHERE snoozeDate IS NOT NULL) ORDER BY workspaceId, sortKey
+      """
+    var workspaces: [(String, [Page])] = []
+    for row in try Row.fetchAll(db, sql: sql) {
+      let page = Page(id: row["id"], key: row["sortKey"], parent: row["parentId"], side: row["displayInSideView"], snoozed: row["snoozed"])
+      let workspace: String = row["workspaceId"]
+      if workspaces.last?.0 == workspace { workspaces[workspaces.count - 1].1.append(page) } else { workspaces.append((workspace, [page])) }
+    }
+    for (_, original) in workspaces {
+      var pages = original
+      var moved = false
+      for _ in 0...pages.count {
+        let side = Dictionary(pages.map { ($0.id, $0.side) }, uniquingKeysWith: { a, _ in a })
+        var lastSubpage: [String: Int] = [:]
+        for (i, page) in pages.enumerated() where page.parent.flatMap({ side[$0] }) == page.side { lastSubpage[page.parent!] = i }
+        // Each page's own place as load reads it, and the furthest a family started above it reaches.
+        var current: Page?
+        var reach = -1
+        var inside: (index: Int, end: Int)?
+        for (i, page) in pages.enumerated() {
+          if let parent = page.parent, parent == current?.id, page.side == current?.side { continue }
+          if page.snoozed, reach > i { inside = (i, reach) }
+          current = page
+          reach = max(reach, lastSubpage[page.id] ?? -1)
+        }
+        guard let (i, end) = inside else { break }
+        let id = pages[i].id, after = pages[end].id
+        let block = pages.filter { $0.id == id || $0.parent == id }
+        pages.removeAll { $0.id == id || $0.parent == id }
+        pages.insert(contentsOf: block, at: (pages.firstIndex { $0.id == after } ?? pages.count - 1) + 1)
+        moved = true
+      }
+      guard moved else { continue }
+      if let rekeyed = SortKey.rekeyed(pages.map(\.key)) {
+        for (i, key) in rekeyed { pages[i].key = key }
+      } else {
+        for (i, key) in SortKey.spaced(count: pages.count).enumerated() { pages[i].key = key }
+      }
+      let before = Dictionary(original.map { ($0.id, $0.key) }, uniquingKeysWith: { a, _ in a })
+      for page in pages where before[page.id] != page.key {
+        try db.execute(sql: "UPDATE tab SET sortKey = ? WHERE id = ?", arguments: [page.key, page.id])
+      }
+    }
+  }
+
+  /// `v21-snooze-retired`, then.
+  static let wakeSnoozedPagesSQL = """
+    UPDATE tab SET folderId = NULL, dividerId = NULL
+      WHERE snoozeDate IS NOT NULL AND parentId IS NULL AND folderId IS NOT NULL
+        AND EXISTS (SELECT 1 FROM folder WHERE folder.id = tab.folderId AND folder.locked != tab.locked);
+    UPDATE tab SET snoozeDate = NULL WHERE snoozeDate IS NOT NULL;
+    """
 
   /// `v17-tab-title-from-visit`: a name given for a page (`overriddenTitleAddress`, recorded since `v15`) that is that
   /// page's kept Shelves title (`ShelfItem.keepsTitle`) is taken for the one a visit gave; a restore then drops it on any

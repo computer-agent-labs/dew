@@ -98,6 +98,25 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertNil(controller.suggestions[tab])
   }
 
+  func testIndependentSitesDoNotShareSavedLogins() throws {
+    let first = SavedCredential(host: "first.wordpress.com", username: "alice")
+    let second = SavedCredential(host: "second.wordpress.com", username: "bob")
+    let controller = makeController([(first, "test password"), (second, "another test password")])
+    pageURL = try XCTUnwrap(URL(string: "https://first.wordpress.com"))
+    focus(controller, origin: "https://second.wordpress.com", main: false)
+    XCTAssertNil(controller.suggestions[tab], "each site's frame gets only its own site's logins")
+
+    focus(controller, origin: "https://first.wordpress.com")
+    XCTAssertEqual(controller.suggestions[tab]?.credentials, [first])
+    XCTAssertTrue(controller.canFill(tabID: tab, credential: first))
+    XCTAssertFalse(controller.canFill(tabID: tab, credential: second))
+    let scriptCount = scripts.count
+    XCTAssertThrowsError(try controller.fill(tabID: tab, credential: second)) {
+      XCTAssertEqual($0 as? PasswordsController.FillError, .notSameSite)
+    }
+    XCTAssertEqual(scripts.count, scriptCount)
+  }
+
   func testSubFrameOffsetsComeFromTheMainFrameOnly() {
     let controller = makeController()
     focus(controller, token: "subframe0001", origin: "https://login.github.com", main: false)
@@ -299,6 +318,12 @@ final class PasswordsControllerTests: XCTestCase {
     now = now.addingTimeInterval(601)
     send(controller, #"{"type":"submit","token":"\#(token)","username":"","password":"pw2"}"#)
     XCTAssertNil(controller.pendingSaves[tab], "stale usernames aren't used")
+
+    let separateSites = makeController([])
+    send(separateSites, #"{"type":"username","token":"\#(token)","username":"fixture-user"}"#, origin: "https://first.wordpress.com")
+    send(separateSites, #"{"type":"submit","token":"\#(token)","username":"","password":"fixture-password"}"#,
+         origin: "https://second.wordpress.com")
+    XCTAssertNil(separateSites.pendingSaves[tab], "a two-step username belongs only to its password site")
   }
 
   func testBlurHidesUnlessThePointerIsOnTheList() async throws {

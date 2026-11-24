@@ -137,6 +137,8 @@ public final class AccountScopedEngine: BrowserEngine {
     wrapped.setPageWindowMovesHeld(held, in: window)
   }
 
+  public func setProtectedPlaybackWatch(_ on: Bool) { wrapped.setProtectedPlaybackWatch(on) }
+
   // The app's own (`AppDelegate`): never refused.
   public func closeAccountProfiles() async { await wrapped.closeAccountProfiles() }
   public func openProfiles(ofAccount account: String) { wrapped.openProfiles(ofAccount: account) }
@@ -331,6 +333,13 @@ final class ClosedBrowserHandle: BrowserHandle {
 }
 
 public extension BrowserEngine {
-  /// The engine itself, under an account's scope (`AccountScopedEngine`).
-  var underlying: any BrowserEngine { (self as? AccountScopedEngine)?.wrapped ?? self }
+  /// Chromium's engine itself, under an account's scope (`AccountScopedEngine`) and beside WebKit (`RoutingEngine`).
+  var underlying: any BrowserEngine {
+    var engine: any BrowserEngine = self
+    while true {
+      if let scoped = engine as? AccountScopedEngine { engine = scoped.wrapped; continue }
+      if let routing = engine as? RoutingEngine { engine = routing.primary; continue }
+      return engine
+    }
+  }
 }

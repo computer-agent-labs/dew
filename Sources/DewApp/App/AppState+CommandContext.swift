@@ -217,6 +217,8 @@ extension AppState: CommandContext {
       return
     }
     actions.removeTab(tab, userInitiated: userInitiated, canUndo: canUndo, stackUndo: stackUndo)
+    // A Done command run by its key that took a page: one signal per gesture (the first page of a selection).
+    if source == .keyboardShortcut, userInitiated, !stackUndo, tab.liveState.pendingDeletion { actions.hints.signal(.doneByKey) }
   }
 
   func reopenClosedTab(_ tabID: UUID) -> Bool {
@@ -300,7 +302,9 @@ extension AppState: CommandContext {
     // Folders in Quick too (Organize makes them there); not in Shared with me.
     guard let ws = currentWorkspace else { return }
     switch actions.newFolder(in: ws) {
-    case .folder(let folder)?: sidebar.renamingFolderItemID = folder.id
+    case .folder(let folder)?:
+      sidebar.renamingFolderItemID = folder.id
+      actions.hints.signal(.folderMade)
     case .divider(let divider)?: sidebar.renamingFolderItemID = divider.id
     case nil: break
     }
@@ -461,6 +465,8 @@ extension AppState: CommandContext {
     }
     withAppAnimation(.fastSnap) { rightPanel.toggleSideView(type) }
     refreshDisplayedTabs()
+    // The cheat sheet came up (the same command hides it again: that isn't opening it).
+    if kind == .cheatSheet, rightPanel.isShowingOrOpening, rightPanel.sideViewType == .cheatSheet { actions.hints.signal(.cheatSheetOpened) }
   }
 
   func setFocusMode(_ on: Bool) {
@@ -777,7 +783,10 @@ extension AppState: CommandContext {
     get { library.linkPreviewMode }
     set { library.linkPreviewMode = newValue }
   }
-  func saveLinkRule(_ rule: LinkRule) { library.saveLinkRule(rule) }
+  func saveLinkRule(_ rule: LinkRule) {
+    library.saveLinkRule(rule)
+    actions.hints.signal(.linkRuleSaved)
+  }
   func updateLinkRule(_ rule: LinkRule) { library.updateLinkRule(rule) }
   func removeLinkRule(id: UUID) { library.removeLinkRule(id: id) }
   var tweakLibrary: BrowserLibrary? { library }
@@ -929,11 +938,13 @@ extension AppState: CommandContext {
 
   var profiles: [BrowserProfile] { library.profiles }
 
-  /// Preferences › Websites › Data: the sites with cookies in a profile (`profileID` nil: Personal, the shared one).
-  /// Private pages list nothing (each page's context goes away with the page).
+  /// Preferences › Websites › Data: the sites with cookies in a profile (`profileID` nil: Personal, the shared one), in
+  /// Chromium and in WebKit routing's WebKit store (clearing reaches both). Private pages list nothing (each page's
+  /// context goes away with the page).
   func websiteDataRecords(profileID: UUID?) async -> [WebsiteDataRecord] {
     guard let profile = websiteDataProfile(profileID) else { return [] }
-    return WebsiteDataCatalog.records(from: await engine.allCookies(profile: profile))
+    let webKit = await engine.routing?.webKitCookies(profile: profile) ?? []
+    return WebsiteDataCatalog.records(from: await engine.allCookies(profile: profile) + webKit)
   }
 
   /// "Clear data (N websites)": those sites' cookies and storage; "Clear data (all websites)": the whole profile.
@@ -1034,6 +1045,14 @@ extension AppState: CommandContext {
   }
 
   func overrideModeDidChange(_ on: Bool) { focus.overrideMode = on }
+
+  // MARK: Tips
+
+  /// Help › Restart walkthrough (setup's end starts the first one itself: `OnboardingSystem.finish`).
+  func startWalkthrough() { hints?.restartTour() }
+  func endWalkthrough() { hints?.tourSkip() }
+  func hideTip() { hints?.hideTip() }
+  var isShowingTip: Bool { hints?.isShowingTip ?? false }
 
   /// The main window's; a mini-window's questions hold only its own keys (`isMiniWindowPrompting`).
   var isShowingUIModal: Bool { modals.current != nil }
@@ -1171,7 +1190,7 @@ extension AppState: CommandContext {
     return WorkspaceSummary(id: ws.id, title: ws.displayTitle, icon: iconName, iconURL: ws.iconURL, isSpecial: ws.isSpecial,
                             isPrivate: ws.isPrivate, hasOwnProfile: ws.hasOwnDataStore, closesWhenEmpty: ws.closesWhenEmpty,
                             archivedAt: ws.archivedTimestamp, tabCount: ws.tabs.count, lastAccessed: ws.liveState.lastAccessed,
-                            profileID: ws.profileID, isQuick: ws.isQuick)
+                            profileID: ws.profileID, isQuick: ws.isQuick, isAgents: ws.isAgents)
   }
 
   private func summary(of tab: BrowserTab) -> TabSummary {

@@ -140,15 +140,15 @@ final class FolderLayoutTests: XCTestCase {
     put(b, in: f); put(c, in: f, 0)
     let rows = SidebarRowsBuilder.rows(for: ws, drag: nil)
     XCTAssertEqual(rows.map(\.debugID), [
-      "actions", "create.main",
+      "lockDrop", "actions", "create.main",
       "tab.\(a.id.uuidString).main", "folder.\(f.id.uuidString)", "tab.\(b.id.uuidString).main",
       "divider.\(f.dividers[0].id.uuidString)", "tab.\(c.id.uuidString).main",
     ])
-    XCTAssertNil(rows[2].card)
-    XCTAssertNil(rows[3].card, "the folder row isn't on the card")
-    XCTAssertEqual(rows[4].card, .init(top: true, bottom: false))
-    XCTAssertEqual(rows[5].card, .init(top: false, bottom: false, inDivider: true, dividerStart: true), "the divider's box starts")
-    XCTAssertEqual(rows[6].card, .init(top: false, bottom: true, inDivider: true, dividerEnd: true), "and ends")
+    XCTAssertNil(rows[3].card)
+    XCTAssertNil(rows[4].card, "the folder row isn't on the card")
+    XCTAssertEqual(rows[5].card, .init(top: true, bottom: false))
+    XCTAssertEqual(rows[6].card, .init(top: false, bottom: false, inDivider: true, dividerStart: true), "the divider's box starts")
+    XCTAssertEqual(rows[7].card, .init(top: false, bottom: true, inDivider: true, dividerEnd: true), "and ends")
   }
 
   func testClosedFolderShowsItsRowOnlyAndTheShownPagePeeksOut() {
@@ -178,7 +178,7 @@ final class FolderLayoutTests: XCTestCase {
   func testWorkspaceWithOnlyAFolderShowsItAndNewPage() {
     let f = folder("F")
     let rows = SidebarRowsBuilder.rows(for: ws, drag: nil)
-    XCTAssertEqual(rows.map(\.debugID), ["actions", "create.main", "folder.\(f.id.uuidString)", "folderEmpty.\(f.id.uuidString)"])
+    XCTAssertEqual(rows.map(\.debugID), ["lockDrop", "actions", "create.main", "folder.\(f.id.uuidString)", "folderEmpty.\(f.id.uuidString)"])
   }
 
   // MARK: Actions

@@ -48,14 +48,21 @@ extension AppDelegate {
   /// Auto mode's default found "on" without Dew's seal (`defaults write`, another program): the person decides.
   func confirmAutoModeChangedOutside(app: AppState, backend: DewBackend) {
     guard backend.dewAgentSettings.autoModeChangedOutside else { return }
+    let title = "Keep auto mode on?"
+    // The card never closes itself (`ConfirmationModalView`): each answer removes it, a click or Return alike.
+    let answer: @MainActor @Sendable (Bool) -> Void = { [weak app, weak backend] keepOn in
+      app?.modals.remove(id: "confirm.\(title)")
+      backend?.dewAgentSettings.confirmAutoModeChangedOutside(keepOn: keepOn)
+    }
     app.modals.present(.confirmation(ConfirmationRequest(
-      title: "Keep auto mode on?", message: "Something outside Dew turned on Dew Agent's auto mode. With it on, Dew Agent asks only when it can't tell you meant a step.",
+      title: title, message: "Something outside Dew turned on Dew Agent's auto mode. With it on, Dew Agent asks only when it can't tell you meant a step.",
       icon: "checkmark.shield", buttons: [
-        .init(title: "Keep it on", style: .main) { [weak backend] in
-          // Not for input another agent delivers (`dew ui`): only the person turns auto mode on.
-          backend?.dewAgentSettings.confirmAutoModeChangedOutside(keepOn: !AgentInput.isActive)
+        .init(title: "Keep it on", style: .main) {
+          // Not for input another agent delivers (`dew ui`): only the person turns auto mode on, so the question stays.
+          if AgentInput.refuse("Auto mode can only be turned on by you.") { return }
+          answer(true)
         },
-        .init(title: "Turn it off", style: .cancel) { [weak backend] in backend?.dewAgentSettings.confirmAutoModeChangedOutside(keepOn: false) },
+        .init(title: "Turn it off", style: .cancel) { answer(false) },
       ])))
   }
 

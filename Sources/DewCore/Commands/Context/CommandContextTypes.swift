@@ -110,10 +110,12 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   public var icon: String
   /// Uploaded icon image, if any.
   public var iconURL: URL?
-  /// Dew's own (Shared with me, Quick): can't be archived/deleted.
+  /// Dew's own (Shared with me, Quick, Agents): can't be archived/deleted.
   public var isSpecial: Bool
   /// Quick (the one inbox): its name, icon and settings are Dew's; nothing in it is locked.
   public var isQuick: Bool
+  /// Agents (the hub, where agents' threads are): its name, icon and settings are Dew's.
+  public var isAgents: Bool
   public var isPrivate: Bool
   /// On a profile other than Personal (and not private): the workspace has a persistent Chromium profile of that
   /// profile's.
@@ -126,14 +128,19 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   /// Open (non-pending) pages.
   public var tabCount: Int
   public var lastAccessed: Date?
+  /// The tour's Playground (`Workspace.playgroundWorkspaceID`).
+  public var isPlayground: Bool { id == Workspace.playgroundWorkspaceID }
+  /// One of Dew's own ("Shared with me", the Playground): can't be archived or deleted, and no link rule names it.
+  public var isBuiltIn: Bool { isSpecial || isPlayground }
 
   public init(id: UUID = UUID(), title: String, icon: String = "", iconURL: URL? = nil, isSpecial: Bool = false, isPrivate: Bool = false,
               hasOwnProfile: Bool = false, closesWhenEmpty: Bool = false, archivedAt: Date? = nil,
-              tabCount: Int = 0, lastAccessed: Date? = nil, profileID: UUID? = nil, isQuick: Bool = false) {
+              tabCount: Int = 0, lastAccessed: Date? = nil, profileID: UUID? = nil, isQuick: Bool = false, isAgents: Bool = false) {
     self.id = id; self.title = title; self.icon = icon; self.iconURL = iconURL; self.isSpecial = isSpecial; self.isPrivate = isPrivate
     self.hasOwnProfile = hasOwnProfile
     self.profileID = profileID
     self.isQuick = isQuick
+    self.isAgents = isAgents
     self.closesWhenEmpty = closesWhenEmpty; self.archivedAt = archivedAt; self.tabCount = tabCount; self.lastAccessed = lastAccessed
   }
 
@@ -310,6 +317,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case onlyColorLoadedTabIcons, glassBackground
   /// Experimental: YouTube is told AV1 isn't supported on a Mac that decodes it in software (`YouTubeVideoCodec`).
   case preferHardwareVideoOnYouTube
+  /// Experimental "Play protected video with WebKit" (`WebKitRouting`): pages on the DRM list open in a WebKit page.
+  case playProtectedVideoWithWebKit
   /// Preferences › External links: links applets and locked pages open as new pages show in Peek.
   case peekAppletLinks, peekLockedPageLinks
   /// Preferences › Settings › AI "Allow agents": the `dew` tool's socket (`DewControlServer`).

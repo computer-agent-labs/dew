@@ -2,10 +2,13 @@ import AppKit
 import DewCore
 import SwiftUI
 
-// The basics, in two steps (the one page of six tiles was cluttered, its menus were Apple's,
-// not our glass): Search your way (search and AI, with Lazy Search on the right where the app opens it) and Browse in
-// peace (the ad blocker, passwords, shortcuts, with the spam ad that pops). Every choice shows on the page, as cards to
-// click, except the password managers, whose list can be long: those open in Dew's glass (`SetupGlassMenu`).
+// The basics, in three steps (the one page of six tiles was cluttered, its menus were Apple's,
+// not our glass; 2026-11-19: Search your way still cramped, the preview's size kept, and the AI switch
+// a view of its own): Search your way (the search engine, with Lazy Search on the right where the app opens it), AI (on
+// or off, and what it does) and Browse in peace (the ad blocker, passwords, shortcuts, with the spam ad that pops). No
+// research engine: Look it up is off the bar (2026-11-12), so nothing would use it. Every choice shows on the
+// page, as cards to click, except the password managers, whose list can be long: those open in Dew's glass
+// (`SetupGlassMenu`).
 
 // MARK: Search your way
 
@@ -13,27 +16,115 @@ struct SearchColumn: View {
   let system: OnboardingSystem
   let header: SetupStepHeader
 
+  /// A tile's test id: the engine's saved value, or its name for Brave Search (saved as its address).
+  static func id(_ engine: SearchEngine) -> String { engine == .brave ? "brave" : engine.rawValue }
+
   var body: some View {
     let settings = system.settings
-    SetupColumn(header: header, title: "Search your way", subtitle: "What you type in Lazy Search goes here.",
+    SetupColumn(header: header, title: "Search your way", subtitle: "",
                 primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
-      VStack(alignment: .leading, spacing: 0) {
-        SetupSectionLabel(text: "Search with")
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(SetupChip.width), spacing: SetupChip.spacing), count: 3),
-                  spacing: SetupChip.spacing) {
-          ForEach(SearchEngine.allCases.filter(\.usableAsInitialDefault), id: \.rawValue) { engine in
-            SetupChip(id: "setup.search.\(engine.rawValue)", title: engine.displayTitle, icon: OnboardingSystem.icon(for: engine),
-                      selected: settings.preferredSearchEngine == engine) { system.setSearchEngine(engine) }
-          }
+      LazyVGrid(columns: Array(repeating: GridItem(.fixed(SetupWideTile.width), spacing: SetupWideTile.spacing), count: 2),
+                spacing: SetupWideTile.spacing) {
+        ForEach(SearchEngine.setupChoices, id: \.rawValue) { engine in
+          SetupWideTile(id: "setup.search.\(Self.id(engine))", title: engine.displayTitle, icon: OnboardingSystem.icon(for: engine),
+                        selected: settings.preferredSearchEngine == engine) { system.setSearchEngine(engine) }
         }
-        SetupSettingRow(id: "setup.basics.ai", title: "AI features", detail: "Dew Agent, previews, smart names", toggle: system.aiOn,
-                        action: { system.setAI(!system.aiOn) }) {
-          Image(systemName: "sparkles").font(.system(size: 17, weight: .medium))
-            .foregroundStyle(system.aiOn ? SetupColors.grape : .secondary)
-        }
-        .padding(.top, 16)
       }
     }
+  }
+}
+
+// MARK: AI
+
+/// AI on or off: the one switch Settings › AI has above every feature's, then what it turns on, in Settings' groups,
+/// dimmed while it's off.
+struct AIColumn: View {
+  let system: OnboardingSystem
+  let header: SetupStepHeader
+
+  /// What each of Settings › AI's groups does, in a line.
+  static let groups: [(symbol: String, title: String, detail: String)] = [
+    ("bubble.left.and.text.bubble.right", "Dew Agent", "Ask questions or run tasks"),
+    ("text.magnifyingglass", "Reading", "Previews, summaries, rewording"),
+    ("folder", "Organizing", "Names and tidies your pages"),
+  ]
+
+  var body: some View {
+    let on = system.aiOn
+    SetupColumn(header: header, title: "AI, your call", subtitle: "",
+                primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
+      VStack(alignment: .leading, spacing: 0) {
+        SetupSettingRow(id: "setup.basics.ai", title: "AI features", detail: on ? "On · tune each in Settings" : "Off across Dew", toggle: on,
+                        action: { system.setAI(!on) }) {
+          Image(systemName: "sparkles").font(.system(size: 17, weight: .medium))
+            .foregroundStyle(on ? SetupColors.grape : .secondary)
+        }
+        SetupSectionLabel(text: "What it does").padding(.top, 20)
+        VStack(alignment: .leading, spacing: 8) {
+          ForEach(Self.groups, id: \.title) { group in
+            HStack(spacing: 11) {
+              Image(systemName: group.symbol).font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
+                .frame(width: 24, height: 24)
+              VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: group.title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.primary)
+                Text(verbatim: group.detail).font(.system(size: SetupRowDetail.size)).foregroundStyle(.secondary).lineLimit(1)
+              }
+              Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .frame(width: SetupMetrics.columnWidth, height: 44)
+            .background { SetupSelectableCard(selected: false, cornerRadius: 12) }
+            .accessibilityElement(children: .combine)
+          }
+        }
+        .opacity(on ? 1 : 0.45)
+        .animation(Motion.scaled(.easeInOut(duration: 0.2)), value: on)
+      }
+    }
+  }
+}
+
+/// One choice among a few, on the page: its icon beside its name on a card, two to a row, the picked one raised with the
+/// mandarin ring (`SetupSelectableCard`) and the check in its corner. A name is never shrunk or cut (`fits`).
+struct SetupWideTile: View {
+  let id: String
+  let title: String
+  let icon: SetupPreviewSpec.Icon
+  let selected: Bool
+  let pick: () -> Void
+
+  static let spacing: CGFloat = 10
+  static let width: CGFloat = (SetupMetrics.columnWidth - spacing) / 2
+  static let height: CGFloat = 64
+  static let fontSize: CGFloat = 13.5
+  /// The room for a name: the tile less its 14 pt inset, the 22 pt icon and its 10 pt gap, and 10 pt at its end (the check
+  /// sits in the corner, above the name's line).
+  static let nameWidth = width - 14 - 22 - 10 - 10
+
+  /// `title` fits a tile at its full size.
+  static func fits(_ title: String) -> Bool {
+    (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: .semibold)]).width <= nameWidth
+  }
+
+  var body: some View {
+    Button(action: pick) {
+      HStack(spacing: 10) {
+        PreviewFavicon(icon, size: 22)
+        Text(verbatim: title).font(.system(size: Self.fontSize, weight: .semibold)).lineLimit(1)
+        Spacer(minLength: 0)
+      }
+      .foregroundStyle(.primary)
+      .padding(.leading, 14)
+      .frame(width: Self.width, height: Self.height)
+      .background { SetupSelectableCard(selected: selected, cornerRadius: 12) }
+      // The picked one's check, in the corner as on every setup card.
+      .overlay(alignment: .topTrailing) { if selected { SetupRadio(on: true, size: 16).padding(6) } }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(SignInPressStyle())
+    .accessibilityLabel(Text(verbatim: title))
+    .accessibilityAddTraits(selected ? .isSelected : [])
+    .e2eFrame(id)
   }
 }
 
@@ -44,7 +135,7 @@ struct BrowsingColumn: View {
   let header: SetupStepHeader
 
   var body: some View {
-    SetupColumn(header: header, title: "Browse in peace", subtitle: "Good to go as is. Change them in Settings.",
+    SetupColumn(header: header, title: "Browse in peace", subtitle: "",
                 primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
       VStack(alignment: .leading, spacing: 0) {
         adBlocker
@@ -56,6 +147,7 @@ struct BrowsingColumn: View {
         }
       }
     }
+    .onAppear { system.adBlockerStartsOff() }
   }
 
   private var adBlocker: some View {
@@ -143,8 +235,8 @@ private struct SetupPasswordsRow: View {
         return SetupRowDetail.fits(from, chevron: true) ? from : "Dew Keychain · \(imported.count) imported"
       }
       return "Dew Keychain, synced"
-    case ExtensionDefaults.off: return "Not filled in"
-    default: return name ?? "An extension"
+    case ExtensionDefaults.off: return "Dew autofill off"
+    default: return name ?? "Extension"
     }
   }
 }
@@ -157,47 +249,6 @@ struct SetupSectionLabel: View {
 
   var body: some View {
     Text(verbatim: text).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).padding(.bottom, 8)
-  }
-}
-
-/// One choice among a few, on the page: its icon over its name on a card, the picked one raised with the mandarin ring
-/// (`SetupSelectableCard`). Three to a row; a name is never shrunk or cut (`fits`).
-struct SetupChip: View {
-  let id: String
-  let title: String
-  let icon: SetupPreviewSpec.Icon
-  let selected: Bool
-  let pick: () -> Void
-
-  static let spacing: CGFloat = 8
-  static let width: CGFloat = (SetupMetrics.columnWidth - 2 * spacing) / 3
-  static let height: CGFloat = 42
-  static let fontSize: CGFloat = 12.5
-  /// The room for a name: the chip less 6 pt each side.
-  static let nameWidth = width - 12
-
-  /// `title` fits a chip at its full size.
-  static func fits(_ title: String) -> Bool {
-    (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: .semibold)]).width <= nameWidth
-  }
-
-  var body: some View {
-    Button(action: pick) {
-      VStack(spacing: 4) {
-        PreviewFavicon(icon, size: 16)
-        Text(verbatim: title).font(.system(size: Self.fontSize, weight: .semibold)).lineLimit(1)
-      }
-      .foregroundStyle(.primary)
-      .frame(width: Self.width, height: Self.height)
-      .background { SetupSelectableCard(selected: selected, cornerRadius: 10) }
-      // The picked one's check, as on every setup card (Pick your apps' tiles: 14 pt, 5 pt in).
-      .overlay(alignment: .topTrailing) { if selected { SetupRadio(on: true, size: 14).padding(5) } }
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(SignInPressStyle())
-    .accessibilityLabel(Text(verbatim: title))
-    .accessibilityAddTraits(selected ? .isSelected : [])
-    .e2eFrame(id)
   }
 }
 

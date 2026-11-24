@@ -45,6 +45,11 @@ public enum TestLaunch {
   public static let backgroundSpace: UInt64? = value("e2e-space").flatMap { UInt64($0) }
   /// A perf run (`--e2e-frames=off`): no `.e2eFrame`s and no `.uiAnchor`s.
   public static let framesOff = has("e2e-frames=off")
+  /// `--e2e-drm-routes=<host>,<host>`: fixture hosts added to the DRM list for this run (`DRMRouteMatcher`): any port,
+  /// any path, http too. The WebKit routing E2E runs (`webkit-routing`) use the fixture server's `127.0.0.1` or `localhost`.
+  public static let drmRouteHosts: [String] = value("e2e-drm-routes").map {
+    $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+  } ?? []
 #else
   @inlinable public static var isCompiled: Bool { false }
   @inlinable public static var arguments: [String] { [] }
@@ -56,6 +61,7 @@ public enum TestLaunch {
   @inlinable public static var isBackground: Bool { false }
   @inlinable public static var backgroundSpace: UInt64? { nil }
   @inlinable public static var framesOff: Bool { false }
+  @inlinable public static var drmRouteHosts: [String] { [] }
 #endif
 
   /// The harness switches `LaunchOptions.parse` reads by name, without the leading `--`. A build without the harness

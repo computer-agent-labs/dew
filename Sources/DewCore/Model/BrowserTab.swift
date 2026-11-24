@@ -113,7 +113,15 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   /// Only a Main page of the folder's workspace shows in it (`FolderLayout`): the page keeps both while it's elsewhere
   /// (the split screen, closed, pinned) and goes back into the folder when it comes back. Set them together
   /// with `setMembership`.
-  public private(set) var folderID: UUID? { didSet { if oldValue != folderID { touch() } } }
+  public private(set) var folderID: UUID? {
+    didSet {
+      guard oldValue != folderID else { return }
+      touch()
+      // In Agents a folder is a thread's, and its sign-ins are the thread's: a loaded page
+      // that changes folder (by any action, Undo included) is checked against its new profile once the turn is over.
+      if let workspace, workspace.isAgents { workspace.library?.agentPageRefiled(self) }
+    }
+  }
   public private(set) var dividerID: UUID? { didSet { if oldValue != dividerID { touch() } } }
 
   public var membership: FolderMembership? { folderID.map { FolderMembership(folderID: $0, dividerID: dividerID) } }
@@ -238,6 +246,11 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   /// `userFacingTitle`: New Page → override → search terms → page title.
   public var userFacingTitle: String? {
     if isNewPage { return "New Page" }
+    // An agent thread's tab is named after its thread (`AgentThread.title`), given as the tab's title.
+    if dewPage == .agentThread {
+      if let overriddenTitle, !overriddenTitle.isEmpty { return overriddenTitle }
+      if let title, !title.isEmpty { return title }
+    }
     if let dewPage { return dewPage.title }
     if let overriddenTitle, !overriddenTitle.isEmpty { return overriddenTitle }
     if let terms = SearchTerms.extract(from: url) { return terms }

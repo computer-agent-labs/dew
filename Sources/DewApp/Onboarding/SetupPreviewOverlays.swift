@@ -7,8 +7,8 @@ import SwiftUI
 // (Welcome).
 
 /// Lazy Search over the window, where and as big as the app opens it (`SetupPreviewSpec.lazySearchFrame`;
-/// 2026-11-18: it sat over the page alone, near its top): the search engine picked, and Dew Agent's row
-/// while AI is on. The card's own sizes (`LazySearchView`): a 60 pt field with an 18 pt query, 45 pt rows.
+/// 2026-11-18: it sat over the page alone, near its top): the search engine picked, and Dew Agent's row while AI is on. No
+/// "Look it up" row: it's off the bar (2026-11-12). The card's own sizes (`LazySearchView`): a 60 pt field with an 18 pt query, 45 pt rows.
 struct PreviewLazySearch: View {
   let search: SetupPreviewSpec.LazySearch
   let theme: PreviewTheme
@@ -32,9 +32,9 @@ struct PreviewLazySearch: View {
         .frame(height: 60)
         Divider().opacity(0.5)
         VStack(spacing: 0) {
-          row(.icon(search.searchIcon), title: Self.query, hint: search.search, selected: true)
+          row(.icon(search.searchIcon), title: Self.query, hint: search.search, selected: !(search.aiLit && search.ai))
           if search.ai {
-            row(.symbol("sparkles"), title: "Ask AI about this page", hint: "Tab")
+            row(.symbol("sparkles"), title: "Ask AI about this page", hint: "Tab", selected: search.aiLit)
               .transition(.opacity.combined(with: .move(edge: .top)))
           }
           row(.icon(.asset("nytcooking")), title: "Pastéis de nata · NYT Cooking", hint: "Open page")

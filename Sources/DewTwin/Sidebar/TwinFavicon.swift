@@ -295,14 +295,3 @@ final class TwinFavicon: NSView {
     }
   }
 }
-
-/// `FaviconLoader.RowIcon` and `rowIcon` (the Dew mark's API, which the AppKit app's rows call), over this era's
-/// `rowImage`, which is all its FaviconLoader has: an icon, or none (nothing marks one still looked for).
-extension FaviconLoader {
-  enum RowIcon: Equatable { case image(NSImage), loading, none }
-
-  func rowIcon(engineImage: NSImage?, faviconURL: URL?, pageURL: URL?, isPrivate: Bool) -> RowIcon {
-    if let image = rowImage(engineImage: engineImage, faviconURL: faviconURL, pageURL: pageURL, isPrivate: isPrivate) { return .image(image) }
-    return RowIcon.none
-  }
-}

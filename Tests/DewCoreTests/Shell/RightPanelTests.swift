@@ -595,6 +595,88 @@ final class RightPanelTests: ShellTestCase {
     XCTAssertEqual(panel.rubberBandedWidth(500), 410, accuracy: 0.0001)
   }
 
+  // MARK: - Ask Dew's quick access
+
+  /// An entry is the panel opened on Ask Dew, or switched to it while open; not a second open, another side view, or a
+  /// close.
+  func testAssistantEntries() {
+    let panel = makePanel(windowWidth: nil, sideViewType: .assistant)
+    XCTAssertEqual(panel.assistantEntry, 0)
+    panel.showing = true
+    XCTAssertEqual(panel.assistantEntry, 1, "opened on Ask Dew")
+    panel.showing = true
+    XCTAssertEqual(panel.assistantEntry, 1, "opening while opening isn't another entry")
+    scheduler.advance(by: RightPanelState.openStepDelay)
+    panel.sideViewType = .downloadManager
+    XCTAssertEqual(panel.assistantEntry, 1, "another side view")
+    panel.sideViewType = .assistant
+    XCTAssertEqual(panel.assistantEntry, 2, "switched back to it while open")
+    panel.showing = false
+    XCTAssertEqual(panel.assistantEntry, 2, "closing isn't an entry")
+    panel.sideViewType = .downloadManager
+    panel.sideViewType = .assistant
+    XCTAssertEqual(panel.assistantEntry, 2, "picked while closed: not until it opens")
+    panel.showing = true
+    XCTAssertEqual(panel.assistantEntry, 3)
+    panel.noteAssistantEntry()
+    XCTAssertEqual(panel.assistantEntry, 4, "a workspace switch with it open")
+  }
+
+  /// Dragged open by its width (the split handle) on Ask Dew is one entry; the scheduled
+  /// second step of an open and a resize of an open panel aren't; a view chosen while closed is that entry's.
+  func testWidthOpeningIsAnEntry() {
+    let panel = makePanel(windowWidth: nil, sideViewType: .assistant)
+    let thread = UUID()
+    panel.agentPanel = AgentPanelShown(workspaceID: nil, view: .thread(thread), entry: nil)
+    panel.width = 300
+    XCTAssertEqual(panel.assistantEntry, 1, "dragged open")
+    XCTAssertEqual(panel.agentPanel?.entry, 1, "the chosen view is this entry's")
+    panel.width = 350
+    XCTAssertEqual(panel.assistantEntry, 1, "a resize")
+    panel.showing = false
+    panel.showing = true
+    XCTAssertEqual(panel.assistantEntry, 2)
+    scheduler.advance(by: RightPanelState.openStepDelay)
+    XCTAssertTrue(panel.showing)
+    XCTAssertEqual(panel.assistantEntry, 2, "the open's second step isn't another")
+    panel.showing = false
+    panel.sideViewType = .downloadManager
+    panel.width = 300
+    XCTAssertEqual(panel.assistantEntry, 2, "another side view dragged open")
+  }
+
+  /// Whose each entry is: the person's by default, another agent's under its input, Dew's
+  /// for a card's automatic opening; a launch's restored panel is no one's.
+  func testEntryOrigin() async {
+    let panel = makePanel(windowWidth: nil, sideViewType: .assistant)
+    XCTAssertEqual(panel.assistantEntryOrigin, .restore)
+    panel.showing = true
+    XCTAssertEqual(panel.assistantEntryOrigin, .person)
+    panel.showing = false
+    await AgentInput.during { panel.showing = true }
+    XCTAssertEqual(panel.assistantEntryOrigin, .agent)
+    panel.showing = false
+    panel.openingAutomatically { panel.showing = true }
+    XCTAssertEqual(panel.assistantEntryOrigin, .automatic)
+    XCTAssertEqual(panel.assistantEntry, 3)
+  }
+
+  /// Each window's panel keeps its own view; a view chosen while closed is what its next entry opens on, and nothing is
+  /// saved.
+  func testQuickAccessViewIsPerWindow() {
+    let first = makePanel(windowWidth: nil, sideViewType: .assistant)
+    let second = RightPanelState(defaults: testDefaults, scheduler: scheduler)
+    let workspace = UUID(), thread = UUID()
+    first.agentPanel = AgentPanelShown(workspaceID: workspace, view: .thread(thread), entry: nil)
+    XCTAssertNil(second.agentPanel, "the other window's is its own")
+    first.showing = true
+    XCTAssertEqual(first.agentPanel, AgentPanelShown(workspaceID: workspace, view: .thread(thread), entry: first.assistantEntry),
+                   "chosen while closed: this entry's")
+    second.agentPanel = AgentPanelShown(workspaceID: workspace, view: .list, entry: second.assistantEntry)
+    XCTAssertEqual(first.agentPanel?.view, .thread(thread), "the other window's change doesn't move it")
+    XCTAssertFalse(testDefaults.dictionaryRepresentation().keys.contains { $0.lowercased().contains("agentpanel") }, "never saved")
+  }
+
   func testShowHoverDefaultsOff() {
     let panel = makePanel(windowWidth: nil)
     XCTAssertFalse(panel.showHover)

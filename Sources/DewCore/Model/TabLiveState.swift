@@ -67,6 +67,10 @@ public final class TabLiveState {
   /// Bumped whenever the tab gets a new browser (`TabRuntime.attach`): a page recreated in the same run-loop turn (crash
   /// reload, profile change) makes its host views embed the new browser's view.
   public var browserGeneration = 0
+  /// The engine the page's document runs in (`WebKitRouting`): the page menu offers the other one.
+  public var pageEngine: PageEngine = .chromium
+  /// WebKit routing's bar: protected video can't play in Dew (`ProtectedVideoBar`); nil when none shows.
+  public var protectedVideoBar: ProtectedVideoBar?
   /// Where the page's load is (`LoadPhase`), stored apart from its progress: a progress step doesn't touch it.
   public private(set) var loadPhase: LoadPhase = .notLoaded
   /// How far along the load is, 0…1: 0 not loaded, 1 loaded (`LoadState.progress`). Only progress readers read it.
@@ -232,6 +236,9 @@ public final class TabLiveState {
   // Dew Agent
   /// Dew Agent is rewording / translating this page in place (the top bar's Dew Agent button pulses).
   public var isDewAgentRewording = false
+  /// Dew Agent just named this page as it was locked: its row's title shimmers once. A flag on the page, not a set
+  /// every row reads, so only that row redraws when it starts and ends.
+  public var dewAgentNameShimmer = false
   /// The page's language (ISO 639 code), detected after each load (nil while loading, or when the
   /// text is too short to tell). The title bar's translator icon shows when it isn't the system's.
   public var pageLanguage: String?

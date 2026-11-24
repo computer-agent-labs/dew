@@ -1040,6 +1040,8 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 @end
 
 @implementation DewBrowser {
+  NSString* _policyMethod;  // the request decidePolicyForURL: is asking about (policyMethod, policyHasBody)
+  BOOL _policyHasBody;
   id _testDraggingInfo;    // testDragFileOverPage: (tests)
   NSView* _testDragView;
   __weak DewEngineCore* _engine;
@@ -1211,6 +1213,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   NSURL* _url;
   BOOL _keepsLoadedURL;  // made blank after a `loadURL:`: its first about:blank isn't the address
   NSString* _title;
+  NSURL* _titleURL;
   BOOL _isLoading;
   double _progress;
   BOOL _canGoBack, _canGoForward;
@@ -1392,6 +1395,9 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 }
 - (NSString*)title {
   return DewBlockedPageShownTitle(_title);
+}
+- (NSURL*)titleURL {
+  return DewBlockedPageShownURL(_titleURL);
 }
 - (BOOL)isLoading {
   return _isLoading;
@@ -2668,8 +2674,8 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
     // sidebar rows included: about 28 ms of a switch on a real profile. Here the page's views have no
     // next key view while they hide, so AppKit gives the focus to the window at once. The order stays AppKit's own:
     // the page is hidden before it loses the focus, so it never draws itself unfocused on screen (taking the focus
-    // first did: a focus ring or caret gone one frame before the switch). The page shown next gets the focus 50 ms
-    // later as always (AppState.focusDisplayedPage).
+    // first did: a focus ring or caret gone one frame before the switch). The page shown next gets the focus in the
+    // switch's own focus pass (AppState.focusDisplayedPage).
     NSWindow* w = _hostView.window;
     auto inside = [&] {
       NSResponder* fr = w.firstResponder;
@@ -3530,9 +3536,11 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 
 - (void)onTitleChange:(NSString*)title {
   if ([title isEqualToString:_title]) {
+    _titleURL = _url;
     return;
   }
   _title = [title copy];
+  _titleURL = _url;
   [self notify:DewStateFieldTitle];
 }
 
@@ -3724,6 +3732,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   _acceptedSignature = nil;
   _topChurnInterval = 1.0;
   _documentURL = documentURL;
+  _titleURL = nil;
   _topEdgePageURL = nil;
   _topSampleGeometryRetries = 0;
   // Unknown until the new document reports it (it may open scrolled: a restored position, an anchor).
@@ -4197,17 +4206,31 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
                              isMainFrame:(BOOL)main
                              userGesture:(BOOL)gesture
                               isRedirect:(BOOL)redirect
-                              transition:(NSString*)transition {
+                              transition:(NSString*)transition
+                                  method:(NSString*)method
+                                 hasBody:(BOOL)hasBody {
   id<DewBrowserDelegate> d = self.delegate;
   if (!d || !url) {
     return DewNavigationPolicyAllow;
   }
+  // Read by the delegate during the call (`policyMethod`, `policyHasBody`): the request's method and body, so only a
+  // main-frame GET without a body is loaded again in another engine (WebKit routing).
+  _policyMethod = method.length ? method.uppercaseString : @"GET";
+  _policyHasBody = hasBody;
   return [d browser:self
       decidePolicyForURL:DewBlockedPageShownURL(url) ?: url
              isMainFrame:main
              userGesture:gesture
               isRedirect:redirect
               transition:transition];
+}
+
+- (NSString*)policyMethod {
+  return _policyMethod ?: @"GET";
+}
+
+- (BOOL)policyHasBody {
+  return _policyHasBody;
 }
 
 // MARK: Renderer messages
@@ -4246,6 +4269,10 @@ static NSColor* ParseCSSColor(NSString* s) {
     if (args->GetString(0).ToString() == "__dew.install" && frame && frame->IsMain() &&
         [ToURL(frame->GetURL()).host isEqualToString:@"chromewebstore.google.com"]) {
       [self webStoreInstallRequested:ToNS(args->GetString(1))];
+      return;
+    }
+    // The media watcher's own report's name (DEW_MSG_MEDIA): never a page's `window.dew.postMessage`.
+    if (args->GetString(0).ToString() == "dew.protectedPlayback") {
       return;
     }
     NSURL* origin = nil;
@@ -4340,6 +4367,18 @@ static NSColor* ParseCSSColor(NSString* s) {
       if (!error.empty()) {
         NSURL* url = frame ? ToURL(frame->GetURL()) : nil;
         Log("media error (%s): %s", (url.host ?: @"?").UTF8String, error.c_str());
+      }
+    }
+    // Protected playback's failure (kMediaObserver), as the WebKit page's watcher sends it: the app's WebKit routing
+    // judges it (`ProtectedPlaybackReport.messageName`). Private pages too (nothing of it is logged).
+    if (args->GetSize() > 6) {
+      const std::string drm = args->GetString(6).ToString();
+      if (!drm.empty() && drm.size() < 4096) {
+        [self.delegate browser:self
+            didReceiveScriptMessage:@"dew.protectedPlayback"
+                               body:ToNS(drm)
+                             origin:frame ? ToURL(frame->GetURL()) : nil
+                        isMainFrame:frame ? frame->IsMain() : YES];
       }
     }
     const std::string session = args->GetSize() > 4 ? args->GetString(4).ToString() : std::string();

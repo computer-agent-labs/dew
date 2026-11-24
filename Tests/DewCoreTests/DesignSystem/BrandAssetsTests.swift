@@ -43,6 +43,10 @@ final class BrandAssetsTests: XCTestCase {
     for key in MemberMascot.keys {
       XCTAssertNotNil(DewImage.nsImage(named: MemberMascot.assetName(key)), key)
     }
+    // And every landscape behind them.
+    for landscape in MemberLandscape.allCases {
+      XCTAssertNotNil(DewImage.nsImage(named: landscape.assetName), landscape.rawValue)
+    }
   }
 
   /// The Dew mark of each app icon, the small picture (a sidebar row's 15 pt) and the big one (Sign in's 44 pt): the

@@ -21,6 +21,9 @@ struct SyncBrowserModalView: View {
       if LiquidGlass.isAvailable { PanelGlass(cornerRadius: Self.cornerRadius, rimInset: 1) } else { theme.background }
     }
     .panelOverlay(showShadow: false, showOverlay: true, cornerRadius: Self.cornerRadius)
+    .e2eFrame("import.sheet")
+    // In a short window the card stops this far above the window's bottom (the browser grid gives way, `chooser`).
+    .padding(.bottom, 24)
     .onDisappear { importer.importViewDidClose(flow) }
   }
 }
@@ -75,23 +78,40 @@ struct MigrateBrowserView: View {
       .font(.system(size: 16).weight(.medium))
       .foregroundColor(.secondary)
       .frame(maxHeight: 35)
+      .e2eFrame("import.title")
 
-      VStack(spacing: 10) {
+      ScrollView {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 150), alignment: .top), count: 3), alignment: .center, spacing: 10) {
           ForEach(options) { option in
             PrefGridTile(icon: importer.icon(for: option.browser), title: option.browser.displayName, text: tileText(option),
                          textLines: 2, selected: flow.browser == option.browser) {
               importer.select(option.browser, in: flow)
             }
+            .e2eFrame("import.tile.\(option.browser.rawValue)")
           }
-          if importer.importLegacySigmaOS != nil, flow.presetTypes == nil {
-            PrefGridTile(icon: .symbol("sum"), title: "SigmaOS", textLines: 2, selected: false) { importer.importLegacy() }
+          if showsSigmaOS {
+            PrefGridTile(icon: importer.legacySigmaOSIcon(), title: "SigmaOS", textLines: 2, selected: false) { importer.importLegacy() }
+              .e2eFrame("import.tile.sigmaos")
           }
         }
         .padding(1)
         .smoothCornerRadius(5)
+        .e2eFrame("import.grid.tiles")
       }
+      // Tiles of 123 and 10 between, 1 above and below: two rows and most of a third show (330, like the report's lists),
+      // then it scrolls. In a short window the grid gives way first, down to one row; the title stays.
+      .frame(minHeight: min(gridHeight, 125), maxHeight: min(gridHeight, 330))
+      .layoutPriority(-1)
+      .e2eFrame("import.grid")
     }
+  }
+
+  private var showsSigmaOS: Bool { importer.importLegacySigmaOS != nil && flow.presetTypes == nil }
+
+  /// The grid's tiles' height, all rows showing.
+  private var gridHeight: CGFloat {
+    let rows = (options.count + (showsSigmaOS ? 1 : 0) + 2) / 3
+    return CGFloat(rows) * 133 - 10 + 2
   }
 
   /// The browsers found on this Mac, else every one (nothing installed: the user may still have data elsewhere).

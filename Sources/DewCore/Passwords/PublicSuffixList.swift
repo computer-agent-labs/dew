@@ -22,11 +22,13 @@ public final class PublicSuffixList: Sendable {
                                      "weebly.com", "squarespace.com", "glitch.me"]
 
   /// The bundled list plus `hostingAdditions`. Loaded on first use (about 10,000 rules).
-  public static let bundled: PublicSuffixList = {
+  public static let bundled: PublicSuffixList = bundledList ?? PublicSuffixList(rules: "", additions: hostingAdditions)
+
+  /// Password matching must fall back to the exact host when the bundle can't supply the registry rules.
+  static let bundledList: PublicSuffixList? = {
     guard let url = Bundle(for: PublicSuffixList.self).url(forResource: "public_suffix_list", withExtension: "dat"),
           let text = try? String(contentsOf: url, encoding: .utf8) else {
-      assertionFailure("public_suffix_list.dat is missing from the bundle")
-      return PublicSuffixList(rules: "", additions: hostingAdditions)
+      return nil
     }
     return PublicSuffixList(rules: text, additions: hostingAdditions)
   }()
@@ -63,26 +65,28 @@ public final class PublicSuffixList: Sendable {
   /// The public suffix of an ASCII host ("co.uk" for "www.example.co.uk").
   public func publicSuffix(of host: String) -> String {
     let labels = host.split(separator: ".", omittingEmptySubsequences: false)
-    return labels.suffix(suffixLabelCount(labels)).joined(separator: ".")
+    return labels.suffix(suffixLabelCount(labels) ?? 1).joined(separator: ".")
   }
 
   /// The registrable domain (eTLD+1) of an ASCII host, or nil when the host is itself a public suffix.
-  public func registrableDomain(of host: String) -> String? {
+  public func registrableDomain(of host: String) -> String? { registrableDomain(of: host, requiresKnownSuffix: false) }
+
+  func registrableDomain(of host: String, requiresKnownSuffix: Bool) -> String? {
     let labels = host.split(separator: ".", omittingEmptySubsequences: false)
     guard !labels.contains(where: \.isEmpty) else { return nil }
-    let count = suffixLabelCount(labels)
+    guard let count = suffixLabelCount(labels) ?? (requiresKnownSuffix ? nil : 1) else { return nil }
     guard labels.count > count else { return nil }
     return labels.suffix(count + 1).joined(separator: ".")
   }
 
-  private func suffixLabelCount(_ labels: [Substring]) -> Int {
+  private func suffixLabelCount(_ labels: [Substring]) -> Int? {
     let suffixes = (0..<labels.count).map { labels[$0...].joined(separator: ".") }
     if let index = suffixes.firstIndex(where: exceptions.contains) { return labels.count - index - 1 }
     for index in suffixes.indices {
       if rules.contains(suffixes[index]) { return labels.count - index }
       if index + 1 < suffixes.count, wildcards.contains(suffixes[index + 1]) { return labels.count - index }
     }
-    return 1
+    return nil
   }
 
   /// Lowercased ASCII (IDNA) form of a host: non-ASCII labels become "xn--…" (Punycode, RFC 3492). Nil if a label

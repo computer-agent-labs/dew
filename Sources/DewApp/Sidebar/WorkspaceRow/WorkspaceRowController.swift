@@ -715,6 +715,15 @@ final class WorkspaceRowController {
     apply()
   }
 
+  /// Opens the row and pins it, as a click on the workspace's name does; a row already pinned stays (the tour's
+  /// Workspaces steps: "Show me", and the card that comes with the row open).
+  func pinOpen() {
+    guard isOn, !state.has(.pinned) else { return }
+    cancelDwells()
+    state.add(.pinned)
+    apply()
+  }
+
   /// A workspace picked in the row. With ⌘ held the row stays out, for ⌘2, ⌘3… or another click.
   func picked(_ workspace: Workspace) {
     app.pickWorkspace(workspace)

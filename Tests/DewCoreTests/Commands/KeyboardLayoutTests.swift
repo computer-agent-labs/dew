@@ -388,17 +388,24 @@ final class KeyboardLayoutTests: XCTestCase {
     XCTAssertEqual(us.env.shortcuts.keycaps(for: .goToWorkspace(0)), ["command", "1"])
   }
 
-  /// "Next time, try the Dew way!" compares the command's hint as the mapping has it with the key pressed, and shows it
-  /// as its key reads: French ⌘[ (the ^ key) is Go back's own ⌘[, so no toast saying to hit ⌘^, the key just pressed;
-  /// ⌘N still suggests W.
+  /// "Next time, try the Dew way!" compares the command's hint as the mapping has it with the key pressed: French ⌘[
+  /// (the ^ key) is Go back's own ⌘[, so no chance to teach ⌘^, the key just pressed; ⌘N is still one for W's command.
+  /// Tips count the chances and show the hint with the key as it reads (`HintEvent.shortcutChance`).
   func testTheDewWayNudgeComparesTheShortcutNotItsLabel() throws {
     let french = try rig("com.apple.keylayout.French")
+    var events: [HintEvent] = []
+    french.env.hints.sink = { events.append($0) }
     XCTAssertEqual(press(french, keyCode: 33, .command).command, .goBackInActive, "⌘^ is ⌘[")
-    XCTAssertFalse(french.context.toasts.contains { $0.title == "Next time, try the Dew way!" },
-                   "\(french.context.toasts.map { "\($0.title) \($0.shortcut?.glyphDescription ?? "")" })")
+    XCTAssertFalse(events.contains { if case .shortcutChance = $0 { true } else { false } }, "\(events)")
+    XCTAssertTrue(french.context.toasts.isEmpty, "and no toast of its own")
     let n = try rig("com.apple.keylayout.French")
+    var chances: [HintEvent] = []
+    n.env.hints.sink = { chances.append($0) }
     _ = press(n, "n", .command)
-    XCTAssertEqual(n.context.toasts.first { $0.title == "Next time, try the Dew way!" }?.shortcut, Shortcut("w"))
+    let command = try XCTUnwrap(n.env.lastExecutedCommandID)
+    XCTAssertTrue(chances.contains(.shortcutChance(command, classic: true)), "\(chances)")
+    XCTAssertTrue(chances.contains(.command(command, via: .classicKey)), "the classic key isn't the Dew way: \(chances)")
+    XCTAssertEqual(n.env.shortcuts.displayShortcut(for: command), Shortcut("w"), "what the hint will name")
   }
 
   /// Without ⌘ macOS moves nothing: a single key or ⇧ shortcut on a character the layout types with ⇧ is typing that

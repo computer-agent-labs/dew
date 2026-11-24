@@ -283,9 +283,17 @@ extension UISuites {
       // Pushed past the screen's right edge: the strip stays on the screen.
       let pushed = PermissionGuide.placement(for: size, in: NSRect(x: 1100, y: 300, width: 715, height: 560), visible: visible)
       ctx.expectEqual(pushed.maxX, visible.maxX, "a window past the screen's edge: the strip kept on it")
+      // No window: the screen with the pointer (not the main one, on a Mac with two). Read on both sides of the call, in
+      // case another run on the Mac moves the pointer between screens meanwhile.
+      func pointerScreen() -> NSRect? {
+        (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)?.visibleFrame
+      }
+      let before = pointerScreen()
       let alone = PermissionGuide.placement(for: CGSize(width: PermissionGuide.standaloneWidth, height: 110), in: nil)
-      let screen = try ctx.unwrap(NSScreen.main?.visibleFrame, "screen")
-      ctx.expect(screen.insetBy(dx: -1, dy: -1).contains(alone), "no window: on its own, on screen", "\(alone)")
+      let screens = [before, pointerScreen()].compactMap { $0 }
+      ctx.expect(!screens.isEmpty, "a screen")
+      ctx.expect(screens.contains { $0.insetBy(dx: -1, dy: -1).contains(alone) }, "no window: on its own, on the pointer's screen",
+                 "\(alone) in \(screens)")
     }
 
     s.test("permission guide: docks on the real System Settings, follows it, and sees the grant",

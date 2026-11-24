@@ -96,6 +96,9 @@ final class AppUpdater: NSObject {
   var onCardState: ((UpdateCardState) -> Void)?
   var cardState: UpdateCardState { flow.card }
   var cardVersion: String? { readyVersion ?? keptCardVersion }
+  /// The app is about to be quit and reopened by the update (Restart on the card): the next launch isn't
+  /// the person coming back (Tips' tour doesn't count it).
+  var onRestartToUpdate: (() -> Void)?
   /// Someone chose Check for updates and waits for the answer: it comes in the card.
   private var userWaiting = false
   /// The update Sparkle found and is downloading or preparing (it can't start another check meanwhile).
@@ -221,6 +224,7 @@ final class AppUpdater: NSObject {
       // From here the installer must stay: a newer build found now would stop it while the quit is held.
       self?.newerWatch?.cancel()
       self?.newerWatch = nil
+      self?.onRestartToUpdate?()
       if let retryQuit = self?.retryQuit {
         Self.log.notice("restart to update: sending the quit again")
         retryQuit()

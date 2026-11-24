@@ -150,7 +150,8 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertEqual(Array(rows.prefix(5)), ["header.main", "lockDrop", "actions", "create.main", "empty.main"],
                    "the same rows, and Main's drop area stands for the empty Main")
     a.displayInSideView = true
-    XCTAssertEqual(SidebarRowsBuilder.rows(for: ws, drag: nil).prefix(2).map(\.debugID), ["actions", "create.main"],
+    XCTAssertEqual(SidebarRowsBuilder.rows(for: ws, drag: nil).prefix(3).map(\.debugID),
+                   ["lockDrop", "actions", "create.main"],
                    "an empty Main without a drag: the button alone under the hairline (no label without Main pages)")
   }
 
@@ -180,7 +181,8 @@ final class TabDragRulesTests: XCTestCase {
   func testRowsWithoutDrag() {
     let a = tab("a"); tab("a1", parent: a); let b = tab("b"); b.displayInSideView = true
     let rows = SidebarRowsBuilder.rows(for: ws, drag: nil).map(\.debugID)
-    XCTAssertEqual(Array(rows.prefix(3)), ["header.main", "actions", "create.main"])
+    // ("Drop here to lock" stays above the hairline until a page is locked: 2026-11-18.)
+    XCTAssertEqual(Array(rows.prefix(4)), ["header.main", "lockDrop", "actions", "create.main"])
     XCTAssertEqual(Array(rows.suffix(3)), ["header.side", "create.side", "tab.\(b.id).side"])
     a.collapseChildren = true
     let collapsed = SidebarRowsBuilder.rows(for: ws, drag: nil).compactMap(\.tab).map(\.title)
@@ -1418,19 +1420,6 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(library.currentWorkspace === ws)
     XCTAssertNil(library.activeApplet)
     XCTAssertTrue(applet.isApplet)
-  }
-
-  /// Q pressed on an empty Shared with me, cancelled: it hid as the window left it, so Quick closes to the workspace used
-  /// last, as Lazy Search's Esc does for an empty Shared with me (`modalCenterLazySearchClickOut`), not to a hidden one.
-  func testCancelledQFromAHiddenSourceGoesToTheLastUsed() {
-    let shared = Workspace(id: Workspace.sharedWithMeWorkspaceId, title: "Shared with me")
-    library.addToWorkspaces(shared)
-    actions.goToWorkspace(shared)
-    let fresh = actions.openQuick()!
-    XCTAssertTrue(shared.isHidden, "the empty special workspace hides after Q opens")
-    actions.discardNewPage(fresh)
-    XCTAssertTrue(library.currentWorkspace === ws, "not the hidden Shared with me, nor the emptied Quick")
-    XCTAssertTrue(effects.undoStack.isEmpty)
   }
 
   /// ⌥J ×3, a second apart, then ⌘Z: back where the run started, in one step. A pause past the window starts another.

@@ -448,6 +448,9 @@ struct ModalOptionRow: View {
 struct ModalHintPill: View {
   /// A one-line bar: the 14 pt of the bar under it (it was 8).
   static let cornerRadius: CGFloat = 14
+  /// Its height on one line: the 30 pt glyph and 5 pt above and below (`CommandModalLayer` lays the tour's line over the
+  /// bar by it).
+  static let lineHeight: CGFloat = 40
 
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }

@@ -300,6 +300,15 @@ public final class SessionStore {
         batch.deleteBookmarkIds.append(id)
       }
     }
+    // Agents' threads, item by item like Shelves (a whole library swapped in brings none), in the same batch as their
+    // tabs in the hub.
+    for id in drained.agentThreads.sorted(by: { $0.uuidString < $1.uuidString }) {
+      if let thread = library.agentThread(id) {
+        batch.upsertAgentThreads.append(record(for: thread))
+      } else {
+        batch.deleteAgentThreadIds.append(id.uuidString)
+      }
+    }
     guard !drained.library else {
       batch.libraryRows = libraryRows(library)
       return batch
@@ -424,6 +433,35 @@ public final class SessionStore {
                      icon: r.icon, addedAt: r.addedAt, source: r.source, sourceID: r.sourceId, keepsTitle: r.keepsTitle)
   }
 
+  static func record(for thread: AgentThread) -> AgentThreadRecord {
+    AgentThreadRecord(id: thread.id.uuidString, agentKind: thread.kind.rawValue, agentName: thread.agentName, title: thread.title,
+                      sourceWorkspaceId: thread.sourceWorkspaceID?.uuidString, sourceProfileId: thread.sourceProfileID?.uuidString,
+                      surface: thread.surface.rawValue, tabId: thread.tabID?.uuidString, folderId: thread.folderID?.uuidString,
+                      sessionId: thread.sessionID, externalConversationId: thread.externalConversationID, executionMacId: thread.executionMacID,
+                      createdAt: thread.createdAt, lastMessageAt: thread.lastMessageAt, lastActivityAt: thread.lastActivityAt,
+                      readAt: thread.readAt, archivedAt: thread.archivedAt, state: thread.state.rawValue, runId: thread.runID?.uuidString,
+                      pendingRequest: thread.pendingRequest.flatMap { try? JSONEncoder().encode($0) }.map { String(decoding: $0, as: UTF8.self) },
+                      transcript: thread.transcript, titleSource: thread.titleSource?.rawValue, usedAt: thread.usedAt)
+  }
+
+  /// A thread from its row (nil without a readable id). A kind or surface a newer Dew wrote reads as an outside agent's.
+  static func agentThread(from r: AgentThreadRecord) -> AgentThread? {
+    guard let id = UUID(uuidString: r.id) else { return nil }
+    var thread = AgentThread(id: id, kind: AgentThread.Kind(rawValue: r.agentKind) ?? .outside, agentName: r.agentName, title: r.title,
+                       sourceWorkspaceID: r.sourceWorkspaceId.flatMap(UUID.init(uuidString:)),
+                       sourceProfileID: r.sourceProfileId.flatMap(UUID.init(uuidString:)),
+                       surface: AgentThread.Surface(rawValue: r.surface) ?? .outside, tabID: r.tabId.flatMap(UUID.init(uuidString:)),
+                       folderID: r.folderId.flatMap(UUID.init(uuidString:)), sessionID: r.sessionId,
+                       externalConversationID: r.externalConversationId, executionMacID: r.executionMacId, createdAt: r.createdAt,
+                       lastMessageAt: r.lastMessageAt, lastActivityAt: r.lastActivityAt, readAt: r.readAt, archivedAt: r.archivedAt,
+                       state: AgentThread.State(rawValue: r.state) ?? .idle, runID: r.runId.flatMap(UUID.init(uuidString:)),
+                       pendingRequest: r.pendingRequest.flatMap { try? JSONDecoder().decode(AgentThread.PendingRequest.self, from: Data($0.utf8)) },
+                       transcript: r.transcript)
+    thread.titleSource = r.titleSource.flatMap(AgentThread.TitleSource.init(rawValue:))
+    thread.usedAt = r.usedAt
+    return thread
+  }
+
   private static func json(_ value: LiveValue) -> String {
     (try? JSONEncoder().encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? "null"
   }
@@ -488,7 +526,7 @@ public final class SessionStore {
                location: p.location?.storageName, notifications: p.notifications?.storageName, autoPlay: p.autoPlay?.storageName,
                adBlock: p.adBlockSetting.map { $0 == .on ? SiteRecord.on : SiteRecord.off },
                popOuts: p.popOutSetting.map { $0 == .on ? SiteRecord.on : SiteRecord.off },
-               zoomFactor: p.zoomFactor, userAgent: p.userAgent, openIn: p.openInWorkspace?.stringValue)
+               zoomFactor: p.zoomFactor, userAgent: p.userAgent, openIn: p.openInWorkspace?.stringValue, engine: p.engine?.rawValue)
   }
 
   /// A site's settings from its row (the default row's host is nil).
@@ -504,6 +542,7 @@ public final class SessionStore {
     p.zoomFactor = r.zoomFactor
     p.userAgent = r.userAgent
     p.openInWorkspace = PagePreference.OpenInWorkspace(stringValue: r.openIn)
+    p.engine = r.engine.flatMap(PageEngine.init(rawValue:))
     return p
   }
 
@@ -534,6 +573,7 @@ public final class SessionStore {
     var bookmarks: [BookmarkRecord]
     /// Every bookmark row's id, read or not: the ones `bookmarks` couldn't take are held (`restoreShelves`).
     var bookmarkIDs: [String]
+    var agentThreads: [AgentThreadRecord]
     var settings: [SettingRecord]
     var appState: [AppStateRecord]
 
@@ -551,6 +591,7 @@ public final class SessionStore {
                             tweaks: try readable(TweakRecord.order(Column("sortKey")), db, skipped: &skipped),
                             bookmarks: try readable(BookmarkRecord.all(), db, skipped: &skipped),
                             bookmarkIDs: try String.fetchAll(db, sql: "SELECT id FROM \(BookmarkRecord.databaseTableName)"),
+                            agentThreads: try readable(AgentThreadRecord.order(Column("createdAt")), db, skipped: &skipped),
                             settings: try readable(SettingRecord.all(), db, skipped: &skipped),
                             appState: try readable(AppStateRecord.all(), db, skipped: &skipped))
       if skipped > 0 {
@@ -693,7 +734,10 @@ public final class SessionStore {
       library.restoreLinkRules(rows.linkRules.compactMap(linkRule(from:)),
                                previewMode: setting(SettingKey.linkPreviewMode, as: String.self).flatMap(LinkPreviewMode.init(rawValue:)))
       library.restoreTweaks(rows.tweaks.compactMap(tweak(from:)), off: setting(SettingKey.tweaksOff, as: Bool.self) ?? false)
+      library.restoreAgentThreads(rows.agentThreads.compactMap(agentThread(from:)))
     }
+    // No run outlives its process: threads saved working or waiting are idle again (recorded, so their rows say so).
+    library.settleInterruptedAgentThreads()
     // Outside `withoutRecording`: what it moves is logged, so the move is saved.
     let shelfItems = rows.bookmarks.compactMap(shelfItem(from:))
     library.restoreShelves(shelfItems, held: Set(rows.bookmarkIDs).subtracting(shelfItems.map(\.id)))

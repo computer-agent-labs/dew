@@ -98,8 +98,9 @@ struct TabRowView: View {
     return hovered || !app.preferences.lockedSectionEnabled || !LockedSection.contains(tab)
   }
 
-  /// ✓ shows on a hovered row, unlocked and not being renamed.
-  private var showsDone: Bool { hovered && !tab.locked && !isRenaming }
+  /// ✓ shows on a hovered row, unlocked and not being renamed; and, without the pointer, on the practice page the tour's
+  /// Done step points at ("click its ✓": `HintSystem.tourDoneRow`).
+  private var showsDone: Bool { (hovered || app.hints?.tourDoneRow == tab.id) && !tab.locked && !isRenaming }
   /// The pointer is on the ✓: the title strikes through, its sub-pages' too ("mark as done" preview).
   private var previewsDone: Bool { hoveringDone && showsDone }
 
@@ -203,7 +204,7 @@ struct TabRowView: View {
         .contextMenu { TabRowMenuContent(tab: tab) }
         .overlay(MiddleClickView { [weak tab] in
           guard let tab else { return }
-          app.actions.removeTab(tab)
+          app.markDoneByPointer([tab])
         })
         .accessibilityIdentifier("tabRow.\(tab.id.uuidString)")
       }
@@ -481,7 +482,7 @@ struct TabRowView: View {
             .transition(.offset(x: 10).combined(with: .opacity))
         }
         if showsDone {
-          Button { app.actions.removeTab(tab); hoveringDone = false } label: { Image(systemName: "checkmark") }
+          Button { app.markDoneByPointer([tab]); hoveringDone = false } label: { Image(systemName: "checkmark") }
             .buttonStyle(TabBindingButtonStyle(hovering: $hoveringDone))
             .dewToolTip([DewToolTip("Mark as done",
                                     shortcut: tab.displayInSideView ? app.keycaps(.doneSidePage) : app.keycaps(.doneMainPage))],
@@ -491,6 +492,8 @@ struct TabRowView: View {
             .zIndex(4)
             .accessibilityLabel("Mark as done")
             .accessibilityIdentifier("tabRow.done")
+            // The tour's Done step rings this ✓ itself.
+            .hintAnchor(.practiceDoneButton, of: tab.id)
             .uiAnchor("tabRow.done.\(tab.id.uuidString)", when: isActiveRow || hovered)
         }
         if tab.liveState.isAudible || tab.liveState.isMuted {
@@ -644,7 +647,9 @@ struct TabRowIcon: View {
   private var showActive: Bool {
     let shown = feedShown?.tabID == tab.id ? feedShown : nil
     let notLoaded = shown?.notLoaded ?? tab.liveState.isNotLoaded
+    // An agent thread's icon carries its own state (`AgentThreadIcon`: gray at rest, the accent working or waiting).
     return !app.preferences.onlyColorLoadedTabIcons || isHighlighted || (!notLoaded && !(shown?.isNativePage ?? tab.isNativePage))
+      || tab.dewPage == .agentThread
   }
 
   var body: some View {
@@ -676,7 +681,7 @@ struct TabRowIcon: View {
         // A page with a Dew Agent report shows the report's emoji.
         Text(verbatim: emoji).font(.system(size: 13)).frame(width: 15, height: 15)
       } else {
-        TabFaviconView(tab: tab, size: Metrics.faviconSize, firstLoad: $firstLoad, countsRenders: true)
+        TabFaviconView(tab: tab, size: Metrics.faviconSize, firstLoad: $firstLoad, countsRenders: true, lit: isHighlighted)
       }
     }
     .transition(firstLoad ? .asymmetric(insertion: .identity, removal: .simplePivotY(reversed: isRenaming || hoveringLeftHalf, policy: animationPolicy))
@@ -718,6 +723,8 @@ struct TabFaviconView: View {
   var firstLoad: Binding<Bool>?
   /// A page row's (`SidebarRowRenderCounters`).
   var countsRenders = false
+  /// The open page's row, or the tab shown: an agent thread's icon takes the accent (`AgentThreadIcon`).
+  var lit = false
   @Environment(\.faviconLoader) private var loader
   /// In a page row of the list: that page's fields as the row shows them (`RowShownFields`), else none.
   @Environment(\.sidebarRowShown) private var feedShown
@@ -729,11 +736,11 @@ struct TabFaviconView: View {
   /// before the page loads), else Google's S2 service for the site
   /// (`FaviconLoader.rowImage`). A private page's row asks no server, Google or the site: the engine's image (kept in
   /// memory) or an icon already on this Mac, else the fallback.
-  private var image: NSImage? {
+  private var icon: FaviconLoader.RowIcon {
     if let shown {
-      return loader.rowImage(engineImage: shown.faviconImage, faviconURL: shown.faviconURL, pageURL: shown.url, isPrivate: shown.isPrivate)
+      return loader.rowIcon(engineImage: shown.faviconImage, faviconURL: shown.faviconURL, pageURL: shown.url, isPrivate: shown.isPrivate)
     }
-    return loader.rowImage(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url, isPrivate: tab.isPrivatePage)
+    return loader.rowIcon(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url, isPrivate: tab.isPrivatePage)
   }
 
   var body: some View {
@@ -741,17 +748,22 @@ struct TabFaviconView: View {
     if tab.liveState.takenByRaccoon {
       // Find the Raccoon: a raccoon has this page's tab, and left trash in its row (a look only, read here and in the title).
       Text(RaccoonTrash.bits(for: tab.id).first ?? "🍌").font(.system(size: size - 3)).frame(width: size, height: size)
-    } else if let image {
-      Image(nsImage: image)
-        .resizable()
-        .frame(width: size, height: size)
-        .smoothCornerRadius(cornerRadius)
-        // A black (or white) see-through icon on a surface of its own lightness gets a faint plate.
-        .modifier(FaviconPlate(image: image, cornerRadius: cornerRadius))
-        .onAppear { firstLoad?.wrappedValue = false }
     } else {
-      // No icon of its own (one of Dew's pages, or a website without one): the Dew mark.
-      DewMarkImage(size: size)
+      let icon = icon
+      if let image = icon.image {
+        Image(nsImage: image)
+          .resizable()
+          .frame(width: size, height: size)
+          .smoothCornerRadius(cornerRadius)
+          // A black (or white) see-through icon on a surface of its own lightness gets a faint plate.
+          .modifier(FaviconPlate(image: image, cornerRadius: cornerRadius))
+          .onAppear { firstLoad?.wrappedValue = false }
+      } else if icon == .loading {
+        FaviconPlaceholder(size: size)
+      } else {
+        // No icon of its own (one of Dew's pages, or a website without one): the Dew mark.
+        DewMarkImage(size: size)
+      }
     }
   }
 }
@@ -780,15 +792,22 @@ struct TabRowTitle: View {
     let rowTitle = shown?.title ?? tab.titleForTabRow
     let isNewPage = shown?.isNewPage ?? tab.isNewPage
     let fade = animationPolicy(UnseenRowFade.plays ? .easeInOut(duration: 0.1) : nil)
-    let dim = loaded && !isHighlighted ? 0.7 : 1.0
+    // An archived thread's row quieter than a live one's: you can tell where it lives.
+    let archivedThread = tab.dewPage == .agentThread && app.library.agentThread(tab: tab.id)?.archivedAt != nil
+    let dim = (loaded && !isHighlighted ? 0.7 : 1.0) * (archivedThread ? 0.6 : 1.0)
     let children = tab.collapseChildren
       ? tab.childTabs.filter { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }.count : 0
     // Find the Raccoon: a raccoon has this page's tab: trash where its name was. The row still opens its page on a click,
     // and its tooltip keeps the page's name.
-    let shownTitle = tab.liveState.takenByRaccoon ? RaccoonTrash.bits(for: tab.id).dropFirst().joined(separator: "  ")
-      : tab.liveState.pageReport?.title ?? rowTitle
+    let title = tab.liveState.takenByRaccoon ? RaccoonTrash.bits(for: tab.id).dropFirst().joined(separator: "  ")
+      : tab.liveState.pageReport?.title ?? rowTitle   // the report's title
+    // A thread's chat in Agents: "Dew Agent · " quiet before its words; on its folder's card, "Chat"
+    // (the folder's row has the name, and the thread's marks).
+    let thread = tab.dewPage == .agentThread ? app.library.agentThread(tab: tab.id) : nil
+    let onCard = thread?.folderID.flatMap { id in tab.workspace?.folder(withID: id) } != nil
+    let shownTitle = onCard ? "Chat" : title
     HStack {
-      Text(shownTitle)   // the report's title
+      (onCard ? Text("Chat") : Text(AgentThreadTitle.shown(title, agentName: thread?.agentName)))
         .truncationMode(.tail)
         .transaction { $0.animation = nil }
         .animation(fade) { $0.opacity(dim) }
@@ -817,6 +836,9 @@ struct TabRowTitle: View {
     .animation(fade) { $0.brightness(!isHighlighted && hovered ? (colorScheme == .dark ? 0.2 : -0.2) : 0) }
     .font(!tab.locked && isNewPage ? .body.italic() : .body)
     .lineLimit(1)
+    // One sweep over a title Dew Agent just gave the page.
+    .shimmering(active: tab.liveState.dewAgentNameShimmer,
+                animation: .easeInOut(duration: 1).delay(0.1).repeatCount(1, autoreverses: false))
     .padding(.trailing, 2)
   }
 }

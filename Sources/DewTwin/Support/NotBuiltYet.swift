@@ -69,7 +69,7 @@ enum AgentCursorDrawing {
 @MainActor
 enum AgentPermissionModalView {
   static func title(_ question: AgentQuestion, everySite: Bool = false) -> String {
-    "\(question.agent.name) wants to \(everySite && question.allowsEverySite ? "control every site" : question.wants)"
+    "\(asker(question.agent)) wants to \(everySite && question.allowsEverySite ? "control every site" : question.wants)"
   }
 
   /// How long an allow lasts (today's `Length`): the asks' answers and their tests' names.
@@ -83,6 +83,19 @@ enum AgentPermissionModalView {
     case .session: return everySite ? "Allow every site" : "Allow this session"
     case .always: return everySite ? "Always allow every site" : "Always allow"
     }
+  }
+
+  /// Who asks, in every agent ask's title, the menu bar and the notification (today's `asker`): a known agent by its
+  /// name; anything else as the program it is. The shared asks read it.
+  static func asker(_ agent: AgentIdentity, startsSentence: Bool = true) -> String {
+    let phrase: String
+    switch agent.kind {
+    case .agent: return agent.name
+    case .app: phrase = agent.name.isEmpty || agent.name == AgentIdentity.unknownAppName ? "A program in an unknown app" : "A program in \(agent.name)"
+    case .unknown:
+      phrase = agent.name.isEmpty || agent.name == AgentIdentity.unknownProgramName ? "An unknown program" : "A program from \(agent.name)"
+    }
+    return startsSentence ? phrase : phrase.prefix(1).lowercased() + phrase.dropFirst()
   }
 
   /// The card's text (the twin's card is `TwinAgentPermissionModal`, its words `TwinAgentText`).

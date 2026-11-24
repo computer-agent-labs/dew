@@ -257,6 +257,115 @@ final class SessionStoreTests: XCTestCase {
     XCTAssertEqual(marked, ["given", "givenOther"])
   }
 
+  /// `v21-snooze-retired` (snooze is gone): every snoozed page wakes where a wake put it, in Main or
+  /// Side by its side and its order, its snoozed subpage still under it, expired snoozes too. A woken page whose folder's
+  /// lock changed while it slept leaves that folder (wake's rule); one whose lock matches, and a page that wasn't
+  /// snoozed, keep theirs. The column stays (an earlier build opened on this data still writes it). Loaded with the
+  /// Locked section on, the locked ones go to its top, as after a wake; with Classic sidebar on, the order is as saved.
+  func testTheMigrationWakesEverySnoozedPageWhereAWakePutIt() throws {
+    let w = "11111111-1111-1111-1111-111111111111"
+    let ids = (1...8).map { String(format: "22222222-2222-2222-2222-%012d", $0) }
+    let (plain, sleeper, sub, side, expired, leaves, stays, lockedLoose) = (ids[0], ids[1], ids[2], ids[3], ids[4], ids[5], ids[6], ids[7])
+    let unlockedFolder = "AAAAAAAA-0000-0000-0000-000000000001", lockedFolder = "AAAAAAAA-0000-0000-0000-000000000002"
+    let lockedSection = LockedSection.isEnabled
+    defer { LockedSection.isEnabled = lockedSection }
+    let expectedMain = [true: [stays, lockedLoose, plain, sleeper, sub, expired, leaves],
+                        false: [plain, sleeper, sub, expired, leaves, stays, lockedLoose]]
+    for enabled in [true, false] {
+      LockedSection.isEnabled = enabled
+      let queue = try DatabaseQueue()
+      try AppDatabase.migrator.migrate(queue, upTo: "v20-agent-thread-used-at")
+      try queue.write { db in
+        try db.execute(sql: "INSERT INTO workspace (id, title, sortKey, createdAt) VALUES (?, 'W', 0, '2026-01-01')", arguments: [w])
+        for (id, locked) in [(unlockedFolder, false), (lockedFolder, true)] {
+          try db.execute(sql: "INSERT INTO folder (id, workspaceId, sortKey, name, locked) VALUES (?, ?, 0, 'F', ?)", arguments: [id, w, locked])
+        }
+        let later = "2099-01-01 00:00:00.000", earlier = "2020-01-01 00:00:00.000"
+        // (id, sortKey, parent, side, locked, snoozed until, folder)
+        let rows: [(String, Double, String?, Bool, Bool, String?, String?)] = [
+          (plain, 0, nil, false, true, nil, unlockedFolder),      // not snoozed: keeps its folder, though its lock differs
+          (sleeper, 1, nil, false, false, later, nil),
+          (sub, 2, sleeper, false, false, later, nil),
+          (side, 3, nil, true, false, later, nil),
+          (expired, 4, nil, false, false, earlier, nil),
+          (leaves, 5, nil, false, false, later, lockedFolder),    // its folder was locked while it slept
+          (stays, 6, nil, false, true, later, lockedFolder),
+          (lockedLoose, 7, nil, false, true, later, nil),         // locked, in no folder
+        ]
+        for (id, sortKey, parent, isSide, locked, snooze, folder) in rows {
+          try db.execute(sql: """
+            INSERT INTO tab (id, workspaceId, sortKey, parentId, url, displayInSideView, locked, collapseChildren, snoozeDate,
+                             folderId, createdAt) VALUES (?, ?, ?, ?, 'https://a.example', ?, ?, 0, ?, ?, '2026-01-01')
+            """, arguments: [id, w, sortKey, parent, isSide, locked, snooze, folder])
+        }
+      }
+      try AppDatabase.migrator.migrate(queue, upTo: "v21-snooze-retired")
+      try queue.read { db in
+        XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM tab WHERE snoozeDate IS NOT NULL"), 0, "every page woke")
+      }
+      let database = try AppDatabase(queue)
+      try queue.read { db in
+        XCTAssertFalse(try db.columns(in: "tab").contains { $0.name == "snoozeDate" }, "the column goes (`v36-snooze-column-gone`)")
+        let folders = Dictionary(uniqueKeysWithValues: try Row.fetchAll(db, sql: "SELECT id, folderId FROM tab").map { row in
+          (row["id"] as String, row["folderId"] as String?)
+        })
+        XCTAssertEqual(folders[plain], unlockedFolder, "a page that wasn't snoozed keeps its folder")
+        XCTAssertNil(folders[leaves] ?? nil, "a woken page leaves a folder whose lock changed while it slept")
+        XCTAssertEqual(folders[stays], lockedFolder, "a woken page whose lock matches its folder's stays in it")
+      }
+      let ws = try XCTUnwrap(try SessionStore.loadLibrary(from: database).workspace(withID: UUID(uuidString: w)!))
+      XCTAssertEqual(ws.primaryTabs.map(\.id.uuidString), expectedMain[enabled], "back in Main, Locked section \(enabled ? "on" : "off")")
+      XCTAssertEqual(ws.secondaryTabs.map(\.id.uuidString), [side], "a Side page back in Side")
+      XCTAssertEqual(ws.tabs.first { $0.id.uuidString == sub }?.parent?.id.uuidString, sleeper, "its subpage still under it")
+    }
+  }
+
+  /// `v21-snooze-retired` never wakes a page into another page's subpages. Snoozing a subpage once only cleared its
+  /// parent and left it where it stood, so a database can hold that snoozed page of
+  /// its own between its old page's subpages. Woken there, it would cut the family at load (`TabTreeRepair.link`): the
+  /// subpages after it would become pages of their own. It goes right after the family instead, with its own snoozed
+  /// subpages, several in their order; one right under the parent it kept stays that page's subpage. In Main and in Side.
+  func testAWokenPageNeverLandsInsideAnotherPagesSubpages() throws {
+    let w = "11111111-1111-1111-1111-111111111111"
+    func id(_ n: Int) -> String { String(format: "22222222-2222-2222-2222-%012d", n) }
+    let (p1, p2, s, s1, p3, q, t, q1, x) = (id(1), id(2), id(3), id(4), id(5), id(6), id(7), id(8), id(9))
+    let later = "2099-01-01 00:00:00.000"
+    // (id, parent, snoozed), stored in this order.
+    func restored(_ rows: [(String, String?, Bool)], side: Bool) throws -> Workspace {
+      let queue = try DatabaseQueue()
+      try AppDatabase.migrator.migrate(queue, upTo: "v20-agent-thread-used-at")
+      try queue.write { db in
+        try db.execute(sql: "INSERT INTO workspace (id, title, sortKey, createdAt) VALUES (?, 'W', 0, '2026-01-01')", arguments: [w])
+        for (i, (tab, parent, snoozed)) in rows.enumerated() {
+          try db.execute(sql: """
+            INSERT INTO tab (id, workspaceId, sortKey, parentId, url, displayInSideView, locked, collapseChildren, snoozeDate,
+                             createdAt) VALUES (?, ?, ?, ?, 'https://a.example', ?, 0, 0, ?, '2026-01-01')
+            """, arguments: [tab, w, Double(i), parent, side, snoozed ? later : nil])
+        }
+      }
+      return try XCTUnwrap(try SessionStore.loadLibrary(from: try AppDatabase(queue)).workspace(withID: UUID(uuidString: w)!))
+    }
+    func names(_ tabs: [BrowserTab]) -> [String] {
+      let label = [p1: "p1", p2: "p2", s: "s", s1: "s1", p3: "p3", q: "q", t: "t", q1: "q1", x: "x"]
+      return tabs.map { tab in (tab.parent.map { "\(label[$0.id.uuidString]!)>" } ?? "") + label[tab.id.uuidString]! }
+    }
+    for side in [false, true] {
+      let list: (Workspace) -> [BrowserTab] = { side ? $0.secondaryTabs : $0.primaryTabs }
+      // A snoozed page of its own (with a snoozed subpage) between p1's subpages.
+      let cut = try restored([(p1, nil, false), (p2, p1, false), (s, nil, true), (s1, s, true), (p3, p1, false), (q, nil, false)], side: side)
+      XCTAssertEqual(names(list(cut)), ["p1", "p1>p2", "p1>p3", "s", "s>s1", "q"], "after p1's family, side \(side)")
+      // One that kept p1 as its parent: p1's subpage, where it was.
+      let kept = try restored([(p1, nil, false), (p2, p1, false), (s, p1, true), (p3, p1, false), (q, nil, false)], side: side)
+      XCTAssertEqual(names(list(kept)), ["p1", "p1>p2", "p1>s", "p1>p3", "q"], "p1's subpage again, side \(side)")
+      // Two in one family keep their order.
+      let two = try restored([(p1, nil, false), (p2, p1, false), (s, nil, true), (t, nil, true), (p3, p1, false), (q, nil, false)], side: side)
+      XCTAssertEqual(names(list(two)), ["p1", "p1>p2", "p1>p3", "s", "t", "q"], "in their order, side \(side)")
+      // One that kept p1 as its parent but stands in q's family: a page of its own at load, so after q's family.
+      let away = try restored([(p1, nil, false), (q, nil, false), (s, p1, true), (q1, q, false), (x, nil, false)], side: side)
+      XCTAssertEqual(names(list(away)), ["p1", "q", "q>q1", "s", "x"], "q's family whole, side \(side)")
+    }
+  }
+
   func testMoveWritesOneRowPlusChildren() async throws {
     let (store, library, _) = try makeStore()
     let ws = Fixture.workspace("W", in: library)
@@ -336,6 +445,7 @@ final class SessionStoreTests: XCTestCase {
     p.camera = .always
     p.popOutSetting = .off
     p.zoomFactor = 1.25
+    p.engine = .webkit
     library.addPagePreference(p)
     await store.waitForWrites()
     let restored = try SessionStore.loadLibrary(from: db)
@@ -343,6 +453,8 @@ final class SessionStoreTests: XCTestCase {
     XCTAssertEqual(r.camera, .always)
     XCTAssertEqual(r.popOutSetting, .off)
     XCTAssertEqual(r.zoomFactor, 1.25)
+    XCTAssertEqual(r.engine, .webkit, "the engine the person chose for the site (v18-site-engine)")
+    XCTAssertEqual(r.copy(host: "x.com").engine, .webkit, "a private page's own row starts with it")
     XCTAssertEqual(restored.defaultPagePreference.autoPlay, .always)
   }
 

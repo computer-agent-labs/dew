@@ -10,6 +10,8 @@ import SwiftUI
 struct PaneCard: View {
   enum Pane { case main, side }
   let pane: Pane
+  /// Where the side card is in its host (`SideCardHost`): the main card reports its edge to it.
+  @Environment(SideCardMotion.self) private var sideMotion: SideCardMotion?
   /// `ShellGeometry.mainCard` / `sideCard`.
   let card: CGRect
   /// `ShellGeometry.toolbarBand`.
@@ -19,6 +21,8 @@ struct PaneCard: View {
   /// The other card in split screen (the same space as `card`): the typing halo is cut out over it, so it never falls on
   /// the other page (as `RootView`'s levitation shadow is).
   var neighbour: CGRect? = nil
+  /// A Peek is up, as the side card's host is told it (`SideCardPlace`); nil reads it here (the main card, in the root).
+  var peekShown: Bool? = nil
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
@@ -26,7 +30,7 @@ struct PaneCard: View {
     let tab = pane == .main ? app.displayedPrimaryTab : app.displayedSecondaryTab
     // Behind a Peek the card is cut back by a gutter on every side as it opens (2026-10-28), on the Peek's spring.
     // Only its edges go: the page stays where it is, at its size (a scale moved its content around).
-    let peekInset = ModalLayer.peekShown(app) ? ShellGeometry.margin : 0
+    let peekInset = peekShown ?? ModalLayer.peekShown(app) ? ShellGeometry.margin : 0
     let inset: CGFloat = cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
     let (clip, contentInClip) = ShellGeometry.cardClip(card: card, content: content, inset: inset)
     // The page sits 1 pt inside the card's outline: concentric with it (radius − inset), same curve as the window.
@@ -49,7 +53,9 @@ struct PaneCard: View {
       }
       // No shadow of its own: the cards' levitation shadow replaces the ported resting shadow (white 0.1 at 3 %, r3, y1),
       // which, cast by this 3 % fill, came out at about 0.1 %.
-      PeekCardEdges(role: .fill, color: Color(white: 0.1).opacity(0.03), cornerRadius: cornerRadius, inset: peekInset)
+      // The main card's fill reports its right edge as SwiftUI moves it: the side card slides beside it (`SideCardHost`).
+      PeekCardEdges(role: .fill, color: Color(white: 0.1).opacity(0.03), cornerRadius: cornerRadius, inset: peekInset,
+                    edgeReport: pane == .main ? sideMotion : nil)
         .frame(width: max(0, clip.width), height: max(0, clip.height))
       PaneContent(tab: tab, contentFrame: contentInClip, cornerRadius: contentRadius, containerSize: clip.size, topInset: band,
                   peekInset: peekInset,
@@ -170,10 +176,13 @@ struct PeekCardEdges: NSViewRepresentable {
   var glow: Color = .clear
   let cornerRadius: CGFloat
   let inset: CGFloat
+  /// The main card's fill: its right edge, each time it moves, for the side card's slide (`SideCardMotion.mainCardEdge`).
+  var edgeReport: SideCardMotion? = nil
 
   func makeNSView(context: Context) -> PeekCardEdgesView { PeekCardEdgesView() }
 
   func updateNSView(_ view: PeekCardEdgesView, context: Context) {
+    view.edgeReport = edgeReport
     let environment = context.environment
     view.show(PeekCardEdgesView.Look(filled: role == .fill, color: color.resolve(in: environment).cgColor, lineWidth: lineWidth,
                                      glow: glow.resolve(in: environment).cgColor, cornerRadius: cornerRadius),
@@ -194,23 +203,17 @@ struct SidePaneCard: View {
   let isOverlay: Bool
   /// The main card: the side page's typing halo is cut out over it (`PaneCard.neighbour`).
   var neighbour: CGRect? = nil
-  /// The closed cheat sheet kept in the window (`RootView.sidePlace`), at the place it opens at: not drawn, no clicks; its
+  /// The closed cheat sheet kept in the window (`SideCardHost`), at the place it opens at: not drawn, no clicks; its
   /// kept sheet out of the accessibility tree from the close's first frame and its hosting view hidden after a moment
   /// (`KeptCheatSheetSlotView.hideDelay`).
   /// Opening it shows the same views again, which no longer leave and join the window at every close and open: with an
   /// assistive app running (an AX client: VoiceOver, window managers, launchers, password managers), SwiftUI updates its
   /// accessibility focus for each hosting view joining the window.
   var parked = false
+  /// A Peek is up (`PaneCard.peekShown`): given by the side card's host.
+  var peekShown: Bool? = nil
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
-
-  /// Where `RootView` puts the card.
-  struct Place {
-    let card: CGRect
-    let content: CGRect
-    let band: CGFloat
-    let parked: Bool
-  }
 
   /// `DEW_PANEL_VIEWS_REATTACH=1`: a closed cheat sheet's card leaves the window, as before (its kept sheet's hosting view
   /// taken out of the window, put back at the next opening).
@@ -259,7 +262,8 @@ struct SidePaneCard: View {
   @ViewBuilder
   private var sideContent: some View {
     if PaneToolbarTint.sideShowsPage(app) {
-      PaneCard(pane: .side, card: card, band: band, content: content, cornerRadius: cornerRadius, neighbour: neighbour)
+      PaneCard(pane: .side, card: card, band: band, content: content, cornerRadius: cornerRadius, neighbour: neighbour,
+               peekShown: peekShown)
     } else {
       ZStack {
         switch app.rightPanel.sideViewType {
@@ -362,10 +366,8 @@ struct PaneToolbarTint: Equatable {
     if tab?.isNativePage ?? true {
       let look = NewPageBackgroundView.look(palette)
       self.init(color: .clear, colorScheme: look.prefersLightScheme ? .light : .dark)
-      // Inked against the gradient along the band (its top edge, left to right, in a window-shaped box).
-      let box = CGSize(width: 16, height: 10)
-      ink = ToolbarInk(backgrounds: (0...8).map { look.color(at: CGPoint(x: Double($0) / 8 * box.width, y: 0), in: box) },
-                       isDark: !look.prefersLightScheme)
+      // Inked against what is under the band: the gradient's top edge, or the picture's dots there (`topBand`).
+      ink = ToolbarInk(backgrounds: look.topBand, isDark: !look.prefersLightScheme)
       overBackdrop = true
       return
     }
@@ -535,7 +537,7 @@ struct PaneContent: View {
       // Dew's own page, on New Page's gradient, drawn here (never loaded in the engine).
       ZStack {
         NewPageBackgroundView()
-        DewPageView(page: dewPage).padding(.top, topInset)
+        DewPageView(page: dewPage, tab: tab).padding(.top, topInset)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .peekCutBack(peekInset, cornerRadius: cornerRadius)
@@ -603,6 +605,8 @@ struct PaneContent: View {
       if tab.liveState.trouble == nil {
         SlowPageOverlay(tab: tab, topInset: topInset).id(tab.id)
       }
+      // "This video can't play in Dew" (WebKit routing's bar): the page's glass toast while it shows here.
+      ProtectedVideoBarOverlay(tab: tab).id(tab.id)
       // Stuck or crashed: only this page frosts over, with its card.
       PageTroubleOverlay(tab: tab, contentFrame: contentFrame, topInset: topInset)
       if tab.liveState.isFinding {
@@ -691,8 +695,10 @@ struct BrowserHostView: NSViewRepresentable {
       return
     }
     if let browser = runtime.browser(for: tab) {
-      if browser.view.superview !== view { SwitchCost.count("pane.attach") }
-      SwitchCost.measure("pane.show") { view.show(browser.view, frame: contentFrame, containerSize: containerSize, animated: animated) }
+      // While the page switches engine, the page it leaves stays until the new one's first document (`switchEngine`).
+      let shown = runtime.shownView(for: tab) ?? browser.view
+      if shown.superview !== view { SwitchCost.count("pane.attach") }
+      SwitchCost.measure("pane.show") { view.show(shown, frame: contentFrame, containerSize: containerSize, animated: animated) }
     } else {
       // Creating a browser mutates observable state; never do it inside a view update.
       view.show(nil, frame: contentFrame)

@@ -198,7 +198,7 @@ MainActor.assumeIsolated {
     EngineHarness.run(engine: engine, options: launchOptions)
 #endif
   } else {
-    let delegate = AppDelegate(engine: engine, options: launchOptions, accountData: accountData)
+    let delegate = AppDelegate(engine: EngineWiring.withWebKit(engine, options: launchOptions), options: launchOptions, accountData: accountData)
     app.delegate = delegate
 #if DEW_E2E
     E2EHooks.install(options: launchOptions, appDelegate: delegate)

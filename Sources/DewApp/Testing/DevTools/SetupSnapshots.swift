@@ -13,9 +13,11 @@ enum SetupSnapshots {
 
   /// A setup on a throwaway state folder, the app's importer reading `SetupFixtureHome` (Arc and Chrome, with a scripted
   /// Keychain), nothing of the Mac touched.
-  static func makeSystem(app: AppState) -> OnboardingSystem? {
+  static func makeSystem(app: AppState, ardia: Bool = false, dia: Bool = false) -> OnboardingSystem? {
     guard let commands = app.commandSystem, let importer = (NSApp.delegate as? AppDelegate)?.importer else { return nil }
     if restore == nil, let home = try? SetupFixtureHome.make() {
+      if ardia { try? SetupFixtureHome.addArdia(to: home) }
+      if dia { try? SetupFixtureHome.addDia(to: home) }
       let locator = importer.locator, keys = importer.keyProvider
       importer.locator = BrowserImportLocator(homeDirectory: home)
       importer.keyProvider = E2EScriptedKeychain(answers: Array(repeating: FixtureChromeHome.safeStoragePassword, count: 8))
@@ -34,8 +36,8 @@ enum SetupSnapshots {
     system.allowsDockChange = false
     system.dock = NoDock()
     system.memberCardFollowsPointer = false
-    // A user id that draws Nibbles, the raccoon with a cookie (`MemberMascotTests`).
-    system.accountForSnapshots = ("Ada", DateComponents(calendar: .current, year: 2026, month: 10, day: 1).date, "snapshot-member-142")
+    // A user id that draws Nibbles, the raccoon with a cookie, on a starry night in the ticket (`MemberMascotTests`).
+    system.accountForSnapshots = ("Ada", DateComponents(calendar: .current, year: 2026, month: 10, day: 1).date, "snapshot-member-177")
     system.defaultBrowserForSnapshots = SetupImport.appURL(.arc, in: importer)
     system.refreshDefaultBrowser()
     return system
@@ -87,13 +89,49 @@ enum SetupSnapshots {
       system.memberCardTiltForSnapshots = CGPoint(x: 1, y: -1)
       await shot("S7-welcome-tilt", window)
       system.memberCardTiltForSnapshots = nil
-      // A name that takes two lines, pushing the mascot down.
+      // A name that takes two lines, under the window.
       system.memberNameForSnapshots = "Alexandria Montgomery"
       await shot("S7-welcome-longname", window)
+      system.memberNameForSnapshots = nil
+      // The other window shape: Nibbles in the arch, over the aurora.
+      let account = system.accountForSnapshots
+      system.accountForSnapshots = account.map { ($0.name, $0.memberSince, "snapshot-member-1469") }
+      // The account isn't observed; the name is, so setting it redraws the card with the new look.
+      system.memberNameForSnapshots = account?.name
+      await shot("S7-welcome-arch", window)
+      system.accountForSnapshots = account
       system.memberNameForSnapshots = nil
       // Every member-card mascot as the app draws it, with its words, light and dark.
       for dark in [false, true] { MascotSheet.write(dark: dark) }
       #endif
+    }
+  }
+
+  /// Ardia picked (`setupardia`): what it brings and what comes over, from `SetupFixtureHome.addArdia`.
+  static func runArdia(app: AppState, window: NSWindow) async {
+    await withMagic(app) {
+      guard let system = makeSystem(app: app, ardia: true) else { return }
+      app.onboarding = system
+      await pick(.ardia, in: system)
+      await shot("S2-import-ardia", window)
+      await system.showWhatComesOver()
+      await shot("S2b-import-what-ardia", window)
+    }
+  }
+
+  /// Dia picked (`setupdia`): what it brings, what comes over and what came after Bring it over, from
+  /// `SetupFixtureHome.addDia` (its tabs.db is read with the scripted Keychain's answer).
+  static func runDia(app: AppState, window: NSWindow) async {
+    await withMagic(app) {
+      guard let system = makeSystem(app: app, dia: true) else { return }
+      app.onboarding = system
+      await pick(.dia, in: system)
+      await shot("S2-import-dia", window)
+      await system.showWhatComesOver()
+      await shot("S2b-import-what-dia", window)
+      system.bringItOver()
+      await until(seconds: 30) { system.model.importStage == .done && system.importFlow?.stage != .importing }
+      await shot("S2b-import-came-dia", window)
     }
   }
 

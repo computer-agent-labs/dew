@@ -181,6 +181,7 @@ final class ImportSystem {
   @ObservationIgnored private var appURLs: [ImportBrowser: URL] = [:]
   /// Browsers shown with Dew's own copy of their icon (not installed, or snapshots), by the key it's cached under.
   @ObservationIgnored private var bundledIconKeys: [ImportBrowser: URL] = [:]
+  @ObservationIgnored private var legacyIcon: IconSpec?
 
   /// The image cache's key for Dew's own copy of `browser`'s icon.
   static func bundledIconKey(_ browser: ImportBrowser) -> URL { URL(string: "dew-browser-icon:\(browser.rawValue)")! }
@@ -203,6 +204,28 @@ final class ImportSystem {
       let key = Self.bundledIconKey(browser)
       commands.imageCache.store(image, for: key)
       bundledIconKeys[browser] = key
+    }
+    loadLegacySigmaOSIcon()
+  }
+
+  /// The SigmaOS tile's icon (`loadAppIcons`): the installed app's, else Dew's copy of its app icon, else Σ.
+  func legacySigmaOSIcon() -> IconSpec { legacyIcon ?? .symbol("sum") }
+
+  /// SigmaOS's icon into the image cache: the installed app's (release, then debug build, through Launch Services:
+  /// nothing in the app or its data is read), else `browser-sigmaos`, Dew's copy of its app icon.
+  private func loadLegacySigmaOSIcon() {
+    guard legacyIcon == nil else { return }
+    if usesAppIcons, let appURL = [LegacyStoreLocator.releaseBundleID, LegacyStoreLocator.debugBundleID].lazy
+      .compactMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }).first {
+      let image = NSWorkspace.shared.icon(forFile: appURL.path)
+      image.size = NSSize(width: 64, height: 64)
+      commands.imageCache.store(image, for: appURL)
+      legacyIcon = .image(appURL, fallback: "sum")
+    } else if let image = NSImage(named: "browser-sigmaos") {
+      image.size = NSSize(width: 64, height: 64)
+      let key = URL(string: "dew-browser-icon:sigmaos")!
+      commands.imageCache.store(image, for: key)
+      legacyIcon = .image(key, fallback: "sum")
     }
   }
 
@@ -756,7 +779,7 @@ final class ImportSystem {
           payloads.append(payload)
           // A "no" to the Keychain holds for every profile: it isn't asked again for the next one.
           if payload.failures.values.contains(.keychainDenied) {
-            kinds.subtract([.cookies, .passwords])
+            kinds = kinds.filter { !browser.permissions(for: $0).contains(.keychain) }
             if kinds.isEmpty { break }
           }
         }

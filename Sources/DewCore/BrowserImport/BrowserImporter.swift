@@ -27,6 +27,12 @@ public struct BrowserImporter: Sendable {
   /// last, once, while the rest is already in.
   public static let readOrder: [ImportDataType] = [.session, .bookmarks, .history, .extensions, .cookies, .passwords]
 
+  /// `readOrder` for `browser`: a kind that asks the Keychain goes with cookies and passwords (Dia's tabs).
+  public static func readOrder(for browser: ImportBrowser) -> [ImportDataType] {
+    let asks = readOrder.filter { browser.permissions(for: $0).contains(.keychain) }
+    return readOrder.filter { !asks.contains($0) } + asks
+  }
+
   /// The files a Safari import needs, for the types selected (to ask for folder access up front).
   public func safariLocations(for types: Set<ImportDataType>) -> [URL] {
     var urls: [URL] = []
@@ -45,7 +51,8 @@ public struct BrowserImporter: Sendable {
   // MARK: Read
 
   /// Reads `types` from `profile` (the browser's first profile when nil). The Keychain is asked at most once, at the
-  /// first encrypted cookie or password; a "no" fails both kinds without asking again. `isCancelled` is checked
+  /// first encrypted cookie or password (or Dia's tabs), after the kinds that never ask; a "no" fails each kind that
+  /// needs it without asking again. `isCancelled` is checked
   /// between kinds; `onEvent` reports progress (on this thread).
   public func read(browser: ImportBrowser, profile: ImportProfile?, types: Set<ImportDataType>, now: Date = Date(),
                    isCancelled: @Sendable () -> Bool = { false },
@@ -53,7 +60,7 @@ public struct BrowserImporter: Sendable {
     var payload = BrowserImportPayload(browser: browser)
     let profile = profile ?? locator.profiles(for: browser).first
     let keys = KeyCache(browser: browser, provider: keyProvider)
-    for type in Self.readOrder where types.contains(type) {
+    for type in Self.readOrder(for: browser) where types.contains(type) {
       guard browser.supportedTypes.contains(type) else {
         payload.failures[type] = .unsupported
         continue
@@ -172,6 +179,20 @@ public struct BrowserImporter: Sendable {
           guard let sidebar = ArcSidebarParser.sidebar(from: data, profileDirectoryName: profile.directory.lastPathComponent) else {
             throw BrowserImportError.unreadable("Unrecognized Arc sidebar file")
           }
+          payload.session = sidebar.workspaces
+          payload.applets = sidebar.applets
+        } else if browser == .ardia {
+          let data = try ImportFileAccess.readData(locator.ardiaSessionFile)
+          guard let sidebar = ArdiaSessionParser.sidebar(from: data, profileDirectoryName: profile.directory.lastPathComponent) else {
+            throw BrowserImportError.unreadable("Unrecognized Ardia session file")
+          }
+          payload.session = sidebar.workspaces
+          payload.applets = sidebar.applets
+        } else if browser == .dia {
+          // Dia's tabs.db is encrypted with a key from its "Safe Storage" item: the Keychain is asked only once it's there.
+          let database = DiaTabsReader.tabsDatabase(profile: profile.directory)
+          guard FileManager.default.fileExists(atPath: database.path) else { throw ImportFileAccess.missingFileError(database) }
+          let sidebar = try DiaTabsReader.sidebar(profile: profile.directory, safeStorageKey: try keys().key)
           payload.session = sidebar.workspaces
           payload.applets = sidebar.applets
         } else {
@@ -294,6 +315,8 @@ public struct BrowserImporter: Sendable {
     case (.chromium, .passwords): return ((try? ChromiumImportReader.passwordCount(profile: profile.directory)) ?? 0) > 0
     // Extensions from folders by their settings entries only: their folders are opened by the import, not the list.
     case (.chromium, .extensions): return ((try? ChromiumImportReader.extensionCount(profile: profile.directory)) ?? 0) > 0
+    case (.chromium, .session) where browser == .ardia: return fm.fileExists(atPath: locator.ardiaSessionFile.path)
+    case (.chromium, .session) where browser == .dia: return fm.fileExists(atPath: DiaTabsReader.tabsDatabase(profile: profile.directory).path)
     case (.chromium, .session): return ChromeSessionParser.latestSessionFile(profile: profile.directory) != nil
     case (.firefox, .history), (.firefox, .bookmarks): return exists("places.sqlite")
     case (.firefox, .cookies): return exists("cookies.sqlite")
@@ -325,9 +348,22 @@ public struct BrowserImporter: Sendable {
                                                   profileDirectoryName: directory.lastPathComponent) else { return nil }
       scan.spaces = sidebar
       return sidebar.workspaces.reduce(sidebar.applets.count) { $0 + $1.tabs.count }
+    case (.chromium, .session) where browser == .ardia:
+      guard let sidebar = ArdiaSessionParser.sidebar(from: try ImportFileAccess.readData(locator.ardiaSessionFile),
+                                                     profileDirectoryName: directory.lastPathComponent) else { return nil }
+      scan.spaces = sidebar
+      return sidebar.workspaces.reduce(sidebar.applets.count) { $0 + $1.tabs.count }
+    // Dia's tabs.db needs the Keychain, which a count never asks: its Chromium session file (written unencrypted as well)
+    // counts the open tabs, its pins included; the import reads tabs.db. A profile with tabs.db and no such file counts 1.
+    case (.chromium, .session) where browser == .dia:
+      guard FileManager.default.fileExists(atPath: DiaTabsReader.tabsDatabase(profile: directory).path) else { return nil }
+      guard let file = ChromeSessionParser.latestSessionFile(profile: directory),
+            let windows = ChromeSessionParser.parse(try ImportFileAccess.readData(file)) else { return 1 }
+      return max(1, windows.reduce(0) { $0 + $1.filter { Self.isImportableURL($0.url) }.count })
     case (.chromium, .session):
       guard let file = ChromeSessionParser.latestSessionFile(profile: directory),
             let windows = ChromeSessionParser.parse(try ImportFileAccess.readData(file)) else { return nil }
+      scan.windows = Self.windowWorkspaces(browser: browser, chromeWindows: windows)
       return windows.reduce(0) { $0 + $1.filter { Self.isImportableURL($0.url) }.count }
     case (.firefox, .session) where browser == .zen:
       if let sidebar = try ZenSessionParser.sidebar(profile: directory) {
@@ -337,7 +373,9 @@ public struct BrowserImporter: Sendable {
       fallthrough
     case (.firefox, .session):
       guard let file = FirefoxImportReader.sessionFile(profile: directory) else { return nil }
-      return try FirefoxImportReader.session(data: try ImportFileAccess.readData(file)).reduce(0) { $0 + $1.filter { Self.isImportableURL($0.url) }.count }
+      let windows = try FirefoxImportReader.session(data: try ImportFileAccess.readData(file))
+      scan.windows = Self.windowWorkspaces(browser: browser, chromeWindows: windows)
+      return windows.reduce(0) { $0 + $1.filter { Self.isImportableURL($0.url) }.count }
     case (.firefox, .history):
       return try ImportFileAccess.withDatabaseCopy(of: directory.appendingPathComponent("places.sqlite")) { db in
         try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM moz_places WHERE url LIKE 'http%' AND last_visit_date IS NOT NULL") ?? 0
@@ -352,10 +390,15 @@ public struct BrowserImporter: Sendable {
     case (.safari, .cookies): return Set(try SafariImportReader.cookies(files: locator.safariCookieFiles(profileID: locator.safariProfileID(profile))).map(\.domain)).count
     case (.safari, .session):
       let filter = try safariSessionProfile(profileID: locator.safariProfileID(profile))
-      return try SafariImportReader.session(tabsDatabase: locator.safariTabsDatabase, profile: filter).reduce(0) { $0 + $1.tabs.count }
+      let windows = try SafariImportReader.session(tabsDatabase: locator.safariTabsDatabase, profile: filter)
+      scan.windows = Self.windowWorkspaces(browser: browser, chromeWindows: windows.map(\.tabs), titles: windows.map(\.title))
+      return windows.reduce(0) { $0 + $1.tabs.count }
     case (.orion, .history): return try OrionImportReader.historyCount(profile: directory)
     case (.orion, .bookmarks): return try OrionImportReader.bookmarks(profile: directory).importableCount
-    case (.orion, .session): return try OrionImportReader.session(profile: directory).reduce(0) { $0 + $1.filter { Self.isImportableURL($0.url) }.count }
+    case (.orion, .session):
+      let windows = try OrionImportReader.session(profile: directory)
+      scan.windows = Self.windowWorkspaces(browser: browser, windows: windows)
+      return windows.reduce(0) { $0 + $1.filter { Self.isImportableURL($0.url) }.count }
     default: return nil
     }
   }
@@ -371,6 +414,9 @@ public struct BrowserImportScan: Sendable, Equatable {
   public var counts: [ImportDataType: Int] = [:]
   /// Arc / Zen: the spaces, pinned tabs and favorites (essentials) that would land.
   public var spaces: ImportedSidebar?
+  /// Chrome-like and Firefox: the windows as the workspaces they'd become (pinned tabs locked, tab groups folders, a
+  /// split view's second page a side page), for What comes over's rows.
+  public var windows: [ImportedSessionWorkspace]?
   /// macOS kept Dew out of the browser's data (Full Disk Access, or a declined "access data from …" prompt).
   public var blocked = false
 
@@ -379,13 +425,19 @@ public struct BrowserImportScan: Sendable, Equatable {
     self.profiles = profiles
   }
 
-  /// Arc "3 spaces · 48 pinned · 6 favorites"; Chrome "2 profiles · passwords · history".
+  /// Arc "3 spaces · 48 pinned · 6 favorites"; Ardia, in its words, "2 profiles · 5 pinned · 4 top apps"; Chrome
+  /// "2 profiles · passwords · history".
   public var summary: String {
     if let spaces, browser.importsSpaces {
       let pinned = spaces.workspaces.reduce(0) { $0 + $1.tabs.filter(\.locked).count }
       func count(_ n: Int, _ singular: String, _ plural: String) -> String { "\(n) \(n == 1 ? singular : plural)" }
-      return [count(spaces.workspaces.count, "space", "spaces"), "\(pinned) pinned",
-              count(spaces.applets.count, browser == .zen ? "essential" : "favorite", browser == .zen ? "essentials" : "favorites")]
+      let applets: (String, String) = switch browser {
+      case .zen: ("essential", "essentials")
+      case .ardia: ("top app", "top apps")
+      default: ("favorite", "favorites")
+      }
+      return [browser == .ardia ? count(spaces.workspaces.count, "profile", "profiles") : count(spaces.workspaces.count, "space", "spaces"),
+              "\(pinned) pinned", count(spaces.applets.count, applets.0, applets.1)]
         .joined(separator: " · ")
     }
     var parts: [String] = []

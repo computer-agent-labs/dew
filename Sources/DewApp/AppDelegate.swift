@@ -159,6 +159,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       let later = LaunchAfterShow(deferred: firstLaunch)
       afterShow = later
       LaunchMarks.mark("hindsight.made")
+      // One teaching surface at a time: the offer asks Tips first, and counts there.
+      services.hindsight?.mayOffer = { [weak services] in services?.hints?.mayShowOtherTeaching() ?? true }
+      services.hindsight?.didOffer = { [weak services] in services?.hints?.otherTeachingShown() }
       installBackend(app: app, commands: commands, later: later)
       LaunchMarks.mark("backend.installed")
       // After the backend's start (queued just above): the stored session is read by then, so the launch is the account's.
@@ -220,13 +223,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return commands.monitor.handleWindowKeyEvent(event) == nil
       }
       (NSApp as? DewApplication)?.keyUpDispatched = { [weak commands] event in commands?.monitor.keyUpDispatched(event) }
-      (NSApp as? DewApplication)?.keyDownWillDispatch = { [weak commands] event in commands?.monitor.keyDownWillDispatch(event) }
+      (NSApp as? DewApplication)?.keyDownWillDispatch = { [weak commands, weak services] event in
+        commands?.monitor.keyDownWillDispatch(event)
+        // Tips: a key is the person here, and maybe typing (a hint stays out of the way).
+        services?.hints?.keyDown(event)
+      }
       (NSApp as? DewApplication)?.keyDownDispatched = { [weak commands] event in commands?.monitor.keyDownDispatched(event) }
       (NSApp as? DewApplication)?.dropsKeyEvent = { [weak commands] event in commands?.monitor.dropsChromiumRedispatch(event) ?? false }
       // The other windows open at the last quit, behind this one (signed out or setting up: once that's done).
       LaunchMarks.mark("windows.restoreStart")
       services.windows.restoreSavedWindows()
       LaunchMarks.mark("windows.restored")
+      // Tips, once the windows are there: the tour picks up where a quit left it, and hints follow what the person does.
+      // Data past setup already (older than Tips, or a test run's) is told so once: no tour for it.
+      let hints = HintSystem(services: services)
+      services.hints = hints
+      hints.start(setupDone: (!(onboarding?.needsOnboarding ?? false) && !(onboarding?.hasPendingWalkthrough ?? false)) || Self.isAutomatedRun, personOpenedDew: firstLaunch)
+      LinkClickModifiers.shared.onMouseDown = { [weak hints] event in hints?.mouseDown(event) }
       // The glass shows the window as it ends; after a Space switch or a quit, where the person is, without taking the focus
       // (`IntroStage.mayActivate`). Its full screen waits for the desk to be back: entering it is a Space change, which
       // would end the desk's return.
@@ -423,6 +436,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
     }
     let env = commands.env
+    // One reporter for what the person does with pages and with commands (Tips: `HintSystem` listens).
+    env.hints = app.actions.hints
     commands.resolver.miniWindowTabID = { [weak app] window in app?.effects.miniWindows.tabID(for: window) }
     // Each browser window's own panes and questions (more windows: the responder's window's).
     commands.resolver.webArea = { [weak self] responder in self?.app(containing: responder)?.webArea(containing: responder) }
@@ -540,6 +555,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       passwords?.handleScriptMessage(name: name, body: body, origin: origin, isMainFrame: isMainFrame, tabID: tabID)
     }
     DewWorldContexts.shared.pageOf = { [weak app] browser in app?.runtime.tab(for: browser)?.id }
+    // WebKit routing's one-time sign-in note (on a service's first sign-in page in a WebKit page), in the active window.
+    app.runtime.webKitRouting.onSignInNote = { [weak app] _ in
+      app?.activeApp.toasts.post(Toast(id: "webkit.signInNote", title: WebKitRouting.signInNote, icon: "key.fill", sticky: false,
+                                       showsDismissButton: true))
+    }
+    app.runtime.webKitRouting.log = { line in NSLog("Dew: %@", line) }
     app.runtime.onDocumentLoadStarted = { [weak passwords] id in
       passwords?.tabDidNavigate(id)
       // What an agent pointed out was on the document that's gone, and so were Dew's world's contexts.
@@ -676,7 +697,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       app?.services.updateCardState = state
       self?.updateCardReveal?.cardChanged(to: state)
     }
-    updater.onUpdateLost = { [weak app] in app?.readyUpdateVersion = nil }
+    let machineDefaults = app.machineDefaults
+    // (The update can't be installed any more: no restart is coming. Unless Dew's quit is already under way: then
+    // the mark stays, the quit may be the updater's.)
+    updater.onUpdateLost = { [weak app, weak self] in
+      app?.readyUpdateVersion = nil
+      if self?.isTerminating != true { machineDefaults.removeObject(forKey: HintSystem.restartedByUpdaterKey) }
+    }
+    // Marked when it's asked for. A restart that doesn't come doesn't mark a later launch: if Dew is still here a
+    // while after with no quit under way, the mark goes (a quit by hand after that is the person's own).
+    updater.onRestartToUpdate = { [weak self] in
+      let stamp = Date().timeIntervalSince1970
+      machineDefaults.set(stamp, forKey: HintSystem.restartedByUpdaterKey)
+      Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .seconds(HintSystem.updaterQuitGrace))
+        HintSystem.forgetUpdaterRestartThatNeverCame(stamp: stamp, quitUnderWay: self?.isTerminating ?? true, in: machineDefaults)
+      }
+    }
     app.updater = updater
     if let ready {
       app.readyUpdateVersion = ready
@@ -1035,6 +1072,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     QuitMarks.mark("quit.commandLineStopped")
     AppExtras.core?.terminating(services)
     QuitMarks.mark("quit.cropsDeleted")
+    services?.hints?.stop(quitting: true)
     appState?.shutdown()
     QuitMarks.mark("quit.sessionFlushedAgain")
     defer { QuitMarks.mark("app.willTerminateEnd") }
@@ -1089,6 +1127,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func showQuickSearch(personAsked: Bool = false) {
     // Run from the command bar inside Dew too ("Search from any app").
     guard let app = appState, !app.requiresSignIn, let commands = commandSystem else { return }
+    // (Its system-wide key never passes the command runner: Tips hear of it here.)
+    app.actions.hints.signal(.searchedFromAnyApp)
     quickSearch.show(app: app, system: commands, personAsked: personAsked)
   }
 

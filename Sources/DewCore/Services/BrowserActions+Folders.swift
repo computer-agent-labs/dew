@@ -24,7 +24,8 @@ extension BrowserActions {
   /// Whether New Folder can run. "New Folder with Selected Pages" can't when none of them can go in a folder (Side
   /// pages only), rather than make an empty folder and leave them where they are.
   public func canMakeNewFolder(in workspace: Workspace) -> Bool {
-    guard !workspace.isSharedWithMe else { return false }
+    // Not in Shared with me, nor in Agents (its folders are its threads', made by them).
+    guard !workspace.isSharedWithMe, !workspace.isAgents else { return false }
     return !workspace.isSelectMode || canGroup(workspace.liveState.selection)
   }
 
@@ -59,7 +60,8 @@ extension BrowserActions {
 
   /// Whether `pages` can be grouped (some are Main pages of an editable workspace).
   public func canGroup(_ pages: [BrowserTab]) -> Bool {
-    guard let workspace = pages.first?.workspace else { return false }
+    // Agents' folders are its threads': pages there aren't grouped into others.
+    guard let workspace = pages.first?.workspace, !workspace.isAgents else { return false }
     return !groupedRoots(pages).isEmpty
   }
 
@@ -68,6 +70,7 @@ extension BrowserActions {
   /// folders).
   @discardableResult
   public func group(_ pages: [BrowserTab]) -> FolderGrouping? {
+    guard pages.first?.workspace?.isAgents != true else { return nil }
     if let folder = sharedFolder(of: pages) {
       return createDivider(with: pages, in: folder).map(FolderGrouping.divider)
     }
@@ -213,7 +216,8 @@ extension BrowserActions {
   public func move(_ pages: [BrowserTab], into folder: PageFolder, divider: PageDivider? = nil) {
     guard let workspace = folder.workspace else { return }
     bringOver(pages, to: workspace)
-    let roots = rootsToMove(pages, in: workspace)
+    // Pages that change thread in Agents take its sign-ins (`BrowserLibrary.agentPageRefiled`, after the move).
+    let roots = rootsToMove(pages, in: workspace).filter { mayFile($0, into: folder) }
     guard !roots.isEmpty else { return }
     let moving = Set(roots.map(ObjectIdentifier.init))
     let excluded: (BrowserTab) -> Bool = { moving.contains(ObjectIdentifier($0.parent ?? $0)) }
@@ -260,6 +264,8 @@ extension BrowserActions {
     // Left without pages, the folder stays above them: it shows at its anchor, which was the page under it.
     if FolderLayout.pages(in: folder).isEmpty { folder.setAnchor(FolderAnchor(before: first.id)) }
     FolderLayout.normalize(workspace)
+    // Out of a thread's folder in Agents: the hub's own sign-ins from now on, at once.
+    if workspace.isAgents { _ = fx.reopenInWorkspaceProfile(roots + roots.flatMap(\.childTabs)) }
   }
 
   /// The roots of `pages` in `workspace` that can move into a folder, as they show (Main first, then the split screen's
@@ -420,6 +426,10 @@ extension BrowserActions {
   public func renameFolder(_ folder: PageFolder, as name: String) {
     let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
     folder.name = trimmed.isEmpty ? PageFolder.defaultName : trimmed
+    // A thread's folder in Agents: the thread's name is the person's now.
+    if !trimmed.isEmpty, folder.workspace?.isAgents == true, let thread = library.agentThread(folder: folder.id) {
+      agentThreadRenamedByPerson(thread.id, as: trimmed)
+    }
   }
 
   /// A divider may have no name (its icon and dashes then).
@@ -439,6 +449,9 @@ extension BrowserActions {
   /// "Remove Folder, Keep Pages": the pages stay where they are, outside folders. Undoable.
   public func removeFolder(_ folder: PageFolder) {
     guard let workspace = folder.workspace else { return }
+    // A thread's folder in Agents is its thread's: its pages keep its sign-ins while they're in it. It goes with its
+    // thread (`deleteAgentThread`), never by itself.
+    if workspace.isAgents, library.agentThread(folder: folder.id) != nil { return }
     let snapshot = FolderSnapshot(workspace)
     for page in FolderLayout.rootPages(in: folder) { page.setMembership(nil) }
     // Pages elsewhere (the split screen, closed, pinned) forget it too.
@@ -463,6 +476,8 @@ extension BrowserActions {
   /// ✓ on a folder asks first. A folder
   /// without pages is removed without asking (undoable).
   public func requestMarkFolderAsDone(_ folder: PageFolder) {
+    // A thread's folder in Agents: the thread is archived, its pages kept.
+    if markAgentThreadDone(folder: folder) { return }
     let pages = FolderLayout.pages(in: folder)
     guard !pages.isEmpty else {
       removeFolder(folder)

@@ -104,6 +104,7 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(ImportBrowser.brave.safeStorageService, "Brave Safe Storage")
     XCTAssertEqual(ImportBrowser.arc.safeStorageService, "Arc Safe Storage")
     XCTAssertEqual(ImportBrowser.helium.safeStorageService, "Helium Storage Key", "Helium's own name (account \"Helium\")")
+    XCTAssertEqual(ImportBrowser.ardia.safeStorageService, "Ardia Safe Storage", "Ardia's engine patch (account \"Ardia\")")
     XCTAssertNil(ImportBrowser.safari.safeStorageService)
     XCTAssertNil(ImportBrowser.firefox.safeStorageService)
   }
@@ -138,6 +139,64 @@ final class BrowserImportReaderTests: XCTestCase {
     let payload = importer().read(browser: .aside, profile: nil, types: [.history, .bookmarks, .session], now: now)
     XCTAssertEqual(payload.succeeded, [.history, .bookmarks, .session], "\(payload.failures)")
     XCTAssertEqual(payload.session.map(\.title), ["Aside window 1", "Aside window 2"])
+  }
+
+  /// Ardia (`com.ardia.browser`) keeps its engine's Chrome-format profiles in `Application Support/com.ardia.browser/
+  /// Chromium`, read like Chrome's, and its tabs in its own `session.json` beside that folder (`testArdiaProfiles…`).
+  func testArdiaReadsLikeChromeFromItsEngineFolder() throws {
+    try fixture.makeArdia()
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("com.ardia.browser"), .ardia)
+    XCTAssertTrue(fixture.locator.hasData(for: .ardia))
+    XCTAssertEqual(ImportBrowser.ardia.supportedTypes, ImportBrowser.chrome.supportedTypes)
+    try assertChromiumCookies(browser: .ardia)
+    let payload = importer().read(browser: .ardia, profile: nil, types: [.history, .bookmarks], now: now)
+    XCTAssertEqual(payload.succeeded, [.history, .bookmarks], "\(payload.failures)")
+  }
+
+  /// Ardia's profiles are Arc's spaces: those on the imported folder become workspaces (name, emoji), pinned rows and
+  /// pinned groups locked (a group in a group by its path), open groups folders (an unnamed one "Group 1", for Dew Agent to
+  /// name), the last pane of a split to the side, pins at their pinned address with their custom names. Top Apps tiles
+  /// are applets, once each across the profiles sharing them, a tile folder's flattened; a profile on the same data
+  /// with Top Apps of its own gets them as locked pages in a "Favorites" folder at its top. A profile with no window
+  /// brings its parked pins. Another folder's profile, a blank tab and a private profile stay out. The profile picker
+  /// shows Ardia's names, the summary Ardia's words.
+  func testArdiaProfilesTopAppsPinnedGroupsAndSplits() throws {
+    try fixture.makeArdia()
+    XCTAssertEqual(fixture.locator.profiles(for: .ardia).map(\.name), ["Personal", "Work"], "Ardia's names, not Local State's")
+    let payload = importer().read(browser: .ardia, profile: nil, types: [.session], now: now)
+    XCTAssertEqual(payload.succeeded, [.session], "\(payload.failures)")
+    XCTAssertEqual(payload.session.map(\.title), ["Personal", "Side project", "Travel"])
+    XCTAssertEqual(payload.session.map(\.icon), ["🏠", "🌱", "3.circle.fill"], "an icon that's neither emoji nor symbol is numbered")
+    XCTAssertEqual(payload.applets.map(\.url.host), ["github.com", "mail.example.com", "calendar.example.com"],
+                   "Side project's mirrors count once; Travel's own Top Apps aren't applets")
+    XCTAssertTrue(payload.applets.allSatisfy { $0.folders.isEmpty && $0.locked })
+
+    let personal = payload.session[0].tabs
+    XCTAssertEqual(personal.map { $0.url.absoluteString }, [
+      "https://news.example.com/", "https://docs.example.com/swift", "https://swift.example.com/", "https://spec.example.com/html",
+      "https://wiki.example.com/Dew", "https://example.com/", "https://iana.example.com/", "https://ietf.example.com/",
+      "https://left.example.com/", "https://right.example.com/"])
+    XCTAssertEqual(personal.map(\.locked), [true, true, true, true, false, false, false, false, false, false])
+    XCTAssertEqual(personal.map(\.folders), [[], ["Docs"], ["Docs"], ["Docs", "Specs"], [], ["Group 1"], ["Research"], ["Research"], [], []])
+    XCTAssertEqual(personal.map(\.folderIsUnnamed), [false, false, false, false, false, true, false, false, false, false])
+    XCTAssertEqual(personal.map(\.displayInSideView), [false, false, false, false, false, false, false, false, false, true])
+    XCTAssertEqual(personal[0].overriddenTitle, "Hacker News")
+    XCTAssertNil(personal[0].title, "the pin had moved on to a thread: not its title at the pin's address")
+    XCTAssertEqual(personal[1].title, "Swift docs")
+    XCTAssertEqual(payload.applets[1].title, "Mail", "a pin still at its address keeps its title")
+    XCTAssertEqual(payload.session[1].tabs.map { "\($0.url.host ?? "") \($0.locked)" }, ["video.example.com true", "encyclopedia.example.com false"])
+    XCTAssertEqual(payload.session[2].tabs.map { "\($0.url.host ?? "") \($0.folders)" },
+                   ["weather.example.com [\"Favorites\"]", "maps.example.com []", "trip.example.com [\"Trips\"]"],
+                   "parked pins, its own Top App in Favorites, its group a locked folder")
+    XCTAssertTrue(payload.session[2].tabs.allSatisfy(\.locked))
+    XCTAssertEqual(importer().scan(browser: .ardia).summary, "3 profiles · 8 pinned · 3 top apps")
+    XCTAssertEqual(ImportDataType.session.title(for: .ardia), "Profiles, pinned tabs & top apps")
+
+    let work = try XCTUnwrap(fixture.locator.profiles(for: .ardia).first { $0.name == "Work" })
+    let other = importer().read(browser: .ardia, profile: work, types: [.session], now: now)
+    XCTAssertEqual(other.session.map(\.title), ["Work"])
+    XCTAssertEqual(other.session.first?.tabs.map(\.url.host), ["figma.example.com", "notion.example.com"])
+    XCTAssertEqual(other.applets.map(\.url.host), ["linear.example.com"])
   }
 
   private func assertChromiumCookies(browser: ImportBrowser, file: StaticString = #filePath, line: UInt = #line) throws {
@@ -945,8 +1004,21 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(payload.history.map(\.url), ["https://openai.com/", "https://chatgpt.com/"])
   }
 
+  /// Setup's line under a browser before its count is in says only what that browser brings (it said "Tabs, bookmarks
+  /// and passwords" for every Chromium, Atlas included).
+  func testBroughtLineFollowsSupportedTypes() {
+    let lines: [(ImportBrowser, String)] = [
+      (.chrome, "Tabs, bookmarks and passwords"),
+      (.safari, "Tabs, bookmarks and history"),
+      (.firefox, "Tabs, bookmarks and history"),
+      (.orion, "Tabs, bookmarks and history"),
+      (.atlas, "Tabs, bookmarks and history"),
+    ]
+    for (browser, line) in lines { XCTAssertEqual(browser.broughtLine, line, "\(browser)") }
+  }
+
   /// macOS 27 guards Chrome, Brave, Edge and Firefox (their folder's Authorize panel, else Files & Folders) and no
-  /// other browser: every kind needs it first, then the Keychain for cookies and passwords. Safari needs its folders
+  /// other browser: every kind needs it first, then the Keychain for cookies and passwords (and Dia's tabs). Safari needs its folders
   /// (Full Disk Access); Arc and Zen nothing but the Keychain (Arc). Before 27, none is guarded.
   func testPermissionsPerBrowserAndKind() {
     let saved = ImportBrowser.macOSProtectsBrowserData
@@ -959,8 +1031,11 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(ImportBrowser.firefox.permissions(for: .cookies), [.browserData], "Firefox cookies aren't encrypted")
     XCTAssertEqual(ImportBrowser.arc.permissions(for: .session), [])
     XCTAssertEqual(ImportBrowser.arc.permissions(for: .passwords), [.keychain])
+    XCTAssertEqual(ImportBrowser.dia.permissions(for: [.session, .bookmarks]), [.keychain], "Dia's tabs are encrypted with its Safe Storage key")
+    XCTAssertEqual(ImportBrowser.dia.permissions(for: [.bookmarks, .history]), [])
     XCTAssertEqual(ImportBrowser.zen.permissions(for: [.session, .cookies]), [])
     XCTAssertEqual(ImportBrowser.atlas.permissions(for: [.session, .history]), [])
+    XCTAssertEqual(ImportBrowser.ardia.permissions(for: [.session, .history, .cookies]), [.keychain], "only cookies need a prompt; its folder isn't guarded")
     XCTAssertEqual(ImportBrowser.safari.permissions(for: [.history, .bookmarks]), [.fullDiskAccess])
     ImportBrowser.macOSProtectsBrowserData = false
     XCTAssertEqual(ImportBrowser.chrome.permissions(for: .cookies), [.keychain])
@@ -996,6 +1071,10 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(scan.counts[.passwords], 4)
     XCTAssertEqual(scan.counts[.cookies], 6, "sites with cookies, counted without the Keychain")
     XCTAssertEqual(scan.counts[.extensions], 1)
+    // What comes over's rows: the windows as the workspaces they'd become (a closed window and tab left out), the
+    // pinned tab locked.
+    XCTAssertEqual(scan.windows?.count, 2, "two open windows")
+    XCTAssertEqual(scan.windows?.flatMap(\.tabs).filter(\.locked).map(\.url.host), ["pinned.example.com"])
     XCTAssertFalse(scan.blocked)
   }
 

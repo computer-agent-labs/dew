@@ -96,6 +96,12 @@ import QuartzCore
   }
 }
 
+/// Hears where the main card's fill's right edge is each time it moves (window coordinates): the side card slides
+/// beside it.
+@MainActor protocol MainCardEdgeListener: AnyObject {
+  func mainCardEdge(_ maxX: CGFloat)
+}
+
 final class PeekCardEdgesView: NSView {
   struct Look: Equatable {
     var filled: Bool
@@ -130,8 +136,12 @@ final class PeekCardEdgesView: NSView {
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+  /// Who hears where its right edge is (the main card's fill, for the side card's slide).
+  weak var edgeReport: (any MainCardEdgeListener)?
+
   override func layout() {
     super.layout()
+    edgeReport?.mainCardEdge(convert(bounds, to: nil).maxX)
     let frame = bounds.insetBy(dx: inset, dy: inset)
     guard shape.frame != frame else { return }
     // A resize while it moves: the new size at once.

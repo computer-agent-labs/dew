@@ -28,6 +28,18 @@ enum Fixture {
     t.parent = parent
     return t
   }
+
+  /// A shelf (or, with `parent`, a folder on one) holding these bookmarks (title, address), in order, after what's there.
+  @discardableResult
+  static func shelf(_ title: String, _ pages: [(String, String)] = [], parent: String? = nil, source: String? = "chrome",
+                    in library: BrowserLibrary) -> ShelfItem {
+    let folder = ShelfItem(parentID: parent, sortKey: Double(library.shelfChildren(of: parent).count + 1), kind: .folder, title: title,
+                           source: source)
+    library.addShelfItems([folder] + pages.enumerated().map { n, page in
+      ShelfItem(parentID: folder.id, sortKey: Double(n), kind: .page, title: page.0, url: URL(string: page.1)!, source: source)
+    })
+    return folder
+  }
 }
 
 /// What breaks the subpage rule in `workspace`: in each section's list a subpage sits in its own

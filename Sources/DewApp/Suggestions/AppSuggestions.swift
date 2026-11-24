@@ -18,6 +18,8 @@ extension AppServices {
     suggestions.add(LinkRuleSuggestions(library: library) { [weak self] host, workspaceID in
       guard let self, let ws = library.workspaces.first(where: { $0.id == workspaceID }) else { return }
       let rule = library.saveLinkRule(LinkRule(text: host, workspaceID: workspaceID))
+      // A rule saved, as from Settings or a link's mini-window: Tips' "Send it home" has nothing left to say.
+      actions.hints.signal(.linkRuleSaved)
       windows.registerUndo(title: "Always open in \(ws.displayTitle)", stack: false, undo: { [weak library] in
         // Only while it's still the rule taken: one edited since is the person's.
         guard let library, library.linkRules.first(where: { $0.id == rule.id }) == rule else { return }
@@ -43,7 +45,7 @@ extension AppServices {
     })
     // A link from another app the person moves to another workspace (a rule's move isn't theirs), by its exact host.
     actions.didMoveTab = { [weak self] tab, workspace in
-      guard let self, tab.liveState.cameFromOtherApp, !workspace.isPrivate, !workspace.isSpecial,
+      guard let self, tab.liveState.cameFromOtherApp, !workspace.isPrivate, !workspace.isBuiltIn,
             let signal = SuggestionSignal.linkMoved(url: tab.url, to: workspace.id) else { return }
       record(signal, page: tab)
     }

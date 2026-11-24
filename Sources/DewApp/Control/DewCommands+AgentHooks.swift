@@ -128,8 +128,11 @@ extension DewCommands {
 
   /// The workspace of the caller's session (nil: none, the pages in front are its).
   var sessionWorkspace: Workspace? { agents?.sessionWorkspace(self) }
+  /// The chat in Agents of the caller's hub session.
+  var sessionThread: AgentThread? { agents?.sessionThread(self) }
   /// The pages of the caller's hub session's chat.
   func sessionThreadPages() -> [BrowserTab]? { agents?.sessionThreadPages(self) }
+  var sessionThreadPlacement: ThreadPages? { agents?.sessionThreadPlacement(self) }
   func sessionPage(side: Bool) throws -> UUID? { try agents?.sessionPage(self, side: side) }
   func showInSession(_ tabID: UUID) { agents?.showInSession(self, tabID) }
   func isOwnSessionPage(_ tabID: UUID) -> Bool { agents?.isOwnSessionPage(self, tabID) ?? true }

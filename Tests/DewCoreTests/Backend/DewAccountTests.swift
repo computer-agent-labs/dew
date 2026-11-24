@@ -282,6 +282,12 @@ final class DewAccountTests: XCTestCase {
     let pastedOK = await a.completeMagicLink(DewMagicLink(token: "PASTED"))
     XCTAssertTrue(pastedOK, "a link the user pasted still signs in")
     a.logOut()
+    // Still within that minute: a sign-in the person starts asks for its own link again.
+    await a.signIn(email: "ann@x.com")
+    let own = DewMagicLink(token: "OWN-LINK")
+    await a.completeMagicLink(own, confirm: true)
+    XCTAssertEqual(a.signInStep, .confirmLink(email: "ann@x.com", link: own), "the link the person asked for asks")
+    a.resetSignIn()
 
     let a2 = account(store: store)
     await a2.completeMagicLink(DewMagicLink(token: "PAGE-LINK-2"), confirm: true)

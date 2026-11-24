@@ -92,6 +92,10 @@ final class HindsightService: HindsightControlling {
   /// Where the offer shows (the front window's toasts), set by the app.
   var postToast: ((Toast) -> Void)?
   var dismissToast: ((Toast.ID) -> Void)?
+  /// Tips' arbiter (`HintSystem.mayShowOtherTeaching`): the offer waits while a tour, a hint or a quiet moment (typing,
+  /// a modal, a private page, a video) has the stage, and is counted there once it shows. Nil: nobody to ask.
+  var mayOffer: (() -> Bool)?
+  var didOffer: (() -> Void)?
   private var offerTimer: Timer?
 
   private func startOfferClock() {
@@ -108,22 +112,28 @@ final class HindsightService: HindsightControlling {
     let used = defaults.double(forKey: Self.offerUseKey) + seconds
     defaults.set(used, forKey: Self.offerUseKey)
     guard used >= Self.offerAfter else { return }
+    // Not the moment (Tips' arbiter says so): asked again in a minute.
+    guard showOffer() else { return }
     offerTimer?.invalidate()
     offerTimer = nil
-    showOffer()
   }
 
   /// The one-time card: what Hindsight does, Turn on or Not now. Either answer ends it for good; Settings › AI keeps
   /// the switch.
-  func showOffer() {
-    guard !isOn, !defaults.bool(forKey: Self.offeredKey), services.preferences.enableNudges else { return }
+  /// False: it is still owed, and this isn't the moment for it.
+  @discardableResult
+  func showOffer() -> Bool {
+    guard !isOn, !defaults.bool(forKey: Self.offeredKey), services.preferences.enableNudges else { return true }
+    guard mayOffer?() != false else { return false }
     defaults.set(true, forKey: Self.offeredKey)
+    didOffer?()
     let id = Self.offerToastID
     postToast?(Toast(id: id, title: "Find pages by what they said",
                      text: "Hindsight keeps the text of pages you read, on this Mac. Never private pages, passwords or mail.",
                      icon: "text.magnifyingglass", sticky: true, showsDismissButton: true,
                      action: .init(title: "Turn on", plain: true) { [weak self] in self?.turnOnFromOffer() },
                      secondaryAction: .init(title: "Not now", plain: true) { [weak self] in self?.dismissToast?(id) }))
+    return true
   }
 
   /// E2E: keeps `tab`'s page now, as if it were due, every rule applying.

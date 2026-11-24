@@ -94,9 +94,9 @@ public struct LegacyWorkspace: Sendable, Codable, Equatable, Identifiable {
   public var showBadge: Bool
   public var pinnedExtensionIDs: [String]
   public var activeExtensionIDs: [String]
-  /// Active tab of the main pane (`Workspace.primaryTab`), if it was imported and is not snoozed.
+  /// Active tab of the main pane (`Workspace.primaryTab`), if it was imported.
   public var primaryTabID: UUID?
-  /// Active tab of the side pane (`Workspace.secondaryTab`), if it was imported and is not snoozed.
+  /// Active tab of the side pane (`Workspace.secondaryTab`), if it was imported.
   public var secondaryTabID: UUID?
   /// `id == LegacyWorkspace.sharedWithMeID`.
   public var isSharedWithMe: Bool
@@ -143,14 +143,13 @@ public struct LegacyWorkspace: Sendable, Codable, Equatable, Identifiable {
 
 /// Which sidebar list a SigmaOS page belongs to. SigmaOS saved every list of a workspace in one ordered
 /// `Workspace.tabs` set, with flags on each page.
-/// Precedence when several flags apply: shared, then snoozed, then side, then primary.
+/// Precedence when several flags apply: shared, then side, then primary. A snoozed SigmaOS tab is an ordinary page here
+/// (Dew has no snooze): in its list, in its place.
 public enum LegacyTabList: String, Sendable, Codable, CaseIterable {
-  /// Not snoozed, not in the side view, not shared.
+  /// Not in the side view, not shared.
   case primary
   /// `displayInSideView` (secondary pane).
   case side
-  /// `snoozeDate` in the future (relative to the read time).
-  case snoozed
   /// `isShared` (collaborative workspace's shared section). Becomes a regular tab after import.
   case shared
 }
@@ -173,9 +172,6 @@ public struct LegacyTab: Sendable, Codable, Equatable, Identifiable {
   public var lockedURL: String?
   /// Subtree collapsed in the sidebar.
   public var collapseChildren: Bool
-  /// Snoozed until this date. Only set when it is in the future at read time (expired snoozes are
-  /// cleared, so `snoozeDate != nil` ⇔ the tab is snoozed).
-  public var snoozeDate: Date?
   /// Parent tab in the same workspace and the same list; depth is at most 1 (a parent never has a
   /// parent), and the parent always precedes the child in `LegacyWorkspace.tabs`.
   public var parentID: UUID?
@@ -192,7 +188,6 @@ public struct LegacyTab: Sendable, Codable, Equatable, Identifiable {
     locked: Bool = false,
     lockedURL: String? = nil,
     collapseChildren: Bool = false,
-    snoozeDate: Date? = nil,
     parentID: UUID? = nil,
     list: LegacyTabList = .primary
   ) {
@@ -206,7 +201,6 @@ public struct LegacyTab: Sendable, Codable, Equatable, Identifiable {
     self.locked = locked
     self.lockedURL = lockedURL
     self.collapseChildren = collapseChildren
-    self.snoozeDate = snoozeDate
     self.parentID = parentID
     self.list = list
   }

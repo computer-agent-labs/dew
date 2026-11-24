@@ -175,6 +175,9 @@ final class BrowserWindows {
     return frame
   }
 
+  /// The windows of the last quit aren't back yet (signed out or setting up: they open once that's done).
+  var isRestoringWindows: Bool { restorePending }
+
   /// Opens the other windows that were open at the last quit, each on its workspace and where it was (behind the first
   /// one, which shows the library's current workspace: the active window's then). A window whose workspace is gone or
   /// already shown isn't reopened.
@@ -361,7 +364,8 @@ final class BrowserWindows {
           if entries.filter({ !$0.app.isClosed }).count > 1 {
             close(app)
           } else {
-            let made = services.actions.createUntitledWorkspace(goTo: app === active, editTitle: false)
+            // (Dew's doing, not the person's: nothing for Tips to count.)
+            let made = services.actions.hints.automated { services.actions.createUntitledWorkspace(goTo: app === active, editTitle: false) }
             if app !== active { app.shownWorkspace = made; app.activeApplet = nil; updateOtherWindowsWorkspaces() }
             app.refreshDisplayedTabs(immediately: true)
           }
@@ -626,6 +630,10 @@ extension BrowserWindows: ActionEffects {
   func didSwitchWorkspace(from: Workspace?, to: Workspace) { activeEffects.didSwitchWorkspace(from: from, to: to) }
   func openMiniWindows(for tabs: [BrowserTab]) { activeEffects.openMiniWindows(for: tabs) }
   func openCommandBarForNewPage(inSide: Bool) { activeEffects.openCommandBarForNewPage(inSide: inSide) }
+  /// The runtime is the app's, shared by every window: any window's effects reach it. Without this the protocol's
+  /// default answers (nothing reopened), and a page moved out of an Agents thread's folder keeps that thread's
+  /// sign-ins.
+  func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool { activeEffects.reopenInWorkspaceProfile(tabs) }
 }
 
 extension BrowserWindows: TabRuntimeHost {

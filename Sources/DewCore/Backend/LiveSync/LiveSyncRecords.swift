@@ -214,14 +214,15 @@ public enum LiveSyncRecords {
 
   // MARK: Items
 
-  /// The workspaces live sync carries: open, then archived; never private ones or "Shared with me". Quick is carried: its
-  /// pages are the person's on every Mac, under its one id.
+  /// The workspaces live sync carries: open, then archived; never private ones, "Shared with me", Agents or the tour's
+  /// Playground. Quick is carried: its pages are the person's on every Mac, under its one id. Agents stays on this Mac,
+  /// with its pages and folders: its threads sync as their own records (`agentThread`).
   public static func syncedWorkspaces(_ library: BrowserLibrary) -> [Workspace] {
     let archived = library.archivedWorkspaces.filter { !library.workspaces.contains($0) }
     return (library.workspaces + archived).filter(isSynced)
   }
 
-  static func isSynced(_ ws: Workspace) -> Bool { !ws.isPrivate && !ws.isSharedWithMe }
+  static func isSynced(_ ws: Workspace) -> Bool { !ws.isPrivate && !ws.isSharedWithMe && !ws.isAgents && !ws.isPlayground }
 
   static func isSynced(_ ws: Workspace, in library: BrowserLibrary) -> Bool {
     library.contains(ws) && isSynced(ws) && !library.liveSyncDetachedWorkspaces().contains(ws.id.uuidString)
@@ -232,7 +233,7 @@ public enum LiveSyncRecords {
   /// isn't (the service sends it only over a record the server has).
   static func incognitoStub(_ key: LiveRecordKey, in library: BrowserLibrary) -> LiveFields? {
     guard key.collection == workspace, let id = UUID(uuidString: key.id), let ws = library.workspace(withID: id), library.contains(ws),
-          !ws.isSpecial, ws.isPrivate || library.liveSyncDetachedWorkspaces().contains(key.id) else { return nil }
+          !ws.isBuiltIn, ws.isPrivate || library.liveSyncDetachedWorkspaces().contains(key.id) else { return nil }
     var stub = workspaceFields(ws, in: library).mapValues { _ in LiveValue.null }
     stub["incognito"] = .bool(true)
     return stub
@@ -466,7 +467,7 @@ public enum LiveSyncRecords {
   /// Switches that depend on the Mac (its display, memory, video hardware, its Keychain): never synced.
   nonisolated static let perMacSwitches: Set<AppPreference> = [.prefer60FPS, .enableAutomaticPageSuspension,
                                                                 .enableAutoHideTopbar, .preferHardwareVideoOnYouTube,
-                                                                .glassBackground, .enableAnimations]
+                                                                .glassBackground, .enableAnimations, .playProtectedVideoWithWebKit]
   /// The switches that go with the account (`AppPreference` raw values are their fields).
   nonisolated static let syncedSwitches: [AppPreference] = AppPreference.allCases.filter { !perMacSwitches.contains($0) }
 

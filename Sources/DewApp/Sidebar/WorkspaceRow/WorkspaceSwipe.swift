@@ -551,7 +551,7 @@ struct WorkspaceColumnPreview: View {
         AppletsSectionView(workspace: workspace)
           .padding(.bottom, TabColumnView.appletsToTitle)
       }
-      let classicSidebar = !app.preferences.lockedSectionEnabled
+      let classicSidebar = !app.preferences.lockedSectionEnabled && !workspace.isAgents
       WorkspaceTitlePreview(workspace: workspace)
         .padding(.bottom, classicSidebar ? TabColumnView.titleToActions : TabColumnView.titleToList(of: workspace))
       if classicSidebar {
@@ -602,6 +602,10 @@ private struct PreviewRow: View {
         SideLockLine().frame(height: SideLockLine.rowHeight)
       case .emptyDropArea, .folderDropArea, .lockDropArea:
         Color.clear.frame(height: Metrics.tabRowPitch)
+      case .newChat:
+        Color.clear.frame(height: Metrics.tabRowPitch)
+      case .hubHeader:
+        Color.clear.frame(height: TabListRowMetrics.dividerHeight(atTop: false))
       }
     }
   }

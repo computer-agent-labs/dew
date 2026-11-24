@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 // The setup's import pages on `ImportSystem` / `ImportFlow`: the browsers found, and what the one picked brings,
-// row by row, as the picture shows it: an Arc or Zen sidebar split into its favorites, spaces, pinned tabs,
+// row by row, as the picture shows it: an Arc, Zen, Ardia or Dia sidebar split into its favorites, spaces, pinned tabs,
 // folders and split views (one kind, `session`), then passwords, history and the rest.
 
 /// A row of what comes over: one or more of the import's kinds, its words, its count and where it lands in the picture.
@@ -38,12 +38,7 @@ enum SetupImport {
   static func detail(_ option: ImportBrowserOption) -> String {
     if let summary = option.summary, !summary.isEmpty { return summary }
     guard option.hasData else { return "Nothing to bring yet" }
-    if option.browser.importsSpaces { return "Spaces, pinned tabs and \(option.browser == .zen ? "essentials" : "favorites")" }
-    switch option.browser.family {
-    case .safari: return "Bookmarks, history and tabs"
-    case .firefox, .orion: return "Tabs, bookmarks and history"
-    case .chromium: return "Tabs, bookmarks and passwords"
-    }
+    return option.browser.broughtLine
   }
 
   /// The browser's installed app (nil when it isn't).
@@ -62,31 +57,35 @@ enum SetupImport {
     func landed(_ value: Int, _ type: ImportDataType) -> String? { summary?.succeeded.contains(type) == true ? format(value) : nil }
     var rows: [SetupImportRow] = []
     if supported.contains(.session) {
-      if browser.importsSpaces {
+      if browser.importsSidebar {
         let sidebar = flow.scan?.spaces
         let tabs = sidebar?.workspaces.flatMap(\.tabs) ?? []
-        let favorites = browser == .zen ? "Essentials" : "Favorites"
+        // The browser's own words (Ardia's profiles and Top Apps, Dia's pins, windows and tab groups), with what they land
+        // as in Dew. Dia has no pinned rows (its pins are the applets), so no locked pages row.
+        let favorites = switch browser { case .zen: "Essentials"; case .ardia: "Top Apps"; case .dia: "Pins"; default: "Favorites" }
+        let spaces = switch browser { case .ardia: "Profiles"; case .dia: "Windows"; default: "Spaces" }
         rows += [
-          SetupImportRow(id: "favorites", types: [.session], symbol: "star.fill", title: favorites, landsAs: "Applets",
+          SetupImportRow(id: "favorites", types: [.session], symbol: browser == .dia ? "pin.fill" : "star.fill", title: favorites, landsAs: "Applets",
                          count: landed(summary?.applets ?? 0, .session) ?? sidebar.map { format($0.applets.count) }, target: .applets),
-          SetupImportRow(id: "spaces", types: [.session], symbol: "square.stack.3d.up.fill", title: "Spaces", landsAs: "Workspaces",
+          SetupImportRow(id: "spaces", types: [.session], symbol: "square.stack.3d.up.fill", title: spaces, landsAs: "Workspaces",
                          count: landed(summary?.workspaces ?? 0, .session) ?? sidebar.map { format($0.workspaces.count) }, target: .workspaces),
           SetupImportRow(id: "pinned", types: [.session], symbol: "lock.fill", title: "Pinned tabs", landsAs: "Locked pages",
                          count: landed(summary?.lockedPages ?? 0, .session) ?? sidebar.map { _ in format(tabs.filter(\.locked).count) },
                          target: .lockedPages),
-          SetupImportRow(id: "folders", types: [.session], symbol: "folder.fill", title: "Folders",
+          SetupImportRow(id: "folders", types: [.session], symbol: "folder.fill", title: browser == .dia ? "Tab groups" : "Folders",
+                         landsAs: browser == .dia ? "Folders" : nil,
                          count: landed(summary?.folders ?? 0, .session)
                            ?? sidebar.map { _ in format(Set(tabs.compactMap { $0.folders.first }).count) }, target: .folders),
           SetupImportRow(id: "splits", types: [.session], symbol: "rectangle.split.2x1.fill", title: "Split views", landsAs: "Side pages",
                          count: landed(summary?.sidePages ?? 0, .session) ?? sidebar.map { _ in format(tabs.filter(\.displayInSideView).count) }),
         ]
+        if browser == .dia { rows.removeAll { $0.id == "pinned" } }
       } else {
-        rows.append(SetupImportRow(id: "tabs", types: [.session], symbol: "macwindow.on.rectangle", title: "Open tabs", landsAs: "Workspaces",
-                                   count: landed(summary?.tabs ?? 0, .session) ?? counted(.session), target: .workspaces))
+        rows += windowRows(flow, browser: browser, landed: landed)
       }
     }
     if supported.contains(.bookmarks) {
-      rows.append(SetupImportRow(id: "bookmarks", types: [.bookmarks], symbol: "bookmark.fill", title: "Bookmarks",
+      rows.append(SetupImportRow(id: "bookmarks", types: [.bookmarks], symbol: "bookmark.fill", title: "Bookmarks", landsAs: "Shelves",
                                  count: landed(summary?.bookmarks ?? 0, .bookmarks) ?? counted(.bookmarks)))
     }
     // Passwords and the logins that keep sites signed in come from the same Keychain item: one row.
@@ -111,6 +110,40 @@ enum SetupImport {
     if supported.contains(.extensions), !noExtensionsCame(flow) {
       rows.append(SetupImportRow(id: "extensions", types: [.extensions], symbol: "puzzlepiece.extension.fill", title: "Extensions",
                                  count: extensionsCount(flow) ?? landed(storeExtensions(summary).count, .extensions) ?? counted(.extensions)))
+    }
+    return rows
+  }
+
+  /// A browser of windows and tabs (Chrome, Brave, Edge, Firefox, Safari …), told the way Arc's sidebar is, as clearly
+  /// as Arc's or Dia's: its windows become workspaces, pinned
+  /// tabs locked pages, tab groups folders, a split view's second page a side page (`BrowserImporter.windowWorkspaces`).
+  /// One tick for them all, as Arc's rows (one kind, `session`). Counted from the scan (`BrowserImportScan.windows`)
+  /// before, from the result after; a row the browser has none of is left out once that's known (Pinned tabs and Tab
+  /// groups show before the count, Split views only with some, and tab groups only where the browser has them).
+  static func windowRows(_ flow: ImportFlow, browser: ImportBrowser,
+                         landed: (Int, ImportDataType) -> String?) -> [SetupImportRow] {
+    let summary = flow.summary
+    let windows = flow.scan?.windows
+    let tabs = windows?.flatMap(\.tabs) ?? []
+    let done = summary?.succeeded.contains(.session) == true
+    // Known: counted before, or what came in after.
+    func known(_ before: Int?, _ after: Int) -> Int? { done ? after : before }
+    let pinned = known(windows.map { _ in tabs.filter(\.locked).count }, summary?.lockedPages ?? 0)
+    let groups = known(windows.map { ws in ws.reduce(0) { $0 + Set($1.tabs.compactMap(\.folders.first)).count } }, summary?.folders ?? 0)
+    let splits = known(windows.map { _ in tabs.filter(\.displayInSideView).count }, summary?.sidePages ?? 0)
+    var rows = [SetupImportRow(id: "tabs", types: [.session], symbol: "macwindow.on.rectangle", title: "Windows", landsAs: "Workspaces",
+                               count: landed(summary?.workspaces ?? 0, .session) ?? windows.map { format($0.count) }, target: .workspaces)]
+    if pinned != 0 {
+      rows.append(SetupImportRow(id: "pinned", types: [.session], symbol: "lock.fill", title: "Pinned tabs", landsAs: "Locked pages",
+                                 count: pinned.map(format), target: .lockedPages))
+    }
+    if browser.family == .chromium, groups != 0 {
+      rows.append(SetupImportRow(id: "folders", types: [.session], symbol: "folder.fill", title: "Tab groups", landsAs: "Folders",
+                                 count: groups.map(format), target: .folders))
+    }
+    if let splits, splits > 0 {
+      rows.append(SetupImportRow(id: "splits", types: [.session], symbol: "rectangle.split.2x1.fill", title: "Split views",
+                                 landsAs: "Side pages", count: format(splits)))
     }
     return rows
   }

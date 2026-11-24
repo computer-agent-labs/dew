@@ -69,7 +69,7 @@ final class UISuites: E2ESuiteProvider {
         ctx.expectEqual(d.e2eActiveTabID(), o[0], "closing the last tab selects the previous one")
         let undoTarget = NSApp.target(forAction: Selector(("undo:")), to: nil, from: nil).map { String(describing: type(of: $0)) } ?? "nil"
         ctx.log("⌘Z → undo: resolves to \(undoTarget); first responder \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
-        // The page shown after the switch takes the keyboard focus on the next turn + 50 ms: once it has it, Edit ▸ Undo is
+        // The page shown after the switch takes the keyboard focus on the next turn: once it has it, Edit ▸ Undo is
         // the page's own undo (as in any browser); ⌘Z itself still reaches the app's (checked below).
         let pageFocused = w.firstResponder.map { String(describing: type(of: $0)) } == "RenderWidgetHostViewCocoa"
         ctx.expect(undoTarget == "AppDelegate" || pageFocused, "Edit ▸ Undo (⌘Z) reaches the app's undo (responder chain) until the page takes the focus",
@@ -942,6 +942,30 @@ final class UISuites: E2ESuiteProvider {
         await E2EInput.type("jk", in: w)
         try await ctx.waitForJS(brA, "document.getElementById('text').value === 'jk'", timeout: 4)
         ctx.expectEqual(d.e2eActiveTabID(), a["a"], "typing 'j'/'k' went to the field, not to the tab shortcuts")
+        // A page switch gives the page shown the keyboard in the switch's turn, as Chromium's tab change does: waiting
+        // 50 ms, a key typed right after a quick page showed would go to Dew. The test is foreground-only; a run that
+        // lost the front (the window not key: the pass then waits for it to become key) skips this check, logged.
+        if NSApp.isActive, w.isKeyWindow {
+          try await ctx.clickRow(d, w, a["a2"])
+          let brA2 = try await ctx.readyBrowser(d, w, a["a2"])
+          try await ctx.clickRow(d, w, a["a"])
+          try await ctx.waitUntil("page A has the keyboard focus before the switch", timeout: 4) { inside(brA) }
+          // Read at the end of the run-loop turn that first shows it (before the run loop sleeps).
+          final class Seen { var focused: Bool? }
+          let seen = Seen()
+          let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 3_000_001) { _, _ in
+            MainActor.assumeIsolated {
+              if seen.focused == nil, ctx.isDisplayed(d, w, a["a2"]) { seen.focused = inside(brA2) }
+            }
+          }
+          CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+          await d.e2eSelectTab(id: a["a2"])
+          _ = await ctx.poll(timeout: 4) { seen.focused != nil }
+          CFRunLoopObserverInvalidate(observer)
+          ctx.expect(seen.focused == true, "the page shown has the keyboard at the end of the turn it shows in", String(describing: seen.focused))
+        } else {
+          ctx.log("window not key: the switch-turn focus check isn't run")
+        }
       }
       s.test("workspace switch in the background (another window key): back in the window, the page has the keys without a click",
              requires: web.union([.commandDriver])) { ctx in
@@ -1180,6 +1204,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: The top bar's downloads glyph takes progress 4 times a second (UIDownloadsGlyphTests.swift)
       addDownloadsGlyphTests(s)
+      // MARK: Tips: hints as toasts and card models, the tour in the Playground; run with --hints (UIHintsTests.swift)
+      addHintsTests(s)
 
       // MARK: History (⌘Y): the clock, rows with the site, Remove with Undo, picks (UIHistoryTests.swift)
       addHistoryTests(s)
@@ -1219,6 +1245,12 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: The band crossfades only a colour change that can be seen (UIBandFadeTests.swift)
       addBandFadeTests(s)
+
+      // MARK: ⌘← slides the page and its card's top bar as one piece (UISidebarPageClipTests.swift)
+      addSidebarPageClipTests(s)
+
+      // MARK: ⌘→ opening and closing the right panel, frame by frame (UIRightPanelClipTests.swift)
+      addRightPanelClipTests(s)
 
       // MARK: ⌃⌘F pressed again while the window leaves full screen (UIWindowFullScreenTests.swift)
       addWindowFullScreenTests(s)

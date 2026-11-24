@@ -113,11 +113,12 @@ struct AccountPreferencesView: View {
   static let avatarSize: CGFloat = 40
 
   /// Their member card (Welcome's, as in Arc's Settings): pinned at the top-left, level with the first group, while the
-  /// groups scroll beside it. Its mascot is the account's own (`MemberMascot`).
+  /// groups scroll beside it. Its look is the account's own (`MemberMascot.look(for:)`).
   private func memberCard(_ profile: DewAccount.Profile, userID: String) -> some View {
-    let name = MemberCard.name(for: profile), mascot = MemberMascot.key(for: userID)
-    return VStack(spacing: 16) {
-      MemberCard(name: name, memberSince: profile.createdAt, mascot: mascot, idPrefix: "account")
+    let name = MemberCard.name(for: profile), look = MemberMascot.look(for: userID)
+    // 12 between the card and its buttons: 4 + 424 + 12 + 28 = 468 fits the 470 pt page.
+    return VStack(spacing: 12) {
+      MemberCard(name: name, memberSince: profile.createdAt, look: look, idPrefix: "account")
         .frame(width: MemberCard.size.width, height: MemberCard.size.height)
         .e2eFrame("account.memberCard")
       // Share and download, as under Arc's card: a picture of the card, in this window's look.
@@ -125,14 +126,14 @@ struct AccountPreferencesView: View {
       // named in its tooltip.
       HStack(spacing: 8) {
         cardButton("square.and.arrow.up", "Share your member card", id: "account.card.share") {
-          share(name: name, memberSince: profile.createdAt, mascot: mascot)
+          share(name: name, memberSince: profile.createdAt, look: look)
         }
         .background(ShareAnchor(box: shareAnchor))
         cardButton("doc.on.doc", "Copy your member card", id: "account.card.copy") {
-          copy(name: name, memberSince: profile.createdAt, mascot: mascot)
+          copy(name: name, memberSince: profile.createdAt, look: look)
         }
         cardButton("arrow.down.to.line", "Save your member card", id: "account.card.download") {
-          download(name: name, memberSince: profile.createdAt, mascot: mascot)
+          download(name: name, memberSince: profile.createdAt, look: look)
         }
       }
     }
@@ -162,8 +163,8 @@ struct AccountPreferencesView: View {
   }
 
   /// The picture on the clipboard, as a PNG and an image, for pasting into a message or a doc.
-  private func copy(name: String, memberSince: Date?, mascot: String) {
-    guard let png = cardPNG(name: name, memberSince: memberSince, mascot: mascot), let image = NSImage(data: png) else {
+  private func copy(name: String, memberSince: Date?, look: MemberLook) {
+    guard let png = cardPNG(name: name, memberSince: memberSince, look: look), let image = NSImage(data: png) else {
       return cardFailed(nil, verb: "copy")
     }
     let board = NSPasteboard.general
@@ -172,16 +173,16 @@ struct AccountPreferencesView: View {
     env.context.showToast(ToastRequest(title: "Copied your member card", icon: "doc.on.doc", sentiment: .positive))
   }
 
-  private func cardPNG(name: String, memberSince: Date?, mascot: String) -> Data? {
-    MemberCard.png(name: name, memberSince: memberSince, mascot: mascot, dark: colorScheme == .dark, logo: cardLogo)
+  private func cardPNG(name: String, memberSince: Date?, look: MemberLook) -> Data? {
+    MemberCard.png(name: name, memberSince: memberSince, look: look, dark: colorScheme == .dark, logo: cardLogo)
   }
 
   /// The share menu from the Share button, with the card as a named PNG file.
-  private func share(name: String, memberSince: Date?, mascot: String) {
+  private func share(name: String, memberSince: Date?, look: MemberLook) {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Dew member card", isDirectory: true)
     let url = folder.appendingPathComponent(MemberCard.fileName(for: name))
     do {
-      guard let png = cardPNG(name: name, memberSince: memberSince, mascot: mascot) else { throw CocoaError(.fileWriteUnknown) }
+      guard let png = cardPNG(name: name, memberSince: memberSince, look: look) else { throw CocoaError(.fileWriteUnknown) }
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
       try png.write(to: url, options: .atomic)
     } catch {
@@ -192,8 +193,8 @@ struct AccountPreferencesView: View {
   }
 
   /// Saved where downloads go (Settings › General › Save downloads to); "Ask each time" asks where, starting in Downloads.
-  private func download(name: String, memberSince: Date?, mascot: String) {
-    guard let png = cardPNG(name: name, memberSince: memberSince, mascot: mascot) else { return cardFailed(CocoaError(.fileWriteUnknown)) }
+  private func download(name: String, memberSince: Date?, look: MemberLook) {
+    guard let png = cardPNG(name: name, memberSince: memberSince, look: look) else { return cardFailed(CocoaError(.fileWriteUnknown)) }
     let fileName = MemberCard.fileName(for: name)
     let url: URL
     // A folder that's gone (moved, an unplugged drive) asks too.

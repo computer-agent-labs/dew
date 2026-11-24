@@ -59,6 +59,7 @@ public extension BrowserEngine {
   func setThirdPartyCookiesAllowed(_ allowed: Bool) {}
   func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) {}
   func setPictureInPictureCorners(radius: CGFloat, continuous: Bool) {}
+  func setProtectedPlaybackWatch(_ on: Bool) {}
   func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow) {}
   var canDiscardPages: Bool { false }
   var canKeepPopupsInPage: Bool { false }
@@ -135,6 +136,12 @@ public struct DevToolsUnavailable: Error, CustomStringConvertible {
 
 public extension BrowserHandle {
   func exitPictureInPicture() {}
+  /// A page that's shown when asked: the same as `focusContent()`.
+  func focusContent(unlessMovedFrom responder: NSResponder?) { focusContent() }
+  /// The engine the page runs in (`WebKitBrowserHandle` says WebKit).
+  var pageEngine: PageEngine { .chromium }
+  /// What the page can do (`PageCapabilities`): a Chromium page as its engine.
+  var capabilities: PageCapabilities { .engine }
 
   var addresses: BrowserAddresses {
     let state = state

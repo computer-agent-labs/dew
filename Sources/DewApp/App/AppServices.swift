@@ -83,6 +83,9 @@ final class AppServices {
   var observedExtras: [String: AnyObject] = [:]
   /// The setup after sign-in, in the window's card (`SetupView`; nil once finished / skipped).
   var onboarding: OnboardingSystem?
+  /// Tips: the tour after setup and the hints that follow it, for this account's data (`HintSystem`; installed by
+  /// `AppDelegate.openAccountData`).
+  var hints: HintSystem?
   /// Signed out → the sign-in card, signed in → setup (still the card), then the browser.
   /// Automation explicitly opts out; account E2E turns this on for the welcome-window tests.
   var enforcesAccountGate = !AppDelegate.isAutomatedRun
@@ -127,6 +130,16 @@ final class AppServices {
     database = try early?.database ?? AppDatabase.open(at: dbURL)
     if Self.servicesMade == 1 { Self.launchDatabaseOpenedHere = early == nil }
     LaunchMarks.mark("db.opened")
+    // Classic sidebar is off for a new account (2026-11-18): the Locked section and the workspace row come
+    // with it. Someone who already finished setup and never set it keeps the sidebar they have; automated runs and
+    // unit tests keep the default they were written for.
+    if !AppDelegate.isAutomatedRun, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+      Preferences.classicSidebarDefault = false
+      if defaults.object(forKey: Preferences.Keys.classicSidebar) == nil, defaults.object(forKey: Preferences.Keys.legacyWorkspaceRow) == nil,
+         OnboardingStateStore(userDataDirectory: userDataDirectory).load().completed {
+        defaults.set(true, forKey: Preferences.Keys.classicSidebar)
+      }
+    }
     // Before the library loads: its tidy-up puts the Locked section's pages first only with the section on.
     LockedSection.isEnabled = Preferences.lockedSectionEnabled(in: defaults)
     let library = try SessionStore.loadLibrary(from: database, rows: early?.rows)
@@ -176,6 +189,9 @@ final class AppServices {
       self?.historyIndex.noteVisit(result, tabID: tabID)
       self?.liveSync?.visitRecorded()
       self?.hindsight?.navigated(tabID: tabID)
+    }
+    runtime.onHistoryTitleUpdated = { [weak self] visitID, url, title in
+      self?.historyIndex.updateTitle(title, forVisitID: visitID, url: url)
     }
     // Page icons outlive the session: the next launch shows them before the pages load (`FaviconLoader`).
     FaviconLoader.shared.useDiskCache(at: userDataDirectory.appendingPathComponent("Favicons", isDirectory: true))
@@ -267,6 +283,8 @@ final class AppServices {
     actions.ensureSharedWithMe()
     // Quick: always there, nothing in it locked (a Mac on an earlier build may have sent one).
     actions.ensureQuick().settleQuick()
+    // Agents (2026-11-17): always there, between Quick and Shared with me.
+    actions.ensureAgents()
     if library.promotedLegacyQuickWorkspaces > 0 {
       let count = library.promotedLegacyQuickWorkspaces
       library.promotedLegacyQuickWorkspaces = 0
@@ -299,6 +317,13 @@ final class AppServices {
     openFlightRecorder()
     later("services.flightRecorder") { [weak self] in self?.startFlightRecorder() }
     later("services.memoryWatch") { [weak self] in self?.startMemoryPressureWatch() }
+    // Agents' 7-day sweep: after the first picture (so its toast has a window), whenever Dew
+    // comes to the front, and at the next deadline.
+    later("services.agentSweep") { [weak self] in self?.sweepAgentThreads() }
+    agentSweepObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
+                                                                queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.sweepAgentThreads() }
+    }
     // The error card retries a failed page at once when the Mac's connection comes back (`ErrorAutoRetry`), and only
     // pages really on screen: checked again when a window is minimised, covered or uncovered, or the app hidden. The
     // monitor's first answer comes from its own queue, after this turn either way.
@@ -370,6 +395,9 @@ final class AppServices {
   @ObservationIgnored private var activityMonitor: Any?
   @ObservationIgnored private var memoryBudgetTimer: Task<Void, Never>?
   @ObservationIgnored private var suspensionTimer: Task<Void, Never>?
+  /// Agents' next sweep (`sweepAgentThreads`), and Dew coming to the front's.
+  @ObservationIgnored private var agentSweepTimer: Task<Void, Never>?
+  @ObservationIgnored private var agentSweepObserver: (any NSObjectProtocol)?
   @ObservationIgnored private var connectivityStarted = false
   @ObservationIgnored private var flightRecorderLoadStarted = false
 
@@ -384,6 +412,10 @@ final class AppServices {
   func stop() {
     memoryBudgetTimer?.cancel()
     suspensionTimer?.cancel()
+    agentSweepTimer?.cancel()
+    agentSweepTimer = nil
+    if let agentSweepObserver { NotificationCenter.default.removeObserver(agentSweepObserver) }
+    agentSweepObserver = nil
     memoryPressureSource?.cancel()
     memoryPressureSource = nil
     stopFlightRecorder(quitting: false)
@@ -395,10 +427,12 @@ final class AppServices {
     commandLine?.stop()
     liveSync?.stop()
     hindsight?.stop()
+    hints?.stop(quitting: false)
     session.flushSynchronously()
     session.stopAutosave()
     backend?.stop()
     runtime.onVisitRecorded = nil
+    runtime.onHistoryTitleUpdated = nil
     runtime.onFavicon = nil
   }
 
@@ -415,6 +449,7 @@ final class AppServices {
     commandLine = nil
     AppExtras.core?.letGo(self)
     onboarding = nil
+    hints = nil
     openCommandBar = nil
     showQuickSearch = nil
     hideQuickSearch = nil
@@ -427,6 +462,21 @@ final class AppServices {
   func closeDatabase() async {
     await session.waitForPendingWrites()
     database.close()
+  }
+
+  /// Agents' threads untouched for over 7 days archive (`BrowserActions.sweepAgentThreads`, on its
+  /// injected clock), with a toast and Undo while Dew is in front; then the next sweep waits for the next deadline
+  /// (`nextAgentSweep`), at least a minute away. Run at launch, on activation, and by its own timer.
+  func sweepAgentThreads() {
+    agentSweepTimer?.cancel()
+    actions.sweepAgentThreads(announce: NSApp.isActive)
+    let now = actions.agentClock()
+    let wait = max(60, actions.nextAgentSweep(after: now).timeIntervalSince(now))
+    agentSweepTimer = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(wait))
+      guard !Task.isCancelled else { return }
+      self?.sweepAgentThreads()
+    }
   }
 
   /// Hidden pages are freed when macOS says memory is short, or when the app's processes pass a third of the Mac's

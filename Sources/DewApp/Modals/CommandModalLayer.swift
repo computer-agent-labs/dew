@@ -44,6 +44,19 @@ struct CommandModalLayer: View {
         let ownShadow = !LazySearchView.layoutEveryKey && LiquidGlass.isAvailable
         LazySearchView(model: bar.model, sessionID: bar.id, isShown: shown)
           .barLinks(CommandModalContent.barLink(system.env))
+          // The tour's first step, while it has Lazy Search open: its line sits above the bar, in the bar's own 💡 pill
+          // (the tour's card steps aside meanwhile). Over the bar, not in its layout: the bar stays where it always is.
+          .overlay(alignment: .top) {
+            if shown, let line = (system.env.context as? AppState)?.hints?.lazySearchLine {
+              ModalHintPill(title: line, showAfter: 0.25, fadeInDuration: 0.3)
+                .frame(height: ModalHintPill.lineHeight)
+                .e2eFrame("lazySearch.tourLine")
+                // Over the bar by its own height and a gap (an alignment guide here left it on the bar's field,
+                // measured).
+                .offset(y: -(ModalHintPill.lineHeight + 6))
+                .allowsHitTesting(false)
+            }
+          }
           .environment(\.lazySearchDrawsOwnShadow, ownShadow)
           .frame(width: dimensions.width.map { min($0, windowSize.width) }, height: dimensions.height)
           .compositingGroup()
@@ -428,6 +441,17 @@ struct CommandModalContent: View {
     case .lazySearch(let request):
       LazySearchView(model: system.lazySearchModel(modalID: modalID, request: request), sessionID: modalID)
         .barLinks(Self.barLink(env))
+        // The tour's first step, while it has Lazy Search open: its line sits above the bar, in the bar's own 💡 pill (the
+        // tour's card steps aside meanwhile). Over the bar, not in its layout: the bar stays where it always is.
+        .overlay(alignment: .top) {
+          if let line = (env.context as? AppState)?.hints?.lazySearchLine {
+            ModalHintPill(title: line, showAfter: 0.25, fadeInDuration: 0.3)
+              .frame(height: ModalHintPill.lineHeight)
+              .e2eFrame("lazySearch.tourLine")
+              .offset(y: -(ModalHintPill.lineHeight + 6))
+              .allowsHitTesting(false)
+          }
+        }
 
     case .sensitiveOperation(let operation):
       ModalDialogView(title: operation.presentedTitle, icon: operation.presentedIcon, text: operation.message,

@@ -29,6 +29,13 @@ public enum TabDropResolver {
     if let slotWorkspace = session.draggedPosition?.tab.workspace, slotWorkspace !== session.draggingTab.workspace {
       return .cancelled
     }
+    // Agents: only a thread's own pages, among its pages, checked for the whole selection at the drop as at the hover
+    // (`AgentHub.accepts`).
+    if session.draggingTab.workspace?.isAgents == true {
+      guard let slot = session.draggedPosition, AgentHub.accepts(session, over: slot.tab, above: slot.above, library: actions.library) else {
+        return .cancelled
+      }
+    }
     if let folder = session.draggedFolder { return dropFolder(folder, session: session, actions: actions) }
     if let divider = session.draggedDivider { return dropDivider(divider, session: session, actions: actions) }
     return undoableDrop(session, actions) { dropPages(session, actions: actions) }
@@ -405,8 +412,10 @@ public enum TabDropResolver {
   public static func dropOnNewWorkspaceButton(session: TabDragSession, actions: BrowserActions) -> Outcome {
     let roots = session.roots
     let source = session.draggingTab.workspace
+    // The tour's practice pages stay in the Playground: no workspace is made for one.
+    guard !roots.contains(where: \.isPlaygroundPractice) else { return .cancelled }
     // Private pages go to a new private workspace (`BrowserActions.canMove`).
-    if session.draggingTab.isPrivatePage {
+    if session.draggingTab.isPrivatePage || actions.library.agentThreadSourceIsPrivate(session.draggingTab) {
       let ws = actions.createPrivateWorkspace(goTo: false)
       for (i, tab) in roots.enumerated() { actions.moveTab(tab, to: ws, stackUndo: i != 0) }
       source?.liveState.selection = []

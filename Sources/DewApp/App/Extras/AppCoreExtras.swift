@@ -16,9 +16,9 @@ protocol AppCoreExtras: AnyObject {
   func dataRootReady(_ root: URL)
   /// The engine's runtime has its hooks: page-level features may start.
   func runtimeReady(_ services: AppServices)
-  /// The library is the services' and its workspaces are settled; `later` runs what the window doesn't show after its
-  /// first frame (`AppServices.start`).
-  func libraryLoaded(_ services: AppServices, later: @MainActor (String, @escaping () -> Void) -> Void)
+  /// The library is the services' and its workspaces are settled; `interrupted` are the agent chats the last quit (or a
+  /// crash) cut off; `later` runs what the window doesn't show after its first frame (`AppServices.start`).
+  func libraryLoaded(_ services: AppServices, interrupted: [AgentThread], later: @MainActor (String, @escaping () -> Void) -> Void)
   /// Tips started for the first window: what waited for the tour (Set Up with Dew kept across the quit) comes back.
   func tipsStarted(_ app: AppState)
   /// An import brought tab groups without a name (`BrowserImportSummary.unnamedFolders`).

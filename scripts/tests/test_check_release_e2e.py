@@ -12,10 +12,12 @@ check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
 
 
-RELEASE_EXCLUDES = "    EXCLUDED_SOURCE_FILE_NAMES = */Sources/DewApp/Testing/* */Sources/DewApp/Testing/*/*\n"
+RELEASE_EXCLUDES = ("    EXCLUDED_SOURCE_FILE_NAMES = */Sources/DewApp/Testing/* */Sources/DewApp/Testing/*/*\n"
+                    "    DEPLOYMENT_POSTPROCESSING = YES\n")
+STRIPS = "    STRIP_INSTALLED_PRODUCT = YES\n"  # in every config (project.yml), so not a difference
 
 
-def dump(configuration, extra="", conditions="", optimization="-O", excludes=None):
+def dump(configuration, extra="", conditions="", optimization="-O", excludes=None, strips=STRIPS):
     if excludes is None:
         excludes = RELEASE_EXCLUDES if configuration == "Release" else ""
     return f"""Command line invocation:
@@ -28,7 +30,7 @@ Build settings for action build and target Dew:
     OTHER_LDFLAGS = /src/ThirdParty/cef/current/Release/x.a
     SWIFT_ACTIVE_COMPILATION_CONDITIONS = {conditions}
     SWIFT_OPTIMIZATION_LEVEL = {optimization}
-{excludes}{extra}
+{excludes}{strips}{extra}
 Build settings for action build and target "Dew Helper":
     CONFIGURATION = {configuration}
     SWIFT_OPTIMIZATION_LEVEL = -O
@@ -68,7 +70,12 @@ class Twins(unittest.TestCase):
             "ReleaseE2E leaves out the harness": (dump("Release"), dump("ReleaseE2E", conditions="DEW_E2E", excludes=RELEASE_EXCLUDES)),
             "Release compiles with DEW_HARNESS_IN_RELEASE": (dump("Release", conditions="DEW_HARNESS_IN_RELEASE"),
                                                              dump("ReleaseE2E", conditions="DEW_E2E DEW_HARNESS_IN_RELEASE")),
-            "Release leaves out something else too": (dump("Release", excludes=RELEASE_EXCLUDES.rstrip() + " */Other/*\n"), e2e),
+            "Release leaves out something else too": (dump("Release", excludes=RELEASE_EXCLUDES.replace("/*/*\n", "/*/* */Other/*\n")), e2e),
+            # The strip: Release stripped, ReleaseE2E not, is the only allowed way round.
+            "Release isn't stripped": (dump("Release", excludes=RELEASE_EXCLUDES.replace("    DEPLOYMENT_POSTPROCESSING = YES\n", "")), e2e),
+            # STRIP_INSTALLED_PRODUCT off in both: the configs are equal, and Release strips nothing.
+            "Release strips nothing (STRIP_INSTALLED_PRODUCT off everywhere)": (dump("Release", strips=""), dump("ReleaseE2E", conditions="DEW_E2E", strips="")),
+            "ReleaseE2E is stripped too": (dump("Release"), dump("ReleaseE2E", conditions="DEW_E2E", excludes="    DEPLOYMENT_POSTPROCESSING = YES\n")),
         }
         for name, (shipped, tested) in cases.items():
             with self.subTest(name):

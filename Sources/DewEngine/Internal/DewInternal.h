@@ -363,6 +363,8 @@ void DewForgetProfileExtensionStates(void);
 - (void)sendUserScriptsToFrame:(CefRefPtr<CefFrame>)frame;
 // "High refresh rate" (patch 0027): the rate of now to a frame's renderer, while the switch is live.
 - (void)sendMainFrameRateToFrame:(CefRefPtr<CefFrame>)frame;
+// WebKit routing's protected playback watch of now to a frame's renderer (once it was ever on).
+- (void)sendProtectedPlaybackWatchToFrame:(CefRefPtr<CefFrame>)frame;
 /// Chrome's post-install New Tab (bubble anchor) opened within `seconds` is closed instead of adopted.
 - (void)registerBrowser:(DewBrowser*)browser;
 - (void)unregisterBrowser:(DewBrowser*)browser;
@@ -605,7 +607,9 @@ extern BOOL DewInternalBrowsersUseAlloy;
                              isMainFrame:(BOOL)main
                              userGesture:(BOOL)gesture
                               isRedirect:(BOOL)redirect
-                              transition:(NSString*)transition;
+                              transition:(NSString*)transition
+                                  method:(NSString*)method
+                                 hasBody:(BOOL)hasBody;
 - (void)noteMediaGranted:(DewMediaKinds)kinds;
 - (void)recordContextMenuTitles:(NSArray<NSString*>*)titles;
 /// Returns the command id (tag) to auto-select for a test, NSNotFound to show the menu normally.

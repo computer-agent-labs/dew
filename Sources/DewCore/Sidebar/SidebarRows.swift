@@ -34,6 +34,11 @@ public struct SidebarRow: Identifiable, Equatable {
     case divider(PageDivider, folder: PageFolder)
     /// An open folder without pages: "Drop pages here" on its card (a drop target: into the folder).
     case folderDropArea(PageFolder)
+    /// Agents (the hub) only: "New chat", its first row; the hub has no New Page.
+    case newChat
+    /// Agents only: a section's label (Chats, Working, Archived; `AgentHubSection`), with its thread count (Archived
+    /// shows it; a click there opens or folds it).
+    case hubHeader(AgentHubSection, count: Int)
 
     public static func == (a: Kind, b: Kind) -> Bool {
       switch (a, b) {
@@ -46,6 +51,8 @@ public struct SidebarRow: Identifiable, Equatable {
       case (.folder(let f), .folder(let g)): return f === g
       case (.divider(let d, let f), .divider(let e, let g)): return d === e && f === g
       case (.folderDropArea(let f), .folderDropArea(let g)): return f === g
+      case (.newChat, .newChat): return true
+      case (.hubHeader(let x, let n), .hubHeader(let y, let m)): return x == y && n == m
       default: return false
       }
     }
@@ -55,11 +62,13 @@ public struct SidebarRow: Identifiable, Equatable {
   /// between sections is a new identity. Folder rows by the
   /// folder's id, divider rows by the divider's.
   public struct RowID: Hashable, Sendable, CustomStringConvertible {
-    public enum Kind: UInt8, Sendable { case header, tab, create, empty, folder, divider, folderEmpty, actions, lockDrop, lockRoom, sideLine }
+    public enum Kind: UInt8, Sendable { case header, tab, create, empty, folder, divider, folderEmpty, actions, lockDrop, lockRoom, sideLine, newChat, hubHeader }
     public var kind: Kind
     /// The page's, folder's or divider's id.
     public var tabID: UUID?
     public var section: TabListSection?
+    /// A hub section label's section (its count isn't part of who it is: the row keeps its view as threads come and go).
+    public var hub: AgentHubSection? = nil
     public var description: String {
       switch kind {
       case .header: return "header.\(section?.rawValue ?? "")"
@@ -73,6 +82,8 @@ public struct SidebarRow: Identifiable, Equatable {
       case .lockDrop: return "lockDrop"
       case .lockRoom: return "lockRoom"
       case .sideLine: return "sideLine"
+      case .newChat: return "newChat"
+      case .hubHeader: return "hubHeader.\(hub?.rawValue ?? "")"
       }
     }
   }
@@ -120,6 +131,8 @@ public struct SidebarRow: Identifiable, Equatable {
     case .folder(let f): id = RowID(kind: .folder, tabID: f.id, section: .main)
     case .divider(let d, _): id = RowID(kind: .divider, tabID: d.id, section: .main)
     case .folderDropArea(let f): id = RowID(kind: .folderEmpty, tabID: f.id, section: .main)
+    case .newChat: id = RowID(kind: .newChat, tabID: nil, section: nil)
+    case .hubHeader(let h, _): id = RowID(kind: .hubHeader, tabID: nil, section: nil, hub: h)
     }
   }
 
@@ -151,12 +164,31 @@ public enum SidebarRowsBuilder {
     public var hasLockedSideTabs = false
     /// The Main section's folders (`PageFolder`).
     public var folders: [PageFolder] = []
+    /// The parts are shown with their drop areas though nothing is dragged (`WorkspaceLiveState.showsSections`).
+    public var showsSections = false
     public weak var workspace: Workspace?
+    /// Agents (the hub): its rows are its threads' (`hubRows`), not Main and Side.
+    public var hub: HubBase?
+  }
+
+  /// What the hub's rows depend on: its threads by section, newest first (`AgentThread.latestAt`, independently of
+  /// page order), and its pages in no thread's folder.
+  public struct HubBase {
+    public var chats: [AgentThread] = []
+    public var working: [AgentThread] = []
+    public var archived: [AgentThread] = []
+    public var archivedOpen = false
+    /// Pages of the hub that are no thread's (a page the person moved in, a folder they removed): listed under Chats.
+    public var loose: [BrowserTab] = []
   }
 
   public static func base(for workspace: Workspace) -> Base {
     var base = Base()
     base.workspace = workspace
+    if workspace.isAgents {
+      base.hub = hubBase(for: workspace)
+      return base
+    }
     func expanded(_ list: [BrowserTab]) -> [BrowserTab] { list.filter { $0.parent?.collapseChildren != true } }
     let primary = workspace.primaryTabs
     let secondary = workspace.secondaryTabs
@@ -166,6 +198,7 @@ public enum SidebarRowsBuilder {
     base.hasSecondaryTabs = !secondary.isEmpty
     base.hasLockedSideTabs = secondary.contains(where: LockedSection.contains)
     base.folders = workspace.folders
+    base.showsSections = workspace.liveState.showsSections
     return base
   }
 
@@ -175,34 +208,10 @@ public enum SidebarRowsBuilder {
 
   /// The rows of `base` with the drag projection applied (reads only the drag session, and the folders).
   public static func rows(from base: Base, drag: TabDragSession?) -> [SidebarRow] {
+    if let hub = base.hub, let workspace = base.workspace { return hubRows(hub, in: workspace, drag: drag) }
     let dragging = drag != nil
 
-    func project(_ list: [BrowserTab], _ section: TabListSection) -> [BrowserTab] {
-      guard let drag else { return list }
-      var out: [BrowserTab] = []
-      out.reserveCapacity(list.count + 1)
-      let position = drag.draggedPosition
-      // With no slot the dragged page is in its place, except while its own section's empty area is the target: the area
-      // is there because the page was shown elsewhere, and putting the page back would take the area (and the rows under
-      // it) from under the pointer, the target flipping at each move. The same while the pointer is on that section's
-      // label standing for Main's end (`keptEmpty`).
-      let inPlace = position == nil && drag.hoveredTarget != .emptyArea(section) && drag.keptEmpty != section
-      for tab in list {
-        // A slot on a dragged page itself (no other page to place them by, `TabDragSession.intoEnd`): the page shown there.
-        if let pos = position, pos.tab === tab, drag.isSelected(tab) {
-          out.append(drag.draggingTab)
-          continue
-        }
-        let visible = !drag.isSelected(tab) || (inPlace && tab === drag.draggingTab)
-        guard visible else { continue }
-        if let pos = position, pos.tab === tab {
-          if pos.above { out.append(drag.draggingTab); out.append(tab) } else { out.append(tab); out.append(drag.draggingTab) }
-          continue
-        }
-        out.append(tab)
-      }
-      return out
-    }
+    func project(_ list: [BrowserTab], _ section: TabListSection) -> [BrowserTab] { projected(list, section, drag: drag) }
 
     let primary = project(base.primary, .main)
     let secondary = project(base.secondary, .side)
@@ -215,6 +224,12 @@ public enum SidebarRowsBuilder {
     // without pages or folders has only the button: an empty workspace doesn't need the line.
     let hasMain = base.hasPrimaryTabs || !base.folders.isEmpty
     let isEmpty = !hasMain && !base.hasSecondaryTabs
+    // The tour's sidebar step: the parts alone, empty, each as its drop area with a line saying what it's for
+    // (`WorkspaceLiveState.showsSections`). The pages are still there, and back in the list when the step is over.
+    if base.showsSections, !dragging, base.workspace?.isQuick != true {
+      return [.init(kind: .lockDropArea(taken: false)), .init(kind: .actions), .init(kind: .createPage(.main)), .init(kind: .emptyDropArea(.main)),
+              .init(kind: .header(.side)), .init(kind: .emptyDropArea(.side))]
+    }
     // An empty workspace's New Page, unused (its Lazy Search open): the button turns into it, the one row in its place,
     // so a click on New Page doesn't show a second New Page row. Used, or with anything else in the workspace, the
     // button is back above it.
@@ -230,6 +245,9 @@ public enum SidebarRowsBuilder {
       // (Not in Quick: nothing is locked there.)
       if let drag, !startsAboveHairline(drag), base.workspace?.isQuick != true {
         rows.append(.init(kind: .lockDropArea(taken: slotIsInLockedSection(drag))))
+      // Nothing locked yet: the place stays, saying what it's for, until a page is locked (2026-11-18).
+      } else if drag == nil, main.locked.isEmpty, base.workspace?.isQuick != true, !(base.workspace?.isSpecial ?? false) {
+        rows.append(.init(kind: .lockDropArea(taken: false)))
       }
       rows.append(.init(kind: .actions))
     }
@@ -265,6 +283,35 @@ public enum SidebarRowsBuilder {
     return rows
   }
 
+  /// `list` with the drag projection applied: the dragged page shown at its slot (or in its place), the other dragged
+  /// pages left out.
+  static func projected(_ list: [BrowserTab], _ section: TabListSection, drag: TabDragSession?) -> [BrowserTab] {
+    guard let drag else { return list }
+    var out: [BrowserTab] = []
+    out.reserveCapacity(list.count + 1)
+    let position = drag.draggedPosition
+    // With no slot the dragged page is in its place, except while its own section's empty area is the target: the area
+    // is there because the page was shown elsewhere, and putting the page back would take the area (and the rows under
+    // it) from under the pointer, the target flipping at each move. The same while the pointer is on that section's
+    // label standing for Main's end (`keptEmpty`).
+    let inPlace = position == nil && drag.hoveredTarget != .emptyArea(section) && drag.keptEmpty != section
+    for tab in list {
+      // A slot on a dragged page itself (no other page to place them by, `TabDragSession.intoEnd`): the page shown there.
+      if let pos = position, pos.tab === tab, drag.isSelected(tab) {
+        out.append(drag.draggingTab)
+        continue
+      }
+      let visible = !drag.isSelected(tab) || (inPlace && tab === drag.draggingTab)
+      guard visible else { continue }
+      if let pos = position, pos.tab === tab {
+        if pos.above { out.append(drag.draggingTab); out.append(tab) } else { out.append(tab); out.append(drag.draggingTab) }
+        continue
+      }
+      out.append(tab)
+    }
+    return out
+  }
+
   /// The list of `workspace` is just its unused New Page, in the button's place (with the Locked section; the title keeps
   /// the empty workspace's room above it).
   public static func showsLoneFreshNewPage(_ workspace: Workspace) -> Bool {
@@ -286,6 +333,11 @@ public enum SidebarRowsBuilder {
   /// above the list (`TabColumnView`).
   static func classicSidebarRows(_ mainRows: [SidebarRow], _ secondary: [BrowserTab], base: Base, drag: TabDragSession?) -> [SidebarRow] {
     let dragging = drag != nil
+    // The tour's sidebar step (`WorkspaceLiveState.showsSections`), as with the Locked section but without it: Main's
+    // New Page button and drop area, then Side's label and drop area.
+    if base.showsSections, !dragging, base.workspace?.isQuick != true {
+      return [.init(kind: .createPage(.main)), .init(kind: .emptyDropArea(.main)), .init(kind: .header(.side)), .init(kind: .emptyDropArea(.side))]
+    }
     var rows: [SidebarRow] = []
     // Not while a page is dragged: Main's header and drop area stand for an empty Main then, and a row at the top that
     // comes and goes with the page's slot moved every row under the pointer (the targets flipping at each move).
@@ -437,10 +489,18 @@ public enum SidebarRowsBuilder {
     return (lockedRows, rest)
   }
 
-  /// The index of the Side section's first row in `rows` (its label): from there on the rows are the Side section's
-  /// (`SideSectionPlacement`), or nil without one.
+  /// The index of the Side section's first row in `rows` (its label; in Agents, Working's or Archived's): from there on
+  /// the rows are the Side section's (`SideSectionPlacement`), or nil without one.
   public static func sideSectionStart(in rows: [SidebarRow]) -> Int? {
-    rows.firstIndex { if case .header(.side) = $0.kind { return true } else { return false } }
+    rows.firstIndex { row in
+      switch row.kind {
+      case .header(.side): return true
+      // The hub's lower part (Working in the lower half, Archived at the very bottom): placed as
+      // the Side section is, on the list's bottom edge once Chats fill it (`SideSectionPlacement`).
+      case .hubHeader(.working, _), .hubHeader(.archived, _): return true
+      default: return false
+      }
+    }
   }
 }
 

@@ -178,6 +178,13 @@ enum EngineWiring {
     exit(70)  // EX_SOFTWARE
   }
 
+  /// The app's engine: Chromium, with a WebKit engine beside it for WebKit routing (`RoutingEngine`), made on the first
+  /// WebKit page only (Settings › Advanced › Experimental "Play protected video with WebKit"; off, it never is).
+  static func withWebKit(_ engine: any BrowserEngine, options: LaunchOptions) -> any BrowserEngine {
+    let account = accountProfile(options), root = engineRoot(options)
+    return RoutingEngine(primary: engine) { WebKitBrowserEngine(account: account, dataRoot: root) }
+  }
+
   /// Chromium's root (`root_cache_path`). Each account's data of its own: `Accounts/Chromium`, every account's website
   /// data, each account's profiles named after its folder (`AccountDataFolders.websiteDataDirectory`: Chromium makes
   /// profiles only directly in its root), with Chromium's Mac-wide files (Local State, GPU caches, components, logs).

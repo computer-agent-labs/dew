@@ -1,15 +1,15 @@
 import DewCore
 import SwiftUI
 
-/// New page / empty workspace background: today's soft gradient (`NewPageBackdrop`), its light look or its dark partner
-/// by the theme (the Mac's appearance under Magic and System). It fills the card up to its top edge, under the toolbar
-/// band, which leaves it showing (`PaneToolbarTint.overBackdrop`), so the top bar and the gradient are one piece. Feeds
+/// New page / empty workspace background: today's dithered picture (`NewPageBackdrop`), its light look or its dark
+/// partner by the theme (the Mac's appearance under Magic and System). It fills the card up to its top edge, under the toolbar
+/// band, which leaves it showing (`PaneToolbarTint.overBackdrop`), so the top bar and the background are one piece. Feeds
 /// its colours into `Palette` (magic theme) while visible.
 struct NewPageBackgroundView: View {
   @Environment(AppState.self) private var app
 
   var body: some View {
-    // Checked every minute, so a background left on screen past midnight moves on to the next day's gradient.
+    // Checked every minute, so a background left on screen past midnight moves on to the next day's.
     TimelineView(.everyMinute) { timeline in
       let look = Self.look(app.palette, on: timeline.date)
       NewPageBackdropView(look: look)
@@ -25,18 +25,34 @@ struct NewPageBackgroundView: View {
     .e2eFrame("content.newPageBackground")
   }
 
-  /// Today's gradient in the window's appearance: the Light or Dark theme's, else the Mac's.
+  /// Today's look (its picture, else its gradient) in the window's appearance: the Light or Dark theme's, else the Mac's.
   @MainActor static func look(_ palette: Palette, on date: Date? = nil) -> NewPageBackdrop.Look { NewPageLook.look(palette, on: date) }
 
 }
 
-/// Draws a `NewPageBackdrop.Look` at any size: the CSS gradient, sampled densely so it mixes in sRGB like CSS.
+/// Draws a `NewPageBackdrop.Look` at any size: its dithered picture, filling the space (aspect fill, centred) and scaled
+/// without smoothing so its dots stay crisp; else the CSS gradient, sampled densely so it mixes in sRGB like CSS.
 struct NewPageBackdropView: View {
   let look: NewPageBackdrop.Look
 
   var body: some View {
+    if let picture = look.picture {
+      GeometryReader { geo in
+        Image(decorative: picture.image, scale: 1)
+          .resizable()
+          .interpolation(.none)
+          .aspectRatio(contentMode: .fill)
+          .frame(width: geo.size.width, height: geo.size.height)
+          .clipped()
+      }
+    } else {
+      gradientCanvas
+    }
+  }
+
+  private var gradientCanvas: some View {
     let gradient = Self.gradient(look)
-    Canvas { context, size in
+    return Canvas { context, size in
       switch look.shape {
       case .linear(let degrees):
         let (ray, length) = NewPageBackdrop.Look.ray(degrees: degrees, in: size)

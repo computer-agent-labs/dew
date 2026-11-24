@@ -105,7 +105,7 @@ HELP_TESTS = "Tests/DewCoreTests/Help/"
 READERS = [
     ("Sources/", ".swift", SOURCE_SCANS),
     ("Sources/DewApp/Resources/Help/", None, HELP_TESTS),
-    ("Sources/DewApp/Sidebar/Rows/Resources/SidebarEmojis.tsv", None, ["IconClipAuditTests"]),
+    ("Sources/DewApp/Sidebar/Rows/Resources/SidebarEmojis.tsv", None, ["IconClipAuditTests", "EmojiSearchTests"]),
     ("server/", None, DEW_AGENT_CONTRACT),
     ("docs/analytics.md", None, ["AnalyticsClientTests"]),
 ]

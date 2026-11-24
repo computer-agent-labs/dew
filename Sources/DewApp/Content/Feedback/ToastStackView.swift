@@ -39,6 +39,7 @@ private struct ToastCardView: View {
   let toast: Toast
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  @Environment(\.colorSchemeContrast) private var contrast
 
   private var iconColor: Color {
     switch toast.iconColorRole {
@@ -65,7 +66,7 @@ private struct ToastCardView: View {
         Spacer(minLength: 8)
 
         if toast.showsDismissButton {
-          Button { app.toasts.dismiss(id: toast.id) } label: {
+          Button { app.toasts.dismissByPerson(id: toast.id) } label: {
             Image(systemName: "multiply")
               .font(.system(size: 13, weight: .semibold))
               .foregroundStyle(Color.secondary.opacity(0.9))
@@ -102,7 +103,18 @@ private struct ToastCardView: View {
               .font(.body)
               .foregroundStyle(.secondary)
           }
-          ContentKeyCapRow(keys: toast.keys, size: 20, style: .secondary, spacing: 3)
+          if toast.glassKeys {
+            HStack(spacing: 3) {
+              // In menu order, as every other key row in Dew (the store's raw order showed ⌘⌥).
+              ForEach(Array(ShortcutModifiers.menuOrdered(toast.keys).enumerated()), id: \.offset) { _, key in
+                HintGlassKey(key: key, height: 18, more: contrast == .increased)
+              }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: KeycapView.spokenKeys(toast.keys)))
+          } else {
+            ContentKeyCapRow(keys: toast.keys, size: 20, style: .secondary, spacing: 3)
+          }
         }
         .padding(.leading, 30)
         .e2eFrame("toast.keys.\(toast.id)")
@@ -116,6 +128,16 @@ private struct ToastCardView: View {
           }
         }
         .padding(.leading, 30)
+        if !toast.moreActions.isEmpty {
+          HStack(spacing: 16) {
+            ForEach(Array(toast.moreActions.enumerated()), id: \.offset) { index, more in
+              ToastActionPill(action: more, secondary: true, testID: "toast.moreAction.\(index)") {
+                app.toasts.performMoreAction(id: toast.id, index: index)
+              }
+            }
+          }
+          .padding(.leading, 30)
+        }
       }
 
       if let progress = toast.progress {
@@ -159,6 +181,8 @@ private struct ToastCardBackground: View {
 private struct ToastActionPill: View {
   let action: Toast.Action
   var secondary = false
+  /// The pill's accessibility id and E2E frame (default: `toast.action` / `toast.secondaryAction`).
+  var testID: String? = nil
   let perform: () -> Void
   @Environment(Palette.self) private var palette
 
@@ -181,8 +205,8 @@ private struct ToastActionPill: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
-    .accessibilityIdentifier(secondary ? "toast.secondaryAction" : "toast.action")
-    .e2eFrame(secondary ? "toast.secondaryAction" : "toast.action")
+    .accessibilityIdentifier(testID ?? (secondary ? "toast.secondaryAction" : "toast.action"))
+    .e2eFrame(testID ?? (secondary ? "toast.secondaryAction" : "toast.action"))
   }
 }
 

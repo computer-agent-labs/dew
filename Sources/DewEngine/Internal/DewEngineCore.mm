@@ -989,6 +989,8 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
 @end
 
 @implementation DewEngineCore {
+  // WebKit routing's watch was on at some point this run: each frame's renderer is told the flag of now from then on.
+  BOOL _protectedPlaybackWatchEverOn;
   DewEngineSettings* _settings;
   CefRefPtr<dew::App> _app;
   NSMutableDictionary<NSNumber*, DewBrowser*>* _browsers;  // handleIdentifier -> browser (alive until closed)
@@ -2409,6 +2411,38 @@ static void PruneQuietInstalls(NSMutableDictionary<NSString*, NSNumber*>* until,
   return nil;
 }
 
+// MARK: Protected playback watch (WebKit routing)
+
+- (void)setProtectedPlaybackWatch:(BOOL)on {
+  if (_protectedPlaybackWatch == on) {
+    return;
+  }
+  _protectedPlaybackWatch = on;
+  _protectedPlaybackWatchEverOn = _protectedPlaybackWatchEverOn || on;
+  for (DewBrowser* b in _browsers.allValues) {
+    CefRefPtr<CefBrowser> cb = b.cefBrowser;
+    if (!cb) {
+      continue;
+    }
+    std::vector<CefString> ids;
+    cb->GetFrameIdentifiers(ids);
+    for (const auto& fid : ids) {
+      [self sendProtectedPlaybackWatchToFrame:cb->GetFrameByIdentifier(fid)];
+    }
+  }
+}
+
+// The flag of now to a frame's renderer (`Client::OnFrameAttached`): a renderer made after the toggle (another site's
+// document) has only its page's creation-time extra_info otherwise. Nothing is sent while it was never on.
+- (void)sendProtectedPlaybackWatchToFrame:(CefRefPtr<CefFrame>)frame {
+  if (!_protectedPlaybackWatchEverOn || !frame || !frame->IsValid()) {
+    return;
+  }
+  CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create("dew.drmwatch");
+  msg->GetArgumentList()->SetBool(0, _protectedPlaybackWatch);
+  frame->SendProcessMessage(PID_RENDERER, msg);
+}
+
 // MARK: User scripts
 
 - (void)setUserScripts:(NSArray<DewUserScript*>*)scripts {
@@ -2660,6 +2694,9 @@ static NSString* const kWebStoreCalloutScript =
   CefRefPtr<CefDictionaryValue> info = CefDictionaryValue::Create();
   info->SetInt("scriptsVersion", _scriptsVersion);
   info->SetList("scripts", [self userScriptList]);
+  if (self.protectedPlaybackWatch) {
+    info->SetBool("drmWatch", true);  // kMediaObserver's EME hooks (WebKit routing on)
+  }
   return info;
 }
 

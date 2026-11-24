@@ -168,6 +168,11 @@ extension TabListController {
       DividerRowView(divider: divider, folder: folder, card: row.card)
     case .folderDropArea(let folder):
       FolderDropAreaRowView(folder: folder, card: row.card ?? .init(top: true, bottom: true))
+    case .newChat:
+      Color.clear.frame(height: Metrics.tabRowPitch)
+    case .hubHeader:
+      // The Agents hub's header is the private side's (`AppExtras`): none here.
+      EmptyView()
     }
   }
 }
@@ -216,7 +221,9 @@ struct EmptyAreaCell: View {
   var body: some View {
     EmptyTabsDropAreaView(section: section, isTargeted: app.sidebar.tabDrag?.hoveredTarget == .emptyArea(section),
                           quick: app.sidebar.tabDrag == nil && app.currentWorkspace?.isQuick == true && app.currentWorkspace?.tabs.isEmpty == true,
-                          quickKeys: app.glyphs(.goToQuick))
+                          quickKeys: app.glyphs(.goToQuick),
+                          explains: app.sidebar.tabDrag == nil && app.currentWorkspace?.liveState.showsSections == true
+                            && !HintLook.sidebarOneAtATime)
   }
 }
 

@@ -95,6 +95,7 @@ extension BrowserActions {
     guard !changing.isEmpty else { return false }
     // Lock, Lock all and the lock commands all come here (docs/analytics.md).
     if changing.contains(where: { $0.workspace?.isPrivate != true }) { Analytics.capture(.pageLockChanged(locked: locked, pages: changing.count)) }
+    if locked { hints.signal(.pageLocked) }
     guard LockedSection.isEnabled else {
       // Classic sidebar: as before the Locked section, the lock alone (and "Keep locked pages on top"'s order), no Undo.
       for tab in changing {

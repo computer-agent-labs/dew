@@ -47,6 +47,8 @@ extension AppState {
     // Quick may have come from the other Mac with a locked page (an earlier build): it lets go, and the other
     // Mac is told (recorded).
     actions.ensureQuick().settleQuick()
+    // Agents isn't synced: put back as Dew has it, whatever came in.
+    actions.ensureAgents()
     library.republish(summary.republish)
     _ = actions.ensureWorkspaceExists()
     for profile in summary.deletedProfiles { effects.deleteProfileData(profile.engineProfile) }
