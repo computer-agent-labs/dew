@@ -42,10 +42,10 @@ struct AIColumn: View {
   let system: OnboardingSystem
   let header: SetupStepHeader
 
-  /// What each of Settings › AI's groups does, in a line.
+  /// What each of Settings › AI's headline capabilities does, in a line.
   static let groups: [(symbol: String, title: String, detail: String)] = [
     ("bubble.left.and.text.bubble.right", "Dew Agent", "Ask questions or run tasks"),
-    ("text.magnifyingglass", "Reading", "Previews, summaries, rewording"),
+    ("terminal", "Agents", "Work with Claude Code & Codex"),
     ("folder", "Organizing", "Names and tidies your pages"),
   ]
 
@@ -54,9 +54,9 @@ struct AIColumn: View {
     SetupColumn(header: header, title: "AI, your call", subtitle: "",
                 primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
       VStack(alignment: .leading, spacing: 0) {
-        SetupSettingRow(id: "setup.basics.ai", title: "AI features", detail: on ? "On · tune each in Settings" : "Off across Dew", toggle: on,
+        SetupSettingRow(id: "setup.basics.ai", title: "AI features", toggle: on,
                         action: { system.setAI(!on) }) {
-          Image(systemName: "sparkles").font(.system(size: 17, weight: .medium))
+          Image(systemName: "slider.horizontal.3").font(.system(size: 17, weight: .medium))
             .foregroundStyle(on ? SetupColors.grape : .secondary)
         }
         SetupSectionLabel(text: "What it does").padding(.top, 20)
@@ -142,8 +142,8 @@ struct BrowsingColumn: View {
         SetupPasswordsRow(system: system).padding(.top, 16)
         SetupSectionLabel(text: "Shortcuts").padding(.top, 22)
         HStack(spacing: 10) {
-          shortcutCard(.modern, line: "Single keys, no ⌘")
-          shortcutCard(.traditional, line: "Same as other browsers")
+          shortcutCard(.modern)
+          shortcutCard(.traditional)
         }
       }
     }
@@ -152,15 +152,14 @@ struct BrowsingColumn: View {
 
   private var adBlocker: some View {
     let on = system.adBlockerOn
-    let detail = on ? system.adBlockerExtensionName ?? "Blocks ads and trackers" : "Shows ads"
-    return SetupSettingRow(id: "setup.basics.adBlocker", title: "Ad blocker", detail: detail, toggle: on,
+    return SetupSettingRow(id: "setup.basics.adBlocker", title: "Ad blocker", toggle: on,
                            action: { system.setAdBlocker(on: !on) }) {
       Image(systemName: on ? "checkmark.shield" : "shield.slash").font(.system(size: 17, weight: .medium))
         .foregroundStyle(on ? Color.green : .secondary)
     }
   }
 
-  private func shortcutCard(_ mode: ShortcutMappingMode, line: String) -> some View {
+  private func shortcutCard(_ mode: ShortcutMappingMode) -> some View {
     let on = system.settings.shortcutMappingMode == mode
     let keys = SetupShortcutExample.keys(mode), does = SetupShortcutExample.does
     return Button { system.setShortcutMode(mode) } label: {
@@ -170,7 +169,6 @@ struct BrowsingColumn: View {
           ForEach(keys, id: \.self) { SetupKeycap(text: $0) }
           Text(verbatim: does).font(.system(size: 11.5)).foregroundStyle(.secondary).padding(.leading, 3)
         }
-        Text(verbatim: line).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
       }
       .padding(10)
       .frame(width: (SetupMetrics.columnWidth - 10) / 2, alignment: .leading)
@@ -197,7 +195,7 @@ private struct SetupPasswordsRow: View {
     let provider = system.extensionDefaults
     let current = provider?.shownDefault(.passwordManager) ?? ExtensionDefaults.builtIn
     let choice = provider?.passwordManagerChoices.first { $0.id == current }
-    SetupSettingRow(id: "setup.basics.passwords", title: "Passwords", detail: detail(current, name: choice?.title),
+    SetupSettingRow(id: "setup.basics.passwords", title: "Passwords", value: value(current, name: choice?.title),
                     chevron: true, action: { open.toggle() }) {
       // The rows' one icon style: an outline symbol whose colour follows the setting.
       Image(systemName: current == ExtensionDefaults.off ? "key.slash" : "key").font(.system(size: 17, weight: .medium))
@@ -219,23 +217,16 @@ private struct SetupPasswordsRow: View {
   private func choices(_ provider: (any ExtensionDefaultsProviding)?, current: String) -> [SetupMenuChoice] {
     guard let provider else { return [] }
     return provider.passwordManagerChoices.map { choice in
-      SetupMenuChoice(id: choice.id, title: choice.title, subtitle: choice.id == ExtensionDefaults.builtIn ? "Built in, synced with iCloud" : nil,
+      SetupMenuChoice(id: choice.id, title: choice.title, subtitle: nil,
                       icon: choice.id == ExtensionDefaults.builtIn ? nil : choice.icon, logo: choice.id == ExtensionDefaults.builtIn,
                       selected: choice.id == current) { provider.setDefaultInSetup(choice.id, kind: .passwordManager) }
     }
   }
 
-  /// "Dew Keychain · 214 from Arc" when the import brought passwords, else what fills them in.
-  private func detail(_ current: String, name: String?) -> String {
+  private func value(_ current: String, name: String?) -> String {
     switch current {
-    case ExtensionDefaults.builtIn:
-      // "Dew Keychain · 214 from Arc"; with a browser's name too long for the line, "… 2,145 imported".
-      if let imported = system.importedPasswords {
-        let from = "Dew Keychain · \(imported.count) from \(imported.source)"
-        return SetupRowDetail.fits(from, chevron: true) ? from : "Dew Keychain · \(imported.count) imported"
-      }
-      return "Dew Keychain, synced"
-    case ExtensionDefaults.off: return "Dew autofill off"
+    case ExtensionDefaults.builtIn: return "Dew Keychain"
+    case ExtensionDefaults.off: return "Off"
     default: return name ?? "Extension"
     }
   }
@@ -273,7 +264,9 @@ enum SetupRowDetail {
 struct SetupSettingRow<Icon: View>: View {
   let id: String
   let title: String
-  let detail: String
+  var detail: String? = nil
+  /// The picked value shown beside the chevron (e.g. the password manager's name).
+  var value: String? = nil
   /// A switch: its state.
   var toggle: Bool?
   /// A click opens choices (a chevron instead of a switch).
@@ -287,15 +280,22 @@ struct SetupSettingRow<Icon: View>: View {
         icon.frame(width: 24, height: 24)
         VStack(alignment: .leading, spacing: 1) {
           Text(verbatim: title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.primary)
-          Text(verbatim: detail).font(.system(size: SetupRowDetail.size)).foregroundStyle(.secondary).lineLimit(1)
+          if let detail, !detail.isEmpty {
+            Text(verbatim: detail).font(.system(size: SetupRowDetail.size)).foregroundStyle(.secondary).lineLimit(1)
+          }
         }
         Spacer(minLength: 6)
         if let toggle {
           SetupSwitch(on: toggle)
         } else if chevron {
-          Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
-            .frame(width: 22, height: 22)
-            .background(Circle().fill(Color.primary.opacity(0.06)))
+          HStack(spacing: 8) {
+            if let value, !value.isEmpty {
+              Text(verbatim: value).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
+              .frame(width: 22, height: 22)
+              .background(Circle().fill(Color.primary.opacity(0.06)))
+          }
         }
       }
       .padding(.horizontal, 12)
@@ -306,7 +306,7 @@ struct SetupSettingRow<Icon: View>: View {
     .buttonStyle(SignInPressStyle())
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text(verbatim: title))
-    .accessibilityValue(Text(verbatim: toggle.map { $0 ? "On" : "Off" } ?? detail))
+    .accessibilityValue(Text(verbatim: toggle.map { $0 ? "On" : "Off" } ?? value ?? detail ?? ""))
     .accessibilityAddTraits(.isButton)
     .e2eFrame(id)
   }

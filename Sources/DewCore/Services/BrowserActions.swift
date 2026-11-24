@@ -26,6 +26,8 @@ public final class BrowserActions {
   /// Tips: what the person did, said where it succeeded (`HintReporter`; the app's `HintSystem` listens). Shared with the
   /// command environment.
   @ObservationIgnored public var hints = HintReporter()
+  /// Externally opened pages already counted toward the Waypoints move tip (moving the same page twice counts once).
+  @ObservationIgnored private var countedExternalMoves: Set<UUID> = []
 
   /// Recently closed ("limbo") pages that can still be undone, most recent first (command bar "Recent Pages").
   @ObservationIgnored public private(set) var recentlyClosed: [BrowserTab] = [] {
@@ -573,7 +575,9 @@ public final class BrowserActions {
     }
     if !url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix) { noteNavigation(in: workspace) }
     hints.signal(.pageOpened)
-    if url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix) { hints.signal(.newPageOpened) }
+    if url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix), !displayInSideView, !workspace.isPrivate, !workspace.isBuiltIn {
+      hints.signal(.newPageOpened)
+    }
     if displayInSideView, switchToTab { hints.sideOpened(newTab.id) }
 
     if switchToTab {
@@ -684,6 +688,7 @@ public final class BrowserActions {
     guard let workspace = tab.workspace else { return false }
     if userInitiated, !workspace.isPrivate { Analytics.capture(.pageClosed) }
     let primary = !tab.displayInSideView
+    let wasActive = tab === workspace.primaryTab || tab === workspace.secondaryTab
     let children = TabRemovalUseCase.orderedChildren(of: tab, in: workspace)
     // Where it was, by its neighbours, for its Undo (`PageSpot`).
     let spot = PageSpot(of: tab, in: workspace)
@@ -714,7 +719,18 @@ public final class BrowserActions {
     fx.unload(tab)
     noteClosed([tab] + removedChildren)
     // Tips: the pages that went (the tour's Done step is a practice page marked done, by the person).
-    for page in [tab] + removedChildren { hints.pageDone(page.id) }
+    if userInitiated {
+      for page in [tab] + removedChildren { hints.pageDone(page.id) }
+      // Quick tip: closing an active short-lived web page in a regular workspace (`wasActive` skips sweeping away
+      // background rows via ✓, `!stackUndo` skips subsequent tabs in a multi-select bulk Done, and Clear passes
+      // `userInitiated: false`).
+      if wasActive, !stackUndo, !tab.isPlaygroundPractice, !tab.isNewPage, !tab.isApplet, !tab.locked,
+         !workspace.isPrivate, !workspace.isBuiltIn,
+         let scheme = tab.url?.scheme?.lowercased(), scheme == "http" || scheme == "https",
+         clock().timeIntervalSince(tab.createdAt) <= 180 {
+        hints.signal(.quickLookupDone)
+      }
+    }
 
     checkToClosePrivateWorkspace(workspace)
     leaveEmptiedQuick(workspace)
@@ -1385,7 +1401,13 @@ public final class BrowserActions {
     // A move the person made (a rule's isn't undoable): suggestions count a link from another app moved (c2).
     didMoveTab?(tab, target)
     // By hand (a rule's move and the Playground's put-away can't be undone and end above); once for several pages.
-    if !stackUndo { hints.signal(.pageMovedToWorkspace) }
+    if !stackUndo {
+      hints.signal(.pageMovedToWorkspace)
+      if tab.liveState.cameFromOtherApp, !source.isPrivate, !target.isPrivate, !target.isBuiltIn,
+         countedExternalMoves.insert(tab.id).inserted {
+        hints.signal(.externalPageMovedToWorkspace)
+      }
+    }
     fx.registerUndo(title: "Page moved", menuName: "Move Page", stack: stackUndo, undo: { [weak self] in
       guard let self else { return }
       // Moved out of the tour's Playground, which was put away since: the page stays where it is, and the Playground
@@ -1546,7 +1568,11 @@ public final class BrowserActions {
     switchWorkspace(to: workspace)
     voluntaryChange = userInitiated
     // The person's own switch (a tile, a key, a swipe), not one that follows a page or a closed workspace.
-    if switched, userInitiated { hints.signal(.workspaceSwitched) }
+    if switched, userInitiated {
+      if workspace.isQuick { hints.signal(.quickOpened) }
+      if workspace.isAgents { hints.signal(.agentsHubOpened) }
+      if !workspace.isPrivate { hints.signal(.workspaceSwitched) }
+    }
     if workspace.primaryTab == nil && workspace.secondaryTab == nil, let first = workspace.primaryTabs.first {
       setPrimary(first, in: workspace)
     }
@@ -1603,7 +1629,7 @@ public final class BrowserActions {
     // On a profile whose sites from before rules waited for a workspace: they're its rules now.
     library.adoptLegacyLinkRules()
     Analytics.capture(.workspaceCreated(isPrivate: isPrivate))
-    hints.signal(.workspaceCreated)
+    if !ws.isPrivate, !ws.isBuiltIn { hints.signal(.workspaceCreated) }
     if goTo { goToWorkspace(ws) }
     if editTitle {
       ws.liveState.editingAttribute = .title
@@ -1622,6 +1648,7 @@ public final class BrowserActions {
   public func openQuick() -> BrowserTab? {
     let quick = ensureQuick()
     let source = library.currentWorkspace
+    if source === quick { hints.signal(.quickOpened) }
     let applet = library.activeApplet
     // Q again in Quick on Q's New Page, still unused: Esc still goes back to where the first Q was pressed.
     let waiting = quick.tabs.first { $0.isFreshNewPage && $0.liveState.quickSource != nil }
@@ -1789,7 +1816,10 @@ public final class BrowserActions {
   /// Search) and comes back incognito.
   public func archiveWorkspace(_ ws: Workspace) {
     guard !ws.isBuiltIn, let originalIndex = library.workspaces.firstIndex(of: ws) else { return }
-    if !ws.isPrivate { Analytics.capture(.workspaceArchived) }
+    if !ws.isPrivate {
+      Analytics.capture(.workspaceArchived)
+      hints.signal(.workspaceArchived)
+    }
     let tabs = ws.tabs
     for tab in tabs { fx.unload(tab) }
     let detached = WorkspaceArchivalUseCase.detachPagePreferences(for: ws, in: library)

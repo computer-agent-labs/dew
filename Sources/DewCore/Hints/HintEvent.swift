@@ -66,6 +66,60 @@ public enum HintSignal: String, Codable, Sendable, CaseIterable {
   case folderMade
   /// Clear ("Clean up") run on a workspace.
   case workspaceCleared
+  /// Sidebar actively hidden by the person (top-bar button or shortcut, never showing or docking).
+  case sidebarHidden
+  /// Focus mode turned on (top-bar button or shortcut).
+  case focusModeEntered
+  /// A web page opened and marked Done shortly after in a regular workspace (a one-off lookup).
+  case quickLookupDone
+  /// Quick workspace opened by the person (shortcut, tile click, or ⌘-number).
+  case quickOpened
+  /// A page saved to Shelves (freshly inserted into Unsorted).
+  case pageSavedToShelves
+  /// Shelves opened or searched.
+  case shelvesOpened
+  /// A page opened from another app moved by hand into another regular workspace.
+  case externalPageMovedToWorkspace
+  /// A page popped out into a mini-window (shortcut, menu, or drag).
+  case pagePoppedOut
+  /// Entered Site Search via Tab in Lazy Search.
+  case siteSearchUsed
+  /// Opened a Hindsight passage hit from Lazy Search.
+  case hindsightUsed
+  /// Opened the Ctrl-Tab Recent Pages switcher.
+  case recentPagesOpened
+  /// Opened the bottom-right "+" Create menu in the sidebar.
+  case sidebarCreateOpened
+  /// Interacted with the sidebar Now Playing mini media player card.
+  case mediaPlayerUsed
+  /// The sidebar Now Playing card appeared for a background media page.
+  case mediaCardShown
+  /// Archived a workspace.
+  case workspaceArchived
+  /// Used Hold-Command Link Previews.
+  case magicPreviewUsed
+  /// Opened the Agents hub workspace.
+  case agentsHubOpened
+  /// Started a chat from New chat in the Agents hub.
+  case agentsChatStarted
+  /// Used Send to Agent element picker.
+  case agentPickedElement
+  /// An agent thread opened a page inside its folder in the Agents hub.
+  case agentThreadOpenedPage
+  /// Opened an agent thread's page beside its chat in the Agents hub.
+  case agentThreadSideOpened
+  /// An agent asked for input while the person was in another workspace.
+  case agentWaiting
+  /// Replied to a waiting agent through Lazy Search.
+  case agentRepliedFromSearch
+}
+
+/// Inline text, keycap, or control-icon segment shared by hint cards, tour cards, and compact tip toasts.
+public enum HintTextPart: Equatable, Sendable {
+  case text(String)
+  case keys([String])
+  /// A control's own icon in the words (`{more}`: the ⋯ button's; `{done}`: a row's ✓).
+  case icon(String)
 }
 
 /// Why a hint must wait: the moments Dew stays quiet. Any one of them is enough.
@@ -102,6 +156,8 @@ public enum HintStat: String, Codable, Sendable {
   case pagesInWorkspace
   /// Its pages that aren't locked.
   case unlockedPagesInWorkspace
+  /// Pages in front that Clear would actually close (`LockedSection.isClearTarget`).
+  case clearablePagesInWorkspace
   /// Workspaces the person can go to (not the private or special ones).
   case workspaces
   /// The main window's width in points.
@@ -117,22 +173,51 @@ public enum HintStat: String, Codable, Sendable {
 
 /// A yes/no about the app right now.
 public enum HintFlag: String, Codable, Sendable {
-  /// Tidy may ask Dew about the workspace in front (signed in, Tidy on, not incognito or one of Dew's own).
+  /// Tidy may ask Dew about the workspace in front (signed in, Tidy on, not incognito or one of Dew's own,
+  /// and `canTidy` holds without Tidy already running).
   case dewAgentOn
   /// Ask Dew is on (Settings › AI): the chat can be opened.
   case askDewOn
   /// Signed in to Dew: Dew Agent answers.
   case signedIn
+  /// The current workspace is a regular user workspace (not Quick, Shared with me, Private, Agents, or Playground).
+  case regularWorkspace
+  /// Global Lazy Search from any app is enabled and has a bound shortcut.
+  case globalSearchReady
+  /// The sidebar is currently hidden and Focus mode is off.
+  case sidebarHiddenNow
+  /// Split screen is not currently open in this window.
+  case splitClosed
+  /// The current workspace is the Agents hub.
+  case inAgentsHub
+  /// The user has connected at least one external agent or already has agent threads.
+  case hasConnectedAgent
+  /// The sidebar Now Playing card is currently shown in this window.
+  case mediaCardVisible
 }
 
 /// A control a hint points at. The app reports which are on screen (`HintContext.visibleAnchors`): a hint never
 /// brings its control into view, it waits for it.
 public enum HintAnchorID: String, Codable, Sendable, CaseIterable {
   case lazySearchButton, workspaceRow, tidyBroom, activePageRow, playgroundPageRow, dewAgentButton
+  /// A loose page belonging to the site with ≥3 pages (`folder` tip).
+  case folderTarget
   /// "Clear", beside the broom.
   case clearButton
-  /// The All workspaces button (the sheet "The bird's-eye view" is about).
+  /// The All workspaces button (the sheet "See every workspace" is about).
   case allWorkspacesButton
+  /// The Quick workspace tile (bottom bar or workspace rail).
+  case quickButton
+  /// The Focus mode button in the top bar.
+  case focusModeButton
+  /// The bottom-right "+" Create menu button in the sidebar.
+  case sidebarCreateButton
+  /// The Now Playing mini media player card in the sidebar.
+  case nowPlayingCard
+  /// The Agents hub workspace tile (bottom bar or workspace rail).
+  case agentsHubButton
+  /// The "+ New chat" row inside the Agents hub sidebar.
+  case agentsNewChatButton
   /// The sidebar's parts, top to bottom (applets, the workspace's name, the page list): the tour's sidebar step rings
   /// them all.
   case sidebarParts

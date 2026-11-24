@@ -33,6 +33,8 @@ struct LazySearchView: View {
   @Environment(\.colorScheme) private var colorScheme
   /// The modal layer leaves the card's shadow to the card (`CommandModalLayer`, `lazySearchDrawsOwnShadow`).
   @Environment(\.lazySearchDrawsOwnShadow) private var ownShadowWanted
+  /// Set by `LazySearchSideTipModifier` only while a contextual tip (Site Search / Hindsight) is eligible to show.
+  @Environment(\.lazySearchTipTargetOptionID) private var tipTargetOptionID
   private var drawsOwnShadow: Bool { ownShadowWanted && LiquidGlass.isAvailable }
 
   static let maxContentHeight: CGFloat = 450
@@ -471,6 +473,14 @@ struct LazySearchView: View {
             VStack(alignment: .leading, spacing: 0) { sectionViews(sections) }
           }
         }
+        .background {
+          if tipTargetOptionID != nil {
+            GeometryReader { geo in
+              Color.clear.preference(key: LazySearchViewportFrameKey.self,
+                                     value: geo.frame(in: .named(LazySearchTipGeometry.space)))
+            }
+          }
+        }
       }
       // A capped list keeps the inset a short one has under its last row (its 8 pt spacer scrolled out of view): the last
       // row's highlight touched the card's edge.
@@ -588,6 +598,16 @@ struct LazySearchView: View {
           }
         }
           .id(option.id)
+          .background {
+            if tipTargetOptionID == option.id {
+              GeometryReader { geo in
+                Color.clear.preference(key: LazySearchTipTargetRowFrameKey.self,
+                                       value: LazySearchTipTargetRowFrame(optionID: option.id,
+                                                                          frame: geo.frame(in: .named(LazySearchTipGeometry.space))))
+              }
+              .e2eFrame("lazySearch.tipTargetRow")
+            }
+          }
           // History: ⌘-click picks; once something is picked, a click picks and ⇧-click picks the range.
           // An answer row takes its click on its line (`LazySearchAnswerRow.choose`): a click in its open credit, on the
           // licence's link, isn't the row's.
@@ -758,6 +778,33 @@ extension EnvironmentValues {
   /// itself, round its own frame (`LazySearchView.drawsOwnShadow`). Elsewhere (⌥⌘N's panel, the warm-up) the host's
   /// `glassPanelShadow` draws it as before.
   @Entry var lazySearchDrawsOwnShadow = false
+  /// Option ID whose rendered row frame `LazySearchView` measures for `LazySearchSideTipModifier`. Nil when no
+  /// contextual tip applies, keeping normal typing and scrolling free of extra geometry reads.
+  @Entry var lazySearchTipTargetOptionID: String? = nil
+}
+
+enum LazySearchTipGeometry {
+  static let space = "lazySearchSideTipSpace"
+}
+
+struct LazySearchTipTargetRowFrame: Equatable {
+  let optionID: String
+  let frame: CGRect
+}
+
+struct LazySearchViewportFrameKey: PreferenceKey {
+  static let defaultValue: CGRect = .zero
+  static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+    let next = nextValue()
+    if !next.isEmpty { value = next }
+  }
+}
+
+struct LazySearchTipTargetRowFrameKey: PreferenceKey {
+  static let defaultValue: LazySearchTipTargetRowFrame? = nil
+  static func reduce(value: inout LazySearchTipTargetRowFrame?, nextValue: () -> LazySearchTipTargetRowFrame?) {
+    if let next = nextValue() { value = next }
+  }
 }
 
 /// The list's click on a row, off for a row that takes its own (an answer's, on its line only).

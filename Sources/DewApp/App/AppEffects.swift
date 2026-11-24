@@ -503,6 +503,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   ///   <workspace>" instead of the window controls.
   func openMiniWindows(for tabs: [BrowserTab], external: Bool) {
     for (i, tab) in tabs.enumerated() { miniWindows.open(tab: tab, app: app, index: i, external: external) }
+    if !external, !tabs.isEmpty { app.actions.hints.signal(.pagePoppedOut) }
     app.refreshDisplayedTabs(immediately: true)
   }
 

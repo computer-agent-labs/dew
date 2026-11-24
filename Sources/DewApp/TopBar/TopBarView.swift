@@ -264,7 +264,11 @@ struct TopBarLeftSegment: View {
     let items = BarButtons.shown(.sidebar, app: app)
     HStack(spacing: 10) {
       Button {
+        let wasShowing = app.layout.showLeftPanel
         withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
+        if wasShowing && !app.layout.showLeftPanel && !app.focus.focusMode {
+          app.actions.hints.signal(.sidebarHidden)
+        }
       } label: {
         Image(systemName: "sidebar.left")
       }
@@ -498,6 +502,7 @@ struct TopBarRightButtons: View {
       Button {
         // Animated like the command's (`setFocusMode`): with the sidebar already hidden nothing else animates it.
         let toast = withFocusModeToggle { app.focus.toggleFocusMode() }
+        if app.focus.focusMode { app.actions.hints.signal(.focusModeEntered) }
         // The toast on the next turn, out of the slide's first frame (`AppState.showToastSoon`).
         DispatchQueue.main.async { MainActor.assumeIsolated { app.toasts.post(toast) } }
       } label: {
@@ -511,6 +516,7 @@ struct TopBarRightButtons: View {
       .dewToolTip([DewToolTip("\(app.focus.focusMode ? "Leave" : "Enter") focus mode", shortcut: app.focus.focusMode ? app.keycaps(Shortcut(.escape, .command)) : app.keycaps(.focusMode))])
       .accessibilityIdentifier("topbar.focusMode")
       .e2eFrame("topbar.focusMode")
+      .hintAnchor(.focusModeButton)
     case .builtIn(.dewAgent):
       // `dew.sparkle.filled` in Dew Agent's colour while the chat shows or the page is being reworded (then it pulses).
       // Hidden with Ask Dew off in Settings › AI (`BarButtons.applies`).

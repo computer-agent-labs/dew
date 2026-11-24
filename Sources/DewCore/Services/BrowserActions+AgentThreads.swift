@@ -45,6 +45,7 @@ extension BrowserActions {
   public func placeInAgentThread(_ page: BrowserTab, thread id: UUID) {
     guard let folder = promoteAgentThread(id), let hub = folder.workspace, page.workspace === hub else { return }
     move([page], into: folder)
+    hints.agentSignal(.agentThreadOpenedPage)
   }
 
   /// A page the thread opens (an answer's link): in its folder in the hub, in the background. Nil when the thread isn't
@@ -153,6 +154,7 @@ extension BrowserActions {
     setPrimary(chat, in: hub)
     hub.liveState.focusedOn = .secondary
     if hub === library.currentWorkspace { fx.didActivate(page) }
+    hints.signal(.agentThreadSideOpened)
     return true
   }
 

@@ -29,10 +29,10 @@ enum HintCardMetrics {
   static let tipLength: CGFloat = 7
   static let tipHalfWidth: CGFloat = 9
   static let tailLength: CGFloat = 22
-  /// Between the tip's point and the control: under a top-bar control, and beside a row (a little more, so the tinted
-  /// card and the tinted row don't read as one shape).
+  /// Between the tip's point and the control: under a top-bar control, and beside a row (enough to clear the sidebar
+  /// edge and shadow cleanly).
   static let tipGap: CGFloat = 5
-  static let rowTipGap: CGFloat = 6
+  static let rowTipGap: CGFloat = 8
   /// Under a top-bar control the tip stands this far from the card's left edge, so the card runs right, over the
   /// page's top, and leaves the sidebar under the control in sight.
   static let tipInset: CGFloat = 32
@@ -119,30 +119,37 @@ struct HintPlacement: Equatable {
 /// trailing side, flipped when there's no room, never past `bounds`; a soft tip on the flat part of the edge facing the
 /// control, the nearer corner as the tip when the edge pushes it off that part.
 enum HintCardLayout {
-  /// Which side of its control a card wants.
-  enum Preference { case below, trailing }
+  /// Which side of its control a card wants: vertical (below, flipping above for bottom-bar controls) or trailing.
+  enum Preference { case vertical, trailing }
 
-  /// Right by the control, with the bubble's tip (`tip`) or without.
-  static func beside(body: CGSize, anchor a: CGRect, bounds b: CGRect, prefers: Preference, tip hasTip: Bool) -> HintPlacement {
+  /// Right by the control, with the bubble's tip (`tip`) or without. `minTrailingX`: ensures a trailing card clears
+  /// neighboring sidebar controls and aligns consistently with the sidebar edge. `verticalTipInset`: overrides how far
+  /// from the card's left edge a vertical card's pointer stands (default `HintCardMetrics.tipInset`).
+  static func beside(body: CGSize, anchor a: CGRect, bounds b: CGRect, prefers: Preference, tip hasTip: Bool,
+                     minTrailingX: CGFloat? = nil,
+                     verticalTipInset: CGFloat = HintCardMetrics.tipInset) -> HintPlacement {
     let m = HintCardMetrics.self
     let length = hasTip ? m.tipLength : 0
+    // Keep all four card corners continuously rounded by clamping the centered tip inside the flat part of the edge.
     func tipAt(_ offset: CGFloat, along edge: CGFloat) -> HintCardTip {
-      let fits = offset >= m.cornerFlat + m.tipHalfWidth && offset <= edge - m.cornerFlat - m.tipHalfWidth
-      return fits ? .centered(offset) : .corner(atEnd: offset > edge / 2)
+      let inset = m.cornerFlat + m.tipHalfWidth
+      guard edge >= inset * 2 else { return .centered(edge / 2) }
+      return .centered(min(max(offset, inset), edge - inset))
     }
     func reach(_ gap: CGFloat) -> CGFloat { (hasTip ? gap : m.plainGap) + length }
     let fitsBelow = a.maxY + reach(m.tipGap) + body.height <= b.maxY
-    let fitsAbove = a.minY - reach(m.tipGap) - body.height >= b.minY
-    let fitsTrailing = a.maxX + reach(m.rowTipGap) + body.width <= b.maxX
+    let fitsAbove = a.minY - reach(m.rowTipGap) - body.height >= b.minY
+    let trailingOriginX = max(a.maxX + reach(m.rowTipGap), (minTrailingX ?? 0) + length)
+    let fitsTrailing = trailingOriginX + body.width <= b.maxX
     let fitsLeading = a.minX - reach(m.rowTipGap) - body.width >= b.minX
     // Beside a sidebar control unless neither side has room (a narrow window): then under or over it.
-    let vertical = prefers == .below || !(fitsTrailing || fitsLeading)
+    let vertical = prefers == .vertical || !(fitsTrailing || fitsLeading)
     var placement: HintPlacement
     if vertical {
       let below = fitsBelow || !fitsAbove
-      let gap = hasTip ? m.tipGap : m.plainGap
+      let gap = hasTip ? (below ? m.tipGap : m.rowTipGap) : m.plainGap
       // The control over the card's left part: the card runs right from it.
-      let x = max(min(a.midX - m.tipInset, b.maxX - body.width), b.minX)
+      let x = max(min(a.midX - verticalTipInset, b.maxX - body.width), b.minX)
       let y = below ? a.maxY + gap : a.minY - gap - length - body.height
       placement = HintPlacement(card: CGRect(x: x, y: y, width: body.width, height: body.height + length))
       let along = min(max(a.midX - x, 0), body.width)
@@ -155,7 +162,7 @@ enum HintCardLayout {
       let trailing = fitsTrailing || !fitsLeading
       let gap = hasTip ? m.rowTipGap : m.plainGap
       let y = max(min(a.midY - m.titleLine, b.maxY - body.height), b.minY)
-      let x = trailing ? a.maxX + gap : a.minX - gap - length - body.width
+      let x = trailing ? max(a.maxX + gap, minTrailingX ?? 0) : a.minX - gap - length - body.width
       placement = HintPlacement(card: CGRect(x: x, y: y, width: body.width + length, height: body.height))
       let along = min(max(a.midY - y, 0), body.height)
       if hasTip {
@@ -199,13 +206,13 @@ enum HintCardLayout {
       max(target.maxX + gap, onPage ? page.minX + gap : b.minX) + body.width <= b.maxX || target.minX - gap - body.width >= b.minX
     }
     let shortBridge: CGFloat = 24
-    if prefers != .below, gap > shortBridge, !sideFits(gap), sideFits(shortBridge) { gap = shortBridge }
+    if prefers != .vertical, gap > shortBridge, !sideFits(gap), sideFits(shortBridge) { gap = shortBridge }
     let trailingX = max(target.maxX + gap, onPage ? page.minX + gap : b.minX)
     let fitsTrailing = trailingX + body.width <= b.maxX
     let fitsLeading = target.minX - gap - body.width >= b.minX
     let fitsBelow = target.maxY + vgap + body.height <= b.maxY
     let fitsAbove = target.minY - vgap - body.height >= b.minY
-    let vertical = prefers == .below ? fitsBelow || fitsAbove || !(fitsTrailing || fitsLeading) : !(fitsTrailing || fitsLeading)
+    let vertical = prefers == .vertical ? fitsBelow || fitsAbove || !(fitsTrailing || fitsLeading) : !(fitsTrailing || fitsLeading)
     var placement: HintPlacement
     if vertical {
       let below = fitsBelow || !fitsAbove

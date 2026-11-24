@@ -42,6 +42,8 @@ struct CommandModalLayer: View {
         let shown = shownBar != nil
         let dimensions = ModalLayout.dimensions(for: bar.modal)
         let ownShadow = !LazySearchView.layoutEveryKey && LiquidGlass.isAvailable
+        let barTopOffset = ModalLayout.topOffset(for: bar.modal, windowHeight: windowSize.height)
+          + (ModalLayout.addsTopBarHeight(bar.modal) ? topBarHeight : 0)
         LazySearchView(model: bar.model, sessionID: bar.id, isShown: shown)
           .barLinks(CommandModalContent.barLink(system.env))
           // The tour's first step, while it has Lazy Search open: its line sits above the bar, in the bar's own 💡 pill
@@ -61,8 +63,10 @@ struct CommandModalLayer: View {
           .frame(width: dimensions.width.map { min($0, windowSize.width) }, height: dimensions.height)
           .compositingGroup()
           .modifier(ModalPanelShadow(drawnByCard: ownShadow))
-          .padding(.top, ModalLayout.topOffset(for: bar.modal, windowHeight: windowSize.height))
-          .padding(.top, ModalLayout.addsTopBarHeight(bar.modal) ? topBarHeight : 0)
+          .lazySearchSideTip(model: bar.model, hints: shown ? (system.env.context as? AppState)?.hints : nil,
+                             barWidth: dimensions.width.map { min($0, windowSize.width) } ?? 660,
+                             barTopOffset: barTopOffset, windowSize: windowSize)
+          .padding(.top, barTopOffset)
           .opacity(shown ? 1 : 0)
           .allowsHitTesting(shown)
           // Not `.accessibilityHidden(!shown)` here: on the open card, `false` overrode what's hidden inside it (⌘K's
@@ -127,6 +131,91 @@ final class KeptCommandBar {
   }
 
   var bar: Bar?
+}
+
+/// Anchors a contextual Site Search or Ask Hindsight side tip beside its measured visible row, or centered above the
+/// bar when the window does not have enough right-side room for the whole card without clipping.
+private struct LazySearchSideTipModifier: ViewModifier {
+  let model: LazySearchModel
+  let hints: HintSystem?
+  let barWidth: CGFloat
+  let barTopOffset: CGFloat
+  let windowSize: CGSize
+
+  @State private var viewportFrame: CGRect = .zero
+  @State private var targetRow: LazySearchTipTargetRowFrame?
+
+  private static let cardWidth: CGFloat = 273  // 244 interior + 22 padding + 7 beak
+  private static let barGap: CGFloat = 10
+  private static let estimatedCardHeight: CGFloat = 96
+  private static let defaultTipY: CGFloat = 22
+  private static let maxTipY: CGFloat = 54
+
+  func body(content: Content) -> some View {
+    let sideModel: HintCardModel? = {
+      guard let hints, hints.lazySearchLine == nil else { return nil }
+      return hints.lazySearchSideTip(for: model)
+    }()
+    let targetOptionID: String? = switch sideModel?.hint {
+    case .siteSearch:
+      model.tabTargetIndex.flatMap { i in model.flatOptions.indices.contains(i) ? model.flatOptions[i].id : nil }
+    case .hindsight:
+      model.flatOptions.first(where: \.fromHindsight)?.id
+    default:
+      nil
+    }
+    let measuredRowFrame: CGRect? = {
+      guard let targetOptionID, let targetRow, targetRow.optionID == targetOptionID, !targetRow.frame.isEmpty else { return nil }
+      return targetRow.frame
+    }()
+    let rowVisible: Bool = {
+      guard let row = measuredRowFrame, !viewportFrame.isEmpty else { return false }
+      return row.midY >= viewportFrame.minY && row.midY <= viewportFrame.maxY
+    }()
+    let rightSpace = (windowSize.width - barWidth) / 2
+    let fitsWidth = rightSpace >= Self.cardWidth + Self.barGap + 8
+    // Place beside the row only when there is right-side room AND the leading beak can reach the measured row's center
+    // without clamping above it; otherwise fall back to centered above the bar.
+    let sidePlacement: (cardY: CGFloat, tipY: CGFloat)? = {
+      guard fitsWidth, let row = measuredRowFrame else { return nil }
+      let maxCardY = max(0, windowSize.height - barTopOffset - Self.estimatedCardHeight - 12)
+      let cardY = max(0, min(row.midY - Self.defaultTipY, maxCardY))
+      let idealTipY = row.midY - cardY
+      guard idealTipY >= Self.defaultTipY - 1, idealTipY <= Self.maxTipY + 1 else { return nil }
+      return (cardY, min(max(idealTipY, Self.defaultTipY), Self.maxTipY))
+    }()
+    let showsRight = sidePlacement != nil
+    content
+      .environment(\.lazySearchTipTargetOptionID, targetOptionID)
+      .coordinateSpace(name: LazySearchTipGeometry.space)
+      .onPreferenceChange(LazySearchViewportFrameKey.self) { viewportFrame = $0 }
+      .onPreferenceChange(LazySearchTipTargetRowFrameKey.self) { targetRow = $0 }
+      .overlay(alignment: showsRight ? .topTrailing : .top) {
+        if let hints, let sideModel, rowVisible {
+          if let placement = sidePlacement {
+            LazySearchSideTipCard(model: sideModel, side: .leading, tipY: placement.tipY) {
+              hints.retireContextualTip(sideModel.hint, mastered: false)
+            }
+            .e2eFrame("lazySearch.sideTip")
+            .offset(x: Self.cardWidth + Self.barGap, y: placement.cardY)
+          } else {
+            LazySearchSideTipCard(model: sideModel, side: nil) {
+              hints.retireContextualTip(sideModel.hint, mastered: false)
+            }
+            .e2eFrame("lazySearch.sideTip")
+            .offset(y: -92)
+          }
+        }
+      }
+  }
+}
+
+private extension View {
+  func lazySearchSideTip(model: LazySearchModel, hints: HintSystem?, barWidth: CGFloat, barTopOffset: CGFloat,
+                         windowSize: CGSize) -> some View {
+    modifier(LazySearchSideTipModifier(model: model, hints: hints, barWidth: barWidth, barTopOffset: barTopOffset,
+                                       windowSize: windowSize))
+  }
 }
 
 /// Hosts `CommandModalLayer` in its own `NSHostingView`, placed where the layer sits in the window's root view.
@@ -441,7 +530,8 @@ struct CommandModalContent: View {
   var body: some View {
     switch modal {
     case .lazySearch(let request):
-      LazySearchView(model: system.lazySearchModel(modalID: modalID, request: request), sessionID: modalID)
+      let lazyModel = system.lazySearchModel(modalID: modalID, request: request)
+      LazySearchView(model: lazyModel, sessionID: modalID)
         .barLinks(Self.barLink(env))
         // The tour's first step, while it has Lazy Search open: its line sits above the bar, in the bar's own 💡 pill (the
         // tour's card steps aside meanwhile). Over the bar, not in its layout: the bar stays where it always is.
@@ -454,6 +544,11 @@ struct CommandModalContent: View {
               .allowsHitTesting(false)
           }
         }
+        .lazySearchSideTip(model: lazyModel, hints: (env.context as? AppState)?.hints,
+                           barWidth: ModalLayout.dimensions(for: modal).width.map { min($0, windowSize.width) } ?? 660,
+                           barTopOffset: ModalLayout.topOffset(for: modal, windowHeight: windowSize.height)
+                             + (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0),
+                           windowSize: windowSize)
 
     case .sensitiveOperation(let operation):
       ModalDialogView(title: operation.presentedTitle, icon: operation.presentedIcon, text: operation.message,

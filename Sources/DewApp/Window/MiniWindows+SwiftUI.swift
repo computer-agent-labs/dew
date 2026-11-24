@@ -184,10 +184,23 @@ struct MiniWindowRootView: View {
           .animationWrapper(.easeInOut(duration: 0.2), value: window.looksKey)
         // The first link from another app: under the header's right end, pointing at its ways out. Back once a card or
         // question over the page is gone: it would cover the card's ✓ / pop out / send to side.
-        if window.showsTip, !fullscreen, !pageQuestionShowing, !commandModalShowing, !window.showWorkspaceList {
+        // Uses the same observable visibility rule as `MiniWindowController.canShowOverlayTip`.
+        let canShowTip = tab.liveState.miniWindowOnScreen && !fullscreen && !pageQuestionShowing && !commandModalShowing && !window.showWorkspaceList
+        if window.showsTip, canShowTip {
           MiniWindowExternalTip(tab: tab) { window.showsTip = false }
             .frame(width: proxy.size.width - 10, alignment: .trailing)
             .offset(y: header + 4)
+            .transition(.opacity)
+        } else if window.offersSearchTip, canShowTip, !app.effects.miniWindows.hasActiveIntroTip,
+                  let tip = app.hints?.miniWindowSearchTip() {
+          SidebarTipCardView(model: tip, gotIt: {
+            window.offersSearchTip = false
+            app.hints?.retireContextualTip(.lazyAnywhere, mastered: false)
+          })
+            .frame(width: 264)
+            .shadow(color: Color.black.opacity(0.22), radius: 14, y: 6)
+            .padding(14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             .transition(.opacity)
         }
       }

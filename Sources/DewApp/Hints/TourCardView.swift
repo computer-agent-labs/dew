@@ -30,8 +30,8 @@ extension TourStep {
     case .sidebar: "sidebar.left"
     case .workspaceRow, .workspaces: "rectangle.3.group"
     case .askDew: "ellipsis.bubble.fill"
-    case .dewAgentSetup: "wand.and.stars"
-    case .finale: "sparkles"
+    case .dewAgentSetup: "folder.badge.gearshape"
+    case .finale: "checkmark.seal.fill"
     }
   }
 }

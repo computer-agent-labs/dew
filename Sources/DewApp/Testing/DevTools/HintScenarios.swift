@@ -52,18 +52,18 @@ enum HintScenarios {
     token += 1
     switch scene {
     case "hintcard", "hintnarrow":
-      // Any hint of the catalogue by its id (`-hintScenarioHint`); a compact one as its toast.
-      let hint = HintLook.scenarioHint ?? .findPage
+      // Any hint of the catalogue by its id (`-hintScenarioHint`); a compact one in the sidebar footer.
+      let hint = HintLook.scenarioHint ?? .overview
       if HintCatalogue.definition(hint)?.style == .compact {
         hints.showForScenario(compact: hint, in: app)
       } else {
         hints.showForScenario(card: hints.cardModel(hint, token: token, window: number))
       }
     case "hintrow":
-      hints.showForScenario(card: hints.cardModel(.lock, token: token, window: number))
+      hints.showForScenario(card: hints.cardModel(.folder, token: token, window: number))
     case "hintmastered":
       // The hint's "going home": up, then mastered a moment before the snapshot (the ✓).
-      var model = hints.cardModel(.findPage, token: token, window: number)
+      var model = hints.cardModel(.overview, token: token, window: number)
       hints.showForScenario(card: model)
       try? await Task.sleep(for: .milliseconds(900))
       // `hintmastered-check.png`: the ✓ where the glyph was; `hintmastered-clip/`: the card over the window from the ✓
@@ -82,7 +82,7 @@ enum HintScenarios {
       // over the window, from just before it shows. The panel is made by a first card, so its window is known before
       // the ones recorded.
       let before = HintLook.entrance
-      hints.showForScenario(card: hints.cardModel(.findPage, token: token, window: number))
+      hints.showForScenario(card: hints.cardModel(.overview, token: token, window: number))
       try? await Task.sleep(for: .milliseconds(900))
       for entrance in HintLook.Entrance.allCases {
         hints.showForScenario(card: nil)
@@ -92,7 +92,7 @@ enum HintScenarios {
         async let frames = record(window: window, panel: panel, rect: screenRect(panel.frame.insetBy(dx: -40, dy: -40)), seconds: 0.9)
         try? await Task.sleep(for: .milliseconds(100))
         token += 1
-        hints.showForScenario(card: hints.cardModel(.findPage, token: token, window: number))
+        hints.showForScenario(card: hints.cardModel(.overview, token: token, window: number))
         writeClip(await frames, to: "hintentrance-clip/\(entrance.rawValue)", every: 2)
       }
       HintLook.entrance = before
@@ -155,7 +155,7 @@ enum HintScenarios {
     case "hintclick":
       // A click on "Got it!" through the panel's own event path: the card answers at the first click, and the main
       // window keeps the keyboard. What happened goes into `hintclick.txt`.
-      hints.showForScenario(card: hints.cardModel(.findPage, token: token, window: number))
+      hints.showForScenario(card: hints.cardModel(.overview, token: token, window: number))
       try? await Task.sleep(for: .milliseconds(1200))
       let keyBefore = NSApp.keyWindow, responderBefore = window.firstResponder
       var lines: [String] = []
@@ -260,6 +260,7 @@ enum HintScenarios {
   static func reset(_ name: String, app: AppState, window: NSWindow?) async {
     guard HintChecks.enabled else { return }
     app.hints?.showForScenario(card: nil)
+    app.hints?.showForScenario(compact: nil, in: app)
     app.hints?.showForScenario(tour: nil)
     app.hints?.holdsTimers = false
     app.hints?.scenarioSidebarPart = nil
@@ -319,7 +320,7 @@ enum HintScenarios {
     hints.holdsTimers = true
     func show() -> Int {
       token += 1
-      hints.showForScenario(card: hints.cardModel(.findPage, token: token, window: window.windowNumber))
+      hints.showForScenario(card: hints.cardModel(.overview, token: token, window: window.windowNumber))
       return token
     }
     func wait(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
@@ -468,7 +469,7 @@ enum HintScenarios {
 
     // 1. On "Got it!".
     token += 1
-    hints.showForScenario(card: hints.cardModel(.findPage, token: token, window: window.windowNumber))
+    hints.showForScenario(card: hints.cardModel(.overview, token: token, window: window.windowNumber))
     await wait(1300)
     if let panel = NSApp.windows.first(where: { $0 is HintPanel && $0.isVisible }) {
       let m = HintCardMetrics.self, room = HintPresenter.shownRoom
@@ -494,7 +495,7 @@ enum HintScenarios {
     let forwarded = Reports()
     HintPanel.onForward = { forwarded.lines.append("\($0.rawValue)") }
     token += 1
-    hints.showForScenario(card: hints.cardModel(.findPage, token: token, window: window.windowNumber))
+    hints.showForScenario(card: hints.cardModel(.overview, token: token, window: window.windowNumber))
     await wait(1300)
     if let panel = NSApp.windows.first(where: { $0 is HintPanel && $0.isVisible }),
        let frame = HintAnchors.visibleFrame(.lazySearchButton, in: window) {

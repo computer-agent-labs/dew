@@ -8,7 +8,7 @@ import Observation
 /// up there; `browsing` is Browse in peace, after it. `appIcon`: Settings' App icon choices, after the look. `ai`: AI
 /// on or off, its own page, after Search your way.
 public enum OnboardingPage: String, CaseIterable, Sendable {
-  case importData = "import", apps, look, appIcon, basics, ai, browsing, defaultBrowser, welcome
+  case importData = "import", apps, look, appIcon, basics, ai, agents, browsing, defaultBrowser, welcome
 }
 
 /// Where the import page is: picking a browser, what comes over, bringing it over, then what landed.

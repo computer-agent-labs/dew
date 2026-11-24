@@ -1,24 +1,34 @@
 import AppKit
 import DewCore
+import Observation
 
 /// Pop-out "mini-windows": 600×600 default (persisted size, min 400×400), borderless with a
 /// header over a frosted background (`MiniWindowHeaderView`, 43 pt; Liquid Glass from macOS 26, `MiniWindowBackground`),
 /// page card inset 8 (r8), whole window masked to r10 continuous, cascaded from the centre by (+20, −44)·index. The tab's
 /// browser view moves into the window (no reload).
 @MainActor
+@Observable
 final class MiniWindowRegistry {
   private var controllers: [UUID: MiniWindowController] = [:]
   static let sizeKey = "popoutInitialFrameSize"
-  var isShowingTeachingTip: Bool { controllers.values.contains { $0.state.showsTip && $0.window?.isVisible == true } }
+  var isShowingTeachingTip: Bool {
+    controllers.values.contains { $0.isShowingIntroTip || $0.isShowingSearchTip }
+  }
+  /// True while any open mini-window visibly displays the introductory `MiniWindowExternalTip` (so the Search tip defers).
+  var hasActiveIntroTip: Bool {
+    controllers.values.contains { $0.isShowingIntroTip }
+  }
+  /// Dismisses the Search from any app tip from every open mini-window once retired or mastered.
+  func clearSearchTip() { for controller in controllers.values { controller.state.offersSearchTip = false } }
   /// A UI scenario's: the first-time tip on every mini-window that is open.
   func showTipForScenario() { for controller in controllers.values { controller.state.showsTip = true } }
 
   /// Dew's window that was key last (`lastKeyMiniWindowTabID`).
-  private weak var lastKeyWindow: NSWindow?
-  private var keyObserver: NSObjectProtocol?
+  @ObservationIgnored private weak var lastKeyWindow: NSWindow?
+  @ObservationIgnored private var keyObserver: NSObjectProtocol?
   /// A window of Dew's came forward, moved or was resized: whether each mini-window is still seen
   /// (`MiniWindowController.noteOnScreen`; macOS's occlusion doesn't say when it's behind one of Dew's windows).
-  private var stackObservers: [NSObjectProtocol] = []
+  @ObservationIgnored private var stackObservers: [NSObjectProtocol] = []
 
   init() {
     keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] note in
@@ -94,10 +104,17 @@ final class MiniWindowRegistry {
     // Its pop-up left unseen when its mini-window closed with the close light comes back with it.
     if let popup = app.effects.unseenPopup(of: tab) { controller.modals.present(.popup(popup, sourceTabID: tab.id), for: tab.id) }
     // The first link from another app shows `MiniWindowExternalTip` (once: `Tips`).
-    if external, app.tips.shouldShow(.miniWindowLinks), app.hints?.mayShowOtherTeaching() ?? true {
-      app.tips.markSeen(.miniWindowLinks)
-      controller.state.showsTip = true
-      app.hints?.otherTeachingShown()
+    if external, app.tips.shouldShow(.miniWindowLinks) {
+      if app.hints?.mayShowOtherTeaching() ?? true {
+        app.tips.markSeen(.miniWindowLinks)
+        controller.state.showsTip = true
+        app.hints?.otherTeachingShown()
+      }
+    } else if external, !controllers.values.contains(where: { $0.state.offersSearchTip }),
+              app.hints?.miniWindowSearchTip() != nil {
+      // Keep one pending Search from any app offer across open mini-windows; if an intro tip is still visibly showing
+      // elsewhere, rendering defers until that intro tip clears.
+      controller.state.offersSearchTip = true
     }
     controller.showWindow(nil)
     // Shown already covered (opened behind the window in front), its occlusion may never change: looked at once.
@@ -428,6 +445,8 @@ final class MiniWindowState {
   var looksKey: Bool { isKey || showWorkspaceList }
   /// `MiniWindowExternalTip` shows.
   var showsTip = false
+  /// Eligible to display the live Search from any app (⌥⌘N) strip (derived from live `HintSystem` state).
+  var offersSearchTip = false
   /// A link from another app whose page was already open in its workspace shows that page. It stays there: another
   /// workspace picked in the ⌄ list gets a copy, and a click inside doesn't move it.
   var alreadyOpen = false
@@ -522,6 +541,21 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     guard prompt.request == nil, modals.current == nil else { return true }
     guard let tab, let commands = app.commandSystem else { return false }
     return CommandModalLayer.showsContent(commands.env.modals, miniWindowTabID: tab.id)
+  }
+
+  /// Single observable visibility rule shared by rendering and `HintSystem` arbitration: the mini-window is on screen
+  /// (not hidden, miniaturized, occluded, or covered behind another Dew window), not in HTML fullscreen, and not
+  /// covered by a prompt, modal, or workspace picker.
+  var canShowOverlayTip: Bool {
+    guard let tab else { return false }
+    return tab.liveState.miniWindowOnScreen && !tab.liveState.isFullscreen && !isPrompting && !state.showWorkspaceList
+  }
+
+  var isShowingIntroTip: Bool { state.showsTip && canShowOverlayTip }
+
+  var isShowingSearchTip: Bool {
+    state.offersSearchTip && !state.showsTip && canShowOverlayTip && !app.effects.miniWindows.hasActiveIntroTip
+      && app.hints?.miniWindowSearchTip() != nil
   }
 
   private var pageView: NSView? { tab.flatMap { app.runtime.browser(for: $0)?.view } }

@@ -37,7 +37,10 @@ extension BrowserActions {
   public func applyDroppedLock(_ locked: Bool, to tab: BrowserTab) {
     let wasLocked = tab.locked
     applyLock(locked, to: tab)
-    if !wasLocked, tab.locked { onTabLocked?(tab) }
+    if !wasLocked, tab.locked {
+      hints.signal(.pageLocked)
+      onTabLocked?(tab)
+    }
   }
 
   /// The folder takes `locked`, and so does every page in it that isn't a subpage (wherever it is now: the split screen

@@ -56,8 +56,7 @@ public struct Toast: Identifiable, Sendable {
   public var keysLabel: String?
   /// The keys as a tip's are: Lazy Search's clear glass (`HintGlassKey`), not the toasts' solid caps.
   public var glassKeys: Bool
-  /// The person took it away themselves (its ✕, or "Clear all"): a compact hint counts that as "Got it!". Not called when
-  /// the app removes it (`ToastCenter.dismiss`).
+  /// The person took it away themselves (its ✕, or "Clear all"). Not called when the app removes it (`ToastCenter.dismiss`).
   public var onDismiss: (@MainActor @Sendable () -> Void)?
 
   /// - Parameter showsDismissButton: defaults to `sticky || action == nil`.

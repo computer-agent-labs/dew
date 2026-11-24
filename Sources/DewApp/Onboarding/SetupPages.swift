@@ -68,6 +68,8 @@ struct SetupView: View {
     case .appIcon: AppIconColumn(system: system, header: header)
     case .basics: SearchColumn(system: system, header: header)
     case .ai: AIColumn(system: system, header: header)
+    // A build without Dew Agent has no such page (`OnboardingModel.leftOut`).
+    case .agents: EmptyView()
     case .browsing: BrowsingColumn(system: system, header: header)
     case .defaultBrowser: DefaultBrowserColumn(system: system, header: header)
     case .welcome: WelcomeColumn(system: system)
@@ -93,7 +95,7 @@ private struct ImportPickColumn: View {
                 },
                 secondary: SetupSecondaryButton(title: "Start fresh", id: "setup.startFresh") { system.startFresh() }) {
       if sources.isEmpty {
-        Text("No other browser on this Mac has anything to bring. Start fresh, and pick your apps next.")
+        Text("Nothing to bring from other browsers.")
           .font(.system(size: 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       } else if system.showsAllSources || sources.count <= Self.shownBeforeMore + 1 {
         ScrollView(.vertical) {
@@ -199,8 +201,8 @@ private struct ImportWhatColumn: View {
       return SetupPrimaryButton(title: "Continue") { system.leaveImport() }
     case .importing:
       let progress = flow?.progress
-      let title = progress?.phase == .saving ? "Putting it in place…" : progress?.phase == .waitingForKeychain ? "Waiting for your password…"
-        : progress == nil ? "Checking with your Mac…" : "Bringing it over…"
+      let title = progress?.phase == .saving ? "Putting it in place" : progress?.phase == .waitingForKeychain ? "Waiting for your password"
+        : progress == nil ? "Checking with your Mac" : "Bringing it over"
       return SetupPrimaryButton(title: title, progress: progress?.fraction ?? 0) {}
     case .pick, .what:
       if flow?.nothingSelected ?? true {
@@ -364,7 +366,6 @@ private struct ImportWhatColumn: View {
           .e2eFrame("setup.importProblem")
       } else if flow.access == .waitingForBrowserData {
         SetupPromptCallout(icon: "lock.fill", title: "Dew needs access to \(browser.displayName)’s data",
-                           detail: "Turn it on in System Settings.",
                            actions: waitActions(flow, settings: .browserData))
           .e2eFrame("setup.importWaiting")
       } else if flow.access == .waitingForFullDiskAccess {
@@ -373,8 +374,7 @@ private struct ImportWhatColumn: View {
                            actions: waitActions(flow, settings: .fullDiskAccess))
           .e2eFrame("setup.importWaiting")
       } else if done {
-        SetupPromptCallout(icon: "checkmark", title: "\(browser.displayName) stays as it was", detail: "Nothing there was changed or deleted.",
-                           done: true)
+        SetupPromptCallout(icon: "checkmark", title: "\(browser.displayName) stays as it was", done: true)
       } else if let prompt = flow.activePrompt ?? flow.upcomingPrompts.first {
         switch prompt {
         case .keychain:
@@ -444,10 +444,9 @@ private struct PickAppsColumn: View {
 
   private var countText: String {
     let picked = system.pickedApps.count
-    let left = system.appletPlaces - picked
     let places = system.appletPlaces
-    if picked == 0 { return places == 0 ? "No app slots left" : "Pick up to \(places) app\(places == 1 ? "" : "s")" }
-    return left > 0 ? "\(picked) picked · room for \(left) more" : "\(picked) picked · that’s all of them"
+    if picked == 0 { return places == 0 ? "No app slots left" : "Pick up to \(places)" }
+    return "\(picked) of \(places) picked"
   }
 
   private func tile(_ choice: OnboardingSystem.AppChoice) -> some View {
@@ -539,8 +538,8 @@ private struct LookColumn: View {
             Text(ColorSchemeSetting.custom.title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.primary)
             if on { SetupRadio(on: true, size: 16) }
           }
-          Text(on ? "Your colors. Click to edit" : "Custom colors, light or dark")
-            .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          Text("Your own colors")
+            .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
         }
         Spacer(minLength: 0)
         Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
@@ -620,15 +619,14 @@ private struct AppIconColumn: View {
   private func tile(_ choice: AppIconController.Choice) -> some View {
     let on = system.appIcon == choice
     return Button { system.appIcon = choice } label: {
-      VStack(spacing: 1) {
+      VStack(spacing: 4) {
         if let image = choice.image(dark: colorScheme == .dark) {
           // The Dock's picture: the icon's 1024 grid, its art 824 of it, so the art is about 48 pt.
           Image(nsImage: image).resizable().interpolation(.high).frame(width: 58, height: 58)
         }
         Text(verbatim: choice.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
-        Text(verbatim: choice.detail).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
       }
-      .frame(width: 96, height: 108)
+      .frame(width: 96, height: 92)
       .background { SetupSelectableCard(selected: on, cornerRadius: 12) }
       // Clear of the icon: 14 pt, 5 pt in.
       .overlay(alignment: .topTrailing) { if on { SetupRadio(on: true, size: 14).padding(5) } }
@@ -649,9 +647,9 @@ private struct DefaultBrowserColumn: View {
 
   var body: some View {
     let already = system.dewIsDefault
-    SetupColumn(header: header, title: "Make it the default",
-                subtitle: already ? "Dew is already your default." : "Links from Mail, Slack, and other apps will open in Dew.",
-                primary: SetupPrimaryButton(title: already ? "Continue" : system.askingForDefault ? "Waiting for your Mac…" : "Make Dew my default") {
+    SetupColumn(header: header, title: already ? "Dew is your default" : "Make it the default",
+                subtitle: "",
+                primary: SetupPrimaryButton(title: already ? "Continue" : system.askingForDefault ? "Waiting for your Mac" : "Make Dew my default") {
                   Task { await system.model.next() }
                 },
                 // Not now goes on even while macOS asks (2026-11-12): someone who never answers isn't held on the

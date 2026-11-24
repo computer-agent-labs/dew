@@ -35,7 +35,12 @@ import DewCore
     for toast in app.toasts.toasts { app.toasts.dismiss(id: toast.id) }
     hints.startOverForTests()
     // Silence background hints that test setup (row clicks, workspaces, pages) would otherwise open accidentally.
+    hints.send(.signal(.recentPagesOpened))
     hints.send(.signal(.sideOpened))
+    hints.send(.signal(.quickOpened))
+    hints.send(.signal(.sidebarCreateOpened))
+    hints.send(.signal(.agentsHubOpened))
+    hints.send(.signal(.workspaceArchived))
     if !keepOverview { hints.send(.command(.showAllWorkspaces, via: .other)) }
     if seconds > 0 { hints.advance(by: seconds, using: true) }
     return (app, hints)

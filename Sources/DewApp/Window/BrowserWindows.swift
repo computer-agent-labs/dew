@@ -406,6 +406,7 @@ final class BrowserWindows {
     }
     app.closeHTMLFullscreenWindows()
     app.windowDidClose()
+    services.hints?.windowClosed(app)
     // The controller (and its window) go once AppKit is done closing it.
     let controller = entries[index].controller
     Task { @MainActor in _ = controller }
