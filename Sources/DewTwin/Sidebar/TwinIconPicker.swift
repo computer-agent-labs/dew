@@ -211,7 +211,8 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     // legacy scroll bar only while the grid overflows it. Short results (a search) leave no bar, and the VStack, 280 wide,
     // is centred in the editor: tabs, search and grid 8 pt in from each side (20 Nov: the twin kept the
     // bar's room, so "cat"'s tabs, field and results sat 8 px left of today's).
-    let side = 12 + (sections && fitsWithoutScroller(tabHeight: tabHeight) ? Self.legacyScrollerWidth / 2 : 0)
+    // The Custom tab has no ScrollView, so there the VStack is the overlay's 280 pt, centred, whatever the scroll bars.
+    let side = 12 + (sections && (tab == 2 || fitsWithoutScroller(tabHeight: tabHeight)) ? Self.legacyScrollerWidth / 2 : 0)
     e2eArea.frame = CGRect(x: side, y: y, width: max(0, bounds.width - 2 * side), height: max(0, bounds.height - y))
     let tabsWidth = bounds.width - 2 * side - (hasDefault ? defaultButton.intrinsicContentSize.width + 16 : 0)
     let tabWidth = tabsWidth / CGFloat(tabButtons.count)
@@ -250,9 +251,12 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
       drop.isHidden = false
       drop.accent = shown.accent
       link.isHidden = false
+      // The field ends at the editor's bottom, as the grid tabs' scroll view does (today's VStack fills the overlay and
+      // the drop area takes the rest: `maxHeight: .infinity`). The twin held it 12 pt up, so the drop area came out 12 pt
+      // short with a double gap under the field.
       let lh = link.intrinsicContentSize.height
-      link.frame = CGRect(x: 12, y: bounds.height - 12 - lh, width: bounds.width - 24, height: lh)
-      drop.frame = CGRect(x: 12, y: y, width: bounds.width - 24, height: max(0, link.frame.minY - 10 - y))
+      link.frame = CGRect(x: side, y: bounds.height - lh, width: bounds.width - 2 * side, height: lh)
+      drop.frame = CGRect(x: side, y: y, width: bounds.width - 2 * side, height: max(0, link.frame.minY - 10 - y))
       return
     }
     drop.isHidden = true
