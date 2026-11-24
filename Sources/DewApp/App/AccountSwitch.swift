@@ -138,6 +138,7 @@ extension AppDelegate {
     // still running) is refused, so none of it reaches the next account's profiles.
     (services?.engine as? AccountScopedEngine)?.close()
     quickSearch.forgetContent()
+    AppExtras.core?.accountClosing()
     glassIntro = nil
     signInIntro = nil
     if let services {

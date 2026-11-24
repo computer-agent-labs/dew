@@ -188,6 +188,18 @@ public final class SessionStore {
     return ids.allSatisfy(stored.contains)
   }
 
+  /// Saves what's changed and reads `event` back from the database (off the main actor): true when its row is there as
+  /// it is now (its delivery), so that save went through, whatever other saves did meanwhile.
+  public func saveAndCheck(_ event: AgentThreadEvent) async -> Bool {
+    await waitForWrites()
+    let database = self.database, id = event.id.uuidString, delivery = event.delivery?.rawValue
+    let stored = try? await Task.detached {
+      try database.writer.read { db in try AgentThreadEventRecord.fetchOne(db, key: id) }
+    }.value
+    guard let stored else { return false }
+    return stored.delivery == delivery
+  }
+
   /// Writes everything now on the calling thread (app termination).
   /// Batches still queued on the writer are re-applied first, in order (idempotent upserts/deletes; a write already
   /// running finishes before ours — GRDB serializes writes), and the fence makes the writer skip them afterwards.
