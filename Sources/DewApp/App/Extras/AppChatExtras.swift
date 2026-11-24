@@ -34,6 +34,13 @@ protocol AppChatExtras: AnyObject {
   func startPick(_ tab: BrowserTab, hiding: Bool, in app: AppState)
   /// Send to Agent is picking in this window.
   func isPicking(in app: AppState) -> Bool
+  /// Words another Mac sent to an agent here: a question for a Dew Agent thread, a reply to an outside agent's thread, an
+  /// answer to a question an agent asks.
+  func askFromAnotherMac(_ thread: AgentThread, _ event: AgentThreadEvent, still: @escaping @MainActor () -> Bool,
+                         in app: AppState) async -> AgentDeliveryResult
+  func outsideReplyFromAnotherMac(_ thread: AgentThread, _ event: AgentThreadEvent,
+                                  still: @escaping @MainActor () -> Bool) async -> AgentDeliveryResult
+  func answerFromAnotherMac(_ event: AgentThreadEvent) -> AgentDeliveryResult
   /// The commands are made (`AppDelegate.installCommandSystem`): Esc, Lazy Search and suggestions learn about agents.
   func commandsMade(_ env: CommandEnvironment, app: AppState)
   /// A page started loading a new document (Dew Agent's "Always" for the question asked from it).

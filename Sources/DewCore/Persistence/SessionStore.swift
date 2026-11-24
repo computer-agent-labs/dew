@@ -400,6 +400,9 @@ public final class SessionStore {
     case SettingKey.tweaksOff: library.tweaksOff ? DewStorageMigration.encode(true) : nil
     case SettingKey.globalPinnedExtensionIds:
       library.globalPinnedExtensionIds.isEmpty ? nil : DewStorageMigration.encode(library.globalPinnedExtensionIds)
+    case SettingKey.retiredAgentThreads:
+      library.retiredAgentThreads.isEmpty ? nil
+        : DewStorageMigration.encode(Dictionary(uniqueKeysWithValues: library.retiredAgentThreads.map { ($0.key.uuidString, $0.value.timeIntervalSince1970) }))
     default: nil
     }
     return SettingRecord(key: key, value: value)
@@ -462,14 +465,15 @@ public final class SessionStore {
                       createdAt: thread.createdAt, lastMessageAt: thread.lastMessageAt, lastActivityAt: thread.lastActivityAt,
                       readAt: thread.readAt, archivedAt: thread.archivedAt, state: thread.state.rawValue, runId: thread.runID?.uuidString,
                       pendingRequest: thread.pendingRequest.flatMap { try? JSONEncoder().encode($0) }.map { String(decoding: $0, as: UTF8.self) },
-                      transcript: thread.transcript, titleSource: thread.titleSource?.rawValue, usedAt: thread.usedAt)
+                      transcript: thread.transcript, titleSource: thread.titleSource?.rawValue, usedAt: thread.usedAt,
+                      executionMacName: thread.executionMacName, sourceIsPrivate: thread.sourceIsPrivate, remote: thread.isRemote ? true : nil)
   }
 
   static func record(for event: AgentThreadEvent) -> AgentThreadEventRecord {
     AgentThreadEventRecord(id: event.id.uuidString, threadId: event.threadID.uuidString, kind: event.kind.rawValue,
                            author: event.author.rawValue, text: event.text, requestId: event.requestID?.uuidString,
                            createdAt: event.createdAt, claimedAt: event.claimedAt, delivery: event.delivery?.rawValue,
-                           deliveryNote: event.deliveryNote, fromMac: event.fromMac)
+                           deliveryNote: event.deliveryNote, fromMac: event.fromMac, dispatchedAt: event.dispatchedAt)
   }
 
   /// An event from its row (nil when its id, thread, kind or author can't be read: a newer Dew's kind is left out).
@@ -479,7 +483,7 @@ public final class SessionStore {
     return AgentThreadEvent(id: id, threadID: thread, kind: kind, author: author, text: r.text,
                             requestID: r.requestId.flatMap(UUID.init(uuidString:)), createdAt: r.createdAt, claimedAt: r.claimedAt,
                             delivery: r.delivery.flatMap(AgentThreadEvent.Delivery.init(rawValue:)), deliveryNote: r.deliveryNote,
-                            fromMac: r.fromMac)
+                            fromMac: r.fromMac, dispatchedAt: r.dispatchedAt)
   }
 
   /// A thread from its row (nil without a readable id). A kind or surface a newer Dew wrote reads as an outside agent's.
@@ -497,6 +501,9 @@ public final class SessionStore {
                        transcript: r.transcript)
     thread.titleSource = r.titleSource.flatMap(AgentThread.TitleSource.init(rawValue:))
     thread.usedAt = r.usedAt
+    thread.executionMacName = r.executionMacName
+    thread.sourceIsPrivate = r.sourceIsPrivate
+    thread.isRemote = r.remote == true
     return thread
   }
 
@@ -775,6 +782,8 @@ public final class SessionStore {
                                previewMode: setting(SettingKey.linkPreviewMode, as: String.self).flatMap(LinkPreviewMode.init(rawValue:)))
       library.restoreTweaks(rows.tweaks.compactMap(tweak(from:)), off: setting(SettingKey.tweaksOff, as: Bool.self) ?? false)
       library.restoreAgentThreads(rows.agentThreads.compactMap(agentThread(from:)))
+      library.retiredAgentThreads = Dictionary((setting(SettingKey.retiredAgentThreads, as: [String: Double].self) ?? [:])
+        .compactMap { id, at in UUID(uuidString: id).map { ($0, Date(timeIntervalSince1970: at)) } }, uniquingKeysWith: { a, _ in a })
       library.restoreAgentThreadEvents(rows.agentThreadEvents.compactMap(agentThreadEvent(from:)))
     }
     // No run outlives its process: threads saved working or waiting are idle again (recorded, so their rows say so).

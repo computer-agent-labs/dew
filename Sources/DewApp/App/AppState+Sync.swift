@@ -49,6 +49,16 @@ extension AppState {
     live.onAnotherMac = { [weak self] in self?.services.suggestions.noteAnotherMac() }
     // A join where this Mac and the account both have a session asks how to join.
     live.asksJoin = { [weak sync] question in sync?.showJoinQuestion(question) }
+    // Agents' threads on the account's other Macs: a chat row each in the hub, with no folder,
+    // and gone with their pages when taken away there.
+    live.openAgentThread = { [weak self] thread in self?.actions.openAgentThread(thread) }
+    live.deleteAgentThread = { [weak self] id in self?.actions.deleteAgentThread(id) }
+    live.onRemoteDewAgentQuestion = { [weak self] thread, event in
+      await self?.askDewFromAnotherMac(thread, event) ?? AgentDeliveryResult(.refused, note: "Dew closed before Dew Agent was asked")
+    }
+    live.onRemoteAnswer = { [weak self] _, event in
+      AppExtras.appChat?.answerFromAnotherMac(event) ?? AgentDeliveryResult(.refused)
+    }
     liveSync = live
     sync.live = live
     connectExtensionsToLiveSync()
@@ -83,5 +93,23 @@ extension AppState {
     }
     for window in allWindows { window.refreshDisplayedTabs(immediately: true) }
     if summary.historyChanged { Task { await historyIndex.reload(from: history) } }
+  }
+}
+
+extension AppState {
+  /// A reply typed on another Mac to one of this Mac's Dew Agent threads: refused in a build without Dew Agent.
+  func askDewFromAnotherMac(_ thread: AgentThread, _ event: AgentThreadEvent) async -> AgentDeliveryResult {
+    AgentDeliveryResult(.refused, note: "Dew Agent isn't available on \(backend?.config.deviceName ?? "that Mac")")
+  }
+
+  /// An answer typed on another Mac to a question an agent here asks (`dew ask-human`, by its id): given to it if it's
+  /// still open, else refused (it was answered here first, or taken back).
+  func answerFromAnotherMac(_ event: AgentThreadEvent) -> AgentDeliveryResult {
+    guard let id = event.requestID, AgentPresence.shared.openQuestions.contains(where: { $0.id == id }) else {
+      return AgentDeliveryResult(.refused, note: "Already answered, or no longer asked")
+    }
+    let words = event.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    AgentPresence.shared.resolve(id, words.hasPrefix("Can't") ? .cant(nil) : .done(nil))
+    return AgentDeliveryResult(.delivered)
   }
 }

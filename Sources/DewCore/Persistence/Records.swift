@@ -192,6 +192,10 @@ public struct AgentThreadRecord: Codable, Sendable, Equatable, FetchableRecord, 
   public var titleSource: String? = nil
   /// `AgentThread.usedAt` (`v20-agent-thread-used-at`).
   public var usedAt: Date? = nil
+  /// `AgentThread.executionMacName`, `sourceIsPrivate`, `isRemote` (`v23-agent-thread-sync`).
+  public var executionMacName: String? = nil
+  public var sourceIsPrivate: Bool? = nil
+  public var remote: Bool? = nil
 }
 
 /// An event in an outside agent's thread (`AgentThreadEvent`), oldest first per thread (`createdAt`, `id`). Goes with
@@ -211,6 +215,8 @@ public struct AgentThreadEventRecord: Codable, Sendable, Equatable, FetchableRec
   public var delivery: String?
   public var deliveryNote: String?
   public var fromMac: String?
+  /// `AgentThreadEvent.dispatchedAt` (`v23-agent-thread-sync`).
+  public var dispatchedAt: Date? = nil
 }
 
 /// A setting the library keeps (`SettingKey`): its value as JSON.
@@ -227,7 +233,9 @@ public enum SettingKey {
   public static let globalPinnedExtensionIds = "globalPinnedExtensionIds"
   /// `BrowserLibrary.tweaksOff`.
   public static let tweaksOff = "tweaksOff"
-  public static let all = [defaultProfileId, linkPreviewMode, globalPinnedExtensionIds, tweaksOff]
+  /// `BrowserLibrary.retiredAgentThreads`: agents' threads deleted or turned private, by id, with when (seconds).
+  public static let retiredAgentThreads = "retiredAgentThreads"
+  public static let all = [defaultProfileId, linkPreviewMode, globalPinnedExtensionIds, tweaksOff, retiredAgentThreads]
 }
 
 public struct AppStateRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {

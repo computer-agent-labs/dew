@@ -13,6 +13,10 @@ public struct LiveSyncSources {
   /// The account's extensions and default password manager / ad blocker (`webext`, `extdefaults`: `LiveExtensions.swift`).
   /// Attached once the app has them (`LiveSyncService.attachExtensions`).
   public var extensions: ExtensionsModel?
+  /// This Mac, as live sync names it (`DewBackendConfig`): the Mac an agent's thread made here runs on (set by
+  /// `LiveSyncService`).
+  public var deviceID: String?
+  public var deviceName: String?
 
   public init(library: BrowserLibrary, preferences: Preferences? = nil, dewAgent: DewAgentSettings? = nil, shortcuts: ShortcutStore? = nil,
               tips: Tips? = nil, extensions: ExtensionsModel? = nil) {
@@ -64,11 +68,15 @@ public enum LiveSyncRecords {
   /// In the order they're pushed (and their pending changes sorted): what a record points at comes first. Shelves go
   /// before the workspaces: after "Reset account", the other Macs wait for the account's workspaces before they join, so
   /// by then every bookmark row is there to meet theirs (`LiveSyncService.meetShelves`).
+  /// Agents' threads go after everything else of the library, a thread's retirement before it, and its events after it.
   public nonisolated static let collections = [profile, bookmark, shelvesMet, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
-                                               settings, commandSettings, remap, tips, webext, extDefaults, visit, historyClear, cookies]
+                                               settings, commandSettings, remap, tips, webext, extDefaults, agentRetired, agentThread, agentEvent,
+                                               visit, historyClear, cookies]
   /// The collections made from the library and the settings (a whole library's records cover these).
+  /// Agents' threads are (a thread here no more is one that went), not their events nor retirements (a join or a trim
+  /// never takes those for deleted).
   public nonisolated static let structure: Set<String> = [profile, bookmark, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
-                                                          settings, commandSettings, remap]
+                                                          settings, commandSettings, remap, agentThread]
 
   /// The default site row's id, and the settings records'.
   public nonisolated static let defaultSiteID = "default"
@@ -143,6 +151,7 @@ public enum LiveSyncRecords {
     if drained.settings.contains(dewAgentSetting), let a = sources.dewAgent { out[LiveRecordKey(settings, dewAgentID)] = .some(dewAgentRecord(a)) }
     if drained.settings.contains(tipsSetting), let t = sources.tips { out[LiveRecordKey(tips, tipsID)] = .some(tipsRecord(t)) }
     for id in drained.bookmarks { out[LiveRecordKey(bookmark, id)] = .some(library.shelfItem(id).flatMap(bookmarkRecord)) }
+    out.merge(agentRecords(for: drained, in: sources)) { $1 }
     return out
   }
 
@@ -172,6 +181,7 @@ public enum LiveSyncRecords {
     if let t = sources.tips { out[LiveRecordKey(tips, tipsID)] = tipsRecord(t) }
     out.merge(extensionRecords(sources)) { $1 }
     out.merge(bookmarkRecords(library)) { $1 }
+    out.merge(allAgentRecords(sources)) { $1 }
     return out
   }
 
@@ -214,6 +224,7 @@ public enum LiveSyncRecords {
     case commandSettings, remap: return commandRecord(for: key, in: sources)
     case webext, extDefaults: return extensionRecord(for: key, in: sources)
     case bookmark: return library.shelfItem(key.id).flatMap(bookmarkRecord)
+    case agentThread, agentEvent, agentRetired: return agentRecord(for: key, in: sources)
     default: return nil
     }
   }
@@ -410,8 +421,9 @@ public enum LiveSyncRecords {
     ]
   }
 
-  /// The library settings `library`'s record holds (`tweaksOff` has a collection of its own, `tweakSettings`).
-  nonisolated static let librarySettings = Set(SettingKey.all).subtracting([SettingKey.tweaksOff])
+  /// The library settings `library`'s record holds (`tweaksOff` has a collection of its own, `tweakSettings`; the retired
+  /// agents' threads theirs, `agentRetired`).
+  nonisolated static let librarySettings = Set(SettingKey.all).subtracting([SettingKey.tweaksOff, SettingKey.retiredAgentThreads])
 
   static func libraryRecord(_ library: BrowserLibrary) -> LiveFields {
     ["defaultProfile": .string(library.defaultProfileID.uuidString), "linkPreviewMode": .string(library.linkPreviewMode.rawValue),

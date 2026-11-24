@@ -2,7 +2,8 @@ import Foundation
 
 /// Agents' threads in the library (`AgentThread`, the Agents workspace). Every change goes
 /// through these, so each is logged (`ModelChangeLog.touchAgentThread`) and written with the next flush, in the same
-/// batch as its tab. Local to this Mac in Part 1: never synced.
+/// batch as its tab. Synced by `BrowserLibrary+AgentThreadSync.swift`: the threads and their events, never the
+/// Agents workspace, its pages or folders.
 extension BrowserLibrary {
   public func agentThread(_ id: UUID) -> AgentThread? { agentThreads.first { $0.id == id } }
 
@@ -117,6 +118,9 @@ extension BrowserLibrary {
 
   public func removeAgentThread(_ id: UUID) {
     guard let i = agentThreads.firstIndex(where: { $0.id == id }) else { return }
+    // One that may have gone up is taken back on every Mac, for good: its id stays retired.
+    let thread = agentThreads[i]
+    if thread.isRemote || thread.sourceIsPrivate == false || agentThreadSyncs(thread) { retireAgentThread(id) }
     agentThreads.remove(at: i)
     dropAgentThreadEvents(id)
     changeLog.touchAgentThread(id)
@@ -132,9 +136,9 @@ extension BrowserLibrary {
   /// After a load: no run outlives the process that ran it (tasks and continuations are never saved, so a relaunch
   /// never resumes an interrupted local Dew Agent run or revives its old Allow buttons). A thread
   /// saved working or waiting on the person is idle now, its run and request gone, so no old reply can answer them.
-  /// Recorded, so the rows say so too.
+  /// Recorded, so the rows say so too. Another Mac's threads are left alone: their run is that Mac's.
   public func settleInterruptedAgentThreads() {
-    for thread in agentThreads where thread.state != .idle || thread.runID != nil || thread.pendingRequest != nil {
+    for thread in agentThreads where !thread.isRemote && (thread.state != .idle || thread.runID != nil || thread.pendingRequest != nil) {
       updateAgentThread(thread.id) {
         $0.state = .idle
         $0.runID = nil

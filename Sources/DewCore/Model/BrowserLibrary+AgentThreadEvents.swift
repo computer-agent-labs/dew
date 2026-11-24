@@ -31,6 +31,36 @@ extension BrowserLibrary {
     return event
   }
 
+  /// Keeps an event as it is (another Mac's, a mirrored Dew Agent turn), in order, without moving its thread's times. Nil
+  /// for a thread that isn't kept, or an id kept already.
+  @discardableResult
+  public func insertAgentThreadEvent(_ event: AgentThreadEvent) -> AgentThreadEvent? {
+    guard agentThread(event.threadID) != nil, agentThreadEvent(event.id) == nil else { return nil }
+    agentThreadEvents[event.threadID, default: []].append(event)
+    agentThreadEvents[event.threadID]?.sort(by: AgentThreadEvent.inOrder)
+    changeLog.touchAgentThreadEvent(event.id)
+    return event
+  }
+
+  /// An event kept already, as given (its thread and id the same); recorded only when something changed.
+  func replaceAgentThreadEvent(_ event: AgentThreadEvent) {
+    updateAgentThreadEvent(event.id) { kept in
+      guard kept.threadID == event.threadID else { return }
+      kept = event
+    }
+    agentThreadEvents[event.threadID]?.sort(by: AgentThreadEvent.inOrder)
+  }
+
+  /// An event that went (another Mac took it back): recorded.
+  func removeAgentThreadEvent(_ id: UUID) {
+    for (threadID, events) in agentThreadEvents {
+      guard let i = events.firstIndex(where: { $0.id == id }) else { continue }
+      agentThreadEvents[threadID]?.remove(at: i)
+      changeLog.touchAgentThreadEvent(id)
+      return
+    }
+  }
+
   /// Changes an event; recorded only when something changed.
   public func updateAgentThreadEvent(_ id: UUID, _ change: (inout AgentThreadEvent) -> Void) {
     for (threadID, events) in agentThreadEvents {

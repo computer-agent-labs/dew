@@ -57,6 +57,15 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
   public var externalConversationID: String?
   /// The Mac running its work (`DewBackendConfig.deviceID`): pages stay on it.
   public var executionMacID: String?
+  /// That Mac's name ("Ana's MacBook Air"), for "On <Mac name>" on the other Macs.
+  public var executionMacName: String?
+  /// Its source workspace was incognito when it started, or turned so since: it stays on this Mac for good,
+  /// and what of it went up is taken back. Nil: not known (a thread kept before this was): it syncs only once its
+  /// source is checked (`BrowserLibrary.agentThreadSyncs`).
+  public var sourceIsPrivate: Bool?
+  /// Another Mac's thread, shown here from the account's records: it runs there, so nothing here runs,
+  /// settles or answers it; its middle is drawn from its events (`OutsideThreadView`). This Mac's own, never synced.
+  public var isRemote = false
   public let createdAt: Date
   /// The last answer or message in it, and the last thing that happened in it at all.
   public var lastMessageAt: Date?
@@ -91,7 +100,8 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
   public var wantsDewAgentName: Bool { titleSource == nil || titleSource == .provisional }
 
   public init(id: UUID = UUID(), kind: Kind = .dewAgent, agentName: String = "Dew Agent", title: String? = nil, sourceWorkspaceID: UUID?,
-              sourceProfileID: UUID?, surface: Surface, createdAt: Date = Date(), executionMacID: String? = nil) {
+              sourceProfileID: UUID?, surface: Surface, createdAt: Date = Date(), executionMacID: String? = nil,
+              sourceIsPrivate: Bool? = nil) {
     self.id = id
     self.kind = kind
     self.agentName = agentName
@@ -101,6 +111,7 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
     self.surface = surface
     self.createdAt = createdAt
     self.executionMacID = executionMacID
+    self.sourceIsPrivate = sourceIsPrivate
   }
 
   /// Restored as saved (`SessionStore`), every field given.

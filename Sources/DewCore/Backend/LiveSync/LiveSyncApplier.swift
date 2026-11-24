@@ -41,9 +41,16 @@ public struct LiveSyncApplier {
   /// This plan is a join's (the account's records coming to this Mac whole): an extension installed here that the account
   /// uninstalled stays, and goes up again (a new Mac's extensions join the account's: `LiveExtensions.swift`).
   public var extensionsUnion = false
+  /// Another Mac's agent thread comes here: kept, with its chat's tab in the hub (the app's `BrowserActions`).
+  public var openAgentThread: (AgentThread) -> Void
+  /// An agent thread taken away on another Mac: it goes, with its tab, folder and pages (the app's `BrowserActions`).
+  public var deleteAgentThread: (UUID) -> Void
 
   public init(sources: LiveSyncSources) {
     self.sources = sources
+    let library = sources.library
+    openAgentThread = { library.addAgentThread($0) }
+    deleteAgentThread = { library.removeAgentThread($0) }
   }
 
   public func apply(_ plan: LiveApplyPlan) -> (result: LiveApplyResult, summary: LiveSyncApplySummary) {
@@ -62,6 +69,10 @@ public struct LiveSyncApplier {
     run.settings()
     run.extensions()
     run.tips()
+    // Retirements first: a thread taken back is never made, nor are its events.
+    run.agentRetired()
+    run.agentThreads()
+    run.agentEvents()
     return (run.result, run.summary)
   }
 
@@ -738,6 +749,121 @@ public struct LiveSyncApplier {
         if let v = f["tidyInstructions"]?.string, v != a.tidyInstructions { a.tidyInstructions = v }
         summary.changed += 1
       }
+    }
+
+    // MARK: Agents' threads
+
+    /// Threads taken back on another Mac (deleted, or turned private there): kept as such here, and the thread goes with
+    /// its tab, folder and pages. A delete of the record is let go (they're never deleted; a reset empties the account,
+    /// and this Mac's go up again).
+    mutating func agentRetired() {
+      var retired: [UUID: Date] = [:]
+      for (key, f) in upserts(LiveSyncRecords.agentRetired) {
+        guard let id = UUID(uuidString: key.id) else { continue }
+        retired[id] = Date(timeIntervalSince1970: f["at"]?.number ?? 0)
+      }
+      guard !retired.isEmpty else { return }
+      library.takeRetiredAgentThreads(retired)
+      for id in retired.keys.sorted(by: { $0.uuidString < $1.uuidString }) where library.agentThread(id) != nil {
+        applier.deleteAgentThread(id)
+        summary.deleted += 1
+      }
+    }
+
+    /// Threads: another Mac's made here as a chat with no folder ("On <Mac name>", drawn from its events), changed
+    /// field by field. What a thread's run is doing (`execution`) is taken only for another Mac's thread: this Mac's own is
+    /// only ever written here. A thread taken back is never made again.
+    mutating func agentThreads() {
+      let device = applier.sources.deviceID
+      for key in deletes(LiveSyncRecords.agentThread) {
+        guard let id = UUID(uuidString: key.id), library.agentThread(id) != nil else { continue }
+        applier.deleteAgentThread(id)
+        summary.deleted += 1
+      }
+      for (key, f) in upserts(LiveSyncRecords.agentThread) {
+        guard let id = UUID(uuidString: key.id) else { fail(key); continue }
+        if library.retiredAgentThreads[id] != nil { continue }
+        if library.agentThread(id) != nil {
+          library.updateAgentThread(id) { Self.applyThreadFields(f, to: &$0) }
+          if let thread = library.agentThread(id), let tab = thread.tabID.flatMap(library.tab(withID:)), tab.title != thread.displayTitle {
+            tab.title = thread.displayTitle
+          }
+          summary.changed += 1
+          continue
+        }
+        guard let kind = f["kind"]?.string.map({ AgentThread.Kind(rawValue: $0) ?? .outside }), let created = f["created"]?.number else {
+          fail(key)
+          continue
+        }
+        let mac = f["executionMac"]?.string
+        var thread = AgentThread(id: id, kind: kind, agentName: f["agentName"]?.string ?? "Agent", title: f["title"]?.string,
+                                 sourceWorkspaceID: f["sourceWorkspace"]?.uuid, sourceProfileID: f["sourceProfile"]?.uuid,
+                                 surface: f["surface"]?.string.flatMap(AgentThread.Surface.init(rawValue:)) ?? .outside,
+                                 createdAt: Date(timeIntervalSince1970: created), executionMacID: mac, sourceIsPrivate: false)
+        thread.isRemote = mac != nil && mac != device
+        Self.applyThreadFields(f, to: &thread)
+        applier.openAgentThread(thread)
+        if library.agentThread(id) == nil { fail(key); continue }
+        summary.created += 1
+      }
+    }
+
+    static func applyThreadFields(_ f: LiveFields, to thread: inout AgentThread) {
+      func date(_ field: String) -> Date?? { f[field].map { $0.number.map(Date.init(timeIntervalSince1970:)) } }
+      if let v = f["agentName"]?.string { thread.agentName = v }
+      if let v = f["title"] { thread.title = v.string }
+      if let v = f["titleSource"] { thread.titleSource = v.string.flatMap(AgentThread.TitleSource.init(rawValue:)) }
+      if let v = date("archived") { thread.archivedAt = v }
+      if let v = date("readAt") { thread.readAt = v }
+      if let v = date("usedAt") { thread.usedAt = v }
+      if let v = date("lastMessage") { thread.lastMessageAt = v }
+      if let v = date("lastActivity") { thread.lastActivityAt = v }
+      guard thread.isRemote else { return }
+      if let v = f["executionMacName"] { thread.executionMacName = v.string }
+      if let e = f["execution"]?.object {
+        thread.state = e["state"]?.string.flatMap(AgentThread.State.init(rawValue:)) ?? .idle
+        thread.runID = e["runId"]?.uuid
+        thread.pendingRequest = e["pendingId"]?.uuid.map {
+          AgentThread.PendingRequest(id: $0, runID: thread.runID, title: e["pendingTitle"]?.string ?? "")
+        }
+      }
+    }
+
+    /// Events: what happened in a thread, made here once its thread is here (else tried again after the next sync), and
+    /// changed field by field (a reply's delivery, as the Mac that delivers it says). A taken-back thread's are let go.
+    mutating func agentEvents() {
+      for key in deletes(LiveSyncRecords.agentEvent) {
+        guard let id = UUID(uuidString: key.id), library.agentThreadEvent(id) != nil else { continue }
+        library.removeAgentThreadEvent(id)
+        summary.deleted += 1
+      }
+      for (key, f) in upserts(LiveSyncRecords.agentEvent) {
+        guard let id = UUID(uuidString: key.id) else { fail(key); continue }
+        let thread = f["thread"]?.uuid ?? library.agentThreadEvent(id)?.threadID
+        if let thread, library.retiredAgentThreads[thread] != nil { continue }
+        if library.agentThreadEvent(id) != nil {
+          library.updateAgentThreadEvent(id) { Self.applyEventFields(f, to: &$0) }
+          summary.changed += 1
+          continue
+        }
+        guard let thread, library.agentThread(thread) != nil, let kind = f["kind"]?.string.flatMap(AgentThreadEvent.Kind.init(rawValue:)),
+              let author = f["author"]?.string.flatMap(AgentThreadEvent.Author.init(rawValue:)), let created = f["created"]?.number else {
+          fail(key)
+          continue
+        }
+        var event = AgentThreadEvent(id: id, threadID: thread, kind: kind, author: author, text: f["text"]?.string ?? "",
+                                     requestID: f["requestId"]?.uuid, createdAt: Date(timeIntervalSince1970: created))
+        Self.applyEventFields(f, to: &event)
+        library.insertAgentThreadEvent(event)
+        summary.created += 1
+      }
+    }
+
+    static func applyEventFields(_ f: LiveFields, to event: inout AgentThreadEvent) {
+      if let v = f["claimed"] { event.claimedAt = v.number.map(Date.init(timeIntervalSince1970:)) }
+      if let v = f["delivery"] { event.delivery = v.string.flatMap(AgentThreadEvent.Delivery.init(rawValue:)) }
+      if let v = f["deliveryNote"] { event.deliveryNote = v.string }
+      if let v = f["fromMac"] { event.fromMac = v.string }
     }
   }
 }

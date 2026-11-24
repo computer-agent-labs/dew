@@ -47,8 +47,12 @@ public struct AgentThreadEvent: Identifiable, Equatable, Sendable {
   public var delivery: Delivery?
   /// What the route said about a reply's delivery ("Claude Code holds it for your OK"), shown under it.
   public var deliveryNote: String?
-  /// The Mac it was typed or posted on (part 4; nil: this one).
+  /// The Mac it was typed or posted on (nil: this one).
   public var fromMac: String?
+  /// Another Mac's reply or answer this Mac took to deliver (claimed, written, then delivered). One still
+  /// `sending` with this set was cut off half-way (a quit, a crash): it may have arrived, so it's `inDoubt`, never sent
+  /// again. This Mac's own, never synced.
+  public var dispatchedAt: Date?
 
   /// A reply `dew replies` may hand the agent: the person's, in `pull`, not handed over yet.
   public var isPullable: Bool {
@@ -62,7 +66,7 @@ public struct AgentThreadEvent: Identifiable, Equatable, Sendable {
 
   public init(id: UUID = UUID(), threadID: UUID, kind: Kind, author: Author, text: String, requestID: UUID? = nil,
               createdAt: Date = Date(), claimedAt: Date? = nil, delivery: Delivery? = nil, deliveryNote: String? = nil,
-              fromMac: String? = nil) {
+              fromMac: String? = nil, dispatchedAt: Date? = nil) {
     self.id = id
     self.threadID = threadID
     self.kind = kind
@@ -74,6 +78,7 @@ public struct AgentThreadEvent: Identifiable, Equatable, Sendable {
     self.delivery = delivery
     self.deliveryNote = deliveryNote
     self.fromMac = fromMac
+    self.dispatchedAt = dispatchedAt
   }
 
   /// `text` cut to `maxTextBytes` at a character's edge, with "…" when cut.
