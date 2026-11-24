@@ -56,6 +56,8 @@ enum UIScenarios {
   static var extensionsBeforeScenario: (installed: [ExtensionInfo], settings: ExtensionSettings)?
   /// The side panel's width before `extensions` / `extensionsempty` / `extensionsscroll` set it to the usual 400 pt.
   static var panelWidthBeforeScenario: CGFloat?
+  /// The page `rowiconframes` adds (its reset closes it).
+  static var rowIconFramesTab: UUID?
   /// The pages with no icon of their own the `dewmark…` scenarios add (`addMarkPages`).
   static var markPages: [BrowserTab] = []
   /// The app icon before `dewmarklive` switched it (its reset picks it again).
@@ -270,7 +272,7 @@ enum UIScenarios {
   enum Scenario: String, CaseIterable {
     case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
       keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, extensionsempty, extensionsscroll, miniwindow, minilinktip,
-      wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
+      wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, rowiconframes, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia, setupdia,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark, extghost,
       extghostback, extghostfloat, extghostinstall, extghostswitch, commandlocked, commandlockedside,
@@ -1169,6 +1171,30 @@ enum UIScenarios {
         ws?.liveState.editingAttribute = .title
       case .rename:
         if let t = ws?.primaryTab { app.sidebar.renamingTabID = t.id }
+      case .rowiconframes:
+        // A page row's icon going and coming back for a rename (`TabRowIcon`'s pivot), captured on every frame it can:
+        // the first page's row, whose icon has shown its image (`rowiconframes-shown-<in|out>-f<NN>.png`), and a new
+        // page's at the list's end whose icon never had one (Dew's mark), so it comes back without the pivot
+        // (`rowiconframes-new-…`). Times in `rowiconframes.txt`.
+        guard let ws, let shown = ws.primaryTabs.first,
+              let fresh = app.actions.createTab(in: ws, url: URL(string: "dew://acknowledgements")!, switchToTab: false) else { break }
+        UIScenarios.rowIconFramesTab = fresh.id
+        try? await Task.sleep(for: .milliseconds(900))
+        var log = ""
+        for (name, tab) in [("shown", shown), ("new", fresh)] {
+          for phase in ["in", "out"] {
+            let start = Date()
+            app.sidebar.renamingTabID = phase == "in" ? tab.id : nil
+            for i in 0..<20 {
+              WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent(
+                String(format: "rowiconframes-\(name)-\(phase)-f%02d.png", i)))
+              log += String(format: "%@ %@ f%02d %4.0f ms\n", name, phase, i, Date().timeIntervalSince(start) * 1000)
+              try? await Task.sleep(for: .milliseconds(4))
+            }
+            try? await Task.sleep(for: .milliseconds(600))
+          }
+        }
+        try? log.write(to: UIScenarios.snapshotDir.appendingPathComponent("rowiconframes.txt"), atomically: true, encoding: .utf8)
       case .select:
         if let ws, ws.primaryTabs.count > 4 {
           app.actions.toggleSelection(ws.primaryTabs[3])
@@ -2365,6 +2391,12 @@ enum UIScenarios {
         UIScenarios.extensionsBeforeScenario = nil
       case .rename:
         app.sidebar.renamingTabID = nil
+      case .rowiconframes:
+        app.sidebar.renamingTabID = nil
+        if let id = UIScenarios.rowIconFramesTab, let tab = app.findTab(id) {
+          app.actions.removeTab(tab, userInitiated: false, canUndo: false)
+        }
+        UIScenarios.rowIconFramesTab = nil
       case .select:
         if let ws = app.currentWorkspace { app.actions.clearSelection(in: ws) }
       case .collapsed:
