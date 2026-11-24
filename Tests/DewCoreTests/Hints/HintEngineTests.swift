@@ -989,14 +989,14 @@ final class HintEngineTests: XCTestCase {
     XCTAssertEqual(rig.engine.ledger.records["agents-new-chat"]?.retired, .mastered)
 
     rig = toured()
-    rig.context.flags = [.inAgentsHub]
+    rig.context.flags = [.inAgentsHub, .sidebarFooterFree]
     rig.send(.signal(.agentThreadOpenedPage), after: 5)
     XCTAssertEqual(rig.wake()?.hint, .agentsSendToAgent)
     rig.send(.signal(.agentPickedElement), after: 5)
     XCTAssertEqual(rig.engine.ledger.records["agents-send-to-agent"]?.retired, .mastered)
 
     rig = toured()
-    rig.context.flags = [.inAgentsHub]
+    rig.context.flags = [.inAgentsHub, .sidebarFooterFree]
     rig.send(.signal(.agentPickedElement))
     rig.send(.signal(.agentThreadOpenedPage), after: 5)
     rig.send(.signal(.agentThreadOpenedPage), after: 5)
@@ -1064,7 +1064,7 @@ final class HintEngineTests: XCTestCase {
   /// by half an hour, Create menu by 45 min, Clear by two hours, Overview by three hours.
   func testTheCrucialHintsShowWithinTheFirstHoursOfUse() {
     var rig = toured(nets: true)
-    rig.context.flags = [.regularWorkspace, .globalSearchReady]
+    rig.context.flags = [.regularWorkspace, .globalSearchReady, .sidebarFooterFree]
     rig.use(20 * 60)
     XCTAssertEqual(rig.engine.openChances, [], "26 minutes of use")
     rig.use(5 * 60)

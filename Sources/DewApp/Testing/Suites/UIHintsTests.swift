@@ -799,9 +799,9 @@ extension UISuites {
       await hid(to: NSPoint(x: card.minX + card.width * 0.3, y: card.minY + card.height * 0.5))
       ctx.expectEqual(HintChecks.buttonHover["main"], false, "Got it! goes out once the pointer leaves it")
 
-      // Back on the page: it has the pointer again.
+      // Back on the page: it has the pointer again (stay on `below`'s row so we don't land on a 2 px grid gap).
       await hid(to: below)
-      await hid(to: NSPoint(x: below.x + 30, y: below.y - 10))
+      await hid(to: NSPoint(x: below.x + 12, y: below.y))
       let back = await page()
       ctx.log("back on the page: \(back), pointer \(pointerLook())")
       ctx.expect(back.moves > onCard.moves, "the page gets the pointer's moves once it's off the card", "\(back.moves) after \(onCard.moves)")
