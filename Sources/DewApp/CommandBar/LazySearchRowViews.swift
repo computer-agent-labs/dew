@@ -659,10 +659,13 @@ struct LazySearchHighlight: View {
         .fill(tint.opacity(colorScheme == .dark ? 0.26 : 0.18))
         .embossed(cornerRadius: 8)
     } else {
-      // The highlighted row is the page row's raised glass (picking C over a flat fill that read weak,
-      // nearly gone in dark): glass with its emboss, stepped up a level as cards are in light mode (the contrast work,
-      // ee733a16a) so it stands off the panel; at the panel's own fill it was the same brightness and read as nothing.
-      EmbossedCardBackground(cornerRadius: 8)
+      // The highlighted row is raised like a page row (picking C over a flat fill that read weak): the
+      // neutral fill stays, so it reads against the panel (black 7 % / white 9 %, about 15 levels off it), and it takes
+      // the emboss (thin top light, shadow down and right). Glass alone at the panel's fill, even a level up, measured 0
+      // to 2 levels off a light panel: invisible.
+      RoundedRectangle(cornerRadius: 8, style: .continuous)
+        .fill(colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.07))
+        .embossed(cornerRadius: 8)
     }
   }
 }
