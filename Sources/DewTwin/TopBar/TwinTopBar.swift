@@ -46,6 +46,11 @@ final class TwinTopBar: NSView {
   private let leftChrome = TopBarChromeNSView()
   private let mainChrome = TopBarChromeNSView()
   private let rightChrome = TopBarChromeNSView()
+  /// The window's top margin, above the cards (TopBarView's `.background(alignment: .top) { TopBarWindowChrome(…,
+  /// identifier: "topbar.dragStrip.margin") }`, main f3264594a): it drags and zooms the window wherever the segments
+  /// don't (a hidden top bar, a Peek, above a floating sidebar's panel), behind them, never over a card. No right-click
+  /// menu, as today's.
+  private let marginChrome = TopBarChromeNSView()
   /// The left segment (its chrome, the stoplights, the sidebar toggle, Lazy Search) and the page's row with the right-hand
   /// buttons, each one layer that comes and goes as a whole (TopBarView's transitions).
   private let leftSegment = TwinTopBarSegment()
@@ -83,8 +88,10 @@ final class TwinTopBar: NSView {
     sidebarRow = TwinButtonCluster(place: .sidebar, app: app, home: [.lazySearch: lazySearch])
     super.init(frame: .zero)
     wantsLayer = true
+    addSubview(marginChrome)
     addSubview(mainSegment)
     addSubview(leftSegment)
+    marginChrome.setAccessibilityIdentifier("topbar.dragStrip.margin")
     for view in [leftChrome, lights, sidebarProbe, sidebarToggle, sidebarRow] as [NSView] { leftSegment.addSubview(view) }
     for view in [mainChrome, rightChrome, mainPill, sidePill, rightCluster] as [NSView] { mainSegment.addSubview(view) }
     E2EViewFramesTwin.tag(sidebarProbe, "topbar.sidebarRow")
@@ -258,15 +265,15 @@ final class TwinTopBar: NSView {
 
   // MARK: The title-bar strip's drag (main f3264594a)
 
-  // The window's top 32 pt (the title-bar strip) is the window server's to drag, over the bar's buttons too: a click
-  // with a normal click's small wobble on Lazy Search ran it and moved the window a few points with the pointer
-  // (`ui/title bar drag`). Today's root hosting view answers AppKit's private question for the strip
-  // (`RootHostingView.opaqueRectForWindowMoveWhenInTitlebar`: none of it is the window server's), and the top bar's
-  // empty space and the window's top margin drag and zoom the window themselves (`TopBarChromeNSView`). The twin keeps
-  // to public API: while the pointer is over anything of the bar but its empty strip (a button, a pill, the stoplights'
-  // row), the window isn't movable (`NSWindow.isMovable`), so the window server moves it from none of that; over the
-  // empty strip, the window's top margin or off the bar, it is again, as before. While the sign-in card shows
-  // (`isMovableByWindowBackground`) the strip stays the window server's, as today's.
+  // The window's top 32 pt (the title-bar strip) was the window server's to drag, over the bar's buttons too: a click
+  // with a normal click's small wobble on Lazy Search ran it and moved the window a few points with the pointer, and a
+  // drag of the strip lost its first step to the window server's own drag threshold (`ui/title bar drag`). Today's root
+  // hosting view answers AppKit's private question for the strip (`RootHostingView.opaqueRectForWindowMoveWhenInTitlebar`:
+  // none of it is the window server's), and the top bar's empty space and the window's top margin drag and zoom the
+  // window themselves (`TopBarChromeNSView`'s `performDrag`). The twin keeps to public API: while the pointer is over
+  // anything of the bar (a control, the empty strip, the margin), the window isn't movable (`NSWindow.isMovable`), so
+  // the window server moves it from none of it and the chromes' `performDrag` does; off the bar it is again. While the
+  // sign-in card shows (`isMovableByWindowBackground`) the strip stays the window server's, as today's.
   private var stripTracking: NSTrackingArea?
   /// The window this bar made unmovable, to give back.
   private weak var heldWindow: NSWindow?
@@ -301,16 +308,14 @@ final class TwinTopBar: NSView {
     super.viewWillMove(toWindow: newWindow)
   }
 
-  /// Not movable while `point` (window coordinates) is over a control of the bar: what takes a press there isn't the
-  /// empty strip (`TopBarChromeNSView`), the hidden bar's nothing, or the bar itself.
+  /// Not movable while `point` (window coordinates) is over something of the bar that takes a press (a control, a
+  /// chrome), not the hidden bar's nothing.
   private func holdWindow(at point: NSPoint) {
     guard let window, !window.isMovableByWindowBackground, let superview else {
       releaseWindow()
       return
     }
-    let hit = hitTest(superview.convert(point, from: nil))
-    let onControl = hit != nil && !(hit is TopBarChromeNSView)
-    if onControl {
+    if hitTest(superview.convert(point, from: nil)) != nil {
       if window.isMovable { window.isMovable = false }
       heldWindow = window
     } else {
@@ -720,6 +725,8 @@ final class TwinTopBar: NSView {
     let sidebarVisible = geometry.topBarLeftSegmentWidth != nil
 
     leftSegment.frame = bounds
+    marginChrome.isHidden = geometry.margin <= 0
+    marginChrome.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, geometry.margin))
     mainSegment.frame = bounds
     // A segment coming back lays its controls out at their places at once (today's inserted views start at their final
     // layout): only the segment itself moves in. While it was gone, its layout was left as it last was.
