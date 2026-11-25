@@ -824,7 +824,7 @@ extension DewCommands {
     case .mediaCapture(let r, _, _): return "\(r.origin?.host ?? "a page") wants \(DewPermissionPrompts.wants(r.kinds))"
     case .httpAuth(let r): return "sign-in for \(r.origin?.host ?? "a site")"
     case .externalProtocol(let r): return "open \(r.url.scheme ?? "an app") link"
-    case .certificate(let r): return "certificate error on \(r.url?.host ?? "a site")"
+    case .certificate(let r): return "certificate error on \(r.url?.host ?? "a site")\(r.canProceed ? "" : " (it only allows secure connections: no way past)")"
     case .deviceChooser(let r):
       let s = r.state
       return "\(s.title) [\(s.options.isEmpty ? (s.isScanning ? s.scanningLabel : s.noOptionsText) : s.options.map(\.name).joined(separator: " | "))]"
@@ -1487,6 +1487,9 @@ extension DewCommands {
       return Output(([name + advice] + others).joined(separator: "\n"), data: data)
     case "accept", "allow", "ok", "yes":
       try await requireAgentAccess(toQuestion: top, in: modals)
+      if case .certificate(let request) = top, !request.canProceed {
+        throw Failure("this site only allows secure connections, so there's no way past its certificate error (dew dialog dismiss)")
+      }
       modals.remove(id: top.id)
       switch top {
       case .jsDialog(let request, _): request.respond(accept: true, text: args.rest(from: 1) ?? request.defaultPrompt)

@@ -15,9 +15,9 @@ struct AppletPickerModalView: View {
   @State private var highlight = 0
   @State private var highlightByMouse = false
   /// Where the pointer was when the tiles last changed under it (open, typing, keyboard scrolling): a hover only counts
-  /// once it has moved from there, so a resting pointer doesn't take the highlight from the first result (as the old
-  /// modals' `HighlightState` blocks hover after a change).
-  @State private var restingPointer: CGPoint?
+  /// once it has moved from there, so a resting pointer doesn't take the highlight from the first result
+  /// (`RestingPointer`, as the command bar's and the list modals' rows).
+  @State private var resting = RestingSpot()
   /// The user's sites, ranked when the picker opens (history can be large), so the first frame is the final one.
   @State private var visited: [AppletChoice]
 
@@ -102,7 +102,7 @@ struct AppletPickerModalView: View {
         .frame(height: Self.bodyHeight)
         .onChange(of: highlight) { _, index in
           guard !highlightByMouse, flat.indices.contains(index) else { highlightByMouse = false; return }
-          restingPointer = NSEvent.mouseLocation
+          resting.pointer.rest()
           withAnimation(Motion.scaled(.easeOut(duration: 0.12))) { proxy.scrollTo(scrollIDs[index]) }
         }
       }
@@ -113,11 +113,11 @@ struct AppletPickerModalView: View {
     }
     .panelOverlay(showOverlay: true, cornerRadius: 18)
     .onAppear {
-      restingPointer = NSEvent.mouseLocation
+      resting.pointer.rest()
       highlight = firstPickable(in: self.sections.flatMap(\.choices))
     }
     .onChange(of: text) { _, _ in
-      restingPointer = NSEvent.mouseLocation
+      resting.pointer.rest()
       highlight = firstPickable(in: self.sections.flatMap(\.choices))
     }
   }
@@ -145,11 +145,14 @@ struct AppletPickerModalView: View {
 
   static func scrollID(_ section: AppletPickerSection, _ choice: AppletChoice) -> String { "\(section.id)|\(choice.id)" }
 
+  /// Held by reference: a hover checks and clears it without the picker drawing again (a `@State` value written on each
+  /// hover redrew it on every tile the pointer passed).
+  private final class RestingSpot {
+    var pointer = RestingPointer()
+  }
+
   private func hover(_ index: Int) {
-    let pointer = NSEvent.mouseLocation
-    if let resting = restingPointer, abs(pointer.x - resting.x) < 1, abs(pointer.y - resting.y) < 1 { return }
-    restingPointer = nil
-    guard highlight != index else { return }
+    guard resting.pointer.pointerMoved(), highlight != index else { return }
     highlightByMouse = true
     highlight = index
   }

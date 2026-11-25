@@ -544,10 +544,12 @@ extension Commands {
       },
 
       CommandDefinition(.toggleSidePagePopOut, row: { env in
-        CommandRow(title: "Toggle side page in mini-window", icon: .symbol("pip"), disabled: env.context.secondaryTabID == nil, shiftOption: true,
+        CommandRow(title: "Toggle side page in mini-window", icon: .symbol("pip"),
+                   disabled: env.context.miniWindowTabID == nil && env.context.secondaryTabID == nil, shiftOption: true,
                    category: .miniWindow, keywords: "open close mini window mini-window", priority: .low)
       }) { inv in
-        guard let tabID = inv.tabID(.secondaryTab), let tab = inv.context.tab(tabID) else { return }
+        // In a mini-window, its page goes back (as ⌥O): the same keys twice put a side page back where it was.
+        guard let tabID = inv.tabID(.miniWindowAndSecondaryTab), let tab = inv.context.tab(tabID) else { return }
         inv.context.setPoppedOut(tabID, !tab.isPoppedOut)
       },
 

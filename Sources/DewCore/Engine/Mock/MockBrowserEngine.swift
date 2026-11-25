@@ -50,6 +50,15 @@ public final class MockBrowserEngine: BrowserEngine {
   public private(set) var clearedProfiles: [ProfileKind] = []
   /// A controlled completion boundary for tests of an account switch during a data clear.
   public var didClearData: (@MainActor () -> Void)?
+  /// Hosts that only allow secure connections, by profile (`requiresSecureConnections`), and the questions asked.
+  public var secureOnlyHosts: [ProfileKind: Set<String>] = [:]
+  public private(set) var secureConnectionQuestions: [(host: String, profile: ProfileKind)] = []
+
+  public func requiresSecureConnections(host: String, profile: ProfileKind) async -> Bool {
+    secureConnectionQuestions.append((host, profile))
+    return secureOnlyHosts[profile]?.contains(host) == true
+  }
+
   public func clearWebsiteData(profile: ProfileKind) async -> WebsiteDataClearResult {
     clearedProfiles.append(profile)
     cookieStores[profile] = nil
@@ -516,8 +525,9 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   }
   public func setIgnoresMouseMoves(_ ignore: Bool) { ignoresMouseMoves = ignore }
   public func exitFullscreen() {
-    guard state.isFullscreen else { return }
+    guard state.isFullscreen || state.isInOwnFullscreenWindow else { return }
     state.isFullscreen = false
+    state.isInOwnFullscreenWindow = false
     notify(.fullscreen)
   }
   public func focusContent() { view.window?.makeFirstResponder(view) }
@@ -845,6 +855,14 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
 
   public func simulateHTMLFullscreen(_ on: Bool) {
     state.isFullscreen = on
+    notify(.fullscreen)
+  }
+
+  /// Fullscreen in the engine's own window, as WebKit shows it: `fullscreen` false with `window` true is that window
+  /// still taking the page back.
+  public func simulateOwnFullscreenWindow(fullscreen: Bool, window: Bool) {
+    state.isFullscreen = fullscreen
+    state.isInOwnFullscreenWindow = window
     notify(.fullscreen)
   }
 

@@ -58,6 +58,11 @@ public final class AccountScopedEngine: BrowserEngine {
     return await wrapped.clearWebsiteData(profile: profile)
   }
 
+  public func requiresSecureConnections(host: String, profile: ProfileKind) async -> Bool {
+    guard !refuse() else { return false }
+    return await wrapped.requiresSecureConnections(host: host, profile: profile)
+  }
+
   public func clearCookies(profile: ProfileKind) async -> Bool {
     guard !refuse() else { return false }
     return await wrapped.clearCookies(profile: profile)

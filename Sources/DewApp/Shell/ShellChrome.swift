@@ -3,39 +3,71 @@ import DewCore
 import SwiftUI
 
 /// Invisible 0-width divider at the sidebar's trailing edge with an 8 pt hit area:
-/// hover (50 ms) shows a 3 pt `secondary@0.5` bar at 70 % + resize cursor; drag resizes live (rubber band past
-/// 350); release below 210 collapses to floating; double-click toggles the sidebar.
+/// hover (50 ms) shows a pill under the pointer, neutral, + resize cursor; dragging turns it accent, still under the
+/// pointer; drag resizes live (rubber band past 350); release below 210 collapses to floating;
+/// double-click toggles the sidebar.
 struct SidebarResizeDivider: View {
   let x: CGFloat
   let top: CGFloat
   let height: CGFloat
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
-  @State private var hovering = false
-  @State private var showBar = false
+  @State private var showPill = false
   @State private var dragStartWidth: CGFloat?
   @State private var hoverTask: Task<Void, Never>?
+  /// The pointer's y in the hit area, hovering or dragging: the pill is centred on it.
+  @State private var pointerY: CGFloat?
+
+  /// A pill under the pointer, a little bolder than the split handle's (`SplitHandleView`, 4×40): 6×44 with round ends,
+  /// with a soft shadow; `hoverFill` on hover, accent while dragging. Its right edge is on the page
+  /// card's edge, the middle of the 8 pt hit area, so the card covers none of it (it reaches 2 pt past the hit area onto
+  /// the sidebar); its centre is clamped so the pill (scaled up while dragging) stays inside the divider.
+  private static let pillWidth: CGFloat = 6
+  private static let pillHeight: CGFloat = 44
+  private static let dragScale: CGFloat = 1.1
+
+  /// On hover: a step well past the sidebar's colour in dark (`highlighted(.extreme)`, light grey on any dark theme);
+  /// in light a neutral grey, as `highlighted` there darkens the theme's tint into a colour near the accent's.
+  private var hoverFill: Color { .dynamic(light: .black.opacity(0.3), dark: palette.background.highlighted(.extreme)) }
 
   var body: some View {
+    let dragging = dragStartWidth != nil
+    let half = Self.pillHeight * Self.dragScale / 2
+    let y = min(max(pointerY ?? height / 2, half), max(half, height - half))
     ZStack {
-      Capsule()
-        .fill(dragStartWidth != nil ? palette.accent : Color.secondary.opacity(0.5))
-        .frame(width: 3)
-        .opacity(showBar || dragStartWidth != nil ? 0.7 : 0)
+      RoundedRectangle(cornerRadius: Self.pillWidth / 2)
+        .fill(dragging ? palette.accent : hoverFill)
+        .frame(width: Self.pillWidth, height: Self.pillHeight)
+        .shadow(color: .black.opacity(0.18), radius: 1.5, y: 0.5)
+        .background {
+          if showPill || dragging {
+            Color.clear.e2eFrame(dragging ? "sidebar.dividerPill.dragging" : "sidebar.dividerPill")
+          }
+        }
+        .scaleEffect(y: dragging ? Self.dragScale : 0.99)
+        .opacity(dragging || showPill ? 1 : 0)
+        .animationWrapper(.interactiveSpring(), value: dragging)
+        .position(x: 4 - Self.pillWidth / 2, y: y)
     }
     .frame(width: 8, height: height)
+    .e2eFrame("sidebar.divider")
     .contentShape(Rectangle())
     .dewPointerStyle(.frameResize(position: .trailing))
     // Pointer action: sidebar-resize
-    .onHover { inside in
-      hoverTask?.cancel()
-      if inside {
+    .onContinuousHover(coordinateSpace: .local) { phase in
+      switch phase {
+      case .active(let location):
+        pointerY = location.y
+        guard !showPill, hoverTask == nil else { return }
         hoverTask = Task { @MainActor in
           do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
-          withAppAnimation(.easeIn(duration: 0.2)) { showBar = true }
+          hoverTask = nil
+          withAppAnimation(.easeIn(duration: 0.2)) { showPill = true }
         }
-      } else {
-        withAppAnimation(.easeIn(duration: 0.1)) { showBar = false }
+      case .ended:
+        hoverTask?.cancel()
+        hoverTask = nil
+        withAppAnimation(.easeIn(duration: 0.1)) { showPill = false }
       }
     }
     .gesture(
@@ -49,11 +81,19 @@ struct SidebarResizeDivider: View {
         .onEnded { value in
           let start = dragStartWidth ?? app.layout.savedLeftPanelWidth
           dragStartWidth = nil
-          app.sidebar.liveResizeWidth = nil
+          // The live width goes in the same animation, so the sidebar settles (or closes) from where it was let go,
+          // not from its width before the drag.
           withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {
+            app.sidebar.liveResizeWidth = nil
             app.layout.leftPanelWidth = min(Metrics.sidebarMaxWidth, start + value.translation.width)
           }
         }
+    )
+    // While dragging the pill stays under the pointer (no hover comes during a drag): a gesture of its own, beside the
+    // resize's (an inner gesture would win over it).
+    .simultaneousGesture(
+      // Pointer action: sidebar-resize
+      DragGesture(minimumDistance: 0, coordinateSpace: .local).onChanged { pointerY = $0.location.y }
     )
     // Pointer action: sidebar-resize
     .simultaneousGesture(TapGesture(count: 2).onEnded {

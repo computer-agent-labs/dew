@@ -4,7 +4,32 @@ A patch here is on main but not yet in the release engine (`ThirdParty/cef/<dist
 release build): `scripts/build-codec-cef.sh` and the publisher's check only read `docs/engine-cef-patches/*.patch`,
 so releases go out without it. The app must fall back when the patch's exports are missing.
 
-Waiting now: 0036 (website data inventory and clearing, below) and 0038:
+Waiting now: 0024 (no way past an HSTS host's certificate error), 0025, 0036 (website data inventory and
+clearing, below) and 0038:
+
+- `0024-certificate-error-strict.patch` (no Continue anyway on certificate errors for hosts that only
+  allow secure connections, as Chrome does). One file, `cef/libcef/browser/certificate_query.cc`: CEF passes Chrome's
+  `strict_enforcement` (HSTS from the preload list or the site's header) to `AllowCertificateError` and ignored it,
+  handing every main-frame error to the client with a callback that can continue. Now a strict error's callback turns
+  `Continue()` into a deny, and two exports: `dew_certificate_error_is_strict_v1()` (true while the client's
+  `OnCertificateError` runs for a strict error, UI thread) and `dew_hsts_active_v1(profile_path, host, context,
+  done)` (`NetworkContext::IsHSTSActiveForHost` for the loaded profile at that cache path; for an empty path, a private
+  page's, or a profile not loaded, the preload list's answer only, from `GetHSTSState`'s static fields, so no other
+  profile's sites leak in; `done` runs once on the UI thread, false if the network service goes away). Dew's side: a Chromium page's card
+  has no Continue anyway for a strict error, and a WebKit page asks the second export before its card.
+  Without the exports, every error offers Continue anyway as
+  before. **Chromium pages get it only once the release engine is rebuilt with 0024; every test Mac's engine moves
+  with it.** Built as a 158 dev engine on a build Mac.
+
+- `0025-folder-pickers-ask-for-a-folder.patch` (a site's folder picker asks Dew for a folder).
+  File System Access's `showDirectoryPicker()` opens `ui::SelectFileDialog::SELECT_FOLDER`, and CEF 158's
+  `SelectFileToFileChooserParams` (`cef/libcef/browser/file_dialog_manager.cc`) had no case for it: the mode stayed
+  `kOpen`, Dew was asked for a file (`FILE_DIALOG_OPEN`) and its panel couldn't choose a folder. Two `case` lines map
+  SELECT_FOLDER and SELECT_EXISTING_FOLDER to `kUploadFolder`, beside SELECT_UPLOAD_FOLDER, the one folder mode
+  `MaybeRunDelegate` passes on as `FILE_DIALOG_OPEN_FOLDER`. The client's one folder path reaches the picker as is (the
+  upload-folder expansion into files is only on the `<input webkitdirectory>` path). No export, no other patch touches
+  the file, and no Dew change: without 0025 the folder picker stays a file open, as before. It took 0025, a number
+  no patch, branch or PR had used.
 
 - `0038-site-notifications-through-usernotifications.patch` (sites' banners from Dew reach macOS).
   Chromium 158 posts a site's banners from the browser process through `NSUserNotificationCenter`, and usernoted

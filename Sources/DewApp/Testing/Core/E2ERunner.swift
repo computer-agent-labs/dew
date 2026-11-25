@@ -192,6 +192,8 @@ final class E2ERunner {
                            assertions: [], steps: [], metrics: [], artifacts: [], log: [], tags: test.tags)
     }
     let ctx = E2EContext(runner: self, suiteContext: suiteCtx, test: test.name)
+    // Foreground runs: every test starts with the real pointer at the same neutral spot (`parkRealPointer`).
+    if let was = await E2EInput.parkRealPointer() { ctx.log("real pointer parked at the menu bar's middle; it was at \(was)") }
     E2EScreenshotsAppearActive.refresh()
     let ghostBefore = environment.ghostKeyEvents.count
     let lostBefore = lostClicks

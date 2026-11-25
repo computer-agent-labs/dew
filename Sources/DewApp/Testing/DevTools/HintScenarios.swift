@@ -19,8 +19,9 @@ enum HintScenarios {
   private static weak var home: Workspace?
 
   static func perform(_ name: String, app: AppState, window: NSWindow) async {
-    // A debug build's automated run only: a published build launched with `--ui-scenario=hintcard` shows nothing.
-    guard HintChecks.enabled else { return }
+    // A debug build's automated run only (`HintChecks.scenarios`): a published build launched with
+    // `--ui-scenario=hintcard` shows nothing.
+    guard HintChecks.scenarios else { return }
     let dark = name.hasSuffix("dark")
     let scene = dark ? String(name.dropLast(4)) : name
     // The Mac's own appearance too, so a light scene stays light on a Mac set to dark.
@@ -258,7 +259,7 @@ enum HintScenarios {
   }
 
   static func reset(_ name: String, app: AppState, window: NSWindow?) async {
-    guard HintChecks.enabled else { return }
+    guard HintChecks.scenarios else { return }
     app.hints?.showForScenario(card: nil)
     app.hints?.showForScenario(compact: nil, in: app)
     app.hints?.showForScenario(tour: nil)

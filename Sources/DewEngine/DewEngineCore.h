@@ -202,6 +202,16 @@ NS_SWIFT_UI_ACTOR
 - (void)clearWebsiteDataForProfile:(DewProfileKind)kind
                          profileID:(nullable NSString*)profileID
                         completion:(void (^)(DewWebsiteDataClearResult result))completion;
+/// The engine has pending patch 0024: certificate errors on hosts that only allow secure connections can't be
+/// continued past, and `hstsActiveForHost` answers.
++ (BOOL)strictCertificateErrorsSupported;
+/// Whether `host` only allows secure connections in the profile (HSTS: Chromium's preload list and what sites asked
+/// for there; for a private profile or one not loaded, the preload list only). NO when the engine can't say (an
+/// engine without 0024).
+- (void)hstsActiveForHost:(NSString*)host
+                  profile:(DewProfileKind)kind
+                profileID:(nullable NSString*)profileID
+               completion:(void (^)(BOOL active))completion;
 - (void)clearCookiesForProfile:(DewProfileKind)kind
                      profileID:(nullable NSString*)profileID
                     completion:(void (^)(BOOL cleared))completion;

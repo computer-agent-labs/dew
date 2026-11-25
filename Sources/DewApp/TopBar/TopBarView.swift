@@ -131,6 +131,16 @@ struct TopBarView: View {
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+    // The window's top margin, above the cards, drags and zooms the window wherever the segments don't: a hidden top bar
+    // (auto-hide, focus mode), a Peek, above a floating sidebar's panel. The window server moves the window from none of
+    // the title-bar strip (`RootHostingView.opaqueRectForWindowMoveWhenInTitlebar`). Behind the segments, never over a card.
+    .frame(maxHeight: .infinity, alignment: .top)
+    .background(alignment: .top) {
+      if geometry.margin > 0 {
+        TopBarWindowChrome(onHover: { _ in }, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar, identifier: "topbar.dragStrip.margin")
+          .frame(height: geometry.margin)
+      }
+    }
     // How the left segment comes and goes, decided when it does: a transition is kept from when the view came, and
     // set on the segment itself it wouldn't reach it. One key each way: the arrival's modifier never sees the leaving
     // way change (an environment change in an unanimated update finished the arrival).
@@ -395,7 +405,8 @@ struct TopBarRowLayout: Layout {
       return
     }
     let row = subviews[0], buttons = subviews[1]
-    // Measured once: offered less than all of them folded, the buttons' `ViewThatFits` still takes that much, their least.
+    // Measured once: offered less than all of them folded, the buttons still take that much, their least
+    // (`FirstFittingWidth`).
     let room = max(0, bounds.width - row[MainRowMinimum.self])
     let width = min(bounds.width, buttons.sizeThatFits(ProposedViewSize(width: room, height: bounds.height)).width)
     buttons.place(at: CGPoint(x: bounds.maxX - width, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
@@ -406,6 +417,28 @@ struct TopBarRowLayout: Layout {
 /// The page's row's least width beside the right-hand buttons (`TopBarRowLayout`): 0 without them (split screen).
 struct MainRowMinimum: LayoutValueKey {
   static let defaultValue: CGFloat = 0
+}
+
+/// One view sized to the first of `widths` that fits the width it's offered (the last when none does, the first when it's
+/// asked for its own), as `ViewThatFits` sizes itself from its variants' ideal widths; as tall as a bar's button.
+/// `TopBarRightButtons` shows the variant of that width in it.
+struct FirstFittingWidth: Layout {
+  let widths: [CGFloat]
+
+  /// The first of `widths` no wider than `room` (a hair over still fits: the room handed back is that width), else the
+  /// last; the first when no width is offered.
+  static func pick(_ widths: [CGFloat], room: CGFloat?) -> Int {
+    guard let room else { return 0 }
+    return widths.firstIndex { $0 <= room + 0.01 } ?? max(0, widths.count - 1)
+  }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    CGSize(width: widths.isEmpty ? 0 : widths[Self.pick(widths, room: proposal.width)], height: Metrics.topBarButtonHeight)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    for view in subviews { view.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
+  }
 }
 
 /// Back/forward + title pill (`TopBar.swift`), for the main page. The right cluster follows it in `TopBarView`.
@@ -443,13 +476,32 @@ struct TopBarMainSegment: View {
 struct TopBarRightButtons: View {
   @Environment(\.toolbarInk) private var ink
   @Environment(AppState.self) private var app
-  @State private var showingOverflow = false
+
+  /// Between the cluster's groups, and before its "…".
+  static let groupSpacing: CGFloat = 8
+  /// The line between downloads and what follows it in its group.
+  static let dividerWidth: CGFloat = 1
 
   var body: some View {
     let editing = app.buttonEditing.isEditing
     let items = BarButtons.shown(.topBar, app: app)
-    ViewThatFits(in: .horizontal) {
-      ForEach(ButtonFold.variants(items)) { fold in cluster(fold) }
+    // The first that fits, the most buttons first (`ButtonFold`): picked from the room the cluster is given, as
+    // `ViewThatFits` picks (the first whose width fits, else the last), but here, as the title pill picks its own.
+    // `ViewThatFits` kept every variant it didn't show alive and unplaced (at ±2^44 pt), and one it switched to in an
+    // animated update (the layout changing as the window widened) slid in from there for seconds: the buttons stayed
+    // off the window, "…" and all, until something drew them again (the pixel census, 24 Nov: after a narrow window
+    // went back to 1200 pt, until light or dark changed). Picked here, the variant is a new view (its `id`), at its
+    // place at once, and the one it replaces goes at once (`.identity`); one that stays (a download starting) glides.
+    let variants = ButtonFold.variants(items)
+    let widths = variants.map(Self.width)
+    FirstFittingWidth(widths: widths) {
+      GeometryReader { proxy in
+        let fold = variants[FirstFittingWidth.pick(widths, room: proxy.size.width)]
+        cluster(fold)
+          .id(fold.id)
+          .transition(.identity)
+          .frame(width: proxy.size.width, height: proxy.size.height)
+      }
     }
     // Empty while customizing, still somewhere to drop (a button wide); the outline inside the buttons' own frame.
     .frame(minWidth: editing && items.isEmpty ? 44 : nil, minHeight: editing && items.isEmpty ? Metrics.topBarButtonHeight : nil)
@@ -464,34 +516,38 @@ struct TopBarRightButtons: View {
     .contextMenu { Button("Customize Buttons…") { app.customizeButtons() } }
   }
 
+  /// `cluster(fold)`'s width as its layout gives it: a button (`TopBarButtonStyle`, the "…" too) or a space each, the
+  /// line after downloads, and the spacing between the groups and before the "…".
+  static func width(_ fold: ButtonFold) -> CGFloat {
+    let groups = BarButtons.groups(fold.shown)
+    var width: CGFloat = 0
+    for group in groups {
+      for (index, item) in group.enumerated() {
+        width += item.isSpace ? ButtonSpaceSlot.barWidth : Metrics.topBarButtonMaxWidth
+        if item == .builtIn(.downloads), index < group.count - 1 { width += dividerWidth }
+      }
+    }
+    let dots = fold.folded.isEmpty ? 0 : 1
+    if dots == 1 { width += Metrics.topBarButtonMaxWidth }
+    return width + CGFloat(max(0, groups.count + dots - 1)) * groupSpacing
+  }
+
   /// The cluster with `fold`'s buttons out and the rest in its "…".
   private func cluster(_ fold: ButtonFold) -> some View {
-    HStack {
+    HStack(spacing: Self.groupSpacing) {
       ForEach(Array(BarButtons.groups(fold.shown).enumerated()), id: \.offset) { _, group in
         HStack(spacing: 0) {
           ForEach(Array(group.enumerated()), id: \.element) { index, item in
             home(item)
               .editableButton(item, in: .topBar, app: app, id: "topBar.\(item.id)")
-            if item == .builtIn(.downloads), index < group.count - 1 { Divider().padding(.vertical, 5).opacity(0.5) }
+            if item == .builtIn(.downloads), index < group.count - 1 {
+              Divider().frame(width: Self.dividerWidth).padding(.vertical, 5).opacity(0.5)
+            }
           }
         }
         .fixedSize(horizontal: false, vertical: true)
       }
-      if !fold.folded.isEmpty {
-        // The ones the row has no room for: a list of them, like Chrome's.
-        Button { showingOverflow.toggle() } label: { Image(systemName: "ellipsis") }
-          .buttonStyle(TopBarButtonStyle())
-          .dewToolTip([DewToolTip("More buttons")])
-          .accessibilityLabel("More buttons")
-          .accessibilityIdentifier("topbar.overflow.topBar")
-          .e2eFrame("topbar.overflow.topBar")
-          // Folded into the "…", a built-in's guide anchor is on the "…".
-          .uiAnchors(ButtonLayout.anchorIDs(fold.folded))
-          .dewPopover(isPresented: $showingOverflow, arrowEdge: .bottom) {
-            ButtonOverflowList(app: app, items: fold.folded, place: .topBar) { showingOverflow = false }
-              .inWindowAppearance()
-          }
-      }
+      if !fold.folded.isEmpty { TopBarOverflowButton(folded: fold.folded) }
     }
   }
 
@@ -547,6 +603,30 @@ struct TopBarRightButtons: View {
     default:
       TopBarItemButton(item: item)
     }
+  }
+}
+
+/// The right-hand buttons' "…" (`TopBarRightButtons`): the ones the row has no room for, as a list, like Chrome's. Whether
+/// its list is open is its own: the "…" goes with its fold (a new one comes with the next), and a popover closed with its
+/// anchor doesn't say so (`DewPopover`), so the next "…" would open its list unasked.
+private struct TopBarOverflowButton: View {
+  let folded: [ButtonLayout.Item]
+  @Environment(AppState.self) private var app
+  @State private var showingOverflow = false
+
+  var body: some View {
+    Button { showingOverflow.toggle() } label: { Image(systemName: "ellipsis") }
+      .buttonStyle(TopBarButtonStyle())
+      .dewToolTip([DewToolTip("More buttons")])
+      .accessibilityLabel("More buttons")
+      .accessibilityIdentifier("topbar.overflow.topBar")
+      .e2eFrame("topbar.overflow.topBar")
+      // Folded into the "…", a built-in's guide anchor is on the "…".
+      .uiAnchors(ButtonLayout.anchorIDs(folded))
+      .dewPopover(isPresented: $showingOverflow, arrowEdge: .bottom) {
+        ButtonOverflowList(app: app, items: folded, place: .topBar) { showingOverflow = false }
+          .inWindowAppearance()
+      }
   }
 }
 

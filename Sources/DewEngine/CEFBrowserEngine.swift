@@ -67,6 +67,13 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     }
   }
 
+  func requiresSecureConnections(host: String, profile: ProfileKind) async -> Bool {
+    let (kind, id) = Self.coreProfile(profile)
+    return await withCheckedContinuation { c in
+      core.hstsActive(forHost: host, profile: kind, profileID: id) { c.resume(returning: $0) }
+    }
+  }
+
   func clearCookies(profile: ProfileKind) async -> Bool {
     let (kind, id) = Self.coreProfile(profile)
     return await withCheckedContinuation { c in
@@ -326,13 +333,16 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   }
 
   func engine(_ engine: DewEngineCore, didStart download: DewDownload) {
-    let item = CEFDownloadItem(core: download)
+    // One item per download, whichever call comes first: its Finder bar has one owner.
+    let item = downloads[download.identifier] ?? CEFDownloadItem(core: download)
     downloads[download.identifier] = item
+    item.refreshFinder()
     delegate?.engine(self, didStartDownload: item)
   }
 
   func engine(_ engine: DewEngineCore, downloadDidUpdate download: DewDownload) {
     let item = downloads[download.identifier] ?? CEFDownloadItem(core: download)
+    item.refreshFinder()
     delegate?.engine(self, downloadDidUpdate: item)
     switch download.state {
     case .completed, .cancelled, .failed: downloads[download.identifier] = nil

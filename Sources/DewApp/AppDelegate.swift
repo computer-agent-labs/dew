@@ -448,8 +448,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     commands.resolver.isExtensionPopup = { [weak app] responder in app?.extensions?.popupBrowser(containing: responder) != nil }
     commands.resolver.isPopupModal = { [weak self] responder in self?.app(containing: responder)?.popupModalBrowser(containing: responder) != nil }
     commands.resolver.htmlFullscreenTabID = { [weak self] window in
-      guard window is HTMLFullscreenWindow else { return nil }
+      // WebKit's own fullscreen window (`BrowserHandle.ownFullscreenWindow`) is a page's video window too.
+      guard window is HTMLFullscreenWindow else { return self?.services?.runtime.tab(inOwnFullscreenWindow: window)?.id }
       return self?.services?.windows.open.lazy.compactMap { $0.htmlFullscreenTab(in: window) }.first?.id
+    }
+    // ⌘W in the engine's own fullscreen window takes the page out of fullscreen, as in the shell's window
+    // (`HTMLFullscreenWindowController.windowShouldClose`); it has no close of its own.
+    commands.monitor.closeKeyWindow = { [weak self] window in
+      guard let runtime = self?.services?.runtime, let tab = runtime.tab(inOwnFullscreenWindow: window) else { return window.performClose(nil) }
+      runtime.browser(for: tab)?.exitFullscreen()
     }
     app.keyEventHandler = { [weak commands] event, isPreDispatch in
       commands?.handleEngineKeyEvent(event, isPreDispatch: isPreDispatch) ?? false

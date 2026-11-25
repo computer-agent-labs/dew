@@ -169,6 +169,10 @@ public final class TabLiveState {
   public var miniWindowOnScreen = false
   /// The page is shown in its own HTML fullscreen window (a video's full screen button), not in its pane.
   public var inFullscreenWindow = false
+  /// That window is the engine's own (WebKit's: `BrowserState.isInOwnFullscreenWindow`), not the shell's: the page's
+  /// view stays in its pane, holding the engine's placeholder, under the "Playing in full screen" card. Set with
+  /// `inFullscreenWindow` by the runtime.
+  public var inEngineFullscreenWindow = false
   /// That window was let go and the page was asked to leave fullscreen, which it hasn't confirmed yet: it gets no new
   /// window meanwhile (cleared when the engine reports the page out of fullscreen).
   public var fullscreenExitPending = false

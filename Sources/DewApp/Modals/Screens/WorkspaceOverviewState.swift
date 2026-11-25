@@ -48,8 +48,8 @@ final class WorkspaceOverviewState {
   var pointedCard: UUID? { dragging == nil ? hoveredCard : nil }
   /// Where the pointer was when the cards last changed under it (the sheet opening, a key, typing): a hover only counts
   /// once it has moved from there, so cards sliding under a resting pointer don't take ↩ from the keys or the search
-  /// (as `AppletPickerModalView` does).
-  @ObservationIgnored private var restingPointer: CGPoint?
+  /// (`RestingPointer`, as the command bar's and the list modals' rows).
+  @ObservationIgnored private var restingPointer = RestingPointer()
 
   struct Dragging: Equatable {
     let tabID: UUID
@@ -322,7 +322,7 @@ final class WorkspaceOverviewState {
   init(app: AppState, modals: ModalCenter, fan: [UUID: WorkspaceOverview.FanSlide] = [:]) {
     self.app = app
     self.modals = modals
-    restingPointer = NSEvent.mouseLocation
+    restingPointer.rest()
     openedOn = app.currentWorkspace?.id
     prepareFan(fan)
     // This window's card draws its pages in the sheet's first frame.
@@ -367,8 +367,8 @@ final class WorkspaceOverviewState {
     guard offset != stripOffset, drawing else { return }
     // Cards sliding under a resting pointer don't rise as they pass (each rise re-drew a card mid-scroll): a hover
     // counts again once the pointer moves.
-    if restingPointer == nil {
-      restingPointer = NSEvent.mouseLocation
+    if restingPointer.restingAt == nil {
+      restingPointer.rest()
       hoveredCard = nil
     }
     towardEnd = offset > stripOffset
@@ -730,18 +730,9 @@ final class WorkspaceOverviewState {
     }
   }
 
-  /// Whether the pointer has moved since the cards last changed under it (`restingPointer`); once it has, every hover
-  /// counts until the next change.
-  private func pointerMoved() -> Bool {
-    let pointer = NSEvent.mouseLocation
-    if let resting = restingPointer, abs(pointer.x - resting.x) < 1, abs(pointer.y - resting.y) < 1 { return false }
-    restingPointer = nil
-    return true
-  }
-
   /// The pointer moved on a card, or left it: leaving keeps the card pointed at (`hoveredCard`).
   func hover(_ id: UUID, _ isOn: Bool) {
-    guard isOn, pointerMoved() else { return }
+    guard isOn, restingPointer.pointerMoved() else { return }
     if hoveredCard != id {
       hoveredCard = id
       hoverChanges += 1
@@ -760,7 +751,7 @@ final class WorkspaceOverviewState {
       pointerInRows = id
     } else if pointerInRows == id {
       pointerInRows = nil
-      if pointerMoved() { checkPointerOnPageRows() }
+      if restingPointer.pointerMoved() { checkPointerOnPageRows() }
     }
   }
 
@@ -788,7 +779,7 @@ final class WorkspaceOverviewState {
     // only while it is a match on a card the search shows, and `highlightIndex` keeps its value (only its changes
     // count, `fieldHighlight`).
     guard highlightedPage != page || highlight != workspace, dragging == nil, !WorkspaceOverview.Query(query).isEmpty,
-          pointerMoved() else { return }
+          restingPointer.pointerMoved() else { return }
     highlightByPointer = true
     highlight = workspace
     highlightedPage = page
@@ -805,7 +796,7 @@ final class WorkspaceOverviewState {
     // A key moves the raised card off the one the pointer was on (which may not get its hover's end: the arrows hide
     // the pointer and scroll the strip under it).
     hoveredCard = nil
-    restingPointer = NSEvent.mouseLocation
+    restingPointer.rest()
     highlightIndex = index
     // Before the highlight changes: the strip reads it as it sees the change.
     if card != highlight { highlightMovedBySearch = bySearch }

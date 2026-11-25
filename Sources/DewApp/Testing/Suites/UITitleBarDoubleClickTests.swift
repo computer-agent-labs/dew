@@ -269,6 +269,159 @@ extension UISuites {
         _ = await ctx.poll(timeout: 3) { list.phase == .hidden }
       }).run()
     }
+
+    // The title-bar strip (the window's top 32 pt) was the window server's to drag, over every top-bar button: a click
+    // with a normal click's small wobble ran the button and moved the window a few points with the pointer
+    // (`RootHostingView.opaqueRectForWindowMoveWhenInTitlebar`). Real input: posted events never reach the window server.
+    s.test("title bar drag: a click with a small wobble on a top-bar button (back, Lazy Search, the sidebar's) runs it and leaves the window where it is; the empty strip still drags and zooms it",
+           requires: [.shellDriver, .commandDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: real clicks needed") }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let ids = try await ctx.workspace(d, "Title bar drag", tree: [("t", [])], urls: [try ctx.fixture("/theme/red.html")])
+      try await ctx.clickRow(d, w, ids["t"])
+      let browser = try await ctx.readyBrowser(d, w, ids["t"])
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: ids["t"]), "tab id")), "tab")
+      try await ctx.loadFixture(browser, "/theme/blue.html")   // a real navigation: back's own click goes back
+      try await ctx.waitUntil("back shows", timeout: 5) { tab.liveState.canGoBack && E2EViewFrames.frame("topbar.back", in: w) != nil }
+      let start = w.frame, sidebar = app.layout.showLeftPanel
+      ctx.onCleanup {
+        w.setFrame(start, display: true)
+        if app.layout.showLeftPanel != sidebar { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
+      }
+      try await ctx.env.ensureForeground(w)
+      await ctx.sleep(0.5)   // back has scaled in
+      let strip = w.contentLayoutRect.maxY   // the title-bar strip is above it
+      ctx.log("macOS \(ProcessInfo.processInfo.operatingSystemVersionString), title-bar strip \(w.frame.height - strip) pt")
+      @MainActor func moved() -> String { "window \(start) → \(w.frame)" }
+
+      /// Presses `id`'s button where it's in the title-bar strip, with a 3 pt wobble before letting go: `acted` comes true
+      /// and the window stays.
+      @MainActor func press(_ id: String, _ what: String, acted: @MainActor () -> Bool) async throws {
+        let control = try await ctx.visibleControl(id, in: w, what)
+        try ctx.require(control.maxY > strip + 4, "\(what) reaches into the title-bar strip", "\(control), strip from \(strip)")
+        let at = NSPoint(x: control.midX, y: (max(control.minY, strip) + control.maxY) / 2)
+        let hit = w.contentView?.superview?.hitTest(at).map { "\(type(of: $0))".prefix(40) } ?? "-"
+        await RealPointer.press(at: at, in: w, wobble: 3)
+        let ran = await ctx.poll(timeout: 3) { acted() }
+        ctx.log("\(what) at \(control), pressed at \(at) (\(hit)): ran \(ran), \(moved())")
+        ctx.expect(ran, "\(what): the click runs it")
+        await ctx.sleep(0.3)
+        ctx.expect(w.frame == start, "\(what): the window stays", moved())
+        w.setFrame(start, display: true)
+      }
+
+      try await press("topbar.lazySearch", "Lazy Search") { commands.e2eIsCommandBarOpen }
+      await E2EInput.press(.escape, in: w)
+      try await ctx.waitUntil("Lazy Search closed", timeout: 3) { !commands.e2eIsCommandBarOpen }
+      try await press("topbar.sidebarToggle", "the sidebar button") { app.layout.showLeftPanel != sidebar }
+      app.layout.toggleLeftPanel(focusMode: app.focus.focusMode)
+      try await ctx.waitUntil("the sidebar is back", timeout: 3) { app.layout.showLeftPanel == sidebar }
+      await ctx.sleep(0.6)
+      // Back takes no first click (a click on it in an inactive window only brings the window forward): last, in front.
+      try await ctx.env.ensureForeground(w)
+      try await press("topbar.back", "back") { tab.liveState.canGoForward }
+
+      /// A spot of the top bar's empty strip, in the title-bar strip.
+      @MainActor func emptyStrip() throws -> NSPoint {
+        let frame = try ctx.unwrap(w.contentView?.superview, "the window's frame")
+        let y = (w.contentLayoutRect.maxY + w.frame.height) / 2
+        let spot = stride(from: w.frame.width / 2, to: w.frame.width - 20, by: 4).map { NSPoint(x: $0, y: y) }
+          .first { frame.hitTest($0) is TopBarChromeNSView }
+        return try ctx.unwrap(spot, "an empty stretch of the top bar in the title-bar strip")
+      }
+      /// The window moved as the pointer did: 40 pt right and 40 pt down, within 2 pt (no second drag on top of the first).
+      @MainActor func followed() -> Bool { abs(w.frame.minX - start.minX - 40) <= 2 && abs(w.frame.minY - start.minY + 40) <= 2 }
+      /// Drags 40 pt from `point`. Once more only if the press never reached the app (no mouse-down in it): in the macOS 26
+      /// VM the first posted press after back's click can reach neither the app nor the window server, main too. A press the
+      /// app got, with the window not following, fails at once.
+      @MainActor func drag(from point: NSPoint) async {
+        for attempt in 1...2 {
+          var downs = 0
+          let monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            downs += 1
+            return event
+          }
+          await RealPointer.press(at: point, in: w, wobble: 40)
+          await ctx.sleep(0.3)
+          if let monitor { NSEvent.removeMonitor(monitor) }
+          let under = NSWindow.windowNumber(at: w.convertPoint(toScreen: point), belowWindowWithWindowNumber: 0)
+          ctx.log("drag \(attempt) from \(point): \(downs) mouse-down(s) in the app, window there \(under) (this one \(w.windowNumber)), "
+                  + "moved by (\(w.frame.minX - start.minX), \(w.frame.minY - start.minY))")
+          if followed() || downs > 0 || attempt == 2 { return }
+          w.setFrame(start, display: true)
+          await ctx.sleep(3)
+        }
+      }
+      // A drag there moves the window with the pointer.
+      await drag(from: try emptyStrip())
+      ctx.expect(followed(), "a drag on the empty strip moves the window with the pointer, 40 pt each way", moved())
+
+      // A double-click there zooms it (from a frame smaller than the screen's).
+      let small = start.insetBy(dx: start.width / 6, dy: start.height / 6)
+      w.setFrame(small, display: true)
+      await ctx.sleep(0.6)
+      await RealPointer.doubleClick(at: try emptyStrip(), in: w)
+      ctx.expect(await ctx.poll(timeout: 3) { w.isZoomed && w.frame.width > small.width }, "a double-click on the empty strip zooms the window",
+                 "window \(small) → \(w.frame)")
+
+      // The top bar hidden (auto-hide, not revealed): the window's top margin, above the card, still drags it.
+      w.setFrame(start, display: true)
+      let autoHide = app.layout.autoHideTopBar
+      ctx.onCleanup { app.layout.autoHideTopBar = autoHide }
+      app.layout.autoHideTopBar = true
+      app.layout.showTopBar = false
+      try await ctx.waitUntil("the top bar hides", timeout: 3) { E2EViewFrames.frame("topbar.buttons", in: w) == nil }
+      await ctx.sleep(0.8)
+      // 6 pt down: the top 4 pt are the window frame's own edge, which drags the window whatever is under it.
+      let margin = NSPoint(x: w.frame.width * 0.6, y: w.frame.height - ShellGeometry.margin * 0.75)
+      ctx.log("the hidden bar's margin at \(margin): \(w.contentView?.superview?.hitTest(margin).map { "\(type(of: $0))".prefix(40) } ?? "-")")
+      await drag(from: margin)
+      ctx.expect(followed(), "the top bar hidden: a drag on the window's top margin moves it with the pointer, 40 pt each way", moved())
+    }
+  }
+}
+
+/// The real pointer (HID-level events, which the window server sees, and moves windows for).
+@MainActor
+private enum RealPointer {
+  static let source = CGEventSource(stateID: .hidSystemState)
+
+  private static func post(_ type: CGEventType, _ p: NSPoint, clicks: Int64 = 1) {
+    let y = (NSScreen.screens.first?.frame.maxY ?? 0) - p.y
+    let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: CGPoint(x: p.x, y: y), mouseButton: .left)
+    event?.setIntegerValueField(.mouseEventClickState, value: clicks)
+    event?.post(tap: .cghidEventTap)
+  }
+
+  /// Presses at `point` (window coordinates), moves `wobble` points right and down in four steps, and lets go there.
+  static func press(at point: NSPoint, in window: NSWindow, wobble: CGFloat) async {
+    let p = window.convertPoint(toScreen: point)
+    post(.mouseMoved, p)
+    try? await Task.sleep(for: .milliseconds(150))
+    post(.leftMouseDown, p)
+    try? await Task.sleep(for: .milliseconds(60))
+    for step in 1...4 {
+      let d = wobble * CGFloat(step) / 4
+      post(.leftMouseDragged, NSPoint(x: p.x + d, y: p.y - d))
+      try? await Task.sleep(for: .milliseconds(20))
+    }
+    post(.leftMouseUp, NSPoint(x: p.x + wobble, y: p.y - wobble))
+    try? await Task.sleep(for: .milliseconds(150))
+  }
+
+  /// Two clicks at `point` (window coordinates), within the double-click time.
+  static func doubleClick(at point: NSPoint, in window: NSWindow) async {
+    let p = window.convertPoint(toScreen: point)
+    post(.mouseMoved, p)
+    try? await Task.sleep(for: .milliseconds(150))
+    for clicks in [Int64(1), 2] {
+      post(.leftMouseDown, p, clicks: clicks)
+      try? await Task.sleep(for: .milliseconds(40))
+      post(.leftMouseUp, p, clicks: clicks)
+      try? await Task.sleep(for: .milliseconds(80))
+    }
   }
 }
 

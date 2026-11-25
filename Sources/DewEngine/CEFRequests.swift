@@ -114,11 +114,21 @@ final class CEFHTTPAuthRequest: HTTPAuthRequest {
 @MainActor
 final class CEFCertificateErrorRequest: CertificateErrorRequest {
   let core: DewPromptRequest
-  init(core: DewPromptRequest) { self.core = core }
+  let returnsToPage: Bool
+  /// Go back, on a page that was there: the handle leaves the error page the deny commits (`CEFBrowserHandle`).
+  private let wentBack: @MainActor () -> Void
+  init(core: DewPromptRequest, returnsToPage: Bool, wentBack: @escaping @MainActor () -> Void) {
+    self.core = core; self.returnsToPage = returnsToPage; self.wentBack = wentBack
+  }
   var url: URL? { core.url }
   var errorCode: Int { core.errorCode }
   var errorDescription: String { core.errorDescription }
-  func respond(proceed: Bool) { core.respondProceed(proceed) }
+  var canProceed: Bool { !core.strict }
+  func respond(proceed: Bool) {
+    let proceeds = proceed && canProceed
+    if !proceeds, returnsToPage { wentBack() }
+    core.respondProceed(proceeds)
+  }
 }
 
 @MainActor
@@ -319,6 +329,21 @@ final class CEFMediaCaptureRequest: MediaCaptureRequest {
 final class CEFDownloadItem: DownloadItem {
   let core: DewDownload
   init(core: DewDownload) { self.core = core }
+
+  /// Finder's progress bar on the file, as Chrome's download status updater would show it: Chrome's own shows none in
+  /// Dew, since it shows one only while it writes "name.crdownload" and CEF writes Dew's downloads under their final
+  /// name. Shown while in progress (paused too) and not flagged; taken down at the end or a flag. A path that is a
+  /// ".crdownload" is Chrome's own to show (an engine that writes one), so Dew shows none.
+  private lazy var finder = FinderDownloadProgress { [weak self] in self?.cancel() }
+  func refreshFinder() {
+    switch state {
+    case .inProgress, .paused:
+      guard danger == .none, let file = destination, !file.path.hasSuffix(DownloadNaming.partialSuffix) else { return finder.end() }
+      finder.update(file: file, received: receivedBytes, total: totalBytes)
+    case .completed, .cancelled, .failed:
+      finder.end()
+    }
+  }
   var id: Int { core.identifier }
   var url: URL? { core.url }
   var suggestedFilename: String { core.suggestedFilename }

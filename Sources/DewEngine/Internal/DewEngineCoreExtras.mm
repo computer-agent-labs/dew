@@ -458,6 +458,15 @@ NSString* WebsiteDataParams(NSString* origin) {
   return [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
 }
 
+// Pending patch 0024: Chromium's HSTS answer for a host in a profile.
+using HSTSActiveDone = void (*)(void*, bool);
+using HSTSActiveFn = bool (*)(const char*, const char*, void*, HSTSActiveDone);
+
+void NativeHSTSAnswered(void* callback, bool active) {
+  void (^done)(BOOL) = (__bridge_transfer void (^)(BOOL))callback;
+  dispatch_async(dispatch_get_main_queue(), ^{ done(active); });
+}
+
 NSString* WebOrigin(NSString* address) {
   CefURLParts parts;
   if (!CefParseURL(ToStd(address), parts)) {
@@ -540,6 +549,31 @@ NSString* WebOrigin(NSString* address) {
       NativeWebsiteDataListed(callback, nullptr);
     }
   } unavailable:^{ completion(nil); }];
+}
+
++ (BOOL)strictCertificateErrorsSupported {
+  static const bool supported = dlsym(FrameworkImage(), "dew_certificate_error_is_strict_v1") != nullptr &&
+                                dlsym(FrameworkImage(), "dew_hsts_active_v1") != nullptr;
+  return supported;
+}
+
+- (void)hstsActiveForHost:(NSString*)host
+                  profile:(DewProfileKind)kind
+                profileID:(NSString*)profileID
+               completion:(void (^)(BOOL active))completion {
+  static const auto ask = reinterpret_cast<HSTSActiveFn>(dlsym(FrameworkImage(), "dew_hsts_active_v1"));
+  if (!ask || host.length == 0) {
+    completion(NO);
+    return;
+  }
+  // A private profile has no path: the engine answers from the preload list only (as for a profile not loaded).
+  CefRefPtr<CefRequestContext> context =
+      kind == DewProfileKindIncognito ? nullptr : [self existingRequestContextForKind:kind profileID:profileID];
+  const std::string path = context ? context->GetCachePath().ToString() : std::string();
+  void* callback = (__bridge_retained void*)[completion copy];
+  if (!ask(path.c_str(), host.UTF8String, callback, &NativeHSTSAnswered)) {
+    NativeHSTSAnswered(callback, false);
+  }
 }
 
 // Await the selected profile, holding its context even if the account changes.

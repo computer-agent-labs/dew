@@ -192,8 +192,11 @@ struct LazySearchView: View {
     }
     if highlight.index != 0 { highlight.index = 0 }
     highlight.byMouse = false
-    // As the list's appearing does for a new card: the rows under a resting pointer don't take the highlight at once.
-    highlight.blockHoverBriefly()
+    // Closed: the next opening's rows say where the pointer is. Not as one opens: its rows can report the pointer in the
+    // same update, before this runs.
+    if !isShown { highlight.forgetPointerRow() }
+    // The rows under a resting pointer don't take the highlight: the new model rested it as it built them
+    // (`LazySearchModel.restingPointer`).
   }
 
   // MARK: Header
@@ -473,6 +476,17 @@ struct LazySearchView: View {
             VStack(alignment: .leading, spacing: 0) { sectionViews(sections) }
           }
         }
+        // While a hover is held back (`RestingPointer`), the first move counts in the row the pointer rested on too, which
+        // sends no new hover: one handler on the list, which does nothing otherwise (not one on every row, whose
+        // re-renders as the highlight moved cost frames while the pointer swept the rows).
+        // Pointer action: none — highlights the row the pointer rested on, at its first move
+        .onContinuousHover { phase in
+          guard case .active = phase, model.restingPointer.restingAt != nil, let id = highlight.pointerRowID,
+                let index = model.flatOptions.firstIndex(where: { AnyHashable($0.id) == id }),
+                model.restingPointer.pointerMoved(), model.highlightedIndex != index else { return }
+          highlight.byMouse = true
+          model.highlightedIndex = index
+        }
         .background {
           if tipTargetOptionID != nil {
             GeometryReader { geo in
@@ -491,13 +505,13 @@ struct LazySearchView: View {
       // Then the gone rows leave: in a plain stack the card shrinks smoothly (layout and slide cancel out); a lazy
       // stack doesn't animate layout, so there the swap is instant, and seamless.
       .animationWrapper(reduceMotion || lazy ? nil : .smooth(duration: 0.3), value: model.historyLeavesFinished)
-      .onAppear { highlight.blockHoverBriefly() }
       .onChange(of: model.highlightedIndex) { previous, index in
         guard !highlight.byMouse else { highlight.byMouse = false; return }
         let options = model.flatOptions
         guard !options.isEmpty else { return }
         let target = index > previous ? min(index + 1, options.count - 1) : max(index - 1, 0)
-        highlight.blockHoverBriefly()
+        // The keyboard scrolls the rows under the pointer.
+        model.restingPointer.rest()
         proxy.scrollTo(options[target].id)
       }
     }
@@ -615,9 +629,11 @@ struct LazySearchView: View {
           .modifier(LazySearchRowTap(enabled: option.style != .answer) {
             if !option.disabled && !model.pickOnClick(option) { model.choose(at: index) }
           })
-          // Pointer action: none — highlights the row
+          // Pointer action: none — highlights the row, once the pointer has moved since the rows last changed under it
+          // (`RestingPointer`)
           .onHover { hovering in
-            guard hovering, !highlight.blockHover, model.highlightedIndex != index else { return }
+            highlight.pointer(in: option.id, hovering)
+            guard hovering, model.restingPointer.pointerMoved(), model.highlightedIndex != index else { return }
             highlight.byMouse = true
             model.highlightedIndex = index
           }

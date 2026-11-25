@@ -132,6 +132,26 @@ public final class WebKitRouting {
 
   private func site(of url: URL?) -> String? { SiteMatching.host(of: url).map(SiteMatching.site(of:)) }
 
+  /// The web address the page's exits (the menu, the bar, the error card) load elsewhere: the failed load's when the page
+  /// shows an error (a WebKit page that failed its first load is still at about:blank), else the document's, else the
+  /// tab's. nil when none is http(s).
+  func pageAddress(_ tab: BrowserTab, browser: (any BrowserHandle)?) -> URL? {
+    [browser?.state.lastError?.failedURL, browser?.state.url, tab.url].lazy.compactMap { $0 }.first(where: EngineRouter.isWeb)
+  }
+
+  /// A WebKit page that failed to load offers "Open in Chromium" on Dew's error card (button and right-click), as its
+  /// page menu does when it shows: the card is drawn in place of the page, so that menu can't open over it. Not for no
+  /// internet or a host that doesn't resolve (`notOfferedOn`): Chromium fails the same way, and the choice it saves for
+  /// the site would keep the site out of WebKit (its protected video) after the network is back.
+  public func offersChromium(onErrorOf tab: BrowserTab) -> Bool {
+    guard isOn, let browser = runtime.browser(for: tab), browser.pageEngine == .webkit, let error = browser.state.lastError,
+          !Self.notOfferedOn.contains(error.code) else { return false }
+    return pageAddress(tab, browser: browser) != nil
+  }
+
+  /// The failures whose card doesn't offer Chromium: no internet, a host that doesn't resolve.
+  static let notOfferedOn: Set<Int> = [ErrorPageContent.NetError.internetDisconnected, ErrorPageContent.NetError.nameNotResolved]
+
   // MARK: Deciding
 
   private func decision(url: URL, request: NavigationRequest?, tab: BrowserTab, current: PageEngine, popup: Bool, lockHeld: Bool) -> EngineRouter.Decision {
@@ -160,6 +180,14 @@ public final class WebKitRouting {
     pages[tab.id] = page
     if d.engine == .webkit { log?("webkit routing: new page in WebKit (\(d.reason.rawValue))") }
     return d.engine
+  }
+
+  /// The engine a page opened by its address from `source`, with no tab of its own (a Peek of a link a WebKit page left
+  /// to Dew, `TabRuntime.openLinkInNewPage`), opens `url` in: a new page's decision (`initialEngine`), for `source`'s
+  /// profile, with the lock seeing only `url` (a sign-in or payment page opens in Chromium).
+  func engine(forPageOpening url: URL, from source: BrowserTab) -> PageEngine {
+    guard isOn else { return .chromium }
+    return decision(url: url, request: nil, tab: source, current: .chromium, popup: false, lockHeld: EngineSwitchLock.isLockPage(url)).engine
   }
 
   /// A main-frame navigation of `browser` (the tab's page) is about to start: the engine it should run in when that's
@@ -271,7 +299,7 @@ public final class WebKitRouting {
     for id in runtime.tabIDsWithBrowsers {
       guard let browser = runtime.browser(forTabID: id), let tab = runtime.tab(for: browser) else { continue }
       tab.liveState.protectedVideoBar = nil
-      guard browser.pageEngine == .webkit, let url = browser.state.url ?? tab.url, EngineRouter.isWeb(url) else { continue }
+      guard browser.pageEngine == .webkit, let url = pageAddress(tab, browser: browser) else { continue }
       if let page = kept[tab.id], page.edited || !page.replayable || !page.pendingReplayable || page.lock.isHeld {
         // Its document's safety flags and lock stay until it's replaced or closed (turned on and off again, it's kept again).
         var safe = Page()
@@ -371,7 +399,7 @@ public final class WebKitRouting {
   /// "Open in WebKit" / "Open in Chromium" from the page menu: saved for the site (it wins over the list and a saved
   /// failure) and the page loads again there. A private page's choice stays with its own row (never saved).
   public func open(_ tab: BrowserTab, in engine: PageEngine) {
-    guard isOn, let browser = runtime.browser(for: tab), let url = browser.state.url ?? tab.url, EngineRouter.isWeb(url) else { return }
+    guard isOn, let browser = runtime.browser(for: tab), let url = pageAddress(tab, browser: browser) else { return }
     saveChoice(engine, for: url, tab: tab)
     if let site = site(of: url) { failures.forget(site: site, profile: browser.profile) }
     tryIn(tab, engine)
@@ -380,7 +408,7 @@ public final class WebKitRouting {
   /// The bar's "Try in WebKit" / "Load in Chromium": once, not saved. Load in Chromium works with the switch off too
   /// (the bar `settingChanged` leaves).
   public func tryIn(_ tab: BrowserTab, _ engine: PageEngine) {
-    guard isOn || engine == .chromium, let browser = runtime.browser(for: tab), let url = browser.state.url ?? tab.url else { return }
+    guard isOn || engine == .chromium, let browser = runtime.browser(for: tab), let url = pageAddress(tab, browser: browser) else { return }
     tab.liveState.protectedVideoBar = nil
     if isOn {
       var page = pages[tab.id] ?? Page()
@@ -396,7 +424,7 @@ public final class WebKitRouting {
   /// Open in Safari / Open in <another browser>: the page's address in that app.
   @discardableResult
   public func openOutside(_ tab: BrowserTab, bundleID: String) -> Bool {
-    guard let url = runtime.browser(for: tab)?.state.url ?? tab.url, EngineRouter.isWeb(url) else { return false }
+    guard let url = pageAddress(tab, browser: runtime.browser(for: tab)) else { return false }
     tab.liveState.protectedVideoBar = nil
     return openInApp(url, bundleID)
   }
@@ -552,7 +580,7 @@ extension TabRuntime {
   func webKitRoutingMenuItems(_ tab: BrowserTab, _ context: ContextMenuContext) -> [ContextMenuAction] {
     guard webKitRouting.isOn, context.linkURL == nil, context.imageURL == nil, !context.isEditable,
           context.selectionText?.isEmpty ?? true, let browser = browser(for: tab),
-          let url = browser.state.url ?? tab.url, EngineRouter.isWeb(url) else { return [] }
+          let url = webKitRouting.pageAddress(tab, browser: browser) else { return [] }
     var items = [browser.pageEngine == .chromium ? ContextMenuAction(id: WebKitRoutingMenu.openWebKit.rawValue, title: "Open in WebKit")
                                                  : ContextMenuAction(id: WebKitRoutingMenu.openChromium.rawValue, title: "Open in Chromium")]
     // Another browser only where protected video is the point: a page the DRM list matches.

@@ -49,14 +49,7 @@ extension UISuites {
 
     @MainActor func wait(_ ctx: E2EContext, _ hints: HintSystem, _ what: String, timeout: TimeInterval = 5,
                          _ condition: @MainActor () -> Bool) async throws {
-      do {
-        try await ctx.waitUntil(what, timeout: timeout) { condition() }
-      } catch {
-        var state = hints.state()
-        state["ledger"] = nil
-        ctx.log("Tips when \"\(what)\" gave up: \(DewCommands.json(state).replacingOccurrences(of: "\n", with: " "))")
-        throw error
-      }
+      try await TipsE2E.wait(ctx, hints, what, timeout: timeout, condition)
     }
 
     /// The tour's first card, the sidebar's parts: "Next" through each, to Lazy Search's card.
@@ -68,6 +61,92 @@ extension UISuites {
         try await wait(ctx, hints, "Next went on") { hints.tourCard?.step != .sidebar || hints.tourCard?.title != title }
       }
       try await wait(ctx, hints, "the Lazy Search card is up") { hints.tourCard?.step == .lazySearch && hints.tourCard?.hidden == false }
+    }
+
+    /// A step just done: its card stays, says what happened in place of what to do, and waits for Next (no timer).
+    /// `holds`: it is still up after 2.5 s. Then Next.
+    @MainActor func pastResult(_ ctx: E2EContext, _ hints: HintSystem, _ w: NSWindow, _ step: TourStep, said: String? = nil,
+                               holds: Bool = false) async throws {
+      try await wait(ctx, hints, "\(step.rawValue) done: its card says so, with Next") {
+        hints.tourCard?.step == step && hints.tourCard?.result != nil && hints.tourCard?.hidden == false && onCard(w, "tour.card.next") != nil
+      }
+      if let said { ctx.expectEqual(hints.tourCard?.result, said, "what the \(step.rawValue) card says") }
+      // (The step's words fade out over 0.25 s as the result's come in.)
+      await ctx.sleep(0.4)
+      ctx.expect(onCard(w, "tour.card.showMe") == nil && onCard(w, "tour.card.result") != nil, "its result in place of its instructions, no Show me")
+      if holds {
+        await ctx.sleep(2.5)
+        ctx.expect(hints.tourCard?.step == step && hints.tourCard?.result != nil && onCard(w, "tour.card.next") != nil,
+                   "it stays until Next: no timer moves it on")
+      }
+      try await clickOnCard(ctx, hints, w, "tour.card.next")
+      try await wait(ctx, hints, "Next went on from \(step.rawValue)") { hints.tourStep != step || !hints.isTourRunning }
+    }
+
+    /// After Show me on `step`'s card: its result card's Next, or the hop's Hop back (which comes back and goes straight
+    /// on), or nothing (the sidebar's Next, Turn on AI).
+    @MainActor func onFromShowMe(_ ctx: E2EContext, _ hints: HintSystem, _ w: NSWindow, _ step: TourStep) async throws {
+      try await wait(ctx, hints, "Show me did the \(step.rawValue) step") {
+        hints.tourCard.map { $0.step != step || $0.result != nil || $0.demo } == true || !hints.isTourRunning
+      }
+      if hints.tourCard?.step == step, hints.tourCard?.demo == true {
+        try await wait(ctx, hints, "the hop's away card has Hop back, and nothing moves it on by itself") {
+          onCard(w, "tour.card.hopBack") != nil && onCard(w, "tour.card.showMe") == nil
+        }
+        await ctx.sleep(2.6)
+        ctx.expect(hints.tourCard?.demo == true && hints.tourStep == step, "still away after 2.6 s (it came back by itself after 2.2 s)")
+        try await clickOnCard(ctx, hints, w, "tour.card.hopBack")
+        try await wait(ctx, hints, "Hop back came back and went straight on") { hints.tourStep != step || !hints.isTourRunning }
+        ctx.expect(hints.tourCard?.result == nil, "with no result card for the hop: Hop back was the go-ahead")
+      } else if hints.tourCard?.step == step, hints.tourCard?.result != nil {
+        try await pastResult(ctx, hints, w, step)
+      }
+    }
+
+    /// Next on the result card that's up: the card holds still while the window changes for the next step, then goes
+    /// there as one card (its panel never leaves the screen), and only then is it a card with buttons again.
+    @MainActor func nextGlides(_ ctx: E2EContext, _ app: AppState, _ hints: HintSystem, _ w: NSWindow) async throws {
+      let from = try ctx.unwrap(hints.tourStep, "a step")
+      let presenter = try ctx.unwrap(HintPresenter.lastShown, "the card's presenter")
+      let start = try ctx.unwrap(cardPanel(w)?.frame, "the result card's panel")
+      try await clickOnCard(ctx, hints, w, "tour.card.next")
+      var held = false, glided = false, gone = false, movedWhileHeld = false
+      // Animations off: the card fades out, and back in already at the next step's place: every frame seen while it
+      // fades back in is the frame it ends at (it came back at its old place, then jumped).
+      var faded = false, out = false
+      var fadingIn: [NSRect] = []
+      let began = Date()
+      while Date().timeIntervalSince(began) < 3 {
+        let panel = cardPanel(w)
+        if panel == nil { gone = true }
+        if let panel {
+          if panel.alphaValue < 0.99 { faded = true }
+          if panel.alphaValue < 0.05 { out = true }
+          if out, panel.alphaValue >= 0.05, panel.alphaValue < 0.99 { fadingIn.append(panel.frame) }
+        }
+        if presenter.holding {
+          held = true
+          if let f = panel?.frame, f != start { movedWhileHeld = true }
+        }
+        if presenter.gliding { glided = true }
+        if hints.tourStep != from, !presenter.holding, !presenter.gliding, held, onCard(w, "tour.card.skip") != nil { break }
+        await ctx.sleep(0.016)
+      }
+      let moves = app.preferences.enableAnimations && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      ctx.expect(!gone, "the card never left the screen between the two steps")
+      ctx.expect(held, "it held for the window to change first")
+      ctx.expect(!movedWhileHeld, "and held still meanwhile")
+      if moves {
+        ctx.expect(glided, "then glided to the next step's place")
+      } else {
+        ctx.expect(faded && out, "with animations off it faded out instead of gliding")
+        let end = cardPanel(w)?.frame
+        let elsewhere = fadingIn.filter { $0 != end }
+        ctx.expect(!fadingIn.isEmpty, "it was seen fading back in")
+        ctx.expect(elsewhere.isEmpty, "it faded back in already at the next step's place, with no jump after",
+                   "\(elsewhere.count) of \(fadingIn.count) looks elsewhere (first \(elsewhere.first.map { "\($0)" } ?? "-")), ends at \(end.map { "\($0)" } ?? "-")")
+      }
+      ctx.expect(hints.tourStep != from, "on to the next step")
     }
 
     @MainActor func footerTip(_ hints: HintSystem) -> HintCardModel? { hints.footerCard }
@@ -84,15 +163,19 @@ extension UISuites {
 
     /// Clicks a control on the shown card: a press and a release handed to the panel, as the window server hands the
     /// pointer's. The card has come in by then (its buttons answer once it has).
-    @MainActor func clickOnCard(_ ctx: E2EContext, _ hints: HintSystem, _ w: NSWindow, _ id: String) async throws {
-      // On screen and at rest: between two tour cards there's a moment with none (`HintPresenter.tourRest`), and a card
-      // on its way out takes no clicks.
-      @MainActor func ready() -> Bool { onCard(w, id) != nil && HintPresenter.lastShown?.stage == .shown && cardPanel(w)?.alphaValue == 1 }
+    @MainActor func clickOnCard(_ ctx: E2EContext, _ hints: HintSystem, _ w: NSWindow, _ id: String, film: E2EWindowFilm? = nil) async throws {
+      // On screen and at rest: a card on its way out, or holding and gliding to the next step, takes no clicks.
+      @MainActor func ready() -> Bool {
+        onCard(w, id) != nil && HintPresenter.lastShown?.stage == .shown && cardPanel(w)?.alphaValue == 1
+          && HintPresenter.lastShown?.holding != true && HintPresenter.lastShown?.gliding != true
+      }
       try await wait(ctx, hints, "the card's \(id) is on screen") { ready() }
       await ctx.sleep(0.5)
       try await wait(ctx, hints, "the card's \(id) is still on screen") { ready() }
       let panel = try ctx.unwrap(cardPanel(w), "the card's panel")
       let frame = try ctx.unwrap(E2EViewFrames.frame(id, in: panel), "\(id) on the card")
+      // (A film of the tour shows where the click landed: `E2EWindowFilm`.)
+      film?.click(at: w.convertPoint(fromScreen: panel.convertPoint(toScreen: NSPoint(x: frame.midX, y: frame.midY))))
       await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: panel)
     }
 
@@ -1094,9 +1177,19 @@ extension UISuites {
           ctx.log("no real keys in this run: picking the row through Lazy Search's model")
           model.choose(at: target)
         }
-        try await wait(ctx, hints, "the step is done") { hints.tourCard?.step == .done }
+        // The card comes back where the eye is: under the page's words, in the middle, pointing at nothing.
+        try await wait(ctx, hints, "the step's result card is up") { hints.tourCard?.result != nil && hints.tourCard?.hidden == false && cardPanel(w) != nil }
         ctx.expectEqual(d.e2eActiveTabID(), wanted.id.uuidString, "and Page two is in front")
         ctx.expect(hints.lazySearchLine == nil, "Lazy Search's line is gone with the step")
+        ctx.expect(hints.tourCard?.anchor == nil, "the result card points at nothing")
+        let page = try ctx.unwrap(HintPresenter.lastShown?.pageArea, "the page's area")
+        let room = HintPresenter.shownRoom
+        let whole = try ctx.unwrap(cardPanel(w).map { w.convertFromScreen($0.frame) }, "the result card's panel")
+        let card = NSRect(x: whole.minX + room.left, y: whole.minY + room.bottom, width: whole.width - room.left - room.right,
+                          height: whole.height - room.top - room.bottom)
+        ctx.expect(abs(card.midX - page.midX) < 40, "in the middle of the page", "card \(card), page \(page)")
+        try await practiceWordsAreClear(ctx, app, w)
+        try await pastResult(ctx, hints, w, .lazySearch, said: "Found it", holds: true)
       }
 
       try await ctx.step("step 2: Done") {
@@ -1131,8 +1224,19 @@ extension UISuites {
         ctx.expectEqual(playground.tabs.count, 2, "(that page is gone all the same)")
 
         // The Done key's own path (`KeyEventPipeline` runs the command this way).
+        try await wait(ctx, hints, "the Done card has landed beside its row") {
+          HintPresenter.lastShown?.gliding == false && HintPresenter.lastShown?.holding == false && cardPanel(w) != nil
+        }
+        let before = try ctx.unwrap(cardPanel(w)?.frame, "the Done card's panel")
         env.run(.doneMainPage, keyboardShortcut: true)
-        try await wait(ctx, hints, "the step is done") { hints.tourCard?.step == third }
+        try await wait(ctx, hints, "the step is done: its card says so") {
+          hints.tourCard?.step == .done && hints.tourCard?.result == "Marked as done" && onCard(w, "tour.card.next") != nil
+        }
+        let after = try ctx.unwrap(cardPanel(w)?.frame, "the result card's panel")
+        ctx.expect(abs(after.maxY - before.maxY) <= 1 && abs(after.minX - before.minX) <= 1, "where the card was",
+                   "before \(before), after \(after)")
+        try await nextGlides(ctx, app, hints, w)
+        try await wait(ctx, hints, "on to the next step") { hints.tourCard?.step == third }
         ctx.expectEqual(playground.tabs.filter(\.isPlaygroundPractice).count >= 1, true, "the practice page in front marked done")
         ctx.expect(hints.tourDoneRow == nil, "no ✓ held up after the step")
         ctx.expect(app.toasts.toasts.contains { $0.title == "Marked as done" }, "with its ordinary toast")
@@ -1175,7 +1279,20 @@ extension UISuites {
         ctx.expectEqual(hints.tourCard?.keys, app.keycaps(.nextWorkspace), "with the key that goes back down")
         ctx.expectEqual(HintAnchors.targets[w.windowNumber]?[.homeWorkspaceTile], playground.id, "and it points at the Playground's tile now")
         env.run(.nextWorkspace, keyboardShortcut: true)
-        try await wait(ctx, hints, "back in the Playground: the step is done") { hints.tourCard?.step == (wide ? .split : .askDew) }
+        // Return presses Next on a result card (2026-11-24), and VoiceOver hears that Next is waiting.
+        try await wait(ctx, hints, "back in the Playground: its result card, with Next") {
+          hints.tourCard?.step == .workspaces && hints.tourCard?.result == "Back in the Playground" && onCard(w, "tour.card.next") != nil
+        }
+        if HintChecks.enabled {
+          let said = HintPresenter.resultAnnouncement("Back in the Playground")
+          _ = await ctx.poll(timeout: 2) { HintPresenter.announced.last == said }
+          ctx.expectEqual(HintPresenter.announced.last, said, "VoiceOver hears what happened and that Next is waiting")
+        }
+        await ctx.sleep(0.5)
+        w.makeFirstResponder(nil)
+        E2EInput.pressNow(.returnKey, in: w)
+        try await wait(ctx, hints, "Return on the result card went on to the next step") { hints.tourStep != .workspaces }
+        try await wait(ctx, hints, "back in the Playground: the next step") { hints.tourCard?.step == (wide ? .split : .askDew) }
         if wide { ctx.expect(app.currentWorkspace === playground, "in the Playground for the next step") }
         ctx.expect(app.actions.playground != nil, "the Playground is still there")
       }
@@ -1198,7 +1315,10 @@ extension UISuites {
         await ctx.sleep(0.4)
         // The key's own path (`KeyEventPipeline` runs the command this way).
         env.run(.sendToSideView, keyboardShortcut: true)
-        try await wait(ctx, hints, "the step is done") { hints.tourCard?.step == .askDew }
+        try await wait(ctx, hints, "the step is done: its card says so") { hints.tourCard?.result != nil && hints.tourCard?.hidden == false }
+        ctx.expect(app.currentWorkspace === playground, "the window stays in the Playground until Next")
+        try await pastResult(ctx, hints, w, .split, said: "Side by side. Next, back to your workspace")
+        try await wait(ctx, hints, "on to Ask Dew") { hints.tourCard?.step == .askDew }
         ctx.expect(playground.secondaryTab?.isPlaygroundPractice == true, "a practice page is at the side")
         ctx.expectEqual(hints.ledger.totals["sideOpened"], learnedBefore["sideOpened"], "practice isn't counted as learned")
       }
@@ -1217,6 +1337,17 @@ extension UISuites {
         // Dew Agent's own key (`KeyEventPipeline` runs the command this way): the chat opens, and that is the step. Nothing
         // is asked for them, and the tour doesn't wait for a question or an answer.
         env.run(.toggleAssistant, keyboardShortcut: true)
+        try await wait(ctx, hints, "Dew Agent is open: its result card") { hints.tourCard?.step == .askDew && hints.tourCard?.result != nil }
+        // Return while a field has the keyboard is the field's (Dew Agent's input, opened just now): the card stays.
+        await ctx.sleep(0.4)
+        if w.firstResponder is NSTextView {
+          E2EInput.pressNow(.returnKey, in: w)
+          await ctx.sleep(0.5)
+          ctx.expect(hints.tourStep == .askDew && hints.tourCard?.result != nil, "Return in Dew Agent's input isn't Next")
+        } else {
+          ctx.log("Dew Agent's input doesn't have the keyboard in this run: Return in a field not checked")
+        }
+        try await pastResult(ctx, hints, w, .askDew, said: "Dew Agent is open. Ask it anything")
         try await wait(ctx, hints, "the finale") { hints.tourCard?.step == .finale }
         ctx.expect(app.rightPanel.showing && app.rightPanel.sideViewType == .assistant, "Dew Agent is open")
         ctx.expect(app.currentWorkspace === home, "in the person's own workspace")
@@ -1230,7 +1361,9 @@ extension UISuites {
         try await wait(ctx, hints, "the last card is on screen with Done") { onCard(w, "tour.card.finish") != nil }
         // (The step before's card is still leaving for a moment.)
         try await ctx.waitUntil("and nothing to skip on it", timeout: 3) { onCard(w, "tour.card.skip") == nil }
-        // The last card points at nothing and may stay up for a whole session: nothing is looked at while it does.
+        // The last card points at nothing and may stay up for a whole session: nothing is looked at while it does (once
+        // it has landed in the middle).
+        try await wait(ctx, hints, "the last card has landed") { HintPresenter.lastShown?.gliding == false && HintPresenter.lastShown?.holding == false }
         if let presenter = HintPresenter.lastShown { ctx.expect(presenter.tickInterval == nil, "no control to watch: no looks at all") }
       }
 
@@ -1309,12 +1442,14 @@ extension UISuites {
       }
 
       try await clickOnCard(ctx, hints, w, "tour.card.showMe")
+      try await pastResult(ctx, hints, w, .lazySearch, said: "Found it")
       try await wait(ctx, hints, "Show me, clicked on the card, did the first step") { hints.tourCard?.step == .done }
       let playground = try ctx.unwrap(app.actions.playground, "the Playground")
       ctx.expectEqual(playground.primaryTab?.title, "Page two", "it went to Page two")
       try await wait(ctx, hints, "the Done card is on screen") { hints.tourCard?.hidden == false && onCard(w, "tour.card.showMe") != nil }
       try await clickOnCard(ctx, hints, w, "tour.card.showMe")
       let third: TourStep = .workspaces
+      try await pastResult(ctx, hints, w, .done, said: "Marked as done")
       try await wait(ctx, hints, "Show me did the Done step") { hints.tourCard?.step == third }
       ctx.expectEqual(playground.tabs.filter(\.isPlaygroundPractice).count, 2, "it marked one practice page done")
       ctx.expect(app.toasts.toasts.contains { $0.title == "Marked as done" }, "with the toast the person would get")
@@ -1369,6 +1504,7 @@ extension UISuites {
           }
         }
         try await clickOnCard(ctx, hints, w, "tour.card.showMe")
+        try await onFromShowMe(ctx, hints, w, step)
         try await wait(ctx, hints, "Show me did the \(step.rawValue) step") { hints.tourCard.map { $0.step != step } == true }
         switch step {
         case .lazySearch: ctx.expectEqual(playground.primaryTab?.title, "Page two", "it went to Page two")
@@ -1392,6 +1528,7 @@ extension UISuites {
       // Its payoff (`TourFinale.swift`), in the middle of the page: the card comes in and stays still, with no press or
       // halo; gone with Start browsing, the intro's band of light, neutral white, crosses the
       // window. Frames through both (the window and the card laid as the window server lays them).
+      try await wait(ctx, hints, "the last card has landed") { HintPresenter.lastShown?.gliding == false && HintPresenter.lastShown?.holding == false }
       let panel = try ctx.unwrap(cardPanel(w), "the last card's panel")
       let card = panel.frame
       ctx.expect(abs(card.midY - w.frame.midY) < w.frame.height * 0.2, "the last card sits around the middle, not low", "\(card) in \(w.frame)")
@@ -1661,6 +1798,8 @@ extension UISuites {
       let variant: String
       var n = 0
       var lines: [[String: Any]] = []
+      /// The whole variant on video, when asked for (`DEW_E2E_RECORD_VIDEO=1`), with its marks.
+      var video: E2EWindowFilm?
       init(_ variant: String) { self.variant = variant }
     }
 
@@ -1668,7 +1807,8 @@ extension UISuites {
     enum TourWay { case showMe, own }
 
     @MainActor func cardButtons(_ w: NSWindow) -> [String] {
-      ["tour.card.skip", "tour.card.showMe", "tour.card.finish", "tour.card.goAhead", "tour.card.notNow"].filter { onCard(w, $0) != nil }
+      ["tour.card.skip", "tour.card.showMe", "tour.card.finish", "tour.card.goAhead", "tour.card.notNow", "tour.card.next", "tour.card.hopBack"]
+        .filter { onCard(w, $0) != nil }
     }
 
     @MainActor func cardWords(_ parts: [HintTextPart]) -> String {
@@ -1741,6 +1881,7 @@ extension UISuites {
         hints.tourCard.map { !$0.hidden } == true && cardPanel(w) != nil && !cardButtons(w).isEmpty
       }
       if !up { ctx.log("FILM \(film.variant): no card with buttons on screen after 6 s (step \(hints.tourStep?.rawValue ?? "none"), hidden \(hints.tourCard?.hidden.description ?? "no card"))") }
+      film.video?.mark("test: card with buttons up (\(hints.tourCard?.step.rawValue ?? "none")); reading it 1.8 s")
       // Long enough for its line, ring and arrowhead to be drawn (they come after the card has settled).
       await ctx.sleep(1.8)
       film.n += 1
@@ -1754,6 +1895,7 @@ extension UISuites {
     @MainActor func filmPress(_ ctx: E2EContext, _ film: TourFilm, _ app: AppState, _ hints: HintSystem, _ w: NSWindow, _ label: String,
                               moments: [TimeInterval] = [0.15, 0.5, 1.0], _ press: () async throws -> Void) async throws {
       let from = hints.tourCard?.step.rawValue ?? hints.tourStep?.rawValue ?? "none"
+      film.video?.mark("test: press \(label) on \(from)")
       try await press()
       var at: TimeInterval = 0
       for moment in moments {
@@ -1767,10 +1909,18 @@ extension UISuites {
     }
 
     /// A command's own key, pressed with the keyboard on the window.
-    @MainActor func pressKey(_ ctx: E2EContext, _ env: CommandEnvironment, _ w: NSWindow, _ id: CommandID) async throws {
+    @MainActor func pressKey(_ ctx: E2EContext, _ env: CommandEnvironment, _ w: NSWindow, _ id: CommandID, film: E2EWindowFilm? = nil) async throws {
       let key = try ctx.unwrap(env.shortcuts.shortcuts(for: id).first, "\(id)'s key")
+      film?.key(keyLabel(env.shortcuts.keycaps(for: id)))
       w.makeFirstResponder(nil)
       await LagInput.press(key, in: w)
+    }
+
+    /// A key's caps as a person reads them, for a film's key cap: "⌘↑", "Space".
+    func keyLabel(_ caps: [String]) -> String {
+      let names = ["command": "⌘", "shift": "⇧", "option": "⌥", "control": "⌃", "arrow.up": "↑", "arrow.down": "↓",
+                   "arrow.left": "←", "arrow.right": "→", "space": "Space", "return": "Return", "escape": "Esc", "delete.left": "⌫"]
+      return caps.map { names[$0] ?? $0.uppercased() }.joined()
     }
 
     /// Everything a variant changes, put back after it: AI, Classic sidebar, the window's size.
@@ -1785,6 +1935,11 @@ extension UISuites {
       let film = TourFilm(name)
       ctx.onCleanup {
         ctx.attachJSON(film.lines, name: "\(name)-manifest.json")
+        if let video = film.video {
+          film.video = nil
+          let frames = (try? await video.finish()) ?? 0
+          ctx.log("FILM \(name): video \(frames) frames")
+        }
         if hints.isTourRunning { hints.send(.tourSkip) }
         ai.enabled = wasOn
         ai.set(.chat, on: chatWasOn)
@@ -1807,6 +1962,21 @@ extension UISuites {
       }
       await ctx.sleep(0.5)
       _ = try await ctx.workspace(d, "Tour \(name) home", tree: [("mine", []), ("ours", [])])
+      if E2EVideoRecorder.isRequested {
+        film.video = E2EWindowFilm(window: w, directory: ctx.artifactDirectory.appendingPathComponent("\(name)-video"))
+        if film.video == nil { ctx.log("FILM \(name): no video: window capture unavailable") }
+        // What the card says and when, every change, for the timeline.
+        Task { @MainActor [weak film] in
+          var last = ""
+          while let film, let video = film.video {
+            let c = hints.tourCard
+            let now = c.map { "card \($0.step.rawValue) dots \($0.stepIndex)/\($0.stepCount) hidden \($0.hidden) demo \($0.demo) result \($0.result ?? "-") | \($0.title): \(cardWords($0.bodyParts))" } ?? "card none (step \(hints.tourStep?.rawValue ?? "none"))"
+              + " | panel \(cardPanel(w) != nil) | lazySearchLine \(hints.lazySearchLine ?? "-") | modal \(env.modals.modal != nil) | ws \(app.currentWorkspace?.isPlayground == true ? "Playground" : app.currentWorkspace?.displayTitle ?? "-")"
+            if now != last { video.mark(now); last = now }
+            try? await Task.sleep(for: .milliseconds(30))
+          }
+        }
+      }
       ctx.log("FILM \(name): window \(Int(w.frame.width))x\(Int(w.frame.height)), row \(app.workspaceRow?.isOn == true), locked \(LockedSection.isEnabled), AI \(ai.isOn(.chat))")
       return (w, app, hints, env, film)
     }
@@ -1819,7 +1989,9 @@ extension UISuites {
       let ai = try ctx.unwrap(app.backend?.ai, "AI controls")
       var rounds = 0
       @MainActor func showMe(_ label: String = "showMe", moments: [TimeInterval] = [0.15, 0.5, 1.0]) async throws {
-        try await filmPress(ctx, film, app, hints, w, label, moments: moments) { try await clickOnCard(ctx, hints, w, "tour.card.showMe") }
+        try await filmPress(ctx, film, app, hints, w, label, moments: moments) {
+          try await clickOnCard(ctx, hints, w, "tour.card.showMe", film: film.video)
+        }
       }
       while hints.isTourRunning, let step = hints.tourStep, rounds < 40 {
         rounds += 1
@@ -1829,7 +2001,7 @@ extension UISuites {
         if step == skipAt {
           await filmCard(ctx, film, app, hints, w, next: "Skip tour")
           try await filmPress(ctx, film, app, hints, w, "skipTour", moments: [0.15, 0.5, 1.0, 2.0]) {
-            try await clickOnCard(ctx, hints, w, "tour.card.skip")
+            try await clickOnCard(ctx, hints, w, "tour.card.skip", film: film.video)
           }
           // Set Up with Dew's tick kept: Skip tour brings its one card first, then ends.
           if hints.isTourRunning, hints.tourStep == .dewAgentSetup {
@@ -1837,7 +2009,7 @@ extension UISuites {
               hints.tourCard?.step == .dewAgentSetup && hints.tourCard?.hidden == false && onCard(w, "tour.card.notNow") != nil
             }
             await filmCard(ctx, film, app, hints, w, next: "Not now")
-            try await filmPress(ctx, film, app, hints, w, "notNow") { try await clickOnCard(ctx, hints, w, "tour.card.notNow") }
+            try await filmPress(ctx, film, app, hints, w, "notNow") { try await clickOnCard(ctx, hints, w, "tour.card.notNow", film: film.video) }
           }
           try await wait(ctx, hints, "Skip tour ended it", timeout: 5) { !hints.isTourRunning }
           return
@@ -1858,7 +2030,10 @@ extension UISuites {
             }
           }
           try await filmPress(ctx, film, app, hints, w, way == .own ? "return" : "startBrowsing", moments: [0.15, 0.5, 1.0, 2.0]) {
-            if way == .own { E2EInput.pressNow(.returnKey, in: w) } else { try await clickOnCard(ctx, hints, w, "tour.card.finish") }
+            if way == .own {
+              film.video?.key("Return")
+              E2EInput.pressNow(.returnKey, in: w)
+            } else { try await clickOnCard(ctx, hints, w, "tour.card.finish", film: film.video) }
           }
           try await wait(ctx, hints, "the tour ended", timeout: 5) { !hints.isTourRunning }
           return
@@ -1869,12 +2044,12 @@ extension UISuites {
           if hints.tourCard?.needsAI == true {
             await filmCard(ctx, film, app, hints, w, next: "Turn on AI")
             try await filmPress(ctx, film, app, hints, w, "turnOnAI", moments: [0.15, 0.5, 1.0, 2.0]) {
-              try await clickOnCard(ctx, hints, w, "tour.card.goAhead")
+              try await clickOnCard(ctx, hints, w, "tour.card.goAhead", film: film.video)
             }
             try await TipsE2E.turnOnAIInSettings(ctx, app, hints, ai)
           } else if way == .own {
             await filmCard(ctx, film, app, hints, w, next: "Not now")
-            try await filmPress(ctx, film, app, hints, w, "notNow") { try await clickOnCard(ctx, hints, w, "tour.card.notNow") }
+            try await filmPress(ctx, film, app, hints, w, "notNow") { try await clickOnCard(ctx, hints, w, "tour.card.notNow", film: film.video) }
           } else {
             await filmCard(ctx, film, app, hints, w, next: "Set up my browser (in Dew Agent's list)")
             // ("Set up my browser" in Dew Agent's list.)
@@ -1882,6 +2057,7 @@ extension UISuites {
             _ = await ctx.poll(timeout: 6) { E2EViewFrames.frame(prompt, in: w) != nil }
             try await filmPress(ctx, film, app, hints, w, "pickSetupPrompt", moments: [0.15, 0.5, 1.0, 2.0, 3.0]) {
               if let f = E2EViewFrames.frame(prompt, in: w) {
+                film.video?.click(at: NSPoint(x: f.midX, y: f.midY))
                 await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
               } else {
                 ctx.log("FILM \(film.variant): no \"Set up my browser\" in Dew Agent's list; picked through the tour instead")
@@ -1901,7 +2077,7 @@ extension UISuites {
               // Not now: AI stays off, and the tour goes to its last card, past Set Up with Dew.
               await filmCard(ctx, film, app, hints, w, next: "Not now")
               try await filmPress(ctx, film, app, hints, w, "notNow", moments: [0.15, 0.5, 1.0, 2.0]) {
-                try await clickOnCard(ctx, hints, w, "tour.card.notNow")
+                try await clickOnCard(ctx, hints, w, "tour.card.notNow", film: film.video)
               }
               try await wait(ctx, hints, "on to the last card, AI still off", timeout: 8) { hints.tourStep == .finale && !ai.isOn(.chat) }
             } else {
@@ -1912,7 +2088,7 @@ extension UISuites {
           } else if way == .own {
             await filmCard(ctx, film, app, hints, w, next: "Dew Agent's key")
             try await filmPress(ctx, film, app, hints, w, "key-toggleAssistant", moments: [0.15, 0.5, 1.0, 2.0]) {
-              try await pressKey(ctx, env, w, .toggleAssistant)
+              try await pressKey(ctx, env, w, .toggleAssistant, film: film.video)
             }
           } else {
             await filmCard(ctx, film, app, hints, w, next: "Show me")
@@ -1920,20 +2096,27 @@ extension UISuites {
           }
         case .lazySearch where way == .own:
           await filmCard(ctx, film, app, hints, w, next: "Lazy Search's key, type “page two”, Return")
-          try await filmPress(ctx, film, app, hints, w, "key-lazySearch", moments: [0.15, 0.5]) { try await pressKey(ctx, env, w, .lazySearch) }
+          try await filmPress(ctx, film, app, hints, w, "key-lazySearch", moments: [0.15, 0.5]) { try await pressKey(ctx, env, w, .lazySearch, film: film.video) }
           _ = await ctx.poll(timeout: 3) { env.modals.modal != nil }
-          try await filmPress(ctx, film, app, hints, w, "type-page-two", moments: [0.4, 1.0]) { await E2EInput.type("page two", in: w) }
-          try await filmPress(ctx, film, app, hints, w, "return") { E2EInput.pressNow(.returnKey, in: w) }
+          try await filmPress(ctx, film, app, hints, w, "type-page-two", moments: [0.4, 1.0]) {
+            film.video?.key("page two")
+            await E2EInput.type("page two", in: w)
+          }
+          try await filmPress(ctx, film, app, hints, w, "return") {
+            film.video?.key("Return")
+            E2EInput.pressNow(.returnKey, in: w)
+          }
         case .done where way == .own:
           await filmCard(ctx, film, app, hints, w, next: "Done's key")
-          try await filmPress(ctx, film, app, hints, w, "key-done") { try await pressKey(ctx, env, w, .doneMainPage) }
+          try await filmPress(ctx, film, app, hints, w, "key-done") { try await pressKey(ctx, env, w, .doneMainPage, film: film.video) }
         case .split where way == .own:
           await filmCard(ctx, film, app, hints, w, next: "Send to side's key")
-          try await filmPress(ctx, film, app, hints, w, "key-sendToSide") { try await pressKey(ctx, env, w, .sendToSideView) }
+          try await filmPress(ctx, film, app, hints, w, "key-sendToSide") { try await pressKey(ctx, env, w, .sendToSideView, film: film.video) }
         case .workspaceRow where way == .own:
           await filmCard(ctx, film, app, hints, w, next: "a click on the workspace's name")
           try await filmPress(ctx, film, app, hints, w, "click-workspaceName") {
             if let f = HintAnchors.visibleFrame(.workspaceRow, in: w) {
+              film.video?.click(at: NSPoint(x: f.midX, y: f.midY))
               await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
             } else {
               ctx.log("FILM \(film.variant): the workspace's name isn't on screen to click")
@@ -1943,7 +2126,7 @@ extension UISuites {
           if inPlayground {
             await filmCard(ctx, film, app, hints, w, next: "Previous workspace's key")
             try await filmPress(ctx, film, app, hints, w, "key-previousWorkspace", moments: [0.15, 0.5, 1.0, 2.0]) {
-              try await pressKey(ctx, env, w, .previousWorkspace)
+              try await pressKey(ctx, env, w, .previousWorkspace, film: film.video)
             }
           } else {
             // Away: the key the card names for the way back.
@@ -1952,20 +2135,26 @@ extension UISuites {
             let back: CommandID = shown.suffix(1) == next.suffix(1) ? .nextWorkspace : shown.suffix(1) == previous.suffix(1) ? .previousWorkspace : .nextWorkspace
             ctx.log("FILM \(film.variant): away in \(app.currentWorkspace?.displayTitle ?? "?"); the card names \(shown.joined()); next is \(next.joined()), previous \(previous.joined()); pressing \(back)")
             await filmCard(ctx, film, app, hints, w, next: "the key the card names (\(back))")
-            try await filmPress(ctx, film, app, hints, w, "key-back-\(back)", moments: [0.15, 0.5, 1.0, 2.0]) { try await pressKey(ctx, env, w, back) }
+            try await filmPress(ctx, film, app, hints, w, "key-back-\(back)", moments: [0.15, 0.5, 1.0, 2.0]) { try await pressKey(ctx, env, w, back, film: film.video) }
           }
         case .workspaces:
           await filmCard(ctx, film, app, hints, w, next: hopKeyDuringShowMe ? "Show me, then ⌘↓ while it's away" : "Show me")
           if hopKeyDuringShowMe {
-            try await filmPress(ctx, film, app, hints, w, "showMe", moments: [0.15, 0.6]) { try await clickOnCard(ctx, hints, w, "tour.card.showMe") }
+            try await filmPress(ctx, film, app, hints, w, "showMe", moments: [0.15, 0.6]) { try await clickOnCard(ctx, hints, w, "tour.card.showMe", film: film.video) }
             ctx.log("FILM \(film.variant): Show me went to \(app.currentWorkspace?.displayTitle ?? "?"); the card names \(hints.tourCard?.keys.joined() ?? "-"), demo \(hints.tourCard?.demo == true)")
             try await filmPress(ctx, film, app, hints, w, "key-nextWorkspace-during-showMe", moments: [0.15, 0.5, 1.0, 1.8, 2.6, 3.4]) {
-              try await pressKey(ctx, env, w, .nextWorkspace)
+              try await pressKey(ctx, env, w, .nextWorkspace, film: film.video)
             }
             ctx.log("FILM \(film.variant): after ⌘↓ in \(app.currentWorkspace?.isPlayground == true ? "the Playground" : app.currentWorkspace?.displayTitle ?? "?"); the card names \(hints.tourCard?.keys.joined() ?? "-")")
           } else {
-            // Show me goes there and comes back by itself: frames through both.
-            try await showMe(moments: [0.15, 0.5, 1.0, 1.6, 2.2, 2.8, 3.4, 4.0])
+            // Show me goes there; its away card waits for Hop back, which comes back and goes on.
+            try await showMe(moments: [0.15, 0.5, 1.0, 1.6])
+            if await ctx.poll(timeout: 4, { onCard(w, "tour.card.hopBack") != nil }) {
+              await filmCard(ctx, film, app, hints, w, next: "Hop back")
+              try await filmPress(ctx, film, app, hints, w, "hopBack", moments: [0.15, 0.5, 1.0, 1.6]) {
+                try await clickOnCard(ctx, hints, w, "tour.card.hopBack", film: film.video)
+              }
+            }
           }
           _ = await ctx.poll(timeout: 6) { hints.tourStep != .workspaces || !hints.isTourRunning }
           if hints.tourStep == .workspaces, app.currentWorkspace?.isPlayground != true {
@@ -1975,6 +2164,23 @@ extension UISuites {
         default:
           await filmCard(ctx, film, app, hints, w, next: "Show me")
           try await showMe()
+        }
+        // A step done says so on its card, with Next: read, then Next (no timer moves it on).
+        let settled = await ctx.poll(timeout: 8) {
+          !hints.isTourRunning || hints.tourStep != step || hints.tourCard?.result != nil || (hints.tourCard != before && hints.tourCard?.hidden == false)
+        }
+        if settled, hints.tourStep == step, hints.tourCard?.result != nil {
+          // The person's own way: Return, unless a field has the keyboard (Dew Agent's input), where it's the field's.
+          let byKey = way == .own && !(w.firstResponder is NSTextView)
+          await filmCard(ctx, film, app, hints, w, next: byKey ? "Return" : "Next")
+          try await filmPress(ctx, film, app, hints, w, byKey ? "return-next" : "next", moments: [0.15, 0.5, 1.0, 1.6]) {
+            if byKey {
+              film.video?.key("Return")
+              E2EInput.pressNow(.returnKey, in: w)
+            } else {
+              try await clickOnCard(ctx, hints, w, "tour.card.next", film: film.video)
+            }
+          }
         }
         // The press moved the card on (another step, the sidebar's next part, Turn on AI's card asking again).
         let moved = await ctx.poll(timeout: 8) {
@@ -2085,6 +2291,62 @@ extension UISuites {
       hints.launched(ordinary: true)
       try await wait(ctx, hints, "the card says it picked up where it was", timeout: 8) { hints.tourCard?.resumed == true && hints.tourCard?.hidden == false }
       try await driveTour(ctx, film, app, hints, w, env, way: .showMe, skipAt: .workspaces)
+    }
+
+    // With Dew's animations off (and so with Reduce Motion), a step change is a fade: out where the card is, in at the
+    // next step's place, with no jump after it's in (it came back at its old place, then jumped).
+    s.test("tips: with animations off the card fades from one step to the next and doesn't jump once it's back",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, used: 0)
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      _ = try await ctx.workspace(d, "Tips no motion home", tree: [("mine", [])])
+      let animations = app.preferences.enableAnimations
+      app.setBoolPreference(.enableAnimations, false)
+      ctx.onCleanup {
+        if hints.isTourRunning { hints.send(.tourSkip) }
+        app.setBoolPreference(.enableAnimations, animations)
+      }
+      env.run(.restartWalkthrough)
+      try await wait(ctx, hints, "the first card is up", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
+      await jumpTo(ctx, hints, .done)
+      try await wait(ctx, hints, "the Done card is on screen") {
+        hints.tourCard?.step == .done && hints.tourCard?.hidden == false && onCard(w, "tour.card.showMe") != nil
+      }
+      env.run(.doneMainPage, keyboardShortcut: true)
+      try await wait(ctx, hints, "its result card, with Next") { hints.tourCard?.result != nil && onCard(w, "tour.card.next") != nil }
+      try await nextGlides(ctx, app, hints, w)
+    }
+
+    // Two things at once done, its card saying "Next, back to your workspace": the person goes back themselves, by the
+    // key the tour just taught. That's its Next: the tour goes on to Ask Dew there, and isn't left with no card (its
+    // card waits in the Playground).
+    s.test("tips: going home yourself from Two things at once's result card goes on to Ask Dew",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, used: 0)
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      _ = try await ctx.workspace(d, "Tips split home", tree: [("mine", [])])
+      let home = try ctx.unwrap(app.currentWorkspace, "home")
+      ctx.onCleanup {
+        if hints.isTourRunning { hints.send(.tourSkip) }
+        app.rightPanel.showing = false
+      }
+      env.run(.restartWalkthrough)
+      try await wait(ctx, hints, "the first card is up", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
+      await jumpTo(ctx, hints, .split)
+      guard hints.tourStep == .split else { return ctx.log("no Two things at once in this window (under 1000 pt wide)") }
+      try await wait(ctx, hints, "the Two things at once card is up") { hints.tourCard?.step == .split && hints.tourCard?.hidden == false }
+      env.run(.sendToSideView, keyboardShortcut: true)
+      try await wait(ctx, hints, "its result card says the window goes home next") {
+        hints.tourCard?.step == .split && hints.tourCard?.result == "Side by side. Next, back to your workspace"
+      }
+      env.run(.previousWorkspace, keyboardShortcut: true)
+      try await ctx.waitUntil("home, by the person's own key", timeout: 3) { app.currentWorkspace === home }
+      try await wait(ctx, hints, "the tour went on to Ask Dew there, its card up", timeout: 6) {
+        hints.tourStep == .askDew && hints.tourCard?.step == .askDew && hints.tourCard?.hidden == false
+      }
+      ctx.expect(app.currentWorkspace === home, "in the workspace they went to")
     }
 
     s.test("tips-gallery: every tip captured in light and dark", timeout: 240, requires: [.shellDriver, .fixtures]) { ctx in

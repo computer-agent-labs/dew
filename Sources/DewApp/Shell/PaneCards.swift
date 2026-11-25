@@ -543,7 +543,7 @@ struct PaneContent: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .peekCutBack(peekInset, cornerRadius: cornerRadius)
     } else if let tab, !tab.isNewPage {
-      if tab.liveState.miniWindowID != nil || tab.liveState.inFullscreenWindow {
+      if tab.liveState.miniWindowID != nil || (tab.liveState.inFullscreenWindow && !tab.liveState.inEngineFullscreenWindow) {
         PoppedOutPlaceholderView(tab: tab)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .padding(.top, topInset)
@@ -566,6 +566,14 @@ struct PaneContent: View {
             .accessibilityHidden(true)
           // What's drawn over the page: cut back behind a Peek with it (the page's own view is, by its mask).
           pageOverlays(tab).peekCutBack(peekInset, cornerRadius: cornerRadius)
+          // In the engine's own fullscreen window: the card over the engine's placeholder, as for the shell's window.
+          if tab.liveState.inEngineFullscreenWindow {
+            PoppedOutPlaceholderView(tab: tab)
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
+              .padding(.top, topInset)
+              .background(palette.background)
+              .peekCutBack(peekInset, cornerRadius: cornerRadius)
+          }
         }
       }
     } else if palette.incognito {
@@ -720,7 +728,9 @@ struct BrowserHostView: NSViewRepresentable {
   }
 
   private static func owns(_ tab: BrowserTab, isMiniWindow: Bool, isFullscreenWindow: Bool) -> Bool {
-    if tab.liveState.inFullscreenWindow { return isFullscreenWindow }
+    // In the engine's own fullscreen window (WebKit's), the page's view stays where it was: the engine put its
+    // placeholder there and gives the page back to it.
+    if tab.liveState.inFullscreenWindow, !tab.liveState.inEngineFullscreenWindow { return isFullscreenWindow }
     return !isFullscreenWindow && (tab.liveState.miniWindowID != nil) == isMiniWindow
   }
 

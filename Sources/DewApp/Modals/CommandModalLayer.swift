@@ -48,9 +48,10 @@ struct CommandModalLayer: View {
           .barLinks(CommandModalContent.barLink(system.env))
           // The tour's first step, while it has Lazy Search open: its line sits above the bar, in the bar's own 💡 pill
           // (the tour's card steps aside meanwhile). Over the bar, not in its layout: the bar stays where it always is.
+          // It comes in with the bar (the ask moving from the card to here should read as one).
           .overlay(alignment: .top) {
             if shown, let line = (system.env.context as? AppState)?.hints?.lazySearchLine {
-              ModalHintPill(title: line, showAfter: 0.25, fadeInDuration: 0.3)
+              ModalHintPill(title: line, showAfter: 0, fadeInDuration: 0.2)
                 .frame(height: ModalHintPill.lineHeight)
                 .e2eFrame("lazySearch.tourLine")
                 // Over the bar by its own height and a gap (an alignment guide here left it on the bar's field,
@@ -537,7 +538,7 @@ struct CommandModalContent: View {
         // tour's card steps aside meanwhile). Over the bar, not in its layout: the bar stays where it always is.
         .overlay(alignment: .top) {
           if let line = (env.context as? AppState)?.hints?.lazySearchLine {
-            ModalHintPill(title: line, showAfter: 0.25, fadeInDuration: 0.3)
+            ModalHintPill(title: line, showAfter: 0, fadeInDuration: 0.2)
               .frame(height: ModalHintPill.lineHeight)
               .e2eFrame("lazySearch.tourLine")
               .offset(y: -(ModalHintPill.lineHeight + 6))

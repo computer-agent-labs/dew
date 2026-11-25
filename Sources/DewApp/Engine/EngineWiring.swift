@@ -188,8 +188,12 @@ enum EngineWiring {
     let account = accountProfile(options), root = engineRoot(options)
     // `webKitStoresUsed` goes in this data folder's settings, as its stores do: one run's WebKit page doesn't reach
     // another data folder's runs (`.standard` for a person's install, as before).
+    // A site's notification on a WebKit page may ask macOS while it's undecided, as Chromium's do, except on dev and
+    // test launches without --system-notifications.
+    let mayAsk = !options.isDevOrTestLaunch || options.passthroughSwitches["system-notifications"] != nil
     return RoutingEngine(primary: engine, defaults: AppDelegate.profileDefaults(options)) {
-      WebKitBrowserEngine(account: account, dataRoot: root)
+      // Its pages' site prompts and notifications share Chromium's site settings.
+      WebKitBrowserEngine(account: account, dataRoot: root, settings: engine, mayAskMacOSForNotifications: mayAsk)
     }
   }
 

@@ -45,6 +45,41 @@ extension WindowInput {
     await move(to: point, in: window, modifiers: modifiers)
   }
 
+  /// Where the real pointer rests when a foreground test starts: the middle of the main display's menu bar, where no
+  /// Dew view has a tracking area and neither the Dock nor a hot corner reacts. A click doesn't move the real pointer
+  /// and a hover leaves it where it went, so without this a test began wherever the previous test, or the previous
+  /// launch, left it, and a view that appeared under it took the hover (the command bar's highlight on its third row,
+  /// Peek's keep button already under the pointer so its tooltip never started). A posted move to the key window at
+  /// the same spot ends the hover the old spot had, as `hover` keeps the warp and the posted event together. Like
+  /// `hover`, it moves the real pointer only while Dew is in front or behind because a test put it there, never once
+  /// someone else took the front (a foreground run on a person's Mac they switched away from). Background runs never
+  /// move it (their pointer is `E2EVirtualPointer`). Returns where the pointer was and what was under it, or nil when it
+  /// was there already or wasn't moved.
+  static func parkRealPointer() async -> String? {
+    guard NSApp.isActive || ActivationWatch.isBehindOnPurpose, !E2EBackground.enabled,
+          let primary = NSScreen.screens.first else { return nil }
+    let was = NSEvent.mouseLocation
+    let park = NSPoint(x: primary.frame.midX, y: primary.frame.maxY - 4)
+    guard hypot(was.x - park.x, was.y - park.y) > 2 else { return nil }
+    let under = windowDescription(at: was)
+    NSCursor.setHiddenUntilMouseMoves(false)
+    CGWarpMouseCursorPosition(CGPoint(x: park.x, y: primary.frame.maxY - park.y))
+    if let window = NSApp.keyWindow ?? NSApp.mainWindow, window.isVisible {
+      await move(to: window.convertPoint(fromScreen: park), in: window)
+    }
+    return "(\(Int(was.x)), \(Int(was.y))) over \(under)"
+  }
+
+  /// The window under a screen point, for logs: Dew's own by its class (never a title: pages name them), another app's
+  /// by its owner.
+  private static func windowDescription(at screen: NSPoint) -> String {
+    let number = NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0)
+    guard number > 0 else { return "no window" }
+    if let window = NSApp.window(withWindowNumber: number) { return "Dew's \(Swift.type(of: window))" }
+    let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(number)) as? [[String: Any]])?.first
+    return "\(info?[kCGWindowOwnerName as String] as? String ?? "another app")'s window"
+  }
+
   /// Hover spots whose window, to the window server, is another app's ("<owner> at (x, y)"), oldest first.
   static private(set) var coveredSpots: [String] = []
 

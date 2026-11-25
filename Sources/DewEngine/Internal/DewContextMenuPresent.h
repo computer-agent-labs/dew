@@ -51,6 +51,10 @@ NS_ASSUME_NONNULL_BEGIN
 }
 @end
 
+/// The menu `DewShowContextMenu` is showing now, if any: its tracking loop runs inside a main-queue block, so a test
+/// that opened it closes it itself (`+[DewBrowser testShownContextMenu]`).
+static __weak NSMenu* DewShownContextMenu;
+
 /// Shows `menu` at `point` in `host`, then reports a dismissed menu unless an item was picked. A host that isn't in a
 /// window at this moment can't show a menu (AppKit throws): a background page, or one that left its window since the
 /// right-click (its tab closed, another workspace shown, its mini-window closed). Its menu is reported dismissed instead,
@@ -60,7 +64,9 @@ static inline BOOL DewShowContextMenu(NSMenu* menu, NSPoint point, NSView* _Null
     [target finish];
     return NO;
   }
+  DewShownContextMenu = menu;
   [menu popUpMenuPositioningItem:nil atLocation:point inView:host];
+  DewShownContextMenu = nil;
   [target finish];
   return YES;
 }

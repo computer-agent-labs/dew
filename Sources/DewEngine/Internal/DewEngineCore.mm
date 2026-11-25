@@ -521,8 +521,16 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // PreconnectToSearch: Chromium keeps a connection open to its own default search engine, which Dew never sets, so
     // always www.google.com (a connection only, no request or cookies); with Google as Dew's search engine, the first
     // search after a while sets up its own connection again.
+    // FileChooserMinWindowSize (158, crbug.com/479258455): Chromium refuses <input type=file> and
+    // showDirectoryPicker() when the page's top-level window is under 400x300, so a dialog can't hide under a tiny
+    // site-opened window. Each Dew page is its own child window sized to the page, so Chromium measured the page: a
+    // narrow side page or a small mini-window got no file chooser. Nothing in Dew can hide the dialog that way: Dew's
+    // file panel floats free of the page's window (not a sheet on it), site pop-ups become cards inside Dew's windows,
+    // and Chromium's picture-in-picture rules for choosers stay on. The one feature covers both checks
+    // (file_select_helper.cc and file_system_chooser.cc), and the cancel when a window shrinks under that size while
+    // the chooser is open.
     std::string disabled = "MediaRouter,DialMediaRouteProvider,GlobalMediaControls,GlicActorUi,Glic,FedCm,"
-                           "AimEnabled,PreconnectToSearch";
+                           "AimEnabled,PreconnectToSearch,FileChooserMinWindowSize";
     // Non-official Chromium builds (e.g. the proprietary-codec CEF build) apply the field-trial testing
     // config by default, which breaks helper launches (GPU process error 1003). Harmless on stock CEF.
     command_line->AppendSwitch("disable-field-trial-config");

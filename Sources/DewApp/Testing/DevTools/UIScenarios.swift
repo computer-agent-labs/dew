@@ -270,7 +270,7 @@ enum UIScenarios {
   }
 
   enum Scenario: String, CaseIterable {
-    case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
+    case main, themed, hover, split, floating, drag, error, popup, popupdark, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
       keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, extensionsempty, extensionsscroll, miniwindow, minilinktip,
       wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, rowiconframes, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia, setupdia,
@@ -291,7 +291,8 @@ enum UIScenarios {
       folders, foldersdark, foldershover, foldershoverdark, dividerhover, dividerhoverdark, folderpeek, folderpeekdark, folderpeekdivider,
       wsrowrest, wsrowrestdark, wsrowbubble, wsrow, wsrowdark, wsrowcmd, wsrowcmddark, wsrowhidden, wsrownarrow, wsrowtwo, wsrowmany,
       wsrowclip, wsrowclipdark,
-      peek, wshud, sitesettings, importsheet, importsheetmany, importsheetshort, importoptions, importoptionsdark, importoptionschrome, importempty, renamemodal, listmodal, lockedurl,
+      peek, wshud, sitesettings, importsheet, importsheetmany, importsheetshort, importoptions, importoptionsdark, importoptionschrome, importempty, importpasswords, importpasswordsdark,
+      importpasswordschrome, importpasswordschromedark, renamemodal, listmodal, lockedurl,
       guidedrop, guidelow, guidescreen, guideswitch, guidemic, guidefolders, guidefoldersindew, guidefoldersclosed, guidegranted, guidelater,
       guideindew, guiderelaunch, guideclosed, guidedark, signin, signindark, dewmark, dewmarkdark, dewmarkoverview, dewmarkoverviewdark, dewmarklive, dewmarkloading, dewmarksearch, dewmarksearchdark,
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
@@ -530,7 +531,12 @@ enum UIScenarios {
         if let ws, let t = app.actions.createTab(in: ws, url: URL(string: "https://error.test/-105")!, switchToTab: true) {
           app.runtime.ensureBrowser(for: t)
         }
-      case .popup:
+      case .popup, .popupdark:
+        // `popupdark`: the action bar's glass in the dark theme.
+        if self == .popupdark {
+          app.preferences.colorScheme = .dark
+          app.updatePalette()
+        }
         if let t = ws?.primaryTab, let b = app.runtime.browser(for: t) as? MockBrowserHandle {
           b.simulateWindowOpen(url: URL(string: "https://accounts.example.com/signin"), disposition: .newPopup,
                                features: PopupFeatures(width: 480, height: 560, isPopup: true))
@@ -1543,6 +1549,13 @@ enum UIScenarios {
         importer.currentFlow?.selectedTypes = []
       case .renamemodal:
         if let t = ws?.primaryTab { app.commandSystem?.env.modals.present(.renameTab(tabID: t.id)) }
+      case .importpasswords, .importpasswordsdark, .importpasswordschrome, .importpasswordschromedark:
+        // "Import your passwords into Dew!" on its Safari & Passwords app tab, or on its Chrome tab; light, and `…dark`.
+        let dark = self == .importpasswordsdark || self == .importpasswordschromedark
+        app.preferences.colorScheme = dark ? .dark : .light
+        app.updatePalette()
+        ImportPasswordsView.scenarioSource = self == .importpasswordschrome || self == .importpasswordschromedark ? .chrome : .safari
+        app.commandSystem?.env.modals.present(.importView(.passwords), keyboardShortcut: false)
       case .floatingopen, .floatingopendark:
         // The floating sidebar, revealed as a panel over the page (as by the left-edge hover, which would hide it again).
         if self == .floatingopendark {
@@ -2328,6 +2341,10 @@ enum UIScenarios {
         app.dragController.finish()
       case .popup, .confirm, .updateuptodate:
         while app.modals.current != nil { app.modals.dismiss() }
+      case .popupdark:
+        while app.modals.current != nil { app.modals.dismiss() }
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .commandbar, .commandtyped, .commandpalette, .editurl, .commandlocked, .commandlockedside:
         app.commandSystem?.env.modals.dismiss()
       case .keycapsprefs, .keycapsprefsdark, .keycapscheatsheet, .keycapscheatsheetdark, .keycapscommands, .keycapscommandsdark:
@@ -2460,6 +2477,11 @@ enum UIScenarios {
         app.updatePalette()
       case .listmodal:
         app.commandSystem?.env.modals.dismiss()
+      case .importpasswords, .importpasswordsdark, .importpasswordschrome, .importpasswordschromedark:
+        app.commandSystem?.env.modals.dismiss()
+        ImportPasswordsView.scenarioSource = nil
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfpickerdark, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported, .shelfrename, .shelfrenameedit, .shelfnameedit, .newshelfedit:
         if self == .shelfpickeralso { DemoContent.postOption(false, in: app) }
         ShelvesModalView.scenarioRows = .init()

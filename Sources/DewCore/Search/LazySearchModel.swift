@@ -43,6 +43,9 @@ public final class LazySearchModel {
   @ObservationIgnored public var keptDebounce: TimeInterval = 0.12
   /// Builder runs (tests / perf).
   @ObservationIgnored public private(set) var computeCount = 0
+  /// Where the pointer rested when the rows last changed (`recompute`, and the bar scrolling for the keyboard): a row's
+  /// hover takes the highlight only once the pointer has moved from there.
+  @ObservationIgnored public var restingPointer = RestingPointer()
   /// How long the last rebuild of the rows took (ms): the bar's own work per key, apart from drawing (climb E2E).
   @ObservationIgnored public private(set) var lastRecomputeMs: Double = 0
 
@@ -1423,6 +1426,8 @@ public final class LazySearchModel {
   /// move it under the person's ⏎.
   public func recompute(keepingHighlight: Bool = false) {
     computeCount += 1
+    // Here, before the view draws the new rows: a new row's hover can come in the same update as they do.
+    restingPointer.rest()
     let current = flatOptions[safe: highlightedIndex]?.id
     let keep = keepingHighlight ? current : nil
     let held = tabHeldDestination.flatMap { held in current.map(Self.destination(of:)) == held ? held : nil }

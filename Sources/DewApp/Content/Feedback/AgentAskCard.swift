@@ -22,8 +22,6 @@ struct AgentAskCard: View {
   var message: String?
   /// What else there is to know, behind a small ⓘ under the message (where it goes, what the agent can do).
   var info: String?
-  /// Something of the card's own under its text, inline only (Try again's: what Dew Agent has done so far, as its steps).
-  var detail: AnyView?
   @State private var showsInfo = false
   /// Options to pick from (`ask_person`'s): chips, one press answers with it. The reply field stays for anything else.
   var options: [String] = []
@@ -221,7 +219,6 @@ struct AgentAskCard: View {
           .fixedSize(horizontal: false, vertical: true)
           .e2eFrame("agent.ask.text")
       }
-      if let detail { detail }
       // The exact words a message to another agent sends (Your agents), in a box of their own, and what's behind its ⓘ:
       // as the modal card shows them.
       if let message, !message.isEmpty {
