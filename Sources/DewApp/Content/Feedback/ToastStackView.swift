@@ -203,7 +203,9 @@ private struct ToastCardBackground: View {
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-    let frostedWhite = EmbossedCardBackground.frostedWhite(dark: colorScheme == .dark, stepsUp: true)
+    // The hub chips' lighter white step, so its own blur shows through (the cards' step read as a
+    // near-opaque white slab once it floats with its own backdrop).
+    let frostedWhite = EmbossedCardBackground.frostedWhite(dark: colorScheme == .dark, stepsUp: false)
     if overFrostedPicture, !palette.incognito, palette.glassFrame {
       FrameGlass(fill: .white, shape: shape, fillOpacity: frostedWhite)
         .embossed(cornerRadius: Self.cornerRadius)
