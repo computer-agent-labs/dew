@@ -149,7 +149,8 @@ struct LazySearchOptionsBuilder {
       more.append(first)
     }
     if !fullAddress { more += search.dropFirst() }
-    more += modeRows.filter { $0.option.id != symbolMode?.option.id }.map(\.option)
+    // (Nor Ask Dew's mode for a web page: "ask" completing to ask.com.)
+    more += modeRows.filter { $0.option.id != symbolMode?.option.id && !(goTo != nil && $0.option.id == "Mode|ask") }.map(\.option)
     if !more.isEmpty { sections.append(section("", more)) }
     // (The page to jump to is listed once, on top: not again in Pages, nor another page of its workspace or a closed page
     // with its title, which read as the same row.)

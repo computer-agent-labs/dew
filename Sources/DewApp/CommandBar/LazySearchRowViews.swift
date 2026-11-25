@@ -388,6 +388,11 @@ struct LazySearchAnswerAboveBar: View {
   var wantsAccent = false
   @State private var hovering = false
 
+  /// What VoiceOver says once the answer settles (said again when the answer or its question changes).
+  private var announcement: String {
+    "\(option.spoken ?? "\(option.title), \(option.subtitle ?? "")"). Command C copies it."
+  }
+
   /// The answer's line (52 pt and 4 above and below) and the 8 pt gap to the bar, and 8 pt from the window's edge.
   private static let lineRoom: CGFloat = 60 + 8 + 8
 
@@ -411,12 +416,11 @@ struct LazySearchAnswerAboveBar: View {
       .onHover { hovering = $0 }
       .e2eFrame("lazySearch.answerAboveBar")
       // Out of the list, the arrows never reach it: VoiceOver says it once it settles, and how to copy it.
-      .task(id: option.title) {
+      .task(id: announcement) {
         try? await Task.sleep(nanoseconds: 700_000_000)
         guard !Task.isCancelled, NSWorkspace.shared.isVoiceOverEnabled else { return }
         NSAccessibility.post(element: NSApp.keyWindow ?? NSApp as Any, notification: .announcementRequested,
-                             userInfo: [.announcement: "\(option.spoken ?? option.title). Command C copies it.",
-                                        .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+                             userInfo: [.announcement: announcement, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
       }
   }
 }

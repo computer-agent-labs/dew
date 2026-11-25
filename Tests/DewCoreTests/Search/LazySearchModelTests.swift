@@ -181,6 +181,21 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(model.flatOptions.first?.url?.absoluteString, "https://example.com")
     XCTAssertTrue(isSearch(model.flatOptions[1]), "Search under the top rows")
     XCTAssertFalse(model.flatOptions.contains { $0.action == .askDew || $0.action == .askHelp }, "no Dew Agent for a web page")
+    // A word naming a setting has Dew Agent's Help under Settings, unless it completes to a site: then it's a web page.
+    model.searchText = "youtube"
+    XCTAssertFalse(rows(model, "Settings").isEmpty, "\(titles(model))")
+    XCTAssertEqual(rows(model, "Help").first?.action, .askHelp)
+    model.setAutocompleteSuggestion("youtube.com")
+    XCTAssertEqual(top(model), ["go", "jump"])
+    XCTAssertFalse(rows(model, "Settings").isEmpty, "the setting still listed")
+    XCTAssertTrue(rows(model, "Help").isEmpty, "no Dew Agent's Help for a web page")
+    model.setAutocompleteSuggestion(nil)
+    model.searchText = "ask"
+    XCTAssertTrue(model.flatOptions.contains { $0.id == "Mode|ask" }, "Ask Dew's mode by its keyword")
+    model.setAutocompleteSuggestion("ask.com")
+    if top(model).first == "go" {
+      XCTAssertFalse(model.flatOptions.contains { $0.id == "Mode|ask" }, "nor its mode when ask.com completes")
+    }
     model.searchText = "new page"
     XCTAssertEqual(top(model), ["search", "dewAgent"])
     XCTAssertEqual(titles(model).first { !$0.isEmpty }, "Commands", "the command named so: its group first")

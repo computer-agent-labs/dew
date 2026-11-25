@@ -327,6 +327,13 @@ enum E2EAnswerCredit {
     try await ctx.waitUntil("the field has the keys", timeout: 3) { w.firstResponder is NSTextView }
     await E2EInput.type(text, in: w)
     try await ctx.waitUntil("\(text): the conversion", timeout: 3) { model.answerRow != nil }
+    // Text selected in the field: ⌘C copies that text, as in any field; the bar stays.
+    NSPasteboard.general.clearContents()
+    await E2EInput.press("a", modifiers: .command, in: w)
+    await E2EInput.press("c", modifiers: .command, in: w)
+    try await ctx.waitUntil("\(text): the selected text copied", timeout: 3) { NSPasteboard.general.string(forType: .string) == text }
+    ctx.expect(system.currentLazySearchModel === model, "\(text): the bar stays for a copy of the field's own text")
+    await E2EInput.press(.rightArrow, in: w)
     try await ctx.waitUntil("\(text): the ⓘ on screen", timeout: 3) { E2EViewFrames.frame("lazySearch.answer.creditButton", in: w) != nil }
     let info = try ctx.unwrap(E2EViewFrames.frame("lazySearch.answer.creditButton", in: w), "the ⓘ")
     await E2EInput.click(at: NSPoint(x: info.midX, y: info.midY), in: w)

@@ -704,7 +704,8 @@ public final class LazySearchModel {
   /// The answer over the bar, copied (a click on it, or ⌘C with nothing selected in the field), as ⏎ on its row: the
   /// bar closes and a toast says what was copied. False when there's none.
   @discardableResult public func copyAnswerAboveBar() -> Bool {
-    guard !disabled, let row = answerAboveBar else { return false }
+    // The answer as it is now: a city's time copied as the minute turns, before the rows are made again, is the new one.
+    guard !disabled, answerAboveBar != nil, let row = answerOption else { return false }
     env.lazySearchChoices += 1
     perform(row, sectionTitle: "Answer")
     return true
