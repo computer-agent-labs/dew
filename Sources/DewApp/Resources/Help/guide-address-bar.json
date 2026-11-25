@@ -4,7 +4,7 @@
   "keywords": "address bar url location omnibox type an address go to a site open a website search bar where do i type",
   "steps": [
     { "point": "topbar.lazySearch", "note": "Dew's address bar is Lazy Search. Click it (or press {keys:lazySearch}) to type an address or a search.", "until": "commandBar.open" },
-    { "point": "commandBar.field", "note": "Type an address or a search, then press Return. When that site is already open, its page is right under Go to. Ask Dew comes under a search.", "until": "page.opened" }
+    { "point": "commandBar.field", "note": "Type an address or a search, then press Return. A site already open shows under Go to; Ask Dew shows under a search.", "until": "page.opened" }
   ],
   "done": "Lazy Search also finds your open pages, your history and every command."
 }
