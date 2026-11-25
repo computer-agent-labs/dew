@@ -486,7 +486,7 @@ final class TwinAckDisclosure: TwinAckLine {
   override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
   // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
-  // Pointer action: opens or closes the row's licence or source — a button
+  // Pointer action: none — a button: opens or closes the row's licence or source
   override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { action() } }
 
   override func layout() {
