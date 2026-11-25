@@ -197,6 +197,8 @@ final class PasswordsSystem {
     switch action {
     case .fill(let credential):
       fill(credential, tabID: tabID)
+    case .fillCode(let credential):
+      fill(credential, tabID: tabID, code: true)
     case let .moreCredentials(_, typed):
       credentialsFillPage = popupPages[tabID] != nil ? tabID : nil
       env.modals.present(.viewCredentials(host: "", username: typed.isEmpty ? nil : typed, action: fillAction(for: tabID)), keyboardShortcut: false)
@@ -205,17 +207,21 @@ final class PasswordsSystem {
     }
   }
 
-  /// Authenticates, then fills.
-  func fill(_ credential: SavedCredential, tabID: UUID) {
+  /// Authenticates, then fills: the login, or (`code`, a pick on a one-time-code field's list) its
+  /// current code.
+  func fill(_ credential: SavedCredential, tabID: UUID, code: Bool = false) {
     Task { @MainActor in
-      guard await authenticate(reason: "fill your credentials from keychain on \(credential.prettyHost)") else { return }
+      let reason = code ? "fill your one-time code on \(credential.prettyHost)" : "fill your credentials from keychain on \(credential.prettyHost)"
+      guard await authenticate(reason: reason) else { return }
       do {
-        try controller.fill(tabID: tabID, credential: credential)
-        // That a password was filled, never where (docs/analytics.md).
-        Analytics.capture(.passwordFilled)
+        if code { try controller.fillCode(tabID: tabID, credential: credential) } else { try controller.fill(tabID: tabID, credential: credential) }
+        // That a password was filled, never where (docs/analytics.md); a code isn't counted as one.
+        if !code { Analytics.capture(.passwordFilled) }
       } catch PasswordsController.FillError.noLoginField {
         context.showToast(ToastRequest(title: "No login form found", subtitle: "Click in the page's username or password field, then try again.",
                                        icon: "key.fill", sentiment: .negative))
+      } catch PasswordsController.FillError.missingCode {
+        context.showToast(ToastRequest(title: "No one-time code saved", subtitle: credential.prettyHostWithLabel, icon: "key.fill", sentiment: .negative))
       } catch PasswordsController.FillError.notSameSite {
         context.showToast(ToastRequest(title: "This login is for another website", subtitle: credential.prettyHost, icon: "key.fill", sentiment: .negative))
       } catch {

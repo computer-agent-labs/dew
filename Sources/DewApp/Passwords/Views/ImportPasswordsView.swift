@@ -221,6 +221,8 @@ struct ImportPasswordsView: View {
   }
 
   static func passwordCount(_ count: Int) -> String { "\(count) password\(count == 1 ? "" : "s")" }
+  /// " and 3 one-time codes", or nothing.
+  static func codeCount(_ count: Int) -> String { count == 0 ? "" : " and \(count) one-time code\(count == 1 ? "" : "s")" }
 
   private func load(_ url: URL) {
     guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
@@ -255,9 +257,21 @@ struct ImportPasswordsView: View {
               buttons: [ModalButton(title: "OK", style: .mainAction) {}])))
             return
           }
+          // One-time codes the file had and Dew didn't keep (not a time-based code, or the Keychain refused): the file
+          // still has them, so it isn't offered for the Trash.
+          let codesMissed = parsed.codesSkipped + rows.filter { $0.oneTimeCode != nil }.count - result.codes
+          guard codesMissed == 0 else {
+            env.modals.present(.sensitiveOperation(SensitiveOperation(
+              title: "Passwords imported",
+              message: "Imported \(Self.passwordCount(result.saved))\(Self.codeCount(result.codes)). " +
+                "\(codesMissed) one-time code\(codesMissed == 1 ? "" : "s") couldn't be imported: keep the file to add \(codesMissed == 1 ? "it" : "them") by hand.",
+              icon: .symbol("key.icloud"),
+              buttons: [ModalButton(title: "OK", style: .mainAction) {}])))
+            return
+          }
           env.modals.present(.sensitiveOperation(SensitiveOperation(
             title: "Passwords imported",
-            message: "Imported \(Self.passwordCount(result.saved)).\n\nWould you like to remove this file [\(url.lastPathComponent)]?",
+            message: "Imported \(Self.passwordCount(result.saved))\(Self.codeCount(result.codes)).\n\nWould you like to remove this file [\(url.lastPathComponent)]?",
             icon: .symbol("key.icloud"),
             buttons: [
               ModalButton(title: "Yes, please!", style: .mainAction) { try? FileManager.default.trashItem(at: url, resultingItemURL: nil) },

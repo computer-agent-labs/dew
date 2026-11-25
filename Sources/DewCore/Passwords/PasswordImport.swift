@@ -8,17 +8,21 @@ public struct PasswordImportResult: Equatable, Sendable {
   public var kept = 0
   public var failed = 0
   public var firstFailure: String?
+  /// One-time codes saved beside the logins.
+  public var codes = 0
 
-  public init(saved: Int = 0, kept: Int = 0, failed: Int = 0, firstFailure: String? = nil) {
+  public init(saved: Int = 0, kept: Int = 0, failed: Int = 0, firstFailure: String? = nil, codes: Int = 0) {
     self.saved = saved
     self.kept = kept
     self.failed = failed
     self.firstFailure = firstFailure
+    self.codes = codes
   }
 }
 
 public extension PasswordStore {
-  /// Saves imported logins; a login saved before keeps its label (imports carry none).
+  /// Saves imported logins; a login saved before keeps its label (imports carry none). A row's one-time code is saved
+  /// beside its login; a row without one leaves a code the login already has.
   ///
   /// `keepingSaved`: another browser's logins: one already saved here (same site and username) stays
   /// as it is, so importing again never puts back a password changed in Dew since, nor rewrites every item (with iCloud
@@ -39,6 +43,11 @@ public extension PasswordStore {
         try upsert(host: row.host, username: row.username, password: row.password, label: labels[id] ?? "")
         result.saved += 1
         present.insert(id)
+        // The login is in either way; a code the Keychain refuses is only not counted.
+        if let code = row.oneTimeCode, let host = SiteMatching.normalizedHost(row.host),
+           (try? saveOneTimeCode(code, host: host, username: row.username)) != nil {
+          result.codes += 1
+        }
       } catch {
         result.failed += 1
         if result.firstFailure == nil { result.firstFailure = String(describing: error) }

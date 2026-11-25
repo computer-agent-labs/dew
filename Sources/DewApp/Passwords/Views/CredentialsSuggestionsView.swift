@@ -34,7 +34,8 @@ struct CredentialsSuggestionsOverlay: View {
 }
 
 /// Old `CredentialsListView`: accent glass panel (dark), the page's logins ("from host"), "More Passwords", and until
-/// passwords were imported "From Safari, Chrome…"; the highlighted row shows ⏎. Hovering highlights; clicking fills.
+/// passwords were imported "From Safari, Chrome…"; the highlighted row shows ⏎. Hovering highlights; clicking fills. On a
+/// one-time-code field, only the site's logins that have a code ("One-time code from host"); a pick fills the code.
 struct CredentialsListView: View {
   let system: PasswordsSystem
   let tabID: UUID
@@ -61,12 +62,16 @@ struct CredentialsListView: View {
         ScrollView {
           LazyVStack(spacing: 0) {
             ForEach(Array(suggestion.credentials.enumerated()), id: \.element.id) { index, credential in
-              row(index: index, icon: "key.fill", title: credential.username.isEmpty ? "(no username)" : credential.username,
-                  subtitle: "from \(credential.prettyHostWithLabel)")
+              row(index: index, icon: suggestion.isCode ? "lock.rotation" : "key.fill",
+                  title: credential.username.isEmpty ? "(no username)" : credential.username,
+                  subtitle: suggestion.isCode ? "One-time code from \(credential.prettyHostWithLabel)" : "from \(credential.prettyHostWithLabel)")
                 .id(index)
             }
-            row(index: suggestion.credentials.count, icon: "ellipsis.circle.fill", title: "More Passwords", subtitle: "from other websites")
-              .id(suggestion.credentials.count)
+            // A code field lists the logins with a code, and nothing else.
+            if !suggestion.isCode {
+              row(index: suggestion.credentials.count, icon: "ellipsis.circle.fill", title: "More Passwords", subtitle: "from other websites")
+                .id(suggestion.credentials.count)
+            }
           }
           .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { scrollHeight = $0 }
         }

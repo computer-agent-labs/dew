@@ -246,6 +246,99 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertEqual(got7, .unavailable)
   }
 
+  /// One-time codes: a code field lists only the site's logins with a code (no More Passwords…, no import row), a pick
+  /// is a code fill (`.fillCode`) of the login's code at that moment into that field by the password fill's checks, and
+  /// a list hidden since doesn't turn a later fill into one; Dew Agent's fill carries the code for a code
+  /// step, says whether the code may be on the page, and with an Allow that covers only the code step sends no username
+  /// or password.
+  func testCodeFieldsListLoginsWithACodeAndFillItsCurrentCode() async throws {
+    let octo = SavedCredential(host: "github.com", username: "octo"), amy = SavedCredential(host: "github.com", username: "amy")
+    let controller = makeController([(octo, "hunter2"), (amy, "pw")], imported: false)
+    let seed = try XCTUnwrap(OneTimeCodeSeed.parse("JBSWY3DPEHPK3PXP"))
+    try controller.store.saveOneTimeCode(seed, host: "github.com", username: "octo")
+    controller.storeDidChange()
+    let clock = Date(timeIntervalSince1970: 1_700_000_015)
+    controller.now = { clock }
+    let codeFocus = #"{"type":"focus","token":"\#(token)","field":"code","rect":{"x":100,"y":200,"width":240,"height":30},"dpr":2,"empty":true,"typed":""}"#
+
+    send(controller, codeFocus)
+    let suggestion = try XCTUnwrap(controller.suggestions[tab])
+    XCTAssertTrue(suggestion.isCode && suggestion.visible)
+    XCTAssertEqual(suggestion.credentials, [octo], "only the login with a code")
+    XCTAssertFalse(suggestion.showsImportRow)
+    XCTAssertEqual(suggestion.rowCount, 1)
+    controller.selectRow(tabID: tab, index: 1)
+    XCTAssertTrue(actions.isEmpty, "no More Passwords… row on a code field")
+    controller.selectRow(tabID: tab, index: 0)
+    XCTAssertEqual(actions, [.fillCode(octo)], "a pick on a code field is a code fill")
+    try controller.fillCode(tabID: tab, credential: octo)
+    let script = try XCTUnwrap(scripts.last)
+    XCTAssertTrue(script.contains(#""code":"\#(seed.code(at: clock))""#), script)
+    XCTAssertFalse(script.contains("hunter2"), "a code field never gets the password")
+    XCTAssertTrue(script.contains(#""token":"\#(token)""#))
+    XCTAssertThrowsError(try controller.fillCode(tabID: tab, credential: amy)) { XCTAssertEqual($0 as? PasswordsController.FillError, .missingCode) }
+    pageURL = URL(string: "https://evil.example/")!
+    XCTAssertThrowsError(try controller.fillCode(tabID: tab, credential: octo)) { XCTAssertEqual($0 as? PasswordsController.FillError, .notSameSite) }
+    pageURL = URL(string: "https://github.com/login")!
+    // The list is gone (hidden by the pick): a later fill of the login (the credentials modal's Fill) is a password fill.
+    XCTAssertEqual(controller.suggestions[tab]?.visible, false)
+    try controller.fill(tabID: tab, credential: octo)
+    XCTAssertTrue(try XCTUnwrap(scripts.last).contains(#""password":"hunter2""#), "a stale code list doesn't make it a code fill")
+    XCTAssertFalse(scripts.last!.contains(#""code""#))
+
+    // No login with a code on the site: no list.
+    try controller.store.saveOneTimeCode(nil, host: "github.com", username: "octo")
+    controller.storeDidChange()
+    send(controller, codeFocus)
+    XCTAssertEqual(controller.suggestions[tab]?.visible, false)
+    try controller.store.saveOneTimeCode(seed, host: "github.com", username: "octo")
+    controller.storeDidChange()
+
+    // Dew Agent: the code goes along; the answer says what the page did with it.
+    controller.tabDidNavigate(tab)
+    var evaluated: [String] = []
+    var answer: String? = #"{"code":true,"submitted":true,"button":"Verify","codeKind":"app"}"#
+    controller.evaluate = { _, script in evaluated.append(script); return answer }
+    let step = await controller.agentFill(tabID: tab, credential: octo, password: false)
+    XCTAssertEqual(step.outcome, .code(submitted: true))
+    XCTAssertEqual(step.code, seed.code(at: clock))
+    XCTAssertNil(step.password, "an Allow for the code step reads no password")
+    XCTAssertTrue(step.codeFilled)
+    let sent = try XCTUnwrap(evaluated.last)
+    XCTAssertTrue(sent.contains(#""codeOnly":true"#) && !sent.contains("hunter2") && !sent.contains(#""username""#), sent)
+
+    XCTAssertTrue(step.codeReachedPage)
+    // `codeReachedPage`: whether what Dew Agent reads is scrubbed of the code (it may be on the page).
+    let cases: [(String?, PasswordsController.AgentFillOutcome, Bool, OneTimeCodeKind?, Bool)] = [
+      (#"{"codeKind":"phone"}"#, .codeWanted(.phone), false, .phone, false),
+      (#"{"codeKind":"email"}"#, .codeWanted(.email), false, .email, false),
+      (#"{"needsAllow":true}"#, .needsAllow, false, nil, false),
+      (#"{"notLogin":true}"#, .notLogin, false, nil, false),
+      (#"{"user":true,"pass":true,"submitted":true,"code":true}"#, .filled(password: true, submitted: true), true, nil, true),
+      (#"{"user":true,"pass":true,"submitted":false,"codeKind":"phone"}"#, .filled(password: true, submitted: false), false, .phone, false),
+      (#""relayed""#, .sentToFrame, false, nil, true),
+      (nil, .noLoginField, false, nil, true),
+    ]
+    for (page, outcome, codeFilled, kind, reached) in cases {
+      answer = page
+      let filled = await controller.agentFill(tabID: tab, credential: octo)
+      XCTAssertEqual(filled.outcome, outcome, page ?? "no answer")
+      XCTAssertEqual(filled.codeFilled, codeFilled, page ?? "no answer")
+      XCTAssertEqual(filled.codeKind, kind, page ?? "no answer")
+      XCTAssertEqual(filled.codeReachedPage, reached, page ?? "no answer")
+    }
+    XCTAssertTrue(try XCTUnwrap(evaluated.last).contains("hunter2"), "a whole sign-in's Allow sends the password")
+
+    // A code with under 3 seconds left is waited out, and the next one goes.
+    var waited: [Duration] = []
+    var late = Date(timeIntervalSince1970: 1_700_000_038)
+    controller.now = { late }
+    controller.sleep = { duration in waited.append(duration); late = late.addingTimeInterval(2) }
+    let fresh = await controller.agentFill(tabID: tab, credential: octo)
+    XCTAssertEqual(waited, [.seconds(2)])
+    XCTAssertEqual(fresh.code, seed.code(at: Date(timeIntervalSince1970: 1_700_000_040)))
+  }
+
   func testSavePrompt() throws {
     let controller = makeController()
     var prompts: [PasswordsController.PendingSave] = []

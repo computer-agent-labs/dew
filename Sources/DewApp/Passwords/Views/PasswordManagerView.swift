@@ -195,7 +195,9 @@ struct CredentialRow: View {
 }
 
 /// Old `CredentialsView`: header (favicon, "site (label or username)"), Website / Username / Password (+ generator) /
-/// Label rows, the status line, Delete (→ "Delete permanently") / Cancel / Edit | Save.
+/// Label rows, the status line, Delete (→ "Delete permanently") / Cancel / Edit | Save. The one-time code row: the
+/// login's current code (and the seconds it has left) while viewing; while editing, a setup key or `otpauth://` link
+/// pasted in adds or replaces it, and the minus button takes it away.
 struct CredentialDetailView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
@@ -211,6 +213,10 @@ struct CredentialDetailView: View {
   @State private var status: String?
   @State private var deleteIntention = false
   @State private var showGenerator = false
+  /// The login's one-time code seed, read with its password; and, while editing, a new one pasted in or a removal.
+  @State private var seed: OneTimeCodeSeed?
+  @State private var codeInput = ""
+  @State private var removingCode = false
 
   init(system: PasswordsSystem, original: SavedCredential?, onSaved: @escaping (SavedCredential?) -> Void) {
     self.system = system
@@ -221,15 +227,33 @@ struct CredentialDetailView: View {
     _username = State(initialValue: original?.username ?? "")
     _label = State(initialValue: original?.label ?? "")
     _password = State(initialValue: original.flatMap { try? system.controller.store.password(host: $0.host, username: $0.username) } ?? "")
+    _seed = State(initialValue: original.flatMap { try? system.controller.store.oneTimeCode(host: $0.host, username: $0.username) })
   }
 
   private func save() {
     guard editing else { editing = true; return }
+    let pasted = codeInput.trimmingCharacters(in: .whitespacesAndNewlines)
+    let newSeed = pasted.isEmpty ? nil : OneTimeCodeSeed.parse(pasted)
+    if !pasted.isEmpty, newSeed == nil {
+      flash("That isn't a setup key or an otpauth:// link")
+      return
+    }
     do {
-      try system.controller.store.replace(original, host: host, username: username, password: password, label: label)
+      let store = system.controller.store
+      try store.replace(original, host: host, username: username, password: password, label: label)
+      let normalized = SiteMatching.normalizedHost(host) ?? host
+      if let newSeed {
+        try store.saveOneTimeCode(newSeed, host: normalized, username: username)
+        seed = newSeed
+      } else if removingCode {
+        try store.saveOneTimeCode(nil, host: normalized, username: username)
+        seed = nil
+      }
+      codeInput = ""
+      removingCode = false
       system.controller.storeDidChange()
       editing = false
-      let saved = SavedCredential(host: SiteMatching.normalizedHost(host) ?? host, username: username, label: label)
+      let saved = SavedCredential(host: normalized, username: username, label: label)
       if let original { system.loginChanged(from: original, to: saved) }
       onSaved(saved)
     } catch {
@@ -286,6 +310,7 @@ struct CredentialDetailView: View {
         if editing {
           field("Label", icon: "tag.fill", placeholder: "label (optional)", text: $label)
         }
+        oneTimeCodeRow
       }
 
 
@@ -325,6 +350,8 @@ struct CredentialDetailView: View {
                 username = original?.username ?? ""
                 label = original?.label ?? ""
                 password = original.flatMap { try? system.controller.store.password(host: $0.host, username: $0.username) } ?? ""
+                codeInput = ""
+                removingCode = false
               }
             }
             .buttonStyle(.simple(Color.secondary))
@@ -343,6 +370,61 @@ struct CredentialDetailView: View {
     .e2eFrame("passwords.detail")
     .animationWrapper(.fastSnap, value: status)
     .animationWrapper(.fastSnap, value: editing)
+  }
+
+  /// The one-time code: its current code, ticking, while viewing (none saved: no row); while editing, the field a setup
+  /// key or `otpauth://` link is pasted into, and minus to take a saved one away.
+  @ViewBuilder private var oneTimeCodeRow: some View {
+    let saved = seed != nil && !removingCode
+    if editing {
+      HStack(spacing: 6) {
+        HStack {
+          Image(systemName: "lock.rotation")
+            .foregroundColor(.secondary.opacity(0.7))
+            .frame(width: 20)
+            .dewToolTip("One-time code", side: .leading)
+          // Secure, as the password is: a setup key is as good as the code.
+          SecureField(saved ? "paste a new setup key to replace it" : "setup key or otpauth:// link (optional)", text: $codeInput)
+            .textFieldStyle(.plain)
+            .passwordFieldChrome(theme)
+        }
+        if saved {
+          Button { removingCode = true; codeInput = "" } label: {
+            Image(systemName: "minus.circle")
+              .padding(.vertical, 6)
+              .padding(.horizontal, 8)
+              .background(theme.background.highlighted(.low).opacity(0.7))
+              .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.basic)
+          .dewToolTip("Remove the one-time code")
+        }
+      }
+    } else if let seed {
+      TimelineView(.periodic(from: .now, by: 1)) { context in
+        let code = seed.code(at: context.date)
+        HStack {
+          Image(systemName: "lock.rotation")
+            .foregroundColor(.secondary.opacity(0.7))
+            .frame(width: 20)
+            .dewToolTip("One-time code", side: .leading)
+          HStack(spacing: 4) {
+            Text(OneTimeCodeSeed.spaced(code))
+              .font(.body.monospacedDigit())
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .accessibilityIdentifier("passwords.detail.code")
+            Text("\(seed.secondsLeft(at: context.date))s")
+              .font(.caption.monospacedDigit())
+              .foregroundColor(.secondary)
+            Button { copy(code, "One-time code", secret: true) } label: { Image(systemName: "doc.on.doc") }
+              .buttonStyle(.basic)
+              .dewToolTip("Copy one-time code")
+          }
+          .passwordFieldChrome(theme)
+        }
+      }
+    }
   }
 
   /// Old `KeychainTextFieldView` + `TextFieldCopyButton`: icon, field (read-only until Edit), copy button.

@@ -13,7 +13,9 @@ import Observation
 ///   an account owns the open data) and none of the site's saved logins already has them (`pendingSave`);
 /// - suggestions / fills only for http(s) frames of the same site as the tab's main frame, with logins of that site;
 ///   a fill targets the exact frame origin and token that reported the field, and needs a user action (click / ⏎ on a
-///   suggestion, or the credentials modal), after the app's authentication (Touch ID / password).
+///   suggestion, or the credentials modal), after the app's authentication (Touch ID / password);
+/// - a one-time-code field lists the site's logins that have a one-time code, and a pick fills the login's current code
+///   (worked out at that moment from its seed, `OneTimeCodeSeed`) the same way, by the same checks.
 @MainActor
 @Observable
 public final class PasswordsController {
@@ -34,8 +36,11 @@ public final class PasswordsController {
     public var selectedIndex: Int
     public var visible: Bool
 
-    /// Rows: credentials + "More Passwords" (+ "From Safari, Chrome…").
-    public var rowCount: Int { credentials.count + 1 + (showsImportRow ? 1 : 0) }
+    /// A one-time-code field: its rows are the logins with a code, and nothing else.
+    public var isCode: Bool { field == .code }
+
+    /// Rows: credentials + "More Passwords" (+ "From Safari, Chrome…"); a code field's, its credentials alone.
+    public var rowCount: Int { isCode ? credentials.count : credentials.count + 1 + (showsImportRow ? 1 : 0) }
 
     /// Field rect in the page's CSS px (frame offset applied); nil while a sub-frame's offset is unknown.
     public var pageRect: CGRect? {
@@ -55,6 +60,8 @@ public final class PasswordsController {
 
   public enum RowAction: Equatable, Sendable {
     case fill(SavedCredential)
+    /// A pick on a one-time-code field's list: the login's code, not its password.
+    case fillCode(SavedCredential)
     case moreCredentials(host: String, typedUsername: String)
     case importPasswords
   }
@@ -81,6 +88,8 @@ public final class PasswordsController {
   @ObservationIgnored private var recentUsernames: [UUID: (host: String, username: String, date: Date)] = [:]
   @ObservationIgnored private var hideTasks: [UUID: Task<Void, Never>] = [:]
   @ObservationIgnored private var cachedCredentials: [SavedCredential]?
+  /// The logins with a one-time code (`SavedCredential.id`), cached like the list.
+  @ObservationIgnored private var cachedCodeLogins: Set<String>?
   /// When the store last refused to list logins (`allCredentials`).
   @ObservationIgnored private var failedReadAt: Date?
   /// Logins the user declined to save in a tab ("Not now"): not offered again until the tab closes.
@@ -105,6 +114,8 @@ public final class PasswordsController {
   /// How long a refused read lists nothing before the store is asked again. A locked login keychain may ask to be
   /// unlocked on each read, and logins are read on every login-field focus and Settings redraw.
   @ObservationIgnored public var retryAfterFailedRead: TimeInterval = 60
+  /// Waits out the last moments of a one-time code before filling one for Dew Agent (tests make it instant).
+  @ObservationIgnored public var sleep: (Duration) async -> Void = { try? await Task.sleep(for: $0) }
 
   public init(store: any PasswordStore, isActive: Bool = true, importedPasswords: Bool = false) {
     self.store = store
@@ -135,9 +146,21 @@ public final class PasswordsController {
     SiteMatching.credentials(allCredentials(), forPageHost: host, typedUsername: typedUsername)
   }
 
+  /// The logins that have a one-time code (`SavedCredential.id`s): none when the store won't say.
+  public func loginsWithOneTimeCodes() -> Set<String> {
+    if let cachedCodeLogins { return cachedCodeLogins }
+    let ids = (try? store.loginsWithOneTimeCodes()) ?? []
+    cachedCodeLogins = ids
+    return ids
+  }
+
+  /// Whether `credential` has a one-time code.
+  public func hasOneTimeCode(_ credential: SavedCredential) -> Bool { loginsWithOneTimeCodes().contains(credential.id) }
+
   /// Call after any change to the store made elsewhere (manager, import).
   public func storeDidChange() {
     cachedCredentials = nil
+    cachedCodeLogins = nil
     failedReadAt = nil
     revision += 1
   }
@@ -162,8 +185,10 @@ public final class PasswordsController {
       guard empty else { hide(tabID: tabID, token: token); return true }
       guard let pageHost = SiteMatching.host(of: mainFrameURL(tabID)), SiteMatching.samePasswordSite(pageHost, frameHost) else { return true }
       cancelHide(tabID)
-      let credentials = credentials(forPageHost: frameHost, typedUsername: typed)
-      guard !credentials.isEmpty || !importedPasswords else {
+      let isCode = field == .code
+      // A code field: the site's logins with a one-time code; none, and no list (there's nothing to import for it).
+      let credentials = isCode ? credentials(forPageHost: frameHost).filter(hasOneTimeCode) : credentials(forPageHost: frameHost, typedUsername: typed)
+      guard !credentials.isEmpty || (!importedPasswords && !isCode) else {
         hide(tabID: tabID, token: token)
         return true
       }
@@ -171,7 +196,7 @@ public final class PasswordsController {
       let suggestion = Suggestion(
         token: token, frameOrigin: frameOrigin, isMainFrame: isMainFrame, pageHost: pageHost, field: field, rect: rect,
         devicePixelRatio: dpr, frameOffset: isMainFrame ? .zero : offsets[token], credentials: credentials,
-        showsImportRow: !importedPasswords, selectedIndex: previous?.token == token && previous?.visible == true ? previous!.selectedIndex : 0,
+        showsImportRow: !importedPasswords && !isCode, selectedIndex: previous?.token == token && previous?.visible == true ? previous!.selectedIndex : 0,
         visible: true)
       suggestions[tabID] = suggestion
       tabsWithLoginFields.insert(tabID)
@@ -275,7 +300,10 @@ public final class PasswordsController {
     guard let suggestion = suggestions[tabID], suggestion.visible else { return }
     let action: RowAction
     if let credential = suggestion.credentials[safe: index] {
-      action = .fill(credential)
+      // Which fill a pick is travels with it: a list hidden since doesn't turn a later fill into a code fill.
+      action = suggestion.isCode ? .fillCode(credential) : .fill(credential)
+    } else if suggestion.isCode {
+      return
     } else if index == suggestion.credentials.count {
       action = .moreCredentials(host: suggestion.pageHost, typedUsername: "")
     } else if suggestion.showsImportRow, index == suggestion.credentials.count + 1 {
@@ -317,7 +345,7 @@ public final class PasswordsController {
   // MARK: Fill
 
   public enum FillError: Error, Equatable, Sendable {
-    case noLoginField, notSameSite, missingPassword
+    case noLoginField, notSameSite, missingPassword, missingCode
   }
 
   /// Where a fill for the tab goes: the field it last reported focused, else the login form it reported.
@@ -339,11 +367,34 @@ public final class PasswordsController {
                                                               username: credential.username, password: password)))
   }
 
+  /// Fills the login's current one-time code (worked out now from its seed) into the code field the person picked it on
+  /// (a `.fillCode` row, after the app authenticated the user), by the same frame, token and site checks as `fill`.
+  public func fillCode(tabID: UUID, credential: SavedCredential) throws {
+    guard let suggestion = suggestions[tabID], suggestion.isCode else { throw FillError.noLoginField }
+    guard let pageURL = mainFrameURL(tabID), let pageOrigin = Self.originString(pageURL), let pageHost = SiteMatching.host(of: pageURL),
+          let frameHost = SiteMatching.host(of: URL(string: suggestion.frameOrigin)),
+          SiteMatching.samePasswordSite(pageHost, frameHost),
+          SiteMatching.samePasswordSite(credential.host, frameHost) else { throw FillError.notSameSite }
+    guard let seed = try? store.oneTimeCode(host: credential.host, username: credential.username) else { throw FillError.missingCode }
+    runScript(tabID, PasswordsPageScript.dispatchScript(.fillCode(origin: suggestion.frameOrigin, pageOrigin: pageOrigin, token: suggestion.token,
+                                                                  code: seed.code(at: now()))))
+  }
+
   /// What Dew Agent's sign-in came to (`agentFill`).
   public enum AgentFillOutcome: Equatable, Sendable {
     /// Filled: the password too, or only a first step's username; and sent, or not (no form, or its button does more
-    /// than sign in: `AgentFill.button`).
+    /// than sign in: `AgentFill.button`). A code box in the form itself took the login's code too (`AgentFill.codeFilled`),
+    /// or was left for the person (`AgentFill.codeKind`, and the form wasn't sent).
     case filled(password: Bool, submitted: Bool)
+    /// A code step: Dew filled the login's current one-time code, and sent it or not.
+    case code(submitted: Bool)
+    /// A code step Dew can't fill: the page wants a texted or emailed code, or the login has no one-time code.
+    case codeWanted(OneTimeCodeKind)
+    /// A sign-in's code step Dew can't send itself (no form, no button, or one it doesn't take for a sign-in's: boxes
+    /// that send themselves, a script's own button): nothing filled, so no code is left on the page.
+    case codeCantSend
+    /// A username or password form while the Allow covers only the code step: another sign-in, which asks again.
+    case needsAllow
     /// A sign-in form inside a frame of the page took it; what it did there can't come back (the page after shows it).
     case sentToFrame
     case noLoginField
@@ -361,8 +412,24 @@ public final class PasswordsController {
     public var password: String?
     /// The form's submit button, as it reads, when Dew left it unpressed because it does more than sign in.
     public var button: String?
-    public init(_ outcome: AgentFillOutcome, password: String? = nil, button: String? = nil) {
+    /// The one-time code worked out for it, to take out of what Dew Agent reads too; nil when the login has none.
+    public var code: String?
+    /// A code box in the sign-in form took the code (`.filled`).
+    public var codeFilled = false
+    /// What the page's code box wants, when Dew left it (`.filled`) or couldn't fill it (`.codeWanted` carries it too).
+    public var codeKind: OneTimeCodeKind?
+    /// The code may be on the page: filled, given to a frame (whose answer can't come back), or sent to a page that
+    /// didn't answer. What Dew Agent reads is scrubbed of it then.
+    public var codeReachedPage = false
+    /// What to take out of what Dew Agent reads from now on: the password read for it, and the code when it may be on the page
+    /// (a code the page script was sent but didn't fill isn't).
+    public var secrets: [String] { (password.map { [$0] } ?? []) + (codeReachedPage ? code.map { [$0] } ?? [] : []) }
+    /// A code box in the sign-in form that Dew left (`.filled`): what it wants.
+    public var codeLeft: OneTimeCodeKind? { if case .filled = outcome, !codeFilled { codeKind } else { nil } }
+    public init(_ outcome: AgentFillOutcome, password: String? = nil, button: String? = nil, code: String? = nil, codeFilled: Bool = false,
+                codeKind: OneTimeCodeKind? = nil) {
       self.outcome = outcome; self.password = password; self.button = button
+      self.code = code; self.codeFilled = codeFilled; self.codeKind = codeKind
     }
   }
 
@@ -379,7 +446,11 @@ public final class PasswordsController {
   /// token that reported the form) plus a secure page and frame; then the form is sent. With no form reported yet (a
   /// first step with only a username), the top frame's own form, found by the page script. Works while Dew is the
   /// default password manager only.
-  public func agentFill(tabID: UUID, credential: SavedCredential) async -> AgentFill {
+  ///
+  /// The login's one-time code, when it has one, goes along for a code step (or a code box in the form): worked out now,
+  /// a code with under 3 seconds left waited out first. `password` false: the Allow covers only the code step (the
+  /// password went in), so no username or password is sent, and a sign-in form comes back `needsAllow`.
+  public func agentFill(tabID: UUID, credential: SavedCredential, password includePassword: Bool = true) async -> AgentFill {
     guard isActive else { return AgentFill(.unavailable) }
     guard let pageURL = mainFrameURL(tabID), Self.isSecureForAgent(pageURL), let pageOrigin = Self.originString(pageURL),
           let pageHost = SiteMatching.host(of: pageURL), SiteMatching.samePasswordSite(credential.host, pageHost) else { return AgentFill(.otherSite) }
@@ -389,30 +460,55 @@ public final class PasswordsController {
             SiteMatching.samePasswordSite(pageHost, frameHost) else { return AgentFill(.otherSite) }
       target = reported
     }
-    guard let password = try? store.password(host: credential.host, username: credential.username) else {
-      return AgentFill(.unavailable)
+    var password: String?
+    if includePassword {
+      guard let read = try? store.password(host: credential.host, username: credential.username) else { return AgentFill(.unavailable) }
+      password = read
+    }
+    var code: String?
+    if let seed = try? store.oneTimeCode(host: credential.host, username: credential.username) {
+      let left = seed.secondsLeft(at: now())
+      if left < 3 { await sleep(.seconds(left)) }
+      code = seed.code(at: now())
     }
     let script = PasswordsPageScript.dispatchScript(.agentFill(origin: target.frameOrigin, pageOrigin: pageOrigin, token: target.token,
-                                                               username: credential.username, password: password))
-    guard let answer = await evaluate(tabID, script) else { return AgentFill(.noLoginField, password: password) }
-    let (outcome, button) = Self.agentFillOutcome(answer)
-    return AgentFill(outcome, password: password, button: button)
+                                                               username: includePassword ? credential.username : nil, password: password, code: code))
+    guard let answer = await evaluate(tabID, script) else {
+      var unanswered = AgentFill(.noLoginField, password: password, code: code)
+      unanswered.codeReachedPage = code != nil
+      return unanswered
+    }
+    var filled = Self.agentFillOutcome(answer)
+    filled.password = password
+    filled.code = code
+    filled.codeReachedPage = code != nil && (filled.codeFilled || filled.outcome == .sentToFrame)
+    return filled
   }
 
-  /// The page script's answer to an agent fill (JSON): what it filled and sent, and the button it left unpressed;
-  /// "relayed" when a sub-frame took it, whose answer can't come back.
-  nonisolated static func agentFillOutcome(_ answer: String) -> (AgentFillOutcome, String?) {
+  /// The page script's answer to an agent fill (JSON): what it filled and sent, the button it left unpressed, and a code
+  /// box it filled or left; "relayed" when a sub-frame took it, whose answer can't come back. No secrets in it.
+  nonisolated static func agentFillOutcome(_ answer: String) -> AgentFill {
     guard let data = answer.data(using: .utf8), let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
-      return (.noLoginField, nil)
+      return AgentFill(.noLoginField)
     }
-    if value as? String == "relayed" { return (.sentToFrame, nil) }
-    guard let filled = value as? [String: Any] else { return (.noLoginField, nil) }
-    if filled["notLogin"] as? Bool == true { return (.notLogin, nil) }
-    let user = filled["user"] as? Bool ?? false, pass = filled["pass"] as? Bool ?? false
-    guard user || pass else { return (.noLoginField, nil) }
+    if value as? String == "relayed" { return AgentFill(.sentToFrame) }
+    guard let filled = value as? [String: Any] else { return AgentFill(.noLoginField) }
+    if filled["notLogin"] as? Bool == true { return AgentFill(.notLogin) }
+    if filled["needsAllow"] as? Bool == true { return AgentFill(.needsAllow) }
+    if filled["cantSend"] as? Bool == true { return AgentFill(.codeCantSend) }
     let submitted = filled["submitted"] as? Bool ?? false
     let button = (filled["button"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(80)) }
-    return (.filled(password: pass, submitted: submitted), submitted ? nil : button)
+    let kind = (filled["codeKind"] as? String).map { OneTimeCodeKind(page: $0) }
+    if filled["code"] as? Bool == true, filled["user"] == nil, filled["pass"] == nil {
+      return AgentFill(.code(submitted: submitted), button: submitted ? nil : button, codeFilled: true, codeKind: kind)
+    }
+    let user = filled["user"] as? Bool ?? false, pass = filled["pass"] as? Bool ?? false
+    guard user || pass else {
+      if let kind { return AgentFill(.codeWanted(kind), codeKind: kind) }
+      return AgentFill(.noLoginField)
+    }
+    return AgentFill(.filled(password: pass, submitted: submitted), button: submitted ? nil : button, codeFilled: filled["code"] as? Bool == true,
+                     codeKind: kind)
   }
 
   // MARK: Save prompt

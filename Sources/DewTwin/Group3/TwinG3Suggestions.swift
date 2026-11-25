@@ -55,10 +55,14 @@ final class TwinSuggestionsOverlay: NSView {
     case .passwords(let system):
       guard let s = system.controller.suggestions[tabID], s.visible, system.controller.isActive, let rect = s.pageRect else { return nil }
       let scale = CGFloat(s.devicePixelRatio) / max(system.backingScale(), 1)
+      // On a one-time-code field, only the site's logins that have a code, and nothing else; a pick fills the code.
       var rows = s.credentials.map { c in
-        TwinSuggestionList.Row(icon: "key.fill", title: c.username.isEmpty ? "(no username)" : c.username, subtitle: "from \(c.prettyHostWithLabel)")
+        TwinSuggestionList.Row(icon: s.isCode ? "lock.rotation" : "key.fill", title: c.username.isEmpty ? "(no username)" : c.username,
+                               subtitle: s.isCode ? "One-time code from \(c.prettyHostWithLabel)" : "from \(c.prettyHostWithLabel)")
       }
-      rows.append(TwinSuggestionList.Row(icon: "ellipsis.circle.fill", title: "More Passwords", subtitle: "from other websites"))
+      if !s.isCode {
+        rows.append(TwinSuggestionList.Row(icon: "ellipsis.circle.fill", title: "More Passwords", subtitle: "from other websites"))
+      }
       let trailing = s.showsImportRow
         ? TwinSuggestionList.Row(icon: "square.and.arrow.down", title: "From Safari, Chrome…", subtitle: "Import passwords from other browsers") : nil
       return Model(rows: rows, trailing: trailing, selected: s.selectedIndex,

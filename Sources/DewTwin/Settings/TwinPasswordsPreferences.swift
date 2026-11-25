@@ -661,8 +661,10 @@ final class TwinCredentialRow: NSView {
 
 /// A login's card (`CredentialDetailView`): its site's icon (30 pt) and "site (label or username)" (headline), Website,
 /// Username, Password (with the generator while editing) and Label (while editing), each in a field with a copy button;
-/// the status line; Delete (→ "Delete permanently") / Cancel / Edit | Save; 20 pt in, on the background with the panel's
-/// outline and shadow.
+/// the one-time code (the login's current code, ticking, and the seconds it has left, while viewing; while editing, a
+/// setup key or `otpauth://` link pasted in adds or replaces it, and the minus button takes it away); the status line;
+/// Delete (→ "Delete permanently") / Cancel / Edit | Save; 20 pt in, on the background with the panel's outline and
+/// shadow.
 @MainActor
 final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   private let app: AppState
@@ -676,6 +678,17 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
   private var password: String
   private var status: String?
   private var deleteIntention = false
+  /// The login's one-time code seed, read with its password; and, while editing, a new one pasted in or a removal.
+  private var seed: OneTimeCodeSeed?
+  private var codeInput = ""
+  private var removingCode = false
+  /// The code row's seconds left (`.caption`, secondary), and the minus button that takes a saved code away while editing.
+  private let codeSeconds = TwinLabel(labelWithString: "")
+  private let removeCode = TwinBasicButton(symbol: "minus.circle")
+  private let removeCodeFill = TwinStillLayer()
+  private var removeCodeTip: TwinToolTip?
+  /// Ticks the code while it shows (`TimelineView(.periodic(by: 1))`).
+  private var codeTicker: Timer?
   private let icon = TwinStillLayer()
   private let heading = TwinLabel(labelWithString: "")
   private let statusLabel = TwinLabel(labelWithString: "")
@@ -724,6 +737,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     username = original?.username ?? ""
     label = original?.label ?? ""
     password = original.flatMap { try? system.controller.store.password(host: $0.host, username: $0.username) } ?? ""
+    seed = original.flatMap { try? system.controller.store.oneTimeCode(host: $0.host, username: $0.username) }
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 10
@@ -748,9 +762,48 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     generator.setAccessibilityLabel("Generate secure password")
     generatorTip = TwinToolTip(on: generator, app: app, text: { "Generate secure password" })
     addSubview(generator)
+    codeSeconds.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+    addSubview(codeSeconds)
+    removeCodeFill.cornerRadius = 7
+    removeCodeFill.cornerCurve = .continuous
+    layer?.addSublayer(removeCodeFill)
+    removeCode.action = { [weak self] in
+      guard let self else { return }
+      self.removingCode = true
+      self.codeInput = ""
+      self.rebuild()
+    }
+    removeCode.setAccessibilityLabel("Remove the one-time code")
+    removeCodeTip = TwinToolTip(on: removeCode, app: app, text: { "Remove the one-time code" })
+    addSubview(removeCode)
     E2EViewFramesTwin.tag(self, "passwords.detail")
     rebuild()
   }
+
+  /// The code ticks while it shows in a window; off the screen the ticker stops.
+  private func syncTicker() {
+    let wanted = !codeSeconds.isHidden && window != nil
+    guard wanted != (codeTicker != nil) else { return }
+    codeTicker?.invalidate()
+    codeTicker = nil
+    guard wanted else { return }
+    let ticker = Timer(timeInterval: 1, repeats: true) { [weak self] timer in
+      // Freed while still in a window: the ticker stops with it.
+      guard let self else { timer.invalidate(); return }
+      MainActor.assumeIsolated { self.needsLayout = true }
+    }
+    RunLoop.main.add(ticker, forMode: .common)
+    codeTicker = ticker
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    syncTicker()
+  }
+
+  private static let codeKey = "One-time code"
+  /// A saved code that isn't being taken away.
+  private var savedCode: Bool { seed != nil && !removingCode }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -774,6 +827,13 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
       ("Password", "key.horizontal.fill", "password", password, true),
     ]
     if editing { specs.append(("Label", "tag.fill", "label (optional)", label, false)) }
+    // Secure while editing, as the password is: a setup key is as good as the code. Viewing, no saved code: no row.
+    if editing {
+      specs.append((Self.codeKey, "lock.rotation", savedCode ? "paste a new setup key to replace it" : "setup key or otpauth:// link (optional)",
+                    codeInput, true))
+    } else if seed != nil {
+      specs.append((Self.codeKey, "lock.rotation", "", "", false))
+    }
     for (title, symbol, placeholder, value, secure) in specs {
       let iconLayer = TwinStillLayer()
       iconLayer.name = symbol
@@ -783,7 +843,13 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
       chrome.cornerCurve = .continuous
       layer?.addSublayer(chrome)
       let text: NSTextField
-      if secure && !editing {
+      if title == Self.codeKey && !editing {
+        // Not selectable, as in today's app: ⌘C would put the code on the pasteboard as plain text, not as the copy
+        // button's secret.
+        text = TwinLabel(labelWithString: "")
+        text.isSelectable = false
+        text.setAccessibilityIdentifier("passwords.detail.code")
+      } else if secure && !editing {
         text = TwinLabel(labelWithString: value.isEmpty ? "" : String(repeating: "•", count: min(value.count, 16)))
       } else if secure {
         text = NSSecureTextField()
@@ -803,10 +869,10 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
         text.delegate = self
         text.identifier = NSUserInterfaceItemIdentifier(title)
       }
-      text.font = .systemFont(ofSize: 13)
+      text.font = title == Self.codeKey && !editing ? .monospacedDigitSystemFont(ofSize: 13, weight: .regular) : .systemFont(ofSize: 13)
       addSubview(text)
       let copy = TwinBasicButton(symbol: "doc.on.doc")
-      copy.action = { [weak self] in self?.copyValue(title, secret: secure) }
+      copy.action = { [weak self] in self?.copyValue(title, secret: secure || title == Self.codeKey) }
       copy.setAccessibilityLabel("Copy \(title.lowercased())")
       addSubview(copy)
       fieldTips.append(TwinToolTip(on: copy, app: app, text: { "Copy \(title.lowercased())" }))
@@ -818,6 +884,10 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     }
     generator.isHidden = !editing
     generatorFill.isHidden = !editing
+    removeCode.isHidden = !(editing && savedCode)
+    removeCodeFill.isHidden = removeCode.isHidden
+    codeSeconds.isHidden = editing || seed == nil
+    syncTicker()
     dewAgentRow?.removeFromSuperview()
     dewAgentRow = nil
     if let original, !editing,
@@ -860,6 +930,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     case "Website": return host
     case "Username": return username
     case "Password": return password
+    case Self.codeKey: return editing ? codeInput : seed.map { $0.code(at: Date()) } ?? ""
     default: return label
     }
   }
@@ -870,6 +941,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     case "Website": host = field.stringValue
     case "Username": username = field.stringValue
     case "Password": password = field.stringValue
+    case Self.codeKey: codeInput = field.stringValue
     default: label = field.stringValue
     }
     needsLayout = true
@@ -894,11 +966,28 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
         rebuild()
       }
     }
+    let pasted = codeInput.trimmingCharacters(in: .whitespacesAndNewlines)
+    let newSeed = pasted.isEmpty ? nil : OneTimeCodeSeed.parse(pasted)
+    if !pasted.isEmpty, newSeed == nil {
+      flash("That isn't a setup key or an otpauth:// link")
+      return
+    }
     do {
-      try system.controller.store.replace(original, host: host, username: username, password: password, label: label)
+      let store = system.controller.store
+      try store.replace(original, host: host, username: username, password: password, label: label)
+      let normalized = SiteMatching.normalizedHost(host) ?? host
+      if let newSeed {
+        try store.saveOneTimeCode(newSeed, host: normalized, username: username)
+        seed = newSeed
+      } else if removingCode {
+        try store.saveOneTimeCode(nil, host: normalized, username: username)
+        seed = nil
+      }
+      codeInput = ""
+      removingCode = false
       system.controller.storeDidChange()
       editing = false
-      let saved = SavedCredential(host: SiteMatching.normalizedHost(host) ?? host, username: username, label: label)
+      let saved = SavedCredential(host: normalized, username: username, label: label)
       // An edited login keeps Dew Agent's answer (`PasswordsSettings.loginChanged`).
       if let original { system.loginChanged(from: original, to: saved) }
       onSaved(saved)
@@ -946,6 +1035,8 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
       username = original.username
       label = original.label
       password = (try? system.controller.store.password(host: original.host, username: original.username)) ?? ""
+      codeInput = ""
+      removingCode = false
       rebuild()
     }
   }
@@ -1018,16 +1109,37 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
         generator.frame = rect
         end = rect.minX - 6
       }
+      // The minus button, 6 pt after the code's field, in the generator's plate.
+      if f.key == Self.codeKey, editing, savedCode {
+        let ms = removeCode.fittingSize
+        let box = CGSize(width: ms.width + 16, height: ms.height + 12)
+        let rect = CGRect(x: end - box.width, y: y + (h - box.height) / 2, width: box.width, height: box.height)
+        removeCodeFill.frame = rect
+        removeCodeFill.backgroundColor = colors.background.highlighted(.low).opacity(0.7).cgColor(in: appearance)
+        removeCode.frame = rect
+        end = rect.minX - 6
+      }
       let chrome = CGRect(x: inner.minX + 20 + 8, y: y, width: max(0, end - inner.minX - 28), height: h)
       f.chrome.frame = chrome
       f.chrome.backgroundColor = colors.background.highlighted(.low).opacity(0.7).cgColor(in: appearance)
-      let hasValue = !value(f.key).isEmpty
+      // The code field while editing has no copy button (what's typed there isn't saved yet).
+      let hasValue = !value(f.key).isEmpty && !(f.key == Self.codeKey && editing)
       f.copy.isHidden = !hasValue
       var textEnd = chrome.maxX - 8
       if hasValue {
         let cs = f.copy.fittingSize
         f.copy.frame = CGRect(x: textEnd - cs.width, y: chrome.midY - cs.height / 2, width: cs.width, height: cs.height)
         textEnd = f.copy.frame.minX - 4
+      }
+      // The current code ("123 456") and, 4 pt before the copy button, the seconds it has left.
+      if f.key == Self.codeKey, !editing, let seed {
+        let now = Date()
+        f.text.stringValue = OneTimeCodeSeed.spaced(seed.code(at: now))
+        codeSeconds.stringValue = "\(seed.secondsLeft(at: now))s"
+        codeSeconds.textColor = .secondaryLabelColor
+        let ss = codeSeconds.intrinsicContentSize
+        codeSeconds.frame = CGRect(x: textEnd - ss.width + 2, y: chrome.midY - ss.height / 2, width: ss.width, height: ss.height)
+        textEnd = codeSeconds.frame.minX - 4 + 2
       }
       f.text.textColor = .labelColor
       f.text.frame = CGRect(x: chrome.minX + 8 - 2, y: chrome.midY - th / 2, width: max(0, textEnd - chrome.minX - 8 + 4), height: th)
