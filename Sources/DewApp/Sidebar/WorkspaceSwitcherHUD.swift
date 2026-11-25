@@ -69,9 +69,18 @@ final class CommandHoldMonitor {
     appletBadges = []
   }
 
-  /// Workspace row: a modal or the editor came up: the ⌘ down now (pending or shown) holds nothing until it's let go.
+  /// The single modifier (⌘ in Modern, ⌃ in Classic) that jumps to workspaces by number; nil if remapped elsewhere.
+  private var workspaceHoldModifier: NSEvent.ModifierFlags? {
+    guard let mods = app.commandSystem?.env.shortcuts.appMapping[.goToWorkspace(0)]?.first?.modifiers else { return .command }
+    if mods == .command { return .command }
+    if mods == .control { return .control }
+    return nil
+  }
+
+  /// Workspace row: a modal or the editor came up: the modifier down now (pending or shown) holds nothing until it's let go.
   func blockCommandUntilRelease() {
-    guard rowMode, NSEvent.modifierFlags.contains(.command) || lastFlags.contains(.command) else { return }
+    guard rowMode, let wsFlag = workspaceHoldModifier,
+          NSEvent.modifierFlags.contains(wsFlag) || lastFlags.contains(wsFlag) else { return }
     disarmCommand()
   }
 
@@ -101,38 +110,42 @@ final class CommandHoldMonitor {
     guard app.isActiveWindow else { return }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .function, .numericPad])
     lastFlags = flags
-    // A key without ⌘ (typing) while nothing is timed, blocked or shown: what the steps below do for it comes down to
-    // ending a hold that isn't there. `DEW_KEY_PATH_FULL=1`: every step, as before.
-    if !KeyPathSwitch.full, event.type == .keyDown, !flags.contains(.command), holdTask == nil, !commandBlockedUntilRelease,
+    let wsFlag = workspaceHoldModifier
+    let hasWsFlag = wsFlag.map { flags.contains($0) } ?? false
+    // A key without the workspace modifier (typing) while nothing is timed, blocked or shown: what the steps below do for
+    // it comes down to ending a hold that isn't there. `DEW_KEY_PATH_FULL=1`: every step, as before.
+    if !KeyPathSwitch.full, event.type == .keyDown, !hasWsFlag, holdTask == nil, !commandBlockedUntilRelease,
        !app.sidebar.showWorkspaceNumbers, appletBadges.isEmpty {
       holdGeneration += 1
       return
     }
     let isMouse = event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown
     if isMouse {
-      // Only the workspace row cares (the column's badges never did): a ⌘-click is no hold.
-      guard rowMode, flags.contains(.command) else { return }
+      // Only the workspace row cares (the column's badges never did): a modifier-click is no hold.
+      guard rowMode, hasWsFlag else { return }
       disarmCommand()
       return
     }
-    // Workspace row: a ⌘ key that isn't a workspace's number (⌘L, ⌘F…) ends the hold too.
-    if rowMode, event.type == .keyDown, flags == .command, !Self.isWorkspaceNumber(event) {
+    // Workspace row: a modifier key that isn't a workspace's number (⌘L, ⌘F…) ends the hold too.
+    if rowMode, event.type == .keyDown, let wsFlag, flags == wsFlag, !Self.isWorkspaceNumber(event) {
       disarmCommand()
       return
     }
-    if !flags.contains(.command) { commandBlockedUntilRelease = false }
-    if app.sidebar.showWorkspaceNumbers && flags != .command { hideWorkspaceNumbers(released: !flags.contains(.command)) }
+    if !hasWsFlag { commandBlockedUntilRelease = false }
+    if app.sidebar.showWorkspaceNumbers && flags != wsFlag { hideWorkspaceNumbers(released: !hasWsFlag) }
     if flags != .option { appletBadges = [] }
-    if event.type == .keyDown || (flags != .command && flags != .option) || (holdTask != nil && holdFlags != flags) {
+    let isWorkspaceHold = wsFlag != nil && flags == wsFlag
+    let isHoldTrigger = isWorkspaceHold || flags == .option
+    if event.type == .keyDown || !isHoldTrigger || (holdTask != nil && holdFlags != flags) {
       holdTask?.cancel()
       holdTask = nil
       holdGeneration += 1
-      if event.type == .keyDown || (flags != .command && flags != .option) { return }
+      if event.type == .keyDown || !isHoldTrigger { return }
     }
-    let shown = flags == .command ? app.sidebar.showWorkspaceNumbers : !appletBadges.isEmpty
-    guard holdTask == nil, !shown, !(flags == .command && commandBlockedUntilRelease) else { return }
+    let shown = isWorkspaceHold ? app.sidebar.showWorkspaceNumbers : !appletBadges.isEmpty
+    guard holdTask == nil, !shown, !(isWorkspaceHold && commandBlockedUntilRelease) else { return }
     // Workspace row: not with a mouse button down (a drag, a click being made).
-    if rowMode, flags == .command, NSEvent.pressedMouseButtons != 0 || app.sidebar.isDragging { return }
+    if rowMode, isWorkspaceHold, NSEvent.pressedMouseButtons != 0 || app.sidebar.isDragging { return }
     holdFlags = flags
     holdGeneration += 1
     let generation = holdGeneration
@@ -140,7 +153,7 @@ final class CommandHoldMonitor {
       do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
       guard let self, !Task.isCancelled, self.holdGeneration == generation else { return }
       self.holdTask = nil
-      if flags == .command {
+      if isWorkspaceHold {
         self.app.sidebar.showWorkspaceNumbers = true
         if self.rowMode { self.app.workspaceRow.commandHoldBegan() }
       } else {

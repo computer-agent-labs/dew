@@ -101,6 +101,7 @@ final class CommandRegistryTests: XCTestCase {
     let remappable = Set(CommandRegistry.standard.remappableOrder)
     for id: CommandID in [
       .doneMainPage, .renameMainPage, .newPage, .newPageInSide, .newFolder, .newPrivateWindow, .toggleLockPage,
+      .doneActivePage, .editActivePageLink, .goBackInActive, .goForwardInActive, .nextPageInActive, .previousPageInActive,
       .toggleFocus, .goToWorkspace(0), .goToPage(0), .goToPage(8), .goToApplet(0),
       .moveWorkspaceUp, .moveWorkspaceDown, .windowFullscreen, .zoomTextIn, .zoomTextOut,
       .closePeek, .keepPopupAsPage,
@@ -114,13 +115,16 @@ final class CommandRegistryTests: XCTestCase {
   func testShortcutSettingsCommandsIncludeShortcutOnlyWithoutClutteringPalette() {
     let paletteIDs = Set(env.paletteCommands().map(\.id))
     let settingsIDs = Set(env.shortcutSettingsCommands().map(\.id))
-    for id: CommandID in [.goToWorkspace(0), .goToPage(0), .goToApplet(0), .windowFullscreen, .zoomTextIn, .closePeek, .keepPopupAsPage] {
+    for id: CommandID in [
+      .goToWorkspace(0), .goToPage(0), .goToApplet(0), .windowFullscreen, .zoomTextIn, .closePeek, .keepPopupAsPage,
+      .newPageInSide, .toggleLockPage, .doneActivePage, .editActivePageLink, .goBackInActive, .goForwardInActive,
+      .nextPageInActive, .previousPageInActive,
+    ] {
       XCTAssertFalse(paletteIDs.contains(id), "\(id.rawValue) stays out of ⌘K palette")
       XCTAssertTrue(settingsIDs.contains(id), "\(id.rawValue) appears in Settings › Shortcuts")
+      XCTAssertNotNil(env.commandTitle(for: id), "\(id.rawValue) has a readable title")
     }
-    XCTAssertTrue(paletteIDs.contains(.newPageInSide), "New side page is in palette too")
     XCTAssertTrue(paletteIDs.contains(.newPrivateWindow))
-    XCTAssertTrue(paletteIDs.contains(.toggleLockPage))
   }
 
   func testNewPrivateWindowGoToPageAndToggleLockPage() {
@@ -135,7 +139,7 @@ final class CommandRegistryTests: XCTestCase {
     env.run(.goToPage(8), keyboardShortcut: true)
     XCTAssertEqual(context.primaryTabID, mainTabs.last?.id, "index 8 jumps to the last page in the active pane")
 
-    // Toggle lock page locks then unlocks; in Quick it is disabled.
+    // Toggle lock page locks then unlocks; in Quick it is refused.
     context.primaryTabID = context.tabs[0].id
     context.tabs[0].isLocked = false
     env.run(.toggleLockPage, keyboardShortcut: true)
@@ -147,7 +151,6 @@ final class CommandRegistryTests: XCTestCase {
     context.workspaces.append(quick)
     context.tabs[0].workspaceID = quick.id
     context.currentWorkspaceID = quick.id
-    XCTAssertEqual(env.row(.toggleLockPage)?.disabled, true)
     env.run(.toggleLockPage, keyboardShortcut: true)
     XCTAssertFalse(context.tabs[0].isLocked, "Quick pages cannot be locked")
   }

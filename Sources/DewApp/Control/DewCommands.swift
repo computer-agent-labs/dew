@@ -1389,7 +1389,7 @@ extension DewCommands {
       var data: [[String: Any]] = []
       for id in env.registry.remappableOrder + env.registry.ids.filter({ !env.registry.remappableOrder.contains($0) }) {
         let shortcuts = env.shortcuts.shortcuts(for: id)
-        let title = env.row(id)?.title ?? ""
+        let title = env.commandTitle(for: id) ?? ""
         if let query {
           let lower = query.lowercased()
           let byKeys = parsed.map { p in shortcuts.contains { $0.key == p.key && $0.modifiers == p.modifiers } } ?? false

@@ -32,30 +32,6 @@ extension Commands {
         }
       },
 
-      CommandDefinition(.toggleLockPage, row: { env in
-        let tab = env.context.activeTabID.flatMap(env.context.tab) ?? env.context.primaryTab
-        let inQuick = env.context.currentWorkspace?.isQuick == true
-        let locked = tab?.isLocked == true
-        return CommandRow(title: locked ? "Unlock page" : "Lock or unlock page",
-                          subtitle: !locked && inQuick ? quickRefusal : tab?.commandSubtitle,
-                          icon: .symbol(locked ? "lock.open.fill" : "lock.fill"),
-                          disabled: tab == nil || (!locked && inQuick),
-                          category: .customization, keywords: "pin unpin tab lock unlock toggle", priority: .medium)
-      }) { inv in
-        inv.withSelectionTarget(.activeTab) { target in
-          switch target {
-          case .selection(let ids):
-            let allLocked = ids.allSatisfy { inv.context.tab($0)?.isLocked == true }
-            if !allLocked && inv.context.currentWorkspace?.isQuick == true { return }
-            inv.context.setTabLocked(ids, locked: !allLocked)
-          case .tab(let id):
-            guard let tab = inv.context.tab(id) else { return }
-            if !tab.isLocked && inv.context.currentWorkspace?.isQuick == true { return }
-            inv.context.setTabLocked([id], locked: !tab.isLocked)
-          }
-        }
-      },
-
       CommandDefinition(.renameMainPage, row: { env in
         CommandRow(title: "Rename page", icon: .symbol("highlighter"), disabled: env.context.primaryTabID == nil, category: .customization,
                    keywords: "edit modify tab", priority: .high)
@@ -314,13 +290,6 @@ extension Commands {
                    keywords: "new tab go to page", priority: .critical)
       }) { inv in
         inv.env.newPageCommand(inSide: false)
-      },
-
-      CommandDefinition(.newPageInSide, fixedRow: {
-        CommandRow(title: "New side page", subtitle: "open a new page in split screen", icon: .symbol("magnifyingglass"), shiftOption: true,
-                   category: .lazySearch, keywords: "new tab split screen side page", priority: .medium)
-      }) { inv in
-        inv.env.newPageCommand(inSide: true)
       },
 
       CommandDefinition(.lazySearch, fixedRow: {

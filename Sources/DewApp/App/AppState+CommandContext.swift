@@ -65,6 +65,13 @@ extension AppState: CommandContext {
     return workspace.tabs.filter { !$0.liveState.pendingDeletion }.map(summary(of:))
   }
 
+  func visiblePageIDs(inWorkspace workspaceID: UUID, side: Bool) -> [UUID] {
+    guard let workspace = library.workspace(withID: workspaceID) else { return [] }
+    if side { return workspace.secondaryTabs.map(\.id) }
+    let main = workspace.folders.isEmpty ? workspace.primaryTabs : FolderLayout.shownOrder(of: workspace, keeping: workspace.primaryTab)
+    return main.filter { $0.parent?.collapseChildren != true }.map(\.id)
+  }
+
   func tabFlags(inWorkspace workspaceID: UUID) -> [TabFlags] {
     guard let workspace = library.workspace(withID: workspaceID) else { return [] }
     return workspace.tabs.filter { !$0.liveState.pendingDeletion }.map {

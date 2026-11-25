@@ -462,8 +462,15 @@ final class ShortcutStoreTests: XCTestCase {
       XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: false),
                      mode == .traditional ? .inApp(.searchFromAnyApp) : .nothing, "\(mode)")
       XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: false, dewActive: false), .search, "\(mode)")
+      if mode == .traditional {
+        // Adding a conflicting key alongside a free key keeps the free key active inside Dew.
+        store.setShortcuts([Shortcut("w", .command), keys], for: .searchFromAnyApp)
+        XCTAssertEqual(store.appMapping[.searchFromAnyApp], [keys], "free ⌥⌘N stays in appMapping even when ⌘W clashes")
+      }
       store.settings.settings.searchFromAnyApp = false
+      store.rebuild()
       XCTAssertNil(store.searchFromAnyAppShortcut, "turned off")
+      XCTAssertNil(store.appMapping[.searchFromAnyApp], "turned off: removed from appMapping too")
       XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: false, dewActive: false), .nothing, "turned off (\(mode))")
     }
   }
@@ -498,9 +505,14 @@ final class ShortcutStoreTests: XCTestCase {
     var settings = CommandSettings()
     settings.shortcutMappingMode = .traditional
     let (store, _) = makeStore(settings)
+    XCTAssertEqual(store.shortcuts(for: .keepPopupAsPage), [Shortcut(.rightArrow, .option), Shortcut(">", .shift), Shortcut("o", .command)])
     XCTAssertEqual(store.popupMapping[.keepPopupAsPage]?.contains(Shortcut("o", .command)), true)
     XCTAssertEqual(store.popupMapping[.keepPopupAsPage]?.contains(Shortcut(.rightArrow, .option)), true, "⌥→ too")
     XCTAssertEqual(store.popupMapping[.closePeek], [Shortcut("w", .command)], "⌘W closes it")
+    // Remapping a Peek key onto a borrowed popup key (⌘F Find in Peek) reports a conflict.
+    store.setShortcuts([Shortcut("f", .command)], for: .closePeek)
+    XCTAssertTrue(store.conflictingCommandIDs.contains(.closePeek))
+    XCTAssertEqual(store.commands(sharing: Shortcut("f", .command), with: .closePeek), [.findText])
   }
 
   func testMiniWindowMappingIsSubset() {

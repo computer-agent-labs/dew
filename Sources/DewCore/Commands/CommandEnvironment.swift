@@ -279,6 +279,11 @@ public final class CommandEnvironment {
     definition(id).flatMap { registry.row(of: $0, in: self, cached: paletteCachesFixedRows) }
   }
 
+  /// Human-readable title for any command, falling back to shortcut-only names for Settings-only commands.
+  public func commandTitle(for id: CommandID) -> String? {
+    row(id)?.title ?? Commands.shortcutOnlyName(id, rowTitles: [:])
+  }
+
   /// The keycaps a row shows: its fixed shortcut or the command's current shortcut.
   public func rowShortcutStrings(_ id: CommandID, row: CommandRow) -> [String] {
     row.fixedShortcut.map(shortcuts.keycaps(for:)) ?? shortcuts.keycaps(for: id)

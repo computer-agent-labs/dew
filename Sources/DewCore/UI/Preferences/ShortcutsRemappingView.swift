@@ -159,7 +159,7 @@ struct ShortcutsRemappingView: View {
       }
       // 2026-10-29: opt out here; its keys are remapped below ("Search from any app").
       SettingsToggle(searchFromAnyAppTitle, subtitle: "The search shows over the app in front; what you pick opens in a mini-window.",
-                     isOn: Binding(get: { settings.settings.searchFromAnyApp }, set: { settings.settings.searchFromAnyApp = $0 }))
+                     isOn: Binding(get: { settings.settings.searchFromAnyApp }, set: { settings.settings.searchFromAnyApp = $0; store.rebuild() }))
         .uiAnchor("settings.search-from-any-app")
       SettingsToggle("One shortcut enters and leaves Focus mode", subtitle: "Off: Focus mode has its own key to leave.",
                      id: "Enter and Leave Focus mode with the same shortcut",

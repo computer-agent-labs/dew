@@ -248,6 +248,8 @@ public enum DefaultShortcuts {
       (.doneMainPage, Shortcut("d", .command)),
       (.doneSidePage, Shortcut("d", [.command, .shift])),
       (.closePeek, Shortcut("w", .command)),
+      (.keepPopupAsPage, Shortcut(.rightArrow, .option)),
+      (.keepPopupAsPage, Shortcut(">", .shift, layerBehind: true)),
     ]
     // ⌥1–⌥6: the current workspace's applets, in tile order. Last, so they give way to any other command on those keys
     // (⌥[ / ⌥], which the German and Nordic layout tables turn into ⌥5 / ⌥6; `yielding`).
@@ -402,6 +404,8 @@ public enum DefaultShortcuts {
 
       // Peek-only shortcuts (`popupOnly`, editable in Settings › Shortcuts).
       (.closePeek, Shortcut("w", .command)),
+      (.keepPopupAsPage, Shortcut(.rightArrow, .option)),
+      (.keepPopupAsPage, Shortcut(">", .shift, layerBehind: true)),
       (.keepPopupAsPage, Shortcut("o", .command)),
     ]
     for index in 0..<BrowserLibrary.maxApplets {
@@ -540,13 +544,12 @@ public enum DefaultShortcuts {
     yieldingLast(mode == .modern ? modern : traditional)
   }
 
-  /// Popup modal: only 5 commands, borrowing other commands' shortcuts. Keep as a page and find are a Peek's (⌥→, as
-  /// Make subpage, Traditional adds ⌘O; ⌘F, as Find in page).
+  /// Popup modal: 4 commands borrowing other commands' shortcuts. Peek's own editable keys (`closePeek`,
+  /// `keepPopupAsPage`) live directly in `standardMapping` (`popupOnlyOrder`).
   public static let popupBorrowing: [(CommandID, CommandID)] = [
     (.closePopup, .doneMainPage),
     (.sendPopupToSideView, .sendToSideView),
     (.sendPopupToMiniWindow, .toggleMainPagePopOut),
-    (.keepPopupAsPage, .makeSubpage),
     (.findInPeek, .findText),
   ]
 

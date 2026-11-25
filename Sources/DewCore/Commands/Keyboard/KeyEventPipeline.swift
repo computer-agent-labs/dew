@@ -165,8 +165,9 @@ public final class KeyEventPipeline {
     // again: a native field, a modal, a popup or a mini-window can have come up while ⌥ was held, or the sidebar gone.
     if flags == .option, !keyboard.appletBadgePlaces.isEmpty, env.appletShortcutsAllowed(snapshot),
        let place = keyboard.appletBadgePlaces.first(where: { place in
-         let character = env.shortcuts.appMapping[.goToApplet(place)]?.first?.key.character
-         return character != nil && (character == keys.label || character == keys.digit)
+         guard let shortcut = env.shortcuts.appMapping[.goToApplet(place)]?.first,
+               shortcut.modifiers == .option else { return false }
+         return shortcut.key.character == keys.label || shortcut.key.character == keys.digit
        }) {
       env.run(.goToApplet(place), keyboardShortcut: true, eventCharacters: event.characters)
       return consumed(event)
@@ -343,6 +344,7 @@ public final class KeyEventPipeline {
         // own rule, also under "Always the website": Chrome offers that key-down to the browser too, but has no Mac
         // shortcut on a letter or an ⌥ letter for it to run. Checked before the layer-behind test: it is the cheap one,
         // and for every key typed into a page's field it ends the pair.
+        guard !shortcut.isSingleKey || env.settings.settings.enableSingleKeyShortcuts else { continue }
         guard shortcutFlags.contains(.command) || !snapshot.editableFocused || keyboard.overrideMode else { continue }
         guard shortcutFlags.contains(.command) || env.isLayerBehind(pair.id) || shortcut.layerBehind || shortcut.reserved
                 || (everyKey && !shortcut.isSingleKey) else { continue }
