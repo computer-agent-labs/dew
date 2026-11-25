@@ -98,6 +98,8 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   private(set) var heldCertificateDecisions: [any CertificateErrorRequest] = []
   /// What file choosers are answered with (nil cancels them).
   var fileChooserAnswer: [URL]?
+  /// The mode each file chooser asked the app for, in order.
+  private(set) var fileChooserModes: [FileChooserMode] = []
   /// Device choosers and file access questions (patch 0018) are handed here; unset → dismissed.
   var onDeviceChooser: ((any DeviceChooserRequest) -> Void)?
   var onFileAccess: ((any FileAccessQuestion) -> Void)?
@@ -158,6 +160,7 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   }
   func browser(_ browser: any BrowserHandle, requestsFileChooser request: any FileChooserRequest) {
     fileChooserRequests += 1
+    fileChooserModes.append(request.mode)
     request.respond(urls: fileChooserAnswer)
   }
   func browser(_ browser: any BrowserHandle, requestsDeviceChooser request: any DeviceChooserRequest) {

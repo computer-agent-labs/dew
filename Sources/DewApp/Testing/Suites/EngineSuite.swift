@@ -1698,6 +1698,41 @@ final class EngineSuites: E2ESuiteProvider {
         }
       }
 
+      // Chromium patch 0025: CEF 158 had no case for SELECT_FOLDER, so a site's folder picker asked the app for a file
+      // (FILE_DIALOG_OPEN) and Dew's panel couldn't choose a folder. The probe answers whatever it's asked, so the other
+      // folder tests can't see the mode: this one checks it.
+      s.test("dialogs: a folder picker asks the app for a folder, a file input for a file (patch 0025)", requires: web) { ctx in
+        try ctx.requireSiteQuestionsPatch()
+        try ctx.requireChromiumPatch("folder-pickers-ask-for-a-folder", "0025 (folder pickers ask for a folder)")
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("dew-e2e-fsa-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("a.txt")
+        try Data("a".utf8).write(to: file)
+        ctx.onCleanup { try? fm.removeItem(at: folder) }
+        let br = try await ctx.openBrowser(try ctx.fixture("/dialogs/devices.html"))
+        br.probe.onFileAccess = { $0.respond(.allow) }
+        try await ctx.step("<input type=file>") {
+          br.probe.fileChooserAnswer = [file]
+          let asked = br.probe.fileChooserModes.count
+          let pick = """
+            new Promise(r => { const i = document.createElement('input'); i.type = 'file'; document.body.appendChild(i);
+              i.addEventListener('change', () => r(i.files.length ? i.files[0].name : 'none'));
+              i.addEventListener('cancel', () => r('cancelled')); i.click() })
+            """
+          ctx.expectEqual(try await ctx.js(br.handle, pick, userGesture: true).string, "a.txt", "the page gets the file")
+          ctx.expectEqual(Array(br.probe.fileChooserModes.dropFirst(asked)), [.open], "the app was asked for a file")
+        }
+        try await ctx.step("showDirectoryPicker()") {
+          br.probe.fileChooserAnswer = [folder]
+          let asked = br.probe.fileChooserModes.count
+          try await ctx.click("#folder", in: br)
+          let r = try await ctx.waitForJS(br.handle, "window.__result.folder", timeout: 15)
+          ctx.expect(r["ok"].bool == true && r["value"]["name"].string == folder.lastPathComponent, "the page gets the folder", r.brief())
+          ctx.expectEqual(Array(br.probe.fileChooserModes.dropFirst(asked)), [.openFolder], "the app was asked for a folder")
+        }
+      }
+
       s.test("extensions: action state + hosted popup reports the active tab", requires: web) { ctx in
         let ext: ExtensionInfo
         do { ext = try await ctx.probeExtension() } catch { try ctx.fail("ExtensionsController lists/loads the probe extension: \(error)") }
@@ -2032,6 +2067,12 @@ extension E2EContext {
     let id = try await engine.extensions.loadUnpacked(at: path)
     await engine.extensions.refresh()
     return try unwrap(engine.extensions.installed.first { $0.id == id }, "probe extension loaded (\(id))")
+  }
+
+  /// The engine's framework lists this Chromium patch (`DewChromiumPatches`, by name); ENV otherwise.
+  func requireChromiumPatch(_ name: String, _ label: String) throws {
+    let patches = DewEngineBootstrap.diagnostics(engine)["chromiumPatches"] as? [String] ?? []
+    if !patches.contains(where: { $0.contains(name) }) { try envBlocked("this engine has no Chromium patch \(label)") }
   }
 
   /// Chromium patch 0017's exports are in the engine (extension actions without Chrome's toolbar); ENV otherwise.
