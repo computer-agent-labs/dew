@@ -267,8 +267,19 @@ extension MiniWindowController {
       .environment(app)
       .environment(app.palette)
       .sidebarAnimationPolicy(app)
-    let hosting = NSHostingView(rootView: root)
+    let hosting = MiniWindowHostingView(rootView: root)
     hosting.sizingOptions = []
     return hosting
   }
+}
+
+/// The mini-window's root, as the main window's (`RootHostingView.opaqueRectForWindowMoveWhenInTitlebar`): the window
+/// server moves the window from none of its title-bar strip. Unanswered, the strip (its top 32 pt, over the header's
+/// buttons) was the window server's to drag: a click on ⌄, back or ✓ with a normal click's small wobble moved the window a
+/// few points while the button acted. The header's empty strip (`TopBarChromeNSView`) drags the window and zooms it on a
+/// double-click itself. It answers although the window is movable by its background (the main window's answers nothing
+/// then): that covers the background, not this strip. AppKit's question is private: if a later macOS stops asking it,
+/// the strip goes back to being draggable everywhere.
+final class MiniWindowHostingView<Content: View>: NSHostingView<Content> {
+  @objc(_opaqueRectForWindowMoveWhenInTitlebar) func opaqueRectForWindowMoveWhenInTitlebar() -> NSRect { bounds }
 }

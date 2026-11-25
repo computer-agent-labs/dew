@@ -380,6 +380,81 @@ extension UISuites {
       await drag(from: margin)
       ctx.expect(followed(), "the top bar hidden: a drag on the window's top margin moves it with the pointer, 40 pt each way", moved())
     }
+
+    // The same for a mini-window's header: its title-bar strip was the window server's to drag (`MiniWindowHostingView`).
+    s.test("title bar drag: a click with a small wobble on a mini-window header button (⌄, back) runs it and leaves the window where it is; the header's empty strip still drags and zooms it",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: real clicks needed") }
+      let (d, _) = try await ctx.shell()
+      let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/popup/links.html")
+      let id = tab.id.uuidString
+      let controller = try ctx.unwrap(mini.windowController as? MiniWindowController, "mini-window controller")
+      let list = try ctx.unwrap(controller.workspaceList, "the link's ⌄ list")
+      let browser = try ctx.unwrap(d.e2eBrowser(tabID: id), "page browser")
+      try await ctx.loadFixture(browser, "/theme/blue.html")   // a real navigation: back's own click goes back
+      try await ctx.waitUntil("back shows", timeout: 5) { tab.liveState.canGoBack && E2EViewFrames.frame("miniWindow.back", in: mini) != nil }
+      try await ctx.waitUntil("the list is built after the window opens", timeout: 5) { list.isPrepared }
+      let start = mini.frame
+      ctx.onCleanup { mini.setFrame(start, display: true) }
+      try await ctx.env.ensureForeground(mini)
+      mini.makeKeyAndOrderFront(nil)
+      await ctx.sleep(0.5)   // back has scaled in
+      let strip = mini.contentLayoutRect.maxY   // the title-bar strip is above it
+      ctx.log("macOS \(ProcessInfo.processInfo.operatingSystemVersionString), title-bar strip \(mini.frame.height - strip) pt")
+      @MainActor func moved() -> String { "window \(start) → \(mini.frame)" }
+      @MainActor func hit(_ at: NSPoint) -> String { mini.contentView?.superview?.hitTest(at).map { "\(type(of: $0))".prefix(40) }.map(String.init) ?? "-" }
+
+      /// Presses `id`'s button where it's in the title-bar strip, with a 3 pt wobble before letting go: `acted` comes true
+      /// and the window stays.
+      @MainActor func press(_ id: String, _ what: String, acted: @MainActor () -> Bool) async throws {
+        let control = try await ctx.visibleControl(id, in: mini, what)
+        try ctx.require(control.maxY > strip + 4, "\(what) reaches into the title-bar strip", "\(control), strip from \(strip)")
+        let at = NSPoint(x: control.midX, y: (max(control.minY, strip) + control.maxY) / 2)
+        let under = hit(at)
+        await RealPointer.press(at: at, in: mini, wobble: 3)
+        let ran = await ctx.poll(timeout: 3) { acted() }
+        ctx.log("\(what) at \(control), pressed at \(at) (\(under)): ran \(ran), \(moved())")
+        ctx.expect(ran, "\(what): the click runs it")
+        await ctx.sleep(0.3)
+        ctx.expect(mini.frame == start, "\(what): the window stays", moved())
+        mini.setFrame(start, display: true)
+      }
+      try await press("miniWindow.openIn.list.\(id)", "⌄") { controller.state.showWorkspaceList }
+      list.close()
+      try await ctx.waitUntil("the list closed", timeout: 3) { list.phase == .hidden }
+      mini.makeKeyAndOrderFront(nil)
+      await ctx.sleep(0.4)
+      try await press("miniWindow.back", "back") { tab.liveState.canGoForward }
+
+      /// The window moved as the pointer did: 40 pt right and 40 pt down, within 2 pt (no second drag on top of the first).
+      @MainActor func followed() -> Bool { abs(mini.frame.minX - start.minX - 40) <= 2 && abs(mini.frame.minY - start.minY + 40) <= 2 }
+      @MainActor func drag(_ what: String, from point: NSPoint) async {
+        mini.setFrame(start, display: true)
+        await ctx.sleep(0.3)
+        let under = hit(point)
+        await RealPointer.press(at: point, in: mini, wobble: 40)
+        await ctx.sleep(0.3)
+        ctx.log("drag on \(what) from \(point) (\(under)): moved by (\(mini.frame.minX - start.minX), \(mini.frame.minY - start.minY))")
+        ctx.expect(followed(), "a drag on \(what) moves the window with the pointer, 40 pt each way", moved())
+      }
+      // The header's empty strip, in the title-bar strip and below it.
+      let frame = try ctx.unwrap(mini.contentView?.superview, "the window's frame")
+      @MainActor func emptyHeader(y: CGFloat) throws -> NSPoint {
+        let spot = stride(from: 70, to: mini.frame.width - 20, by: 2).map { NSPoint(x: $0, y: y) }.first { frame.hitTest($0) is TopBarChromeNSView }
+        return try ctx.unwrap(spot, "an empty stretch of the header at \(y)")
+      }
+      await drag("the header's empty strip", from: try emptyHeader(y: (strip + mini.frame.height) / 2 - 2))
+      // Just below the title pill: the header's band under it (the pill sits 5 pt above the header's bottom).
+      let pill = try ctx.unwrap(E2EViewFrames.frame("miniWindow.titleBar.\(id)", in: mini), "the title pill")
+      await drag("the header below the title-bar strip", from: try emptyHeader(y: pill.minY - 2))
+
+      // A double-click on the header's empty strip zooms it (from a frame smaller than the screen's).
+      mini.setFrame(start, display: true)
+      await ctx.sleep(0.4)
+      await RealPointer.doubleClick(at: try emptyHeader(y: (strip + mini.frame.height) / 2 - 2), in: mini)
+      ctx.expect(await ctx.poll(timeout: 3) { mini.isZoomed && mini.frame.width > start.width }, "a double-click on the header's empty strip zooms the window",
+                 "window \(start) → \(mini.frame)")
+    }
   }
 }
 
