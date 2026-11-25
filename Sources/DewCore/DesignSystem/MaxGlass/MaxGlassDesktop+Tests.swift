@@ -24,4 +24,28 @@ extension MaxGlassDesktop {
                    placement: nil, setting: "a test's solid colour")
   }
 }
+
+extension MaxGlass {
+  /// E2E only: Increase Contrast and Reduce Transparency as our glass reads them, whatever the Mac's (nil: the Mac's).
+  nonisolated(unsafe) static var displayOptionsForTests: (increaseContrast: Bool, reduceTransparency: Bool)?
+
+  /// E2E only: our glass draws with these display options now (nil: the Mac's own again), for captures of a surface with
+  /// Increase Contrast or Reduce Transparency on, without changing a test Mac's settings.
+  @MainActor public static func showDisplayOptionsForTests(increaseContrast: Bool, reduceTransparency: Bool) {
+    displayOptionsForTests = (increaseContrast, reduceTransparency)
+    displayOptionsChanged()
+  }
+
+  @MainActor public static func showMacDisplayOptionsForTests() {
+    guard displayOptionsForTests != nil else { return }
+    displayOptionsForTests = nil
+    displayOptionsChanged()
+  }
+
+  @MainActor private static func displayOptionsChanged() {
+    log("display options shown for a test: increase contrast \(increasesContrast), reduce transparency \(reducesTransparency)")
+    NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    NotificationCenter.default.post(name: MaxGlassBackdrop.didChange, object: nil)
+  }
+}
 #endif
