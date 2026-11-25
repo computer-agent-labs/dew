@@ -1559,6 +1559,35 @@ final class EngineSuites: E2ESuiteProvider {
         }
       }
 
+      // Chromium 158 refuses a file chooser when the page's top-level window is under 400×300 (FileChooserMinWindowSize).
+      // Each engine browser is a window of its own sized to the page, so a narrow page got none; Dew turns the feature off
+      // (`DewEngineCore`). The folder picker reaches the app in any mode: CEF 158 hands it over as a plain open (no SELECT_FOLDER
+      // case in its file dialog manager).
+      s.test("dialogs: a page under 400×300 opens a file chooser and a folder picker", requires: web) { ctx in
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dew-e2e-narrow-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        ctx.onCleanup { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("upload.txt")
+        try Data("dew upload".utf8).write(to: file)
+        let br = try await ctx.openBrowser(try ctx.fixture("/nav/a.html"), frame: NSRect(x: 0, y: 0, width: 300, height: 500))
+        try await ctx.step("<input type=file>") {
+          br.probe.fileChooserAnswer = [file]
+          let pick = """
+            new Promise(r => { const i = document.createElement('input'); i.type = 'file'; document.body.appendChild(i);
+              i.addEventListener('change', async () => r(i.files.length ? i.files[0].name + ':' + await i.files[0].text() : 'none'));
+              i.addEventListener('cancel', () => r('cancelled')); i.click() })
+            """
+          ctx.expectEqual(try await ctx.js(br.handle, pick, userGesture: true).string, "upload.txt:dew upload", "the chosen file, readable")
+          ctx.expectEqual(br.probe.fileChooserRequests, 1, "the app was asked for a file")
+        }
+        try await ctx.step("showDirectoryPicker()") {
+          br.probe.fileChooserAnswer = nil   // cancelled: AbortError, as when Chromium refused, but only after the app was asked
+          let pick = "showDirectoryPicker().then(d => 'picked ' + d.name, e => e.name)"
+          ctx.expectEqual(try await ctx.js(br.handle, pick, userGesture: true).string, "AbortError", "cancelled")
+          ctx.expectEqual(br.probe.fileChooserRequests, 2, "the app was asked for the folder picker too")
+        }
+      }
+
       // A chooser or file question its page no longer asks (it went elsewhere) is withdrawn: the app takes it down and a
       // late answer does nothing.
       s.test("dialogs: a device chooser and a file question go when their page goes to another site (patch 0018)", requires: web) { ctx in
