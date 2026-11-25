@@ -24,6 +24,9 @@ public final class UndoStack {
     public let id: UUID
     /// Returned by `undo()` (e.g. for the toast); e.g. "Marked as done".
     public let title: String
+    /// What Edit ▸ Undo names it, after "Undo" ("Mark as Done"): a verb, where `title` is the toast's past tense. Nil:
+    /// plain "Undo".
+    public let menuName: String?
     /// Identifying properties (e.g. `["action": "Archive workspace", "workspaceId": …]`),
     /// used with `removeAll(where:)` to drop actions that no longer apply.
     public let properties: [String: String]
@@ -48,15 +51,23 @@ public final class UndoStack {
     !actions.isEmpty
   }
 
+  /// Edit ▸ Undo's title for the step `undo()` takes back: "Undo Mark as Done", or "Undo" when it has no name; nil when
+  /// there is nothing to undo.
+  public var menuTitle: String? {
+    guard let top = actions.last else { return nil }
+    return top.menuName.map { "Undo \($0)" } ?? "Undo"
+  }
+
   /// Pushes an undoable action.
   public func push(
     title: String,
+    menuName: String? = nil,
     properties: [String: String] = [:],
     stackUndo: Bool = false,
     undo: @escaping @MainActor () -> Void,
     cleanup: @escaping @MainActor () -> Void = {}
   ) {
-    let action = Action(id: UUID(), title: title, properties: properties, stackUndo: stackUndo, undo: undo, cleanup: cleanup)
+    let action = Action(id: UUID(), title: title, menuName: menuName, properties: properties, stackUndo: stackUndo, undo: undo, cleanup: cleanup)
     actions.append(action)
     changeCount += 1
 

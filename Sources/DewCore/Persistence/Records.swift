@@ -474,7 +474,11 @@ public struct ChangeBatch: Sendable, Equatable {
     for id in deleteTweakIds { _ = try TweakRecord.deleteOne(db, key: id) }
     for id in deleteBookmarkIds { _ = try BookmarkRecord.deleteOne(db, key: id) }
     for id in deleteAgentThreadEventIds { _ = try AgentThreadEventRecord.deleteOne(db, key: id) }
-    for id in deleteAgentThreadIds { _ = try AgentThreadRecord.deleteOne(db, key: id) }
+    for id in deleteAgentThreadIds {
+      _ = try AgentThreadRecord.deleteOne(db, key: id)
+      // Its run's journal goes with it (`DewAgentRunJournal`).
+      for table in AgentTables.byThread { try db.execute(sql: "DELETE FROM \(table) WHERE threadId = ?", arguments: [id]) }
+    }
     for ws in upsertWorkspaces { try ws.upsert(db) }
     for tab in upsertTabs { try tab.upsert(db) }
     for folder in upsertFolders { try folder.upsert(db) }

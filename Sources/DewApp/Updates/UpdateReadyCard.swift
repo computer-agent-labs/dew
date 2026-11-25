@@ -9,6 +9,8 @@ import SwiftUI
 /// says what it does.
 struct UpdateReadyCard: View {
   let version: String
+  /// Dew Agent's chats with a run going: the button's tooltip says they stop.
+  var dewAgentChats = 0
   let restart: () -> Void
   @Environment(Palette.self) private var palette
   @State private var hovering = false
@@ -81,7 +83,8 @@ struct UpdateReadyCard: View {
     .buttonStyle(.dewPlain)
     // Pointer action: none — the hover look
     .onHover { hovering = $0 }
-    .dewToolTip([DewToolTip("Restart to get version \(version)")], side: .above)
+    .dewToolTip([DewToolTip(["Restart to get version \(version).", AlertCatalogue.dewAgentStops(dewAgentChats)].compactMap { $0 }.joined(separator: " "))],
+                side: .above)
     .accessibilityLabel("Restart now")
     .accessibilityIdentifier("sidebar.updateReady.restart")
     .e2eFrame("sidebar.updateReady.restart")

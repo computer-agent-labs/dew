@@ -19,10 +19,16 @@ struct HintSpotlightLayer: View {
   var body: some View {
     ZStack(alignment: .topLeading) {
       if let content = presenter.content, let placement = presenter.placement {
-        HintCardShadow(shape: HintCardShape(side: placement.side, tip: placement.tip), light: content.isTour)
-          .frame(width: placement.card.width, height: placement.card.height)
-          .modifier(HintStageEffect(stage: presenter.stage, home: placement.home, fadesIn: true))
-          .offset(x: placement.card.minX, y: placement.card.minY)
+        // (Not while the tour's card waits for the next step or is on its way there: it comes back, made afresh, where
+        // the card has landed, so it never travels on a clock of its own and trails the card as a ghost.)
+        if !presenter.holding, !presenter.gliding {
+          HintCardShadow(shape: HintCardShape(side: placement.side, tip: placement.tip), light: content.isTour)
+            .frame(width: placement.card.width, height: placement.card.height)
+            .modifier(HintStageEffect(stage: presenter.stage, home: placement.home, fadesIn: true))
+            .offset(x: placement.card.minX, y: placement.card.minY)
+            // motion: the shadow fades back in under the card once it has landed
+            .transition(.opacity.animation(.easeOut(duration: 0.15)))
+        }
         if let target = placement.target, let plate = placement.plate {
           // The control lit like a selected row (`HintLook.targetCue`): comes and goes with the card.
           RoundedRectangle(cornerRadius: min(placement.targetRadius, target.height / 2), style: .continuous)
@@ -32,12 +38,14 @@ struct HintSpotlightLayer: View {
             .opacity(presenter.stage == .shown || presenter.stage == .mastered ? 1 : 0)
             // motion: the tip cards' timing is tuned (card, then circle, then arrow), and paced by the tour's own waits
             .animation(.easeOut(duration: 0.2), value: presenter.stage)
-        } else if placement.target != nil || placement.line != nil {
+        } else if placement.target != nil || placement.line != nil, !presenter.holding, !presenter.gliding {
+          // (Not while the card waits for the window or is on its way to the next step: they draw once it has landed.)
           // A step just done says so on its card (`TourCardModel.result`): what its circle and arrow pointed at has
           // changed (the row marked done left, the box closed, Dew Agent's button moved as its panel opened), so they go
           // at once rather than ring an empty spot (2026-11-21).
           let done: Bool = { if case .tour(let model) = content { return model.result != nil }; return false }()
-          HintConnector(placement: placement, colour: content.colour(palette), shown: presenter.stage == .shown)
+          HintConnector(placement: placement, colour: content.colour(palette), shown: presenter.stage == .shown, thin: !content.isTour,
+                        lead: presenter.connectorLead)
             .id(presenter.connectorSerial)
             .opacity(done ? 0 : 1)
             // motion: the step's circle and arrow leave as its result shows, quicker than the card's own exit
@@ -75,6 +83,15 @@ struct HintCardShadow: View {
   }
 }
 
+/// When the circle and line start to draw.
+@MainActor
+enum HintConnectorTiming {
+  /// After a card comes in: once it has settled.
+  static let lead: Duration = .milliseconds(Int((0.03 + HintStageEffect.settleTime + 0.08) * 1000))
+  /// After the tour's card has glided to the next step: it has landed already, so a breath.
+  static let afterGlide: Duration = .milliseconds(80)
+}
+
 /// The line and the ring. They draw in after the card has landed (the line, then the ring from where the line meets
 /// it), and fade with the card. With Reduce Motion or animations off they fade in, already whole.
 private struct HintConnector: View {
@@ -82,14 +99,16 @@ private struct HintConnector: View {
   let colour: Color
   /// The card is up (not on its way in or out).
   let shown: Bool
+  /// Use the clean thin rounded connector + concentric ring (hint cards) rather than the tour's hand-drawn marker.
+  var thin = false
+  /// How long they wait before they draw (`HintConnectorTiming`; nil: after a card comes in).
+  var lead: Duration?
   @State private var drawn = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.animationPolicy) private var policy
   @Environment(\.colorScheme) private var colorScheme
 
-  /// The line starts a moment after the card has settled and takes 0.3 s; the
-  /// ring starts in the line's last 60 ms and takes 0.22 s.
-  private static let lead: Duration = .milliseconds(Int((0.03 + HintStageEffect.settleTime + 0.08) * 1000))
+  /// The line takes 0.3 s; the ring starts in the line's last 60 ms and takes 0.22 s.
   private static let lineTime = 0.3, ringTime = 0.22, overlap = 0.06
   /// A hand takes a little longer round a circle than a machine round a ring.
   private static let circleTime = 0.45
@@ -100,7 +119,7 @@ private struct HintConnector: View {
     let moves = policy.enabled && !reduceMotion
     let hasLine = placement.line != nil
     ZStack(alignment: .topLeading) {
-      if HintLook.line == .marker, let line = placement.line, let target = placement.target {
+      if !thin, HintLook.line == .marker, let line = placement.line, let target = placement.target {
         // The agents' marker (`AgentPointingArrow`, "Marker" for them, 2026-11-09; for these, 2026-11-18): a
         // 4 pt felt tip in the colour, an open head on a straight last stretch, one layer of ink with a soft shadow and
         // no outline. The control is circled by hand, and the line lands on that circle. In this order: the card lands,
@@ -162,7 +181,7 @@ private struct HintConnector: View {
     .animation(.easeOut(duration: moves ? 0.16 : 0.22), value: shown)
     .animation(moves ? nil : .easeOut(duration: 0.22), value: drawn)
     .task {
-      try? await Task.sleep(for: moves ? Self.lead : .milliseconds(120))
+      try? await Task.sleep(for: moves ? lead ?? HintConnectorTiming.lead : .milliseconds(120))
       guard !Task.isCancelled else { return }
       drawn = true
     }

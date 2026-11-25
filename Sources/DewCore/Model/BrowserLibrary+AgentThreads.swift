@@ -88,6 +88,8 @@ extension BrowserLibrary {
   /// Threads running now, and waiting on the person: the hub's tile is lit while the first is above zero, and shows ✋
   /// while the second is (`Workspace.isGrayedOut`, `agentsNeedYou`).
   public var workingAgentThreadCount: Int { agentThreads.filter(\.isWorking).count }
+  /// Dew Agent's threads with a run going (working, or a card waiting on the person): what a quit or Restart now stops.
+  public var dewAgentRunningThreadCount: Int { agentThreads.filter { $0.kind == .dewAgent && ($0.isWorking || $0.needsYou) }.count }
   public var needsYouAgentThreadCount: Int { agentThreads.filter(\.needsYou).count }
 
   /// Keeps a new thread (once: an id already here is left as it is).
@@ -137,9 +139,13 @@ extension BrowserLibrary {
   /// After a load: no run outlives the process that ran it (tasks and continuations are never saved, so a relaunch
   /// never resumes an interrupted local Dew Agent run or revives its old Allow buttons). A thread
   /// saved working or waiting on the person is idle now, its run and request gone, so no old reply can answer them.
-  /// Recorded, so the rows say so too. Another Mac's threads are left alone: their run is that Mac's.
-  public func settleInterruptedAgentThreads() {
-    for thread in agentThreads where !thread.isRemote && (thread.state != .idle || thread.runID != nil || thread.pendingRequest != nil) {
+  /// Recorded, so the rows say so too. The ones saved working or waiting are kept in `interruptedAtLoad` as they were.
+  /// Another Mac's threads are left alone: their run is that Mac's. So are Dew Agent's in a build without it
+  /// (`DewExtras.core` nil): their cut run stays as saved for Dew's own build's recovery (`libraryRead`).
+  public func settleInterruptedAgentThreads(dewAgentRecovers: Bool = DewExtras.hasPrivateFeatures) {
+    let settles = { (thread: AgentThread) in !thread.isRemote && (dewAgentRecovers || thread.kind != .dewAgent) }
+    interruptedAtLoad += agentThreads.filter { settles($0) && $0.state != .idle }
+    for thread in agentThreads where settles(thread) && (thread.state != .idle || thread.runID != nil || thread.pendingRequest != nil) {
       updateAgentThread(thread.id) {
         $0.state = .idle
         $0.runID = nil

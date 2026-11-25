@@ -70,8 +70,11 @@ struct PopupActionBar: View {
   @State private var appeared = false
 
   static let height: CGFloat = 30
-  /// A one-line bar's 14 pt (it was 5).
-  static let cornerRadius: CGFloat = 14
+  /// 8 pt continuous, like Lazy Search's highlighted rows and its 28 pt mode chips: off the 14 pt one-line-bar rule,
+  /// which on a 30 pt bar reads as a capsule (from 5 / 14 / 8 / 10 / 11 captures; it was 5 before
+  /// the corner rules, 14 after).
+  /// Its own literal, not `ShellGeometry.minimumCornerRadius`: the cards' floor may move without this bar.
+  static let cornerRadius: CGFloat = 8
 
   var body: some View {
     ZStack {

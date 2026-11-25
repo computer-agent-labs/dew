@@ -406,6 +406,7 @@ final class BrowserWindows {
     }
     app.closeHTMLFullscreenWindows()
     app.windowDidClose()
+    services.hints?.windowClosed(app)
     // The controller (and its window) go once AppKit is done closing it.
     let controller = entries[index].controller
     Task { @MainActor in _ = controller }
@@ -609,8 +610,8 @@ final class BrowserWindows {
 extension BrowserWindows: ActionEffects {
   func present(toast: ActionToast) { activeEffects.present(toast: toast) }
 
-  func registerUndo(title: String, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
-    activeEffects.registerUndo(title: title, stack: stack, undo: undo, cleanup: cleanup)
+  func registerUndo(title: String, menuName: String?, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
+    activeEffects.registerUndo(title: title, menuName: menuName, stack: stack, undo: undo, cleanup: cleanup)
   }
   var undoChangeCount: Int? { activeEffects.undoChangeCount }
   func removeLastUndo() { activeEffects.removeLastUndo() }

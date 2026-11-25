@@ -13,7 +13,7 @@ final class WorkspaceSwipePerfSuites: E2ESuiteProvider {
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
         try workspaceRowOn(ctx, app)
         let row = try ctx.unwrap(app.workspaceRow, "row controller")
-        let list = app.library.steppableWorkspacesInThisWindow
+        let list = app.library.visibleWorkspacesInThisWindow
         guard list.count >= 6 else { try ctx.skip("needs 6 workspaces in this window (has \(list.count))") }
         #if DEBUG
         ctx.log("build: Debug")
@@ -119,7 +119,7 @@ final class WorkspaceSwipePerfSuites: E2ESuiteProvider {
             await ctx.sleep(0.5)
           }
         }
-        ctx.log("visited: \(app.library.steppableWorkspacesInThisWindow.firstIndex { $0 === app.currentWorkspace } ?? -1) of \(list.count)")
+        ctx.log("visited: \(app.library.visibleWorkspacesInThisWindow.firstIndex { $0 === app.currentWorkspace } ?? -1) of \(list.count)")
       }
     }]
   }

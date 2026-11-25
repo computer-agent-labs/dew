@@ -479,6 +479,99 @@ extension UISuites {
         app.currentWorkspace?.liveState.hoveringTab?.id.uuidString == t["a"] && app.sidebar.hoveredFolderItemID == nil
       }
     }
+
+    // The sidebar's resize divider: the split handle's pill, centred in the 8 pt hit area at the pointer's height and
+    // kept inside it, neutral on hover, accent while dragging and still under the pointer; the drag still resizes.
+    @MainActor func dividerShell(_ ctx: E2EContext) async throws -> (NSWindow, AppState, NSRect) {
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      _ = try await ctx.workspace(d, "Divider", tree: [("a", [])])
+      try await ctx.env.ensureForeground(w)
+      let sidebarLayout = E2ESidebarLayout(app.layout)
+      ctx.onCleanup { sidebarLayout.restore(app.layout) }
+      let scheme = app.preferences.colorScheme
+      ctx.onCleanup {
+        app.preferences.colorScheme = scheme
+        app.updatePalette()
+      }
+      app.layout.leftPanelFloatingEnabled = false
+      app.layout.showLeftPanel = true
+      app.layout.leftPanelWidth = Metrics.sidebarDefaultWidth
+      try await ctx.waitUntil("the docked sidebar's divider is on screen", timeout: 3) {
+        E2EViewFrames.frame("sidebar.divider", in: w).map { $0.height > 200 } == true
+      }
+      let divider = try ctx.unwrap(E2EViewFrames.frame("sidebar.divider", in: w), "divider")
+      ctx.log("divider \(divider)")
+      return (w, app, divider)
+    }
+
+    // Hover reaches it in background mode (`E2EVirtualPointer`).
+    s.test("sidebar divider: hovering shows a pill under the pointer, on the sidebar's side of the divider and kept inside it",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (w, app, divider) = try await dividerShell(ctx)
+      @MainActor func pill() -> NSRect? { E2EViewFrames.frame("sidebar.dividerPill", in: w) }
+      let content = try ctx.unwrap(w.contentView, "content view")
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        app.preferences.colorScheme = scheme
+        app.updatePalette()
+        await ctx.sleep(0.4)
+        for (label, y) in [("high", divider.maxY - divider.height * 0.3), ("low", divider.minY + divider.height * 0.3),
+                           ("bottom edge", divider.minY + 2)] {
+          await E2EInput.hover(to: NSPoint(x: divider.midX, y: y), in: w)
+          _ = await ctx.poll(timeout: 2) { pill() != nil }
+          await ctx.sleep(0.3)   // its 50 ms delay and 0.2 s fade
+          ctx.capture(w, "divider-hover-\(label)-\(scheme.rawValue)")
+          guard let pill = pill() else { ctx.expect(false, "hovering the divider (\(label), \(scheme.rawValue)) shows the pill"); continue }
+          ctx.log("\(label), \(scheme.rawValue): pointer y \(y), pill \(pill)")
+          ctx.expect(abs(pill.maxX - divider.midX) < 0.5 && abs(pill.width - 6) < 0.5, "the pill is 6 pt wide, its right edge on the page card's edge", "\(pill)")
+          if label == "bottom edge" {
+            ctx.expect(pill.minY >= divider.minY - 0.5, "the pill stays inside the divider at its bottom edge", "\(pill) in \(divider)")
+          } else {
+            ctx.expect(abs(pill.midY - y) < 1, "the pill is centred on the pointer (\(label))", "pill \(pill.midY), pointer \(y)")
+          }
+        }
+        await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
+        try await ctx.waitUntil("leaving the divider hides the pill (\(scheme.rawValue))", timeout: 2) { pill() == nil }
+      }
+    }
+
+    // A drag needs the window in front: the root view takes no first mouse, so in an inactive window the press only
+    // brings it forward (as for a person).
+    s.test("sidebar divider: dragging turns the pill accent under the pointer, and resizes the sidebar",
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (w, app, _) = try await dividerShell(ctx)
+      @MainActor func dragging() -> NSRect? { E2EViewFrames.frame("sidebar.dividerPill.dragging", in: w) }
+      // Narrower in the light theme (315 → 255), back wider in the dark one: the widest is 350.
+      for (scheme, dx) in [(ColorSchemeSetting.light, CGFloat(-60)), (.dark, 60)] {
+        app.preferences.colorScheme = scheme
+        app.updatePalette()
+        await ctx.sleep(0.4)
+        let divider = try ctx.unwrap(E2EViewFrames.frame("sidebar.divider", in: w), "divider")
+        // Pressed on the sidebar's side of the hit area, clear of the page card's edge.
+        let start = NSPoint(x: divider.minX + 2, y: divider.midY)
+        let end = NSPoint(x: start.x + dx, y: start.y + 40)
+        await E2EInput.hover(to: start, in: w)
+        let before = app.layout.leftPanelWidth
+        @MainActor final class Seen { var pill: NSRect?; var pointer = NSPoint.zero }
+        let seen = Seen()
+        await E2EInput.drag(from: start, to: end, in: w, duration: 0.45, holdAtEnd: 0.2) { step, point in
+          guard step == 40, seen.pill == nil else { return }
+          _ = await ctx.poll(timeout: 1) { dragging() != nil }
+          seen.pill = dragging()
+          seen.pointer = point
+          ctx.capture(w, "divider-dragging-\(scheme.rawValue)")
+        }
+        ctx.log("dragging, \(scheme.rawValue): pointer \(seen.pointer), pill \(String(describing: seen.pill))")
+        ctx.expect(seen.pill != nil, "while dragging the pill shows in the accent colour (\(scheme.rawValue))")
+        if let pill = seen.pill {
+          ctx.expect(abs(pill.midY - seen.pointer.y) < 3, "while dragging the pill stays under the pointer", "pill \(pill.midY), pointer \(seen.pointer.y)")
+        }
+        try await ctx.waitUntil("the drag moved the sidebar's edge by about \(Int(dx)) pt", timeout: 3) {
+          abs(app.layout.leftPanelWidth - (before + dx)) < 2
+        }
+        try await ctx.waitUntil("after the drag the pill is no longer accent", timeout: 2) { dragging() == nil }
+      }
+    }
   }
 }
 

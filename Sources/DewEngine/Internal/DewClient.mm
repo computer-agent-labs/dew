@@ -1,6 +1,8 @@
 #import "DewClient.h"
 #import "DewPumpActivity.h"
 
+#include <dlfcn.h>
+
 #include "include/cef_command_ids.h"
 #include "include/cef_parser.h"
 #include "include/wrapper/cef_helpers.h"
@@ -745,7 +747,15 @@ bool Client::OnCertificateError(CefRefPtr<CefBrowser> browser,
     case ERR_CERT_INVALID: desc = @"ERR_CERT_INVALID"; break;
     default: break;
   }
-  DewPromptRequest* req = [DewPromptRequest certificateErrorWithURL:ToURL(request_url) code:cert_error description:desc callback:callback];
+  // Pending patch 0024: a host that only allows secure connections (HSTS) gets no way past the error, as in Chrome.
+  // Without the export, every error can be continued past, as before.
+  static const auto isStrict = reinterpret_cast<bool (*)()>(dlsym(FrameworkImage(), "dew_certificate_error_is_strict_v1"));
+  const BOOL strict = isStrict && isStrict();
+  DewPromptRequest* req = [DewPromptRequest certificateErrorWithURL:ToURL(request_url)
+                                                             code:cert_error
+                                                      description:desc
+                                                           strict:strict
+                                                         callback:callback];
   [b onPrompt:req];
   return true;
 }
@@ -1075,6 +1085,12 @@ void Client::OnBeforeContextMenu(CefRefPtr<CefBrowser> browser,
 
 // Native NSMenu for Chromium's context menu model (Chrome's own menu would be owned by the ghost window).
 #import "DewContextMenuPresent.h"
+
+@implementation DewBrowser (ShownContextMenu)
++ (NSMenu*)testShownContextMenu {
+  return DewShownContextMenu;
+}
+@end
 
 namespace dew {
 namespace {

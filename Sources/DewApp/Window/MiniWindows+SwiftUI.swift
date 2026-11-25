@@ -16,6 +16,7 @@ struct MiniWindowRootView: View {
   var setFullScreen: (Bool) -> Void = { _ in }
   /// A question came up over the page (true) or the last one went away.
   var questionDidChange: (Bool) -> Void = { _ in }
+  @State private var searchTipHovered = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
@@ -35,7 +36,8 @@ struct MiniWindowRootView: View {
 
   var body: some View {
     GeometryReader { proxy in
-      let fullscreen = tab.liveState.isFullscreen
+      // Not when the engine shows the fullscreen in its own window (WebKit's): the mini-window stays as it is.
+      let fullscreen = tab.liveState.isFullscreen && !tab.liveState.inEngineFullscreenWindow
       let header = MiniWindowHeaderView.height
       let cardFrame = fullscreen ? CGRect(origin: .zero, size: proxy.size)
         : CGRect(x: 8, y: header, width: proxy.size.width - 16, height: proxy.size.height - header - 8)
@@ -64,6 +66,12 @@ struct MiniWindowRootView: View {
           .overlay {
             if !fullscreen {
               PeekCardEdges(role: .outline, color: Color.primary.opacity(0.05), lineWidth: 1, cornerRadius: radius, inset: peekInset)
+            }
+            // Over the engine's placeholder while its own window shows the page (as in a pane, `PaneCard`).
+            if tab.liveState.inEngineFullscreenWindow {
+              PoppedOutPlaceholderView(tab: tab)
+                .background(palette.background)
+                .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
             }
           }
           .withElevation(fullscreen ? .base : .low)
@@ -184,11 +192,31 @@ struct MiniWindowRootView: View {
           .animationWrapper(.easeInOut(duration: 0.2), value: window.looksKey)
         // The first link from another app: under the header's right end, pointing at its ways out. Back once a card or
         // question over the page is gone: it would cover the card's ✓ / pop out / send to side.
-        if window.showsTip, !fullscreen, !pageQuestionShowing, !commandModalShowing, !window.showWorkspaceList {
+        // Uses the same observable visibility rule as `MiniWindowController.canShowOverlayTip`.
+        let canShowTip = tab.liveState.miniWindowOnScreen && !fullscreen && !pageQuestionShowing && !commandModalShowing && !window.showWorkspaceList
+        if window.showsTip, canShowTip {
           MiniWindowExternalTip(tab: tab) { window.showsTip = false }
             .frame(width: proxy.size.width - 10, alignment: .trailing)
             .offset(y: header + 4)
             .transition(.opacity)
+        } else if window.offersSearchTip, canShowTip, !app.effects.miniWindows.hasActiveIntroTip,
+                  let tip = app.hints?.miniWindowSearchTip() {
+          SidebarTipCardView(model: tip, gotIt: {
+            window.offersSearchTip = false
+            app.hints?.retireContextualTip(.lazyAnywhere, mastered: false)
+          }, onHover: { searchTipHovered = $0 })
+            .frame(width: 264)
+            .shadow(color: Color.black.opacity(0.22), radius: 14, y: 6)
+            .padding(14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .transition(.opacity)
+            // Auto-fade untouched after 6 s (matching sidebar footer strips), pausing while hovered or under VoiceOver.
+            .task(id: searchTipHovered) {
+              guard !searchTipHovered, !NSWorkspace.shared.isVoiceOverEnabled else { return }
+              try? await Task.sleep(for: .seconds(6))
+              guard !Task.isCancelled, !searchTipHovered, !NSWorkspace.shared.isVoiceOverEnabled else { return }
+              window.offersSearchTip = false
+            }
         }
       }
       // Mission Control is open: the whole window lightly blurred under the overlay's card.

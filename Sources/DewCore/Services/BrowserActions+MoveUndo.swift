@@ -160,7 +160,12 @@ extension BrowserActions {
 
   private func registerMoveUndo(_ snapshot: PageMoveSnapshot, title: String) {
     snapshot.noteMoved(by: self)
-    fx.registerUndo(title: title, stack: false, undo: { [weak self] in
+    let menuName = switch title {
+    case "Made subpage": "Make Subpage"
+    case "Removed subpage": "Remove Subpage"
+    default: "Move Page"
+    }
+    fx.registerUndo(title: title, menuName: menuName, stack: false, undo: { [weak self] in
       guard let self else { return }
       self.mutingUndo { snapshot.restore(using: self) }
     }, cleanup: nil)

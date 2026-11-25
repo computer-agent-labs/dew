@@ -24,6 +24,9 @@ NS_SWIFT_UI_ACTOR
     didOpenChild:(DewBrowser*)child
      disposition:(DewDisposition)disposition
         features:(DewPopupFeatures*)features;
+/// A link Chromium opens by its address with no `window.opener` (`OnOpenURLFromTab`: a ⌘-, ⇧-, ⌘⌥- or middle-click),
+/// after `willOpenURL` allowed it. YES: the app opened it as a page of its own; NO: the browser makes it its child.
+- (BOOL)browser:(DewBrowser*)browser opensURLInNewPage:(NSURL*)url disposition:(DewDisposition)disposition;
 - (DewNavigationPolicy)browser:(DewBrowser*)browser
       decidePolicyForURL:(NSURL*)url
              isMainFrame:(BOOL)isMainFrame
@@ -282,6 +285,11 @@ NS_SWIFT_UI_ACTOR
 - (NSDictionary<NSString*, id>*)debugInfo;
 /// View + layer tree around the host view and inside the ghost window (diagnostics).
 - (NSString*)viewTreeDump;
+@end
+
+@interface DewBrowser (ShownContextMenu)
+/// Test hook: the page context menu being shown now, if any (a test closes the menu it opened).
++ (nullable NSMenu*)testShownContextMenu;
 @end
 
 NS_ASSUME_NONNULL_END
