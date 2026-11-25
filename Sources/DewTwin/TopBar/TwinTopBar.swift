@@ -88,6 +88,8 @@ final class TwinTopBar: NSView {
     for view in [leftChrome, lights, sidebarProbe, sidebarToggle, sidebarRow] as [NSView] { leftSegment.addSubview(view) }
     for view in [mainChrome, rightChrome, mainPill, sidePill, rightCluster] as [NSView] { mainSegment.addSubview(view) }
     E2EViewFramesTwin.tag(sidebarProbe, "topbar.sidebarRow")
+    // TopBarRightButtons' `.e2eFrame("topbar.buttons")`: the right-hand cluster, exactly as wide as what it draws.
+    E2EViewFramesTwin.tag(rightCluster, "topbar.buttons")
     // Tips point at Lazy Search's, Dew Agent's and Focus mode's buttons (TopBarView's `.hintAnchor(.lazySearchButton)`,
     // `.dewAgentButton`, `.focusModeButton`).
     HintAnchors.tag(lazySearch, .lazySearchButton)

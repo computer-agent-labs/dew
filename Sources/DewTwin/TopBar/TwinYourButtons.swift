@@ -800,23 +800,42 @@ final class TwinButtonCluster: NSView {
     return (items, more ? sizes[sizes.count - 1] : 0, total)
   }
 
-  /// Picks the first variant whose ideal width fits `room` (else the last: all of them in the "…"), and returns the width
-  /// it takes there, shared out as today's `HStack` does (`widths`): its buttons up to their whole 35 pt, less when the
-  /// room is short, and past the room when its last parts can't give more. While customizing an empty place is a button
-  /// wide (44 pt) to drop onto.
+  /// Picks the first variant that fits `room` (else the last: all of them in the "…"), and returns the width it takes
+  /// there. The sidebar's row (`TopBarLeftSegment.row`, still `ViewThatFits`) measures its variants' ideal widths and
+  /// takes the picked one's shared out as today's `HStack` does (`widths`): its buttons up to their whole 35 pt, less when
+  /// the room is short, and past the room when its last parts can't give more. The top bar (`TopBarRightButtons`, since
+  /// main 428ee4e21) picks from widths worked out, not measured (`TopBarRightButtons.width`, `FirstFittingWidth`): each
+  /// button (the "…" too) its whole 35 pt, a space 24, downloads' hairline and the 8 pt between groups and before the "…";
+  /// a hair over still fits, and the cluster is exactly that wide, the last variant's width even past the room. While
+  /// customizing an empty place is a button wide (44 pt) to drop onto.
   @discardableResult
   func fit(room: CGFloat) -> CGFloat {
     let variants = ButtonFold.variants(state.items)
-    let overflowIdeal = min(Metrics.topBarButtonMaxWidth, overflow.intrinsicContentSize.width)
     var chosen = variants.last ?? ButtonFold(shown: [], folded: [])
-    for variant in variants where width(variant, idealWidth, overflowWidth: overflowIdeal) <= room {
-      chosen = variant
-      break
+    var w: CGFloat
+    if place == .topBar {
+      let full = Metrics.topBarButtonMaxWidth
+      for variant in variants where width(variant, fullWidth, overflowWidth: full) <= room + 0.01 {
+        chosen = variant
+        break
+      }
+      w = width(chosen, fullWidth, overflowWidth: full)
+    } else {
+      let overflowIdeal = min(Metrics.topBarButtonMaxWidth, overflow.intrinsicContentSize.width)
+      for variant in variants where width(variant, idealWidth, overflowWidth: overflowIdeal) <= room {
+        chosen = variant
+        break
+      }
+      w = widths(chosen, proposal: room).total
     }
-    var w = widths(chosen, proposal: room).total
     if state.editing, state.items.isEmpty { w = max(w, 44) }
     let foldChanged = fitted.map { $0.fold.folded != chosen.folded || $0.fold.shown != chosen.shown } ?? true
     fitted = (chosen, w)
+    // Today's top bar shows its variant as a new view (`.id(fold.id)`, `.transition(.identity)`): another fold's buttons
+    // are at their places at once, the one it replaces gone at once; within one fold (a download starting) they glide.
+    // (Its `ViewThatFits` before kept every variant alive and unplaced, at ±2^44 pt, and one it switched to in an animated
+    // update slid in from there; the twin's one set of views never had that, but glided between folds.)
+    if foldChanged, place == .topBar { foldAtOnce = true }
     if foldChanged {
       overflowList?.items = chosen.folded
       if chosen.folded.isEmpty { overflowPopover?.close() }
@@ -827,6 +846,8 @@ final class TwinButtonCluster: NSView {
 
   /// The width `fit` last chose.
   var fittedWidth: CGFloat { fitted?.width ?? 0 }
+  /// The top bar's last `fit` changed its fold: the next layout places everything at once (`fit`).
+  private var foldAtOnce = false
 
   // MARK: Layout
 
@@ -836,6 +857,11 @@ final class TwinButtonCluster: NSView {
 
   override func layout() {
     super.layout()
+    // Another fold of the top bar's: at its places at once, no glide and no fade-in (`fit`).
+    if foldAtOnce {
+      foldAtOnce = false
+      layoutMotion = nil
+    }
     let fold = fitted?.fold ?? ButtonFold(shown: state.items, folded: [])
     let height = bounds.height
     let shownSet = Set(fold.shown)
