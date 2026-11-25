@@ -1315,8 +1315,9 @@ final class HintSystem {
 
   /// Setup finished (`OnboardingSystem.finish`). `tour`: a new account's first time (a returning account gets none),
   /// and only with Tips on.
-  /// `dewAgentSetup`: Set Up with Dew's tick was on: the tour asks near its end (`TourStep.dewAgentSetup`).
-  /// Returns whether the tour runs; when it doesn't, the caller starts what it would have asked about itself.
+  /// `dewAgentSetup`: kept for compatibility (onboarding now starts Set Up with Dew directly on landing instead of
+  /// scheduling `TourStep.dewAgentSetup`).
+  /// Returns whether the tour runs.
   @discardableResult
   func setupFinished(cohort: TourCohort, tour: Bool, dewAgentSetup: Bool = false) -> Bool {
     guard isEnabled, let services else { return false }
@@ -1327,10 +1328,10 @@ final class HintSystem {
   }
 
   /// Help › Restart walkthrough, and the Restart walkthrough command: the tour again, whatever Tips are set to.
-  func restartTour() {
+  func restartTour(cohort: TourCohort? = nil) {
     guard isEnabled else { return }
     tourAskedFor = true
-    send(.tourRestart(cohort: engine.ledger.tour.cohort ?? .fresh))
+    send(.tourRestart(cohort: cohort ?? engine.ledger.tour.cohort ?? .fresh))
   }
 
   /// Settings › Reset tips (`AppState.performBackendAction(.resetNudges)`, which says so with its toast): what was

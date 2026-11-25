@@ -832,6 +832,7 @@ extension DewAccountSuites {
       third.allowsDockChange = false
       app.onboarding = third
       _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps after a quit on it", timeout: 5)
+      third.setUpWithDew = false
       third.model.complete()
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
     }

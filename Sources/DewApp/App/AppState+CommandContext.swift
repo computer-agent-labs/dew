@@ -1068,7 +1068,10 @@ extension AppState: CommandContext {
   // MARK: Tips
 
   /// Help › Restart walkthrough (setup's end starts the first one itself: `OnboardingSystem.finish`).
-  func startWalkthrough() { hints?.restartTour() }
+  func startWalkthrough() {
+    let pendingCohort = (NSApp.delegate as? AppDelegate)?.onboarding?.consumePendingWalkthroughCohort()
+    hints?.restartTour(cohort: pendingCohort)
+  }
   func endWalkthrough() { hints?.tourSkip() }
   func hideTip() { hints?.hideTip() }
   var isShowingTip: Bool { hints?.isShowingTip ?? false }

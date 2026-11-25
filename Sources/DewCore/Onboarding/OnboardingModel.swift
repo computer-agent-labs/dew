@@ -36,6 +36,8 @@ public final class OnboardingModel {
   /// Last move was backwards (page transition direction).
   public private(set) var isBack = false
   public private(set) var completed = false
+  /// Completed by skipping onboarding (a returning account that already finished setup elsewhere).
+  public private(set) var skipped = false
 
   /// Called once, when the last page is left.
   @ObservationIgnored public var onComplete: () -> Void = {}
@@ -128,6 +130,7 @@ public final class OnboardingModel {
   public func complete(skipped: Bool = false) {
     guard !completed else { return }
     completed = true
+    self.skipped = skipped
     if !skipped { Analytics.capture(.setupFinished(short: isShort)) }
     onComplete()
   }
@@ -147,14 +150,24 @@ public struct OnboardingStateStore: Sendable {
     public var importLanded: Bool?
     /// Pick your apps was on the path. Kept, not worked out again: the apps setup itself added would count against it.
     public var showsApps: Bool?
+    /// Whether the import brought pages or readable bookmarks that qualify for Set Up with Dew.
+    public var importEligibleForDewAgent: Bool?
+    /// Whether the import brought spaces (the `.imported` walkthrough cohort).
+    public var importBroughtSpaces: Bool?
+    /// Whether the Welcome card's "Set Up with Dew" checkbox stayed checked.
+    public var setUpWithDew: Bool?
     public init(completed: Bool = false, completedAt: Date? = nil, page: String? = nil, startedFresh: Bool? = nil,
-                importLanded: Bool? = nil, showsApps: Bool? = nil) {
+                importLanded: Bool? = nil, showsApps: Bool? = nil, importEligibleForDewAgent: Bool? = nil,
+                importBroughtSpaces: Bool? = nil, setUpWithDew: Bool? = nil) {
       self.completed = completed
       self.completedAt = completedAt
       self.page = page
       self.startedFresh = startedFresh
       self.importLanded = importLanded
       self.showsApps = showsApps
+      self.importEligibleForDewAgent = importEligibleForDewAgent
+      self.importBroughtSpaces = importBroughtSpaces
+      self.setUpWithDew = setUpWithDew
     }
 
     /// Where setup picks up: a page past the import's (the import page itself starts over, its flow isn't kept).
@@ -176,10 +189,14 @@ public struct OnboardingStateStore: Sendable {
   }
 
   /// Setup is on `page` (not done yet): kept for a relaunch.
-  public func saveProgress(page: OnboardingPage, startedFresh: Bool, importLanded: Bool, showsApps: Bool? = nil) {
+  public func saveProgress(page: OnboardingPage, startedFresh: Bool, importLanded: Bool, showsApps: Bool? = nil,
+                           importEligibleForDewAgent: Bool? = nil, importBroughtSpaces: Bool? = nil,
+                           setUpWithDew: Bool? = nil) {
     guard !load().completed else { return }
     try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    let state = State(page: page.rawValue, startedFresh: startedFresh, importLanded: importLanded, showsApps: showsApps)
+    let state = State(page: page.rawValue, startedFresh: startedFresh, importLanded: importLanded, showsApps: showsApps,
+                      importEligibleForDewAgent: importEligibleForDewAgent, importBroughtSpaces: importBroughtSpaces,
+                      setUpWithDew: setUpWithDew)
     try? JSONEncoder().encode(state).write(to: url, options: .atomic)
   }
 
@@ -192,5 +209,29 @@ public struct OnboardingStateStore: Sendable {
   public func shouldPresent(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
     guard !TestLaunch.has("e2e", in: arguments), !DevLaunch.skipsOnboarding(arguments) else { return false }
     return !load().completed
+  }
+}
+
+/// Whether Set Up with Dew is offered on the welcome card and starts automatically when onboarding finishes and the
+/// user lands in the browser: an import brought pages or readable bookmarks, AI is enabled, Dew Agent is available, and
+/// onboarding wasn't skipped for a returning account.
+public enum OnboardingAutoSetup {
+  /// Pages an import must bring for automatic Set Up with Dew: any, one page is enough.
+  public static let minimumPages = 1
+
+  public static func shouldStart(hasDewAgent: Bool, aiEnabled: Bool,
+                                 skippedForReturningAccount: Bool = false,
+                                 importedTabs: Int?, importedBookmarks: Int?,
+                                 importLanded: Bool, importEligible: Bool? = nil,
+                                 libraryCounts: () -> (pages: Int, bookmarks: Int)) -> Bool {
+    guard hasDewAgent, aiEnabled, !skippedForReturningAccount else { return false }
+    if let importedTabs {
+      if importedTabs >= minimumPages { return true }
+      return (importedBookmarks ?? 0) > 0 && libraryCounts().bookmarks > 0
+    }
+    if let importEligible { return importEligible }
+    guard importLanded else { return false }
+    let counts = libraryCounts()
+    return counts.pages >= minimumPages || counts.bookmarks > 0
   }
 }
