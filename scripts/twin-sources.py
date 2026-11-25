@@ -29,15 +29,18 @@ imports SwiftUI (or Swift Charts, which is SwiftUI), plus its own Sources/DewTwi
               such a line or carry "picked-exempt: <twin sha>  # why" (a note says when it needs none any more).
   --lint      `make lint`'s check (scripts/lint.py rule 8): nothing unless the twin lives on main; there, the
               main-resident check below, an open type failing too, "pending" not.
-  --pending-older-than DAYS   lists the "pending" lines that went in more than DAYS ago (git blame of the ledger);
-              exit 1 when there is one (for a daily check).
+  --pending-older-than DAYS   lists the "pending" and "today-pending" lines that went in more than DAYS ago (git
+              blame of the ledger); exit 1 when there is one (for a daily check).
 
 Main-resident mode, once the twin's commits are in main: the ledger's "resident: <sha>" line
 says so, or main's ref (--main, else origin/main, else main: the first this clone has) has Sources/DewTwin in its tree.
 The branch-only checks retire there ("main:" falling behind main, twin-ahead and main-ahead lines, the merge guard);
 every commit since the twin's own history (the ancestors of the commits that moved "main:", the twin's merges of
 main) that touches a file the twin leaves out needs its line, none may bring SwiftUI into a file the twin compiled
-without an "excluded:" line, and twin.yml, the no-SwiftUI rule and the open types are checked as before.
+without an "excluded:" line, and twin.yml, the no-SwiftUI rule and the open types are checked as before. The other
+way round, every commit since then that changes the AppKit app (Sources/DewTwin, Sources/DewTwinCore) is named by a
+"<main sha> ported in <it>" line or has "twin-only <sha>: <why>" / "today-pending <sha>: <why>" (today's app lacks it;
+--strict fails) / "today-ported <sha> in <sha>".
 
 Config/twin-main-ledger.txt keeps the twin in step with main. Every main
 commit since the fork that touches a file the twin leaves out has a line: "ported in <twin sha>", "n/a: <why>" or
@@ -205,6 +208,18 @@ LEDGER_LINE = re.compile(
 )
 AHEAD_LINE = re.compile(r"^twin-ahead:\s+(?P<sha>[0-9a-f]{7,40})\s+(?P<path>\S+)\s*(?:#.*)?$")
 EXCLUDED_LINE = re.compile(r"^excluded:\s+(?P<path>\S+)\s+#\s*(?P<why>\S.*)$")
+# The twin's own changes once it lives on main (main-resident mode): a commit since the twin landed that changes the
+# AppKit app (Sources/DewTwin, Sources/DewTwinCore) and is not a port of a main change ("<main sha> ported in <it>") says
+# what it is:
+#   twin-only <sha>: <why>        the change is the AppKit app's alone (a twin bug, AppKit plumbing): today's app needs
+#                                 nothing
+#   today-pending <sha>: <why>    it changes behaviour both apps share and today's app doesn't have it yet. Blocks the
+#                                 parity gate (--strict); --pending-older-than lists it beside "pending"
+#   today-ported <sha> in <sha>   today's app got the same change in that commit (was today-pending)
+TWIN_SIDE_LINE = re.compile(
+    r"^(?P<kind>twin-only|today-pending)\s+(?P<sha>[0-9a-f]{7,40}):\s*(?P<why>(?!<why>)\S.*?)\s*$"
+    r"|^(?P<kind2>today-ported)\s+(?P<sha2>[0-9a-f]{7,40})\s+in\s+(?P<in>[0-9a-f]{7,40})\s*(?:#.*)?$")
+TWIN_DIRS = ("Sources/DewTwin/", "Sources/DewTwinCore/")
 HEADER_LINE = re.compile(r"^(?P<key>fork|main|resident):\s+(?P<sha>[0-9a-f]{7,40})\s*(?:#.*)?$")
 # The merge guard's notes and the PR heads merged ahead of main (the ledger's header).
 NOTE_LINE = re.compile(r"^merge-note:\s+(?P<sha>[0-9a-f]{7,40})\s+(?P<path>\S+)\s+#\s*(?P<why>\S.*)$")
@@ -273,6 +288,8 @@ class Ledger:
         self.ahead: dict[str, str] = {}  # path -> twin sha
         self.required: dict[str, tuple[str, list[str]]] = {}  # main sha -> (subject, left-out files)
         self.required_ahead: list[str] = []
+        self.twin_side: dict[str, tuple[str, str]] = {}  # twin commit (full) -> (twin-only | today-pending | today-ported, why / sha)
+        self.required_twin: dict[str, tuple[str, list[str]]] = {}  # twin commit on main -> (subject, twin files)
         self.excluded: dict[str, str] = {}  # path -> why (a file the twin leaves out on purpose since a merge)
         self.merge_notes: dict[tuple[str, str], tuple[int, str]] = {}  # (merge sha, path) -> (line, why)
         self.main_ahead: list[tuple[int, str, str, str]] = []  # (line, PR, head sha, merge sha)
@@ -320,6 +337,9 @@ class Ledger:
         if self.resident is not None:
             self._check_resident(plan, fork, main)
             return
+        if self.twin_side:
+            self.notes.append(f"{len(self.twin_side)} twin-only / today-pending / today-ported lines are read once the "
+                              f"twin is on main")
         self._check_merged_main(main, main_ref)
         self._check_dropped(main)
         self._required(plan, [f"{fork}..{main}"])
@@ -404,6 +424,8 @@ class Ledger:
         self._required(plan, [f"{fork}..{main}"])
         self._required(plan, ["HEAD", f"^{fork}", *(f"^{b}" for b in self.resident["bases"])])
         self._compare(main, twin_ahead=False)
+        self._required_twin(["HEAD", f"^{fork}", *(f"^{b}" for b in self.resident["bases"])])
+        self._compare_twin()
         retired = [(len(self.ahead), "twin-ahead"),
                    (len(self.main_ahead) + len(self.main_ahead_picked), "main-ahead"),
                    (len(self.merge_notes), "merge-note"),
@@ -413,6 +435,36 @@ class Ledger:
         if left:
             self.notes.append(f"the twin is on main: {', '.join(left)} lines are the branch's and no longer read "
                               f"(drop them)")
+
+    def _required_twin(self, revs: list[str]) -> None:
+        # The reverse direction: every commit since the twin landed that changes the AppKit app's own files.
+        log = git("log", "--no-merges", "--reverse", "--format=%x00%H%x01%s", "--name-only", *revs, "--",
+                  *(d.rstrip("/") for d in TWIN_DIRS))
+        for chunk in log.split("\0")[1:]:
+            head, _, names = chunk.partition("\n")
+            sha, _, subject = head.partition("\x01")
+            files = [f for f in names.splitlines() if f.startswith(TWIN_DIRS)]
+            if files:
+                self.required_twin[sha] = (subject, files)
+
+    def _compare_twin(self) -> None:
+        # A twin change is a port of a main change (a "ported in" line names it), or says what it is. A commit that
+        # changes both apps carries its own "<sha> ported in <sha>" line (the forward rule asks for it).
+        ports = {detail for status, detail in self.lines.values() if status == "ported"}
+        for sha, (subject, files) in self.required_twin.items():
+            if sha not in ports and sha not in self.twin_side:
+                self.problems.append(f"ledger has no line for the AppKit app's change {sha[:9]} ({subject[:70]}): "
+                                     f"'twin-only {sha[:9]}: <why>' or 'today-pending {sha[:9]}: <why>'")
+        for sha, (kind, detail) in self.twin_side.items():
+            if sha not in self.required_twin:
+                self.problems.append(f"ledger: '{kind} {sha[:9]}': not a commit since the twin landed that changes "
+                                     f"{' or '.join(d.rstrip('/') for d in TWIN_DIRS)}")
+            if kind == "today-ported" and not is_ancestor(detail, "HEAD"):
+                self.problems.append(f"ledger: 'today-ported {sha[:9]} in {detail[:9]}': {detail[:9]} is not in this tree")
+
+    @property
+    def today_pending(self) -> list[str]:
+        return [sha for sha, (kind, _) in self.twin_side.items() if kind == "today-pending"]
 
     def _check_dropped_since(self, base: str) -> None:
         # A commit since the twin landed that brings `import SwiftUI` (or Charts) into a file the twin compiled at its
@@ -462,6 +514,13 @@ class Ledger:
                 self.main_ahead_restored.append((n, m["pr"], self._full(m["old"], n), self._full(m["in"], n)))
             elif m := MAIN_AHEAD_DROPPED_LINE.match(line):
                 self.main_ahead_dropped.append((n, m["pr"], self._full(m["head"], n), self._full(m["in"], n)))
+            elif m := TWIN_SIDE_LINE.match(line):
+                kind = m["kind"] or m["kind2"]
+                sha = self._full(m["sha"] or m["sha2"], n)
+                if sha in self.twin_side:
+                    self.problems.append(f"ledger line {n}: second twin-only / today-pending / today-ported line for "
+                                         f"{(m['sha'] or m['sha2'])}")
+                self.twin_side[sha] = (kind, m["why"] if m["kind"] else self._full(m["in"], n))
             elif m := AHEAD_LINE.match(line):
                 if m["path"] in self.ahead:
                     self.problems.append(f"ledger line {n}: second twin-ahead line for {m['path']}")
@@ -477,7 +536,8 @@ class Ledger:
                 else:
                     self.lines[sha] = ("pending", "")
             else:
-                self.problems.append(f"ledger line {n} is not 'sha ported in sha', 'sha n/a: why', 'sha pending' or "
+                self.problems.append(f"ledger line {n} is not 'sha ported in sha', 'sha n/a: why', 'sha pending', "
+                                     f"'twin-only sha: why', 'today-pending sha: why', 'today-ported sha in sha' or "
                                      f"'twin-ahead: sha path', 'merge-note: merge path  # why', 'main-ahead: PR sha merged in sha', "
                                      f"'main-ahead: PR sha picked in sha,sha', 'picked-exempt: sha  # why', "
                                      f"'main-ahead-reverted: PR sha reverted in sha', 'main-ahead-restored: PR sha in sha' or "
@@ -823,7 +883,10 @@ class Ledger:
         if self.resident is not None:
             return (f"ledger (main-resident: {self.resident['how']}; the twin's base {self.resident['base'][:9]}): "
                     f"{len(self.required)} main commits need a line: {counts['ported']} ported, {counts['n/a']} n/a, "
-                    f"{counts['pending']} pending")
+                    f"{counts['pending']} pending; {len(self.required_twin)} AppKit-app commits: "
+                    f"{sum(1 for k, _ in self.twin_side.values() if k == 'twin-only')} twin-only, "
+                    f"{len(self.today_pending)} today-pending, "
+                    f"{sum(1 for k, _ in self.twin_side.values() if k == 'today-ported')} today-ported")
         return (f"ledger: main {self.header.get('main', '?')[:9]}; {len(self.required)} main commits need a line: "
                 f"{counts['ported']} ported, {counts['n/a']} n/a, {counts['pending']} pending; "
                 f"{len(self.ahead)} twin-ahead files; {len(self.main_ahead) + len(self.main_ahead_picked)} main-ahead PR heads")
@@ -831,6 +894,10 @@ class Ledger:
     def todo(self) -> list[str]:
         out = [f"{sha[:9]} pending  # {subject[:80]} ({', '.join(Path(f).name for f in files)[:120]})"
                for sha, (subject, files) in self.required.items() if sha not in self.lines]
+        ports = {detail for status, detail in self.lines.values() if status == "ported"}
+        out += [f"twin-only {sha[:9]}: <why, or today-pending {sha[:9]}: <why>>  # {subject[:80]} "
+                f"({', '.join(Path(f).name for f in files)[:120]})"
+                for sha, (subject, files) in self.required_twin.items() if sha not in ports and sha not in self.twin_side]
         main = self.header.get("main", "HEAD")
         for path in self.required_ahead:
             if path not in self.ahead:
@@ -1197,9 +1264,11 @@ class MergeGuard:
         return out
 
 
-def pending_older_than(days: float, now: float | None = None) -> list[tuple[str, int, float]]:
-    """The ledger's "pending" lines committed more than `days` ago, oldest first: (main sha, ledger line, the time
-    the line went in: its commit's time, from `git blame` of the ledger as it is). A line not committed yet is new."""
+def pending_older_than(days: float, now: float | None = None) -> list[tuple[str, int, float, str]]:
+    """The ledger's "pending" and "today-pending" lines committed more than `days` ago, oldest first: (sha, ledger line,
+    the time the line went in: its commit's time, from `git blame` of the ledger as it is, and the kind: "pending", a
+    main change the AppKit app lacks, or "today-pending", an AppKit-app change today's app lacks). A line not committed
+    yet is new."""
     now = time.time() if now is None else now
     born: dict[int, float] = {}
     out = subprocess.run(["git", "-C", str(ROOT), "blame", "--line-porcelain", "--", rel(LEDGER)],
@@ -1216,11 +1285,16 @@ def pending_older_than(days: float, now: float | None = None) -> list[tuple[str,
     found = []
     for n, raw in enumerate(LEDGER.read_text().splitlines(), 1):
         m = LEDGER_LINE.match(raw.strip())
-        if not m or not m["pending"]:
+        t = TWIN_SIDE_LINE.match(raw.strip())
+        if m and m["pending"]:
+            sha, kind = m["sha"], "pending"
+        elif t and t["kind"] == "today-pending":
+            sha, kind = t["sha"], "today-pending"
+        else:
             continue
         at = born.get(n, now) if out.returncode == 0 else now
         if now - at > days * 86400:
-            found.append((m["sha"], n, at))
+            found.append((sha, n, at, kind))
     return sorted(found, key=lambda x: x[2])
 
 
@@ -1273,7 +1347,9 @@ def lint_resident(main_ref: str | None) -> int:
         print(f"error: {e}", file=sys.stderr)
     if missing:
         print("error: a commit that changes a file the AppKit twin leaves out needs its line in "
-              f"{rel(LEDGER)} ('<sha> ported in <twin sha>', '<sha> n/a: <why>' or '<sha> pending'):", file=sys.stderr)
+              f"{rel(LEDGER)} ('<sha> ported in <twin sha>', '<sha> n/a: <why>' or '<sha> pending'), and one that "
+              "changes the AppKit app ('twin-only <sha>: <why>' or 'today-pending <sha>: <why>', unless a 'ported in' "
+              "line names it):", file=sys.stderr)
         for line in missing:
             print(f"  {line}", file=sys.stderr)
     return 1 if errors else 0
@@ -1289,11 +1365,14 @@ def list_old_pending(spec: str) -> int:
         print("no ledger: nothing pending")
         return 0
     found = pending_older_than(days)
-    for sha, n, at in found:
+    for sha, n, at, kind in found:
         subject = git("log", "-1", "--format=%s", sha, check=False).strip()[:80]
-        print(f"{sha} pending since {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(at))} "
-              f"({(time.time() - at) / 86400:.0f} d; ledger line {n})  # {subject}")
-    print(f"{len(found)} 'pending' lines older than {m.group(1)} d")
+        who = "the AppKit app lacks it" if kind == "pending" else "today's app lacks it"
+        print(f"{sha} {kind} since {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(at))} "
+              f"({(time.time() - at) / 86400:.0f} d; ledger line {n}; {who})  # {subject}")
+    print(f"{len(found)} 'pending' / 'today-pending' lines older than {m.group(1)} d "
+          f"({sum(1 for f in found if f[3] == 'pending')} pending, "
+          f"{sum(1 for f in found if f[3] == 'today-pending')} today-pending)")
     return 1 if found else 0
 
 
@@ -1342,6 +1421,7 @@ def main() -> int:
                     print(line)
         if args.publishable:
             ok = (not ledger.skipped and not ledger.problems and not ledger.pending and not ledger.ahead
+                  and not (ledger.resident is not None and ledger.today_pending)
                   and not ledger.main_ahead and not ledger.main_ahead_picked)
             if not ok:
                 print("error: no twin-against-today number may be published: the ledger must have no problem, no "
@@ -1409,6 +1489,10 @@ def main() -> int:
         if args.strict and ledger.pending:
             print(f"error: {len(ledger.pending)} main commits are 'pending' in the ledger (the parity gate)",
                   file=sys.stderr)
+            ok = False
+        if args.strict and ledger.resident is not None and ledger.today_pending:
+            print(f"error: {len(ledger.today_pending)} AppKit-app commits are 'today-pending' in the ledger (the parity "
+                  f"gate)", file=sys.stderr)
             ok = False
         return 0 if ok else 1
     if not args.report:
