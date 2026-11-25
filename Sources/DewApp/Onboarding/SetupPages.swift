@@ -14,7 +14,13 @@ struct SetupView: View {
 
   /// The column shown: the page, and on the import page its stage.
   private var columnKey: String {
-    if model.page == .importData { return "import.\(model.importStage == .pick ? "pick" : "what")" }
+    if model.page == .importData {
+      switch model.importStage {
+      case .pick: return "import.pick"
+      case .profiles: return "import.profiles"
+      case .what, .importing, .done: return "import.what"
+      }
+    }
     if model.page == .look, system.editingCustomTheme { return "look.custom" }
     return model.page.rawValue
   }
@@ -61,7 +67,11 @@ struct SetupView: View {
   @ViewBuilder private var column: some View {
     switch model.page {
     case .importData:
-      if model.importStage == .pick { ImportPickColumn(system: system, header: header) } else { ImportWhatColumn(system: system, header: header) }
+      switch model.importStage {
+      case .pick: ImportPickColumn(system: system, header: header)
+      case .profiles: ImportProfilesColumn(system: system, header: header)
+      case .what, .importing, .done: ImportWhatColumn(system: system, header: header)
+      }
     case .apps: PickAppsColumn(system: system, header: header)
     case .look:
       if system.editingCustomTheme { PersonalLookColumn(system: system, header: header) } else { LookColumn(system: system, header: header) }
@@ -171,6 +181,109 @@ enum SetupIconCache {
   }
 }
 
+// MARK: Import: pick profiles
+
+/// A browser with two or more profiles: its own stage between picking the browser and What comes over, inside the
+/// unchanged `SetupColumn`. Up to 5 rows show; more scroll 5 rows at a time, row-snapped, with a thin always-visible bar.
+private struct ImportProfilesColumn: View {
+  let system: OnboardingSystem
+  let header: SetupStepHeader
+  @State private var scrollProgress: CGFloat = 0
+
+  private static let rowHeight: CGFloat = 44
+  private static let maxUnscrolledRows = 5
+  private static let scrollHeight: CGFloat = rowHeight * CGFloat(maxUnscrolledRows)
+
+  var body: some View {
+    let profiles = system.importProfiles
+    SetupColumn(header: header, title: "Pick your profiles", subtitle: "", primary: primary) {
+      let rows = VStack(spacing: 0) {
+        ForEach(Array(profiles.enumerated()), id: \.element.id) { index, profile in
+          profileRow(profile, last: index == profiles.count - 1)
+        }
+      }
+
+      Group {
+        if profiles.count > Self.maxUnscrolledRows {
+          ScrollView(.vertical) {
+            rows.scrollTargetLayout()
+          }
+          .id(profiles.map(\.id))
+          .scrollTargetBehavior(.viewAligned(limitBehavior: .never))
+          .scrollIndicators(.never)
+          .scrollBounceBehavior(.basedOnSize)
+          .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            let maxOffset = max(0, geometry.contentSize.height - geometry.visibleRect.height)
+            guard maxOffset > 0 else { return 0 }
+            return min(1, max(0, geometry.visibleRect.minY / maxOffset))
+          } action: { _, progress in
+            scrollProgress = progress
+          }
+          .onChange(of: profiles.map(\.id)) { _, _ in scrollProgress = 0 }
+          .frame(height: Self.scrollHeight)
+          .overlay(alignment: .topTrailing) {
+            let trackHeight = Self.scrollHeight - 8
+            let contentHeight = Self.rowHeight * CGFloat(profiles.count)
+            let thumbHeight = trackHeight * (Self.scrollHeight / max(Self.scrollHeight, contentHeight))
+            let thumbOffset = (trackHeight - thumbHeight) * scrollProgress
+            Capsule()
+              .fill(Color.primary.opacity(0.22))
+              .frame(width: 3, height: thumbHeight)
+              .e2eFrame("setup.importProfiles.scrollbar")
+              .padding(.trailing, 4)
+              .padding(.top, 4 + thumbOffset)
+              .allowsHitTesting(false)
+          }
+        } else {
+          rows
+        }
+      }
+      .padding(.vertical, 3)
+      .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .background { SetupListWell() }
+      .e2eFrame("setup.importProfiles")
+    }
+  }
+
+  private var primary: SetupPrimaryButton {
+    if system.importFlow?.includedProfiles.isEmpty ?? true {
+      return SetupPrimaryButton(title: "Continue without it") { system.startFresh() }
+    }
+    return SetupPrimaryButton(title: "Continue") { system.continueFromProfiles() }
+  }
+
+  private func profileRow(_ profile: ImportProfile, last: Bool) -> some View {
+    let on = system.isProfileOn(profile)
+    return Button { system.toggleProfile(profile) } label: {
+      HStack(spacing: 9) {
+        Image(systemName: "person.crop.circle")
+          .font(.system(size: 16, weight: .medium))
+          .foregroundStyle(.secondary)
+          .frame(width: 18)
+        Text(verbatim: profile.name)
+          .font(.system(size: 13, weight: .semibold))
+          .lineLimit(1)
+          .truncationMode(.middle)
+        Spacer(minLength: 4)
+        SetupCheckbox(on: on)
+          .frame(width: 14, height: 14)
+          .padding(.leading, 2)
+      }
+      .foregroundStyle(.primary)
+      .opacity(on ? 1 : 0.55)
+      .padding(.horizontal, 10)
+      .frame(height: Self.rowHeight)
+      .contentShape(Rectangle())
+      .overlay(alignment: .bottom) {
+        if !last { Rectangle().fill(Color.primary.opacity(0.06)).frame(height: 0.5).padding(.leading, 37) }
+      }
+    }
+    .buttonStyle(.dewPlain)
+    .accessibilityValue(Text(on ? "On" : "Off"))
+    .e2eFrame("setup.importProfile.\(profile.name)")
+  }
+}
+
 // MARK: Import: what comes over, bringing it over, all moved in
 
 private struct ImportWhatColumn: View {
@@ -188,7 +301,6 @@ private struct ImportWhatColumn: View {
                 subtitle: "",
                 primary: primary) {
       VStack(alignment: .leading, spacing: 14) {
-        profiles
         list(rows)
         callout
       }
@@ -204,63 +316,12 @@ private struct ImportWhatColumn: View {
       let title = progress?.phase == .saving ? "Putting it in place" : progress?.phase == .waitingForKeychain ? "Waiting for your password"
         : progress == nil ? "Checking with your Mac" : "Bringing it over"
       return SetupPrimaryButton(title: title, progress: progress?.fraction ?? 0) {}
-    case .pick, .what:
+    case .pick, .profiles, .what:
       if flow?.nothingSelected ?? true {
         return SetupPrimaryButton(title: "Continue without it") { system.startFresh() }
       }
       return SetupPrimaryButton(title: "Bring it over") { system.bringItOver() }
     }
-  }
-
-  /// A browser with two or more profiles: each one, ticked (all come over unless unticked). The first
-  /// ticked goes into Personal, each other into a Dew profile of its name. Hidden once it's done, and with one profile.
-  @ViewBuilder private var profiles: some View {
-    let profiles = system.importProfiles
-    if !profiles.isEmpty, !done {
-      let rows = VStack(spacing: 0) {
-        ForEach(Array(profiles.enumerated()), id: \.element.id) { index, profile in
-          profileRow(profile, last: index == profiles.count - 1)
-        }
-      }
-      Group {
-        if profiles.count > 3 { ScrollView { rows }.frame(height: 25 * 3 + 12) } else { rows }
-      }
-      .padding(.vertical, 2)
-      .background { SetupListWell() }
-      .e2eFrame("setup.importProfiles")
-    }
-  }
-
-  private func profileRow(_ profile: ImportProfile, last: Bool) -> some View {
-    let on = system.isProfileOn(profile)
-    let destination = system.importDestination(profile)
-    return Button { system.toggleProfile(profile) } label: {
-      HStack(spacing: 9) {
-        Image(systemName: "person.crop.circle").font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary).frame(width: 18)
-        HStack(spacing: 5) {
-          Text(verbatim: profile.name).font(.system(size: 12.5, weight: .semibold))
-          if on {
-            Image(systemName: "arrow.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.tertiary)
-            (destination.map { Text(verbatim: $0) } ?? Text("New profile")).font(.system(size: 12.5)).foregroundStyle(.secondary)
-          }
-        }
-        .lineLimit(1)
-        Spacer(minLength: 4)
-        SetupCheckbox(on: on).frame(width: 14, height: 14).padding(.leading, 2)
-      }
-      .foregroundStyle(.primary)
-      .opacity(on ? 1 : 0.55)
-      .padding(.horizontal, 10)
-      .frame(height: 25)
-      .contentShape(Rectangle())
-      .overlay(alignment: .bottom) {
-        if !last { Rectangle().fill(Color.primary.opacity(0.06)).frame(height: 0.5).padding(.leading, 37) }
-      }
-    }
-    .buttonStyle(.dewPlain)
-    .accessibilityValue(Text(on ? "On" : "Off"))
-    .allowsHitTesting(stage == .what)
-    .e2eFrame("setup.importProfile.\(profile.name)")
   }
 
   private func list(_ rows: [SetupImportRow]) -> some View {

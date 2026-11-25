@@ -263,6 +263,7 @@ final class ImportSystem {
     flow.profileScans = [:]
     flow.scan = nil
     flow.scanTask = nil
+    flow.accessCheck = nil
     flow.problem = nil
     flow.summary = nil
     flow.progress = nil
@@ -289,7 +290,7 @@ final class ImportSystem {
   /// meanwhile (`allowAccess`) does its own check.
   private func checkBrowserDataAllowed(_ flow: ImportFlow, browser: ImportBrowser) {
     let folder = locator.dataDirectory(for: browser)
-    Task { @MainActor [weak self, weak flow] in
+    flow.accessCheck = Task { @MainActor [weak self, weak flow] in
       let allowed = await Task.detached(priority: .userInitiated) { ImportFileAccess.canList(folder) }.value
       guard allowed, let self, let flow, flow.browser == browser, flow.access == .needsBrowserData else { return }
       flow.access = .ready
@@ -349,6 +350,8 @@ final class ImportSystem {
   private func scan(_ flow: ImportFlow) -> Task<Void, Never>? {
     guard let browser = flow.browser else { return nil }
     let importer = BrowserImporter(locator: locator, keyProvider: keys)
+    let run = UUID()
+    flow.scanRun = run
     flow.scanning = true
     let task = Task { @MainActor [weak flow] in
       let scans = await Task.detached(priority: .userInitiated) { () -> [BrowserImportScan] in
@@ -356,7 +359,7 @@ final class ImportSystem {
         guard first.profiles.count > 1 else { return [first] }
         return [first] + first.profiles.filter { $0 != first.profile }.map { importer.scan(browser: browser, profile: $0) }
       }.value
-      guard let flow, flow.browser == browser, let scan = scans.first else { return }
+      guard let flow, flow.browser == browser, flow.scanRun == run, let scan = scans.first else { return }
       flow.scanning = false
       flow.apply(scans)
       // Safari: a folder the selected kinds don't need may stay private (its kinds just aren't counted).
@@ -1158,6 +1161,10 @@ final class ImportFlow {
   /// The selected browser's count running or done (`ImportSystem.scan`): an import that starts before it lands waits
   /// for it.
   @ObservationIgnored var scanTask: Task<Void, Never>?
+  /// The count going on (`ImportSystem.scan`): one a newer count replaced publishes nothing.
+  @ObservationIgnored var scanRun: UUID?
+  /// A pre-authorized browser's folder check running off the main actor (`ImportSystem.checkBrowserDataAllowed`).
+  @ObservationIgnored var accessCheck: Task<Void, Never>?
   @ObservationIgnored var accessWaiter: Task<Void, Never>?
   /// The run of Safari folder panels going on (`authorizeSafariFolders`).
   @ObservationIgnored var folderPanelRun: UUID?

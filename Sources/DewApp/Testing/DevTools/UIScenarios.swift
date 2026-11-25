@@ -273,7 +273,7 @@ enum UIScenarios {
     case main, themed, hover, split, floating, drag, error, popup, popupdark, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
       keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, extensionsempty, extensionsscroll, miniwindow, minilinktip,
       wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, rowiconframes, select, collapsed, loading, fullscreen, focus,
-      commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia, setupdia,
+      commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia, setupdia, setupprofiles,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark, extghost,
       extghostback, extghostfloat, extghostinstall, extghostswitch, commandlocked, commandlockedside,
       appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
@@ -853,6 +853,8 @@ enum UIScenarios {
         await SetupSnapshots.runArdia(app: app, window: window)
       case .setupdia:
         await SetupSnapshots.runDia(app: app, window: window)
+      case .setupprofiles:
+        await SetupSnapshots.runProfiles(app: app, window: window)
       case .setupchromeauthorize, .importchromeauthorize:
         await SetupSnapshots.runChromeAuthorize(app: app, window: window, inSetup: self == .setupchromeauthorize, name: rawValue)
       case .importchromewaiting:
@@ -2155,7 +2157,7 @@ enum UIScenarios {
         let v = app.displayedPrimaryTab.flatMap { app.runtime.browser(for: $0)?.view }
         let log = "afterEsc fullscreenTab=\(!app.htmlFullscreenTabs.isEmpty) windowFS=\(window.styleMask.contains(.fullScreen)) view=\(v.map { $0.convert($0.bounds, to: nil) } ?? .zero)\n"
         if let h = FileHandle(forWritingAtPath: "/tmp/dew-ui-htmlfs.txt") { h.seekToEndOfFile(); h.write(log.data(using: .utf8)!); h.closeFile() }
-      case .onboarding, .setup, .setupapps, .setupardia, .setupdia, .setupchromeauthorize, .importchromeauthorize, .importchromewaiting:
+      case .onboarding, .setup, .setupapps, .setupardia, .setupdia, .setupprofiles, .setupchromeauthorize, .importchromeauthorize, .importchromewaiting:
         app.onboarding = nil
         app.commandSystem?.importer?.dismiss()
         SetupSnapshots.undo()

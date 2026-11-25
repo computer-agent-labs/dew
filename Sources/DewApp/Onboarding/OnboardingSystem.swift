@@ -623,9 +623,26 @@ final class OnboardingSystem {
     updatePath()
   }
 
-  /// Continue on the browsers: what the one picked brings (it was picked, and counted where nothing protects it, already).
+  /// Continue on the browsers: pick profiles when the browser has two or more, else straight to what comes over.
   func showWhatComesOver() async {
-    guard importFlow?.browser != nil else {
+    guard let flow = importFlow, let browser = flow.browser else { startFresh(); return }
+    if let check = flow.accessCheck {
+      await check.value
+      guard flow.accessCheck == check else { return }
+    }
+    // The profiles' count decides the next stage: a click before it lands waits for it.
+    if flow.scanning, let count = flow.scanTask {
+      await count.value
+      // Another pick since the click started a new count: that click is void.
+      guard flow.scanTask == count else { return }
+    }
+    guard model.page == .importData, model.importStage == .pick, flow.browser == browser else { return }
+    model.importStage = importProfiles.isEmpty ? .what : .profiles
+  }
+
+  /// Continue on Pick your profiles: move onto what comes over, or Start fresh when every profile is unticked.
+  func continueFromProfiles() {
+    guard let flow = importFlow, flow.browser != nil, !flow.includedProfiles.isEmpty else {
       startFresh()
       return
     }
@@ -649,11 +666,6 @@ final class OnboardingSystem {
   /// The browser's profiles when it has several (each ticked unless left out), else none.
   var importProfiles: [ImportProfile] { importFlow.map { $0.showsProfiles ? $0.profiles : [] } ?? [] }
   func isProfileOn(_ profile: ImportProfile) -> Bool { importFlow?.isIncluded(profile) ?? false }
-  /// Where a profile lands ("Personal", an existing Dew profile's name; nil: a new one of its own).
-  func importDestination(_ profile: ImportProfile) -> String? {
-    guard let importer, let flow = importFlow else { return nil }
-    return importer.destination(of: profile, in: flow)
-  }
 
   func toggleProfile(_ profile: ImportProfile) {
     guard let importer, let flow = importFlow, flow.stage != .importing else { return }
@@ -748,7 +760,7 @@ final class OnboardingSystem {
       importFollower?.cancel()
       if stopWaitingForSwitch() { importFlow?.problem = nil }
     }
-    model.back()
+    model.back(importHasProfiles: !importProfiles.isEmpty)
   }
 
   /// Signing out (setup gives way to the sign-in card): a wait for a System Settings switch stops, so it can't go on by

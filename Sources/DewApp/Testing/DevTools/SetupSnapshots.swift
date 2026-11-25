@@ -152,6 +152,79 @@ enum SetupSnapshots {
     }
   }
 
+  /// Chrome multi-profile import (`setupprofiles`): 2, 4, and 8 profiles (top and scrolled to end) plus What comes over
+  /// for 4 profiles, light and dark, on a fresh profile.
+  static func runProfiles(app: AppState, window: NSWindow) async {
+    await withMagic(app) {
+      guard let system = makeSystem(app: app) else { return }
+      app.onboarding = system
+      await pick(.chrome, in: system)
+      guard let flow = system.importFlow else { return }
+
+      let chromeDir = FileManager.default.temporaryDirectory.appendingPathComponent("dew-setup-chrome-profiles")
+      let twoProfiles = [
+        ImportProfile(name: "Personal (ada@example.com)", directory: chromeDir.appendingPathComponent("Default"), isDefault: true),
+        ImportProfile(name: "Work — Engineering (alexandra.bennett@work.example.com)", directory: chromeDir.appendingPathComponent("Profile 1")),
+      ]
+      let fourProfiles = twoProfiles + [
+        ImportProfile(name: "Design Systems & Brand Research", directory: chromeDir.appendingPathComponent("Profile 2")),
+        ImportProfile(name: "Side Projects & Open Source", directory: chromeDir.appendingPathComponent("Profile 3")),
+      ]
+      let eightProfiles = fourProfiles + [
+        ImportProfile(name: "Client Staging (qa-team@client.example.com)", directory: chromeDir.appendingPathComponent("Profile 4")),
+        ImportProfile(name: "Marketing & Launch Analytics", directory: chromeDir.appendingPathComponent("Profile 5")),
+        ImportProfile(name: "Finance & Operations", directory: chromeDir.appendingPathComponent("Profile 6")),
+        ImportProfile(name: "Shopping & Travel", directory: chromeDir.appendingPathComponent("Profile 7")),
+      ]
+
+      @MainActor func applyProfiles(_ profiles: [ImportProfile]) {
+        let scans = profiles.enumerated().map { index, profile in
+          var scan = BrowserImportScan(browser: .chrome, profiles: profiles)
+          scan.profile = profile
+          scan.counts = [
+            .bookmarks: 7 + index * 3,
+            .passwords: index < 2 ? 2 : 1,
+            .cookies: index == 0 ? 1 : 0,
+            .history: 12 + index * 5,
+            .extensions: index == 0 ? 1 : 0,
+          ]
+          return scan
+        }
+        flow.excludedProfiles = []
+        flow.apply(scans)
+      }
+
+      applyProfiles(twoProfiles)
+      await system.showWhatComesOver()
+      await shot("S2c-profiles-2", window)
+
+      applyProfiles(fourProfiles)
+      await shot("S2c-profiles-4", window)
+
+      system.continueFromProfiles()
+      await shot("S2c-profiles-what", window)
+
+      system.goBack()
+      applyProfiles(eightProfiles)
+      try? await Task.sleep(for: .milliseconds(400))
+      await shot("S2c-profiles-8", window)
+
+      // Scroll all the way to the end of the 8-profile list and let `.viewAligned` settle.
+      try? await Task.sleep(for: .milliseconds(300))
+      let point = NSPoint(x: 189, y: 301)
+      for _ in 0..<6 {
+        for step in 0..<8 {
+          let phase: NSEvent.Phase = step == 0 ? .began : (step == 7 ? .ended : .changed)
+          WindowInput.scroll(dy: -60, at: point, in: window, phase: phase)
+          try? await Task.sleep(for: .milliseconds(40))
+        }
+        try? await Task.sleep(for: .milliseconds(250))
+      }
+      try? await Task.sleep(for: .milliseconds(800))
+      await shot("S2c-profiles-8-scrolled", window)
+    }
+  }
+
   /// macOS 27's Authorize step for Chrome (light): the real folder panel and its guide strip over Setup's "What comes
   /// over" (`setupchromeauthorize`) or the import window (`importchromeauthorize`), then the card that says the
   /// panel was closed. The fixture's Chrome folder stands in for the kept one (locked until the panel is up); the
