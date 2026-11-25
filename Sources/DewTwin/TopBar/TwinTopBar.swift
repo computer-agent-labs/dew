@@ -256,6 +256,74 @@ final class TwinTopBar: NSView {
     return hit === self ? nil : hit
   }
 
+  // MARK: The title-bar strip's drag (main f3264594a)
+
+  // The window's top 32 pt (the title-bar strip) is the window server's to drag, over the bar's buttons too: a click
+  // with a normal click's small wobble on Lazy Search ran it and moved the window a few points with the pointer
+  // (`ui/title bar drag`). Today's root hosting view answers AppKit's private question for the strip
+  // (`RootHostingView.opaqueRectForWindowMoveWhenInTitlebar`: none of it is the window server's), and the top bar's
+  // empty space and the window's top margin drag and zoom the window themselves (`TopBarChromeNSView`). The twin keeps
+  // to public API: while the pointer is over anything of the bar but its empty strip (a button, a pill, the stoplights'
+  // row), the window isn't movable (`NSWindow.isMovable`), so the window server moves it from none of that; over the
+  // empty strip, the window's top margin or off the bar, it is again, as before. While the sign-in card shows
+  // (`isMovableByWindowBackground`) the strip stays the window server's, as today's.
+  private var stripTracking: NSTrackingArea?
+  /// The window this bar made unmovable, to give back.
+  private weak var heldWindow: NSWindow?
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let stripTracking { removeTrackingArea(stripTracking) }
+    // Pointer action: none — whether a press here may move the window
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    stripTracking = area
+  }
+
+  // Pointer action: none — whether a press here may move the window
+  override func mouseEntered(with event: NSEvent) {
+    super.mouseEntered(with: event)
+    holdWindow(at: event.locationInWindow)
+  }
+  // Pointer action: none — whether a press here may move the window
+  override func mouseMoved(with event: NSEvent) {
+    super.mouseMoved(with: event)
+    holdWindow(at: event.locationInWindow)
+  }
+  // Pointer action: none — whether a press here may move the window
+  override func mouseExited(with event: NSEvent) {
+    super.mouseExited(with: event)
+    releaseWindow()
+  }
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    if newWindow !== window { releaseWindow() }
+    super.viewWillMove(toWindow: newWindow)
+  }
+
+  /// Not movable while `point` (window coordinates) is over a control of the bar: what takes a press there isn't the
+  /// empty strip (`TopBarChromeNSView`), the hidden bar's nothing, or the bar itself.
+  private func holdWindow(at point: NSPoint) {
+    guard let window, !window.isMovableByWindowBackground, let superview else {
+      releaseWindow()
+      return
+    }
+    let hit = hitTest(superview.convert(point, from: nil))
+    let onControl = hit != nil && !(hit is TopBarChromeNSView)
+    if onControl {
+      if window.isMovable { window.isMovable = false }
+      heldWindow = window
+    } else {
+      releaseWindow()
+    }
+  }
+
+  private func releaseWindow() {
+    guard let held = heldWindow else { return }
+    heldWindow = nil
+    if !held.isMovable { held.isMovable = true }
+  }
+
   /// Called inside the root's layout: reads only what's stored (the rows' pages were set in the observation, from the
   /// same split screen the geometry has).
   ///
