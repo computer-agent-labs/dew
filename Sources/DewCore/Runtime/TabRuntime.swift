@@ -994,10 +994,11 @@ public final class TabRuntime {
   /// `url` in a new browser, in Peek over `source` (a link clicked in it; Undo of a closed Peek): where `source` is now, its
   /// mini-window or the main window. The card shows first: Chromium makes the browser in the turn after the frame that
   /// opens it (making it took ~22 ms on an M2 before the card's first frame, 2.24), and its page loads from there.
-  private func showInPeek(_ url: URL, over source: BrowserTab, signIn: LeftoverPages.SignInTrail? = nil) {
+  /// `pageEngine`: Chromium, unless the caller routed it (`openLinkInNewPage`).
+  private func showInPeek(_ url: URL, over source: BrowserTab, signIn: LeftoverPages.SignInTrail? = nil, pageEngine: PageEngine = .chromium) {
     guard !source.liveState.pendingDeletion, source.workspace != nil || source.isApplet else { return }
     let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: expectedProfile(for: source),
-                                                    createsAfterCommit: !Self.peekOpensOld))
+                                                    createsAfterCommit: !Self.peekOpensOld, engine: pageEngine))
     handle.load(url)
     // A sign-in Peek brought back (Undo) is followed again, where its sign-in was (a code to type).
     followSignIn(handle, openedBy: source, isPopup: false, followsOwnSite: true)
@@ -2263,8 +2264,8 @@ public final class TabRuntime {
   }
 
   @discardableResult
-  private func openChildTab(_ child: any BrowserHandle, from source: BrowserTab?, url: URL, foreground: Bool) -> Bool {
-    guard let workspace = destination(forPagesOf: source) else { child.close(force: true); return false }
+  private func openChildTab(_ child: (any BrowserHandle)?, from source: BrowserTab?, url: URL, foreground: Bool) -> Bool {
+    guard let workspace = destination(forPagesOf: source) else { child?.close(force: true); return false }
     // An applet's links open as top-level pages (`destination(forPagesOf:)`), not as its subpages (it belongs to no
     // workspace).
     let parent = source?.isApplet == true ? nil : source
@@ -2272,14 +2273,62 @@ public final class TabRuntime {
     // would give it a browser of its own first.
     if let tab = actions.createTab(in: workspace, url: url, switchToTab: foreground && workspace === library.currentWorkspace,
                                    displayInSideView: parent?.displayInSideView ?? false, parent: parent) {
-      adopt(child, for: tab)
+      // No child (a link the engine left to Dew, `openLinkInNewPage`): the page's own browser, made now, behind too, in
+      // the engine routing picks for its address.
+      let page: (any BrowserHandle)?
+      if let child { adopt(child, for: tab); page = child } else { page = ensureBrowser(for: tab, startsHidden: !foreground) }
       tab.liveState.opener = source
-      if let source { followSignIn(child, openedBy: source, isPopup: false) }
+      if let source, let page { followSignIn(page, openedBy: source, isPopup: false) }
       if foreground { actions.goToTab(tab, userInitiated: false) }
       didOpenPage(tab, from: source, foreground: foreground)
       return true
     }
     return false
+  }
+
+  /// A modifier-clicked link the engine left to Dew (WebKit; `BrowserHandleDelegate.opensLinkInNewPage`), after
+  /// `willOpen` allowed it: opened where `didOpenChild` would put that child (a Peek, the other pane, a page behind or
+  /// in front, the mini-window's "Open subpage?"), but as a page of its own: it has no `window.opener`, so it isn't a
+  /// child that keeps its opener's engine, and WebKit routing picks its engine from its address (a ⌘-click from Netflix
+  /// to an ordinary site opens in Chromium). Its referrer doesn't go with it. False: not from one of Dew's pages (the
+  /// engine opens it itself).
+  fileprivate func openLinkInNewPage(_ browser: any BrowserHandle, url: URL, disposition: OpenDisposition) -> Bool {
+    guard let source = tab(for: browser) ?? popupSource(of: browser) else { return false }
+    lastActivatedHandle = nil
+    let clicked = clickedOpens.remove(registeredID(of: browser)) != nil
+    if opensInPeek(disposition, from: browser, source: source) {
+      showInPeek(url, over: source, pageEngine: webKitRouting.engine(forPageOpening: url, from: source))
+      if clicked, disposition == .newWindow || disposition == .newBackgroundTab { actions.hints.signal(.peekOpened) }
+      return true
+    }
+    switch disposition {
+    // Pointer action: link-shift-click
+    case .newWindow:
+      guard let workspace = destination(forPagesOf: source) else { return true }
+      if let tab = actions.createTab(in: workspace, url: url, switchToTab: workspace === library.currentWorkspace,
+                                     displayInSideView: !source.displayInSideView) {
+        actions.inheritAgentThread(tab, from: source)
+        ensureBrowser(for: tab)
+        tab.liveState.opener = source
+        didOpenPage(tab, from: source, foreground: true)
+        if clicked { actions.hints.signal(.linkOpenedPage) }
+      }
+    // Pointer action: link-command-click
+    case .newBackgroundTab, .newForegroundTab:
+      if source.liveState.miniWindowID != nil, let host {
+        // "Open subpage?" in the mini-window; yes opens it in the main window, switched to.
+        if host.confirmSubpage(from: source, decide: { [weak self, weak source] open in
+          guard let self, open, let source else { return }
+          self.openChildTab(nil, from: source, url: url, foreground: true)
+        }) { return true }
+      }
+      if openChildTab(nil, from: source, url: url, foreground: disposition == .newForegroundTab), clicked {
+        actions.hints.signal(.linkOpenedPage)
+      }
+    default:
+      return false
+    }
+    return true
   }
 
   /// Gives the new page `tab` Chrome's `child`, unless `tab` is private and `child` isn't off the record (a tab an
@@ -3141,6 +3190,9 @@ public final class TabRuntime {
     }
     func browser(_ browser: any BrowserHandle, didOpenChild child: any BrowserHandle, disposition: OpenDisposition, features: PopupFeatures) {
       runtime?.didOpenChild(browser, child: child, disposition: disposition, features: features)
+    }
+    func browser(_ browser: any BrowserHandle, opensLinkInNewPage url: URL, disposition: OpenDisposition) -> Bool {
+      runtime?.openLinkInNewPage(browser, url: url, disposition: disposition) ?? false
     }
     func browser(_ browser: any BrowserHandle, decidePolicyFor request: NavigationRequest) -> NavigationPolicy {
       let policy = runtime?.decidePolicy(browser, request) ?? .allow

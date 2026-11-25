@@ -182,6 +182,14 @@ public final class WebKitRouting {
     return d.engine
   }
 
+  /// The engine a page opened by its address from `source`, with no tab of its own (a Peek of a link a WebKit page left
+  /// to Dew, `TabRuntime.openLinkInNewPage`), opens `url` in: a new page's decision (`initialEngine`), for `source`'s
+  /// profile, with the lock seeing only `url` (a sign-in or payment page opens in Chromium).
+  func engine(forPageOpening url: URL, from source: BrowserTab) -> PageEngine {
+    guard isOn else { return .chromium }
+    return decision(url: url, request: nil, tab: source, current: .chromium, popup: false, lockHeld: EngineSwitchLock.isLockPage(url)).engine
+  }
+
   /// A main-frame navigation of `browser` (the tab's page) is about to start: the engine it should run in when that's
   /// the other one, else nil (it goes on where it is). The lock sees every one.
   func switchTarget(for request: NavigationRequest, in tab: BrowserTab, browser: any BrowserHandle) -> PageEngine? {

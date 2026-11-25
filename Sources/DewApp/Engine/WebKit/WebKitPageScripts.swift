@@ -20,7 +20,9 @@ import WebKit
 /// - the first edit typed into a field of the document (`edit`): the funnel's unsaved-input check; said again when the
 ///   document comes back from the back/forward cache (its commit is a new one for the app);
 /// - the first paint (`painted`): two animation frames after its document committed, so the view shows once there's
-///   something in it.
+///   something in it;
+/// - each frame's editable focus (`focus`, `WebKitFocusScript`): a field with the keyboard holds Dew's single-key
+///   shortcuts back, as on a Chromium page.
 @MainActor
 enum WebKitPageScripts {
   static let world = WKContentWorld.world(name: "dew")
@@ -33,9 +35,11 @@ enum WebKitPageScripts {
   static func mediaControl(_ action: String, document: String) -> String {
     "window.__dewMediaControl && window.__dewMediaControl('\(action)', '\(document)')"
   }
+  static let focusHandler = "dewFocus"
 
   static var userScripts: [WKUserScript] {
-    [WKUserScript(source: watcher, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world)]
+    [WKUserScript(source: watcher, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world),
+     WKUserScript(source: WebKitFocusScript.source(handler: focusHandler), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world)]
   }
 
   /// Resolves after two animation frames (the page drew once), or after 1.5 s.

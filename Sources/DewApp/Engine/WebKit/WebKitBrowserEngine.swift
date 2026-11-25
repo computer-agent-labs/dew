@@ -128,6 +128,9 @@ final class WebKitBrowserEngine: BrowserEngine {
     // Picture in Picture (Dew's toggle and the page's own): off by default for an app's WebKit (private; Dew turns it on).
     Self.setPrivatePreference("allowsPictureInPictureMediaPlayback", true, in: configuration.preferences)
     if Self.usesMockCaptureDevices { Self.setPrivatePreference("mockCaptureDevicesEnabled", true, in: configuration.preferences) }
+    // Delete with no field focused goes Back in WebKit (its default; Chromium dropped it in 2016): a Delete on a player
+    // left the video. Off, as on Dew's Chromium pages.
+    Self.setPrivatePreference("backspaceKeyNavigationEnabled", false, in: configuration.preferences)
     let page = WebKitBrowserHandle(id: BrowserID(Self.idBase + nextID), profile: config.profile, configuration: configuration,
                                    backgroundColor: config.backgroundColor, engine: self)
     page.applyColorScheme(colorScheme)

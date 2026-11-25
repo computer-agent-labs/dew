@@ -6,12 +6,14 @@ import WebKit
 /// Loading, history and state come from WebKit's own properties; navigation policy (with the request's method and body),
 /// popups (WebKit's configuration, so `window.opener` holds), dialogs and the media watcher (`WebKitPageScripts`) go to
 /// the delegate as a Chromium page's do, and so do its prompts (`WebKitPrompts.swift`: location, camera, microphone,
-/// screen sharing, file uploads, HTTP sign-in, certificate errors, other apps' links). Downloads save as Chromium's
-/// (`WebKitDownloadPolicy`, `WebKitDownload`). DevTools, view source and printing do nothing, and the page can't be freed
-/// in place: `capabilities` says so. No snapshot is
-/// taken while it shows protected video. The web view stays transparent until its first document has drawn (`painted`),
-/// so the page's colour shows until then, never a white frame (transparent, not hidden: WebKit runs no animation frames
-/// for a hidden view, so the paint check could never see one).
+/// screen sharing, file uploads, HTTP sign-in, certificate errors, other apps' links), its editable focus
+/// (`WebKitFocusScript`), its keyboard focus (the web view becoming first responder) and its links clicked with ⌘, ⇧ or
+/// the middle button (`OpenDisposition.forLinkClick`: WebKit asks them as navigations of the page, Chromium opens them
+/// itself). Downloads save as Chromium's (`WebKitDownloadPolicy`, `WebKitDownload`). DevTools, view source and printing
+/// do nothing, and the page can't be freed in place: `capabilities` says so. No snapshot is taken while it shows
+/// protected video. The web view stays transparent until its first document has drawn (`painted`), so the page's colour
+/// shows until then, never a white frame (transparent, not hidden: WebKit runs no animation frames for a hidden view,
+/// so the paint check could never see one).
 @MainActor
 final class WebKitBrowserHandle: NSObject, BrowserHandle {
   let id: BrowserID
@@ -51,6 +53,9 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   /// go there.
   private var sessions = WebKitMediaSessions()
   private var sessionFrames: [String: WKFrameInfo] = [:]
+  /// The frames whose focused element is editable (their documents' keys, `WebKitFocusScript`): a field of any of them
+  /// has the page's focus. A new main document starts them over, as a Chromium page's commit does.
+  private var editableFrames: Set<String> = []
 
   init(id: BrowserID, profile: ProfileKind, configuration: WKWebViewConfiguration, backgroundColor: RGBA, engine: WebKitBrowserEngine) {
     self.id = id
@@ -64,6 +69,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitPageScripts.mediaHandler)
     controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitPageScripts.editHandler)
     controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitPageScripts.sessionHandler)
+    controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitPageScripts.focusHandler)
     let container = WebKitPageContainer(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     container.wantsLayer = true
     container.layer?.backgroundColor = backgroundColor.nsColor.cgColor
@@ -354,8 +360,28 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     case WebKitPageScripts.editHandler:
       // Something typed into a field: a reload would lose it (the funnel's unsaved-input check).
       delegate?.browserUserDidEdit(self)
+    case WebKitPageScripts.focusHandler:
+      guard let data = body.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let key = o["f"] as? String, let editable = o["e"] as? Bool else { return }
+      if editable { editableFrames.insert(key) } else { editableFrames.remove(key) }
+      setEditableFocused(!editableFrames.isEmpty)
     default: break
     }
+  }
+
+  private func setEditableFocused(_ focused: Bool) {
+    var s = state
+    s.isEditableFocused = focused
+    set(s, .focus)
+  }
+
+  /// The web view took or gave up the keyboard (`DewWebView`): a click into the page makes its pane the focused one, as
+  /// a Chromium page's does. Said every time, never only on a change: AppKit tells a view taken out of its window (a
+  /// page switched away, moved to another pane) nothing as the window takes the keyboard back, so a remembered "has it"
+  /// would swallow the next click's.
+  fileprivate func keyboardFocusChanged(_ focused: Bool) {
+    guard !closed else { return }
+    delegate?.browser(self, didChangeFocus: focused)
   }
 
   static func url(of origin: WKSecurityOrigin) -> URL? {
@@ -523,6 +549,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
                                         control: flags.contains(.control)) {
       return .download
     }
+    if opensLinkClickElsewhere(navigationAction, url: url) { return .cancel }
     let transition: String
     switch navigationAction.navigationType {
     case .linkActivated: transition = "link"
@@ -550,6 +577,24 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
       return .allow
     case .cancel, .handledByApp: return .cancel
     }
+  }
+
+  /// A link clicked with ⌘, ⇧ or the middle button: WebKit asks it as a navigation (of this page, or a new one for
+  /// target=_blank) and leaves where it opens to the app. Where it goes is Chromium's (`OpenDisposition.forLinkClick`),
+  /// asked of the delegate as a page the page opens (`willOpen`). It has no `window.opener`, so the delegate opens it
+  /// as a page of its own (`opensLinkInNewPage`: its engine by routing); a delegate that doesn't leaves it to navigate
+  /// this page, as before. True: it isn't this page's navigation (opened elsewhere, or refused).
+  private func opensLinkClickElsewhere(_ action: WKNavigationAction, url: URL) -> Bool {
+    // Pointer action: link-command-click, link-shift-click, link-peek
+    // WebKit's button number is the pressed-buttons mask (`NSEvent.pressedMouseButtons`): 1 left, 2 right, 4 middle.
+    guard action.navigationType == .linkActivated, ["http", "https", "file"].contains(url.scheme?.lowercased() ?? ""),
+          let disposition = OpenDisposition.forLinkClick(modifiers: action.modifierFlags, middleButton: action.buttonNumber == 4),
+          let delegate else { return false }
+    switch delegate.browser(self, willOpen: url, disposition: disposition, features: PopupFeatures(), userGesture: true) {
+    case .handled, .block: return true
+    case .allow: break
+    }
+    return delegate.browser(self, opensLinkInNewPage: url, disposition: disposition)
   }
 
   /// An attachment, or what WebKit can't show, saves as on a Chromium page (`WebKitDownloadPolicy.response`).
@@ -615,7 +660,10 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     sessions.reset()
     sessionFrames.removeAll()
     s.mediaSession = nil
-    set(s, [.url, .loading, .content, .media, .crash, .mediaSession])
+    // A main-frame commit: the documents that had a field focused are gone (one back from the cache says so again).
+    editableFrames.removeAll()
+    s.isEditableFocused = false
+    set(s, [.url, .loading, .content, .media, .crash, .mediaSession, .focus])
     delegate?.browserDidStartMainDocument(self)
     showWhenPainted()
     engine?.observeWebKitToken(webView)
@@ -663,7 +711,9 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     var s = state
     s.isCrashed = true
     s.isLoading = false
-    set(s, [.crash, .loading])
+    editableFrames.removeAll()
+    s.isEditableFocused = false
+    set(s, [.crash, .loading, .focus])
     delegate?.browser(self, renderProcessTerminated: "crashed")
   }
 }
@@ -793,7 +843,16 @@ final class DewWebView: WKWebView {
   override func otherMouseDown(with event: NSEvent) { page?.userInteracted(); super.otherMouseDown(with: event) }
   override func keyDown(with event: NSEvent) { page?.userInteracted(); super.keyDown(with: event) }
   override var acceptsFirstResponder: Bool { revealed && super.acceptsFirstResponder }
-  override func becomeFirstResponder() -> Bool { revealed && super.becomeFirstResponder() }
+  override func becomeFirstResponder() -> Bool {
+    let took = revealed && super.becomeFirstResponder()
+    if took { page?.keyboardFocusChanged(true) }
+    return took
+  }
+  override func resignFirstResponder() -> Bool {
+    let gave = super.resignFirstResponder()
+    if gave { page?.keyboardFocusChanged(false) }
+    return gave
+  }
   override func isAccessibilityElement() -> Bool { revealed && super.isAccessibilityElement() }
   override func accessibilityChildren() -> [Any]? { revealed ? super.accessibilityChildren() : [] }
   override func accessibilityHitTest(_ point: NSPoint) -> Any? { revealed ? super.accessibilityHitTest(point) : nil }

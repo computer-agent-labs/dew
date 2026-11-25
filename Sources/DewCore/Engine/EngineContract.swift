@@ -296,6 +296,20 @@ public enum OpenDisposition: Sendable, Equatable {
   case saveToDisk         // ⌥-click / download attribute
   case offTheRecord
   case other
+
+  /// Where a link clicked with `modifiers` (or the middle button) opens, as Chromium decides it on a Mac
+  /// (`DispositionFromClick`): ⌘ or the middle button a page behind (⇧ too: in front), ⇧ alone the other pane, ⌘⌥
+  /// Chromium 158's split view (`.newWindow`; Dew shows it in Peek, `TabRuntime.opensInPeek`). Nil: the page itself (a
+  /// plain click; ⌥ alone, Chromium's download; ⌃, a right-click on a Mac). For an engine that leaves modifier clicks
+  /// to the app (WebKit).
+  public static func forLinkClick(modifiers: NSEvent.ModifierFlags, middleButton: Bool) -> OpenDisposition? {
+    let shift = modifiers.contains(.shift)
+    if middleButton || modifiers.contains(.command) {
+      if !middleButton, !shift, modifiers.contains(.option) { return .newWindow }
+      return shift ? .newForegroundTab : .newBackgroundTab
+    }
+    return shift ? .newWindow : nil
+  }
 }
 
 public struct PopupFeatures: Sendable, Equatable {
@@ -802,6 +816,11 @@ public struct PageCapabilities: Sendable, Equatable {
   func browser(_ browser: any BrowserHandle, willOpen url: URL?, disposition: OpenDisposition, features: PopupFeatures, userGesture: Bool) -> OpenDecision
   /// A child browser created by the page (window.open / target=_blank). The app decides where it lives.
   func browser(_ browser: any BrowserHandle, didOpenChild child: any BrowserHandle, disposition: OpenDisposition, features: PopupFeatures)
+  /// A link clicked with a modifier (⌘, ⇧, ⌘⌥, the middle button) that the engine leaves to the app rather than opening
+  /// a child itself (WebKit asks it as a navigation of the page), after `willOpen` allowed it. It has no
+  /// `window.opener`, so the app opens it as a new page of its own would open, where `disposition` says, in the engine
+  /// routing picks for `url`. True: the app opened it (or dropped it); false: the click navigates the page itself.
+  func browser(_ browser: any BrowserHandle, opensLinkInNewPage url: URL, disposition: OpenDisposition) -> Bool
 
   /// Every main-frame and sub-frame navigation before it starts (locked tabs, external schemes, per-site prefs).
   func browser(_ browser: any BrowserHandle, decidePolicyFor request: NavigationRequest) -> NavigationPolicy

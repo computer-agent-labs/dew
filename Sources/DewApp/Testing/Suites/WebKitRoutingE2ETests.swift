@@ -950,7 +950,221 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         }
       }
 
+      // In front: a click into a WebKit page in a window that isn't key focuses nothing (WKWebView takes no first mouse).
+      // Keys on a WebKit page, as on a Chromium page (`UISuites` "shortcuts: single-key shortcuts vs typing"): the page
+      // says when a field has its focus (`WebKitFocusScript`), and Dew's single keys then type.
+      s.test("a WebKit page's fields: letters typed into a field, a shadow root's or a frame's reach it, not Dew's single keys (J, K, D, F); with no field focused, J is Dew's again",
+             requires: web.union([.commandDriver, .foreground])) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let system = try ctx.unwrap(app.commandSystem, "command system")
+        let mode = system.env.shortcuts.mappingMode
+        system.env.setMappingMode(.modern)
+        ctx.onCleanup { system.env.setMappingMode(mode) }
+        let t = try await ctx.workspace(d, "WebKit keys", tree: [("a", []), ("b", [])],
+                                        urls: [try ctx.fixture("/focus/editable.html"), try ctx.unwrap(ctx.fixtures, "fixtures").url("/tab", ["n": "62"], alt: true)])
+        let k = try await Self.shown(ctx, app, d, w, t["a"])
+        let focusModeWas = app.chrome.focusMode
+        @MainActor func click(_ selector: String) async throws { await E2EInput.click(at: try await ctx.windowPoint(for: selector, handle: k), in: w) }
+        @MainActor func field(_ label: String, _ focused: Bool) async throws {
+          if await ctx.poll(timeout: 4, { k.state.isEditableFocused == focused }) { return }
+          let active = try? await ctx.js(k, "(() => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a ? (a.id || a.tagName) : null })()")
+          ctx.log("\(label): the page's focus is \(active?.string ?? "nil"), isEditableFocused \(k.state.isEditableFocused), first responder \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
+          try await ctx.waitUntil("\(label): \(focused ? "a field has" : "no field has") the page's focus (isEditableFocused)", timeout: 4) {
+            k.state.isEditableFocused == focused
+          }
+        }
+        @MainActor func stillHere(_ label: String) {
+          ctx.expectEqual(d.e2eActiveTabID(), t["a"], "\(label): still on the WebKit page (no J/K switch, no D)")
+          ctx.expectEqual(app.chrome.focusMode, focusModeWas, "\(label): F didn't toggle Focus mode")
+        }
+
+        try await click("#text")
+        let active = try? await ctx.js(k, "document.activeElement && document.activeElement.id")
+        ctx.log("after the click: the page's focus \(active?.string ?? "nil"), key window \(w.isKeyWindow), first responder \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
+        // Typed and captured before anything is asserted: the same steps on a build without the focus report show where
+        // the letters went instead (the before picture).
+        let reported = await ctx.poll(timeout: 4) { k.state.isEditableFocused }
+        await E2EInput.type("jkdf", in: w)
+        let typed = await ctx.poll(timeout: 4) { ((try? await ctx.js(k, "document.getElementById('text').value"))?.string ?? "") == "jkdf" }
+        await ctx.sleep(0.5)
+        ctx.capture(w, "webkit-keys-typed-into-field")
+        ctx.expect(reported, "the input: a field has the page's focus (isEditableFocused)")
+        ctx.expect(typed, "the input took all four letters")
+        stillHere("typed into the input")
+
+        // WebKit keeps a field's focus through a click on plain text (Chromium doesn't), and keys still type into it, so
+        // it stays reported: the page's own blur leaves it.
+        try await click("#plain")
+        await ctx.sleep(0.3)
+        ctx.expect(k.state.isEditableFocused, "a click on plain text: WebKit keeps the field focused, and so does the report")
+        _ = try await ctx.js(k, "document.activeElement.blur(), true")
+        try await field("the field blurred", false)
+        try await click("#shadow-host")
+        try await field("the shadow root's input", true)
+        await E2EInput.type("dj", in: w)
+        try await ctx.waitForJS(k, "document.getElementById('shadow-host').shadowRoot.getElementById('shadow-input').value === 'dj'", timeout: 4)
+        stillHere("typed into the shadow root's input")
+
+        _ = try await ctx.js(k, "(() => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; a.blur(); return true })()")
+        try await field("the shadow root's input blurred", false)
+        try await click("#frame-same")
+        try await field("the frame's input", true)
+        await E2EInput.type("fk", in: w)
+        try await ctx.waitForJS(k, "document.getElementById('frame-same').contentDocument.getElementById('inner').value === 'fk'", timeout: 4)
+        stillHere("typed into the frame's input")
+
+        _ = try await ctx.js(k, "document.getElementById('frame-same').contentDocument.activeElement.blur(), document.activeElement.blur(), true")
+        try await field("the frame's input blurred", false)
+        await E2EInput.press("j", in: w)
+        try await ctx.waitUntil("with no field focused, J goes to the next page", timeout: 4) { d.e2eActiveTabID() == t["b"] }
+      }
+
+      s.test("a WebKit page: Delete with no field focused doesn't go Back (as on a Chromium page); in a field it deletes",
+             requires: web.union([.commandDriver, .foreground])) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let t = try await ctx.workspace(d, "WebKit delete", tree: [("a", [])], urls: [try ctx.fixture("/focus/editable.html", ["n": "first"])])
+        let k = try await Self.shown(ctx, app, d, w, t["a"])
+        try await ctx.loadFixture(k, "/focus/editable.html")
+        try await ctx.waitUntil("the second document is in, with the first behind it", timeout: 10) {
+          k.state.canGoBack && !k.state.isLoading && k.state.url?.query() == nil
+        }
+        let second = try ctx.unwrap(k.state.url, "second url")
+        // The page has the keyboard and no field has its focus.
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#plain", handle: k), in: w)
+        try await ctx.waitUntil("the page has the keyboard", timeout: 4) { (w.firstResponder as? NSView)?.isDescendant(of: k.view) == true }
+        ctx.expect(!k.state.isEditableFocused, "no field is focused")
+        await E2EInput.press(.delete, in: w)
+        await ctx.sleep(1.5)
+        ctx.expectEqual(k.state.url, second, "Delete outside a field: still on the page")
+        ctx.expect(k.state.canGoBack, "and the first document is still behind it")
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#text", handle: k), in: w)
+        try await ctx.waitUntil("the input has the focus", timeout: 4) { k.state.isEditableFocused }
+        await E2EInput.type("ab", in: w)
+        await E2EInput.press(.delete, in: w)
+        try await ctx.waitForJS(k, "document.getElementById('text').value === 'a'", timeout: 4)
+        ctx.expectEqual(k.state.url, second, "Delete in a field: still on the page")
+      }
+
+      // Chromium's dispositions for a modifier click (`engine` "popup: link/open dispositions"), here from WebKit's
+      // navigation policy (`OpenDisposition.forLinkClick`): the page itself stays where it is each time.
+      s.test("a WebKit page's links: ⌘-click and middle-click open a page behind (in the engine its site routes to), ⌘⇧-click one in front, ⇧-click one in the split screen (a click back into the WebKit page focuses its pane), ⌘⌥-click a Peek",
+             requires: web.union([.commandDriver, .foreground])) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let t = try await ctx.workspace(d, "WebKit links", tree: [("page", [])], urls: [try ctx.fixture("/popup/links.html")])
+        let page = t["page"]
+        let k = try await Self.shown(ctx, app, d, w, page)
+        let source = try ctx.unwrap(k.state.url, "the page's url")
+        ctx.onCleanup {
+          if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
+        }
+        @MainActor func tabs() -> [E2ETabSnapshot] { d.e2eWorkspaces().first { $0.id == t.ws }?.tabs ?? [] }
+        @MainActor func opened(_ before: [E2ETabSnapshot]) -> [E2ETabSnapshot] {
+          let ids = Set(before.map(\.id))
+          return tabs().filter { !ids.contains($0.id) }
+        }
+        @MainActor func link(_ step: String, _ selector: String = "#plain", button: E2EInput.Button = .left,
+                             modifiers: NSEvent.ModifierFlags = []) async throws {
+          // Clicked once the page shows again (a Peek closed, a page switched back).
+          if d.e2eActiveTabID() != page { await d.e2eSelectTab(id: page) }
+          try await ctx.waitUntil("\(step): the page shows", timeout: 6) { ctx.isDisplayed(d, w, page) && app.modals.current == nil }
+          await ctx.sleep(0.3)
+          await E2EInput.click(at: try await ctx.windowPoint(for: selector, handle: k), in: w, button: button, modifiers: modifiers)
+        }
+        @MainActor func expectStayed(_ step: String) {
+          ctx.expectEqual(k.state.url, source, "\(step): the page itself stays where it was")
+        }
+
+        for (step, button, modifiers) in [("⌘-click", E2EInput.Button.left, NSEvent.ModifierFlags.command), ("middle-click", .middle, [])] {
+          let before = tabs()
+          try await link(step, button: button, modifiers: modifiers)
+          try await ctx.waitUntil("\(step): a page opened", timeout: 8) { opened(before).count == 1 }
+          let new = try ctx.unwrap(opened(before).first, "\(step): the new page")
+          ctx.expectEqual(new.parentID, page, "\(step): a subpage of the page")
+          ctx.expectEqual(d.e2eActiveTabID(), page, "\(step): behind (the page stays in front)")
+          try await ctx.waitUntil("\(step): it loads the link, in WebKit (the listed site's engine)", timeout: 10) {
+            let b = d.e2eBrowser(tabID: new.id)
+            return b?.pageEngine == .webkit && b?.state.url?.query()?.contains("via=plain") == true
+          }
+          expectStayed(step)
+        }
+
+        // A link to a site routed elsewhere (the fixture's alt origin isn't listed): no opener, so its page goes where
+        // routing puts its address, Chromium, not the WebKit page's engine.
+        _ = try await ctx.js(k, """
+          (() => { const a = document.createElement('a'); a.id = 'alt'; a.textContent = 'a link to another site';
+            a.href = (F.config.altOrigin || location.origin) + '/popup/child.html?via=alt'; a.style.cssText = 'display:block;font-size:24px;margin:12px';
+            document.body.prepend(a); return true })()
+          """)
+        var before = tabs()
+        try await link("⌘-click to another site", "#alt", modifiers: .command)
+        try await ctx.waitUntil("⌘-click to another site: a page opened", timeout: 8) { opened(before).count == 1 }
+        let other = try ctx.unwrap(opened(before).first, "the other site's page")
+        try await ctx.waitUntil("⌘-click to another site: it loads the link, in Chromium", timeout: 10) {
+          let b = d.e2eBrowser(tabID: other.id)
+          return b?.pageEngine == .chromium && b?.state.url?.query()?.contains("via=alt") == true
+        }
+        expectStayed("⌘-click to another site")
+
+        before = tabs()
+        try await link("⌘⇧-click", modifiers: [.command, .shift])
+        try await ctx.waitUntil("⌘⇧-click: a page opened, in front", timeout: 8) {
+          opened(before).count == 1 && d.e2eActiveTabID() == opened(before).first?.id
+        }
+        expectStayed("⌘⇧-click")
+
+        before = tabs()
+        try await link("⇧-click", modifiers: .shift)
+        try await ctx.waitUntil("⇧-click: a page opened in the split screen", timeout: 8) { opened(before).first?.area == .side }
+        expectStayed("⇧-click")
+        // Split screen: the keyboard in the side page, a click into the WebKit page makes its pane the focused one.
+        let workspace = try ctx.unwrap(UUID(uuidString: page).flatMap { app.library.tab(withID: $0) }?.workspace, "workspace")
+        let sideID = try ctx.unwrap(opened(before).first?.id, "the side page")
+        try await ctx.waitUntil("the side page shows beside the WebKit page", timeout: 8) {
+          ctx.isDisplayed(d, w, page) && d.e2eBrowser(tabID: sideID)?.view.window === w
+        }
+        let side = try ctx.unwrap(d.e2eBrowser(tabID: sideID), "the side page's browser")
+        workspace.liveState.focusedOn = .secondary
+        try await ctx.waitUntil("the side page has the keyboard", timeout: 4) {
+          (w.firstResponder as? NSView)?.isDescendant(of: side.view) == true
+        }
+        let heading = try await ctx.windowPoint(for: "h1", handle: k)
+        await E2EInput.click(at: heading, in: w)
+        if !(await ctx.poll(timeout: 4) { workspace.liveState.focusedOn == .primary && (w.firstResponder as? NSView)?.isDescendant(of: k.view) == true }) {
+          let hit = w.contentView.flatMap { $0.superview ?? $0 }?.hitTest(heading)
+          @MainActor func whose(_ v: NSView?) -> String {
+            guard let v else { return "nil" }
+            return v.isDescendant(of: k.view) ? "the WebKit page's" : v.isDescendant(of: side.view) ? "the side page's" : String(describing: type(of: v))
+          }
+          ctx.log("after the click into the WebKit page: pane \(workspace.liveState.focusedOn), first responder \(whose(w.firstResponder as? NSView)), under the point \(whose(hit))")
+        }
+        try await ctx.waitUntil("a click into the WebKit page makes its pane the focused one", timeout: 1) {
+          workspace.liveState.focusedOn == .primary && (w.firstResponder as? NSView)?.isDescendant(of: k.view) == true
+        }
+
+        before = tabs()
+        try await link("⌘⌥-click", modifiers: [.command, .option])
+        try await ctx.waitUntil("⌘⌥-click: a Peek shows", timeout: 8) {
+          guard case .popup(let handle, _)? = app.modals.current else { return false }
+          return app.runtime.isPeek(handle)
+        }
+        ctx.expect(opened(before).isEmpty, "⌘⌥-click: no page added")
+        expectStayed("⌘⌥-click")
+      }
+
     }]
+  }
+
+  /// The page `id` of a workspace `ctx.workspace` made (a listed page: WebKit), shown, its document in and drawn.
+  @MainActor static func shown(_ ctx: E2EContext, _ app: AppState, _ d: any E2EShellDriving, _ w: NSWindow, _ id: String) async throws -> any BrowserHandle {
+    try await ctx.clickRow(d, w, id)
+    let k = try await ctx.readyBrowser(d, w, id, fixtureReady: false, timeout: 30)
+    ctx.expectEqual(k.pageEngine, .webkit, "the listed page is in WebKit")
+    let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "page tab")
+    try await ctx.waitUntil("the WebKit page shows", timeout: 15) {
+      !k.state.isLoading && !k.state.awaitsFirstDraw && app.runtime.shownView(for: tab) === k.view
+    }
+    try await ctx.waitForJS(k, "window.__ready === true", timeout: 15)
+    return k
   }
 
   // MARK: Helpers

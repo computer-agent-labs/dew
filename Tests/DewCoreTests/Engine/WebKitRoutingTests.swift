@@ -147,6 +147,56 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(webKitMade, 0)
   }
 
+  /// A link a WebKit page leaves to Dew (a ⌘-, middle-, ⇧- or ⌘⌥-click: `opensLinkInNewPage`) has no opener: it opens
+  /// where the click says, in the engine routing picks for its address (a new page's), and it isn't a child that keeps
+  /// its opener's engine for life.
+  func testALinkAWebKitPageLeavesToDewIsRoutedByItsAddress() async throws {
+    let tab = await openTab("https://www.netflix.com/browse")
+    let p = page(tab)
+    XCTAssertEqual(p.pageEngine, .webkit)
+    let host = PopupHost()
+    runtime.host = host
+    func open(_ address: String, _ disposition: OpenDisposition) async -> BrowserTab? {
+      let before = Set(ws.tabs.map(\.id)), url = URL(string: address)!
+      XCTAssertEqual(p.delegate?.browser(p, willOpen: url, disposition: disposition, features: PopupFeatures(), userGesture: true), .allow)
+      XCTAssertEqual(p.delegate?.browser(p, opensLinkInNewPage: url, disposition: disposition), true, "Dew opened it")
+      await settle()
+      return ws.tabs.first { !before.contains($0.id) }
+    }
+
+    let opened1 = await open("https://example.com/a", .newBackgroundTab)
+    let behind = try XCTUnwrap(opened1, "⌘-click: a page")
+    XCTAssertEqual(runtime.browser(for: behind)?.pageEngine, .chromium, "⌘-click to an ordinary site: Chromium")
+    XCTAssertTrue(behind.parent === tab, "a subpage of the page")
+    XCTAssertTrue(ws.primaryTab === tab, "behind: the page stays in front")
+    // Not a child: its own navigation to a listed site goes to WebKit, as any page's does.
+    (runtime.browser(for: behind) as? MockBrowserHandle)?.simulateNavigation(to: URL(string: "https://www.netflix.com/watch/9")!,
+                                                                            userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(runtime.browser(for: behind)?.pageEngine, .webkit, "it follows routing, not its opener")
+
+    let opened2 = await open("https://www.netflix.com/title/2", .newForegroundTab)
+    let front = try XCTUnwrap(opened2, "⌘⇧-click: a page")
+    XCTAssertEqual(runtime.browser(for: front)?.pageEngine, .webkit, "to a listed site: WebKit")
+    XCTAssertTrue(ws.primaryTab === front, "in front")
+
+    let opened3 = await open("https://example.com/s", .newWindow)
+    let side = try XCTUnwrap(opened3, "⇧-click: a page")
+    XCTAssertTrue(side.displayInSideView, "in the split screen")
+    XCTAssertEqual(runtime.browser(for: side)?.pageEngine, .chromium)
+
+    // ⌘⌥-click: a Peek, routed too; no page added.
+    runtime.linkClickModifiers = { [.command, .option] }
+    let opened4 = await open("https://www.netflix.com/title/3", .newWindow)
+    XCTAssertNil(opened4, "⌘⌥-click: no page")
+    let peek = try XCTUnwrap(host.shown.last, "a Peek shows")
+    XCTAssertTrue(runtime.isPeek(peek))
+    XCTAssertEqual(peek.pageEngine, .webkit, "a Peek of a listed site: WebKit")
+    let opened5 = await open("https://example.com/p", .newWindow)
+    XCTAssertNil(opened5)
+    XCTAssertEqual(host.shown.last?.pageEngine, .chromium, "a Peek of an ordinary site: Chromium")
+  }
+
   // MARK: Saved choices and the menu
 
   /// The engine switch is on every web page's menu; Safari and another browser only on a page the DRM list matches.
