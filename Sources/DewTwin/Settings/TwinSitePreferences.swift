@@ -453,7 +453,8 @@ final class TwinSitePreferenceStoreObserver: SitePreferenceStore {
 /// A site's settings (`SitePreferencesView`, as Settings shows it): its icon and "Settings for …" (13 pt semibold) with
 /// Reset; Preferences (the ad blocker's popup, Zoom), Permissions, Compatibility ("Load page as"), each under an 11 pt semibold
 /// title at 40 %; rows at least 26 pt, 10 pt apart; 14 pt in, 12 above and below. In the site menu (`tabID`) the site's
-/// page tweaks follow, each with its switch, and "Hide something…"; with `showsWebsiteData`, Website data's Clear.
+/// page tweaks follow, each with its switch, and "Hide something…"; with `showsWebsiteData`, Website data's clear for the
+/// page's site (asking first when it's broader than the page's host).
 @MainActor
 final class TwinSitePreferencesView: NSView {
   private let editor: SitePreferenceEditor
@@ -463,10 +464,17 @@ final class TwinSitePreferencesView: NSView {
   private let tabID: UUID?
   /// `@Environment(\.dismiss)`: the site menu's popover closes ("Hide something…").
   var dismiss: (() -> Void)?
-  /// The suggestion's card went (Not now, Never): its host takes the new `height(width:)` (the title's popover shrinks
-  /// with it, as today's SwiftUI popover sizes to its content).
+  /// The suggestion's card went (Not now, Never), or Website data's controls changed (its confirmation, what went wrong):
+  /// its host takes the new `height(width:)` (the title's popover follows, as today's SwiftUI popover sizes to its content).
   var heightChanged: (() -> Void)?
+  /// Website data's `@State`s: asking first (a site broader than the page's host), clearing, cleared, what went wrong.
+  private var confirmingWebsiteDataClear = false
+  private var clearingWebsiteData = false
   private var clearedWebsiteData = false
+  private var websiteDataClearProblem: String?
+  /// Where Website data's controls start in `items` (after its title; they come last) and what they clear: a change of
+  /// their state builds them again.
+  private var websiteData: (start: Int, site: String, profileID: UUID?)?
   private var shownTweaks: [UUID] = []
   private let favicon = TwinStillLayer()
   private let title = TwinLabel(labelWithString: "")
@@ -485,8 +493,12 @@ final class TwinSitePreferencesView: NSView {
     case tweak(emoji: NSTextField, name: NSTextField, note: NSTextField?, toggle: NSSwitch, id: UUID)
     /// A line of words across the row ("Tweaks are off in incognito").
     case text(NSTextField)
-    /// Words at the start (or none) and a button at the end ("Hide something…", Website data's Clear).
+    /// Words at the start (or none) and a button at the end ("Hide something…", Website data's action).
     case trailing(NSTextField?, TwinStandardButton, NSTextField)
+    /// Words wrapping across the row (Website data's confirmation and what went wrong: 11 pt, secondary).
+    case wrapped(NSTextField)
+    /// Buttons at the end, 8 pt apart (Website data's Cancel and Clear data).
+    case buttons([(TwinStandardButton, NSTextField)])
   }
 
   init(editor: SitePreferenceEditor, env: CommandEnvironment, app: AppState, showsWebsiteData: Bool = false, tabID: UUID? = nil) {
@@ -545,18 +557,23 @@ final class TwinSitePreferencesView: NSView {
     needsLayout = true
     let ids = tweakLibrary.flatMap { library in editor.host.map { library.pageTweaks(forHost: $0).map(\.id) } } ?? []
     guard ids != shownTweaks, !editor.isPrivate else { refresh(); return }
-    for item in items {
-      switch item {
-      case let .section(l): l.removeFromSuperview()
-      case let .row(l, c, _): l.removeFromSuperview(); c.removeFromSuperview()
-      case let .tweak(e, n, note, t, _): e.removeFromSuperview(); n.removeFromSuperview(); note?.removeFromSuperview(); t.removeFromSuperview()
-      case let .text(l): l.removeFromSuperview()
-      case let .trailing(l, b, _): l?.removeFromSuperview(); b.removeFromSuperview()
-      }
-    }
+    for item in items { remove(item) }
     items = []
     build()
     superview?.needsLayout = true
+  }
+
+  /// An item's views out of the view.
+  private func remove(_ item: Item) {
+    switch item {
+    case let .section(l): l.removeFromSuperview()
+    case let .row(l, c, _): l.removeFromSuperview(); c.removeFromSuperview()
+    case let .tweak(e, n, note, t, _): e.removeFromSuperview(); n.removeFromSuperview(); note?.removeFromSuperview(); t.removeFromSuperview()
+    case let .text(l): l.removeFromSuperview()
+    case let .trailing(l, b, _): l?.removeFromSuperview(); b.removeFromSuperview()
+    case let .wrapped(l): l.removeFromSuperview()
+    case let .buttons(pairs): for (b, _) in pairs { b.removeFromSuperview() }
+    }
   }
 
   /// `SitePreferencesView.profileID(of:)`: the profile Website data's Clear clears (`.some(nil)`: Personal's).
@@ -577,11 +594,13 @@ final class TwinSitePreferencesView: NSView {
     return label
   }
 
-  /// `.simple(color, slim: true)` with a callout label 3 pt further in either side.
-  private func slimButton(_ text: String, color: NSColor, id: String?, action: @escaping () -> Void) -> (TwinStandardButton, NSTextField) {
+  /// `.simple(color, slim: true)` with a callout label 3 pt further in either side (`font`: another label's, without them,
+  /// as Cancel and Clear data's: the style's headline medium).
+  private func slimButton(_ text: String, color: NSColor, id: String?, font: NSFont? = nil,
+                          action: @escaping () -> Void) -> (TwinStandardButton, NSTextField) {
     let button = TwinStandardButton()
     let label = TwinLabel(labelWithString: text)
-    label.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize)
+    label.font = font ?? .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize)
     label.textColor = .labelColor
     button.content.addSubview(label)
     button.color = color.opacity(0.3)
@@ -645,22 +664,86 @@ final class TwinSitePreferencesView: NSView {
     items.append(.trailing(allOff, hide, label))
   }
 
-  /// Website data: "Cookies, cache & local storage" and Clear, which stays "Cleared" at full strength, without hover.
-  private func buildWebsiteData(host: String, profileID: UUID?) {
-    section("Website data")
-    let text = textLabel("Cookies, cache & local storage")
-    let (clear, label) = slimButton(clearedWebsiteData ? "Cleared" : "Clear", color: app.palette.accent, id: nil) {}
-    clear.action = { [weak self, weak clear, weak label, env] in
-      guard let self, !self.clearedWebsiteData else { return }
-      self.clearedWebsiteData = true
-      label?.stringValue = "Cleared"
-      clear?.animatesHover = false
-      clear?.scaleAmount = nil
-      clear?.hoveredColor = self.app.palette.accent.opacity(0.3)
-      self.needsLayout = true
-      Task { await env.context.clearWebsiteData(domains: [host], profileID: profileID) }
+  /// Website data's controls (`websiteDataControls`), under its title. Its site (the page's registrable one) broader than
+  /// the page's host asks first: a grey line saying who it may sign out of, over Cancel (secondary) and Clear data (mild
+  /// danger), slim, 8 pt apart at the end. Else one button at the end (the accent, slim, callout): "Clear site data" or
+  /// "Clear data for <site>…", "Clearing…" while it clears and "Cleared" after, those two at full strength, without hover
+  /// (`.simple(disabled:)`), doing nothing. Under them, what went wrong (11 pt, secondary).
+  private func buildWebsiteData(site: String, profileID: UUID?) {
+    if confirmingWebsiteDataClear {
+      wrapped("Clearing data for \(site) may sign you out of other subdomains and services in this browser profile.")
+      let font = NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .headline).pointSize, weight: .medium)
+      let cancel = slimButton("Cancel", color: .secondaryLabelColor, id: "sitePreferences.clearData.cancel", font: font) { [weak self] in
+        guard let self else { return }
+        self.confirmingWebsiteDataClear = false
+        self.websiteDataChanged()
+      }
+      let confirm = slimButton("Clear data", color: .mildDanger, id: "sitePreferences.clearData.confirm", font: font) { [weak self] in
+        guard let self else { return }
+        self.confirmingWebsiteDataClear = false
+        self.clearWebsiteData(site: site, profileID: profileID)
+        self.websiteDataChanged()
+      }
+      items.append(.buttons([cancel, confirm]))
+    } else {
+      let asksFirst = site != editor.host
+      let actionTitle = asksFirst ? "Clear data for \(site)…" : "Clear site data"
+      let title = clearingWebsiteData ? "Clearing…" : clearedWebsiteData ? "Cleared" : actionTitle
+      let (button, label) = slimButton(title, color: app.palette.accent, id: "sitePreferences.clearData.action") { [weak self] in
+        guard let self, !self.clearedWebsiteData, !self.clearingWebsiteData else { return }
+        if asksFirst {
+          self.confirmingWebsiteDataClear = true
+        } else {
+          self.clearWebsiteData(site: site, profileID: profileID)
+        }
+        self.websiteDataChanged()
+      }
+      if clearedWebsiteData || clearingWebsiteData {
+        button.animatesHover = false
+        button.scaleAmount = nil
+        button.hoveredColor = app.palette.accent.opacity(0.3)
+      }
+      items.append(.trailing(nil, button, label))
     }
-    items.append(.trailing(text, clear, label))
+    if let websiteDataClearProblem { wrapped(websiteDataClearProblem) }
+  }
+
+  /// A grey 11 pt line that wraps (`Text(…).font(SettingsMetrics.subtitleFont).foregroundColor(.secondary)`).
+  private func wrapped(_ text: String) {
+    let label = TwinWrapLabel(wrappingLabelWithString: text)
+    label.font = TwinSettings.subtitleFont
+    label.textColor = .secondaryLabelColor
+    addSubview(label)
+    items.append(.wrapped(label))
+  }
+
+  /// `clearWebsiteData(site:profileID:)`: the site's data in the page's profile; Cleared, or what went wrong.
+  private func clearWebsiteData(site: String, profileID: UUID?) {
+    guard !clearedWebsiteData, !clearingWebsiteData else { return }
+    clearingWebsiteData = true
+    websiteDataClearProblem = nil
+    Task { [weak self, env] in
+      let result = await env.context.clearWebsiteData(domains: [site], profileID: profileID)
+      guard let self else { return }
+      self.clearingWebsiteData = false
+      switch result {
+      case .cleared: self.clearedWebsiteData = true
+      case .partial: self.websiteDataClearProblem = "Cookies were cleared. Some other website data may still be stored."
+      case .failed: self.websiteDataClearProblem = "Dew couldn't finish clearing this website's data."
+      }
+      self.websiteDataChanged()
+    }
+  }
+
+  /// Website data's controls again for their new state, and the menu's new height.
+  private func websiteDataChanged() {
+    guard let target = websiteData, target.start <= items.count else { return }
+    for item in items[target.start...] { remove(item) }
+    items.removeSubrange(target.start...)
+    buildWebsiteData(site: target.site, profileID: target.profileID)
+    needsLayout = true
+    superview?.needsLayout = true
+    heightChanged?()
   }
 
   @available(*, unavailable)
@@ -693,6 +776,7 @@ final class TwinSitePreferencesView: NSView {
   }
 
   private func build() {
+    websiteData = nil
     title.stringValue = editor.title
     section("Preferences")
     // The ad blocker is an extension (uBlock Origin Lite, Dew's): its popup turns it off for this site.
@@ -725,8 +809,10 @@ final class TwinSitePreferencesView: NSView {
       editor.setUserAgent(agents[$0])
     }, width: 120)
     if let tabID, let host = editor.host, let library = tweakLibrary { buildTweaks(library: library, host: host, tabID: tabID) }
-    if showsWebsiteData, let host = editor.host, let profile = editor.websiteDataProfile, let profileID = Self.profileID(of: profile) {
-      buildWebsiteData(host: host, profileID: profileID)
+    if showsWebsiteData, let site = editor.twinWebsiteDataSite, let profile = editor.websiteDataProfile, let profileID = Self.profileID(of: profile) {
+      section("Website data")
+      websiteData = (items.count, site, profileID)
+      buildWebsiteData(site: site, profileID: profileID)
     }
     refresh()
   }
@@ -766,8 +852,14 @@ final class TwinSitePreferencesView: NSView {
     case let .text(label): return ceil(label.intrinsicContentSize.height)
     case let .trailing(label, _, buttonLabel):
       return max(label.map { ceil($0.intrinsicContentSize.height) } ?? 0, buttonLabel.intrinsicContentSize.height + 4)
-    case .section, .row: return 0
+    case let .buttons(pairs): return pairs.map { $0.1.intrinsicContentSize.height + 4 }.max() ?? 0
+    case .section, .row, .wrapped: return 0
     }
+  }
+
+  /// A wrapping line's height across `width` (the row's inner width).
+  private func wrappedHeight(_ label: NSTextField, width: CGFloat) -> CGFloat {
+    ceil(label.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width + 4, height: .greatestFiniteMagnitude)).height ?? 0)
   }
 
   func height(width: CGFloat) -> CGFloat {
@@ -778,7 +870,8 @@ final class TwinSitePreferencesView: NSView {
       switch item {
       case let .section(label): h += 10 + 10 + ceil(label.intrinsicContentSize.height)
       case let .row(_, control, _): h += 10 + max(26, control.intrinsicContentSize.height)
-      case .tweak, .text, .trailing: h += 10 + itemHeight(item)
+      case .tweak, .text, .trailing, .buttons: h += 10 + itemHeight(item)
+      case let .wrapped(label): h += 10 + wrappedHeight(label, width: width - 28)
       }
     }
     // Rows under one section title are 10 pt apart too (one VStack's spacing): counted above.
@@ -876,6 +969,26 @@ final class TwinSitePreferencesView: NSView {
         if let label {
           let s = label.intrinsicContentSize
           label.frame = CGRect(x: 14 - 2, y: y + (h - s.height) / 2, width: min(s.width, max(0, button.frame.minX - 14 + 4)), height: s.height)
+        }
+        y += h
+      case let .wrapped(label):
+        y += 10
+        let h = wrappedHeight(label, width: inner)
+        label.frame = CGRect(x: 14 - 2, y: y, width: inner + 4, height: h)
+        y += h
+      case let .buttons(pairs):
+        // 10 pt in either side of the title (no extra 3 pt: these have no padding of their own), right to left.
+        y += 10
+        let h = itemHeight(item)
+        var x = 14 + inner
+        for (button, buttonLabel) in pairs.reversed() {
+          let bl = buttonLabel.intrinsicContentSize
+          let bs = CGSize(width: bl.width - 4 + 20, height: bl.height + 4)
+          x -= bs.width
+          button.frame = CGRect(x: x, y: y + (h - bs.height) / 2, width: bs.width, height: bs.height)
+          buttonLabel.frame = CGRect(x: (bs.width - bl.width) / 2, y: 2, width: bl.width, height: bl.height)
+          buttonLabel.textColor = .labelColor
+          x -= 8
         }
         y += h
       }

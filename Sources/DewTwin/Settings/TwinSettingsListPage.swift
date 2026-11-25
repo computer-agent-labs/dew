@@ -37,6 +37,13 @@ final class TwinSettingsListPage: NSView {
     var action: () -> Void
     var menu: TwinSettingsMenuButton.Model
     var rows: [TwinListRow]
+    /// `showsActionWhenEmpty`: the action stays with nothing listed too (Data's "Clear all website data" with no search).
+    var showsActionWhenEmpty = false
+    /// `.disabled(actionDisabled)`: the action at half strength, without hover or click (Data's, loading or clearing).
+    var actionDisabled = false
+    /// A grey line over the page, 5 pt above it (`WebsiteDataManagerView`'s VStack: "This Chromium engine lists cookies
+    /// only…"): its words and its E2E anchor.
+    var notice: (text: String, id: String)?
   }
 
   private let app: AppState
@@ -57,6 +64,10 @@ final class TwinSettingsListPage: NSView {
   private let actionLabel = TwinLabel(labelWithString: "")
   private var action: (() -> Void)?
   private var state: ListState = .loading
+  private var showsActionWhenEmpty = false
+  private var actionDisabled = false
+  /// `Content.notice`'s line (hidden without one).
+  private let notice = TwinWrapLabel(wrappingLabelWithString: "")
   private var observation: TwinObservation?
   /// The accent, apart from what builds the rows (`TwinAccentedRow`).
   private var accentObservation: TwinObservation?
@@ -85,6 +96,9 @@ final class TwinSettingsListPage: NSView {
     if let b = self.back { addSubview(b) }
     intro.font = TwinSettings.subtitleFont
     addSubview(intro)
+    notice.font = TwinSettings.subtitleFont
+    notice.isHidden = true
+    addSubview(notice)
     search.changed = { [weak self] in self?.reload() }
     addSubview(search)
     addSubview(menuButton)
@@ -143,6 +157,15 @@ final class TwinSettingsListPage: NSView {
     intro.stringValue = content.intro
     state = content.state
     action = content.action
+    showsActionWhenEmpty = content.showsActionWhenEmpty
+    actionDisabled = content.actionDisabled
+    actionButton.isEnabled = !content.actionDisabled
+    notice.stringValue = content.notice?.text ?? ""
+    notice.isHidden = content.notice == nil
+    if let id = content.notice?.id {
+      notice.setAccessibilityIdentifier(id)
+      E2EViewFramesTwin.tag(notice, id)
+    }
     menuButton.model = content.menu
     let old = actionLabel.stringValue
     actionLabel.stringValue = content.actionTitle
@@ -192,6 +215,13 @@ final class TwinSettingsListPage: NSView {
       back.frame = CGRect(x: 0, y: 0, width: bs.width, height: bs.height)
       y = bs.height + 8
     }
+    // The notice over the page (secondary, wrapping), 5 pt above it.
+    if !notice.isHidden {
+      notice.textColor = .secondaryLabelColor
+      let nh = ceil(notice.sizeThatFits(NSSize(width: width + 4, height: .greatestFiniteMagnitude)).height)
+      notice.frame = CGRect(x: -2, y: y, width: width + 4, height: nh)
+      y += nh + 5
+    }
     var cardTop = y
     if inSheet {
       // The card's top row: the search field and the menu, 8 pt apart, 14 × 10 pt in, a hairline under it.
@@ -220,11 +250,11 @@ final class TwinSettingsListPage: NSView {
       cardTop = y
     }
     // The action at the bottom right (10 pt under it; in a sheet, at the bottom, 12 pt under the card), 5 pt under the
-    // list. Nothing to act on: no button, the card taking its room.
+    // list. Nothing to act on: no button, the card taking its room (unless the page keeps it, `showsActionWhenEmpty`).
     layoutAction(animated: false)
     let isEmpty: Bool = { if case .empty = state { return true } else { return false } }()
-    actionButton.isHidden = isEmpty
-    let listBottom = isEmpty ? bounds.height - (inSheet ? 0 : 10) : actionButton.frame.minY - (inSheet ? 12 : 5)
+    actionButton.isHidden = isEmpty && !showsActionWhenEmpty
+    let listBottom = actionButton.isHidden ? bounds.height - (inSheet ? 0 : 10) : actionButton.frame.minY - (inSheet ? 12 : 5)
     let listRect = CGRect(x: 0, y: y, width: width, height: max(0, listBottom - y))
     let showsRows: Bool = { if case .rows = state { return true } else { return false } }()
     scroll.isHidden = !showsRows
@@ -262,8 +292,11 @@ final class TwinSettingsListPage: NSView {
       ry += h
     }
     column.frame = CGRect(x: 0, y: 0, width: width, height: max(listRect.height, ry + 1))
-    actionButton.color = NSColor.secondaryLabelColor.opacity(0.3)
-    actionButton.hoveredColor = NSColor.secondaryLabelColor.opacity(0.2)
+    // Disabled, SwiftUI's half opacity on the fill and on the title each (`StandardButtonMetrics.disabledOpacity`).
+    let dim: CGFloat = actionDisabled ? StandardButtonMetrics.disabledOpacity : 1
+    actionButton.color = NSColor.secondaryLabelColor.opacity(0.3 * dim)
+    actionButton.hoveredColor = NSColor.secondaryLabelColor.opacity(0.2 * dim)
+    actionLabel.textColor = NSColor.labelColor.opacity(dim)
   }
 }
 
@@ -1040,8 +1073,9 @@ final class TwinTweakRow: NSView, TwinListRow, TwinAccentedRow, NSPopoverDelegat
   func popoverDidClose(_ notification: Notification) { popover = nil }
 }
 
-/// Settings › Websites › Data (`WebsiteDataManagerView`): sites with stored data per profile, picked to clear, or all
-/// of the profile's after asking.
+/// Settings › Websites › Data (`WebsiteDataManagerView`): the chosen profile's sites with stored data (loaded when the
+/// page opens and again for each profile picked), picked to clear, or all of the profile's after asking; while it clears,
+/// "Clearing…" and nothing else to press; a clear that didn't reach everything says so in an alert.
 @MainActor
 enum TwinWebsiteDataPreferences {
   /// Its intro line (a sheet's subtitle).
@@ -1050,10 +1084,13 @@ enum TwinWebsiteDataPreferences {
   /// `back` nil: in a sheet over Settings (its ✕ closes it).
   static func page(env: CommandEnvironment, app: AppState, back: (() -> Void)?) -> NSView {
     @MainActor final class State {
-      var loaded = false
-      var stores: [(UUID?, [WebsiteDataRecord])] = []
+      /// The chosen profile's list (nil: loading).
+      var inventory: WebsiteDataInventory?
       var selectedStore: UUID?
       var toClear: Set<String> = []
+      var clearing = false
+      /// Counts loads: only the latest lands (today's `.task(id: selectedStore)` cancels the one before).
+      var loads = 0
     }
     let st = State()
     let storeProfile = { (id: UUID?) -> BrowserProfile in
@@ -1061,47 +1098,82 @@ enum TwinWebsiteDataPreferences {
       return profiles.first { $0.id == (id ?? BrowserProfile.personalID) } ?? profiles.first(where: \.isPersonal) ?? .personal()
     }
     let profileTitle = { (id: UUID?) in "\(storeProfile(id).name) profile" }
+    // `load(_:)`: the profile's inventory, kept while it's still the one chosen.
+    let load = { @MainActor (store: UUID?) async -> Void in
+      st.loads += 1
+      let token = st.loads
+      let result = await env.context.websiteDataInventory(profileID: store)
+      guard token == st.loads, st.selectedStore == store else { return }
+      st.inventory = result
+    }
+    // `visibleRecords`: the list, narrowed by the search.
+    let visibleRecords = { (search: String) -> [WebsiteDataRecord] in
+      let records = st.inventory?.records ?? []
+      let query = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      return query.isEmpty ? records : records.filter { $0.domain.contains(query) }
+    }
     let list = TwinSettingsListPage(app: app, placeholder: "Search websites", back: back.map { (title: "Websites", id: "preferences.websites.settings", action: $0) }, inSheet: back == nil) { page in
-      let records = st.stores.first { $0.0 == st.selectedStore }?.1 ?? []
-      let query = page.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-      let visible = query.isEmpty ? records : records.filter { $0.domain.contains(query) }
+      let visible = visibleRecords(page.searchText)
       let noun = st.toClear.count == 1 ? "website" : "websites"
-      let buttonTitle = st.toClear.isEmpty ? "Clear all website data" : "Clear data for \(st.toClear.count) \(noun)"
+      let buttonTitle = st.clearing ? "Clearing…" : st.toClear.isEmpty ? "Clear all website data" : "Clear data for \(st.toClear.count) \(noun)"
       let clear = { [weak page] in
+        guard !st.clearing else { return }
         let store = st.selectedStore
         let domains = st.toClear.isEmpty ? nil : Array(st.toClear)
+        st.clearing = true
+        page?.reload()
         Task { @MainActor in
-          await env.context.clearWebsiteData(domains: domains, profileID: store)
-          if let domains {
-            st.stores = st.stores.map { id, records in (id, id == store ? records.filter { !domains.contains($0.domain) } : records) }
-          } else {
-            st.stores.removeAll { $0.0 == store && store != nil }
-            if store == nil, let index = st.stores.firstIndex(where: { $0.0 == nil }) { st.stores[index].1 = [] }
+          let result = await env.context.clearWebsiteData(domains: domains, profileID: store)
+          await load(store)
+          if st.selectedStore == store { st.toClear.formIntersection(visibleRecords(page?.searchText ?? "").map(\.domain)) }
+          let problem: String?
+          switch result {
+          case .cleared: problem = nil
+          case .partial: problem = "Cookies were cleared. Some other website data may still be stored."
+          case .failed: problem = "Dew couldn't finish clearing the selected website data."
           }
-          st.toClear = []
+          st.clearing = false
           page?.reload()
+          // `.alert("Website data", …)` with OK.
+          guard let problem, let window = page?.window else { return }
+          let alert = NSAlert()
+          alert.messageText = "Website data"
+          alert.informativeText = problem
+          alert.addButton(withTitle: "OK")
+          alert.beginSheetModal(for: window) { _ in }
         }
       }
-      let cells = st.stores.map(\.0).map { id in
-        TwinSettingsMenuButton.Cell(title: storeProfile(id).name, selected: st.selectedStore == id, id: nil, badge: storeProfile(id)) { [weak page] in
+      // Every profile, Personal first, each loaded when picked (`.disabled(clearing)`: no choosing while it clears).
+      let cells = env.context.profiles.map { profile -> TwinSettingsMenuButton.Cell in
+        let id = profile.isPersonal ? nil : profile.id
+        return TwinSettingsMenuButton.Cell(title: profile.name, selected: st.selectedStore == id, id: nil, badge: profile) { [weak page] in
+          guard !st.clearing, id != st.selectedStore else { return }
+          st.inventory = nil
           st.selectedStore = id
           st.toClear = []
           page?.reload()
+          Task { @MainActor in
+            await load(id)
+            page?.reload()
+          }
         }
       }
       let rows: [TwinListRow] = visible.map { record in
         TwinSelectableRow(app: app, icon: URL(string: "https://\(record.domain)").map { .favicon(page: $0, fallback: "globe") } ?? .symbol("globe"),
-                          title: record.domain, subtitle: record.kinds.sorted().joined(separator: ", "), selected: st.toClear.contains(record.domain), id: nil,
+                          title: record.domain, subtitle: record.kinds.joined(separator: ", "), selected: st.toClear.contains(record.domain), id: nil,
                           hoverEnabled: { [weak page] in !(page?.menuButton.isPresented ?? false) }) { [weak page] in
+          guard !st.clearing else { return }
           if st.toClear.contains(record.domain) { st.toClear.remove(record.domain) } else { st.toClear.insert(record.domain) }
           page?.reload()
         }
       }
       let search = page.searchText
+      let limited = st.inventory?.includesSiteStorage == false
       return .init(intro: Self.intro,
-                   state: !st.loaded ? .loading : visible.isEmpty ? .empty(search.isEmpty ? "No website data yet" : "No websites match “\(search)”") : .rows,
+                   state: st.inventory == nil ? .loading : visible.isEmpty ? .empty(search.isEmpty ? "No website data listed" : "No websites match “\(search)”") : .rows,
                    actionTitle: buttonTitle, actionID: "websites.clearData",
                    action: { [weak page] in
+                     guard !st.clearing, st.inventory != nil else { return }
                      guard st.toClear.isEmpty else { return clear() }
                      // Nothing picked clears the whole profile, every login in it: asked first.
                      guard let window = page?.window else { return }
@@ -1113,19 +1185,15 @@ enum TwinWebsiteDataPreferences {
                      alert.addButton(withTitle: "Cancel")
                      alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { clear() } }
                    },
-                   menu: .init(title: profileTitle(st.selectedStore), hasChoices: st.stores.count > 1, id: "websites.profile", cells: cells),
-                   rows: rows)
+                   menu: .init(title: profileTitle(st.selectedStore), hasChoices: env.context.profiles.count > 1 && !st.clearing, id: "websites.profile", cells: cells),
+                   rows: rows,
+                   showsActionWhenEmpty: search.isEmpty,
+                   actionDisabled: st.inventory == nil || st.clearing,
+                   notice: limited ? (text: "This Chromium engine lists cookies only. Other website data may still be stored.",
+                                      id: "preferences.websiteData.limitedInventory") : nil)
     }
     Task { @MainActor [weak list] in
-      let ctx = env.context
-      let defaults = await ctx.websiteDataRecords(profileID: nil).sorted { $0.domain < $1.domain }
-      var loadedStores: [(UUID?, [WebsiteDataRecord])] = [(nil, defaults)]
-      for profile in ctx.profiles where !profile.isPersonal {
-        let records = await ctx.websiteDataRecords(profileID: profile.id).sorted { $0.domain < $1.domain }
-        if !records.isEmpty { loadedStores.append((profile.id, records)) }
-      }
-      st.stores = loadedStores
-      st.loaded = true
+      await load(st.selectedStore)
       list?.reload()
     }
     return list
