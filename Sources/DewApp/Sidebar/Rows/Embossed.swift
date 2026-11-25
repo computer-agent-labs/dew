@@ -112,3 +112,42 @@ struct EmbossedCardBackground: View {
     .embossed(cornerRadius: cornerRadius)
   }
 }
+
+/// A key's edge under a raised face, from the landing page's keys (site.css `.btn.light` / `.btn`; 2026-11-25,
+/// pointing at its bottom rim: half the page's 3 pt depth): a side of the key showing below the
+/// face (slate in light, black in dark), a line pressed in along the face's bottom, and a 0.5 pt edge round it. The side
+/// is drawn outside the face only, so glass never shows it through.
+struct KeyEdge: ViewModifier {
+  var cornerRadius: CGFloat
+  /// How far the side shows below the face (the landing page's is 3).
+  var depth: CGFloat = 1.5
+  @Environment(\.colorScheme) private var colorScheme
+
+  func body(content: Content) -> some View {
+    let dark = colorScheme == .dark
+    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    content
+      .overlay {
+        ZStack {
+          shape.fill(dark ? Color.white.opacity(0.07) : Color.black.opacity(0.06))
+            .maskedOutside(reach: 4) { shape.offset(y: -2) }
+            .clipShape(shape)
+          shape.strokeBorder(dark ? Color.white.opacity(0.1) : Color.black.opacity(0.07), lineWidth: 0.5)
+        }
+        .allowsHitTesting(false)
+      }
+      .background {
+        shape.fill(dark ? Color.black.opacity(0.55) : Color(red: 30 / 255, green: 40 / 255, blue: 70 / 255).opacity(0.24))
+          .offset(y: depth)
+          .maskedOutside(reach: depth + 2) { shape }
+          .allowsHitTesting(false)
+      }
+  }
+}
+
+extension View {
+  /// `KeyEdge`: the landing page's key side under a raised face.
+  func keyEdge(cornerRadius: CGFloat, depth: CGFloat = 1.5) -> some View {
+    modifier(KeyEdge(cornerRadius: cornerRadius, depth: depth))
+  }
+}

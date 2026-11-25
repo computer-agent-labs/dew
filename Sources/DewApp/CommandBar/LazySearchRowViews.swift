@@ -647,7 +647,7 @@ struct ShelfPathChip: View {
   }
 }
 
-/// The highlighted row's pill: barely there, one neutral value in every state (black 6 % light, white 9 % dark; the old surface was the loudest thing on the card). Only an active modifier tints it.
+/// The highlighted row's pill: a raised glass key (`LazySearchRaisedRow`). Only an active modifier tints it.
 struct LazySearchHighlight: View {
   @Environment(\.colorScheme) private var colorScheme
   var tint: Color?
@@ -659,14 +659,37 @@ struct LazySearchHighlight: View {
         .fill(tint.opacity(colorScheme == .dark ? 0.26 : 0.18))
         .embossed(cornerRadius: 8)
     } else {
-      // The highlighted row is raised like a page row (picking C over a flat fill that read weak): the
-      // neutral fill stays, so it reads against the panel (black 7 % / white 9 %, about 15 levels off it), and it takes
-      // the emboss (thin top light, shadow down and right). Glass alone at the panel's fill, even a level up, measured 0
-      // to 2 levels off a light panel: invisible.
-      RoundedRectangle(cornerRadius: 8, style: .continuous)
-        .fill(colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.07))
-        .embossed(cornerRadius: 8)
+      // The highlighted row is a raised glass key (glass only, then the landing page's key edge, "7",
+      // in light and dark): glass a step lighter than the panel, so it stands off it, with the page rows' emboss and a
+      // key's side under it (`KeyEdge`, 1.5 pt).
+      LazySearchRaisedRow()
     }
+  }
+}
+
+/// Lazy Search's highlighted row: glass a step up from the panel it sits on. The contrast work's step (cards at 0.8 over
+/// a 0.65 frame, `EmbossedCardBackground`) is a step off the window's frame, and this panel already is that step: at
+/// it the row measured the panel's own brightness. So light fills white at 0.92 (235 on a 228 panel; the glass caps how
+/// light it goes) and dark lifts the theme's tint 10 levels (53 on 45, where at the panel's own it sank to 37).
+private struct LazySearchRaisedRow: View {
+  @Environment(Palette.self) private var palette
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let dark = colorScheme == .dark
+    let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+    Group {
+      if palette.glassFrame {
+        FrameGlass(fill: palette.incognito ? palette.background : dark ? palette.background.lighten(by: 10, invertInDarkMode: false) : .white,
+                   shape: shape,
+                   fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : dark ? nil : 0.92)
+          .environment(\.maxGlassOverDesktop, true)
+      } else {
+        shape.fill(Color.white.opacity(dark ? 0.08 : 0.6))
+      }
+    }
+    .keyEdge(cornerRadius: 8)
+    .embossed(cornerRadius: 8)
   }
 }
 
