@@ -13,7 +13,7 @@ import DewCore
 /// midnight moves on to the next day's. An incognito new page is `TwinIncognitoNewPage`'s.
 ///
 /// Frosted (`NewPageFrost`, main b09137479: a Dew Agent chat's tab, where the picture's dots fought the words over it): the
-/// picture blurred to its soft colours (28 pt, its edges keeping the picture's colour: SwiftUI's `opaque` blur), under a
+/// picture blurred to its soft colours (28 pt, its edges normalised to keep the picture's colour: SwiftUI's `opaque` blur), under a
 /// veil toward the window's appearance (white at 55 % in light, black at 50 % in dark). SwiftUI's radius 28 spreads like
 /// a Gaussian of 26.5 pt's deviation (`frostBlurSigma`, fitted to today's captures), mixed in sRGB's encoded values as
 /// Core Animation mixes them. A still picture, so it's blurred once per size (Core Image in sRGB, at a quarter of the screen's scale:
@@ -243,7 +243,7 @@ final class TwinNewPage: NSView {
   }
 
   /// `art` as the picture layer draws it in `box` (aspect fill, centred, no smoothing), blurred by the frost's radius with
-  /// its edges kept (clamped before the blur, so they don't fade toward clear), at `scale` / 4. Blurred and handed back
+  /// its edges kept (normalised: they don't fade toward clear), at `scale` / 4. Blurred and handed back
   /// in `space`, the window's: today's picture is matched into the window's colour space before its blur, and the result
   /// rounded once; an sRGB picture blurred, rounded, then matched by Core Animation came out about half a level darker.
   private static func frostedPicture(_ art: CGImage, box: CGSize, scale: CGFloat, space window: CGColorSpace) -> CGImage? {
@@ -259,7 +259,12 @@ final class TwinNewPage: NSView {
                                  width: drawn.width, height: drawn.height))
     guard let still = context.makeImage() else { return nil }
     let extent = CGRect(x: 0, y: 0, width: width, height: height)
-    let blurred = CIImage(cgImage: still).clampedToExtent().applyingGaussianBlur(sigma: Double(frostBlurSigma * work)).cropped(to: extent)
+    // Normalised at the edges, as Core Animation's blur is under SwiftUI's `opaque`: nothing outside the box, and each
+    // point divided by the share of the blur that fell inside it (premultiplied, then unpremultiplied, then opaque), so
+    // an edge keeps the picture's colour without the edge's dots weighing as if repeated beyond it (a clamp darkened
+    // today's light clouds near the right and top edges by up to 6 levels).
+    let blurred = CIImage(cgImage: still).applyingGaussianBlur(sigma: Double(frostBlurSigma * work)).cropped(to: extent)
+      .unpremultiplyingAlpha().settingAlphaOne(in: extent)
     return frostContext(window).createCGImage(blurred, from: extent, format: .RGBA8, colorSpace: window)
   }
 
