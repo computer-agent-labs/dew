@@ -90,8 +90,9 @@ public final class OnceAnswer<Value: Sendable> {
 @MainActor
 public protocol ActionEffects: AnyObject {
   func present(toast: ActionToast)
-  /// Registers an undoable action (⌘Z / z). `stack` chains it with the previous one (one undo = batch).
-  func registerUndo(title: String, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?)
+  /// Registers an undoable action (⌘Z / z). `title` is its toast's ("Marked as done"); `menuName` what Edit ▸ Undo calls
+  /// it ("Mark as Done": "Undo Mark as Done"). `stack` chains it with the previous one (one undo = batch).
+  func registerUndo(title: String, menuName: String?, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?)
   func present(confirmation: ConfirmationRequest)
   func dismissModal()
   /// Drop the tab's engine browser (done / suspend / archive).
@@ -136,7 +137,7 @@ public protocol ActionEffects: AnyObject {
 
 public extension ActionEffects {
   func present(toast: ActionToast) {}
-  func registerUndo(title: String, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {}
+  func registerUndo(title: String, menuName: String?, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {}
   func present(confirmation: ConfirmationRequest) {}
   func dismissModal() {}
   func unload(_ tab: BrowserTab) {}
@@ -164,7 +165,7 @@ final class UndoMutedEffects: ActionEffects {
   let base: any ActionEffects
   init(_ base: any ActionEffects) { self.base = base }
   func present(toast: ActionToast) { base.present(toast: toast) }
-  func registerUndo(title: String, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {}
+  func registerUndo(title: String, menuName: String?, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {}
   func present(confirmation: ConfirmationRequest) { base.present(confirmation: confirmation) }
   func dismissModal() { base.dismissModal() }
   func unload(_ tab: BrowserTab) { base.unload(tab) }
@@ -217,7 +218,7 @@ public final class RecordingEffects: ActionEffects {
   public var reopensPages = false
   public init() {}
   public func present(toast: ActionToast) { toasts.append(toast) }
-  public func registerUndo(title: String, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
+  public func registerUndo(title: String, menuName: String?, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
     undoStack.append((title, stack, undo))
     changeCount += 1
   }

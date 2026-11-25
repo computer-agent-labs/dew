@@ -44,6 +44,16 @@ extension UISuites {
       @MainActor func row(_ id: CommandID) throws -> NSRect { try ctx.unwrap(rows().first { $0.id == id }?.frame, "\(id.rawValue)'s row") }
       @MainActor func keys(_ id: CommandID, _ index: Int) -> NSRect? { UIAnchors.frame("preferences.shortcuts.keys.\(id.rawValue).\(index)", in: w) }
       @MainActor func popoverShown() -> Bool { NSApp.windows.contains { $0 !== w && $0.isVisible && $0.className.contains("Popover") } }
+      /// The list at rest: the rows in sight and their frames the same 0.1 s apart. A smooth scroll's momentum goes on
+      /// after its last event, longer under load; a row read before it stops can be out of the list by the click.
+      @MainActor func listAtRest() async throws {
+        var last: [String]?
+        try await ctx.waitUntil("the list at rest", timeout: 3, poll: 0.1) {
+          let now = rows().map { "\($0.id.rawValue) \($0.frame)" }
+          defer { last = now }
+          return now == last
+        }
+      }
 
       /// Answering: the longest the main thread went without a heartbeat during `label`'s step stays short.
       @MainActor func step(_ label: String, _ body: () async throws -> Void) async throws {
@@ -118,6 +128,7 @@ extension UISuites {
       /// Clicks a keys box and waits for its recording and popover. The pointer goes onto the row first: hovered, the row
       /// shows its remove buttons and its keys move left.
       @MainActor func record(_ id: CommandID, _ index: Int) async throws -> NSRect {
+        try await listAtRest()
         let frame = try row(id)
         await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.midY), in: w)
         await ctx.sleep(0.2)
@@ -269,6 +280,7 @@ extension UISuites {
           try await toFirstRows()
           await E2EInput.smoothScroll(dy: -(list.height * 1.5), at: center, in: w, duration: 0.4)
           try await ctx.waitUntil("rows after scrolling", timeout: 3) { rows().count >= 2 }
+          try await listAtRest()
           let lower = rows().dropLast(rows().count / 3)
           let empty = try ctx.unwrap(lower.last { store.shortcuts(for: $0.id).isEmpty } ?? lower.last, "a row")
           if !store.shortcuts(for: empty.id).isEmpty { store.setShortcuts([], for: empty.id) }

@@ -213,6 +213,9 @@ struct RootView: View {
         .dewToolTipUnderPanel()
         .transition(.opacity)
     }
+    // A page dragged (by its title in the top bar or its row) with the split screen open: the other pane's card takes it.
+    PaneDropTarget(toSide: false, card: geo.mainCard, cornerRadius: geo.cornerRadius)
+    if let place { PaneDropTarget(toSide: true, card: place.card, cornerRadius: geo.cornerRadius) }
     // Override key dim over each web area; like the modal layers, the fading dim
     // must not take clicks once the override key is released.
     if app.isActiveWindow, let env = app.commandSystem?.env {

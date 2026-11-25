@@ -86,6 +86,17 @@ final class RootHostingView<Content: View>: NSHostingView<Content> {
 
   private var lastAcceptsFirstResponder: (answer: Bool, epoch: Int)?
 
+  /// AppKit's question (private, asked of each view in the title-bar strip as it rebuilds the window's drag regions):
+  /// what of this view the window server must not move the window from. Unanswered, the whole strip (its top 32 pt) was
+  /// the window server's to drag, over every top-bar button, AppKit's back and forward included: a click on Lazy Search
+  /// with a normal click's small wobble moved the window a few points while the button acted. So it answers all of it:
+  /// the window moves from the top bar's empty space and the window's top margin, whose `TopBarChromeNSView`s drag it and
+  /// zoom on a double-click themselves. While the sign-in card shows (`isMovableByWindowBackground`) the strip stays the
+  /// window server's, as before.
+  @objc(_opaqueRectForWindowMoveWhenInTitlebar) func opaqueRectForWindowMoveWhenInTitlebar() -> NSRect {
+    window?.isMovableByWindowBackground == true ? .zero : bounds
+  }
+
   // MARK: Hover under a modal
 
   /// A modal is up in this window (`AppState.isAnyModalShowing`: the shell's own, or a command modal in the active

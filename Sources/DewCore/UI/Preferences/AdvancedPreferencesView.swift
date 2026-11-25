@@ -108,13 +108,11 @@ struct DownloadLocationRow: View {
 
   var body: some View {
     SettingsRow("Save downloads to") {
-      DewPicker(selection: Binding<Choice>(get: { folder != nil ? .folder : .ask }, set: choose), choices: [
+      DewPopUpPicker("Save downloads to", selection: Binding<Choice>(get: { folder != nil ? .folder : .ask }, set: choose), choices: [
         DewChoice((folder ?? Preferences.defaultDownloadsFolder).lastPathComponent, .folder, systemImage: "folder"),
         DewChoice("Other…", .other),
         DewChoice("Ask each time", .ask, dividerBefore: true),
       ])
-      .pickerStyle(.menu)
-      .labelsHidden()
       .fixedSize()
       .frame(width: SettingsMetrics.pickerWidth, alignment: .trailing)
       .accessibilityLabel("Save downloads to")

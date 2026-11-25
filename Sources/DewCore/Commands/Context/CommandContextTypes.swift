@@ -365,6 +365,17 @@ public struct WebsiteDataRecord: Identifiable, Hashable, Sendable {
   public init(domain: String, kinds: [String]) { self.domain = domain; self.kinds = kinds }
 }
 
+/// The profile's list and whether Chromium's site-storage inventory answered.
+public struct WebsiteDataInventory: Sendable {
+  public var records: [WebsiteDataRecord]
+  public var includesSiteStorage: Bool
+
+  public init(records: [WebsiteDataRecord] = [], includesSiteStorage: Bool = false) {
+    self.records = records
+    self.includesSiteStorage = includesSiteStorage
+  }
+}
+
 /// What command rows ask of a tab (`CommandContext.tabFlags(inWorkspace:)`), without its whole summary.
 public struct TabFlags: Sendable, Equatable {
   public let id: UUID

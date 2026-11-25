@@ -394,10 +394,13 @@ public final class PreviewCommandContext: CommandContext {
   public func modalPresentationDidChange(isPresented: Bool) { modalPresented = isPresented; record("modalPresented(\(isPresented))") }
   public func bringWindowForwardFromMiniWindow() { miniWindowTabID = nil; record("bringWindowForward") }
   public func returnToMiniWindow(_ tabID: UUID) { miniWindowTabID = tabID; record("returnToMiniWindow(\(tabID))") }
-  public func websiteDataRecords(profileID: UUID?) async -> [WebsiteDataRecord] { profileID == nil ? websiteData : [] }
-  public func clearWebsiteData(domains: [String]?, profileID: UUID?) async {
+  public func websiteDataInventory(profileID: UUID?) async -> WebsiteDataInventory {
+    WebsiteDataInventory(records: profileID == nil ? websiteData : [], includesSiteStorage: true)
+  }
+  public func clearWebsiteData(domains: [String]?, profileID: UUID?) async -> WebsiteDataClearResult {
     if let domains { websiteData.removeAll { domains.contains($0.domain) } } else { websiteData = [] }
     record("clearWebsiteData(\(domains?.count ?? -1))")
+    return .cleared
   }
   public func clearAllCookies() { record("clearAllCookies") }
   public func clearHistory() { history = []; visits = []; record("clearHistory") }
@@ -414,7 +417,7 @@ public final class PreviewCommandContext: CommandContext {
     lastRemovedHistory = nil
     restored()
   }
-  public func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?, restored: @escaping @MainActor () -> Void) {
+  public func removeFromShelves(_ ids: [String], toastTitle: String, menuName: String, subtitle: String?, restored: @escaping @MainActor () -> Void) {
     lastRemovedShelfItems = (shelfLibrary?.removeShelfItems(ids) ?? [], restored)
     record("removeFromShelves(\(ids.count))")
   }

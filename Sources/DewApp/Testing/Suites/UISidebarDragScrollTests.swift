@@ -120,8 +120,11 @@ extension UISuites {
       try await ctx.clickRow(d, w, try ctx.unwrap(mainOrder(long.ws).first, "first page"))
       await ctx.sleep(0.35)
       let fromTop = mainOrder(long.ws)[2]
+      // Read before the pick-up, not taken as 0: the click on the first page leaves "Drop here to lock" (above the
+      // hairline until a page is locked) scrolled past.
+      let highUp = offset()
       g = try await pickUp(fromTop)
-      ctx.expectEqual(offset(), 0, "a page high up doesn't move the list")
+      ctx.expectEqual(offset() - highUp, 0, "a page high up doesn't move the list")
       let lastVisible = try ctx.unwrap(mainOrder(long.ws).last { d.e2eSidebarRowFrame(tabID: $0) != nil }, "last row in view")
       _ = await hold(g, at: middle(), for: 0.15)
       let down = await hold(g, at: bottomZone(22), for: 0.6)

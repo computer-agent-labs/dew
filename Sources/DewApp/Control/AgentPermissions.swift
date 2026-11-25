@@ -341,8 +341,8 @@ final class AgentPermissions {
 
 /// The question as a macOS notification, for a Dew in the background: clicking it brings Dew forward, where the
 /// question is. Posted only where Dew may already notify (the real app, after the person allowed it for pages); Dew
-/// never asks macOS for this itself, and doesn't take over the notification centre's delegate, which Chromium holds
-/// for pages' notifications.
+/// never asks macOS for this itself. It carries no Chromium notification id, so the centre's delegate
+/// (`AgentNotifications`, shared with Chromium's for sites' notifications on an engine with patch 0038) keeps its click.
 enum AgentPermissionNotification {
   static func identifier(_ question: AgentAsk) -> String { "dew.agent-permission.\(question.id.uuidString)" }
 

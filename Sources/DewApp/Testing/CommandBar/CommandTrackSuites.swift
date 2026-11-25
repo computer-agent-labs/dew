@@ -4,6 +4,7 @@ import CryptoKit
 import DewCore
 import DewEngine
 import GRDB
+import Observation
 
 /// Command-bar features end to end in the real app with the real engine (`scripts/run-e2e.sh cmd`):
 /// the built-in password manager on a local login form, the extensions UX with the probe extension, browser import from a
@@ -645,12 +646,25 @@ final class CommandTrackSuites: E2ESuiteProvider {
           app.actions.goToWorkspace(ws)
           try await ctx.waitUntil("the private page in front", timeout: 10) { extensions.activeBrowser() === handle }
           try await ctx.waitUntil("the default panel doesn't follow onto it (not allowed there)", timeout: 10) { panels.shown == nil }
+          // Making the new panel allows the extension there first: the old one once showed on the private page meanwhile.
+          let seen = ShownSidePanels(panels)
+          // A second click while it's being made turns the side panel off: neither the new panel nor the old one shows.
           extensions.togglePopup(ext.id)
-          try await ctx.waitUntil("its panel on the first click there", timeout: 20) {
-            panels.shown?.extensionID == ext.id && app.rightPanel.showing
+          extensions.togglePopup(ext.id)
+          try await ctx.waitUntil("the first click's panel made", timeout: 20) { !panels.isMakingPanels }
+          ctx.expect(panels.shown == nil && !app.rightPanel.isShowingOrOpening, "a second click meanwhile: no panel shows",
+                     String(describing: panels.shown?.url))
+          try await ctx.waitUntil("its click opens it there again (the extension reloaded)", timeout: 15) {
+            extensions.controller.sidePanelOpensOnAction(ext.id, for: handle)
           }
+          extensions.togglePopup(ext.id)
+          try await ctx.waitUntil("its panel on the next click there", timeout: 20) {
+            panels.shown?.extensionID == ext.id && panels.shown !== first && app.rightPanel.showing
+          }
+          seen.stop()
           ctx.expect(extensions.popup == nil, "no popup instead")
-          ctx.expect(panels.shown !== first, "a new default panel (the one from the normal page replaced)")
+          ctx.expect(!seen.included(first), "a new default panel, the one from the normal page never shown there meanwhile",
+                     "\(seen.count) shown")
           ctx.expect(extensions.controller.sidePanel(ext.id, for: handle)?.isAllowedHere == true, "the extension may run there now")
           panels.closeShown()
           try await ctx.waitUntil("closed", timeout: 10) { panels.shown == nil && !app.rightPanel.isShowingOrOpening }
@@ -671,6 +685,12 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let r = try await ctx.waitForJS(page, "window.__result && window.__result.csResponse && window.__result", timeout: 15)
           let tabID = try ctx.unwrap(r["csResponse"]["tabId"].int, "extension tab id")
           try await ctx.waitUntil("openPanelOnActionClick set", timeout: 15) { extensions.controller.sidePanelOpensOnAction(ext.id, for: page) }
+          // Closing the side panel while its panel is being made: it doesn't show afterwards.
+          extensions.togglePopup(ext.id)
+          panels.closeShown()
+          try await ctx.waitUntil("the closed panel made", timeout: 15) { !panels.isMakingPanels }
+          ctx.expect(panels.shown == nil && !app.rightPanel.isShowingOrOpening, "closed while being made: it doesn't show",
+                     String(describing: panels.shown?.url))
           extensions.togglePopup(ext.id)
           try await ctx.waitUntil("the default panel", timeout: 10) { panels.shown?.extensionID == ext.id }
           let panel = try ctx.unwrap(panels.shown, "default panel")
@@ -2393,6 +2413,36 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
     }]
+  }
+}
+
+/// Every side panel `ExtensionSidePanels` shows while it watches, each read once the write that showed it is done.
+@MainActor
+private final class ShownSidePanels {
+  private let panels: ExtensionSidePanels
+  private var seen: [ObjectIdentifier] = []
+  private var stopped = false
+
+  init(_ panels: ExtensionSidePanels) {
+    self.panels = panels
+    watch()
+  }
+
+  var count: Int { seen.count }
+  func included(_ session: ExtensionSidePanels.Session) -> Bool { seen.contains(ObjectIdentifier(session)) }
+  func stop() { stopped = true }
+
+  private func watch() {
+    withObservationTracking { _ = panels.shown } onChange: { [weak self] in
+      // Inside the write, before the value changes.
+      Task { @MainActor in self?.wrote() }
+    }
+  }
+
+  private func wrote() {
+    guard !stopped else { return }
+    if let session = panels.shown, !included(session) { seen.append(ObjectIdentifier(session)) }
+    watch()
   }
 }
 

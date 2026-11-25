@@ -576,11 +576,13 @@ static const DewPermissionKinds kAllowOnceKinds = DewPermissionGeolocation | Dew
 + (instancetype)certificateErrorWithURL:(NSURL*)url
                                    code:(NSInteger)code
                             description:(NSString*)description
+                                 strict:(BOOL)strict
                                callback:(CefRefPtr<CefCallback>)callback {
   DewPromptRequest* r = [[DewPromptRequest alloc] initWithKind:DewPromptKindCertificateError];
   r->_url = url;
   r->_errorCode = code;
   r->_errorDescription = [description copy] ?: @"";
+  r->_strict = strict;
   r->_certificate = callback;
   return r;
 }
@@ -706,7 +708,7 @@ static const DewPermissionKinds kAllowOnceKinds = DewPermissionGeolocation | Dew
   if (_kind != DewPromptKindCertificateError || ![self begin]) {
     return;
   }
-  if (proceed) {
+  if (proceed && !_strict) {
     _certificate->Continue();
   } else {
     _certificate->Cancel();

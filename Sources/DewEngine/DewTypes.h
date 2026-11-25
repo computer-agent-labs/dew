@@ -292,6 +292,8 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL forProxy;
 @property(nonatomic, readonly) NSInteger errorCode;
 @property(nonatomic, readonly, copy) NSString* errorDescription;
+/// A certificate error on a host that only allows secure connections (HSTS): it can't be continued past.
+@property(nonatomic, readonly) BOOL strict;
 @property(nonatomic, readonly, copy) NSString* host;
 @property(nonatomic, readonly, copy) NSArray<NSString*>* certificateSubjects;
 @property(nonatomic, readonly) DewFileChooserMode fileMode;

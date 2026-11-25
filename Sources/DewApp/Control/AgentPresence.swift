@@ -141,6 +141,10 @@ final class AgentPresence {
   @ObservationIgnored var dewAgentIsAsking: (@MainActor () -> Bool)?
   /// Called after any change the menu bar item cares about.
   @ObservationIgnored var onChange: (@MainActor () -> Void)?
+  /// Called when an agent places a new question on a page (for Tips).
+  @ObservationIgnored var onQuestionAsked: (@MainActor () -> Void)?
+  /// Called when the person answers a live agent question from Lazy Search (for Tips).
+  @ObservationIgnored var onQuestionAnsweredFromSearch: (@MainActor () -> Void)?
   @ObservationIgnored private var clockTask: Task<Void, Never>?
 
   // MARK: Commands
@@ -332,6 +336,7 @@ final class AgentPresence {
                                 forPrompt: forPrompt, opensChat: opensChat, continuation: continuation)
         questions[tabID] = question
         onChange?()
+        onQuestionAsked?()
         Task { @MainActor [weak self] in
           try? await Task.sleep(for: .seconds(timeout))
           self?.resolve(question.id, .timedOut)

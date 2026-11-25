@@ -30,8 +30,8 @@ extension TourStep {
     case .sidebar: "sidebar.left"
     case .workspaceRow, .workspaces: "rectangle.3.group"
     case .askDew: "ellipsis.bubble.fill"
-    case .dewAgentSetup: "wand.and.stars"
-    case .finale: "sparkles"
+    case .dewAgentSetup: "folder.badge.gearshape"
+    case .finale: "checkmark.seal.fill"
     }
   }
 }
@@ -49,6 +49,13 @@ struct TourCardView: View {
   /// Set Up with Dew's card: Go ahead (or Turn on AI), and Not now.
   var goAhead: () -> Void = {}
   var notNow: () -> Void = {}
+  /// A step's result card: on to the next step (`HintSystem.tourNext`).
+  var next: () -> Void = {}
+  /// The tour has moved on and the card is about to go to the next step's place (`HintPresenter.holding`): its buttons
+  /// fade and take no press meanwhile.
+  var moving = false
+  /// Goes up when the words change (`HintPresenter.wordsSerial`): the old fade as the new come in, in the same glass.
+  var wordsSerial = 0
 
   @Environment(Palette.self) private var palette
   @Environment(\.colorSchemeContrast) private var contrast
@@ -57,72 +64,26 @@ struct TourCardView: View {
     let shape = HintCardShape(side: side, tip: tip)
     let colour = model.step.colour(palette)
     let ink = HintInk.onGlass(palette, colour: colour, increasedContrast: contrast == .increased)
-    let subtitle = model.resumed ? "Picking up where you left off" : model.subtitle
     let airy = HintLook.gaps == .airy
-    let dots = TourStepDots(index: model.stepIndex, count: model.stepCount, colour: colour)
-    let showsDots = model.step != .finale
     VStack(alignment: .leading, spacing: airy ? 16 : 12) {
-      VStack(alignment: .leading, spacing: airy ? 12 : 12) {
-        HStack(alignment: .top, spacing: 10) {
-          VStack(alignment: .leading, spacing: airy ? 12 : 10) {
-            if showsDots, HintLook.dots == .top { dots }
-            VStack(alignment: .leading, spacing: airy ? 6 : 2) {
-              Text(model.title)
-                .font(HintType.title(HintLook.tourTitle))
-                .foregroundStyle(ink.title)
-                .accessibilityAddTraits(.isHeader)
-              // No small line under the title (it mostly repeated the title, and a tour card is now
-              // title, words, actions, as a hint is). A tour picked up after a quit says so there, in the setup's grey.
-              let grey = HintLook.subtitle != HintLook.Subtitle.accent || model.resumed
-              if !subtitle.isEmpty, HintLook.subtitle != HintLook.Subtitle.none || model.resumed {
-                Text(subtitle)
-                  .font(.system(size: 13, weight: grey ? .regular : .medium))
-                  .foregroundStyle(grey ? Color.primary.opacity(contrast == .increased ? 1 : 0.55)
-                                   : colour.readable(on: palette.background, minimum: contrast == .increased ? 7 : Contrast.text))
-                  .lineLimit(3)
-              }
-            }
-            .multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true)
+      // One glass, sized by the words now (laid out but not drawn); what shows lies over it, so the words before fade
+      // out within the glass as these fade in (the step done, the next step: `wordsSerial`), and the glass never takes
+      // their size.
+      header(ink: ink, colour: colour)
+        .hidden()
+        .accessibilityHidden(true)
+        .overlay(alignment: .topLeading) {
+          ZStack(alignment: .topLeading) {
+            header(ink: ink, colour: colour)
+              .id(wordsSerial)
+              .transition(.opacity)
           }
-          Spacer(minLength: 0)
-          if HintLook.showsGlyph(finale: model.step == .finale) {
-            HintDisc(glyph: model.step.glyph, weight: .semibold, fill: ink.mainFill, ink: ink.discInk, soft: true, bare: HintLook.glyph == .bare)
-              .accessibilityHidden(true)
-          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+          .clipped()
         }
-        HintBodyText(parts: model.bodyParts, ink: ink.body, keyFill: colour, size: 14)
-      }
-      HStack(spacing: 12) {
-        if showsDots, HintLook.dots == .footer { dots }
-        if let result = model.result {
-          // The step was just done: what happened, where the buttons were, for a beat (`HintSystem.stepDone`).
-          TourResultLine(text: result, colour: colour)
-        } else if model.step == .finale {
-          // (Return and Esc too, while it's up: `HintSystem.finaleKeys`.)
-          HintActions(main: .init(title: "Start browsing", id: "tour.card.finish", perform: finish), ink: ink, wide: true)
-        } else if model.step == .dewAgentSetup {
-          // Theirs to answer: no Show me, and no Skip tour (Not now is the way past it). The way on is the prompt in
-          // Dew Agent's list the card points at; with AI off, "Turn on AI" first.
-          HintActions(quiet: .init(title: "Not now", id: "tour.card.notNow", perform: notNow),
-                      main: model.needsAI ? .init(title: "Turn on AI", id: "tour.card.goAhead", perform: goAhead) : nil,
-                      ink: ink, grouped: HintLook.dots == .footer && HintLook.footer == .grouped)
-        } else if model.step == .askDew, model.needsAI {
-          // AI off: Not now goes on to the last card with AI still off; Turn on AI opens Settings at AI, and the card
-          // is back when they are.
-          HintActions(quiet: .init(title: "Not now", id: "tour.card.notNow", perform: notNow),
-                      main: .init(title: "Turn on AI", id: "tour.card.showMe", perform: showMe),
-                      ink: ink, grouped: HintLook.dots == .footer && HintLook.footer == .grouped)
-        } else {
-          HintActions(quiet: .init(title: "Skip tour", id: "tour.card.skip", perform: skip),
-                      // (The sidebar step has nothing to do but read: "Next". Show me's own hop back: nothing to press.)
-                      main: model.demo ? nil
-                        // (Ask Dew with AI off: its Show me turns AI on first.)
-                        : .init(title: model.needsAI ? "Turn on AI" : model.step == .sidebar ? "Next" : "Show me", id: "tour.card.showMe",
-                                perform: showMe),
-                      ink: ink, grouped: HintLook.dots == .footer && HintLook.footer == .grouped)
-        }
-      }
+      // The last row is the same view from one step to the next (only its words change), so VoiceOver keeps its place
+      // on the main button: Next, then the next step's.
+      footer(ink: ink, colour: colour)
     }
     // Workspaces sits in the sidebar under the row: no wider than the sidebar (2026-11-22).
     .frame(width: model.step == .workspaces ? HintCardMetrics.narrowTextWidth : HintCardMetrics.textWidth, alignment: .leading)
@@ -136,9 +97,96 @@ struct TourCardView: View {
     .accessibilityLabel("Walkthrough")
     .accessibilityIdentifier("tour.card")
   }
+
+  /// The title, the words (or the step's result in their place), and the dots when they sit over the title.
+  private func header(ink: HintInk, colour: Color) -> some View {
+    let subtitle = model.resumed ? "Picking up where you left off" : model.subtitle
+    let airy = HintLook.gaps == .airy
+    let showsDots = model.step != .finale
+    return VStack(alignment: .leading, spacing: airy ? 12 : 12) {
+      HStack(alignment: .top, spacing: 10) {
+        VStack(alignment: .leading, spacing: airy ? 12 : 10) {
+          if showsDots, HintLook.dots == .top { TourStepDots(index: model.stepIndex, count: model.stepCount, colour: colour) }
+          VStack(alignment: .leading, spacing: airy ? 6 : 2) {
+            Text(model.title)
+              .font(HintType.title(HintLook.tourTitle))
+              .foregroundStyle(ink.title)
+              .accessibilityAddTraits(.isHeader)
+            // No small line under the title (it mostly repeated the title, and a tour card is now
+            // title, words, actions, as a hint is). A tour picked up after a quit says so there, in the setup's grey.
+            let grey = HintLook.subtitle != HintLook.Subtitle.accent || model.resumed
+            if !subtitle.isEmpty, HintLook.subtitle != HintLook.Subtitle.none || model.resumed {
+              Text(subtitle)
+                .font(.system(size: 13, weight: grey ? .regular : .medium))
+                .foregroundStyle(grey ? Color.primary.opacity(contrast == .increased ? 1 : 0.55)
+                                 : colour.readable(on: palette.background, minimum: contrast == .increased ? 7 : Contrast.text))
+                .lineLimit(3)
+            }
+          }
+          .multilineTextAlignment(.leading)
+          .fixedSize(horizontal: false, vertical: true)
+        }
+        Spacer(minLength: 0)
+        if HintLook.showsGlyph(finale: model.step == .finale) {
+          HintDisc(glyph: model.step.glyph, weight: .semibold, fill: ink.mainFill, ink: ink.discInk, soft: true, bare: HintLook.glyph == .bare)
+            .accessibilityHidden(true)
+        }
+      }
+      if let result = model.result {
+        // The step was just done: what happened, in place of what to do (the card kept saying to
+        // do what had just been done), until Next.
+        TourResultLine(text: result, colour: colour)
+      } else {
+        HintBodyText(parts: model.bodyParts, ink: ink.body, keyFill: colour, size: 14)
+      }
+    }
+  }
+
+  /// The dots when they sit in the last row, and the card's buttons: one row, the same view whatever the step.
+  private func footer(ink: HintInk, colour: Color) -> some View {
+    let (quiet, main, wide) = actions
+    return HStack(spacing: 12) {
+      if model.step != .finale, HintLook.dots == .footer { TourStepDots(index: model.stepIndex, count: model.stepCount, colour: colour) }
+      HintActions(quiet: quiet, main: main, ink: ink, grouped: !wide && HintLook.dots == .footer && HintLook.footer == .grouped, wide: wide)
+    }
+    .opacity(moving ? 0.35 : 1)
+    .allowsHitTesting(!moving)
+    // motion: the buttons fade while the card waits for the window to settle before it moves to the next step
+    .animation(.easeOut(duration: 0.15), value: moving)
+  }
+
+  /// The card's buttons as the step has them: the quiet one at the left, the main one at the right, or one main button
+  /// across the row (the last card).
+  private var actions: (quiet: HintActions.Action?, main: HintActions.Action?, wide: Bool) {
+    let skipTour = HintActions.Action(title: "Skip tour", id: "tour.card.skip", perform: skip)
+    let notNowAction = HintActions.Action(title: "Not now", id: "tour.card.notNow", perform: notNow)
+    if model.result != nil {
+      // The person moves on when they've read it: no timer (Return too: `HintSystem.watchResultKeys`).
+      return (skipTour, .init(title: "Next", id: "tour.card.next", perform: next), false)
+    }
+    switch model.step {
+    case .finale:
+      // (Return and Esc too, while it's up: `HintSystem.finaleKeys`.)
+      return (nil, .init(title: "Start browsing", id: "tour.card.finish", perform: finish), true)
+    case .dewAgentSetup:
+      // Theirs to answer: no Show me, and no Skip tour (Not now is the way past it). The way on is the prompt in
+      // Dew Agent's list the card points at; with AI off, "Turn on AI" first.
+      return (notNowAction, model.needsAI ? .init(title: "Turn on AI", id: "tour.card.goAhead", perform: goAhead) : nil, false)
+    case .askDew where model.needsAI:
+      // AI off: Not now goes on to the last card with AI still off; Turn on AI opens Settings at AI, and the card is
+      // back when they are.
+      return (notNowAction, .init(title: "Turn on AI", id: "tour.card.showMe", perform: showMe), false)
+    default:
+      // (The sidebar step has nothing to do but read: "Next". Show me's hop, away: "Hop back", which comes back and
+      // goes on. Ask Dew with AI off: its Show me turns AI on first.)
+      let main: HintActions.Action = model.demo ? .init(title: "Hop back", id: "tour.card.hopBack", perform: showMe)
+        : .init(title: model.needsAI ? "Turn on AI" : model.step == .sidebar ? "Next" : "Show me", id: "tour.card.showMe", perform: showMe)
+      return (skipTour, main, false)
+    }
+  }
 }
 
-/// "✓ Marked as done": a step's result, in its colour, the height of the buttons' row so the card doesn't change size.
+/// "✓ Marked as done": a step's result, in its colour, where the step's instructions were (`TourCardView`).
 struct TourResultLine: View {
   let text: String
   let colour: Color
@@ -151,6 +199,7 @@ struct TourResultLine: View {
       .foregroundStyle(colour.readable(on: palette.background, minimum: contrast == .increased ? 7 : Contrast.text))
       .frame(maxWidth: .infinity, minHeight: HintButtonStyle.height, alignment: .leading)
       .accessibilityIdentifier("tour.card.result")
+      .e2eFrame("tour.card.result")
   }
 }
 

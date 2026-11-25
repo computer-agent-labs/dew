@@ -69,6 +69,9 @@ public enum DewAPIError: Error, Equatable, LocalizedError, Sendable {
   /// The server's `ai_history`: the model's provider refused the chat's own history (thinking it made, replayed where it
   /// no longer holds). Asking again sends the same history, so only a new chat goes on.
   case aiHistory
+  /// The server's `ai_busy`: the model's provider was busy or failing, after the server's own quick retries; asked again
+  /// later (`retryAfter`, seconds, the server's `Retry-After`) it may answer. Never a day's limit (`daily_limit`).
+  case aiBusy(retryAfter: TimeInterval?)
 
   public var errorDescription: String? {
     switch self {
@@ -82,6 +85,7 @@ public enum DewAPIError: Error, Equatable, LocalizedError, Sendable {
     case .aiOff(let feature?): return "\(feature.title) is off in Settings › AI."
     case .aiOff(nil): return "AI is off in Settings › AI."
     case .aiHistory: return "This chat can't go on. Start a new chat to keep going."
+    case .aiBusy: return "Dew Agent is busy right now. Try again in a moment."
     }
   }
 
@@ -97,12 +101,12 @@ public enum DewAPIError: Error, Equatable, LocalizedError, Sendable {
     return .transport(String(describing: error))
   }
 
-  /// A non-2xx answer: `.aiHistory` for the server's `ai_history`, else `.http` with the server's message.
-  static func response(status: Int, data: Data) -> DewAPIError {
-    if status == 400, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-       let error = object["error"] as? [String: Any], error["code"] as? String == "ai_history" {
-      return .aiHistory
-    }
+  /// A non-2xx answer: `.aiHistory` for the server's `ai_history`, `.aiBusy` for its `ai_busy` (with its `Retry-After`),
+  /// else `.http` with the server's message.
+  static func response(status: Int, data: Data, retryAfter: String? = nil) -> DewAPIError {
+    let code = ((try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? [String: Any])?["code"] as? String
+    if status == 400, code == "ai_history" { return .aiHistory }
+    if code == "ai_busy" { return .aiBusy(retryAfter: retryAfter.flatMap { TimeInterval($0.trimmingCharacters(in: .whitespaces)) }) }
     return .http(status: status, message: serverMessage(data))
   }
 
