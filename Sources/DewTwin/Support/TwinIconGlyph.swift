@@ -199,7 +199,7 @@ enum TwinIconGlyph {
 
   /// Where `image` draws ink, in its points (y up): the pixels of the image as `render` draws it (the path every glyph
   /// takes, in its appearance) at 8 × its size, alpha over 1/8. Kept per symbol and size.
-  private static func inkBounds(_ image: NSImage, key: String, appearance: NSAppearance) -> CGRect? {
+  static func inkBounds(_ image: NSImage, key: String, appearance: NSAppearance) -> CGRect? {
     let s = image.size
     guard s.width > 0, s.height > 0 else { return nil }
     if let known = inkCache[key] { return known }

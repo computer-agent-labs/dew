@@ -596,6 +596,11 @@ final class TwinPromptCard: NSView {
 
     override var isFlipped: Bool { true }
 
+    /// Its ideal size: as wide as `idealWidth`, as tall as today's (13 pt words, 12 pt above and below). A caller that
+    /// sizes a row by its buttons (the agents' dialog, Dew Agent's ask card) read zero here and drew them 28 pt tall, the
+    /// sheet 12 pt short.
+    override var fittingSize: NSSize { NSSize(width: ceil(idealWidth), height: Self.height) }
+
     private func colors() -> (fill: NSColor, hovered: NSColor, ink: NSColor, hoveredInk: NSColor) {
       TwinActionColors.colors(for: spec.role, background: palette.background, accent: palette.accent)
     }
@@ -1102,23 +1107,23 @@ enum TwinActionColors {
     case .secondaryAction: fill = accent.saturate(by: 5).lighten(by: 7)
     case .cancelAction, .surpriseDanger: fill = background.highlighted(.low)
     case .touchIdAction: fill = .labelColor
-    case .slackAction: fill = Swatch.slack
     case .mildDanger: fill = .mildDanger
+    @unknown default: fill = NSColor(srgbRed: 0x44 / 255, green: 0x19 / 255, blue: 0x49 / 255, alpha: 1)
     }
     let hovered: NSColor
     switch role {
     case .mainAction, .secondaryAction: hovered = fill.highlighted(.low)
     case .cancelAction: hovered = background.highlighted(.mild)
     case .touchIdAction: hovered = NSColor.labelColor.opacity(0.8)
-    case .slackAction: hovered = Swatch.slack.opacity(0.8)
     case .mildDanger, .surpriseDanger: hovered = NSColor.mildDanger.opacity(0.8)
+    @unknown default: hovered = NSColor(srgbRed: 0x44 / 255, green: 0x19 / 255, blue: 0x49 / 255, alpha: 1).opacity(0.8)
     }
     let ink: NSColor
     switch role {
     case .mainAction, .secondaryAction, .mildDanger: ink = background
     case .cancelAction, .surpriseDanger: ink = NSColor.secondaryLabelColor.opacity(0.7)
     case .touchIdAction: ink = .staticBackground
-    case .slackAction: ink = .white
+    @unknown default: ink = .white
     }
     return (fill, hovered, ink, role == .surpriseDanger ? background : ink)
   }

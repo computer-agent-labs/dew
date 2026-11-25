@@ -178,6 +178,12 @@ private final class TwinSetupThumbWindow: TwinSetupDecor {
     if let tint { tintLayer.backgroundColor = tint.cgColor(in: NSAppearance(named: dark ? .darkAqua : .aqua) ?? effectiveAppearance) }
     var shown = spec
     shown.frameTint = tint.map { SetupPreviewColor($0) }
+    // Today's `app(_:spec:width:)`: `spec.customTheme = face.custom`. Personal's window shows its theme's new page (plain
+    // peach by default), the others the day's; left as the step's, Personal showed the day's cloud picture.
+    switch fill {
+    case .plain: shown.customTheme = nil
+    case .custom(let theme): shown.customTheme = theme
+    }
     shown.highlights = []
     shown.overlay = nil
     shown.toast = nil
