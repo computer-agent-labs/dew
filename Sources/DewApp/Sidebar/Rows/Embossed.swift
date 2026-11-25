@@ -108,7 +108,9 @@ struct EmbossedCardBackground: View {
     #if DEW_E2E
     if let steps = frostedStepsForTests { return dark ? (stepsUp ? steps.darkCard : steps.darkChip) : (stepsUp ? steps.lightCard : steps.lightChip) }
     #endif
-    return dark ? (stepsUp ? 0.09 : 0.05) : (stepsUp ? 0.42 : 0.22)
+    // Hill climb (2026-11-25): the brighter step read best (7.8 against 7.7 and 7.5); dark at 0.10 keeps the
+    // card inside the review's 25-luma ceiling on the darkest part of the page.
+    return dark ? (stepsUp ? 0.10 : 0.06) : (stepsUp ? 0.50 : 0.28)
   }
 
   #if DEW_E2E
