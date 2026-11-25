@@ -202,7 +202,7 @@ final class E2ERunner {
     let keyFocusAsksBefore = E2EBackgroundKeyFocus.intercepted
     environment.noteBackgroundActive()   // active already as it starts (background mode)
     let coveredBefore = WindowInput.coveredSpots.count
-    let windowsBefore = E2ELeftoverWindows.open()
+    let windowsBefore = E2ELeftoverWindows.openAtStart()
     let transientsBefore = E2ELeftoverWindows.transients()
     // Not in an explicit suite: a relaunch phase (persist-write) leaves its window's layout on purpose for the next
     // launch to find, and the window saves it as it changes.
@@ -307,7 +307,7 @@ final class E2ERunner {
       ctx.capture(w, "failure")
     }
     // After the failure's capture, which shows them.
-    for line in await E2ELeftoverWindows.closeLeftovers(after: "\(suite.name)/\(test.name)", before: windowsBefore + ctx.keptOpenWindows,
+    for line in await E2ELeftoverWindows.closeLeftovers(after: "\(suite.name)/\(test.name)", before: windowsBefore + ctx.keptOpenWindows.map(E2ELeftoverWindows.Window.init),
                                                         outputDirectory: outputDirectory) { ctx.log("⚠︎ \(line)") }
     for line in await E2ELeftoverWindows.closeTransients(after: "\(suite.name)/\(test.name)", before: transientsBefore,
                                                          outputDirectory: outputDirectory) { ctx.log("⚠︎ \(line)") }
