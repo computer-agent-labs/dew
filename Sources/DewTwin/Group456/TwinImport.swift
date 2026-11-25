@@ -723,6 +723,9 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
       }
       let later = TwinSimpleButton(title: "Later", color: secondaryButtonColor, ink: .secondaryLabelColor, fills: true) { [weak self] in
         guard let self else { return }
+        // Main's flow (a50b60fbc..) keeps the sheet up once the import is over, for its "All moved in" Done: here that
+        // button ends it the same way (the result toast, extensions still adding), until the sheet's port.
+        if self.flow.stage == .finished, self.onSkip == nil { self.importer.finishImport(self.flow); return }
         if let onSkip = self.onSkip { onSkip() } else { self.importer.dismiss() }
       }
       let row = TwinImportButtonRow([other, later], spacing: 10, equal: true)
