@@ -682,6 +682,9 @@ final class SignInIntroWatch {
   let directory: URL
   let pressAt: Double?
   let quits: Bool
+  /// `--intro-watch-no-pictures`: no pictures (a copy under a new bundle id has no Screen Recording grant, and taking
+  /// the screen's picture would make macOS ask for one).
+  let pictures: Bool
   private var lastQuarter = -1
   private var done = false
 
@@ -693,6 +696,7 @@ final class SignInIntroWatch {
     directory = URL(fileURLWithPath: (dir as NSString).expandingTildeInPath, isDirectory: true)
     pressAt = value("intro-watch-press").flatMap(Double.init)
     quits = arguments.contains("--intro-watch-quit")
+    pictures = !arguments.contains("--intro-watch-no-pictures")
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   }
 
@@ -710,6 +714,7 @@ final class SignInIntroWatch {
     guard quarter > lastQuarter else { return }
     lastQuarter = quarter
     let name = String(format: "%04d.jpg", quarter * 25)
+    guard pictures else { return }
     DispatchQueue.main.async { [self] in
       save(SignInIntroCapture.middleImage(of: intro.cardWindow), "m" + name.replacingOccurrences(of: ".jpg", with: ".png"))
       save(SignInIntroCapture.screenImage(of: intro.cardWindow), "s" + name)
@@ -723,7 +728,7 @@ final class SignInIntroWatch {
                         "at": Date().timeIntervalSince1970])
     Task { @MainActor [self] in
       try? await Task.sleep(for: .seconds(3))
-      save(SignInIntroCapture.screenImage(of: intro.cardWindow), "srest.jpg")
+      if pictures { save(SignInIntroCapture.screenImage(of: intro.cardWindow), "srest.jpg") }
       write("rest.json", ["level": intro.cardWindow.level.rawValue, "visible": intro.cardWindow.isVisible,
                           "frame": NSStringFromRect(intro.cardWindow.frame),
                           "key": intro.cardWindow.isKeyWindow, "active": NSApp.isActive, "at": Date().timeIntervalSince1970])

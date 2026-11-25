@@ -87,6 +87,256 @@ enum IntroLaunch {
     s.test("a swipe to another Space at 2.5 s ends it and leaves nothing behind", timeout: 150) { ctx in
       try await run(ctx, [], swipeAt: 2.5)
     }
+    s.test("census: the macOS asks a fresh copy raises at its first launch", timeout: 240) { ctx in try await census(ctx) }
+  }
+
+  // MARK: Census
+
+  /// Runs a tool to its end; its output (both streams) and status.
+  @discardableResult
+  private static func tool(_ path: String, _ arguments: [String]) -> (status: Int32, output: String) {
+    let process = Process(), pipe = Pipe()
+    process.executableURL = URL(fileURLWithPath: path)
+    process.arguments = arguments
+    process.standardOutput = pipe
+    process.standardError = pipe
+    do { try process.run() } catch { return (-1, "\(error)") }
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    return (process.terminationStatus, String(data: data, encoding: .utf8) ?? "")
+  }
+
+  /// Which of macOS's own asks a published build raises at a new person's first launch, and when. A copy of this app
+  /// under bundle ids never used before, the app's and its
+  /// Alerts helper's (so macOS has no answer on record for either: permissions, Local Network, notifications), opened
+  /// as the launches above are but with what a published build has and a dev copy turns off: Chromium's own DNS client
+  /// (`--chromium-dns`) and macOS notifications (`--system-notifications`), and the component updater left alone. The
+  /// Keychain stays the mock one (another id's "Safe Storage" item would be a different question). This app watches
+  /// from before the copy is opened: every window that comes on screen (owner, layer, place, from when to when), the
+  /// whole screen twice a second, the copy's launch marks, and what tccd, usernoted and the network helpers logged.
+  /// Nothing is pressed; the copy is ended by its process id, and what stays on screen after it is named. A census, not
+  /// a check: it fails only if the copy can't be made or opened.
+  static func census(_ ctx: E2EContext) async throws {
+    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { try ctx.skip("Reduce Motion is on: the card fades in, no intro") }
+    let tag = UUID().uuidString.prefix(8).lowercased()
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("dew-census-\(tag)", isDirectory: true)
+    let watch = root.appendingPathComponent("watch", isDirectory: true), shots = root.appendingPathComponent("shots", isDirectory: true)
+    try FileManager.default.createDirectory(at: watch, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: shots, withIntermediateDirectories: true)
+    let copy = root.appendingPathComponent("Dew Census.app", isDirectory: true)
+    let appID = "com.dewbrowser.census.c\(tag)", helperID = "com.dewbrowser.census.c\(tag).helper.alerts"
+    var child: pid_t?
+    ctx.onCleanup {
+      let copies = NSWorkspace.shared.runningApplications.filter { app in
+        if let child, app.processIdentifier == child { return true }
+        return app.bundleURL?.standardizedFileURL == copy.standardizedFileURL
+      }
+      for app in copies { app.terminate() }
+      _ = await ctx.poll(timeout: 6, interval: 0.2) { copies.allSatisfy(\.isTerminated) }
+      for app in copies where !app.isTerminated { app.forceTerminate() }
+      // The ids are never used again: their answers (none were given) leave macOS's lists.
+      tool("/usr/bin/tccutil", ["reset", "All", appID])
+      tool("/usr/bin/tccutil", ["reset", "All", helperID])
+      // On test Macs that have it: their own clean-up for the two notification asks the copy leaves in the corner
+      // (their style set to None, Notification Center restarted; nothing pressed). Nothing to run anywhere else.
+      let bin = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("q10/bin", isDirectory: true)
+      let quiet = bin.appendingPathComponent("nc-quiet").path, clear = bin.appendingPathComponent("nc-clear").path
+      if FileManager.default.isExecutableFile(atPath: quiet), FileManager.default.isExecutableFile(atPath: clear) {
+        let cleaned = tool("/bin/zsh", ["-c", "\"$0\" && \"$1\"", quiet, clear])
+        ctx.log("the Mac's notification clean-up (status \(cleaned.status)): " + cleaned.output.split(separator: "\n").suffix(4).joined(separator: " | "))
+      }
+      await e2eCloseLeftoverMissionControl(ctx)
+      try? FileManager.default.removeItem(at: root)
+    }
+
+    // The copy: a clone of this app, its id and its Alerts helper's new, signed again (the helper, then the app around it).
+    let cloned = tool("/bin/cp", ["-cR", Bundle.main.bundleURL.path, copy.path])
+    guard cloned.status == 0 else { try ctx.fail("the copy wasn't made: \(cloned.output)") }
+    let frameworks = copy.appendingPathComponent("Contents/Frameworks", isDirectory: true)
+    let helper = ((try? FileManager.default.contentsOfDirectory(atPath: frameworks.path)) ?? []).first { $0.hasSuffix("(Alerts).app") }
+      .map { frameworks.appendingPathComponent($0, isDirectory: true) }
+    var report = ["source: \(Bundle.main.bundleURL.path) (\(Bundle.main.bundleIdentifier ?? "?"))",
+                  "copy: \(appID); Alerts helper: \(helper.map { "\($0.lastPathComponent) as \(helperID)" } ?? "not found")"]
+    report.append("source signature:\n" + tool("/usr/bin/codesign", ["-dvv", Bundle.main.bundleURL.path]).output)
+    func setID(_ bundle: URL, _ id: String, name: String?) {
+      let plist = bundle.appendingPathComponent("Contents/Info.plist").path
+      report.append("id of \(bundle.lastPathComponent): " + tool("/usr/libexec/PlistBuddy", ["-c", "Print :CFBundleIdentifier", plist]).output
+        .trimmingCharacters(in: .whitespacesAndNewlines) + " -> \(id)")
+      tool("/usr/libexec/PlistBuddy", ["-c", "Set :CFBundleIdentifier \(id)", plist])
+      guard let name else { return }
+      for key in ["CFBundleName", "CFBundleDisplayName"] {
+        if tool("/usr/libexec/PlistBuddy", ["-c", "Set :\(key) \(name)", plist]).status != 0 {
+          tool("/usr/libexec/PlistBuddy", ["-c", "Add :\(key) string \(name)", plist])
+        }
+      }
+      // A dev build shows by an English localization of its name: the copy shows by its own.
+      try? FileManager.default.removeItem(at: bundle.appendingPathComponent("Contents/Resources/en.lproj/InfoPlist.strings"))
+      tool("/usr/libexec/PlistBuddy", ["-c", "Delete :LSHasLocalizedDisplayName", plist])
+    }
+    if let helper { setID(helper, helperID, name: nil) }
+    setID(copy, appID, name: "Dew Census")
+    for bundle in [helper, copy].compactMap({ $0 }) {
+      let signed = tool("/usr/bin/codesign", ["--force", "--sign", "-", "--timestamp=none", "--preserve-metadata=entitlements,flags", bundle.path])
+      report.append("signed \(bundle.lastPathComponent): status \(signed.status) \(signed.output.trimmingCharacters(in: .whitespacesAndNewlines))")
+    }
+    let verified = tool("/usr/bin/codesign", ["--verify", "--strict", "--verbose=2", copy.path])
+    report.append("verify: status \(verified.status) \(verified.output.trimmingCharacters(in: .whitespacesAndNewlines))")
+    ctx.log(report.filter { !$0.hasPrefix("source signature") }.joined(separator: "\n"))
+    guard verified.status == 0 else {
+      ctx.attach(Data(report.joined(separator: "\n").utf8), name: "copy.txt")
+      try ctx.fail("the copy's signature doesn't verify")
+    }
+
+    // Watching starts before the copy is opened: the engine starts (and asks) before the intro's first frame.
+    let mine = ProcessInfo.processInfo.processIdentifier
+    let known = Set(windows().map(\.number))
+    struct Seen { var owner: String; var layer: Int; var bounds: CGRect; var first: Double; var last: Double; var ofCopy: Bool }
+    var seen: [Int: Seen] = [:]
+    var order: [Int] = []
+    var lines: [String] = []
+    let askOwners: Set<String> = ["UserNotificationCenter", "NotificationCenter", "Notification Center", "SecurityAgent",
+                                  "CoreServicesUIAgent", "universalAccessAuthWarn"]
+    let logStart = Date().addingTimeInterval(-2)
+    let stderrFile = root.appendingPathComponent("copy-stderr.txt")
+    let openedAt = Date()
+    let open = Process()
+    open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+    open.arguments = ["-n", copy.path, "--env", "DEW_LAUNCH_MARKS=1", "--stderr", stderrFile.path,
+                      "--args", "-ApplePersistenceIgnoreState", "YES", "--use-mock-keychain",
+                      "--passwords-test-store", "--user-data-dir=\(root.appendingPathComponent("profile").path)", "--settings-in-profile",
+                      "--dew-api=http://127.0.0.1:9/mock-api", "--dew-files=http://127.0.0.1:9/mock-files",
+                      "--intro", "--intro-watch=\(watch.path)", "--intro-watch-press=9", "--intro-watch-no-pictures",
+                      "--system-notifications", "--chromium-dns"]
+    try open.run()
+    var openStatus: Int32?
+    var startedAt: Double?, doneAt: Double?, restAt: Double?
+    var lastShot = -1
+    var frontLost = 0, samples = 0
+    let deadline = Date().addingTimeInterval(75)
+    while Date() < deadline {
+      let t = Date().timeIntervalSince(openedAt)
+      if openStatus == nil, !open.isRunning { openStatus = open.terminationStatus }
+      if child == nil {
+        child = NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == copy.standardizedFileURL }?.processIdentifier
+        if let child { lines.append(String(format: "%6.2f the copy runs: pid %d", t, child)) }
+      }
+      // Every window that wasn't there before: whose, where, from when to when.
+      let all = windows()
+      var asks: [String] = []
+      for window in all where !known.contains(window.number) && window.pid != mine {
+        let ofCopy = window.pid == child
+        if var s = seen[window.number] {
+          if s.bounds != window.bounds || s.layer != window.layer {
+            if !ofCopy || askOwners.contains(window.owner) {
+              lines.append(String(format: "%6.2f window %d of %@ now layer %d %@", t, window.number, window.owner, window.layer, "\(window.bounds)"))
+            }
+            s.bounds = window.bounds
+            s.layer = window.layer
+          }
+          s.last = t
+          seen[window.number] = s
+        } else {
+          seen[window.number] = Seen(owner: window.owner, layer: window.layer, bounds: window.bounds, first: t, last: t, ofCopy: ofCopy)
+          order.append(window.number)
+          lines.append(String(format: "%6.2f + window %d of %@%@ layer %d %@ (%d of %d from the front)", t, window.number, window.owner,
+                              ofCopy ? " (the copy)" : "", window.layer, "\(window.bounds)", all.firstIndex { $0.number == window.number } ?? -1, all.count))
+        }
+        if askOwners.contains(window.owner) { asks.append(window.owner) }
+      }
+      for (number, s) in seen where s.last < t - 0.35 && s.last >= 0 {
+        lines.append(String(format: "%6.2f - window %d of %@ gone (on screen %.2f to %.2f)", t, number, s.owner, s.first, s.last))
+        seen[number]?.last = -1 - s.last
+      }
+      if startedAt == nil, let start = json(watch.appendingPathComponent("started.json")), let at = start["at"] as? Double {
+        startedAt = at - openedAt.timeIntervalSince1970
+        lines.append(String(format: "%6.2f the intro's first frame (at %.2f)", t, startedAt ?? 0))
+      }
+      if doneAt == nil, let done = json(watch.appendingPathComponent("done.json")), let at = done["at"] as? Double {
+        doneAt = at - openedAt.timeIntervalSince1970
+        lines.append(String(format: "%6.2f the intro has ended (at %.2f): %@", t, doneAt ?? 0, "\(done)"))
+      }
+      if restAt == nil, let rest = json(watch.appendingPathComponent("rest.json")), let at = rest["at"] as? Double {
+        restAt = at - openedAt.timeIntervalSince1970
+        lines.append(String(format: "%6.2f the card at rest (at %.2f): %@", t, restAt ?? 0, "\(rest)"))
+      }
+      if let child, startedAt != nil, doneAt == nil {
+        samples += 1
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier != child { frontLost += 1 }
+      }
+      // The whole screen, twice a second.
+      let half = Int(t / 0.5)
+      if half > lastShot, let window = ownWindow ?? NSApp.windows.first, let image = SignInIntroCapture.screenImage(of: window) {
+        lastShot = half
+        let url = shots.appendingPathComponent(String(format: "c%04d.jpg", half * 50))
+        if let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) {
+          CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.7] as CFDictionary)
+          CGImageDestinationFinalize(destination)
+        }
+      }
+      // To 20 s past the card at rest; without an intro, 45 s from the open.
+      if let restAt, t >= restAt + 20 { break }
+      if startedAt == nil, t >= 45 { break }
+      await ctx.sleep(0.1)
+    }
+    let endedAt = Date().timeIntervalSince(openedAt)
+    lines.append(String(format: "%6.2f the watch ends; `open` status %@", endedAt, openStatus.map { "\($0)" } ?? "still running"))
+
+    // What came up, by owner.
+    var summary: [String] = []
+    for number in order {
+      guard let s = seen[number], !s.ofCopy || askOwners.contains(s.owner) else { continue }
+      let last = s.last < 0 ? -1 - s.last : s.last
+      summary.append(String(format: "%@ window %d, layer %d, %@: on screen %.2f to %.2f s%@", s.owner, number, s.layer, "\(s.bounds)", s.first, last,
+                            s.last < 0 ? "" : " (still there when the watch ended)"))
+    }
+    let asked = order.compactMap { seen[$0] }.filter { askOwners.contains($0.owner) }
+    ctx.log("the intro's first frame \(startedAt.map { String(format: "%.2f", $0) } ?? "never") s after the open, its end \(doneAt.map { String(format: "%.2f", $0) } ?? "never"), "
+      + "the card at rest \(restAt.map { String(format: "%.2f", $0) } ?? "never"); the copy not in front in \(frontLost) of \(samples) looks while it played")
+    ctx.log("windows that came on screen (not the copy's own):\n" + (summary.isEmpty ? "none" : summary.joined(separator: "\n")))
+    ctx.metric("census.askWindows", Double(asked.count), unit: "windows")
+    ctx.metric("census.firstFrameAfterOpen", (startedAt ?? -1) * 1000)
+    if let first = asked.map(\.first).min() { ctx.metric("census.firstAskAfterOpen", first * 1000) }
+
+    // The copy is ended (nothing was pressed); what's still on screen a moment later.
+    if let child, let app = NSRunningApplication(processIdentifier: child) {
+      app.terminate()
+      _ = await ctx.poll(timeout: 8, interval: 0.2) { app.isTerminated }
+      if !app.isTerminated { app.forceTerminate() }
+    }
+    await ctx.sleep(3)
+    let left = windows().filter { !known.contains($0.number) && $0.pid != mine && askOwners.contains($0.owner) }
+    let leftText = left.map { "\($0.owner) window \($0.number), layer \($0.layer), \($0.bounds)" }
+    ctx.log("left on screen 3 s after the copy was ended: " + (leftText.isEmpty ? "nothing" : leftText.joined(separator: "; ")))
+    lines.append("left on screen 3 s after the copy was ended: " + (leftText.isEmpty ? "nothing" : leftText.joined(separator: "; ")))
+    ctx.metric("census.asksLeftAfterEnd", Double(left.count), unit: "windows")
+
+    // What macOS logged about the two ids and its asks.
+    let stamp = DateFormatter()
+    stamp.dateFormat = "yyyy-MM-dd HH:mm:ss"
+    let processes = ["tccd", "usernoted", "nehelper", "UserEventAgent", "UserNotificationCenter", "NotificationCenter", "SecurityAgent",
+                     "CoreServicesUIAgent"].map { "process == \"\($0)\"" }.joined(separator: " OR ")
+    let predicate = "(\(processes)) AND "
+      + "(eventMessage CONTAINS[c] \"\(appID)\" OR eventMessage CONTAINS[c] \"Dew Census\" OR eventMessage CONTAINS \"PROMPT\" "
+      + "OR eventMessage CONTAINS[c] \"LocalNetwork\" OR eventMessage CONTAINS[c] \"local network\" OR eventMessage CONTAINS[c] \"request for permission\" "
+      + "OR eventMessage CONTAINS[c] \"AUTHREQ_PROMPTING\")"
+    let logged = tool("/usr/bin/log", ["show", "--start", stamp.string(from: logStart), "--style", "compact", "--info", "--predicate", predicate])
+    let logLines = logged.output.split(separator: "\n").filter { !$0.hasPrefix("Timestamp") }
+    ctx.log("macOS's log: \(logLines.count) lines (status \(logged.status)); opened at \(stamp.string(from: openedAt))")
+    ctx.attach(Data(logLines.prefix(1500).joined(separator: "\n").utf8), name: "oslog.txt")
+
+    // The record.
+    report.append("opened at \(stamp.string(from: openedAt)) (\(openedAt.timeIntervalSince1970))")
+    report.append("this Mac's resolvers:\n" + tool("/bin/sh", ["-c", "scutil --dns | grep -E 'nameserver|resolver #' | head -12; ifconfig | grep -E 'inet ' | grep -v 127.0.0.1"]).output)
+    ctx.attach(Data(report.joined(separator: "\n").utf8), name: "copy.txt")
+    ctx.attach(Data((summary + ["", "the watch, seconds from the open:"] + lines).joined(separator: "\n").utf8), name: "asks.txt")
+    if let marks = try? Data(contentsOf: stderrFile) { ctx.attach(marks, name: "copy-stderr.txt") }
+    if let engine = try? Data(contentsOf: root.appendingPathComponent("profile/dew-engine.log")) { ctx.attach(engine.prefix(200_000), name: "dew-engine.log") }
+    let pictures = ((try? FileManager.default.contentsOfDirectory(atPath: shots.path)) ?? []).filter { $0.hasSuffix(".jpg") }.sorted()
+    for name in pictures {
+      if let data = try? Data(contentsOf: shots.appendingPathComponent(name)) { ctx.attach(data, name: name) }
+    }
+    ctx.log("\(pictures.count) pictures of the screen, one each half second from the open")
+    ctx.expect(child != nil, "the copy opened", "`open` status \(openStatus.map { "\($0)" } ?? "?")")
   }
 
   // MARK: Windows on screen
