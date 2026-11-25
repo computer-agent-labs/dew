@@ -88,7 +88,7 @@ Every candidate gets a score on one 0–1000 scale (`LazySearchScoring`):
 - Nothing scored goes above them: an open page, a workspace, an agent or a command named by what's typed heads the
   groups under them (the scores below order the groups and their rows). An answer worked out on the Mac comes right
   under the top rows. Search comes under Go to, with an extension's search and the modes named by what's typed.
-- Then groups, ordered by their best row: **Pages** (4), **Agents** (3), **Commands** (3), **Workspaces** (2), **Folders** (3). (Tags went when they became shelves.)
+- Then groups, ordered by their best row: **Pages** (4), **Agents** (3), **Commands** (4), **Workspaces** (2), **Folders** (3). (Tags went when they became shelves.)
   Your own AI commands are commands: their emoji and "– Ask Dew"; they run on the page in front.
 - Past searches (Google, Bing, DuckDuckGo, Ecosia, Perplexity, YouTube results) don't count as the site: "goo" means
   Google, not every Google search.

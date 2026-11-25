@@ -149,7 +149,8 @@ final class LazySearchModelTests: XCTestCase {
   func testGhostCompletionFromHighlightedURLAndTitle() {
     let model = makeModel()
     model.searchText = "hacker"
-    let index = model.flatOptions.firstIndex { $0.title == "Hacker News" }!
+    // (The page's row, not the Hacker News app's: that one has no address.)
+    let index = model.flatOptions.firstIndex { $0.title == "Hacker News" && $0.url != nil }!
     model.highlightedIndex = index
     XCTAssertEqual(model.ghostText.completion, " News")
     XCTAssertEqual(model.ghostHint(fullText: "hacker News"), " - news.ycombinator.com")
@@ -183,7 +184,7 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(top(model), ["search", "dewAgent"])
     XCTAssertEqual(titles(model).first { !$0.isEmpty }, "Commands", "the command named so: its group first")
     XCTAssertEqual(rows(model, "Commands").first?.action, .command(.newPage))
-    XCTAssertLessThanOrEqual(rows(model, "Commands").count, 3)
+    XCTAssertLessThanOrEqual(rows(model, "Commands").count, 4)
   }
 
   func testNoShowAllCommandsRow() {
@@ -298,21 +299,23 @@ final class LazySearchModelTests: XCTestCase {
   /// The decided order (2026-11-25): the site first (Go to), its page already open elsewhere second (Jump), Ask Dew
   /// third. Typed words with no site completing are a search: Ask Dew second, the open page with the pages.
   func testGoToThenTheOpenPageToJumpToThenAskDew() throws {
-    let linear = context.tabs[1].id
+    let youtube = context.tabs[3].id
     let model = makeModel()
-    model.searchText = "linear"
-    model.setAutocompleteSuggestion("linear.app")
+    model.searchText = "you"
+    model.setAutocompleteSuggestion("youtube.com")
     XCTAssertEqual(top(model), ["go", "jump", "dewAgent"])
-    XCTAssertEqual(model.flatOptions.first?.title, "linear.app")
-    XCTAssertTrue(isJump(model.flatOptions[1], to: linear), "Linear's open page second: \(model.flatOptions[1])")
+    XCTAssertEqual(model.flatOptions.first?.title, "youtube.com")
+    XCTAssertTrue(isJump(model.flatOptions[1], to: youtube), "YouTube's open page second: \(model.flatOptions[1])")
     XCTAssertEqual(model.verb(for: model.flatOptions[1]), "Jump")
-    XCTAssertEqual(model.flatOptions.filter { if case .historyItem(_, linear?, _) = $0.action { return true }; return false }.count, 1,
+    XCTAssertEqual(model.flatOptions[1].subtitle, "– already open in Personal")
+    XCTAssertEqual(model.flatOptions.filter { if case .historyItem(_, youtube?, _) = $0.action { return true }; return false }.count, 1,
                    "listed once, on top")
     XCTAssertEqual(model.verb(for: model.selectedOption), "Go", "⏎ goes to the site")
     model.choose(at: 1)
-    XCTAssertEqual(context.primaryTabID, linear, "the second row jumps to it")
+    XCTAssertEqual(lastAction, "goToTab(\(youtube))", "the second row jumps to it")
 
     // No site completing: a search, then Ask Dew; the open page comes with the pages.
+    let linear = context.tabs[1].id
     let search = makeModel()
     search.searchText = "linear issues"
     XCTAssertEqual(top(search), ["search", "dewAgent"])

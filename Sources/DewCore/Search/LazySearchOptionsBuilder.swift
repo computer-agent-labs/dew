@@ -166,9 +166,10 @@ struct LazySearchOptionsBuilder {
     }
 
     do {
-      // Named groups, ordered by their best row.
+      // Named groups, ordered by their best row. (Commands keep the row a command named outright had above Search: "shortcuts"
+      // still lists Site Search settings after the cheat sheet and the rest.)
       let groups: [(Scored.Kind, String, Int)] = [
-        (.applet, "Pinned pages", 3), (.page, "Pages", 4), (.agent, "Agents", 3), (.command, "Commands", 3),
+        (.applet, "Pinned pages", 3), (.page, "Pages", 4), (.agent, "Agents", 3), (.command, "Commands", 4),
         (.workspace, "Workspaces", 2), (.folder, "Folders", 3),
       ]
       var byTitle: [String: (best: Int, rows: [LazySearchOption])] = [:]
