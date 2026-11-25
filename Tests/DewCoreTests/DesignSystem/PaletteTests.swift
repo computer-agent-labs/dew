@@ -166,6 +166,49 @@ final class PaletteTests: XCTestCase {
     XCTAssertEqual(palette.accent, .accentMain)
   }
 
+  /// The frame over frosted pages (a Dew Agent chat's tab, the Agents hub's) takes the picture's colour as the frost shows it,
+  /// the average under the veil, but only while every background on screen is frosted: a plain one (a New Page beside it)
+  /// keeps the raw average, whichever came or went last (otherwise the hub's raw lavender frame over a warm desktop
+  /// cancels to a flat grey-pink sidebar).
+  func testFrostedBackgroundsGiveTheFrameTheVeiledAverage() {
+    let lavender = RGBA(hex: "B3B6F1")!, night = RGBA(hex: "3E4980")!
+    let veiledLight = NewPageBackdrop.Frost.veiled(lavender, dark: false)
+    let veiledDark = NewPageBackdrop.Frost.veiled(night, dark: true)
+    // Predicted: (221,222,249) light, (31,37,64) dark.
+    XCTAssertEqual(veiledLight.r * 255, 221, accuracy: 1); XCTAssertEqual(veiledLight.b * 255, 249, accuracy: 1)
+    XCTAssertEqual(veiledDark.r * 255, 31, accuracy: 1); XCTAssertEqual(veiledDark.b * 255, 64, accuracy: 1)
+
+    let light = Palette(setting: .magic, systemIsDark: false)
+    light.apply(wallpaper: WallpaperColors(average: lavender))
+    light.backdropAppeared(frosted: true)
+    assertHex(light.background.rgba(for: Appearances.light), veiledLight.hex)   // frosted alone: the veiled average
+    light.backdropAppeared(frosted: false)
+    assertHex(light.background.rgba(for: Appearances.light), lavender.hex)   // frosted and plain: the raw average
+    // The frosted one leaving first: the plain one's raw average stays.
+    light.backdropDisappeared(frosted: true)
+    assertHex(light.background.rgba(for: Appearances.light), lavender.hex)   // plain left alone: the raw average
+    // Again, the plain one leaving first: the frosted one's colour comes back.
+    light.backdropAppeared(frosted: true)
+    light.backdropDisappeared(frosted: false)
+    assertHex(light.background.rgba(for: Appearances.light), veiledLight.hex)   // frosted left alone: the veiled average
+    // A background changing kind in place (a reused view): plain, then frosted again.
+    light.backdropChangedKind(frosted: false)
+    assertHex(light.background.rgba(for: Appearances.light), lavender.hex)   // turned plain in place: the raw average
+    light.backdropChangedKind(frosted: true)
+    assertHex(light.background.rgba(for: Appearances.light), veiledLight.hex)   // turned frosted in place: the veiled average
+    light.backdropDisappeared(frosted: true)
+    XCTAssertFalse(light.showsWallpaper, "the last background gone: no wallpaper")
+
+    // Dark: the veil the frost is drawn in (black), reported by the background.
+    let dark = Palette(setting: .magic, systemIsDark: true)
+    dark.apply(wallpaper: WallpaperColors(average: night))
+    dark.frostVeilDark = true
+    dark.backdropAppeared(frosted: true)
+    assertHex(dark.background.rgba(for: Appearances.dark), veiledDark.hex)   // dark, frosted alone: the average under black
+    dark.backdropAppeared(frosted: false)
+    assertHex(dark.background.rgba(for: Appearances.dark), night.hex)   // dark, frosted and plain: the raw average
+  }
+
   /// With no website to follow, Magic follows the Mac: a wallpaper whose average disagrees with the Mac's appearance
   /// gives the frame its neutral for the Mac's appearance, so an empty workspace isn't light on a dark Mac.
   func testWallpaperFrameFollowsTheMac() {

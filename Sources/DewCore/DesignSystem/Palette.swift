@@ -39,42 +39,75 @@ extension CustomTheme.Appearance {
 public final class Palette {
   // MARK: Inputs
 
-  /// Theme setting (`Preferences.colorScheme`).
+  /// Theme setting (`UserPreferences.preferredColorScheme`).
   public var setting: ColorSchemeSetting {
     didSet { if oldValue != setting { recompute() } }
   }
 
-  /// Whether the system appearance is dark. Update it
+  /// Whether the system appearance is dark (`ColorSchemeSetting.systemColorScheme`). Update it
   /// from `NSApp.effectiveAppearance`; it affects the page-colour rules.
   public var systemIsDark: Bool {
     didSet { if oldValue != systemIsDark { updatePageState(); recompute() } }
   }
 
-  /// Magic + focus mode + no sidebar + no top bar (+ not animating).
+  /// Old `includeFaviconColor`: magic + focus mode + no sidebar + no top bar (+ not animating).
   /// Allows monochrome (favicon) accents.
   public var includeFaviconColor: Bool {
     didSet { if oldValue != includeFaviconColor { recompute() } }
   }
 
-  /// Wallpaper shown (or onboarding): the new-page wallpaper drives the colours.
+  /// Old `showBackground` / onboarding: the new-page wallpaper drives the colours.
   public var showsWallpaper: Bool {
     didSet { if oldValue != showsWallpaper { recompute() } }
   }
 
   /// New-page backgrounds on screen now (`backdropAppeared`, `backdropDisappeared`): the wallpaper drives the colours
   /// while any is. Counted, since two can show at once (a Dew Agent chat's tab and the one replacing it, a page beside
-  /// another): one going away turned the wallpaper off under the other, and the frame and sidebar took the page's
-  /// colour instead until another appeared (the sidebar without its glass on a Dew Agent chat).
-  private var backdropsShown = 0
+  /// another): otherwise one going away would turn the wallpaper off under the other, and the frame and sidebar would
+  /// take the page's colour instead.
+  /// Frosted ones (`NewPageBackdrop.Frost`: a Dew Agent chat's tab, the Agents hub's pages) and plain ones (a New Page, an
+  /// empty workspace) apart: the frame takes the picture's frosted colour, the one those pages show, only while every
+  /// background on screen is frosted, else its raw average. The palette picks from the counts, not the last background
+  /// to appear.
+  private var frostedShown = 0
+  private var plainShown = 0
 
-  public func backdropAppeared() {
-    backdropsShown += 1
-    showsWallpaper = true
+  public func backdropAppeared(frosted: Bool = false) {
+    if frosted { frostedShown += 1 } else { plainShown += 1 }
+    backdropsChanged()
   }
 
-  public func backdropDisappeared() {
-    backdropsShown = max(0, backdropsShown - 1)
-    showsWallpaper = backdropsShown > 0
+  public func backdropDisappeared(frosted: Bool = false) {
+    if frosted { frostedShown = max(0, frostedShown - 1) } else { plainShown = max(0, plainShown - 1) }
+    backdropsChanged()
+  }
+
+  /// A background on screen turned frosted or plain in place (a reused view whose page changed kind).
+  public func backdropChangedKind(frosted: Bool) {
+    if frosted {
+      plainShown = max(0, plainShown - 1)
+      frostedShown += 1
+    } else {
+      frostedShown = max(0, frostedShown - 1)
+      plainShown += 1
+    }
+    backdropsChanged()
+  }
+
+  /// The appearance the frosted backgrounds' veil is drawn in (`NewPageFrost` reads the view's `colorScheme`): white in
+  /// light, black in dark. Reported by them again when it changes.
+  public var frostVeilDark = false {
+    didSet { if oldValue != frostVeilDark, frostedOnly { recompute() } }
+  }
+
+  /// Every background on screen is frosted: the frame takes the frosted colour.
+  private var frostedOnly = false {
+    didSet { if oldValue != frostedOnly { recompute() } }
+  }
+
+  private func backdropsChanged() {
+    frostedOnly = frostedShown > 0 && plainShown == 0
+    showsWallpaper = frostedShown + plainShown > 0
   }
 
   /// The window's frame is Liquid Glass (macOS 26+, not in full screen; `AppState.frameIsGlass`): the frame shows
@@ -100,7 +133,7 @@ public final class Palette {
   /// 65 % light, fixed rather than a Clear ↔ Tinted slider. The views pass the appearance they render
   /// in (the theme's, Magic's from the page, or the system's, live). The rest is the desktop through the glass, frosted
   /// as much as System Settings › Appearance › Liquid Glass says (`NSGlassTintAmount`, which AppKit reads at launch).
-  /// With max glass, `--dew-glass-fill=` (`MaxGlass.fill`) replaces both, for every glass style alike.
+  /// In the max-glass twin, `--dew-glass-fill=` (`MaxGlass.fill`) replaces both, for every glass style alike.
   public static func glassFillOpacity(dark: Bool) -> Double {
     if let fill = MaxGlass.fill { return fill.opacity(dark: dark) }
     return dark ? 0.85 : 0.65
@@ -108,7 +141,7 @@ public final class Palette {
 
   /// How much of `background` fills the frame's glass here: almost opaque in incognito (`InkGlass.glassFillOpacity`),
   /// else by appearance (`glassFillOpacity(dark:)`), a touch more for a bold Custom theme (`frameGlassBoost`).
-  /// With max glass, `--dew-glass-fill=` is exact here (no Custom boost), so glass is compared at one fill;
+  /// In the max-glass twin, `--dew-glass-fill=` is exact here (no Custom boost), so glass is compared at one fill;
   /// incognito keeps its own.
   public func frameGlassFillOpacity(dark: Bool) -> Double {
     if !incognito, let fill = MaxGlass.fill { return fill.opacity(dark: dark) }
@@ -159,9 +192,9 @@ public final class Palette {
   public private(set) var titleBarColorScheme: ColorScheme?
 
   /// `preferredColorScheme`, with "follow the system" spelled out (the system's appearance, `systemIsDark`): what a
-  /// window's root asks for, never nil. Asked for nil, a window kept the last scheme it was given, so one that had been
-  /// dark (the Dark theme, a dark page in Magic, an incognito workspace) stayed dark on a light Mac after going back to
-  /// following the system.
+  /// window's SwiftUI root asks for. SwiftUI keeps the last scheme it was given when asked for nil, so a window that had
+  /// been dark (the Dark theme, a dark page in Magic, an incognito workspace) stayed dark on a light Mac after going
+  /// back to following the system.
   public var resolvedColorScheme: ColorScheme { preferredColorScheme ?? (systemIsDark ? .dark : .light) }
 
   /// Appearance forced on web content (nil = follow system; magic never forces it; Personal's Light / Dark force it, its
@@ -274,7 +307,8 @@ public final class Palette {
   }
 
   private func recompute() {
-    let activeWallpaper = showsWallpaper ? wallpaper : nil
+    // Frosted backgrounds alone on screen: the picture's colours as the frost shows them (`NewPageBackdrop.Frost`).
+    let activeWallpaper = showsWallpaper ? wallpaper.map { frostedOnly ? NewPageBackdrop.Frost.veiled($0, dark: frostVeilDark) : $0 } : nil
     let effectivePageColor: PageColor? = activeWallpaper.flatMap(wallpaperFrame) ?? pageColor ?? lastPageColor
 
     var titleSource: TitleSource?
@@ -439,7 +473,7 @@ public final class Palette {
   private static let mandarinAlt = Color.accentMain.withHue(273.2)
   private static let staticBackgroundHexes: Set<String> = [RGBA(r: 1, g: 252 / 255, b: 250 / 255).hex, RGBA(r: 21 / 255, g: 23 / 255, b: 30 / 255).hex]
 
-  /// Compares the page colour's hex with `staticBackground`'s (either appearance).
+  /// Old code compared `pageColor.hex` with `staticBackground.hex` (either appearance).
   private static func isStaticBackground(_ color: RGBA) -> Bool {
     staticBackgroundHexes.contains(color.hex)
   }
