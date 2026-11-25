@@ -935,7 +935,7 @@ final class TwinAckLink: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { enabled && frame.contains(point) ? self : nil }
   // Pointer action: none — a link
   override func mouseDown(with event: NSEvent) {}
-  // Pointer action: opens the link as a new page — a link
+  // Pointer action: none — a link: opens it as a new page
   override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { action() } }
 
   override func layout() {
