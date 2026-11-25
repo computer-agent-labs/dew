@@ -291,7 +291,8 @@ enum UIScenarios {
       folders, foldersdark, foldershover, foldershoverdark, dividerhover, dividerhoverdark, folderpeek, folderpeekdark, folderpeekdivider,
       wsrowrest, wsrowrestdark, wsrowbubble, wsrow, wsrowdark, wsrowcmd, wsrowcmddark, wsrowhidden, wsrownarrow, wsrowtwo, wsrowmany,
       wsrowclip, wsrowclipdark,
-      peek, wshud, sitesettings, importsheet, importsheetmany, importsheetshort, importoptions, importoptionsdark, importoptionschrome, importempty, renamemodal, listmodal, lockedurl,
+      peek, wshud, sitesettings, importsheet, importsheetmany, importsheetshort, importoptions, importoptionsdark, importoptionschrome, importempty, importpasswords, importpasswordsdark,
+      importpasswordschrome, importpasswordschromedark, renamemodal, listmodal, lockedurl,
       guidedrop, guidelow, guidescreen, guideswitch, guidemic, guidefolders, guidefoldersindew, guidefoldersclosed, guidegranted, guidelater,
       guideindew, guiderelaunch, guideclosed, guidedark, signin, signindark, dewmark, dewmarkdark, dewmarkoverview, dewmarkoverviewdark, dewmarklive, dewmarkloading, dewmarksearch, dewmarksearchdark,
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
@@ -1548,6 +1549,13 @@ enum UIScenarios {
         importer.currentFlow?.selectedTypes = []
       case .renamemodal:
         if let t = ws?.primaryTab { app.commandSystem?.env.modals.present(.renameTab(tabID: t.id)) }
+      case .importpasswords, .importpasswordsdark, .importpasswordschrome, .importpasswordschromedark:
+        // "Import your passwords into Dew!" on its Safari & Passwords app tab, or on its Chrome tab; light, and `…dark`.
+        let dark = self == .importpasswordsdark || self == .importpasswordschromedark
+        app.preferences.colorScheme = dark ? .dark : .light
+        app.updatePalette()
+        ImportPasswordsView.scenarioSource = self == .importpasswordschrome || self == .importpasswordschromedark ? .chrome : .safari
+        app.commandSystem?.env.modals.present(.importView(.passwords), keyboardShortcut: false)
       case .floatingopen, .floatingopendark:
         // The floating sidebar, revealed as a panel over the page (as by the left-edge hover, which would hide it again).
         if self == .floatingopendark {
@@ -2469,6 +2477,11 @@ enum UIScenarios {
         app.updatePalette()
       case .listmodal:
         app.commandSystem?.env.modals.dismiss()
+      case .importpasswords, .importpasswordsdark, .importpasswordschrome, .importpasswordschromedark:
+        app.commandSystem?.env.modals.dismiss()
+        ImportPasswordsView.scenarioSource = nil
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfpickerdark, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported, .shelfrename, .shelfrenameedit, .shelfnameedit, .newshelfedit:
         if self == .shelfpickeralso { DemoContent.postOption(false, in: app) }
         ShelvesModalView.scenarioRows = .init()

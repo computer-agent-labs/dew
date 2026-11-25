@@ -4,8 +4,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// `.importView(.passwords)`: "Import your passwords into Dew!" with export instructions
-/// for Chrome / Safari (the Passwords app, which also holds SigmaOS's logins) / other, "Select file" → open panel →
-/// "Importing N passwords to Dew" → "Passwords imported" + offer to delete the CSV.
+/// for Chrome (its own icon, as in the import grid) / Safari & the Passwords app (the Apple logo) / other, "Select file"
+/// → open panel → "Importing N passwords to Dew" → "Passwords imported" + offer to delete the CSV.
 struct ImportPasswordsView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
@@ -13,7 +13,10 @@ struct ImportPasswordsView: View {
 
   enum Source: String, CaseIterable { case chrome, safari, other }
 
-  @State private var source: Source = .safari
+  /// DevTools only (`--ui-scenario=importpasswords…`): the tab the dialog opens on.
+  @MainActor static var scenarioSource: Source?
+
+  @State private var source: Source = Self.scenarioSource ?? .safari
   @State private var hovered: Source?
   @State private var errorMessage: String?
 
@@ -30,9 +33,8 @@ struct ImportPasswordsView: View {
 
   static func note(_ source: Source) -> String? {
     switch source {
-    case .safari: return "*Passwords saved by Dew are in the Passwords app too.*"
     case .other: return "For all Chromium based browsers (e.g. Brave, Vivaldi, Opera, Arc, Edge), see the Chrome instructions."
-    case .chrome: return nil
+    case .chrome, .safari: return nil
     }
   }
 
@@ -45,9 +47,9 @@ struct ImportPasswordsView: View {
       VStack(alignment: .leading, spacing: 3) {
         HStack(spacing: 3) {
           Text("Instructions for:").foregroundColor(.secondary).padding(.trailing, 2)
-          sourceButton(.chrome, icon: ImportBrowser.chrome.iconFallback)
-          sourceButton(.safari, icon: "key.fill")
-          sourceButton(.other, icon: "ellipsis")
+          sourceButton(.chrome, icon: chromeIcon)
+          sourceButton(.safari, icon: .symbol("apple.logo"))
+          sourceButton(.other, icon: .symbol("ellipsis"))
         }
         .frame(maxWidth: .infinity)
         .padding(.bottom, 8)
@@ -63,8 +65,14 @@ struct ImportPasswordsView: View {
     }
   }
 
-  private func sourceButton(_ value: Source, icon: String) -> some View {
-    IconGlyph(icon: .symbol(icon), font: .system(size: 20), size: 23)
+  /// Chrome's own icon, as the import grid shows it (`ImportSystem.icon(for:)`: the installed app's, else Dew's copy, else
+  /// the stand-in symbol).
+  private var chromeIcon: IconSpec {
+    system.commands.importer?.icon(for: .chrome) ?? .symbol(ImportBrowser.chrome.iconFallback)
+  }
+
+  private func sourceButton(_ value: Source, icon: IconSpec) -> some View {
+    IconGlyph(icon: icon, font: .system(size: 20), size: 23)
       .frame(width: 35, height: 35)
       .background(source == value ? theme.accent.opacity(0.3) : hovered == value ? theme.accent.opacity(0.1) : .clear)
       .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
