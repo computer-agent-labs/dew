@@ -684,7 +684,6 @@ private struct LazySearchRaisedRow: View {
         FrameGlass(fill: dark && !palette.incognito ? palette.background.lighten(by: 10, invertInDarkMode: false) : palette.background,
                    shape: shape,
                    fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : dark ? nil : 0.92)
-          .environment(\.maxGlassOverDesktop, true)
       } else {
         shape.fill(Color.white.opacity(dark ? 0.08 : 0.6))
       }
