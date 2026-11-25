@@ -713,7 +713,6 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     didSet {
       guard colors != oldValue else { return }
       if let save = buttons.last { save.color = colors.accent.opacity(0.3); save.hoveredColor = colors.accent.opacity(0.2) }
-      dewAgentRow?.accent = colors.accent
       needsLayout = true
     }
   }

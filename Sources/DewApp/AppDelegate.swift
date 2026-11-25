@@ -1608,9 +1608,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                        showsDismissButton: true))
     }
     app.runtime.webKitRouting.log = { line in NSLog("Dew: %@", line) }
-    app.runtime.onDocumentLoadStarted = { [weak passwords] id in
+    app.runtime.onDocumentLoadStarted = { [weak passwords, weak app] id, url in
       passwords?.tabDidNavigate(id)
-      // What an agent pointed out was on the document that's gone, and so were Dew's world's contexts.
+      // Dew Agent's "Always": the tab the person asked from leaving their site ends it for that question. What an agent
+      // pointed out was on the document that's gone, and so were Dew's world's contexts.
+      if let app { AppExtras.appChat?.documentLoadStarted(id, url: url, in: app) }
       AgentPresence.shared.changePointings { $0.pageChanged(id) }
       DewWorldContexts.shared.forget(id)
     }

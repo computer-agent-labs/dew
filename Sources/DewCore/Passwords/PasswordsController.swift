@@ -74,6 +74,19 @@ public final class PasswordsController {
   /// replaces its pending save (a page's own form after its frame's), but the prompt still shows the first one.
   private var promptedSave: (tabID: UUID, host: String, username: String)?
   public private(set) var tabsWithLoginFields: Set<UUID> = []
+  /// Tabs where Dew Agent hands a sign-in to the person, or signs in, while another password manager is the default
+  /// (`watchForAgent`): the login script runs there only to notice the person's own sign-in and to take Dew Agent's fill,
+  /// never to suggest, prompt or fill on its own.
+  /// Each watched tab's host when it was watched: the watch ends when the tab's page goes to another site (`tabDidNavigate`), and re-arms on
+  /// the same site's next page (`PasswordsSystem.tabDidNavigate`), as a two-step sign-in moves between pages.
+  @ObservationIgnored private var agentSites: [UUID: (host: String, since: Date)] = [:]
+  /// The watched tabs, while their watch lasts (`agentWatchLifetime`).
+  public var agentTabs: Set<UUID> { Set(agentSites.filter { now().timeIntervalSince($0.value.since) <= agentWatchLifetime }.keys) }
+  /// How long a watch lasts: it ends sooner when Dew Agent's offer is answered or its sign-in finishes (`endAgentWatch`).
+  @ObservationIgnored public var agentWatchLifetime: TimeInterval = 10 * 60
+  /// The login the person signed in with on an agent tab, for Dew Agent's "Let Dew Agent use this login next time?"
+  /// (`takeNoticedLogin`): gone once taken, or when the watch ends or runs out.
+  @ObservationIgnored private var noticedLogins: [UUID: PendingSave] = [:]
   /// The login form each tab reported (`fields`), same site as its page, the main frame's first: what a pick from the
   /// title-bar key button's list fills when no field was focused yet.
   @ObservationIgnored private var reportedForms: [UUID: (token: String, frameOrigin: String, isMainFrame: Bool)] = [:]
@@ -171,8 +184,27 @@ public final class PasswordsController {
   @discardableResult
   public func handle(name: String, body: String, origin: URL?, isMainFrame: Bool, tabID: UUID) -> Bool {
     guard name == PasswordsPageScript.messageName else { return false }
-    guard isActive, let message = PasswordsPageMessage.decode(body), let origin, let frameHost = SiteMatching.host(of: origin),
+    guard isActive || agentTabs.contains(tabID), let message = PasswordsPageMessage.decode(body), let origin, let frameHost = SiteMatching.host(of: origin),
           let frameOrigin = Self.originString(origin) else { return true }
+    // Another password manager is the default: only what Dew Agent needs (the form, and the person's own sign-in), no list,
+    // no keys, no "Save password?".
+    if !isActive {
+      switch message {
+      case .fields, .username: break
+      case let .submit(_, rawUsername, password):
+        var username = rawUsername
+        if username.isEmpty, let recent = recentUsernames[tabID], SiteMatching.samePasswordSite(recent.host, frameHost),
+           now().timeIntervalSince(recent.date) < 600 {
+          username = recent.username
+        }
+        if !username.isEmpty, let pageHost = SiteMatching.host(of: mainFrameURL(tabID)), SiteMatching.samePasswordSite(pageHost, frameHost) {
+          let existing = try? store.password(host: frameHost, username: username)
+          noticedLogins[tabID] = PendingSave(host: frameHost, username: username, password: password, isUpdate: existing != nil)
+        }
+        return true
+      default: return true
+      }
+    }
     switch message {
     case let .fields(token, _):
       tabsWithLoginFields.insert(tabID)
@@ -451,7 +483,7 @@ public final class PasswordsController {
   /// a code with under 3 seconds left waited out first. `password` false: the Allow covers only the code step (the
   /// password went in), so no username or password is sent, and a sign-in form comes back `needsAllow`.
   public func agentFill(tabID: UUID, credential: SavedCredential, password includePassword: Bool = true) async -> AgentFill {
-    guard isActive else { return AgentFill(.unavailable) }
+    guard isActive || agentTabs.contains(tabID) else { return AgentFill(.unavailable) }
     guard let pageURL = mainFrameURL(tabID), Self.isSecureForAgent(pageURL), let pageOrigin = Self.originString(pageURL),
           let pageHost = SiteMatching.host(of: pageURL), SiteMatching.samePasswordSite(credential.host, pageHost) else { return AgentFill(.otherSite) }
     var target = (token: "", frameOrigin: pageOrigin)
@@ -511,6 +543,27 @@ public final class PasswordsController {
                      codeKind: kind)
   }
 
+  /// Another password manager is the default: the tab takes the login script's messages Dew Agent needs (`agentTabs`). The
+  /// app evaluates the script there first.
+  public func watchForAgent(_ tabID: UUID) {
+    guard let host = SiteMatching.host(of: mainFrameURL(tabID)) else { return }
+    agentSites[tabID] = (host, now())
+  }
+
+  /// The watch is done: Dew Agent's offer was answered, or its sign-in on the tab finished. What it noticed goes too.
+  public func endAgentWatch(_ tabID: UUID) {
+    agentSites[tabID] = nil
+    noticedLogins[tabID] = nil
+  }
+
+  /// The login the person signed in with on an agent tab since it was watched, when it isn't the one saved already:
+  /// once, and only while the watch lasts.
+  public func takeNoticedLogin(tabID: UUID) -> PendingSave? {
+    guard let noticed = noticedLogins.removeValue(forKey: tabID), agentTabs.contains(tabID) else { return nil }
+    let saved = try? store.password(host: noticed.host, username: noticed.username)
+    return saved == noticed.password ? nil : noticed
+  }
+
   // MARK: Save prompt
 
   /// "Save" / "Update" in the prompt (username / password may have been edited there).
@@ -539,8 +592,17 @@ public final class PasswordsController {
 
   // MARK: Tab lifecycle
 
-  /// Main-frame navigation committed: fields and suggestions belong to the old document (pending saves stay).
+  /// Main-frame navigation committed: fields and suggestions belong to the old document (pending saves stay). A watch for
+  /// Dew Agent ends when the page goes to another site, the login it noticed with it.
   public func tabDidNavigate(_ tabID: UUID) {
+    if let watched = agentSites[tabID] {
+      // The same site as passwords count it (the iOS app's site matching has the same rule).
+      let sameSite = SiteMatching.host(of: mainFrameURL(tabID)).map { SiteMatching.samePasswordSite($0, watched.host) } ?? false
+      if !sameSite {
+        agentSites[tabID] = nil
+        noticedLogins[tabID] = nil
+      }
+    }
     cancelHide(tabID)
     suggestions[tabID] = nil
     reportedForms[tabID] = nil
@@ -564,6 +626,8 @@ public final class PasswordsController {
   }
 
   public func tabDidClose(_ tabID: UUID) {
+    agentSites[tabID] = nil
+    noticedLogins[tabID] = nil
     if promptedSave?.tabID == tabID { promptedSave = nil }
     tabDidNavigate(tabID)
     pendingSaves[tabID] = nil

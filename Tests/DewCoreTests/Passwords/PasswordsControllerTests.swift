@@ -339,6 +339,64 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertEqual(fresh.code, seed.code(at: Date(timeIntervalSince1970: 1_700_000_040)))
   }
 
+  /// Another password manager is the default: a tab Dew Agent watches takes only what Dew Agent needs: the form, and the
+  /// person's own sign-in, noticed for "Let Dew Agent use this login next time?" (no "Save password?", no list), once; and
+  /// Dew Agent's fill. An unwatched tab takes nothing.
+  func testAnAgentTabNoticesThePersonsSignInWhileAnotherManagerIsTheDefault() async {
+    let controller = makeController([(SavedCredential(host: "github.com", username: "octo"), "hunter2")])
+    controller.isActive = false
+    var prompted = 0
+    controller.onPendingSave = { _, _ in prompted += 1 }
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"ana","password":"new-pass"}"#)
+    XCTAssertNil(controller.takeNoticedLogin(tabID: tab), "not watched: nothing")
+
+    controller.watchForAgent(tab)
+    focus(controller)
+    XCTAssertNil(controller.suggestions[tab], "no list for the person while another manager is the default")
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"ana","password":"new-pass"}"#)
+    XCTAssertEqual(prompted, 0, "no Save password?")
+    let noticed = controller.takeNoticedLogin(tabID: tab)
+    XCTAssertEqual(noticed?.username, "ana")
+    XCTAssertEqual(noticed?.isUpdate, false)
+    XCTAssertNil(controller.takeNoticedLogin(tabID: tab), "once")
+
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"hunter2"}"#)
+    XCTAssertNil(controller.takeNoticedLogin(tabID: tab), "the login Dew has already: no offer")
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"hunter3"}"#)
+    XCTAssertEqual(controller.takeNoticedLogin(tabID: tab)?.isUpdate, true, "another password: the offer to update")
+
+    controller.evaluate = { _, _ in #"{"user":true,"pass":true,"submitted":true}"# }
+    let filled = await controller.agentFill(tabID: tab, credential: SavedCredential(host: "github.com", username: "octo"))
+    XCTAssertEqual(filled.outcome, .filled(password: true, submitted: true), "Dew Agent's fill on a watched tab")
+
+    // The watch is for the site: the same site's next page keeps it; another site ends it, with what it
+    // noticed.
+    var clock = Date(timeIntervalSince1970: 1_000)
+    controller.now = { clock }
+    pageURL = URL(string: "https://github.com/session")!
+    controller.tabDidNavigate(tab)
+    XCTAssertTrue(controller.agentTabs.contains(tab), "the same site's next page: still watched")
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"ana","password":"p2"}"#)
+    pageURL = URL(string: "https://evil.example/")!
+    controller.tabDidNavigate(tab)
+    XCTAssertFalse(controller.agentTabs.contains(tab), "another site: the watch ends")
+    XCTAssertNil(controller.takeNoticedLogin(tabID: tab), "with what it noticed")
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"ana","password":"p3"}"#, origin: "https://evil.example")
+    XCTAssertNil(controller.takeNoticedLogin(tabID: tab), "a later document can't queue an offer")
+
+    // A watch lasts a while only, and ends once Dew Agent's offer is answered or its sign-in finished.
+    pageURL = URL(string: "https://github.com/login")!
+    controller.watchForAgent(tab)
+    XCTAssertTrue(controller.agentTabs.contains(tab))
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"ana","password":"p4"}"#)
+    clock += controller.agentWatchLifetime + 1
+    XCTAssertFalse(controller.agentTabs.contains(tab), "past its time: no longer watched")
+    XCTAssertNil(controller.takeNoticedLogin(tabID: tab), "what it noticed goes with it")
+    controller.watchForAgent(tab)
+    controller.endAgentWatch(tab)
+    XCTAssertFalse(controller.agentTabs.contains(tab), "ended")
+  }
+
   func testSavePrompt() throws {
     let controller = makeController()
     var prompts: [PasswordsController.PendingSave] = []

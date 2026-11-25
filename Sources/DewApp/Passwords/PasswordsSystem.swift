@@ -30,8 +30,11 @@ final class PasswordsSystem {
   var autofill: AutofillSystem?
   @ObservationIgnored var authenticator: any PasswordsAuthenticating
   @ObservationIgnored private let settingsURL: URL
-  /// `passwords.json`: imported or not, and the logins Dew Agent may never use.
+  /// `passwords.json`: imported or not, and what Dew Agent may do with each login.
   private(set) var settings: PasswordsSettings
+  /// `dew-agent-sign-ins.json`: Dew Agent's latest sign-ins with each login ("Used by Dew Agent").
+  private(set) var dewAgentLog: DewAgentSignInLog
+  @ObservationIgnored private let dewAgentLogURL: URL
 
   // MARK: App hooks
 
@@ -73,6 +76,8 @@ final class PasswordsSystem {
     self.settingsURL = userDataDirectory.appendingPathComponent("passwords.json")
     let settings = PasswordsSettings.load(settingsURL)
     self.settings = settings
+    self.dewAgentLogURL = userDataDirectory.appendingPathComponent("dew-agent-sign-ins.json")
+    self.dewAgentLog = DewAgentSignInLog.load(dewAgentLogURL)
     // Always iCloud-synchronizable; only the data-protection Keychain syncs (the login keychain keeps them on this Mac).
     let store = store ?? (Self.usesTestStore ? InMemoryPasswordStore()
                                              : KeychainPasswordStore(configuration: .init(accessGroup: SystemKeychain().accessGroup(DewKeychainGroup.shared),
@@ -146,6 +151,10 @@ final class PasswordsSystem {
 
   func tabDidNavigate(_ tabID: UUID) {
     controller.tabDidNavigate(tabID)
+    // Still watched for Dew Agent (the same site's next page, a two-step sign-in's): the login script goes on it again.
+    if !isBuiltInDefault, controller.agentTabs.contains(tabID), let browser = browserForTab(tabID) {
+      Task { @MainActor in _ = try? await browser.evaluateJavaScript(PasswordsPageScript.source + "\n0") }
+    }
     autofill?.controller.tabDidNavigate(tabID)
   }
 
@@ -365,19 +374,45 @@ final class PasswordsSystem {
 
   // MARK: Dew Agent
 
-  /// Settings › Passwords, "Let Dew Agent use this login": off keeps the login from Dew Agent entirely (`DewAgentSignIn.swift`).
+  /// Settings › Passwords, "Dew Agent sign-in" on a login: Never keeps the login from Dew Agent entirely (`DewAgentSignIn.swift`).
   func dewAgentMayUse(_ credential: SavedCredential) -> Bool { settings.dewAgentMayUse(credential) }
 
-  func setDewAgentMayUse(_ credential: SavedCredential, _ allowed: Bool) {
-    settings.setDewAgentMayUse(credential, allowed)
+  /// Settings › Passwords on a login: Ask, Always or Never (and the card's "Always allow on <site>").
+  func setDewAgentAccess(_ credential: SavedCredential, _ access: DewAgentLoginAccess) {
+    settings.setDewAgentAccess(credential, access)
     settings.save(to: settingsURL)
   }
 
-  /// A login edited to another website or username, or deleted (`new` nil): its answer moves with it or goes.
+  /// A login the person kept in Dew Keychain for Dew Agent while another password manager is the default.
+  func setDewAgentKept(_ credential: SavedCredential) {
+    guard settings.dewAgentKept.insert(credential.id).inserted else { return }
+    settings.save(to: settingsURL)
+  }
+
+  /// A sign-in Dew Agent made with a login, for "Used by Dew Agent".
+  func recordDewAgentUse(_ credential: SavedCredential, _ use: DewAgentSignInLog.Use) {
+    dewAgentLog.record(use, for: credential)
+    dewAgentLog.save(to: dewAgentLogURL)
+  }
+
+  /// A login edited to another website or username, or deleted (`new` nil): its answer and its "Used by Dew Agent" move
+  /// with it or go.
   func loginChanged(from original: SavedCredential, to new: SavedCredential?) {
     let before = settings
     settings.loginChanged(from: original, to: new)
     if settings != before { settings.save(to: settingsURL) }
+    let logBefore = dewAgentLog
+    dewAgentLog.loginChanged(from: original, to: new)
+    if dewAgentLog != logBefore { dewAgentLog.save(to: dewAgentLogURL) }
+  }
+
+  /// Another password manager is the default, and Dew Agent signs in or hands a sign-in over on this tab: Dew's login script
+  /// goes on its page (main frame) for that alone, and its messages count there (`PasswordsController.watchForAgent`).
+  /// It never suggests, prompts or fills on its own there.
+  func watchForAgent(_ tabID: UUID) async {
+    controller.watchForAgent(tabID)
+    guard let browser = browserForTab(tabID) else { return }
+    _ = try? await browser.evaluateJavaScript(PasswordsPageScript.source + "\n0")
   }
 
 }

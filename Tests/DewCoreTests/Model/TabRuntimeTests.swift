@@ -80,7 +80,7 @@ final class TabRuntimeTests: XCTestCase {
   func testDocumentLifecycleIgnoresGenericLoadingUpdatesButIncludesReload() {
     var documents: [UUID] = []
     var loaded: [UUID] = []
-    runtime.onDocumentLoadStarted = { documents.append($0) }
+    runtime.onDocumentLoadStarted = { id, _ in documents.append(id) }
     runtime.onDocumentLoaded = { loaded.append($0) }
     let tab = openTab("https://login.test/")
     let browser = mock(tab)

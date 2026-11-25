@@ -64,9 +64,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let onLoad = app.runtime.onDocumentLoadStarted
         let onGone = app.runtime.onBrowserGone
         var mainDocumentStarts = 0
-        app.runtime.onDocumentLoadStarted = { id in
+        app.runtime.onDocumentLoadStarted = { id, url in
           if id == tab { mainDocumentStarts += 1; ctx.log("password fixture main document started loading") }
-          onLoad?(id)
+          onLoad?(id, url)
         }
         app.runtime.onBrowserGone = { id in
           if id == tab { ctx.log("password fixture browser closed") }

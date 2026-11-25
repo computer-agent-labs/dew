@@ -143,7 +143,7 @@ public final class TabRuntime {
   /// goes, before the caller dismisses its card; the browser may be a tab's by the next turn.
   public var onPopupGone: (@MainActor (_ popup: any BrowserHandle) -> Void)?
   /// A tab's page started loading a new document (main frame).
-  public var onDocumentLoadStarted: (@MainActor (UUID) -> Void)?
+  public var onDocumentLoadStarted: (@MainActor (UUID, URL?) -> Void)?
   /// A tab's first real document started loading (`startedFirstLoad` flipped false -> true), used to dismiss the
   /// AppKit pre-first-load cover synchronously without waiting for a SwiftUI pass.
   public var onFirstLoadStarted: (@MainActor (UUID) -> Void)?
@@ -759,7 +759,7 @@ public final class TabRuntime {
         holdToolbar(of: tab)
         mainDocumentStarted(in: tab, url: committedURL)
         if webKitRouting.isOn || handle.pageEngine == .webkit { webKitRouting.documentCommitted(tab, browser: handle) }
-        onDocumentLoadStarted?(tab.id)
+        onDocumentLoadStarted?(tab.id, committedURL)
       }
       if preloadFinished, !state.isLoading, state.lastError == nil, hasCommittedDocument {
         tab.liveState.loadState = .loaded(nil)
@@ -4520,7 +4520,7 @@ public final class TabRuntime {
         runtime.finishEngineSwitch(of: tab)
       }
       if runtime.webKitRouting.isOn || browser.pageEngine == .webkit { runtime.webKitRouting.documentCommitted(tab, browser: browser) }
-      runtime.onDocumentLoadStarted?(tab.id)
+      runtime.onDocumentLoadStarted?(tab.id, browser.state.documentURL)
     }
     func browserDidCancelMainFrameNavigation(_ browser: any BrowserHandle) {
       guard let runtime, let tab = runtime.tab(for: browser), let reload = runtime.crashReloads[tab.id] else { return }
