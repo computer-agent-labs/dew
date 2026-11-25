@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import CoreGraphics
 import DewCore
+import UserNotifications
 
 // Swift wrappers conforming Dew* request objects to the engine contract protocols.
 
@@ -38,6 +39,36 @@ final class CEFPermissionRequest: PermissionRequest {
     case .allow: core.respond(with: .allow, remember: remember)
     case .deny: core.respond(with: .deny, remember: remember)
     case .dismiss: core.respond(with: .dismiss, remember: remember)
+    }
+  }
+}
+
+/// macOS's question about notifications, at launch: with patch 0038 Chromium posts sites' banners through
+/// UNUserNotificationCenter, which (unlike NSUserNotificationCenter) never asks macOS by itself, so Dew asks once at
+/// launch while macOS hasn't been asked for this Dew, as Chrome's own old-API connection does at its launch. Once
+/// decided, nothing is asked again (System Settings changes it).
+@MainActor
+enum SiteNotificationsAuthorization {
+  /// Tests: macOS's answer for this Dew as read at launch, and whether Dew asked then (nil: not read, no patch 0038).
+  static private(set) var launchStatus: UNAuthorizationStatus?
+  static private(set) var askedAtLaunch = false
+
+  static func askAtLaunchIfUndecided() {
+    guard DewEngineCore.siteNotificationsUseUserNotifications() else { return }
+    let center = UNUserNotificationCenter.current()
+    center.getNotificationSettings { settings in
+      let status = settings.authorizationStatus
+      let ask = status == .notDetermined
+      Task { @MainActor in
+        launchStatus = status
+        askedAtLaunch = ask
+        DewEngineCore.logLine("notifications: macOS's answer at launch \(status.rawValue)\(ask ? "; asking" : "")")
+      }
+      guard ask else { return }
+      center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
+        let detail = error.map { " (\($0.localizedDescription))" } ?? ""
+        Task { @MainActor in DewEngineCore.logLine("notifications: macOS answered \(granted ? "allowed" : "not allowed")\(detail)") }
+      }
     }
   }
 }

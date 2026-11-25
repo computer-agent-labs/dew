@@ -5,6 +5,8 @@
 #include "DewFeatureSwitches.h"
 
 #import <objc/runtime.h>
+#import <UserNotifications/UserNotifications.h>
+#include <dlfcn.h>
 #include <CommonCrypto/CommonDigest.h>
 #include <atomic>
 #include <algorithm>
@@ -458,6 +460,10 @@ NSArray<NSString*>* ChromiumPatches() {
 std::atomic<bool> g_mainFrameRateLive{false};
 std::atomic<bool> g_mainFrameFullRate{false};
 constexpr char kMainFrameFullRateSwitch[] = "dew-main-frame-full-rate";
+
+// Patch 0038 is in this engine and the app's notification centre delegate was installed for it (set before
+// CefInitialize, read on the main thread).
+bool g_siteNotificationsUseUN = false;
 
 // Browser-process CefApp.
 class App : public CefApp, public CefBrowserProcessHandler {
@@ -1094,6 +1100,14 @@ void DewActivateApp(void) {
   dew::SetLogLimitForTesting((off_t)bytes);
 }
 
++ (BOOL)siteNotificationsUseUserNotifications {
+  return dew::g_siteNotificationsUseUN;
+}
+
++ (void)logLine:(NSString*)line {
+  dew::Log("%s", line.UTF8String ?: "");
+}
+
 + (void)logLineForTesting:(NSString*)line {
   dew::Log("%s", line.UTF8String ?: "");
 }
@@ -1251,6 +1265,18 @@ void DewActivateApp(void) {
     dew::Log("page discard: no patch 0009 exports; hidden pages are freed by closing their browser (they reopen at their URL)");
   }
   dew::PreparePasskeyDialog();
+  // Patch 0038: Chromium's banners go through UNUserNotificationCenter, whose delegate is one per process; the app's
+  // becomes it before Chromium's service starts, and Chromium shares it (see DewEngineSettings).
+  if (settings.notificationCenterDelegate) {
+    void* handle = dew::FrameworkImage();
+    if (handle && dlsym(handle, "dew_mac_notifications_un_v1")) {
+      UNUserNotificationCenter.currentNotificationCenter.delegate = settings.notificationCenterDelegate;
+      dew::g_siteNotificationsUseUN = true;
+      dew::Log("notifications: sites' banners through UNUserNotificationCenter (patch 0038), app delegate installed");
+    } else {
+      dew::Log("notifications: no patch 0038; sites' banners through NSUserNotificationCenter");
+    }
+  }
   dew::PumpInstall();
   engine->_app = new dew::App(settings);
   const double t0 = dew::NowMs();

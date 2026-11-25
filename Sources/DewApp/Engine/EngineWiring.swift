@@ -114,6 +114,10 @@ enum EngineWiring {
       sandboxed: passthrough["no-sandbox-helpers"] == nil)
     engineOptions.liveMainFrameRate = true
     engineOptions.mainFrameFullRate = refreshRate.pagesAtFullRate
+    // Sites' notifications through macOS (as above): on an engine with patch 0038 Chromium posts them through
+    // UNUserNotificationCenter and shares the centre's delegate with Dew's own (`AgentNotifications`).
+    engineOptions.systemNotifications = !options.isDevOrTestLaunch || options.passthroughSwitches["system-notifications"] != nil
+    DewEngineBootstrap.notificationCenterDelegate = AgentNotifications.shared
     // Chromium never brings Dew forward on its own: Dew's rules decide.
     DewEngineBootstrap.setAppActivationPolicy(mayActivate: { !AppActivation.suppressed },
                                               activate: { AppActivation.activate(ignoringOtherApps: true) })
