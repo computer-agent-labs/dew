@@ -7,7 +7,9 @@ import WebKit
 /// (FairPlay). Made by `RoutingEngine` on the first WebKit page, never at launch. Each profile has its own store:
 /// `WKWebsiteDataStore(forIdentifier:)` with an id fixed per account and profile (shared, a workspace's isolated one),
 /// a private page's context `.nonPersistent()`, shared with the pages it opens and emptied when its last page closes.
-/// Extensions, content settings and DevTools are Chromium's only: a WebKit page has none (`PageCapabilities.none`).
+/// Extensions and DevTools are Chromium's only: a WebKit page has none (`PageCapabilities.none`). Its site prompts
+/// (location, camera, microphone, screen sharing) answer from Chromium's site settings and keep their answers there
+/// (`siteDecisions`), so both engines' pages share them; a private page's are kept here.
 @MainActor
 final class WebKitBrowserEngine: BrowserEngine {
   weak var delegate: (any BrowserEngineDelegate)?
@@ -47,10 +49,18 @@ final class WebKitBrowserEngine: BrowserEngine {
 
   private struct WeakPage { weak var page: WebKitBrowserHandle? }
 
-  init(account: String?, dataRoot: URL) {
+  /// The site prompts' answers and Website settings (Chromium's, `settings`; private pages' here).
+  let siteDecisions: WebKitSiteDecisions
+
+  /// `settings`: the engine whose site settings a WebKit page's prompts share (Chromium, `RoutingEngine.primary`).
+  init(account: String?, dataRoot: URL, settings: (any BrowserEngine)? = nil) {
     self.account = account
     self.dataRoot = dataRoot.standardizedFileURL.path
+    siteDecisions = WebKitSiteDecisions(shared: settings)
   }
+
+  /// Automation: WebKit's own fake camera and microphone (a test Mac has none), as Chromium's fake devices.
+  static var usesMockCaptureDevices = false
 
   var livePages: [WebKitBrowserHandle] {
     pages = pages.filter { $0.page != nil }
@@ -117,6 +127,7 @@ final class WebKitBrowserEngine: BrowserEngine {
     configuration.allowsAirPlayForMediaPlayback = true
     // Picture in Picture (Dew's toggle and the page's own): off by default for an app's WebKit (private; Dew turns it on).
     Self.setPrivatePreference("allowsPictureInPictureMediaPlayback", true, in: configuration.preferences)
+    if Self.usesMockCaptureDevices { Self.setPrivatePreference("mockCaptureDevicesEnabled", true, in: configuration.preferences) }
     let page = WebKitBrowserHandle(id: BrowserID(Self.idBase + nextID), profile: config.profile, configuration: configuration,
                                    backgroundColor: config.backgroundColor, engine: self)
     page.applyColorScheme(colorScheme)
@@ -202,11 +213,18 @@ final class WebKitBrowserEngine: BrowserEngine {
   /// A page closed: a private context with no page left is emptied and let go (nothing of it stays in memory).
   func pageClosed(_ page: WebKitBrowserHandle) {
     pages.removeAll { $0.page == nil || $0.page === page }
+    visitsChanged()
     guard case .incognito(let id, _) = page.profile,
           !livePages.contains(where: { if case .incognito(let other, _) = $0.profile { return other == id } else { return false } }),
           let store = privateStores.removeValue(forKey: id) else { return }
     forgetAutomaticDownloads(of: page.profile)
     store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
+    siteDecisions.forget(page.profile)
+  }
+
+  /// A page committed a document or closed: an Allow for this visit ends for a site no page of its profile shows.
+  func visitsChanged() {
+    siteDecisions.endVisits(showing: livePages.map { ($0.profile, $0.promptSite) })
   }
 
   func setUserScripts(_ scripts: [UserScript]) {
@@ -299,12 +317,28 @@ final class WebKitBrowserEngine: BrowserEngine {
     }
   }
 
-  // Content settings are Chromium's (a WebKit page's permission requests are denied).
-  func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {}
-  func clearContentSetting(_ kind: ContentSettingKind, origin: URL, ifCurrently value: ContentSettingValue, profile: ProfileKind) {}
-  func reconcileContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {}
-  func contentSetting(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> ContentSettingValue { .default }
-  func contentSettingIsAllowedOnce(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> Bool { false }
+  // Content settings are Chromium's, which a WebKit page's prompts read (`siteDecisions`); `RoutingEngine` sends its
+  // writes here too. A private profile's are kept here (Chromium has no context for a WebKit page's); for any profile a
+  // lasting write ends an Allow for this visit, as Chrome's do (a site row's "Ask me first" doesn't, patch 0033).
+  func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
+    if profile.isIncognito { siteDecisions.set(kind, origin: origin, value: value, profile: profile) } else { siteDecisions.endOnce(kind, origin: origin, profile: profile) }
+  }
+  func clearContentSetting(_ kind: ContentSettingKind, origin: URL, ifCurrently value: ContentSettingValue, profile: ProfileKind) {
+    guard profile.isIncognito, siteDecisions.keptValue(kind, origin: origin, profile: profile) == value else { return }
+    siteDecisions.set(kind, origin: origin, value: .default, profile: profile)
+  }
+  func reconcileContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
+    if value == .ask || value == .default, siteDecisions.isAllowedOnce(kind, origin: origin, profile: profile) { return }
+    guard profile.isIncognito else { siteDecisions.endOnce(kind, origin: origin, profile: profile); return }
+    guard siteDecisions.keptValue(kind, origin: origin, profile: profile) != value else { return }
+    siteDecisions.set(kind, origin: origin, value: value, profile: profile)
+  }
+  func contentSetting(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> ContentSettingValue {
+    profile.isIncognito ? siteDecisions.value(kind, origin: origin, profile: profile) : .default
+  }
+  func contentSettingIsAllowedOnce(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> Bool {
+    siteDecisions.isAllowedOnce(kind, origin: origin, profile: profile)
+  }
 
   func setColorScheme(_ scheme: BrowserColorScheme) {
     colorScheme = scheme

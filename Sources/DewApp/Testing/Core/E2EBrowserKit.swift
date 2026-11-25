@@ -83,12 +83,19 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   var navigationPolicy: (NavigationRequest) -> NavigationPolicy = { _ in .allow }
   var permissionDecision: (Set<PermissionKind>) -> PermissionDecision = { _ in .deny }
   var mediaDecision: (Set<MediaCaptureKind>) -> Set<MediaCaptureKind> = { _ in [] }
+  /// The "Remember for this site" permission and camera answers are given with.
+  var remembers = false
+  /// `canAllowOnce` of each permission and camera question, in order.
+  private(set) var allowOnceOffered: [Bool] = []
   var dialogResponse: (Dialog) -> (accept: Bool, text: String?)? = { d in (true, d.kind == .prompt ? "typed by Dew E2E" : nil) }
   /// On: dialogs are taken and left unanswered (`heldDialogs`), as a modal still on screen.
   var holdsDialogs = false
   private(set) var heldDialogs: [any JSDialogRequest] = []
   var httpAuthCredentials: (username: String, password: String)?
   var certificateProceed = false
+  /// On: certificate questions are taken and left unanswered (`heldCertificateDecisions`), as a card still on screen.
+  var holdsCertificateDecisions = false
+  private(set) var heldCertificateDecisions: [any CertificateErrorRequest] = []
   /// What file choosers are answered with (nil cancels them).
   var fileChooserAnswer: [URL]?
   /// Device choosers and file access questions (patch 0018) are handed here; unset → dismissed.
@@ -132,11 +139,13 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   func browserDidClose(_ browser: any BrowserHandle) { closed += 1; onClose?() }
   func browser(_ browser: any BrowserHandle, requestsPermission request: any PermissionRequest) {
     permissionRequests.append((request.origin, request.kinds))
-    request.respond(permissionDecision(request.kinds), remember: false)
+    allowOnceOffered.append(request.canAllowOnce)
+    request.respond(permissionDecision(request.kinds), remember: remembers)
   }
   func browser(_ browser: any BrowserHandle, requestsMediaCapture request: any MediaCaptureRequest) {
     mediaRequests.append((request.origin, request.kinds))
-    request.respond(allowed: mediaDecision(request.kinds), remember: false)
+    allowOnceOffered.append(request.canAllowOnce)
+    request.respond(allowed: mediaDecision(request.kinds), remember: remembers)
   }
   func browser(_ browser: any BrowserHandle, requestsHTTPAuth request: any HTTPAuthRequest) {
     authRequests.append((request.origin, request.realm))
@@ -144,6 +153,7 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   }
   func browser(_ browser: any BrowserHandle, requestsCertificateDecision request: any CertificateErrorRequest) {
     certificateRequests.append((request.url, request.errorCode))
+    if holdsCertificateDecisions { heldCertificateDecisions.append(request); return }
     request.respond(proceed: certificateProceed)
   }
   func browser(_ browser: any BrowserHandle, requestsFileChooser request: any FileChooserRequest) {
@@ -273,7 +283,8 @@ extension E2EContext {
 
   /// Creates a browser in a (new or given) test window, makes it visible/active and optionally waits for load.
   func openBrowser(_ url: URL?, in host: E2EBrowserWindow? = nil, name: String? = nil, frame: NSRect? = nil,
-                   profile: ProfileKind = .shared, waitForLoad: Bool = true, foreground: Bool = true) async throws -> E2EBrowser {
+                   profile: ProfileKind = .shared, waitForLoad: Bool = true, foreground: Bool = true,
+                   pageEngine: PageEngine = .chromium) async throws -> E2EBrowser {
     let win = host ?? {
       let w = E2EBrowserWindow(title: "\(suite)/\(test)")
       env.registerOwnWindow(w.window)
@@ -290,7 +301,8 @@ extension E2EContext {
     } else {
       await E2EInput.settle(0.05)
     }
-    let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: profile))
+    // A WebKit page through the app's engine (`RoutingEngine`), as WebKit routing makes one.
+    let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: profile, engine: pageEngine))
     handle.delegate = probe
     win.host(handle, frame: frame)
     handle.setVisible(true)

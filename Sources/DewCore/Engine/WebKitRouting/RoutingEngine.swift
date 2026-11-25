@@ -4,7 +4,8 @@ import Foundation
 /// Dew's engine with a second one beside it: Chromium (`primary`, CEF) for every page, and a system
 /// WebKit engine for the pages WebKit routing sends there (`BrowserConfig.engine`, `WebKitRouting`). The WebKit engine
 /// is made on the first WebKit page, never at launch and never warmed: with the feature off, or before its first
-/// page, nothing of WebKit loads. Extensions, content settings and cookie imports stay Chromium's; profile data calls
+/// page, nothing of WebKit loads. Extensions, content settings and cookie imports stay Chromium's (a WebKit page's site
+/// prompts read and keep their answers there, a private page's in the WebKit engine); profile data calls
 /// (clearing browsing data, a site's data, a deleted profile's) reach both engines: WebKit's stores are cleared even when
 /// no WebKit page was made in this run, once a store was ever made (`webKitStoresUsed`).
 @MainActor
@@ -107,20 +108,29 @@ public final class RoutingEngine: BrowserEngine {
     return primaryResult.combining(await webKitForData?.deleteWebsiteData(sites: sites, profile: profile))
   }
 
+  // A WebKit page's site prompts read the persistent profiles' settings from Chromium (`WebKitSiteDecisions`). Writes
+  // reach the WebKit engine too: it keeps its private pages' (Chromium has no context for them), and a lasting write
+  // ends a WebKit page's Allow for this visit, as it ends Chromium's.
   public func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
     primary.setContentSetting(kind, origin: origin, value: value, profile: profile)
+    webKit?.setContentSetting(kind, origin: origin, value: value, profile: profile)
   }
   public func clearContentSetting(_ kind: ContentSettingKind, origin: URL, ifCurrently value: ContentSettingValue, profile: ProfileKind) {
     primary.clearContentSetting(kind, origin: origin, ifCurrently: value, profile: profile)
+    webKit?.clearContentSetting(kind, origin: origin, ifCurrently: value, profile: profile)
   }
   public func reconcileContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
     primary.reconcileContentSetting(kind, origin: origin, value: value, profile: profile)
+    webKit?.reconcileContentSetting(kind, origin: origin, value: value, profile: profile)
   }
   public func contentSetting(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> ContentSettingValue {
-    primary.contentSetting(kind, origin: origin, profile: profile)
+    let value = primary.contentSetting(kind, origin: origin, profile: profile)
+    guard value == .default, profile.isIncognito, let webKit else { return value }
+    return webKit.contentSetting(kind, origin: origin, profile: profile)
   }
   public func contentSettingIsAllowedOnce(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> Bool {
     primary.contentSettingIsAllowedOnce(kind, origin: origin, profile: profile)
+      || webKit?.contentSettingIsAllowedOnce(kind, origin: origin, profile: profile) == true
   }
 
   public func deleteProfileData(_ profile: ProfileKind) async {

@@ -5,9 +5,10 @@ import WebKit
 /// One WebKit page (`WebKitBrowserEngine`) behind Dew's `BrowserHandle`: a `WKWebView` in a view of the page's colour.
 /// Loading, history and state come from WebKit's own properties; navigation policy (with the request's method and body),
 /// popups (WebKit's configuration, so `window.opener` holds), dialogs and the media watcher (`WebKitPageScripts`) go to
-/// the delegate as a Chromium page's do. Downloads save as Chromium's (`WebKitDownloadPolicy`, `WebKitDownload`).
-/// Permission requests are denied, DevTools, view source and printing do nothing, and the page can't be freed in place:
-/// `capabilities` says so. No snapshot is
+/// the delegate as a Chromium page's do, and so do its prompts (`WebKitPrompts.swift`: location, camera, microphone,
+/// screen sharing, file uploads, HTTP sign-in, certificate errors, other apps' links). Downloads save as Chromium's
+/// (`WebKitDownloadPolicy`, `WebKitDownload`). DevTools, view source and printing do nothing, and the page can't be freed
+/// in place: `capabilities` says so. No snapshot is
 /// taken while it shows protected video. The web view stays transparent until its first document has drawn (`painted`),
 /// so the page's colour shows until then, never a white frame (transparent, not hidden: WebKit runs no animation frames
 /// for a hidden view, so the paint check could never see one).
@@ -22,9 +23,9 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   var capabilities: PageCapabilities { .none }
 
   let webView: DewWebView
-  private weak var engine: WebKitBrowserEngine?
+  private(set) weak var engine: WebKitBrowserEngine?
   private var observations: [NSKeyValueObservation] = []
-  private var closed = false
+  private(set) var closed = false
   /// A document of this page drew (`showWhenPainted`); `commits` counts its documents, so a late answer is its own's.
   private var painted = false
   /// A focus ask came before the page showed. An explicit one (`focusContent`): the page takes the keyboard when it
@@ -41,6 +42,10 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   private var provisional = false
   /// The page's alert / confirm / prompt waiting for an answer: answered "cancel" and taken down when the page closes.
   private var dialogs: [WebKitJSDialog] = []
+  /// The page's questions waiting for an answer (`WebKitPrompts.swift`): each answered no when the page closes.
+  var waitingPrompts: [UUID: @MainActor () -> Void] = [:]
+  /// Main-frame loads started: an answer about one load (a certificate error's) is for that load only.
+  private(set) var loadGeneration = 0
   private let messages: WebKitMessageProxy
   /// The documents' media sessions (the player card's), and the frame each document reported from: its play / pause
   /// go there.
@@ -312,6 +317,9 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     }
     dialogs.removeAll()
     downloadQuestion?.respond(.dismiss, remember: false)
+    let waiting = waitingPrompts.values
+    waitingPrompts.removeAll()
+    for answerNo in waiting { answerNo() }
     view.removeFromSuperview()
     engine?.pageClosed(self)
     delegate?.browserDidClose(self)
@@ -350,7 +358,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     }
   }
 
-  private static func url(of origin: WKSecurityOrigin) -> URL? {
+  static func url(of origin: WKSecurityOrigin) -> URL? {
     var c = URLComponents()
     c.scheme = origin.protocol
     c.host = origin.host
@@ -534,8 +542,11 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     if isMain { pendingIsPost = navigation.method == "POST" }
     switch delegate.browser(self, decidePolicyFor: navigation) {
     case .allow:
-      // Another app's link (mailto:, zoommtg:): WebKit can't show it.
-      if !["http", "https", "about", "data", "blob", "file"].contains(url.scheme?.lowercased() ?? "") { return .cancel }
+      // Another app's link (mailto:, zoommtg:): WebKit can't show it; the app asks and opens it.
+      if WebKitLinkSchemes.opensAnotherApp(url) {
+        openInAnotherApp(url, from: navigationAction.sourceFrame, userGesture: Self.isUserInitiated(navigationAction))
+        return .cancel
+      }
       return .allow
     case .cancel, .handledByApp: return .cancel
     }
@@ -570,6 +581,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
     provisional = true
+    loadGeneration &+= 1
     var s = state
     s.isLoading = true
     s.navigationPendingSince = s.navigationPendingSince ?? Date()
@@ -607,6 +619,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     delegate?.browserDidStartMainDocument(self)
     showWhenPainted()
     engine?.observeWebKitToken(webView)
+    engine?.visitsChanged()
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -619,7 +632,32 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
   }
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
-  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(error) }
+  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+    let url = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? state.pendingNavigationURL
+    // A certificate error asks first (as a Chromium page's); the error card shows if the person goes back.
+    if certificateError(error, url: url, show: { [weak self] in self?.failed(error) }) {
+      provisional = false
+      var s = state
+      s.isLoading = webView.isLoading
+      s.navigationPendingSince = nil
+      set(s, [.loading, .content])
+      return
+    }
+    failed(error)
+  }
+
+  func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+               completionHandler: @escaping @MainActor @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+    if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust {
+      let (disposition, credential) = serverTrust(challenge)
+      completionHandler(disposition, credential)
+      return
+    }
+    Task { @MainActor in
+      let (disposition, credential) = await self.challenge(challenge)
+      completionHandler(disposition, credential)
+    }
+  }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     var s = state
@@ -704,7 +742,11 @@ extension WebKitBrowserHandle: WKUIDelegate {
 
   func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin, initiatedBy frame: WKFrameInfo,
                type: WKMediaCaptureType) async -> WKPermissionDecision {
-    .deny
+    await mediaCapturePermission(type)
+  }
+
+  func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo) async -> [URL]? {
+    await fileChooser(parameters)
   }
 
   /// The context menu's Download Linked File, Download Image and Download Video (WebKit's private UI delegate call:

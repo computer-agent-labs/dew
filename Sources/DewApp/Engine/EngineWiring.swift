@@ -189,7 +189,8 @@ enum EngineWiring {
     // `webKitStoresUsed` goes in this data folder's settings, as its stores do: one run's WebKit page doesn't reach
     // another data folder's runs (`.standard` for a person's install, as before).
     return RoutingEngine(primary: engine, defaults: AppDelegate.profileDefaults(options)) {
-      WebKitBrowserEngine(account: account, dataRoot: root)
+      // Its pages' site prompts share Chromium's site settings.
+      WebKitBrowserEngine(account: account, dataRoot: root, settings: engine)
     }
   }
 
