@@ -126,7 +126,9 @@ struct WorkspaceRowIcon: View {
     let pressed = workspaceRowPressed
     ZStack {
       shape
-        .fill(lit ? (palette.neutralSelection?.tile ?? (palette.frostedSelection ?? palette.accentComplement).opacity(0.25)) : palette.frameHighlight)
+        // The selected tile over the Agents hub's frosted pictures: the picture's own colour (`Palette.frostedSelection`).
+        .fill(lit ? (palette.neutralSelection?.tile
+                     ?? ((isSelected ? palette.frostedSelection : nil) ?? palette.accentComplement).opacity(0.25)) : palette.frameHighlight)
         .opacity(lit || isHovered && !app.sidebar.isDragging ? 1 : 0)
         // A press sinks it half a point, as a page row's key (no emboss on the selected one: 2026-11-08).
         .offset(x: pressed ? 0.5 : 0, y: pressed ? 1 : 0)

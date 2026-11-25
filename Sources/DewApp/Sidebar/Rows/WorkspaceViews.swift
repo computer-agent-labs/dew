@@ -40,7 +40,10 @@ struct WorkspaceTileView: View {
 
   private var backgroundColor: Color {
     if isSelected || isDropTarget || isDragPlaceholder {
-      return palette.neutralSelection?.tile ?? (palette.frostedSelection ?? palette.accentComplement).opacity(0.25)
+      // The selected tile over the Agents hub's frosted pictures: the picture's own colour (`Palette.frostedSelection`);
+      // a drop target or a drag's place keeps the accent.
+      let tint = isSelected ? palette.frostedSelection ?? palette.accentComplement : palette.accentComplement
+      return palette.neutralSelection?.tile ?? tint.opacity(0.25)
     }
     return palette.frameHighlight
   }

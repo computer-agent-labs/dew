@@ -234,8 +234,13 @@ final class PaletteTests: XCTestCase {
     palette.apply(page: PageColors(themeColor: RGBA(hex: "1E88E5")))
     XCTAssertEqual(palette.frostedSelection?.rgba(for: Appearances.light).hex, lavender?.hex, "the picture's, not the last page's")
     palette.apply(page: nil)
-    // A warm picture with none of its own: the accent as before. Off Magic: none.
-    palette.apply(wallpaper: NewPageBackdrop.butterApricot.light.wallpaperColors)
+    // Every picture in the set names its own, in light and dark: the hub never borrows the last page's.
+    for backdrop in NewPageBackdrop.all {
+      XCTAssertNotNil(backdrop.light.selection, "\(backdrop.name), light")
+      XCTAssertNotNil(backdrop.dark.selection, "\(backdrop.name), dark")
+    }
+    // A picture without one (a desktop's colours): none. Off Magic: none.
+    palette.apply(wallpaper: WallpaperColors(average: look.average))
     XCTAssertNil(palette.frostedSelection, "a picture without one keeps the accent")
     palette.apply(wallpaper: look.wallpaperColors)
     palette.setting = .light
