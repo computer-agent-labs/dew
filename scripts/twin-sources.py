@@ -189,6 +189,19 @@ targets:
         excludes:
 {excludes("Sources/DewApp", self.app_excluded, "          ")}
       - path: {TWIN_APP_DIR}
+    # The release build tells the two apps apart by this key: the AppKit app's Info.plist says DewAppVariant = appkit;
+    # today's (Config/App-Info.plist, project.yml) has no such key and stays byte for byte as it was. Run in the app
+    # target after its Info.plist is written (the input file) and before it is signed (the target's own signing, then
+    # embed-cef.sh's in the Dew Package step), so the signature covers it.
+    postBuildScripts:
+      - name: AppKit variant mark
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - "$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)"
+        script: |
+          plist="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+          /usr/libexec/PlistBuddy -c "Delete :DewAppVariant" "$plist" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :DewAppVariant string appkit" "$plist"
 """
 
 
