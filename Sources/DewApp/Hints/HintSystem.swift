@@ -950,9 +950,10 @@ final class HintSystem {
 
   // MARK: Showing a hint
 
-  /// A hint's words with its keys as they are now (the mode, the layout, the person's own keys). Nil: its command has
+  /// A hint's words with its keys as they are now (the mode, the layout, the person's own keys, none a page keeps under
+  /// "Always the website": `ShortcutStore.isOffOverPages`). Nil: its command has
   /// no key and the hint has nothing to say without one.
-  private func words(_ copy: HintCopy, command: CommandID?, hint: HintID? = nil, app: AppState? = nil) -> (title: String, text: String, keys: [String])? {
+  func words(_ copy: HintCopy, command: CommandID?, hint: HintID? = nil, app: AppState? = nil) -> (title: String, text: String, keys: [String])? {
     let targetApp = app ?? keyApp
     if let hint, hint == .askDew || hint == .tourSkipped {
       let keys = command.flatMap { env?.shortcuts.keycaps(for: shownCommand($0)) } ?? []
@@ -1247,10 +1248,12 @@ final class HintSystem {
   }
 
   /// The command whose keys a card or tip shows for `id`: its own, except where the person's shortcuts have a key they
-  /// know better for the same thing. In Traditional, Lazy Search is ⌘T (New Page opens it), not Space.
+  /// know better for the same thing. In Traditional, Lazy Search is ⌘T (New Page opens it), not Space; and wherever
+  /// Space and / are kept by pages (Modern with "Always the website" picked by hand: `ShortcutStore.isOffOverPages`).
   private func shownCommand(_ id: CommandID) -> CommandID {
-    guard let shortcuts = env?.shortcuts, shortcuts.mappingMode == .traditional else { return id }
-    if id == .lazySearch, !shortcuts.keycaps(for: .newPage).isEmpty { return .newPage }
+    guard let shortcuts = env?.shortcuts else { return id }
+    if id == .lazySearch, shortcuts.mappingMode == .traditional || shortcuts.keycaps(for: .lazySearch).isEmpty,
+       !shortcuts.keycaps(for: .newPage).isEmpty { return .newPage }
     return id
   }
 
@@ -2463,7 +2466,8 @@ final class HintSystem {
     let awayInQuick = away && shownApp?.currentWorkspace?.isQuick == true
     let rawAnchor: HintAnchorID? = away ? (awayInQuick ? .quickButton : .homeWorkspaceTile) : copy.anchor
     let anchor = pointsAtControl ? shown.flatMap { tourAnchor(rawAnchor, in: $0) } ?? rawAnchor : nil
-    // The keys are the person's own: Modern or Traditional, their layout, their remaps (`ShortcutStore.keycaps`).
+    // The keys are the person's own: Modern or Traditional, their layout, their remaps (`ShortcutStore.keycaps`). None a
+    // page keeps under "Always the website" (`ShortcutStore.isOffOverPages`): then the step names its click or drag.
     let keys = copy.command.flatMap { env?.shortcuts.keycaps(for: shownCommand($0)) } ?? []
     var keys2: [String] = []
     if away {

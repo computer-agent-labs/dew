@@ -951,7 +951,7 @@ final class TwinShortcutRemapRow: NSView {
       self.row = row
       self.shortcut = shortcut
       keycaps = shortcut.map { store.keycaps(for: $0) } ?? []
-      offReason = shortcut.flatMap { store.offReason($0) }
+      offReason = shortcut.flatMap { store.offReason($0, for: row.command.id) }
       self.accent = accent
       self.palette = palette
       super.init(frame: .zero)

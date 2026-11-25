@@ -2323,6 +2323,114 @@ extension UISuites {
       ctx.expect(hints.ledger.tour.practiced.contains(.workspaces), "Workspaces credited as practiced")
     }
 
+    // A tip told someone on Traditional shortcuts to press ⇧→. Traditional's "Always the website" keeps a key with
+    // no ⌘ / ⌥ / ⌃ for the page while it has the keyboard, so the cards and tips name the click or drag instead
+    // (`ShortcutStore.isOffOverPages`), VoiceOver's words too; a ⌘ key the command has stays. Modern is unchanged.
+    s.test("tips: under Always the website the cards and tips name no key a page keeps, and Modern's keep theirs",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, used: 0)
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      let ai = try ctx.unwrap(app.backend?.ai, "AI controls")
+      let saved = env.settings.settings, wasOn = ai.enabled, chatWasOn = ai.isSwitchedOn(.chat)
+      _ = try await ctx.workspace(d, "Tips keys home", tree: [("mine", [])])
+      ctx.onCleanup {
+        if hints.isTourRunning { hints.send(.tourSkip) }
+        env.settings.settings = saved
+        env.shortcuts.rebuild()
+        ai.enabled = wasOn
+        ai.set(.chat, on: chatWasOn)
+        app.rightPanel.showing = false
+      }
+      ai.enabled = true
+      ai.set(.chat, on: true)
+      let number = w.windowNumber
+      @MainActor func card(_ hint: HintID) throws -> (said: String, keys: [String]) {
+        let model = try ctx.unwrap(hints.cardModel(hint, token: 1, window: number), "\(hint)'s card")
+        return (HintText.spoken(model.bodyParts), model.keys)
+      }
+      @MainActor func compact(_ hint: HintID, _ command: CommandID? = nil) -> [String]? {
+        guard let definition = HintCatalogue.definition(hint) else { return nil }
+        return hints.words(definition.copy, command: command ?? definition.command, hint: hint)?.keys
+      }
+      @MainActor func tourCard(_ step: TourStep) async throws -> (said: String, keys: [String])? {
+        await jumpTo(ctx, hints, step)
+        guard hints.tourStep == step else { ctx.log("no \(step.rawValue) step in this window"); return nil }
+        try await wait(ctx, hints, "the \(step.rawValue) card is up") { hints.tourCard?.step == step && hints.tourCard?.hidden == false }
+        let model = try ctx.unwrap(hints.tourCard, "\(step.rawValue)'s card")
+        return (HintText.spoken(model.bodyParts), model.keys)
+      }
+
+      // A key shown is never one the page keeps: no single key (⇧ or none) under "Always the website".
+      func single(_ keys: [String]) -> Bool { !keys.isEmpty && !keys.contains { ["command", "option", "control"].contains($0) } }
+      // Traditional with its own clash option (Always the website); Modern with it picked by hand; Modern as it comes.
+      for (mode, preference) in [(ShortcutMappingMode.traditional, ShortcutModePreference.preferWebsite), (.modern, .preferWebsite),
+                                 (.modern, CommandSettings.defaultShortcutPreference(for: .modern))] {
+        let website = preference == .preferWebsite
+        let label = "\(mode.title), \(preference)"
+        try await ctx.step(label) {
+          env.setMappingMode(mode)
+          env.settings.settings.shortcutPreference = preference
+          env.settings.settings.enableSingleKeyShortcuts = true
+          var shown: [(String, said: String?, keys: [String])] = []
+
+          env.run(.restartWalkthrough)
+          try await wait(ctx, hints, "the first card is up", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
+          // (Two things at once is a dormant step the tour passes over, its tip teaching it: its card as a UI scenario
+          // shows it, below.)
+          for step in [TourStep.lazySearch, .done, .workspaces, .askDew] {
+            if let card = try await tourCard(step) { shown.append(("tour \(step.rawValue)", card.said, card.keys)) }
+          }
+          hints.send(.tourSkip)
+          try await wait(ctx, hints, "the tour is over") { !hints.isTourRunning }
+          let split = hints.tourModel(.split, cohort: .fresh, resumed: false, hidden: false, window: number)
+          shown.append(("tour \(TourStep.split.rawValue)", HintText.spoken(split.bodyParts), split.keys))
+          for hint in [HintID.focus, .quick, .overview, .findPage, .markDone, .split, .tidy] {
+            let tip = try card(hint)
+            shown.append(("\(hint)", tip.said, tip.keys))
+          }
+          for (name, keys) in [("cheatSheet", compact(.cheatSheet)), ("shortcut L", compact(.shortcut, .copyLinkMainPage)),
+                               ("shelves", compact(.shelves)), ("\(HintID.askDew)", compact(.askDew)),
+                               ("\(HintID.tourSkipped)", compact(.tourSkipped)), ("\(HintID.recentPages)", compact(.recentPages))] {
+            if let keys { shown.append((name, nil, keys)) }
+          }
+
+          if website {
+            for (name, said, keys) in shown {
+              ctx.expect(!single(keys), "\(label) \(name): no key a page keeps", keys.joined(separator: " "))
+              if keys.isEmpty, let said { ctx.expect(!said.contains("Press"), "\(label) \(name): names the click, not a key", said) }
+            }
+          }
+          @MainActor func keys(_ name: String) -> [String]? { shown.first { $0.0 == name }?.keys }
+          @MainActor func said(_ name: String) -> String { shown.first { $0.0 == name }?.said ?? "" }
+          switch (mode, website) {
+          case (.traditional, _):
+            ctx.expectEqual(keys("tour \(TourStep.lazySearch.rawValue)"), ["command", "t"], "Traditional: Lazy Search's ⌘T (new page)")
+            ctx.expect(keys("tour \(TourStep.split.rawValue)")?.isEmpty == false, "Traditional: Two things at once names a key that works over a page")
+          case (.modern, true):
+            ctx.expectEqual(keys("tour \(TourStep.split.rawValue)"), [], "Modern, Always the website: ⇧→ stays the page's, so no key")
+            ctx.expect(said("tour \(TourStep.split.rawValue)").hasSuffix("Drag this page to the right side."), "it names the drag", said("tour \(TourStep.split.rawValue)"))
+            ctx.expectEqual(keys("tour \(TourStep.askDew.rawValue)"), [], "Modern, Always the website: A stays the page's")
+            ctx.expect(said("\(HintID.focus)").hasSuffix("Click Focus above."), "Focus names its button", said("\(HintID.focus)"))
+            ctx.expect(said("\(HintID.quick)").hasSuffix("Click Quick below."), "Quick names its button", said("\(HintID.quick)"))
+            ctx.expectEqual(keys("\(HintID.findPage)"), ["command", "t"], "Find page: Space stays the page's, so ⌘T (new page)")
+            ctx.expectEqual(keys("\(HintID.markDone)"), ["command", "d"], "Mark done: D stays the page's, so its ⌘D")
+            ctx.log("Tidy: \(said("\(HintID.tidy)")) [\(keys("\(HintID.tidy)")?.joined(separator: " ") ?? "")]")
+            ctx.expectEqual(keys("\(HintID.askDew)"), [], "the Ask Dew tip: A stays the page's")
+            ctx.expectEqual(compact(.cheatSheet), nil, "the cheat sheet's tip shows only with a key")
+            ctx.expectEqual(compact(.shortcut, .copyLinkMainPage), nil, "Faster with a shortcut shows only with a key")
+          default:
+            ctx.expectEqual(keys("tour \(TourStep.split.rawValue)"), ["shift", "arrow.right"], "Modern: ⇧→")
+            ctx.expect(said("tour \(TourStep.split.rawValue)").contains("Press shift arrow.right"), "VoiceOver says the key", said("tour \(TourStep.split.rawValue)"))
+            ctx.expectEqual(keys("tour \(TourStep.askDew.rawValue)"), ["a"], "Modern: A")
+            ctx.expectEqual(keys("\(HintID.focus)"), ["f"], "Modern: F")
+            ctx.expectEqual(keys("\(HintID.markDone)"), ["d"], "Modern: Mark done's D")
+            ctx.expectEqual(compact(.cheatSheet), ["c"], "Modern: the cheat sheet's C")
+          }
+        }
+      }
+    }
+
     s.test("tips-gallery: every tip captured in light and dark", timeout: 240, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let (app, hints) = try tips(ctx)

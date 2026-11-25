@@ -374,8 +374,9 @@ public final class KeyEventPipeline {
         // and for every key typed into a page's field it ends the pair.
         guard !shortcut.isSingleKey || env.settings.settings.enableSingleKeyShortcuts else { continue }
         guard shortcutFlags.contains(.command) || !snapshot.editableFocused || keyboard.overrideMode else { continue }
-        guard shortcutFlags.contains(.command) || env.isLayerBehind(pair.id) || shortcut.layerBehind || shortcut.reserved
-                || (everyKey && !shortcut.isSingleKey) else { continue }
+        // The one rule for what runs after the page; `ShortcutStore.isOffOverPages` reads it too, so a key that never runs
+        // over a page shows as off.
+        guard shortcut.runsAfterPage(everyKey: everyKey, commandLayerBehind: env.isLayerBehind(pair.id)) else { continue }
         guard tier.matches(shortcut, shortcutFlags: shortcutFlags, eventFlags: flags) else { continue }
         return (pair.id, shortcut)
       }
