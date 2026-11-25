@@ -4,6 +4,7 @@ import Metal
 import Observation
 import os
 import DewCore
+import Security
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -275,6 +276,7 @@ final class SignInIntro: NSObject {
   /// Get started (its button, or Return): the welcome plays on to the sign-in, from now on the glass's clock.
   func resume(at time: CFTimeInterval? = nil) {
     guard !isFinished, clock.resume(at: time ?? lastClock) else { return }
+    watch?.resumed(clock: lastClock)
     Self.log.notice("get started at \(String(format: "%.2f", self.lastClock), privacy: .public) s")
   }
 
@@ -677,6 +679,10 @@ final class SignInIntroCapture {
 /// - `done.json` when it ends (played to the end or cut short, its frames), and `srest.jpg` 3 s later, the card at rest.
 /// `--intro-watch-press=<t>`: Get started pressed at second `t` of the clock (else the welcome waits for a real press).
 /// `--intro-watch-quit`: Dew quits 4 s after the end.
+/// `--intro-watch-keychain=<service>@<t>`: at second `t` of the clock this app reads that service's generic-password
+/// item from a background thread, as the engine reads its "Safe Storage" key: when the item is another app's, macOS
+/// asks for the Keychain password on Dew's behalf (the suite's keychain launches). `keychain.json` once it answers.
+/// `resumed.json` when Get started takes (its press, a key, or the switch above).
 @MainActor
 final class SignInIntroWatch {
   let directory: URL
@@ -685,6 +691,8 @@ final class SignInIntroWatch {
   /// `--intro-watch-no-pictures`: no pictures (a copy under a new bundle id has no Screen Recording grant, and taking
   /// the screen's picture would make macOS ask for one).
   let pictures: Bool
+  let keychainAsk: (service: String, at: Double)?
+  private var keychainAsked = false
   private var lastQuarter = -1
   private var done = false
 
@@ -697,6 +705,10 @@ final class SignInIntroWatch {
     pressAt = value("intro-watch-press").flatMap(Double.init)
     quits = arguments.contains("--intro-watch-quit")
     pictures = !arguments.contains("--intro-watch-no-pictures")
+    keychainAsk = value("intro-watch-keychain").flatMap { ask -> (service: String, at: Double)? in
+      guard let mark = ask.lastIndex(of: "@"), mark > ask.startIndex, let time = Double(ask[ask.index(after: mark)...]) else { return nil }
+      return (service: String(ask[..<mark]), at: time)
+    }
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   }
 
@@ -710,6 +722,10 @@ final class SignInIntroWatch {
     }
     // Pressed again each frame for a while: it takes only once the button is in (`FirstLaunchIntroClock.resume`).
     if let pressAt, clock >= pressAt, clock < pressAt + 3 { intro.resume() }
+    if let keychainAsk, !keychainAsked, clock >= keychainAsk.at {
+      keychainAsked = true
+      Self.readKeychain(service: keychainAsk.service, into: directory)
+    }
     let quarter = Int(clock / 0.25)
     guard quarter > lastQuarter else { return }
     lastQuarter = quarter
@@ -719,6 +735,11 @@ final class SignInIntroWatch {
       save(SignInIntroCapture.middleImage(of: intro.cardWindow), "m" + name.replacingOccurrences(of: ".jpg", with: ".png"))
       save(SignInIntroCapture.screenImage(of: intro.cardWindow), "s" + name)
     }
+  }
+
+  /// Get started took, at `clock`.
+  func resumed(clock: Double) {
+    write("resumed.json", ["clock": clock, "at": Date().timeIntervalSince1970])
   }
 
   func finished(_ intro: SignInIntro, playedThrough: Bool, frames: Int) {
@@ -740,6 +761,20 @@ final class SignInIntroWatch {
   private func write(_ name: String, _ object: [String: Any]) {
     guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return }
     try? data.write(to: directory.appendingPathComponent(name), options: .atomic)
+  }
+
+  /// Off the main thread: the read waits for the person's answer (or for this app's end).
+  nonisolated private static func readKeychain(service: String, into directory: URL) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      let asked = Date().timeIntervalSince1970
+      let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                  kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+      var result: CFTypeRef?
+      let status = SecItemCopyMatching(query as CFDictionary, &result)
+      let answer: [String: Any] = ["status": Int(status), "asked": asked, "answered": Date().timeIntervalSince1970]
+      guard let data = try? JSONSerialization.data(withJSONObject: answer, options: [.sortedKeys]) else { return }
+      try? data.write(to: directory.appendingPathComponent("keychain.json"), options: .atomic)
+    }
   }
 
   private func save(_ image: CGImage?, _ name: String) {

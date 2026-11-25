@@ -11,7 +11,12 @@ import UniformTypeIdentifiers
 /// intro's clock, or are up before the copy is opened:
 /// - a system alert (CFUserNotification: UserNotificationCenter's window, as a permission ask is),
 /// - a password prompt (SecurityAgent's, raised by `osascript … with administrator privileges`),
-/// - an AppleScript dialog (osascript's own window).
+/// - an AppleScript dialog (osascript's own window),
+/// - a Keychain box for a read of the copy's own (SecurityAgent's "… wants to use your confidential information stored
+///   in …": an item made here that only `security` may read, which the copy reads at that moment from a background
+///   thread, `--intro-watch-keychain`, as the engine reads its "Safe Storage" key). It outlives the copy that asked
+///   (seen 2026-11-25), so it's taken away by ending the SecurityAgent that shows it, by its process id (the Mac
+///   queue's way: that answers nothing).
 /// Nothing is ever pressed: each prompt is taken away by ending what asked for it, and each has its own time limit in
 /// case this app dies first.
 ///
@@ -33,13 +38,13 @@ final class IntroLaunchSuites: E2ESuiteProvider {
 @MainActor
 enum IntroLaunch {
   enum Kind: String {
-    case alert, password, dialog
+    case alert, password, dialog, keychain
 
     /// Whose window it is.
     var owner: String {
       switch self {
       case .alert: return "UserNotificationCenter"
-      case .password: return "SecurityAgent"
+      case .password, .keychain: return "SecurityAgent"
       case .dialog: return "osascript"
       }
     }
@@ -84,6 +89,18 @@ enum IntroLaunch {
     launch("ring 7: a password prompt at 3.0 s", [Step(.password, at: 3.0)])
     launch("ring 8: a password prompt at 3.7 s", [Step(.password, at: 3.7)])
     launch("ring 9: a system alert at 3.5 s", [Step(.alert, at: 3.5)])
+    // Dew's own Keychain read asking (the box names Dew): as the intro begins, before the ring, while the welcome waits.
+    launch("keychain: the copy's own Keychain box at 0.3 s", [Step(.keychain, at: 0.3)], film: true)
+    launch("keychain: the copy's own Keychain box at 3.5 s just before the ring", [Step(.keychain, at: 3.5)], film: true)
+    launch("keychain: the copy's own Keychain box at 8.2 s while the welcome waits", [Step(.keychain, at: 8.2)], film: true)
+    // The box keeps the keyboard under the intro (in front in 142 of 145 looks), so Return can't reach Get
+    // started: a real click on it must.
+    // Several launches: who has the keyboard at the click differs from one to the next (the box, in about half).
+    for n in 1...6 {
+      s.test("keychain click \(n): a real click on Get started with the box under the intro", timeout: 150) { ctx in
+        try await run(ctx, [Step(.keychain, at: 0.3)], film: n == 1, clickGetStarted: true)
+      }
+    }
     s.test("a swipe to another Space at 2.5 s ends it and leaves nothing behind", timeout: 150) { ctx in
       try await run(ctx, [], swipeAt: 2.5)
     }
@@ -362,6 +379,11 @@ enum IntroLaunch {
     }
   }
 
+  /// SecurityAgent's windows on screen that weren't there `before`.
+  static func securityBoxes(since before: Set<Int>) -> [Window] {
+    windows().filter { $0.owner == Kind.keychain.owner && !before.contains($0.number) }
+  }
+
   // MARK: Prompts
 
   /// A prompt this test put on screen, and how it's taken away (never by a press).
@@ -371,14 +393,28 @@ enum IntroLaunch {
     var process: Process?
     var watchdog: Process?
     var note: CFUserNotification?
+    /// The process showing a Keychain box (SecurityAgent).
+    var ownerPid: pid_t?
     var until: Double?
     var ended = false
 
     init(_ kind: Kind) { self.kind = kind }
 
+    /// Ends the process showing a Keychain box: nothing is pressed, and the read that asked fails as if cancelled.
+    static func endBox(_ pid: pid_t) {
+      guard kill(pid, SIGKILL) != 0 else { return }
+      let sudo = Process()
+      sudo.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+      sudo.arguments = ["-n", "/bin/kill", "-9", "\(pid)"]
+      sudo.standardOutput = FileHandle.nullDevice
+      sudo.standardError = FileHandle.nullDevice
+      if (try? sudo.run()) != nil { sudo.waitUntilExit() }
+    }
+
     func end() {
       guard !ended else { return }
       ended = true
+      if kind == .keychain, let ownerPid { Self.endBox(ownerPid) }
       if let note { CFUserNotificationCancel(note) }
       if let process, process.isRunning { process.terminate() }
       if let watchdog, watchdog.isRunning { watchdog.terminate() }
@@ -386,10 +422,12 @@ enum IntroLaunch {
   }
 
   /// Puts a prompt of `kind` on screen and waits for its window; nil if none came (it's taken away again).
-  static func raise(_ kind: Kind, _ ctx: E2EContext) async -> Raised? {
+  /// `before`: its owner's windows that were there already (else: those there now).
+  static func raise(_ kind: Kind, _ ctx: E2EContext, before known: Set<Int>? = nil) async -> Raised? {
     let raised = Raised(kind)
-    let before = Set(windows().filter { $0.owner == kind.owner }.map(\.number))
+    let before = known ?? Set(windows().filter { $0.owner == kind.owner }.map(\.number))
     switch kind {
+    case .keychain: break // The copy asks (`--intro-watch-keychain`).
     case .alert:
       var error: Int32 = 0
       let text: [CFString: Any] = [kCFUserNotificationAlertHeaderKey: "Dew intro test",
@@ -426,6 +464,7 @@ enum IntroLaunch {
       return nil
     }
     let window = windows().first { $0.number == raised.window }
+    if kind == .keychain { raised.ownerPid = window?.pid }
     ctx.log("\(kind.rawValue) prompt up: window \(raised.window ?? 0) of \(kind.owner), layer \(window?.layer ?? -1), \(window?.bounds ?? .zero)")
     return raised
   }
@@ -505,7 +544,9 @@ enum IntroLaunch {
   }
 
   /// One first launch of a second copy, with `steps`' prompts, and (if `swipeAt`) a swipe to the next Space then.
-  static func run(_ ctx: E2EContext, _ steps: [Step], swipeAt: Double? = nil, film: Bool = false) async throws {
+  /// `clickGetStarted`: nothing presses Get started for it; this app clicks it, for real, once the welcome waits.
+  static func run(_ ctx: E2EContext, _ steps: [Step], swipeAt: Double? = nil, film: Bool = false,
+                  clickGetStarted: Bool = false) async throws {
     if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { try ctx.skip("Reduce Motion is on: the card fades in, no intro") }
     let me = ProcessInfo.processInfo.processIdentifier
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("dew-intro-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -513,8 +554,22 @@ enum IntroLaunch {
     try FileManager.default.createDirectory(at: watch, withIntermediateDirectories: true)
     var raised: [Raised] = []
     var child: pid_t?
-    let launchedAt = Date()
     var swipedAway = false
+    // The copy's own Keychain ask: an item of this launch's that only `security` may read. Never with the login keychain
+    // locked (`security` itself would ask to unlock it).
+    let securityBefore = Set(windows().filter { $0.owner == Kind.keychain.owner }.map(\.number))
+    var keychainService: String?
+    if let step = steps.first(where: { $0.kind == .keychain }) {
+      guard KeychainHindsightKeyStore.defaultKeychainUnlocked() else { try ctx.skip("the login keychain is locked") }
+      guard securityBefore.isEmpty else { try ctx.skip("a SecurityAgent box is on screen already") }
+      let service = "dew-intro-test-\(UUID().uuidString.prefix(8).lowercased())"
+      let made = tool("/usr/bin/security", ["add-generic-password", "-s", service, "-a", "dew-intro-test", "-w", "not-a-secret",
+                                           "-T", "/usr/bin/security"])
+      guard made.status == 0 else { try ctx.fail("the Keychain item couldn't be made: \(made.output)") }
+      keychainService = service
+      ctx.log("Keychain item \(service) made (only `security` may read it); the copy reads it at \(step.at ?? 0) s")
+    }
+    let launchedAt = Date()
     ctx.onCleanup {
       raised.forEach { $0.end() }
       // The copy this test opened: by its id once it said it, else by its bundle and launch time.
@@ -526,6 +581,20 @@ enum IntroLaunch {
       for copy in copies { copy.terminate() }
       _ = await ctx.poll(timeout: 6, interval: 0.2) { copies.allSatisfy(\.isTerminated) }
       for copy in copies where !copy.isTerminated { copy.forceTerminate() }
+      if let keychainService {
+        // The box outlives the copy that asked: whatever of it is still up goes by its process id; then the item, by the
+        // tool that made it.
+        var ended = 0
+        for _ in 0..<3 where !securityBoxes(since: securityBefore).isEmpty {
+          for pid in Set(securityBoxes(since: securityBefore).map(\.pid)) {
+            Raised.endBox(pid)
+            ended += 1
+          }
+          await ctx.sleep(1.5)
+        }
+        let removed = tool("/usr/bin/security", ["delete-generic-password", "-s", keychainService])
+        ctx.log("cleanup: Keychain boxes ended here: \(ended); still on screen: \(securityBoxes(since: securityBefore).count); the item removed: \(removed.status == 0)")
+      }
       if swipedAway, ownWindow?.isOnActiveSpace == false {
         swipe(right: false)
         await ctx.sleep(1.5)
@@ -549,8 +618,11 @@ enum IntroLaunch {
     open.arguments = ["-n", Bundle.main.bundleURL.path, "--args", "-ApplePersistenceIgnoreState", "YES", "--use-mock-keychain",
                       "--passwords-test-store", "--user-data-dir=\(root.appendingPathComponent("profile").path)", "--settings-in-profile",
                       "--dew-api=http://127.0.0.1:9/mock-api", "--dew-files=http://127.0.0.1:9/mock-files",
-                      "--component-updater=disable-background-downloads", "--intro", "--intro-watch=\(watch.path)",
-                      "--intro-watch-press=9"]
+                      "--component-updater=disable-background-downloads", "--intro", "--intro-watch=\(watch.path)"]
+    if !clickGetStarted { open.arguments?.append("--intro-watch-press=9") }
+    if let keychainService, let at = steps.first(where: { $0.kind == .keychain })?.at {
+      open.arguments?.append("--intro-watch-keychain=\(keychainService)@\(at)")
+    }
     try open.run()
     open.waitUntilExit()
     let started = await ctx.poll(timeout: 40, interval: 0.1) { FileManager.default.fileExists(atPath: watch.appendingPathComponent("started.json").path) }
@@ -571,13 +643,14 @@ enum IntroLaunch {
     var swipeChecked = false, swipedBack = false, swipeIgnored = false
     var swipeTime: Double?
     var lines: [String] = []
+    var clicks = 0, clicksToStart: Int?
     let deadline = Date().addingTimeInterval(60)
     while Date() < deadline {
       let clock = Date().timeIntervalSince1970 - startedAt
       // Prompts due now, and those whose time is up.
       while let next = pending.first, let at = next.at, clock >= at {
         pending.removeFirst()
-        if let prompt = await raise(next.kind, ctx) {
+        if let prompt = await raise(next.kind, ctx, before: next.kind == .keychain ? securityBefore : nil) {
           prompt.until = next.until
           raised.append(prompt)
         } else {
@@ -589,6 +662,33 @@ enum IntroLaunch {
           prompt.end()
           ctx.log(String(format: "%.2f", clock) + " s: the \(prompt.kind.rawValue) prompt is taken away")
         }
+      }
+      // Get started, by a real click: at 10 s (the welcome waits by then), and once more 3 s later if it didn't take.
+      if clickGetStarted {
+        let taken = FileManager.default.fileExists(atPath: watch.appendingPathComponent("resumed.json").path)
+        if taken, clicksToStart == nil {
+          clicksToStart = clicks
+          ctx.log(String(format: "%.2f s: Get started took after \(clicks) click(s)", clock))
+        }
+        if !taken, clicks < 2, clock >= 10 + 3 * Double(clicks), let frame = windows().first(where: { $0.number == card })?.bounds {
+          let point = CGPoint(x: frame.midX, y: frame.minY + SignInWelcomeButton.centerY)
+          clicks += 1
+          // Never on a macOS box: a click there would answer it.
+          if windows().contains(where: { $0.owner == Kind.keychain.owner && $0.bounds.insetBy(dx: -20, dy: -20).contains(point) }) {
+            ctx.log(String(format: "%.2f s: a SecurityAgent box is over Get started: no click", clock))
+          } else {
+            ctx.log(String(format: "%.2f s: click \(clicks) on Get started at (%.0f, %.0f); in front: ", clock, point.x, point.y)
+                    + (NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"))
+            CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+            await ctx.sleep(0.15)
+            for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+              CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+              await ctx.sleep(0.06)
+            }
+          }
+        }
+        // Neither click took: nothing more to wait for.
+        if !taken, clicks == 2, clock >= 18 { break }
       }
       if let swipeAt, swipeTime == nil, clock >= swipeAt {
         swipe(right: true)
@@ -647,6 +747,18 @@ enum IntroLaunch {
       await ctx.sleep(0.1)
     }
     ctx.attach(Data(lines.joined(separator: "\n").utf8), name: "windows.txt")
+    if keychainService != nil {
+      // Nobody answers the box, so the copy's read is still waiting; an answer here means macOS never asked.
+      let answer = json(watch.appendingPathComponent("keychain.json"))
+      ctx.log("the copy's Keychain read: \(answer.map { "answered, \($0)" } ?? "still waiting on the box")")
+      ctx.expect(answer == nil, "macOS asked for the copy's Keychain read (it waits on the box)", "\(answer ?? [:])")
+    }
+    if clickGetStarted {
+      ctx.metric("intro.clicksToGetStarted", Double(clicksToStart ?? -1), unit: "clicks")
+      ctx.expect(clicksToStart != nil, "a click on Get started starts the sign-in while a hidden Keychain box has the keyboard",
+                 "\(clicks) clicks, none took")
+      ctx.expect(clicksToStart == 1, "the first click takes", "\(clicksToStart.map { "\($0)" } ?? "none")")
+    }
 
     // It started without waiting and played to its end (a swipe that changed the Space cuts it short instead).
     let done = json(watch.appendingPathComponent("done.json"))
