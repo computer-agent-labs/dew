@@ -646,6 +646,7 @@ extern BOOL DewInternalBrowsersUseAlloy;
 + (instancetype)certificateErrorWithURL:(NSURL* _Nullable)url
                                    code:(NSInteger)code
                             description:(NSString*)description
+                                 strict:(BOOL)strict
                                callback:(CefRefPtr<CefCallback>)callback;
 + (instancetype)clientCertificateForHost:(NSString*)host
                                  isProxy:(BOOL)isProxy

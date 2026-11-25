@@ -46,6 +46,11 @@ final class WebKitRoutingTests: XCTestCase {
     try? await Task.sleep(for: .milliseconds(20))
   }
 
+  /// Runs what's already queued on the main queue, then returns: no waiting.
+  private func drainMainQueue() async {
+    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in DispatchQueue.main.async { done.resume() } }
+  }
+
   private func openTab(_ url: String) async -> BrowserTab {
     let tab = actions.createTab(in: ws, url: URL(string: url)!, switchToTab: true)!
     runtime.ensureBrowser(for: tab)
@@ -195,6 +200,150 @@ final class WebKitRoutingTests: XCTestCase {
     let opened5 = await open("https://example.com/p", .newWindow)
     XCTAssertNil(opened5)
     XCTAssertEqual(host.shown.last?.pageEngine, .chromium, "a Peek of an ordinary site: Chromium")
+  }
+
+  /// A Chromium page's link opened by its address (a ⌘-, middle-, ⇧- or ⌘⌥-click: `OnOpenURLFromTab`, no opener) to a
+  /// listed site is Dew's to open, in WebKit; one to an ordinary site stays the page's child (the engine makes it).
+  func testAChromiumPagesOpenerlessLinkToAListedSiteOpensInWebKit() async throws {
+    let tab = await openTab("https://example.com/")
+    let p = page(tab)
+    XCTAssertEqual(p.pageEngine, .chromium)
+    let host = PopupHost()
+    runtime.host = host
+    func open(_ address: String, _ disposition: OpenDisposition) async -> (Bool?, BrowserTab?) {
+      let before = Set(ws.tabs.map(\.id)), url = URL(string: address)!
+      XCTAssertEqual(p.delegate?.browser(p, willOpen: url, disposition: disposition, features: PopupFeatures(), userGesture: true), .allow)
+      let taken = p.delegate?.browser(p, opensLinkInNewPage: url, disposition: disposition)
+      await drainMainQueue()  // a Chromium page's link opens on the next main-queue turn
+      return (taken, ws.tabs.first { !before.contains($0.id) })
+    }
+
+    let (ordinary, none) = await open("https://example.org/a", .newBackgroundTab)
+    XCTAssertEqual(ordinary, false, "⌘-click to an ordinary site: the engine opens it as the page's child, as before")
+    XCTAssertNil(none, "Dew opened nothing itself")
+
+    let (listed, opened1) = await open("https://www.netflix.com/title/1", .newBackgroundTab)
+    XCTAssertEqual(listed, true, "⌘-click to a listed site: Dew's to open")
+    let behind = try XCTUnwrap(opened1, "a page")
+    XCTAssertEqual(runtime.browser(for: behind)?.pageEngine, .webkit, "in WebKit")
+    XCTAssertTrue(behind.parent === tab, "a subpage of the page")
+    XCTAssertTrue(ws.primaryTab === tab, "behind: the page stays in front")
+
+    let (_, opened2) = await open("https://www.netflix.com/title/2", .newWindow)
+    let side = try XCTUnwrap(opened2, "⇧-click: a page")
+    XCTAssertTrue(side.displayInSideView, "in the split screen")
+    XCTAssertEqual(runtime.browser(for: side)?.pageEngine, .webkit)
+
+    let (signIn, _) = await open("https://www.netflix.com/login", .newBackgroundTab)
+    XCTAssertEqual(signIn, false, "a listed site's sign-in page opens in Chromium (the lock): the page's child, as before")
+
+    runtime.linkClickModifiers = { [.command, .option] }
+    let (_, opened3) = await open("https://www.netflix.com/title/3", .newWindow)
+    XCTAssertNil(opened3, "⌘⌥-click: no page")
+    XCTAssertEqual(host.shown.last?.pageEngine, .webkit, "a Peek of a listed site: WebKit")
+
+    runtime.preferences.playProtectedVideoWithWebKit = false
+    runtime.linkClickModifiers = { [] }
+    let (off, _) = await open("https://www.netflix.com/title/4", .newBackgroundTab)
+    XCTAssertEqual(off, false, "routing off: the page's child, as before")
+  }
+
+  /// A certificate question with no way past (HSTS) makes the error card after Go back have none either, for that page
+  /// and that host only; the next question with a way past clears it.
+  func testACertificateErrorWithNoWayPastIsRememberedForItsPagesErrorCard() async {
+    let tab = await openTab("https://example.com/")
+    let other = await openTab("https://example.org/")
+    let p = page(tab)
+    let strict = URL(string: "https://bank.example.com/login")!
+    p.delegate?.browser(p, requestsCertificateDecision: Question(url: strict, canProceed: false))
+    XCTAssertTrue(runtime.certificateErrorHasNoWayPast(tab, url: strict))
+    XCTAssertFalse(runtime.certificateErrorHasNoWayPast(tab, url: URL(string: "https://self-signed.example.com/")!), "another host")
+    XCTAssertFalse(runtime.certificateErrorHasNoWayPast(other, url: strict), "another page")
+    p.delegate?.browser(p, requestsCertificateDecision: Question(url: URL(string: "https://self-signed.example.com/")!, canProceed: true))
+    XCTAssertFalse(runtime.certificateErrorHasNoWayPast(tab, url: strict), "a later question with a way past")
+  }
+
+  /// A first load's certificate question has no card (its error card is the warning); that card's Continue anyway lets
+  /// the host's certificate through on the page's next question, once, and never for a host that only allows secure
+  /// connections. A page with something to go back to still asks.
+  func testAFirstLoadsCertificateErrorHasNoCardAndItsErrorCardsContinueAnywayLetsItThroughOnce() async throws {
+    let tab = await openTab("https://example.com/")
+    let p = page(tab)
+    let host = PopupHost()
+    runtime.host = host
+    let site = URL(string: "https://self-signed.example.com/")!
+    func ask(_ url: URL, canProceed: Bool = true, returnsToPage: Bool = false) -> Question {
+      let q = Question(url: url, canProceed: canProceed, returnsToPage: returnsToPage)
+      p.delegate?.browser(p, requestsCertificateDecision: q)
+      return q
+    }
+
+    let first = ask(site)
+    XCTAssertEqual(first.answers, [false], "a first load: turned down at once, its error card shows")
+    XCTAssertTrue(host.certificates.isEmpty, "no card")
+
+    runtime.continuePastCertificate(tab, url: site)
+    XCTAssertEqual(ask(site).answers, [true], "Continue anyway: the next question for the host is a yes")
+    XCTAssertEqual(ask(site).answers, [false], "once")
+    runtime.continuePastCertificate(tab, url: site)
+    XCTAssertEqual(ask(URL(string: "https://other.example.com/")!).answers, [false], "another host: not let through")
+    XCTAssertTrue(host.certificates.isEmpty)
+
+    let strict = URL(string: "https://bank.example.com/")!
+    XCTAssertEqual(ask(strict, canProceed: false).answers, [false])
+    runtime.continuePastCertificate(tab, url: strict)
+    XCTAssertEqual(ask(strict, canProceed: false).answers, [false], "a host that only allows secure connections: no way past")
+
+    let withPage = ask(site, returnsToPage: true)
+    XCTAssertTrue(withPage.answers.isEmpty, "a page to go back to: the card asks")
+    XCTAssertTrue(host.certificates.first === withPage)
+
+    // A pop-up's (or a Peek's) first load has no error card to warn with: its card asks, and the page's pass stays.
+    runtime.continuePastCertificate(tab, url: site)
+    p.simulateWindowOpen(url: site, disposition: .newPopup, features: PopupFeatures(width: 400, height: 500, isPopup: true))
+    await drainMainQueue()  // the child arrives on the next main-actor turn
+    let popup = try XCTUnwrap(host.shown.last as? MockBrowserHandle, "the pop-up")
+    let popupQuestion = Question(url: site, canProceed: true)
+    popup.delegate?.browser(popup, requestsCertificateDecision: popupQuestion)
+    XCTAssertTrue(popupQuestion.answers.isEmpty, "a pop-up's first load: not turned down silently")
+    XCTAssertTrue(host.certificates.last === popupQuestion, "its card asks")
+    XCTAssertEqual(ask(site).answers, [true], "the page's pass wasn't used up by the pop-up")
+  }
+
+  /// The pass Continue anyway gives is for the one load it starts: a navigation to another host, or a retry that fails
+  /// another way (offline, no such host) with no certificate question, takes it away.
+  func testContinueAnywaysPassGoesWithANavigationElsewhereOrARetryThatFailsAnotherWay() async throws {
+    let site = URL(string: "https://self-signed.example.com/")!
+    let tab = await openTab("https://example.org/a")
+    let p = page(tab)
+    runtime.host = PopupHost()
+    runtime.continuePastCertificate(tab, url: site)
+    p.simulateNavigation(to: URL(string: "https://elsewhere.example.net/")!, isRedirect: false)
+    let afterNavigation = Question(url: site, canProceed: true)
+    p.delegate?.browser(p, requestsCertificateDecision: afterNavigation)
+    XCTAssertEqual(afterNavigation.answers, [false], "gone with a navigation to another host")
+
+    chromium.unreachableHosts = [site.host()!]
+    let failing = await openTab(site.absoluteString)
+    let f = page(failing)
+    XCTAssertNotNil(f.state.lastError, "its load failed")
+    runtime.continuePastCertificate(failing, url: site)  // retried: fails again (at once, here), before any certificate
+    let afterRetry = Question(url: site, canProceed: true)
+    f.delegate?.browser(f, requestsCertificateDecision: afterRetry)
+    XCTAssertEqual(afterRetry.answers, [false], "gone once the retry failed another way")
+  }
+
+  @MainActor private final class Question: CertificateErrorRequest {
+    let url: URL?
+    let canProceed: Bool
+    let returnsToPage: Bool
+    private(set) var answers: [Bool] = []
+    var errorCode: Int { -200 }
+    var errorDescription: String { "ERR_CERT_COMMON_NAME_INVALID" }
+    init(url: URL, canProceed: Bool, returnsToPage: Bool = false) {
+      self.url = url; self.canProceed = canProceed; self.returnsToPage = returnsToPage
+    }
+    func respond(proceed: Bool) { answers.append(proceed) }
   }
 
   // MARK: Saved choices and the menu
@@ -748,6 +897,8 @@ final class WebKitRoutingTests: XCTestCase {
     var closed: [any BrowserHandle] = []
     func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) { shown.append(popup) }
     func popupDidClose(_ popup: any BrowserHandle) { closed.append(popup) }
+    var certificates: [any CertificateErrorRequest] = []
+    func present(certificateError: any CertificateErrorRequest, for tab: BrowserTab?) { certificates.append(certificateError) }
   }
 
   /// Turned off, WebKit pop-ups close with their cards; one typed into stays; one typed into and kept as a page keeps

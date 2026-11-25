@@ -67,6 +67,13 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     }
   }
 
+  func requiresSecureConnections(host: String, profile: ProfileKind) async -> Bool {
+    let (kind, id) = Self.coreProfile(profile)
+    return await withCheckedContinuation { c in
+      core.hstsActive(forHost: host, profile: kind, profileID: id) { c.resume(returning: $0) }
+    }
+  }
+
   func clearCookies(profile: ProfileKind) async -> Bool {
     let (kind, id) = Self.coreProfile(profile)
     return await withCheckedContinuation { c in

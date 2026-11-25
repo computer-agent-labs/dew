@@ -20,8 +20,9 @@ struct ErrorPageView: View {
   @State private var cardSize = CGSize.zero
 
   private var content: ErrorPageContent? {
-    ErrorPageContent.make(code: error.code, url: error.failedURL ?? tab.url,
-                         canGoBack: app.runtime.canGoBack(tab), seed: seed)
+    let url = error.failedURL ?? tab.url
+    return ErrorPageContent.make(code: error.code, url: url, canGoBack: app.runtime.canGoBack(tab), seed: seed,
+                                 noWayPast: app.runtime.certificateErrorHasNoWayPast(tab, url: url))
   }
 
   /// A WebKit page's card offers Chromium (`WebKitRouting.offersChromium`): the page's own menu can't open over the card.
@@ -97,8 +98,10 @@ struct ErrorPageView: View {
   private func performAction() {
     guard let action = content?.action else { return }
     switch action {
-    case .reload, .forceReload:
+    case .reload:
       app.runtime.reload(tab)
+    case .forceReload:
+      app.runtime.continuePastCertificate(tab, url: error.failedURL ?? tab.url)
     case .editURL:
       app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id)))
     case .goBack:

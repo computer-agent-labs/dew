@@ -1279,6 +1279,88 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         expectStayed("⌘⌥-click")
       }
 
+      s.test("a Chromium page's links: ⌘-click and middle-click to a listed site open a page behind in WebKit (no opener), ⌘⇧-click one in front, ⇧-click one in the split screen; to another site one in Chromium; a page it opens with window.open keeps its opener and Chromium",
+             requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        // The alt origin isn't listed: the page is in Chromium.
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/popup/links.html", alt: true)
+        ctx.expectEqual(b.pageEngine, .chromium, "the page is in Chromium")
+        let page = tab.id.uuidString
+        let source = try ctx.unwrap(b.state.url, "the page's url")
+        let listed = f.url("/popup/child.html").absoluteString
+        _ = try await ctx.js(b, """
+          (() => { const add = (id, href) => { const a = document.createElement('a'); a.id = id; a.textContent = id; a.href = href;
+              a.style.cssText = 'display:block;font-size:24px;margin:12px'; document.body.prepend(a) };
+            add('listed', \(ctx.jsString(listed + "?via=listed")));
+            add('other', '/popup/child.html?via=other');
+            const button = document.createElement('button'); button.id = 'wopen-listed'; button.textContent = 'window.open to the listed site';
+            button.style.cssText = 'display:block;font-size:24px;margin:12px';
+            button.onclick = () => { window.open(\(ctx.jsString(listed + "?via=wopen-listed"))) };
+            document.body.prepend(button); return true })()
+          """)
+        let ws = try ctx.unwrap(tab.workspace?.id.uuidString, "the page's workspace")
+        @MainActor func tabs() -> [E2ETabSnapshot] { d.e2eWorkspaces().first { $0.id == ws }?.tabs ?? [] }
+        @MainActor func opened(_ before: [E2ETabSnapshot]) -> [E2ETabSnapshot] {
+          let ids = Set(before.map(\.id))
+          return tabs().filter { !ids.contains($0.id) }
+        }
+        @MainActor func click(_ step: String, _ selector: String, button: E2EInput.Button = .left, modifiers: NSEvent.ModifierFlags = []) async throws {
+          if d.e2eActiveTabID() != page { await d.e2eSelectTab(id: page) }
+          try await ctx.waitUntil("\(step): the page shows", timeout: 6) { ctx.isDisplayed(d, w, page) }
+          try await ctx.waitForJS(b, "document.visibilityState === 'visible'", timeout: 5)
+          await E2EInput.click(at: try await ctx.windowPoint(for: selector, handle: b), in: w, button: button, modifiers: modifiers)
+        }
+        @MainActor func newPage(_ step: String, after before: [E2ETabSnapshot], engine: PageEngine, via: String) async throws -> any BrowserHandle {
+          try await ctx.waitUntil("\(step): a page opened", timeout: 8) { opened(before).count == 1 }
+          let new = try ctx.unwrap(opened(before).first, "\(step): the new page")
+          try await ctx.waitUntil("\(step): it loads the link, in \(engine.rawValue)", timeout: 15) {
+            let n = d.e2eBrowser(tabID: new.id)
+            return n?.pageEngine == engine && n?.state.url?.query()?.contains("via=\(via)") == true && n?.state.isLoading == false
+          }
+          ctx.expectEqual(new.parentID, page, "\(step): a subpage of the page")
+          ctx.expectEqual(b.state.url, source, "\(step): the page itself stays where it was")
+          return try ctx.unwrap(d.e2eBrowser(tabID: new.id), "\(step): its browser")
+        }
+
+        for (step, button, modifiers) in [("⌘-click", E2EInput.Button.left, NSEvent.ModifierFlags.command), ("middle-click", .middle, [])] {
+          let before = tabs()
+          try await click(step, "#listed", button: button, modifiers: modifiers)
+          let n = try await newPage(step, after: before, engine: .webkit, via: "listed")
+          ctx.expectEqual(d.e2eActiveTabID(), page, "\(step): behind (the page stays in front)")
+          ctx.expectEqual(try await ctx.js(n, "!!window.opener").bool, false, "\(step): no opener")
+        }
+
+        // In front, and in the split screen (opened on the next turn, after Chromium's callback): WebKit too.
+        var before = tabs()
+        try await click("⌘⇧-click", "#listed", modifiers: [.command, .shift])
+        _ = try await newPage("⌘⇧-click", after: before, engine: .webkit, via: "listed")
+        let frontID = try ctx.unwrap(opened(before).first?.id, "⌘⇧-click: its page")
+        try await ctx.waitUntil("⌘⇧-click: in front", timeout: 5) { d.e2eActiveTabID() == frontID }
+
+        before = tabs()
+        try await click("⇧-click", "#listed", modifiers: .shift)
+        try await ctx.waitUntil("⇧-click: a page opened in the split screen", timeout: 8) { opened(before).first?.area == .side }
+        let side = try ctx.unwrap(opened(before).first, "⇧-click: the side page")
+        try await ctx.waitUntil("⇧-click: it loads the link, in WebKit", timeout: 15) {
+          let n = d.e2eBrowser(tabID: side.id)
+          return n?.pageEngine == .webkit && n?.state.url?.query()?.contains("via=listed") == true && n?.state.isLoading == false
+        }
+        ctx.expectEqual(b.state.url, source, "⇧-click: the page itself stays where it was")
+
+        before = tabs()
+        try await click("⌘-click to another site", "#other", modifiers: .command)
+        _ = try await newPage("⌘-click to another site", after: before, engine: .chromium, via: "other")
+
+        // A page the page opens itself keeps window.opener: its child, in the opener's engine, though the list matches.
+        before = tabs()
+        try await click("window.open", "#wopen-listed")
+        let child = try await newPage("window.open", after: before, engine: .chromium, via: "wopen-listed")
+        try await ctx.waitForJS(child, "window.__result && window.__result.hasOpener === true", timeout: 5)
+        await ctx.sleep(0.5)
+        ctx.expectEqual(child.pageEngine, .chromium, "window.open: stays in Chromium (a new page to the listed site would be WebKit)")
+      }
+
       // Delivery goes to the test (`testDeliver`): the hosts run without Notification Center, and macOS's own question
       // about Dew's notifications needs a person.
       s.test("site notifications on a WebKit page: Dew's card, kept with Chromium's, shown, a click back to the page, close, tag, service worker, muted",
@@ -1764,7 +1846,10 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
 
   /// Opens a context menu (`open`), takes its picture once it shows (the menu and the window, as the window server
   /// composites them, at the backing scale; our own windows only, so no Screen Recording grant), and closes it.
-  /// Escape closes a menu that never said it began tracking.
+  /// The menu read and closed is the one the engine shows (Chromium's `testShownContextMenu`, WebKit's
+  /// `DewWebView.shownMenu`): on macOS 15 AppKit's begin-tracking notification carries a stand-in for it (its items all
+  /// titled "NSMenuItem"), which reads and closes nothing. Everything runs from run-loop timers: a Chromium page's menu
+  /// tracks inside a main-queue block, so no main-actor task runs until it closes. Escape closes a menu found neither way.
   @MainActor static func captureContextMenu(_ ctx: E2EContext, _ w: NSWindow, _ name: String,
                                             open: () async -> Void) async -> (titles: [String], saved: Bool) {
     let shot = MenuShot(ctx: ctx, window: w, name: name)
@@ -1772,14 +1857,18 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
       guard let menu = note.object as? NSMenu, menu.supermenu == nil else { return }
       // Posted on the main thread, and used there only (from inside its tracking loop).
       nonisolated(unsafe) let tracked = menu
-      let timer = Timer(timeInterval: 0.6, repeats: false) { _ in MainActor.assumeIsolated { shot.take(tracked) } }
-      RunLoop.main.add(timer, forMode: .common)
+      MainActor.assumeIsolated { shot.found(tracked) }
     }
     defer { NotificationCenter.default.removeObserver(token) }
+    let watch = Timer(timeInterval: 0.1, repeats: true) { _ in
+      MainActor.assumeIsolated { if let menu = MenuShot.shownMenu { shot.found(menu) } }
+    }
+    RunLoop.main.add(watch, forMode: .common)
     let fallback = Timer(timeInterval: 4, repeats: false) { _ in MainActor.assumeIsolated { shot.take(nil) } }
     RunLoop.main.add(fallback, forMode: .common)
     await open()
     _ = await ctx.poll(timeout: 6, interval: 0.1) { shot.done }
+    watch.invalidate()
     fallback.invalidate()
     await ctx.sleep(0.3)
     return (shot.titles, shot.saved)
@@ -1789,11 +1878,25 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
   @MainActor final class MenuShot {
     let ctx: E2EContext, window: NSWindow, name: String
     var titles: [String] = [], saved = false, done = false
+    private var seen = false
     init(ctx: E2EContext, window: NSWindow, name: String) { self.ctx = ctx; self.window = window; self.name = name }
 
-    func take(_ menu: NSMenu?) {
+    /// The context menu a page shows now, as its engine shows it.
+    static var shownMenu: NSMenu? { DewEngineBootstrap.testShownContextMenu ?? DewWebView.shownMenu }
+
+    /// A menu is up: its picture in 0.6 s.
+    func found(_ menu: NSMenu) {
+      guard !seen, !done else { return }
+      seen = true
+      nonisolated(unsafe) let tracked = menu
+      let timer = Timer(timeInterval: 0.6, repeats: false) { _ in MainActor.assumeIsolated { self.take(tracked) } }
+      RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func take(_ candidate: NSMenu?) {
       guard !done else { return }
       done = true
+      let menu = MenuShot.shownMenu ?? candidate
       titles = menu?.items.filter { !$0.isSeparatorItem }.map(\.title) ?? []
       let pid = ProcessInfo.processInfo.processIdentifier
       let info = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
@@ -1807,6 +1910,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
       }
       if let menu {
         menu.cancelTracking()
+        if let candidate, candidate !== menu { candidate.cancelTracking() }
       } else if let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                            windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
                                            charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {

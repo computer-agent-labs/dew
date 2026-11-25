@@ -71,6 +71,10 @@ public final class RoutingEngine: BrowserEngine {
 
   public func setUserScripts(_ scripts: [UserScript]) { primary.setUserScripts(scripts) }
 
+  public func requiresSecureConnections(host: String, profile: ProfileKind) async -> Bool {
+    await primary.requiresSecureConnections(host: host, profile: profile)
+  }
+
   public func clearWebsiteData(profile: ProfileKind) async -> WebsiteDataClearResult {
     let generation = accountGeneration
     let primaryResult = await primary.clearWebsiteData(profile: profile)

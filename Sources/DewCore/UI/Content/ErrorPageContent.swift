@@ -9,7 +9,8 @@ public struct ErrorPageContent: Equatable, Sendable {
   /// The single button under the text (raw values are the button titles).
   public enum Action: String, Equatable, Sendable {
     case reload = "Try Again"
-    case forceReload = "Ignore and Continue"
+    /// A certificate error's way past (`TabRuntime.continuePastCertificate`): the site loads, its certificate let through.
+    case forceReload = "Continue anyway"
     case editURL = "Edit Link"
     case goBack = "Go Back"
   }
@@ -71,7 +72,10 @@ public struct ErrorPageContent: Equatable, Sendable {
   ///   - url: the failed URL (falls back to the tab URL at the call site); `<site>` is its second-level domain.
   ///   - canGoBack: picks "Go Back" over "Edit Link" for the not-found / gibberish / client-certificate pages.
   ///   - seed: stable per failed load; selects the random emoji and "myth" word.
-  public static func make(code: Int, url: URL?, canGoBack: Bool, seed: UInt64) -> ErrorPageContent? {
+  /// `noWayPast`: a certificate error on a host that only allows secure connections (HSTS,
+  /// `CertificateErrorRequest.canProceed` false, `TabRuntime.certificateErrorHasNoWayPast`): Go Back (or Edit Link)
+  /// instead of Continue anyway, and the line saying why.
+  public static func make(code: Int, url: URL?, canGoBack: Bool, seed: UInt64, noWayPast: Bool = false) -> ErrorPageContent? {
     guard code != NetError.aborted else { return nil }
     var random = SeededRandom(seed: seed)
     let confused = confusedIcons[random.index(confusedIcons.count)]
@@ -118,7 +122,7 @@ public struct ErrorPageContent: Equatable, Sendable {
                    text: "We can't connect safely to \(site) due to something called an \"SSL error\".", action: .reload)
     case NetError.certErrors:
       return .init(icon: "✋", title: "This connection is not private",
-                   text: certificateDescription(host: url?.host()), action: .forceReload)
+                   text: certificateDescription(host: url?.host(), noWayPast: noWayPast), action: noWayPast ? backOrEdit : .forceReload)
     case NetError.badSSLClientAuthCert, NetError.sslClientAuthCertNeeded:
       return .init(icon: "🌸", title: "Oopsy Daisy",
                    text: "Client certificates are not supported on Dew just yet. Coming soon!", action: backOrEdit)
@@ -136,11 +140,16 @@ public struct ErrorPageContent: Equatable, Sendable {
 
   /// The old page showed the system's `NSURLErrorServerCertificateUntrusted` description; Chromium only
   /// gives an `ERR_CERT_*` name, so the same sentence is rebuilt here.
-  public static func certificateDescription(host: String?) -> String {
-    guard let host, !host.isEmpty else {
-      return "The certificate for this server is invalid. You might be connecting to a server that is pretending to be this website which could put your confidential information at risk."
+  /// `noWayPast` (a host that only allows secure connections, HSTS): the short reason there's no way past it instead.
+  public static func certificateDescription(host: String?, noWayPast: Bool = false) -> String {
+    let named = host.flatMap { $0.isEmpty ? nil : $0 }
+    if noWayPast {
+      return "\(named ?? "This site") only allows secure connections, and its certificate isn't valid, so Dew can't open it."
     }
-    return "The certificate for this server is invalid. You might be connecting to a server that is pretending to be “\(host)” which could put your confidential information at risk."
+    if let named {
+      return "The certificate for this server is invalid. You might be connecting to a server that is pretending to be “\(named)” which could put your confidential information at risk."
+    }
+    return "The certificate for this server is invalid. You might be connecting to a server that is pretending to be this website which could put your confidential information at risk."
   }
 }
 

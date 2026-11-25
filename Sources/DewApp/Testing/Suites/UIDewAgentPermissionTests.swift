@@ -581,6 +581,67 @@ extension UISuites {
       ctx.expect(lines.contains("dew-site restored localhost"), "the page came back from the back-forward cache", lines)
     }
 
+    // A first load's certificate warning is Dew's error card, not a page: an agent pressing its Continue anyway lets the
+    // site's certificate through, so `dew ui click` in that window asks for the failing site first, as `dew dialog
+    // accept` on a certificate card does (`requireAgentAccessToCertificateWarnings`).
+    s.test("dew cli: a click in a window showing a first load's certificate warning asks for the failing site first; allowed once, Continue anyway opens it",
+           timeout: 150, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let permissions = try ctx.unwrap(delegate.agentPermissions, "agent permissions")
+      let store = permissions.store
+      let (_, scratch) = try await dewTool(ctx, delegate)
+      let shell = try DewShell(tool: DewInstaller.tool(inApp: Bundle.main.bundleURL), profile: delegate.options.resolvedUserDataDirectory.path,
+                               folder: scratch)
+      let key = UISuites.ownAppKey()
+      let asked = permissions.asks, attention = permissions.drawsAttention, limit = AgentPermissions.waitLimit
+      permissions.asks = true
+      permissions.drawsAttention = false
+      AgentPermissions.waitLimit = 4
+      ctx.onCleanup {
+        shell.end()
+        permissions.asks = asked
+        permissions.drawsAttention = attention
+        AgentPermissions.waitLimit = limit
+        for question in permissions.questions { permissions.dismissed(question) }
+        store.removeAll(agentKey: key)
+      }
+      let url = URL(string: "https://self-signed.badssl.com/")!
+      let site = try ctx.unwrap(AgentSite.site(of: url), "the site")
+      store.removeAll(agentKey: key)
+
+      let tree = try await ctx.workspace(d, "Agent certificate warning", tree: [("page", [])], urls: [url])
+      try await ctx.clickRow(d, w, tree["page"])
+      let tab = try ctx.unwrap(UUID(uuidString: tree["page"]).flatMap { app.library.tab(withID: $0) }, "the page")
+      try await ctx.waitUntil("the first load's warning", timeout: 30) { tab.liveState.loadState.error != nil }
+      guard let code = tab.liveState.loadState.error?.code, ErrorPageContent.NetError.certErrors.contains(code) else {
+        try ctx.envBlocked("self-signed.badssl.com unreachable: \(tab.liveState.loadState.error?.description ?? "?")")
+      }
+      // The card scales in (its spring): its button's frame once it has its size.
+      try await ctx.waitUntil("its Continue anyway", timeout: 5) { (E2EViewFrames.frame("content.errorPage.action", in: w)?.width ?? 0) > 40 }
+      await ctx.sleep(0.5)
+      let button = try ctx.unwrap(E2EViewFrames.frame("content.errorPage.action", in: w), "Continue anyway")
+      let point = "\(Int(button.midX)),\(Int(w.frame.height - button.midY))"
+      struct Ran: Sendable { var status: Int32; var stderr: String; var stdout: String }
+      let running = Task { @MainActor in
+        let result = await shell.run(["ui", "click", point])
+        return Ran(status: result.status, stderr: result.stderr, stdout: result.stdout)
+      }
+      try await ctx.waitUntil("Dew asks about the failing site", timeout: 10) {
+        permissions.hasOpenQuestion && E2EViewFrames.frame("promptModal.button.Don't allow", in: w) != nil
+      }
+      ctx.expectEqual(permissions.questions.first?.site, site, "about the failing site")
+      ctx.expect(tab.liveState.loadState.error != nil, "nothing pressed while it asks")
+      try await AgentDialogE2E.answer(ctx, "Allow once", in: w)
+      let ran = await running.value
+      ctx.expect(ran.status == 0, "allowed: the click went through", "exit \(ran.status): \(ran.stderr)")
+      try await ctx.waitUntil("Continue anyway opened the site", timeout: 30) {
+        let page = app.runtime.browser(for: tab)
+        return tab.liveState.loadState.error == nil && page?.state.isLoading == false && page?.state.documentURL?.host() == url.host()
+      }
+    }
+
     s.test("dew cli: an app that says another app's bundle id is asked about as itself, not given that app's answers",
            timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
       let (d, w) = try await ctx.shell()

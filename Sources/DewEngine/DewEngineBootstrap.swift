@@ -299,6 +299,12 @@ public enum DewEngineBootstrap {
     (handle as? CEFBrowserHandle)?.core.setContextMenuTestAutoSelect(title)
   }
 
+  /// The engine has pending patch 0024 (no way past a certificate error on a host that only allows secure connections).
+  @MainActor public static var strictCertificateErrors: Bool { DewEngineCore.strictCertificateErrorsSupported() }
+
+  /// Test hook: a Chromium page's context menu being shown now, if any.
+  @MainActor public static var testShownContextMenu: NSMenu? { DewBrowser.testShownContextMenu() }
+
   /// View/layer tree around a browser's host view and inside its ghost window (diagnostics).
   @MainActor public static func viewTreeDump(_ handle: any BrowserHandle) -> String {
     (handle as? CEFBrowserHandle)?.core.viewTreeDump() ?? ""

@@ -51,6 +51,7 @@ public extension BrowserEngineDelegate {
 
 // Cookie conversion layer (docs/cookies.md): engines without a native path fall back to `HTTPCookie`s.
 public extension BrowserEngine {
+  func requiresSecureConnections(host: String, profile: ProfileKind) async -> Bool { false }
   func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int {
     await setCookies(cookies.compactMap(\.httpCookie), profile: profile)
   }

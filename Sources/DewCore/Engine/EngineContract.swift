@@ -490,6 +490,14 @@ public enum NavigationPolicy: Sendable, Equatable {
   var url: URL? { get }
   var errorCode: Int { get }
   var errorDescription: String { get }
+  /// False for a host that only allows secure connections (HSTS, as Chrome does): no way past the error, and a
+  /// `respond(proceed: true)` is a Go back.
+  var canProceed: Bool { get }
+  /// Go back (`respond(proceed: false)`) leaves the failed load and goes back, with no error card (Chrome's "Back to
+  /// safety"): for a link or a typed address, to the page the person was on (a Chromium page's failing Back or reload
+  /// goes one further, as in Chrome). False on a first load, with no page to go back to: the error card shows, and the
+  /// card's button says Cancel.
+  var returnsToPage: Bool { get }
   func respond(proceed: Bool)
 }
 
@@ -820,10 +828,12 @@ public struct PageCapabilities: Sendable, Equatable {
   func browser(_ browser: any BrowserHandle, willOpen url: URL?, disposition: OpenDisposition, features: PopupFeatures, userGesture: Bool) -> OpenDecision
   /// A child browser created by the page (window.open / target=_blank). The app decides where it lives.
   func browser(_ browser: any BrowserHandle, didOpenChild child: any BrowserHandle, disposition: OpenDisposition, features: PopupFeatures)
-  /// A link clicked with a modifier (⌘, ⇧, ⌘⌥, the middle button) that the engine leaves to the app rather than opening
-  /// a child itself (WebKit asks it as a navigation of the page), after `willOpen` allowed it. It has no
-  /// `window.opener`, so the app opens it as a new page of its own would open, where `disposition` says, in the engine
-  /// routing picks for `url`. True: the app opened it (or dropped it); false: the click navigates the page itself.
+  /// A link clicked with a modifier (⌘, ⇧, ⌘⌥, the middle button) that the engine offers the app rather than opening
+  /// a child itself, after `willOpen` allowed it: WebKit asks it as a navigation of the page; Chromium opens it by its
+  /// address (`OnOpenURLFromTab`). It has no `window.opener`, so the app may open it as a new page of its own would
+  /// open, where `disposition` says, in the engine routing picks for `url`. True: the app opened it (or dropped it);
+  /// false: the engine goes on as before (WebKit: the click navigates the page itself; Chromium: it opens the link as
+  /// the page's child).
   func browser(_ browser: any BrowserHandle, opensLinkInNewPage url: URL, disposition: OpenDisposition) -> Bool
 
   /// Every main-frame and sub-frame navigation before it starts (locked tabs, external schemes, per-site prefs).
@@ -1199,6 +1209,10 @@ public enum WebsiteDataClearResult: Equatable, Sendable {
   /// Scripts injected into every browser created after the call (and into new documents of existing ones).
   func setUserScripts(_ scripts: [UserScript])
   func clearWebsiteData(profile: ProfileKind) async -> WebsiteDataClearResult
+  /// Whether `host` only allows secure connections in `profile` (HSTS: the engine's preload list and what sites asked
+  /// for there; a private profile, or one the engine hasn't loaded, gets the preload list only). False when the engine
+  /// can't say.
+  func requiresSecureConnections(host: String, profile: ProfileKind) async -> Bool
   /// Clears the profile's cookie jar, including cookies of sites with no open page, and flushes the change to disk.
   func clearCookies(profile: ProfileKind) async -> Bool
   /// Import cookies (SigmaOS / other browsers) into a profile.

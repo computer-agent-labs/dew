@@ -5636,6 +5636,11 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
   if (decision != DewOpenDecisionAllow || !url) {
     return YES;
   }
+  // Opened by its address, so it has no `window.opener`: the app may open it as a page of its own (in the engine its
+  // address routes to) rather than as this page's child.
+  if ([delegate browser:self opensURLInNewPage:url disposition:disposition]) {
+    return YES;
+  }
   DewEngineCore* engine = _engine;
   DewBrowser* child = [[DewBrowser alloc] initWithEngine:engine
                                            profileKind:_profileKind

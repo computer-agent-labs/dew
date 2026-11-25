@@ -295,6 +295,85 @@ public final class TabRuntime {
   /// page is, e.g. its mini-window).
   public func askingTab(for browser: any BrowserHandle) -> BrowserTab? { tab(for: browser) ?? popupSource(of: browser) }
 
+  /// The host of each page's last certificate question that had no way past (HSTS: `CertificateErrorRequest.canProceed`
+  /// false), so the error card that follows Go back has none either (`certificateErrorHasNoWayPast`).
+  private var noWayPastCertificateHosts: [UUID: String] = [:]
+
+  func noteCertificateQuestion(_ request: any CertificateErrorRequest, tab: BrowserTab?) {
+    guard let tab else { return }
+    if let host = request.url?.host(), !request.canProceed {
+      noWayPastCertificateHosts[tab.id] = host
+    } else {
+      noWayPastCertificateHosts[tab.id] = nil
+    }
+  }
+
+  /// A first load's certificate error has no card (2026-11-25): the error card at the failed address is the
+  /// warning. Its Continue anyway (`continuePastCertificate`) lets the host's certificate through on the page's next
+  /// question for it, by page, for the one load it starts: gone once that load ends without a question, or the page
+  /// goes to another host or starts another navigation.
+  private struct CertificatePass { let host: String; var navigated = false; var loading = false }
+  private var acceptsNextCertificate: [UUID: CertificatePass] = [:]
+
+  /// Answers the certificate question of `tab`'s own page (not a Peek's or a pop-up's: they have no error card) without a
+  /// card: yes when its error card's Continue anyway asked for it (only when `canProceed`), no on a first load
+  /// (`returnsToPage` false), so its error card shows as the warning. False: the card asks.
+  func answersCertificateQuestion(_ request: any CertificateErrorRequest, tab: BrowserTab?) -> Bool {
+    guard let tab else { return false }
+    let accepted = acceptsNextCertificate.removeValue(forKey: tab.id)?.host
+    if let host = request.url?.host(), accepted == host, request.canProceed {
+      request.respond(proceed: true)
+      return true
+    }
+    guard !request.returnsToPage else { return false }
+    request.respond(proceed: false)
+    return true
+  }
+
+  /// The error card's Continue anyway on a certificate error: the page's next question for that host is answered yes,
+  /// and the page loads again, so the site opens with its certificate let through, as the card's Continue anyway does.
+  /// None for a host that only allows secure connections.
+  public func continuePastCertificate(_ tab: BrowserTab, url: URL?) {
+    if let host = url?.host(), !certificateErrorHasNoWayPast(tab, url: url) { acceptsNextCertificate[tab.id] = CertificatePass(host: host) }
+    // The failed address again: a WebKit page's first load never committed, so it has nothing to reload.
+    if let browser = browsers[tab.id] { browser.retryFailedLoad() } else { reload(tab) }
+  }
+
+  /// The page's main-frame navigation: a Continue anyway's pass holds for the one navigation it starts to its host.
+  private func certificatePassNavigates(_ tab: BrowserTab, _ request: NavigationRequest) {
+    guard var pass = acceptsNextCertificate[tab.id] else { return }
+    if request.url.host() != pass.host || pass.navigated && !request.isRedirect {
+      acceptsNextCertificate[tab.id] = nil
+    } else {
+      pass.navigated = true
+      acceptsNextCertificate[tab.id] = pass
+    }
+  }
+
+  /// The page's loading changed: a pass whose load ended without a certificate question is gone (it failed another way:
+  /// offline, no such host, a timeout; or the site loaded). A load that ended on the certificate keeps it: WebKit asks
+  /// after its load ended (`requiresSecureConnections` first).
+  private func certificatePassLoading(_ tab: BrowserTab, _ state: BrowserState) {
+    guard var pass = acceptsNextCertificate[tab.id] else { return }
+    if state.isLoading {
+      pass.loading = true
+      acceptsNextCertificate[tab.id] = pass
+      return
+    }
+    guard pass.loading else { return }
+    if let error = state.lastError {
+      if !ErrorPageContent.NetError.certErrors.contains(error.code) { acceptsNextCertificate[tab.id] = nil }
+    } else if state.documentURL?.host() == pass.host {
+      acceptsNextCertificate[tab.id] = nil
+    }
+  }
+
+  /// `tab`'s certificate error card for `url` has no way past (its host only allows secure connections).
+  public func certificateErrorHasNoWayPast(_ tab: BrowserTab, url: URL?) -> Bool {
+    guard let host = url?.host() else { return false }
+    return noWayPastCertificateHosts[tab.id] == host
+  }
+
   /// The id `browser` was registered under. A handle's `id` isn't stable for its whole life (the CEF engine reports
   /// `-handleIdentifier` once the Chromium browser is gone, i.e. in close notifications), so unknown ids fall back to
   /// object identity.
@@ -442,6 +521,8 @@ public final class TabRuntime {
     retiringFocus.remove(tab.id)
     finishEngineSwitch(of: tab)
     crossEngineBack[tab.id] = nil
+    noWayPastCertificateHosts[tab.id] = nil
+    acceptsNextCertificate[tab.id] = nil
     // A tab that switched: its serial moves on (it only ever grows), so a late answer for a switch before the unload
     // matches neither the page made again nor a switch after it. A tab that never switched has none and gets none.
     if let serial = engineSwitchSerials[tab.id] { engineSwitchSerials[tab.id] = serial &+ 1 }
@@ -2116,6 +2197,7 @@ public final class TabRuntime {
     if changed.contains(.preferredSize), unparentedPopups.contains(registeredID(of: browser)) { popupContentSizeChanged(browser) }
     if changed.contains(.fullscreen), browser.state.isFullscreen, peeks.contains(registeredID(of: browser)) { peekWentFullScreen(browser) }
     guard let tab = tab(for: browser) else { return }
+    if changed.contains(.loading) { certificatePassLoading(tab, browser.state) }
     apply(browser.state, to: tab, changed: changed)
   }
 
@@ -2286,25 +2368,49 @@ public final class TabRuntime {
     return false
   }
 
-  /// A modifier-clicked link the engine left to Dew (WebKit; `BrowserHandleDelegate.opensLinkInNewPage`), after
-  /// `willOpen` allowed it: opened where `didOpenChild` would put that child (a Peek, the other pane, a page behind or
-  /// in front, the mini-window's "Open subpage?"), but as a page of its own: it has no `window.opener`, so it isn't a
-  /// child that keeps its opener's engine, and WebKit routing picks its engine from its address (a ⌘-click from Netflix
-  /// to an ordinary site opens in Chromium). Its referrer doesn't go with it. False: not from one of Dew's pages (the
-  /// engine opens it itself).
+  /// A modifier-clicked link the engine left to Dew (`BrowserHandleDelegate.opensLinkInNewPage`), after `willOpen`
+  /// allowed it: opened where `didOpenChild` would put that child (a Peek, the other pane, a page behind or in front, the
+  /// mini-window's "Open subpage?"), but as a page of its own: it has no `window.opener`, so it isn't a child that keeps
+  /// its opener's engine, and WebKit routing picks its engine from its address (a ⌘-click from Netflix to an ordinary
+  /// site opens in Chromium, one from an ordinary site to Netflix in WebKit). Its referrer doesn't go with it. A Chromium
+  /// page's link takes this way only to an address routed to WebKit; others stay its children, as before (their referrer
+  /// kept). False: not from one of Dew's pages, or a Chromium page's link to a Chromium address (the engine opens it
+  /// itself).
   fileprivate func openLinkInNewPage(_ browser: any BrowserHandle, url: URL, disposition: OpenDisposition) -> Bool {
     guard let source = tab(for: browser) ?? popupSource(of: browser) else { return false }
+    let pageDispositions: [OpenDisposition] = [.newWindow, .newBackgroundTab, .newForegroundTab]
+    let fromChromium = browser.pageEngine == .chromium
+    if fromChromium, !pageDispositions.contains(disposition) || webKitRouting.engine(forPageOpening: url, from: source) != .webkit {
+      return false
+    }
+    guard pageDispositions.contains(disposition) else { return false }
+    let peek = opensInPeek(disposition, from: browser, source: source)
     lastActivatedHandle = nil
     let clicked = clickedOpens.remove(registeredID(of: browser)) != nil
-    if opensInPeek(disposition, from: browser, source: source) {
+    if fromChromium {
+      // Chromium asks inside its OnOpenURLFromTab: the page opens on the next turn, as Chromium's own children reach
+      // `didOpenChild`, never in the middle of the engine's callback.
+      DispatchQueue.main.async { [weak self, weak source] in
+        guard let self, let source else { return }
+        self.openLink(url, disposition: disposition, from: source, peek: peek, clicked: clicked)
+      }
+    } else {
+      openLink(url, disposition: disposition, from: source, peek: peek, clicked: clicked)
+    }
+    return true
+  }
+
+  /// `openLinkInNewPage`'s page, opened.
+  private func openLink(_ url: URL, disposition: OpenDisposition, from source: BrowserTab, peek: Bool, clicked: Bool) {
+    if peek {
       showInPeek(url, over: source, pageEngine: webKitRouting.engine(forPageOpening: url, from: source))
       if clicked, disposition == .newWindow || disposition == .newBackgroundTab { actions.hints.signal(.peekOpened) }
-      return true
+      return
     }
     switch disposition {
     // Pointer action: link-shift-click
     case .newWindow:
-      guard let workspace = destination(forPagesOf: source) else { return true }
+      guard let workspace = destination(forPagesOf: source) else { return }
       if let tab = actions.createTab(in: workspace, url: url, switchToTab: workspace === library.currentWorkspace,
                                      displayInSideView: !source.displayInSideView) {
         actions.inheritAgentThread(tab, from: source)
@@ -2314,21 +2420,18 @@ public final class TabRuntime {
         if clicked { actions.hints.signal(.linkOpenedPage) }
       }
     // Pointer action: link-command-click
-    case .newBackgroundTab, .newForegroundTab:
+    default:
       if source.liveState.miniWindowID != nil, let host {
         // "Open subpage?" in the mini-window; yes opens it in the main window, switched to.
         if host.confirmSubpage(from: source, decide: { [weak self, weak source] open in
           guard let self, open, let source else { return }
           self.openChildTab(nil, from: source, url: url, foreground: true)
-        }) { return true }
+        }) { return }
       }
       if openChildTab(nil, from: source, url: url, foreground: disposition == .newForegroundTab), clicked {
         actions.hints.signal(.linkOpenedPage)
       }
-    default:
-      return false
     }
-    return true
   }
 
   /// Gives the new page `tab` Chrome's `child`, unless `tab` is private and `child` isn't off the record (a tab an
@@ -2713,6 +2816,7 @@ public final class TabRuntime {
       return .cancel
     }
     guard request.isMainFrame else { return scheme == "sigmaos" || BrowserTab.isInternal(request.url) ? .cancel : .allow }
+    if let tab = tab(for: browser) { certificatePassNavigates(tab, request) }
     // Dew sign-in links opened as a page are the app's (it asks before using one).
     if let navigationInterceptor, navigationInterceptor(request.url, tab(for: browser)?.id) { return .cancel }
     // Dew's own pages (`dew://`, or SigmaOS's `sigma://` for them) are drawn natively: never loaded. A link to a New
@@ -3225,6 +3329,10 @@ public final class TabRuntime {
       if let host = runtime?.host { host.present(httpAuth: request, for: runtime?.askingTab(for: browser)) } else { request.respond(username: nil, password: nil) }
     }
     func browser(_ browser: any BrowserHandle, requestsCertificateDecision request: any CertificateErrorRequest) {
+      let tab = runtime?.askingTab(for: browser)
+      runtime?.noteCertificateQuestion(request, tab: runtime?.tab(for: browser))
+      // A Peek's or a pop-up's question asks with its card: they have no error card to warn with.
+      if runtime?.answersCertificateQuestion(request, tab: runtime?.tab(for: browser)) == true { return }
       if let host = runtime?.host { host.present(certificateError: request, for: runtime?.askingTab(for: browser)) } else { request.respond(proceed: false) }
     }
     func browser(_ browser: any BrowserHandle, requestsClientCertificate request: any ClientCertificateRequest) { request.respond(selectedIndex: nil) }

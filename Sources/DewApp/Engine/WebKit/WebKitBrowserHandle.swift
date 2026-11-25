@@ -562,6 +562,16 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
 
   private var pendingIsPost = false
 
+  /// A certificate card's Go back on a page that was there: the failed load is let go, the page stays, no error card.
+  private func leftFailedLoad() {
+    var s = state
+    s.isLoading = webView.isLoading
+    s.navigationPendingSince = nil
+    s.pendingNavigationURL = nil
+    set(s, [.loading, .content])
+    delegate?.browserDidCancelMainFrameNavigation(self)
+  }
+
   private func failed(_ error: Error) {
     provisional = false
     let url = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? state.pendingNavigationURL ?? state.url
@@ -678,6 +688,9 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     s.isLoading = true
     s.navigationPendingSince = s.navigationPendingSince ?? Date()
     s.pendingNavigationURL = webView.url
+    // The last load's error card goes as the next load starts, as on a Chromium page (`clearError`): a load that never
+    // commits (a certificate error) would otherwise ask its question over the earlier load's card.
+    s.lastError = nil
     set(s, [.loading, .content])
   }
 
@@ -732,8 +745,10 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
     let url = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? state.pendingNavigationURL
-    // A certificate error asks first (as a Chromium page's); the error card shows if the person goes back.
-    if certificateError(error, url: url, show: { [weak self] in self?.failed(error) }) {
+    // A certificate error asks first (as a Chromium page's). Go back leaves the page that was there as it is (the failed
+    // load never committed); on a first load the error card shows.
+    if certificateError(error, url: url, show: { [weak self] in self?.failed(error) },
+                        stay: { [weak self] in self?.leftFailedLoad() }) {
       provisional = false
       var s = state
       s.isLoading = webView.isLoading
@@ -927,8 +942,17 @@ final class DewWebView: WKWebView {
     "OpenMediaInNewWindow", "DownloadMediaFile", "CopyMediaLink", "Copy", "Cut", "Paste", "LookUp", "SearchWeb",
   ]
 
+  /// The context menu a WebKit page shows now, if any (a test closes the menu it opened).
+  nonisolated(unsafe) static weak var shownMenu: NSMenu?
+
+  override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {
+    super.didCloseMenu(menu, with: event)
+    if Self.shownMenu === menu { Self.shownMenu = nil }
+  }
+
   override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
     super.willOpenMenu(menu, with: event)
+    Self.shownMenu = menu
     guard let page, let delegate = page.delegate else { return }
     // Dew's page items are for a right-click in the page itself (as on a Chromium page).
     let prefix = "WKMenuItemIdentifier"

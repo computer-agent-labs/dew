@@ -290,8 +290,11 @@ extension WebKitBrowserHandle {
 
   /// A main-frame load failed on its server's certificate: Dew's card asks whether to continue (`requestsCertificateDecision`,
   /// as a Chromium page's). Continued, the host's certificate is let through for this run and the page loads again;
-  /// otherwise the error card shows. False when the error isn't a certificate's (the caller shows it).
-  func certificateError(_ error: Error, url: URL?, show: @escaping @MainActor () -> Void) -> Bool {
+  /// otherwise the error card shows. A host that only allows secure connections (HSTS, as Chromium knows it for the
+  /// profile: `requiresSecureConnections`) gets the card without a way past, as on a Chromium page. False when the
+  /// error isn't a certificate's (the caller shows it).
+  func certificateError(_ error: Error, url: URL?, show: @escaping @MainActor () -> Void,
+                        stay: @escaping @MainActor () -> Void) -> Bool {
     let e = error as NSError
     guard e.domain == NSURLErrorDomain, Self.certificateErrorCodes.contains(e.code), let url, let host = url.host(),
           let delegate, let engine, !closed,
@@ -301,16 +304,22 @@ extension WebKitBrowserHandle {
           let mapped = Self.loadError(error, url: url, isPost: false) else { return false }
     let profile = profile
     let load = loadGeneration
+    // A page was there (the failed load never committed, so it still is): Go back returns to it, as Chrome's "Back to
+    // safety" does; on a first load the error card shows.
+    let returnsToPage = state.documentURL.map { $0.absoluteString != "about:blank" } ?? false
     Task { @MainActor [weak self] in
-      guard let self else { return }
+      let strict = await engine.siteDecisions.requiresSecureConnections(host: host, profile: profile)
+      guard let self, !self.closed, self.loadGeneration == load else { return }
       let proceed = await self.answer(ifClosed: false) { answered in
         delegate.browser(self, requestsCertificateDecision: WebKitCertificateErrorRequest(url: url, errorCode: mapped.code,
-                                                                                          errorDescription: mapped.description, answer: answered))
+                                                                                          errorDescription: mapped.description,
+                                                                                          canProceed: !strict, returnsToPage: returnsToPage,
+                                                                                          answer: answered))
         return nil
       }
       // The page went elsewhere while the card was up: the answer was about a load that's gone.
       guard !self.closed, self.loadGeneration == load else { return }
-      guard proceed else { show(); return }
+      guard proceed, !strict else { if returnsToPage { stay() } else { show() }; return }
       engine.siteDecisions.allowCertificate(leaf, host: host, profile: profile)
       self.load(url)
     }
@@ -430,14 +439,18 @@ final class WebKitCertificateErrorRequest: CertificateErrorRequest {
   let url: URL?
   let errorCode: Int
   let errorDescription: String
+  let canProceed: Bool
+  let returnsToPage: Bool
   private var answer: ((Bool) -> Void)?
-  init(url: URL?, errorCode: Int, errorDescription: String, answer: @escaping (Bool) -> Void) {
-    self.url = url; self.errorCode = errorCode; self.errorDescription = errorDescription; self.answer = answer
+  init(url: URL?, errorCode: Int, errorDescription: String, canProceed: Bool = true, returnsToPage: Bool,
+       answer: @escaping (Bool) -> Void) {
+    self.url = url; self.errorCode = errorCode; self.errorDescription = errorDescription; self.canProceed = canProceed
+    self.returnsToPage = returnsToPage; self.answer = answer
   }
   func respond(proceed: Bool) {
     let answer = self.answer
     self.answer = nil
-    answer?(proceed)
+    answer?(proceed && canProceed)
   }
 }
 

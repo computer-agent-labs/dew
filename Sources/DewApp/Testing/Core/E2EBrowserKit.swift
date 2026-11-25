@@ -59,7 +59,7 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
   private(set) var permissionRequests: [(origin: URL?, kinds: Set<PermissionKind>)] = []
   private(set) var mediaRequests: [(origin: URL?, kinds: Set<MediaCaptureKind>)] = []
   private(set) var authRequests: [(origin: URL?, realm: String)] = []
-  private(set) var certificateRequests: [(url: URL?, code: Int)] = []
+  private(set) var certificateRequests: [(url: URL?, code: Int, canProceed: Bool)] = []
   private(set) var externalProtocolRequests: [URL] = []
   private(set) var fileChooserRequests = 0
   private(set) var activationRequests: [ActivationReason] = []
@@ -154,7 +154,7 @@ final class E2EBrowserProbe: BrowserHandleDelegate {
     request.respond(username: httpAuthCredentials?.username, password: httpAuthCredentials?.password)
   }
   func browser(_ browser: any BrowserHandle, requestsCertificateDecision request: any CertificateErrorRequest) {
-    certificateRequests.append((request.url, request.errorCode))
+    certificateRequests.append((request.url, request.errorCode, request.canProceed))
     if holdsCertificateDecisions { heldCertificateDecisions.append(request); return }
     request.respond(proceed: certificateProceed)
   }

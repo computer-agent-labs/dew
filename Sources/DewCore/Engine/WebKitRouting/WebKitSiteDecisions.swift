@@ -44,6 +44,14 @@ public final class WebKitSiteDecisions {
     Key(kind: kind, origin: (Self.origin(of: origin) ?? origin).absoluteString)
   }
 
+  /// Whether `host` only allows secure connections, as Chromium knows it for `profile`: its preload list and what sites
+  /// asked for there (a private page's: the preload list only, never its workspace's sites). False when Chromium can't
+  /// say.
+  public func requiresSecureConnections(host: String, profile: ProfileKind) async -> Bool {
+    guard let shared else { return false }
+    return await shared.requiresSecureConnections(host: host, profile: profile)
+  }
+
   private func storesHere(_ profile: ProfileKind) -> Bool { profile.isIncognito || shared == nil }
 
   /// The workspace's profile a private profile is off the record of.

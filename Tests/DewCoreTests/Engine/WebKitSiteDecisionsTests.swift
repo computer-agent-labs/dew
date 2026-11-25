@@ -25,6 +25,30 @@ final class WebKitSiteDecisionsTests: XCTestCase {
     XCTAssertEqual(chromium.contentSetting(.camera, origin: site, profile: .shared), .default)
   }
 
+  /// A certificate error on a WebKit page asks Chromium whether the host only allows secure connections (HSTS), in the
+  /// page's own profile: a private page's never goes to its workspace's (whose sites' HSTS it mustn't see; Chromium
+  /// answers a private profile from its preload list). With no Chromium to ask: no.
+  func testOnlySecureConnectionsIsChromiumsAnswerForThePagesProfile() async {
+    chromium.secureOnlyHosts = [.shared: ["bank.example.com"], .isolated(id: "w"): ["work.example.com"]]
+    let rows: [(host: String, profile: ProfileKind, asked: ProfileKind, strict: Bool, label: String)] = [
+      ("bank.example.com", .shared, .shared, true, "the shared profile's HSTS host"),
+      ("tv.example.com", .shared, .shared, false, "another host"),
+      ("bank.example.com", .isolated(id: "w"), .isolated(id: "w"), false, "another profile's host"),
+      ("work.example.com", .isolated(id: "w"), .isolated(id: "w"), true, "a workspace profile's own"),
+      ("bank.example.com", privatePage, privatePage, false, "a private page: its own profile, not its workspace's"),
+      ("work.example.com", .incognito(id: "tab-2", parent: "w"), .incognito(id: "tab-2", parent: "w"), false,
+       "a private page of workspace w: not w's"),
+    ]
+    for row in rows {
+      let strict = await decisions.requiresSecureConnections(host: row.host, profile: row.profile)
+      XCTAssertEqual(strict, row.strict, row.label)
+      XCTAssertEqual(chromium.secureConnectionQuestions.last?.profile, row.asked, row.label)
+    }
+    let alone = WebKitSiteDecisions(shared: nil)
+    let unknown = await alone.requiresSecureConnections(host: "bank.example.com", profile: .shared)
+    XCTAssertFalse(unknown, "no Chromium: no")
+  }
+
   func testWhatEachAnswerKeeps() {
     // (allowed, remember, canAllowOnce) → kept for the site, and allowed for this visit only.
     let rows: [(allowed: Bool, remember: Bool, once: Bool, kept: ContentSettingValue, visit: Bool, label: String)] = [

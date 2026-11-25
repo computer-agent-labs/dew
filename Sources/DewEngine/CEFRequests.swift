@@ -114,11 +114,21 @@ final class CEFHTTPAuthRequest: HTTPAuthRequest {
 @MainActor
 final class CEFCertificateErrorRequest: CertificateErrorRequest {
   let core: DewPromptRequest
-  init(core: DewPromptRequest) { self.core = core }
+  let returnsToPage: Bool
+  /// Go back, on a page that was there: the handle leaves the error page the deny commits (`CEFBrowserHandle`).
+  private let wentBack: @MainActor () -> Void
+  init(core: DewPromptRequest, returnsToPage: Bool, wentBack: @escaping @MainActor () -> Void) {
+    self.core = core; self.returnsToPage = returnsToPage; self.wentBack = wentBack
+  }
   var url: URL? { core.url }
   var errorCode: Int { core.errorCode }
   var errorDescription: String { core.errorDescription }
-  func respond(proceed: Bool) { core.respondProceed(proceed) }
+  var canProceed: Bool { !core.strict }
+  func respond(proceed: Bool) {
+    let proceeds = proceed && canProceed
+    if !proceeds, returnsToPage { wentBack() }
+    core.respondProceed(proceeds)
+  }
 }
 
 @MainActor
