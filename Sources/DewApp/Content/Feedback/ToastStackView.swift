@@ -18,12 +18,20 @@ struct ToastStackView: View {
 
   private var toasts: [Toast] { app.toasts.visibleToasts }
 
+  private var areas: [ToastPlacement.Area] {
+    keepsClearOfComposers ? ToastPlacement.regions(Array(app.toastAvoids.values)) : []
+  }
+
+  /// Over the Agents hub's composer: its column's middle (nil elsewhere: the window's).
+  private var centreX: CGFloat? { ToastPlacement.centreX(in: size, areas: areas, width: ToastStack<Toast, EmptyView>.width) }
+
   /// How far up it sits so its cards cover no composer (0 elsewhere).
   private var lift: CGFloat {
     guard keepsClearOfComposers, !app.toastAvoids.isEmpty else { return 0 }
     let cards = stackHeight - ToastStack<Toast, EmptyView>.clipMargin - ToastStack<Toast, EmptyView>.bottomMargin
-    return ToastPlacement.lift(in: size, cardsHeight: cards, avoiding: ToastPlacement.areas(Array(app.toastAvoids.values)),
-                               width: ToastStack<Toast, EmptyView>.width, margin: ToastStack<Toast, EmptyView>.bottomMargin)
+    return ToastPlacement.lift(in: size, cardsHeight: cards, avoiding: areas.map(\.frame),
+                               width: ToastStack<Toast, EmptyView>.width, margin: ToastStack<Toast, EmptyView>.bottomMargin,
+                               centreX: centreX)
   }
 
   var body: some View {
@@ -36,7 +44,12 @@ struct ToastStackView: View {
           ToastCardView(toast: toast)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stackHeight = $0 }
+        // Its cards in the hub composer's glass (`ToastCardBackground`).
+        .environment(\.toastOverFrostedPicture, centreX != nil)
         .padding(.bottom, lift)
+        // Moved by padding, not an offset, so its hit area (`ToastHitArea`) moves with what's drawn.
+        .padding(.leading, max(0, 2 * ((centreX ?? size.width / 2) - size.width / 2)))
+        .padding(.trailing, max(0, 2 * (size.width / 2 - (centreX ?? size.width / 2))))
         .transition(.move(edge: .bottom))
       }
     }
@@ -178,14 +191,23 @@ private struct ToastCardView: View {
 /// side); `ToastStack` leaves room for the shadow and casts none of its own. Else the frame colour with a hairline, and
 /// `ToastStack`'s shadows after its clip (a shadow inside the clip was cut into a grey box). Rounded like the pages and
 /// the update card (2026-10-28).
+///
+/// Over the Agents hub's composer (`toastOverFrostedPicture`), on the glass frame and not incognito: the hub's cards'
+/// white glass a step off the frosted page, as the composer under it (`EmbossedCardBackground.frostedWhite`), with its
+/// own backdrop: it floats over the chat's words, which the composer's glass (lying on the page) doesn't.
 private struct ToastCardBackground: View {
   static let cornerRadius = Metrics.tabRowCornerRadius
   @Environment(Palette.self) private var palette
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.toastOverFrostedPicture) private var overFrostedPicture
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-    if palette.glassFrame {
+    let frostedWhite = EmbossedCardBackground.frostedWhite(dark: colorScheme == .dark, stepsUp: true)
+    if overFrostedPicture, !palette.incognito, palette.glassFrame {
+      FrameGlass(fill: .white, shape: shape, fillOpacity: frostedWhite)
+        .embossed(cornerRadius: Self.cornerRadius)
+    } else if palette.glassFrame {
       FrameGlass(fill: palette.background, shape: shape, fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
         .embossed(cornerRadius: Self.cornerRadius)
     } else {
@@ -258,19 +280,24 @@ extension View {
 extension EnvironmentValues {
   /// The area `toastKeepsClear` marks belong to (`toastKeepsClearArea`); nil: each on its own.
   @Entry var toastKeepsClearGroup: String? = nil
+  /// The toast stack sits over the Agents hub's composer: its cards take the hub's glass (`ToastCardBackground`).
+  @Entry var toastOverFrostedPicture = false
 }
 
+/// A mark over the frosted picture (the Agents hub's composer and its chips) centres the stack on it too.
 private struct ToastKeepsClear: ViewModifier {
   @Environment(AppState.self) private var app
   @Environment(\.toastKeepsClearGroup) private var group
+  @Environment(\.overFrostedPicture) private var overFrostedPicture
   @State private var id = UUID()
 
   func body(content: Content) -> some View {
     content
       .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-        let avoid = ToastPlacement.Avoid(frame: frame, group: group)
+        let avoid = ToastPlacement.Avoid(frame: frame, group: group, centres: overFrostedPicture)
         if app.toastAvoids[id] != avoid { app.toastAvoids[id] = avoid }
       }
+      .onChange(of: overFrostedPicture) { _, now in app.toastAvoids[id]?.centres = now }
       .onDisappear { app.toastAvoids[id] = nil }
   }
 }

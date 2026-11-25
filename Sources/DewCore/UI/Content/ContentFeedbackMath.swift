@@ -69,51 +69,78 @@ public enum RelativeTimeCopy {
 }
 
 /// Where the toast stack sits: at the window's bottom centre, moved up just enough that its cards keep clear of a chat's
-/// composer (a toast never covers a composer; a page closed with Undo, then New
-/// chat, left "Marked as done" over its agent menu). Elsewhere it stays where it was.
+/// composer: a toast never covers a composer (else a page closed with Undo, then New chat, leaves "Marked as done" over
+/// its agent menu). Elsewhere it stays where it was. Over the Agents hub's composer it centres on the composer's
+/// column, not the window.
 public enum ToastPlacement {
   /// Something at a chat's bottom a toast keeps clear of: its frame, and the area it's part of (a chat's composer and the
   /// suggestion chips above it, while they show: one area, so a toast never sits between them).
   public struct Avoid: Equatable, Sendable {
     public var frame: CGRect
     public var group: String?
-    public init(frame: CGRect, group: String? = nil) {
+    /// The stack centres on it (the Agents hub's composer, over its frosted picture).
+    public var centres: Bool
+    public init(frame: CGRect, group: String? = nil, centres: Bool = false) {
       self.frame = frame
       self.group = group
+      self.centres = centres
     }
+  }
+
+  /// An area a toast keeps clear of, and whether the stack centres on it (any of its marks does).
+  public struct Area: Equatable, Sendable {
+    public var frame: CGRect
+    public var centres: Bool
   }
 
   /// The areas a toast keeps clear of: each group's frames as one (their union), the others each on its own; empty
   /// frames (a view not laid out, chips with nothing to show) left out.
-  public static func areas(_ avoids: [Avoid]) -> [CGRect] {
-    var alone: [CGRect] = []
-    var grouped: [String: CGRect] = [:]
+  public static func regions(_ avoids: [Avoid]) -> [Area] {
+    var alone: [Area] = []
+    var grouped: [String: Area] = [:]
     for avoid in avoids where avoid.frame.width > 0 && avoid.frame.height > 0 {
       if let group = avoid.group {
-        grouped[group] = grouped[group].map { $0.union(avoid.frame) } ?? avoid.frame
+        grouped[group] = grouped[group].map { Area(frame: $0.frame.union(avoid.frame), centres: $0.centres || avoid.centres) }
+          ?? Area(frame: avoid.frame, centres: avoid.centres)
       } else {
-        alone.append(avoid.frame)
+        alone.append(Area(frame: avoid.frame, centres: avoid.centres))
       }
     }
     return alone + grouped.keys.sorted().compactMap { grouped[$0] }
   }
 
-  /// The stack's cards: `width` wide, centred, their bottom `margin` above the window's bottom, moved up by `lift`.
+  public static func areas(_ avoids: [Avoid]) -> [CGRect] { regions(avoids).map(\.frame) }
+
+  /// The stack's centre when an area it centres on shows (the hub's composer): that area's middle, the one under the
+  /// window's centre else the widest, kept so `width` stays `margin` inside the window. Nil: the window's centre.
+  public static func centreX(in size: CGSize, areas: [Area], width: CGFloat = 350,
+                             margin: CGFloat = ToastStackLayout.margin) -> CGFloat? {
+    let centring = areas.filter(\.centres).map(\.frame)
+    let middle = size.width / 2
+    guard let area = centring.first(where: { $0.minX <= middle && middle <= $0.maxX }) ?? centring.max(by: { $0.width < $1.width })
+    else { return nil }
+    let half = width / 2 + margin
+    guard size.width >= 2 * half else { return middle }
+    return min(max(area.midX, half), size.width - half)
+  }
+
+  /// The stack's cards: `width` wide, centred on `centreX` (else the window), their bottom `margin` above the window's
+  /// bottom, moved up by `lift`.
   public static func cardsFrame(in size: CGSize, cardsHeight: CGFloat, lift: CGFloat = 0, width: CGFloat = 350,
-                                margin: CGFloat = ToastStackLayout.margin + 5) -> CGRect {
-    CGRect(x: (size.width - width) / 2, y: size.height - margin - lift - cardsHeight, width: width, height: cardsHeight)
+                                margin: CGFloat = ToastStackLayout.margin + 5, centreX: CGFloat? = nil) -> CGRect {
+    CGRect(x: (centreX ?? size.width / 2) - width / 2, y: size.height - margin - lift - cardsHeight, width: width, height: cardsHeight)
   }
 
   /// How far the stack moves up so its cards cover none of `avoiding` (composers' frames, top-left origin, the window's
   /// coordinates): their bottom `margin` above the top of the highest one they'd cover (the gap they keep from the
   /// window's bottom). 0 when they cover none.
   public static func lift(in size: CGSize, cardsHeight: CGFloat, avoiding: [CGRect], width: CGFloat = 350,
-                          margin: CGFloat = ToastStackLayout.margin + 5) -> CGFloat {
+                          margin: CGFloat = ToastStackLayout.margin + 5, centreX: CGFloat? = nil) -> CGFloat {
     guard cardsHeight > 0 else { return 0 }
     var lift: CGFloat = 0
     // Moved up past one, it can meet another above it: one round each at most.
     for _ in 0...avoiding.count {
-      let cards = cardsFrame(in: size, cardsHeight: cardsHeight, lift: lift, width: width, margin: margin)
+      let cards = cardsFrame(in: size, cardsHeight: cardsHeight, lift: lift, width: width, margin: margin, centreX: centreX)
       let covered = avoiding.filter { $0.width > 0 && $0.height > 0 && $0.intersects(cards) }
       guard let top = covered.map(\.minY).min() else { return lift }
       lift = max(lift, size.height - top)
