@@ -1292,20 +1292,64 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.capture(w, "extensions-popover")
         }
 
-        try await ctx.step("Send to side docks the same page in the right panel; its button sends it back to its icon") {
+        /// The popup's page on screen in the frame tagged `id`: in this window, not hidden, with a size, its centre inside
+        /// that frame. A page left in the right panel's departing view shows the popover as an empty gray card.
+        @MainActor func pageShown(_ handle: any BrowserHandle, in id: String) -> Bool {
+          let view = handle.view
+          guard view.window === w, !view.isHiddenOrHasHiddenAncestor, view.bounds.width > 1, view.bounds.height > 1,
+                let frame = E2EViewFrames.frame(id, in: w) else { return false }
+          let rect = view.convert(view.bounds, to: nil)
+          return frame.contains(NSPoint(x: rect.midX, y: rect.midY))
+        }
+        @MainActor func pageWhere(_ handle: any BrowserHandle) -> String {
+          let view = handle.view
+          return "window \(view.window === w), hidden \(view.isHiddenOrHasHiddenAncestor), in window \(view.convert(view.bounds, to: nil)), "
+            + "popover \(String(describing: E2EViewFrames.frame("extension.popover", in: w))), "
+            + "side \(String(describing: E2EViewFrames.frame("extension.side.page", in: w)))"
+        }
+        /// Waits (bounded) for the page in the frame tagged `id`, saying where it is if it never gets there.
+        @MainActor func waitForPage(_ handle: any BrowserHandle, in id: String, _ description: String) async throws {
+          do {
+            try await ctx.waitUntil(description, timeout: 3) { pageShown(handle, in: id) }
+          } catch {
+            ctx.log("the popup's page: \(pageWhere(handle))")
+            throw error
+          }
+        }
+
+        try await ctx.step("Send to side docks the same page in the right panel; its button sends it back to its icon, its page showing") {
           let handle = try ctx.unwrap(extensions.popup?.handle, "popup browser")
           _ = try await ctx.js(handle, "(document.getElementById('q').value = 'kept', true)")
-          try await clickInPopover("extension.popover.sendToSide") { extensions.movePopup(to: .side) }
-          try await ctx.waitUntil("popup docked in the right panel", timeout: 5) { extensions.sidePopupExtensionID == probe.id && app.rightPanel.showing }
-          ctx.expect(extensions.popup?.handle === handle, "the same page moved (not reopened)")
-          let docked = try await ctx.js(handle, "document.getElementById('q').value")
-          ctx.expectEqual(docked.string, "kept", "what was typed stays")
-          await ctx.sleep(0.4)
-          ctx.capture(w, "extensions-popup-docked")
-          try await ctx.waitUntil("the side view's button laid out", timeout: 5) { E2EViewFrames.frame("extension.side.backToIcon", in: w) != nil }
-          try await click("extension.side.backToIcon") { extensions.movePopup(to: .anchored) }
-          try await ctx.waitUntil("back under its icon, the panel closed", timeout: 5) { popoverHangsFromIcon() && !app.rightPanel.showing }
-          ctx.expect(extensions.popup?.handle === handle, "still the same page")
+          // Docked and back again a few times: the page goes with the popup each time and stays there once the right
+          // panel's slide is over (never an empty gray card).
+          for round in 1...3 {
+            try await ctx.waitUntil("Send to side laid out (round \(round))", timeout: 5) {
+              E2EViewFrames.frame("extension.popover.sendToSide", in: w) != nil
+            }
+            try await clickInPopover("extension.popover.sendToSide") { extensions.movePopup(to: .side) }
+            try await ctx.waitUntil("popup docked in the right panel (round \(round))", timeout: 5) {
+              extensions.sidePopupExtensionID == probe.id && app.rightPanel.showing
+            }
+            ctx.expect(extensions.popup?.handle === handle, "the same page moved, not reopened (round \(round))")
+            await ctx.sleep(0.6)
+            try await waitForPage(handle, in: "extension.side.page", "its page shows in the right panel (round \(round))")
+            if round == 1 {
+              let docked = try await ctx.js(handle, "document.getElementById('q').value")
+              ctx.expectEqual(docked.string, "kept", "what was typed stays")
+              ctx.capture(w, "extensions-popup-docked")
+            }
+            try await ctx.waitUntil("the side view's button laid out (round \(round))", timeout: 5) {
+              E2EViewFrames.frame("extension.side.backToIcon", in: w) != nil
+            }
+            try await click("extension.side.backToIcon") { extensions.movePopup(to: .anchored) }
+            try await ctx.waitUntil("back under its icon, the panel closed (round \(round))", timeout: 5) {
+              popoverHangsFromIcon() && !app.rightPanel.showing
+            }
+            ctx.expect(extensions.popup?.handle === handle, "still the same page (round \(round))")
+            await ctx.sleep(0.6)
+            ctx.capture(w, "extensions-popover-back-to-icon-\(round)")
+            try await waitForPage(handle, in: "extension.popover", "its page shows in the popover again (round \(round))")
+          }
           let back = try await ctx.js(handle, "document.getElementById('q').value")
           ctx.expectEqual(back.string, "kept", "what was typed still stays")
           try await clickPinnedIcon()

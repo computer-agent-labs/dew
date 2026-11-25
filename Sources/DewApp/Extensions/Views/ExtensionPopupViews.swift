@@ -19,6 +19,11 @@ extension ExtensionsSystem {
 }
 
 /// Embeds a `BrowserHandle`'s view (the engine keeps Chromium in sync with the frame).
+///
+/// One page, one host at a time: the newest host given a page owns it (`ExtensionBrowserContainer.owner(of:)`), and a
+/// host still on screen for a moment after the page moved on (the right panel's content leaving as a docked popup goes
+/// back to its icon) never takes it back. Before, the leaving side view took the page back and dropped it when it was
+/// taken down, leaving the popup an empty gray card.
 struct ExtensionBrowserHost: NSViewRepresentable {
   let handle: any BrowserHandle
   var cornerRadius: CGFloat = 8
@@ -33,30 +38,24 @@ struct ExtensionBrowserHost: NSViewRepresentable {
     container.layer?.masksToBounds = true
     container.cornerRadius = cornerRadius
     container.roundsTopCorners = roundsTopCorners
-    attach(to: container)
+    container.take(handle, focus: focusesContent)
     return container
   }
 
   func updateNSView(_ container: ExtensionBrowserContainer, context: Context) {
     container.cornerRadius = cornerRadius
     container.roundsTopCorners = roundsTopCorners
-    if handle.view.superview !== container { attach(to: container) }
-  }
-
-  private func attach(to container: NSView) {
     let view = handle.view
-    // Another page the container showed (a side panel's page changing with the page in front) goes.
-    container.subviews.filter { $0 !== view }.forEach { $0.removeFromSuperview() }
-    view.removeFromSuperview()
-    view.frame = container.bounds
-    view.autoresizingMask = [.width, .height]
-    container.addSubview(view)
-    handle.setVisible(true)
-    if focusesContent { handle.focusContent() }
+    guard view.superview !== container else { return }
+    // A new page for this host (a side panel's page changing with the page in front), or its own page that no newer
+    // host has: take it.
+    if container.shown !== view || ExtensionBrowserContainer.owner(of: view).map({ $0 === container }) ?? true {
+      container.take(handle, focus: focusesContent)
+    }
   }
 
   static func dismantleNSView(_ container: ExtensionBrowserContainer, coordinator: ()) {
-    container.subviews.forEach { $0.removeFromSuperview() }
+    container.tearDown()
   }
 }
 
@@ -64,6 +63,42 @@ struct ExtensionBrowserHost: NSViewRepresentable {
 final class ExtensionBrowserContainer: NSView {
   var cornerRadius: CGFloat = 8 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
   var roundsTopCorners = true { didSet { if roundsTopCorners != oldValue { needsLayout = true } } }
+  /// The page this container was last given.
+  private(set) weak var shown: NSView?
+
+  /// The container each page last went into.
+  @MainActor private static let owners = NSMapTable<NSView, ExtensionBrowserContainer>.weakToWeakObjects()
+  @MainActor static func owner(of view: NSView) -> ExtensionBrowserContainer? { owners.object(forKey: view) }
+
+  /// Show `handle`'s page here (filling it) and own it.
+  func take(_ handle: any BrowserHandle, focus: Bool) {
+    let view = handle.view
+    // Another page the container showed (a side panel's page changing with the page in front) goes, and is no longer
+    // this container's.
+    subviews.filter { $0 !== view }.forEach {
+      release($0)
+      $0.removeFromSuperview()
+    }
+    view.removeFromSuperview()
+    view.frame = bounds
+    view.autoresizingMask = [.width, .height]
+    addSubview(view)
+    shown = view
+    Self.owners.setObject(self, forKey: view)
+    handle.setVisible(true)
+    if focus { handle.focusContent() }
+  }
+
+  /// Taken down: its views go, and it no longer owns the page it showed.
+  func tearDown() {
+    subviews.forEach { $0.removeFromSuperview() }
+    if let shown { release(shown) }
+    shown = nil
+  }
+
+  private func release(_ page: NSView) {
+    if Self.owner(of: page) === self { Self.owners.removeObject(forKey: page) }
+  }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
@@ -401,6 +436,7 @@ struct ExtensionSidePopupView: View {
           ExtensionBrowserHost(handle: handle)
             .frame(width: min(proxy.size.width, session.contentSize.width), height: min(proxy.size.height, session.contentSize.height))
             .smoothCornerRadius(8)
+            .e2eFrame("extension.side.page")
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
       }

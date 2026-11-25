@@ -783,6 +783,7 @@ final class TwinExtensionSidePopup: NSView {
     toIcon.setTip(app, "Back to its icon")
     toIcon.action = { [weak system] in system?.movePopup(to: .anchored) }
     E2EViewFramesTwin.tag(toIcon, "extension.side.backToIcon")
+    E2EViewFramesTwin.tag(box, "extension.side.page")
     box.cornerRadius = 8
     for view in [back, name, icon, toIcon, box] as [NSView] { addSubview(view) }
     observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in self?.sync() })
