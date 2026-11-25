@@ -32,6 +32,9 @@ public struct EngineOptions: Sendable {
   public var systemNotifications = false
   /// Defer starting the external CEF message pump until `BrowserEngine.startMessagePump()` is called after window show.
   public var deferMessagePumpStart = false
+  /// The Keychain item Chromium keeps its data key's password in (`SafeStorage.names`: "Dew Safe Storage" in someone's
+  /// own Dew). Nil: Chromium's own name ("Chromium Safe Storage"), which no Dew build uses.
+  public var keychainNames: SafeStorage.Names?
   public init(userDataDirectory: URL, accountProfile: String? = nil, useMockKeychain: Bool = false, inProcessGPU: Bool = false, remoteDebuggingPort: Int? = nil,
               unpackedExtensions: [URL] = [], extraSwitches: [String: String?] = [:], sandboxed: Bool = true) {
     self.userDataDirectory = userDataDirectory
@@ -80,6 +83,8 @@ public enum DewEngineBootstrap {
     settings.sandboxed = options.sandboxed
     settings.liveMainFrameRate = options.liveMainFrameRate
     settings.mainFrameFullRate = options.mainFrameFullRate
+    settings.keychainServiceName = options.keychainNames?.service
+    settings.keychainAccountName = options.keychainNames?.account
     if options.systemNotifications { settings.notificationCenterDelegate = notificationCenterDelegate }
     settings.deferMessagePumpStart = options.deferMessagePumpStart
     var exitCode: Int32 = 0

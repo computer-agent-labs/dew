@@ -166,9 +166,6 @@ public final class DewAccount {
   nonisolated public static let dataUnavailableMessage = "Dew couldn't save your sign-in on this Mac. Check there's free disk space, then try again."
   /// Dew's session tokens. Anything else in the store isn't a Dew session (one an earlier build kept): signed out.
   public static let tokenPrefix = "dew_"
-  /// Signed out because macOS wouldn't let Dew bring an earlier session over (its dialog was refused): the next launch
-  /// asks again.
-  public static let oldSessionWaitingReason = "Signed out: macOS wasn't allowed to bring your sign-in over. Dew asks again next time it opens."
 
   public init(api: DewAPIClient, tokenStore: any DewTokenStore, defaults: UserDefaults, preloadedToken: String?? = nil) {
     self.api = api
@@ -184,8 +181,6 @@ public final class DewAccount {
     if token != nil {
       profile = defaults.data(forKey: Self.profileDefaultsKey).flatMap { try? JSONDecoder().decode(Profile.self, from: $0) }
       isSignedIn = true
-    } else if tokenStore.oldSessionWaiting {
-      signedOutReason = Self.oldSessionWaitingReason
     }
   }
 

@@ -143,6 +143,9 @@ enum EngineWiring {
       extraSwitches: switches,
       sandboxed: passthrough["no-sandbox-helpers"] == nil)
     engineOptions.liveMainFrameRate = true
+    // Dew's own Keychain item for the data key ("Dew Safe Storage"; dev copies and test runs another), never Chromium's
+    // default "Chromium Safe Storage".
+    engineOptions.keychainNames = SafeStorage.names(bundleIdentifier: Bundle.main.bundleIdentifier)
     engineOptions.mainFrameFullRate = refreshRate.pagesAtFullRate
     // Sites' notifications through macOS (as above): on an engine with patch 0038 Chromium posts them through
     // UNUserNotificationCenter and shares the centre's delegate with Dew's own (`AgentNotifications`).
