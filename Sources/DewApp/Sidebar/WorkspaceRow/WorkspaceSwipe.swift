@@ -26,7 +26,7 @@ struct WorkspaceSwipeCarousel<Content: View>: NSViewRepresentable {
       && (app.workspaceRow.state.phase == .hidden || app.workspaceRow.state.phase == .open) }
     view.neighbours = {
       guard app.workspaceRow.isOn, let current = app.currentWorkspace else { return [:] }
-      let list = app.library.steppableWorkspacesInThisWindow
+      let list = app.library.visibleWorkspacesInThisWindow
       guard let index = list.firstIndex(of: current) else { return [:] }
       var wanted: [Int: Workspace] = [:]
       // 0: the current workspace's own preview, parked out of sight behind the real column. After a switch it is the

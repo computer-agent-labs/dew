@@ -2115,7 +2115,7 @@ final class HintSystem {
   /// round the list they step through (`BrowserActions.goToNextWorkspace` wraps). Nil when it isn't in that list.
   private func hopBackCommand(from app: AppState?) -> CommandID? {
     guard let services, let playground = services.actions.playground, let here = app?.currentWorkspace else { return nil }
-    let list = services.library.steppableWorkspacesInThisWindow
+    let list = services.library.visibleWorkspacesInThisWindow
     guard let from = list.firstIndex(of: here), let to = list.firstIndex(of: playground), from != to else { return nil }
     let down = (to - from + list.count) % list.count
     let up = (from - to + list.count) % list.count

@@ -1583,13 +1583,14 @@ public final class BrowserActions {
     if workspace.secondaryTab == nil, !inOtherWindow, !asksDew { fx.setSplitScreen(open: false) }
   }
 
-  /// Next / previous and last accessed stay in this window: workspaces other windows show are skipped. Next / previous
-  /// also pass over an empty Quick (`steppableWorkspacesInThisWindow`).
-  public func goToNextWorkspace() { stepWorkspace(through: library.steppableWorkspacesInThisWindow) }
+  /// Next / previous and last accessed stay in this window: workspaces other windows show are skipped. ⌘↑ / ⌘↓ and the
+  /// sidebar's swipes step through the same list, every workspace with a tile, Dew's own too: Junk drawer empty or not,
+  /// Agents idle or working, so the swipes and ⌘↑ / ⌘↓ always agree.
+  public func goToNextWorkspace() { stepWorkspace(through: library.visibleWorkspacesInThisWindow) }
 
   public func goToPreviousWorkspace() {
     guard let source = library.currentWorkspace else { return }
-    let visible = library.steppableWorkspacesInThisWindow
+    let visible = library.visibleWorkspacesInThisWindow
     guard !visible.isEmpty, let oldIndex = visible.firstIndex(of: source) else { return }
     goToWorkspace(visible[(oldIndex - 1 + visible.count) % visible.count])
   }
@@ -1613,7 +1614,7 @@ public final class BrowserActions {
       .max(by: { $0.liveState.lastAccessed! < $1.liveState.lastAccessed! }) {
       goToWorkspace(last, userInitiated: false)
     } else {
-      // Where the window goes when its workspace goes away: an empty Quick is still somewhere to land.
+      // Where the window goes when its workspace goes away.
       stepWorkspace(through: library.visibleWorkspacesInThisWindow)
     }
   }
