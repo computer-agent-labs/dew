@@ -671,7 +671,7 @@ struct PeekModalContainer: View {
           }
           .frame(width: card.width, height: card.height, alignment: .top)
           .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-          .animationWrapper(.easeInOut(duration: 0.2), value: find.isFinding)
+          .animationWrapper(FindBarView.slide, value: find.isFinding)
         }
       }
       .frame(width: card.width, height: card.height)

@@ -18,6 +18,8 @@ struct FindBarView: View {
   @Environment(Palette.self) private var palette
   @FocusState private var isFocused: Bool
   @State private var pendingFind: Task<Void, Never>?
+  /// Done or Esc: the bar is going, its field has let the keys go and doesn't ask for them again (`askForFocusAgain`).
+  @State private var closing = false
 
   init(tab: BrowserTab, inMiniWindow: Bool = false) {
     self.tab = tab; peek = nil; find = tab.liveState; onFrame = inMiniWindow
@@ -57,13 +59,14 @@ struct FindBarView: View {
       Spacer(minLength: 0)
 
       HStack(alignment: .firstTextBaseline, spacing: 5) {
-        // An empty field has nothing to count (the engine answers "no matches" for it).
-        if hasQuery, let label = FindInPageCopy.matchLabel(for: find.findResult) {
-          Text(label)
-            .font(.system(size: 10, weight: .light))
-            .foregroundStyle(.secondary)
-            .padding(.trailing, 20)
-        }
+        // An empty field has nothing to count (the engine answers "no matches" for it). Always there, empty until the
+        // count: added as the search answered, it showed at its place while the bar was still sliding in.
+        let count = hasQuery ? FindInPageCopy.matchLabel(for: find.findResult) ?? "" : ""
+        Text(count)
+          .font(.system(size: 10, weight: .light))
+          .foregroundStyle(.secondary)
+          .padding(.trailing, 20)
+          .accessibilityHidden(count.isEmpty)
 
         TextField("Search", text: queryBinding)
           .textFieldStyle(.roundedBorder)
@@ -183,20 +186,35 @@ struct FindBarView: View {
     defer { clicks.stop() }
     for _ in 0..<Self.focusRetries {
       try? await Task.sleep(for: Self.focusRetryInterval)
-      guard !Task.isCancelled, !isFocused, !clicks.clicked else { return }
+      // Closing: the view stays for its slide out, and the field taking the keys back would bring its glow over the band.
+      guard !Task.isCancelled, !closing, !isFocused, !clicks.clicked else { return }
       isFocused = true
     }
   }
 
   /// Done, Esc: the search ends with the bar (a debounced one too, which ran after the bar had closed), its count goes
-  /// (it showed again, stale, on the next ⌘F).
+  /// (it showed again, stale, on the next ⌘F). The field lets the keys go first and the bar slides out a turn later:
+  /// the field's focus glow is AppKit's, drawn outside the bar's clip, and sliding out with it it went up over the band
+  /// or a mini-window's header after the bar had gone under it. (`focusEffectDisabled` leaves it.)
   private func done() {
     pendingFind?.cancel()
     pendingFind = nil
     browser?.stopFinding(clearSelection: true)
     find.findResult = nil
     find.findOpensBackward = false
-    find.isFinding = false
+    closing = true
+    isFocused = false
+    let find = find
+    Task { @MainActor in Self.setShown(false, for: find) }
+  }
+
+  /// The bar's slide in and out, the same over a page in a pane, a mini-window's page and a Peek.
+  static let slide: Animation = .easeInOut(duration: 0.2)
+
+  /// Opens or closes `find`'s bar, sliding (as the app's animations allow). Only opening and closing slide: a pane showing
+  /// another page's bar, or none, swaps it at once (the bar's view is the pane's, kept across its pages).
+  static func setShown(_ shown: Bool, for find: any FindInPageState) {
+    withAppAnimation(slide) { find.isFinding = shown }
   }
 
   /// 0.2 s cancellable debounce before re-running the search from the top.

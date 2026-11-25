@@ -1167,9 +1167,17 @@ struct PaneContent: View {
       ProtectedVideoBarOverlay(tab: tab).id(tab.id)
       // Stuck or crashed: only this page frosts over, with its card.
       PageTroubleOverlay(tab: tab, contentFrame: contentFrame, topInset: topInset)
-      if tab.liveState.isFinding {
-        FindBarView(tab: tab).padding(.top, topInset).transition(.move(edge: .top))
+      // ⌘F: the bar slides in from under the band, as in a mini-window and a Peek (2026-11-25): clipped to the
+      // page below the band, so it never shows over the band while it moves. Opening and closing slide
+      // (`FindBarView.setShown`), not the pane showing another page with or without its bar.
+      ZStack(alignment: .top) {
+        if tab.liveState.isFinding {
+          FindBarView(tab: tab).transition(.move(edge: .top))
+        }
       }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+      .clipped()
+      .padding(.top, topInset)
       // What an agent points out to the person (`dew point`), under its pointer, over the page view's frame.
       AgentPointOverlay(tab: tab, origin: contentFrame.origin)
         .frame(width: max(0, contentFrame.width), height: max(0, contentFrame.height))

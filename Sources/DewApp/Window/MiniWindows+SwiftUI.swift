@@ -122,7 +122,7 @@ struct MiniWindowRootView: View {
         .frame(width: pageFrame.width, height: pageFrame.height, alignment: .top)
         .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
         .offset(x: pageFrame.minX, y: pageFrame.minY)
-        .animationWrapper(.easeInOut(duration: 0.2), value: tab.liveState.isFinding)
+        .animationWrapper(FindBarView.slide, value: tab.liveState.isFinding)
         // A question or a modal over the page covers the find bar too (not the header, whose tooltips stay).
         .dewToolTipsHidden(pageQuestionShowing || commandModalShowing)
         // Persistent container: it takes clicks only while a question shows (SwiftUI hit-tests views in their removal
