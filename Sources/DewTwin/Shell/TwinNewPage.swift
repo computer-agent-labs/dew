@@ -14,9 +14,11 @@ import DewCore
 ///
 /// Frosted (`NewPageFrost`, main b09137479: a Dew Agent chat's tab, where the picture's dots fought the words over it): the
 /// picture blurred to its soft colours (28 pt, its edges keeping the picture's colour: SwiftUI's `opaque` blur), under a
-/// veil toward the window's appearance (white at 55 % in light, black at 50 % in dark). A still picture, so it's blurred
-/// once per size (Core Image, at a quarter of the screen's scale: nothing finer survives the blur) and shown stretched
-/// smooth; a gradient has nothing a 28 pt blur changes, so it only takes the veil.
+/// veil toward the window's appearance (white at 55 % in light, black at 50 % in dark). SwiftUI's radius is the blur's
+/// standard deviation (28 pt: 56 px at 2x, fitted to today's captures), mixed in sRGB's encoded values as Core Animation
+/// mixes them. A still picture, so it's blurred once per size (Core Image in sRGB, at a quarter of the screen's scale:
+/// nothing finer survives the blur) and shown stretched smooth; a gradient has nothing a 28 pt blur changes, so it only
+/// takes the veil.
 ///
 /// Three ways to draw the gradient, picked by the twin's render flag (`DEW_TWIN_RENDER`, `TwinRenderPath`): `public`
 /// (the default: the twin's own Metal shader doing RenderBox's arithmetic, public API only, the same bytes),
@@ -46,8 +48,13 @@ final class TwinNewPage: NSView {
   }
   /// What the picture was drawn for: drawn again only when one of these changes.
   private var drawn: (look: NewPageBackdrop.Look, size: CGSize, scale: CGFloat, reach: CGFloat)?
-  /// The frosted picture's context (`frostedPicture`).
-  private static let frostContext = CIContext()
+  /// The frosted picture's context (`frostedPicture`), working in sRGB's own encoded values, not Core Image's default
+  /// linear light: SwiftUI's `.blur` (Core Animation's) mixes the encoded values, so a light cloud spreads less into a dark
+  /// sky. Blurred in linear light, a dark picture came out about 3-4 levels lighter all over (3.9M px a capture).
+  private static let frostContext: CIContext = {
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return CIContext() }
+    return CIContext(options: [.workingColorSpace: space, .outputColorSpace: space])
+  }()
   /// The frost's blur, in points (`NewPageFrost.blurRadius`), and the veil's share (`NewPageFrost.veilOpacity`).
   static let frostBlurRadius: CGFloat = 28
   static func frostVeilOpacity(dark: Bool) -> CGFloat { dark ? 0.5 : 0.55 }
