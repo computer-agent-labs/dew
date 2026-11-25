@@ -311,6 +311,8 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
   /// Its button's hover (in the bottom bar).
   var bottomBarHovered = false { didSet { if bottomBarHovered != oldValue { show(Shown(self)) } } }
   private let icon = TwinStillLayer()
+  /// Dew's own workspaces' glyph (`SpecialWorkspaceGlyph`), in place of the icon's picture (made on first use).
+  private var springGlyph: TwinSpringGlyph?
   private let corner = TwinStillLayer()
   private let dot = TwinStillLayer()
   private let badge = TwinNumberBadge()
@@ -370,8 +372,12 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     var elsewhere = false
     var icon: WorkspaceIcon?
     var loaded: NSImage?
-    /// `Workspace.isGrayedOut`: Quick while it's empty.
+    /// `Workspace.isGrayedOut` while no agent waits on the person: Quick while it's empty, Agents while idle.
     var grayedOut = false
+    /// Dew's own workspaces' glyph (`SpecialWorkspaceGlyph.glyph(for:)`, read here so a switch of `DewQuickGlyph` or
+    /// `DewAgentsGlyph` draws again), and its ink (`specialWorkspaceGlyphLook`).
+    var glyph: SpecialWorkspaceGlyph?
+    var glyphInk = NSColor.clear
     var isPrivate = false
     var incognitoIcon = false
     var showBadge = false
@@ -403,7 +409,11 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
       let shown: WorkspaceIcon = ws.workspaceIcon
       icon = shown
       loaded = TwinWorkspaceIcon.loadedImage(shown)
-      grayedOut = ws.isGrayedOut
+      // Today's `grayedOutWorkspaceIcon(workspace.isGrayedOut && !workspace.agentsNeedYou, …)`: Agents waiting on the
+      // person is lit, not grayed.
+      grayedOut = ws.isGrayedOut && !ws.agentsNeedYou
+      glyph = SpecialWorkspaceGlyph.glyph(for: ws)
+      glyphInk = SpecialWorkspaceGlyph.ink(for: ws, accent: app.palette.accent)
       isPrivate = ws.isPrivate
       incognitoIcon = ws.icon == Workspace.incognitoIcon
       showBadge = ws.showBadge
@@ -526,8 +536,17 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     let iconShown: WorkspaceIcon = shown.icon ?? .symbolOrEmoji("plus")
     let key = IconKey(icon: iconShown, loaded: shown.loaded, grayed: shown.grayedOut, color: shown.agentsWorking ? shown.accent : nil,
                       appearance: appearance.name, scale: scale)
+    if let glyph = shown.glyph {
+      // Dew's own workspaces draw their glyph like the All workspaces box beside them (`SpringGlyph(size: 24 * k)` in the
+      // icon's 20 * k frame, 2026-11-24): quiet at rest, its parts springing out on hover (not during a drag);
+      // Agents' in the accent while a chat works (`specialWorkspaceGlyphLook`).
+      layoutGlyph(glyph, cell: cell, appearance: appearance, scale: scale)
+    } else if let springGlyph {
+      springGlyph.stop()
+      springGlyph.layer.isHidden = true
+    }
     // Always there and empty (Quick): grayed out (`.saturation(0)`, baked into the picture).
-    if drawnIcon?.key != key,
+    if shown.glyph == nil, drawnIcon?.key != key,
        let drawn = TwinWorkspaceIcon.draw(iconShown, loaded: key.loaded, color: key.color, fontSize: 15 * Self.iconScale, weight: .medium,
                                           box: WorkspaceRowSlots.iconSize, imageCornerRadius: 4 * Self.iconScale,
                                           maxGlyphWidth: 20 * Self.iconScale, appearance: appearance, scale: scale)
@@ -536,7 +555,7 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
       drawn.apply(to: icon)
       icon.contentsScale = scale
     }
-    if let drawnIcon {
+    if shown.glyph == nil, let drawnIcon {
       let drawn = drawnIcon.drawn, overflow = drawnIcon.overflow
       // On the window's pixel grid, as SwiftUI places its text: a glyph drawn between pixels sat about half a point off
       // today's. The tile itself sits at a fraction of a point (a slot is the row's width over its columns), so the icon is
@@ -572,6 +591,31 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
       // the numbers were half a pixel left and up of today's).
       if let layer { badge.frame = onWindowPixels(badge.frame, in: layer) }
     }
+  }
+
+  /// The glyph, 24 * k square, centred on the cell: in the icon's layer (its picture cleared), so the icon's sink and gray
+  /// move it too.
+  private func layoutGlyph(_ glyph: SpecialWorkspaceGlyph, cell: CGRect, appearance: NSAppearance, scale: CGFloat) {
+    if drawnIcon != nil || icon.contents != nil {
+      TwinSymbols.clear(icon)
+      icon.contents = nil
+      drawnIcon = nil
+    }
+    let spring: TwinSpringGlyph
+    if let springGlyph {
+      spring = springGlyph
+    } else {
+      spring = TwinSpringGlyph()
+      icon.addSublayer(spring.layer)
+      springGlyph = spring
+    }
+    spring.layer.isHidden = false
+    let side = 24 * Self.iconScale
+    // On the window's pixels, as the picture is and SwiftUI places its canvas (`resnap` places it again after a move).
+    iconFrame = CGRect(x: cell.midX - side / 2, y: cell.midY - side / 2, width: side, height: side)
+    resnap()
+    spring.show(glyph, open: shown.hovered && !shown.sidebarDragging, frame: icon.bounds, color: shown.glyphInk, appearance: appearance,
+                scale: scale, host: self)
   }
 
   private func layoutCorner(cell: CGRect, appearance: NSAppearance, scale: CGFloat) {

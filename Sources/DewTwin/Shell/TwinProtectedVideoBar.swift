@@ -4,8 +4,7 @@ import DewCore
 /// WebKit routing's bar (Content/Feedback/ProtectedVideoBarOverlay.swift's `ProtectedVideoBarOverlay`, without a view):
 /// while its page shows here, the page's `ProtectedVideoBar` is Dew's glass toast, as a slow page's is. "This video can't
 /// play in Dew" with Open in Safari, Open in <another browser that plays protected video> (when one is installed:
-/// `WebKitRouting.otherBrowser()`), and Try in WebKit or Load in Chromium as the funnel offers, on a row of its own (the
-/// toast's `moreActions`). Each bar its own toast; its buttons act only while
+/// `WebKitRouting.otherBrowser()`), and Try in WebKit or Load in Chromium as the funnel offers, on a row of its own (the toast's `moreActions`). Each bar its own toast; its buttons act only while
 /// that bar is up. The pane and the mini-window make one per page shown (today's `.id(tab.id)`) and `end()` it when the
 /// page stops showing there (today's `onDisappear`): its toast goes with it.
 @MainActor

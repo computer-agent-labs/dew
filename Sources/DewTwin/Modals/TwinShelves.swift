@@ -693,9 +693,9 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
 
   private func remove(_ page: ShelfItem) {
     if isUnsorted {
-      env.context.removeFromShelves([page.id], toastTitle: "Cleared from Unsorted", subtitle: page.displayTitle)
+      env.context.removeFromShelves([page.id], toastTitle: "Cleared from Unsorted", menuName: "Clear from Unsorted", subtitle: page.displayTitle)
     } else {
-      env.context.removeFromShelves([page.id], toastTitle: "Removed from \(shownTitle)", subtitle: page.displayTitle)
+      env.context.removeFromShelves([page.id], toastTitle: "Removed from \(shownTitle)", menuName: "Remove from Shelf", subtitle: page.displayTitle)
     }
   }
 
@@ -1016,11 +1016,11 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       let faded = (env.context.shelfLibrary?.unsortedPages ?? []).filter { ShelfAging(addedAt: $0.addedAt, now: now) == .faded }
       items.append(.button("Clear faded (\(faded.count))", enabled: !faded.isEmpty) {
         env.context.removeFromShelves(faded.map(\.id), toastTitle: "Cleared \(faded.count) faded \("page".pluralize(count: faded.count))",
-                                      subtitle: nil)
+                                      menuName: "Clear Faded Pages", subtitle: nil)
       })
       items.append(.button("Clear all", enabled: count != 0) {
         let ids = env.context.shelfLibrary?.unsortedPages.map(\.id) ?? []
-        env.context.removeFromShelves(ids, toastTitle: "Cleared Unsorted", subtitle: nil)
+        env.context.removeFromShelves(ids, toastTitle: "Cleared Unsorted", menuName: "Clear Unsorted", subtitle: nil)
       })
     } else {
       let shelfID = self.shelfID
@@ -1028,7 +1028,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       items.append(.button("Change icon") { [weak self] in self?.showPicker() })
       items.append(.divider)
       items.append(.button("Delete shelf") {
-        env.context.removeFromShelves([shelfID], toastTitle: "Deleted shelf", subtitle: title)
+        env.context.removeFromShelves([shelfID], toastTitle: "Deleted shelf", menuName: "Delete Shelf", subtitle: title)
       })
     }
     // Every shelf, not just this one: the file other browsers import (`ShelfExport`).
