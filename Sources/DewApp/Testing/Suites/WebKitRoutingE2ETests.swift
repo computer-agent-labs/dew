@@ -702,6 +702,39 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         }
       }
 
+      s.test("downloads: a second download of a name already in the folder shows the name it's saved under (\"name (1).ext\") in its toast and the downloads list, from a Chromium and a WebKit page",
+             timeout: 120, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let folder = try Self.downloadsFolder(ctx, app)
+        let commands = try ctx.unwrap(app.commandSystem, "commands")
+        ctx.onCleanup { if app.rightPanel.sideViewType == .downloadManager { commands.env.run(.toggleDownloadsManager) } }
+        for (engine, alt) in [("chromium", true), ("webkit", false)] {
+          let name = "dup-\(engine).txt"
+          for n in 0..<2 {
+            try await ctx.step("\(engine): download \(n + 1) of \(name)") {
+              // A page each: its first download needs no click (Chromium's and Dew's limit on a page's own downloads).
+              let (_, b) = try await Self.open(ctx, app, d, w, "/downloads/", query: ["n": "dup-\(engine)-\(n)"], alt: alt)
+              ctx.expectEqual(b.pageEngine, alt ? .chromium : .webkit, "its engine")
+              try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+              let entry = try await Self.download(ctx, app, name) { try await Self.startUnclicked(ctx, b, name) }
+              let saved = n == 0 ? name : "dup-\(engine) (1).txt"
+              ctx.expectEqual(entry.destination?.lastPathComponent, saved, "saved as")
+              ctx.expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent(saved).path), "\(saved) is there")
+              ctx.expectEqual(entry.filename, saved, "the downloads list's row shows the name it's saved under")
+              let done = app.toasts.toasts.first { $0.id == "download.\(entry.id).done" }
+              ctx.expectEqual(done?.text, saved, "Download complete! shows the name it's saved under")
+              if n == 1 {
+                // The list and the toast as a person sees them (a page's new workspace closes the list: shown again).
+                if app.rightPanel.sideViewType != .downloadManager { commands.env.run(.toggleDownloadsManager) }
+                try await ctx.waitUntil("the downloads list shows", timeout: 5) { app.rightPanel.sideViewType == .downloadManager }
+                await ctx.sleep(0.8)
+                _ = ctx.capture(w, "download-name-\(engine)-second")
+              }
+            }
+          }
+        }
+      }
+
       s.test("downloads: the WebKit page's context menu Download Linked File saves through Dew's downloads", timeout: 90,
              requires: web.union([.foreground])) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)

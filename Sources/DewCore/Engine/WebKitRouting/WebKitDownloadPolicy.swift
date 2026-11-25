@@ -47,6 +47,13 @@ public enum DownloadNaming {
   /// The suffix a download in progress has (Chromium's): the file takes its name once complete.
   public static let partialSuffix = ".crdownload"
 
+  /// The name a download shows (its toasts, the downloads list): the one it's saved under, which the "(1)" rule may
+  /// have changed from the one the site offered; the offered one until it has a place.
+  public static func shownName(suggested: String, destination: URL?) -> String {
+    guard let name = destination?.lastPathComponent, !name.isEmpty else { return suggested }
+    return name
+  }
+
   /// A free name for `name` in `directory`: "name.ext", then "name (1).ext", "name (2).ext"… The base is split at the
   /// first "." (as `DewEngineCore` does), kept to 230 characters; a name is taken when `taken` says so for it or for
   /// it with `partialSuffix` (a download in progress). No name: "download".

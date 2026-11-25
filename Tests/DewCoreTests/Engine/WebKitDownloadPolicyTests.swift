@@ -88,4 +88,12 @@ final class WebKitDownloadPolicyTests: XCTestCase {
     XCTAssertEqual(name(""), "download")
     XCTAssertEqual(name(String(repeating: "a", count: 300) + ".txt"), String(repeating: "a", count: 230) + ".txt")
   }
+
+  /// The name a download shows: the one it's saved under, not the one offered (both engines report the offered one).
+  func testShownName() {
+    let dir = URL(fileURLWithPath: "/tmp/dl", isDirectory: true)
+    XCTAssertEqual(DownloadNaming.shownName(suggested: "bill.pdf", destination: dir.appendingPathComponent("bill (1).pdf")), "bill (1).pdf",
+                   "a second of the same name")
+    XCTAssertEqual(DownloadNaming.shownName(suggested: "bill.pdf", destination: nil), "bill.pdf", "no place yet")
+  }
 }
