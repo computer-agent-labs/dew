@@ -16,12 +16,14 @@ final class TwinLocalProjectChip: NSView {
   var ink: ToolbarInk? { didSet { if ink != oldValue { needsLayout = true } } }
   var accent: NSColor = .accentMain { didSet { if accent != oldValue { needsLayout = true } } }
   /// What it shows, as the pill last read it.
-  var label: LocalProjectButton? { didSet { if label != oldValue { applyLabel() } } }
+  var label: LocalProjectChipLabel? { didSet { if label != oldValue { applyLabel() } } }
 
   private let plate = CALayer()
   private let mark = NSImageView()
   private let words = TwinLabel(labelWithString: "")
   private let dot = CALayer()
+  /// A server Dew runs for it (slice 2): green while it runs, red once it ended with an error, before the mark.
+  private let serverDot = TwinChipServerDot()
   private var hovering = false
   private var pressed = false
   private var tracking: NSTrackingArea?
@@ -49,6 +51,8 @@ final class TwinLocalProjectChip: NSView {
     dot.cornerRadius = 3
     dot.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(dot)
+    serverDot.isHidden = true
+    addSubview(serverDot)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     setAccessibilityIdentifier("topbar.localProject")
@@ -63,7 +67,7 @@ final class TwinLocalProjectChip: NSView {
 
   /// Today's `.onChange(of: app.localProjects.reopenCard)`: this page's card opens again unless it's open.
   private func reopenIfAsked() {
-    guard let request = app.localProjects.reopenCard, let tab, request.tab == tab.id, window != nil else { return }
+    guard let request = app.localProjects.reopenCard, let tab, app.localProjects.reopens(request, for: tab), window != nil else { return }
     app.localProjects.tookReopen()
     if !cardShown { toggleCard() }
   }
@@ -110,9 +114,16 @@ final class TwinLocalProjectChip: NSView {
     let inkColor: NSColor = (open || hovering) ? TwinInk.accent(accent, on: ink, appearance: appearance, opacity: 0.9)
       : (ink?.strong == true ? NSColor.labelColor : .secondaryLabelColor)
     let config = NSImage.SymbolConfiguration(pointSize: LocalProjectButtonMetrics.markSize(label.mark), weight: .semibold)
+    // (`label.mark` is the button's mark; `label.server`'s dot is drawn by `serverDot`.)
     mark.image = NSImage(systemSymbolName: label.mark.rawValue, accessibilityDescription: nil)?.withSymbolConfiguration(config)
     mark.contentTintColor = inkColor
     var x = plateFrame.minX + LocalProjectButtonMetrics.horizontalPadding
+    serverDot.isHidden = label.server == nil
+    if let server = label.server {
+      serverDot.mark = server
+      serverDot.frame = CGRect(x: x, y: plateFrame.midY - 3, width: 6, height: 6)
+      x += LocalProjectButtonMetrics.dotRoom
+    }
     mark.frame = CGRect(x: x, y: plateFrame.minY, width: LocalProjectButtonMetrics.markRoom, height: plateFrame.height)
     x += LocalProjectButtonMetrics.markRoom
     if label.text != nil {
@@ -188,6 +199,35 @@ final class TwinLocalProjectChip: NSView {
   }
 }
 
+/// The server dot before the chip's mark (`LocalProjectChip`'s `Circle`), its own view for its E2E frame
+/// (`topbar.localProject.running` / `.failed`).
+@MainActor
+final class TwinChipServerDot: NSView {
+  var mark: LocalProjectChipLabel.ServerMark = .running {
+    didSet {
+      guard mark != oldValue || !tagged else { return }
+      tagged = true
+      let id = mark == .running ? "topbar.localProject.running" : "topbar.localProject.failed"
+      E2EViewFramesTwin.untag(self)
+      E2EViewFramesTwin.tag(self, id)
+      setAccessibilityIdentifier(id)
+      needsLayout = true
+    }
+  }
+  private var tagged = false
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.cornerRadius = 3
+  }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+  override func layout() {
+    super.layout()
+    layer?.backgroundColor = (mark == .running ? NSColor.systemGreen : NSColor.systemRed).cgColor(in: effectiveAppearance)
+  }
+}
+
 /// The project's card (`LocalProjectCard`): where it's served from, the folder in the person's editor, Finder or
 /// terminal, its other local pages, its repository and site, the command that starts it, and Open on your phone; while
 /// it isn't running, the project remembered for the address; for a page Dew can't place, why.
@@ -230,14 +270,27 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
     var url: URL?
     var state: LocalProjectState?
     var others: [LocalProjects.OtherPage]
+    /// What Start runs while it isn't running, and the server Dew runs for it (slice 2).
+    var plan: DevServerPlan?
+    var runID: UUID?
+    var phase: DevServers.Phase?
+    /// macOS is likely asking about its guarded folder (`LocalProjects.askingShown`): the card says so.
+    var asking = false
   }
 
   private func read() -> Read {
     let state = app.localProjects.state(for: tab.url)?.state
     var others: [LocalProjects.OtherPage] = []
     if case .found(let found)? = state { others = app.localProjects.otherPages[found.project.folder.path] ?? [] }
-    return Read(url: tab.url, state: state, others: others)
+    let run = app.localProjects.servers.run(for: state)
+    var asking = false
+    if case .found(let found)? = state { asking = app.localProjects.askingShown.contains(found.project.folder.path) }
+    return Read(url: tab.url, state: state, others: others, plan: app.localProjects.startPlan(for: tab.url), runID: run?.id,
+                phase: run?.phase, asking: asking)
   }
+
+  /// Start's agreement shows (the first Start of something not agreed to).
+  private var asking = false
 
   func present(from anchor: NSView, closed: @escaping () -> Void) -> DewPopover {
     let controller = NSViewController()
@@ -420,8 +473,8 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
       }
       buttons([linked, unlink], top: 3)
     }
-    if let place = found.guardedPlace {
-      // Opening the card reads the folder: macOS's prompt for it is up now.
+    if let place = found.guardedPlace, app.localProjects.askingShown.contains(project.folder.path) {
+      // Opening the card reads the folder, and it's taking a moment: macOS's prompt for it is up now.
       let asking = text("macOS is asking before Dew reads \(place).", size: 12, color: .secondaryLabelColor)
       asking.setAccessibilityIdentifier("localProject.asking")
       self.place(asking, top: 10)
@@ -435,6 +488,14 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
       }], top: 6)
     }
     actions(project.folder)
+    if let run = app.localProjects.servers.run(for: project.folder) {
+      let controls = TwinDevServerControls(app: app, run: run, tab: tab, starting: false, close: close)
+      y += 10
+      controls.fit(width: contentWidth)
+      controls.frame.origin = CGPoint(x: Self.inset, y: y)
+      addSubview(controls)
+      y += controls.height
+    }
     if !others.isEmpty {
       section("Pages from this project")
       for page in others {
@@ -540,6 +601,37 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
     let body = text(words.text, size: 12, color: .secondaryLabelColor)
     body.setAccessibilityIdentifier("localProject.notRunning")
     place(body, top: 6)
+    if let run = app.localProjects.servers.run(for: remembered?.folderURL) {
+      // Dew started it and it isn't listening yet, or it ended.
+      let controls = TwinDevServerControls(app: app, run: run, tab: tab, starting: true, close: close)
+      y += 12
+      controls.fit(width: contentWidth)
+      controls.frame.origin = CGPoint(x: Self.inset, y: y)
+      addSubview(controls)
+      y += controls.height
+      return
+    }
+    if let plan = app.localProjects.startPlan(for: tab.url) {
+      // Its own script, in its folder (never the remembered command): Start in place of Open in Terminal.
+      var items: [NSView] = [TwinProjectCardButton(title: "Start", id: "localProject.notRunning.start") { [weak self] in self?.start(plan) }]
+      if let command = words.command {
+        items.append(TwinProjectCardButton(title: "Copy command", id: "localProject.notRunning.copy") { [weak self] in self?.copy(command) })
+      }
+      buttons(items, top: 12)
+      if asking {
+        let agreement = TwinDevServerAgreement(app: app, plan: plan, keeps: app.localProjects.servers.keepsOnQuit,
+                                               run: { [weak self] in self?.run(plan) }, cancel: { [weak self] in
+          self?.asking = false
+          self?.rebuild()
+        })
+        y += 8
+        agreement.fit(width: contentWidth)
+        agreement.frame.origin = CGPoint(x: Self.inset, y: y)
+        addSubview(agreement)
+        y += agreement.height
+      }
+      return
+    }
     guard let folder = words.folder else { return }
     var items: [NSView] = []
     if let terminal = ProjectApps.preferred(ProjectApps.terminals, key: ProjectApps.terminalKey, defaults: defaults) {
@@ -553,6 +645,22 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
       items.append(TwinProjectCardButton(title: "Copy command", id: "localProject.notRunning.copy") { [weak self] in self?.copy(command) })
     }
     buttons(items, top: 12)
+  }
+
+  /// Start: runs at once what the person agreed to before, else shows what runs and asks (`DevServerStartButton`).
+  private func start(_ plan: DevServerPlan) {
+    if app.localProjects.servers.memory.hasAgreed(plan.agreement, in: plan.folder.path) {
+      run(plan)
+    } else {
+      asking = true
+      rebuild()
+    }
+  }
+
+  private func run(_ plan: DevServerPlan) {
+    asking = false
+    app.localProjects.start(plan, from: tab, toasts: app.toasts)
+    rebuild()
   }
 
   // MARK: Can't tell

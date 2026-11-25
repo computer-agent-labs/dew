@@ -21,7 +21,8 @@ extension UISuites {
       let folder = base.appendingPathComponent("storefront", isDirectory: true)
       try FileManager.default.createDirectory(at: folder.appendingPathComponent(".git"), withIntermediateDirectories: true)
       ctx.onCleanup { try? FileManager.default.removeItem(at: base) }
-      try #"{"name": "storefront", "scripts": {"dev": "python3 -m http.server"}}"#.write(to: folder.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
+      // No dev script: Dew can't start it (that's the dev servers spec), so the refused page offers its terminal.
+      try #"{"name": "storefront"}"#.write(to: folder.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
       try "ref: refs/heads/cart-drawer\n".write(to: folder.appendingPathComponent(".git/HEAD"), atomically: true, encoding: .utf8)
       try "[remote \"origin\"]\n\turl = git@github.com:northwind/storefront.git\n".write(to: folder.appendingPathComponent(".git/config"), atomically: true, encoding: .utf8)
       try "<!doctype html><title>Vite + React + TS</title><h1 style='font:600 32px -apple-system;margin:48px'>Northwind Coffee</h1>"

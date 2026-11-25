@@ -20,18 +20,28 @@ struct LocalProjectChip: View {
   /// Longest label before it's cut: the pill's title keeps its room.
   static let maxWidth = LocalProjectButtonMetrics.maxWidth
 
-  /// What the button shows for `state` (`LocalProjectButton`: a mark and the project's state, never its name). Nil: no
-  /// button.
-  static func label(_ state: LocalProjects.State) -> LocalProjectButton? { LocalProjectButton.make(state) }
+  /// The button's label (`LocalProjectChipLabel`, shared with the AppKit app's pill).
+  typealias Label = LocalProjectChipLabel
+
+  /// What the button shows for `state` (and the server Dew runs for it). Nil: no button.
+  static func label(_ state: LocalProjects.State, run: DevServers.Run? = nil) -> Label? {
+    LocalProjectChipLabel.make(state, run: run)
+  }
 
   /// Its width in the pill, from its label (the pill adds up its buttons' room before laying them out).
-  static func width(_ label: LocalProjectButton) -> CGFloat { LocalProjectButtonMetrics.width(label) }
+  static func width(_ label: Label) -> CGFloat { LocalProjectButtonMetrics.width(label) }
 
   var body: some View {
-    if let (address, state) = app.localProjects.state(for: tab.url), let label = Self.label(state) {
+    if let (address, state) = app.localProjects.state(for: tab.url),
+       let label = Self.label(state, run: app.localProjects.servers.run(for: state)) {
       let accent = side ? palette.accentAlt : palette.accent
       Button { showing.toggle() } label: {
         HStack(spacing: 5) {
+          if let server = label.server {
+            Circle().fill(server == .running ? Color.green : Color.red).frame(width: 6, height: 6)
+              .accessibilityIdentifier(server == .running ? "topbar.localProject.running" : "topbar.localProject.failed")
+              .e2eFrame(server == .running ? "topbar.localProject.running" : "topbar.localProject.failed")
+          }
           Image(systemName: label.mark.rawValue).font(.system(size: LocalProjectButtonMetrics.markSize(label.mark), weight: .semibold))
             .frame(width: Self.markRoom)
           if let text = label.text { Text(text).font(Font(Self.font)).lineLimit(1).truncationMode(.middle) }
@@ -68,7 +78,7 @@ struct LocalProjectChip: View {
       .onChange(of: tab.url) { showing = false }
       // macOS's prompt for a guarded folder closed the card: it opens again once the folder's been read (or refused).
       .onChange(of: app.localProjects.reopenCard) { _, request in
-        guard let request, request.tab == tab.id else { return }
+        guard let request, app.localProjects.reopens(request, for: tab) else { return }
         app.localProjects.tookReopen()
         if !showing { showing = true }
       }
@@ -140,8 +150,8 @@ struct LocalProjectCard: View {
       }
       .padding(.top, 3)
     }
-    if let place = found.guardedPlace {
-      // Opening the card reads the folder: macOS's prompt for it is up now.
+    if let place = found.guardedPlace, projects.askingShown.contains(project.folder.path) {
+      // Opening the card reads the folder, and it's taking a moment: macOS's prompt for it is up now.
       Text("macOS is asking before Dew reads \(place).").font(.system(size: 12)).foregroundStyle(.secondary)
         .accessibilityIdentifier("localProject.asking")
         .padding(.top, 10)
@@ -157,6 +167,9 @@ struct LocalProjectCard: View {
       .padding(.top, 10)
     }
     actions(project.folder).padding(.top, 12)
+    if let run = projects.servers.run(for: project.folder) {
+      DevServerControls(run: run, tab: tab, close: close).padding(.top, 10)
+    }
     let others = projects.otherPages[project.folder.path] ?? []
     if !others.isEmpty {
       section("Pages from this project")
@@ -257,7 +270,21 @@ struct LocalProjectCard: View {
     }
     Text(words.text).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
       .accessibilityIdentifier("localProject.notRunning")
-    if let folder = words.folder {
+    if let run = projects.servers.run(for: remembered?.folderURL) {
+      // Dew started it and it isn't listening yet, or it ended.
+      DevServerControls(run: run, tab: tab, starting: true, close: close).padding(.top, 12)
+    } else if let plan = projects.startPlan(for: tab.url) {
+      // Its own script, in its folder (never the remembered command): Start in place of Open in Terminal.
+      DevServerStartButton(plan: plan, tab: tab) { start in
+        HStack(spacing: 6) {
+          ProjectCardButton(title: "Start", id: "localProject.notRunning.start", action: start)
+          if let command = words.command {
+            ProjectCardButton(title: "Copy command", id: "localProject.notRunning.copy") { copy(command) }
+          }
+        }
+      }
+      .padding(.top, 12)
+    } else if let folder = words.folder {
       HStack(spacing: 6) {
         if let terminal = ProjectApps.preferred(ProjectApps.terminals, key: ProjectApps.terminalKey, defaults: defaults) {
           ProjectCardButton(title: "Open in \(terminal.name)", id: "localProject.notRunning.terminal") {

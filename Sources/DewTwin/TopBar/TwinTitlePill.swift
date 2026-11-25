@@ -162,7 +162,7 @@ final class TwinTitlePill: NSView {
     var inPictureInPicture = false
     var showsPasswords = false
     /// The local page's project button (`LocalProjectButton`): nil without one (and always in a mini-window's pill).
-    var project: LocalProjectButton?
+    var project: LocalProjectChipLabel?
     /// The page's temporary width fit (`TabLiveState.pageWidthFitFactor`), nil at its own zoom.
     var pageWidthFitFactor: Double?
     var accent: NSColor = .accentMain
@@ -594,8 +594,8 @@ final class TwinTitlePill: NSView {
   }
 
   /// The project button's label on a local page (`TitleBarPill.projectLabel`), nil when it shows none.
-  static func projectLabel(tab: BrowserTab, app: AppState) -> LocalProjectButton? {
-    app.localProjects.state(for: tab.url).flatMap { LocalProjectButton.make($0.state) }
+  static func projectLabel(tab: BrowserTab, app: AppState) -> LocalProjectChipLabel? {
+    app.localProjects.state(for: tab.url).flatMap { LocalProjectChipLabel.make($0.state, run: app.localProjects.servers.run(for: $0.state)) }
   }
 
   /// A button's room: the project's from its label (`TitleBarPill.situationalWidth`), the others' their own.
@@ -636,7 +636,7 @@ final class TwinTitlePill: NSView {
     let left = CGFloat(1 + (focus ? 1 : 0) + (summary ? 1 : 0)) * iconWidth
       + (isPrivate ? TwinIncognitoTag.width + TwinIncognitoTag.leading : 0) + navigation
     let crumb = app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true && tab.workspace != nil
-    let projectWidth = projectLabel(tab: tab, app: app).map(LocalProjectButtonMetrics.width) ?? 0
+    let projectWidth = projectLabel(tab: tab, app: app).map { LocalProjectButtonMetrics.width($0) } ?? 0
     let situational = (live.pageWidthFitFactor != nil ? 1 : 0) + (live.hasVideo ? 1 : 0) + (app.passwords?.showsKeyButton(tabID: tab.id) == true ? 1 : 0)
       + (AppExtras.topBar?.showsTranslator(on: tab, app: app) == true ? 1 : 0)
     let right = CGFloat(situational + (foldable(app).isEmpty ? 0 : 1)) * iconWidth + projectWidth

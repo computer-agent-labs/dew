@@ -82,6 +82,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.peekAppletLinks, "Peek is on by default")
     XCTAssertTrue(prefs.peekLockedPageLinks)
     XCTAssertTrue(prefs.localProjects, "local pages' projects are on until turned off")
+    XCTAssertFalse(prefs.localProjectsKeepServers, "dev servers Dew started stop when it quits")
     XCTAssertFalse(prefs.allowCommandLineControl, "the dew command line tool is off until turned on")
     XCTAssertTrue(prefs.suggestions, "suggestions are on until turned off")
     XCTAssertTrue(prefs.shareUsageStats, "usage stats are on until turned off")
@@ -104,6 +105,7 @@ final class PreferencesParityTests: XCTestCase {
       .glassBackground: K.glassBackground, .preferHardwareVideoOnYouTube: K.preferHardwareVideoOnYouTube,
       .playProtectedVideoWithWebKit: K.playProtectedVideoWithWebKit,
       .peekAppletLinks: K.peekAppletLinks, .peekLockedPageLinks: K.peekLockedPageLinks, .localProjects: K.localProjects,
+      .localProjectsKeepServers: K.localProjectsKeepServers,
       .allowCommandLineControl: K.allowCommandLineControl, .suggestions: K.suggestions, .shareUsageStats: K.shareUsageStats,
     ]
     XCTAssertEqual(Set(keys.keys), Set(AppPreference.allCases), "every AppPreference has a key")

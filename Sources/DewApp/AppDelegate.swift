@@ -2176,6 +2176,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     services?.runtime.comebacks.pictures.cleanUpSpillFolder()
     QuitMarks.mark("quit.cropsDeleted")
     services?.hints?.stop(quitting: true)
+    // Dev servers Dew started stop with it, unless Settings keeps them.
+    services?.localProjects?.servers.quit()
+    QuitMarks.mark("quit.devServersStopped")
     // Done already when the quit came through `shutDownThenTerminate`; not when something terminates Dew directly.
     if let services { AppExtras.core?.savingRunningChats(services) }
     appState?.shutdown()

@@ -140,6 +140,8 @@ public enum DewSettings {
     .bool("peek-locked-page-links", section: "Websites", title: "Peek links from locked pages", .peekLockedPageLinks),
     .bool("local-projects", section: "Websites", title: "Show the project behind local pages", .localProjects,
           keywords: "localhost dev server folder project port"),
+    .bool("local-projects-keep-servers", section: "Websites", title: "Keep dev servers running when Dew quits",
+          .localProjectsKeepServers, keywords: "localhost dev server npm run dev start stop quit"),
     // Pages & Links
     // Here so Dew Agent's Help can change it, not guess Set waypoints… and say it can't change the preview.
     DewSetting("link-preview", section: "Pages & Links", title: "Preview in the mini-window first",

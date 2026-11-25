@@ -1020,6 +1020,7 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: A local page's project: the title pill's button, its card, the refused page (UILocalProjectTests.swift)
       addLocalProjectTests(s)
+      addDevServerTests(s)
 
       // MARK: Sidebar row animations (UISidebarAnimationTests.swift)
       addSidebarAnimationTests(s)

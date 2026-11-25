@@ -1059,6 +1059,9 @@ enum TwinGeneralPreferences {
           TwinSettings.Row(title: "Show the project behind local pages",
                            subtitle: "On localhost pages, Dew reads which folder serves them. Nothing leaves your Mac.",
                            control: pref(.localProjects)),
+          TwinSettings.Row(title: "Keep dev servers running when Dew quits",
+                           subtitle: "Servers Dew starts stop when Dew quits, unless this is on.",
+                           control: pref(.localProjectsKeepServers)),
         ]),
       ]
       // Only with Classic sidebar on: off, the Locked section keeps locked pages on top (`LockedSection`).

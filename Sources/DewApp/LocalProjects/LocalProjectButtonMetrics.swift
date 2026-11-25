@@ -22,8 +22,53 @@ enum LocalProjectButtonMetrics {
     return min(maxWidth, markRoom + text + horizontalPadding * 2 + (label.dot ? dotRoom : 0)) + 4
   }
 
+  /// The button's width with the server Dew runs for it (its dot before the mark).
+  static func width(_ label: LocalProjectChipLabel) -> CGFloat {
+    width(label.button) + (label.server != nil ? dotRoom : 0)
+  }
+
   /// The mark's point size (the branch glyph a point larger than the project's `</>`).
   static func markSize(_ mark: LocalProjectButton.Mark) -> CGFloat { mark == .branch ? 11 : 10 }
+}
+
+/// The project button's label: its mark and state (`LocalProjectButton`: never the project's name), and the server
+/// Dew runs for it (slice 2). Shared by today's `LocalProjectChip` and the AppKit app's `TwinLocalProjectChip`.
+struct LocalProjectChipLabel: Equatable {
+  enum ServerMark: Equatable { case running, failed }
+
+  var button: LocalProjectButton
+  /// A server Dew runs for it: running (green) or ended with an error (red).
+  var server: ServerMark?
+  var mark: LocalProjectButton.Mark { button.mark }
+  var text: String? { button.text }
+  var dot: Bool { button.dot }
+  var help: String { button.help }
+  var accessibility: String { button.accessibility }
+
+  /// What the button shows for `state` (and the server Dew runs for it). Nil: no button.
+  @MainActor
+  static func make(_ state: LocalProjectState, run: DevServers.Run? = nil) -> LocalProjectChipLabel? {
+    guard var button = LocalProjectButton.make(state) else { return nil }
+    let mark: ServerMark? = switch run?.phase {
+    case .running?, .stopping?: .running
+    case .exited(let code)?: code == 0 ? nil : .failed
+    case nil: nil
+    }
+    if case .notRunning(let remembered) = state {
+      // Dew started it and it isn't listening yet, or it ended: the tooltip and VoiceOver say the same as the label.
+      let words: String? = switch run?.phase {
+      case .running?, .stopping?: "starting"
+      case .exited(let code?)? where code != 0: "exited \(code)"
+      default: nil
+      }
+      if let words {
+        button.text = words
+        button.help = words == "starting" ? "\(remembered.name) is starting" : "\(remembered.name) \(words)"
+        button.accessibility = "Project \(remembered.name), \(words)"
+      }
+    }
+    return LocalProjectChipLabel(button: button, server: mark)
+  }
 }
 
 /// What the project's card lists besides its buttons, shared by today's `LocalProjectCard` and the AppKit app's
