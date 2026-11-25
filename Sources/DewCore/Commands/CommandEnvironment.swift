@@ -304,12 +304,14 @@ public final class CommandEnvironment {
     let override = keyboard.overrideMode
     let appFieldFocused: Bool = {
       switch snapshot.responder {
-      case .webContent, .window: return false
+      case .webContent, .window, .findField: return false
       case .textField, .devTools, .extensionPopup: return true
       }
     }()
-    // Typing in a web view — a page or an extension popup: no Dew shortcuts.
+    // Typing in a web view — a page or an extension popup — or in the find bar's field over a
+    // page: no Dew shortcuts.
     let webViewFocused = ((snapshot.isWebContent && !overPageTyping) || snapshot.responder == .extensionPopup) && snapshot.editableFocused
+      || (snapshot.responder == .findField && !overPageTyping)
     if case .miniWindow(let tabID) = snapshot.window {
       // A sign-in popup over the mini-window's page: its own commands, like the main window's.
       if context.popupModalTabID != nil { return (!webViewFocused || override) && !appFieldFocused ? .popup : nil }

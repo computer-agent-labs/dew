@@ -188,7 +188,7 @@ public final class KeyEventPipeline {
         return consumed(event)
       }
       // Esc in a Peek's find field closes the find bar (the field's own Esc), not the Peek.
-      if context.popupModalIsPeek, context.peekIsFinding, case .textField(isCommandBar: false, _) = snapshot.responder {
+      if context.popupModalIsPeek, context.peekIsFinding, snapshot.responder == .findField {
         return .passThrough
       }
       // Esc closes a Peek, but first leaves a field of its page being typed in (below).
@@ -272,6 +272,32 @@ public final class KeyEventPipeline {
     }
     return .passThrough
   }
+
+  // MARK: - Key down (the find bar's field)
+
+  /// A key-down the find bar's field has (`KeyboardFocusSnapshot.Responder.findField`), after `handleKeyDown` passed it
+  /// on: a ⌘ shortcut of Dew's runs, as one a page's field passed on (⌘W, ⌘T, ⌘L, ⌘1…), as Chrome's find bar
+  /// do. Not the field's own keys: what it moves and deletes with (⌘←, ⌘⌫) and the Edit menu's (⌘A, ⌘C, ⌘V, ⌘X, ⌘Z),
+  /// which AppKit gives it after. Keys without ⌘ are typed. Returns whether Dew ran a shortcut (true: the field and the
+  /// menus don't get the key).
+  public func handleFindFieldKeyDown(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> Bool {
+    guard snapshot.responder == .findField, event.relevantModifiers.contains(.command),
+          !Self.fieldEditingKeyCodes.contains(event.keyCode) else { return false }
+    // A field being typed in: only ⌘ shortcuts, and ⌘Z stays the field's (`secondPassMatch`).
+    var typing = snapshot
+    typing.editableFocused = true
+    guard let match = secondPassMatch(event, snapshot: typing), !Self.fieldEditMenuShortcuts.contains(match.shortcut) else { return false }
+    return handleUnconsumedKeyDown(event, snapshot: typing)
+  }
+
+  /// Keys a text field moves or deletes with, ⌘ held too (⌘← to the line's start, ⌘⌫ to delete to it): the field's.
+  /// ←, →, ↓, ↑, ⌫, ⌦, Home, End, Page Up, Page Down.
+  static let fieldEditingKeyCodes: Set<UInt16> = KeyCode.arrows.union([51, 117, 115, 119, 116, 121])
+
+  /// The Edit menu's keys for a field: its selecting, pasteboard, undo and paste-as-plain-text keys.
+  private static let fieldEditMenuShortcuts: Set<Shortcut> = editMenuShortcuts.union([
+    Shortcut("v", [.command, .shift]), Shortcut("v", [.command, .option, .shift]),
+  ])
 
   // MARK: - Key down (post-dispatch, engine)
 

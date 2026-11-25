@@ -33,6 +33,8 @@ public enum EditUndo: Equatable, Sendable {
     // DevTools takes every key as a page's field does.
     case .devTools: return .responder(title: "Undo")
     case .webContent, .extensionPopup: if snapshot.editableFocused { return .responder(title: "Undo") }
+    // The find bar's field is typed in like a page's: its own Undo, never Dew's (a page ⌘W was done with came back).
+    case .findField: return .responder(title: "Undo")
     case .window, .textField: break
     }
     guard let dewTitle, !byKey || keyReachesDewUndo else { return .none }

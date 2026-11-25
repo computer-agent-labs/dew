@@ -152,8 +152,8 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
     let snapshot = env.focusSnapshot
     let byKey = Self.offeringKeyEquivalent || NSApp.currentEvent.map(Self.isCommandZ) == true
     var fieldUndoTitle: String?
-    // Dew's own fields (the command bar, Rename, Settings): their typing, while there is any to undo.
-    if case .textField = snapshot.responder, let manager = NSApp.keyWindow?.firstResponder?.undoManager, manager.canUndo {
+    // Dew's own fields (the command bar, Rename, Settings) and the find bar's: their typing, while there is any to undo.
+    if snapshot.responder.isNativeField, let manager = NSApp.keyWindow?.firstResponder?.undoManager, manager.canUndo {
       fieldUndoTitle = manager.undoMenuItemTitle
     }
     return EditUndo.resolve(snapshot: snapshot, fieldUndoTitle: fieldUndoTitle, dewTitle: (env.context as? AppState)?.undoStack.menuTitle,

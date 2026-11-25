@@ -119,6 +119,11 @@ extension AppState: CommandContext {
   var focusedArea: FocusArea {
     if let window, window.isKeyWindow, let responder = window.firstResponder {
       if let area = webArea(containing: responder) { return area }
+      // The find bar's field: its page's area, as a page's own field has (⌘W from a side page's bar is done with it).
+      if let tabID = FindFieldRegistry.tabID(editingIn: responder) {
+        if tabID == displayedPrimaryTab?.id { return .primary }
+        if tabID == displayedSecondaryTab?.id { return .secondary }
+      }
       // The real engine moves focus into the page asynchronously: right after `setKeyboardFocus` the window is still
       // first responder, so a just-requested web area counts as focused for a moment.
       if responder === window, let pending = pendingKeyboardFocus, pending.until > Date() { return pending.area }

@@ -10,6 +10,7 @@ final class EditUndoTests: XCTestCase {
   private let typingInPage = KeyboardFocusSnapshot(window: .main, responder: .webContent(.primary), editableFocused: true)
   private let sidebar = KeyboardFocusSnapshot(window: .main, responder: .window)
   private let dewField = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: false, isEmpty: false))
+  private let findField = KeyboardFocusSnapshot(window: .main, responder: .findField, editableFocused: true)
 
   func testWhatUndoDoesWhereTheKeyboardIs() {
     let dew = "Undo Mark as Done"
@@ -18,6 +19,9 @@ final class EditUndoTests: XCTestCase {
       ("Dew's field with typing", dewField, "Undo Typing", dew, true, true, .responder(title: "Undo Typing")),
       ("Dew's field, nothing typed", dewField, nil, dew, true, true, .dew(title: dew)),
       ("page's field", typingInPage, nil, dew, true, true, .responder(title: "Undo")),
+      ("find bar's field with typing", findField, "Undo Typing", dew, true, true, .responder(title: "Undo Typing")),
+      ("find bar's field, nothing typed: not Dew's undo (a page ⌘W was done with came back)", findField, nil, dew, true, true,
+       .responder(title: "Undo")),
       ("DevTools", KeyboardFocusSnapshot(window: .main, responder: .devTools), nil, dew, true, true, .responder(title: "Undo")),
       ("extension popup's field", KeyboardFocusSnapshot(window: .main, responder: .extensionPopup, editableFocused: true), nil, dew, true, true,
        .responder(title: "Undo")),

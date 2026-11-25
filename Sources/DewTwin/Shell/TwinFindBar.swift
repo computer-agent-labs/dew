@@ -93,6 +93,8 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     field.stringValue = find.findQuery
     field.delegate = self
     field.setAccessibilityIdentifier("findBar.field")
+    // Typed in like its page's own field: ⌘W, ⌘T, ⌘L… run from it, on its page (`FindFieldRegistry`).
+    FindFieldRegistry.register(field: field, tabID: tab?.id)
     previous.action = { [weak self] in self?.step(forward: false) }
     next.action = { [weak self] in self?.step(forward: true) }
     done.action = { [weak self] in self?.finish() }
