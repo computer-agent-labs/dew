@@ -372,6 +372,7 @@ struct ModalOptionList: View {
       // While a hover is held back (`RestingPointer`), the first move counts in the row the pointer rested on too, which
       // sends no new hover: one handler on the list, which does nothing otherwise (not one on every row, whose
       // re-renders as the highlight moved cost frames while the pointer swept the rows).
+      // Pointer action: none — highlights the row the pointer rested on, at its first move
       .onContinuousHover { phase in
         guard case .active = phase, highlight.holdsHover, let id = highlight.pointerRowID,
               let index = options.firstIndex(where: { AnyHashable($0.id) == id }) else { return }
