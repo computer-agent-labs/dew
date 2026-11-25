@@ -286,6 +286,7 @@ final class HintPresenter {
       if shown.step == model.step, shown.result == nil, model.result != nil {
         endHold()
         content = .tour(model)
+        // motion: the words' crossfade plays as designed with the tour card's step change (2026-11-24)
         withAnimation(HintPresenter.wordsAnimation) { wordsSerial += 1 }
         replace()
         // VoiceOver hears what happened and that the tour waits for them.
@@ -483,9 +484,10 @@ final class HintPresenter {
       landed()
     }
     guard animates else {
-      // motion: Reduce Motion: one crossfade, out at the old place and in at the new
+      // Reduce Motion or animations off: one crossfade, out at the old place and in at the new (as designed: Motion's
+      // factor is 1 here).
       NSAnimationContext.runAnimationGroup({ context in
-        context.duration = 0.12
+        context.duration = Motion.duration(0.12)
         panel.animator().alphaValue = 0
       }, completionHandler: { [weak self] in
         MainActor.assumeIsolated {
@@ -496,7 +498,7 @@ final class HintPresenter {
           // jump. `landed` puts its click area back.)
           panel.setFrame(self.panelFrame(card: target.card, in: window), display: true)
           NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.12
+            context.duration = Motion.duration(0.12)
             panel.animator().alphaValue = 1
           }, completionHandler: { MainActor.assumeIsolated { landed() } })
         }
@@ -507,11 +509,12 @@ final class HintPresenter {
     var staged = target
     staged.card.origin = from.card.origin
     let both = CGSize(width: max(from.card.width, target.card.width), height: max(from.card.height, target.card.height))
+    // motion: the words' crossfade plays as designed with the tour card's step change (2026-11-24)
     withAnimation(Self.wordsAnimation) { wordsSerial += 1 }
     placement = staged
     panel.setFrame(panelFrame(card: CGRect(origin: from.card.origin, size: both), in: window), display: true)
-    // motion: the tour's card glides to the next step (one place for the eye)
     NSAnimationContext.runAnimationGroup({ context in
+      // motion: the tour's card glides to the next step (one place for the eye)
       context.duration = time
       context.timingFunction = CAMediaTimingFunction(controlPoints: 0.42, 0, 0.58, 1)
       context.allowsImplicitAnimation = true
