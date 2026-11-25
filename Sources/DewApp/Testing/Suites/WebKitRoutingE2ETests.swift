@@ -613,6 +613,35 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         }
       }
 
+      s.test("downloads: a WebKit page that moved its address in-page (pushState; replaceState while another page loads) names the moved address as the download's page",
+             timeout: 90, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let folder = try Self.downloadsFolder(ctx, app)
+        let (_, b) = try await Self.openDownloadsPage(ctx, app, d, w, "origin")
+        // A single-page app's address change: the page's document address follows it (WebKit's committed address).
+        _ = try await ctx.js(b, "(history.pushState({}, '', '/downloads/?n=origin-moved'), true)")
+        try await ctx.waitUntil("the page moved", timeout: 5) { b.state.url?.query == "n=origin-moved" }
+        let moved = try ctx.unwrap(b.state.url, "the moved address")
+        let entry = try await Self.download(ctx, app, "origin.txt") { try await Self.startUnclicked(ctx, b, "origin.txt") }
+        try Self.expectSaved(ctx, entry, as: "origin.txt", in: folder, from: b, page: moved)
+
+        // An in-page change while a load to another page is under way (WebKit's `url` already names that page): the
+        // download is still the shown page's, at its moved address.
+        let (_, g) = try await Self.openDownloadsPage(ctx, app, d, w, "origin-gap")
+        _ = try await ctx.js(g, "(setTimeout(() => { location.href = '/slow?ms=5000' }, 0), true)")
+        try await ctx.waitUntil("the slow load under way", timeout: 5) { g.state.isLoading }
+        _ = try await Self.download(ctx, app, "origin-gap.txt") {
+          _ = try await ctx.js(g, """
+            (() => { history.replaceState({}, '', '/downloads/?n=origin-gap-moved');
+                     const a = document.createElement('a'); a.href = 'data:text/plain,saved%20mid-load'; a.download = 'origin-gap.txt';
+                     document.body.appendChild(a); a.click(); a.remove(); return true })()
+            """)
+        }
+        let from = Self.whereFrom(folder.appendingPathComponent("origin-gap.txt"))
+        ctx.expect(from.contains { $0.hasSuffix("/downloads/?n=origin-gap-moved") } && !from.contains { $0.contains("/slow") },
+                   "Where from: the shown page's moved address, not the page being loaded", "\(from)")
+      }
+
       s.test("downloads: the WebKit page's context menu Download Linked File saves through Dew's downloads", timeout: 90,
              requires: web.union([.foreground])) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
@@ -1279,13 +1308,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
     let agent = quarantine["LSQuarantineAgentName"] as? String
     ctx.expect(agent != nil && agent != "com.apple.WebKit.Networking", "quarantined by Dew", agent ?? "no quarantine")
     ctx.expectEqual(quarantine["LSQuarantineType"] as? String, "LSQuarantineTypeWebDownload", "as a web download")
-    let size = getxattr(file.path, "com.apple.metadata:kMDItemWhereFroms", nil, 0, 0, 0)
-    var whereFrom: [String] = []
-    if size > 0 {
-      var bytes = Data(count: size)
-      _ = bytes.withUnsafeMutableBytes { getxattr(file.path, "com.apple.metadata:kMDItemWhereFroms", $0.baseAddress, size, 0, 0) }
-      whereFrom = (try? PropertyListSerialization.propertyList(from: bytes, format: nil)) as? [String] ?? []
-    }
+    let whereFrom = Self.whereFrom(file)
     ctx.expect(whereFrom.contains(page.absoluteString), "the page in Where from", "\(whereFrom)")
     ctx.expectEqual(b.state.url, page, "the page stayed")
   }
@@ -1362,6 +1385,15 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
     try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
     try await ctx.waitUntil("the page shows", timeout: 15) { !b.state.awaitsFirstDraw && app.runtime.shownView(for: tab) === b.view }
     return (tab, b)
+  }
+
+  /// Finder's "Where from" of `file` (`kMDItemWhereFroms`).
+  static func whereFrom(_ file: URL) -> [String] {
+    let size = getxattr(file.path, "com.apple.metadata:kMDItemWhereFroms", nil, 0, 0, 0)
+    guard size > 0 else { return [] }
+    var bytes = Data(count: size)
+    _ = bytes.withUnsafeMutableBytes { getxattr(file.path, "com.apple.metadata:kMDItemWhereFroms", $0.baseAddress, size, 0, 0) }
+    return (try? PropertyListSerialization.propertyList(from: bytes, format: nil)) as? [String] ?? []
   }
 
   /// Opens a context menu (`open`) and picks its item with `identifier` from inside the menu's tracking loop; the menu's

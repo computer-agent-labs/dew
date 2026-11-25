@@ -452,9 +452,15 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   /// Dew's "Download multiple files" question while it's up: downloads started meanwhile wait for its answer too.
   private var downloadQuestion: WebKitDownloadsQuestion?
 
-  /// The page's document now: the back-forward list's current entry, which follows an in-page address change
-  /// (`pushState`, a single-page app's), where the last commit doesn't.
-  var committedURL: URL? { webView.backForwardList.currentItem?.url ?? state.documentURL }
+  /// The page's document now: WebKit's own committed address (`_committedURL`, private): set at a commit and moved only
+  /// by an in-page change (`pushState`, `replaceState`, a fragment, a Back within the document). Neither `url` nor the
+  /// back-forward list's current entry: WebKit moves both to where a load or a Back is going before it commits, so a
+  /// download meanwhile, or an in-page change then, would name the page being gone to. Where this macOS's WebKit hasn't
+  /// it, the last commit's (`documentURL`).
+  var committedURL: URL? {
+    (webView.responds(to: Self.committedURLSelector) ? webView.value(forKey: "_committedURL") as? URL : nil) ?? state.documentURL
+  }
+  private static let committedURLSelector = NSSelectorFromString("_committedURL")
 
   /// A click or key press on the page (`DewWebView`): it may start one more download.
   fileprivate func userInteracted() { downloadLimit.userInteracted() }
