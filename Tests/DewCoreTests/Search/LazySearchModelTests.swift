@@ -794,15 +794,17 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(answered.calls.first?.2, "the blue one")
   }
 
-  /// An open page comes first from its first letters, as a search box's autofill does.
-  func testAnOpenPageLeadsFromItsFirstLetters() {
+  /// An open page heads the pages from its first letters, as a search box's autofill does, under the top rows.
+  func testAnOpenPageHeadsThePagesFromItsFirstLetters() {
     let model = makeModel()
     model.searchText = "lin"
     let linear = context.tabs[1].id
-    switch model.flatOptions.first?.action {
+    XCTAssertEqual(top(model), ["search", "dewAgent"])
+    XCTAssertEqual(titles(model).first { !$0.isEmpty }, "Pages")
+    switch rows(model, "Pages").first?.action {
     case .tab(let id, _): XCTAssertEqual(id, linear)
     case .historyItem(_, let id, _): XCTAssertEqual(id, linear)
-    default: XCTFail("the open Linear page leads after 3 letters")
+    default: XCTFail("the open Linear page heads the pages after 3 letters")
     }
   }
 

@@ -45,7 +45,7 @@ public enum LazySearchScoring {
   }
 
   /// Every typed word is a whole word of the title, and what's typed is specific (two words, or one of 5+ letters):
-  /// "alexi laiho", "easyringer". Such a page, if it's the only one, leads the list (it came after Search).
+  /// "ada park", "brightwater". Such a page, if it's the only one, heads the pages.
   public static func isPrecise(_ candidate: LazySearchRanking.SearchCandidate, terms: [Substring]) -> Bool {
     guard !terms.isEmpty, terms.count >= 2 || terms[0].count >= 5 else { return false }
     return terms.allSatisfy { candidate.titleTokens.tokens.contains($0) }
@@ -223,7 +223,7 @@ public enum LazySearchScoring {
 
   // MARK: Agents
 
-  /// An agent typed by name ("cla" → Claude Code) leads as a workspace does; "agent" lists them all.
+  /// An agent typed by name ("cla" → Claude Code) heads its group as a workspace does; "agent" lists them all.
   public static func agentScore(name: String, query: String) -> Int {
     let typed = query.lowercased().trimmingCharacters(in: .whitespaces)
     guard typed.count >= 2 else { return 0 }

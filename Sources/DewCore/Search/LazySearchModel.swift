@@ -59,7 +59,7 @@ public final class LazySearchModel {
   @ObservationIgnored private let requestIsPrivate: Bool
   /// The page whose URL the bar edits and its workspace (`LazySearchRequest.tabID` / `workspaceID`): Replace navigates
   /// that page and the pages the bar opens go into that workspace, even while the main window shows another one.
-  @ObservationIgnored private let targetTabID: UUID?
+  @ObservationIgnored let targetTabID: UUID?
   @ObservationIgnored private let targetWorkspaceID: UUID?
   /// ⌥⌘N's bar: the addresses it opens go into a mini-window (`LazySearchRequest.opensInMiniWindow`).
   @ObservationIgnored public let opensInMiniWindow: Bool
@@ -406,7 +406,7 @@ public final class LazySearchModel {
 
   /// Where what the bar opens goes: the edited page's workspace (a mini-window's, whatever the main window shows), else
   /// the current one. Every row's action follows it and its privacy (`opensIntoPrivate`), not the main window's.
-  private var destinationWorkspaceID: UUID? { targetWorkspaceID ?? snapshot.currentWorkspaceID }
+  var destinationWorkspaceID: UUID? { targetWorkspaceID ?? snapshot.currentWorkspaceID }
 
   /// The page Replace navigates: the edited one, else the current main or split-screen page.
   private func replacedTabID(side: Bool) -> UUID? {
@@ -797,8 +797,7 @@ public final class LazySearchModel {
       }
 
     case .askHelp:
-      // The Help row (or Ask Dew's, when the text reads as how to do something): Dew Agent's Help, whatever the text
-      // reads as.
+      // The Help row: Dew Agent's Help, whatever the text reads as.
       askDew(help: true)
 
     case .report(let code):

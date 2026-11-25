@@ -150,14 +150,17 @@ struct LazySearchOptionsBuilder {
     if !fullAddress { more += search.dropFirst() }
     more += modeRows.filter { $0.option.id != symbolMode?.option.id }.map(\.option)
     if !more.isEmpty { sections.append(section("", more)) }
-    // (The page to jump to is listed once, on top.)
-    let jumpTabID: UUID? = jump.flatMap { if case .historyItem(_, let id?, _) = $0.action { return id }; return nil }
+    // (The page to jump to is listed once, on top: not again in Pages, nor another page of its workspace with its title,
+    // which reads as the same row.)
+    let jumpTab: TabSummary? = jump.flatMap { if case .historyItem(_, let id?, _) = $0.action { return snapshot.tabByID[id] }; return nil }
     let rest = scored.filter { item in
       switch item.kind {
       case .goTo, .mode: return false
       case .page:
-        guard let jumpTabID, case .historyItem(_, let id?, _) = item.option.action else { return true }
-        return id != jumpTabID
+        guard let jumpTab, case .historyItem(_, let id?, _) = item.option.action else { return true }
+        let tab = snapshot.tabByID[id]
+        let sameRow = tab?.workspaceID == jumpTab.workspaceID && item.option.title.lowercased() == jump?.title.lowercased()
+        return id != jumpTab.id && !sameRow
       default: return true
       }
     }
@@ -770,8 +773,8 @@ struct LazySearchOptionsBuilder {
   }
 
   /// The second of the top rows after Go to: that site's page already open, to jump to instead of opening it again. Not
-  /// the page in front (⏎ would leave you where you are), one closing, one in an archived workspace (it would open as a
-  /// copy here), or a search's results on that site ("google.com" isn't a Google search page), unless that's what's
+  /// the page in front or the one the bar edits (⏎ would leave you where you are), one closing, one in an archived
+  /// workspace or in none (it would open as a copy here), or a search's results on that site ("google.com" isn't a Google search page), unless that's what's
   /// typed. A path typed or completed ("github.com/apple/") keeps its pages; a port ("localhost:3000") its own server's,
   /// and no port the site's usual one. In an incognito workspace only its own pages: another workspace's would open here
   /// as a copy, not jump. The address itself open comes first, then this workspace's, then the one used last.
@@ -796,14 +799,15 @@ struct LazySearchOptionsBuilder {
     let exact = key(target)
     var best: (hit: LazySearchSnapshot.TopHit, rank: (Int, Int, Date))?
     for candidate in snapshot.tabCandidates {
-      guard let hit = snapshot.topHit(forKey: candidate.key), let tab = hit.tab,
-            tab.id != snapshot.primaryTabID, tab.id != snapshot.secondaryTabID, tab.timeDeleted == nil,
-            !tab.isPendingDeletion, !snapshot.pendingTabIDs.contains(tab.id), !model.opensHere(tab),
-            tab.workspaceID.flatMap({ snapshot.workspaceByID[$0]?.archivedAt }) == nil,
+      // (The site first: most open pages aren't of it.)
+      guard AppletCatalog.normalizedHost(candidate.url?.host()) == site, let hit = snapshot.topHit(forKey: candidate.key),
+            let tab = hit.tab, tab.id != snapshot.primaryTabID, tab.id != snapshot.secondaryTabID, tab.id != model.targetTabID,
+            tab.timeDeleted == nil, !tab.isPendingDeletion, !snapshot.pendingTabIDs.contains(tab.id), !model.opensHere(tab),
+            let workspace = tab.workspaceID.flatMap({ snapshot.workspaceByID[$0] }), workspace.archivedAt == nil,
             AppletCatalog.normalizedHost(hit.url.host()) == site, port(hit.url) == targetPort else { continue }
       if let typedPath, !hit.url.path.lowercased().hasPrefix(typedPath) { continue }
       if !typedSearch, LazySearchScoring.isSearchResultsPage(hit.url) { continue }
-      let rank = (key(hit.url) == exact ? 1 : 0, tab.workspaceID == snapshot.currentWorkspaceID ? 1 : 0, tab.lastAccessed ?? .distantPast)
+      let rank = (key(hit.url) == exact ? 1 : 0, tab.workspaceID == model.destinationWorkspaceID ? 1 : 0, tab.lastAccessed ?? .distantPast)
       if best.map({ rank > $0.rank }) ?? true { best = (hit, rank) }
     }
     return best.map { topHitOption($0.hit, section: "Jump") }
