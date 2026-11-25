@@ -1678,10 +1678,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           app.rightPanel.sideViewType = .modal(.extensionPopup(extensionID: id))
           app.rightPanel.showing = true
         } else if case .modal(.extensionPopup) = app.rightPanel.sideViewType {
-          app.rightPanel.showing = false
-          app.rightPanel.sideViewType = .home
+          let popupView = app.rightPanel.sideViewType
+          app.rightPanel.showing = false  // which leaves the manager for next time (`RightPanelState.setShowing`)
+          // Leaving with a slide: the popup's side view stays (its page mirrored) until the slide is over (`sideLeft`),
+          // put back in this same change, so the manager never shows.
+          if extensions?.leavingSide == nil {
+            app.rightPanel.sideViewType = .home
+          } else {
+            app.rightPanel.sideViewType = popupView
+            extensions?.holdSide(in: app)
+          }
         }
       }
+      app.refreshDisplayedTabs()
+    }
+    extensions.sideLeft = { [weak self, weak extensions] window in
+      guard let app = window as? AppState ?? self?.appState, case .modal(.extensionPopup) = app.rightPanel.sideViewType,
+            extensions?.sidePopupExtensionID == nil else { return }
+      app.rightPanel.sideViewType = .home
       app.refreshDisplayedTabs()
     }
     // Side panels show in the active window's right panel; a window that has one gives its right panel back when it goes

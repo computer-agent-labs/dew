@@ -614,6 +614,9 @@ final class AppState {
     sideCardSlidingOut = out
     // Its page is let go on the next turn (not the close's 100 ms debounce: the slide is over).
     if gone { refreshDisplayedTabs(nextTurn: true) }
+    // Over (gone past the edge, or opened again on its way): an extension popup that left this window's panel lets its
+    // side view go back now.
+    if !out { extensions?.endLeavingSide(from: self) }
   }
   /// When the first side-pane refresh after a hover mode was asked for (system uptime).
   @ObservationIgnored private var sideHoverEndedAt: TimeInterval = -1
