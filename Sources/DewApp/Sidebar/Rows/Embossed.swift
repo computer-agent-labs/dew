@@ -113,12 +113,11 @@ struct EmbossedCardBackground: View {
   }
 }
 
-/// A key's edges, from the landing page's keys (site.css `.btn.light` / `.btn`; 2026-11-25: its bottom
-/// rim, half the page's 3 pt depth, in light and dark), drawn as a keycap's are: a light along the top only
-/// (white in light, white 22 % in dark), and below the face the key's side (slate in light, black in dark) over a soft
-/// fall straight down, with a line pressed in along the face's bottom. Nothing runs down the sides, so the top and the
-/// bottom never join round an end (2026-11-25). The side and the fall are drawn outside the face only, so glass
-/// never shows them through.
+/// The bottom of a key, from the landing page's keys (site.css `.btn.light` / `.btn`; 2026-11-25: its bottom
+/// rim, half the page's 3 pt depth, in light and dark): the key's side showing below the face (slate in
+/// light, black in dark) and a line pressed in along the face's bottom. It goes under the page rows' emboss
+/// (`EmbossedEdges`), which keeps the light along the top and the shadow: the only new part is the bottom
+/// (2026-11-25). The side is drawn outside the face only, so glass never shows it through.
 struct KeyEdge: ViewModifier {
   var cornerRadius: CGFloat
   /// How far the side shows below the face (the landing page's is 3).
@@ -128,35 +127,24 @@ struct KeyEdge: ViewModifier {
   func body(content: Content) -> some View {
     let dark = colorScheme == .dark
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-    // The top edge band, fading out before the corners turn down into the sides.
-    let topBand = LinearGradient(stops: [.init(color: .white, location: 0), .init(color: .white, location: 0.25),
-                                         .init(color: .clear, location: 0.6)], startPoint: .top, endPoint: .bottom)
-      .frame(height: cornerRadius)
     content
       .overlay {
-        ZStack {
-          shape.fill(dark ? Color.white.opacity(0.07) : Color.black.opacity(0.06))
-            .maskedOutside(reach: 4) { shape.offset(y: -2) }
-          shape.strokeBorder(dark ? Color.white.opacity(0.22) : Color.white, lineWidth: 1)
-            .mask(alignment: .top) { topBand }
-        }
-        .clipShape(shape)
-        .allowsHitTesting(false)
+        shape.fill(dark ? Color.white.opacity(0.07) : Color.black.opacity(0.06))
+          .maskedOutside(reach: 4) { shape.offset(y: -2) }
+          .clipShape(shape)
+          .allowsHitTesting(false)
       }
       .background {
-        ZStack {
-          shape.fill(Color.black).shadow(color: .black.opacity(dark ? 0.4 : 0.12), radius: 1.5, y: depth + 1)
-          shape.fill(dark ? Color.black.opacity(0.55) : Color(red: 30 / 255, green: 40 / 255, blue: 70 / 255).opacity(0.24))
-            .offset(y: depth)
-        }
-        .maskedOutside(reach: depth + 6) { shape }
-        .allowsHitTesting(false)
+        shape.fill(dark ? Color.black.opacity(0.55) : Color(red: 30 / 255, green: 40 / 255, blue: 70 / 255).opacity(0.24))
+          .offset(y: depth)
+          .maskedOutside(reach: depth + 2) { shape }
+          .allowsHitTesting(false)
       }
   }
 }
 
 extension View {
-  /// `KeyEdge`: a keycap's edges round a raised face.
+  /// `KeyEdge`: a key's side and pressed foot under a raised face; pair it with `embossed`.
   func keyEdge(cornerRadius: CGFloat, depth: CGFloat = 1.5) -> some View {
     modifier(KeyEdge(cornerRadius: cornerRadius, depth: depth))
   }

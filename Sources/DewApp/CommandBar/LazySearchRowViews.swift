@@ -660,8 +660,8 @@ struct LazySearchHighlight: View {
         .embossed(cornerRadius: 8)
     } else {
       // The highlighted row is a raised glass key (glass only, then the landing page's key edge, "7",
-      // in light and dark): glass a step lighter than the panel, so it stands off it, with a keycap's edges (`KeyEdge`: a
-      // light along the top, the key's 1.5 pt side under it).
+      // in light and dark): glass a step lighter than the panel, so it stands off it, with the page rows' emboss and a
+      // key's bottom under it (`KeyEdge`: its 1.5 pt side and pressed foot).
       LazySearchRaisedRow()
     }
   }
@@ -669,8 +669,8 @@ struct LazySearchHighlight: View {
 
 /// Lazy Search's highlighted row: glass a step up from the panel it sits on. The contrast work's step (cards at 0.8 over
 /// a 0.65 frame, `EmbossedCardBackground`) is a step off the window's frame, and this panel already is that step: at
-/// it the row measured the panel's own brightness. So light fills white at 0.92 (235 on a 228 panel; the glass caps how
-/// light it goes) and dark lifts the theme's tint 10 levels (53 on 45, where at the panel's own it sank to 37).
+/// it the row measured the panel's own brightness. So light fills the theme's tint at 0.92 (232 on a 223 panel; the glass
+/// caps how light it goes) and dark lifts the tint 10 levels (53 on 45, where at the panel's own it sank to 37).
 private struct LazySearchRaisedRow: View {
   @Environment(Palette.self) private var palette
   @Environment(\.colorScheme) private var colorScheme
@@ -680,7 +680,7 @@ private struct LazySearchRaisedRow: View {
     let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
     Group {
       if palette.glassFrame {
-        FrameGlass(fill: palette.incognito ? palette.background : dark ? palette.background.lighten(by: 10, invertInDarkMode: false) : .white,
+        FrameGlass(fill: dark && !palette.incognito ? palette.background.lighten(by: 10, invertInDarkMode: false) : palette.background,
                    shape: shape,
                    fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : dark ? nil : 0.92)
           .environment(\.maxGlassOverDesktop, true)
@@ -689,6 +689,9 @@ private struct LazySearchRaisedRow: View {
       }
     }
     .keyEdge(cornerRadius: 8)
+    // Light: full white, a shade off the theme's warm face, so the top rim shows; the page rows' 55 % reads as nothing
+    // on a neutral face. Dark keeps theirs.
+    .embossed(cornerRadius: 8, peak: dark ? nil : 1)
   }
 }
 
