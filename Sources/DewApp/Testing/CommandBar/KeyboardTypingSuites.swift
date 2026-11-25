@@ -415,6 +415,73 @@ extension CommandTrackSuites {
       await d.e2eCloseTab(id: plain)
     }
 
+    // Single keys on a page: single-key shortcuts on, two pages,
+    // `dew go` to the second, then a plain D (Mark as done) and a plain Z (undo) posted to the key window. D closes the
+    // page with one "Marked as done" toast that has Undo, as `dew --json ui state` reports it; Z brings the page back and
+    // the toast goes. Nothing clicks the page first: the keyboard is where `dew go` left it.
+    s.test("single keys: D on a page marks it done with one Undo toast, Z brings it back (after dew go)",
+           timeout: 60, requires: web.union([.foreground])) { ctx in
+      let (d, w, foreground) = try await ctx.commandTrackShell()
+      guard foreground else { try ctx.skip("needs Dew in front: the keys go to the key window") }
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let saved = system.env.settings.settings
+      defer { system.env.settings.settings = saved; system.env.shortcuts.rebuild() }
+      system.env.settings.settings.enableSingleKeyShortcuts = true
+      system.env.shortcuts.rebuild()
+      let workspace = d.e2eCurrentWorkspaceID()
+      let first = await d.e2eCreateTab(url: try ctx.fixture("/tab", ["n": "single-d-1"]), workspaceID: workspace, parentID: nil, select: true)
+      let second = await d.e2eCreateTab(url: try ctx.fixture("/tab", ["n": "single-d-2"]), workspaceID: workspace, parentID: nil, select: false)
+      ctx.onCleanup { await d.e2eCloseTab(id: second); await d.e2eCloseTab(id: first) }
+      try await ctx.waitUntil("the first page displayed", timeout: 10) { ctx.isDisplayed(d, w, first) }
+      let secondTab = try ctx.unwrap(UUID(uuidString: second).flatMap(app.findTab), "the second page")
+
+      // The rig's steps: `dew focus`, `dew go <page>`, `dew --json ui state`, through the app's own command handler.
+      let commands = DewCommands(appDelegate: delegate)
+      @MainActor func dew(_ argv: String...) async -> DewResponse {
+        await commands.handle(DewRequest(argv: argv, cwd: NSTemporaryDirectory(), json: true))
+      }
+      @MainActor func toastTitles() async -> [String]? {
+        let state = JSONValue.parse(Data((await dew("ui", "state")).stdout.utf8))
+        return state["toasts"].array?.compactMap(\.string)
+      }
+      @MainActor func keys() -> String {
+        let snapshot = system.resolver.snapshot(for: NSApp.keyWindow)
+        return "key window \(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil") (main \(NSApp.keyWindow === w)), "
+          + "first responder \(NSApp.keyWindow?.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"), "
+          + "snapshot \(snapshot.window) \(snapshot.responder) editable \(snapshot.editableFocused), focused area \(app.focusedArea)"
+      }
+      _ = await dew("focus")
+      let went = await dew("go", second)
+      ctx.expect(went.exitCode == 0, "dew go", went.stderr)
+      try await ctx.waitUntil("the second page displayed", timeout: 10) { ctx.isDisplayed(d, w, second) }
+      try await ctx.waitUntil("no toast before the key", timeout: 6) { await toastTitles() == [] }
+      try await ctx.env.ensureForeground(w)
+      ctx.log("before D: \(keys())")
+
+      try await ctx.step("D: the page is marked done, with one Undo toast") {
+        let lastCommand = system.env.lastExecutedCommandID
+        await E2EInput.press("d", in: NSApp.keyWindow ?? w)
+        let closed = await ctx.poll(timeout: 3) { secondTab.liveState.pendingDeletion || !(app.currentWorkspace?.tabs.contains(secondTab) ?? false) }
+        ctx.log("after D: \(keys()); last command \(system.env.lastExecutedCommandID?.rawValue ?? "nil") (was \(lastCommand?.rawValue ?? "nil"))")
+        ctx.expect(closed, "D marked the page done")
+        try await ctx.waitUntil("one toast in ui state", timeout: 3) { await toastTitles()?.count == 1 }
+        let titles = await toastTitles()
+        ctx.expectEqual(titles, [BrowserActions.markedAsDoneTitle], "the toast is \"Marked as done\"")
+        ctx.expect(app.toasts.visibleToasts.contains { $0.title == BrowserActions.markedAsDoneTitle && $0.action?.title == "Undo" },
+                   "with Undo", "\(app.toasts.visibleToasts.map { "\($0.title) [\($0.action?.title ?? "-")]" })")
+      }
+
+      try await ctx.step("Z: the page comes back and the toast goes") {
+        await E2EInput.press("z", in: NSApp.keyWindow ?? w)
+        try await ctx.waitUntil("the page is back", timeout: 3) {
+          !secondTab.liveState.pendingDeletion && (app.currentWorkspace?.tabs.contains(secondTab) ?? false)
+        }
+        try await ctx.waitUntil("no toast left in ui state", timeout: 6) { await toastTitles() == [] }
+      }
+    }
+
     s.test("classic shortcuts: Chrome's reserved ones run before the page, also while typing; the others go to the page first",
            timeout: 90, requires: web.union([.foreground])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
@@ -1054,7 +1121,7 @@ extension CommandTrackSuites {
       // request becomes the 100 ms wait (`refreshDisplayedTabs`), as for any switch that close to the last. Today's shows
       // the page j went to under the bar until that wait ends, then the New Page, with the bar and what was typed in it
       // kept. The twin settles a reused New Page in the bar's first commit only when its refresh is due next turn
-      // (`AppState.twinFreshNewPageBehind`): it must wait here too. The reuse step above covers
+      // (`AppState.twinFreshNewPageBehind`, 504a3aa45): it must wait here too. The reuse step above covers
       // ⌘T after the quiet interval. The first-commit check isn't made here: this bar's first commit has j's page under
       // it on purpose (the twin's record says the page is behind), so only its record is logged, whichever case of
       // `CommandBarFirstCommit` it is (the strict check of the steps above isn't applied).
