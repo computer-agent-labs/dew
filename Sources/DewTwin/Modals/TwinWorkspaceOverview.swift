@@ -1836,11 +1836,16 @@ extension TwinWorkspaceOverview {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// 12 + the name's line (18) + 3 + the count's line (16 with chips) + 10.
+    /// 12 + the name's line (19) + 3 + the count's line (16 with chips) + 10.
     var height: CGFloat {
       let countLine = chips.isEmpty ? ceil(count.intrinsicContentSize.height) : 16
-      return 12 + Metrics.workspaceTitleIconSize + 3 + countLine + 10
+      return 12 + Self.nameLine + 3 + countLine + 10
     }
+
+    /// The name's line: a point taller than the icon's 18 pt box. Measured on today's sheet (macOS 27, 2x, light, dark):
+    /// the name and its icon sit half a point under the twin's, the count and the rows a whole point; the twin had
+    /// made the line the box's 18 pt.
+    static let nameLine: CGFloat = Metrics.workspaceTitleIconSize + 1
 
     func show(_ model: WorkspaceOverview.Card, elsewhere: Bool, profile: String?) {
       self.model = model
@@ -1869,7 +1874,7 @@ extension TwinWorkspaceOverview {
       // (Quick workspaces' line at 70 % and italic name went with them.)
       let lineAlpha: CGFloat = 1
       let box = Metrics.workspaceTitleIconSize
-      let midY = 12 + box / 2
+      let midY = 12 + Self.nameLine / 2
       var x: CGFloat = 15
       // The hat and glasses first on an incognito workspace (14 pt, primary at 80 %), 5 pt before the name.
       hat.isHidden = !isPrivate
@@ -1905,7 +1910,7 @@ extension TwinWorkspaceOverview {
         icon.frame = drawn.frame.offsetBy(dx: name.frame.maxX - 2 + 5, dy: midY - box / 2)
       }
       // How many pages, and the chips after it (5 pt apart).
-      let countTop = 12 + box + 3
+      let countTop = 12 + Self.nameLine + 3
       let countLine = chips.isEmpty ? ceil(count.intrinsicContentSize.height) : 16
       let countMid = countTop + countLine / 2
       TwinWorkspaceOverview.place(count, x: 15, midY: countMid)
