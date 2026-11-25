@@ -95,7 +95,7 @@ enum ImportScriptedRun {
         report["defaultPasswordManager"] = importer.commands.extensions?.currentPasswordManager
         try? await Task.sleep(nanoseconds: 500_000_000)
         snapshot(app, "extensions-list", in: reportDirectory)
-        if flow.stage == .extensions { importer.finishExtensions(flow) }
+        if flow.stage == .finished { importer.finishImport(flow) }
         if allowMore, !installer.awaitingApproval.isEmpty, let extensions = importer.commands.extensions {
           report["promptShown"] = await wait(seconds: 30) { extensions.pendingPrompt != nil }
           report["promptLines"] = extensions.pendingPrompt?.lines.count
@@ -107,7 +107,7 @@ enum ImportScriptedRun {
           report["extensionsInstalledAfterAllow"] = installer.items.filter { extensions.model.info($0.id) != nil }.map(\.id)
         }
       }
-      if flow.stage == .extensions { importer.finishExtensions(flow) }
+      if flow.stage == .finished { importer.finishImport(flow) }
       if flow.installer != nil {
         // What the installs left open (an extension's welcome page closes unseen): 12 s past the last one, its window.
         try? await Task.sleep(nanoseconds: 12_000_000_000)

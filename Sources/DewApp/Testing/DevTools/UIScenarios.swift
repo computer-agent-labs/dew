@@ -296,7 +296,7 @@ enum UIScenarios {
       guidedrop, guidelow, guidescreen, guideswitch, guidemic, guidefolders, guidefoldersindew, guidefoldersclosed, guidegranted, guidelater,
       guideindew, guiderelaunch, guideclosed, guidedark, signin, signindark, dewmark, dewmarkdark, dewmarkoverview, dewmarkoverviewdark, dewmarklive, dewmarkloading, dewmarksearch, dewmarksearchdark,
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
-      setupchromeauthorize, importchromeauthorize, importchromewaiting,
+      setupchromeauthorize, importchromeauthorize, importchromewaiting, migrationmodal,
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       promptlocation, promptnotifications, promptclipboard, promptcamoldengine,
@@ -859,6 +859,8 @@ enum UIScenarios {
         await SetupSnapshots.runChromeAuthorize(app: app, window: window, inSetup: self == .setupchromeauthorize, name: rawValue)
       case .importchromewaiting:
         await SetupSnapshots.runImportWaiting(app: app, window: window, name: rawValue)
+      case .migrationmodal:
+        await SetupSnapshots.runMigrationModal(app: app, window: window)
       case .emptyworkspace:
         app.actions.createWorkspace(title: "Empty", icon: "🌱", goTo: true)
         try? await Task.sleep(for: .milliseconds(600))  // the wallpaper cross-fade (0.3 s)
@@ -1536,7 +1538,6 @@ enum UIScenarios {
                            ImportProfile(name: "Work", directory: home.appendingPathComponent("Profile 1"))]
           flow.profile = flow.profiles.first
         }
-        flow.showOptions = true
       case .importempty:
         // Import from Safari with no kind picked (an empty home, so nothing real is read or asked for): Start is
         // disabled, in the shared button styles' disabled look.
@@ -2157,7 +2158,7 @@ enum UIScenarios {
         let v = app.displayedPrimaryTab.flatMap { app.runtime.browser(for: $0)?.view }
         let log = "afterEsc fullscreenTab=\(!app.htmlFullscreenTabs.isEmpty) windowFS=\(window.styleMask.contains(.fullScreen)) view=\(v.map { $0.convert($0.bounds, to: nil) } ?? .zero)\n"
         if let h = FileHandle(forWritingAtPath: "/tmp/dew-ui-htmlfs.txt") { h.seekToEndOfFile(); h.write(log.data(using: .utf8)!); h.closeFile() }
-      case .onboarding, .setup, .setupapps, .setupardia, .setupdia, .setupprofiles, .setupchromeauthorize, .importchromeauthorize, .importchromewaiting:
+      case .onboarding, .setup, .setupapps, .setupardia, .setupdia, .setupprofiles, .setupchromeauthorize, .importchromeauthorize, .importchromewaiting, .migrationmodal:
         app.onboarding = nil
         app.commandSystem?.importer?.dismiss()
         SetupSnapshots.undo()
@@ -2469,7 +2470,6 @@ enum UIScenarios {
         UIScenarios.importHome = nil
       case .importoptions, .importoptionsdark, .importoptionschrome, .importempty:
         guard let importer = app.commandSystem?.importer else { break }
-        importer.currentFlow?.showOptions = false
         importer.dismiss()
         if let locator = UIScenarios.importLocatorBefore { importer.locator = locator }
         UIScenarios.importLocatorBefore = nil

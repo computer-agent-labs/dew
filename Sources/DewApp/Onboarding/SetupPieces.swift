@@ -36,6 +36,7 @@ struct SetupStepHeader: View {
   var canGoBack = true
   /// No way back once a step is done (a finished import): the dots stay, the chevron goes.
   var showsBack = true
+  var idPrefix = "setup"
   let back: () -> Void
 
   var body: some View {
@@ -53,7 +54,7 @@ struct SetupStepHeader: View {
       .buttonStyle(SignInPressStyle())
       .disabled(!canGoBack)
       .accessibilityLabel(Text("Back"))
-      .e2eFrame("setup.back")
+      .e2eFrame("\(idPrefix).back")
       }
       HStack(spacing: 5) {
         ForEach(1...max(1, count), id: \.self) { index in
@@ -64,7 +65,7 @@ struct SetupStepHeader: View {
       }
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(Text("Step \(step) of \(count)"))
-      .e2eFrame("setup.steps")
+      .e2eFrame("\(idPrefix).steps")
     }
     .frame(height: 26)
     .animationWrapper(.easeInOut(duration: 0.25), value: step)

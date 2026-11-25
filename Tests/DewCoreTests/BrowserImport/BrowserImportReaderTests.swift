@@ -109,6 +109,26 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertNil(ImportBrowser.firefox.safeStorageService)
   }
 
+  /// Only channels whose data folder and Keychain item Dew actually reads match `forBundleIdentifier`: Chrome/Brave/Edge/
+  /// Orion separate beta/canary/nightly/RC channels stay out, while Firefox and Zen share `profiles.ini` across theirs.
+  func testBundleIdentifiersMatchOnlySupportedChannels() {
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("com.google.Chrome"), .chrome)
+    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.google.Chrome.beta"))
+    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.google.Chrome.dev"))
+    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.google.Chrome.canary"))
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("com.brave.Browser"), .brave)
+    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.brave.Browser.beta"))
+    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.brave.Browser.nightly"))
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("com.microsoft.edgemac"), .edge)
+    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.microsoft.edgemac.Beta"))
+    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.microsoft.edgemac.Dev"))
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("com.kagi.kagimacOS"), .orion)
+    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.kagi.kagimacOS.RC"))
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("org.mozilla.firefoxdeveloperedition"), .firefox)
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("org.mozilla.nightly"), .firefox)
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("app.zen-browser.zen.twilight"), .zen)
+  }
+
   func testEdgeCookiesFromItsOwnDirectory() throws {
     try fixture.makeChrome(root: "Library/Application Support/Microsoft Edge")
     try assertChromiumCookies(browser: .edge)

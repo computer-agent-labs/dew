@@ -321,6 +321,153 @@ enum SetupSnapshots {
     }
   }
 
+  /// The redesigned in-app migration modal across every state in Light and Dark:
+  /// `migration-{pick,profiles-4,profiles-8,what,waiting,done}-{light,dark}.png`.
+  static func runMigrationModal(app: AppState, window: NSWindow) async {
+    guard let importer = (NSApp.delegate as? AppDelegate)?.importer else { return }
+    let home = (try? SetupFixtureHome.make()) ?? FileManager.default.temporaryDirectory.appendingPathComponent("dew-mig-\(UUID().uuidString)")
+    let originalLocator = importer.locator
+    let originalUsesAppIcons = importer.usesAppIcons
+    let originalLegacy = importer.importLegacySigmaOS
+    importer.locator = BrowserImportLocator(homeDirectory: home)
+    importer.usesAppIcons = false
+    importer.importLegacySigmaOS = originalLegacy ?? {}
+    importer.loadAppIcons()
+    restore = {
+      importer.dismiss()
+      importer.locator = originalLocator
+      importer.usesAppIcons = originalUsesAppIcons
+      importer.importLegacySigmaOS = originalLegacy
+      try? FileManager.default.removeItem(at: home)
+    }
+
+    let installedBrowsers: [ImportBrowserOption] = [
+      ImportBrowserOption(browser: .chrome, isInstalled: true, hasData: true, isDefault: true, summary: "4 profiles · tabs · bookmarks"),
+      ImportBrowserOption(browser: .arc, isInstalled: true, hasData: true, isDefault: false, summary: "3 spaces · 7 pinned · 6 favorites"),
+      ImportBrowserOption(browser: .safari, isInstalled: true, hasData: true, isDefault: false, permission: .fullDiskAccess, summary: nil),
+      ImportBrowserOption(browser: .brave, isInstalled: true, hasData: true, isDefault: false, summary: "Tabs, bookmarks and passwords"),
+      ImportBrowserOption(browser: .firefox, isInstalled: true, hasData: true, isDefault: false, summary: "Tabs, bookmarks and history"),
+      ImportBrowserOption(browser: .zen, isInstalled: true, hasData: true, isDefault: false, summary: "Spaces, pinned tabs and essentials"),
+      ImportBrowserOption(browser: .sidekick, isInstalled: true, hasData: true, isDefault: false, summary: "Tabs, bookmarks and passwords"),
+    ]
+    let profiles4 = [
+      ImportProfile(name: "Personal (ada@example.com)", directory: home.appendingPathComponent("Default"), isDefault: true),
+      ImportProfile(name: "Work — Engineering (ada@work.example.com)", directory: home.appendingPathComponent("Profile 1")),
+      ImportProfile(name: "Design Systems & Brand Research", directory: home.appendingPathComponent("Profile 2")),
+      ImportProfile(name: "Side Projects & Open Source", directory: home.appendingPathComponent("Profile 3")),
+    ]
+    let profiles8 = profiles4 + [
+      ImportProfile(name: "Client Staging (qa@client.example.com)", directory: home.appendingPathComponent("Profile 4")),
+      ImportProfile(name: "Investor Relations & Board Prep", directory: home.appendingPathComponent("Profile 5")),
+      ImportProfile(name: "Recruiting & Candidate Reviews", directory: home.appendingPathComponent("Profile 6")),
+      ImportProfile(name: "Finance & Legal Operations", directory: home.appendingPathComponent("Profile 7")),
+    ]
+    let sampleWindowTabs = [
+      ImportedSessionTab(url: URL(string: "https://linear.app")!, title: "Linear", locked: true),
+      ImportedSessionTab(url: URL(string: "https://figma.com")!, title: "Figma", locked: true),
+      ImportedSessionTab(url: URL(string: "https://github.com")!, title: "GitHub", folders: ["Work"]),
+      ImportedSessionTab(url: URL(string: "https://docs.google.com")!, title: "Spec", folders: ["Work"]),
+    ]
+    let sampleWindows = [
+      ImportedSessionWorkspace(title: "Chrome window 1", icon: "1.circle.fill", tabs: sampleWindowTabs),
+      ImportedSessionWorkspace(title: "Chrome window 2", icon: "2.circle.fill", tabs: [
+        ImportedSessionTab(url: URL(string: "https://notion.so")!, title: "Notion", locked: true),
+        ImportedSessionTab(url: URL(string: "https://stripe.com")!, title: "Stripe", folders: ["Finance"]),
+      ]),
+    ]
+    var sampleScan = BrowserImportScan(browser: .chrome, profiles: profiles4)
+    sampleScan.profile = profiles4.first
+    sampleScan.windows = sampleWindows
+    sampleScan.counts = [.session: 2, .bookmarks: 46, .passwords: 5, .cookies: 2, .history: 78, .extensions: 3]
+
+    func configureWhat(_ flow: ImportFlow) {
+      flow.browser = .chrome
+      flow.profiles = profiles4
+      flow.profile = profiles4.first
+      flow.excludedProfiles = []
+      flow.access = .ready
+      flow.scanning = false
+      flow.problem = nil
+      flow.summary = nil
+      flow.progress = nil
+      flow.keychainAllowed = false
+      flow.scan = sampleScan
+      flow.selectedTypes = Set(ImportBrowser.chrome.supportedTypes)
+      flow.kinds = ImportBrowser.chrome.supportedTypes.map { type in
+        var kind = ImportKindOption(type: type, browser: .chrome)
+        kind.count = sampleScan.counts[type]
+        return kind
+      }
+      flow.stage = .confirm
+    }
+
+    await withMagic(app) {
+      // 1. Pick browser
+      importer.dismiss()
+      importer.presentImport()
+      await until { importer.currentFlow != nil }
+      if let flow = importer.currentFlow {
+        flow.browsers = installedBrowsers
+        flow.browser = .chrome
+        flow.stage = .chooseBrowser
+        flow.scanning = false
+      }
+      await shot("migration-pick", window)
+
+      // 2. Pick your profiles (4 profiles)
+      if let flow = importer.currentFlow {
+        configureWhat(flow)
+        flow.profiles = profiles4
+        flow.stage = .profiles
+      }
+      await shot("migration-profiles-4", window)
+
+      // 3. Pick your profiles (8 profiles, scrollable)
+      if let flow = importer.currentFlow {
+        configureWhat(flow)
+        flow.profiles = profiles8
+        flow.stage = .profiles
+      }
+      await shot("migration-profiles-8", window)
+
+      // 4. What comes over
+      if let flow = importer.currentFlow {
+        configureWhat(flow)
+      }
+      await shot("migration-what", window)
+
+      // 5. Waiting for macOS Files & Folders access
+      if let flow = importer.currentFlow {
+        configureWhat(flow)
+        flow.access = .waitingForBrowserData
+      }
+      await shot("migration-waiting", window)
+
+      // 6. All moved in (summary + folders review row + green callout)
+      if let flow = importer.currentFlow {
+        configureWhat(flow)
+        var summary = BrowserImportSummary(browser: .chrome)
+        summary.workspaces = 2
+        summary.lockedPages = 3
+        summary.folders = 2
+        summary.bookmarks = 46
+        summary.passwords = 5
+        summary.cookies = 2
+        summary.historyItems = 78
+        summary.extensions = [
+          ImportedExtension(id: "ext-1", name: "1Password"),
+          ImportedExtension(id: "ext-2", name: "uBlock Origin Lite"),
+          ImportedExtension(id: "ext-3", name: "React DevTools"),
+        ]
+        summary.succeeded = Set(ImportBrowser.chrome.supportedTypes)
+        flow.summary = summary
+        flow.folderCount = 2
+        flow.stage = .finished
+      }
+      await shot("migration-done", window)
+    }
+  }
+
   private static func withMagic(_ app: AppState, _ body: () async -> Void) async {
     let oldScheme = app.preferences.colorScheme
     app.colorScheme = .magic

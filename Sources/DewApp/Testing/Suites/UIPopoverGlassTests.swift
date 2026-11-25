@@ -119,19 +119,12 @@ extension UISuites {
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let commands = try ctx.unwrap(app.commandSystem, "command system")
-      let importer = try ctx.unwrap(commands.importer, "importer")
       let previousScheme = app.preferences.colorScheme
-      let originalLocator = importer.locator
-      let home = FileManager.default.temporaryDirectory.appendingPathComponent("dew-popover-glass-\(UUID().uuidString)")
-      try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
       defer { app.colorScheme = previousScheme }
       ctx.onCleanup {
         app.sidebar.iconPickerItemID = nil
         commands.env.keyboard.recording = nil
-        importer.dismiss()
-        importer.locator = originalLocator
         commands.env.modals.dismiss()
-        try? FileManager.default.removeItem(at: home)
       }
       // Two kinds of tweak, so Settings › Tweaks' kind menu has choices.
       let library = app.library
@@ -189,26 +182,6 @@ extension UISuites {
           try await gone("\(look): \(kind.rawValue)")
         }
         spot.removeFromSuperview()
-
-        // The import's options, in the import window (the `importoptions` scenario's set-up).
-        importer.locator = BrowserImportLocator(homeDirectory: home)
-        importer.presentImport(browser: .safari)
-        let flow = try ctx.unwrap(importer.currentFlow, "import flow")
-        try await ctx.waitUntil("\(look): counted", timeout: 10) { !flow.scanning }
-        let counts: [ImportDataType: Int] = [.bookmarks: 71, .history: 6_144, .cookies: 113, .passwords: 42, .session: 0, .extensions: 5]
-        flow.kinds = ImportBrowser.safari.supportedTypes.map { type in
-          var kind = ImportKindOption(type: type, browser: .safari)
-          kind.count = counts[type]
-          return kind
-        }
-        flow.selectedTypes = Set(ImportBrowser.safari.supportedTypes).subtracting([.session])
-        flow.showOptions = true
-        await PopoverGlassProbe.shoot(ctx, w, try await shown("\(look): the import's options"), "import-options-\(look)")
-        flow.showOptions = false
-        try await gone("\(look): the import's options")
-        importer.dismiss()
-        importer.locator = originalLocator
-        try await ctx.waitUntil("\(look): the import closed", timeout: 5) { commands.env.modals.modal == nil }
 
         // The shortcut recorder: a click on a command's keys in Settings › Shortcuts.
         commands.env.modals.present(.accountPreferences(.shortcuts))

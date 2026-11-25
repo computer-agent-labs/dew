@@ -153,16 +153,13 @@ extension ImportSystem {
     return (engine as? AccountScopedEngine)?.isOpen ?? true
   }
 
-  /// All of them tried: when the list isn't on screen to say it, a toast does (the setup's only when some didn't come).
+  /// All of them tried: when the summary isn't on screen to say it, a toast does (the setup's only when some didn't come).
   private func extensionsDidFinish(_ installer: ImportExtensionInstaller, flow: ImportFlow?) {
     guard accountIsOpen else { return }
     if installer.total == 0 || (installer.addedCount == 0 && installer.notAdded.isEmpty) {
-      // None could come over (none on the store), or every prompt was answered no: nothing to list or say.
-      // (The list stays while it has its "extensions from folders" row.)
-      if let flow, flow.stage == .extensions, isShowingFlow(flow), flow.folderCount == 0 { finishExtensions(flow) }
       return
     }
-    if let flow, flow.stage == .extensions, isShowingFlow(flow) { return }
+    if let flow, flow.stage == .finished, isShowingFlow(flow) { return }
     let notAdded = installer.notAdded
     if flow?.inline == true && notAdded.isEmpty { return }
     if flow == nil, setupIsShowing() {
