@@ -39,6 +39,7 @@ final class DewApplication: DewEngineApplication {
   ]
 
   private static let pointerInput: Set<NSEvent.EventType> = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+  private static let pressInput: Set<NSEvent.EventType> = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
 
   /// Input that's someone's: the person's, or an agent's that a `dew` command sent (`AgentInput`).
   private static let personOrAgentInput: Set<NSEvent.EventType> = [
@@ -104,7 +105,15 @@ final class DewApplication: DewEngineApplication {
         }
       }
     }
+    // An agent's press while Dew is behind another app: the window stays where it is (`AgentClickNoRaise`).
+    let agentPress = MainActor.assumeIsolated {
+      event.window.flatMap { window -> NSWindow? in
+        Self.pressInput.contains(event.type) && AgentInput.keepsWindowBehind(appIsActive: NSApp.isActive) ? window : nil
+      }
+    }
+    if let window = agentPress { MainActor.assumeIsolated { AgentClickNoRaise.willPress(event, in: window) } }
     super.sendEvent(event)
+    if agentPress != nil { MainActor.assumeIsolated { AgentClickNoRaise.pressHandled() } }
     if event.type == .keyDown { MainActor.assumeIsolated { keyDownDispatched?(event) } }
     if event.type == .keyUp { MainActor.assumeIsolated { keyUpDispatched?(event) } }
   }
