@@ -290,6 +290,7 @@ final class ImportSystem {
   /// staying on `.chooseBrowser` until the user clicks Continue.
   func chooseBrowser(_ browser: ImportBrowser, in flow: ImportFlow, checksAccess: Bool = true) {
     stopWaitingForAccess(flow)
+    flow.continueRun = nil
     flow.browser = browser
     flow.profiles = []
     flow.profile = nil
@@ -298,6 +299,7 @@ final class ImportSystem {
     flow.scan = nil
     flow.scanTask = nil
     flow.accessCheck = nil
+    flow.scanning = false
     flow.problem = nil
     flow.summary = nil
     flow.progress = nil
@@ -325,11 +327,13 @@ final class ImportSystem {
   /// Continue from the browser picker: waits for an in-flight profile scan so multi-profile browsers never skip
   /// "Pick your profiles", then routes to `.profiles` (2+ profiles) or `.confirm` (1 profile / protected folder).
   func continueFromChooseBrowser(_ flow: ImportFlow) async {
-    guard let browser = flow.browser, flow.stage == .chooseBrowser else { return }
+    guard let browser = flow.browser, flow.stage == .chooseBrowser, isLive(flow) else { return }
+    let run = UUID()
+    flow.continueRun = run
     if flow.access == .needsBrowserData {
       let folder = locator.dataDirectory(for: browser)
       let allowed = await Task.detached(priority: .userInitiated) { ImportFileAccess.canList(folder) }.value
-      guard flow.browser == browser, flow.stage == .chooseBrowser else { return }
+      guard isLive(flow), flow.continueRun == run, flow.browser == browser, flow.stage == .chooseBrowser else { return }
       if allowed {
         flow.access = .ready
         scan(flow)
@@ -338,7 +342,8 @@ final class ImportSystem {
     if flow.scanning, let task = flow.scanTask {
       await task.value
     }
-    guard flow.browser == browser, flow.stage == .chooseBrowser else { return }
+    guard isLive(flow), flow.continueRun == run, flow.browser == browser, flow.stage == .chooseBrowser else { return }
+    flow.continueRun = nil
     if flow.showsProfiles {
       flow.stage = .profiles
     } else if flow.singleImport {
@@ -359,6 +364,7 @@ final class ImportSystem {
   /// Back chevron inside the import modal.
   func goBack(_ flow: ImportFlow) {
     guard flow.stage != .importing else { return }
+    flow.continueRun = nil
     stopWaitingForAccess(flow)
     flow.problem = nil
     if flow.stage == .confirm && flow.showsProfiles {
@@ -423,7 +429,10 @@ final class ImportSystem {
   }
 
   func dismiss() {
-    if let flow { stopWaitingForAccess(flow) }
+    if let flow {
+      flow.continueRun = nil
+      stopWaitingForAccess(flow)
+    }
     env.modals.dismiss()
     flow = nil
     flowModalID = nil
@@ -453,9 +462,18 @@ final class ImportSystem {
       }.value
       guard let flow, flow.browser == browser, flow.scanRun == run, let scan = scans.first else { return }
       flow.scanning = false
-      flow.apply(scans)
       // Safari: a folder the selected kinds don't need may stay private (its kinds just aren't counted).
-      if scan.blocked, browser.family != .safari || !self.canReadSafari(flow.selectedTypes) { self.blocked(flow, browser: browser) }
+      if scan.blocked, browser.family != .safari || !self.canReadSafari(flow.selectedTypes) {
+        // Leave kind counts unknown (`nil`) rather than recording unreadable data as 0, so Bring it over asks for access.
+        flow.scan = scan
+        if flow.stage == .chooseBrowser {
+          flow.access = browser.family == .safari ? .needsFullDiskAccess : .denied
+        } else {
+          self.blocked(flow, browser: browser)
+        }
+        return
+      }
+      flow.apply(scans)
     }
     flow.scanTask = task
     return task
@@ -1034,6 +1052,10 @@ final class ImportSystem {
     Task { @MainActor [weak self, weak flow] in
       await Task.yield() // a modal swapped for the same flow's next one shows again first
       guard let self, let flow, !flow.inline, !self.isShowing(flow), let browser = flow.browser else { return }
+      flow.continueRun = nil
+      if flow.stage == .finished {
+        self.postFinishedExtensionsToastIfNeeded(flow)
+      }
       switch flow.access {
       case .waitingForBrowserData:
         self.stopWaitingForAccess(flow)
@@ -1099,6 +1121,7 @@ final class ImportSystem {
 
   /// Ends a flow: closes the modal, or hands back to the hosting page.
   private func close(_ flow: ImportFlow) {
+    flow.continueRun = nil
     keys.forget()
     if flow.inline {
       flow.stage = .finished
@@ -1116,8 +1139,8 @@ final class ImportSystem {
 
   static func webStoreURL(_ id: String) -> URL { URL(string: "https://chromewebstore.google.com/detail/\(id)")! }
 
-  /// "Done" on the "All moved in" summary: closes the modal and posts the result toast if anything is still adding or
-  /// was left out; any extensions still installing continue quietly in the background.
+  /// "Done" on the "All moved in" summary: closes the modal and posts the result toast (plus any completed extension
+  /// install summary / Web Store fallback that finished while the summary sheet was open).
   func finishImport(_ flow: ImportFlow) {
     let summary = flow.summary
     flow.stage = .finished
@@ -1129,10 +1152,8 @@ final class ImportSystem {
     showResultToast(ToastRequest(id: "browserImport.done", title: "Imported from \(summary.browser.displayName)",
                                    subtitle: subtitle.isEmpty ? nil : subtitle,
                                    icon: "checkmark.circle.fill", importance: .critical, sentiment: .positive))
+    postFinishedExtensionsToastIfNeeded(flow)
   }
-
-  /// Alias kept for scripted runs and tests.
-  func finishExtensions(_ flow: ImportFlow) { finishImport(flow) }
 }
 
 /// A Keychain provider that keeps the passwords it was given until `forget()` (while the import UI is up), so a retry,
@@ -1252,6 +1273,10 @@ final class ImportFlow {
   /// A pre-authorized browser's folder check running off the main actor (`ImportSystem.checkBrowserDataAllowed`).
   @ObservationIgnored var accessCheck: Task<Void, Never>?
   @ObservationIgnored var accessWaiter: Task<Void, Never>?
+  /// Pending "Continue" from the picker step (cleared on browser switch, back, or dismiss).
+  @ObservationIgnored var continueRun: UUID?
+  /// Guards against posting the finished extensions toast more than once.
+  @ObservationIgnored var didToastExtensions = false
   /// The run of Safari folder panels going on (`authorizeSafariFolders`).
   @ObservationIgnored var folderPanelRun: UUID?
   @ObservationIgnored var activationObserver: (any NSObjectProtocol)?

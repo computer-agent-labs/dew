@@ -60,6 +60,7 @@ struct MigrateBrowserView: View {
 
   @State private var showsAllBrowsers = false
   @State private var isBack = false
+  @State private var continueToken: UUID?
   @State private var profileScroll = ModalScrollMetrics()
   @State private var itemsScroll = ModalScrollMetrics()
 
@@ -268,6 +269,7 @@ struct MigrateBrowserView: View {
   private func browserRow(_ option: ImportBrowserOption) -> some View {
     let selected = flow.browser == option.browser
     return Button {
+      continueToken = nil
       importer.chooseBrowser(option.browser, in: flow)
     } label: {
       SetupChoiceRow(selected: selected, title: option.browser.displayName, detail: SetupImport.detail(option)) {
@@ -435,13 +437,36 @@ struct MigrateBrowserView: View {
   private var importing: Bool { flow.stage == .importing }
   private var busy: Bool { importing || flow.access == .checking || flow.access == .authorizingFolder }
 
+  private var itemRows: [SetupImportRow] {
+    let rows = SetupImport.rows(flow)
+    guard let preset = flow.presetTypes.map(Set.init) else { return rows }
+    return rows.compactMap { row in
+      let narrowed = row.types.intersection(preset)
+      guard !narrowed.isEmpty else { return nil }
+      var copy = row
+      copy.types = narrowed
+      if narrowed == [.cookies], row.types.contains(.passwords) {
+        copy.id = "logins"
+        copy.title = "Logins"
+        copy.count = flow.summary?.succeeded.contains(.cookies) == true
+          ? SetupImport.format(flow.summary?.cookies ?? 0)
+          : flow.kind(of: .cookies)?.count.map(SetupImport.format)
+      } else if narrowed == [.passwords], row.types.contains(.cookies) {
+        copy.title = "Passwords"
+        copy.count = flow.summary?.succeeded.contains(.passwords) == true
+          ? SetupImport.format(flow.summary?.passwords ?? 0)
+          : flow.kind(of: .passwords)?.count.map(SetupImport.format)
+      }
+      return copy
+    }
+  }
+
   private var whatComesOverContent: some View {
     let browser = flow.browser ?? .chrome
-    let rows = SetupImport.rows(flow)
-    return VStack(alignment: .leading, spacing: 0) {
+    let rows = itemRows
+    return scrollableMiddle {
       itemsWell(rows, done: false)
       callout(browser: browser, done: false, topPadding: 12)
-      Spacer(minLength: 0).layoutPriority(-2)
     }
   }
 
@@ -449,34 +474,25 @@ struct MigrateBrowserView: View {
 
   private var allMovedInContent: some View {
     let browser = flow.browser ?? .chrome
-    let rows = SetupImport.rows(flow)
-    return VStack(alignment: .leading, spacing: 0) {
+    let rows = itemRows
+    return scrollableMiddle {
       itemsWell(rows, done: true)
       if flow.folderCount > 0 {
         foldersRow
           .padding(.top, 10)
       }
       callout(browser: browser, done: true, topPadding: 10)
-      Spacer(minLength: 0).layoutPriority(-2)
     }
   }
 
-  private func itemsWell(_ rows: [SetupImportRow], done: Bool) -> some View {
-    let isScanningPlaceholder = !done && flow.scanning && rows.allSatisfy { $0.count == nil }
-    let contentHeight: CGFloat = isScanningPlaceholder ? 118 : CGFloat(rows.count) * 34 + 6
-    return ScrollView(.vertical) {
-      VStack(spacing: 0) {
-        if isScanningPlaceholder {
-          ProgressView()
-            .controlSize(.small)
-            .frame(maxWidth: .infinity, minHeight: 112)
-        } else {
-          ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-            itemRow(row, done: done, last: index == rows.count - 1)
-          }
-        }
+  /// Scrollable middle body for confirm / waiting / finished steps: never scrolls when everything fits the 568 pt
+  /// sheet, and scrolls the whole section cleanly in short windows (e.g. 440 pt) or tall permission guides.
+  private func scrollableMiddle<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    ScrollView(.vertical) {
+      VStack(alignment: .leading, spacing: 0) {
+        content()
       }
-      .padding(.vertical, 3)
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
     .scrollIndicators(.hidden)
     .scrollBounceBehavior(.basedOnSize)
@@ -487,13 +503,26 @@ struct MigrateBrowserView: View {
     } action: { _, value in
       itemsScroll = value
     }
-    .frame(minHeight: min(contentHeight, 72), maxHeight: contentHeight)
     .overlay(alignment: .trailing) {
       modalScrollIndicator(metrics: itemsScroll)
     }
-    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+  }
+
+  private func itemsWell(_ rows: [SetupImportRow], done: Bool) -> some View {
+    let isScanningPlaceholder = !done && flow.scanning && rows.allSatisfy { $0.count == nil }
+    return VStack(spacing: 0) {
+      if isScanningPlaceholder {
+        ProgressView()
+          .controlSize(.small)
+          .frame(maxWidth: .infinity, minHeight: 112)
+      } else {
+        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+          itemRow(row, done: done, last: index == rows.count - 1)
+        }
+      }
+    }
+    .padding(.vertical, 3)
     .background { SetupListWell() }
-    .layoutPriority(-1)
     .e2eFrame("import.items")
   }
 
@@ -781,9 +810,14 @@ struct MigrateBrowserView: View {
         } else {
           let picked = flow.browser
           SetupPrimaryButton(title: picked.map { "Continue with \($0.displayName)" } ?? "Continue",
-                             disabled: picked == nil, id: "import.primary") {
+                             disabled: picked == nil || continueToken != nil, id: "import.primary") {
             isBack = false
-            Task { await importer.continueFromChooseBrowser(flow) }
+            let token = UUID()
+            continueToken = token
+            Task {
+              defer { if continueToken == token { continueToken = nil } }
+              await importer.continueFromChooseBrowser(flow)
+            }
           }
           SetupSecondaryButton(title: onSkip != nil ? "Maybe later" : "Cancel", id: "import.secondary") {
             if let onSkip { onSkip() } else { importer.dismiss() }

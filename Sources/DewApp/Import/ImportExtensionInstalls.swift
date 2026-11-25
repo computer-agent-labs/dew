@@ -171,6 +171,16 @@ extension ImportSystem {
       }
       return
     }
+    flow?.didToastExtensions = true
+    showExtensionsToast(installer)
+  }
+
+  /// Surfaces extension install results (including Web Store fallbacks) that completed while "All moved in" was open.
+  func postFinishedExtensionsToastIfNeeded(_ flow: ImportFlow) {
+    guard accountIsOpen, !flow.didToastExtensions, let installer = flow.installer,
+          installer.isFinished, installer.stopReason == nil else { return }
+    guard installer.total > 0, installer.addedCount > 0 || !installer.notAdded.isEmpty else { return }
+    flow.didToastExtensions = true
     showExtensionsToast(installer)
   }
 

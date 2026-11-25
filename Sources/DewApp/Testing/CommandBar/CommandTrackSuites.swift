@@ -1277,7 +1277,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           model.cancelExpectedInstall(FixtureChromeHome.extensionID)
           model.cancelExpectedInstall(tool.id)
           if model.info(tool.id) != nil { try? await model.uninstall(tool.id) }
-          if E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView", let flow = importer.currentFlow { importer.finishExtensions(flow) }
+          if E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView", let flow = importer.currentFlow { importer.finishImport(flow) }
           if app.rightPanel.showing, app.rightPanel.sideViewType == .extensions { system.env.context.toggleSideView(.extensions) }
           for tab in system.env.context.tabs where DewPage.page(tab.url) == .unpackedExtensions {
             system.env.context.closeTab(tab.id, source: .app, stackUndo: false, userInitiated: false, canUndo: false)
