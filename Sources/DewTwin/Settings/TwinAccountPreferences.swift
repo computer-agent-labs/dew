@@ -696,22 +696,36 @@ final class TwinAutoSyncGrid: NSView {
       // The icon at its own size, centred in a 28 pt line.
       var image: CGImage?
       var size = CGSize.zero
+      var symbol: TwinSymbols.Rendered?
       switch iconSpec {
       case let .emoji(glyph):
         let string = NSAttributedString(string: glyph, attributes: [.font: NSFont.systemFont(ofSize: 28)])
         size = string.size()
         image = TwinRaster.draw(size: size, scale: scale, appearance: appearance) { string.draw(at: .zero) }
       case let .image(name):
-        if let ns = DewImage.nsImage(named: name) {
+        // `IconGlyph`'s `.custom`: Dew's own symbol at the font's 28 pt (`DewImage.symbol(…).font(.system(size: 28))`),
+        // never scaled to the line, so the hat and glasses come out as wide as the emoji beside them. The twin had
+        // squeezed the symbol's whole image to 28 pt tall: its glyph about three quarters of today's.
+        if let rendered = TwinSymbols.image(name, pointSize: 28, color: NSColor.labelColor, appearance: appearance, scale: scale) {
+          symbol = rendered
+        } else if let ns = DewImage.nsImage(named: name) {
           size = CGSize(width: 28 * ns.size.width / max(1, ns.size.height), height: 28)
           image = TwinRaster.draw(size: size, scale: scale, appearance: appearance) {
             TwinTint.draw(ns, in: NSRect(origin: .zero, size: size), color: NSColor.labelColor)
           }
         }
       }
-      icon.contents = image
-      icon.contentsScale = scale
-      icon.frame = CGRect(x: (bounds.width - size.width) / 2, y: 15 + (28 - size.height) / 2, width: size.width, height: size.height)
+      if let symbol {
+        // Centred in the 28 pt line as SwiftUI centres it (its picture's box, on a pixel).
+        icon.frame = CGRect(origin: symbol.origin(centredIn: CGRect(x: 0, y: 15, width: bounds.width, height: 28), scale: scale),
+                            size: symbol.size)
+        symbol.apply(to: icon)
+      } else {
+        TwinSymbols.clear(icon)
+        icon.contents = image
+        icon.contentsScale = scale
+        icon.frame = CGRect(x: (bounds.width - size.width) / 2, y: 15 + (28 - size.height) / 2, width: size.width, height: size.height)
+      }
       let inner = NSSize(width: bounds.width - 20 + 4, height: .greatestFiniteMagnitude)
       title.textColor = .labelColor
       text.textColor = .secondaryLabelColor

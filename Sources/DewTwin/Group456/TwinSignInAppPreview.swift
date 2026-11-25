@@ -980,10 +980,16 @@ final class TwinPreviewWindow: NSView {
       // A look with a picture (the day's dithered art, `BackdropArt`): today's `NewPageBackdropView` draws it instead of
       // the gradient, `.resizable().interpolation(.none).aspectRatio(contentMode: .fill)` in the page's frame, clipped,
       // as `TwinNewPage` does (the preview showed only the flat gradient).
+      // The image lands as SwiftUI places it: aspect fill, centred, its edges on the screen's pixels in the window's own
+      // points (the preview is scaled after its layout), the picture stretched to that frame (`TwinNewPage.filledFrame`;
+      // Core Animation's aspect fill put the dots' columns on other pixels every few dots).
       if let art = look.picture {
-        let picture = d.layers.layer("page.new.picture", in: card, frame: area) { TwinStillLayer() }
-        picture.masksToBounds = true
-        picture.contentsGravity = .resizeAspectFill
+        let clip = d.group("page.new.clip", in: card, frame: area)
+        clip.masksToBounds = true
+        let frame = TwinNewPage.filledFrame(width: art.image.width, height: art.image.height, in: CGRect(origin: .zero, size: area.size),
+                                            scale: window?.backingScaleFactor ?? 2)
+        let picture = d.layers.layer("page.new.picture", in: clip, frame: frame) { TwinStillLayer() }
+        picture.contentsGravity = .resize
         picture.magnificationFilter = .nearest
         picture.minificationFilter = .nearest
         d.layers.contents(picture, art.image)
