@@ -192,6 +192,9 @@ struct LazySearchView: View {
     }
     if highlight.index != 0 { highlight.index = 0 }
     highlight.byMouse = false
+    // Closed: the next opening's rows say where the pointer is. Not as one opens: its rows can report the pointer in the
+    // same update, before this runs.
+    if !isShown { highlight.forgetPointerRow() }
     // The rows under a resting pointer don't take the highlight: the new model rested it as it built them
     // (`LazySearchModel.restingPointer`).
   }
@@ -473,6 +476,16 @@ struct LazySearchView: View {
             VStack(alignment: .leading, spacing: 0) { sectionViews(sections) }
           }
         }
+        // While a hover is held back (`RestingPointer`), the first move counts in the row the pointer rested on too, which
+        // sends no new hover: one handler on the list, which does nothing otherwise (not one on every row, whose
+        // re-renders as the highlight moved cost frames while the pointer swept the rows).
+        .onContinuousHover { phase in
+          guard case .active = phase, model.restingPointer.restingAt != nil, let id = highlight.pointerRowID,
+                let index = model.flatOptions.firstIndex(where: { AnyHashable($0.id) == id }),
+                model.restingPointer.pointerMoved(), model.highlightedIndex != index else { return }
+          highlight.byMouse = true
+          model.highlightedIndex = index
+        }
         .background {
           if tipTargetOptionID != nil {
             GeometryReader { geo in
@@ -618,6 +631,7 @@ struct LazySearchView: View {
           // Pointer action: none — highlights the row, once the pointer has moved since the rows last changed under it
           // (`RestingPointer`)
           .onHover { hovering in
+            highlight.pointer(in: option.id, hovering)
             guard hovering, model.restingPointer.pointerMoved(), model.highlightedIndex != index else { return }
             highlight.byMouse = true
             model.highlightedIndex = index

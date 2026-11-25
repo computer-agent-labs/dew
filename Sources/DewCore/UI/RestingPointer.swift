@@ -7,8 +7,10 @@ import AppKit
 /// Without this, a pointer resting where the command bar's rows open would take the highlight from the first row as
 /// the typed rows came in, once a 0.2 s block after the list appeared had run out, so ⏎ would open the row under it.
 ///
-/// Hovers are checked as they come (`pointerMoved`), with no watcher. A side effect: a pointer that moves only inside the
-/// row it rests on doesn't highlight that row until it crosses into another (a row's hover comes as it's entered).
+/// Hovers are checked as they come (`pointerMoved`), with no watcher. The command bar's and the list modals' rows keep
+/// which row the pointer is in, and their list reports moves while a hover is held back, so the first move of a pointer
+/// that rested on a row highlights that row without its having to leave and come back, as in a macOS menu. Once the
+/// pointer has moved, a move costs the list one nil check.
 public struct RestingPointer {
   /// Where the pointer is, in screen coordinates: `NSEvent.mouseLocation` (in background test runs the test's own
   /// pointer, `E2EVirtualPointer`). Tests give their own.

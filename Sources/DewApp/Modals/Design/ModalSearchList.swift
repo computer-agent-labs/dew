@@ -61,6 +61,21 @@ final class HighlightState {
     })
   }
 
+  /// The row the pointer is in, by its id, as the rows' hovers say: kept while a hover is held back too, so the first move
+  /// of a pointer that rested on a row highlights that row without its leaving it (`moved`).
+  @ObservationIgnored private(set) var pointerRowID: AnyHashable?
+
+  /// A row's hover: the pointer came in (true) or left.
+  func pointer(in id: AnyHashable, _ isIn: Bool) {
+    if isIn { pointerRowID = id } else if pointerRowID == id { pointerRowID = nil }
+  }
+
+  /// A new list in the same card (the command bar's next opening): its rows say again where the pointer is.
+  func forgetPointerRow() { pointerRowID = nil }
+
+  /// Whether a hover is held back: the pointer hasn't moved since the rows last changed under it.
+  var holdsHover: Bool { pointer.restingAt != nil }
+
   func hover(_ index: Int) {
     guard pointer.pointerMoved(), self.index != index else { return }
     byMouse = true
@@ -345,11 +360,22 @@ struct ModalOptionList: View {
               .id(option.id)
               .onTapGesture { choose(index) }
               // Pointer action: none — highlights the row
-              .onHover { hovering in if hovering { highlight.hover(index) } }
+              .onHover { hovering in
+                highlight.pointer(in: option.id, hovering)
+                if hovering { highlight.hover(index) }
+              }
           }
         }
         .padding(.bottom, 8)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+      }
+      // While a hover is held back (`RestingPointer`), the first move counts in the row the pointer rested on too, which
+      // sends no new hover: one handler on the list, which does nothing otherwise (not one on every row, whose
+      // re-renders as the highlight moved cost frames while the pointer swept the rows).
+      .onContinuousHover { phase in
+        guard case .active = phase, highlight.holdsHover, let id = highlight.pointerRowID,
+              let index = options.firstIndex(where: { AnyHashable($0.id) == id }) else { return }
+        highlight.hover(index)
       }
       .onChange(of: highlight.index) { previous, index in
         guard !highlight.byMouse else { highlight.byMouse = false; return }

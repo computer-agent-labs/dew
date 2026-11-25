@@ -1226,10 +1226,10 @@ extension UISuites {
 
     // The person's pointer resting where the bar's rows open while an agent opens the bar and types: the rows come in
     // under the pointer, and the first row keeps the highlight (before, the row under the pointer took it once the list's
-    // 0.2 s block had run out, and ⏎ opened that row). Down moves it as usual; the pointer moving onto a row highlights
-    // that row. Foreground: the real pointer, which a background run's windows never have under them.
+    // 0.2 s block had run out, and ⏎ opened that row). Down moves it as usual; the pointer's first move highlights the row
+    // under it, the one it rested on too. Foreground: the real pointer, which a background run's windows never have under them.
     s.test("dew cli: the bar's rows coming in under a resting pointer leave the first row highlighted until the pointer moves",
-           timeout: 60, requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { [self] ctx in
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { [self] ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
@@ -1279,16 +1279,50 @@ extension UISuites {
       try await openAndType()
       await ctx.sleep(0.5)
       ctx.expectEqual(await selected(), 1, "the rows came in under the resting pointer: the first row keeps the highlight")
+
+      // The pointer nudges inside row 3, the row it rests on, without leaving it: that first move highlights row 3, as in a
+      // macOS menu (before, only crossing into another row did).
+      await E2EInput.hover(to: NSPoint(x: third.x + 8, y: third.y), in: w)
+      try? await ctx.waitUntil("the nudge inside row 3", timeout: 2) { await selected() == 3 }
+      ctx.expectEqual(await selected(), 3, "a nudge inside the row the pointer rests on highlights it")
+
+      // Down moves the highlight as usual, and rests the pointer again.
       ctx.expectEqual(await dew("ui", "key", "down").status, 0, "dew ui key down")
-      try? await ctx.waitUntil("Down: the second row", timeout: 2) { await selected() == 2 }
+      try? await ctx.waitUntil("Down: the fourth row", timeout: 2) { await selected() == 4 }
       await ctx.sleep(0.3)
-      ctx.expectEqual(await selected(), 2, "Down: the second row, and it stays under the still pointer")
+      ctx.expectEqual(await selected(), 4, "Down: the fourth row, and it stays under the still pointer")
 
       // The pointer moves: over row 2, then onto row 3, which takes the highlight.
       await E2EInput.hover(to: second, in: w)
       await E2EInput.hover(to: third, in: w)
       try? await ctx.waitUntil("the pointer moved onto row 3", timeout: 2) { await selected() == 3 }
       ctx.expectEqual(await selected(), 3, "the pointer moved onto row 3: it has the highlight")
+      try await close()
+
+      // The bar opened with nothing typed, under a pointer resting where its third row shows: a nudge inside that row
+      // highlights it (the row is remembered from the opening itself, with no typing after it).
+      await E2EInput.hover(to: offCard, in: w)
+      ctx.expectEqual(await dew("run", "lazySearch").status, 0, "dew run lazySearch, nothing typed")
+      try await ctx.waitUntil("the empty bar's rows", timeout: 3) { (await bar()?["rowCount"] as? Int ?? 0) >= 3 }
+      let emptyCard = try ctx.unwrap(E2EViewFrames.frame("lazySearch.card", in: w), "the empty bar's card")
+      var emptyThird: NSPoint?
+      for y in stride(from: emptyCard.maxY - 4, to: emptyCard.minY, by: -5) where emptyThird == nil {
+        await E2EInput.hover(to: NSPoint(x: emptyCard.midX, y: y), in: w)
+        await ctx.sleep(0.08)
+        if await selected() == 3 { emptyThird = NSPoint(x: emptyCard.midX, y: y - 15) }
+      }
+      let rested = try ctx.unwrap(emptyThird, "the empty bar's row 3 under the pointer")
+      try await close()
+      await E2EInput.hover(to: NSPoint(x: rested.x - 40, y: rested.y + 60), in: w)
+      await E2EInput.hover(to: rested, in: w)
+      await ctx.sleep(0.5)
+      ctx.expectEqual(await dew("run", "lazySearch").status, 0, "dew run lazySearch, nothing typed, under the resting pointer")
+      try await ctx.waitUntil("the empty bar's rows again", timeout: 3) { (await bar()?["rowCount"] as? Int ?? 0) >= 3 }
+      await ctx.sleep(0.5)
+      ctx.expectEqual(await selected(), 1, "the empty bar opened under the resting pointer: the first row keeps the highlight")
+      await E2EInput.hover(to: NSPoint(x: rested.x + 8, y: rested.y), in: w)
+      try? await ctx.waitUntil("the nudge inside the empty bar's row 3", timeout: 2) { await selected() == 3 }
+      ctx.expectEqual(await selected(), 3, "a nudge inside the row the bar opened under highlights it")
       try await close()
       // The next test that needs the front starts with the real pointer off where the bar's rows open.
       await E2EInput.hover(to: offCard, in: w)
