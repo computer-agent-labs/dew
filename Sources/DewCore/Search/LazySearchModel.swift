@@ -703,8 +703,9 @@ public final class LazySearchModel {
   /// ⏎ / click: re-runs the builder only when an unmonitored input changed since the last rebuild, then performs the
   /// row at `min(index, count − 1)`.
   public func choose(at index: Int) {
-    // The row picked, by its id: the rebuild can move rows (one gone, one come), and the row now at its place may do
-    // something else (Ask Dew). Gone, the first row (Go to or Search) is what ⏎ does.
+    // The row picked, by its id: the rebuild can move rows (one gone, one come). Moved, it's followed. Gone (a variant
+    // under ⇧ has its own id), the row at its place, but never Ask Dew taking the place of another row: ⏎ would send
+    // the text to Dew Agent.
     let picked = flatOptions[safe: index]?.id
     let nowMinute = Int(env.now().timeIntervalSince1970 / 60)
     let autocompleteHighlightChanged = currentAutocompleteSuggestion != nil && highlightedIndex != lastRecomputedHighlight
@@ -717,7 +718,13 @@ public final class LazySearchModel {
     if needsRebuild { recompute() }
     guard !flatOptions.isEmpty else { return }
     var index = min(index, flatOptions.count - 1)
-    if let picked, flatOptions[index].id != picked { index = flatOptions.firstIndex { $0.id == picked } ?? 0 }
+    if let picked, flatOptions[index].id != picked {
+      if let moved = flatOptions.firstIndex(where: { $0.id == picked }) {
+        index = moved
+      } else if [.askDew, .askHelp].contains(flatOptions[index].action) {
+        return
+      }
+    }
     let option = flatOptions[index]
     // A removed History row still on its way out opens nothing.
     guard !option.disabled, !isHistoryLeaving(option) else { return }

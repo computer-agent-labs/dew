@@ -808,9 +808,9 @@ struct LazySearchOptionsBuilder {
       guard AppletCatalog.normalizedHost(candidate.url?.host()) == site, let hit = snapshot.topHit(forKey: candidate.key),
             let tab = hit.tab, tab.id != snapshot.primaryTabID, tab.id != snapshot.secondaryTabID, tab.id != model.targetTabID,
             tab.timeDeleted == nil, !tab.isPendingDeletion, !snapshot.pendingTabIDs.contains(tab.id), !model.opensHere(tab),
-            // A private page only for a bar that opens into private browsing: elsewhere it isn't offered at all.
-            !tab.isPrivate || model.opensIntoPrivate,
             let workspace = tab.workspaceID.flatMap({ snapshot.workspaceByID[$0] }), workspace.archivedAt == nil,
+            // A private page only for a bar that opens into private browsing: elsewhere it isn't offered at all.
+            !(tab.isPrivate || workspace.isPrivate) || model.opensIntoPrivate,
             AppletCatalog.normalizedHost(hit.url.host()) == site, port(hit.url) == targetPort else { continue }
       if let typedPath, !hit.url.path.lowercased().hasPrefix(typedPath) { continue }
       // A search's results only as typed: "google.com/search?q=dogs" isn't the cats results open.
