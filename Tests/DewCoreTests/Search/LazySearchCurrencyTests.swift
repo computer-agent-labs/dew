@@ -149,7 +149,7 @@ final class LazySearchCurrencyTests: XCTestCase {
     env.modals.present(.lazySearch(LazySearchRequest()))
     let model = LazySearchModel(env: env, snapshot: snapshot)
     model.searchText = "5 usd in eur"
-    let row = model.flatOptions.first
+    let row = model.flatOptions.first { $0.style == .answer }
     XCTAssertEqual(row?.style, .answer)
     XCTAssertEqual(row?.subtitle, "5 USD", "the row keeps to the question")
     XCTAssertEqual(row?.credit, "Converted with rates from the European Central Bank, November 12, 2026", "cited by the ⓘ: no link, none asked for")

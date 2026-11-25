@@ -9,7 +9,7 @@ The rules of the command bar after the 2026-11-10 hill climb. Code: `Sources/Dew
 The climb tried three layouts (a calm list, scope tabs, a Search/Ask switch). The calm one was picked (2026-11-11):
 the field, the list, nothing else. ⌥ Replace and ⇧ Side Page stay in the field, as they always were, with what Tab does
 beside them; Duplicate is on an open page's row (⌘⏎). There is no footer of key hints. Everything else is reached by typing: commands by name (or Tab / ⌘K / "/ " for all of them), Dew Agent
-by asking a question, agents by name, a site's own search by its keyword and Tab.
+on the row under Search, agents by name, a site's own search by its keyword and Tab.
 
 ## Modes
 
@@ -30,10 +30,10 @@ purple for Ask Dew), with its icon. ⌫ on an empty field or a click on the chip
 
 Nobody has to know a keyword: typing a mode's name ("youtube", "agen", "ask dew") lists its row under Search. A
 site's or an app's name counts from 3 letters, Dew's own modes from 4: "air" finds Airtable, and "agen" finds Agents. A
-keyword typed in full (3 letters or more: "wiki", "agents", "ask"; and `*` or `#`) puts the row first, so Enter or Tab
-opens it. A shelf or folder named comes after the apps and sites, one at most, so a "YouTube" folder never takes Search
-YouTube's place. Not in private browsing, except Commands and Bookmarks: both stay on this Mac (bookmarks are never sent
-anywhere), so nothing typed there leaves it.
+keyword typed in full (3 letters or more: "wiki", "agents", "ask") opens it with Tab; `/`, `*` and `#` put their row
+first, so Enter opens it too. A shelf or folder named comes after the apps and sites, one at most, so a "YouTube" folder
+never takes Search YouTube's place. Not in private browsing, except Commands and Bookmarks: both stay on this Mac
+(bookmarks are never sent anywhere), so nothing typed there leaves it.
 
 **One tab key.** Tab acts on one row: the highlighted row when Tab goes somewhere from it (a mode row, a page of a web app,
 any website's page, an agent), else the first row that does. On the empty bar it's Commands. What it does shows once, at
@@ -73,7 +73,6 @@ Every candidate gets a score on one 0–1000 scale (`LazySearchScoring`):
 | A typed address (`example.com`, `127.0.0.1:8080`) | 990 |
 | A site the grey completion offers, one you visit (top 40 domains) | 920 (others 870) |
 | A workspace or an agent whose name starts with what's typed (3+ letters) | 905 (2 letters 760) |
-| A mode's keyword typed in full (`wiki`, `agents`, `ask`, `/`) | 930 |
 | A folder named | under 860: its group, never above Search |
 | A command whose name starts with what's typed (3+ letters) | 900; a whole word of it 880; a word start 700; keywords 470 |
 | A page | match (site name 700, title start 660, all words 620, inside a word 380) + use (up to 150) + open 60 + here 15 + saved 15 (on Shelves) + renamed 15 |
@@ -81,15 +80,14 @@ Every candidate gets a score on one 0–1000 scale (`LazySearchScoring`):
 | A saved page (on Shelves, not open) | as a page, saved (+15); at most 40 matches a keystroke, inside words only in the first 3,000; one row per page (an open one is its tab), with its place as a bubble |
 | A page named exactly (every typed word a whole title word, 2 words or 5+ letters) | +120 if it's the only one (+40 if several); an open one +90 more |
 
-- Up to **two rows of different kinds that score 860 or more lead the list, above Search**. Otherwise Search is first.
-- **An open page comes first, from the first letters** (950), as a search box's autofill does: its
-  site from 2 letters, its title's words from 3 (each typed word starting one); the best match (then the most used)
-  leads, a new page (Go to) or a search second. Not the page in front, and not when what's typed names a workspace, an
-  agent or a command outright ("gam" → Gaming, "settings" → Dew Settings): then the page stays just under it.
-- A question or an instruction (3+ words ending in "?", or starting with what / how / why / summarize / translate /
-  compare…) adds **"– Ask Dew about this page"** right under Search: Enter asks Dew in the chat panel, which reads the
-  page. Not in private browsing, with Ask Dew off, or under an extension's keyword. ⌘⏎ on Search still looks it up
-  across the web (a Dew Agent report).
+- **The top rows are always the same, in the same order**: first the web, Go to the address typed or the site the
+  grey completion offers, else Search; after Go to, that site's page already open elsewhere, to jump to; then **Ask
+  Dew Agent**, for anything typed (not in private browsing, with Ask Dew off, in ⌥⌘N's bar, or for a full address). So ⏎
+  always goes or searches; ↓ then ⏎ jumps or asks. Only `/`, `*` and `#` put their mode first. A search has no page to
+  jump to: Ask Dew is second.
+- Nothing scored goes above them: an open page, a workspace, an agent or a command named by what's typed heads the
+  groups under them (the scores below order the groups and their rows). An answer worked out on the Mac comes right
+  under the top rows. Search comes under Go to, with an extension's search and the modes named by what's typed.
 - Then groups, ordered by their best row: **Pages** (4), **Agents** (3), **Commands** (3), **Workspaces** (2), **Folders** (3). (Tags went when they became shelves.)
   Your own AI commands are commands: their emoji and "– Ask Dew"; they run on the page in front.
 - Past searches (Google, Bing, DuckDuckGo, Ecosia, Perplexity, YouTube results) don't count as the site: "goo" means

@@ -364,6 +364,33 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertFalse(top(google).contains("jump"), "a search's results aren't the site")
   }
 
+  /// A page of an archived workspace would open as a copy here, so it's no page to jump to; a port left out is the
+  /// site's usual one; an address open as typed beats a newer page of the site whose path differs only in case.
+  func testTheJumpRowSkipsArchivedPagesAndKeepsPortsAndCase() {
+    let archived = WorkspaceSummary(title: "Old", icon: "archivebox", archivedAt: Date(), tabCount: 1)
+    context.workspaces.append(archived)
+    context.tabs.append(TabSummary(workspaceID: archived.id, title: "Docs", url: URL(string: "https://docs.example.com/a"),
+                                   lastAccessed: Date()))
+    let model = makeModel()
+    model.searchText = "docs.example.com"
+    XCTAssertEqual(top(model), ["go", "dewAgent"], "archived: nothing to jump to")
+
+    context.tabs.append(TabSummary(workspaceID: context.workspaces[0].id, title: "Dev", url: URL(string: "http://localhost:3000/"),
+                                   lastAccessed: Date()))
+    let local = makeModel()
+    local.searchText = "localhost"
+    XCTAssertFalse(top(local).contains("jump"), "no port typed: not the server on 3000")
+
+    let exact = TabSummary(workspaceID: context.workspaces[0].id, title: "Admin", url: URL(string: "https://app.example.com/Admin"),
+                           lastAccessed: Date(timeIntervalSinceNow: -600))
+    let newer = TabSummary(workspaceID: context.workspaces[0].id, title: "admin", url: URL(string: "https://app.example.com/admin"),
+                           lastAccessed: Date())
+    context.tabs += [exact, newer]
+    let cased = makeModel()
+    cased.searchText = "app.example.com/Admin"
+    XCTAssertTrue(isJump(cased.flatOptions[1], to: exact.id), "the address as typed: \(cased.flatOptions[1].title)")
+  }
+
   /// A full address goes alone: no Search for it, no Dew Agent about it; the page open at it is still offered to jump to.
   func testAFullAddressGoesAloneWithItsOpenPage() {
     let model = makeModel()
@@ -423,11 +450,11 @@ final class LazySearchModelTests: XCTestCase {
     let model = makeModel()
     model.searchText = "air"
     XCTAssertFalse(model.flatOptions.contains { $0.action == .enterMode(.filter(.askDew)) }, "not Ask Dew yet")
-    XCTAssertTrue(model.flatOptions.contains { $0.action == .enterMode(.filter(.app(id: "airtable", name: "Airtable"))) })
-    let target = try! XCTUnwrap(model.tabTargetIndex)
-    let mode = model.tabMode(for: model.flatOptions[target])
+    let airtable = try! XCTUnwrap(model.flatOptions.firstIndex { $0.action == .enterMode(.filter(.app(id: "airtable", name: "Airtable"))) })
+    // Search is first: the Airtable row, highlighted, takes Tab.
+    model.highlightedIndex = airtable
+    XCTAssertEqual(model.tabTargetIndex, airtable)
     XCTAssertTrue(model.handleTab())
-    XCTAssertEqual(mode, .filter(.app(id: "airtable", name: "Airtable")), "the highlighted Airtable page, or Airtable's row")
     XCTAssertEqual(model.filter, .app(id: "airtable", name: "Airtable"))
     model.stepBack()
     model.searchText = "agen"

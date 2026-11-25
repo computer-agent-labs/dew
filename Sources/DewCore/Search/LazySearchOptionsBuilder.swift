@@ -135,7 +135,9 @@ struct LazySearchOptionsBuilder {
     } else if let first = search.first {
       top.append(first)
     }
-    if model.canAskDew, !fullAddress, !URL.isLocalPath(addressText), symbolMode == nil { top.append(askDewOption()) }
+    // (A folder on the Mac, "/Users/me/", isn't asked about either; "github.com/apple/" is a website.)
+    let localPath = !URL.isWebsite(addressText) && URL.isLocalPath(addressText)
+    if model.canAskDew, !fullAddress, !localPath, symbolMode == nil { top.append(askDewOption()) }
 
     var sections: [LazySearchSection] = [section("", top)]
     // Search under Go to ("git" completing to github.com still searches "git"), an extension's own search, and the
@@ -145,7 +147,7 @@ struct LazySearchOptionsBuilder {
     if top.contains(where: { if case .goTo = $0.action { return true }; return false }), !fullAddress, let first = search.first {
       more.append(first)
     }
-    more += search.dropFirst()
+    if !fullAddress { more += search.dropFirst() }
     more += modeRows.filter { $0.option.id != symbolMode?.option.id }.map(\.option)
     if !more.isEmpty { sections.append(section("", more)) }
     // (The page to jump to is listed once, on top.)
@@ -168,8 +170,10 @@ struct LazySearchOptionsBuilder {
       ]
       var byTitle: [String: (best: Int, rows: [LazySearchOption])] = [:]
       var order: [String] = []
-      // Two pages of a site at most: "youtube" listed a wall of identical "(208) YouTube" rows.
+      // Two pages of a site at most, so "youtube" doesn't list a wall of identical "(208) YouTube" rows. The page
+      // to jump to on top is one of them.
       var perSite: [String: Int] = [:]
+      if let host = jump?.url?.host()?.lowercased() { perSite[host] = 1 }
       let pageRows = rest.filter { item in
         guard item.kind == .page, let host = item.option.url?.host()?.lowercased() else { return true }
         perSite[host, default: 0] += 1
@@ -766,20 +770,28 @@ struct LazySearchOptionsBuilder {
   }
 
   /// The second of the top rows after Go to: that site's page already open, to jump to instead of opening it again. Not
-  /// the page in front (⏎ would leave you where you are), one closing, or a search's results on that site ("google.com"
-  /// isn't a Google search page), unless that's what's typed. A path typed or completed ("github.com/apple/") keeps its
-  /// pages; a port typed ("localhost:3000") its own. In an incognito workspace only its own pages: another workspace's
-  /// would open here as a copy, not jump. The address itself open comes first, then this workspace's, then the latest.
+  /// the page in front (⏎ would leave you where you are), one closing, one in an archived workspace (it would open as a
+  /// copy here), or a search's results on that site ("google.com" isn't a Google search page), unless that's what's
+  /// typed. A path typed or completed ("github.com/apple/") keeps its pages; a port ("localhost:3000") its own server's,
+  /// and no port the site's usual one. In an incognito workspace only its own pages: another workspace's would open here
+  /// as a copy, not jump. The address itself open comes first, then this workspace's, then the one used last.
   private func jumpOption(to goTo: String) -> LazySearchOption? {
     guard let target = URL(string: goTo.contains("://") ? goTo : "https://\(goTo)"),
           let site = AppletCatalog.normalizedHost(target.host()) else { return nil }
+    // A port given only when it isn't the scheme's own (80, 443).
+    func port(_ url: URL) -> Int? {
+      guard let port = url.port else { return nil }
+      return (url.scheme == "http" && port == 80) || (url.scheme == "https" && port == 443) ? nil : port
+    }
+    let targetPort = port(target)
     let path = target.path.lowercased()
     let typedPath = path.count > 1 ? path : nil
     let typedSearch = LazySearchScoring.isSearchResultsPage(target)
+    // The same address: the site in any case, its path and query as written, a "/" at the end or not.
     func key(_ url: URL) -> String {
-      var rest = Self.stripScheme(url.absoluteString).lowercased()
+      var rest = (AppletCatalog.normalizedHost(url.host()) ?? "") + url.path
       while rest.hasSuffix("/") { rest.removeLast() }
-      return rest
+      return rest + (url.query.map { "?" + $0 } ?? "")
     }
     let exact = key(target)
     var best: (hit: LazySearchSnapshot.TopHit, rank: (Int, Int, Date))?
@@ -787,23 +799,14 @@ struct LazySearchOptionsBuilder {
       guard let hit = snapshot.topHit(forKey: candidate.key), let tab = hit.tab,
             tab.id != snapshot.primaryTabID, tab.id != snapshot.secondaryTabID, tab.timeDeleted == nil,
             !tab.isPendingDeletion, !snapshot.pendingTabIDs.contains(tab.id), !model.opensHere(tab),
-            AppletCatalog.normalizedHost(hit.url.host()) == site else { continue }
-      if let port = target.port, hit.url.port != port { continue }
+            tab.workspaceID.flatMap({ snapshot.workspaceByID[$0]?.archivedAt }) == nil,
+            AppletCatalog.normalizedHost(hit.url.host()) == site, port(hit.url) == targetPort else { continue }
       if let typedPath, !hit.url.path.lowercased().hasPrefix(typedPath) { continue }
       if !typedSearch, LazySearchScoring.isSearchResultsPage(hit.url) { continue }
       let rank = (key(hit.url) == exact ? 1 : 0, tab.workspaceID == snapshot.currentWorkspaceID ? 1 : 0, tab.lastAccessed ?? .distantPast)
       if best.map({ rank > $0.rank }) ?? true { best = (hit, rank) }
     }
     return best.map { topHitOption($0.hit, section: "Jump") }
-  }
-
-  /// What's typed or completed without "http://", "https://" and "www.".
-  private static func stripScheme(_ string: String) -> String {
-    var rest = Substring(string)
-    for prefix in ["http://", "https://", "www."] {
-      if let range = rest.range(of: prefix, options: [.anchored, .caseInsensitive]) { rest = rest[range.upperBound...] }
-    }
-    return String(rest)
   }
 
   private func searchSection() -> LazySearchSection {
