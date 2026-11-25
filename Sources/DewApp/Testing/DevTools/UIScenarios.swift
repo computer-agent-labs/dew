@@ -270,7 +270,7 @@ enum UIScenarios {
   }
 
   enum Scenario: String, CaseIterable {
-    case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
+    case main, themed, hover, split, floating, drag, error, popup, popupdark, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
       keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, extensionsempty, extensionsscroll, miniwindow, minilinktip,
       wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, rowiconframes, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia, setupdia,
@@ -530,7 +530,12 @@ enum UIScenarios {
         if let ws, let t = app.actions.createTab(in: ws, url: URL(string: "https://error.test/-105")!, switchToTab: true) {
           app.runtime.ensureBrowser(for: t)
         }
-      case .popup:
+      case .popup, .popupdark:
+        // `popupdark`: the action bar's glass in the dark theme.
+        if self == .popupdark {
+          app.preferences.colorScheme = .dark
+          app.updatePalette()
+        }
         if let t = ws?.primaryTab, let b = app.runtime.browser(for: t) as? MockBrowserHandle {
           b.simulateWindowOpen(url: URL(string: "https://accounts.example.com/signin"), disposition: .newPopup,
                                features: PopupFeatures(width: 480, height: 560, isPopup: true))
@@ -2328,6 +2333,10 @@ enum UIScenarios {
         app.dragController.finish()
       case .popup, .confirm, .updateuptodate:
         while app.modals.current != nil { app.modals.dismiss() }
+      case .popupdark:
+        while app.modals.current != nil { app.modals.dismiss() }
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .commandbar, .commandtyped, .commandpalette, .editurl, .commandlocked, .commandlockedside:
         app.commandSystem?.env.modals.dismiss()
       case .keycapsprefs, .keycapsprefsdark, .keycapscheatsheet, .keycapscheatsheetdark, .keycapscommands, .keycapscommandsdark:
