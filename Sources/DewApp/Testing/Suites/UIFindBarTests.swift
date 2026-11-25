@@ -96,6 +96,102 @@ extension UISuites {
       }
     }
 
+    // The bug this guards: ⌘F brought the bar in in two movements, the field jumping. The field is right-aligned
+    // with Done, and ‹ › came in between them only once the bar's search answered (⌘F opens on the Find pasteboard's
+    // words or the page's last search), so the field moved left by their width a few frames after the bar showed; Done
+    // took them away as the bar left, and the field moved right. The field's place against Done is read at every
+    // run-loop turn from ⌘F until the count is in, through a second ⌘F, and through Done until the bar is gone: one
+    // place throughout. With window captures (`--in-process-gpu`) the bar's top is kept as a frame strip for review.
+    s.test("find bar: ⌘F, a second ⌘F and Done move the bar as one piece: the field keeps its place in it", timeout: 60,
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let ids = try await ctx.workspace(d, "Find motion", tree: [("t", [])], urls: [try ctx.fixture("/find/words.html")])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      let browser = try await ctx.readyBrowser(d, w, tabID)
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
+      let live = tab.liveState
+      ctx.onCleanup {
+        live.isFinding = false
+        live.findQuery = ""
+      }
+      let id = tab.id.uuidString
+      @MainActor func field() -> NSRect? { E2EViewFrames.frame("findBar.field.\(id)", in: w) }
+      @MainActor func done() -> NSRect? { E2EViewFrames.frame("findBar.done.\(id)", in: w) }
+      let captures = E2ECapture.isAvailable && ctx.runner.options.inProcessGPU
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let page = browser.view.convert(browser.view.bounds, to: nil)
+      // The pane's top: the band and the bar under it.
+      let strip = NSRect(x: page.minX, y: content.bounds.height - 150, width: page.width, height: 150)
+
+      /// The field's place against Done (its gap to Done, its width, its middle's height from Done's) at every run-loop
+      /// turn while `action`'s motion runs, logged where it changes.
+      @MainActor func measure(_ what: String, seconds: TimeInterval, until settled: @escaping @MainActor () -> Bool,
+                              _ action: () -> Void) async throws {
+        final class Turns { var lines: [String] = []; var places: [String] = []; var last = "" }
+        let turns = Turns()
+        let t0 = ProcessInfo.processInfo.systemUptime
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.allActivities.rawValue, true, 0) { _, _ in
+          MainActor.assumeIsolated {
+            let f = field(), dn = done()
+            let line = String(format: "field %@ | Done %@", f.map { String(format: "%.1f…%.1f y %.1f", $0.minX, $0.maxX, $0.minY) } ?? "-",
+                              dn.map { String(format: "%.1f…%.1f y %.1f", $0.minX, $0.maxX, $0.minY) } ?? "-")
+            guard line != turns.last else { return }
+            turns.last = line
+            turns.lines.append(String(format: "%6.1fms ", (ProcessInfo.processInfo.systemUptime - t0) * 1000) + line)
+            if let f, let dn {
+              let place = String(format: "gap %.1f, width %.1f, dy %.1f", dn.minX - f.maxX, f.width, f.midY - dn.midY)
+              if turns.places.last != place { turns.places.append(place) }
+            }
+          }
+        }
+        let sampler = captures ? E2EScreenSampler(window: w, rect: strip, keepsImages: true) : nil
+        await ctx.sleep(0.1)
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        action()
+        try await ctx.waitUntil("\(what): settled", timeout: 5) { settled() }
+        let left = seconds - (ProcessInfo.processInfo.systemUptime - t0)
+        if left > 0 { await ctx.sleep(left) }
+        CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
+        let samples = sampler?.stop() ?? []
+        ctx.attach(Data(turns.lines.joined(separator: "\n").utf8), name: "\(what)-turns.txt", allowedWhenPrivate: true)
+        var kept = 0
+        for sample in samples {
+          guard let image = sample.image, kept < 40, let png = E2ECapture.pngData(image) else { continue }
+          kept += 1
+          ctx.attach(png, name: String(format: "%@-%02d-%.0fms.png", what, kept, (sample.time - t0) * 1000))
+        }
+        ctx.log("\(what): \(turns.lines.count) changes, \(samples.count) frames; the field's places against Done: \(turns.places)")
+        ctx.expect(!turns.places.isEmpty, "\(what): the field and Done were seen")
+        ctx.expect(turns.places.count <= 1, "\(what): the field keeps one place in the bar", turns.places.joined(separator: " → "))
+      }
+
+      let previousScheme = app.preferences.colorScheme
+      defer {
+        app.preferences.colorScheme = previousScheme
+        app.updatePalette()
+      }
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        app.preferences.colorScheme = scheme
+        app.updatePalette()
+        await ctx.sleep(0.5)
+        // ⌘F (Edit › Find…) on the page's last search: the bar comes in and searches it.
+        live.findQuery = "lantern"
+        try await measure("\(scheme)-open", seconds: 1.0, until: { live.findResult?.isFinal == true && live.findResult?.matchCount == 3 }) {
+          delegate.findInPage(nil)
+        }
+        // ⌘F again with the bar open: the keys back to the field, nothing moves.
+        try await measure("\(scheme)-again", seconds: 0.6, until: { true }) { delegate.findInPage(nil) }
+        // Done (Esc does the same): the bar leaves with the field in its place.
+        let doneFrame = try ctx.unwrap(done(), "Done")
+        try await measure("\(scheme)-done", seconds: 0.8, until: { !live.isFinding && done() == nil }) {
+          Task { await E2EInput.click(at: NSPoint(x: doneFrame.midX, y: doneFrame.midY), in: w) }
+        }
+      }
+    }
+
     // ⌘F with a query already in the field (the Find pasteboard's, or the page's last search) showed it and searched
     // nothing, so Return did nothing; Done left the count, which showed again, stale, on the next ⌘F.
     s.test("find bar: opened with a query it searches at once; Done ends the search and its count", requires: [.shellDriver, .fixtures, .realEngine]) { ctx in

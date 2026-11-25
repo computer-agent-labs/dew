@@ -118,6 +118,8 @@ final class HintSystem {
   /// The qualifying page and workspace a shown Folder card points at.
   @ObservationIgnored private var folderCardPage: UUID?
   @ObservationIgnored private var folderCardWorkspace: UUID?
+  /// `showForScenario(card:)` is staging a Folder card: with no site repeated 3x on screen it points at the page in front.
+  @ObservationIgnored private var stagingScenarioFolderCard = false
 
   /// The compact hint on screen: a sidebar footer strip in a main window.
   private struct Compact {
@@ -727,8 +729,9 @@ final class HintSystem {
           if group.count >= 3,
              let visible = group.first(where: { HintAnchors.pageRowFrame($0.id, in: window) != nil }) {
             targets[.folderTarget] = visible.id
-          } else if HintChecks.enabled, let active = workspace.primaryTab {
-            // UI scenarios show every tip over demo data even when no site repeats 3x.
+          } else if stagingScenarioFolderCard, let active = workspace.primaryTab {
+            // UI scenarios show every tip over demo data even when no site repeats 3x. Only them: elsewhere, with no
+            // qualifying row on screen, the Folder card has nothing to point at and isn't presented.
             targets[.folderTarget] = active.id
           }
         }
@@ -1315,8 +1318,9 @@ final class HintSystem {
 
   /// Setup finished (`OnboardingSystem.finish`). `tour`: a new account's first time (a returning account gets none),
   /// and only with Tips on.
-  /// `dewAgentSetup`: Set Up with Dew's tick was on: the tour asks near its end (`TourStep.dewAgentSetup`).
-  /// Returns whether the tour runs; when it doesn't, the caller starts what it would have asked about itself.
+  /// `dewAgentSetup`: kept for compatibility (onboarding now starts Set Up with Dew directly on landing instead of
+  /// scheduling `TourStep.dewAgentSetup`).
+  /// Returns whether the tour runs.
   @discardableResult
   func setupFinished(cohort: TourCohort, tour: Bool, dewAgentSetup: Bool = false) -> Bool {
     guard isEnabled, let services else { return false }
@@ -1327,10 +1331,10 @@ final class HintSystem {
   }
 
   /// Help › Restart walkthrough, and the Restart walkthrough command: the tour again, whatever Tips are set to.
-  func restartTour() {
+  func restartTour(cohort: TourCohort? = nil) {
     guard isEnabled else { return }
     tourAskedFor = true
-    send(.tourRestart(cohort: engine.ledger.tour.cohort ?? .fresh))
+    send(.tourRestart(cohort: cohort ?? engine.ledger.tour.cohort ?? .fresh))
   }
 
   /// Settings › Reset tips (`AppState.performBackendAction(.resetNudges)`, which says so with its toast): what was
@@ -2115,7 +2119,7 @@ final class HintSystem {
   /// round the list they step through (`BrowserActions.goToNextWorkspace` wraps). Nil when it isn't in that list.
   private func hopBackCommand(from app: AppState?) -> CommandID? {
     guard let services, let playground = services.actions.playground, let here = app?.currentWorkspace else { return nil }
-    let list = services.library.steppableWorkspacesInThisWindow
+    let list = services.library.visibleWorkspacesInThisWindow
     guard let from = list.firstIndex(of: here), let to = list.firstIndex(of: playground), from != to else { return nil }
     let down = (to - from + list.count) % list.count
     let up = (from - to + list.count) % list.count
@@ -2399,7 +2403,9 @@ final class HintSystem {
     folderCardPage = nil
     folderCardWorkspace = nil
     if let model {
+      stagingScenarioFolderCard = model.hint == .folder
       setRowTargets(inWindow: model.windowNumber)
+      stagingScenarioFolderCard = false
       if model.hint == .folder {
         folderCardPage = HintAnchors.targets[model.windowNumber]?[.folderTarget]
         folderCardWorkspace = services?.windows.open.first { $0.window?.windowNumber == model.windowNumber }?.currentWorkspace?.id

@@ -59,7 +59,9 @@ public extension CommandEnvironment {
     let mapping = shortcuts.appMapping
     let pairs = mapping.pairs
     return Set((0..<count).filter { index in
-      guard let shortcut = mapping[.goToApplet(index)]?.first else { return false }
+      guard let shortcut = mapping[.goToApplet(index)]?.first,
+            shortcut.modifiers == .option,
+            shortcut.key.character == Character("\(index + 1)") else { return false }
       return pairs.first { $0.shortcut == shortcut }?.id == .goToApplet(index)
     })
   }

@@ -408,10 +408,12 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       let savedMode = env.settings.settings.shortcutMappingMode
+      let savedSingleKeys = env.settings.settings.enableSingleKeyShortcuts
       let savedRemap = env.settings.settings.remappedCommands[CommandID.goBack.rawValue]
       ctx.onCleanup {
         env.settings.settings.remappedCommands[CommandID.goBack.rawValue] = savedRemap
         env.setMappingMode(savedMode)
+        env.settings.settings.enableSingleKeyShortcuts = savedSingleKeys
       }
       let ids = try await ctx.workspace(d, "Hints", tree: [("t", [])], urls: [try ctx.fixture("/theme/red.html")])
       let tabID = try ctx.unwrap(ids["t"], "tab")

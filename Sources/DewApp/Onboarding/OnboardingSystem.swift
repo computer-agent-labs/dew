@@ -307,32 +307,42 @@ final class OnboardingSystem {
   // MARK: Welcome
 
   var keepInDock = true
-  /// The "Set Up with Dew" tick: on by default when it shows (`offersSetup`). Set Up with Dew starts
-  /// once the card gives way, after the SigmaOS offer, and the walkthrough waits for it.
-  var setUpWithDew = true
-  /// Pages an import must bring for the welcome card to offer Set Up with Dew: any (it was 15, which hid it
-  /// after an 8-page Arc import).
-  static let setupMinimumPages = 1
+  /// The "Set Up with Dew" tick: on by default when it shows
+  /// (`offersSetup`). Set Up with Dew starts immediately once the card gives way to the browser, and the walkthrough
+  /// waits for it.
+  var setUpWithDew = true {
+    didSet { if oldValue != setUpWithDew { saveProgressIfActive() } }
+  }
+  /// Pages an import must bring for Set Up with Dew: any. Deliberately no minimum: one of 15 hid it after an 8-page
+  /// Arc import.
+  static let setupMinimumPages = OnboardingAutoSetup.minimumPages
+  /// Persisted import eligibility and spaces flag across a mid-setup relaunch.
+  @ObservationIgnored private var keptImportEligible: Bool?
+  @ObservationIgnored private var keptImportBroughtSpaces: Bool?
 
-  /// The welcome card offers Set Up with Dew: an import from any browser brought pages, or bookmarks a setup reads
-  /// and no tabs. With AI off too (2026-11-19): the walkthrough's card asks for AI to be
-  /// turned on when it comes to it.
+  /// The welcome card offers Set Up with Dew (ticked on by default) and starts it automatically on landing:
+  /// an import brought pages or readable bookmarks (including before a mid-setup relaunch) and AI is enabled.
   var offersSetup: Bool {
-    // A build without Dew Agent has no Set Up with Dew.
-    false
+    OnboardingAutoSetup.shouldStart(
+      hasDewAgent: app.map { AppExtras.onboarding?.setUpWithDew($0) != nil } ?? false,
+      aiEnabled: app?.backend?.ai.isOn(.chat) == true,
+      skippedForReturningAccount: model.skipped,
+      importedTabs: importSummary?.tabs,
+      importedBookmarks: importSummary?.bookmarks,
+      importLanded: importLanded,
+      importEligible: keptImportEligible,
+      libraryCounts: {
+        let counts = setupCounts
+        return (counts.pages, counts.bookmarks)
+      }
+    )
   }
 
-  /// What Set Up with Dew would sort, as the library is now (the tick's "your 214 pages and 1,300 bookmarks"): read
-  /// again only when Shelves or the import changed, as the card draws often.
+  /// What Set Up with Dew would sort, as the library is now.
   var setupCounts: SetupCounts {
     guard let library = app?.library else { return SetupCounts(pages: 0, bookmarks: 0) }
-    let key = "\(library.shelvesVersion)|\(importSummary?.tabs ?? -1)|\(library.workspaces.count)"
-    if let cached = cachedSetupCounts, cached.key == key { return cached.counts }
-    let counts = SetupCounts(library: library)
-    cachedSetupCounts = (key, counts)
-    return counts
+    return SetupCounts(library: library)
   }
-  @ObservationIgnored private var cachedSetupCounts: (key: String, counts: SetupCounts)?
   /// Dew is already in the Dock: the tick is left out (read when the welcome card shows).
   private(set) var isInDock = false
   /// Dew can be kept there: it's in an Applications folder (not run from its disk image or Downloads). Read with
@@ -436,8 +446,37 @@ final class OnboardingSystem {
     startedFresh = state.startedFresh ?? false
     importLanded = state.importLanded ?? false
     keptShowsApps = state.showsApps
+    keptImportEligible = state.importEligibleForDewAgent
+    keptImportBroughtSpaces = state.importBroughtSpaces
     updatePath()
     model.go(to: page)
+    setUpWithDew = state.setUpWithDew ?? true
+  }
+
+  private var currentImportEligibleForDewAgent: Bool? {
+    if let summary = importSummary {
+      if summary.tabs >= Self.setupMinimumPages { return true }
+      return summary.bookmarks > 0 && setupCounts.bookmarks > 0
+    }
+    return keptImportEligible
+  }
+
+  private var currentImportBroughtSpaces: Bool? {
+    if let summary = importSummary { return summary.browser.importsSpaces && summary.workspaces > 0 }
+    return keptImportBroughtSpaces
+  }
+
+  private func saveProgressIfActive() {
+    guard !model.completed else { return }
+    store.saveProgress(
+      page: model.page,
+      startedFresh: startedFresh,
+      importLanded: importLanded || importSummary != nil,
+      showsApps: model.showsApps,
+      importEligibleForDewAgent: currentImportEligibleForDewAgent,
+      importBroughtSpaces: currentImportBroughtSpaces,
+      setUpWithDew: setUpWithDew
+    )
   }
 
   /// The page changed: what it needs.
@@ -445,8 +484,7 @@ final class OnboardingSystem {
     if !model.completed {
       // Where setup is (docs/analytics.md): a page's name, nothing picked on it.
       Analytics.capture(.setupPageShown(model.page.rawValue))
-      store.saveProgress(page: model.page, startedFresh: startedFresh, importLanded: importLanded || importSummary != nil,
-                         showsApps: model.showsApps)
+      saveProgressIfActive()
     }
     // Off the import page (Continue, Continue without it, Start fresh): a wait for a System Settings switch stops, so
     // nothing comes in later behind another page.
@@ -467,25 +505,40 @@ final class OnboardingSystem {
 
   var hasPendingWalkthrough: Bool { FileManager.default.fileExists(atPath: walkthroughMarker.path) }
 
+  /// Consumes a pending walkthrough marker (if any) when the user starts the walkthrough manually while Set Up with
+  /// Dew Agent is still running, returning its saved cohort.
+  func consumePendingWalkthroughCohort() -> TourCohort? {
+    guard FileManager.default.fileExists(atPath: walkthroughMarker.path) else { return nil }
+    let cohort = (try? String(contentsOf: walkthroughMarker, encoding: .utf8))
+      .flatMap { TourCohort(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? .fresh
+    try? FileManager.default.removeItem(at: walkthroughMarker)
+    return cohort
+  }
+
   private func finish() {
     store.markCompleted()
     // The short setup has no Browse in peace: the pick (on by default) installs now.
     installDewAdBlocker()
     let setsUp = offersSetup && setUpWithDew
-    let broughtSpaces = importSummary.map { $0.browser.importsSpaces && $0.workspaces > 0 } ?? false
+    let broughtSpaces = currentImportBroughtSpaces ?? false
     onFinished()
     let cohort: TourCohort = broughtSpaces ? .imported : .fresh
-    // The walkthrough first, and Set Up with Dew near its end, asked on its own card (`TourStep.dewAgentSetup`).
-    _ = app?.hints?.setupFinished(cohort: cohort, tour: startsWalkthroughOnCompletion, dewAgentSetup: setsUp) ?? false
+    guard setsUp, let app, let setUpWithDew = AppExtras.onboarding?.setUpWithDew(app) else {
+      app?.hints?.setupFinished(cohort: cohort, tour: startsWalkthroughOnCompletion, dewAgentSetup: false)
+      return
+    }
+    // Set Up with Dew starts immediately when they land in the browser, and the walkthrough with it.
+    setUpWithDew(app, false)
+    app.hints?.setupFinished(cohort: cohort, tour: startsWalkthroughOnCompletion, dewAgentSetup: false)
   }
 
   /// Launched with the walkthrough still waiting for a setup from the last run (it quit first): the walkthrough now.
   func resumeWalkthroughIfWaiting() {
-    guard !needsOnboarding, FileManager.default.fileExists(atPath: walkthroughMarker.path) else { return }
+    guard !needsOnboarding, hasPendingWalkthrough else { return }
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-      guard let self else { return }
-      try? FileManager.default.removeItem(at: self.walkthroughMarker)
-      self.app?.hints?.setupFinished(cohort: .fresh, tour: true)
+      guard let self, let cohort = self.consumePendingWalkthroughCohort() else { return }
+      guard self.app?.hints?.ledger.setupFinished != true else { return }
+      self.app?.hints?.setupFinished(cohort: cohort, tour: true)
     }
   }
 
@@ -570,9 +623,26 @@ final class OnboardingSystem {
     updatePath()
   }
 
-  /// Continue on the browsers: what the one picked brings (it was picked, and counted where nothing protects it, already).
+  /// Continue on the browsers: pick profiles when the browser has two or more, else straight to what comes over.
   func showWhatComesOver() async {
-    guard importFlow?.browser != nil else {
+    guard let flow = importFlow, let browser = flow.browser else { startFresh(); return }
+    if let check = flow.accessCheck {
+      await check.value
+      guard flow.accessCheck == check else { return }
+    }
+    // The profiles' count decides the next stage: a click before it lands waits for it.
+    if flow.scanning, let count = flow.scanTask {
+      await count.value
+      // Another pick since the click started a new count: that click is void.
+      guard flow.scanTask == count else { return }
+    }
+    guard model.page == .importData, model.importStage == .pick, flow.browser == browser else { return }
+    model.importStage = importProfiles.isEmpty ? .what : .profiles
+  }
+
+  /// Continue on Pick your profiles: move onto what comes over, or Start fresh when every profile is unticked.
+  func continueFromProfiles() {
+    guard let flow = importFlow, flow.browser != nil, !flow.includedProfiles.isEmpty else {
       startFresh()
       return
     }
@@ -596,11 +666,6 @@ final class OnboardingSystem {
   /// The browser's profiles when it has several (each ticked unless left out), else none.
   var importProfiles: [ImportProfile] { importFlow.map { $0.showsProfiles ? $0.profiles : [] } ?? [] }
   func isProfileOn(_ profile: ImportProfile) -> Bool { importFlow?.isIncluded(profile) ?? false }
-  /// Where a profile lands ("Personal", an existing Dew profile's name; nil: a new one of its own).
-  func importDestination(_ profile: ImportProfile) -> String? {
-    guard let importer, let flow = importFlow else { return nil }
-    return importer.destination(of: profile, in: flow)
-  }
 
   func toggleProfile(_ profile: ImportProfile) {
     guard let importer, let flow = importFlow, flow.stage != .importing else { return }
@@ -695,7 +760,7 @@ final class OnboardingSystem {
       importFollower?.cancel()
       if stopWaitingForSwitch() { importFlow?.problem = nil }
     }
-    model.back()
+    model.back(importHasProfiles: !importProfiles.isEmpty)
   }
 
   /// Signing out (setup gives way to the sign-in card): a wait for a System Settings switch stops, so it can't go on by

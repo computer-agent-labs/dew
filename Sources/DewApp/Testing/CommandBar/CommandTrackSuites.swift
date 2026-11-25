@@ -1201,7 +1201,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           flow.selectedTypes = [.history, .bookmarks, .session, .extensions]   // no cookies / passwords: they'd ask for the Keychain
           ctx.expect(flow.upcomingPrompts.isEmpty, "no prompt ahead without cookies / passwords", "\(flow.upcomingPrompts)")
           importer.startImport(flow)
-          try await ctx.waitUntil("its extensions listed", timeout: 20) { flow.stage == .extensions }
+          try await ctx.waitUntil("all moved in", timeout: 20) { flow.stage == .finished }
           let summary = try ctx.unwrap(flow.summary, "summary")
           ctx.expectEqual(summary.historyItems, 2, "history items")
           ctx.expectEqual(summary.bookmarks, 3, "bookmarks")
@@ -1215,7 +1215,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expect(!system.env.context.tabs.contains { $0.url?.host == "chromewebstore.google.com" }, "no store page opened")
           await ctx.sleep(0.3)
           ctx.capture(w, "import-extensions-added")
-          importer.finishExtensions(flow)
+          importer.finishImport(flow)
         }
 
         try await ctx.step("library updated") {
@@ -1277,7 +1277,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           model.cancelExpectedInstall(FixtureChromeHome.extensionID)
           model.cancelExpectedInstall(tool.id)
           if model.info(tool.id) != nil { try? await model.uninstall(tool.id) }
-          if E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView", let flow = importer.currentFlow { importer.finishExtensions(flow) }
+          if E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView", let flow = importer.currentFlow { importer.finishImport(flow) }
           if app.rightPanel.showing, app.rightPanel.sideViewType == .extensions { system.env.context.toggleSideView(.extensions) }
           for tab in system.env.context.tabs where DewPage.page(tab.url) == .unpackedExtensions {
             system.env.context.closeTab(tab.id, source: .app, stackUndo: false, userInitiated: false, canUndo: false)
@@ -1298,7 +1298,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expectEqual(flow.kind(of: .extensions)?.count, 1, "the store's counted (folders aren't opened for the list)")
           flow.selectedTypes = [.extensions]
           importer.startImport(flow)
-          try await ctx.waitUntil("its extensions listed", timeout: 20) { flow.stage == .extensions }
+          try await ctx.waitUntil("all moved in", timeout: 20) { flow.stage == .finished }
           ctx.expectEqual(flow.extensions.map(\.name), ["Fixture Helper"], "the store's install by themselves")
           ctx.expectEqual(flow.folderCount, 2, "two from folders, for their page")
           ctx.expectEqual(Set(extensions.unpackedRecord.entries.map(\.id)), [tool.id, gone.id], "recorded under the ids Chrome gave their folders")
@@ -1398,7 +1398,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
           try await ctx.waitUntil("profile counted", timeout: 10) { !flow.scanning && flow.scan != nil }
           flow.selectedTypes = [.bookmarks, .session]
           importer.startImport(flow)
-          try await ctx.waitUntil("imported", timeout: 20) { system.env.modals.modal == nil && flow.stage != .importing }
+          try await ctx.waitUntil("imported", timeout: 20) { flow.stage == .finished }
+          importer.finishImport(flow)
+          try await ctx.waitUntil("closed", timeout: 5) { system.env.modals.modal == nil }
           let imported = library.regularVisibleWorkspaces.filter { $0 !== homeWorkspace }
           ctx.expect(!imported.isEmpty && imported.allSatisfy { !$0.tabs.isEmpty }, "every other workspace has pages",
                      imported.map { "\($0.title): \($0.tabs.count)" }.joined(separator: ", "))
@@ -1406,7 +1408,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
-      s.test("import: Esc closes the options, not the import", timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in
+      s.test("import: Back returns to the browser picker; Esc closes the import", timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in
         let (_, w, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
         let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
@@ -1418,24 +1420,22 @@ final class CommandTrackSuites: E2ESuiteProvider {
           importer.locator = originalLocator
           try? FileManager.default.removeItem(at: home)
         }
-        try await ctx.step("options open, Esc, options closed") {
+        try await ctx.step("Back steps from What comes over to Pick browser; Esc closes the import") {
           importer.presentImport(browser: .chrome)
           try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
           let flow = try ctx.unwrap(importer.currentFlow, "import flow")
           try await ctx.waitUntil("counted", timeout: 10) { !flow.scanning }
-          flow.showOptions = true
-          await ctx.sleep(0.8)
-          ctx.capture(w, "import-options")
-          if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { _ = system.env.escapeClosesTransientPanel?() }
-          try await ctx.waitUntil("Esc closed the options", timeout: 3) { !flow.showOptions }
-          await ctx.sleep(0.3)
-          ctx.expectEqual(E2EDrivers.commands?.e2ePresentedModalID, "syncBrowserView", "the import itself stays")
+          await ctx.sleep(0.4)
+          ctx.capture(w, "import-what-comes-over")
+          importer.goBack(flow)
+          try await ctx.waitUntil("back to browser picker", timeout: 3) { flow.stage == .chooseBrowser }
+          ctx.expectEqual(E2EDrivers.commands?.e2ePresentedModalID, "syncBrowserView", "the import stays open")
           if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { system.env.modals.clickOut(keyboardShortcut: true) }
-          try await ctx.waitUntil("a second Esc closes the import", timeout: 3) { system.env.modals.modal == nil }
+          try await ctx.waitUntil("Esc closes the import", timeout: 3) { system.env.modals.modal == nil }
         }
       }
 
-      s.test("import: with every browser found the grid stops at 330 pt (less in a short window) and scrolls under its title to its last tile; when it fits it doesn't scroll",
+      s.test("import: with every browser found More browsers expands into a bounded scrollable list (smaller in a short window); when it fits it doesn't scroll",
              timeout: 90, requires: [.shellDriver, .commandDriver]) { ctx in
         let (_, w, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
@@ -1447,7 +1447,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let originalLegacy = importer.importLegacySigmaOS
         let frame = w.frame
         importer.locator = BrowserImportLocator(homeDirectory: home)
-        importer.importLegacySigmaOS = originalLegacy ?? {}  // the SigmaOS tile too: 17 tiles, six rows
+        importer.importLegacySigmaOS = originalLegacy ?? {}
         ctx.onCleanup {
           importer.dismiss()
           importer.locator = originalLocator
@@ -1456,51 +1456,56 @@ final class CommandTrackSuites: E2ESuiteProvider {
           try? FileManager.default.removeItem(at: home)
         }
         @MainActor func show(_ browsers: [ImportBrowser]) async throws {
-          importer.dismiss()  // no earlier flow left for `currentFlow` to return
+          importer.dismiss()
           importer.presentImport()
           try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
           let flow = try ctx.unwrap(importer.currentFlow, "import flow")
           flow.browsers = browsers.map { ImportBrowserOption(browser: $0, isInstalled: true, hasData: true, isDefault: false) }
-          try await ctx.waitUntil("the grid", timeout: 5) { E2EViewFrames.frame("import.grid", in: w) != nil }
-          await ctx.sleep(0.8)
+          flow.browser = browsers.first
+          try await ctx.waitUntil("the list", timeout: 5) { E2EViewFrames.frame("import.list", in: w) != nil }
+          await ctx.sleep(0.6)
         }
         @MainActor func resize(_ height: CGFloat) async {
           w.setFrame(NSRect(x: frame.minX, y: frame.maxY - height, width: max(frame.width, 1000), height: height), display: true)
           await ctx.sleep(0.6)
         }
-        let last = "import.tile.sigmaos"
+        let last = "import.row.sigmaos"
 
         // Window coordinates grow upward: a frame's minY is its bottom.
         for height: CGFloat in [800, 440] {
-          try await ctx.step("every browser in a \(Int(height)) pt window: the grid at most 330 pt, the card where it always was, it scrolls") {
+          try await ctx.step("every browser in a \(Int(height)) pt window: More browsers expands, list scrolls inside the fixed-height sheet to last row") {
             await resize(height)
             try await show(ImportBrowser.allCases)
+            let collapsedSheet = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "the collapsed card")
+            let more = try await ctx.visibleControl("import.moreBrowsers", in: w, "More browsers row")
+            await E2EInput.click(at: NSPoint(x: more.midX, y: more.midY), in: w)
+            try await ctx.waitUntil("expanded", timeout: 3) { E2EViewFrames.frame("import.moreBrowsers", in: w) == nil }
+            await ctx.sleep(0.5)
             let content = try ctx.unwrap(w.contentView?.bounds.height, "the window's height")
             let sheet = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "the card")
             let title = try ctx.unwrap(E2EViewFrames.frame("import.title", in: w), "the title")
-            let grid = try ctx.unwrap(E2EViewFrames.frame("import.grid", in: w), "the grid")
-            let tiles = try ctx.unwrap(E2EViewFrames.frame("import.grid.tiles", in: w), "the tiles")
-            let firstTile = try ctx.unwrap(E2EViewFrames.frame("import.tile.safari", in: w), "the first tile")
-            ctx.log("window \(Int(content)) pt; card \(Int(sheet.minY))–\(Int(sheet.maxY)), title \(Int(title.minY))–\(Int(title.maxY)), grid \(Int(grid.minY))–\(Int(grid.maxY)), tiles \(Int(tiles.height)) pt")
-            ctx.expect(grid.height <= 330.5, "the grid is at most 330 pt (\(Int(grid.height)) pt)")
-            if height == 800 { ctx.expect(grid.height >= 329.5, "with room, the grid is 330 pt (\(Int(grid.height)) pt)") }
-            ctx.expect(grid.height >= firstTile.height, "at least a whole row of tiles shows (\(Int(grid.height)) pt, a tile \(Int(firstTile.height)) pt)")
+            let list = try ctx.unwrap(E2EViewFrames.frame("import.list", in: w), "the list")
+            let rows = try ctx.unwrap(E2EViewFrames.frame("import.list.rows", in: w), "the rows")
+            let firstRow = try ctx.unwrap(E2EViewFrames.frame("import.row.chrome", in: w), "the first row")
+            ctx.log("window \(Int(content)) pt; card \(Int(sheet.minY))–\(Int(sheet.maxY)), title \(Int(title.minY))–\(Int(title.maxY)), list \(Int(list.minY))–\(Int(list.maxY)), rows \(Int(rows.height)) pt")
+            ctx.expect(abs(sheet.height - collapsedSheet.height) < 1, "expanding More browsers keeps the sheet height constant (\(Int(collapsedSheet.height)) vs \(Int(sheet.height)) pt)")
+            ctx.expect(list.height <= 354, "the list stays within the fixed sheet's scrollable area (\(Int(list.height)) pt)")
+            ctx.expect(list.height >= firstRow.height, "at least a whole row shows (\(Int(list.height)) pt, a row \(Int(firstRow.height)) pt)")
             ctx.expect(sheet.minY >= 23, "the card's bottom is at least 24 pt above the window's (\(Int(sheet.minY)) pt)")
-            // Not moved up: 20 % of the window's height below the top bar (`ModalLayout.topOffset`).
             ctx.expect(content - sheet.maxY >= content * 0.2 - 1, "the card isn't moved up (\(Int(content - sheet.maxY)) pt from the window's top)")
-            ctx.expect(title.minY > grid.maxY && grid.minY > sheet.minY, "the title above the grid, both in the card")
-            ctx.expect(tiles.height > grid.height + 20, "the tiles are taller than the grid (\(Int(tiles.height)) in \(Int(grid.height)) pt): it scrolls")
+            ctx.expect(title.minY > list.maxY && list.minY > sheet.minY, "the title above the list, both in the card")
+            ctx.expect(rows.height > list.height + 20, "the rows are taller than the list (\(Int(rows.height)) in \(Int(list.height)) pt): it scrolls")
             ctx.capture(w, "import-chooser-\(Int(height))-top")
 
-            for _ in 0..<12 {
-              E2EInput.scroll(dy: -120, at: NSPoint(x: grid.midX, y: grid.midY), in: w)
-              await ctx.sleep(0.12)
+            for _ in 0..<24 {
+              E2EInput.scroll(dy: -120, at: NSPoint(x: list.midX, y: list.midY), in: w)
+              await ctx.sleep(0.08)
             }
-            await ctx.sleep(0.6)
-            let lastFrame = try ctx.unwrap(E2EViewFrames.frame(last, in: w), "the last tile")
+            await ctx.sleep(0.5)
+            let lastFrame = try ctx.unwrap(E2EViewFrames.frame(last, in: w), "the last row")
             let lastVisible = E2EViewFrames.visibleFrame(last, in: w)
             ctx.expect(lastVisible.map { abs($0.height - lastFrame.height) < 1 } ?? false,
-                       "the last tile scrolled fully into view", "\(String(describing: lastVisible)) of \(lastFrame)")
+                       "the last row scrolled fully into view", "\(String(describing: lastVisible)) of \(lastFrame)")
             ctx.expectEqual(E2EViewFrames.frame("import.title", in: w)?.maxY, title.maxY, "the title stays put")
             ctx.expectEqual(E2EViewFrames.frame("import.sheet", in: w)?.minY, sheet.minY, "the card stays put")
             ctx.capture(w, "import-chooser-\(Int(height))-end")
@@ -1509,14 +1514,48 @@ final class CommandTrackSuites: E2ESuiteProvider {
           }
         }
 
-        try await ctx.step("one row of browsers in a 440 pt window: the grid as tall as its tiles, no scroll") {
-          await resize(440)
-          importer.importLegacySigmaOS = nil  // one row of tiles, no SigmaOS tile
-          try await show([.safari, .chrome, .arc])
-          let grid = try ctx.unwrap(E2EViewFrames.frame("import.grid", in: w), "the grid")
-          let tiles = try ctx.unwrap(E2EViewFrames.frame("import.grid.tiles", in: w), "the tiles")
-          ctx.expect(abs(tiles.height - grid.height) < 1, "the grid holds its tiles exactly (\(Int(tiles.height)) of \(Int(grid.height)) pt)")
-          ctx.capture(w, "import-chooser-440-few")
+        try await ctx.step("two browsers in an 800 pt window: the list holds its rows without scrolling while the sheet keeps its fixed height") {
+          await resize(800)
+          importer.importLegacySigmaOS = nil
+          try await show([.safari, .chrome])
+          let sheet = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "the card")
+          let list = try ctx.unwrap(E2EViewFrames.frame("import.list", in: w), "the list")
+          let rows = try ctx.unwrap(E2EViewFrames.frame("import.list.rows", in: w), "the rows")
+          ctx.expect(abs(sheet.height - SyncBrowserModalView.preferredHeight) < 1, "the sheet keeps its fixed height (\(Int(sheet.height)) pt)")
+          ctx.expect(abs(rows.height - list.height) < 1, "the list holds its rows exactly (\(Int(rows.height)) of \(Int(list.height)) pt)")
+          ctx.capture(w, "import-chooser-few")
+        }
+
+        try await ctx.step("sheet height stays constant across Pick, Profiles, What comes over, and All moved in") {
+          await resize(800)
+          try await show([.chrome, .arc])
+          let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+          let pickHeight = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "pick sheet").height
+          flow.profiles = [
+            ImportProfile(name: "Personal", directory: home.appendingPathComponent("Default"), isDefault: true),
+            ImportProfile(name: "Work", directory: home.appendingPathComponent("Profile 1")),
+          ]
+          flow.profile = flow.profiles.first
+          flow.stage = .profiles
+          try await ctx.waitUntil("profiles stage", timeout: 3) { E2EViewFrames.frame("import.profiles", in: w) != nil }
+          await ctx.sleep(0.3)
+          let profilesHeight = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "profiles sheet").height
+          flow.stage = .confirm
+          try await ctx.waitUntil("confirm stage", timeout: 3) { E2EViewFrames.frame("import.items", in: w) != nil }
+          await ctx.sleep(0.3)
+          let confirmHeight = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "confirm sheet").height
+          flow.stage = .finished
+          try await ctx.waitUntil("finished stage", timeout: 3) { E2EViewFrames.frame("import.stage.done", in: w) != nil }
+          await ctx.sleep(0.3)
+          let doneHeight = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "done sheet").height
+          ctx.expect(abs(pickHeight - SyncBrowserModalView.preferredHeight) < 1,
+                     "pick sheet is \(Int(SyncBrowserModalView.preferredHeight)) pt (\(Int(pickHeight)) pt)")
+          ctx.expect(abs(profilesHeight - pickHeight) < 1,
+                     "profiles sheet matches pick (\(Int(profilesHeight)) vs \(Int(pickHeight)) pt)")
+          ctx.expect(abs(confirmHeight - pickHeight) < 1,
+                     "confirm sheet matches pick (\(Int(confirmHeight)) vs \(Int(pickHeight)) pt)")
+          ctx.expect(abs(doneHeight - pickHeight) < 1,
+                     "done sheet matches pick (\(Int(doneHeight)) vs \(Int(pickHeight)) pt)")
         }
       }
 
@@ -1565,16 +1604,18 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
         try await ctx.step("Try again: asks once more, brings cookies and passwords") {
           importer.retryDeclined(flow)
-          try await ctx.waitUntil("finished", timeout: 20) { flow.stage != .importing && flow.problem == nil && system.env.modals.modal == nil }
+          try await ctx.waitUntil("finished", timeout: 20) { flow.stage == .finished && flow.problem == nil }
           ctx.expectEqual(keys.asked, 2, "one more prompt for the retry")
           let summary = try ctx.unwrap(flow.summary, "summary")
           ctx.expect(summary.cookies > 0, "cookies imported", "\(summary.cookies)")
           ctx.expectEqual(summary.passwords, 1, "the login imported")
           ctx.expect(summary.declined.isEmpty, "nothing left out", "\(summary.declined)")
+          importer.finishImport(flow)
+          try await ctx.waitUntil("closed", timeout: 5) { system.env.modals.modal == nil }
           await ctx.sleep(0.4)
           ctx.capture(w, "import-keychain-retried-toast")
         }
-        try await ctx.step("decline again, Continue without: the toast says what stayed out") {
+        try await ctx.step("decline again, Continue without: Done closes and the toast says what stayed out") {
           importer.presentImport(browser: .chrome)
           try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
           let again = try ctx.unwrap(importer.currentFlow, "flow")
@@ -1583,6 +1624,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
           importer.startImport(again)
           try await ctx.waitUntil("declined", timeout: 20) { again.problem?.kind == .keychainDeclined }
           importer.finishWithoutDeclined(again)
+          try await ctx.waitUntil("all moved in", timeout: 5) { again.stage == .finished }
+          importer.finishImport(again)
           try await ctx.waitUntil("closed", timeout: 5) { system.env.modals.modal == nil }
           let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app")
           let toast = try ctx.unwrap(app.toasts.toasts.first { $0.id == "browserImport.done" }, "result toast")
@@ -2145,12 +2188,16 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ImportedExtension(id: ids[3], name: "Page Marker", manifest: "{}"),
           ImportedExtension(id: ids[4], name: "Color Picker", manifest: "{}"),
         ]
-        try await ctx.step("they install one by one, behind the list") {
+        var summary = BrowserImportSummary(browser: .chrome)
+        summary.extensions = flow.extensions
+        summary.succeeded = [.extensions]
+        flow.summary = summary
+        try await ctx.step("they install one by one, behind All moved in") {
           importer.installExtensions(flow)
-          flow.stage = .extensions
+          flow.stage = .finished
           importer.show(flow)
           let installer = try ctx.unwrap(flow.installer, "installing")
-          _ = try await ctx.visibleControl("import.extensions.list", in: w, "the list", timeout: 5)
+          _ = try await ctx.visibleControl("import.item.extensions", in: w, "the Extensions row", timeout: 5)
           try await ctx.waitUntil("the first one adding", timeout: 5) { installer.items.first?.state == .adding }
           ctx.capture(w, "import-extensions-adding")
           try await ctx.waitUntil("all tried", timeout: 20) { installer.handledCount == installer.total }
@@ -2161,13 +2208,13 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expectEqual(store.installed, [ids[0], ids[1]], "the two installed so far, the one asking for more not yet")
           ctx.expectEqual(storePages(ids[4]).count, 1, "the store unreachable: its page, as before")
           ctx.expect(storePages(ids[2]).isEmpty && storePages(ids[3]).isEmpty, "no page for the others")
-          ctx.expectEqual(extensions.pendingPrompt == nil, true, "nothing asked while the list is up")
+          ctx.expectEqual(extensions.pendingPrompt == nil, true, "nothing asked while All moved in is up")
           await ctx.sleep(0.4)
           ctx.capture(w, "import-extensions-list")
         }
         try await ctx.step("Done: Dew's prompt asks about the one asking for more; Allow installs it") {
           let installer = try ctx.unwrap(flow.installer, "installing")
-          importer.finishExtensions(flow)
+          importer.finishImport(flow)
           try await ctx.waitUntil("Dew's prompt", timeout: 5) { extensions.pendingPrompt != nil }
           let request = try ctx.unwrap(extensions.pendingPrompt, "the prompt")
           ctx.expectEqual(request.extensionName, "Page Marker", "for that extension")
@@ -2275,7 +2322,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
             ctx.capture(w, "import-\(browser.rawValue)-confirm")
             flow.selectedTypes = [.session]
             importer.startImport(flow)
-            try await ctx.waitUntil("done", timeout: 20) { system.env.modals.modal == nil && flow.stage != .importing }
+            try await ctx.waitUntil("done", timeout: 20) { flow.stage == .finished }
+            importer.finishImport(flow)
+            try await ctx.waitUntil("closed", timeout: 5) { system.env.modals.modal == nil }
             let summary = try ctx.unwrap(flow.summary, "summary")
             ctx.expectEqual(summary.workspaces, 1, "the space → a workspace")
             ctx.expectEqual(summary.lockedPages, 2 + max(0, 2 - free), "pinned → locked pages (+ favorites past the applet places)")

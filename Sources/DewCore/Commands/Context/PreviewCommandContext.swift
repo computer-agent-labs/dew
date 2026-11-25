@@ -356,6 +356,7 @@ public final class PreviewCommandContext: CommandContext {
   }
   public func toggleFullScreen() { record("toggleFullScreen") }
   public func openNewWindow() { record("openNewWindow") }
+  public func openNewPrivateWindow() { record("openNewPrivateWindow") }
   public func closeWindow() { record("closeWindow") }
   public func setPoppedOut(_ tabID: UUID, _ poppedOut: Bool) {
     if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].isPoppedOut = poppedOut }

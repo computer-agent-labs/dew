@@ -47,9 +47,10 @@ public final class CommandRegistry {
 
   public var ids: [CommandID] { definitions.map(\.id) }
 
-  /// Commands the remap UI lists: persisted id + a row (rows with a fixed shortcut are filtered by the UI).
+  /// Commands the remap UI lists: persisted id + a row (rows with a fixed shortcut are filtered by the UI), plus the
+  /// shortcut-only commands unlocked for editing (`Commands.shortcutSettingsOnly`).
   public var remappableOrder: [CommandID] {
-    rowOrder.filter { byID[$0]?.persistedID == true }
+    rowOrder.filter { byID[$0]?.persistedID == true } + Commands.shortcutSettingsOnly.map(\.id)
   }
 
   public static let standard: CommandRegistry = CommandRegistry(
@@ -81,6 +82,16 @@ public extension CommandEnvironment {
       return PaletteCommand(id: definition.id, row: row, shortcutStrings: rowShortcutStrings(definition.id, row: row))
     }
     return own + yours
+  }
+
+  /// Every command row for Settings › Shortcuts: all palette rows plus the shortcut-only commands unlocked for editing.
+  func shortcutSettingsCommands() -> [PaletteCommand] {
+    let extra = Commands.shortcutSettingsOnly.map { entry in
+      let row = CommandRow(title: entry.title, subtitle: entry.subtitle, icon: .symbol(entry.icon),
+                           category: entry.category, keywords: entry.keywords, priority: .low)
+      return PaletteCommand(id: entry.id, row: row, shortcutStrings: rowShortcutStrings(entry.id, row: row))
+    }
+    return paletteCommands() + extra
   }
 
   /// The command bar's rows: every active one but those of AI features Settings › AI has off. Shortcuts, the cheat sheet

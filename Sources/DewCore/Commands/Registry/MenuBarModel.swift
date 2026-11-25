@@ -131,6 +131,7 @@ public extension CommandEnvironment {
       ]),
       .init(title: "File", items: [
         commandItem(.newWindow, "New Window"),
+        commandItem(.newPrivateWindow, "New Private Window"),
         commandItem(.closeWindow, "Close Window"),
         .separator("file.sep1"),
         commandItem(.printPage, "Print"),

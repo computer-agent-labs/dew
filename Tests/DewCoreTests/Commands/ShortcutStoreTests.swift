@@ -109,14 +109,56 @@ final class ShortcutStoreTests: XCTestCase {
     var settings = CommandSettings()
     settings.shortcutMappingMode = .traditional
     let (store, _) = makeStore(settings)
+    XCTAssertTrue(store.conflictingShortcuts.isEmpty, "Classic v1 defaults have zero conflicts")
     XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("z"), Shortcut("z", .command)])
     XCTAssertEqual(store.shortcuts(for: .reopenClosedPage), [Shortcut("t", [.command, .shift])], "⇧⌘T reopens the closed page, not Undo")
     XCTAssertEqual(store.shortcuts(for: .nextPageInActive), [Shortcut("]", [.command, .shift]),
                                                              Shortcut(.rightArrow, [.command, .option]), Shortcut(.pageDown, .control)])
     XCTAssertEqual(store.shortcuts(for: .previousPageInActive), [Shortcut("[", [.command, .shift]),
                                                                  Shortcut(.leftArrow, [.command, .option]), Shortcut(.pageUp, .control)])
-    XCTAssertEqual(store.shortcuts(for: .createPrivateWorkspace), [Shortcut("w", .shift), Shortcut("w", .control), Shortcut("n", [.command, .shift])])
-    XCTAssertEqual(store.displayShortcut(for: .createPrivateWorkspace), Shortcut("n", [.command, .shift]), "Traditional's hints show the browser's key")
+    XCTAssertEqual(store.shortcuts(for: .goBackInActive), [Shortcut("[", .command), Shortcut(.leftArrow, .command)])
+    XCTAssertEqual(store.shortcuts(for: .goForwardInActive), [Shortcut("]", .command), Shortcut(.rightArrow, .command)])
+    // Windows, Search from anywhere, Workspaces & Quick.
+    XCTAssertEqual(store.shortcuts(for: .newWindow), [Shortcut("n", .command)])
+    XCTAssertEqual(store.shortcuts(for: .newPrivateWindow), [Shortcut("n", [.command, .shift])])
+    XCTAssertEqual(store.shortcuts(for: .searchFromAnyApp), [Shortcut("n", [.command, .option])])
+    XCTAssertEqual(store.shortcuts(for: .createWorkspace), [Shortcut("n", [.command, .control]), Shortcut("w")])
+    XCTAssertEqual(store.shortcuts(for: .createPrivateWorkspace), [Shortcut("n", [.command, .control, .shift]), Shortcut("w", .shift), Shortcut("w", .control)])
+    XCTAssertEqual(store.displayShortcut(for: .createPrivateWorkspace), Shortcut("n", [.command, .control, .shift]))
+    XCTAssertEqual(store.shortcuts(for: .goToQuick), [Shortcut("q", .control), Shortcut("q")])
+    XCTAssertEqual(store.shortcuts(for: .goToPage(0)), [Shortcut("1", .command)])
+    XCTAssertEqual(store.shortcuts(for: .goToPage(8)), [Shortcut("9", .command)])
+    XCTAssertEqual(store.shortcuts(for: .goToWorkspace(0)), [Shortcut("1", .control)])
+    XCTAssertEqual(store.shortcuts(for: .goToWorkspace(8)), [Shortcut("9", .control)])
+    XCTAssertEqual(store.shortcuts(for: .previousWorkspace), [Shortcut(.upArrow, [.command, .control])])
+    XCTAssertEqual(store.shortcuts(for: .nextWorkspace), [Shortcut(.downArrow, [.command, .control])])
+    XCTAssertEqual(store.shortcuts(for: .moveWorkspaceUp), [Shortcut(.upArrow, [.command, .control, .option])])
+    XCTAssertEqual(store.shortcuts(for: .moveWorkspaceDown), [Shortcut(.downArrow, [.command, .control, .option])])
+    // Side page & Split view.
+    XCTAssertEqual(store.shortcuts(for: .newPageInSide), [Shortcut("t", [.command, .option])])
+    XCTAssertEqual(store.shortcuts(for: .toggleLeftPanel), [Shortcut("s", .command)])
+    XCTAssertEqual(store.shortcuts(for: .toggleRightPanel), [Shortcut("\\", .command)])
+    XCTAssertEqual(store.shortcuts(for: .sendToSideView), [Shortcut(.rightArrow, [.control, .shift]), Shortcut(.rightArrow, .shift)])
+    XCTAssertEqual(store.shortcuts(for: .sendToMainView), [Shortcut(.leftArrow, [.control, .shift]), Shortcut(.leftArrow, .shift)])
+    XCTAssertEqual(store.shortcuts(for: .toggleFocus), [Shortcut(";", .command)])
+    // Dew tools, Shelves, Dew Agent & Chrome parity.
+    XCTAssertEqual(store.shortcuts(for: .savePage), [Shortcut("d", .command), Shortcut("b")])
+    XCTAssertEqual(store.shortcuts(for: .doneMainPage), [Shortcut("d")], "⌘D no longer closes the page in Classic")
+    XCTAssertEqual(store.shortcuts(for: .showShelves), [Shortcut("b", [.command, .shift]), Shortcut("b", .option)])
+    XCTAssertEqual(store.shortcuts(for: .copyLinkMainPage), [Shortcut("c", [.command, .shift]), Shortcut("l")])
+    XCTAssertEqual(store.shortcuts(for: .toggleAssistant), [Shortcut("a", [.command, .option]), Shortcut("a")])
+    XCTAssertEqual(store.shortcuts(for: .summarizeMainPage), [Shortcut("s", [.command, .option]), Shortcut("s")])
+    XCTAssertEqual(store.shortcuts(for: .focusMode), [Shortcut("f", [.command, .shift]), Shortcut("f")])
+    XCTAssertEqual(store.shortcuts(for: .togglePipInMainPage), [Shortcut("o", [.command, .option]), Shortcut("o")])
+    XCTAssertEqual(store.shortcuts(for: .toggleCheatSheet), [Shortcut("/", .command), Shortcut("c")])
+    XCTAssertEqual(store.shortcuts(for: .toggleDownloadsManager), [Shortcut("j", [.command, .shift])])
+    XCTAssertEqual(store.shortcuts(for: .forceReloadPage), [Shortcut("r", [.command, .shift])])
+    XCTAssertEqual(store.shortcuts(for: .newFolder), [Shortcut("g", [.command, .option])])
+    XCTAssertEqual(store.shortcuts(for: .moveMainPage), [Shortcut("m", [.command, .shift]), Shortcut("m")])
+    XCTAssertEqual(store.shortcuts(for: .duplicateMainPage), [Shortcut("d", [.command, .shift])])
+    XCTAssertEqual(store.shortcuts(for: .toggleLockPage), [Shortcut("l", [.command, .option])])
+    XCTAssertEqual(store.shortcuts(for: .favoriteExtensionsLauncher), [Shortcut("e", [.command, .option]), Shortcut("e")])
+    XCTAssertEqual(store.shortcuts(for: .openPasswordManager), [Shortcut("p", [.command, .option]), Shortcut("p")])
   }
 
   /// Traditional follows Chrome's order: its reserved shortcuts run before the page, its others after it; Dew's own
@@ -135,12 +177,16 @@ final class ShortcutStoreTests: XCTestCase {
       XCTAssertEqual(found?.layerBehind, chrome.priority == .pageFirst, "\(chrome.command) \(chrome.shortcut)")
     }
     XCTAssertEqual(flags(.newPage, Shortcut("t", .command))?.reserved, true)
+    XCTAssertEqual(flags(.newWindow, Shortcut("n", .command))?.reserved, true)
+    XCTAssertEqual(flags(.newPrivateWindow, Shortcut("n", [.command, .shift]))?.reserved, true)
+    XCTAssertEqual(flags(.closeWindow, Shortcut("w", [.command, .shift]))?.reserved, true)
     XCTAssertEqual(flags(.zoomIn, Shortcut("=", .command))?.layerBehind, true)
     XCTAssertEqual(flags(.undoLastAction, Shortcut("z", .command))?.layerBehind, true, "⌘Z isn't Chrome's: layer-behind, as before")
     XCTAssertEqual(flags(.undoLastAction, Shortcut("z", .command))?.reserved, false)
-    XCTAssertEqual(flags(.doneMainPage, Shortcut("d", .command))?.reserved, false, "Dew's own ⌘D")
-    XCTAssertEqual(flags(.doneMainPage, Shortcut("d", .command))?.layerBehind, false)
-    XCTAssertEqual(flags(.goToWorkspace(0), Shortcut("1", .command))?.layerBehind, false)
+    XCTAssertEqual(flags(.savePage, Shortcut("d", .command))?.layerBehind, true, "Chrome's ⌘D bookmark → Save page is page-first")
+    XCTAssertEqual(flags(.goToPage(0), Shortcut("1", .command))?.layerBehind, true, "Chrome's ⌘1 tab jump is page-first")
+    XCTAssertEqual(flags(.goToWorkspace(0), Shortcut("1", .control))?.layerBehind, false, "Dew's ⌃1 workspace jump")
+    XCTAssertEqual(flags(.toggleLeftPanel, Shortcut("s", .command))?.layerBehind, false, "Dew's ⌘S sidebar toggle")
     XCTAssertEqual(store.miniWindowMapping[.doneActivePage]?.first?.reserved, true, "⌘W in a mini-window too")
   }
 
@@ -192,9 +238,9 @@ final class ShortcutStoreTests: XCTestCase {
     settings.shortcutMappingMode = .traditional
     let (store, _) = makeStore(settings)
     store.update(Shortcut("u", [.control, .option]), replacing: nil, for: .reopenClosedPage)
-    store.update(Shortcut("u", .shift), replacing: nil, for: .createWorkspace)
-    XCTAssertTrue(store.shortcuts(for: .createWorkspace).contains(Shortcut("u", .shift)))
-    XCTAssertEqual(store.appMapping[.createWorkspace]?.first { $0 == Shortcut("n", .command) }?.reserved, true)
+    store.update(Shortcut("u", .shift), replacing: nil, for: .newWindow)
+    XCTAssertTrue(store.shortcuts(for: .newWindow).contains(Shortcut("u", .shift)))
+    XCTAssertEqual(store.appMapping[.newWindow]?.first { $0 == Shortcut("n", .command) }?.reserved, true)
     store.settings.settings.shortcutMappingMode = .modern
     store.rebuild()
     XCTAssertEqual(store.appMapping[.reopenClosedPage]?.contains(Shortcut("t", [.command, .shift])), true, "the remap keeps ⇧⌘T")
@@ -304,11 +350,41 @@ final class ShortcutStoreTests: XCTestCase {
 
   func testNonRemappableCommandsIgnored() {
     let (store, _) = makeStore()
-    store.setShortcuts([Shortcut("x", .command)], for: .newPage)
-    store.setShortcuts([Shortcut("x", .command)], for: .goToWorkspace(0))
-    XCTAssertEqual(store.shortcuts(for: .newPage), [Shortcut("t", .command)])
-    XCTAssertEqual(store.shortcuts(for: .goToWorkspace(0)), [Shortcut("1", .command)])
+    store.setShortcuts([Shortcut("x", .command)], for: .resetAccount)
+    store.setShortcuts([Shortcut("x", .command)], for: .smoothScrollDown)
+    XCTAssertEqual(store.shortcuts(for: .resetAccount), [])
+    XCTAssertEqual(store.shortcuts(for: .smoothScrollDown), [])
     XCTAssertEqual(store.remappedCount, 0)
+  }
+
+  /// All 9 previously locked shortcut groups are now editable and resettable in Settings › Shortcuts.
+  func testPreviouslyLockedShortcutsAreNowRemappable() {
+    var settings = CommandSettings()
+    settings.shortcutMappingMode = .traditional
+    let (store, persistence) = makeStore(settings)
+    let unlocked: [CommandID] = [
+      .newPage, .newPageInSide, .goToWorkspace(0), .goToPage(0), .moveWorkspaceUp, .moveWorkspaceDown,
+      .zoomTextIn, .zoomTextOut, .windowFullscreen, .toggleFocus, .goToApplet(0), .closePeek, .keepPopupAsPage, .newFolder,
+    ]
+    for id in unlocked {
+      XCTAssertTrue(store.remappableIDs.contains(id), "\(id.rawValue) should be remappable")
+    }
+    let custom = Shortcut("9", [.control, .option, .shift])
+    store.setShortcuts([custom], for: .newPage)
+    store.setShortcuts([Shortcut("8", [.control, .option, .shift])], for: .toggleFocus)
+    store.setShortcuts([Shortcut("7", [.control, .option, .shift])], for: .closePeek)
+    store.setShortcuts([Shortcut("6", [.control, .option, .shift])], for: .goToApplet(0))
+    XCTAssertEqual(store.shortcuts(for: .newPage), [custom])
+    XCTAssertEqual(store.appMapping[.toggleFocus], [Shortcut("8", [.control, .option, .shift])])
+    XCTAssertEqual(store.popupMapping[.closePeek], [Shortcut("7", [.control, .option, .shift])])
+    XCTAssertEqual(store.shortcuts(for: .goToApplet(0)), [Shortcut("6", [.control, .option, .shift])])
+    XCTAssertEqual(store.remappedCount, 4)
+
+    let reloaded = ShortcutStore(settings: CommandSettingsStore(persistence: persistence), remappableOrder: CommandRegistry.standard.remappableOrder)
+    XCTAssertEqual(reloaded.shortcuts(for: .newPage), [custom])
+    XCTAssertEqual(reloaded.popupMapping[.closePeek], [Shortcut("7", [.control, .option, .shift])])
+    reloaded.resetAll()
+    XCTAssertTrue(reloaded.isDefaultMapping)
   }
 
   func testConflictDetection() {
@@ -350,12 +426,13 @@ final class ShortcutStoreTests: XCTestCase {
 
       let commandOne = Shortcut("1", .command)
       env.shortcuts.setShortcuts([commandOne], for: .deleteWorkspace)
-      XCTAssertEqual(env.shortcuts.commands(sharing: commandOne, with: .deleteWorkspace).map { names[$0] }, ["Go to workspace 1"], "\(mode)")
+      XCTAssertEqual(env.shortcuts.commands(sharing: commandOne, with: .deleteWorkspace).map { names[$0] },
+                     [mode == .modern ? "Go to workspace 1" : "Go to page 1"], "\(mode)")
     }
   }
 
-  /// "Search from any app" is ⌥⌘N, remappable, and can be turned off. It only works while another app is in front:
-  /// never matched inside Dew (⌥⌘N stays New Window there) and in conflict with nothing.
+  /// "Search from any app" is ⌥⌘N, remappable, and can be turned off. In Modern it works outside Dew (⌥⌘N is New Window
+  /// inside Dew); in Traditional New Window is ⌘N so ⌥⌘N is Search from any app everywhere with zero clash.
   func testSearchFromAnyAppIsASystemWideRemappableShortcut() {
     for mode in [ShortcutMappingMode.modern, .traditional] {
       var settings = CommandSettings()
@@ -364,23 +441,35 @@ final class ShortcutStoreTests: XCTestCase {
       let keys = Shortcut("n", [.command, .option])
       XCTAssertEqual(store.shortcuts(for: .searchFromAnyApp), [keys], "\(mode)")
       XCTAssertEqual(store.searchFromAnyAppShortcut, keys)
-      XCTAssertNil(store.appMapping[.searchFromAnyApp], "not dispatched inside Dew (\(mode))")
-      XCTAssertEqual(store.appMapping[.newWindow]?.first, keys, "⌥⌘N is New Window inside Dew (\(mode))")
+      if mode == .modern {
+        XCTAssertNil(store.appMapping[.searchFromAnyApp], "not dispatched inside Dew (modern)")
+        XCTAssertEqual(store.appMapping[.newWindow]?.first, keys, "⌥⌘N is New Window inside Dew (modern)")
+        XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: false), .inApp(.newWindow), "modern")
+        XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: true), .inApp(.newWindow), "modern")
+      } else {
+        XCTAssertEqual(store.appMapping[.searchFromAnyApp], [keys], "Traditional: ⌥⌘N works inside Dew too")
+        XCTAssertEqual(store.appMapping[.newWindow], [Shortcut("n", .command)], "Traditional: New Window is ⌘N")
+        XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: false), .inApp(.searchFromAnyApp), "traditional")
+        XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: true), .inApp(.searchFromAnyApp), "traditional")
+      }
       XCTAssertTrue(store.conflictingShortcuts.isEmpty, "no conflict with New Window (\(mode))")
       XCTAssertTrue(store.remappableIDs.contains(.searchFromAnyApp))
-      // A press goes by the app in front, not AppKit's active state: with Dew in front it's New Window even when AppKit
-      // says Dew isn't active (the hot key still registered: the search showed, or flickered, over Dew).
-      XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: false), .inApp(.newWindow), "\(mode)")
-      XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: true), .inApp(.newWindow), "\(mode)")
       XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: false, dewActive: false), .search, "another app in front (\(mode))")
       XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: false, dewActive: true), .nothing, "the bar is up (\(mode))")
 
       store.update(Shortcut("s", [.command, .control]), replacing: keys, for: .searchFromAnyApp)
       XCTAssertEqual(store.searchFromAnyAppShortcut, Shortcut("s", [.command, .control]), "remapped")
-      XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: false), .nothing, "keys nothing in Dew has (\(mode))")
+      XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: false),
+                     mode == .traditional ? .inApp(.searchFromAnyApp) : .nothing, "\(mode)")
       XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: false, dewActive: false), .search, "\(mode)")
+      if mode == .traditional {
+        // Adding a conflicting key alongside a free key keeps the free key active inside Dew.
+        store.setShortcuts([Shortcut("w", .command), keys], for: .searchFromAnyApp)
+        XCTAssertEqual(store.appMapping[.searchFromAnyApp], [keys], "free ⌥⌘N stays in appMapping even when ⌘W clashes")
+      }
       store.settings.settings.searchFromAnyApp = false
       XCTAssertNil(store.searchFromAnyAppShortcut, "turned off")
+      XCTAssertNil(store.appMapping[.searchFromAnyApp], "turned off: automatically removed from appMapping without manual rebuild")
       XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: false, dewActive: false), .nothing, "turned off (\(mode))")
     }
   }
@@ -415,9 +504,22 @@ final class ShortcutStoreTests: XCTestCase {
     var settings = CommandSettings()
     settings.shortcutMappingMode = .traditional
     let (store, _) = makeStore(settings)
+    XCTAssertEqual(store.shortcuts(for: .keepPopupAsPage), [Shortcut(.rightArrow, .option), Shortcut(">", .shift), Shortcut("o", .command)])
     XCTAssertEqual(store.popupMapping[.keepPopupAsPage]?.contains(Shortcut("o", .command)), true)
     XCTAssertEqual(store.popupMapping[.keepPopupAsPage]?.contains(Shortcut(.rightArrow, .option)), true, "⌥→ too")
     XCTAssertEqual(store.popupMapping[.closePeek], [Shortcut("w", .command)], "⌘W closes it")
+    // Remapping a Peek key onto a borrowed popup key (⌘F Find in Peek) reports a conflict, without flagging app peers.
+    store.setShortcuts([Shortcut("f", .command)], for: .closePeek)
+    XCTAssertTrue(store.conflictingCommandIDs.contains(.closePeek))
+    XCTAssertFalse(store.conflictingCommandIDs.contains(.findText))
+    XCTAssertEqual(store.commands(sharing: Shortcut("f", .command), with: .closePeek), [.findText])
+    // Two Peek commands sharing ⌘L clash with each other, never with Edit active page link.
+    store.setShortcuts([Shortcut("l", .command)], for: .closePeek)
+    store.setShortcuts([Shortcut("l", .command)], for: .keepPopupAsPage)
+    XCTAssertTrue(store.conflictingCommandIDs.contains(.closePeek))
+    XCTAssertTrue(store.conflictingCommandIDs.contains(.keepPopupAsPage))
+    XCTAssertFalse(store.conflictingCommandIDs.contains(.editActivePageLink))
+    XCTAssertEqual(store.commands(sharing: Shortcut("l", .command), with: .editActivePageLink), [])
   }
 
   func testMiniWindowMappingIsSubset() {

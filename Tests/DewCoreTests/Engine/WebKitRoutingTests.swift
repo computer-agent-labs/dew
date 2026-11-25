@@ -333,6 +333,36 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(afterRetry.answers, [false], "gone once the retry failed another way")
   }
 
+  /// The error card's Try Again (`tryAgain`): a WebKit page's failed load loads the failed address again, since WebKit
+  /// commits nothing for it (after a failed link a reload loads the page under the card); a Chromium page's error is
+  /// committed at the failed address, so it reloads as before. So does a WebKit page's failed form POST.
+  func testTryAgainRetriesAWebKitPagesFailedAddressAndReloadsAChromiumPage() async throws {
+    webKit.unreachableHosts = ["www.netflix.com"]
+    let tab = await openTab("https://www.netflix.com/watch/1")
+    let w = page(tab)
+    XCTAssertEqual(w.pageEngine, .webkit)
+    XCTAssertNotNil(w.state.lastError, "its first load failed")
+    runtime.tryAgain(tab)
+    XCTAssertEqual(w.retryCount, 1, "WebKit: the failed address again")
+    XCTAssertEqual(w.reloadCount, 0)
+    // A form's POST that failed: a retry would load its address as a GET, without the form. It reloads, as before.
+    w.simulateNavigation(to: URL(string: "https://www.netflix.com/watch/2")!, userGesture: true, isRedirect: false, method: "POST", hasBody: true)
+    XCTAssertEqual(try XCTUnwrap(page(tab).state.lastError).isPost, true, "the POST failed")
+    XCTAssertTrue(page(tab) === w, "still the WebKit page")
+    runtime.tryAgain(tab)
+    XCTAssertEqual(w.reloadCount, 1, "a failed POST: a reload")
+    XCTAssertEqual(w.retryCount, 1)
+
+    chromium.unreachableHosts = ["down.example.com"]
+    let other = await openTab("https://down.example.com/")
+    let c = page(other)
+    XCTAssertEqual(c.pageEngine, .chromium)
+    XCTAssertNotNil(c.state.lastError)
+    runtime.tryAgain(other)
+    XCTAssertEqual(c.reloadCount, 1, "Chromium: a reload, as before")
+    XCTAssertEqual(c.retryCount, 0)
+  }
+
   @MainActor private final class Question: CertificateErrorRequest {
     let url: URL?
     let canProceed: Bool

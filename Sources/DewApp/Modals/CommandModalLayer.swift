@@ -707,7 +707,12 @@ struct CommandModalContent: View {
 
     case .syncBrowserView(let importTypes):
       if let importer = system.importer {
-        SyncBrowserModalView(importer: importer, flow: importer.flow(modalID: modalID, importTypes: importTypes))
+        let top = ModalLayout.topOffset(for: modal, windowHeight: windowSize.height)
+          + (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
+        let availableHeight = max(240, windowSize.height - top - SyncBrowserModalView.bottomClearance)
+        SyncBrowserModalView(importer: importer,
+                             flow: importer.flow(modalID: modalID, importTypes: importTypes),
+                             height: min(SyncBrowserModalView.preferredHeight, availableHeight))
       } else {
         BackendStubModalView(title: "Migrate browser", icon: .symbol("arrow.triangle.2.circlepath.circle.fill"))
       }

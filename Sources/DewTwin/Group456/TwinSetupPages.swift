@@ -26,7 +26,7 @@ extension OnboardingSystem {
     switch model.page {
     case .importData:
       switch model.importStage {
-      case .pick:
+      case .pick, .profiles:
         break
       case .what, .importing:
         let targets = Set(importRows.filter(isOn).compactMap(\.target))
@@ -645,12 +645,23 @@ private final class TwinImportWhatColumn: TwinSetupPageColumn {
       let title = progress?.phase == .saving ? "Putting it in place" : progress?.phase == .waitingForKeychain ? "Waiting for your password"
         : progress == nil ? "Checking with your Mac" : "Bringing it over"
       return (title, progress?.fraction ?? 0, {})
+    case .profiles:
+      // Main's Pick your profiles step (72df3548c): Continue moves on to what comes over. The twin's page keeps its
+      // profiles in the list until that step is ported (ledger: pending).
+      return ("Continue", nil, { [weak system = self.system] in system?.continueFromProfiles() })
     case .pick, .what:
       if flow?.nothingSelected ?? true {
         return ("Continue without it", nil, { [weak system = self.system] in system?.startFresh() })
       }
       return ("Bring it over", nil, { [weak system = self.system] in system?.bringItOver() })
     }
+  }
+
+  /// Where a profile lands ("Personal", an existing Dew profile's name; nil: a new one of its own): today's
+  /// `OnboardingSystem.importDestination`, gone in main 72df3548c, read from the importer as it was.
+  private static func destination(of profile: ImportProfile, system: OnboardingSystem) -> String? {
+    guard let importer = system.importer, let flow = system.importFlow else { return nil }
+    return importer.destination(of: profile, in: flow)
   }
 
   private func contentState() -> ContentState {
@@ -694,7 +705,7 @@ private final class TwinImportWhatColumn: TwinSetupPageColumn {
     // ticked goes into Personal, each other into a Dew profile of its name. Hidden once it's done, and with one profile.
     let profiles = done ? [] : system.importProfiles.map { profile -> ProfileState in
       let on = system.isProfileOn(profile)
-      return ProfileState(id: profile.id, name: profile.name, on: on, destination: on ? system.importDestination(profile) ?? "New profile" : nil)
+      return ProfileState(id: profile.id, name: profile.name, on: on, destination: on ? Self.destination(of: profile, system: system) ?? "New profile" : nil)
     }
     return ContentState(scanning: flow?.scanning == true && rows.allSatisfy { $0.count == nil }, profiles: profiles, rows: states,
                         callout: callout(), hits: stage == .what)

@@ -241,9 +241,8 @@ extension UISuites {
       // Back to the main window (a click on it: Dew comes forward, the other app's window goes behind it), then a click
       // on the pane's "Page open in mini-window". A step of its own: the other app was in front only before it.
       cover.orderOut(nil)
-      NSApp.activate()
-      w.makeKeyAndOrderFront(nil)
-      try await ctx.waitUntil("Dew is in front", timeout: 3) { NSApp.isActive && w.isKeyWindow }
+      // The Finder given the front may not yield to a plain `activate()`: `ensureForeground` takes it (ENV if it can't).
+      try await ctx.env.ensureForeground(w)
       try await ctx.step("brought back from the pane, the page shows, draws and scrolls") {
         let placeholder = "content.poppedOutPlaceholder.\(id)"
         try await ctx.waitUntil("the pane shows the page is in a mini-window", timeout: 3) { E2EViewFrames.frame(placeholder, in: w) != nil }

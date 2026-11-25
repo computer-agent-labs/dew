@@ -13,6 +13,7 @@ final class ClashOptionFollowsStyleTests: XCTestCase {
     let env = environment()
     env.setMappingMode(.traditional)
     XCTAssertEqual(env.settings.settings.shortcutPreference, .preferWebsite)
+    XCTAssertFalse(env.settings.settings.enableSingleKeyShortcuts, "switching to Classic turns single keys off by default")
     env.setMappingMode(.modern)
     XCTAssertEqual(env.settings.settings.shortcutPreference, .preferWebsiteInFocusMode)
     XCTAssertTrue(env.settings.settings.enableSingleKeyShortcuts)

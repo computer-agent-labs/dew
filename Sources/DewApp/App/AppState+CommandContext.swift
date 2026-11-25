@@ -65,6 +65,17 @@ extension AppState: CommandContext {
     return workspace.tabs.filter { !$0.liveState.pendingDeletion }.map(summary(of:))
   }
 
+  func visiblePageIDs(inWorkspace workspaceID: UUID, side: Bool) -> [UUID] {
+    guard let workspace = library.workspace(withID: workspaceID) else { return [] }
+    let list: [BrowserTab]
+    if side {
+      list = workspace.secondaryTabs
+    } else {
+      list = workspace.folders.isEmpty ? workspace.primaryTabs : FolderLayout.shownOrder(of: workspace, keeping: workspace.primaryTab)
+    }
+    return list.filter { !$0.liveState.pendingDeletion && $0.parent?.collapseChildren != true }.map(\.id)
+  }
+
   func tabFlags(inWorkspace workspaceID: UUID) -> [TabFlags] {
     guard let workspace = library.workspace(withID: workspaceID) else { return [] }
     return workspace.tabs.filter { !$0.liveState.pendingDeletion }.map {
@@ -332,7 +343,7 @@ extension AppState: CommandContext {
   func startFind(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
     if tab.liveState.findQuery.isEmpty, let s = NSPasteboard(name: .find).string(forType: .string) { tab.liveState.findQuery = s }
-    tab.liveState.isFinding = true
+    FindBarView.setShown(true, for: tab.liveState)
     tab.liveState.findFocusRequests += 1
   }
 
@@ -619,6 +630,7 @@ extension AppState: CommandContext {
   }
 
   func openNewWindow() { services.windows.openNewWindow() }
+  func openNewPrivateWindow() { services.windows.openNewWindow(private: true) }
 
   /// Close Window (⇧⌘W, File › Close Window) closes the window in front, where it otherwise went to the browser window
   /// behind (with only one browser window, Dew quit). A mini-window closes as its close light does (quietly, its page
@@ -1068,7 +1080,10 @@ extension AppState: CommandContext {
   // MARK: Tips
 
   /// Help › Restart walkthrough (setup's end starts the first one itself: `OnboardingSystem.finish`).
-  func startWalkthrough() { hints?.restartTour() }
+  func startWalkthrough() {
+    let pendingCohort = (NSApp.delegate as? AppDelegate)?.onboarding?.consumePendingWalkthroughCohort()
+    hints?.restartTour(cohort: pendingCohort)
+  }
   func endWalkthrough() { hints?.tourSkip() }
   func hideTip() { hints?.hideTip() }
   var isShowingTip: Bool { hints?.isShowingTip ?? false }
@@ -1105,7 +1120,7 @@ extension AppState: CommandContext {
   func startFindInPeek() {
     guard let peek = shownPeek, let find = runtime.peekFind(for: peek) else { return }
     if find.findQuery.isEmpty, let s = NSPasteboard(name: .find).string(forType: .string) { find.findQuery = s }
-    find.isFinding = true
+    FindBarView.setShown(true, for: find)
     find.findFocusRequests += 1
   }
 

@@ -49,7 +49,7 @@ extension Commands {
         inv.context.customizeButtons()
       },
 
-      CommandDefinition(.newFolder, persistedID: false, row: { env in
+      CommandDefinition(.newFolder, row: { env in
         CommandRow(title: env.context.isSelectMode ? "New folder with selected pages" : "New folder",
                    subtitle: "group pages in the sidebar", icon: .symbol("folder.badge.plus"),
                    disabled: !env.context.canMakeNewFolder, category: .customization,
@@ -285,7 +285,7 @@ extension Commands {
 
   static var lazySearch: [CommandDefinition] {
     [
-      CommandDefinition(.newPage, persistedID: false, fixedRow: {
+      CommandDefinition(.newPage, fixedRow: {
         CommandRow(title: "New page", subtitle: "open a new page and mentally reset", icon: .symbol("magnifyingglass"), category: .lazySearch,
                    keywords: "new tab go to page", priority: .critical)
       }) { inv in
@@ -380,6 +380,11 @@ extension Commands {
         CommandRow(title: "New window", subtitle: "your workspaces in another window, side by side or on another screen",
                    icon: .symbol("macwindow.badge.plus"), category: .navigation, keywords: "open second monitor screen display", priority: .medium)
       }) { inv in inv.context.openNewWindow() },
+
+      CommandDefinition(.newPrivateWindow, global: true, fixedRow: {
+        CommandRow(title: "New private window", subtitle: "a new window on a private workspace",
+                   icon: .symbol("macwindow.badge.plus"), category: .navigation, keywords: "incognito private window", priority: .medium)
+      }) { inv in inv.context.openNewPrivateWindow() },
 
       CommandDefinition(.closeWindow, global: true, fixedRow: {
         CommandRow(title: "Close window", subtitle: "its workspace keeps everything", icon: .symbol("macwindow"),

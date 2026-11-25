@@ -18,9 +18,11 @@ extension UISuites {
       let (ws, mainID, miniID) = (t.ws, t["main"], t["mini"])
       let miniTab = try ctx.unwrap(UUID(uuidString: miniID).flatMap { app.library.tab(withID: $0) }, "mini page")
       let mode = system.env.shortcuts.mappingMode
+      let savedSingleKeys = system.env.settings.settings.enableSingleKeyShortcuts
       var poppedOut: [UUID] = []
       ctx.onCleanup {
         system.env.setMappingMode(mode)
+        system.env.settings.settings.enableSingleKeyShortcuts = savedSingleKeys
         if let modals = app.effects.miniWindows.modals(for: miniTab.id), case .popup(let handle, _)? = modals.current {
           app.runtime.closePopup(handle)
           modals.dismissPopup(browserID: handle.id)

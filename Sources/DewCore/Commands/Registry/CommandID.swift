@@ -63,6 +63,7 @@ public extension CommandID {
   // MARK: Customization
   static let lockMainPage: CommandID = "lockMainPage"
   static let unlockMainPage: CommandID = "unlockMainPage"
+  static let toggleLockPage: CommandID = "toggleLockPage"
   static let lockSidePage: CommandID = "lockSidePage"
   static let unlockSidePage: CommandID = "unlockSidePage"
   static let editButtons: CommandID = "editButtons"
@@ -150,6 +151,8 @@ public extension CommandID {
   static let goToFirstPage: CommandID = "goToFirstPage"
   /// Typo preserved (`goToLastPage` command).
   static let goToLastPage: CommandID = "goToLasttPage"
+  /// Classic ⌘1–⌘9: page 1–8 and the last page (index 8) in the active pane.
+  static func goToPage(_ index: Int) -> CommandID { CommandID("goToPage\(index)") }
 
   // MARK: Split screen / mini-window
   static let toggleLeftPanel: CommandID = "toggleLeftPanel"
@@ -201,6 +204,7 @@ public extension CommandID {
   static let mutePages: CommandID = "mutePages"
   static let windowFullscreen: CommandID = "windowFullscreen"
   static let newWindow: CommandID = "newWindow"
+  static let newPrivateWindow: CommandID = "newPrivateWindow"
   /// ⌥⌘N while another app is in front: Lazy Search floating over it, what's picked in a mini-window.
   static let searchFromAnyApp: CommandID = "searchFromAnyApp"
   static let closeWindow: CommandID = "closeWindow"

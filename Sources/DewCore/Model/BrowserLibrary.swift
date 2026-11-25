@@ -734,12 +734,6 @@ public final class BrowserLibrary {
     otherWindowsWorkspaces.isEmpty ? visibleWorkspaces : visibleWorkspaces.filter { !isShownInOtherWindow($0) }
   }
 
-  /// Where ⌘↑ / ⌘↓ and trackpad swipes step: this window's workspaces without an empty (grayed) Quick, which counts as
-  /// closed (2026-11-17). Its tile and ⌘ number stay, and a window already on it can still step away from it.
-  public var steppableWorkspacesInThisWindow: [Workspace] {
-    visibleWorkspacesInThisWindow.filter { !$0.isGrayedOut || $0 === currentWorkspace }
-  }
-
   /// The first regular workspace no window shows (a new window opens on it), else nil.
   public var firstWorkspaceInNoWindow: Workspace? {
     regularVisibleWorkspaces.first { $0 !== currentWorkspace && !isShownInOtherWindow($0) && !$0.isPlayground }

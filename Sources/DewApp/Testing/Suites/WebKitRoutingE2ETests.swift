@@ -373,6 +373,53 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expectEqual(app.library.pagePreference(for: down)?.engine, .chromium, "saved for the site, as the page menu's")
         ctx.expect(!app.runtime.webKitRouting.offersChromium(onErrorOf: tab), "a Chromium page: no card exit")
       }
+      s.test("a WebKit page's error card: Try Again loads the failed address once the server is back, after a failed first load and after a failed link from a loaded page",
+             timeout: 120, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        let origin = try ctx.unwrap(f.comebackOrigin, "comeback origin")
+        let down = origin.appending(path: "nav/b.html")
+        await f.setComeback(up: false)
+        ctx.onCleanup { await f.setComeback(up: false) }
+        @MainActor func tryAgain(_ tab: BrowserTab, _ name: String) async throws {
+          try await ctx.waitUntil("the WebKit page's error card (\(name))", timeout: 20) { tab.liveState.loadState.error != nil }
+          ctx.expectEqual(app.runtime.browser(for: tab)?.pageEngine, .webkit, "still the WebKit page (\(name))")
+          // The card's own retries (1 s and 5 s after the failure) fail first, so only the click can load it: the next
+          // is 30 s away.
+          let failures = app.runtime.browser(for: tab)?.state.loadFailureCount ?? 0
+          try await ctx.waitUntil("the card's first two retries failed (\(name))", timeout: 15) {
+            (app.runtime.browser(for: tab)?.state.loadFailureCount ?? 0) >= failures + 2
+          }
+          let up = await f.setComeback(up: true)
+          ctx.expect(up, "the server is back")
+          await ctx.sleep(0.5)
+          let button = try await ctx.visibleControl("content.errorPage.action", in: w, "the card's Try Again", timeout: 5)
+          await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+          let loaded = await ctx.poll(timeout: 10) { tab.liveState.loadState == .loaded(nil) && tab.title == "Nav B" }
+          await ctx.sleep(1)
+          await UISuites.captureLightAndDark(ctx, app, w, "webkit-try-again-\(name)")
+          if !loaded {
+            let b = app.runtime.browser(for: tab)
+            ctx.log("after Try Again (\(name)): load \(tab.liveState.loadState), page url \(String(describing: b?.state.url)), failed \(String(describing: b?.state.lastError?.failedURL)), title \(tab.title)")
+          }
+          ctx.expect(loaded, "Try Again loaded the failed address (\(name))")
+          await f.setComeback(up: false)
+        }
+        // A failed link from a loaded WebKit page: WebKit keeps that page under the card.
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/drm/plain.html")
+        ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit")
+        b.load(down)
+        try await tryAgain(tab, "after-link")
+        // A failed first load: the down server's origin listed too, so a new page opens there in WebKit, and fails.
+        let downHost = try ctx.unwrap(origin.host, "host") + ":" + String(try ctx.unwrap(origin.port, "port"))
+        DRMRouteMatcher.e2eHosts.insert(downHost)
+        let tree = try await ctx.workspace(d, "WebKit Try Again", tree: [("page", [])], urls: [down])
+        try await ctx.clickRow(d, w, tree["page"])
+        let first = try ctx.unwrap(UUID(uuidString: tree["page"]).flatMap { app.library.tab(withID: $0) }, "first-load tab")
+        try await ctx.waitUntil("the first load's page", timeout: 15) { app.runtime.browser(for: first) != nil }
+        try await tryAgain(first, "first-load")
+      }
+
       s.test("the sign-in carry-over: a listed site's cookies in Chromium reach its first WebKit page, checked against the page's own read", timeout: 90,
              requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: false)

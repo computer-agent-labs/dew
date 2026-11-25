@@ -80,6 +80,9 @@ final class WorkspaceRowController {
   @ObservationIgnored private var swipeAmount: CGFloat = 0
   @ObservationIgnored private var swipeLiftAmount: CGFloat?
   @ObservationIgnored private var swipeIDs: (previous: UUID?, next: UUID?)
+  /// The window's workspace switches when the swipe began (`BrowserLibrary.workspaceSwitchCount`): a ⌘↑ / ⌘↓, a click
+  /// or anything else that switches before the swipe lands wins, even a round trip back to where it began.
+  @ObservationIgnored private var swipeOrigin: Int?
   @ObservationIgnored private var deferredGlyph: CGRect?
   @ObservationIgnored weak var glyphAnchor: NSView?
   @ObservationIgnored weak var sidebarAnchor: NSView?
@@ -950,7 +953,7 @@ final class WorkspaceRowController {
   /// The fluid swipe: AppKit tracks the rest of the gesture (`trackSwipeEvent`), with its resistance past the ends and its
   /// own spring when the fingers lift; the column follows its amount. Only a finished swipe switches, once.
   private func trackSwipe(from event: NSEvent) {
-    let list = app.library.steppableWorkspacesInThisWindow
+    let list = app.library.visibleWorkspacesInThisWindow
     guard let current = app.currentWorkspace, let index = list.firstIndex(of: current) else { return }
     let previous = index > 0 ? list[index - 1] : nil
     let next = index + 1 < list.count ? list[index + 1] : nil
@@ -1001,9 +1004,9 @@ final class WorkspaceRowController {
     guard complete else { return }
     swipeSession = nil
     let landed = amount.rounded()
-    if landed < 0, let id = nextID, let next = app.library.workspace(withID: id) {
+    if landed < 0, let next = landable(nextID) {
       land(on: next)
-    } else if landed > 0, let id = previousID, let previous = app.library.workspace(withID: id) {
+    } else if landed > 0, let previous = landable(previousID) {
       land(on: previous)
     } else {
       swipe.end()
@@ -1024,7 +1027,7 @@ final class WorkspaceRowController {
 
   /// Test the exact callback path without pretending posted Quartz scrolls are a real trackpad stream.
   func debugBeginSwipe() -> UUID? {
-    let list = app.library.steppableWorkspacesInThisWindow
+    let list = app.library.visibleWorkspacesInThisWindow
     if swipe.isActive { supersedeSwipe() }
     guard let current = app.currentWorkspace, let index = list.firstIndex(of: current) else { return nil }
     cancelDwells()
@@ -1083,6 +1086,14 @@ final class WorkspaceRowController {
     swipeAmount = 0
     swipeLiftAmount = nil
     swipeIDs = (previous, next)
+    swipeOrigin = app.library.workspaceSwitchCount
+  }
+
+  /// A neighbour the swipe may still land on: no workspace switch since it began (a key or a click that switched
+  /// meanwhile wins), and the neighbour still has a tile here (it may have been closed or archived meanwhile).
+  private func landable(_ id: UUID?) -> Workspace? {
+    guard let id, swipeOrigin == app.library.workspaceSwitchCount else { return nil }
+    return app.library.visibleWorkspacesInThisWindow.first { $0.id == id }
   }
 
   /// Where a tracker whose fingers have lifted is settling: its own spring moving away from the middle lands on the
@@ -1091,8 +1102,7 @@ final class WorkspaceRowController {
     guard swipeSession != nil, let lift = swipeLiftAmount else { return nil }
     let heading = swipeAmount != lift ? abs(swipeAmount) > abs(lift) : abs(lift) >= 0.5
     guard heading, swipeAmount != 0 else { return nil }
-    let id = swipeAmount < 0 ? swipeIDs.next : swipeIDs.previous
-    return id.flatMap { app.library.workspace(withID: $0) }
+    return landable(swipeAmount < 0 ? swipeIDs.next : swipeIDs.previous)
   }
 
   /// A new gesture or a click while a swipe is still on screen: a settling swipe lands now and a hand-over in progress
@@ -1201,7 +1211,7 @@ final class WorkspaceRowController {
   }
 
   private func swipeSwitch(_ step: Int) {
-    let list = app.library.steppableWorkspacesInThisWindow
+    let list = app.library.visibleWorkspacesInThisWindow
     guard let current = app.currentWorkspace, let index = list.firstIndex(of: current) else { return }
     // No wrapping round: the row has two ends.
     let target = index + step
@@ -1324,9 +1334,10 @@ final class WorkspaceRowController {
             self.updateHoveredTile(at: self.app.sidebar.isDragging ? nil : self.livePointer())
             return
           }
-          // A ⌘ hold whose key-up never arrived (another app took it): it ends now. (Not for E2E's posted keys: the
-          // keyboard's real state never has their ⌘.)
-          if !Self.postedInput, self.state.has(.command), !NSEvent.modifierFlags.contains(.command) { self.app.commandHold.endHolds() }
+          // A workspace-modifier hold whose key-up never arrived (another app took it): it ends now. (Not for E2E's
+          // posted keys: the keyboard's real state never has their modifier.)
+          let holdDown = self.app.commandHold.workspaceHoldModifier.map { NSEvent.modifierFlags.contains($0) } ?? false
+          if !Self.postedInput, self.state.has(.command), !holdDown { self.app.commandHold.endHolds() }
           if let p = self.livePointer() { self.pointerMoved(to: p) }
           self.updatePointerPoll()
         }

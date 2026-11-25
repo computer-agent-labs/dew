@@ -247,7 +247,7 @@ final class AccountDataSuites: E2ESuiteProvider {
         let chromium = root.appendingPathComponent("Chromium", isDirectory: true)
         let fm = FileManager.default
         let workspace = app.actions.createWorkspace(title: "Before accounts", icon: "")
-        let page = try await Self.openPage(ctx, app, try ctx.fixture("/basic.html?before-accounts"))
+        let page = try await Self.openPage(ctx, app, try ctx.fixture("/engine/basic.html?before-accounts"))
         _ = try await page.evaluateJavaScript("document.cookie = 'who=before; max-age=86400; path=/'; localStorage.setItem('who', 'before'); true",
                                               userGesture: false)
         await app.engine.flushCookies(profile: .shared)
@@ -312,7 +312,7 @@ final class AccountDataSuites: E2ESuiteProvider {
         let cookies = await app.engine.allCookies(profile: .shared)
         ctx.expect(cookies.contains { $0.name == "who" && $0.value == "before" }, "the cookies are back",
                    cookies.map { "\($0.name)=\($0.value)" }.joined(separator: ","))
-        let page = try await Self.openPage(ctx, app, try ctx.fixture("/basic.html?after-update"))
+        let page = try await Self.openPage(ctx, app, try ctx.fixture("/engine/basic.html?after-update"))
         let stored = try await page.evaluateJavaScript("String(localStorage.getItem('who'))", userGesture: false)
         ctx.expectEqual(stored, "\"before\"", "local storage is back")
         let extensionID = try ctx.unwrap(expected["beforeExtension"], "the extension's id")
@@ -351,7 +351,7 @@ final class AccountDataSuites: E2ESuiteProvider {
   static func writeData(_ ctx: E2EContext, who: String, tag: String) async throws {
     let app = try ctx.unwrap(E2EDew.app, "app")
     _ = app.actions.createWorkspace(title: "\(who) \(tag)", icon: "")
-    let page = try await openPage(ctx, app, try ctx.fixture("/basic.html?\(who)-\(tag)"))
+    let page = try await openPage(ctx, app, try ctx.fixture("/engine/basic.html?\(who)-\(tag)"))
     _ = try await page.evaluateJavaScript("document.cookie = 'who=\(who); max-age=86400; path=/'; localStorage.setItem('who', '\(who)'); true",
                                           userGesture: false)
     await app.engine.flushCookies(profile: .shared)
@@ -430,7 +430,7 @@ final class AccountDataSuites: E2ESuiteProvider {
     ctx.expect(!app.historyIndex.entries.contains { $0.url.query?.contains("\(who)-\(tag)") == true }, "none of its history")
     let cookies = await app.engine.allCookies(profile: .shared)
     ctx.expect(!cookies.contains { $0.name == "who" }, "none of its cookies", cookies.map(\.name).joined(separator: ","))
-    let page = try await openPage(ctx, app, try ctx.fixture("/basic.html?probe-\(tag)"))
+    let page = try await openPage(ctx, app, try ctx.fixture("/engine/basic.html?probe-\(tag)"))
     let seen = try await page.evaluateJavaScript("document.cookie + '|' + String(localStorage.getItem('who'))", userGesture: false)
     ctx.expectEqual(seen, "\"|null\"", "a page of the same site sees none of its cookies or local storage")
     let browserWindows = NSApp.windows.filter { $0 is MainWindow && $0.isVisible }
@@ -450,7 +450,7 @@ final class AccountDataSuites: E2ESuiteProvider {
     let cookies = await app.engine.allCookies(profile: .shared)
     ctx.expect(cookies.contains { $0.name == "who" && $0.value == who } && !cookies.contains { $0.value == other },
                "its website data is back, the other's isn't", cookies.map { "\($0.name)=\($0.value)" }.joined(separator: ","))
-    let page = try await openPage(ctx, app, try ctx.fixture("/basic.html?\(who)-again-\(tag)"))
+    let page = try await openPage(ctx, app, try ctx.fixture("/engine/basic.html?\(who)-again-\(tag)"))
     let stored = try await page.evaluateJavaScript("String(localStorage.getItem('who'))", userGesture: false)
     ctx.expectEqual(stored, "\"\(who)\"", "its local storage is back")
   }

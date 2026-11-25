@@ -832,6 +832,7 @@ extension DewAccountSuites {
       third.allowsDockChange = false
       app.onboarding = third
       _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps after a quit on it", timeout: 5)
+      third.setUpWithDew = false
       third.model.complete()
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
     }
@@ -1099,6 +1100,216 @@ extension DewAccountSuites {
       setup.leaveImport()
       try await ctx.waitUntil("on the next page", timeout: 5) { setup.model.page != .importData }
       try await ctx.waitUntil("leaving the page stopped the wait", timeout: 3) { flow.access != .waitingForBrowserData }
+    }
+
+    s.test("setup: Chrome multi-profile import uses its own Pick your profiles stage with fixed button position",
+           requires: ui) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      let restore = SetupRestore(app: app)
+      ctx.onCleanup {
+        app.onboarding = nil
+        restore.restore()
+        await Self.waitForWindowToSettle(w, ctx)
+      }
+      let setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+      setup.allowsDockChange = false
+      try await ctx.env.ensureForeground(w)
+      app.onboarding = setup
+
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers page", timeout: 5)
+      try await Self.waitForSetupCard(w, app, ctx)
+      try await Self.pick(.chrome, setup, in: w, ctx)
+      let flow = try ctx.unwrap(setup.importFlow, "import flow")
+      try await ctx.waitUntil("counted", timeout: 10) { !flow.scanning }
+
+      let chromeDir = FileManager.default.temporaryDirectory.appendingPathComponent("dew-setup-chrome-profiles")
+      let twoProfiles = [
+        ImportProfile(name: "Personal (ada@example.com)", directory: chromeDir.appendingPathComponent("Default"), isDefault: true),
+        ImportProfile(name: "Work — Engineering (alexandra.bennett@work.example.com)", directory: chromeDir.appendingPathComponent("Profile 1")),
+      ]
+      let fourProfiles = twoProfiles + [
+        ImportProfile(name: "Design Systems & Brand Research", directory: chromeDir.appendingPathComponent("Profile 2")),
+        ImportProfile(name: "Side Projects & Open Source", directory: chromeDir.appendingPathComponent("Profile 3")),
+      ]
+      let eightProfiles = fourProfiles + [
+        ImportProfile(name: "Client Staging (qa-team@client.example.com)", directory: chromeDir.appendingPathComponent("Profile 4")),
+        ImportProfile(name: "Marketing & Launch Analytics", directory: chromeDir.appendingPathComponent("Profile 5")),
+        ImportProfile(name: "Finance & Operations", directory: chromeDir.appendingPathComponent("Profile 6")),
+        ImportProfile(name: "Shopping & Travel", directory: chromeDir.appendingPathComponent("Profile 7")),
+      ]
+
+      @MainActor func applyProfiles(_ profiles: [ImportProfile]) {
+        let scans = profiles.enumerated().map { index, profile in
+          var scan = BrowserImportScan(browser: .chrome, profiles: profiles)
+          scan.profile = profile
+          scan.counts = [
+            .bookmarks: 7 + index * 3,
+            .passwords: index < 2 ? 2 : 1,
+            .cookies: index == 0 ? 1 : 0,
+            .history: 12 + index * 5,
+            .extensions: index == 0 ? 1 : 0,
+          ]
+          return scan
+        }
+        flow.excludedProfiles = []
+        flow.apply(scans)
+      }
+
+      @MainActor func waitForSettledPrimary(referenceX: CGFloat) async throws -> NSRect {
+        try await ctx.waitUntil("the step's slide ended", timeout: 3) {
+          let frames = E2EViewFrames.frames("setup.primary", in: w)
+          return frames.count == 1 && abs(frames[0].minX - referenceX) < 0.5
+        }
+        return try await ctx.visibleControl("setup.primary", in: w, "primary button")
+      }
+
+      @MainActor func rectsMatch(_ a: NSRect, _ b: NSRect) -> Bool {
+        abs(a.minX - b.minX) < 0.5 && abs(a.minY - b.minY) < 0.5
+          && abs(a.width - b.width) < 0.5 && abs(a.height - b.height) < 0.5
+      }
+
+      // Reference: import.pick stage.
+      let pickPrimary = try await ctx.visibleControl("setup.primary", in: w, "Continue with Chrome")
+      let pickSteps = try ctx.unwrap(E2EViewFrames.frame("setup.steps", in: w), "pick steps")
+      let pickCard = try ctx.unwrap(E2EViewFrames.frame("setup.card", in: w), "pick card")
+      ctx.log("pick: card=\(NSStringFromRect(pickCard)) steps=\(NSStringFromRect(pickSteps)) primary=\(NSStringFromRect(pickPrimary))")
+
+      // Continue's waits, with counts the test controls. All of this runs on the main actor, so a pending task only runs
+      // once Continue is waiting on it: no race and no real waits.
+      // Picked again while Continue waited (a new count replaced the one it waits on): that click is void.
+      flow.profiles = []
+      flow.profileScans = [:]
+      flow.scanning = true
+      flow.scanTask = Task { @MainActor in flow.scanTask = Task { @MainActor in } }
+      await setup.showWhatComesOver()
+      ctx.expectEqual(setup.model.importStage, .pick, "a Continue whose count was replaced leaves the browsers alone")
+
+      // A folder macOS already lets Dew read: Continue waits for that check, then for the count it starts, and only
+      // then picks the next stage (profiles still empty at the click must not mean What comes over).
+      flow.scanning = false
+      flow.scanTask = nil
+      flow.accessCheck = Task { @MainActor in
+        flow.scanning = true
+        flow.scanTask = Task { @MainActor in
+          applyProfiles(twoProfiles)
+          flow.scanning = false
+        }
+      }
+      await setup.showWhatComesOver()
+      ctx.expectEqual(setup.model.importStage, .profiles, "Continue waits for the folder check and its count, then shows the profiles")
+
+      // 2 profiles: button, header and card fit match import.pick; no scrollbar.
+      _ = try await ctx.visibleControl("setup.page.import.profiles", in: w, "Pick your profiles")
+      let profilesPrimary2 = try await waitForSettledPrimary(referenceX: pickPrimary.minX)
+      let profilesBack = try ctx.unwrap(E2EViewFrames.frame("setup.back", in: w), "profiles back")
+      let profilesSteps = try ctx.unwrap(E2EViewFrames.frame("setup.steps", in: w), "profiles steps")
+      let card2 = try ctx.unwrap(E2EViewFrames.frame("setup.card", in: w), "2p card")
+      let well2 = try ctx.unwrap(E2EViewFrames.frame("setup.importProfiles", in: w), "2p profiles well")
+      ctx.log("profiles-2: card=\(NSStringFromRect(card2)) back=\(NSStringFromRect(profilesBack)) well=\(NSStringFromRect(well2)) primary=\(NSStringFromRect(profilesPrimary2))")
+      ctx.expect(E2EViewFrames.frame("setup.importProfiles.scrollbar", in: w) == nil, "2 profiles: no scroll bar")
+      ctx.expect(rectsMatch(profilesPrimary2, pickPrimary), "2 profiles: primary matches import.pick",
+                 "profiles=\(NSStringFromRect(profilesPrimary2)) pick=\(NSStringFromRect(pickPrimary))")
+      ctx.expect(abs(profilesSteps.midY - pickSteps.midY) < 0.5, "2 profiles: header matches import.pick",
+                 "profiles=\(NSStringFromRect(profilesSteps)) pick=\(NSStringFromRect(pickSteps))")
+      ctx.expect(abs(card2.height - Metrics.signInWindowSize.height) < 1 && card2.minY >= -0.5,
+                 "2 profiles: fits 560 pt card", NSStringFromRect(card2))
+
+      // 4 profiles: measure well and verify primary/card stay put; no scrollbar.
+      applyProfiles(fourProfiles)
+      try await ctx.waitUntil("4 profiles rendered", timeout: 3) {
+        E2EViewFrames.frame("setup.importProfile.\(fourProfiles[3].name)", in: w) != nil
+      }
+      let card4 = try ctx.unwrap(E2EViewFrames.frame("setup.card", in: w), "4p card")
+      let well4 = try ctx.unwrap(E2EViewFrames.frame("setup.importProfiles", in: w), "4p profiles well")
+      let primary4 = try ctx.unwrap(E2EViewFrames.frame("setup.primary", in: w), "4p primary")
+      ctx.log("profiles-4: card=\(NSStringFromRect(card4)) well=\(NSStringFromRect(well4)) primary=\(NSStringFromRect(primary4))")
+      ctx.expect(E2EViewFrames.frame("setup.importProfiles.scrollbar", in: w) == nil, "4 profiles: no scroll bar")
+      ctx.expect(abs(card4.height - Metrics.signInWindowSize.height) < 1 && card4.minY >= -0.5,
+                 "4 profiles: fits 560 pt card", NSStringFromRect(card4))
+      ctx.expect(rectsMatch(primary4, pickPrimary), "4 profiles: primary matches import.pick",
+                 "4p=\(NSStringFromRect(primary4)) pick=\(NSStringFromRect(pickPrimary))")
+
+      // Continue from 4 profiles -> What comes over: no profiles well, identical button & header frames.
+      try await Self.click("setup.primary", "Continue from profiles", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.import.what", in: w, "What comes over")
+      let whatPrimary = try await waitForSettledPrimary(referenceX: pickPrimary.minX)
+      let whatBack = try ctx.unwrap(E2EViewFrames.frame("setup.back", in: w), "what back")
+      let whatSteps = try ctx.unwrap(E2EViewFrames.frame("setup.steps", in: w), "what steps")
+      let whatCard = try ctx.unwrap(E2EViewFrames.frame("setup.card", in: w), "what card")
+      ctx.log("what-4: card=\(NSStringFromRect(whatCard)) back=\(NSStringFromRect(whatBack)) steps=\(NSStringFromRect(whatSteps)) primary=\(NSStringFromRect(whatPrimary))")
+      ctx.expect(E2EViewFrames.frame("setup.importProfiles", in: w) == nil, "What comes over has no profiles well")
+      ctx.expect(rectsMatch(whatPrimary, pickPrimary), "what: primary matches import.pick",
+                 "what=\(NSStringFromRect(whatPrimary)) pick=\(NSStringFromRect(pickPrimary))")
+      ctx.expect(rectsMatch(whatBack, profilesBack), "what: back matches import.profiles",
+                 "what=\(NSStringFromRect(whatBack)) profiles=\(NSStringFromRect(profilesBack))")
+      ctx.expect(abs(whatSteps.midY - pickSteps.midY) < 0.5, "what: header matches import.pick",
+                 "what=\(NSStringFromRect(whatSteps)) pick=\(NSStringFromRect(pickSteps))")
+      ctx.expect(abs(whatCard.height - Metrics.signInWindowSize.height) < 1 && whatCard.minY >= -0.5,
+                 "what: fits 560 pt card", NSStringFromRect(whatCard))
+
+      // Back returns to import.profiles; unticking a profile lowers the kinds' counts on import.what.
+      let bookmarksAll = flow.kind(of: .bookmarks)?.count ?? 0
+      try await Self.click("setup.back", "Back to profiles", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.import.profiles", in: w, "back on Pick your profiles")
+      _ = try await waitForSettledPrimary(referenceX: pickPrimary.minX)
+      ctx.expectEqual(setup.model.importStage, .profiles, "Back from what returns to profiles")
+      ctx.expect(setup.model.isBack, "Back from what sets isBack")
+      let second = fourProfiles[1]
+      try await Self.click("setup.importProfile.\(second.name)", "untick second profile", in: w, ctx)
+      try await ctx.waitUntil("second profile unticked", timeout: 2) { !setup.isProfileOn(second) }
+      try await Self.click("setup.primary", "Continue after unticking", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.import.what", in: w, "What comes over with 3 profiles")
+      _ = try await waitForSettledPrimary(referenceX: pickPrimary.minX)
+      let bookmarksThree = flow.kind(of: .bookmarks)?.count ?? 0
+      ctx.expect(bookmarksThree < bookmarksAll, "unticking a profile reduces bookmark count on What comes over",
+                 "all=\(bookmarksAll), three=\(bookmarksThree)")
+
+      // Back twice: what -> profiles -> pick, with isBack == true on both moves.
+      try await Self.click("setup.back", "Back to profiles again", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.import.profiles", in: w, "back on profiles")
+      _ = try await waitForSettledPrimary(referenceX: pickPrimary.minX)
+      ctx.expectEqual(setup.model.importStage, .profiles, "first back lands on profiles")
+      ctx.expect(setup.model.isBack, "first back sets isBack")
+      try await Self.click("setup.back", "Back to browsers", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "back on pick")
+      _ = try await waitForSettledPrimary(referenceX: pickPrimary.minX)
+      ctx.expectEqual(setup.model.importStage, .pick, "Back from profiles returns to pick")
+      ctx.expect(setup.model.isBack, "Back from profiles sets isBack")
+
+      // 8 profiles: fixed button & card, scrolling reveals the 7th row.
+      applyProfiles(eightProfiles)
+      try await Self.click("setup.primary", "Continue to 8 profiles", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.import.profiles", in: w, "8 profiles stage")
+      let profilesPrimary8 = try await waitForSettledPrimary(referenceX: pickPrimary.minX)
+      let card8 = try ctx.unwrap(E2EViewFrames.frame("setup.card", in: w), "8p card")
+      let well8 = try ctx.unwrap(E2EViewFrames.frame("setup.importProfiles", in: w), "8p profiles well")
+      let barTop = try ctx.unwrap(E2EViewFrames.frame("setup.importProfiles.scrollbar", in: w), "8p top scroll bar")
+      ctx.log("profiles-8: card=\(NSStringFromRect(card8)) well=\(NSStringFromRect(well8)) barTop=\(NSStringFromRect(barTop)) primary=\(NSStringFromRect(profilesPrimary8))")
+      ctx.expect(abs(card8.height - Metrics.signInWindowSize.height) < 1 && card8.minY >= -0.5,
+                 "8 profiles: fits 560 pt card", NSStringFromRect(card8))
+      ctx.expect(rectsMatch(profilesPrimary8, pickPrimary), "8 profiles: primary matches import.pick",
+                 "8p=\(NSStringFromRect(profilesPrimary8)) pick=\(NSStringFromRect(pickPrimary))")
+      let scrollPoint = NSPoint(x: well8.midX, y: well8.midY)
+      for _ in 0..<3 {
+        for step in 0..<8 {
+          let phase: NSEvent.Phase = step == 0 ? .began : (step == 7 ? .ended : .changed)
+          E2EInput.scroll(dy: -60, at: scrollPoint, in: w, phase: phase)
+          await ctx.sleep(0.04)
+        }
+        await ctx.sleep(0.25)
+      }
+      let seventh = eightProfiles[6]
+      let eighth = eightProfiles[7]
+      try await ctx.waitUntil("8p scrolled: revealed \(seventh.name) and \(eighth.name)", timeout: 3) {
+        (E2EViewFrames.visibleFrame("setup.importProfile.\(seventh.name)", in: w).map { $0.height >= 20 } ?? false)
+          && (E2EViewFrames.visibleFrame("setup.importProfile.\(eighth.name)", in: w).map { $0.height >= 20 } ?? false)
+      }
+      await ctx.sleep(0.35)
+      let barEnd = try ctx.unwrap(E2EViewFrames.frame("setup.importProfiles.scrollbar", in: w), "8p end scroll bar")
+      ctx.log("profiles-8-scrolled: barEnd=\(NSStringFromRect(barEnd))")
+      ctx.expect(barEnd.minY < barTop.minY - 50, "scroll bar moves to bottom of track",
+                 "top=\(NSStringFromRect(barTop)) end=\(NSStringFromRect(barEnd))")
     }
   }
 }

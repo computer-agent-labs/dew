@@ -1180,7 +1180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   @objc func findInPage(_ sender: Any?) {
     guard let (find, _) = findTarget() else { return }
     if find.findQuery.isEmpty, let s = NSPasteboard(name: .find).string(forType: .string) { find.findQuery = s }
-    find.isFinding = true
+    FindBarView.setShown(true, for: find)
     find.findFocusRequests += 1
   }
   @objc func findNext(_ sender: Any?) { find(forward: true) }
@@ -1192,7 +1192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // that search.
     if !find.isFinding {
       find.findOpensBackward = !forward
-      find.isFinding = true
+      FindBarView.setShown(true, for: find)
       return
     }
     find.findOpensBackward = false

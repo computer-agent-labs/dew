@@ -1173,6 +1173,10 @@ extension DewCommands {
     // Not the person's own commands for an agent: their titles and ids aren't its to see, even in an error.
     let rows = env.paletteCommands().filter { !$0.id.rawValue.hasPrefix("doc.") && !(Self.forAgentTool && $0.id.rawValue.hasPrefix(UserCommands.prefix)) }
     if let exact = rows.first(where: { $0.row.title.lowercased() == lower }) { return exact.id }
+    let rowIDs = Set(env.registry.rowOrder)
+    if let exact = env.shortcutSettingsCommands().first(where: {
+      !rowIDs.contains($0.id) && !$0.id.rawValue.hasPrefix(UserCommands.prefix) && $0.row.title.lowercased() == lower
+    }) { return exact.id }
     // Every word of it in the title (or the command bar's keywords), enabled rows first.
     let words = lower.split(separator: " ").map(String.init)
     let partial = rows.filter { row in words.allSatisfy { row.row.searchText.contains($0) || row.id.rawValue.lowercased().contains($0) } }
@@ -1389,7 +1393,7 @@ extension DewCommands {
       var data: [[String: Any]] = []
       for id in env.registry.remappableOrder + env.registry.ids.filter({ !env.registry.remappableOrder.contains($0) }) {
         let shortcuts = env.shortcuts.shortcuts(for: id)
-        let title = env.row(id)?.title ?? ""
+        let title = env.commandTitle(for: id) ?? ""
         if let query {
           let lower = query.lowercased()
           let byKeys = parsed.map { p in shortcuts.contains { $0.key == p.key && $0.modifiers == p.modifiers } } ?? false

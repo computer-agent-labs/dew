@@ -60,7 +60,7 @@ struct PreviewLazySearch: View {
     HStack(spacing: 12) {
       switch icon {
       case .icon(let icon): PreviewFavicon(icon, size: 18)
-      case .symbol(let name): Image(systemName: name).font(.system(size: 16)).foregroundStyle(SetupColors.grape).frame(width: 18)
+      case .symbol(let name): Image(systemName: name).font(.system(size: 16)).foregroundStyle(SetupColors.fig).frame(width: 18)
       }
       Text(verbatim: title).font(.system(size: 15)).foregroundStyle(theme.text).lineLimit(1)
       Spacer()
