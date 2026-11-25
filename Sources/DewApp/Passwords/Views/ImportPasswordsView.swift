@@ -3,7 +3,7 @@ import DewCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// `.importView(.passwords)`: "Import your passwords into Dew!" with export instructions
+/// `.importView(.passwords)`: "Import your passwords into Dew!" with numbered export steps
 /// for Chrome (its own icon, as in the import grid) / Safari & the Passwords app (the Apple logo) / other, "Select file"
 /// → open panel → "Importing N passwords to Dew" → "Passwords imported" + offer to delete the CSV.
 struct ImportPasswordsView: View {
@@ -20,23 +20,30 @@ struct ImportPasswordsView: View {
   @State private var hovered: Source?
   @State private var errorMessage: String?
 
-  static func instructions(_ source: Source) -> String {
+  /// One numbered step: its words, then the menu path to click through (shown as tags joined by "›").
+  struct Step: Equatable {
+    var text: String
+    var path: [String] = []
+  }
+
+  /// The export steps for Chrome and the Passwords app; nil for "other", which gets `otherText` instead.
+  static func steps(_ source: Source) -> [Step]? {
+    let comeBack = Step(text: "Come back here and select the file")
     switch source {
     case .chrome:
-      return "Open Chrome and go to **Settings > Autofill and passwords > Google Password Manager > Settings > Export passwords**.\nReturn to Dew and select the file for import."
+      return [Step(text: "In Chrome, go to", path: ["Settings", "Autofill and passwords", "Google Password Manager"]),
+              Step(text: "Click", path: ["Settings", "Export passwords"]),
+              comeBack]
     case .safari:
-      return "Open the **Passwords** app and in the menu bar choose **File > Export All Passwords to File…**\nReturn to Dew and select the file for import."
+      return [Step(text: "Open the **Passwords** app"),
+              Step(text: "In the menu bar, choose", path: ["File", "Export All Passwords to File"]),
+              comeBack]
     case .other:
-      return "If you have an **existing .csv** file containing your passwords, you can select it for import."
+      return nil
     }
   }
 
-  static func note(_ source: Source) -> String? {
-    switch source {
-    case .other: return "For all Chromium based browsers (e.g. Brave, Vivaldi, Opera, Arc, Edge), see the Chrome instructions."
-    case .chrome, .safari: return nil
-    }
-  }
+  static let otherText = "Select any .csv file of passwords. For Brave, Arc, Edge, Vivaldi or Opera, follow the Chrome steps."
 
   var body: some View {
     ModalDialogView(
@@ -56,13 +63,56 @@ struct ImportPasswordsView: View {
         .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
         .animationWrapper(.easeInOut(duration: 0.1), value: source)
 
-        VStack(alignment: .leading, spacing: 7) {
-          Text(LocalizedStringKey(Self.instructions(source)))
-          if let note = Self.note(source) { Text(LocalizedStringKey(note)) }
+        if let steps = Self.steps(source) {
+          VStack(alignment: .leading, spacing: 9) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in stepRow(index + 1, step) }
+          }
+        } else {
+          Text(Self.otherText).fixedSize(horizontal: false, vertical: true)
         }
-        .foregroundColor(.secondary)
       }
     }
+  }
+
+  /// A number in an accent circle (the Select file button's colours), then the step's words and its menu path's tags,
+  /// wrapping at the dialog's width: a "›" stays at the end of its line, so a line never starts with one. The words and
+  /// the tags share a height, so their text sits on one baseline.
+  private func stepRow(_ number: Int, _ step: Step) -> some View {
+    HStack(alignment: .top, spacing: 8) {
+      Text("\(number)")
+        .font(.system(size: 11, weight: .bold))
+        .foregroundColor(theme.background)
+        .frame(width: 18, height: 18)
+        .background(Circle().fill(theme.accent))
+        .frame(height: Self.stepLineHeight)
+      StepWordsFlow(spacing: 4) {
+        Text(LocalizedStringKey(step.text))
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(minHeight: Self.stepLineHeight)
+        ForEach(Array(step.path.enumerated()), id: \.offset) { index, item in
+          HStack(spacing: 4) {
+            Text(item)
+              .fontWeight(.medium)
+              .padding(.horizontal, 5)
+              .frame(height: Self.stepLineHeight)
+              .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.08)))
+            if index < step.path.count - 1 { Text("›").foregroundColor(.secondary) }
+          }
+        }
+      }
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(Self.spoken(number, step))
+  }
+
+  /// A step's line height: a menu tag's (text and 2 pt above and below).
+  static let stepLineHeight: CGFloat = 20
+
+  /// What VoiceOver reads for a step: "Step 2: In the menu bar, choose File, then Export All Passwords to File".
+  static func spoken(_ number: Int, _ step: Step) -> String {
+    let words = (try? AttributedString(markdown: step.text)).map { String($0.characters) } ?? step.text
+    let path = step.path.isEmpty ? "" : " " + step.path.joined(separator: ", then ")
+    return "Step \(number): \(words)\(path)"
   }
 
   /// Chrome's own icon, as the import grid shows it (`ImportSystem.icon(for:)`: the installed app's, else Dew's copy, else
@@ -159,5 +209,48 @@ struct ImportPasswordsView: View {
             ])))
         }
       }])))
+  }
+}
+
+/// A step's words and tags in lines, wrapping at the dialog's width.
+private struct StepWordsFlow: Layout {
+  var spacing: CGFloat = 6
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
+    let width = rows.map { $0.width }.max() ?? 0
+    let height = rows.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(0, rows.count - 1))
+    return CGSize(width: min(width, proposal.width ?? width), height: height)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    var y = bounds.minY
+    for row in arrange(width: bounds.width, subviews: subviews) {
+      var x = bounds.minX
+      for index in row.items {
+        let size = subviews[index].sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+        subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height))
+        x += min(size.width, bounds.width) + spacing
+      }
+      y += row.height + spacing
+    }
+  }
+
+  private func arrange(width: CGFloat, subviews: Subviews) -> [(items: [Int], width: CGFloat, height: CGFloat)] {
+    var rows: [(items: [Int], width: CGFloat, height: CGFloat)] = []
+    var current: (items: [Int], width: CGFloat, height: CGFloat) = ([], 0, 0)
+    for index in subviews.indices {
+      let size = subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil))
+      let w = min(size.width, width)
+      if !current.items.isEmpty, current.width + spacing + w > width {
+        rows.append(current)
+        current = ([], 0, 0)
+      }
+      current.width += (current.items.isEmpty ? 0 : spacing) + w
+      current.height = max(current.height, size.height)
+      current.items.append(index)
+    }
+    if !current.items.isEmpty { rows.append(current) }
+    return rows
   }
 }
