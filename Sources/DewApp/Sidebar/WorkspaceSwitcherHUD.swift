@@ -70,10 +70,12 @@ final class CommandHoldMonitor {
   }
 
   /// The single modifier (⌘ in Modern, ⌃ in Classic) that jumps to workspaces by number; nil if remapped elsewhere.
-  private var workspaceHoldModifier: NSEvent.ModifierFlags? {
-    guard let mods = app.commandSystem?.env.shortcuts.appMapping[.goToWorkspace(0)]?.first?.modifiers else { return .command }
-    if mods == .command { return .command }
-    if mods == .control { return .control }
+  var workspaceHoldModifier: NSEvent.ModifierFlags? {
+    guard let mapping = app.commandSystem?.env.shortcuts.appMapping else { return .command }
+    let mods = (0..<9).compactMap { mapping[.goToWorkspace($0)]?.first?.modifiers }
+    guard let first = mods.first, mods.allSatisfy({ $0 == first }) else { return nil }
+    if first == .command { return .command }
+    if first == .control { return .control }
     return nil
   }
 

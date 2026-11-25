@@ -1334,9 +1334,10 @@ final class WorkspaceRowController {
             self.updateHoveredTile(at: self.app.sidebar.isDragging ? nil : self.livePointer())
             return
           }
-          // A ⌘ hold whose key-up never arrived (another app took it): it ends now. (Not for E2E's posted keys: the
-          // keyboard's real state never has their ⌘.)
-          if !Self.postedInput, self.state.has(.command), !NSEvent.modifierFlags.contains(.command) { self.app.commandHold.endHolds() }
+          // A workspace-modifier hold whose key-up never arrived (another app took it): it ends now. (Not for E2E's
+          // posted keys: the keyboard's real state never has their modifier.)
+          let holdDown = self.app.commandHold.workspaceHoldModifier.map { NSEvent.modifierFlags.contains($0) } ?? false
+          if !Self.postedInput, self.state.has(.command), !holdDown { self.app.commandHold.endHolds() }
           if let p = self.livePointer() { self.pointerMoved(to: p) }
           self.updatePointerPoll()
         }

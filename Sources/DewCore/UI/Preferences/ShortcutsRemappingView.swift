@@ -27,7 +27,7 @@ struct ShortcutsRemappingView: View {
       if let last = terms.last {
         guard terms.dropLast().allSatisfy({ haystack.contains($0) }), haystack.contains(where: { $0.hasPrefix(last) }) else { continue }
       }
-      if filterConflicts, !store.shortcuts(for: command.id).contains(where: conflicting.contains) { continue }
+      if filterConflicts, !store.conflictingCommandIDs.contains(command.id) { continue }
       if let index = result.firstIndex(where: { $0.0 == command.row.category }) {
         result[index].1.append(command)
       } else {
@@ -159,7 +159,7 @@ struct ShortcutsRemappingView: View {
       }
       // 2026-10-29: opt out here; its keys are remapped below ("Search from any app").
       SettingsToggle(searchFromAnyAppTitle, subtitle: "The search shows over the app in front; what you pick opens in a mini-window.",
-                     isOn: Binding(get: { settings.settings.searchFromAnyApp }, set: { settings.settings.searchFromAnyApp = $0; store.rebuild() }))
+                     isOn: Binding(get: { settings.settings.searchFromAnyApp }, set: { settings.settings.searchFromAnyApp = $0 }))
         .uiAnchor("settings.search-from-any-app")
       SettingsToggle("One shortcut enters and leaves Focus mode", subtitle: "Off: Focus mode has its own key to leave.",
                      id: "Enter and Leave Focus mode with the same shortcut",
@@ -246,7 +246,7 @@ struct ShortcutRemapRow: View {
 
   var body: some View {
     let isDefault = store.isDefault(command.id)
-    let conflicted = slots.contains { $0.map(conflicting.contains) ?? false }
+    let conflicted = slots.contains { $0.map { !store.commands(sharing: $0, with: command.id).isEmpty } ?? false }
     // One row per command with its keys side by side (settings redesign, 2026-10-30; were one row per key, each with
     // the command's icon). A changed or clashing command's name is medium weight; a clash gets the warning sign.
     HStack(spacing: 8) {
@@ -306,7 +306,7 @@ struct ShortcutRemapRow: View {
   /// more prominent than the working keys beside them, and nothing said they were off).
   private func keys(_ shortcut: Shortcut?) -> some View {
     let tokens = shortcut.map(store.keycaps(for:)) ?? []
-    let isConflicting = shortcut.map(conflicting.contains) ?? false
+    let isConflicting = shortcut.map { !store.commands(sharing: $0, with: command.id).isEmpty } ?? false
     let offReason = shortcut.flatMap(store.offReason)
     let off = offReason != nil
     let chip = HStack(spacing: 2) {

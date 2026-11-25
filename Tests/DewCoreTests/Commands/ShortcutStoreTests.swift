@@ -468,9 +468,8 @@ final class ShortcutStoreTests: XCTestCase {
         XCTAssertEqual(store.appMapping[.searchFromAnyApp], [keys], "free ⌥⌘N stays in appMapping even when ⌘W clashes")
       }
       store.settings.settings.searchFromAnyApp = false
-      store.rebuild()
       XCTAssertNil(store.searchFromAnyAppShortcut, "turned off")
-      XCTAssertNil(store.appMapping[.searchFromAnyApp], "turned off: removed from appMapping too")
+      XCTAssertNil(store.appMapping[.searchFromAnyApp], "turned off: automatically removed from appMapping without manual rebuild")
       XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: false, dewActive: false), .nothing, "turned off (\(mode))")
     }
   }
@@ -509,10 +508,18 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.popupMapping[.keepPopupAsPage]?.contains(Shortcut("o", .command)), true)
     XCTAssertEqual(store.popupMapping[.keepPopupAsPage]?.contains(Shortcut(.rightArrow, .option)), true, "⌥→ too")
     XCTAssertEqual(store.popupMapping[.closePeek], [Shortcut("w", .command)], "⌘W closes it")
-    // Remapping a Peek key onto a borrowed popup key (⌘F Find in Peek) reports a conflict.
+    // Remapping a Peek key onto a borrowed popup key (⌘F Find in Peek) reports a conflict, without flagging app peers.
     store.setShortcuts([Shortcut("f", .command)], for: .closePeek)
     XCTAssertTrue(store.conflictingCommandIDs.contains(.closePeek))
+    XCTAssertFalse(store.conflictingCommandIDs.contains(.findText))
     XCTAssertEqual(store.commands(sharing: Shortcut("f", .command), with: .closePeek), [.findText])
+    // Two Peek commands sharing ⌘L clash with each other, never with Edit active page link.
+    store.setShortcuts([Shortcut("l", .command)], for: .closePeek)
+    store.setShortcuts([Shortcut("l", .command)], for: .keepPopupAsPage)
+    XCTAssertTrue(store.conflictingCommandIDs.contains(.closePeek))
+    XCTAssertTrue(store.conflictingCommandIDs.contains(.keepPopupAsPage))
+    XCTAssertFalse(store.conflictingCommandIDs.contains(.editActivePageLink))
+    XCTAssertEqual(store.commands(sharing: Shortcut("l", .command), with: .editActivePageLink), [])
   }
 
   func testMiniWindowMappingIsSubset() {

@@ -1573,19 +1573,25 @@ final class KeyEventPipelineTests: XCTestCase {
     let greaterThan = event(.keyDown, keyCode: 47, characters: ">", flags: .shift)
     XCTAssertFalse(pipeline.handleUnconsumedKeyDown(greaterThan, snapshot: page), "⇧> blocked when single keys are off")
 
-    // In Traditional with single keys off, ⌘W still closes ordinary (non-Peek) popups.
+    // In Traditional with single keys off, ⌘W closes ordinary (non-Peek) popups; Modern leaves non-Peek popups unchanged.
     context.clearLog()
     context.popupModalTabID = UUID()
     context.popupModalIsPeek = false
     XCTAssertEqual(pipeline.handleKeyDown(down("w", .command), snapshot: appChrome), .consume)
     XCTAssertTrue(context.log.contains("handlePopup(close)"), "⌘W closes a non-Peek popup in Traditional")
+    env.setMappingMode(.modern)
+    context.clearLog()
+    XCTAssertEqual(pipeline.handleKeyDown(down("w", .command), snapshot: appChrome), .consume)
+    XCTAssertFalse(context.log.contains("handlePopup(close)"), "Modern leaves ⌘W Peek-only")
     context.popupModalTabID = nil
 
-    // Remapping an applet away from ⌥+digit excludes it from ⌥ badge places and stops ⌥1 from launching it.
-    env.setMappingMode(.modern)
+    // Remapping an applet away from its ⌥+place digit excludes it from ⌥ badge places and stops ⌥1 from launching it.
     context.appletIDs = [UUID(), UUID()]
     env.shortcuts.setShortcuts([Shortcut("1", [.option, .command])], for: .goToApplet(0))
-    XCTAssertFalse(env.appletShortcutPlaces().contains(0), "remapped applet excluded from ⌥ badges")
+    XCTAssertFalse(env.appletShortcutPlaces().contains(0), "remapped modifier excludes applet from ⌥ badges")
+    env.shortcuts.setShortcuts([Shortcut("7", .option)], for: .goToApplet(0))
+    XCTAssertFalse(env.appletShortcutPlaces().contains(0), "remapped digit excludes applet from its place badge")
+    env.shortcuts.setShortcuts([Shortcut("1", [.option, .command])], for: .goToApplet(0))
     env.keyboard.appletBadgePlaces = [0, 1]
     XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 18, characters: "1", flags: .option), snapshot: typingInPage), .passThrough)
     XCTAssertNil(context.activeAppletID, "⌥1 no longer launches remapped applet 0")

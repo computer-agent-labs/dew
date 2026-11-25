@@ -51,6 +51,7 @@ public final class ShortcutStore {
     self.remappableOrder = remappableOrder
     self.remappableIDs = Set(remappableOrder)
     self.layoutID = layoutID
+    self.settings.onSearchFromAnyAppChange = { [weak self] in self?.rebuild() }
     rebuild()
   }
 
