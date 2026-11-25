@@ -182,6 +182,74 @@ final class PasswordsControllerTests: XCTestCase {
     }
   }
 
+  /// Dew Agent's sign-in (`agentFill`): the person's fill's site rules, plus a secure page; the form the page reported, or
+  /// with none yet (an email-first step) the top frame's own, found by the page script; and what the page said it did.
+  func testDewAgentFillChecksTheSiteAndSendsTheReportedForm() async throws {
+    let octo = SavedCredential(host: "github.com", username: "octo")
+    let controller = makeController()
+    var evaluated: [String] = []
+    var answer: String? = #"{"user":true,"pass":true,"submitted":true}"#
+    controller.evaluate = { _, script in evaluated.append(script); return answer }
+
+    send(controller, #"{"type":"fields","token":"\#(token)","hasPassword":true}"#)
+    let signedIn = await controller.agentFill(tabID: tab, credential: octo)
+    XCTAssertEqual(signedIn, .init(.filled(password: true, submitted: true), password: "hunter2"))
+    let script = try XCTUnwrap(evaluated.last)
+    XCTAssertTrue(script.contains(#""agent":true"#), "the page script sends the form")
+    XCTAssertTrue(script.contains(#""token":"\#(token)""#), "the frame that reported the form")
+    XCTAssertTrue(script.contains(#""pageOrigin":"https:\/\/github.com""#))
+
+    // Another site's login, an insecure page, a page that moved to another site: nothing read, nothing run.
+    evaluated = []
+    let gitlab = await controller.agentFill(tabID: tab, credential: SavedCredential(host: "gitlab.com", username: "x"))
+    XCTAssertEqual(gitlab.outcome, .otherSite)
+    XCTAssertNil(gitlab.password)
+    pageURL = URL(string: "http://github.com/login")!
+    let got1 = await controller.agentFill(tabID: tab, credential: octo)
+    XCTAssertEqual(got1, .init(.otherSite), "http is never filled for Dew Agent")
+    pageURL = URL(string: "https://evil.example/")!
+    let got2 = await controller.agentFill(tabID: tab, credential: octo)
+    XCTAssertEqual(got2, .init(.otherSite))
+    XCTAssertTrue(evaluated.isEmpty)
+
+    pageURL = URL(string: "https://github.com/login")!
+    controller.tabDidNavigate(tab)
+
+    // No form reported yet (an email first): the top frame's own, by no frame's token; a first step comes back as one.
+    answer = #"{"user":true,"pass":false,"submitted":true}"#
+    let first = await controller.agentFill(tabID: tab, credential: octo)
+    XCTAssertEqual(first.outcome, .filled(password: false, submitted: true))
+    XCTAssertTrue(try XCTUnwrap(evaluated.last).contains(#""token":"""#))
+    XCTAssertTrue(evaluated.last!.contains(#""targetOrigin":"https:\/\/github.com""#))
+    answer = #"{"user":false,"pass":false,"submitted":false}"#
+    let got4 = await controller.agentFill(tabID: tab, credential: octo).outcome
+    XCTAssertEqual(got4, .noLoginField)
+    answer = nil
+    let got5 = await controller.agentFill(tabID: tab, credential: octo).outcome
+    XCTAssertEqual(got5, .noLoginField, "a page that couldn't run it")
+    answer = #""relayed""#
+    let got3 = await controller.agentFill(tabID: tab, credential: octo).outcome
+    XCTAssertEqual(got3, .sentToFrame, "a same-site frame took it: what it did can't come back")
+    answer = #"{"notLogin":true,"user":false,"pass":false,"submitted":false}"#
+    let got8 = await controller.agentFill(tabID: tab, credential: octo).outcome
+    XCTAssertEqual(got8, .notLogin, "a form that does more than sign in")
+    answer = #"{"user":false,"pass":true,"submitted":false,"button":"Delete my account"}"#
+    let left = await controller.agentFill(tabID: tab, credential: octo)
+    XCTAssertEqual(left.outcome, .filled(password: true, submitted: false))
+    XCTAssertEqual(left.button, "Delete my account", "the button Dew left for Dew Agent's own click")
+
+    // A page on this Mac counts as secure; with another password manager Dew fills nothing.
+    pageURL = URL(string: "http://127.0.0.1:8080/login")!
+    let local = makeController([(SavedCredential(host: "127.0.0.1", username: "dev"), "pw-local")])
+    local.evaluate = { _, _ in #"{"user":true,"pass":true,"submitted":false}"# }
+    let dev = SavedCredential(host: "127.0.0.1", username: "dev")
+    let got6 = await local.agentFill(tabID: tab, credential: dev).outcome
+    XCTAssertEqual(got6, .filled(password: true, submitted: false))
+    local.isActive = false
+    let got7 = await local.agentFill(tabID: tab, credential: dev).outcome
+    XCTAssertEqual(got7, .unavailable)
+  }
+
   func testSavePrompt() throws {
     let controller = makeController()
     var prompts: [PasswordsController.PendingSave] = []

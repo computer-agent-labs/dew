@@ -680,11 +680,15 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
   private let generatorFill = TwinStillLayer()
   private var buttons: [TwinStandardButton] = []
   private var popover: DewPopover?
+  /// Dew Agent's sign-ins with a saved login, while it isn't being edited (`CredentialDetailView`'s row under the fields),
+  /// in a build with it (`SettingsExtras.loginRow`).
+  private var dewAgentRow: (any LoginCardRow)?
   /// The theme's colours, set by the manager (the port rule: `layout()` reads no palette); Edit | Save takes the accent.
   var colors: TwinPaletteColors {
     didSet {
       guard colors != oldValue else { return }
       if let save = buttons.last { save.color = colors.accent.opacity(0.3); save.hoveredColor = colors.accent.opacity(0.2) }
+      dewAgentRow?.accent = colors.accent
       needsLayout = true
     }
   }
@@ -804,6 +808,15 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     }
     generator.isHidden = !editing
     generatorFill.isHidden = !editing
+    dewAgentRow?.removeFromSuperview()
+    dewAgentRow = nil
+    if let original, !editing,
+       let row = AppExtras.settings?.loginRow(system: system, credential: original, accent: colors.accent, changed: { [weak self] in
+         self?.needsLayout = true
+       }) {
+      addSubview(row)
+      dewAgentRow = row
+    }
     for b in buttons { b.removeFromSuperview() }
     buttons = []
     if editing {
@@ -865,7 +878,10 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
       try system.controller.store.replace(original, host: host, username: username, password: password, label: label)
       system.controller.storeDidChange()
       editing = false
-      onSaved(SavedCredential(host: SiteMatching.normalizedHost(host) ?? host, username: username, label: label))
+      let saved = SavedCredential(host: SiteMatching.normalizedHost(host) ?? host, username: username, label: label)
+      // An edited login keeps Dew Agent's answer (`PasswordsSettings.loginChanged`).
+      if let original { system.loginChanged(from: original, to: saved) }
+      onSaved(saved)
     } catch {
       flash(String(describing: error))
     }
@@ -886,6 +902,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     guard let original else { return }
     if deleteIntention {
       try? system.controller.store.delete(host: original.host, username: original.username)
+      system.loginChanged(from: original, to: nil)
       system.controller.storeDidChange()
       onSaved(nil)
     } else {
@@ -989,6 +1006,12 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
       y += h + 6
     }
     y += 4
+    // Dew Agent's row, 6 pt further down (`.padding(.top, 6)`), then the column's 10 pt.
+    if let dewAgentRow {
+      let ah = dewAgentRow.height(width: inner.width)
+      dewAgentRow.frame = CGRect(x: inner.minX, y: y + 6, width: inner.width, height: ah)
+      y += 6 + ah + 10
+    }
     statusLabel.isHidden = status == nil
     statusLabel.stringValue = status ?? ""
     statusLabel.textColor = .mildDanger

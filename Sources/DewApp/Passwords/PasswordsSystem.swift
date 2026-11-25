@@ -30,6 +30,8 @@ final class PasswordsSystem {
   var autofill: AutofillSystem?
   @ObservationIgnored var authenticator: any PasswordsAuthenticating
   @ObservationIgnored private let settingsURL: URL
+  /// `passwords.json`: imported or not, and the logins Dew Agent may never use.
+  private(set) var settings: PasswordsSettings
 
   // MARK: App hooks
 
@@ -69,7 +71,8 @@ final class PasswordsSystem {
     self.commands = commands
     self.authenticator = authenticator
     self.settingsURL = userDataDirectory.appendingPathComponent("passwords.json")
-    let settings = Self.loadSettings(settingsURL)
+    let settings = PasswordsSettings.load(settingsURL)
+    self.settings = settings
     // Always iCloud-synchronizable; only the data-protection Keychain syncs (the login keychain keeps them on this Mac).
     let store = store ?? (Self.usesTestStore ? InMemoryPasswordStore()
                                              : KeychainPasswordStore(configuration: .init(synchronizable: { true }, account: account)))
@@ -79,6 +82,10 @@ final class PasswordsSystem {
     controller.runScript = { [weak self] tabID, script in
       guard let browser = self?.browserForTab(tabID) else { return }
       Task { @MainActor in _ = try? await browser.evaluateJavaScript(script) }
+    }
+    controller.evaluate = { [weak self] tabID, script in
+      guard let browser = self?.browserForTab(tabID) else { return nil }
+      return try? await browser.evaluateJavaScript(script)
     }
     controller.mainFrameURL = { [weak self] tabID in
       guard let self else { return nil }
@@ -277,7 +284,8 @@ final class PasswordsSystem {
     get { controller.importedPasswords }
     set {
       controller.importedPasswords = newValue
-      Self.saveSettings(.init(importedPasswords: newValue), to: settingsURL)
+      settings.importedPasswords = newValue
+      settings.save(to: settingsURL)
     }
   }
 
@@ -348,18 +356,23 @@ final class PasswordsSystem {
     }
   }
 
-  // MARK: Settings
+  // MARK: Dew Agent
 
-  struct Settings: Codable { var importedPasswords = false }
+  /// Settings › Passwords, "Let Dew Agent use this login": off keeps the login from Dew Agent entirely (`DewAgentSignIn.swift`).
+  func dewAgentMayUse(_ credential: SavedCredential) -> Bool { settings.dewAgentMayUse(credential) }
 
-  static func loadSettings(_ url: URL) -> Settings {
-    (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(Settings.self, from: $0) } ?? Settings()
+  func setDewAgentMayUse(_ credential: SavedCredential, _ allowed: Bool) {
+    settings.setDewAgentMayUse(credential, allowed)
+    settings.save(to: settingsURL)
   }
 
-  static func saveSettings(_ settings: Settings, to url: URL) {
-    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try? JSONEncoder().encode(settings).write(to: url, options: .atomic)
+  /// A login edited to another website or username, or deleted (`new` nil): its answer moves with it or goes.
+  func loginChanged(from original: SavedCredential, to new: SavedCredential?) {
+    let before = settings
+    settings.loginChanged(from: original, to: new)
+    if settings != before { settings.save(to: settingsURL) }
   }
+
 }
 
 // MARK: - Authentication
