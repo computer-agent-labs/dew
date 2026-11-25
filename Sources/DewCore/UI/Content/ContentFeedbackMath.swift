@@ -72,6 +72,32 @@ public enum RelativeTimeCopy {
 /// composer (a toast never covers a composer; a page closed with Undo, then New
 /// chat, left "Marked as done" over its agent menu). Elsewhere it stays where it was.
 public enum ToastPlacement {
+  /// Something at a chat's bottom a toast keeps clear of: its frame, and the area it's part of (a chat's composer and the
+  /// suggestion chips above it, while they show: one area, so a toast never sits between them).
+  public struct Avoid: Equatable, Sendable {
+    public var frame: CGRect
+    public var group: String?
+    public init(frame: CGRect, group: String? = nil) {
+      self.frame = frame
+      self.group = group
+    }
+  }
+
+  /// The areas a toast keeps clear of: each group's frames as one (their union), the others each on its own; empty
+  /// frames (a view not laid out, chips with nothing to show) left out.
+  public static func areas(_ avoids: [Avoid]) -> [CGRect] {
+    var alone: [CGRect] = []
+    var grouped: [String: CGRect] = [:]
+    for avoid in avoids where avoid.frame.width > 0 && avoid.frame.height > 0 {
+      if let group = avoid.group {
+        grouped[group] = grouped[group].map { $0.union(avoid.frame) } ?? avoid.frame
+      } else {
+        alone.append(avoid.frame)
+      }
+    }
+    return alone + grouped.keys.sorted().compactMap { grouped[$0] }
+  }
+
   /// The stack's cards: `width` wide, centred, their bottom `margin` above the window's bottom, moved up by `lift`.
   public static func cardsFrame(in size: CGSize, cardsHeight: CGFloat, lift: CGFloat = 0, width: CGFloat = 350,
                                 margin: CGFloat = ToastStackLayout.margin + 5) -> CGRect {

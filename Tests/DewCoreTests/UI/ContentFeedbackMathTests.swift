@@ -45,6 +45,26 @@ final class ContentFeedbackMathTests: XCTestCase {
     XCTAssertEqual(ToastPlacement.lift(in: window, cardsHeight: 0, avoiding: [composer]), 0)
   }
 
+  func testToastPlacementKeepsClearOfTheChipsWithTheComposer() {
+    let window = CGSize(width: 1710, height: 1004)
+    let composer = CGRect(x: 660, y: 890, width: 720, height: 96)
+    // Chips shown above it: one area with the composer (their union), the cards the usual gap above the chips' top.
+    let chips = CGRect(x: 660, y: 856, width: 520, height: 26)
+    let shown = ToastPlacement.areas([.init(frame: composer, group: "chat"), .init(frame: chips, group: "chat")])
+    XCTAssertEqual(shown, [composer.union(chips)])
+    let cards = ToastPlacement.cardsFrame(in: window, cardsHeight: 70, lift: ToastPlacement.lift(in: window, cardsHeight: 70, avoiding: shown))
+    XCTAssertFalse(cards.intersects(composer) || cards.intersects(chips))
+    XCTAssertEqual(cards.maxY, chips.minY - 13, accuracy: 1e-9)
+    // No chips (gone, or nothing to show: an empty frame): the composer alone, as before.
+    let hidden = ToastPlacement.areas([.init(frame: composer, group: "chat"), .init(frame: .zero, group: "chat")])
+    XCTAssertEqual(hidden, [composer])
+    let alone = ToastPlacement.cardsFrame(in: window, cardsHeight: 70, lift: ToastPlacement.lift(in: window, cardsHeight: 70, avoiding: hidden))
+    XCTAssertEqual(alone.maxY, composer.minY - 13, accuracy: 1e-9)
+    // Another chat's composer (a split's side card): an area of its own.
+    let side = CGRect(x: 1300, y: 900, width: 360, height: 90)
+    XCTAssertEqual(ToastPlacement.areas([.init(frame: composer, group: "chat"), .init(frame: side, group: "side")]).count, 2)
+  }
+
   func testToastDepthAtRest() {
     // 4 toasts, oldest first: positions 3, 2, 1, 0.
     XCTAssertEqual(ToastStackLayout.position(index: 0, count: 4), 3)

@@ -22,7 +22,7 @@ struct ToastStackView: View {
   private var lift: CGFloat {
     guard keepsClearOfComposers, !app.toastAvoids.isEmpty else { return 0 }
     let cards = stackHeight - ToastStack<Toast, EmptyView>.clipMargin - ToastStack<Toast, EmptyView>.bottomMargin
-    return ToastPlacement.lift(in: size, cardsHeight: cards, avoiding: Array(app.toastAvoids.values),
+    return ToastPlacement.lift(in: size, cardsHeight: cards, avoiding: ToastPlacement.areas(Array(app.toastAvoids.values)),
                                width: ToastStack<Toast, EmptyView>.width, margin: ToastStack<Toast, EmptyView>.bottomMargin)
   }
 
@@ -245,18 +245,29 @@ private struct ToastProgressBar: View {
 }
 
 extension View {
-  /// Marks a chat's composer: the window's toasts sit above it, not over it (`ToastPlacement`).
+  /// Marks something to click at a chat's bottom (its composer, the suggestion chips above it): the window's toasts sit
+  /// above it, not over it (`ToastPlacement`). Marks under one `toastKeepsClearArea` are one area.
   func toastKeepsClear() -> some View { modifier(ToastKeepsClear()) }
+
+  /// The marks inside are one area a toast keeps clear of (a chat's composer and its chips: their union).
+  func toastKeepsClearArea(_ group: String) -> some View { environment(\.toastKeepsClearGroup, group) }
+}
+
+extension EnvironmentValues {
+  /// The area `toastKeepsClear` marks belong to (`toastKeepsClearArea`); nil: each on its own.
+  @Entry var toastKeepsClearGroup: String? = nil
 }
 
 private struct ToastKeepsClear: ViewModifier {
   @Environment(AppState.self) private var app
+  @Environment(\.toastKeepsClearGroup) private var group
   @State private var id = UUID()
 
   func body(content: Content) -> some View {
     content
       .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-        if app.toastAvoids[id] != frame { app.toastAvoids[id] = frame }
+        let avoid = ToastPlacement.Avoid(frame: frame, group: group)
+        if app.toastAvoids[id] != avoid { app.toastAvoids[id] = avoid }
       }
       .onDisappear { app.toastAvoids[id] = nil }
   }
