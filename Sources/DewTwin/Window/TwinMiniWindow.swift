@@ -253,7 +253,8 @@ final class TwinMiniWindowRoot: NSView {
         view.layer?.cornerCurve = .continuous
         view.layer?.masksToBounds = true
         if trouble.superview == nil { addSubview(trouble, positioned: .above, relativeTo: host) }
-        // Under a blocked page's error card when one shows (today's ZStack order), else under the trouble card.
+        // Under a blocked page's or a certificate warning's error card when one shows (today's ZStack order), else
+        // under the trouble card.
         addSubview(view, positioned: .below, relativeTo: errorPage?.view ?? trouble)
         slowPage = view
       }
@@ -263,13 +264,15 @@ final class TwinMiniWindowRoot: NSView {
     }
   }
 
-  /// The page's load error when Dew's card shows for it here (only a blocked page's; read by `readShown` and `update`).
+  /// The page's load error when Dew's card shows for it here (a blocked page's or a certificate warning's,
+  /// `ErrorPageContent.showsInMiniWindow`; read by `readShown` and `update`).
   private var shownError: LoadError? {
     guard let error = tab.liveState.loadState.error, ErrorPageContent.showsInMiniWindow(code: error.code) else { return nil }
     return error
   }
 
-  /// Dew's error card for a blocked page (made here, never in a layout pass): over "Still waiting…", under the trouble card.
+  /// Dew's error card for a blocked page or a certificate warning (made here, never in a layout pass): over "Still
+  /// waiting…", under the trouble card.
   private func updateErrorPage() {
     guard let error = shownError else {
       errorPage?.view.removeFromSuperview()

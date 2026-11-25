@@ -1274,7 +1274,8 @@ final class TwinPageCard: NSView {
     }
     // A load error: the error page in the page's place (not for a page that's away or closing).
     if !away, !page.pendingDeletion, let error = page.error {
-      if errorPage?.tab != ObjectIdentifier(tab) || errorPage?.code != error.code {
+      // Another error (another code, or the same one at another address: a warning for another host) is another card.
+      if errorPage?.tab != ObjectIdentifier(tab) || errorPage?.view.error != error {
         errorPage?.view.removeFromSuperview()
         let view = TwinErrorPage(app: app, tab: tab, error: error)
         addSubview(view, positioned: .below, relativeTo: cover)

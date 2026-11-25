@@ -288,13 +288,14 @@ extension WebKitBrowserHandle {
     return SecCertificateCopyData(leaf) as Data
   }
 
-  /// A main-frame load failed on its server's certificate: Dew's card asks whether to continue (`requestsCertificateDecision`,
-  /// as a Chromium page's). Continued, the host's certificate is let through for this run and the page loads again;
-  /// otherwise the error card shows. A host that only allows secure connections (HSTS, as Chromium knows it for the
-  /// profile: `requiresSecureConnections`) gets the card without a way past, as on a Chromium page. False when the
-  /// error isn't a certificate's (the caller shows it).
-  func certificateError(_ error: Error, url: URL?, show: @escaping @MainActor () -> Void,
-                        stay: @escaping @MainActor () -> Void) -> Bool {
+  /// A main-frame load failed on its server's certificate: asked as a Chromium page's (`requestsCertificateDecision`,
+  /// answered at once by the runtime). Yes (the warning's Continue anyway asked for it), the host's certificate is let
+  /// through for this run and the page loads again; no, the warning shows (`show`). A host that only allows secure
+  /// connections (HSTS, as Chromium knows it for the profile: `requiresSecureConnections`) gets no way past, as on a
+  /// Chromium page. False when the error isn't a certificate's (the caller shows it).
+  /// `item`: the history entry the load went to (`pendingHistoryItem`): a yes loads it again, not the address as a new
+  /// entry.
+  func certificateError(_ error: Error, url: URL?, item: WKBackForwardListItem?, show: @escaping @MainActor () -> Void) -> Bool {
     let e = error as NSError
     guard e.domain == NSURLErrorDomain, Self.certificateErrorCodes.contains(e.code), let url, let host = url.host(),
           let delegate, let engine, !closed,
@@ -304,24 +305,21 @@ extension WebKitBrowserHandle {
           let mapped = Self.loadError(error, url: url, isPost: false) else { return false }
     let profile = profile
     let load = loadGeneration
-    // A page was there (the failed load never committed, so it still is): Go back returns to it, as Chrome's "Back to
-    // safety" does; on a first load the error card shows.
-    let returnsToPage = state.documentURL.map { $0.absoluteString != "about:blank" } ?? false
     Task { @MainActor [weak self] in
       let strict = await engine.siteDecisions.requiresSecureConnections(host: host, profile: profile)
       guard let self, !self.closed, self.loadGeneration == load else { return }
       let proceed = await self.answer(ifClosed: false) { answered in
         delegate.browser(self, requestsCertificateDecision: WebKitCertificateErrorRequest(url: url, errorCode: mapped.code,
                                                                                           errorDescription: mapped.description,
-                                                                                          canProceed: !strict, returnsToPage: returnsToPage,
+                                                                                          canProceed: !strict, certificate: leaf,
                                                                                           answer: answered))
         return nil
       }
-      // The page went elsewhere while the card was up: the answer was about a load that's gone.
+      // The page went elsewhere meanwhile: the answer was about a load that's gone.
       guard !self.closed, self.loadGeneration == load else { return }
-      guard proceed, !strict else { if returnsToPage { stay() } else { show() }; return }
+      guard proceed, !strict else { show(); return }
       engine.siteDecisions.allowCertificate(leaf, host: host, profile: profile)
-      self.load(url)
+      self.repeatWarningLoad(url, item: item)
     }
     return true
   }
@@ -440,12 +438,12 @@ final class WebKitCertificateErrorRequest: CertificateErrorRequest {
   let errorCode: Int
   let errorDescription: String
   let canProceed: Bool
-  let returnsToPage: Bool
+  let certificate: Data?
   private var answer: ((Bool) -> Void)?
-  init(url: URL?, errorCode: Int, errorDescription: String, canProceed: Bool = true, returnsToPage: Bool,
+  init(url: URL?, errorCode: Int, errorDescription: String, canProceed: Bool = true, certificate: Data? = nil,
        answer: @escaping (Bool) -> Void) {
     self.url = url; self.errorCode = errorCode; self.errorDescription = errorDescription; self.canProceed = canProceed
-    self.returnsToPage = returnsToPage; self.answer = answer
+    self.certificate = certificate; self.answer = answer
   }
   func respond(proceed: Bool) {
     let answer = self.answer

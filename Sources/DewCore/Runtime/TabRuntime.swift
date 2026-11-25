@@ -34,7 +34,6 @@ public protocol TabRuntimeHost: AnyObject {
   func present(permission: any PermissionRequest, for tab: BrowserTab?)
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?)
   func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?)
-  func present(certificateError: any CertificateErrorRequest, for tab: BrowserTab?)
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?)
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?)
   /// A site's device chooser (WebUSB, WebHID, Web Serial, Web Bluetooth) and its questions about files on the Mac.
@@ -74,7 +73,6 @@ public extension TabRuntimeHost {
   func present(permission: any PermissionRequest, for tab: BrowserTab?) { permission.respond(.deny, remember: false) }
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?) { mediaCapture.respond(allowed: [], remember: false) }
   func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?) { httpAuth.respond(username: nil, password: nil) }
-  func present(certificateError: any CertificateErrorRequest, for tab: BrowserTab?) { certificateError.respond(proceed: false) }
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?) { fileChooser.respond(urls: nil) }
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) { externalProtocol.respond(open: false, remember: false) }
   func present(deviceChooser: any DeviceChooserRequest, for tab: BrowserTab?) { deviceChooser.dismiss() }
@@ -385,83 +383,151 @@ public final class TabRuntime {
   /// page is, e.g. its mini-window).
   public func askingTab(for browser: any BrowserHandle) -> BrowserTab? { tab(for: browser) ?? popupSource(of: browser) }
 
-  /// The host of each page's last certificate question that had no way past (HSTS: `CertificateErrorRequest.canProceed`
-  /// false), so the error card that follows Go back has none either (`certificateErrorHasNoWayPast`).
-  private var noWayPastCertificateHosts: [UUID: String] = [:]
+  // MARK: Certificate warnings
 
-  func noteCertificateQuestion(_ request: any CertificateErrorRequest, tab: BrowserTab?) {
-    guard let tab else { return }
-    if let host = request.url?.host(), !request.canProceed {
-      noWayPastCertificateHosts[tab.id] = host
-    } else {
-      noWayPastCertificateHosts[tab.id] = nil
+  /// A certificate error has no card (Chrome's model): every question is turned down at once and the
+  /// failed load is the warning, at the address the person wanted: Dew's error card over the page (a Peek's or pop-up's
+  /// over its card, `popupCertificateWarning`), with Go back and, unless the host only allows secure connections,
+  /// Continue anyway (`continuePastCertificate`). Kept by browser, so a Peek's and a pop-up's work as a page's.
+  ///
+  /// The host of each browser's last certificate question that had no way past (HSTS: `CertificateErrorRequest.canProceed`
+  /// false): its warning has no Continue anyway (`certificateErrorHasNoWayPast`).
+  private var noWayPastCertificateHosts: [BrowserID: String] = [:]
+
+  /// The certificate error each browser's warning shows (its last question, turned down): what Continue anyway lets
+  /// through, and nothing else (Chrome allows only the certificate and error it showed).
+  private struct ShownCertificateError: Equatable {
+    let host: String
+    let code: Int
+    /// The server's certificate, when the engine gave it.
+    let certificate: Data?
+
+    /// `request` is the shown error again: its host, its code, and its certificate when both sides have one.
+    @MainActor func matches(_ request: any CertificateErrorRequest) -> Bool {
+      guard request.url?.host() == host, request.errorCode == code else { return false }
+      guard let certificate else { return true }
+      return request.certificate == certificate
     }
   }
+  private var shownCertificateErrors: [BrowserID: ShownCertificateError] = [:]
 
-  /// A first load's certificate error has no card (2026-11-25): the error card at the failed address is the
-  /// warning. Its Continue anyway (`continuePastCertificate`) lets the host's certificate through on the page's next
-  /// question for it, by page, for the one load it starts: gone once that load ends without a question, or the page
-  /// goes to another host or starts another navigation.
-  private struct CertificatePass { let host: String; var navigated = false; var loading = false }
-  private var acceptsNextCertificate: [UUID: CertificatePass] = [:]
+  /// Continue anyway lets the shown error through on the browser's next question for it, for the one load it starts:
+  /// gone once that load ends without a question, or the page goes to another host or starts another navigation.
+  private struct CertificatePass {
+    let shown: ShownCertificateError
+    var host: String { shown.host }
+    var navigated = false
+    var loading = false
+  }
+  private var certificatePasses: [BrowserID: CertificatePass] = [:]
 
-  /// Answers the certificate question of `tab`'s own page (not a Peek's or a pop-up's: they have no error card) without a
-  /// card: yes when its error card's Continue anyway asked for it (only when `canProceed`), no on a first load
-  /// (`returnsToPage` false), so its error card shows as the warning. False: the card asks.
-  func answersCertificateQuestion(_ request: any CertificateErrorRequest, tab: BrowserTab?) -> Bool {
-    guard let tab else { return false }
-    let accepted = acceptsNextCertificate.removeValue(forKey: tab.id)?.host
-    if let host = request.url?.host(), accepted == host, request.canProceed {
-      request.respond(proceed: true)
-      return true
+  /// Each Peek's and pop-up's warning, for its card (they have no page of their own to show one).
+  private var popupWarnings: [BrowserID: PopupCertificateWarning] = [:]
+
+  /// Answers `browser`'s certificate question without a card: yes when its warning's Continue anyway asked for it and
+  /// it's the error that warning showed (only when `canProceed`), else no, and its warning shows this one.
+  func answerCertificateQuestion(_ request: any CertificateErrorRequest, browser: any BrowserHandle) {
+    let id = registeredID(of: browser)
+    let host = request.url?.host()
+    noWayPastCertificateHosts[id] = request.canProceed ? nil : host
+    let proceeds = request.canProceed && certificatePasses.removeValue(forKey: id)?.shown.matches(request) == true
+    if !proceeds, let host {
+      shownCertificateErrors[id] = ShownCertificateError(host: host, code: request.errorCode, certificate: request.certificate)
     }
-    guard !request.returnsToPage else { return false }
-    request.respond(proceed: false)
-    return true
+    request.respond(proceed: proceeds)
   }
 
-  /// The error card's Continue anyway on a certificate error: the page's next question for that host is answered yes,
-  /// and the page loads again, so the site opens with its certificate let through, as the card's Continue anyway does.
-  /// None for a host that only allows secure connections.
+  /// The warning's Continue anyway: the browser's next question for that host is answered yes, and the failed address
+  /// loads again, so the site opens with its certificate let through (Chrome's proceed). None for a host that only
+  /// allows secure connections.
+  public func continuePastCertificate(_ browser: any BrowserHandle, url: URL?) {
+    let id = registeredID(of: browser)
+    if let shown = shownCertificateErrors[id], shown.host == url?.host(), !certificateErrorHasNoWayPast(browser, url: url) {
+      certificatePasses[id] = CertificatePass(shown: shown)
+    }
+    // The failed address again: a WebKit page's load never committed, so it has nothing to reload.
+    browser.retryFailedLoad()
+  }
+
   public func continuePastCertificate(_ tab: BrowserTab, url: URL?) {
-    if let host = url?.host(), !certificateErrorHasNoWayPast(tab, url: url) { acceptsNextCertificate[tab.id] = CertificatePass(host: host) }
-    // The failed address again: a WebKit page's first load never committed, so it has nothing to reload.
-    if let browser = browsers[tab.id] { browser.retryFailedLoad() } else { reload(tab) }
+    guard let browser = browsers[tab.id] else { reload(tab); return }
+    continuePastCertificate(browser, url: url)
+  }
+
+  /// `browser`'s certificate warning for `url` has no way past (its host only allows secure connections).
+  public func certificateErrorHasNoWayPast(_ browser: any BrowserHandle, url: URL?) -> Bool {
+    guard let host = url?.host() else { return false }
+    return noWayPastCertificateHosts[registeredID(of: browser)] == host
+  }
+
+  public func certificateErrorHasNoWayPast(_ tab: BrowserTab, url: URL?) -> Bool {
+    guard let browser = browsers[tab.id] else { return false }
+    return certificateErrorHasNoWayPast(browser, url: url)
+  }
+
+  /// A Peek's or pop-up's certificate warning, for its card. Nil for one Dew doesn't show.
+  public func popupCertificateWarning(for popup: any BrowserHandle) -> PopupCertificateWarning? {
+    let id = registeredID(of: popup)
+    guard popups[id] != nil else { return nil }
+    if let warning = popupWarnings[id] { return warning }
+    let warning = PopupCertificateWarning()
+    warning.update(popup.state)
+    popupWarnings[id] = warning
+    return warning
+  }
+
+  /// The Peeks and pop-ups over `tab` showing a certificate warning (an agent's click there acts for the failing site).
+  public func popupCertificateWarnings(over tab: BrowserTab) -> [(popup: any BrowserHandle, error: LoadError)] {
+    popupWarnings.compactMap { id, warning in
+      guard popups[id] == tab.id, let error = warning.error, let popup = popupHandles[id] else { return nil }
+      return (popup, error)
+    }
+  }
+
+  /// A Peek's or pop-up's Go back over its warning: back in its own history, or, with none, it closes (back to the page
+  /// it opened over).
+  public func leaveCertificateWarning(_ popup: any BrowserHandle) {
+    if popup.state.canGoBack { popup.goBack(); return }
+    if peeks.contains(registeredID(of: popup)) { closePeek(popup) } else { closePopup(popup) }
+    host?.popupDidClose(popup)
   }
 
   /// The page's main-frame navigation: a Continue anyway's pass holds for the one navigation it starts to its host.
-  private func certificatePassNavigates(_ tab: BrowserTab, _ request: NavigationRequest) {
-    guard var pass = acceptsNextCertificate[tab.id] else { return }
+  private func certificatePassNavigates(_ browser: any BrowserHandle, _ request: NavigationRequest) {
+    let id = registeredID(of: browser)
+    guard var pass = certificatePasses[id] else { return }
     if request.url.host() != pass.host || pass.navigated && !request.isRedirect {
-      acceptsNextCertificate[tab.id] = nil
+      certificatePasses[id] = nil
     } else {
       pass.navigated = true
-      acceptsNextCertificate[tab.id] = pass
+      certificatePasses[id] = pass
     }
   }
 
   /// The page's loading changed: a pass whose load ended without a certificate question is gone (it failed another way:
   /// offline, no such host, a timeout; or the site loaded). A load that ended on the certificate keeps it: WebKit asks
   /// after its load ended (`requiresSecureConnections` first).
-  private func certificatePassLoading(_ tab: BrowserTab, _ state: BrowserState) {
-    guard var pass = acceptsNextCertificate[tab.id] else { return }
+  private func certificatePassLoading(_ browser: any BrowserHandle, _ state: BrowserState) {
+    let id = registeredID(of: browser)
+    guard var pass = certificatePasses[id] else { return }
     if state.isLoading {
       pass.loading = true
-      acceptsNextCertificate[tab.id] = pass
+      certificatePasses[id] = pass
       return
     }
     guard pass.loading else { return }
     if let error = state.lastError {
-      if !ErrorPageContent.NetError.certErrors.contains(error.code) { acceptsNextCertificate[tab.id] = nil }
+      if !ErrorPageContent.NetError.certErrors.contains(error.code) { certificatePasses[id] = nil }
     } else if state.documentURL?.host() == pass.host {
-      acceptsNextCertificate[tab.id] = nil
+      certificatePasses[id] = nil
     }
   }
 
-  /// `tab`'s certificate error card for `url` has no way past (its host only allows secure connections).
-  public func certificateErrorHasNoWayPast(_ tab: BrowserTab, url: URL?) -> Bool {
-    guard let host = url?.host() else { return false }
-    return noWayPastCertificateHosts[tab.id] == host
+  private func forgetCertificateWarning(_ id: BrowserID) {
+    noWayPastCertificateHosts[id] = nil
+    shownCertificateErrors[id] = nil
+    certificatePasses[id] = nil
+    popupWarnings[id] = nil
   }
 
   /// The id `browser` was registered under. A handle's `id` isn't stable for its whole life (the CEF engine reports
@@ -742,8 +808,7 @@ public final class TabRuntime {
     retiringFocus.remove(tab.id)
     finishEngineSwitch(of: tab)
     crossEngineBack[tab.id] = nil
-    noWayPastCertificateHosts[tab.id] = nil
-    acceptsNextCertificate[tab.id] = nil
+    if let handle = browsers[tab.id] { forgetCertificateWarning(registeredID(of: handle)) }
     // A tab that switched: its serial moves on (it only ever grows), so a late answer for a switch before the unload
     // matches neither the page made again nor a switch after it. A tab that never switched has none and gets none.
     if let serial = engineSwitchSerials[tab.id] { engineSwitchSerials[tab.id] = serial &+ 1 }
@@ -2723,8 +2788,9 @@ public final class TabRuntime {
     let id = registeredID(of: browser)
     if changed.contains(.zoom) { peekFinds[id]?.pageWidthFitFactor = state.pageWidthFitFactor }
     if changed.contains(.fullscreen), state.isFullscreen, peeks.contains(id) { peekWentFullScreen(browser) }
+    if !popupWarnings.isEmpty { popupWarnings[id]?.update(state) }
+    if changed.contains(.loading) { certificatePassLoading(browser, state) }
     guard let tab = tab(for: browser) else { return }
-    if changed.contains(.loading) { certificatePassLoading(tab, state) }
     apply(state, to: tab, changed: changed)
   }
 
@@ -3108,6 +3174,7 @@ public final class TabRuntime {
     openingPeeks.remove(registered)
     signedInPages[registered] = nil
     peekFinds[registered] = nil
+    forgetCertificateWarning(registered)
     if let sourceID = popups.removeValue(forKey: registered) {
       popupHandles[registered] = nil
       findTab(sourceID)?.liveState.forgetPopup(registered)
@@ -3422,8 +3489,8 @@ public final class TabRuntime {
        !extras.agentAllowsNavigation(tab.id, opener: tab.liveState.opener?.id, to: request.url) {
       return .cancel
     }
-    guard request.isMainFrame else { return scheme == "sigmaos" || BrowserTab.isInternal(request.url) ? .cancel : .allow }
-    if let tab = tab(for: browser) { certificatePassNavigates(tab, request) }
+    guard request.isMainFrame else { return BrowserTab.isInternal(request.url) ? .cancel : .allow }
+    certificatePassNavigates(browser, request)
     // Dew sign-in links opened as a page are the app's (it asks before using one).
     if let navigationInterceptor, navigationInterceptor(request.url, tab(for: browser)?.id) { return .cancel }
     // Dew's own pages (`dew://`, or SigmaOS's `sigma://` for them) are drawn natively: never loaded. A link to a New
@@ -3965,11 +4032,8 @@ public final class TabRuntime {
       if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(httpAuth: request, for: runtime?.askingTab(for: browser)) } else { request.respond(username: nil, password: nil) }
     }
     func browser(_ browser: any BrowserHandle, requestsCertificateDecision request: any CertificateErrorRequest) {
-      let tab = runtime?.askingTab(for: browser)
-      runtime?.noteCertificateQuestion(request, tab: runtime?.tab(for: browser))
-      // A Peek's or a pop-up's question asks with its card: they have no error card to warn with.
-      if runtime?.answersCertificateQuestion(request, tab: runtime?.tab(for: browser)) == true { return }
-      if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(certificateError: request, for: runtime?.askingTab(for: browser)) } else { request.respond(proceed: false) }
+      // A page loaded ahead asks again when it's shown (`asksWhileLoadedAhead`): its warning is that one's.
+      if runtime?.asksWhileLoadedAhead(browser) == false, let runtime { runtime.answerCertificateQuestion(request, browser: browser) } else { request.respond(proceed: false) }
     }
     func browser(_ browser: any BrowserHandle, requestsClientCertificate request: any ClientCertificateRequest) { request.respond(selectedIndex: nil) }
     func browser(_ browser: any BrowserHandle, requestsFileChooser request: any FileChooserRequest) {

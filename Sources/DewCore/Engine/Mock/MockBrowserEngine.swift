@@ -667,6 +667,13 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
 
   /// `window.close()` from the page.
   public func simulateWindowClose() { delegate?.browserDidRequestClose(self) }
+  /// The main-frame load of `url` failed with `code` (a certificate warning's deny, `ERR_CERT_*`).
+  public func simulateLoadError(code: Int, url: URL) {
+    state.lastError = LoadError(code: code, description: MockPage.errorName(code), failedURL: url)
+    state.loadFailureCount += 1
+    state.isLoading = false
+    notify([.loading, .content])
+  }
   /// A one-page app's route (`history.pushState`): the address changes, no navigation, no new page.
   /// `deliver: false` holds the notification back to simulate CEF coalescing callbacks in one run-loop turn.
   public func simulateAddressChange(to url: URL, deliver: Bool = true) {

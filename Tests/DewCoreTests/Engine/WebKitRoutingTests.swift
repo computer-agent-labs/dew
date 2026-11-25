@@ -248,8 +248,8 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(off, false, "routing off: the page's child, as before")
   }
 
-  /// A certificate question with no way past (HSTS) makes the error card after Go back have none either, for that page
-  /// and that host only; the next question with a way past clears it.
+  /// A certificate question with no way past (HSTS) makes its warning have none either, for that page and that host
+  /// only; the next question with a way past clears it.
   func testACertificateErrorWithNoWayPastIsRememberedForItsPagesErrorCard() async {
     let tab = await openTab("https://example.com/")
     let other = await openTab("https://example.org/")
@@ -263,51 +263,60 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertFalse(runtime.certificateErrorHasNoWayPast(tab, url: strict), "a later question with a way past")
   }
 
-  /// A first load's certificate question has no card (its error card is the warning); that card's Continue anyway lets
-  /// the host's certificate through on the page's next question, once, and never for a host that only allows secure
-  /// connections. A page with something to go back to still asks.
-  func testAFirstLoadsCertificateErrorHasNoCardAndItsErrorCardsContinueAnywayLetsItThroughOnce() async throws {
+  /// A certificate question never has a card (Chrome's model): it's turned down at once, a first load's or a page's
+  /// alike, and the error is the warning. Its Continue anyway lets that error through on the next question, once: the
+  /// host's same certificate and error only, never for a host that only allows secure connections. A pop-up's (or a
+  /// Peek's) works the same, with a pass of its own and its warning for its card.
+  func testACertificateErrorIsTurnedDownAtOnceAndItsWarningsContinueAnywayLetsItThroughOnce() async throws {
     let tab = await openTab("https://example.com/")
     let p = page(tab)
     let host = PopupHost()
     runtime.host = host
     let site = URL(string: "https://self-signed.example.com/")!
-    func ask(_ url: URL, canProceed: Bool = true, returnsToPage: Bool = false) -> Question {
-      let q = Question(url: url, canProceed: canProceed, returnsToPage: returnsToPage)
-      p.delegate?.browser(p, requestsCertificateDecision: q)
+    let shown = Data([1, 2, 3])
+    func ask(_ url: URL, canProceed: Bool = true, code: Int = -202, certificate: Data? = Data([1, 2, 3]),
+             on browser: (any BrowserHandle)? = nil) -> Question {
+      let q = Question(url: url, canProceed: canProceed, code: code, certificate: certificate)
+      let b = browser ?? p
+      b.delegate?.browser(b, requestsCertificateDecision: q)
       return q
     }
 
-    let first = ask(site)
-    XCTAssertEqual(first.answers, [false], "a first load: turned down at once, its error card shows")
-    XCTAssertTrue(host.certificates.isEmpty, "no card")
+    XCTAssertEqual(ask(site).answers, [false], "turned down at once, with a page to go back to too: its warning shows")
 
     runtime.continuePastCertificate(tab, url: site)
     XCTAssertEqual(ask(site).answers, [true], "Continue anyway: the next question for the host is a yes")
     XCTAssertEqual(ask(site).answers, [false], "once")
     runtime.continuePastCertificate(tab, url: site)
     XCTAssertEqual(ask(URL(string: "https://other.example.com/")!).answers, [false], "another host: not let through")
-    XCTAssertTrue(host.certificates.isEmpty)
+    XCTAssertEqual(ask(site, certificate: shown).answers, [false], "the shown error again after that: a new warning")
+    runtime.continuePastCertificate(tab, url: site)
+    XCTAssertEqual(ask(site, certificate: Data([9])).answers, [false], "another certificate than the warning showed: not let through")
+    runtime.continuePastCertificate(tab, url: site)
+    XCTAssertEqual(ask(site, code: -201, certificate: Data([9])).answers, [false], "another error than the warning showed: not let through")
+    runtime.continuePastCertificate(tab, url: site)
+    XCTAssertEqual(ask(site, code: -201, certificate: Data([9])).answers, [true], "the error it showed, after its Continue anyway")
 
     let strict = URL(string: "https://bank.example.com/")!
     XCTAssertEqual(ask(strict, canProceed: false).answers, [false])
     runtime.continuePastCertificate(tab, url: strict)
     XCTAssertEqual(ask(strict, canProceed: false).answers, [false], "a host that only allows secure connections: no way past")
 
-    let withPage = ask(site, returnsToPage: true)
-    XCTAssertTrue(withPage.answers.isEmpty, "a page to go back to: the card asks")
-    XCTAssertTrue(host.certificates.first === withPage)
-
-    // A pop-up's (or a Peek's) first load has no error card to warn with: its card asks, and the page's pass stays.
+    // A pop-up's: answered the same, its warning over its card; its pass isn't the page's.
+    XCTAssertEqual(ask(site).answers, [false])
     runtime.continuePastCertificate(tab, url: site)
     p.simulateWindowOpen(url: site, disposition: .newPopup, features: PopupFeatures(width: 400, height: 500, isPopup: true))
     await drainMainQueue()  // the child arrives on the next main-actor turn
     let popup = try XCTUnwrap(host.shown.last as? MockBrowserHandle, "the pop-up")
-    let popupQuestion = Question(url: site, canProceed: true)
-    popup.delegate?.browser(popup, requestsCertificateDecision: popupQuestion)
-    XCTAssertTrue(popupQuestion.answers.isEmpty, "a pop-up's first load: not turned down silently")
-    XCTAssertTrue(host.certificates.last === popupQuestion, "its card asks")
+    XCTAssertEqual(ask(site, on: popup).answers, [false], "a pop-up's: turned down, the page's pass isn't its")
+    runtime.continuePastCertificate(popup, url: site)
+    XCTAssertEqual(ask(site, on: popup).answers, [true], "its own Continue anyway")
+    popup.simulateLoadError(code: -202, url: site)
+    let warning = try XCTUnwrap(runtime.popupCertificateWarning(for: popup))
+    XCTAssertEqual(warning.error?.failedURL, site, "its warning, for its card")
+    XCTAssertEqual(runtime.popupCertificateWarnings(over: tab).count, 1, "over its page (an agent's click there asks for the site)")
     XCTAssertEqual(ask(site).answers, [true], "the page's pass wasn't used up by the pop-up")
+    XCTAssertNil(runtime.popupCertificateWarning(for: p), "a page has no pop-up warning: its error card is the warning")
   }
 
   /// The pass Continue anyway gives is for the one load it starts: a navigation to another host, or a retry that fails
@@ -317,6 +326,7 @@ final class WebKitRoutingTests: XCTestCase {
     let tab = await openTab("https://example.org/a")
     let p = page(tab)
     runtime.host = PopupHost()
+    p.delegate?.browser(p, requestsCertificateDecision: Question(url: site, canProceed: true))  // its warning
     runtime.continuePastCertificate(tab, url: site)
     p.simulateNavigation(to: URL(string: "https://elsewhere.example.net/")!, isRedirect: false)
     let afterNavigation = Question(url: site, canProceed: true)
@@ -327,6 +337,7 @@ final class WebKitRoutingTests: XCTestCase {
     let failing = await openTab(site.absoluteString)
     let f = page(failing)
     XCTAssertNotNil(f.state.lastError, "its load failed")
+    f.delegate?.browser(f, requestsCertificateDecision: Question(url: site, canProceed: true))  // a warning before
     runtime.continuePastCertificate(failing, url: site)  // retried: fails again (at once, here), before any certificate
     let afterRetry = Question(url: site, canProceed: true)
     f.delegate?.browser(f, requestsCertificateDecision: afterRetry)
@@ -366,12 +377,12 @@ final class WebKitRoutingTests: XCTestCase {
   @MainActor private final class Question: CertificateErrorRequest {
     let url: URL?
     let canProceed: Bool
-    let returnsToPage: Bool
+    let errorCode: Int
+    let certificate: Data?
     private(set) var answers: [Bool] = []
-    var errorCode: Int { -200 }
-    var errorDescription: String { "ERR_CERT_COMMON_NAME_INVALID" }
-    init(url: URL, canProceed: Bool, returnsToPage: Bool = false) {
-      self.url = url; self.canProceed = canProceed; self.returnsToPage = returnsToPage
+    var errorDescription: String { "ERR_CERT_AUTHORITY_INVALID" }
+    init(url: URL, canProceed: Bool, code: Int = -202, certificate: Data? = nil) {
+      self.url = url; self.canProceed = canProceed; self.errorCode = code; self.certificate = certificate
     }
     func respond(proceed: Bool) { answers.append(proceed) }
   }
@@ -444,13 +455,15 @@ final class WebKitRoutingTests: XCTestCase {
 
   /// A WebKit page whose load failed (Dew's error card in place of the page; WebKit leaves its document at about:blank):
   /// the card offers Chromium, and the exit loads the failed address there, saved for the site. A Chromium page's card, a
-  /// card with the switch off, and a card for no internet or a host that doesn't resolve don't offer it.
+  /// card with the switch off, and a card for no internet, a host that doesn't resolve or a certificate warning don't
+  /// offer it.
   func testAFailedWebKitPageOpensItsFailedAddressInChromium() async {
     let tab = await openTab("https://www.netflix.com/watch/1")
     XCTAssertEqual(page(tab).pageEngine, .webkit)
     XCTAssertFalse(runtime.webKitRouting.offersChromium(onErrorOf: tab), "a page that loaded: no card")
     // No internet, or a host that doesn't resolve: Chromium would fail too, and the saved choice would outlast the outage.
-    for (code, what) in [(-106, "no internet"), (-105, "a host that doesn't resolve")] {
+    // A certificate warning: Chromium warns the same (and refuses an HSTS host outright).
+    for (code, what) in [(-106, "no internet"), (-105, "a host that doesn't resolve"), (-202, "a certificate warning")] {
       page(tab).simulateNavigation(to: URL(string: "https://error.test/\(code)")!, userGesture: true, isRedirect: false)
       await settle()
       XCTAssertEqual(page(tab).state.lastError?.code, code)
@@ -927,8 +940,6 @@ final class WebKitRoutingTests: XCTestCase {
     var closed: [any BrowserHandle] = []
     func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) { shown.append(popup) }
     func popupDidClose(_ popup: any BrowserHandle) { closed.append(popup) }
-    var certificates: [any CertificateErrorRequest] = []
-    func present(certificateError: any CertificateErrorRequest, for tab: BrowserTab?) { certificates.append(certificateError) }
   }
 
   /// Turned off, WebKit pop-ups close with their cards; one typed into stays; one typed into and kept as a page keeps

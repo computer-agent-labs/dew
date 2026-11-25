@@ -88,9 +88,15 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     if core.supportsPageWidthFit { s.pageWidthFitFactor = widthFit.fittedFactor }
     s.isCrashed = core.isCrashed
     s.isDiscarded = core.isDiscarded
-    if core.errorCode != 0, !isLeaving(core.failedURL) {
+    if core.errorCode != 0 {
       s.lastError = LoadError(code: core.errorCode, description: core.errorDescription ?? "", failedURL: core.failedURL,
                               isPost: core.failedLoadWasPost)
+      // A certificate warning is at the address wanted, as Chrome commits its interstitial there: CEF reports no address
+      // for an error page, so the old page's would stay in the bar.
+      if showsCertificateWarning, let failed = core.failedURL {
+        s.url = failed
+        s.title = failed.host() ?? ""  // its host, not Chromium's "Privacy error" (as a WebKit page's warning)
+      }
     }
     s.mainContentLoadedAt = core.mainContentLoadedAt
     s.navigationPendingSince = core.navigationPendingSince
@@ -104,7 +110,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
                                         artist: core.mediaSessionArtist, canGoNext: core.mediaSessionCanGoNext,
                                         canGoPrevious: core.mediaSessionCanGoPrevious, hasVideo: core.mediaSessionHasVideo)
     }
-    s.isSecure = core.isSecure
+    s.isSecure = core.isSecure && !showsCertificateWarning
     s.isEditableFocused = core.isEditableFocused
     s.isCapturingCamera = core.isCapturingCamera
     s.isCapturingMicrophone = core.isCapturingMicrophone
@@ -544,8 +550,9 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
       seenLoadFailures = core.loadFailureCount
       for question in fileAccessQuestions.allObjects { question.withdraw() }
     }
-    leaveDeniedLoadIfCommitted()
-    let changed = BrowserState.Fields(rawValue: Int(fields.rawValue))
+    var changed = BrowserState.Fields(rawValue: Int(fields.rawValue))
+    // The warning's address comes with its error (`state`), not with an address change of CEF's.
+    if fields.contains(.loading), showsCertificateWarning { changed.formUnion([.url, .title]) }
     if core.supportsPageWidthFit, !changed.isDisjoint(with: [.url, .navigation, .content, .loading, .fullscreen, .crash, .zoom]) {
       updatePageWidthFitAvailability()
       // Commit can precede creation of the renderer context. If observer setup missed
@@ -554,37 +561,10 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     }
     delegate?.browserDidUpdateState(self, changed: changed)
   }
+
+  /// The page shows a certificate warning (its load failed on the server's certificate).
+  private var showsCertificateWarning: Bool { ErrorPageContent.NetError.certErrors.contains(core.errorCode) }
   private var seenLoadFailures = 0
-
-  /// A certificate card's Go back on a page that was there: the failed address, until the error page Chromium commits
-  /// for the deny is left (Chrome's "Back to safety": back from the error page's entry, the failed address a forward
-  /// entry; for a failing Back or reload that's one page further back, as in Chrome). Its error is never shown meanwhile.
-  private var leavingDeniedLoad: URL?
-
-  private func isLeaving(_ failed: URL?) -> Bool {
-    guard let leaving = leavingDeniedLoad else { return false }
-    return Self.sameAddress(failed, leaving)
-  }
-
-  static func sameAddress(_ a: URL?, _ b: URL) -> Bool {
-    guard let a else { return false }
-    return a.host() == b.host() && a.path() == b.path()
-  }
-
-  private func leaveDeniedLoadIfCommitted() {
-    guard leavingDeniedLoad != nil else { return }
-    if core.errorCode == 0 {
-      // Still loading: the error page isn't in yet. Stopped with no error (the load ended some other way): done.
-      if !core.isLoading { leavingDeniedLoad = nil }
-      return
-    }
-    guard isLeaving(core.failedURL) else { leavingDeniedLoad = nil; return }  // another load's error
-    // CEF reports the history with the end of loading (OnLoadingStateChange): until then `canGoBack` can still be the
-    // old page's own, and going back would skip that page.
-    guard !core.isLoading else { return }
-    leavingDeniedLoad = nil
-    if core.canGoBack { core.goBack() }  // else nowhere to go after all: the error card shows
-  }
 
   func browser(_ browser: DewBrowser, didUpdateFavicon image: NSImage?) {
     delegate?.browser(self, didUpdateFavicon: image)
@@ -677,13 +657,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     guard let delegate else { request.cancel(); return }
     switch request.kind {
     case .httpAuth: delegate.browser(self, requestsHTTPAuth: CEFHTTPAuthRequest(core: request))
-    case .certificateError:
-      // A page was there (a committed document): Go back leaves the failed load and goes back.
-      let returnsToPage = core.documentURL.map { $0.absoluteString != "about:blank" } ?? false
-      let failed = request.url
-      delegate.browser(self, requestsCertificateDecision: CEFCertificateErrorRequest(core: request, returnsToPage: returnsToPage) { [weak self] in
-        self?.leavingDeniedLoad = failed
-      })
+    case .certificateError: delegate.browser(self, requestsCertificateDecision: CEFCertificateErrorRequest(core: request))
     case .clientCertificate: delegate.browser(self, requestsClientCertificate: CEFClientCertificateRequest(core: request))
     case .fileChooser: delegate.browser(self, requestsFileChooser: CEFFileChooserRequest(core: request))
     case .externalProtocol: delegate.browser(self, requestsExternalProtocol: CEFExternalProtocolRequest(core: request))

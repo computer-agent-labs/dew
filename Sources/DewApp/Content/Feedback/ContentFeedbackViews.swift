@@ -16,7 +16,6 @@ struct ErrorPageView: View {
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   @State private var seed = UInt64.random(in: .min ... .max)
-  @State private var showContent = false
   @State private var cardSize = CGSize.zero
 
   private var content: ErrorPageContent? {
@@ -38,6 +37,89 @@ struct ErrorPageView: View {
   private var compact: Bool { offersGame && (cardSize.height < 420 || cardSize.width < 360) }
 
   var body: some View {
+    ErrorCardView(content: content, compact: compact, mainStyle: tab.displayInSideView ? .mainAlt : .main, perform: perform) {
+      if offersGame {
+        // Chrome has its dinosaur; Dew has raccoons.
+        RaccoonPlayButton(fillSpace: true, offeredBy: tab)
+      }
+      if offersChromium {
+        ContentNavigationButton(title: Self.openInChromium, style: .cancelOn(palette.background), action: openInChromium)
+          .accessibilityIdentifier("content.errorPage.openInChromium")
+          .e2eFrame("content.errorPage.openInChromium")
+      }
+    }
+    // Pointer action: error-card-right-click
+    .contextMenu {
+      if offersChromium { Button(Self.openInChromium, action: openInChromium) }
+    }
+    .accessibilityIdentifier("content.errorPage")
+    .e2eFrame("content.errorPage")
+    .onGeometryChange(for: CGSize.self) { $0.size } action: { cardSize = $0 }
+  }
+
+  static let openInChromium = "Open in Chromium"
+
+  /// As the page menu's "Open in Chromium": saved for the site, and the failed address loads in Chromium.
+  private func openInChromium() { app.runtime.webKitRouting.open(tab, in: .chromium) }
+
+  private func perform(_ action: ErrorPageContent.Action) {
+    switch action {
+    case .reload:
+      app.runtime.tryAgain(tab)
+    case .continueAnyway:
+      app.runtime.continuePastCertificate(tab, url: error.failedURL ?? tab.url)
+    case .editURL:
+      app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id)))
+    case .goBack, .backToSafety:
+      app.runtime.goBack(tab)
+    }
+  }
+}
+
+/// A Peek's or pop-up's certificate warning, over its card (they have no page of their own to show one): a page's
+/// warning, whose Go back goes back in the Peek or, with nowhere to go, closes it (back to the page under it), so it
+/// always says Go back.
+struct PopupCertificateWarningView: View {
+  let handle: any BrowserHandle
+  let error: LoadError
+
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+  @State private var seed = UInt64.random(in: .min ... .max)
+
+  private var content: ErrorPageContent? {
+    ErrorPageContent.make(code: error.code, url: error.failedURL, canGoBack: true, seed: seed,
+                          noWayPast: app.runtime.certificateErrorHasNoWayPast(handle, url: error.failedURL))
+  }
+
+  var body: some View {
+    ErrorCardView(content: content, compact: true, mainStyle: .main, perform: perform) { EmptyView() }
+      .background(palette.background)
+      .accessibilityIdentifier("content.errorPage")
+      .e2eFrame("content.errorPage")
+  }
+
+  private func perform(_ action: ErrorPageContent.Action) {
+    switch action {
+    case .continueAnyway: app.runtime.continuePastCertificate(handle, url: error.failedURL)
+    default: app.runtime.leaveCertificateWarning(handle)
+    }
+  }
+}
+
+/// The error card's look: icon, title, text and its buttons,
+/// every one as wide as the widest; a certificate warning's Continue anyway the quiet one under the main button.
+struct ErrorCardView<Extra: View>: View {
+  let content: ErrorPageContent?
+  let compact: Bool
+  let mainStyle: ContentNavigationButton.Style
+  let perform: (ErrorPageContent.Action) -> Void
+  @ViewBuilder let extra: () -> Extra
+
+  @Environment(Palette.self) private var palette
+  @State private var showContent = false
+
+  var body: some View {
     VStack(spacing: compact ? 10 : 25) {
       if let content, showContent {
         ContentIconPrime(icon: .icon(content.icon), font: .system(size: compact ? 30 : 50).bold(), size: compact ? 34 : 55)
@@ -57,18 +139,14 @@ struct ErrorPageView: View {
 
         // One set: every button as wide as the widest (each fills the stack, which is only as wide as its widest).
         VStack(spacing: compact ? 6 : 10) {
-          ContentNavigationButton(title: content.action.rawValue, style: tab.displayInSideView ? .mainAlt : .main,
-                                  action: performAction)
+          ContentNavigationButton(title: content.action.rawValue, style: mainStyle) { perform(content.action) }
             .e2eFrame("content.errorPage.action")
-          if offersGame {
-            // Chrome has its dinosaur; Dew has raccoons.
-            RaccoonPlayButton(fillSpace: true, offeredBy: tab)
+          if let proceed = content.proceed {
+            ContentNavigationButton(title: proceed.rawValue, style: .cancelOn(palette.background)) { perform(proceed) }
+              .accessibilityIdentifier("content.errorPage.proceed")
+              .e2eFrame("content.errorPage.proceed")
           }
-          if offersChromium {
-            ContentNavigationButton(title: Self.openInChromium, style: .cancelOn(palette.background), action: openInChromium)
-              .accessibilityIdentifier("content.errorPage.openInChromium")
-              .e2eFrame("content.errorPage.openInChromium")
-          }
+          extra()
         }
         .fixedSize(horizontal: true, vertical: false)
         .padding(.top, compact ? 0 : 10)
@@ -77,36 +155,10 @@ struct ErrorPageView: View {
     .padding(10)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .contentShape(Rectangle())
-    // Pointer action: error-card-right-click
-    .contextMenu {
-      if offersChromium { Button(Self.openInChromium, action: openInChromium) }
-    }
     .onAppear { showContent = true }
     .scaleEffect(showContent ? 1 : 0.01)
     .opacity(showContent ? 1 : 0)
     .animationWrapper(.spring(), value: showContent)
-    .accessibilityIdentifier("content.errorPage")
-    .e2eFrame("content.errorPage")
-    .onGeometryChange(for: CGSize.self) { $0.size } action: { cardSize = $0 }
-  }
-
-  static let openInChromium = "Open in Chromium"
-
-  /// As the page menu's "Open in Chromium": saved for the site, and the failed address loads in Chromium.
-  private func openInChromium() { app.runtime.webKitRouting.open(tab, in: .chromium) }
-
-  private func performAction() {
-    guard let action = content?.action else { return }
-    switch action {
-    case .reload:
-      app.runtime.tryAgain(tab)
-    case .forceReload:
-      app.runtime.continuePastCertificate(tab, url: error.failedURL ?? tab.url)
-    case .editURL:
-      app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id)))
-    case .goBack:
-      app.runtime.goBack(tab)
-    }
   }
 }
 

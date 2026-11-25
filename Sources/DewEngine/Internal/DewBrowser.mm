@@ -3932,7 +3932,12 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 
 - (void)reloadIgnoringCache:(BOOL)ignoringCache {
   DewPumpNoteFastLoadBurst();  // a navigation starts: fast burst + busy bound (DewPumpBound.h)
-  [self clearError];
+  // A certificate warning stays through its reload (Dew's warning, at its address), until a document commits or the next
+  // failure replaces it, as `retryFailedLoad` keeps an error card: cleared, Chromium's error page would show meanwhile
+  // with the old page's address.
+  if (!(_errorCode <= -200 && _errorCode >= -299)) {
+    [self clearError];
+  }
   [self endDiscard];
   if (_isCrashed) {
     _isCrashed = NO;

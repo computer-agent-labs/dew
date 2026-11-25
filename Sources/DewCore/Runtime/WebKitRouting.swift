@@ -142,10 +142,13 @@ public final class WebKitRouting {
   /// A WebKit page that failed to load offers "Open in Chromium" on Dew's error card (button and right-click), as its
   /// page menu does when it shows: the card is drawn in place of the page, so that menu can't open over it. Not for no
   /// internet or a host that doesn't resolve (`notOfferedOn`): Chromium fails the same way, and the choice it saves for
-  /// the site would keep the site out of WebKit (its protected video) after the network is back.
+  /// the site would keep the site out of WebKit (its protected video) after the network is back. Not on a certificate
+  /// warning either: Chromium shows the same warning, and refuses outright on an HSTS host.
   public func offersChromium(onErrorOf tab: BrowserTab) -> Bool {
     guard isOn, let browser = runtime.browser(for: tab), browser.pageEngine == .webkit, let error = browser.state.lastError,
-          !Self.notOfferedOn.contains(error.code) else { return false }
+          !Self.notOfferedOn.contains(error.code), !ErrorPageContent.NetError.certErrors.contains(error.code) else {
+      return false
+    }
     return pageAddress(tab, browser: browser) != nil
   }
 

@@ -428,6 +428,8 @@ final class TwinPeek: NSView {
   }
   private var findBar: TwinFindBar?
   private var findObservation: TwinObservation?
+  /// A certificate error: the warning over the Peek's page, as over a page in a pane.
+  private var certificateWarning: TwinPopupCertificateWarning?
   /// The page's find state, whether it's finding, and whether the presenter still holds the Peek's page, as last read
   /// (`place`, run from the layer's layout, reads these copies).
   private let find: PeekFindState?
@@ -495,6 +497,7 @@ final class TwinPeek: NSView {
       addSubview(overlay, positioned: .below, relativeTo: findClip)
       suggestions = overlay
     }
+    certificateWarning = TwinPopupCertificateWarning(app: app, handle: handle, host: self, page: page)
     if let find {
       findObservation = TwinObservation(value: { [weak find] in find?.isFinding == true }, changed: { [weak self, weak find] _ in
         guard let self else { return }
@@ -572,6 +575,7 @@ final class TwinPeek: NSView {
       handle.setVisible(true)
       page.show(handle.view, frame: CGRect(origin: .zero, size: card.size))
     }
+    certificateWarning?.place(card, cornerRadius: cornerRadius)
     let slit = CGRect(x: card.midX - card.width * Self.slitWidthShare / 2, y: card.midY - Self.slitHeight / 2,
                       width: card.width * Self.slitWidthShare, height: Self.slitHeight)
     let open = AnimationPolicy.app(.spring(response: PeekSpring.response, dampingFraction: PeekSpring.dampingFraction))
@@ -1104,6 +1108,8 @@ final class TwinPopupStack: NSView {
     /// Saved logins and addresses under the pop-up's focused field (`PopupModalContainer`'s overlay): its page is a page
     /// of its own there (`PasswordsSystem+Popups`). Not on a card waiting behind another.
     private var suggestions: TwinPageSuggestions?
+    /// A certificate error: the warning over the pop-up's page, as over a page in a pane.
+    private var certificateWarning: TwinPopupCertificateWarning?
 
     init(app: AppState, presenter: ModalPresenter, handle: any BrowserHandle) {
       self.app = app
@@ -1136,6 +1142,7 @@ final class TwinPopupStack: NSView {
         addSubview(overlay, positioned: .above, relativeTo: page)
         suggestions = overlay
       }
+      certificateWarning = TwinPopupCertificateWarning(app: app, handle: handle, host: self, page: page)
       setAccessibilityIdentifier("popup.card")
     }
 
@@ -1155,6 +1162,7 @@ final class TwinPopupStack: NSView {
         handle.setVisible(true)
         page.show(handle.view, frame: CGRect(origin: .zero, size: bounds.size))
       }
+      certificateWarning?.place(bounds, cornerRadius: cornerRadius)
       ground.frame = bounds
       ground.cornerRadius = cornerRadius
       ground.backgroundColor = groundColor.cgColor(in: appearance)

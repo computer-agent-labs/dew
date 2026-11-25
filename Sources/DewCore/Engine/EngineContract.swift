@@ -505,13 +505,13 @@ public enum NavigationPolicy: Sendable, Equatable {
   var errorCode: Int { get }
   var errorDescription: String { get }
   /// False for a host that only allows secure connections (HSTS, as Chrome does): no way past the error, and a
-  /// `respond(proceed: true)` is a Go back.
+  /// `respond(proceed: true)` is a no.
   var canProceed: Bool { get }
-  /// Go back (`respond(proceed: false)`) leaves the failed load and goes back, with no error card (Chrome's "Back to
-  /// safety"): for a link or a typed address, to the page the person was on (a Chromium page's failing Back or reload
-  /// goes one further, as in Chrome). False on a first load, with no page to go back to: the error card shows, and the
-  /// card's button says Cancel.
-  var returnsToPage: Bool { get }
+  /// The server's certificate (DER), when the engine gives it: Continue anyway lets through only the one its warning
+  /// showed.
+  var certificate: Data? { get }
+  /// No: the load fails and its error is the warning (`TabRuntime.answerCertificateQuestion`, which answers every one at
+  /// once, with no card). Yes: the site loads, its certificate let through for this run.
   func respond(proceed: Bool)
 }
 
