@@ -196,12 +196,9 @@ final class AppState {
   private(set) var displayedPrimaryTab: BrowserTab?
   private(set) var displayedSecondaryTab: BrowserTab?
   @ObservationIgnored private var displayDebounce: Task<Void, Never>?
-  /// A next-turn refresh is waiting (`refreshDisplayedTabs(nextTurn:)`): in the queued run-loop block
-  /// (`applyBeforeCommit`), or `displayDebounce`. The sidebar's list runs it sooner when the shown page closed
-  /// (`TabListController.showNextIfShownClosed`).
+  /// `displayDebounce` is a next-turn refresh (`refreshDisplayedTabs(nextTurn:)`). The sidebar's list runs it sooner
+  /// when the shown page closed (`TabListController.showNextIfShownClosed`).
   @ObservationIgnored private(set) var nextTurnRefreshPending = false
-  /// The latest next-turn refresh asked for: the queued run-loop block of an earlier one does nothing.
-  @ObservationIgnored private var nextTurnRefreshGeneration = 0
   /// When a next-turn refresh was last asked for: switches closer together than the debounce are a burst (a held j).
   @ObservationIgnored private var lastNextTurnRequest: TimeInterval = 0
   /// Page the last `focusDisplayedPage` pass was for: a pass for the same page (not a switch) leaves the keyboard focus
@@ -428,16 +425,11 @@ final class AppState {
   /// `refreshDisplayedTabs(engineAfterCommit:)` defers as asked (false: in place; perf comparison).
   static var defersEngineUntilCommitted = true
 
-  /// Shows the panes' pages and syncs the engine: `immediately`, at the end of the input's turn (`nextTurn`: a page the
-  /// user switched to, with whatever else the same input changed — the focused pane, a split screen opening), or after
-  /// 100 ms (background changes, coalesced). The pages are read when it applies: rapid switching shows the last one asked
-  /// for. Switches less than 100 ms apart (a held j, a burst of clicks) are debounced as before: the pages passed on the
-  /// way aren't shown, so they aren't loaded either.
-  ///
-  /// `nextTurn` applies early in the run-loop pass that follows the input (`applyBeforeCommit`): before the window's
-  /// layout and its Core Animation commit, so the new page is in the same frame as the sidebar's highlight.
-  /// A main-actor task did it before, which waited for that commit when the key-up or mouse-up was
-  /// queued right behind the input, and the page came a frame later. `DEW_PAGE_SWITCH_NEXT_TURN=1` brings it back.
+  /// Shows the panes' pages and syncs the engine: `immediately`, on the next main-loop turn (`nextTurn`: a page the user
+  /// switched to, with whatever else the same input changed — the focused pane, a split screen opening), or after 100 ms
+  /// (background changes, coalesced). The pages are read when it applies: rapid switching shows the last one asked for.
+  /// Switches less than 100 ms apart (a held j, a burst of clicks) are debounced as before: the pages passed on the way
+  /// aren't shown, so they aren't loaded either.
   func refreshDisplayedTabs(immediately: Bool = false, nextTurn: Bool = false, engineAfterCommit: Bool = false) {
     noteActiveTabChange()
     // A swipe chain holds the panes: nothing is shown, created or focused until it settles (`releasePresentation`).
@@ -524,13 +516,6 @@ final class AppState {
     }
     if nextTurn {
       nextTurnRefreshPending = true
-      nextTurnRefreshGeneration &+= 1
-      // A workspace switch showed its pages at once (`didSwitchWorkspace`), and its turn hides the pages left behind
-      // after the commit: its own follow-up refresh stays after that commit, as before (no work added to its frame).
-      if !Self.pageSwitchNextTurn, !switchFinishPending {
-        applyBeforeCommit(generation: nextTurnRefreshGeneration, apply)
-        return
-      }
       displayDebounce = Task { @MainActor [weak self] in
         guard !Task.isCancelled, let self else { return }
         self.nextTurnRefreshPending = false
@@ -542,33 +527,6 @@ final class AppState {
       do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
       apply()
     }
-  }
-
-  /// `DEW_PAGE_SWITCH_NEXT_TURN=1` (read once): a page switched to (j/k, a row click) shows after the window's commit of
-  /// the switch's pass, from a main-actor task, as before (for perf comparison). Also on with
-  /// `DEW_SWITCH_SYNC_SAME_TURN=1` or `DEW_SIDE_PAGE_DEBOUNCE=1`: a switch turned off turns off the later ones of its
-  /// lane.
-  static let pageSwitchNextTurn = ProcessInfo.processInfo.environment["DEW_PAGE_SWITCH_NEXT_TURN"] == "1" || switchSyncSameTurn
-
-  /// Runs a next-turn refresh in the main run loop's next block slot (`RunLoop.perform`, common modes): early in the next
-  /// pass, before its `beforeWaiting` / `exit` observers (SwiftUI's update, the window's layout, Core Animation's commit
-  /// at 2,000,000). An input handled outside the run loop is that pass's, even when its key-up or mouse-up is queued
-  /// right behind it (the loop then exits and commits at once, before the main queue is served: a task waited a frame).
-  /// So the pages are shown, attached and synced with the engine in one frame with the rest of the input's changes.
-  /// Asked from inside a run-loop callout (a SwiftUI update), it runs in the next pass (the loop is woken), as the task
-  /// did. The refresh is dropped if another was asked for or a cancel came since (`nextTurnRefreshPending`, the
-  /// generation). An observer at order 0 ran too late: SwiftUI's own update had run in that pass, so the page was
-  /// attached a pass later (E2E probe, 16 Nov).
-  private func applyBeforeCommit(generation: Int, _ apply: @escaping @MainActor () -> Void) {
-    SwitchCost.count("refresh.inPass")
-    RunLoop.main.perform(inModes: [.common]) { [weak self] in
-      MainActor.assumeIsolated {
-        guard let self, self.nextTurnRefreshPending, self.nextTurnRefreshGeneration == generation else { return }
-        self.nextTurnRefreshPending = false
-        apply()
-      }
-    }
-    CFRunLoopWakeUp(CFRunLoopGetMain())
   }
 
   /// `DEW_SIDE_PAGE_DEBOUNCE=1` (read once): the side pane's refreshes wait the 100 ms debounce as before (perf

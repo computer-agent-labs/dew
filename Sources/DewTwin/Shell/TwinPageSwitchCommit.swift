@@ -6,10 +6,10 @@ import QuartzCore
 /// A page switched to in the same workspace (j / k, ↑ / ↓, a row clicked) puts the sidebar's change on screen in its own
 /// commit, ahead of the pass's page refresh.
 ///
-/// The switch asks for its refresh at the end of the input's turn (`AppState.refreshDisplayedTabs(nextTurn:)`, a block in
-/// the main run loop's next slot): the panes' pages, the engine's visibility and the new page's attach all run there, and
-/// the twin's views (the rows' highlight with them) were laid out and committed only after that, in the pass's one
-/// commit. Today's app has the row's change on screen before its page refresh is done; the twin held it back for the
+/// The switch asks for its refresh on the next turn (`AppState.refreshDisplayedTabs(nextTurn:)`, a main-actor task; the
+/// block in the run loop's next slot was tried and didn't land): the panes'
+/// pages, the engine's visibility and the new page's attach all run there, and the twin's views (the rows' highlight
+/// with them) could be laid out and committed only after that. Today's app has the row's change on screen before its page refresh is done; the twin held it back for the
 /// whole pass (60 Hz: the rows changed 28 to 30 ms after the key, today's 12 to 14). Here a block queued as the
 /// main pane's page is written (ahead of the refresh's own block, so it runs first) flushes the twin's pending view
 /// updates, lays the window out and commits it; the refresh then shows the page and the pass commits again, as before

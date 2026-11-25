@@ -454,7 +454,7 @@ private struct DisplayedTabsTriggers: ViewModifier {
       .onChange(of: app.currentWorkspace?.primaryTab?.id) { _, _ in refreshUnlessShown() }
       .onChange(of: app.activeApplet?.id) { _, _ in refreshUnlessShown() }
       // The side page or side view opening or changing: shown on the next turn; a close keeps the debounce (`refreshSidePane`).
-      .onChange(of: app.currentWorkspace?.secondaryTab?.id) { _, _ in refreshSideUnlessShown() }
+      .onChange(of: app.currentWorkspace?.secondaryTab?.id) { _, _ in app.refreshSidePane() }
       .onChange(of: app.rightPanel.showing) { _, _ in app.refreshSidePane() }
       .onChange(of: app.rightPanel.sideViewType) { _, _ in app.refreshSidePane() }
       .onChange(of: app.currentWorkspace?.id) { _, _ in app.refreshDisplayedTabs(immediately: true) }
@@ -462,12 +462,6 @@ private struct DisplayedTabsTriggers: ViewModifier {
 
   private func refreshUnlessShown() {
     if app.displayedPrimaryTab !== app.mainPaneTab { app.refreshDisplayedTabs() }
-  }
-
-  /// A side page switched to (`didActivate`) has usually shown it by now too: no debounced refresh 100 ms later.
-  private func refreshSideUnlessShown() {
-    let side = app.splitScreenShowsSideTab ? app.currentWorkspace?.secondaryTab : nil
-    if app.displayedSecondaryTab !== side || app.displayedPrimaryTab !== app.mainPaneTab { app.refreshSidePane() }
   }
 }
 

@@ -219,13 +219,6 @@ final class TwinRootView: NSView {
     }
   }
 
-  /// Today's `DisplayedTabsTriggers.refreshSideUnlessShown`: the side page changed, and the panes don't show what
-  /// they should yet (the side pane's page, or the main pane's).
-  private static func refreshSideUnlessShown(_ app: AppState) {
-    let side = app.splitScreenShowsSideTab ? app.currentWorkspace?.secondaryTab : nil
-    if app.displayedSecondaryTab !== side || app.displayedPrimaryTab !== app.mainPaneTab { app.refreshSidePane() }
-  }
-
   /// What decides whether the floating sidebar covers the pages (`AppState.updateMouseShield`).
   private struct SidebarShieldKey: Equatable {
     var shown: Bool
@@ -1100,20 +1093,8 @@ final class TwinRootView: NSView {
     }))
     // The side page or side view opening or changing: shown on the next turn; a close keeps the debounce
     // (`refreshSidePane`; DEW_SIDE_PAGE_DEBOUNCE=1 = the 100 ms path, inside it). One call for changes in one turn,
-    // as today's three `onChange`s: a second within 0.1 s finds the first's next-turn refresh pending. Only the side page
-    // changing (today's `secondaryTab` trigger) skips it when the panes already show it: a side page switched to
-    // (`didActivate`) was shown earlier in this pass (`applyBeforeCommit`), so no debounced refresh comes 100 ms later.
-    // The panel showing or its side view changing refreshes as before.
-    var sidePane = SidePaneWatch(app)
-    observations.append(TwinObservation(value: { SidePaneWatch(app) }, changed: { _ in
-      let now = SidePaneWatch(app), before = sidePane
-      sidePane = now
-      if now.showing != before.showing || now.sideViewType != before.sideViewType {
-        app.refreshSidePane()
-      } else {
-        Self.refreshSideUnlessShown(app)
-      }
-    }))
+    // as today's three `onChange`s: a second within 0.1 s finds the first's next-turn refresh pending.
+    observations.append(TwinObservation(value: { SidePaneWatch(app) }, changed: { _ in app.refreshSidePane() }))
     var workspaceID = app.currentWorkspace?.id
     observations.append(TwinObservation(read: { _ = app.currentWorkspace?.id }, changed: { _ in
       guard app.currentWorkspace?.id != workspaceID else { return }
