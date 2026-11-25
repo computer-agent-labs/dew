@@ -468,6 +468,15 @@ final class E2ERunner {
     realQuit = how
   }
 
+  /// Set by a test (a crash phase: `dew-agent-crash-write`): after results are written the app neither quits nor saves
+  /// anything more. It keeps running as it is, its work going, and writes `kill-requested`; scripts/run-e2e.sh then
+  /// SIGKILLs this pid, as a crash or a force quit ends Dew, and the next launch on the profile finds what that left.
+  /// Only in a launch the script started to end in the kill (`--e2e-kill-expected`, its spec's `PHASE_KILL`): a name
+  /// pattern that picks a crash suite up with others (`dew-agent-*`) runs them as one ordinary launch.
+  private(set) var killRequested = false
+  var killExpected: Bool { options.passthroughSwitches.keys.contains("e2e-kill-expected") }
+  func requestKill() { killRequested = killExpected }
+
   private func quitForReal(code: Int32) async {
     let epochMs = Int(Date().timeIntervalSince1970 * 1000)
     try? "\(epochMs)\n".write(to: outputDirectory.appendingPathComponent("quit-requested"), atomically: true, encoding: .utf8)
@@ -586,6 +595,19 @@ final class E2ERunner {
     if let note { e2eLog.error("\(note, privacy: .public)") }
     writeResults(complete: true, exitCode: code)
     try? "\(code)\n".write(to: outputDirectory.appendingPathComponent("done"), atomically: true, encoding: .utf8)
+    if killRequested {
+      // No applicationWillTerminate, no engine shutdown, no browser closed: nothing a quit would do. The script kills
+      // this pid within a second of the marker; if it never does, the launch ends on its own and the script says so.
+      let notKilled = outputDirectory.appendingPathComponent("kill-not-received")
+      Thread.detachNewThread {
+        Thread.sleep(forTimeInterval: 30)
+        try? "no SIGKILL 30 s after kill-requested\n".write(to: notKilled, atomically: true, encoding: .utf8)
+        _exit(4)
+      }
+      let epochMs = Int(Date().timeIntervalSince1970 * 1000)
+      try? "\(epochMs)\n".write(to: outputDirectory.appendingPathComponent("kill-requested"), atomically: true, encoding: .utf8)
+      return
+    }
     if realQuitRequested {
       for (_, o) in retained { (o as? E2EBrowser)?.handle.close(force: true) }
       retained.removeAll()
