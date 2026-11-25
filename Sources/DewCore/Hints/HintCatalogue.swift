@@ -609,6 +609,26 @@ public enum TourScript {
   /// is for before what to do.
   public static let bodyLimit = 150
 
+  /// The steps whose controls are in the sidebar: the sidebar's parts, Done, Workspaces (both halves: Quick below and
+  /// the way back), and the workspace row and Two things at once. Lazy Search's 🔍 moves to the top bar with the sidebar
+  /// closed; Dew Agent's steps and the last card point at nothing in it.
+  public static func needsSidebar(_ step: TourStep) -> Bool {
+    switch step {
+    case .sidebar, .done, .workspaceRow, .workspaces, .split: true
+    case .lazySearch, .askDew, .dewAgentSetup, .finale: false
+    }
+  }
+
+  /// `step`'s card with the sidebar closed, or only peeking out at the window's edge: its title
+  /// stays, and it rings the top bar's sidebar button and asks for the sidebar back. Its main button opens it
+  /// (`TourCardModel.needsSidebar`). A step done by key meanwhile still counts.
+  public static func openSidebar(_ step: TourCopy) -> TourCopy {
+    let ask = "Open the sidebar to go on."
+    return TourCopy(subtitle: step.subtitle, title: step.title, body: "\(ask) Press {keys}, or click its button.",
+                    bodyWithoutKey: "\(ask) Click its button.", bodyWithoutControl: ask,
+                    command: .toggleLeftPanel, anchor: .sidebarToggle)
+  }
+
   /// `dewAgent`: Ask Dew is on (Settings › AI); off, the tour has no Dew Agent step and its last card doesn't name it.
   /// `row`: the workspaces are a row that opens from the workspace's name (Classic sidebar off), not a column.
   /// The words say what each thing is for, then what to do: descriptive, never verbose.

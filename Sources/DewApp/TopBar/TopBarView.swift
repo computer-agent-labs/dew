@@ -335,6 +335,8 @@ struct TopBarLeftSegment: View {
       .dewToolTip([DewToolTip(sidebarToggleTitle, shortcut: app.keycaps(.toggleLeftPanel))])
       .accessibilityIdentifier("topbar.sidebarToggle")
       .uiAnchor("topbar.sidebarToggle")
+      // (The tour asks for a closed sidebar back here: `TourScript.openSidebar`.)
+      .hintAnchor(.sidebarToggle)
       // Left out when empty: it would still take the spacing before it.
       if !items.isEmpty || editing {
         // The spacer and the row as one: one gap after the toggle, not one either side of a spacer with nothing to

@@ -255,6 +255,8 @@ public enum HintAnchorID: String, Codable, Sendable, CaseIterable {
   /// The + (New chat) in the header of Dew Agent's panel on a chat: Set Up with Dew's card rings it while that chat has
   /// something in it, so its prompts (Set Up's among them) come back in a new one.
   case dewAgentNewChat
+  /// The top bar's sidebar button: a tour step in the sidebar rings it while the sidebar is closed, to ask for it back.
+  case sidebarToggle
 }
 
 /// What the app is like at the moment an event arrives.

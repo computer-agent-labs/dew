@@ -1355,6 +1355,18 @@ final class HintEngineTests: XCTestCase {
       XCTAssertLessThanOrEqual(part.body.count, TourScript.bodyLimit, part.body)
       XCTAssertNil(part.command, "nothing to press: Next")
     }
+    // A step in the sidebar with the sidebar closed: its title stays, the card rings the top bar's sidebar button and asks
+    // for it back by the person's key or the button, within the limits. Lazy Search's 🔍 and Dew Agent's steps never ask.
+    for step: TourStep in [.sidebar, .done, .workspaces] { XCTAssertTrue(TourScript.needsSidebar(step), "\(step) asks") }
+    for step: TourStep in [.lazySearch, .askDew, .dewAgentSetup, .finale] { XCTAssertFalse(TourScript.needsSidebar(step), "\(step)") }
+    let doneCopy = TourScript.copy(.done, cohort: .fresh)
+    let sidebarAsk = TourScript.openSidebar(doneCopy)
+    XCTAssertEqual(sidebarAsk.title, doneCopy.title)
+    XCTAssertEqual(sidebarAsk.anchor, .sidebarToggle)
+    XCTAssertEqual(sidebarAsk.command, .toggleLeftPanel, "the person's own key for it")
+    XCTAssertTrue(sidebarAsk.body.contains("{keys}"))
+    XCTAssertFalse(sidebarAsk.text(hasKey: false).contains("{keys}"), "no key: only the button")
+    XCTAssertLessThanOrEqual(sidebarAsk.body.count, TourScript.bodyLimit)
     XCTAssertFalse(TourScript.copy(.finale, cohort: .fresh, dewAgent: false).body.contains("Dew Agent"), "Ask Dew unavailable: not named")
     XCTAssertFalse(TourScript.copy(.finale, cohort: .fresh, hasPracticePages: false).body.contains("practice pages"), "no practice pages left: first clause omitted")
     XCTAssertEqual(TourStep.allCases, [.sidebar, .lazySearch, .done, .workspaceRow, .workspaces, .split, .askDew, .dewAgentSetup, .finale],

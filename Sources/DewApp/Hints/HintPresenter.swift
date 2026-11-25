@@ -360,8 +360,9 @@ final class HintPresenter {
   }
 
   /// VoiceOver hears the card: it never takes the keyboard, so nothing else would say it's there. Once per hint, and per
-  /// tour step and the control its words ask for (the sidebar's next part, Set Up with Dew's New chat and then its
-  /// prompt) or Hop's way back. Not each time the card comes back on screen or its control does, or a count in its
+  /// tour step and the control its words ask for (the sidebar's next part, the top bar's sidebar button while a step in
+  /// the closed sidebar asks for it back and the step's control once it's back, Set Up with Dew's New chat and then
+  /// its prompt) or Hop's way back. Not each time the card comes back on screen or its control does, or a count in its
   /// words changes (Set Up's pages).
   private func announceOnce(_ next: Content) {
     let saying: Said = switch next {
@@ -618,7 +619,7 @@ final class HintPresenter {
       return HintCardLayout.apart(body: body, anchor: frame, radius: Self.cornerRadius(of: id), bounds: bounds, page: page,
                                   // (A tile of the open workspace row: under it, in the sidebar, so the line swerves
                                   // down to the card and doesn't run across the other tiles.)
-                                  prefers: id == .dewAgentButton || (id == .homeWorkspaceTile && Self.rowIsOn(in: window)) ? .vertical : .trailing,
+                                  prefers: id == .dewAgentButton || id == .sidebarToggle || (id == .homeWorkspaceTile && Self.rowIsOn(in: window)) ? .vertical : .trailing,
                                   line: HintLook.connector(tour: content.isTour) == .line,
                                   enter: content.isTour ? m.tourTitleLine : m.titleLine,
                                   meet: id == .workspaceRow ? Self.clearHeight(beside: frame, in: window)
@@ -672,7 +673,7 @@ final class HintPresenter {
     case .homeWorkspaceTile: workspaceRow ? WorkspaceRowSlots.cell : Metrics.workspaceTileSize
     // (A row's ✓ is as tall as the row's inside.)
     case .practiceDoneButton: Metrics.leftIconWidth
-    case .lazySearchButton, .dewAgentButton, .focusModeButton: Metrics.topBarButtonHeight
+    case .lazySearchButton, .dewAgentButton, .focusModeButton, .sidebarToggle: Metrics.topBarButtonHeight
     // (Dew Agent's Set Up bubble: one line of 12.5 pt with its 6 pt above and below.)
     case .dewAgentSetupPrompt: 27
     // (The + in the header of Dew Agent's panel: a 15 pt glyph in a plain button.)
@@ -698,7 +699,7 @@ final class HintPresenter {
   /// The control's own corner radius: its ring is concentric with it.
   private static func cornerRadius(of id: HintAnchorID) -> CGFloat {
     switch id {
-    case .lazySearchButton, .dewAgentButton, .focusModeButton: Metrics.topBarButtonCornerRadius
+    case .lazySearchButton, .dewAgentButton, .focusModeButton, .sidebarToggle: Metrics.topBarButtonCornerRadius
     case .tidyBroom, .clearButton: 7
     case .activePageRow, .playgroundPageRow, .folderTarget, .agentsNewChatButton, .workspaceRow, .homeWorkspaceTile: Metrics.tabRowCornerRadius
     case .sidebarParts, .nowPlayingCard: 12
@@ -736,6 +737,7 @@ final class HintPresenter {
                            goAhead: { [weak self] in self?.app?.hints?.tourDewAgentSetupGoAhead() },
                            notNow: { [weak self] in self?.app?.hints?.tourDewAgentSetupNotNow() },
                            next: { [weak self] in self?.app?.hints?.tourNext() },
+                           openSidebar: { [weak self] in self?.app?.hints?.tourOpenSidebar() },
                            moving: holding || gliding, wordsSerial: wordsSerial))
     }
   }
