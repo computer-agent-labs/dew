@@ -703,6 +703,9 @@ public final class LazySearchModel {
   /// ⏎ / click: re-runs the builder only when an unmonitored input changed since the last rebuild, then performs the
   /// row at `min(index, count − 1)`.
   public func choose(at index: Int) {
+    // The row picked, by its id: the rebuild can move rows (one gone, one come), and the row now at its place may do
+    // something else (Ask Dew). Gone, the first row (Go to or Search) is what ⏎ does.
+    let picked = flatOptions[safe: index]?.id
     let nowMinute = Int(env.now().timeIntervalSince1970 / 60)
     let autocompleteHighlightChanged = currentAutocompleteSuggestion != nil && highlightedIndex != lastRecomputedHighlight
     let needsRebuild = flatOptions.isEmpty
@@ -713,7 +716,8 @@ public final class LazySearchModel {
       || lastRecomputedKeepsPageText != keepsPageText
     if needsRebuild { recompute() }
     guard !flatOptions.isEmpty else { return }
-    let index = min(index, flatOptions.count - 1)
+    var index = min(index, flatOptions.count - 1)
+    if let picked, flatOptions[index].id != picked { index = flatOptions.firstIndex { $0.id == picked } ?? 0 }
     let option = flatOptions[index]
     // A removed History row still on its way out opens nothing.
     guard !option.disabled, !isHistoryLeaving(option) else { return }
@@ -1491,6 +1495,12 @@ public final class LazySearchModel {
     }
     let count = built.reduce(0) { $0 + $1.options.count }
     if highlightedIndex >= count { highlightedIndex = max(0, count - 1) }
+    // Ask Dew never takes the highlight because the row that had it went (a page closed from its row, the page to jump
+    // to gone): ⏎ would send the text to Dew Agent. The first row (Go to or Search) takes it.
+    if let current, let now = built.flatMap(\.options)[safe: highlightedIndex], now.id != current,
+       [.askDew, .askHelp].contains(now.action) {
+      highlightedIndex = 0
+    }
     // The highlighted Search row searches the inline suggestion.
     if let suggestion = currentAutocompleteSuggestion, filterValue?.hasSeparateStructure != true, siteSearch == nil {
       var offset = 0

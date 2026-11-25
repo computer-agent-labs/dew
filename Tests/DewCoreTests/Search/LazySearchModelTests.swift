@@ -322,6 +322,24 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertTrue(rows(search, "Pages").contains { if case .historyItem(_, linear?, _) = $0.action { return true }; return false })
   }
 
+  /// The page to jump to closed from its own row: the highlight goes back to Go to, never onto Ask Dew, which took its
+  /// place (⏎ would have sent the text to Dew Agent).
+  func testClosingTheJumpRowNeverLeavesAskDewHighlighted() throws {
+    let youtube = context.tabs[3].id
+    let model = makeModel()
+    model.searchText = "you"
+    model.setAutocompleteSuggestion("youtube.com")
+    model.highlightedIndex = 1
+    XCTAssertTrue(isJump(model.selectedOption, to: youtube))
+    XCTAssertTrue(model.closePage(try XCTUnwrap(model.selectedOption)))
+    XCTAssertEqual(top(model), ["go", "dewAgent"])
+    XCTAssertEqual(model.highlightedIndex, 0, "back on Go to")
+    // Ask Dew highlighted on purpose stays so as rows come and go under it.
+    model.highlightedIndex = 1
+    model.recompute()
+    XCTAssertEqual(model.selectedOption?.action, .askDew)
+  }
+
   /// The page to jump to is that site's page open elsewhere: not the page in front, not another site whose title starts
   /// alike, not one closing, not a search's results; a path or a port typed keeps its own pages.
   func testTheJumpRowIsThatSitesPageOpenElsewhere() throws {

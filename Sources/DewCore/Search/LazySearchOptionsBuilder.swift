@@ -780,7 +780,8 @@ struct LazySearchOptionsBuilder {
   /// and no port the site's usual one. In an incognito workspace only its own pages: another workspace's would open here
   /// as a copy, not jump. The address itself open comes first, then this workspace's, then the one used last.
   private func jumpOption(to goTo: String) -> LazySearchOption? {
-    guard let target = URL(string: goTo.contains("://") ? goTo : "https://\(goTo)"),
+    // Where Go to goes ("example.com:443/app" is http there). A folder on the Mac has no site.
+    guard URL.isWebsite(goTo), let target = SearchNavigation.url(for: goTo, engine: snapshot.searchEngine, forceSearch: false),
           let site = AppletCatalog.normalizedHost(target.host()) else { return nil }
     // A port given only when it isn't the scheme's own (80, 443).
     func port(_ url: URL) -> Int? {
@@ -791,11 +792,11 @@ struct LazySearchOptionsBuilder {
     let path = target.path.lowercased()
     let typedPath = path.count > 1 ? path : nil
     let typedSearch = LazySearchScoring.isSearchResultsPage(target)
-    // The same address: the site in any case, its path and query as written, a "/" at the end or not.
+    // The same address: the site in any case, its path, query and fragment as written, a "/" at the end or not.
     func key(_ url: URL) -> String {
       var rest = (AppletCatalog.normalizedHost(url.host()) ?? "") + url.path
       while rest.hasSuffix("/") { rest.removeLast() }
-      return rest + (url.query.map { "?" + $0 } ?? "")
+      return rest + (url.query.map { "?" + $0 } ?? "") + (url.fragment.map { "#" + $0 } ?? "")
     }
     let exact = key(target)
     var best: (hit: LazySearchSnapshot.TopHit, rank: (Int, Int, Date))?
@@ -807,7 +808,8 @@ struct LazySearchOptionsBuilder {
             let workspace = tab.workspaceID.flatMap({ snapshot.workspaceByID[$0] }), workspace.archivedAt == nil,
             AppletCatalog.normalizedHost(hit.url.host()) == site, port(hit.url) == targetPort else { continue }
       if let typedPath, !hit.url.path.lowercased().hasPrefix(typedPath) { continue }
-      if !typedSearch, LazySearchScoring.isSearchResultsPage(hit.url) { continue }
+      // A search's results only as typed: "google.com/search?q=dogs" isn't the cats results open.
+      if LazySearchScoring.isSearchResultsPage(hit.url), !typedSearch || key(hit.url) != exact { continue }
       let rank = (key(hit.url) == exact ? 1 : 0, tab.workspaceID == model.destinationWorkspaceID ? 1 : 0, tab.lastAccessed ?? .distantPast)
       if best.map({ rank > $0.rank }) ?? true { best = (hit, rank) }
     }

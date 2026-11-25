@@ -99,7 +99,7 @@ Every candidate gets a score on one 0–1000 scale (`LazySearchScoring`):
 - A page's words are its title's and its site's, not its path's. So once what's typed reaches into a site's path
   (typed, or filled in by Tab a folder at a time), that site's pages whose address starts with it, ignoring case and
   "https://" / "www.", are listed too: the page Tab is completing keeps its row. They come after every page matched by
-  its title or site, under Go to and Search, and never lead.
+  its title or site, under Go to and Search; an open one can be the page to jump to, right under Go to.
 - Tab accepting a page row's grey completion keeps that row highlighted (only the highlight: the order is the same),
   so its next grey piece shows at once and Tab, Tab goes folder by folder ("docs.example.net/" ⇥ "…/Guide/" ⇥
   "…/Guide/Intro.html"). Typing or deleting puts the highlight back on the first row; a page no longer listed after the
