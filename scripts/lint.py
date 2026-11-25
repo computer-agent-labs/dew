@@ -34,6 +34,11 @@
 7. The DRM routing table (Sources/DewCore/Engine/WebKitRouting/DRMRouteList.swift) is what docs/drm/drm-sites.json
    compiles to (`scripts/generate-drm-routes.py --check`: the list's lint and generator, docs/drm/README.md). Checked
    for the checkout's own root only.
+8. Once the AppKit twin lives on main, `scripts/twin-sources.py
+   --lint`: twin.yml is current (a Swift file added, renamed or removed, or its `import SwiftUI` changed, needs it
+   regenerated), no twin file imports SwiftUI, no open type, and every commit that changes a file the twin leaves out
+   has its line in the twin's ledger (`ported in`, `n/a: <why>` or `pending`). Nothing on a main without the
+   twin, or on the twin's own branch (its gate is `--check --strict`).
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -49,6 +54,7 @@ import argparse
 import collections
 import os
 import re
+import subprocess
 import sys
 import unicodedata
 
@@ -331,6 +337,19 @@ def drm_routes(root):
     return [] if gen.main(["--check", "--quiet"]) == 0 else ["the DRM routing table is stale (scripts/generate-drm-routes.py)"]
 
 
+def twin_ledger(root):
+    """Rule 8: the AppKit twin's main-resident check, from the checkout's own scripts/twin-sources.py (nothing without
+    the twin, or while it lives on its branch)."""
+    script = os.path.join(root, "scripts", "twin-sources.py")
+    if not os.path.exists(script) or not os.path.exists(os.path.join(root, "twin.yml")):
+        return []
+    proc = subprocess.run([sys.executable, script, "--lint"], capture_output=True, text=True)
+    if proc.returncode == 0:
+        return []
+    lines = [line for line in proc.stderr.splitlines() if line.strip()] or [f"exit {proc.returncode}"]
+    return ["twin: " + (line[len("error: "):] if line.startswith("error: ") else line) for line in lines]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Dew's source-text rules (no system tooltips, pointer-action marks, "
                                                  "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where "
@@ -350,6 +369,7 @@ def main(argv=None):
         else:
             print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]}, which is gone or fixed now: take it off the list")
     problems += drm_routes(args.root)
+    problems += twin_ledger(args.root)
     for problem in problems:
         print(f"lint: {problem}")
     ok = not new and not problems
