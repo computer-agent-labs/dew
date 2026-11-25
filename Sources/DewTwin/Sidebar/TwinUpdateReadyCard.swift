@@ -37,6 +37,11 @@ final class TwinEmbossedCard: NSView {
     self.app = app
     super.init(frame: .zero)
     wantsLayer = true
+    // A background (`.background(EmbossedCardBackground())`): under everything its superview draws, the layers the
+    // superview adds to itself too. AppKit orders a view's subviews' layers above the layers added to the view itself, so
+    // a glyph on such a layer sat under the glass, which veiled it to about a third (the
+    // ask card's hand, the queued message's clock, the setup receipt's check, pale in every capture).
+    layer?.zPosition = -1
     fill.wantsLayer = true
     for l in [chip, wash] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()] }
     layer?.addSublayer(emboss.shadow)
