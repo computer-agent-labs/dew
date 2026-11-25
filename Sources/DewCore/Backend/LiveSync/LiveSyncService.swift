@@ -277,8 +277,7 @@ public final class LiveSyncService: LiveSyncTap {
   public func liveWrites(for drained: ModelChangeLog.Drained) -> LiveStateWrites? {
     guard let ledger else { return nil }
     if drained.library {
-      let all = everything()
-      ledger.mutate { LiveSyncEngine.diffAll(all, collections: structure, state: &$0, now: nowMS) }
+      noteAll()
     } else {
       let records = withChildren(LiveSyncRecords.records(for: drained, in: sources))
       if !records.isEmpty { ledger.mutate { LiveSyncEngine.diff(records, state: &$0, now: nowMS) } }
@@ -293,13 +292,25 @@ public final class LiveSyncService: LiveSyncTap {
   /// Every record against the server's (live sync turned on, a join).
   private func noteEverything() {
     healExtensions()
-    let all = everything()
-    ledger?.mutate { LiveSyncEngine.diffAll(all, collections: structure, state: &$0, now: nowMS) }
+    noteAll()
     if let ledger, ledger.state.hasPending { schedulePush(urgent: LiveSyncEngine.hasUrgent(ledger.state)) }
     writeState()
   }
 
-  /// Every record, with the stub of a workspace the server has that's incognito here now (`incognitoStub`).
+  /// Every record against the server's: the library's whole (what the server has that this Mac doesn't goes), the
+  /// extensions' as they're sent (`outgoingExtensions`: only an uninstall here deletes one).
+  private func noteAll() {
+    guard let ledger else { return }
+    let all = everything()
+    let extensions = outgoingExtensions()
+    ledger.mutate { state in
+      LiveSyncEngine.diffAll(all, collections: structure, state: &state, now: nowMS)
+        .union(LiveSyncEngine.diff(extensions, state: &state, now: nowMS))
+    }
+  }
+
+  /// Every record (not the extensions'), with the stub of a workspace the server has that's incognito here now
+  /// (`incognitoStub`).
   private func everything() -> [LiveRecordKey: LiveFields] {
     var out = keepingUnknown(LiveSyncRecords.all(sources))
     for (k, base) in ledger?.state.base ?? [:] where !base.isDeleted && k.hasPrefix(LiveSyncRecords.workspace + "/") {
@@ -415,8 +426,8 @@ public final class LiveSyncService: LiveSyncTap {
   private func noteExtensions() {
     guard let ledger, let model = sources.extensions else { return }
     healExtensions()
-    let records = keepingUnknown(LiveSyncRecords.extensionRecords(sources))
-    ledger.mutate { LiveSyncEngine.diffAll(records, collections: LiveSyncRecords.extensionCollections, state: &$0, now: nowMS) }
+    let records = outgoingExtensions()
+    ledger.mutate { LiveSyncEngine.diff(records, state: &$0, now: nowMS) }
     // Uninstalls the server has (its row deleted, or it never had one, nothing pending): forgotten.
     let confirmed = Set(model.settings.removedHere.filter { id in
       let k = LiveRecordKey(LiveSyncRecords.webext, id).string
@@ -487,46 +498,42 @@ public final class LiveSyncService: LiveSyncTap {
   /// The command settings' record with what the server's row holds that this build doesn't write
   /// (`LiveSyncRecords.keepingUnknown`).
   private func keepingUnknown(_ records: [LiveRecordKey: LiveFields]) -> [LiveRecordKey: LiveFields] {
-    var out = keepingExtensions(records)
+    var out = records
     let key = LiveSyncRecords.commandSettingsKey
     guard let fields = records[key], let base = ledger?.state.base[key.string], !base.isDeleted else { return out }
     out[key] = LiveSyncRecords.keepingUnknown(fields, base: base.fields)
     return out
   }
 
-  /// The extensions' records with what the server's rows hold that this Mac doesn't send: a workspace kept here keeps the
-  /// row's place, one this Mac left goes null (`keepingWorkspaceFields`); and an extension this Mac never takes (unpacked
-  /// here under the same id) keeps the row as it is, so it's never taken for one uninstalled here.
-  private func keepingExtensions(_ records: [LiveRecordKey: LiveFields]) -> [LiveRecordKey: LiveFields] {
-    guard let ledger, let model = sources.extensions, records.keys.contains(where: { $0.collection == LiveSyncRecords.webext })
-            || records[LiveSyncRecords.extDefaultsKey] != nil else { return records }
-    var out = records
-    let kept = { [library] (id: String) in LiveSyncRecords.keepsExtensions(ofWorkspace: id, in: library) }
-    let prefix = LiveSyncRecords.webext + "/"
-    let removed = Set(model.settings.removedHere)
-    for (k, base) in ledger.state.base where !base.isDeleted && k.hasPrefix(prefix) {
-      guard let key = LiveRecordKey(string: k) else { continue }
-      if var fields = out[key] {
-        // On only in workspaces this Mac keeps unsynced: the account's off or workspaces goes through as it is, as a kept
-        // workspace's field does, so nothing's held over it and a later real change here (into a synced workspace) goes
-        // up. Not the account's everywhere: from there, only the person's move here (out of everywhere, into a private
-        // workspace) gets this Mac here, and it goes up ("workspaces" with no synced one: off on the other Macs).
-        if fields["on"] == .string(SyncedExtension.On.workspaces.rawValue), !fields.keys.contains(where: { LiveSyncRecords.workspaceID(field: $0) != nil }),
-           let theirs = base.fields["on"], theirs != .string(SyncedExtension.On.everywhere.rawValue) {
-          fields["on"] = theirs
-        }
-        out[key] = LiveSyncRecords.keepingWorkspaceFields(fields, base: base.fields, kept: kept)
-      } else if !removed.contains(key.id) {
-        // Only an uninstall here deletes a record: one missing from the account otherwise (a lost file, an extension
-        // this Mac never takes, another Mac's uninstall waiting) keeps the row as it is.
-        out[key] = base.fields
-      }
+  /// The extensions' records as this Mac sends them, built from what it has: each of its own against what it showed of
+  /// the account's row (`LiveSyncRecords.outgoingWebext`, judged against what the diff compares with:
+  /// `LiveSyncEngine.comparedFields`), and a delete only for one uninstalled here. One the account has that this Mac
+  /// doesn't hold (a lost file, unpacked here, another Mac's uninstall waiting) isn't compared at all.
+  private func outgoingExtensions() -> [LiveRecordKey: LiveFields?] {
+    guard let ledger, let model = sources.extensions else { return [:] }
+    var out: [LiveRecordKey: LiveFields?] = [:]
+    for (key, fields) in LiveSyncRecords.extensionRecords(sources) {
+      out[key] = outgoingExtension(key, fields, against: LiveSyncEngine.comparedFields(key.string, ledger.state))
+    }
+    for id in model.settings.removedHere where out[LiveRecordKey(LiveSyncRecords.webext, id)] == nil {
+      out[LiveRecordKey(LiveSyncRecords.webext, id)] = .some(nil)
+    }
+    // Made here and gone again before the server heard of it.
+    for k in ledger.state.pending.keys where ledger.state.base[k] == nil {
+      guard let key = LiveRecordKey(string: k), LiveSyncRecords.extensionCollections.contains(key.collection), out[key] == nil else { continue }
+      out[key] = .some(nil)
     }
     return out
   }
 
+  /// A record as it's sent: a `webext` one against `shown` (`LiveSyncRecords.outgoingWebext`), any other as it is.
+  private func outgoingExtension(_ key: LiveRecordKey, _ fields: LiveFields, against shown: LiveFields?) -> LiveFields {
+    guard key.collection == LiveSyncRecords.webext else { return fields }
+    return LiveSyncRecords.outgoingWebext(fields, shown: shown) { [library] in LiveSyncRecords.keepsExtensions(ofWorkspace: $0, in: library) }
+  }
+
   /// The collections a whole library's records cover here.
-  private var structure: Set<String> { LiveSyncRecords.structure(withCommands: syncsCommands, withExtensions: sources.extensions != nil) }
+  private var structure: Set<String> { LiveSyncRecords.structure(withCommands: syncsCommands) }
 
   /// The keyboard settings are compared with the server's: they're here, and no longer what the profile started with
   /// (untouched, they wait for the account's, and the server's rows are never taken for ones deleted here).
@@ -1291,7 +1298,13 @@ public final class LiveSyncService: LiveSyncTap {
     let (result, applied) = applier.apply(plan)
     let touched = Set(result.declined.keys).union(result.failed)
     var local: [LiveRecordKey: LiveFields] = [:]
-    for key in touched { local[key] = LiveSyncRecords.record(for: key, in: sources) }
+    for key in touched {
+      local[key] = LiveSyncRecords.record(for: key, in: sources)
+      // An extension's as it's sent once the row is applied: against the row.
+      if key.collection == LiveSyncRecords.webext, let fields = local[key] {
+        local[key] = outgoingExtension(key, fields, against: ledger.state.base[key.string].flatMap { $0.isDeleted ? nil : $0.fields })
+      }
+    }
     local = keepingUnknown(local)
     let planned = Set(plan.upserts.keys).union(plan.deletes)
     ledger.mutate { state -> Set<String> in
