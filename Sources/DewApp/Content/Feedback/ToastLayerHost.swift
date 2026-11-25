@@ -40,7 +40,7 @@ struct ToastLayerRoot: View {
   let hitArea: ToastHitBox
 
   var body: some View {
-    ToastStackView()
+    ToastStackView(keepsClearOfComposers: true)
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
       .opacity(app.isKeyWindow ? 1 : 0)
       // The root animates its key-window dimming on this curve; its transaction doesn't reach another hosting view.

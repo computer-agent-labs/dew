@@ -67,3 +67,31 @@ public enum RelativeTimeCopy {
     return formatter.localizedString(for: date, relativeTo: now.addingTimeInterval(1))
   }
 }
+
+/// Where the toast stack sits: at the window's bottom centre, moved up just enough that its cards keep clear of a chat's
+/// composer (a toast never covers a composer; a page closed with Undo, then New
+/// chat, left "Marked as done" over its agent menu). Elsewhere it stays where it was.
+public enum ToastPlacement {
+  /// The stack's cards: `width` wide, centred, their bottom `margin` above the window's bottom, moved up by `lift`.
+  public static func cardsFrame(in size: CGSize, cardsHeight: CGFloat, lift: CGFloat = 0, width: CGFloat = 350,
+                                margin: CGFloat = ToastStackLayout.margin + 5) -> CGRect {
+    CGRect(x: (size.width - width) / 2, y: size.height - margin - lift - cardsHeight, width: width, height: cardsHeight)
+  }
+
+  /// How far the stack moves up so its cards cover none of `avoiding` (composers' frames, top-left origin, the window's
+  /// coordinates): their bottom `margin` above the top of the highest one they'd cover (the gap they keep from the
+  /// window's bottom). 0 when they cover none.
+  public static func lift(in size: CGSize, cardsHeight: CGFloat, avoiding: [CGRect], width: CGFloat = 350,
+                          margin: CGFloat = ToastStackLayout.margin + 5) -> CGFloat {
+    guard cardsHeight > 0 else { return 0 }
+    var lift: CGFloat = 0
+    // Moved up past one, it can meet another above it: one round each at most.
+    for _ in 0...avoiding.count {
+      let cards = cardsFrame(in: size, cardsHeight: cardsHeight, lift: lift, width: width, margin: margin)
+      let covered = avoiding.filter { $0.width > 0 && $0.height > 0 && $0.intersects(cards) }
+      guard let top = covered.map(\.minY).min() else { return lift }
+      lift = max(lift, size.height - top)
+    }
+    return lift
+  }
+}

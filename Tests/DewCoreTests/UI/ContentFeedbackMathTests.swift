@@ -22,6 +22,29 @@ final class ContentFeedbackMathTests: XCTestCase {
 
   // MARK: Toast stack
 
+  func testToastPlacementKeepsClearOfComposers() {
+    let window = CGSize(width: 1710, height: 1004)
+    let height: CGFloat = 70
+    // No composer, or one beside the stack: where it always was.
+    XCTAssertEqual(ToastPlacement.lift(in: window, cardsHeight: height, avoiding: []), 0)
+    let beside = CGRect(x: 1300, y: 900, width: 360, height: 90)
+    XCTAssertEqual(ToastPlacement.lift(in: window, cardsHeight: height, avoiding: [beside]), 0)
+    XCTAssertEqual(ToastPlacement.cardsFrame(in: window, cardsHeight: height), CGRect(x: 680, y: 1004 - 13 - 70, width: 350, height: 70))
+    // The hub's composer at the bottom of its card (the squircle at x 677): the cards sit the usual gap above its top.
+    let composer = CGRect(x: 660, y: 890, width: 720, height: 96)
+    let lift = ToastPlacement.lift(in: window, cardsHeight: height, avoiding: [composer])
+    let cards = ToastPlacement.cardsFrame(in: window, cardsHeight: height, lift: lift)
+    XCTAssertFalse(cards.intersects(composer))
+    XCTAssertEqual(cards.maxY, composer.minY - 13, accuracy: 1e-9)
+    // Taller (fanned out, Clear all) and two composers stacked: clear of both.
+    let above = CGRect(x: 700, y: 760, width: 300, height: 100)
+    let tall = ToastPlacement.cardsFrame(in: window, cardsHeight: 200,
+                                         lift: ToastPlacement.lift(in: window, cardsHeight: 200, avoiding: [composer, above]))
+    XCTAssertFalse(tall.intersects(composer) || tall.intersects(above))
+    // No toast: nothing to move.
+    XCTAssertEqual(ToastPlacement.lift(in: window, cardsHeight: 0, avoiding: [composer]), 0)
+  }
+
   func testToastDepthAtRest() {
     // 4 toasts, oldest first: positions 3, 2, 1, 0.
     XCTAssertEqual(ToastStackLayout.position(index: 0, count: 4), 3)

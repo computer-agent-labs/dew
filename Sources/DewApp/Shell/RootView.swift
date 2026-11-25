@@ -94,7 +94,7 @@ struct RootView: View {
         // download's progress) doesn't lay out the whole shell (`ToastLayer`); it fades with the window's key state on the
         // same curve. `DEW_TOASTS_IN_ROOT=1`: here, as before.
         if AppState.toastsInRoot {
-          ToastStackView()
+          ToastStackView(keepsClearOfComposers: true)
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
             .opacity(app.isKeyWindow ? 1 : 0)
             .allowsHitTesting(true)

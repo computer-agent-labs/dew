@@ -111,6 +111,9 @@ final class AppState {
   /// This window's shortcuts cheat sheet, kept built after its first showing (`KeptCheatSheet`).
   @ObservationIgnored var keptCheatSheet: KeptCheatSheet?
   let toasts: ToastCenter
+  /// The chat composers shown in this window, by view, in its coordinates (top-left origin): its toasts keep clear of
+  /// them (`ToastPlacement`, `toastKeepsClear()`). Read only by the toast stack.
+  var toastAvoids: [UUID: CGRect] = [:]
   let modals: ModalPresenter
   let sidebar: SidebarUIState
   /// "Customize Buttons…": the bars' buttons edited in place ("Your buttons").

@@ -8,10 +8,23 @@ import SwiftUI
 /// `.allowsHitTesting(false)` here: on a container it also switches off the cards' ✕, action pills, hover fan-out and
 /// "Clear all", and a descendant's `.allowsHitTesting(true)` can't turn it back on.
 struct ToastStackView: View {
+  /// The main window's stack (over its whole frame): it keeps clear of a chat's composer (`ToastPlacement`). A
+  /// mini-window's stays at its card's bottom.
+  var keepsClearOfComposers = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  @State private var size: CGSize = .zero
+  @State private var stackHeight: CGFloat = 0
 
   private var toasts: [Toast] { app.toasts.visibleToasts }
+
+  /// How far up it sits so its cards cover no composer (0 elsewhere).
+  private var lift: CGFloat {
+    guard keepsClearOfComposers, !app.toastAvoids.isEmpty else { return 0 }
+    let cards = stackHeight - ToastStack<Toast, EmptyView>.clipMargin - ToastStack<Toast, EmptyView>.bottomMargin
+    return ToastPlacement.lift(in: size, cardsHeight: cards, avoiding: Array(app.toastAvoids.values),
+                               width: ToastStack<Toast, EmptyView>.width, margin: ToastStack<Toast, EmptyView>.bottomMargin)
+  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -22,9 +35,12 @@ struct ToastStackView: View {
                    glass: palette.glassFrame, onHover: { app.toasts.isHovered = $0 }, onClearAll: { app.toasts.clearAll() }) { toast in
           ToastCardView(toast: toast)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stackHeight = $0 }
+        .padding(.bottom, lift)
         .transition(.move(edge: .bottom))
       }
     }
+    .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
 #if DEW_E2E
     .modifier(ToastSlideProbe(progress: toasts.isEmpty ? 0 : 1))
 #endif
@@ -224,5 +240,23 @@ private struct ToastProgressBar: View {
       }
     }
     .frame(height: 3)
+  }
+}
+
+extension View {
+  /// Marks a chat's composer: the window's toasts sit above it, not over it (`ToastPlacement`).
+  func toastKeepsClear() -> some View { modifier(ToastKeepsClear()) }
+}
+
+private struct ToastKeepsClear: ViewModifier {
+  @Environment(AppState.self) private var app
+  @State private var id = UUID()
+
+  func body(content: Content) -> some View {
+    content
+      .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+        if app.toastAvoids[id] != frame { app.toastAvoids[id] = frame }
+      }
+      .onDisappear { app.toastAvoids[id] = nil }
   }
 }
