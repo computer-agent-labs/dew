@@ -888,6 +888,14 @@ struct TitleBarPill: View {
     .e2eFrame(miniWindow ? "miniWindow.titleBar.\(tab.id.uuidString)" : side ? "topbar.side.titleBar" : "topbar.titleBar")
   }
 
+  /// A coding agent's run thread with the composer's header: its header already says its title, so
+  /// the bar doesn't say it again.
+  private var titleInThreadHeader: Bool {
+    guard tab.dewPage == .agentThread,
+          let thread = app.library.agentThread(tab: tab.id), thread.kind == .outside else { return false }
+    return AppExtras.topBar?.threadHasRun(thread.id) == true
+  }
+
   /// With the sidebar hidden by choice, the workspace leads the title (`pill`).
   private var showsCrumb: Bool {
     showsWorkspace && (miniWindow || (app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true)) && tab.workspace != nil
@@ -936,22 +944,24 @@ struct TitleBarPill: View {
             .frame(height: 30)
           }
           HStack(spacing: 4) {
-            TabFaviconView(tab: tab, lit: true)
-              .saturation(strikethrough ? 0.2 : 1)
-              .animationWrapper(.easeInOut(duration: 0.2).delay(strikethrough ? 0.2 : 0), value: strikethrough)
-            if !app.preferences.showURLInTitleBar, let title = tab.userFacingTitle {
-              // A thread's chat: "Dew Agent · " as quiet as the workspace's breadcrumb, its words read
-              // first.
-              let agentName = tab.dewPage == .agentThread ? app.library.agentThread(tab: tab.id)?.agentName : nil
-              threadTitleText(title, agentName: agentName,
-                              prefixColor: .primary.opacity(ink?.textOpacity(0.5) ?? 0.5))
-                .lineLimit(1)
-                .font(.system(.body).weight(.medium))
-                .foregroundColor(.primary.opacity(ink?.textOpacity(hoveringTitle != nil ? 1 : 0.8) ?? (hoveringTitle != nil ? 1 : 0.8)))
-                .contentAnimatedStrikethrough(strikethrough, color: Color.primary.opacity(0.7))
-            } else {
-              URLTitle(url: tab.url, hovering: hoveringTitle == .center)
-                .contentAnimatedStrikethrough(strikethrough, color: Color.primary.opacity(0.7))
+            if !titleInThreadHeader {
+              TabFaviconView(tab: tab, lit: true)
+                .saturation(strikethrough ? 0.2 : 1)
+                .animationWrapper(.easeInOut(duration: 0.2).delay(strikethrough ? 0.2 : 0), value: strikethrough)
+              if !app.preferences.showURLInTitleBar, let title = tab.userFacingTitle {
+                // A thread's chat: "Dew Agent · " as quiet as the workspace's breadcrumb, its words read
+                // first.
+                let agentName = tab.dewPage == .agentThread ? app.library.agentThread(tab: tab.id)?.agentName : nil
+                threadTitleText(title, agentName: agentName,
+                                prefixColor: .primary.opacity(ink?.textOpacity(0.5) ?? 0.5))
+                  .lineLimit(1)
+                  .font(.system(.body).weight(.medium))
+                  .foregroundColor(.primary.opacity(ink?.textOpacity(hoveringTitle != nil ? 1 : 0.8) ?? (hoveringTitle != nil ? 1 : 0.8)))
+                  .contentAnimatedStrikethrough(strikethrough, color: Color.primary.opacity(0.7))
+              } else {
+                URLTitle(url: tab.url, hovering: hoveringTitle == .center)
+                  .contentAnimatedStrikethrough(strikethrough, color: Color.primary.opacity(0.7))
+              }
             }
           }
           // Held: the title presses in; the click area over it (`titleClickArea`) stays put.
