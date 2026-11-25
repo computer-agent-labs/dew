@@ -889,6 +889,9 @@ final class TwinSidebar: NSView {
     scroll.contentInsets = NSEdgeInsets(top: 0, left: TabListContainerView.bleed, bottom: 0, right: TabListContainerView.bleed)
     scroll.verticalScrollElasticity = .allowed
     let table = TabListNSTableView()
+    // A dragged page's edge scroll reads the rows, not the frame a re-tile mid-fade leaves stale (TabListController's
+    // `scrollRoomHeight`; today's table reads its frame, as main's).
+    table.scrollsByRows = true
     // The table, its rows and cells, and the scroll area round it in the accessibility tree, as today's (the same
     // `TabListNSTableView`, not flattened; probed: ScrollArea > Table > Row > Cell > the row's buttons).
     table.wantsLayer = true

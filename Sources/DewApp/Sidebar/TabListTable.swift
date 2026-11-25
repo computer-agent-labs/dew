@@ -56,6 +56,9 @@ final class TabListNSTableView: NSTableView {
   /// in view once). A pointer area on the table (`.inVisibleRect`) would go empty too: the list's is on its container
   /// (`TabListController.trackPointer`).
   var holdsContent = false
+  /// A dragged page's edge scroll reads the rows' height, not the frame (`TabListController.scrollRoomHeight`): the
+  /// AppKit twin sets it. Off here, so today's app scrolls as main's.
+  var scrollsByRows = false
   /// Through a switch's own row changes and height notes only (`TabListController.giveRowsInPlace`, and the Side drop
   /// area's height while held, `placeSideSection`), the rows of the views it keeps are in view, so those updates leave
   /// the views in view; before and after them nothing is, as above.
@@ -1419,6 +1422,14 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     table.numberOfRows > 0 ? table.rect(ofRow: table.numberOfRows - 1).maxY : 0
   }
 
+  /// How far a dragged page can scroll a part (`dragScrollParts`, `scrollPart`): its table's frame, as main has it; the
+  /// AppKit twin's table, whose re-tile during its rows' fade keeps the fading rows' room (Main 38 pt taller than its
+  /// rows, so the bottom zone took a page held still on the Side section's New Page button), reads its rows instead
+  /// (`TabListNSTableView.scrollsByRows`, set only by the twin).
+  private static func scrollRoomHeight(of table: NSTableView) -> CGFloat {
+    (table as? TabListNSTableView)?.scrollsByRows == true ? contentHeight(of: table) : table.frame.height
+  }
+
   /// The Main list has more rows than its part of the sidebar shows: it scrolls. (Tips: "too many pages" is this,
   /// whatever their number.)
   var mainListOverflows: Bool {
@@ -1527,11 +1538,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       guard !part.scroll.isHidden, part.scroll.frame.height > 0 else { return nil }
       let top = content.bounds.height - container.convert(NSPoint(x: 0, y: part.scroll.frame.minY), to: nil).y
       let offset = part.scroll.contentView.bounds.minY
-      // The rows' height, not the table's frame: a table re-tiled during its rows' fade keeps the fading rows' room until
-      // its next tile (seen in the AppKit twin: Main 38 pt taller than its rows, so it could scroll and the bottom zone
-      // took a page held still on the Side section's New Page button). Where the frame is right (its rows, or the part's
-      // height when shorter) both read the same.
-      let end = Self.contentHeight(of: table) - part.scroll.frame.height
+      let end = Self.scrollRoomHeight(of: table) - part.scroll.frame.height
       // The part's top edge is its section's label: its title ("Main", "Side") stuck there or as its first row, else the
       // unit stuck there (the line and the New Page button). Rows that take a page (the Locked
       // section's, the unit under a stuck title) aren't: the zone stays on the title, as it was before the titles stuck.
@@ -1608,9 +1615,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private func scrollPart(_ scroll: NSScrollView, of table: NSTableView, by dy: CGFloat) -> CGFloat? {
     let clip = scroll.contentView
     let from = clip.bounds.minY
-    // The rows' height, not the frame (as `dragScrollParts`): a frame left stale by a tile mid-fade would let a drag
-    // scroll into the fading rows' room. Equal wherever the frame is right.
-    let to = min(max(0, Self.contentHeight(of: table) - scroll.frame.height), max(0, from + dy))
+    let to = min(max(0, Self.scrollRoomHeight(of: table) - scroll.frame.height), max(0, from + dy))
     guard abs(to - from) > 0.01 else { return nil }
     clip.scroll(to: NSPoint(x: clip.bounds.minX, y: to))
     scroll.reflectScrolledClipView(clip)
