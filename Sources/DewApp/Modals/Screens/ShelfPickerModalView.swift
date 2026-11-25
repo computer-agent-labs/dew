@@ -29,7 +29,7 @@ struct ShelfPickerModalView: View {
     if pages.contains(where: { library.isShelved($0.url) }) {
       options.append(ModalOption(title: "Remove from Shelves", icon: .symbol("trash"), applyCircleMask: false) { [pages] in
         let ids = pages.flatMap { library.shelvedPages(for: $0.url).map(\.id) }
-        env.context.removeFromShelves(ids, toastTitle: "Removed from Shelves", subtitle: Self.subtitle(pages))
+        env.context.removeFromShelves(ids, toastTitle: "Removed from Shelves", menuName: "Remove from Shelves", subtitle: Self.subtitle(pages))
       })
     }
     return options

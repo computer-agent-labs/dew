@@ -25,9 +25,11 @@ extension UISuites {
         list.rows.firstIndex { $0.debugID == "create.main" }.map { table.rect(ofRow: $0) }
       }
 
-      // At the top of the list: the hairline, then the button in its own place, then the pages. Nothing pinned.
-      ctx.expectEqual(Array(list.rows.prefix(2).map(\.debugID)), ["actions", "create.main"], "the hairline, then the New Page button")
-      ctx.expectEqual(list.rows.dropFirst(2).first?.tab?.id.uuidString, o[0], "the first page right under it")
+      // At the top of the list: "Drop here to lock" while nothing is locked (2026-11-18), the hairline, then the
+      // button in its own place, then the pages. Nothing pinned.
+      ctx.expectEqual(Array(list.rows.prefix(3).map(\.debugID)), ["lockDrop", "actions", "create.main"],
+                      "the lock drop area, the hairline, then the New Page button")
+      ctx.expectEqual(list.rows.dropFirst(3).first?.tab?.id.uuidString, o[0], "the first page right under it")
       try await ctx.waitUntil("the button in its own place, in view", timeout: 3) {
         container.pin == nil && container.main.label == nil && createRow().map { table.visibleRect.contains($0) } == true
       }
@@ -39,7 +41,9 @@ extension UISuites {
         container.main.label?.section == .main && container.main.label?.top == 0
       }
       let label = try ctx.unwrap(container.main.label, "the stuck button")
-      ctx.expectEqual(label.height, WorkspaceActionsRow.rowHeight(atTop: true) + Metrics.tabRowPitch, "the hairline's row and a page row")
+      // The hairline's row isn't the list's first (the lock drop area is above it): its room above too, as under a
+      // Locked section.
+      ctx.expectEqual(label.height, WorkspaceActionsRow.rowHeight(atTop: false) + Metrics.tabRowPitch, "the hairline's row and a page row")
       ctx.expect(container.pin == nil, "not on the bottom edge too")
       let stuck = container.convert(NSRect(x: 0, y: label.top, width: container.bounds.width, height: label.height), to: nil)
       // On the button: the unit's lower row.
@@ -71,8 +75,9 @@ extension UISuites {
       ctx.expectEqual(ctx.order(d, t.ws).first, added, "first in the list")
       ctx.expectEqual(d.e2eActiveTabID(), added, "and selected")
       try await ctx.waitUntil("the new page's row is in sight", timeout: 3) { d.e2eSidebarRowFrame(tabID: added) != nil }
-      ctx.expectEqual(Array(list.rows.prefix(2).map(\.debugID)), ["actions", "create.main"], "the button stays with a fresh New Page there")
-      ctx.expectEqual(list.rows.dropFirst(2).first?.tab?.id.uuidString, added, "the new page right under the button")
+      ctx.expectEqual(Array(list.rows.prefix(3).map(\.debugID)), ["lockDrop", "actions", "create.main"],
+                      "the button stays with a fresh New Page there")
+      ctx.expectEqual(list.rows.dropFirst(3).first?.tab?.id.uuidString, added, "the new page right under the button")
       // Esc in the new page's command bar discards the page: the list as it was, the button still there.
       if let c = E2EDrivers.commands, c.e2eIsCommandBarOpen {
         await E2EInput.press(.escape, in: w)

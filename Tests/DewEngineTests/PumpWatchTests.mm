@@ -7,6 +7,7 @@
 #include <mutex>
 #include <thread>
 
+#include "DewMainFreeze.h"
 #include "DewPumpWatch.h"
 
 using namespace dew::pumpwatch;
@@ -313,6 +314,8 @@ extern "C" __attribute__((noinline, visibility("default"))) void DewPumpWatchTes
   }
   XCTAssertEqual(SampleThread(pthread_mach_thread_np(pthread_self()), top.load(), pcs, 48), 0, "never its own thread");
   XCTAssertEqual(SampleThread(MACH_PORT_NULL, 0, pcs, 48), 0);
+  const Image* own = images.Find((uintptr_t)&DewPumpWatchTestBlockedHere);
+  XCTAssertTrue(own && own->has_uuid, "each image's UUID, to match a build's dSYM");
 }
 
 - (void)testFramesAreNamedFromTheImageTable {
@@ -320,6 +323,11 @@ extern "C" __attribute__((noinline, visibility("default"))) void DewPumpWatchTes
   images.Add(0x1000, 0x2000, "/Users/someone/Applications/Dew.app/Contents/MacOS/Dew");
   XCTAssertEqual(FrameText(0x1234, images), "Dew +0x234", "the image's name only");
   XCTAssertEqual(FrameText(0x2000, images), "0x2000", "outside every image: the address");
+  const uint8_t uuid[16] = {0x1a, 0x2b, 0x3c, 0x4d, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0xa, 0xff};
+  images.Add(0x3000, 0x4000, "/x/DewCore", uuid);
+  XCTAssertTrue(images.Find(0x3001)->has_uuid);
+  XCTAssertFalse(images.Find(0x1001)->has_uuid);
+  XCTAssertEqual(UUIDText(images.Find(0x3001)->uuid), "1A2B3C4D-0001-0203-0405-060708090AFF");
 }
 
 - (NSString*)joined:(const std::vector<std::string>&)frames {
@@ -365,11 +373,56 @@ extern "C" __attribute__((noinline, visibility("default"))) void DewPumpWatchTes
   const double observed = run(kRuns);
   CFRunLoopRemoveObserver(CFRunLoopGetCurrent(), observer, kCFRunLoopCommonModes);
   CFRelease(observer);
+  // The same with the freeze recorder's share (DewMainFreeze.h): the heartbeat's observer also sees each pass's start and
+  // notes every checkpoint, and an observer of its own, last of all, notes going to sleep.
+  dew::mainfreeze::Beats beats;
+  dew::mainfreeze::Clock clock;
+  clock.ns_per_tick = NsPerTick();
+  beats.Configure(clock);
+  __block uint64_t freeze_entries = 0;
+  dew::mainfreeze::Beats* b = &beats;
+  CFRunLoopObserverRef heartbeat = CFRunLoopObserverCreateWithHandler(
+      kCFAllocatorDefault, kCFRunLoopEntry | kCFRunLoopExit | kCFRunLoopAfterWaiting | kCFRunLoopBeforeTimers, true,
+      LONG_MIN, ^(CFRunLoopObserverRef, CFRunLoopActivity activity) {
+        const int cp = activity == kCFRunLoopEntry       ? dew::mainfreeze::kEntry
+                       : activity == kCFRunLoopExit      ? dew::mainfreeze::kExit
+                       : activity == kCFRunLoopBeforeTimers ? dew::mainfreeze::kBeforeTimers
+                                                         : dew::mainfreeze::kAfterWaiting;
+        b->Note(cp, mach_absolute_time());
+        if (activity == kCFRunLoopBeforeTimers) {
+          return;
+        }
+        if (activity == kCFRunLoopEntry) {
+          CFStringRef mode = CFRunLoopCopyCurrentMode(CFRunLoopGetCurrent());
+          if (mode && CFEqual(mode, kCFRunLoopDefaultMode)) {
+            ++freeze_entries;
+          }
+          if (mode) {
+            CFRelease(mode);
+          }
+        }
+      });
+  CFRunLoopObserverRef sleeping = CFRunLoopObserverCreateWithHandler(
+      kCFAllocatorDefault, kCFRunLoopBeforeWaiting, true, LONG_MAX,
+      ^(CFRunLoopObserverRef, CFRunLoopActivity) { b->Note(dew::mainfreeze::kBeforeWaiting, mach_absolute_time()); });
+  CFRunLoopAddObserver(CFRunLoopGetCurrent(), heartbeat, kCFRunLoopCommonModes);
+  CFRunLoopAddObserver(CFRunLoopGetCurrent(), sleeping, kCFRunLoopCommonModes);
+  run(10000);
+  freeze_entries = 0;
+  const double with_freezes = run(kRuns);
   CFRunLoopRemoveSource(CFRunLoopGetCurrent(), source, kCFRunLoopDefaultMode);
   CFRelease(source);
-  NSLog(@"run-loop pass: %.0f ns bare, %.0f ns with the heartbeat's observer (%+.0f ns)", bare, observed,
-        observed - bare);
+  CFRunLoopRemoveObserver(CFRunLoopGetCurrent(), heartbeat, kCFRunLoopCommonModes);
+  CFRunLoopRemoveObserver(CFRunLoopGetCurrent(), sleeping, kCFRunLoopCommonModes);
+  CFRelease(heartbeat);
+  CFRelease(sleeping);
+  NSLog(@"run-loop pass: %.0f ns bare, %.0f ns with the heartbeat's observer (%+.0f ns), %.0f ns with the freeze "
+        @"recorder's checkpoints too (%+.0f ns over the heartbeat alone); %llu checkpoints",
+        bare, observed, observed - bare, with_freezes, with_freezes - observed, (unsigned long long)beats.checkpoints());
   XCTAssertEqual(entries, (uint64_t)kRuns);
+  XCTAssertEqual(freeze_entries, (uint64_t)kRuns);
+  XCTAssertGreaterThanOrEqual(beats.checkpoints(), (uint64_t)kRuns * 3, "entry, a pass, exit: each noted");
+  XCTAssertLessThan(with_freezes - observed, 2000.0, "a loose bound: the number above is the measurement");
 }
 
 // What the heartbeat adds to each pump turn: Begin and End of the record (a few atomic stores).
@@ -392,7 +445,24 @@ extern "C" __attribute__((noinline, visibility("default"))) void DewPumpWatchTes
     ring.Add(kEventLoopEntry, (uint64_t)i, 2, 2, 0, 0, nullptr, 0);
   }
   const double ring_ns = (mach_absolute_time() - t1) * NsPerTick() / kTurns;
-  NSLog(@"freeze heartbeat: %.1f ns per pump turn, %.1f ns per ring event", ns, ring_ns);
+  dew::mainfreeze::Beats beats;
+  beats.Configure(dew::mainfreeze::Clock{NsPerTick()});
+  const uint64_t t2 = mach_absolute_time();
+  for (int i = 0; i < kTurns; ++i) {
+    beats.Note(i % 2 ? dew::mainfreeze::kBeforeTimers : dew::mainfreeze::kExit, mach_absolute_time());
+  }
+  const double note_ns = (mach_absolute_time() - t2) * NsPerTick() / kTurns;
+  const uint64_t t3 = mach_absolute_time();
+  for (int i = 0; i < kTurns; ++i) {
+    const uint64_t now = mach_absolute_time();
+    beats.NoteInput(dew::mainfreeze::kKey, now - 1000, now);
+  }
+  const double input_ns = (mach_absolute_time() - t3) * NsPerTick() / kTurns;
+  NSLog(@"freeze heartbeat: %.1f ns per pump turn, %.1f ns per ring event; freeze recorder: %.1f ns per checkpoint "
+        @"(with its clock read), %.1f ns per input event",
+        ns, ring_ns, note_ns, input_ns);
+  XCTAssertLessThan(note_ns, 2000.0);
+  XCTAssertLessThan(input_ns, 2000.0);
   XCTAssertLessThan(ns, 2000.0, "a loose bound: the number above is the measurement");
   XCTAssertLessThan(ring_ns, 4000.0);
 }

@@ -161,11 +161,11 @@ enum SetupImport {
     (summary?.extensions ?? []).filter { !$0.isFromFolder }
   }
 
-  /// Once the import is over its extensions install behind the setup: "Adding 2 of 6…", then how many came in.
+  /// Once the import is over its extensions install behind the setup: "Adding 2 of 6", then how many came in.
   static func extensionsCount(_ flow: ImportFlow) -> String? {
     guard let installer = flow.installer else { return nil }
     if installer.isFinished || installer.handledCount == installer.total { return format(installer.addedCount) }
-    return "Adding \(format(installer.handledCount + 1)) of \(format(installer.total))…"
+    return "Adding \(format(installer.handledCount + 1)) of \(format(installer.total))"
   }
 
   /// What the setup ticks when a browser is picked: everything it has, its extensions too (they install by themselves).

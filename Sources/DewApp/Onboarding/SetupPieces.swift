@@ -93,6 +93,7 @@ struct SetupPrimaryButton: View {
   var icon: String?
   /// 0…1 while it runs.
   var progress: Double?
+  var disabled = false
   var id = "setup.primary"
   let action: () -> Void
 
@@ -115,7 +116,9 @@ struct SetupPrimaryButton: View {
     }
     .buttonStyle(SignInCardButtonStyle(.action))
     .keyboardShortcut(.defaultAction)
-    .allowsHitTesting(progress == nil)
+    .disabled(disabled)
+    .opacity(disabled ? 0.55 : 1)
+    .allowsHitTesting(progress == nil && !disabled)
     .e2eFrame(id)
   }
 }
@@ -335,7 +338,7 @@ struct SetupCalloutAction: Identifiable {
 struct SetupPromptCallout: View {
   let icon: String
   let title: String
-  let detail: String
+  var detail: String? = nil
   /// Green once it's done (the import's result), instead of the heads-up's mandarin.
   var done = false
   var actions: [SetupCalloutAction] = []
@@ -355,9 +358,11 @@ struct SetupPromptCallout: View {
       VStack(alignment: .leading, spacing: 0) {
         Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary)
           .frame(minHeight: 18)
-        Text(LocalizedStringKey(detail)).font(.system(size: 11.5)).foregroundStyle(.secondary).lineSpacing(2)
-          .fixedSize(horizontal: false, vertical: true)
-          .padding(.top, 2)
+        if let detail, !detail.isEmpty {
+          Text(LocalizedStringKey(detail)).font(.system(size: 11.5)).foregroundStyle(.secondary).lineSpacing(2)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 2)
+        }
         if !actions.isEmpty {
           let links = actions.allSatisfy { $0.kind == .link }
           HStack(spacing: links ? 14 : 8) {

@@ -1,12 +1,16 @@
 import Foundation
 
-/// Preferences › Websites › Data: the sites with stored data in a
-/// profile, one row per site (registrable domain), sorted. Chromium has no API listing every site with stored data, so
-/// the rows come from the profile's cookies (kind "Cookies"); clearing a site removes its cookies and its site storage.
+/// Preferences › Websites › Data: one row per site, including cookie-only fallback records.
 public enum WebsiteDataCatalog {
   public static func records(from cookies: [CookieRecord]) -> [WebsiteDataRecord] {
     let sites = Set(cookies.compactMap { site(ofCookieDomain: $0.domain) })
     return sites.sorted().map { WebsiteDataRecord(domain: $0, kinds: ["Cookies"]) }
+  }
+
+  public static func merged(_ records: [WebsiteDataRecord]) -> [WebsiteDataRecord] {
+    var bySite: [String: Set<String>] = [:]
+    for record in records { bySite[record.domain, default: []].formUnion(record.kinds) }
+    return bySite.keys.sorted().map { WebsiteDataRecord(domain: $0, kinds: bySite[$0, default: []].sorted()) }
   }
 
   /// The site a cookie belongs to ("github.com" for ".github.com" or "api.github.com").

@@ -37,7 +37,10 @@ extension BrowserActions {
   public func applyDroppedLock(_ locked: Bool, to tab: BrowserTab) {
     let wasLocked = tab.locked
     applyLock(locked, to: tab)
-    if !wasLocked, tab.locked { onTabLocked?(tab) }
+    if !wasLocked, tab.locked {
+      hints.signal(.pageLocked)
+      onTabLocked?(tab)
+    }
   }
 
   /// The folder takes `locked`, and so does every page in it that isn't a subpage (wherever it is now: the split screen
@@ -140,7 +143,7 @@ extension BrowserActions {
       FolderLayout.normalize(workspace)
     }
     guard !snapshots.isEmpty else { return false }
-    fx.registerUndo(title: locked ? "Locked" : "Unlocked", stack: false,
+    fx.registerUndo(title: locked ? "Locked" : "Unlocked", menuName: locked ? "Lock" : "Unlock", stack: false,
                     undo: { for snapshot in snapshots { snapshot.restore(keepingAdditions: true) } }, cleanup: nil)
     return true
   }
@@ -239,7 +242,7 @@ extension BrowserActions {
     let count = workspace.tabs.filter { $0.folderID == folder.id && FolderLayout.isMain($0) && $0.parent == nil }.count
     if !workspace.isPrivate { Analytics.capture(.pageLockChanged(locked: locked, pages: count, folder: true)) }
     moveAcrossHairline(folder, locked: locked, in: workspace)
-    fx.registerUndo(title: locked ? "Folder locked" : "Folder unlocked", stack: false,
+    fx.registerUndo(title: locked ? "Folder locked" : "Folder unlocked", menuName: locked ? "Lock Folder" : "Unlock Folder", stack: false,
                     undo: { snapshot.restore(keepingAdditions: true) }, cleanup: nil)
     fx.present(toast: .init(title: "\(locked ? "Locked" : "Unlocked") “\(folder.displayName)”",
                             subtitle: count == 0 ? nil : "\(count) \(count == 1 ? "page" : "pages")",

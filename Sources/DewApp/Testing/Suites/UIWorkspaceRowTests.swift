@@ -251,7 +251,7 @@ extension UISuites {
       await ctx.sleep(0.5)
       let row = try ctx.unwrap(app.workspaceRow, "workspace row controller")
       let original = try ctx.unwrap(app.currentWorkspace, "current")
-      let list = app.library.steppableWorkspacesInThisWindow
+      let list = app.library.visibleWorkspacesInThisWindow
       let index = try ctx.unwrap(list.firstIndex(of: original), "current index")
       let next = list[index + 1]
       let native = try ctx.unwrap(row.swipe.view, "native carousel")
@@ -303,6 +303,25 @@ extension UISuites {
       ctx.expect(!row.swipe.isActive, "tracker that never starts is released")
       row.debugSwipe(third, amount: -1, complete: true)
       ctx.expect(app.currentWorkspace === next, "late callback after startup timeout is ignored")
+      // ⌘↑ while a swipe toward the next workspace (Dew's own Quick, past the person's last) is still on its way: the
+      // key wins, the swipe never lands.
+      try ctx.require(list.indices.contains(index + 2), "a workspace past the next", "\(list.count)")
+      let raced = try ctx.unwrap(row.debugBeginSwipe(), "swipe raced by a key")
+      row.debugSwipe(raced, amount: -0.6, ended: true)
+      app.actions.goToPreviousWorkspace()
+      row.debugSwipe(raced, amount: -1, complete: true)
+      try await ctx.waitUntil("the raced swipe lets go", timeout: 3) { !row.swipe.isActive }
+      ctx.expect(app.currentWorkspace === original, "a key that switched mid-swipe wins over the swipe's landing")
+      app.actions.goToWorkspace(next)
+      // ⌘↑ then ⌘↓ back to where the swipe began, before it lands: still the keys'.
+      let returned = try ctx.unwrap(row.debugBeginSwipe(), "swipe raced by a round trip")
+      row.debugSwipe(returned, amount: -0.6, ended: true)
+      await ctx.sleep(0.01)
+      app.actions.goToPreviousWorkspace()
+      app.actions.goToNextWorkspace()
+      row.debugSwipe(returned, amount: -1, complete: true)
+      try await ctx.waitUntil("the round-tripped swipe lets go", timeout: 3) { !row.swipe.isActive }
+      ctx.expect(app.currentWorkspace === next, "a round trip by key mid-swipe still wins over the swipe's landing")
       let stalled = try ctx.unwrap(row.debugBeginSwipe(), "stalled finish")
       row.debugSwipe(stalled, amount: -0.4, ended: true)
       await ctx.sleep(1.2)
@@ -348,7 +367,7 @@ extension UISuites {
 
       // Quick swipes, as a person swipes (2026-11-08): each new gesture starts while the last one is still settling
       // after the fingers lifted (AppKit's spring, before its completion). Each lands, so they keep going.
-      let list = app.library.steppableWorkspacesInThisWindow
+      let list = app.library.visibleWorkspacesInThisWindow
       let start = try ctx.unwrap(app.currentWorkspace.flatMap { list.firstIndex(of: $0) }, "current index")
       @MainActor func flick(_ i: Int, _ direction: CGFloat, settle: [CGFloat]) async throws {
         let token = try ctx.unwrap(row.debugBeginSwipe(), "swipe \(i)")
@@ -548,7 +567,7 @@ extension UISuites {
       let url = try ctx.fixture("/theme/none.html")
       var trees: [E2ETree] = []
       for k in 0..<4 { trees.append(try await ctx.workspace(d, "Chain \(k)", tree: [("chain page \(k)", [])], urls: [url])) }
-      let list = app.library.steppableWorkspacesInThisWindow
+      let list = app.library.visibleWorkspacesInThisWindow
       let spaces = try trees.map { tree in try ctx.unwrap(list.first { $0.id.uuidString == tree.ws }, "workspace \(tree.ws)") }
       let indices = spaces.compactMap { list.firstIndex(of: $0) }
       guard indices == Array(indices[0]..<(indices[0] + 4)) else { try ctx.skip("fixture workspaces aren't side by side") }
@@ -634,7 +653,7 @@ extension UISuites {
       try workspaceRowOn(ctx, app)
       _ = try await ctx.workspace(d, "Row swipe A", tree: [("a1", [])])
       _ = try await ctx.workspace(d, "Row swipe B", tree: [("b1", [])])
-      let list = app.library.steppableWorkspacesInThisWindow
+      let list = app.library.visibleWorkspacesInThisWindow
       try ctx.require(list.count >= 3, "three workspaces or more", "\(list.count)")
       let sidebar = try ctx.unwrap(E2EViewFrames.frame("sidebar", in: w), "the sidebar")
       // Over the page list, below the title and its row.

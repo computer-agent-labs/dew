@@ -521,22 +521,23 @@ final class CommandRegistryTests: XCTestCase {
   }
 
   /// The standard items' keys follow remaps too (sweep, 2026-11-18): Edit › Find… takes Find in page's keys, and Find
-  /// Next / Previous and Hide Dew / Hide Others give way to a key the person gave a command. They kept ⌘F / ⌘G / ⌘H, which
+  /// Next / Previous, Hide Dew / Hide Others and Undo give way to a key the person gave a command. They kept ⌘F / ⌘G / ⌘H, which
   /// won over the person's command while a page's field was typed in (the menu is asked first there).
   func testStandardMenuKeysFollowRemaps() {
     func item(_ id: String) -> MenuBarModel.Item? { env.menuBarModel().menus.flatMap(\.items).first { $0.id == id } }
     XCTAssertEqual(item("find")?.shortcut, Shortcut("f", .command))
     XCTAssertEqual(item("hide")?.shortcut, Shortcut("h", .command))
     XCTAssertEqual(item("hideOthers")?.shortcut, Shortcut("h", [.command, .option]))
-    XCTAssertEqual(env.menuBarModel().systemKeys, ["findNext": Shortcut("g", .command), "findPrevious": Shortcut("g", [.command, .shift])])
+    XCTAssertEqual(env.menuBarModel().systemKeys, ["undo": Shortcut("z", .command), "findNext": Shortcut("g", .command),
+                                                   "findPrevious": Shortcut("g", [.command, .shift])], "Undo's ⌘Z is Dew's undo's too")
     let before = env.menuBarModel()
 
     env.shortcuts.setShortcuts([Shortcut("f", [.command, .shift])], for: .findText)
-    env.shortcuts.setShortcuts([Shortcut("g", .command), Shortcut("h", .command)], for: .printPage)
+    env.shortcuts.setShortcuts([Shortcut("g", .command), Shortcut("h", .command), Shortcut("z", .command)], for: .printPage)
     XCTAssertEqual(item("find")?.shortcut, Shortcut("f", [.command, .shift]), "Find… on Find in page's own keys")
     XCTAssertNil(item("hide")?.shortcut, "⌘H is Print's now")
     XCTAssertEqual(item("hideOthers")?.shortcut, Shortcut("h", [.command, .option]))
-    XCTAssertEqual(env.menuBarModel().systemKeys, ["findPrevious": Shortcut("g", [.command, .shift])], "⌘G is Print's now")
+    XCTAssertEqual(env.menuBarModel().systemKeys, ["findPrevious": Shortcut("g", [.command, .shift])], "⌘G and ⌘Z are Print's now")
     XCTAssertFalse(before.canPatch(to: env.menuBarModel()), "the menu is built again with the new keys")
 
     env.shortcuts.resetAll()

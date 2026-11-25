@@ -2806,26 +2806,31 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
 
 - (void)setIgnoresMouseMoves:(BOOL)ignore {
   const BOOL changed = _ignoresMouseMoves != ignore;
+  // Covered with the pointer on the page: the page hears the pointer leave, as it would if it had gone off the page,
+  // so what it lit under the pointer goes out (a link, a row; Tips' card over it: the element at the card's edge
+  // stayed hovered under the card). Told before the shield is up, which drops what the page is told of the pointer.
+  NSView* rwhv = changed ? [self renderWidgetView] : nil;
+  NSWindow* w = rwhv.window;
+  const NSPoint inWindow = w ? [w convertPointFromScreen:NSEvent.mouseLocation] : NSZeroPoint;
+  const BOOL pointerOnPage = w && NSPointInRect([rwhv convertPoint:inWindow fromView:nil], rwhv.visibleRect);
+  if (changed && ignore && pointerOnPage) {
+    NSEvent* leave = [NSEvent enterExitEventWithType:NSEventTypeMouseExited location:inWindow modifierFlags:NSEvent.modifierFlags
+                                           timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil
+                                         eventNumber:0 trackingNumber:0 userData:NULL];
+    [rwhv mouseExited:leave];
+  }
   _ignoresMouseMoves = ignore;
   [self instrumentRenderWidgetView];
-  if (!changed) {
+  if (!changed || !w) {
     return;
   }
   // The page's cursor rect goes while it's covered and comes back after (the `resetCursorRects` hook); its own pointer
   // follows on the next move over it.
-  NSView* rwhv = [self renderWidgetView];
-  NSWindow* w = rwhv.window;
-  if (!w) {
-    return;
-  }
   [w invalidateCursorRectsForView:rwhv];
   // Covered under a still pointer: the page's pointer (one it hid too) gives way to the arrow at once, not on the next
   // move; what covers it sets its own from there.
-  if (ignore && w.isKeyWindow) {
-    const NSPoint p = [rwhv convertPoint:[w convertPointFromScreen:NSEvent.mouseLocation] fromView:nil];
-    if (NSPointInRect(p, rwhv.visibleRect)) {
-      [NSCursor.arrowCursor set];
-    }
+  if (ignore && w.isKeyWindow && pointerOnPage) {
+    [NSCursor.arrowCursor set];
   }
 }
 
@@ -5629,6 +5634,11 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
   DewOpenDecision decision = delegate ? [delegate browser:self willOpenURL:url disposition:disposition features:features userGesture:gesture]
                                      : DewOpenDecisionBlock;
   if (decision != DewOpenDecisionAllow || !url) {
+    return YES;
+  }
+  // Opened by its address, so it has no `window.opener`: the app may open it as a page of its own (in the engine its
+  // address routes to) rather than as this page's child.
+  if ([delegate browser:self opensURLInNewPage:url disposition:disposition]) {
     return YES;
   }
   DewEngineCore* engine = _engine;

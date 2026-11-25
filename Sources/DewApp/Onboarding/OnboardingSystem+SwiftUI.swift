@@ -54,7 +54,7 @@ extension OnboardingSystem {
     case .appIcon:
       // The Dock under the window, the icon picked in it.
       spec.overlay = .dock(icon: appIcon.rawValue)
-    case .look, .basics, .ai, .defaultBrowser, .welcome:
+    case .look, .basics, .ai, .agents, .defaultBrowser, .welcome:
       break
     }
     if model.page != .importData, colorScheme == .magic { spec.frameTint = magicTint.opacity(0.15) }

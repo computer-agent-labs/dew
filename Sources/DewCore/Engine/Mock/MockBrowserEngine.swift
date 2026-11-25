@@ -48,9 +48,27 @@ public final class MockBrowserEngine: BrowserEngine {
 
   public func setUserScripts(_ scripts: [UserScript]) { userScripts = scripts }
   public private(set) var clearedProfiles: [ProfileKind] = []
-  public func clearBrowsingData(profile: ProfileKind, since: Date?) async {
+  /// A controlled completion boundary for tests of an account switch during a data clear.
+  public var didClearData: (@MainActor () -> Void)?
+  /// Hosts that only allow secure connections, by profile (`requiresSecureConnections`), and the questions asked.
+  public var secureOnlyHosts: [ProfileKind: Set<String>] = [:]
+  public private(set) var secureConnectionQuestions: [(host: String, profile: ProfileKind)] = []
+
+  public func requiresSecureConnections(host: String, profile: ProfileKind) async -> Bool {
+    secureConnectionQuestions.append((host, profile))
+    return secureOnlyHosts[profile]?.contains(host) == true
+  }
+
+  public func clearWebsiteData(profile: ProfileKind) async -> WebsiteDataClearResult {
     clearedProfiles.append(profile)
-    if since == nil { cookieStores[profile] = nil }
+    cookieStores[profile] = nil
+    didClearData?()
+    return .cleared
+  }
+  public func clearCookies(profile: ProfileKind) async -> Bool {
+    cookieStores[profile] = nil
+    didClearData?()
+    return true
   }
   public func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int { cookies.count }
   /// In-memory cookie stores (`importCookies` / `allCookies`), per profile.
@@ -106,9 +124,12 @@ public final class MockBrowserEngine: BrowserEngine {
   }
   public func deleteProfileData(_ profile: ProfileKind) async {}
   public private(set) var deletedWebsiteData: [(sites: [String], profile: ProfileKind)] = []
-  public func deleteWebsiteData(sites: [String], profile: ProfileKind) async {
+  @discardableResult
+  public func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult {
     deletedWebsiteData.append((sites, profile))
     cookieStores[profile] = cookieStores[profile]?.filter { !WebsiteDataCatalog.cookie(domain: $0.value.domain, isIn: Set(sites)) }
+    didClearData?()
+    return .cleared
   }
   /// Last values passed to the profile-wide settings (nil = never set).
   public private(set) var thirdPartyCookiesAllowed: Bool?
@@ -501,8 +522,9 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   }
   public func setIgnoresMouseMoves(_ ignore: Bool) { ignoresMouseMoves = ignore }
   public func exitFullscreen() {
-    guard state.isFullscreen else { return }
+    guard state.isFullscreen || state.isInOwnFullscreenWindow else { return }
     state.isFullscreen = false
+    state.isInOwnFullscreenWindow = false
     notify(.fullscreen)
   }
   public func focusContent() { view.window?.makeFirstResponder(view) }
@@ -830,6 +852,14 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
 
   public func simulateHTMLFullscreen(_ on: Bool) {
     state.isFullscreen = on
+    notify(.fullscreen)
+  }
+
+  /// Fullscreen in the engine's own window, as WebKit shows it: `fullscreen` false with `window` true is that window
+  /// still taking the page back.
+  public func simulateOwnFullscreenWindow(fullscreen: Bool, window: Bool) {
+    state.isFullscreen = fullscreen
+    state.isInOwnFullscreenWindow = window
     notify(.fullscreen)
   }
 

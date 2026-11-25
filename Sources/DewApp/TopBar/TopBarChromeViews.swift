@@ -227,3 +227,54 @@ final class TopBarHistoryButtonNSView: TopBarTrackingNSView {
     setPressed(false, report: false)
   }
 }
+
+/// A page's address in its top bar, as its handle,
+/// over the title's click area: a click edits the link, as the button under it does; a drag from the title picks the
+/// page up (`DragController.beginAddressDrag`) for the other pane to take; a drag from beside the title moves the window
+/// (`performDrag`, as the bar's empty space, `TopBarChromeNSView`). The window server moves the window from none of the
+/// top bar (`RootHostingView.opaqueRectForWindowMoveWhenInTitlebar`), so what a drag does is this view's to say.
+final class PageAddressHandleNSView: TopBarTrackingNSView {
+  var onClick: (@MainActor () -> Void)?
+  /// The drag went past the slop from the title: picks the page up. Returns whether it did.
+  var onDrag: (@MainActor () -> Bool)?
+  /// Where in it (x, its own space) a press is on the title, and a drag carries the page; beside it a drag moves the window.
+  var pageSpan: ClosedRange<CGFloat>?
+  private var down: NSEvent?
+  private var dragging = false
+
+  /// How far the pointer goes before a press is a drag (pt).
+  static let slop: CGFloat = 4
+
+  override var mouseDownCanMoveWindow: Bool { false }
+
+  // Pointer action: side-page-bar-drag
+  override func mouseDown(with event: NSEvent) {
+    down = event
+    dragging = false
+    setPressed(true)
+  }
+
+  // Pointer action: side-page-bar-drag
+  override func mouseDragged(with event: NSEvent) {
+    guard let down, !dragging else { return }
+    let dx = event.locationInWindow.x - down.locationInWindow.x, dy = event.locationInWindow.y - down.locationInWindow.y
+    guard hypot(dx, dy) >= Self.slop, let window else { return }
+    setPressed(false)
+    if pageSpan?.contains(convert(down.locationInWindow, from: nil).x) == true, onDrag?() == true {
+      dragging = true
+      return
+    }
+    // Beside the title (or a page that can't be carried): the window moves with the pointer, as from the bar's empty space.
+    self.down = nil
+    window.performDrag(with: down)
+  }
+
+  // Pointer action: side-page-bar-drag
+  override func mouseUp(with event: NSEvent) {
+    let click = down != nil && !dragging && contains(event)
+    down = nil
+    dragging = false
+    setPressed(false)
+    if click { onClick?() }
+  }
+}

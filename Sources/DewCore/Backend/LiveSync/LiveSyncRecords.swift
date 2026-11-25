@@ -155,7 +155,8 @@ public enum LiveSyncRecords {
     return out
   }
 
-  /// Every record of the library and the settings (a join, a library swapped in, live sync turned on).
+  /// Every record of the library and the settings (a join, a library swapped in, live sync turned on). Not the
+  /// extensions': they're compared on their own (`LiveSyncService.outgoingExtensions`).
   public static func all(_ sources: LiveSyncSources) -> [LiveRecordKey: LiveFields] {
     let library = sources.library
     var out: [LiveRecordKey: LiveFields] = [:]
@@ -179,7 +180,6 @@ public enum LiveSyncRecords {
     if let a = sources.dewAgent { out[LiveRecordKey(settings, dewAgentID)] = dewAgentRecord(a) }
     out.merge(commandRecords(sources)) { $1 }
     if let t = sources.tips { out[LiveRecordKey(tips, tipsID)] = tipsRecord(t) }
-    out.merge(extensionRecords(sources)) { $1 }
     out.merge(bookmarkRecords(library)) { $1 }
     out.merge(allAgentRecords(sources)) { $1 }
     return out

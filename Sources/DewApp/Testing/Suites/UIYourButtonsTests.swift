@@ -1257,6 +1257,142 @@ extension UISuites {
       ctx.expect(states.count >= 2, "the sweep crossed at least one fold", "\(states.count) state(s)")
     }
 
+    // A pixel census (24 Nov): after a 760 pt window with the person's own buttons went back to 1200 pt and
+    // Dew's buttons in one turn, the top bar's right-hand buttons stayed gone, "…" and all, until light or dark changed.
+    // Both ways back: the layout and the width together (as that test's cleanup), and the width alone with the docked
+    // sidebar coming back on the shell's animation (as a person drags the window).
+    s.test("your buttons: a window made narrow and then wide again shows the top bar's right-hand buttons again at once",
+           timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let saved = app.preferences.buttonLayout
+      let savedScheme = app.preferences.colorScheme
+      let frame = w.frame
+      ctx.onCleanup {
+        app.preferences.buttonLayout = saved
+        app.preferences.colorScheme = savedScheme
+        app.updatePalette()
+        w.setFrame(frame, display: true)
+      }
+      let ids = try await ctx.workspace(d, "Wide again", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      try await ctx.clickSettledRow(d, w, ids["a"])
+      app.preferences.buttonLayout = .standard
+      app.preferences.colorScheme = .light
+      app.updatePalette()
+      let wide = NSRect(x: frame.minX, y: frame.maxY - frame.height, width: 1200, height: frame.height)
+      w.setFrame(wide, display: true)
+      await ctx.sleep(0.8)
+      var withOwn = ButtonLayout.standard
+      let own: [CommandID] = [.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage]
+      for id in own {
+        withOwn.add(id, to: .topBar)
+        withOwn.add(id, to: .titleBar)
+      }
+      let builtIns = ["topbar.focusMode", "topbar.dewAgent", "topbar.splitScreen"]
+      /// The right-hand buttons drawn in the window: each built-in's frame inside it, on the top bar.
+      @MainActor func drawn() -> [String: NSRect] {
+        builtIns.reduce(into: [:]) { out, id in
+          let top = (w.contentView?.bounds.height ?? 0) - Metrics.topBarHeight
+          if let f = E2EViewFrames.visibleFrame(id, in: w), f.width >= 20, f.midY > top { out[id] = f }
+        }
+      }
+      @MainActor func overflow() -> Bool { E2EViewFrames.frame("topbar.overflow.topBar", in: w) != nil }
+      /// The cluster is as wide as what it draws: every button and its "…" inside its frame (its width is worked out, not
+      /// measured, `TopBarRightButtons.width`).
+      @MainActor func expectInsideCluster(_ phase: String) {
+        guard let cluster = E2EViewFrames.frame("topbar.buttons", in: w) else {
+          ctx.expect(false, "\(phase): the cluster's frame")
+          return
+        }
+        for id in builtIns + ["topbar.overflow.topBar"] + own.map({ "topbar.own.\($0.rawValue)" }) {
+          guard let f = E2EViewFrames.frame(id, in: w) else { continue }
+          ctx.expect(f.minX >= cluster.minX - 0.5 && f.maxX <= cluster.maxX + 0.5, "\(phase): \(id) is inside the cluster",
+                     "\(NSStringFromRect(f)) in \(NSStringFromRect(cluster))")
+        }
+      }
+      /// The right end of the top bar, where the buttons are (in window points), and its mean luma in a capture now.
+      @MainActor func clusterLuma(_ name: String) -> Double? {
+        guard let content = w.contentView?.bounds else { return nil }
+        let rect = NSRect(x: content.maxX - 150, y: content.maxY - Metrics.topBarHeight + 8, width: 135, height: Metrics.topBarHeight - 12)
+        return ctx.capture(w, name).map { WindowLayoutScan.luma($0, rect, in: w) }
+      }
+      await E2EInput.hover(to: NSPoint(x: w.frame.width * 0.5, y: w.frame.height * 0.5), in: w)
+      await ctx.sleep(0.4)
+      try ctx.require(drawn().count == builtIns.count, "at 1200 pt the right-hand buttons show", "\(drawn().keys.sorted())")
+      let reference = clusterLuma("wide-before")
+
+      /// After `back`, the buttons are drawn again within a second, and stay.
+      @MainActor func expectBack(_ phase: String) async {
+        var seen: [String: NSRect] = [:]
+        for _ in 0..<10 where seen.count < builtIns.count {
+          await ctx.sleep(0.1)
+          seen = drawn()
+        }
+        ctx.log("\(phase): drawn \(seen.keys.sorted()), \"…\" \(overflow()), frames \(builtIns.map { E2EViewFrames.frames($0, in: w).map(NSStringFromRect) })")
+        ctx.expect(seen.count == builtIns.count, "\(phase): focus mode, Dew Agent and the side page's button are back in the top bar within a second",
+                   "drawn: \(seen.keys.sorted())")
+        await ctx.sleep(0.6)
+        ctx.expect(drawn().count == builtIns.count, "\(phase): and they stay", "drawn: \(drawn().keys.sorted())")
+        ctx.expect(!overflow(), "\(phase): nothing folded into a \"…\" at 1200 pt")
+        expectInsideCluster(phase)
+        // As wide as what it draws, not just around it: its first and last buttons at its edges.
+        if let cluster = E2EViewFrames.frame("topbar.buttons", in: w), let first = drawn()["topbar.focusMode"],
+           let last = drawn()["topbar.splitScreen"] {
+          ctx.expect(abs(first.minX - cluster.minX) <= 0.5 && abs(last.maxX - cluster.maxX) <= 0.5,
+                     "\(phase): the cluster ends at its first and last buttons", "\(NSStringFromRect(first))…\(NSStringFromRect(last)) in \(NSStringFromRect(cluster))")
+        }
+        if let reference, let now = clusterLuma("\(phase)-after") {
+          ctx.expect(abs(now - reference) < 2, "\(phase): the buttons' corner looks as it did before the window narrowed",
+                     String(format: "mean luma %.2f, before %.2f", now, reference))
+        }
+      }
+
+      // 1. The layout and the width at once, both ways (the census's test and its cleanup), with light and dark changing
+      // while narrow (as it did) and light again before it widened.
+      let bad1 = await WindowLayoutScan.during(w) {
+        app.preferences.buttonLayout = withOwn
+        w.setFrame(NSRect(x: wide.minX, y: wide.minY, width: 760, height: wide.height), display: true)
+        await ctx.sleep(0.8)
+        ctx.expect(overflow(), "at 760 pt with four of the person's own, the top bar folds into a \"…\"")
+        expectInsideCluster("760 pt")
+        for scheme in [ColorSchemeSetting.dark, .light] {
+          app.preferences.colorScheme = scheme
+          app.updatePalette()
+          await ctx.sleep(0.6)
+        }
+        app.preferences.buttonLayout = .standard
+        w.setFrame(wide, display: true)
+        await expectBack("layout and width together")
+      }
+      ctx.expect(bad1.isEmpty, "layout and width together: no view laid out at an infinite or absurd place", bad1.joined(separator: "; "))
+
+      // 2. The width alone, the person's own buttons kept, with the sidebar docked: narrower than the small-window width
+      // it floats, and it docks again on the shell's animation as the window widens.
+      let restoreSidebar = LagLayout.dock(app)
+      ctx.onCleanup { restoreSidebar() }
+      app.preferences.buttonLayout = withOwn
+      await ctx.sleep(0.8)
+      let bad2 = await WindowLayoutScan.during(w) {
+        w.setFrame(NSRect(x: wide.minX, y: wide.minY, width: 760, height: wide.height), display: true)
+        await ctx.sleep(0.8)
+        ctx.expect(overflow(), "docked sidebar, 760 pt: the top bar folds into a \"…\"")
+        w.setFrame(wide, display: true)
+        await ctx.sleep(0.8)
+        ctx.expect(app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled, "the sidebar docked again")
+        var seen: [String: NSRect] = [:]
+        for _ in 0..<10 where seen.count < builtIns.count {
+          await ctx.sleep(0.1)
+          seen = drawn()
+        }
+        ctx.log("width alone: drawn \(seen.keys.sorted()), \"…\" \(overflow())")
+        // With the sidebar docked and four of their own, some of theirs may still fold at 1200 pt: Dew's, placed first, show.
+        ctx.expect(seen.count == builtIns.count, "width alone: focus mode, Dew Agent and the side page's button are back in the top bar",
+                   "drawn: \(seen.keys.sorted()), \"…\" \(overflow())")
+        expectInsideCluster("width alone")
+      }
+      ctx.expect(bad2.isEmpty, "width alone: no view laid out at an infinite or absurd place", bad2.joined(separator: "; "))
+    }
+
     // The top bar's popovers take the window's light or dark, not the page band's.
     s.test("your buttons: the site settings popover is in the window's light or dark over a dark or a light page",
            requires: [.shellDriver, .fixtures, .realEngine]) { ctx in

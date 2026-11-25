@@ -94,6 +94,7 @@ struct NowPlayingCard: View {
     .accessibilityAction(named: "Stop and hide") { controller.dismiss() }
     .accessibilityIdentifier("sidebar.nowPlaying")
     .e2eFrame("sidebar.nowPlaying")
+    .hintAnchor(.nowPlayingCard)
   }
 
   /// The grown card's two lines above the controls: who plays it, then the icon, the title and ✕.

@@ -156,6 +156,8 @@ struct AgentDialogDecline: View {
   let button: ContentModalButton
   /// As wide as its place in a row of equal buttons (Dew Agent's cards), its words centred; else as wide as its words.
   var fills = false
+  /// Small enough for a title's line (Edit's card in Dew Agent's chat): a little shorter, a little narrower.
+  var compact = false
   @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
@@ -165,8 +167,8 @@ struct AgentDialogDecline: View {
         // Its key only when Esc answers it: an agent's own prompt (Deny) takes clicks only.
         if button.triggerShortcuts.contains("esc") { AgentEscCap() }
       }
-      .padding(.horizontal, 12)
-      .frame(maxWidth: fills ? .infinity : nil, minHeight: 28, maxHeight: .infinity)
+      .padding(.horizontal, compact ? 9 : 12)
+      .frame(maxWidth: fills ? .infinity : nil, minHeight: compact ? 24 : 28, maxHeight: compact ? nil : .infinity)
       // A step off the card in both themes (dark's card is a step lighter than the darkest grey).
       .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.07)))
       .contentShape(Rectangle())

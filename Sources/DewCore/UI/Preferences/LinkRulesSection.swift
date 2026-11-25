@@ -286,9 +286,7 @@ private struct LinkRuleMatchPicker: View {
   @Binding var match: LinkRule.Match
 
   var body: some View {
-    DewPicker(selection: $match, choices: LinkRule.Match.allCases.map { DewChoice($0.title, $0) })
-    .labelsHidden()
-    .pickerStyle(.menu)
+    DewPopUpPicker(selection: $match, choices: LinkRule.Match.allCases.map { DewChoice($0.title, $0) })
     .frame(width: LinkRuleMetrics.matchWidth)
   }
 }
@@ -300,11 +298,9 @@ private struct LinkRuleWorkspacePicker: View {
   let paused: WorkspaceSummary?
 
   var body: some View {
-    DewPicker(selection: $selection, choices: choices.map { DewChoice(IconText.titleWithIcon($0), Optional($0.id)) }
-                // The note under the rule says it's archived; the menu keeps its width and its name whole.
-                + [paused].compactMap { $0 }.map { DewChoice(IconText.titleWithIcon($0), Optional($0.id)) })
-    .labelsHidden()
-    .pickerStyle(.menu)
+    DewPopUpPicker(selection: $selection, choices: choices.map { DewChoice(IconText.titleWithIcon($0), Optional($0.id)) }
+                     // The note under the rule says it's archived; the menu keeps its width and its name whole.
+                     + [paused].compactMap { $0 }.map { DewChoice(IconText.titleWithIcon($0), Optional($0.id)) })
     .frame(width: LinkRuleMetrics.workspaceWidth)
   }
 }

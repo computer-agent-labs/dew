@@ -234,7 +234,7 @@ extension BrowserActions {
   /// `isDue`: the setup hasn't been put back another way since (the chat's Put it back), so ⌘Z doesn't undo it twice.
   public func registerSetupUndo(_ record: SetupRecord, isDue: @escaping @MainActor () -> Bool = { true },
                                 didUndo: @escaping @MainActor () -> Void = {}) {
-    fx.registerUndo(title: "Setup", stack: false, undo: { [weak self] in
+    fx.registerUndo(title: "Setup", menuName: "Setup", stack: false, undo: { [weak self] in
       guard isDue() else { return }
       self?.undoSetup(record)
       didUndo()

@@ -1,0 +1,153 @@
+import DewCore
+import SwiftUI
+
+/// Renders either Dew's custom symbol assets (e.g. `dew.tidyBroom`, `dew.clutterBox`) or an SF Symbol in accent ink.
+/// Uses an alpha mask for SF Symbols so multi-layer glyphs keep full accent contrast inside non-activating glass panels.
+struct HintIconView: View {
+  let name: String
+  var size: CGFloat = 12.5
+  let color: Color
+
+  var body: some View {
+    if name == "dew.tidyBroom" {
+      DewImage.symbol(.tidyBroom)
+        .resizable()
+        .renderingMode(.template)
+        .aspectRatio(contentMode: .fit)
+        .frame(width: size + 2, height: size + 2)
+        .foregroundStyle(color)
+    } else if name == "dew.clutterBox" {
+      ClutterBoxGlyph(open: false, size: size + 2)
+        .foregroundStyle(color)
+    } else {
+      Image(systemName: name)
+        .font(.system(size: size, weight: .semibold))
+        .hidden()
+        .overlay {
+          color.mask {
+            Image(systemName: name)
+              .font(.system(size: size, weight: .semibold))
+          }
+        }
+    }
+  }
+}
+
+/// Unified Update-Style Strip interior shared by sidebar footer tips, anchored next-to-button tips,
+/// beside-Lazy-Search row tips, and Mini Window tips.
+struct HintA2StripBody: View {
+  let model: HintCardModel
+  let ink: HintInk
+  var mastered: Bool = false
+  var gotIt: () -> Void = {}
+  @State private var hoveringGotIt = false
+  @Environment(Palette.self) private var palette
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let dark = colorScheme == .dark
+    VStack(alignment: .leading, spacing: 5) {
+      HStack(spacing: 6) {
+        HintIconView(name: model.icon, size: 12, color: ink.discInk)
+        Text(verbatim: model.title)
+          .font(DewFont.display(13.5, weight: .bold))
+          .foregroundStyle(ink.title)
+          .lineLimit(1)
+        Spacer(minLength: 4)
+        Button(action: gotIt) {
+          // Mirrors UpdateReadyCard's embossed accent-tinted glass circle; fills solidly on mastery celebration.
+          Image(systemName: "checkmark")
+            .font(.system(size: 10.5, weight: .bold))
+            .foregroundStyle(mastered ? ink.mainLabel : ink.discInk)
+            .frame(width: 22, height: 22)
+            .background {
+              if mastered {
+                Circle().fill(ink.mainFill)
+              } else {
+                ZStack {
+                  Circle().fill(Color.white.opacity(dark ? (hoveringGotIt ? 0.10 : 0.06) : (hoveringGotIt ? 0.56 : 0.42)))
+                  Circle().fill(palette.accent.opacity(hoveringGotIt ? 0.34 : 0.22))
+                }
+                .embossed(cornerRadius: 11)
+              }
+            }
+            .scaleEffect(hoveringGotIt ? 1.05 : 1)
+            .animation(.easeOut(duration: Motion.duration(0.12)), value: hoveringGotIt)
+        }
+        .buttonStyle(.dewPlain)
+        // Pointer action: none — a tip card's checkmark lights under the pointer, with the hand (`HintPointer`)
+        .onHover {
+          hoveringGotIt = $0
+          HintPointer.button($0)
+        }
+        .onChange(of: hoveringGotIt) { _, now in if HintChecks.enabled { HintChecks.buttonHover["main"] = now } }
+        .accessibilityLabel("Got it")
+        .accessibilityIdentifier("hint.card.gotIt")
+        .e2eFrame("hint.card.gotIt")
+      }
+      HintBodyText(parts: model.bodyParts, ink: ink.body, size: 12)
+    }
+  }
+}
+
+/// Sidebar-footer and Mini-Window tip strip drawn on Dew's `EmbossedCardBackground` (sibling of `UpdateReadyCard`).
+struct SidebarTipCardView: View {
+  let model: HintCardModel
+  var gotIt: () -> Void = {}
+  var onHover: (Bool) -> Void = { _ in }
+  @Environment(Palette.self) private var palette
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  var body: some View {
+    let ink = HintInk.onGlass(palette, increasedContrast: contrast == .increased)
+    HintA2StripBody(model: model, ink: ink, mastered: model.mastered, gotIt: gotIt)
+      .padding(.horizontal, 11)
+      .padding(.vertical, 9)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background { EmbossedCardBackground() }
+      // Pointer action: none — pauses tip auto-fade while hovered
+      .onHover(perform: onHover)
+      .accessibilityElement(children: .contain)
+      .accessibilityLabel("Tip: \(model.title)")
+      .accessibilityIdentifier("sidebar.tipCard")
+      .e2eFrame("sidebar.tipCard")
+  }
+}
+
+/// Compact A2-styled card placed beside a matching Lazy Search row (Site Search or Hindsight),
+/// or above the bar (`side == nil`) on narrow windows.
+struct LazySearchSideTipCard: View {
+  let model: HintCardModel
+  var side: Edge? = .leading
+  var tipY: CGFloat = 22
+  var gotIt: () -> Void = {}
+  @Environment(Palette.self) private var palette
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  var body: some View {
+    let ink = HintInk.onGlass(palette, increasedContrast: contrast == .increased)
+    let tip: HintCardTip? = side != nil ? .centered(tipY) : nil
+    let shape = HintCardShape(side: side, tip: tip)
+    HintA2StripBody(model: model, ink: ink, gotIt: gotIt)
+      .frame(width: 244, alignment: .leading)
+      .padding(.horizontal, 11)
+      .padding(.vertical, 9)
+      .padding(side.map { Edge.Set($0) } ?? [], HintCardMetrics.tipLength)
+      .clipShape(shape)
+      .background { HintCardSurface(shape: shape, stage: .shown) }
+      .contentShape(shape)
+      .shadow(color: Color.black.opacity(0.18), radius: 14, y: 6)
+      .overlay(alignment: .topLeading) {
+        if side == .leading {
+          Color.clear
+            .frame(width: 2, height: 2)
+            .e2eFrame("lazySearch.sideTipBeak")
+            .padding(.top, max(0, tipY - 1))
+            .allowsHitTesting(false)
+        }
+      }
+      .accessibilityElement(children: .contain)
+      .accessibilityLabel("Tip: \(model.title)")
+      .accessibilityIdentifier("lazySearch.sideTip")
+  }
+}

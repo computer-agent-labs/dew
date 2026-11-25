@@ -723,7 +723,7 @@ public final class DewAccount {
       return "That code isn't right, or it has expired. Check the email or ask for a new one."
     case .http(_, let message?) where !message.isEmpty:
       return message
-    case .http, .decoding, .notSignedIn, .aiOff, .aiHistory:
+    case .http, .decoding, .notSignedIn, .aiOff, .aiHistory, .aiBusy:
       return "Something went wrong signing in. Please try again."
     }
   }

@@ -398,7 +398,9 @@ extension UISuites {
       ctx.expect(median(closes) <= 50, "closing it drops three frames at most", "\(closes.map { Int($0) })")
 
       // Its buttons' tooltips: on the button's left (above would cover the button over it), 0.3 s after the pointer
-      // rests on it.
+      // rests on it. The pointer comes onto the button from the link: a click doesn't move the real pointer, which an
+      // earlier launch can have left where the button shows, and a hover to where the pointer already is starts none.
+      await E2EInput.hover(to: point, in: w)
       await E2EInput.click(at: point, in: w)
       try await ctx.waitUntil("Peek shows for the tooltip", timeout: 6) { peek() != nil }
       try await ctx.waitUntil("its buttons show", timeout: 3) { E2EViewFrames.frame("peek.keep", in: w) != nil }
@@ -407,7 +409,14 @@ extension UISuites {
       let hovered = CACurrentMediaTime()
       await E2EInput.hover(to: NSPoint(x: keep.midX, y: keep.midY), in: w)
       @MainActor func tip() -> NSWindow? { w.childWindows?.first { $0.isVisible && $0 is DewToolTipWindow } }
-      try await ctx.waitUntil("the keep button's tooltip shows", timeout: 3) { tip() != nil }
+      do {
+        try await ctx.waitUntil("the keep button's tooltip shows", timeout: 3) { tip() != nil }
+      } catch {
+        // A tooltip shows only while Dew is the active app, with nothing over the button: say what held it back.
+        ctx.log("no tooltip: app active \(NSApp.isActive), window key \(w.isKeyWindow), front \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"); last refusal: \(DewToolTipCenter.shared.lastRefusal)")
+        if let other = UISuites.otherWindowTakingPointer(w, keep) { throw E2EEnvBlocked(description: "keep button: \(other)") }
+        throw error
+      }
       let delay = (CACurrentMediaTime() - hovered) * 1000
       ctx.metric("peek.tooltip_ms", delay)
       ctx.log("tooltip after \(Int(delay)) ms")

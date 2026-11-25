@@ -200,6 +200,20 @@ extension DewCommands {
     var popupsTakenNow = false
     /// Native list menus closed while this input was being sent (`guardNativeLists`).
     var nativeListsClosed = 0
+    /// A click: presses sent so far (the pointer moving isn't one), for what a dialog that opens says was done.
+    var pressing = false
+    var presses = 0
+    /// When a named target must be actionable by (`actionablePoint`): `--timeout` from the command's start, else
+    /// `pageAnswersWithin`. `timeoutGiven`: the command's own `--timeout` sets it.
+    var readyBy: Date?
+    var timeoutGiven = false
+    /// While a look at the page is out (`actionablePoint`): when it should have answered by. Each answer is the page
+    /// answering, so a long wait for a target isn't taken for a page that doesn't.
+    var answerBy: Date?
+    /// What a click holds in the page (`self.__dewClick[key]`), let go of when the command ends.
+    var clickKey: String?
+    /// `--settled`, after a click that pressed: nothing it could change changed (`unchangedSincePress`).
+    var unchanged: (@MainActor () async -> Bool?)?
   }
 
   /// Runs a command that needs the page's answer, without waiting on a page that can't give one: one with an alert open
@@ -236,13 +250,14 @@ extension DewCommands {
                 }
                 race.finish(.success(sent))
               } else {
-                let what = input.map { $0.started ? "a dialog opened partway through, so part of this reached the page (trying again repeats that) and the rest wasn't sent"
+                let what = input.map { $0.pressing && $0.presses == 0 ? "a dialog opened before anything was pressed (the pointer had only moved)"
+                                         : $0.started ? "a dialog opened partway through, so part of this reached the page (trying again repeats that) and the rest wasn't sent"
                                                   : "a dialog opened before anything was sent" } ?? midway
                 race.finish(.failure(Failure("\(what): \(question) (dew dialog accept or dismiss answers it)")))
               }
               return
             }
-            if let input, !input.started, Date().timeIntervalSince(started) > Self.pageAnswersWithin {
+            if let input, !input.started, Date() > (input.answerBy ?? started.addingTimeInterval(Self.pageAnswersWithin)) {
               race.finish(.failure(Failure("the page isn't answering (a script still running?), so nothing was sent")))
               return
             }
@@ -274,7 +289,7 @@ extension DewCommands {
 
   /// `--settled`'s watch, begun before the input's first event.
   func startSettleWatch(_ progress: InputProgress) async throws {
-    guard !progress.started, let settling = progress.settling else { return }
+    guard let settling = progress.settling else { return }
     progress.settling = nil
     let watch = try await settling()
     progress.watch = watch
@@ -356,8 +371,9 @@ extension DewCommands {
 
   /// The element `text=<want>` names (`want` a JS expression, lower case): what can be clicked before anything else, and
   /// the smallest match: a wrapper holds its children's text too, and clicking the middle of one would click whatever is
-  /// there. An option of a drop-down list isn't shown until its list opens, so one comes before a part match. A pick's
-  /// `text=` target is checked with the same rule (`AgentPickScripts`).
+  /// there. One that isn't disabled comes before one that is (a shop's second, greyed-out Add to cart). An option of a
+  /// drop-down list isn't shown until its list opens, so one comes before a part match. A pick's `text=` target is
+  /// checked with the same rule (`AgentPickScripts`).
   static func textFinder(_ want: String) -> String {
     """
     (() => {
@@ -373,11 +389,23 @@ extension DewCommands {
           : el.tagName === 'LABEL' && el.control ? labelText(el, el.control) : textOf(el, Infinity) || el.value || ''))
         .replace(/\\s+/g, ' ').trim().toLowerCase();
       const area = el => { const r = el.getBoundingClientRect(); return r.width * r.height; };
-      const shown = el => { const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(el).visibility !== 'hidden'; };
-      const smallest = (list, test) => list.filter(el => test(label(el)) && shown(el)).sort((a, b) => area(a) - area(b))[0];
+      // Shown: drawn with a box, on the page, not see-through (by itself or a box round it).
+      const shown = el => shownBox(el) && getComputedStyle(el).visibility !== 'hidden';
+      // One that takes clicks before one only marked as off (`aria-disabled`, which may still answer a click) before one
+      // the browser disables (`:disabled`, or anything `inert`); then the smallest; then the first.
+      const offControl = el => (el.tagName === 'LABEL' && el.control) || el.closest('button, input, select, textarea, option, optgroup');
+      const off = el => {
+        const c = offControl(el);
+        if ((c && c.matches(':disabled')) || el.closest('[inert]')) return 2;
+        return ((c || el).getAttribute('aria-disabled') === 'true' || el.closest('[aria-disabled="true"]')) ? 1 : 0;
+      };
+      const smallest = (list, test) => list.filter(el => test(label(el)) && shown(el)).sort((a, b) => off(a) - off(b) || area(a) - area(b))[0];
       const exact = text => text === want, contains = text => text.includes(want);
-      const options = [...document.querySelectorAll('select option')].filter(o => o.text.replace(/\\s+/g, ' ').trim().toLowerCase() === want);
-      const option = options.find(o => shown(o.closest('select'))) || options[0];
+      // An option shows only in its list: by its list, one the page hides left out; one that can be picked first.
+      const options = [...document.querySelectorAll('select option')].filter(o => o.text.replace(/\\s+/g, ' ').trim().toLowerCase() === want
+        && !o.hidden && getComputedStyle(o).display !== 'none' && shown(o.closest('select')));
+      const pickable = o => { const s = o.closest('select'); return o.matches(':disabled') || s.matches(':disabled') || s.closest('[inert]') ? 1 : 0; };
+      const option = options.sort((a, b) => pickable(a) - pickable(b))[0];
       return smallest(clickable, exact) || smallest(clickable, contains) || smallest(everything, exact) || option || smallest(everything, contains);
     })()
     """
@@ -407,8 +435,12 @@ extension DewCommands {
     // A bad --timeout is refused before anything is sent.
     _ = try timeout(args)
     let progress = InputProgress()
+    progress.timeoutGiven = args[option: "timeout"] != nil
+    let readyWithin = progress.timeoutGiven ? try timeout(args) : Self.pageAnswersWithin
+    progress.readyBy = began.addingTimeInterval(readyWithin)
     if settles { progress.settling = { [self] in try await beginSettling(page, browser) } }
     defer { progress.watch?.cancel() }
+    defer { if let key = progress.clickKey { Task { @MainActor [self] in await releaseClick(key, in: browser) } } }
     if pageOnScreen(browser) { (progress.popupsInPage, progress.popupsTakenNow) = holdPopupsInPage(page, browser) }
     defer { if progress.popupsInPage { endPopupHold(page) } }
     return try await answering(page, input: progress) { [self] in
@@ -434,22 +466,50 @@ extension DewCommands {
         }
       }
       try await wait()
-      if let watch = progress.watch { return try await settled(output, watch, args, began: began) }
+      if let watch = progress.watch {
+        let output = try await settled(output, watch, args, began: began)
+        return await notingNoEffect(output, watch, progress)
+      }
       return output
     }
   }
 
   func click(_ args: DewArguments) async throws -> Output {
     guard let target = args.rest(from: 0) else { throw Failure("usage: dew click <@n | css | text=… | x,y>", code: 2) }
+    let report = Self.clickReport
     return try await pageInput(args) { [self] browser, page, progress in
       // An option of a drop-down list has no place on the page to click: it's picked, as `dew select` does. (Not a ref or
       // a point: a closed list's options aren't on screen.)
       if DewArguments.coordinates(target) == .none, !target.hasPrefix("@"),
          let picked = try await pickOption(of: target, option: nil, in: browser, page: page, progress: progress) {
+        report?.picked = true
         return picked
       }
-      let point = try await point(of: target, in: browser, page: page)
-      var output = Output("clicked \(point.label) at \(Int(point.x)),\(Int(point.y))", data: ["x": point.x, "y": point.y, "target": point.label])
+      // A named target is pressed once it's actionable (`actionablePoint`); a point where it is.
+      let ready: ReadyTarget?
+      let point: (x: Double, y: Double, label: String)
+      if DewArguments.coordinates(target) == .none {
+        let found = try await actionablePoint(of: target, in: browser, page: page, progress: progress)
+        ready = found
+        point = (found.x, found.y, found.label)
+      } else {
+        ready = nil
+        point = try await self.point(of: target, in: browser, page: page)
+      }
+      var said = "clicked \(point.label) at \(Int(point.x)),\(Int(point.y))"
+      var data: [String: Any] = ["x": point.x, "y": point.y, "target": point.label]
+      // The first look found it not ready: what it waited for, however short.
+      if let ready, let why = ready.waitedFor {
+        let state = ["disabled": "enabled", "hidden": "shown", "gone": "shown", "covered": "uncovered", "moving": "still"][why] ?? why
+        said += " after waiting \(String(format: "%.1f", ready.waited)) s for it to be \(state)"
+        data["waitedMs"] = Int((ready.waited * 1000).rounded())
+        data["waitedFor"] = state
+      }
+      if ready?.ariaDisabled == true {
+        said += " (it's marked aria-disabled)"
+        data["ariaDisabled"] = true
+      }
+      var output = Output(said, data: data)
       if args.has("right") || args.has("double") {
         // Not a list's opening click.
       } else if let list = try await dropDownList(at: point, in: browser) {
@@ -463,20 +523,63 @@ extension DewCommands {
                         data: ["x": point.x, "y": point.y, "target": point.label, "list": list.data, "clicked": false])
         }
         output.text += "\nits list is open in the page: dew select \(target) <option>, or dew key down / enter, picks one (a click on a row of it doesn't)"
-        output.data = ["x": point.x, "y": point.y, "target": point.label, "list": list.data]
+        data["list"] = list.data
+        output.data = data
       }
       await showTarget(.click, at: point, in: browser, page: page)
       let button = args.has("right") ? "right" : "left"
       let count = args.has("double") ? 2 : 1
       let base: [String: any Sendable] = ["x": point.x, "y": point.y, "button": button, "pointerType": "mouse"]
-      try await send(browser, "Input.dispatchMouseEvent", base.merging(["type": "mouseMoved", "button": "none"]) { $1 }, progress: progress)
+      progress.pressing = true
+      // The pointer first: moving onto a control can open a menu or draw a cover, and what the press then reaches is
+      // looked at after it (`pressCheck`). The settle watch starts after it, so a hover's changes aren't the click's.
+      try Task.checkCancellation()
+      progress.started = true
+      _ = try await browser.devToolsMethod("Input.dispatchMouseEvent", params: base.merging(["type": "mouseMoved", "button": "none"]) { $1 })
+      try await startSettleWatch(progress)
+      if let ready { await noteBeforePress(ready, in: browser) }
+      let pagesBefore = (try? app)?.tabs.count
       for click in 1...count {
-        try await send(browser, "Input.dispatchMouseEvent", base.merging(["type": "mousePressed", "clickCount": click]) { $1 }, progress: progress)
+        if let ready, let why = try await pressCheck(ready, in: browser) {
+          throw Failure(click == 1 ? "\(point.label) changed as the pointer reached it (\(why)). Nothing was pressed."
+                                   : "Completed \(click - 1) of \(count) clicks on \(point.label). The second was not pressed (\(why)).")
+        }
+        // Counted as it goes, with nothing awaited between the last check and the event: a page that opens an alert on
+        // mousedown holds this call until it's answered, and the press has reached it by then.
+        try Task.checkCancellation()
+        progress.presses += 1
+        report?.pressed += 1
+        _ = try await browser.devToolsMethod("Input.dispatchMouseEvent", params: base.merging(["type": "mousePressed", "clickCount": click]) { $1 })
         if click == count { progress.output = output }
         try await send(browser, "Input.dispatchMouseEvent", base.merging(["type": "mouseReleased", "clickCount": click]) { $1 }, progress: progress)
       }
+      if let ready {
+        let key = ready.key
+        // A page it opened (a link to a new tab), or a dialog, is a change this page's watch doesn't see.
+        progress.unchanged = { [self] in
+          guard (try? app)?.tabs.count == pagesBefore, pageDialog(of: page) == nil else { return false }
+          return await unchangedSincePress(key, in: browser)
+        }
+      }
       return output
     }
+  }
+
+  /// `output` of a settled click, saying so when Dew saw nothing change after the press: no request, no DOM change, and
+  /// the address, scroll, focus and the control's state as before, while the watch had what it needed to count. The click
+  /// still happened (exit 0): what it did is for a look at the page to say.
+  func notingNoEffect(_ output: Output, _ watch: any PageSettling, _ progress: InputProgress) async -> Output {
+    guard let unchanged = progress.unchanged, progress.presses > 0,
+          let report = (output.data as? [String: Any])?["settled"] as? [String: Any],
+          report["settled"] as? Bool == true, (report["requests"] as? Int ?? 1) == 0, (report["mutations"] as? Int ?? 1) == 0,
+          (report["longRequests"] as? Int ?? 1) == 0, await watch.countedFromTheStart(), await unchanged() == true else { return output }
+    var output = output
+    output.text += "; Dew saw no change on the page: check it (dew snapshot) before saying it worked"
+    if var data = output.data as? [String: Any] {
+      data["noEffect"] = true
+      output.data = data
+    }
+    return output
   }
 
   /// Picks an option of a drop-down list as a person picking from its list does: the option selected, then `input` and
@@ -488,27 +591,61 @@ extension DewCommands {
     let want = option.map(Self.jsString) ?? "null"
     // A ref is checked as a click's is, then found at its point: into frames Dew can see into (an embedded form
     // builder's list, formsmarts.com's) and open shadow roots, as a click lands (`deepHit`).
-    let find: String
+    var find: String
     var at: (x: Double, y: Double, label: String)?
-    if target.hasPrefix("@") || DewArguments.coordinates(target) != .none {
+    let pointed = target.hasPrefix("@") || DewArguments.coordinates(target) != .none
+    if pointed {
       let point = try await point(of: target, in: browser, page: page)
       find = "deepHit(\(point.x), \(point.y))"
       at = point
     } else {
       find = Self.finder(for: target)
     }
+    // A click: is it an option of a closed drop-down list? Asked before anything is watched or sent (any other click goes
+    // on to be pressed, with its own watch), and the option found is held, so the one checked is the one picked.
+    var held = false
+    // What Dew Agent's gate judged (not for a point: that's pressed where it is).
+    let expect = DewArguments.coordinates(target) == .none ? Self.clickExpectation : nil
+    if option == nil, !pointed {
+      let key = "p" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased()
+      // What the gate judged is where a click Dew Agent was allowed starts: the node it looked at.
+      let start = expect.map { "(() => { const w = self.__dewGate && self.__dewGate.get(\(Self.jsString($0.pin))); const n = w && w.deref(); return n && n.isConnected ? n : null; })()" } ?? find
+      let probe = """
+        (() => {
+          \(Self.pageHelpers)
+          const el = \(start);
+          const option = el && el.closest ? el.closest('option') : null;
+          const select = option ? option.closest('select') : null;
+          if (!select || select.multiple || select.size > 1) return false;
+          (self.__dewClick || (self.__dewClick = {}))[\(Self.jsString(key))] = { el: option, select };
+          return true;
+        })()
+        """
+      guard try await evaluateInDewWorld(browser, probe) as? Bool == true else { return nil }
+      progress.clickKey = key
+      // The option held, while it's still in the list it was in.
+      find = "(() => { const P = self.__dewClick && self.__dewClick[\(Self.jsString(key))]; return P && P.el.isConnected && P.el.closest('select') === P.select ? P.el : null; })()"
+      held = true
+    }
+    let expectJS = expect.map { "{ print: \(Self.jsString($0.print)), pin: \(Self.jsString($0.pin)), sameNode: \($0.sameNode) }" } ?? "null"
     let script = """
       (() => {
         \(Self.pageHelpers)
+        \(Self.gateFacts)
         const el = \(find);
-        const want = \(want);
-        if (!el) return want === null ? null : { error: 'missing' };
+        const want = \(want), held = \(held), expect = \(expectJS);
+        if (!el) return want === null && !held ? null : { error: held ? 'gone' : 'missing' };
         const option = el.closest('option');
         const select = option ? option.closest('select') : el.closest('select');
         // Where a point lands in another site's frame: the <iframe> itself, as far as Dew can see.
         if (!select && (el.tagName === 'IFRAME' || el.tagName === 'FRAME')) return want === null ? null : { error: 'other site' };
         if (!select) return want === null ? null : { error: 'not a list' };
-        if (want === null && (!option || select.multiple || select.size > 1)) return null;
+        if (want === null && (!option || select.multiple || select.size > 1)) return held ? { error: 'gone' } : null;
+        // Still what Dew Agent's gate judged, or (allowed by the person) the very node they were asked about.
+        if (expect) {
+          const pinned = self.__dewGate && self.__dewGate.get(expect.pin);
+          if ((expect.sameNode && (!pinned || pinned.deref() !== el)) || JSON.stringify(gateFacts(el)) !== expect.print) return { error: 'changed' };
+        }
         const options = [...select.options];
         let pick = option;
         if (want !== null) {
@@ -520,11 +657,17 @@ extension DewCommands {
           pick = options.find(o => o.value === want) || options.find(o => names(o).includes(w)) || options.find(o => names(o).some(n => n.includes(w)));
           if (!pick) return { error: 'no option', options: options.map(o => o.text.trim()).slice(0, 50), count: options.length };
         }
-        if (select.matches(':disabled') || pick.matches(':disabled')) return { error: 'disabled', label: pick.text.trim() };
-        if (pick.hidden || getComputedStyle(pick).display === 'none') return { error: 'hidden', label: pick.text.trim() };
+        if (select.matches(':disabled') || pick.matches(':disabled') || select.closest('[inert]') || pick.closest('[inert]')) return { error: 'disabled', label: pick.text.trim() };
+        if (pick.hidden || getComputedStyle(pick).display === 'none' || (want === null && !shownBox(select))) return { error: 'hidden', label: pick.text.trim() };
         // Focus leaving closes the list if it's open, as a person's pick does.
         if (select.ownerDocument.activeElement === select) select.blur();
         select.focus();
+        // The page's focus and blur handlers ran: still there, on, shown and (for Dew Agent) what was judged.
+        if (!pick.isConnected || !select.isConnected || pick.closest('select') !== select || (held && (select.multiple || select.size > 1))) return { error: 'gone' };
+        if (want === null && !shownBox(select)) return { error: 'hidden', label: pick.text.trim() };
+        if (select.matches(':disabled') || pick.matches(':disabled') || select.closest('[inert]') || pick.closest('[inert]')) return { error: 'disabled', label: pick.text.trim() };
+        if (pick.hidden || getComputedStyle(pick).display === 'none') return { error: 'hidden', label: pick.text.trim() };
+        if (expect && JSON.stringify(gateFacts(el)) !== expect.print) return { error: 'changed' };
         const changed = !pick.selected;
         if (changed) {
           pick.selected = true;
@@ -543,6 +686,7 @@ extension DewCommands {
     }
     if option != nil { await show() }
     try await startSettleWatch(progress)
+    try Task.checkCancellation()
     // Not counted as sent before: a page that doesn't answer still gets `answering`'s limit.
     // In Dew's isolated world, as `point(of:)` finds targets: the target and the option are Dew Agent's words, and the page's
     // scripts mustn't read them. The events it sends still reach the page's own listeners.
@@ -551,6 +695,8 @@ extension DewCommands {
     if option == nil, result["error"] == nil { await show() }
     switch result["error"] as? String {
     case "missing": throw Failure("nothing on the page matches \(target)")
+    case "gone": throw Failure("\(target) went from the page before it was picked, so nothing was picked")
+    case "changed": throw Failure("\(target) changed while waiting, so nothing was picked")
     case "not a list": throw Failure("\(target) isn't a drop-down list (<select>)")
     case "other site": throw Failure("\(target) is in another site's frame, where dew select can't reach")
     case "no option":

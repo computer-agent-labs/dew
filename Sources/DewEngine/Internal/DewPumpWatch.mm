@@ -15,6 +15,7 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <set>
 
 namespace dew {
 namespace {
@@ -42,6 +43,8 @@ std::atomic<uint64_t> g_last_write_bytes{0};
 std::atomic<uint64_t> g_last_write_took_ns{0};
 std::atomic<uint64_t> g_last_write_end_ns{0};
 
+// Every turn that has ended (the main-thread freeze recorder counts the ones that end during a freeze).
+std::atomic<uint64_t> g_turns_ended{0};
 // Turns that ran past the threshold, counted when they end (exact; the watchdog can miss one shorter than its period).
 std::atomic<uint64_t> g_long_turns{0};
 std::atomic<uint64_t> g_longest_ns{0};
@@ -99,6 +102,10 @@ int ModeIndex(CFStringRef mode) {
 }
 
 void OnLoopActivity(CFRunLoopActivity activity) {
+  MainFreezeCheckpoint(activity);  // first: its clock read is the checkpoint's time
+  if (activity == kCFRunLoopBeforeTimers) {
+    return;  // the freeze recorder's only
+  }
   if (activity == kCFRunLoopAfterWaiting) {
     g_loop_wakes.fetch_add(1, std::memory_order_relaxed);
     return;
@@ -158,15 +165,20 @@ bool StillRunning(const Turn& t) {
 // lookup still stuck from an earlier report isn't joined by another).
 std::atomic<bool> g_symbolizing{false};
 
-std::map<uintptr_t, std::string> SymbolNames(const std::vector<std::vector<uintptr_t>>& samples, bool* missing) {
+std::map<uintptr_t, std::string> SymbolNamesBounded(const std::vector<std::vector<uintptr_t>>& samples, bool* missing) {
   struct Lookup {
     std::vector<std::pair<uintptr_t, bool>> pcs;  // address, is a return address
     std::map<uintptr_t, std::string> names;
   };
   auto lookup = std::make_shared<Lookup>();
+  // Each address once (a long freeze's 160 samples repeat most of their frames): the first sight decides whether it is
+  // a return address, as the names map keeps the first name for an address.
+  std::set<uintptr_t> seen;
   for (const auto& pcs : samples) {
     for (size_t f = 0; f < pcs.size(); ++f) {
-      lookup->pcs.emplace_back(pcs[f], f > 0);  // all but the pc are return addresses (the link register too)
+      if (seen.insert(pcs[f]).second) {
+        lookup->pcs.emplace_back(pcs[f], f > 0);  // all but the pc are return addresses (the link register too)
+      }
     }
   }
   if (lookup->pcs.empty()) {
@@ -246,7 +258,7 @@ pumpwatch::Snapshot TakeSnapshot(const Turn& t, uint64_t now_ns) {
       raw.emplace_back(pcs, pcs + n);
     }
   }
-  const std::map<uintptr_t, std::string> names = SymbolNames(raw, &s.symbols_missing);
+  const std::map<uintptr_t, std::string> names = SymbolNamesBounded(raw, &s.symbols_missing);
   for (const auto& pcs : raw) {
     std::vector<std::string> frames;
     for (size_t f = 0; f < pcs.size(); ++f) {
@@ -282,8 +294,9 @@ void PumpWatchInstall(CFRunLoopRef main_loop) {
   g_main_thread = pthread_mach_thread_np(pthread_self());
   g_stack_top = (uintptr_t)pthread_get_stackaddr_np(pthread_self());
   g_images.LoadFromDyld();
+  MainFreezeInstall(main_loop);
   g_loop_observer = CFRunLoopObserverCreateWithHandler(
-      kCFAllocatorDefault, kCFRunLoopEntry | kCFRunLoopExit | kCFRunLoopAfterWaiting, true, LONG_MIN,
+      kCFAllocatorDefault, kCFRunLoopEntry | kCFRunLoopExit | kCFRunLoopAfterWaiting | kCFRunLoopBeforeTimers, true, LONG_MIN,
       ^(CFRunLoopObserverRef, CFRunLoopActivity activity) {
         OnLoopActivity(activity);
       });
@@ -291,6 +304,7 @@ void PumpWatchInstall(CFRunLoopRef main_loop) {
 }
 
 void PumpWatchStart() {
+  MainFreezeStart();
   if (g_timer) {
     return;
   }
@@ -321,6 +335,7 @@ void PumpWatchStart() {
 }
 
 void PumpWatchStop() {
+  MainFreezeStop();
   if (g_timer) {
     dispatch_source_cancel(g_timer);
     g_timer = nullptr;  // g_watch stays: a tick already running may still use it
@@ -339,6 +354,7 @@ void PumpWatchTurnBegin(uint64_t start_ticks, const char* wake) {
 
 void PumpWatchTurnEnd(uint64_t start_ticks, uint64_t end_ticks) {
   g_turn.End();
+  g_turns_ended.store(g_turns_ended.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);  // main thread only
   const uint64_t ns = TicksToNs(end_ticks - start_ticks);
   if (ns < kThresholdNs) {
     return;
@@ -379,6 +395,46 @@ void PumpWatchPipeWriteEnd(const std::string& method, size_t bytes) {
     g_long_pipe_writes.fetch_add(1);
     Log("browser pipe: writing %s (%zu bytes) took %.1f s", method.c_str(), bytes, pumpwatch::Seconds(took));
   }
+}
+
+std::map<uintptr_t, std::string> PumpWatchSymbolNames(const std::vector<std::vector<uintptr_t>>& samples,
+                                                      bool* missing) {
+  return SymbolNamesBounded(samples, missing);
+}
+
+const pumpwatch::Images& PumpWatchImages() {
+  return g_images;
+}
+
+thread_act_t PumpWatchMainThread() {
+  return g_main_thread;
+}
+
+uintptr_t PumpWatchMainStackTop() {
+  return g_stack_top;
+}
+
+bool PumpWatchCurrentTurn(uint64_t* start_ns, const char** wake) {
+  const Turn t = g_turn.Read();
+  if (!t.id) {
+    return false;
+  }
+  *start_ns = t.start_ns;
+  *wake = t.wake;
+  return true;
+}
+
+uint64_t PumpWatchTurnsEnded() {
+  return g_turns_ended.load(std::memory_order_relaxed);
+}
+
+std::string PumpWatchLoopModes() {
+  const int depth = g_depth.load();
+  std::string out = pumpwatch::Format("depth %d", depth);
+  for (int i = 0; i < std::min(depth, pumpwatch::kMaxDepth); ++i) {
+    out += std::string(i ? " > " : ": ") + pumpwatch::ModeName(g_modes[i].load());
+  }
+  return out;
 }
 
 NSDictionary* PumpWatchStats() {

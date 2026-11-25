@@ -147,6 +147,9 @@ final class AppServices {
     // A failed tidy-up never stops a launch: the rows wait for the next one.
     try? SessionStore.deleteRowsLeftOut(by: library, in: database)
     LaunchMarks.mark("services.rowsTidied")
+    // A Dew Agent run Dew didn't save on its way out (a crash, a force quit): back from its run journal as a quit would have
+    // saved it (`DewAgentRunJournal`). A journal that can't be read never stops a launch.
+    do { try DewExtras.core?.libraryRead(library, in: database) } catch { NSLog("Dew: run journals not read: %@", String(describing: error)) }
     // ⌥ held while Dew opened: it starts with every tweak off, the way out of one that breaks things.
     library.tweaksHeldThisLaunch = Self.openedWithOption
     self.library = library
@@ -284,7 +287,10 @@ final class AppServices {
     // Quick: always there, nothing in it locked (a Mac on an earlier build may have sent one).
     actions.ensureQuick().settleQuick()
     // Agents (2026-11-17): always there, between Quick and Shared with me.
-    actions.ensureAgents()
+    // Agents: always there, after Junk drawer, in a build with agents (`AppExtras`).
+    if AppExtras.isPresent { actions.ensureAgents() }
+    // Agent runs the last quit cut off (or a crash): the private side carries on with them or asks.
+    library.interruptedAtLoad = []
     if library.promotedLegacyQuickWorkspaces > 0 {
       let count = library.promotedLegacyQuickWorkspaces
       library.promotedLegacyQuickWorkspaces = 0
