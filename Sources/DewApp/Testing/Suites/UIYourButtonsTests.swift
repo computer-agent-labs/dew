@@ -961,7 +961,7 @@ extension UISuites {
       // for the second window: in background runs a pressed key reaches the key window only.
       let enter = try ctx.unwrap(WindowInput.keyEvent(.keyDown, key: .returnKey, modifiers: [], in: w2), "a ⏎ in the second window")
       ctx.expect(first.buttonEditing.handle(enter) === enter, "the first window's customizing passes the second window's ⏎ on")
-      // What the command bar's ⏎ does: its highlighted row runs (Lock page's, under the top rows: Search, Ask Dew).
+      // What the command bar's ⏎ does: its highlighted row runs (here Lock page's).
       let model = try ctx.unwrap(first.commandSystem?.currentLazySearchModel, "the command bar's model")
       try await ctx.waitUntil("Lock page is listed", timeout: 3) { model.flatOptions.contains { $0.title == "Lock page" } }
       model.choose(at: try ctx.unwrap(model.flatOptions.firstIndex { $0.title == "Lock page" }, "Lock page's row"))

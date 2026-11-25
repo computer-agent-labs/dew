@@ -412,6 +412,25 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertTrue(isJump(cased.flatOptions[1], to: exact.id), "the address as typed: \(cased.flatOptions[1].title)")
   }
 
+  /// A private page is never the page to jump to from a bar that doesn't open into private browsing (⌥⌘N's here).
+  func testAPrivatePageIsNoJumpRowForAnOrdinaryBar() {
+    context.workspaces[1].isPrivate = true
+    context.tabs[3].isPrivate = true
+    let mini = makeModel(LazySearchRequest(opensInMiniWindow: true))
+    mini.searchText = "you"
+    mini.setAutocompleteSuggestion("youtube.com")
+    XCTAssertEqual(top(mini), ["go"], "no private YouTube page offered")
+  }
+
+  /// A folder on the Mac: Go to it, nothing to ask Dew about; a site's path is a website, and asked about.
+  func testALocalPathIsntAskedAboutButASitesPathIs() {
+    let model = makeModel()
+    model.searchText = "/Users/me/"
+    XCTAssertEqual(top(model), ["go"])
+    model.searchText = "example.com/docs/"
+    XCTAssertEqual(top(model), ["go", "dewAgent"])
+  }
+
   /// A full address goes alone: no Search for it, no Dew Agent about it; the page open at it is still offered to jump to.
   func testAFullAddressGoesAloneWithItsOpenPage() {
     let model = makeModel()

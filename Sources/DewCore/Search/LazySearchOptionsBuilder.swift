@@ -150,17 +150,18 @@ struct LazySearchOptionsBuilder {
     if !fullAddress { more += search.dropFirst() }
     more += modeRows.filter { $0.option.id != symbolMode?.option.id }.map(\.option)
     if !more.isEmpty { sections.append(section("", more)) }
-    // (The page to jump to is listed once, on top: not again in Pages, nor another page of its workspace with its title,
-    // which reads as the same row.)
+    // (The page to jump to is listed once, on top: not again in Pages, nor another page of its workspace or a closed page
+    // with its title, which read as the same row.)
     let jumpTab: TabSummary? = jump.flatMap { if case .historyItem(_, let id?, _) = $0.action { return snapshot.tabByID[id] }; return nil }
+    func normalized(_ title: String) -> String { title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }
     let rest = scored.filter { item in
       switch item.kind {
       case .goTo, .mode: return false
       case .page:
-        guard let jumpTab, case .historyItem(_, let id?, _) = item.option.action else { return true }
-        let tab = snapshot.tabByID[id]
-        let sameRow = tab?.workspaceID == jumpTab.workspaceID && item.option.title.lowercased() == jump?.title.lowercased()
-        return id != jumpTab.id && !sameRow
+        guard let jumpTab, let jump, case .historyItem(_, let id, _) = item.option.action else { return true }
+        guard normalized(item.option.title) == normalized(jump.title) else { return id != jumpTab.id }
+        // Same title: a closed page, or an open one of the jump page's workspace (or the page itself), is that row again.
+        return id.map { $0 != jumpTab.id && snapshot.tabByID[$0]?.workspaceID != jumpTab.workspaceID } ?? false
       default: return true
       }
     }
@@ -177,9 +178,9 @@ struct LazySearchOptionsBuilder {
       // Two pages of a site at most, so "youtube" doesn't list a wall of identical "(208) YouTube" rows. The page
       // to jump to on top is one of them.
       var perSite: [String: Int] = [:]
-      if let host = jump?.url?.host()?.lowercased() { perSite[host] = 1 }
+      if let host = AppletCatalog.normalizedHost(jump?.url?.host()) { perSite[host] = 1 }
       let pageRows = rest.filter { item in
-        guard item.kind == .page, let host = item.option.url?.host()?.lowercased() else { return true }
+        guard item.kind == .page, let host = AppletCatalog.normalizedHost(item.option.url?.host()) else { return true }
         perSite[host, default: 0] += 1
         return perSite[host]! <= 2
       }
@@ -776,7 +777,8 @@ struct LazySearchOptionsBuilder {
   /// The second of the top rows after Go to: that site's page already open, to jump to instead of opening it again. Not
   /// the page in front or the one the bar edits (⏎ would leave you where you are), one closing, one in an archived
   /// workspace or in none (it would open as a copy here), or a search's results on that site ("google.com" isn't a Google search page), unless that's what's
-  /// typed. A path typed or completed ("github.com/apple/") keeps its pages; a port ("localhost:3000") its own server's,
+  /// typed. A private page only for a bar opening into private browsing. A path typed or completed ("github.com/apple/")
+  /// keeps its pages; a port ("localhost:3000") its own server's,
   /// and no port the site's usual one. In an incognito workspace only its own pages: another workspace's would open here
   /// as a copy, not jump. The address itself open comes first, then this workspace's, then the one used last.
   private func jumpOption(to goTo: String) -> LazySearchOption? {
@@ -786,7 +788,8 @@ struct LazySearchOptionsBuilder {
     // A port given only when it isn't the scheme's own (80, 443).
     func port(_ url: URL) -> Int? {
       guard let port = url.port else { return nil }
-      return (url.scheme == "http" && port == 80) || (url.scheme == "https" && port == 443) ? nil : port
+      let scheme = url.scheme?.lowercased()
+      return (scheme == "http" && port == 80) || (scheme == "https" && port == 443) ? nil : port
     }
     let targetPort = port(target)
     let path = target.path.lowercased()
@@ -805,6 +808,8 @@ struct LazySearchOptionsBuilder {
       guard AppletCatalog.normalizedHost(candidate.url?.host()) == site, let hit = snapshot.topHit(forKey: candidate.key),
             let tab = hit.tab, tab.id != snapshot.primaryTabID, tab.id != snapshot.secondaryTabID, tab.id != model.targetTabID,
             tab.timeDeleted == nil, !tab.isPendingDeletion, !snapshot.pendingTabIDs.contains(tab.id), !model.opensHere(tab),
+            // A private page only for a bar that opens into private browsing: elsewhere it isn't offered at all.
+            !tab.isPrivate || model.opensIntoPrivate,
             let workspace = tab.workspaceID.flatMap({ snapshot.workspaceByID[$0] }), workspace.archivedAt == nil,
             AppletCatalog.normalizedHost(hit.url.host()) == site, port(hit.url) == targetPort else { continue }
       if let typedPath, !hit.url.path.lowercased().hasPrefix(typedPath) { continue }

@@ -402,7 +402,7 @@ public final class LazySearchModel {
 
   /// Where what the bar opens goes is private: the edited page (`targetTabID`) is, else the current workspace is. A
   /// private page's address never goes into a normal page (it would be saved, synced and added to history there).
-  private var opensIntoPrivate: Bool { !opensInMiniWindow && (targetTabID != nil ? requestIsPrivate : snapshot.isPrivateWorkspace) }
+  var opensIntoPrivate: Bool { !opensInMiniWindow && (targetTabID != nil ? requestIsPrivate : snapshot.isPrivateWorkspace) }
 
   /// Where what the bar opens goes: the edited page's workspace (a mini-window's, whatever the main window shows), else
   /// the current one. Every row's action follows it and its privacy (`opensIntoPrivate`), not the main window's.
