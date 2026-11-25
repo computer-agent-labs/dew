@@ -78,9 +78,12 @@ struct SignInWelcomeReady: View {
 @MainActor
 final class SignInIntro: NSObject {
   static let log = Logger(subsystem: "com.dewbrowser.macos", category: "intro")
-  /// The card over its shadow over the glass (whose window is at `.screenSaver`), for the intro only.
-  private static let shadowLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
-  private static let cardLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)
+  /// The card over its shadow over the glass, for the intro only. The glass is a level above `.screenSaver`: macOS's
+  /// password prompts (SecurityAgent's) are at `.screenSaver` itself (seen on macOS 27, 2026-11-25), so at that level one
+  /// that came while it played landed over the glass; its alerts and dialogs are far below (level 8).
+  private static let glassLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+  private static let shadowLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)
+  private static let cardLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 3)
   /// The room around the card for its shadow.
   private static let shadowRoom: CGFloat = 48
 
@@ -113,6 +116,8 @@ final class SignInIntro: NSObject {
   /// Frame-stepped stills or a frame sequence (`--intro-frames=<dir>`), instead of playing in real time.
   private let capture: SignInIntroCapture?
   private var captureStarted = false
+  /// A live run watched from outside (`--intro-watch=<dir>`, a developer switch: `SignInIntroWatch`).
+  private let watch: SignInIntroWatch?
   private(set) var isFinished = false
   private var desktopReturned = false
   /// Called once the card is at rest and the glass gone.
@@ -148,7 +153,8 @@ final class SignInIntro: NSObject {
       fadeIn(window) { store.markPlayed() }
       return nil
     case .ripple:
-      let intro = SignInIntro(app: app, window: window, store: store, capture: capture)
+      let intro = SignInIntro(app: app, window: window, store: store, capture: capture,
+                              watch: capture == nil ? SignInIntroWatch(arguments: arguments) : nil)
       guard intro.begin() else {
         fadeIn(window) { store.markPlayed() }
         return nil
@@ -170,11 +176,13 @@ final class SignInIntro: NSObject {
     }
   }
 
-  private init(app: AppState, window: NSWindow, store: FirstLaunchIntroStore, capture: SignInIntroCapture?) {
+  private init(app: AppState, window: NSWindow, store: FirstLaunchIntroStore, capture: SignInIntroCapture?,
+               watch: SignInIntroWatch?) {
     self.app = app
     self.window = window
     self.store = store
     self.capture = capture
+    self.watch = watch
     super.init()
   }
 
@@ -201,7 +209,7 @@ final class SignInIntro: NSObject {
   /// The card hidden from its first frame and raised over the glass, which lines up with it (the window is the card by
   /// now: `MainWindowController` sized and placed it) and plays. False without the glass (no Metal).
   private func begin() -> Bool {
-    guard let glass = GlassIntro(over: window, look: .signIn, reveal: {},
+    guard let glass = GlassIntro(over: window, look: .signIn, level: Self.glassLevel, reveal: {},
                                  done: { [weak self] in self?.glassDone() }) else { return false }
     self.glass = glass
     if capture == nil {
@@ -257,6 +265,7 @@ final class SignInIntro: NSObject {
       noteFrame(at: now)
     }
     lastClock = t
+    watch?.frame(self, clock: t)
     let frame = clock.frame(rippleTime: t)
     if !frame.isFinished { lastRippleTime = frame.rippleTime }
     show(frame)
@@ -286,6 +295,7 @@ final class SignInIntro: NSObject {
     guard let origin else { return }
     let now = CACurrentMediaTime()
     noteFrame(at: now)
+    watch?.frame(self, clock: now - origin)
     show(clock.frame(rippleTime: now - origin))
   }
 
@@ -373,6 +383,7 @@ final class SignInIntro: NSObject {
     }
     DispatchQueue.main.async { [window] in window.invalidateShadow() }
     logFrameTimes()
+    watch?.finished(self, playedThrough: playedThrough, frames: frames)
     glass?.skip()
     finished()
   }
@@ -591,16 +602,109 @@ final class SignInIntroCapture {
     return unsafeBitCast(symbol, to: CreateImage.self)
   }()
 
-  /// The card and the windows under it (the ripple's), 90 points around it.
-  private func save(_ window: NSWindow, to url: URL) {
-    guard let create = Self.createImage, let primary = NSScreen.screens.first else { return }
-    let frame = window.frame.insetBy(dx: -90, dy: -90)
+  /// `window` and Dew's windows under it (the ripple's), `margin` points around it: no other app's (no screen recording).
+  static func image(around window: NSWindow, margin: CGFloat = 90) -> CGImage? {
+    guard let create = createImage, let primary = NSScreen.screens.first else { return nil }
+    let frame = window.frame.insetBy(dx: -margin, dy: -margin)
     let rect = CGRect(x: frame.minX, y: primary.frame.height - frame.maxY, width: frame.width, height: frame.height)
     let belowAndIncluding: UInt32 = (1 << 2) | (1 << 3), bestResolution: UInt32 = 1 << 3
-    guard let image = create(rect, belowAndIncluding, UInt32(window.windowNumber), bestResolution)?.takeRetainedValue(),
+    return create(rect, belowAndIncluding, UInt32(window.windowNumber), bestResolution)?.takeRetainedValue()
+  }
+
+  /// The whole of `window`'s screen as it shows, at one pixel a point: every window on it where macOS lets this app see
+  /// them (Screen Recording), else Dew's own over the desktop picture.
+  static func screenImage(of window: NSWindow) -> CGImage? {
+    guard let create = createImage, let primary = NSScreen.screens.first, let frame = (window.screen ?? NSScreen.main)?.frame
+    else { return nil }
+    let rect = CGRect(x: frame.minX, y: primary.frame.height - frame.maxY, width: frame.width, height: frame.height)
+    let onScreenOnly: UInt32 = 1 << 0, nominalResolution: UInt32 = 1 << 4
+    return create(rect, onScreenOnly, 0, nominalResolution)?.takeRetainedValue()
+  }
+
+  /// The card and the windows under it (the ripple's), 90 points around it.
+  private func save(_ window: NSWindow, to url: URL) {
+    guard let image = Self.image(around: window),
           let destination = CGImageDestinationCreateWithURL(url as CFURL, (sequence ? UTType.jpeg : UTType.png).identifier as CFString, 1, nil)
     else { return }
     CGImageDestinationAddImage(destination, image, sequence ? [kCGImageDestinationLossyCompressionQuality: 0.94] as CFDictionary : nil)
+    CGImageDestinationFinalize(destination)
+  }
+}
+
+/// A live run of the intro watched from outside, for the E2E suite `intro` (`--intro-watch=<dir>`, a developer switch,
+/// with `--intro` on a dev copy): the intro plays in real time as at any first launch, and the folder gets
+/// - `started.json` at the glass's first frame (this process's id, its windows' numbers),
+/// - `w<NNNN>.jpg` at each quarter second of the intro's clock (NNNN: hundredths of a second): the card and the windows
+///   under it, as `--intro-frames` captures them, and `s<NNNN>.jpg`: the whole screen as it shows, at a pixel a point
+///   (other apps' windows only where macOS lets this app see them),
+/// - `done.json` when it ends (played to the end or cut short, its frames), and `rest.jpg` / `srest.jpg` 3 s later, the
+///   card at rest.
+/// `--intro-watch-press=<t>`: Get started pressed at second `t` of the clock (else the welcome waits for a real press).
+/// `--intro-watch-quit`: Dew quits 4 s after the end.
+@MainActor
+final class SignInIntroWatch {
+  let directory: URL
+  let pressAt: Double?
+  let quits: Bool
+  private var lastQuarter = -1
+  private var done = false
+
+  init?(arguments: [String]) {
+    func value(_ name: String) -> String? {
+      arguments.first { $0.hasPrefix("--\(name)=") }.map { String($0.dropFirst(name.count + 3)) }
+    }
+    guard let dir = value("intro-watch"), !dir.isEmpty else { return nil }
+    directory = URL(fileURLWithPath: (dir as NSString).expandingTildeInPath, isDirectory: true)
+    pressAt = value("intro-watch-press").flatMap(Double.init)
+    quits = arguments.contains("--intro-watch-quit")
+    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  }
+
+  /// A frame at `clock`: the first one is the start; each quarter second, the picture once this frame is on screen.
+  func frame(_ intro: SignInIntro, clock: Double) {
+    guard !done, clock >= 0 else { return }
+    if lastQuarter < 0 {
+      write("started.json", ["pid": Int(ProcessInfo.processInfo.processIdentifier), "card": intro.cardWindow.windowNumber,
+                             "at": Date().timeIntervalSince1970])
+    }
+    // Pressed again each frame for a while: it takes only once the button is in (`FirstLaunchIntroClock.resume`).
+    if let pressAt, clock >= pressAt, clock < pressAt + 3 { intro.resume() }
+    let quarter = Int(clock / 0.25)
+    guard quarter > lastQuarter else { return }
+    lastQuarter = quarter
+    let name = String(format: "%04d.jpg", quarter * 25)
+    DispatchQueue.main.async { [self] in
+      save(SignInIntroCapture.image(around: intro.cardWindow), "w" + name)
+      save(SignInIntroCapture.screenImage(of: intro.cardWindow), "s" + name)
+    }
+  }
+
+  func finished(_ intro: SignInIntro, playedThrough: Bool, frames: Int) {
+    guard !done else { return }
+    done = true
+    write("done.json", ["playedThrough": playedThrough, "frames": frames, "lastQuarter": lastQuarter,
+                        "at": Date().timeIntervalSince1970])
+    Task { @MainActor [self] in
+      try? await Task.sleep(for: .seconds(3))
+      save(SignInIntroCapture.image(around: intro.cardWindow), "rest.jpg")
+      save(SignInIntroCapture.screenImage(of: intro.cardWindow), "srest.jpg")
+      write("rest.json", ["level": intro.cardWindow.level.rawValue, "visible": intro.cardWindow.isVisible,
+                          "key": intro.cardWindow.isKeyWindow, "active": NSApp.isActive, "at": Date().timeIntervalSince1970])
+      try? await Task.sleep(for: .seconds(1))
+      if quits { NSApp.terminate(nil) }
+    }
+  }
+
+  private func write(_ name: String, _ object: [String: Any]) {
+    guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return }
+    try? data.write(to: directory.appendingPathComponent(name), options: .atomic)
+  }
+
+  private func save(_ image: CGImage?, _ name: String) {
+    let url = directory.appendingPathComponent(name)
+    guard let image,
+          let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { return }
+    CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
     CGImageDestinationFinalize(destination)
   }
 }
