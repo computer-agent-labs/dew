@@ -1952,7 +1952,9 @@ final class HintSystem {
             "\(services.commandSystem?.env.modals.modal != nil)", "\(tour.app?.isAnyModalShowing ?? false)",
             "\(tour.app?.showsThemePicker ?? false)", "\(services.preferences.enableNudges)",
             "\(tour.app.map { AppExtras.hints?.askFieldFocused(in: $0) == true } ?? false)", "\(env?.shortcuts.revision ?? 0)",
-            env?.shortcuts.mappingMode.rawValue ?? ""]
+            env?.shortcuts.mappingMode.rawValue ?? "",
+            // Set Up with Dew: a question asked, New chat pressed, the list or a chat opened (`setupNeedsNewChat`).
+            "\(tour.step == .dewAgentSetup && tour.app.map(setupNeedsNewChat) == true)"]
   }
 
   /// The tour may show in its window now: setup's card is gone, the windows of the last quit are back, no modal is up.
@@ -2158,7 +2160,9 @@ final class HintSystem {
     }
     if run.step == .dewAgentSetup, askDewOn, !run.dewAgentSetupRunning, !run.dewAgentSetupOpened, run.prepared,
        app.currentWorkspace?.isPrivate != true, let hints = AppExtras.hints, hints.hasChat(app.services) {
-      // Its prompt is in Dew Agent's list, open in this window.
+      // Its prompt is in Dew Agent's list, open
+      // in this window. Open on a chat with something in it (Ask Dew's step may have left a question there), the card
+      // rings New chat instead: the person makes it, the tour never does (`setupNeedsNewChat`).
       actions.hints.automated { hints.showAskDew(in: app, list: true) }
       tourOpenedDewAgent = true
       // The prompt the card rings is the one cue: the field gives up the keyboard and its focus glow (Ask Dew's step
@@ -2186,7 +2190,10 @@ final class HintSystem {
     if step == .sidebar, HintLook.sidebarOneAtATime {
       return TourScript.sidebarPart(scenarioSidebarPart ?? tour?.sidebarPart ?? 0, locked: LockedSection.isEnabled)
     }
+    // Set Up with Dew's card names what it would sort, as it is now, and asks for a new chat when Dew Agent shows one with
+    // something in it.
     let setup = step == .dewAgentSetup ? app.map { SetupCounts(library: $0.library) } : nil
+    let newChat = step == .dewAgentSetup && app.map(setupNeedsNewChat) == true
     let avail = askDewAvailability(in: app ?? keyApp)
     let hasPractice = services?.actions.hasAnyPracticePages ?? false
     let awayInQuick = app?.currentWorkspace?.isQuick == true
@@ -2194,7 +2201,16 @@ final class HintSystem {
     let otherLocal = (services?.library.visibleWorkspacesInThisWindow.count ?? 0) > 1
     return TourScript.copy(step, cohort: cohort, dewAgent: askDewOn, row: app.map(rowIsOn) ?? false, setup: setup,
                            dewAgentAvailability: avail, hasPracticePages: hasPractice, awayInQuick: awayInQuick,
-                           quickInOtherWindow: quickElsewhere, otherLocalWorkspace: otherLocal)
+                           quickInOtherWindow: quickElsewhere, otherLocalWorkspace: otherLocal, newChat: newChat)
+  }
+
+  /// Set Up with Dew: Dew Agent's panel in `app`'s window shows a chat with something in it (asked, or on its way), where
+  /// its prompts aren't, Set Up's among them. Its card then rings the panel's New chat, and once that's pressed, the
+  /// prompt in the new chat. The list and an empty chat show the prompts: no.
+  /// Read from what the panel shows, never from where the prompt last was: a prompt that's gone is never pointed at.
+  private func setupNeedsNewChat(_ app: AppState) -> Bool {
+    guard Self.showsDewAgent(app), app.currentWorkspace?.isAgents != true else { return false }
+    return AppExtras.hints?.panelThreadHasWords(in: app) == true
   }
 
   /// UI scenarios: the sidebar step's part their card shows.

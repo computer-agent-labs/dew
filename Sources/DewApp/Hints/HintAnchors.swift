@@ -82,7 +82,7 @@ enum HintAnchors {
       key = Self.key(id, of: item)
     case .lazySearchButton, .workspaceRow, .tidyBroom, .clearButton, .dewAgentButton, .allWorkspacesButton, .quickButton,
          .focusModeButton, .sidebarCreateButton, .nowPlayingCard, .agentsHubButton, .sharedWithMeButton,
-         .agentsNewChatButton, .sidebarParts, .sidebarLocked, .sidebarPages, .sidebarSide, .dewAgentSetupPrompt:
+         .agentsNewChatButton, .sidebarParts, .sidebarLocked, .sidebarPages, .sidebarSide, .dewAgentSetupPrompt, .dewAgentNewChat:
       key = Self.key(id)
     }
     // A part of the sidebar is the one in the sidebar that shows: the workspace swipe keeps the neighbouring

@@ -638,7 +638,8 @@ public enum TourScript {
   public static func copy(_ step: TourStep, cohort: TourCohort, dewAgent: Bool = true, row: Bool = false,
                           setup: SetupCounts? = nil, dewAgentAvailability: AskDewAvailability? = nil,
                           hasPracticePages: Bool = true, awayInQuick: Bool = false,
-                          quickInOtherWindow: Bool = false, otherLocalWorkspace: Bool = false) -> TourCopy {
+                          quickInOtherWindow: Bool = false, otherLocalWorkspace: Bool = false,
+                          newChat: Bool = false) -> TourCopy {
     let availability = dewAgentAvailability ?? (dewAgent ? .ready(panelOpen: false) : .unavailable)
     let dewAgentReady: Bool = { if case .ready = availability { true } else { false } }()
     switch step {
@@ -721,9 +722,13 @@ public enum TourScript {
       let sorts = "Dew Agent can sort \((setup?.text ?? "your pages and bookmarks")) into workspaces."
       // The card points at the prompt in Dew Agent's list: picking it is the go-ahead.
       // What it reads, said before it starts, in the tour's room.
-      let what = "\(sorts) It reads them and your site visits. Pick “Set up my browser”."
+      // `newChat`: Dew Agent shows a chat with something in it, where the prompts aren't: a new chat brings them back
+      // (the card guides the person to make it; Dew never makes it for them).
+      let what = "\(sorts) It reads them and your site visits. "
+        + (newChat ? "Start a new chat to set up your browser." : "Pick “Set up my browser”.")
       return dewAgent
-        ? TourCopy(subtitle: "", title: "Sort with Dew", body: what, bodyWithoutKey: what, anchor: .dewAgentSetupPrompt)
+        ? TourCopy(subtitle: "", title: "Sort with Dew", body: what, bodyWithoutKey: what,
+                   anchor: newChat ? .dewAgentNewChat : .dewAgentSetupPrompt)
         : TourCopy(subtitle: "", title: "Sort with Dew", body: "\(sorts) Turn on AI first.",
                    bodyWithoutKey: "\(sorts) Turn on AI first.")
     case .finale:

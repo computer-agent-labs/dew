@@ -146,7 +146,7 @@ final class HintPresenter {
   /// on screen (after Lazy Search closes, after another app was in front).
   private enum Said: Equatable {
     case hint(epoch: Int, token: Int)
-    case tour(TourStep)
+    case tour(TourStep, words: String)
   }
   @ObservationIgnored private var said: Said?
   @ObservationIgnored private var exit: Task<Void, Never>?
@@ -357,12 +357,13 @@ final class HintPresenter {
     }
   }
 
-  /// VoiceOver hears the card: it never takes the keyboard, so nothing else would say it's there. Once per hint and per
-  /// tour step, not each time the card comes back on screen.
+  /// VoiceOver hears the card: it never takes the keyboard, so nothing else would say it's there. Once per hint, and per
+  /// tour step and its words (a step's next part, Set Up with Dew's New chat and then its prompt), not each time the
+  /// card comes back on screen.
   private func announceOnce(_ next: Content) {
     let saying: Said = switch next {
     case .hint(let model): .hint(epoch: endedEpoch, token: model.token)
-    case .tour(let model): .tour(model.step)
+    case .tour(let model): .tour(model.step, words: next.announcement)
     }
     guard saying != said else { return }
     said = saying
@@ -671,6 +672,8 @@ final class HintPresenter {
     case .lazySearchButton, .dewAgentButton, .focusModeButton: Metrics.topBarButtonHeight
     // (Dew Agent's Set Up bubble: one line of 12.5 pt with its 6 pt above and below.)
     case .dewAgentSetupPrompt: 27
+    // (The + in the header of Dew Agent's panel: a 15 pt glyph in a plain button.)
+    case .dewAgentNewChat: 20
     case .tidyBroom, .clearButton: WorkspaceActionsRow.height
     // (In the sidebar's bottom bar it's a corner button; in the workspace column, a tile.)
     case .allWorkspacesButton, .quickButton, .sidebarCreateButton, .agentsHubButton, .sharedWithMeButton: 24
@@ -701,6 +704,7 @@ final class HintPresenter {
     case .allWorkspacesButton, .quickButton, .sidebarCreateButton, .agentsHubButton, .sharedWithMeButton: 10
     // (The bubble is a capsule.)
     case .dewAgentSetupPrompt: 13.5
+    case .dewAgentNewChat: 8
     }
   }
 
