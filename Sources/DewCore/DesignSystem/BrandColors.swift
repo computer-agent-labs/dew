@@ -74,11 +74,12 @@ public enum DewSymbol: String, CaseIterable, Sendable {
   /// incognito workspace's tile badge and sidebar title, its top-bar tag, Lazy Search's banner and the command that makes
   /// one.
   case incognito = "dew.incognito"
-  /// Tidy's broom with its sweeping swoosh (pick, 2026-11-07: Quiver's bold broom, strokes ×1.3), on the
-  /// workspace row beside Clear. In a 24 pt box, drawn as a template.
+  /// Tidy's broom, on the workspace row beside Clear: a solid straw broom leaning right, its handle, the band across its
+  /// top and the bristles with a scalloped edge. In a 24 pt box,
+  /// drawn as a template.
   case tidyBroom = "tidy.broom"
-  /// The same broom without its swoosh, and the swoosh alone: while Tidy works the broom moves along the swoosh, which
-  /// stays put (2026-11-08). Both in the broom's own 24 pt box, so they lay over each other exactly.
+  /// The same broom, and the swoosh alone: while Tidy works the broom moves along the swoosh, which stays put. Both in
+  /// the broom's own 24 pt box, so they lay over each other exactly.
   case tidyBroomBody = "tidy.broom.body"
   case tidyBroomSwoosh = "tidy.broom.swoosh"
   /// The All workspaces box standing still (`ClutterBoxGlyph` at rest, its gaps cut out), where it can't move: the
