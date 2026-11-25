@@ -95,20 +95,61 @@ struct EmbossedCardBackground: View {
     if dark || !stepsUp || MaxGlass.fill != nil { return nil }
     return min(1, Palette.glassFillOpacity(dark: false) + 0.15)
   }
+  /// On another card (the composer's agent squircle, in its box): over a frosted picture it draws its emboss alone, the
+  /// card under it being its surface, never a second fill stacked on it.
+  var onCard = false
   @Environment(Palette.self) private var palette
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.overFrostedPicture) private var overFrostedPicture
+
+  /// Over a frosted picture (`overFrostedPicture`): how much white fills the card, a step lighter than the page under it
+  /// in light, a step out of it in dark; buttons (chips) a step under the cards. Its tint is the page's, under it.
+  @MainActor static func frostedWhite(dark: Bool, stepsUp: Bool) -> Double {
+    #if DEW_E2E
+    if let steps = frostedStepsForTests { return dark ? (stepsUp ? steps.darkCard : steps.darkChip) : (stepsUp ? steps.lightCard : steps.lightChip) }
+    #endif
+    return dark ? (stepsUp ? 0.09 : 0.05) : (stepsUp ? 0.42 : 0.22)
+  }
+
+  #if DEW_E2E
+  /// E2E only: other card steps for the hill climb's captures (`hub-glass-steps`); nil: `frostedWhite`'s own.
+  @MainActor static var frostedStepsForTests: (lightCard: Double, lightChip: Double, darkCard: Double, darkChip: Double)?
+  #endif
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    let dark = colorScheme == .dark
     Group {
-      if palette.glassFrame {
+      if overFrostedPicture && !palette.incognito {
+        // Over the frosted picture: white on its glass, which draws no second backdrop over the blur under it.
+        if onCard {
+          Color.clear
+        } else if palette.glassFrame {
+          FrameGlass(fill: .white, shape: shape, fillOpacity: Self.frostedWhite(dark: dark, stepsUp: stepsUp))
+            .environment(\.maxGlassOverFrostedUnderlay, true)   // the page under it is frosted already (MaxGlassWallpaper)
+        } else {
+          shape.fill(Color.white.opacity(Self.frostedWhite(dark: dark, stepsUp: stepsUp)))
+        }
+      } else if palette.glassFrame {
         FrameGlass(fill: palette.background, shape: shape,
-                   fillOpacity: Self.fillOpacity(dark: colorScheme == .dark, incognito: palette.incognito, stepsUp: stepsUp))
+                   fillOpacity: Self.fillOpacity(dark: dark, incognito: palette.incognito, stepsUp: stepsUp))
           .environment(\.maxGlassOverDesktop, true)   // on the frame: clear over wallpaper glass (MaxGlassWallpaper)
       } else {
-        shape.fill(Color.white.opacity(colorScheme == .dark ? 0.06 : 0.42))
+        shape.fill(Color.white.opacity(dark ? 0.06 : 0.42))
       }
     }
     .embossed(cornerRadius: cornerRadius)
+  }
+}
+
+private struct OverFrostedPictureKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+  /// What's inside lies on the new page's frosted picture (`NewPageFrost`: a Dew Agent chat's tab, the Agents hub's pages):
+  /// `EmbossedCardBackground` there is white glass a step off the page, not the frame's tint.
+  /// Set where `PaneCards` lays a frosted page; cleared inside the composer's menus, whose rows keep their look.
+  var overFrostedPicture: Bool {
+    get { self[OverFrostedPictureKey.self] }
+    set { self[OverFrostedPictureKey.self] = newValue }
   }
 }

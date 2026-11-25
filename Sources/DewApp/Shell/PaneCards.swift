@@ -1088,6 +1088,7 @@ struct PaneContent: View {
         // A Dew Agent chat's tab: its words on frosted glass, not on the picture's dots (`NewPageFrost`).
         NewPageBackgroundView(frosted: dewPage == .agentThread)
         DewPageView(page: dewPage, tab: tab).padding(.top, topInset)
+          .environment(\.overFrostedPicture, dewPage == .agentThread)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .peekCutBack(peekInset, cornerRadius: cornerRadius)
