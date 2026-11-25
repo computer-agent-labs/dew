@@ -14,9 +14,9 @@ import DewCore
 ///
 /// Frosted (`NewPageFrost`, main b09137479: a Dew Agent chat's tab, where the picture's dots fought the words over it): the
 /// picture blurred to its soft colours (28 pt, its edges keeping the picture's colour: SwiftUI's `opaque` blur), under a
-/// veil toward the window's appearance (white at 55 % in light, black at 50 % in dark). SwiftUI's radius is the blur's
-/// standard deviation (28 pt: 56 px at 2x, fitted to today's captures), mixed in sRGB's encoded values as Core Animation
-/// mixes them. A still picture, so it's blurred once per size (Core Image in sRGB, at a quarter of the screen's scale:
+/// veil toward the window's appearance (white at 55 % in light, black at 50 % in dark). SwiftUI's radius 28 spreads like
+/// a Gaussian of 26.5 pt's deviation (`frostBlurSigma`, fitted to today's captures), mixed in sRGB's encoded values as
+/// Core Animation mixes them. A still picture, so it's blurred once per size (Core Image in sRGB, at a quarter of the screen's scale:
 /// nothing finer survives the blur) and shown stretched smooth; a gradient has nothing a 28 pt blur changes, so it only
 /// takes the veil.
 ///
@@ -57,6 +57,10 @@ final class TwinNewPage: NSView {
   }()
   /// The frost's blur, in points (`NewPageFrost.blurRadius`), and the veil's share (`NewPageFrost.veilOpacity`).
   static let frostBlurRadius: CGFloat = 28
+  /// The Gaussian's standard deviation that spreads as SwiftUI's blur of `frostBlurRadius` does, in points. Core
+  /// Animation's blur isn't an exact Gaussian: fitted to today's captures (macOS 27, 2x, the clouds light and dark), its
+  /// 28 spreads like a 26.5 pt deviation (53 px; at 28 the twin's clouds came out about 1 % flatter).
+  static let frostBlurSigma: CGFloat = 26.5
   static func frostVeilOpacity(dark: Bool) -> CGFloat { dark ? 0.5 : 0.55 }
   /// What it draws: read when it appears, on a theme change and each minute, never in layout or drawing (port rule 1).
   private var look: NewPageBackdrop.Look
@@ -234,7 +238,7 @@ final class TwinNewPage: NSView {
                                  width: drawn.width, height: drawn.height))
     guard let still = context.makeImage() else { return nil }
     let extent = CGRect(x: 0, y: 0, width: width, height: height)
-    let blurred = CIImage(cgImage: still).clampedToExtent().applyingGaussianBlur(sigma: Double(frostBlurRadius * work)).cropped(to: extent)
+    let blurred = CIImage(cgImage: still).clampedToExtent().applyingGaussianBlur(sigma: Double(frostBlurSigma * work)).cropped(to: extent)
     return frostContext.createCGImage(blurred, from: extent)
   }
 
