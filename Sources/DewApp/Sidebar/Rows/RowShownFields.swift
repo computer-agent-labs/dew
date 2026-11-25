@@ -40,7 +40,7 @@ final class RowShownFields {
       faviconURL = tab.faviconURL
       faviconImage = tab.liveState.faviconImage
       // The stored flag, not `loadState`: a load's progress steps don't wake the feed.
-      notLoaded = tab.liveState.isNotLoaded
+      notLoaded = tab.liveState.loadState == .notLoaded
       isPrivate = tab.isPrivatePage
     }
 

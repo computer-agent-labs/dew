@@ -83,7 +83,7 @@ final class ScriptTab: NSObject {
   }
 
   @objc var loading: Bool {
-    guard case .loading = browserTab?.liveState.loadPhase else { return false }
+    guard case .loading = browserTab?.liveState.loadState else { return false }
     return true
   }
 

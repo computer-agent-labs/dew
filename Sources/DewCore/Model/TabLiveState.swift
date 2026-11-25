@@ -23,26 +23,6 @@ public final class TabLiveState {
     }
     public var error: LoadError? { if case .loaded(let e) = self { return e } else { return nil } }
     public var hasError: Bool { error != nil }
-    /// Where the load is, without how far along: `loadPhase`.
-    public var phase: LoadPhase {
-      switch self {
-      case .notLoaded: return .notLoaded
-      case .loading: return .loading
-      case .loaded(let e): return .loaded(e)
-      }
-    }
-  }
-
-  /// A page's load without its progress. Views that only show whether the page is loading, loaded or failed read this
-  /// (or `isLoading`, `loadError`): each progress step of a load leaves it alone, so they don't update ~60 times a load.
-  public enum LoadPhase: Equatable, Sendable {
-    case notLoaded
-    case loading
-    case loaded(LoadError?)
-
-    public var isLoading: Bool { self == .loading }
-    public var error: LoadError? { if case .loaded(let e) = self { return e } else { return nil } }
-    public var hasError: Bool { error != nil }
   }
 
   // Deletion (undo "limbo")
@@ -71,30 +51,7 @@ public final class TabLiveState {
   public var pageEngine: PageEngine = .chromium
   /// WebKit routing's bar: protected video can't play in Dew (`ProtectedVideoBar`); nil when none shows.
   public var protectedVideoBar: ProtectedVideoBar?
-  /// Where the page's load is (`LoadPhase`), stored apart from its progress: a progress step doesn't touch it.
-  public private(set) var loadPhase: LoadPhase = .notLoaded
-  /// How far along the load is, 0…1: 0 not loaded, 1 loaded (`LoadState.progress`). Only progress readers read it.
-  public private(set) var loadProgress: Double = 0
-  /// The load's error, if it failed (`loadPhase.error`), stored on its own and only when it changes: a load that starts
-  /// or ends leaves it alone, so the views that show only the error page, the band's frame colour or an agent's
-  /// "can't see this page" don't update at each loading↔loaded flip (a page's iframes flip it a few times a second).
-  public private(set) var loadError: LoadError?
-  /// The page has no load at all (`loadPhase == .notLoaded`: never loaded, freed, no browser), stored on its own and
-  /// only when it changes: the sidebar row's dimmed "unloaded" look reads it, and a loading↔loaded flip leaves it alone.
-  public private(set) var isNotLoaded = true
-  /// The load with its progress, made of `loadPhase` and `loadProgress`: a reader reads the progress only while the page
-  /// loads, so it updates at each step then (and a view that needs only the phase reads `loadPhase` instead). Every write
-  /// goes through `setLoadState(_:)`, which stores each half only when it changes.
-  public var loadState: LoadState {
-    get {
-      switch loadPhase {
-      case .notLoaded: return .notLoaded
-      case .loading: return .loading(loadProgress)
-      case .loaded(let e): return .loaded(e)
-      }
-    }
-    set { setLoadState(newValue) }
-  }
+  public var loadState: LoadState = .notLoaded { didSet { if oldValue != loadState { updateLoadDisplay() } } }
   /// When the page's main content came in (`BrowserState.mainContentLoadedAt`: its document reached DOMContentLoaded);
   /// nil until then. Dew Agent reads a page once it's in (`DewAgentPageReadiness`); `loadState` is unchanged by it.
   public var mainContentLoadedAt: Date? { didSet { if oldValue != mainContentLoadedAt { updateLoadDisplay() } } }
@@ -102,12 +59,12 @@ public final class TabLiveState {
   /// After `SlowPage.threshold` the page says it's still waiting (`slowPage`).
   public var navigationPendingSince: Date? { didSet { if oldValue != navigationPendingSince { updateLoadDisplay() } } }
   /// The page's pill fill, 0…1 (`PageLoadDisplay.progress`): the load's progress until the page looks loaded, then full.
-  /// Stored, and written only when it changes (`updateLoadDisplay`): a page's iframes flip its load's phase loading <->
-  /// loaded many times a second (about 20 on Speedometer) with the pill full both ways, and each flip told every reader of
-  /// a value made from `loadPhase` again (the row's fill, the top bar's Stop / Reload and its tooltip), for nothing.
+  /// Stored, and written only when it changes (`updateLoadDisplay`): a page's iframes flip its load loading <-> loaded
+  /// many times a second (about 20 on Speedometer) with the pill full both ways, and each flip told every reader of a value
+  /// made from `loadState` again (the row's fill, the top bar's Stop / Reload and its tooltip), for nothing.
   public private(set) var displayedLoadProgress: Double = 0
-  /// The top bar's reload button shows Stop (`PageLoadDisplay.showsStop`), from the load's phase alone: it doesn't change
-  /// at each progress step. Stored and written only when it changes, as `displayedLoadProgress`.
+  /// The top bar's reload button shows Stop (`PageLoadDisplay.showsStop`): it doesn't change at each progress step.
+  /// Stored and written only when it changes, as `displayedLoadProgress`.
   public private(set) var displaysLoading = false
   /// The "Still waiting for <host>…" / "Stopped loading <host>" the page shows (`SlowPage`, `slowPagePhase`); stale once
   /// a document commits.
@@ -263,38 +220,19 @@ public final class TabLiveState {
 
   public init() {}
 
-  /// The page is loading; reads only `loadPhase`.
-  public var isLoading: Bool { loadPhase.isLoading }
-
-  /// The one place a load state is stored: its phase, its progress, its error and whether it has a load at all, each
-  /// only when it differs (`loadError` and `isNotLoaded` always agree with `loadPhase`).
-  public func setLoadState(_ state: LoadState) {
-    let phase = state.phase
-    update(\.loadPhase, to: phase)
-    update(\.loadProgress, to: state.progress)
-    update(\.loadError, to: phase.error)
-    update(\.isNotLoaded, to: phase == .notLoaded)
-    updateLoadDisplay()
-  }
-
   /// `displayedLoadProgress` and `displaysLoading` from the load and the page's main content, each written only when it
-  /// changes. Runs at each write of what they're made of (`setLoadState`, `mainContentLoadedAt`, `navigationPendingSince`).
+  /// changes. Runs at each change of what they're made of (`loadState`, `mainContentLoadedAt`, `navigationPendingSince`).
   private func updateLoadDisplay() {
-    let isLoading = loadPhase.isLoading
-    let looksLoaded = PageLoadDisplay.looksLoaded(isLoading: isLoading, mainContentLoadedAt: mainContentLoadedAt,
-                                                  navigationPendingSince: navigationPendingSince)
-    update(\.displayedLoadProgress, to: looksLoaded ? 1 : loadProgress)
-    update(\.displaysLoading, to: PageLoadDisplay.showsStop(isLoading: isLoading, mainContentLoadedAt: mainContentLoadedAt,
-                                                             navigationPendingSince: navigationPendingSince))
+    let progress = PageLoadDisplay.progress(loadState: loadState, mainContentLoadedAt: mainContentLoadedAt,
+                                            navigationPendingSince: navigationPendingSince)
+    if progress != displayedLoadProgress { displayedLoadProgress = progress }
+    let loading = PageLoadDisplay.showsStop(loadState: loadState, mainContentLoadedAt: mainContentLoadedAt,
+                                            navigationPendingSince: navigationPendingSince)
+    if loading != displaysLoading { displaysLoading = loading }
   }
-  public var isPlayingAudio: Bool { isAudible && !isMuted }
 
-  /// Stores `value` only when it differs from what's there. An `@Observable` property's setter tells every view that
-  /// reads it to update even when the value is the same, and the engine reports a page's loading, history buttons and
-  /// security over and over with nothing new (`TabRuntime.apply`): those repeats would lay out the shell each time.
-  func update<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<TabLiveState, Value>, to value: Value) {
-    if self[keyPath: keyPath] != value { self[keyPath: keyPath] = value }
-  }
+  public var isLoading: Bool { loadState.isLoading }
+  public var isPlayingAudio: Bool { isAudible && !isMuted }
 }
 
 /// Where a page was and what the panes showed before ⇧→ (or ⇧←) sent it to the other section (`TabLiveState.sideTrip`).

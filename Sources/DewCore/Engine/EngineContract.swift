@@ -210,10 +210,6 @@ public struct BrowserState: Equatable, Sendable {
   /// Main-frame loads that failed so far (not ERR_ABORTED), counted: a failure reported in the same coalesced
   /// notification as its start still shows as a new one (`ErrorAutoRetry`).
   public var loadFailureCount = 0
-  /// Loads that ended so far (the page stopped loading: a frame's load, a failed or stopped one too), counted: a load that
-  /// starts and ends between two reports (both in one coalesced notification) still shows as a new end
-  /// (`TabRuntime`'s "loaded" hooks).
-  public var loadEndCount = 0
   public var hasVideo: Bool = false
   /// A video with media keys (EME / Widevine), playing or paused: the page isn't captured then (a capture makes protected
   /// video blink on screen). Told with `.media`.

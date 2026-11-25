@@ -30,7 +30,7 @@ struct PaneToolbarTint: Equatable {
       return
     }
     if let live = tab?.liveState, tab?.isNativePage == false {
-      if live.miniWindowID != nil || live.loadError != nil {
+      if live.miniWindowID != nil || live.loadState.error != nil {
         self = .frame(palette)
         return
       }

@@ -598,13 +598,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
   }
 
-  /// Keeps the active page scrolled into view when it changes (old TabList `scrollTo(activeTab.id)`), and each time a
-  /// page takes the keyboard focus (`pageFocusCount`: a click into the page brings its row back into view).
+  /// Keeps the active page scrolled into view when it changes.
   private func trackActiveTab() {
     guard let workspace else { return }
     let gen = generation
     _ = withObservationTracking {
-      (workspace.primaryTab, workspace.secondaryTab, workspace.liveState.focusedOn, workspace.liveState.pageFocusCount)
+      (workspace.primaryTab, workspace.secondaryTab, workspace.liveState.focusedOn)
     } onChange: { [weak self] in
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
@@ -1289,7 +1288,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .tab, .createPage, .folder, .folderDropArea: return Metrics.tabRowPitch
     case .divider: return FolderMetrics.dividerRowHeight
     case .newChat: return Metrics.tabRowPitch
-    // Under a folder's card, the card's room more above it (`AgentHubHeaderRow`): its label as far under the card's edge
+    // Under a folder's card, the card's room more above it: its label as far under the card's edge
     // as Chats' is under New chat's row.
     case .hubHeader: return TabListRowMetrics.dividerHeight(atTop: false) + (followsCard(index, in: table) ? FolderMetrics.cardEdgePadding : 0)
     case .emptyDropArea(let section):

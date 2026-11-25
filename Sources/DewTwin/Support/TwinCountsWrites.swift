@@ -83,8 +83,8 @@ enum TwinCountsWrites {
       })
     }
     return [
-      l("loadPhase") { _ = $0.loadPhase }, l("loadProgress") { _ = $0.loadProgress }, l("loadError") { _ = $0.loadError },
-      l("isNotLoaded") { _ = $0.isNotLoaded }, l("mainContentLoadedAt") { _ = $0.mainContentLoadedAt },
+      l("loadState") { _ = $0.loadState }, l("displayedLoadProgress") { _ = $0.displayedLoadProgress },
+      l("displaysLoading") { _ = $0.displaysLoading }, l("mainContentLoadedAt") { _ = $0.mainContentLoadedAt },
       l("navigationPendingSince") { _ = $0.navigationPendingSince }, l("slowPage") { _ = $0.slowPage },
       l("documentGeneration") { _ = $0.documentGeneration }, l("canGoBack") { _ = $0.canGoBack },
       l("canGoForward") { _ = $0.canGoForward }, l("isAudible") { _ = $0.isAudible }, l("isMuted") { _ = $0.isMuted },
@@ -107,7 +107,7 @@ enum TwinCountsWrites {
       t("parent") { _ = $0.parent }, t("locked") { _ = $0.locked },
       w("primaryTab") { _ = $0.primaryTab }, w("secondaryTab") { _ = $0.secondaryTab }, w("tabs") { _ = $0.tabsArray },
       w("title") { _ = $0.title }, w("focusedOn") { _ = $0.liveState.focusedOn },
-      w("pageFocusCount") { _ = $0.liveState.pageFocusCount }, w("selection") { _ = $0.liveState.selection },
+      w("selection") { _ = $0.liveState.selection },
       a("shownWorkspace") { _ = $0.shownWorkspace }, a("activeApplet") { _ = $0.activeApplet },
       a("displayedPrimaryTab") { _ = $0.displayedPrimaryTab }, a("displayedSecondaryTab") { _ = $0.displayedSecondaryTab },
       a("presentationHold") { _ = $0.presentationHold }, a("isFullScreen") { _ = $0.isFullScreen },

@@ -143,8 +143,6 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL failedLoadWasPost;
 /// Main-frame load failures so far (`onLoadError`, never ERR_ABORTED).
 @property(nonatomic, readonly) NSInteger loadFailureCount;
-/// Loads that ended so far (`onLoadingState` from loading to not loading: a frame's load, a failed or stopped one too).
-@property(nonatomic, readonly) NSInteger loadEndCount;
 /// When the main frame's current document reached DOMContentLoaded (its HTML is parsed: the main content is in), at the
 /// latest its full load; nil before, after a failed load, and from the next document's commit until it gets there.
 @property(nonatomic, readonly, copy, nullable) NSDate* mainContentLoadedAt;

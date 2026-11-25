@@ -458,7 +458,7 @@ final class DewCommands {
     if t.isPoppedOut { flags.append("mini-window") }
     let tab = app.library.tab(withID: t.id)
     let loading: Bool
-    if case .loading = tab?.liveState.loadPhase { loading = true } else { loading = false }
+    if case .loading = tab?.liveState.loadState { loading = true } else { loading = false }
     if loading { flags.append("loading") }
     let loaded = tab.map { app.runtime.browser(for: $0) != nil && !$0.liveState.isDiscarded } ?? false
     if !loaded { flags.append("unloaded") }

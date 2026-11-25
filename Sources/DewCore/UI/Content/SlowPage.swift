@@ -76,7 +76,7 @@ public extension TabLiveState {
   /// The wait the page shows now (`SlowPage`). Nothing over a load error (its card shows) or once a document committed.
   var slowPagePhase: SlowPage.Phase {
     // The record first: a page that never waited reads nothing else (its view doesn't re-render with every progress).
-    guard let record = currentSlowPage, loadError == nil else { return .none }
+    guard let record = currentSlowPage, loadState.error == nil else { return .none }
     if let since = navigationPendingSince, since != record.since { return .none }  // a newer navigation, not due yet
     if record.stopped { return .stopped(record) }
     return navigationPendingSince != nil ? .waiting(record) : .none
@@ -91,14 +91,14 @@ public extension TabLiveState {
 
   /// The page area shows the slow page's empty look: it waited in the empty page area and nothing committed since (Stop
   /// and Try Again keep it: the browser has no page to show).
-  var slowPageKeepsAreaEmpty: Bool { currentSlowPage?.inPage == true && loadError == nil }
+  var slowPageKeepsAreaEmpty: Bool { currentSlowPage?.inPage == true && loadState.error == nil }
 
   /// At `now`, records the wait for the pending navigation if it's due (pending for `SlowPage.threshold`, no error):
   /// where it shows (the empty page area, or a toast over the page still showing) and the address (`pendingURL`, the
   /// engine's, after redirects). True if the page shows it now.
   @discardableResult
   func showSlowPageIfDue(now: Date, pendingURL: URL?) -> Bool {
-    guard loadError == nil, let since = navigationPendingSince, let due = SlowPage.dueDate(pendingSince: since), now >= due else {
+    guard loadState.error == nil, let since = navigationPendingSince, let due = SlowPage.dueDate(pendingSince: since), now >= due else {
       return false
     }
     if let record = currentSlowPage, record.since == since { return true }  // already showing (or stopping)

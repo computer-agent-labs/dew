@@ -316,7 +316,7 @@ public final class PageComebacks {
     guard let comeback = tab.liveState.comeback, !dropIfItDoesntFit(comeback, tab), comeback.phase == .coming else { return }
     let live = tab.liveState
     // A load error, a crash, or a card of its own (`trouble`: stuck, crashed, which wins): the live page takes over.
-    if live.loadError != nil || live.isCrashed || live.trouble != nil {
+    if live.loadState.hasError || live.isCrashed || live.trouble != nil {
       handOver(tab)
     } else if live.mainContentLoadedAt != nil, live.documentGeneration != comeback.document, !probing.contains(tab.id),
               let handle = runtime?.browser(for: tab), let document = handle.state.documentURL,
@@ -519,7 +519,7 @@ public final class PageComebacks {
     guard let runtime, let handle = runtime.browser(for: tab), handle is PagePictureCapturing, !runtime.isPrivate(tab),
           !tab.isApplet else { return nil }
     let live = tab.liveState
-    guard live.miniWindowID == nil, !live.inFullscreenWindow, !live.isDiscarded, !live.isCrashed, live.loadError == nil,
+    guard live.miniWindowID == nil, !live.inFullscreenWindow, !live.isDiscarded, !live.isCrashed, !live.loadState.hasError,
           live.comeback == nil, let scheme = tab.url?.scheme?.lowercased(), ["http", "https", "file"].contains(scheme),
           canDraw(handle.view) || !needsWindow else { return nil }
     return look(for: tab)

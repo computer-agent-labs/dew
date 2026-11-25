@@ -103,7 +103,7 @@ extension UISuites {
       app.actions.goToTab(tabs[0])
       try await ctx.waitUntil("the six pages loaded and the first shown", timeout: 20) {
         app.currentWorkspace === space && space.primaryTab === tabs[0]
-          && tabs.allSatisfy { !$0.liveState.isNotLoaded && !$0.liveState.loadState.isLoading }
+          && tabs.allSatisfy { $0.liveState.loadState != .notLoaded && !$0.liveState.loadState.isLoading }
       }
       if NSApp.isActive || E2EBackground.enabled, let content = w.contentView {
         await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)

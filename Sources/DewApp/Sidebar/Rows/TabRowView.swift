@@ -654,7 +654,7 @@ struct TabRowIcon: View {
 
   private var showActive: Bool {
     let shown = feedShown?.tabID == tab.id ? feedShown : nil
-    let notLoaded = shown?.notLoaded ?? tab.liveState.isNotLoaded
+    let notLoaded = shown?.notLoaded ?? (tab.liveState.loadState == .notLoaded)
     // An agent thread's icon carries its own state (`AgentThreadIcon`: gray at rest, the accent working or waiting).
     return !app.preferences.onlyColorLoadedTabIcons || isHighlighted || (!notLoaded && !(shown?.isNativePage ?? tab.isNativePage))
       || tab.dewPage == .agentThread
@@ -797,7 +797,7 @@ struct TabRowTitle: View {
     // The row's fields as last taken (`RowShownFields`), unless the page's own name changed since: a rename shows at
     // once, as before, and the next frame's reading has it too.
     let shown = feedShown?.tabID == tab.id && feedShown?.overriddenTitle == tab.overriddenTitle ? feedShown : nil
-    let loaded = shown.map { $0.isNativePage || !$0.notLoaded } ?? (tab.isNativePage || !tab.liveState.isNotLoaded)
+    let loaded = shown.map { $0.isNativePage || !$0.notLoaded } ?? (tab.isNativePage || tab.liveState.loadState != .notLoaded)
     let rowTitle = shown?.title ?? tab.titleForTabRow
     let isNewPage = shown?.isNewPage ?? tab.isNewPage
     let fade = animationPolicy(UnseenRowFade.plays ? .easeInOut(duration: 0.1) : nil)

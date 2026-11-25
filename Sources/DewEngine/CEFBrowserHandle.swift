@@ -69,7 +69,6 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     s.navigationPendingSince = core.navigationPendingSince
     s.pendingNavigationURL = core.pendingNavigationURL
     s.loadFailureCount = core.loadFailureCount
-    s.loadEndCount = core.loadEndCount
     s.hasVideo = core.hasVideo
     s.hasProtectedVideo = core.hasProtectedVideo
     s.isInPictureInPicture = core.isInPictureInPicture

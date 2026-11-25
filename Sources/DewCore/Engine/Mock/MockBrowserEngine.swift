@@ -367,7 +367,6 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     state.canGoBack = index > 0
     state.canGoForward = index < history.count - 1
     state.isLoading = false
-    state.loadEndCount += 1
     state.progress = 1
     state.isSecure = url.scheme == "https"
     if let code = MockPage.errorCode(for: url) {
@@ -442,7 +441,6 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     loadTask = nil
     if state.isLoading {
       state.isLoading = false
-      state.loadEndCount += 1
       state.progress = 1
       state.navigationPendingSince = nil
       state.pendingNavigationURL = nil
@@ -465,7 +463,6 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
       self.state.pendingNavigationURL = nil
       self.state.mainContentLoadedAt = nil
       self.state.isLoading = false
-      self.state.loadEndCount += 1
       self.state.progress = 1
       self.notify([.loading, .content])
     }

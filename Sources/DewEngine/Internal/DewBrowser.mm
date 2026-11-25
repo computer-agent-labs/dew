@@ -1255,7 +1255,6 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   BOOL _lastNavigationIsPost;
   BOOL _failedLoadWasPost;
   NSInteger _loadFailureCount;
-  NSInteger _loadEndCount;
   BOOL _hasVideo, _isInPictureInPicture, _isSecure, _isEditableFocused;
   NSTimeInterval _extensionLeaseTypedAt;  // `leaseExtensionsTyping:`
   NSTimeInterval _personInputAt;          // the last click or key into this page (`notePersonInput`)
@@ -1509,9 +1508,6 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 }
 - (NSInteger)loadFailureCount {
   return _loadFailureCount;
-}
-- (NSInteger)loadEndCount {
-  return _loadEndCount;
 }
 - (BOOL)hasVideo {
   return _hasVideo;
@@ -3618,11 +3614,6 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)onLoadingProgress:(double)progress {
-  // Reported only when it changed (as every other field is): a report of the same value is nothing new for the delegate,
-  // which runs its whole state update for each (`TabRuntime.apply`). The value that ends a load is 1 (`onLoadingState`).
-  if (_progress == progress) {
-    return;
-  }
   _progress = progress;
   [self notify:DewStateFieldLoading];
 }
@@ -3686,8 +3677,6 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     f |= DewStateFieldLoading;
     if (!loading) {
       _progress = 1.0;
-      // Counted: a load that starts and ends before the coalesced report (`notify:`) still reads as one that ended.
-      ++_loadEndCount;
       // A navigation that ended without committing or failing (stopped, a download, a 204) is over too.
       f |= [self endPendingNavigation];
       [self refreshZoomLevel];
