@@ -660,8 +660,9 @@ struct LazySearchHighlight: View {
         .embossed(cornerRadius: 8)
     } else {
       // The highlighted row is the page row's raised glass (picking C over a flat fill that read weak,
-      // nearly gone in dark): the frame's glass with its emboss, at the frame's fill like a button (`stepsUp: false`).
-      EmbossedCardBackground(cornerRadius: 8, stepsUp: false)
+      // nearly gone in dark): glass with its emboss, stepped up a level as cards are in light mode (the contrast work,
+      // ee733a16a) so it stands off the panel; at the panel's own fill it was the same brightness and read as nothing.
+      EmbossedCardBackground(cornerRadius: 8)
     }
   }
 }
