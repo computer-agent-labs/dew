@@ -48,13 +48,19 @@ final class TwinNewPage: NSView {
   }
   /// What the picture was drawn for: drawn again only when one of these changes.
   private var drawn: (look: NewPageBackdrop.Look, size: CGSize, scale: CGFloat, reach: CGFloat)?
-  /// The frosted picture's context (`frostedPicture`), working in sRGB's own encoded values, not Core Image's default
-  /// linear light: SwiftUI's `.blur` (Core Animation's) mixes the encoded values, so a light cloud spreads less into a dark
-  /// sky. Blurred in linear light, a dark picture came out about 3-4 levels lighter all over (3.9M px a capture).
-  private static let frostContext: CIContext = {
-    guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return CIContext() }
-    return CIContext(options: [.workingColorSpace: space, .outputColorSpace: space])
-  }()
+  /// The frosted picture's contexts (`frostedPicture`), one per window colour space, each working in that space's own
+  /// encoded values, not Core Image's default linear light: SwiftUI's `.blur` (Core Animation's) mixes the encoded values
+  /// of the window's backing, so a light cloud spreads less into a dark sky. Blurred in linear light, a dark picture came
+  /// out about 3-4 levels lighter all over (3.9M px a capture).
+  private static var frostContexts: [String: CIContext] = [:]
+
+  private static func frostContext(_ space: CGColorSpace) -> CIContext {
+    let key = space.name.map { $0 as String } ?? "\(space)"
+    if let known = frostContexts[key] { return known }
+    let context = CIContext(options: [.workingColorSpace: space, .outputColorSpace: space])
+    frostContexts[key] = context
+    return context
+  }
   /// The frost's blur, in points (`NewPageFrost.blurRadius`), and the veil's share (`NewPageFrost.veilOpacity`).
   static let frostBlurRadius: CGFloat = 28
   /// The Gaussian's standard deviation that spreads as SwiftUI's blur of `frostBlurRadius` does, in points. Core
@@ -223,9 +229,24 @@ final class TwinNewPage: NSView {
     if frosted { needsLayout = true }
   }
 
+  /// The window's colour space, the frost's blur is mixed in (`frostedPicture`); sRGB before it has a window.
+  private var frostSpace: CGColorSpace {
+    window?.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+  }
+
+  /// A new screen's colour space (or scale): the frosted picture is blurred again in it.
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    guard frosted else { return }
+    drawn = nil
+    needsLayout = true
+  }
+
   /// `art` as the picture layer draws it in `box` (aspect fill, centred, no smoothing), blurred by the frost's radius with
-  /// its edges kept (clamped before the blur, so they don't fade toward clear), at `scale` / 4.
-  private static func frostedPicture(_ art: CGImage, box: CGSize, scale: CGFloat) -> CGImage? {
+  /// its edges kept (clamped before the blur, so they don't fade toward clear), at `scale` / 4. Blurred and handed back
+  /// in `space`, the window's: today's picture is matched into the window's colour space before its blur, and the result
+  /// rounded once; an sRGB picture blurred, rounded, then matched by Core Animation came out about half a level darker.
+  private static func frostedPicture(_ art: CGImage, box: CGSize, scale: CGFloat, space window: CGColorSpace) -> CGImage? {
     let work = max(0.5, scale / 4)
     let width = Int((box.width * work).rounded(.up)), height = Int((box.height * work).rounded(.up))
     guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -239,7 +260,7 @@ final class TwinNewPage: NSView {
     guard let still = context.makeImage() else { return nil }
     let extent = CGRect(x: 0, y: 0, width: width, height: height)
     let blurred = CIImage(cgImage: still).clampedToExtent().applyingGaussianBlur(sigma: Double(frostBlurSigma * work)).cropped(to: extent)
-    return frostContext.createCGImage(blurred, from: extent)
+    return frostContext(window).createCGImage(blurred, from: extent, format: .RGBA8, colorSpace: window)
   }
 
   private func draw(in size: CGSize) {
@@ -253,7 +274,7 @@ final class TwinNewPage: NSView {
       // GeometryReader, which reaches up past the card as the gradient's Canvas does (clipped to the card).
       gradient.contents = nil
       let box = pictureBox(size)
-      if frosted, let frost = Self.frostedPicture(art.image, box: box.size, scale: scale) {
+      if frosted, let frost = Self.frostedPicture(art.image, box: box.size, scale: scale, space: frostSpace) {
         picture.contents = frost
         picture.contentsGravity = .resize
         picture.magnificationFilter = .linear
