@@ -114,6 +114,10 @@ enum EngineWiring {
       sandboxed: passthrough["no-sandbox-helpers"] == nil)
     engineOptions.liveMainFrameRate = true
     engineOptions.mainFrameFullRate = refreshRate.pagesAtFullRate
+    // Sites' notifications through macOS (as above): on an engine with patch 0038 Chromium posts them through
+    // UNUserNotificationCenter and shares the centre's delegate with Dew's own (`AgentNotifications`).
+    engineOptions.systemNotifications = !options.isDevOrTestLaunch || options.passthroughSwitches["system-notifications"] != nil
+    DewEngineBootstrap.notificationCenterDelegate = AgentNotifications.shared
     // Chromium never brings Dew forward on its own: Dew's rules decide.
     DewEngineBootstrap.setAppActivationPolicy(mayActivate: { !AppActivation.suppressed },
                                               activate: { AppActivation.activate(ignoringOtherApps: true) })
@@ -182,7 +186,15 @@ enum EngineWiring {
   /// WebKit page only (Settings › Advanced › Experimental "Play protected video with WebKit"; off, it never is).
   static func withWebKit(_ engine: any BrowserEngine, options: LaunchOptions) -> any BrowserEngine {
     let account = accountProfile(options), root = engineRoot(options)
-    return RoutingEngine(primary: engine) { WebKitBrowserEngine(account: account, dataRoot: root) }
+    // `webKitStoresUsed` goes in this data folder's settings, as its stores do: one run's WebKit page doesn't reach
+    // another data folder's runs (`.standard` for a person's install, as before).
+    // A site's notification on a WebKit page may ask macOS while it's undecided, as Chromium's do, except on dev and
+    // test launches without --system-notifications.
+    let mayAsk = !options.isDevOrTestLaunch || options.passthroughSwitches["system-notifications"] != nil
+    return RoutingEngine(primary: engine, defaults: AppDelegate.profileDefaults(options)) {
+      // Its pages' site prompts and notifications share Chromium's site settings.
+      WebKitBrowserEngine(account: account, dataRoot: root, settings: engine, mayAskMacOSForNotifications: mayAsk)
+    }
   }
 
   /// Chromium's root (`root_cache_path`). Each account's data of its own: `Accounts/Chromium`, every account's website

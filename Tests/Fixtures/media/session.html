@@ -15,7 +15,7 @@ if (new URLSearchParams(location.search).get('early') === '1') {
 </head>
 <body>
 <h1>Media session</h1>
-<p>A 12 s tone (looped) with <code>navigator.mediaSession</code> metadata and handlers. Query: <code>mode=element|video|detached|shadow|short|webaudio</code> (video: a 6 s clip with sound, looped),
+<p>A 12 s tone (looped) with <code>navigator.mediaSession</code> metadata and handlers. Query: <code>mode=element|video|detached|shadow|short|webaudio</code> (video: a 6 s clip with sound, looped; <code>src=mp4</code>: H.264 and AAC, for WebKit pages),
 <code>meta=0</code> (no metadata), <code>handlers=0</code> (no next / previous), <code>own=1</code> (its own play / pause handlers),
 <code>early=1</code> (only a next handler, taken by the page's first script), <code>auto=1</code>.</p>
 <div class="row"><button id="play">Play</button><button id="pause">Pause</button><button id="next">Next track</button><button id="end">End</button><button id="swap">Swap source (slow)</button></div>
@@ -32,7 +32,7 @@ if (new URLSearchParams(location.search).get('early') === '1') {
     const root = document.getElementById('host').attachShadow({mode: 'open'});
     a = document.createElement('audio'); a.src = src; root.appendChild(a);
   } else if (mode === 'video') {
-    a = document.createElement('video'); a.id = 'a'; a.src = '/media/test-vp9.webm'; a.width = 320; a.playsInline = true;
+    a = document.createElement('video'); a.id = 'a'; a.src = F.params.get('src') === 'mp4' ? '/media/test-h264.mp4' : '/media/test-vp9.webm'; a.width = 320; a.playsInline = true;
     document.body.appendChild(a);
   } else if (mode !== 'webaudio') {
     a = document.createElement('audio'); a.id = 'a'; a.src = src; document.body.appendChild(a);

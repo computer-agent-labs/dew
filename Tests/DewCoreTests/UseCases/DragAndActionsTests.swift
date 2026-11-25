@@ -1649,6 +1649,28 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(ws.primaryTab === b, "Main goes on to the next page outside the family")
   }
 
+  /// The side page dropped on the main card (dragged by its address or its row): it's the main page,
+  /// and with Side left empty the split screen closes, so the next main page dragged finds the side's drop area again
+  /// (it opens only over a closed split screen). ⌘Z puts it back, open on it. With another side page left, it stays
+  /// open on that one.
+  func testASidePageDroppedOnMainClosesTheSplitScreenItLeavesEmpty() {
+    let a = tab("a"); let b = tab("b"); let c = tab("c")
+    actions.goToTab(a)
+    actions.toggleTabInSideView(b)
+    XCTAssertEqual(effects.splitScreenOpen, true)
+    TabDropResolver.dropOnSplitScreen(session: TabDragSession(draggingTab: b), actions: actions)
+    XCTAssertTrue(!b.displayInSideView && ws.primaryTab === b, "b is the main page")
+    XCTAssertEqual(effects.splitScreenOpen, false, "Side empty: the split screen closes")
+    effects.performUndo()
+    XCTAssertTrue(b.displayInSideView && ws.secondaryTab === b, "⌘Z: back in Side")
+    XCTAssertEqual(effects.splitScreenOpen, true, "and the split screen open on it")
+    // Two side pages: the one left shows, the split screen stays open.
+    actions.toggleTabInSideView(c)
+    TabDropResolver.dropOnSplitScreen(session: TabDragSession(draggingTab: c), actions: actions)
+    XCTAssertTrue(!c.displayInSideView && ws.secondaryTab === b)
+    XCTAssertEqual(effects.splitScreenOpen, true, "b still in Side: open")
+  }
+
   func testDuplicateIntoTheCurrentWorkspaceAfterTheShownPage() {
     // Lazy Search's ⌘⏎: a page of another workspace is copied here.
     let other = Fixture.workspace("O", in: library)

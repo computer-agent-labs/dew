@@ -153,6 +153,17 @@ final class PaletteTests: XCTestCase {
     assertHex(palette.titleBar.rgba(for: Appearances.light), RGBA(hex: "1F2536")!.highlighted(.low).hex)
     assertHex(palette.titleBar.rgba(for: Appearances.dark), RGBA(hex: "1F2536")!.highlighted(.low).hex)
     XCTAssertEqual(palette.titleBarColorScheme, .dark)
+
+    // Two backgrounds on screen (a Dew Agent chat's tab and the one replacing it): the first going away leaves the
+    // wallpaper on under the other; it goes off with the last.
+    palette.showsWallpaper = false
+    palette.backdropAppeared()
+    palette.backdropAppeared()
+    palette.backdropDisappeared()
+    assertHex(palette.background.rgba(for: Appearances.dark), "1B2636", tolerance: 0)
+    palette.backdropDisappeared()
+    XCTAssertFalse(palette.showsWallpaper)
+    XCTAssertEqual(palette.accent, .accentMain)
   }
 
   /// With no website to follow, Magic follows the Mac: a wallpaper whose average disagrees with the Mac's appearance

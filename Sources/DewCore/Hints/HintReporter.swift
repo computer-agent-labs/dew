@@ -20,6 +20,8 @@ public final class HintReporter {
   public var onPageSwitch: (@MainActor (UUID, HintVia) -> Void)?
   /// The app's own ways of knowing someone else is acting (a `dew` command's task, keys it posted).
   public var isAutomatedElsewhere: (@MainActor () -> Bool)?
+  /// Whether the most recent audible video playback started in the Side pane (so Pop-out picks the Side shortcut even if Main also plays).
+  public var lastVideoStartedInSide = false
 
   private var automatedDepth = 0
 
@@ -45,6 +47,13 @@ public final class HintReporter {
   }
 
   public func signal(_ signal: HintSignal) { report(.signal(signal)) }
+
+  /// An agent-side event that teaches a workflow to the person (e.g. an agent thread opening a page or asking a question):
+  /// bypasses `isAutomatedElsewhere` (the agent's own `dew` call), while still respecting explicit `automated` scopes.
+  public func agentSignal(_ signal: HintSignal) {
+    guard let sink, automatedDepth == 0 else { return }
+    sink(.signal(signal))
+  }
 
   /// Another page is in front and the person put it there (`via`: a sidebar click, a key, Lazy Search).
   public func pageSwitched(_ tabID: UUID, via: HintVia) {

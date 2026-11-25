@@ -26,7 +26,7 @@ struct WorkspaceSwipeCarousel<Content: View>: NSViewRepresentable {
       && (app.workspaceRow.state.phase == .hidden || app.workspaceRow.state.phase == .open) }
     view.neighbours = {
       guard app.workspaceRow.isOn, let current = app.currentWorkspace else { return [:] }
-      let list = app.library.steppableWorkspacesInThisWindow
+      let list = app.library.visibleWorkspacesInThisWindow
       guard let index = list.firstIndex(of: current) else { return [:] }
       var wanted: [Int: Workspace] = [:]
       // 0: the current workspace's own preview, parked out of sight behind the real column. After a switch it is the
@@ -600,6 +600,10 @@ private struct PreviewRow: View {
         DividerRowView(divider: divider, folder: folder, card: row.card).frame(height: FolderMetrics.dividerRowHeight + card)
       case .sideLockLine:
         SideLockLine().frame(height: SideLockLine.rowHeight)
+      // "Drop here to lock", there at rest until a page is locked (2026-11-18), as the list draws it: a blank row
+      // in its place made the hand-over jump.
+      case .lockDropArea(taken: false):
+        LockDropAreaView(isTargeted: false).frame(height: LockDropAreaView.height(width: 0))
       case .emptyDropArea, .folderDropArea, .lockDropArea:
         Color.clear.frame(height: Metrics.tabRowPitch)
       case .newChat:

@@ -4,19 +4,19 @@ import XCTest
 @MainActor
 final class OnboardingModelTests: XCTestCase {
   func testPages() {
-    XCTAssertEqual(OnboardingPage.allCases, [.importData, .apps, .look, .appIcon, .basics, .ai, .browsing, .defaultBrowser, .welcome])
+    XCTAssertEqual(OnboardingPage.allCases, [.importData, .apps, .look, .appIcon, .basics, .ai, .agents, .browsing, .defaultBrowser, .welcome])
     let model = OnboardingModel()
     XCTAssertEqual(model.page, .importData)
     XCTAssertEqual(model.importStage, .pick)
   }
 
-  /// Arc / Zen: the import brings applets, so Pick your apps is off the path: eight steps (Pick your icon after the look,
-  /// Search your way, AI, Browse in peace).
+  /// Arc / Zen: the import brings applets, so Pick your apps is off the path: nine steps (Pick your icon after the look,
+  /// Search your way, AI, Connect your agents, Browse in peace).
   func testArcPathHasEightSteps() async {
     let model = OnboardingModel()
     model.showsApps = false
-    XCTAssertEqual(model.path, [.importData, .look, .appIcon, .basics, .ai, .browsing, .defaultBrowser, .welcome])
-    XCTAssertEqual(model.stepCount, 8)
+    XCTAssertEqual(model.path, [.importData, .look, .appIcon, .basics, .ai, .agents, .browsing, .defaultBrowser, .welcome])
+    XCTAssertEqual(model.stepCount, 9)
     XCTAssertEqual(model.step, 1)
     model.importStage = .done
     await model.next()
@@ -35,13 +35,18 @@ final class OnboardingModelTests: XCTestCase {
     XCTAssertEqual(model.page, .ai)
     XCTAssertEqual(model.step, 5)
     await model.next()
-    XCTAssertEqual(model.page, .browsing)
+    XCTAssertEqual(model.page, .agents)
     XCTAssertEqual(model.step, 6)
     await model.next()
-    XCTAssertEqual(model.page, .defaultBrowser)
+    XCTAssertEqual(model.page, .browsing)
     XCTAssertEqual(model.step, 7)
+    await model.next()
+    XCTAssertEqual(model.page, .defaultBrowser)
+    XCTAssertEqual(model.step, 8)
     model.back()
     XCTAssertEqual(model.page, .browsing, "back from the default browser: Browse in peace")
+    model.back()
+    XCTAssertEqual(model.page, .agents, "then Connect your agents")
     model.back()
     XCTAssertEqual(model.page, .ai, "then AI")
     model.back()
@@ -49,15 +54,15 @@ final class OnboardingModelTests: XCTestCase {
     model.go(to: .defaultBrowser)
     await model.next()
     XCTAssertEqual(model.page, .welcome)
-    XCTAssertEqual(model.step, 8)
+    XCTAssertEqual(model.step, 9)
     XCTAssertTrue(model.isLastPage)
   }
 
-  /// Start fresh (or a browser that brings no applets): Pick your apps second, nine steps.
+  /// Start fresh (or a browser that brings no applets): Pick your apps second, ten steps.
   func testFreshPathHasNineSteps() async {
     let model = OnboardingModel()
     model.showsApps = true
-    XCTAssertEqual(model.stepCount, 9)
+    XCTAssertEqual(model.stepCount, 10)
     model.go(to: .apps)
     XCTAssertEqual(model.page, .apps)
     XCTAssertEqual(model.step, 2)
@@ -68,7 +73,7 @@ final class OnboardingModelTests: XCTestCase {
     XCTAssertEqual(model.page, .appIcon)
     XCTAssertEqual(model.step, 4)
     model.go(to: .welcome)
-    XCTAssertEqual(model.step, 9)
+    XCTAssertEqual(model.step, 10)
   }
 
   func testGoToSkipsPagesOffThePath() {
@@ -193,9 +198,13 @@ final class OnboardingModelTests: XCTestCase {
     XCTAssertEqual(store.load().resumePage, .basics)
     try Data(#"{"completed":false,"page":"somethingGone"}"#.utf8).write(to: store.url)
     XCTAssertNil(store.load().resumePage, "a page that no longer exists starts over")
-    store.saveProgress(page: .look, startedFresh: false, importLanded: true, showsApps: true)
+    store.saveProgress(page: .look, startedFresh: false, importLanded: true, showsApps: true,
+                       importEligibleForDewAgent: true, importBroughtSpaces: true, setUpWithDew: false)
     XCTAssertEqual(store.load().showsApps, true, "Pick your apps' place on the path is kept")
     XCTAssertEqual(store.load().importLanded, true)
+    XCTAssertEqual(store.load().importEligibleForDewAgent, true)
+    XCTAssertEqual(store.load().importBroughtSpaces, true)
+    XCTAssertEqual(store.load().setUpWithDew, false)
     XCTAssertTrue(store.shouldPresent(arguments: ["Dew"]), "still to finish")
     store.markCompleted(at: Date(timeIntervalSince1970: 100))
     XCTAssertNil(store.load().resumePage, "done: nothing to resume")
@@ -204,5 +213,45 @@ final class OnboardingModelTests: XCTestCase {
     // A file from before progress was kept still reads.
     try Data(#"{"completed":false}"#.utf8).write(to: store.url)
     XCTAssertEqual(store.load(), OnboardingStateStore.State())
+  }
+
+  /// Automatic Set Up with Dew on landing: runs only when an import brought pages or readable bookmarks and AI is
+  /// enabled (including after a mid-setup relaunch where persisted eligibility replaces the in-memory summary).
+  func testAutoSetupDecision() {
+    var countCalls = 0
+    XCTAssertTrue(OnboardingAutoSetup.shouldStart(
+      hasDewAgent: true, aiEnabled: true, importedTabs: 1, importedBookmarks: 0,
+      importLanded: false, libraryCounts: { countCalls += 1; return (1, 0) }), "import with pages + AI on")
+    XCTAssertEqual(countCalls, 0, "tab-count path avoids scanning the library")
+    XCTAssertTrue(OnboardingAutoSetup.shouldStart(
+      hasDewAgent: true, aiEnabled: true, importedTabs: 0, importedBookmarks: 12,
+      importLanded: false, libraryCounts: { (0, 12) }), "bookmarks-only import + AI on")
+    XCTAssertFalse(OnboardingAutoSetup.shouldStart(
+      hasDewAgent: true, aiEnabled: true, importedTabs: 0, importedBookmarks: 12,
+      importLanded: false, libraryCounts: { (0, 0) }), "bookmarks not readable by setup")
+    XCTAssertFalse(OnboardingAutoSetup.shouldStart(
+      hasDewAgent: true, aiEnabled: false, importedTabs: 20, importedBookmarks: 10,
+      importLanded: false, libraryCounts: { (20, 10) }), "AI off never auto-starts setup")
+    XCTAssertFalse(OnboardingAutoSetup.shouldStart(
+      hasDewAgent: false, aiEnabled: true, importedTabs: 20, importedBookmarks: 0,
+      importLanded: false, libraryCounts: { (20, 0) }), "no Dew Agent in build")
+    XCTAssertFalse(OnboardingAutoSetup.shouldStart(
+      hasDewAgent: true, aiEnabled: true, importedTabs: nil, importedBookmarks: nil,
+      importLanded: false, libraryCounts: { (10, 10) }), "Start fresh / no import never auto-starts")
+    XCTAssertTrue(OnboardingAutoSetup.shouldStart(
+      hasDewAgent: true, aiEnabled: true, importedTabs: nil, importedBookmarks: nil,
+      importLanded: true, importEligible: true, libraryCounts: { (0, 0) }), "resumed mid-setup after eligible import + AI on")
+    XCTAssertFalse(OnboardingAutoSetup.shouldStart(
+      hasDewAgent: true, aiEnabled: true, importedTabs: nil, importedBookmarks: nil,
+      importLanded: true, importEligible: false, libraryCounts: { (10, 10) }), "history-only import does not qualify via unrelated library content")
+    XCTAssertTrue(OnboardingAutoSetup.shouldStart(
+      hasDewAgent: true, aiEnabled: true, importedTabs: nil, importedBookmarks: nil,
+      importLanded: true, importEligible: nil, libraryCounts: { (8, 0) }), "legacy resumed state falls back to library counts")
+    XCTAssertFalse(OnboardingAutoSetup.shouldStart(
+      hasDewAgent: true, aiEnabled: false, importedTabs: nil, importedBookmarks: nil,
+      importLanded: true, importEligible: true, libraryCounts: { (8, 0) }), "resumed mid-setup + AI off")
+    XCTAssertFalse(OnboardingAutoSetup.shouldStart(
+      hasDewAgent: true, aiEnabled: true, skippedForReturningAccount: true, importedTabs: 20, importedBookmarks: 0,
+      importLanded: true, importEligible: true, libraryCounts: { (20, 0) }), "returning account skip never auto-starts")
   }
 }

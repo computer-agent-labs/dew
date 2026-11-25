@@ -11,8 +11,7 @@ import DewCore
 /// (`HintSystem.advance`). The cards are the real ones: clicks go to the card's panel through its own event path.
 extension UISuites {
   func addHintsTests(_ s: E2ESuite) {
-    /// Tips as on a profile fresh out of setup, used for half an hour: a hint may show.
-    @MainActor func tips(_ ctx: E2EContext, used seconds: TimeInterval = 31 * 60) throws -> (AppState, HintSystem) {
+    @MainActor func tips(_ ctx: E2EContext, used seconds: TimeInterval = 31 * 60, keepOverview: Bool = false) throws -> (AppState, HintSystem) {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let hints = try ctx.unwrap(app.hints, "Tips")
       if !hints.isEnabled { try ctx.skip("Tips are off in this run (\(hints.offReason ?? "?")): run with --extra \"--hints\"") }
@@ -38,26 +37,19 @@ extension UISuites {
       }
       for toast in app.toasts.toasts { app.toasts.dismiss(id: toast.id) }
       hints.startOverForTests()
-      // (These tests click two rows in turn to make their own moments: the two hints that going back and forth
-      // between two pages sets off are learned already, out of their way.)
-      for _ in 0..<2 { hints.send(.command(.previousLastAccessedPage, via: .other)) }
-      hints.send(.signal(.sideOpened))
-      // (And each makes a workspace of its own, a second one: the Workspaces sheet's hint is learned too.)
-      hints.send(.command(.showAllWorkspaces, via: .other))
+      // Silence background hints that test setup (row clicks, workspaces, pages) would otherwise open accidentally.
+      hints.send(.signal(.recentPagesOpened))
+      hints.send(.signal(.sidebarCreateOpened))
+      hints.send(.signal(.agentsHubOpened))
+      hints.send(.signal(.workspaceArchived))
+      if !keepOverview { hints.send(.command(.showAllWorkspaces, via: .other)) }
       if seconds > 0 { hints.advance(by: seconds, using: true) }
       return (app, hints)
     }
 
     @MainActor func wait(_ ctx: E2EContext, _ hints: HintSystem, _ what: String, timeout: TimeInterval = 5,
                          _ condition: @MainActor () -> Bool) async throws {
-      do {
-        try await ctx.waitUntil(what, timeout: timeout) { condition() }
-      } catch {
-        var state = hints.state()
-        state["ledger"] = nil
-        ctx.log("Tips when \"\(what)\" gave up: \(DewCommands.json(state).replacingOccurrences(of: "\n", with: " "))")
-        throw error
-      }
+      try await TipsE2E.wait(ctx, hints, what, timeout: timeout, condition)
     }
 
     /// The tour's first card, the sidebar's parts: "Next" through each, to Lazy Search's card.
@@ -71,9 +63,93 @@ extension UISuites {
       try await wait(ctx, hints, "the Lazy Search card is up") { hints.tourCard?.step == .lazySearch && hints.tourCard?.hidden == false }
     }
 
-    @MainActor func hintToast(_ app: AppState, _ hints: HintSystem) -> Toast? {
-      hints.compactToastID.flatMap { id in app.toasts.visibleToasts.first { $0.id == id } }
+    /// A step just done: its card stays, says what happened in place of what to do, and waits for Next (no timer).
+    /// `holds`: it is still up after 2.5 s. Then Next.
+    @MainActor func pastResult(_ ctx: E2EContext, _ hints: HintSystem, _ w: NSWindow, _ step: TourStep, said: String? = nil,
+                               holds: Bool = false) async throws {
+      try await wait(ctx, hints, "\(step.rawValue) done: its card says so, with Next") {
+        hints.tourCard?.step == step && hints.tourCard?.result != nil && hints.tourCard?.hidden == false && onCard(w, "tour.card.next") != nil
+      }
+      if let said { ctx.expectEqual(hints.tourCard?.result, said, "what the \(step.rawValue) card says") }
+      // (The step's words fade out over 0.25 s as the result's come in.)
+      await ctx.sleep(0.4)
+      ctx.expect(onCard(w, "tour.card.showMe") == nil && onCard(w, "tour.card.result") != nil, "its result in place of its instructions, no Show me")
+      if holds {
+        await ctx.sleep(2.5)
+        ctx.expect(hints.tourCard?.step == step && hints.tourCard?.result != nil && onCard(w, "tour.card.next") != nil,
+                   "it stays until Next: no timer moves it on")
+      }
+      try await clickOnCard(ctx, hints, w, "tour.card.next")
+      try await wait(ctx, hints, "Next went on from \(step.rawValue)") { hints.tourStep != step || !hints.isTourRunning }
     }
+
+    /// After Show me on `step`'s card: its result card's Next, or the hop's Hop back (which comes back and goes straight
+    /// on), or nothing (the sidebar's Next, Turn on AI).
+    @MainActor func onFromShowMe(_ ctx: E2EContext, _ hints: HintSystem, _ w: NSWindow, _ step: TourStep) async throws {
+      try await wait(ctx, hints, "Show me did the \(step.rawValue) step") {
+        hints.tourCard.map { $0.step != step || $0.result != nil || $0.demo } == true || !hints.isTourRunning
+      }
+      if hints.tourCard?.step == step, hints.tourCard?.demo == true {
+        try await wait(ctx, hints, "the hop's away card has Hop back, and nothing moves it on by itself") {
+          onCard(w, "tour.card.hopBack") != nil && onCard(w, "tour.card.showMe") == nil
+        }
+        await ctx.sleep(2.6)
+        ctx.expect(hints.tourCard?.demo == true && hints.tourStep == step, "still away after 2.6 s (it came back by itself after 2.2 s)")
+        try await clickOnCard(ctx, hints, w, "tour.card.hopBack")
+        try await wait(ctx, hints, "Hop back came back and went straight on") { hints.tourStep != step || !hints.isTourRunning }
+        ctx.expect(hints.tourCard?.result == nil, "with no result card for the hop: Hop back was the go-ahead")
+      } else if hints.tourCard?.step == step, hints.tourCard?.result != nil {
+        try await pastResult(ctx, hints, w, step)
+      }
+    }
+
+    /// Next on the result card that's up: the card holds still while the window changes for the next step, then goes
+    /// there as one card (its panel never leaves the screen), and only then is it a card with buttons again.
+    @MainActor func nextGlides(_ ctx: E2EContext, _ app: AppState, _ hints: HintSystem, _ w: NSWindow) async throws {
+      let from = try ctx.unwrap(hints.tourStep, "a step")
+      let presenter = try ctx.unwrap(HintPresenter.lastShown, "the card's presenter")
+      let start = try ctx.unwrap(cardPanel(w)?.frame, "the result card's panel")
+      try await clickOnCard(ctx, hints, w, "tour.card.next")
+      var held = false, glided = false, gone = false, movedWhileHeld = false
+      // Animations off: the card fades out, and back in already at the next step's place: every frame seen while it
+      // fades back in is the frame it ends at (it came back at its old place, then jumped).
+      var faded = false, out = false
+      var fadingIn: [NSRect] = []
+      let began = Date()
+      while Date().timeIntervalSince(began) < 3 {
+        let panel = cardPanel(w)
+        if panel == nil { gone = true }
+        if let panel {
+          if panel.alphaValue < 0.99 { faded = true }
+          if panel.alphaValue < 0.05 { out = true }
+          if out, panel.alphaValue >= 0.05, panel.alphaValue < 0.99 { fadingIn.append(panel.frame) }
+        }
+        if presenter.holding {
+          held = true
+          if let f = panel?.frame, f != start { movedWhileHeld = true }
+        }
+        if presenter.gliding { glided = true }
+        if hints.tourStep != from, !presenter.holding, !presenter.gliding, held, onCard(w, "tour.card.skip") != nil { break }
+        await ctx.sleep(0.016)
+      }
+      let moves = app.preferences.enableAnimations && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      ctx.expect(!gone, "the card never left the screen between the two steps")
+      ctx.expect(held, "it held for the window to change first")
+      ctx.expect(!movedWhileHeld, "and held still meanwhile")
+      if moves {
+        ctx.expect(glided, "then glided to the next step's place")
+      } else {
+        ctx.expect(faded && out, "with animations off it faded out instead of gliding")
+        let end = cardPanel(w)?.frame
+        let elsewhere = fadingIn.filter { $0 != end }
+        ctx.expect(!fadingIn.isEmpty, "it was seen fading back in")
+        ctx.expect(elsewhere.isEmpty, "it faded back in already at the next step's place, with no jump after",
+                   "\(elsewhere.count) of \(fadingIn.count) looks elsewhere (first \(elsewhere.first.map { "\($0)" } ?? "-")), ends at \(end.map { "\($0)" } ?? "-")")
+      }
+      ctx.expect(hints.tourStep != from, "on to the next step")
+    }
+
+    @MainActor func footerTip(_ hints: HintSystem) -> HintCardModel? { hints.footerCard }
 
     @MainActor func cardPanel(_ w: NSWindow) -> HintPanel? { TipsE2E.cardPanel(w) }
 
@@ -87,15 +163,19 @@ extension UISuites {
 
     /// Clicks a control on the shown card: a press and a release handed to the panel, as the window server hands the
     /// pointer's. The card has come in by then (its buttons answer once it has).
-    @MainActor func clickOnCard(_ ctx: E2EContext, _ hints: HintSystem, _ w: NSWindow, _ id: String) async throws {
-      // On screen and at rest: between two tour cards there's a moment with none (`HintPresenter.tourRest`), and a card
-      // on its way out takes no clicks.
-      @MainActor func ready() -> Bool { onCard(w, id) != nil && HintPresenter.lastShown?.stage == .shown && cardPanel(w)?.alphaValue == 1 }
+    @MainActor func clickOnCard(_ ctx: E2EContext, _ hints: HintSystem, _ w: NSWindow, _ id: String, film: E2EWindowFilm? = nil) async throws {
+      // On screen and at rest: a card on its way out, or holding and gliding to the next step, takes no clicks.
+      @MainActor func ready() -> Bool {
+        onCard(w, id) != nil && HintPresenter.lastShown?.stage == .shown && cardPanel(w)?.alphaValue == 1
+          && HintPresenter.lastShown?.holding != true && HintPresenter.lastShown?.gliding != true
+      }
       try await wait(ctx, hints, "the card's \(id) is on screen") { ready() }
       await ctx.sleep(0.5)
       try await wait(ctx, hints, "the card's \(id) is still on screen") { ready() }
       let panel = try ctx.unwrap(cardPanel(w), "the card's panel")
       let frame = try ctx.unwrap(E2EViewFrames.frame(id, in: panel), "\(id) on the card")
+      // (A film of the tour shows where the click landed: `E2EWindowFilm`.)
+      film?.click(at: w.convertPoint(fromScreen: panel.convertPoint(toScreen: NSPoint(x: frame.midX, y: frame.midY))))
       await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: panel)
     }
 
@@ -150,13 +230,14 @@ extension UISuites {
                  "renaming \(renaming ?? "none"), first responder \(String(describing: w.firstResponder))")
     }
 
-    /// Five pointer switches in a workspace of twelve pages (the engine is told it has them), then the 1.5 s a hint
-    /// waits: Stay Lazy's card is offered.
-    @MainActor func bringFindPageCard(_ hints: HintSystem) {
-      hints.statOverrides = [.pagesInWorkspace: 12]
-      for page in [1, 2, 1, 2, 1] { hints.send(.pageSwitched(page: page, via: .pointer)) }
-      hints.statOverrides = [:]
+    /// Triggers the Overview card anchored at All Workspaces, then waits its 1.5 s settle delay.
+    @MainActor func bringOverviewCard(_ hints: HintSystem) {
+      hints.statOverrides = [.workspaces: 3]
+      hints.flagOverrides = [.regularWorkspace]
+      hints.send(.signal(.workspaceCreated))
       hints.advance(by: 2)
+      hints.statOverrides = [:]
+      hints.flagOverrides = []
     }
 
     /// Three pointer Dones, then the 1.5 s a hint waits after what set it off.
@@ -165,9 +246,9 @@ extension UISuites {
       hints.advance(by: 2)
     }
 
-    // The ✓ on three rows (real hover and clicks) brings "Like a to-do list" as a toast with the Done key; the window's
-    // keyboard focus is what it was, and the toast's ✕ counts as "Got it!".
-    s.test("tips: three ✓ clicks bring the Done key's hint as a toast, the keyboard stays where it was, ✕ retires it",
+    // The ✓ on three rows (real hover and clicks) brings "Mark pages done faster" as a sidebar footer strip with
+    // the Done key; the window's keyboard focus is what it was, and clicking its ✓ counts as "Got it!".
+    s.test("tips: three ✓ clicks bring the Done key's hint in the sidebar footer, the keyboard stays where it was, ✓ retires it",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let (app, hints) = try tips(ctx)
@@ -188,37 +269,29 @@ extension UISuites {
       }
       ctx.expectEqual(hints.ledger.sessionCounts["doneByPointer"], 3, "three ✓ clicks counted, one each")
       ctx.expect(hints.openChances.contains(.doneKey), "a chance for the Done key's hint", "\(hints.openChances)")
-      ctx.expect(hintToast(app, hints) == nil, "nothing shows at once: a hint waits a moment after what set it off")
+      ctx.expect(footerTip(hints) == nil, "nothing shows at once: a hint waits a moment after what set it off")
 
       hints.advance(by: 2)
-      let toast = try ctx.unwrap(hintToast(app, hints), "the hint's toast (busy: \(HintText.names(of: hints.busyNow())))")
-      ctx.expectEqual(toast.title, "Like a to-do list", "its title")
-      ctx.expectEqual(toast.keys, app.keycaps(.doneMainPage), "with the Done key as it is in this mode")
-      ctx.expect(toast.sticky && toast.showsDismissButton, "it stays until it fades or is closed, and has its ✕")
-      ctx.expect(hints.card == nil, "a compact hint is a toast, not a card")
+      let tip = try ctx.unwrap(footerTip(hints), "the sidebar footer tip (busy: \(HintText.names(of: hints.busyNow())))")
+      ctx.expectEqual(tip.title, "Mark pages done faster", "the Done key's title")
+      ctx.expectEqual(tip.keys, app.keycaps(.doneMainPage), "with the Done key as it is in this mode")
+      ctx.expect(hints.card == nil, "a compact hint is a sidebar footer strip, not an anchored panel card")
       ctx.expectEqual(hints.ledger.records["done-key"]?.shows, 1, "counted as shown")
       ctx.expect(w.firstResponder === responder, "the keyboard's first responder is unchanged",
                  "\(String(describing: responder)) → \(String(describing: w.firstResponder))")
-      try await ctx.waitUntil("the toast and its keycaps are on screen", timeout: 3) {
-        E2EViewFrames.frame("toast.keys.\(toast.id)", in: w) != nil && E2EViewFrames.frame("toast.dismiss.\(toast.id)", in: w) != nil
+      try await ctx.waitUntil("the footer tip and its ✓ button are on screen", timeout: 3) {
+        E2EViewFrames.frame("sidebar.tipCard", in: w) != nil && E2EViewFrames.frame("hint.card.gotIt", in: w) != nil
       }
-      ctx.capture(w, "tips-done-key-toast")
+      ctx.capture(w, "tips-done-key-footer")
 
       hints.advance(by: 3)
-      // The three "Marked as done" toasts go first: with one card the stack doesn't fan out under the pointer.
-      for other in app.toasts.toasts where other.id != toast.id { app.toasts.dismiss(id: other.id) }
-      await ctx.sleep(0.5)
-      let resting = try ctx.unwrap(E2EViewFrames.frame("toast.dismiss.\(toast.id)", in: w), "the toast's ✕")
-      await E2EInput.hover(to: NSPoint(x: resting.midX, y: resting.midY), in: w)
-      try await ctx.waitUntil("the stack reports hover", timeout: 2) { app.toasts.isHovered }
-      await ctx.sleep(0.5)
-      let close = try ctx.unwrap(E2EViewFrames.frame("toast.dismiss.\(toast.id)", in: w), "the toast's ✕ under the pointer")
+      let close = try ctx.unwrap(E2EViewFrames.frame("hint.card.gotIt", in: w), "the footer tip's ✓")
       await E2EInput.click(at: NSPoint(x: close.midX, y: close.midY), in: w)
-      try await wait(ctx, hints, "the ✕ took the hint away", timeout: 3) { hints.compactToastID == nil }
-      ctx.expectEqual(hints.ledger.records["done-key"]?.retired, .gotIt, "the ✕ is \"Got it!\": retired")
+      try await wait(ctx, hints, "the ✓ took the hint away", timeout: 3) { hints.footerCard == nil }
+      ctx.expectEqual(hints.ledger.records["done-key"]?.retired, .gotIt, "the ✓ is \"Got it!\": retired")
       ctx.expect(w.firstResponder === responder, "and the first responder still is what it was")
       bringDoneKeyHint(hints)
-      ctx.expect(hints.compactToastID == nil && hints.openChances.isEmpty, "a retired hint doesn't come back")
+      ctx.expect(hints.footerCard == nil && hints.openChances.isEmpty, "a retired hint doesn't come back")
     }
 
     // Untouched for 6 s it fades and counts as not read (it may come back in two days); "Hide tip" takes one down as
@@ -226,22 +299,19 @@ extension UISuites {
     s.test("tips: a compact hint fades untouched after 6 s, Hide tip is Got it, doing the thing retires it",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
-      let (app, hints) = try tips(ctx)
+      let (_, hints) = try tips(ctx)
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
-      await E2EInput.hover(to: NSPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)   // not on the toasts
+      await E2EInput.hover(to: NSPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
       ctx.expect(env.row(.hideTip)?.disabled == true, "Hide tip has nothing to hide yet")
-      // What the test before this one left settles first (found 2026-11-18: right after "three ✓ clicks", the toast
-      // didn't come in a full ui/tips* run; it did when this test ran alone).
       try await wait(ctx, hints, "nothing holds a hint back") { hints.busyNow().isEmpty }
 
       bringDoneKeyHint(hints)
-      let id = try ctx.unwrap(hints.compactToastID, "the hint's toast (busy: \(HintText.names(of: hints.busyNow())))")
+      let token = try ctx.unwrap(hints.footerCard?.token, "the sidebar footer tip (busy: \(HintText.names(of: hints.busyNow())))")
       ctx.expect(env.row(.hideTip)?.disabled == false, "Hide tip is offered while a hint shows")
       hints.advance(by: 5)
-      ctx.expect(hints.compactToastID == id, "still there after 5 s")
+      ctx.expect(hints.footerCard?.token == token, "still there after 5 s")
       hints.advance(by: 1.5)
-      ctx.expect(hints.compactToastID == nil, "gone after 6 s untouched")
-      ctx.expect(!app.toasts.toasts.contains { $0.id == id }, "its toast went with it")
+      ctx.expect(hints.footerCard == nil, "gone after 6 s untouched")
       ctx.expectEqual(hints.ledger.records["done-key"]?.unreads, 1, "counted as not read")
       ctx.expect(hints.ledger.records["done-key"]?.retired == nil, "not retired: it may come back")
 
@@ -249,10 +319,10 @@ extension UISuites {
       hints.startOverForTests()
       hints.advance(by: 31 * 60, using: true)
       bringDoneKeyHint(hints)
-      ctx.expect(hints.compactToastID != nil, "the hint shows again on a fresh start")
+      ctx.expect(hints.footerCard != nil, "the hint shows again on a fresh start")
       hints.advance(by: 2)
       env.run(.hideTip)
-      ctx.expect(hints.compactToastID == nil, "Hide tip took it down")
+      ctx.expect(hints.footerCard == nil, "Hide tip took it down")
       ctx.expectEqual(hints.ledger.records["done-key"]?.retired, .gotIt, "as its Got it!")
 
       // Doing it: two Dones by key retire the hint though it never showed.
@@ -276,13 +346,13 @@ extension UISuites {
         try await ctx.waitUntil("Lazy Search open", timeout: 3) { env.modals.modal != nil }
         ctx.expect(hints.busyNow().contains(.modal), "Lazy Search is a quiet moment", HintText.names(of: hints.busyNow()).joined(separator: ","))
         bringDoneKeyHint(hints)
-        ctx.expect(hints.compactToastID == nil, "no hint over Lazy Search")
+        ctx.expect(hints.footerCard == nil, "no hint over Lazy Search")
         ctx.expectEqual(hints.waitingHint, .doneKey, "it waits")
         env.modals.dismiss()
         try await ctx.waitUntil("Lazy Search closed", timeout: 3) { env.modals.modal == nil }
         await ctx.sleep(0.3)   // the window's own focus hand-back after the modal
         hints.advance(by: 6)
-        ctx.expect(hints.compactToastID != nil, "it shows once Lazy Search is gone", HintText.names(of: hints.busyNow()).joined(separator: ","))
+        ctx.expect(hints.footerCard != nil, "it shows once Lazy Search is gone", HintText.names(of: hints.busyNow()).joined(separator: ","))
       }
 
       try await ctx.step("typing takes it down") {
@@ -293,7 +363,7 @@ extension UISuites {
         try await ctx.waitUntil("the rename field has the keyboard", timeout: 3) { w.firstResponder is NSTextView }
         ctx.expect(hints.busyNow().contains(.typing), "a field with the keyboard is typing")
         await E2EInput.press("x", in: w)
-        try await ctx.waitUntil("the hint gave way", timeout: 3) { hints.compactToastID == nil }
+        try await ctx.waitUntil("the hint gave way", timeout: 3) { hints.footerCard == nil }
         ctx.expect(hints.ledger.records["done-key"]?.retired == nil, "not retired")
         ctx.expectEqual(hints.ledger.records["done-key"]?.unreads ?? 0, 0, "and not counted as unread")
         ctx.expectEqual(hints.ledger.stats.outcomes["done-key"]?["withdrawn"], 1, "taken down, nobody's choice")
@@ -307,12 +377,12 @@ extension UISuites {
         app.sidebar.renamingTabID = UUID(uuidString: t["b"])
         try await ctx.waitUntil("the rename field has the keyboard", timeout: 3) { w.firstResponder is NSTextView }
         bringDoneKeyHint(hints)
-        ctx.expect(hints.compactToastID == nil, "no hint while a field is typed in")
+        ctx.expect(hints.footerCard == nil, "no hint while a field is typed in")
         app.sidebar.renamingTabID = nil
         w.makeFirstResponder(nil)
         try await ctx.waitUntil("the field let go", timeout: 3) { !(w.firstResponder is NSTextView) }
         hints.advance(by: 6)
-        ctx.expect(hints.compactToastID != nil, "it shows once the typing is over", HintText.names(of: hints.busyNow()).joined(separator: ","))
+        ctx.expect(hints.footerCard != nil, "it shows once the typing is over", HintText.names(of: hints.busyNow()).joined(separator: ","))
       }
     }
 
@@ -323,21 +393,20 @@ extension UISuites {
       _ = try await ctx.shell()
       let (app, hints) = try tips(ctx)
       bringDoneKeyHint(hints)
-      let id = try ctx.unwrap(hints.compactToastID, "a hint is up")
+      _ = try ctx.unwrap(hints.footerCard, "a hint is up")
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
       // "Fewer hints" was on: the Tips switch (the Disable tips command writes the same) leaves it as it was.
       app.setBoolPreference(.reduceHints, true)
       env.run(.toggleNudges)
       ctx.expect(!app.preferences.enableNudges, "Disable tips turns Tips off")
       ctx.expect(app.preferences.reduceHints, "and leaves \"fewer hints\" as it was")
-      ctx.expect(hints.compactToastID == nil, "the hint went with the switch")
-      ctx.expect(!app.toasts.toasts.contains { $0.id == id }, "and its toast")
+      ctx.expect(hints.footerCard == nil, "the hint went with the switch")
 
       hints.startOverForTests()
       hints.advance(by: 31 * 60, using: true)
       bringDoneKeyHint(hints)
       hints.advance(by: 30)
-      ctx.expect(hints.compactToastID == nil && hints.openChances.isEmpty && hints.waitingHint == nil, "nothing shows or waits with Tips off")
+      ctx.expect(hints.footerCard == nil && hints.openChances.isEmpty && hints.waitingHint == nil, "nothing shows or waits with Tips off")
       ctx.expectEqual(hints.ledger.totals["doneByPointer"], 3, "but it's counted")
       hints.send(.signal(.doneByKey))
       hints.send(.signal(.doneByKey))
@@ -366,54 +435,38 @@ extension UISuites {
       ctx.expect(hints.ledger.records.isEmpty && hints.ledger.totals.isEmpty, "what was learned and shown is forgotten")
       ctx.expectEqual(hints.ledger.impressions.count, 1, "the pacing stays")
       bringDoneKeyHint(hints)
-      ctx.expect(hints.compactToastID == nil, "nothing pops up right after a reset (two hours of use between hints)")
+      ctx.expect(hints.footerCard == nil, "nothing pops up right after a reset (two hours of use between hints)")
       ctx.expectEqual(hints.openChances, [.doneKey], "but the hint is live again")
     }
 
-    // A card hint: five sidebar clicks in a busy workspace bring "Stay Lazy" as a card in its panel under the Lazy
-    // Search button, in the window with the keyboard, which keeps the keyboard. "Got it!" clicked on the card retires
-    // it, "Later" puts it off, and doing what it teaches while it's up plays its ✓ and takes it home.
-    s.test("tips: a card hint shows in its panel beside its control, Got it and Later answer from the card, and a mastered card goes home",
+    // A card hint: creating a third workspace brings "See every workspace" as a unified card in its panel beside the
+    // All workspaces button, in the window with the keyboard, which keeps the keyboard. Clicking its ✓ retires it, and
+    // doing what it teaches while it's up plays its ✓ and takes it home.
+    s.test("tips: a card hint shows in its panel beside its control, Got it answers from the card, and a mastered card goes home",
            requires: [.shellDriver, .fixtures]) { ctx in
-      let (d, w) = try await ctx.shell()
-      let (app, hints) = try tips(ctx)
-      let t = try await ctx.workspace(d, "Tips find", tree: [("a", []), ("b", [])])
-      // (Twelve pages would take the test a while to make: the engine is told the workspace has them.)
-      hints.statOverrides = [.pagesInWorkspace: 12]
-      try await clickRows(ctx, d, w, t, ["a", "b", "a", "b", "a", "b"])
-      hints.statOverrides = [:]
-      ctx.expect((hints.ledger.sessionCounts["switchByPointer"] ?? 0) >= 5, "the row clicks are pointer switches",
-                 "\(hints.ledger.sessionCounts)")
-      ctx.expect(hints.openChances.contains(.findPage), "a chance for Stay Lazy", "\(hints.openChances)")
-      await ctx.sleep(0.2)
+      let (_, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, keepOverview: true)
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
       let key = NSApp.keyWindow, responder = w.firstResponder
-      hints.advance(by: 2)
+      bringOverviewCard(hints)
       let card = try ctx.unwrap(hints.card, "the card's model (busy: \(HintText.names(of: hints.busyNow())) \(hints.state()["typing"] ?? ""), "
         + "first responder: \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "none"), anchors: \(hints.contextNow().visibleAnchors))")
-      ctx.expectEqual(card.hint, .findPage, "Stay Lazy")
-      ctx.expectEqual(card.title, "Stay Lazy", "its title")
-      ctx.expectEqual(card.anchor, .lazySearchButton, "beside the Lazy Search button")
+      ctx.expectEqual(card.hint, .overview, "overview")
+      ctx.expectEqual(card.title, "See every workspace", "its title")
+      ctx.expectEqual(card.anchor, .allWorkspacesButton, "beside the All workspaces button")
       ctx.expectEqual(card.windowNumber, w.windowNumber, "in the main window with the keyboard")
-      ctx.expectEqual(card.keys, app.keycaps(.lazySearch), "its keys as they are now")
+      ctx.expectEqual(card.keys, app.keycaps(.showAllWorkspaces), "its keys as they are now")
       ctx.expect(!card.body.contains("{keys}") && !card.bodyParts.isEmpty, "the body is cut around its keycaps", card.body)
-      ctx.expect(hints.compactToastID == nil, "a card isn't a toast")
+      ctx.expect(hints.footerCard == nil, "an anchored card isn't a footer strip")
 
-      try await ctx.step("the card is in its panel under the Lazy Search button, and the keyboard stays where it was") {
+      try await ctx.step("the card is in its panel beside the All workspaces button, and the keyboard stays where it was") {
         try await wait(ctx, hints, "the card UI shows it") { hints.isCardOnScreen && onCard(w, "hint.card.gotIt") != nil }
-        ctx.expectEqual(hints.ledger.records["find-page"]?.shows, 1, "counted once it's on screen")
+        ctx.expectEqual(hints.ledger.records["overview"]?.shows, 1, "counted once it's on screen")
         let panel = try ctx.unwrap(cardPanel(w), "the card's panel")
         ctx.expect(panel.parent === w, "the panel is the main window's child")
         ctx.expect(!panel.canBecomeKey && !panel.canBecomeMain && !panel.isKeyWindow, "a panel that can't take the keyboard")
         ctx.expect(NSApp.keyWindow === key, "the key window is the one it was", "\(String(describing: NSApp.keyWindow))")
         ctx.expect(w.firstResponder === responder, "and so is its first responder", "\(String(describing: w.firstResponder))")
-        // Under the button, its left part near it (the card's tip points up at the button).
-        let button = try ctx.unwrap(HintAnchors.visibleFrame(.lazySearchButton, in: w), "the Lazy Search button")
-        let buttonOnScreen = w.convertToScreen(button)
-        let gotIt = try ctx.unwrap(onCard(w, "hint.card.gotIt"), "Got it! on the card")
-        let gotItOnScreen = panel.convertToScreen(gotIt)
-        ctx.expect(gotItOnScreen.maxY < buttonOnScreen.minY && buttonOnScreen.minY - gotItOnScreen.minY < 260,
-                   "the card is right under the button", "button \(buttonOnScreen), Got it! \(gotItOnScreen)")
-        ctx.expect(abs(gotItOnScreen.minX - buttonOnScreen.midX) < 320, "and by it", "button \(buttonOnScreen), Got it! \(gotItOnScreen)")
         ctx.capture(w, "tips card window")
       }
 
@@ -421,43 +474,24 @@ extension UISuites {
         try await clickOnCard(ctx, hints, w, "hint.card.gotIt")
         try await wait(ctx, hints, "the card is answered") { hints.card == nil }
         ctx.expectEqual(hints.lastCardEnding?.ending, .gotIt, "as Got it!")
-        ctx.expectEqual(hints.ledger.records["find-page"]?.retired, .gotIt, "retired")
+        ctx.expectEqual(hints.ledger.records["overview"]?.retired, .gotIt, "retired")
         ctx.expect(NSApp.keyWindow === key && w.firstResponder === responder, "the click moved no keyboard focus")
-        try await ctx.waitUntil("the card's panel leaves", timeout: 3) { cardPanel(w) == nil }
-      }
-
-      try await ctx.step("Later puts it off") {
-        hints.startOverForTests()
-        hints.advance(by: 31 * 60, using: true)
-        bringFindPageCard(hints)
-        ctx.expect(hints.card != nil && !hints.isCardOnScreen, "the card is offered")
-        ctx.expectEqual(hints.ledger.records["find-page"]?.shows ?? 0, 0, "and not counted until it is on screen")
-        try await wait(ctx, hints, "the card again") { hints.isCardOnScreen && onCard(w, "hint.card.later") != nil }
-        ctx.expectEqual(hints.ledger.records["find-page"]?.shows, 1, "counted once it's there")
-        hints.advance(by: 4)
-        try await clickOnCard(ctx, hints, w, "hint.card.later")
-        try await wait(ctx, hints, "Later takes it down") { hints.card == nil }
-        ctx.expectEqual(hints.lastCardEnding?.ending, .later, "as Later")
-        ctx.expect(hints.ledger.records["find-page"]?.notBefore != nil && hints.ledger.records["find-page"]?.retired == nil,
-                   "and puts it off without retiring it")
         try await ctx.waitUntil("the card's panel leaves", timeout: 3) { cardPanel(w) == nil }
       }
 
       try await ctx.step("doing what it teaches while it's up: the card goes home") {
         hints.startOverForTests()
         hints.advance(by: 31 * 60, using: true)
-        bringFindPageCard(hints)
+        bringOverviewCard(hints)
         try await wait(ctx, hints, "the card again") { hints.isCardOnScreen && cardPanel(w) != nil }
         await ctx.sleep(0.5)
         let panel = try ctx.unwrap(cardPanel(w), "the card's panel")
         let view = try ctx.unwrap(panel.contentView as? HintHostingView, "the panel's view")
         let middle = NSPoint(x: panel.frame.width / 2, y: panel.frame.height / 2)
         ctx.expect(view.isOnCard(middle), "a press on the shown card is the card's")
-        hints.send(.signal(.foundPageInLazySearch))
-        ctx.expect(hints.card?.mastered == false, "once isn't learned yet")
-        hints.send(.signal(.foundPageInLazySearch))
-        ctx.expect(hints.card?.mastered == true, "done twice while it's up: mastered")
-        ctx.expectEqual(hints.ledger.records["find-page"]?.retired, .mastered, "retired as learned")
+        hints.send(.command(.showAllWorkspaces, via: .other))
+        ctx.expect(hints.card?.mastered == true, "done while it's up: mastered")
+        ctx.expectEqual(hints.ledger.records["overview"]?.retired, .mastered, "retired as learned")
         await ctx.sleep(0.3)
         ctx.expect(cardPanel(w) != nil, "the card is still there, playing its ✓")
         ctx.expect(!view.isOnCard(middle), "on its way out it takes no press: each is handed on to the window")
@@ -467,21 +501,19 @@ extension UISuites {
       }
 
       try await ctx.step("mastered, then Lazy Search opens during its ✓: the card goes at once, not over the modal") {
-        let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
         hints.startOverForTests()
         hints.advance(by: 31 * 60, using: true)
-        bringFindPageCard(hints)
+        bringOverviewCard(hints)
         try await wait(ctx, hints, "the card again") { hints.isCardOnScreen && cardPanel(w) != nil }
         await ctx.sleep(0.5)
-        hints.send(.signal(.foundPageInLazySearch))
-        hints.send(.signal(.foundPageInLazySearch))
+        hints.send(.command(.showAllWorkspaces, via: .other))
         ctx.expect(hints.card?.mastered == true && cardPanel(w) != nil, "mastered, its ✓ showing")
         let began = ProcessInfo.processInfo.systemUptime
         env.presentLazySearch()
         // (Its own way home takes a second: 0.7 s of ✓, then 0.3 s back to its control.)
         try await ctx.waitUntil("the card is gone", timeout: 0.6) { hints.card == nil && cardPanel(w) == nil }
         ctx.log("gone \(Int((ProcessInfo.processInfo.systemUptime - began) * 1000)) ms after Lazy Search was asked for")
-        ctx.expectEqual(hints.ledger.records["find-page"]?.retired, .mastered, "still learned")
+        ctx.expectEqual(hints.ledger.records["overview"]?.retired, .mastered, "still learned")
         env.modals.dismiss()
         try await ctx.waitUntil("Lazy Search closed", timeout: 3) { env.modals.modal == nil }
         await ctx.sleep(0.3)   // the window's own focus hand-back after the modal
@@ -489,93 +521,46 @@ extension UISuites {
       }
     }
 
-    // A hint is set off by what the person just did, and shows right then. Looking for something and leaving without it
-    // (Help closed with nothing picked, Lazy Search closed on a few words) brings History's toast at once; a picked
-    // Help row, a name's first letters and a pick are none of that. Coming back to Dew from another app brings "Lazy
-    // Search from any app" beside Lazy Search, and using it once sends the card home.
-    s.test("tips: leaving Help or Lazy Search empty-handed brings History's hint right then, coming back to Dew brings Lazy Search from any app",
+    // Saving a page brings Shelves in the sidebar footer right then; coming back to Dew and opening a new page brings
+    // "Search from any app" in the sidebar footer, and using it once retires it.
+    s.test("tips: Shelves and Search from any app show in the sidebar footer right then, and doing them retires each",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let (app, hints) = try tips(ctx)
-      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
-      let env = system.env
-      @MainActor func lost() -> Int { hints.ledger.totals["lookedLost"] ?? 0 }
 
-      try await ctx.step("a Help row picked isn't looking lost") {
-        env.run(.showHelp)
-        try await ctx.waitUntil("Help is open", timeout: 3) { env.modals.modal == .help }
-        // As a row does it (`ModalSearchList`): Help closes, then the row's command runs.
-        env.modals.dismiss()
-        env.run(.toggleCheatSheet)
-        await ctx.sleep(0.3)
-        ctx.expectEqual(lost(), 0, "a pick")
-        if app.rightPanel.showing { env.run(.toggleCheatSheet) }
-        await ctx.sleep(0.2)
-      }
-
-      try await ctx.step("Lazy Search: a name's first letters, then a few words with nothing picked") {
-        env.run(.lazySearch)
-        try await ctx.waitUntil("Lazy Search open", timeout: 3) { system.currentLazySearchModel != nil }
-        system.currentLazySearchModel?.searchText = "git"
-        env.modals.dismiss()
-        await ctx.sleep(0.3)
-        ctx.expectEqual(lost(), 0, "one word isn't a question")
-        env.run(.lazySearch)
-        try await ctx.waitUntil("Lazy Search open again", timeout: 3) { system.currentLazySearchModel != nil }
-        system.currentLazySearchModel?.searchText = "how to split screen"
-        env.modals.dismiss()
-        try await wait(ctx, hints, "left on a few words, counted") { lost() == 1 }
-        ctx.expect(!String(describing: hints.ledger).contains("split screen"), "what was typed is kept nowhere")
-        ctx.expect(hints.openChances.contains(.history), "a chance for History's hint, at the first time", "\(hints.openChances)")
-      }
-
-      try await ctx.step("its toast, right then; opening History retires it") {
-        if let window = app.window, window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
-        await ctx.sleep(0.3)
+      try await ctx.step("saving a page brings Shelves in the sidebar footer; opening Shelves retires it") {
+        hints.send(.signal(.pageSavedToShelves))
+        ctx.expect(hints.openChances.contains(.shelves), "a chance for Shelves", "\(hints.openChances)")
         hints.advance(by: 2)
-        try await wait(ctx, hints, "History's toast is up (busy: \(HintText.names(of: hints.busyNow())))") {
-          hints.visibleHint?.hint == .history && hints.compactToastID != nil
+        try await wait(ctx, hints, "Shelves footer tip is up (busy: \(HintText.names(of: hints.busyNow())))") {
+          hints.visibleHint?.hint == .shelves && hints.footerCard != nil
         }
-        ctx.capture(w, "tips history toast")
-        env.run(.lazySearchHistory)
-        try await wait(ctx, hints, "mastered") { hints.ledger.records["history"]?.retired == .mastered }
-        try await wait(ctx, hints, "the toast goes", timeout: 6) { hints.compactToastID == nil }
-        env.modals.dismiss()
-        await ctx.sleep(0.3)
+        ctx.capture(w, "tips shelves footer")
+        hints.send(.signal(.shelvesOpened))
+        try await wait(ctx, hints, "mastered") { hints.ledger.records["shelves"]?.retired == .mastered }
+        try await wait(ctx, hints, "the footer strip goes", timeout: 6) { hints.footerCard == nil }
       }
 
-      try await ctx.step("Help closed with nothing picked is counted too, and teaches nothing twice") {
-        env.run(.showHelp)
-        try await ctx.waitUntil("Help is open", timeout: 3) { env.modals.modal == .help }
-        env.modals.dismiss()
-        try await wait(ctx, hints, "left empty-handed, counted") { lost() == 2 }
-        ctx.expect(!hints.openChances.contains(.history), "History is learned", "\(hints.openChances)")
-      }
-
-      try await ctx.step("back from another app: the card beside Lazy Search") {
-        // (Ten minutes of use between two hints.)
+      try await ctx.step("back from another app: Search from any app in the sidebar footer") {
         hints.advance(by: 11 * 60, using: true)
         if let window = app.window, window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
         hints.send(.signal(.cameBackToDew))
         ctx.expect(!hints.openChances.contains(.lazyAnywhere), "back alone: nothing yet", "\(hints.openChances)")
-        // (A New Page opened right after coming back.)
         hints.send(.signal(.newPageOpened))
         ctx.expect(hints.openChances.contains(.lazyAnywhere), "a chance at a New Page right after coming back", "\(hints.openChances)")
         hints.advance(by: 2)
-        let card = try ctx.unwrap(hints.card, "the card's model (busy: \(HintText.names(of: hints.busyNow())), anchors: \(hints.contextNow().visibleAnchors))")
-        ctx.expectEqual(card.hint, .lazyAnywhere, "Lazy Search from any app")
-        ctx.expectEqual(card.title, "Stay where you are", "its title")
-        ctx.expectEqual(card.anchor, .lazySearchButton, "beside Lazy Search")
-        ctx.expectEqual(card.keys, app.keycaps(.searchFromAnyApp), "the system-wide key as it is now")
-        ctx.expect(!card.keys.isEmpty, "and it has one", "\(card.keys)")
-        try await wait(ctx, hints, "the card UI shows it") { hints.isCardOnScreen && onCard(w, "hint.card.gotIt") != nil }
-        ctx.capture(w, "tips lazy anywhere card")
+        let tip = try ctx.unwrap(hints.footerCard, "the footer tip (busy: \(HintText.names(of: hints.busyNow())))")
+        ctx.expectEqual(tip.hint, .lazyAnywhere, "Lazy Search from any app")
+        ctx.expectEqual(tip.title, "Search from any app", "its title")
+        ctx.expectEqual(tip.keys, app.keycaps(.searchFromAnyApp), "the system-wide key as it is now")
+        ctx.expect(!tip.keys.isEmpty, "and it has one", "\(tip.keys)")
+        ctx.capture(w, "tips lazy anywhere footer")
       }
 
-      try await ctx.step("Lazy Search opened from another app once: the card goes home") {
+      try await ctx.step("Lazy Search opened from another app once: the footer tip retires") {
         hints.send(.signal(.searchedFromAnyApp))
         try await wait(ctx, hints, "mastered") { hints.ledger.records["lazy-anywhere"]?.retired == .mastered }
-        try await wait(ctx, hints, "the card goes", timeout: 6) { hints.card == nil }
+        try await wait(ctx, hints, "the footer tip goes", timeout: 6) { hints.footerCard == nil }
       }
     }
 
@@ -606,7 +591,7 @@ extension UISuites {
       hints.advance(by: 2)
       let card = try ctx.unwrap(hints.card, "the card's model (busy: \(HintText.names(of: hints.busyNow())), anchors: \(hints.contextNow().visibleAnchors))")
       ctx.expectEqual(card.hint, .overview, "the Workspaces sheet's hint")
-      ctx.expectEqual(card.title, "The bird's-eye view", "its title")
+      ctx.expectEqual(card.title, "See every workspace", "its title")
       ctx.expectEqual(card.anchor, .allWorkspacesButton, "at the All workspaces button")
       ctx.expectEqual(card.keys, app.keycaps(.showAllWorkspaces), "the sheet's keys as they are now")
       try await wait(ctx, hints, "the card UI shows it") { hints.isCardOnScreen && onCard(w, "hint.card.gotIt") != nil }
@@ -618,37 +603,132 @@ extension UISuites {
       await ctx.sleep(0.3)
     }
 
-    // The Lock card says "lock this page" beside the row of the page in front. Another page coming to the front takes
-    // it back as nobody's choice: it never follows to the other page's row.
-    s.test("tips: the Lock card goes when another page comes to the front", requires: [.shellDriver, .fixtures]) { ctx in
-      let (d, w) = try await ctx.shell()
+    // Contextual Lazy Search side tips (Site Search & Hindsight) align their actual beak with the measured visible row
+    // on wide windows (>= 1404 pt), switch to the above-bar fallback on narrow windows, and retire on clicking ✓.
+    s.test("tips: contextual Lazy Search side tips align with matching rows in bounds and retire on click", requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
       let (app, hints) = try tips(ctx)
-      let t = try await ctx.workspace(d, "Tips lock", tree: [("a", []), ("b", [])])
-      // Both pages have been around for days: ones the person keeps coming back to. Page a is picked a fourth time
-      // first and gets the card; page b is one pick short, so the click that brings it to the front is its fourth
-      // (the Lock hint's page moves on to b right then, and the card that is up must still be about a).
-      for name in ["a", "b"] {
-        let page = try ctx.unwrap(UUID(uuidString: t[name]).flatMap { app.library.tab(withID: $0) }, "page \(name)")
-        page.createdAt = Date().addingTimeInterval(-3 * 86_400)
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let env = system.env
+      let savedFrame = w.frame
+      let screen = w.screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+      @MainActor func resizeWindow(width: CGFloat, height: CGFloat = 760) {
+        let clampedW = min(width, screen.width)
+        let clampedH = min(height, screen.height)
+        w.setFrame(NSRect(x: max(screen.minX, min(savedFrame.minX, screen.maxX - clampedW)),
+                          y: max(screen.minY, min(savedFrame.minY, screen.maxY - clampedH)),
+                          width: clampedW, height: clampedH), display: true)
       }
-      try await clickRows(ctx, d, w, t, ["a", "b", "a", "b", "a", "b", "a"])
-      ctx.expect(hints.openChances.contains(.lock) || hints.card?.hint == .lock, "four returns to an old page: a chance for the Lock hint",
-                 "\(hints.openChances)")
-      hints.advance(by: 2)
-      try await wait(ctx, hints, "the Lock card is on screen beside page a's row") {
-        hints.card?.hint == .lock && hints.isCardOnScreen && cardPanel(w) != nil
-      }
-      ctx.expectEqual(hints.card?.anchor, .activePageRow, "beside the row of the page in front")
-      await ctx.sleep(0.5)
+      ctx.onCleanup { w.setFrame(savedFrame, display: true) }
 
-      try await ctx.clickRow(d, w, t["b"])
-      try await ctx.waitUntil("page b in front", timeout: 3) { d.e2eActiveTabID() == t["b"] }
-      try await wait(ctx, hints, "the card is taken back") { hints.card == nil }
-      ctx.expectEqual(hints.lastCardEnding?.ending, .withdrawn, "as nobody's choice")
-      ctx.expect(hints.ledger.records["lock"]?.retired == nil, "not retired")
-      ctx.expectEqual(hints.ledger.records["lock"]?.unreads ?? 0, 0, "and not counted as unread")
-      ctx.expectEqual(hints.ledger.stats.outcomes["lock"]?["withdrawn"], 1, "withdrawn once")
-      try await ctx.waitUntil("its panel leaves", timeout: 3) { cardPanel(w) == nil }
+      @MainActor func verifySideLayout(_ label: String, in window: NSWindow) throws {
+        let cardFrame = try ctx.unwrap(E2EViewFrames.frame("lazySearch.card", in: window), "\(label) Lazy Search card frame")
+        let rowFrame = try ctx.unwrap(E2EViewFrames.frame("lazySearch.tipTargetRow", in: window), "\(label) target row frame")
+        let tipFrame = try ctx.unwrap(E2EViewFrames.frame("lazySearch.sideTip", in: window), "\(label) side tip frame")
+        let beakFrame = try ctx.unwrap(E2EViewFrames.frame("lazySearch.sideTipBeak", in: window), "\(label) side tip beak frame")
+        let gotItFrame = try ctx.unwrap(E2EViewFrames.frame("hint.card.gotIt", in: window), "\(label) ✓ button frame")
+        let contentBounds = window.contentView?.bounds ?? NSRect(origin: .zero, size: window.frame.size)
+        ctx.expect(contentBounds.insetBy(dx: -4, dy: -4).contains(tipFrame), "\(label) side tip fits inside window bounds",
+                   "tip \(tipFrame), window \(contentBounds)")
+        ctx.expect(contentBounds.contains(gotItFrame), "\(label) ✓ button is clickable inside window bounds",
+                   "gotIt \(gotItFrame), window \(contentBounds)")
+        ctx.expect(tipFrame.minX >= cardFrame.maxX - 1, "\(label) renders beside the right edge of Lazy Search",
+                   "tip \(tipFrame), card \(cardFrame)")
+        ctx.expect(abs(beakFrame.midY - rowFrame.midY) <= 6, "\(label) actual beak aligns with its measured target row",
+                   "beak \(beakFrame.midY), row \(rowFrame.midY)")
+      }
+
+      @MainActor func verifyFallbackLayout(_ label: String, in window: NSWindow) throws {
+        let cardFrame = try ctx.unwrap(E2EViewFrames.frame("lazySearch.card", in: window), "\(label) Lazy Search card frame")
+        let tipFrame = try ctx.unwrap(E2EViewFrames.frame("lazySearch.sideTip", in: window), "\(label) fallback tip frame")
+        let gotItFrame = try ctx.unwrap(E2EViewFrames.frame("hint.card.gotIt", in: window), "\(label) ✓ button frame")
+        let contentBounds = window.contentView?.bounds ?? NSRect(origin: .zero, size: window.frame.size)
+        ctx.expect(contentBounds.insetBy(dx: -4, dy: -4).contains(tipFrame), "\(label) fallback tip fits inside window bounds",
+                   "tip \(tipFrame), window \(contentBounds)")
+        ctx.expect(contentBounds.contains(gotItFrame), "\(label) fallback ✓ button is clickable inside window bounds",
+                   "gotIt \(gotItFrame), window \(contentBounds)")
+        ctx.expect(tipFrame.minY >= cardFrame.maxY - 4, "\(label) narrow-window fallback sits above the bar",
+                   "tip \(tipFrame), card \(cardFrame)")
+        ctx.expect(E2EViewFrames.frame("lazySearch.sideTipBeak", in: window) == nil, "\(label) fallback hides side beak")
+      }
+
+      // 1. Site Search row tip: exercise both wide side-placement (>= 1404 pt) and narrow above-bar fallback explicitly.
+      try await ctx.step("Site Search side tip exercises wide beak alignment, narrow above-bar fallback, and click-to-retire") {
+        resizeWindow(width: 1440)
+        env.run(.lazySearch)
+        try await ctx.waitUntil("Lazy Search open", timeout: 3) { system.currentLazySearchModel != nil }
+        let model = try ctx.unwrap(system.currentLazySearchModel, "Lazy Search model")
+        model.searchText = "yt"
+        if w.frame.width >= 1404 {
+          try await ctx.waitUntil("Site Search side tip renders beside row", timeout: 3) {
+            hints.lazySearchSideTip(for: model)?.hint == .siteSearch
+              && E2EViewFrames.frame("lazySearch.tipTargetRow", in: w) != nil
+              && E2EViewFrames.frame("lazySearch.sideTipBeak", in: w) != nil
+              && E2EViewFrames.frame("hint.card.gotIt", in: w) != nil
+          }
+          try verifySideLayout("Site Search", in: w)
+        }
+        // Narrow below the 1404 pt side threshold: must switch cleanly to above-bar fallback.
+        resizeWindow(width: 1000)
+        try await ctx.waitUntil("Site Search switches to above-bar fallback on narrow window", timeout: 3) {
+          E2EViewFrames.frame("lazySearch.sideTip", in: w) != nil
+            && E2EViewFrames.frame("lazySearch.sideTipBeak", in: w) == nil
+        }
+        try verifyFallbackLayout("Site Search narrow", in: w)
+
+        let gotItFrame = try ctx.unwrap(E2EViewFrames.frame("hint.card.gotIt", in: w), "Site Search ✓ button frame")
+        await E2EInput.click(at: NSPoint(x: gotItFrame.midX, y: gotItFrame.midY), in: w)
+        try await ctx.waitUntil("clicking ✓ retires Site Search tip", timeout: 3) {
+          hints.lazySearchSideTip(for: model)?.hint != .siteSearch && E2EViewFrames.frame("lazySearch.sideTip", in: w) == nil
+        }
+        ctx.expectEqual(hints.ledger.records["site-search"]?.retired, .gotIt, "Site Search retired in ledger")
+        env.modals.dismiss()
+        try await ctx.waitUntil("Lazy Search closed", timeout: 3) { env.modals.modal == nil }
+      }
+
+      // 2. Ask Hindsight rendered-row tip on wide window
+      try await ctx.step("Ask Hindsight side tip aligns its beak with rendered Hindsight row and retires on click") {
+        resizeWindow(width: 1440)
+        let hindsight = try ctx.unwrap(app.services.hindsight, "Hindsight")
+        let wasHindsightOn = hindsight.isOn
+        hindsight.turnOn()
+        ctx.onCleanup { if !wasHindsightOn { await hindsight.turnOff() } }
+        let store = try ctx.unwrap(await hindsight.openedStore(), "Hindsight store")
+        let url = URL(string: "https://notes.example/tips-hindsight-hydration")!
+        try await app.history.recordVisit(.init(url: url, title: "Kitchen notes", visitTime: Date().addingTimeInterval(-86_400)))
+        await app.historyIndex.reload(from: app.history)
+        try await store.keep(HindsightPage(url: url, title: "Kitchen notes",
+                                           text: "Sourdough hydration guide; quillfeather dough tips for Lazy Search.",
+                                           capturedAt: Date().addingTimeInterval(-86_400)))
+        env.run(.lazySearch)
+        try await ctx.waitUntil("Lazy Search open for Hindsight", timeout: 3) { system.currentLazySearchModel != nil }
+        let model = try ctx.unwrap(system.currentLazySearchModel, "Lazy Search model")
+        model.searchText = "quillfeather"
+        if w.frame.width >= 1404 {
+          try await ctx.waitUntil("Ask Hindsight side tip renders beside Hindsight row", timeout: 5) {
+            hints.lazySearchSideTip(for: model)?.hint == .hindsight
+              && E2EViewFrames.frame("lazySearch.tipTargetRow", in: w) != nil
+              && E2EViewFrames.frame("lazySearch.sideTipBeak", in: w) != nil
+              && E2EViewFrames.frame("hint.card.gotIt", in: w) != nil
+          }
+          try verifySideLayout("Hindsight", in: w)
+        } else {
+          try await ctx.waitUntil("Ask Hindsight fallback tip renders on compact screen", timeout: 5) {
+            hints.lazySearchSideTip(for: model)?.hint == .hindsight
+              && E2EViewFrames.frame("lazySearch.sideTip", in: w) != nil
+              && E2EViewFrames.frame("hint.card.gotIt", in: w) != nil
+          }
+          try verifyFallbackLayout("Hindsight", in: w)
+        }
+        let gotItFrame = try ctx.unwrap(E2EViewFrames.frame("hint.card.gotIt", in: w), "Hindsight ✓ button frame")
+        await E2EInput.click(at: NSPoint(x: gotItFrame.midX, y: gotItFrame.midY), in: w)
+        try await ctx.waitUntil("clicking ✓ retires Ask Hindsight tip", timeout: 3) {
+          hints.lazySearchSideTip(for: model)?.hint != .hindsight && E2EViewFrames.frame("lazySearch.sideTip", in: w) == nil
+        }
+        ctx.expectEqual(hints.ledger.records["hindsight"]?.retired, .gotIt, "Hindsight retired in ledger")
+        env.modals.dismiss()
+        try await ctx.waitUntil("Lazy Search closed after Hindsight", timeout: 3) { env.modals.modal == nil }
+      }
     }
 
     // A window that closes under a hint card: the system hears the card was withdrawn (left unsaid, it would count as
@@ -656,7 +736,7 @@ extension UISuites {
     s.test("tips: a card whose window closes is withdrawn, not unread, and its panel goes with the window", timeout: 60,
            requires: [.shellDriver]) { ctx in
       _ = try await ctx.shell()
-      let (first, hints) = try tips(ctx)
+      let (first, hints) = try tips(ctx, keepOverview: true)
       let windows = try ctx.unwrap(first.services.windows, "windows")
       let before = panelsAlive()
       first.openNewWindow()
@@ -665,14 +745,14 @@ extension UISuites {
       let w2 = try ctx.unwrap(second.window, "the second window")
       ctx.onCleanup { if !second.isClosed { w2.close() } }
       if !second.layout.showLeftPanel { second.layout.showLeftPanel = true }
-      try await ctx.waitUntil("its Lazy Search button is in sight", timeout: 6) { HintAnchors.visibleFrame(.lazySearchButton, in: w2) != nil }
+      try await ctx.waitUntil("its All workspaces button is in sight", timeout: 6) { HintAnchors.visibleFrame(.allWorkspacesButton, in: w2) != nil }
       // A new window opens with Lazy Search up: closed, as the person would, so nothing holds a hint back.
       try await ctx.waitUntil("the new window has settled", timeout: 3) { second.commandSystem?.env.modals.modal != nil || hints.busyNow().isEmpty }
       second.commandSystem?.env.modals.dismiss()
       if w2.firstResponder is NSTextView { w2.makeFirstResponder(nil) }
       try await wait(ctx, hints, "nothing holds a hint back in the new window") { hints.busyNow().isEmpty }
 
-      bringFindPageCard(hints)
+      bringOverviewCard(hints)
       try await wait(ctx, hints, "the card is on screen in the second window", timeout: 8) {
         hints.isCardOnScreen && hints.card?.windowNumber == w2.windowNumber && cardPanel(w2) != nil
       }
@@ -684,9 +764,9 @@ extension UISuites {
       ctx.expect(hints.card == nil, "the card went with its window")
       ctx.expectEqual(hints.lastCardEnding?.ending, .withdrawn, "told as withdrawn")
       hints.advance(by: 20)
-      ctx.expectEqual(hints.ledger.records["find-page"]?.unreads ?? 0, 0, "never counted as unread")
-      ctx.expect(hints.ledger.records["find-page"]?.retired == nil && hints.visibleHint == nil, "not retired, and nothing is believed to be up")
-      ctx.expectEqual(hints.ledger.stats.outcomes["find-page"]?["withdrawn"], 1, "withdrawn once")
+      ctx.expectEqual(hints.ledger.records["overview"]?.unreads ?? 0, 0, "never counted as unread")
+      ctx.expect(hints.ledger.records["overview"]?.retired == nil && hints.visibleHint == nil, "not retired, and nothing is believed to be up")
+      ctx.expectEqual(hints.ledger.stats.outcomes["overview"]?["withdrawn"], 1, "withdrawn once")
       try await ctx.waitUntil("the closed window's panel is freed", timeout: 6) { panelsAlive() <= before }
 
       // Nothing a presenter holds holds it back (its panel's view once did): one that showed a card and was closed
@@ -697,7 +777,7 @@ extension UISuites {
         try await ctx.waitUntil("the first window is the active one again", timeout: 4) { windows.active === first }
         hints.startOverForTests()
         hints.advance(by: 31 * 60, using: true)
-        bringFindPageCard(hints)
+        bringOverviewCard(hints)
         try await wait(ctx, hints, "the card is on screen in the first window") { hints.isCardOnScreen && cardPanel(w) != nil }
         let panels = panelsAlive()
         weak var freed: HintPresenter?
@@ -715,20 +795,113 @@ extension UISuites {
       }
     }
 
+    // The card owns the pointer. The bug this guards: the page under it got the pointer's moves through the card,
+    // its hover and its own pointer showing through the glass, and "Later" never lit up under the pointer. With the
+    // real pointer (HID moves, which the window server routes as a person's): the page under the card hears nothing
+    // while the pointer is on the card, what it lit at the card's edge goes out, the card's buttons light up with the
+    // hand, and the page has the pointer back once it leaves the card.
+    s.test("tips: the pointer on a card is the card's: the page under it gets no moves or hover, its buttons light up with the hand",
+           timeout: 90, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (_, hints) = try tips(ctx)
+      let ids = try await ctx.workspace(d, "Under a card", tree: [("u", [])], urls: [try ctx.fixture("/cursor/under-card.html")])
+      let tabID = try ctx.unwrap(ids["u"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      let browser = try await ctx.readyBrowser(d, w, tabID)
+      try await ctx.env.ensureForeground(w)
+      await ctx.sleep(0.5)
+
+      let source = CGEventSource(stateID: .hidSystemState)
+      /// The real pointer to `point` (the window's) in small steps, as a person's hand moves it.
+      @MainActor func hid(to point: NSPoint) async {
+        let target = w.convertPoint(toScreen: point), start = NSEvent.mouseLocation
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        let n = max(1, Int((hypot(target.x - start.x, target.y - start.y) / 6).rounded(.up)))
+        for i in 1...n {
+          let t = CGFloat(i) / CGFloat(n)
+          let p = CGPoint(x: start.x + (target.x - start.x) * t, y: top - (start.y + (target.y - start.y) * t))
+          CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+          try? await Task.sleep(nanoseconds: 8_000_000)
+        }
+        await ctx.sleep(0.35)
+      }
+      /// What the page has had of the pointer: its moves, and the cell it lights ("": none; "?": the page didn't answer).
+      @MainActor func page() async -> (moves: Int, hovered: String) {
+        let r = try? await ctx.js(browser, "({moves: window.__moves, hovered: window.__hovered()})")
+        return (r?["moves"].int ?? -1, r?["hovered"].string ?? "?")
+      }
+      @MainActor func pointerLook() -> String { UISuites.cursorName(NSCursor.currentSystem) }
+
+      HintChecks.buttonHover = [:]
+      // Trigger an anchored card near the top of the sidebar (beside Clear/Tidy), squarely over the page.
+      hints.statOverrides = [.pageListOverflows: 1, .clearablePagesInWorkspace: 1]
+      hints.send(.signal(.pageOpened))
+      hints.advance(by: 2)
+      hints.statOverrides = [:]
+      try await wait(ctx, hints, "the card is on screen") { hints.isCardOnScreen && cardPanel(w) != nil }
+      try await wait(ctx, hints, "and at rest") { HintPresenter.lastShown?.stage == .shown && cardPanel(w)?.alphaValue == 1 }
+      await ctx.sleep(0.5)
+      let panel = try ctx.unwrap(cardPanel(w), "the card's panel")
+      @MainActor func inWindow(_ r: NSRect) -> NSRect { w.convertFromScreen(panel.convertToScreen(r)) }
+      let room = HintPresenter.shownRoom
+      let whole = w.convertFromScreen(panel.frame)
+      let card = NSRect(x: whole.minX + room.left, y: whole.minY + room.bottom, width: whole.width - room.left - room.right,
+                        height: whole.height - room.top - room.bottom)
+      let gotIt = inWindow(try ctx.unwrap(E2EViewFrames.frame("hint.card.gotIt", in: panel), "Got it! on the card"))
+      let pageRect = browser.view.convert(browser.view.bounds, to: nil)
+      // The page right under the card, clear of its tip and its clear room.
+      let below = NSPoint(x: card.midX, y: card.minY - 24)
+      ctx.expect(pageRect.contains(below), "the page lies under the card", "page \(pageRect), card \(card)")
+      ctx.log("card \(card), Got it! \(gotIt), page \(pageRect)")
+
+      // On the page by the card: the page has the pointer (its moves, a lit cell, its crosshair).
+      await hid(to: below)
+      let onPage = await page()
+      ctx.expect(!onPage.hovered.isEmpty, "the page lights the cell under the pointer", "hovered '\(onPage.hovered)'")
+      ctx.log("on the page: \(onPage), pointer \(pointerLook())")
+
+      // Onto the card, across its edge, then about on it: the page hears none of it.
+      await hid(to: NSPoint(x: card.midX, y: card.minY + card.height * 0.6))
+      let entered = await page()
+      await hid(to: NSPoint(x: card.minX + card.width * 0.3, y: card.minY + card.height * 0.7))
+      await hid(to: NSPoint(x: card.minX + card.width * 0.7, y: card.minY + card.height * 0.5))
+      let onCard = await page()
+      ctx.log("on the card: entered \(entered), after moving about \(onCard), pointer \(pointerLook())")
+      ctx.expectEqual(onCard.moves, entered.moves, "the page gets no moves while the pointer is on the card")
+      ctx.expectEqual(onCard.hovered, "", "nothing on the page stays lit under the card")
+      ctx.expectEqual(pointerLook(), "arrow", "the card's own pointer, not the page's crosshair")
+      _ = w.screen.map { ctx.captureScreen($0, "tips-card-pointer-on-card") }
+
+      // The ✓ ("Got it!") button lights up under the pointer, with the hand.
+      await hid(to: NSPoint(x: gotIt.midX, y: gotIt.midY))
+      ctx.expectEqual(HintChecks.buttonHover["main"], true, "Got it! lights up under the pointer")
+      ctx.expectEqual(pointerLook(), "hand", "with the hand over Got it!")
+      let onGotIt = await page()
+      ctx.expectEqual(onGotIt.moves, entered.moves, "and the page still hears nothing")
+      _ = w.screen.map { ctx.captureScreen($0, "tips-card-gotit-hover") }
+      await hid(to: NSPoint(x: card.minX + card.width * 0.3, y: card.minY + card.height * 0.5))
+      ctx.expectEqual(HintChecks.buttonHover["main"], false, "Got it! goes out once the pointer leaves it")
+
+      // Back on the page: it has the pointer again (stay on `below`'s row so we don't land on a 2 px grid gap).
+      await hid(to: below)
+      await hid(to: NSPoint(x: below.x + 12, y: below.y))
+      let back = await page()
+      ctx.log("back on the page: \(back), pointer \(pointerLook())")
+      ctx.expect(back.moves > onCard.moves, "the page gets the pointer's moves once it's off the card", "\(back.moves) after \(onCard.moves)")
+      ctx.expect(!back.hovered.isEmpty, "and lights the cell under it again", "hovered '\(back.hovered)'")
+      ctx.expect(hints.card != nil, "the card is still up (hover answers nothing)")
+    }
+
     // A card left alone goes after 12 s, unread; the pointer on it holds that, and the 12 s start again when the
     // pointer leaves. (Tips' clock is moved: nothing waits 12 s.)
     s.test("tips: a card left unread goes after 12 s, not while the pointer is on it", requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
-      let (_, hints) = try tips(ctx)
-      bringFindPageCard(hints)
+      let (_, hints) = try tips(ctx, keepOverview: true)
+      bringOverviewCard(hints)
       try await wait(ctx, hints, "the card is on screen") { hints.isCardOnScreen && cardPanel(w) != nil }
       await ctx.sleep(0.5)
       let panel = try ctx.unwrap(cardPanel(w), "the card's panel")
 
-      // While it's up its control is looked at: often at first, a few times a second once nothing moves. (The
-      // presenter is only reachable in a debug build. That it doesn't look at all while Dew isn't the app in front
-      // isn't checked here: a test run shows its cards by saying Dew counts as in front, for the engine and the
-      // presenter alike, and taking that back takes the card down too.)
       if let presenter = HintPresenter.lastShown {
         ctx.expect(presenter.tickInterval != nil, "its control is being looked at")
         try await ctx.waitUntil("a still card is looked at three times a second, not thirty", timeout: 4) {
@@ -736,7 +909,6 @@ extension UISuites {
         }
       }
 
-      // (Tips' clock is the real one moved on, so the waits here count too: well short of the 12 s, then well past.)
       hints.advance(by: 9)
       await ctx.sleep(0.3)
       ctx.expect(hints.card != nil && cardPanel(w) != nil, "9 s on: still up")
@@ -745,7 +917,7 @@ extension UISuites {
       hints.advance(by: 60)
       await ctx.sleep(0.3)
       ctx.expect(hints.card != nil && cardPanel(w) != nil, "a minute with the pointer on it: still up")
-      ctx.expectEqual(hints.ledger.records["find-page"]?.unreads ?? 0, 0, "and not unread")
+      ctx.expectEqual(hints.ledger.records["overview"]?.unreads ?? 0, 0, "and not unread")
 
       // Off the card, in the panel's clear room: the 12 s start again.
       pointer(at: NSPoint(x: panel.frame.width - 2, y: 2), in: panel)
@@ -755,22 +927,20 @@ extension UISuites {
       hints.advance(by: 4)
       ctx.expect(hints.card == nil, "13 s after: taken back")
       ctx.expectEqual(hints.lastCardEnding?.ending, .timedOut, "as left unread")
-      ctx.expectEqual(hints.ledger.records["find-page"]?.unreads, 1, "counted as unread")
-      ctx.expect(hints.ledger.records["find-page"]?.retired == nil, "not retired by one unread")
+      ctx.expectEqual(hints.ledger.records["overview"]?.unreads, 1, "counted as unread")
+      ctx.expect(hints.ledger.records["overview"]?.retired == nil, "not retired by one unread")
       try await ctx.waitUntil("the card's panel leaves", timeout: 3) { cardPanel(w) == nil }
 
-      // VoiceOver switched on while a card waits: it never fades while VoiceOver reads, whether Tips heard the switch
-      // or only find out when the wait is over; switched off, the card gets its 12 s again.
       try await ctx.step("VoiceOver on while the card waits") {
         hints.startOverForTests()
         hints.advance(by: 31 * 60, using: true)
-        bringFindPageCard(hints)
+        bringOverviewCard(hints)
         try await wait(ctx, hints, "the card again") { hints.isCardOnScreen && cardPanel(w) != nil }
         let voiceOver = Flag()
         hints.isVoiceOverOn = { voiceOver.on }
         ctx.onCleanup { hints.isVoiceOverOn = { NSWorkspace.shared.isVoiceOverEnabled } }
         hints.advance(by: 9)
-        voiceOver.on = true   // nobody told Tips: the wait runs out and finds VoiceOver on
+        voiceOver.on = true
         hints.advance(by: 30)
         ctx.expect(hints.card != nil && hints.lastCardEnding == nil, "the wait ran out with VoiceOver on: the card stays")
         voiceOver.on = false
@@ -790,59 +960,57 @@ extension UISuites {
       }
     }
 
-    // One teaching surface at a time, whatever the pacing: with every gap between hints taken away, a toast hint whose
-    // chance opens while a card is up waits for the card to go, the toast's ✕ is still "Got it!", and a tour that
-    // starts takes a hint down and shows its own card, which "Skip tour" on the card ends.
-    s.test("tips: one at a time: a toast hint waits for a card to go, its ✕ is Got it, and the tour takes a hint down",
+    // One teaching surface at a time, whatever the pacing: with every gap between hints taken away, a footer hint whose
+    // chance opens while a card is up waits for the card to go, its ✓ is still "Got it!", and a tour that starts takes
+    // a hint down and shows its own card, which "Skip tour" on the card ends.
+    s.test("tips: one at a time: a footer hint waits for a card to go, its ✓ is Got it, and the tour takes a hint down",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      let (app, hints) = try tips(ctx)
+      let (app, hints) = try tips(ctx, keepOverview: true)
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
       _ = try await ctx.workspace(d, "Tips one at a time", tree: [("mine", [])])
       let home = try ctx.unwrap(app.currentWorkspace, "home")
-      // No pacing between hints: only "one at a time" keeps them apart here. (`startOverForTests` puts the pacing back.)
       var pacing = hints.pacing
       pacing.gaps = pacing.gaps.map { _ in 0 }
       pacing.perDay = 20
       hints.pacing = pacing
 
-      bringFindPageCard(hints)
+      bringOverviewCard(hints)
       try await wait(ctx, hints, "the card is on screen") { hints.isCardOnScreen && cardPanel(w) != nil }
       bringDoneKeyHint(hints)
       ctx.expect(hints.openChances.contains(.doneKey), "the Done key's chance is open", "\(hints.openChances)")
-      // (Well inside the 12 s the card has before it goes unread.)
       hints.advance(by: 6)
       hints.send(.contextChanged)
       await ctx.sleep(0.3)
-      ctx.expect(hints.compactToastID == nil && hintToast(app, hints) == nil, "no toast hint while the card is up")
+      ctx.expect(hints.footerCard == nil, "no footer hint while the card is up")
       ctx.expect(hints.card != nil && cardPanel(w) != nil, "the card stays")
 
       try await clickOnCard(ctx, hints, w, "hint.card.gotIt")
       try await wait(ctx, hints, "the card is answered") { hints.card == nil }
-      for _ in 0..<4 where hints.compactToastID == nil {
+      for _ in 0..<4 where hints.footerCard == nil {
         hints.advance(by: 6)
         hints.send(.contextChanged)
       }
-      let toastID = try ctx.unwrap(hints.compactToastID, "the Done key's hint, now the card has gone (open: \(hints.openChances))")
+      let footer = try ctx.unwrap(hints.footerCard, "the Done key's hint, now the card has gone (open: \(hints.openChances))")
       ctx.expect(hints.card == nil, "and no card beside it")
       try await ctx.waitUntil("the card's panel has left", timeout: 3) { cardPanel(w) == nil }
-      app.toasts.dismissByPerson(id: toastID)
-      ctx.expect(hints.compactToastID == nil, "the toast's ✕ takes it down")
+      hints.footerCardDismissed(footer.token)
+      ctx.expect(hints.footerCard == nil, "the footer strip's ✓ takes it down")
       ctx.expectEqual(hints.ledger.records["done-key"]?.retired, .gotIt, "as Got it!")
 
       // A hint is up when the tour starts: it goes, and the tour's card is the one thing showing.
       hints.startOverForTests()
       hints.advance(by: 31 * 60, using: true)
       bringDoneKeyHint(hints)
-      ctx.expect(hints.compactToastID != nil, "a toast hint is up")
+      ctx.expect(hints.footerCard != nil, "a footer hint is up")
       env.run(.restartWalkthrough)
-      ctx.expect(hints.compactToastID == nil && hintToast(app, hints) == nil, "the tour takes it down")
+      ctx.expect(hints.footerCard == nil, "the tour takes it down")
       try await wait(ctx, hints, "the tour's first card is on screen", timeout: 8) {
         hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false && onCard(w, "tour.card.skip") != nil
       }
-      bringFindPageCard(hints)
+      bringOverviewCard(hints)
       hints.advance(by: 10)
-      ctx.expect(hints.card == nil && hints.compactToastID == nil, "no hint shows while the tour runs")
+      ctx.expect(hints.card == nil && hints.footerCard == nil, "no hint shows while the tour runs")
       try await clickOnCard(ctx, hints, w, "tour.card.skip")
       try await wait(ctx, hints, "Skip tour on the card ends the tour") { !hints.isTourRunning && hints.tourCard == nil }
       ctx.expect(app.actions.playground == nil && app.currentWorkspace === home, "the Playground is put away, the window back home")
@@ -874,10 +1042,10 @@ extension UISuites {
       let shown = await dew("hints", "advance", "2")
       let visible = shown["visible"] as? [String: Any]
       ctx.expectEqual(visible?["hint"] as? String, "done-key", "after its wait the hint shows")
-      ctx.expectEqual(visible?["style"] as? String, "compact", "as a toast")
-      ctx.expect(hints.compactToastID != nil, "and it is on screen in the app")
+      ctx.expectEqual(visible?["style"] as? String, "compact", "as a sidebar footer strip")
+      ctx.expect(hints.footerCard != nil, "and it is on screen in the app")
       let gone = await dew("hints", "fire", "got-it")
-      ctx.expect(gone["visible"] == nil && hints.compactToastID == nil, "got-it takes it down")
+      ctx.expect(gone["visible"] == nil && hints.footerCard == nil, "got-it takes it down")
       ctx.expectEqual(hints.ledger.records["done-key"]?.retired, .gotIt, "retired")
 
       // A workspace made by `dew`: the same code as the person's New Workspace, counted for nobody.
@@ -1009,9 +1177,19 @@ extension UISuites {
           ctx.log("no real keys in this run: picking the row through Lazy Search's model")
           model.choose(at: target)
         }
-        try await wait(ctx, hints, "the step is done") { hints.tourCard?.step == .done }
+        // The card comes back where the eye is: under the page's words, in the middle, pointing at nothing.
+        try await wait(ctx, hints, "the step's result card is up") { hints.tourCard?.result != nil && hints.tourCard?.hidden == false && cardPanel(w) != nil }
         ctx.expectEqual(d.e2eActiveTabID(), wanted.id.uuidString, "and Page two is in front")
         ctx.expect(hints.lazySearchLine == nil, "Lazy Search's line is gone with the step")
+        ctx.expect(hints.tourCard?.anchor == nil, "the result card points at nothing")
+        let page = try ctx.unwrap(HintPresenter.lastShown?.pageArea, "the page's area")
+        let room = HintPresenter.shownRoom
+        let whole = try ctx.unwrap(cardPanel(w).map { w.convertFromScreen($0.frame) }, "the result card's panel")
+        let card = NSRect(x: whole.minX + room.left, y: whole.minY + room.bottom, width: whole.width - room.left - room.right,
+                          height: whole.height - room.top - room.bottom)
+        ctx.expect(abs(card.midX - page.midX) < 40, "in the middle of the page", "card \(card), page \(page)")
+        try await practiceWordsAreClear(ctx, app, w)
+        try await pastResult(ctx, hints, w, .lazySearch, said: "Found it", holds: true)
       }
 
       try await ctx.step("step 2: Done") {
@@ -1046,8 +1224,19 @@ extension UISuites {
         ctx.expectEqual(playground.tabs.count, 2, "(that page is gone all the same)")
 
         // The Done key's own path (`KeyEventPipeline` runs the command this way).
+        try await wait(ctx, hints, "the Done card has landed beside its row") {
+          HintPresenter.lastShown?.gliding == false && HintPresenter.lastShown?.holding == false && cardPanel(w) != nil
+        }
+        let before = try ctx.unwrap(cardPanel(w)?.frame, "the Done card's panel")
         env.run(.doneMainPage, keyboardShortcut: true)
-        try await wait(ctx, hints, "the step is done") { hints.tourCard?.step == third }
+        try await wait(ctx, hints, "the step is done: its card says so") {
+          hints.tourCard?.step == .done && hints.tourCard?.result == "Marked as done" && onCard(w, "tour.card.next") != nil
+        }
+        let after = try ctx.unwrap(cardPanel(w)?.frame, "the result card's panel")
+        ctx.expect(abs(after.maxY - before.maxY) <= 1 && abs(after.minX - before.minX) <= 1, "where the card was",
+                   "before \(before), after \(after)")
+        try await nextGlides(ctx, app, hints, w)
+        try await wait(ctx, hints, "on to the next step") { hints.tourCard?.step == third }
         ctx.expectEqual(playground.tabs.filter(\.isPlaygroundPractice).count >= 1, true, "the practice page in front marked done")
         ctx.expect(hints.tourDoneRow == nil, "no ✓ held up after the step")
         ctx.expect(app.toasts.toasts.contains { $0.title == "Marked as done" }, "with its ordinary toast")
@@ -1090,7 +1279,20 @@ extension UISuites {
         ctx.expectEqual(hints.tourCard?.keys, app.keycaps(.nextWorkspace), "with the key that goes back down")
         ctx.expectEqual(HintAnchors.targets[w.windowNumber]?[.homeWorkspaceTile], playground.id, "and it points at the Playground's tile now")
         env.run(.nextWorkspace, keyboardShortcut: true)
-        try await wait(ctx, hints, "back in the Playground: the step is done") { hints.tourCard?.step == (wide ? .split : .askDew) }
+        // Return presses Next on a result card (2026-11-24), and VoiceOver hears that Next is waiting.
+        try await wait(ctx, hints, "back in the Playground: its result card, with Next") {
+          hints.tourCard?.step == .workspaces && hints.tourCard?.result == "Back in the Playground" && onCard(w, "tour.card.next") != nil
+        }
+        if HintChecks.enabled {
+          let said = HintPresenter.resultAnnouncement("Back in the Playground")
+          _ = await ctx.poll(timeout: 2) { HintPresenter.announced.last == said }
+          ctx.expectEqual(HintPresenter.announced.last, said, "VoiceOver hears what happened and that Next is waiting")
+        }
+        await ctx.sleep(0.5)
+        w.makeFirstResponder(nil)
+        E2EInput.pressNow(.returnKey, in: w)
+        try await wait(ctx, hints, "Return on the result card went on to the next step") { hints.tourStep != .workspaces }
+        try await wait(ctx, hints, "back in the Playground: the next step") { hints.tourCard?.step == (wide ? .split : .askDew) }
         if wide { ctx.expect(app.currentWorkspace === playground, "in the Playground for the next step") }
         ctx.expect(app.actions.playground != nil, "the Playground is still there")
       }
@@ -1113,7 +1315,10 @@ extension UISuites {
         await ctx.sleep(0.4)
         // The key's own path (`KeyEventPipeline` runs the command this way).
         env.run(.sendToSideView, keyboardShortcut: true)
-        try await wait(ctx, hints, "the step is done") { hints.tourCard?.step == .askDew }
+        try await wait(ctx, hints, "the step is done: its card says so") { hints.tourCard?.result != nil && hints.tourCard?.hidden == false }
+        ctx.expect(app.currentWorkspace === playground, "the window stays in the Playground until Next")
+        try await pastResult(ctx, hints, w, .split, said: "Side by side. Next, back to your workspace")
+        try await wait(ctx, hints, "on to Ask Dew") { hints.tourCard?.step == .askDew }
         ctx.expect(playground.secondaryTab?.isPlaygroundPractice == true, "a practice page is at the side")
         ctx.expectEqual(hints.ledger.totals["sideOpened"], learnedBefore["sideOpened"], "practice isn't counted as learned")
       }
@@ -1132,6 +1337,17 @@ extension UISuites {
         // Dew Agent's own key (`KeyEventPipeline` runs the command this way): the chat opens, and that is the step. Nothing
         // is asked for them, and the tour doesn't wait for a question or an answer.
         env.run(.toggleAssistant, keyboardShortcut: true)
+        try await wait(ctx, hints, "Dew Agent is open: its result card") { hints.tourCard?.step == .askDew && hints.tourCard?.result != nil }
+        // Return while a field has the keyboard is the field's (Dew Agent's input, opened just now): the card stays.
+        await ctx.sleep(0.4)
+        if w.firstResponder is NSTextView {
+          E2EInput.pressNow(.returnKey, in: w)
+          await ctx.sleep(0.5)
+          ctx.expect(hints.tourStep == .askDew && hints.tourCard?.result != nil, "Return in Dew Agent's input isn't Next")
+        } else {
+          ctx.log("Dew Agent's input doesn't have the keyboard in this run: Return in a field not checked")
+        }
+        try await pastResult(ctx, hints, w, .askDew, said: "Dew Agent is open. Ask it anything")
         try await wait(ctx, hints, "the finale") { hints.tourCard?.step == .finale }
         ctx.expect(app.rightPanel.showing && app.rightPanel.sideViewType == .assistant, "Dew Agent is open")
         ctx.expect(app.currentWorkspace === home, "in the person's own workspace")
@@ -1145,7 +1361,9 @@ extension UISuites {
         try await wait(ctx, hints, "the last card is on screen with Done") { onCard(w, "tour.card.finish") != nil }
         // (The step before's card is still leaving for a moment.)
         try await ctx.waitUntil("and nothing to skip on it", timeout: 3) { onCard(w, "tour.card.skip") == nil }
-        // The last card points at nothing and may stay up for a whole session: nothing is looked at while it does.
+        // The last card points at nothing and may stay up for a whole session: nothing is looked at while it does (once
+        // it has landed in the middle).
+        try await wait(ctx, hints, "the last card has landed") { HintPresenter.lastShown?.gliding == false && HintPresenter.lastShown?.holding == false }
         if let presenter = HintPresenter.lastShown { ctx.expect(presenter.tickInterval == nil, "no control to watch: no looks at all") }
       }
 
@@ -1224,12 +1442,14 @@ extension UISuites {
       }
 
       try await clickOnCard(ctx, hints, w, "tour.card.showMe")
+      try await pastResult(ctx, hints, w, .lazySearch, said: "Found it")
       try await wait(ctx, hints, "Show me, clicked on the card, did the first step") { hints.tourCard?.step == .done }
       let playground = try ctx.unwrap(app.actions.playground, "the Playground")
       ctx.expectEqual(playground.primaryTab?.title, "Page two", "it went to Page two")
       try await wait(ctx, hints, "the Done card is on screen") { hints.tourCard?.hidden == false && onCard(w, "tour.card.showMe") != nil }
       try await clickOnCard(ctx, hints, w, "tour.card.showMe")
       let third: TourStep = .workspaces
+      try await pastResult(ctx, hints, w, .done, said: "Marked as done")
       try await wait(ctx, hints, "Show me did the Done step") { hints.tourCard?.step == third }
       ctx.expectEqual(playground.tabs.filter(\.isPlaygroundPractice).count, 2, "it marked one practice page done")
       ctx.expect(app.toasts.toasts.contains { $0.title == "Marked as done" }, "with the toast the person would get")
@@ -1284,6 +1504,7 @@ extension UISuites {
           }
         }
         try await clickOnCard(ctx, hints, w, "tour.card.showMe")
+        try await onFromShowMe(ctx, hints, w, step)
         try await wait(ctx, hints, "Show me did the \(step.rawValue) step") { hints.tourCard.map { $0.step != step } == true }
         switch step {
         case .lazySearch: ctx.expectEqual(playground.primaryTab?.title, "Page two", "it went to Page two")
@@ -1307,6 +1528,7 @@ extension UISuites {
       // Its payoff (`TourFinale.swift`), in the middle of the page: the card comes in and stays still, with no press or
       // halo; gone with Start browsing, the intro's band of light, neutral white, crosses the
       // window. Frames through both (the window and the card laid as the window server lays them).
+      try await wait(ctx, hints, "the last card has landed") { HintPresenter.lastShown?.gliding == false && HintPresenter.lastShown?.holding == false }
       let panel = try ctx.unwrap(cardPanel(w), "the last card's panel")
       let card = panel.frame
       ctx.expect(abs(card.midY - w.frame.midY) < w.frame.height * 0.2, "the last card sits around the middle, not low", "\(card) in \(w.frame)")
@@ -1523,17 +1745,17 @@ extension UISuites {
 
       try await ctx.step("the key the hint teaches") {
         bringDoneKeyHint(hints)
-        let toast = try ctx.unwrap(hints.compactToastID, "the Done key's hint is up")
+        let token = try ctx.unwrap(hints.footerCard?.token, "the Done key's hint is up")
         // The key, then the command it runs (as the key pipeline does).
         try keyDown()
         env.run(.doneMainPage, keyboardShortcut: true)
         await ctx.sleep(0.5)
-        ctx.expect(hints.compactToastID == toast, "the hint stays when its own key is pressed")
+        ctx.expect(hints.footerCard?.token == token, "the hint stays when its own key is pressed")
         ctx.expect(!hints.busyNow().contains(.typing), "a command's key isn't typing", HintText.names(of: hints.busyNow()).joined(separator: ","))
         ctx.expectEqual(hints.ledger.totals["doneByKey"], 1, "and the Done by key is counted")
         try keyDown()
         env.run(.doneMainPage, keyboardShortcut: true)
-        ctx.expect(hints.compactToastID == nil, "done twice: the hint goes home")
+        ctx.expect(hints.footerCard == nil, "done twice: the hint goes home")
         ctx.expectEqual(hints.ledger.records["done-key"]?.retired, .mastered, "retired as learned")
         ctx.expect(hints.ledger.stats.outcomes["done-key"]?["withdrawn"] == nil, "never taken down as typing")
       }
@@ -1542,9 +1764,9 @@ extension UISuites {
         hints.startOverForTests()
         hints.advance(by: 31 * 60, using: true)
         bringDoneKeyHint(hints)
-        ctx.expect(hints.compactToastID != nil, "the hint is up")
+        ctx.expect(hints.footerCard != nil, "the hint is up")
         try keyDown()
-        try await ctx.waitUntil("the hint gives way to typing", timeout: 3) { hints.compactToastID == nil }
+        try await ctx.waitUntil("the hint gives way to typing", timeout: 3) { hints.footerCard == nil }
         ctx.expect(hints.busyNow().contains(.typing), "typing, for a few seconds")
         ctx.expect(hints.ledger.records["done-key"]?.retired == nil, "without blame")
       }
@@ -1576,6 +1798,8 @@ extension UISuites {
       let variant: String
       var n = 0
       var lines: [[String: Any]] = []
+      /// The whole variant on video, when asked for (`DEW_E2E_RECORD_VIDEO=1`), with its marks.
+      var video: E2EWindowFilm?
       init(_ variant: String) { self.variant = variant }
     }
 
@@ -1583,7 +1807,8 @@ extension UISuites {
     enum TourWay { case showMe, own }
 
     @MainActor func cardButtons(_ w: NSWindow) -> [String] {
-      ["tour.card.skip", "tour.card.showMe", "tour.card.finish", "tour.card.goAhead", "tour.card.notNow"].filter { onCard(w, $0) != nil }
+      ["tour.card.skip", "tour.card.showMe", "tour.card.finish", "tour.card.goAhead", "tour.card.notNow", "tour.card.next", "tour.card.hopBack"]
+        .filter { onCard(w, $0) != nil }
     }
 
     @MainActor func cardWords(_ parts: [HintTextPart]) -> String {
@@ -1656,6 +1881,7 @@ extension UISuites {
         hints.tourCard.map { !$0.hidden } == true && cardPanel(w) != nil && !cardButtons(w).isEmpty
       }
       if !up { ctx.log("FILM \(film.variant): no card with buttons on screen after 6 s (step \(hints.tourStep?.rawValue ?? "none"), hidden \(hints.tourCard?.hidden.description ?? "no card"))") }
+      film.video?.mark("test: card with buttons up (\(hints.tourCard?.step.rawValue ?? "none")); reading it 1.8 s")
       // Long enough for its line, ring and arrowhead to be drawn (they come after the card has settled).
       await ctx.sleep(1.8)
       film.n += 1
@@ -1669,6 +1895,7 @@ extension UISuites {
     @MainActor func filmPress(_ ctx: E2EContext, _ film: TourFilm, _ app: AppState, _ hints: HintSystem, _ w: NSWindow, _ label: String,
                               moments: [TimeInterval] = [0.15, 0.5, 1.0], _ press: () async throws -> Void) async throws {
       let from = hints.tourCard?.step.rawValue ?? hints.tourStep?.rawValue ?? "none"
+      film.video?.mark("test: press \(label) on \(from)")
       try await press()
       var at: TimeInterval = 0
       for moment in moments {
@@ -1682,10 +1909,18 @@ extension UISuites {
     }
 
     /// A command's own key, pressed with the keyboard on the window.
-    @MainActor func pressKey(_ ctx: E2EContext, _ env: CommandEnvironment, _ w: NSWindow, _ id: CommandID) async throws {
+    @MainActor func pressKey(_ ctx: E2EContext, _ env: CommandEnvironment, _ w: NSWindow, _ id: CommandID, film: E2EWindowFilm? = nil) async throws {
       let key = try ctx.unwrap(env.shortcuts.shortcuts(for: id).first, "\(id)'s key")
+      film?.key(keyLabel(env.shortcuts.keycaps(for: id)))
       w.makeFirstResponder(nil)
       await LagInput.press(key, in: w)
+    }
+
+    /// A key's caps as a person reads them, for a film's key cap: "⌘↑", "Space".
+    func keyLabel(_ caps: [String]) -> String {
+      let names = ["command": "⌘", "shift": "⇧", "option": "⌥", "control": "⌃", "arrow.up": "↑", "arrow.down": "↓",
+                   "arrow.left": "←", "arrow.right": "→", "space": "Space", "return": "Return", "escape": "Esc", "delete.left": "⌫"]
+      return caps.map { names[$0] ?? $0.uppercased() }.joined()
     }
 
     /// Everything a variant changes, put back after it: AI, Classic sidebar, the window's size.
@@ -1700,6 +1935,11 @@ extension UISuites {
       let film = TourFilm(name)
       ctx.onCleanup {
         ctx.attachJSON(film.lines, name: "\(name)-manifest.json")
+        if let video = film.video {
+          film.video = nil
+          let frames = (try? await video.finish()) ?? 0
+          ctx.log("FILM \(name): video \(frames) frames")
+        }
         if hints.isTourRunning { hints.send(.tourSkip) }
         ai.enabled = wasOn
         ai.set(.chat, on: chatWasOn)
@@ -1722,6 +1962,21 @@ extension UISuites {
       }
       await ctx.sleep(0.5)
       _ = try await ctx.workspace(d, "Tour \(name) home", tree: [("mine", []), ("ours", [])])
+      if E2EVideoRecorder.isRequested {
+        film.video = E2EWindowFilm(window: w, directory: ctx.artifactDirectory.appendingPathComponent("\(name)-video"))
+        if film.video == nil { ctx.log("FILM \(name): no video: window capture unavailable") }
+        // What the card says and when, every change, for the timeline.
+        Task { @MainActor [weak film] in
+          var last = ""
+          while let film, let video = film.video {
+            let c = hints.tourCard
+            let now = c.map { "card \($0.step.rawValue) dots \($0.stepIndex)/\($0.stepCount) hidden \($0.hidden) demo \($0.demo) result \($0.result ?? "-") | \($0.title): \(cardWords($0.bodyParts))" } ?? "card none (step \(hints.tourStep?.rawValue ?? "none"))"
+              + " | panel \(cardPanel(w) != nil) | lazySearchLine \(hints.lazySearchLine ?? "-") | modal \(env.modals.modal != nil) | ws \(app.currentWorkspace?.isPlayground == true ? "Playground" : app.currentWorkspace?.displayTitle ?? "-")"
+            if now != last { video.mark(now); last = now }
+            try? await Task.sleep(for: .milliseconds(30))
+          }
+        }
+      }
       ctx.log("FILM \(name): window \(Int(w.frame.width))x\(Int(w.frame.height)), row \(app.workspaceRow?.isOn == true), locked \(LockedSection.isEnabled), AI \(ai.isOn(.chat))")
       return (w, app, hints, env, film)
     }
@@ -1734,7 +1989,9 @@ extension UISuites {
       let ai = try ctx.unwrap(app.backend?.ai, "AI controls")
       var rounds = 0
       @MainActor func showMe(_ label: String = "showMe", moments: [TimeInterval] = [0.15, 0.5, 1.0]) async throws {
-        try await filmPress(ctx, film, app, hints, w, label, moments: moments) { try await clickOnCard(ctx, hints, w, "tour.card.showMe") }
+        try await filmPress(ctx, film, app, hints, w, label, moments: moments) {
+          try await clickOnCard(ctx, hints, w, "tour.card.showMe", film: film.video)
+        }
       }
       while hints.isTourRunning, let step = hints.tourStep, rounds < 40 {
         rounds += 1
@@ -1744,7 +2001,7 @@ extension UISuites {
         if step == skipAt {
           await filmCard(ctx, film, app, hints, w, next: "Skip tour")
           try await filmPress(ctx, film, app, hints, w, "skipTour", moments: [0.15, 0.5, 1.0, 2.0]) {
-            try await clickOnCard(ctx, hints, w, "tour.card.skip")
+            try await clickOnCard(ctx, hints, w, "tour.card.skip", film: film.video)
           }
           // Set Up with Dew's tick kept: Skip tour brings its one card first, then ends.
           if hints.isTourRunning, hints.tourStep == .dewAgentSetup {
@@ -1752,7 +2009,7 @@ extension UISuites {
               hints.tourCard?.step == .dewAgentSetup && hints.tourCard?.hidden == false && onCard(w, "tour.card.notNow") != nil
             }
             await filmCard(ctx, film, app, hints, w, next: "Not now")
-            try await filmPress(ctx, film, app, hints, w, "notNow") { try await clickOnCard(ctx, hints, w, "tour.card.notNow") }
+            try await filmPress(ctx, film, app, hints, w, "notNow") { try await clickOnCard(ctx, hints, w, "tour.card.notNow", film: film.video) }
           }
           try await wait(ctx, hints, "Skip tour ended it", timeout: 5) { !hints.isTourRunning }
           return
@@ -1773,7 +2030,10 @@ extension UISuites {
             }
           }
           try await filmPress(ctx, film, app, hints, w, way == .own ? "return" : "startBrowsing", moments: [0.15, 0.5, 1.0, 2.0]) {
-            if way == .own { E2EInput.pressNow(.returnKey, in: w) } else { try await clickOnCard(ctx, hints, w, "tour.card.finish") }
+            if way == .own {
+              film.video?.key("Return")
+              E2EInput.pressNow(.returnKey, in: w)
+            } else { try await clickOnCard(ctx, hints, w, "tour.card.finish", film: film.video) }
           }
           try await wait(ctx, hints, "the tour ended", timeout: 5) { !hints.isTourRunning }
           return
@@ -1784,12 +2044,12 @@ extension UISuites {
           if hints.tourCard?.needsAI == true {
             await filmCard(ctx, film, app, hints, w, next: "Turn on AI")
             try await filmPress(ctx, film, app, hints, w, "turnOnAI", moments: [0.15, 0.5, 1.0, 2.0]) {
-              try await clickOnCard(ctx, hints, w, "tour.card.goAhead")
+              try await clickOnCard(ctx, hints, w, "tour.card.goAhead", film: film.video)
             }
             try await TipsE2E.turnOnAIInSettings(ctx, app, hints, ai)
           } else if way == .own {
             await filmCard(ctx, film, app, hints, w, next: "Not now")
-            try await filmPress(ctx, film, app, hints, w, "notNow") { try await clickOnCard(ctx, hints, w, "tour.card.notNow") }
+            try await filmPress(ctx, film, app, hints, w, "notNow") { try await clickOnCard(ctx, hints, w, "tour.card.notNow", film: film.video) }
           } else {
             await filmCard(ctx, film, app, hints, w, next: "Set up my browser (in Dew Agent's list)")
             // ("Set up my browser" in Dew Agent's list.)
@@ -1797,6 +2057,7 @@ extension UISuites {
             _ = await ctx.poll(timeout: 6) { E2EViewFrames.frame(prompt, in: w) != nil }
             try await filmPress(ctx, film, app, hints, w, "pickSetupPrompt", moments: [0.15, 0.5, 1.0, 2.0, 3.0]) {
               if let f = E2EViewFrames.frame(prompt, in: w) {
+                film.video?.click(at: NSPoint(x: f.midX, y: f.midY))
                 await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
               } else {
                 ctx.log("FILM \(film.variant): no \"Set up my browser\" in Dew Agent's list; picked through the tour instead")
@@ -1816,7 +2077,7 @@ extension UISuites {
               // Not now: AI stays off, and the tour goes to its last card, past Set Up with Dew.
               await filmCard(ctx, film, app, hints, w, next: "Not now")
               try await filmPress(ctx, film, app, hints, w, "notNow", moments: [0.15, 0.5, 1.0, 2.0]) {
-                try await clickOnCard(ctx, hints, w, "tour.card.notNow")
+                try await clickOnCard(ctx, hints, w, "tour.card.notNow", film: film.video)
               }
               try await wait(ctx, hints, "on to the last card, AI still off", timeout: 8) { hints.tourStep == .finale && !ai.isOn(.chat) }
             } else {
@@ -1827,7 +2088,7 @@ extension UISuites {
           } else if way == .own {
             await filmCard(ctx, film, app, hints, w, next: "Dew Agent's key")
             try await filmPress(ctx, film, app, hints, w, "key-toggleAssistant", moments: [0.15, 0.5, 1.0, 2.0]) {
-              try await pressKey(ctx, env, w, .toggleAssistant)
+              try await pressKey(ctx, env, w, .toggleAssistant, film: film.video)
             }
           } else {
             await filmCard(ctx, film, app, hints, w, next: "Show me")
@@ -1835,20 +2096,27 @@ extension UISuites {
           }
         case .lazySearch where way == .own:
           await filmCard(ctx, film, app, hints, w, next: "Lazy Search's key, type “page two”, Return")
-          try await filmPress(ctx, film, app, hints, w, "key-lazySearch", moments: [0.15, 0.5]) { try await pressKey(ctx, env, w, .lazySearch) }
+          try await filmPress(ctx, film, app, hints, w, "key-lazySearch", moments: [0.15, 0.5]) { try await pressKey(ctx, env, w, .lazySearch, film: film.video) }
           _ = await ctx.poll(timeout: 3) { env.modals.modal != nil }
-          try await filmPress(ctx, film, app, hints, w, "type-page-two", moments: [0.4, 1.0]) { await E2EInput.type("page two", in: w) }
-          try await filmPress(ctx, film, app, hints, w, "return") { E2EInput.pressNow(.returnKey, in: w) }
+          try await filmPress(ctx, film, app, hints, w, "type-page-two", moments: [0.4, 1.0]) {
+            film.video?.key("page two")
+            await E2EInput.type("page two", in: w)
+          }
+          try await filmPress(ctx, film, app, hints, w, "return") {
+            film.video?.key("Return")
+            E2EInput.pressNow(.returnKey, in: w)
+          }
         case .done where way == .own:
           await filmCard(ctx, film, app, hints, w, next: "Done's key")
-          try await filmPress(ctx, film, app, hints, w, "key-done") { try await pressKey(ctx, env, w, .doneMainPage) }
+          try await filmPress(ctx, film, app, hints, w, "key-done") { try await pressKey(ctx, env, w, .doneMainPage, film: film.video) }
         case .split where way == .own:
           await filmCard(ctx, film, app, hints, w, next: "Send to side's key")
-          try await filmPress(ctx, film, app, hints, w, "key-sendToSide") { try await pressKey(ctx, env, w, .sendToSideView) }
+          try await filmPress(ctx, film, app, hints, w, "key-sendToSide") { try await pressKey(ctx, env, w, .sendToSideView, film: film.video) }
         case .workspaceRow where way == .own:
           await filmCard(ctx, film, app, hints, w, next: "a click on the workspace's name")
           try await filmPress(ctx, film, app, hints, w, "click-workspaceName") {
             if let f = HintAnchors.visibleFrame(.workspaceRow, in: w) {
+              film.video?.click(at: NSPoint(x: f.midX, y: f.midY))
               await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
             } else {
               ctx.log("FILM \(film.variant): the workspace's name isn't on screen to click")
@@ -1858,7 +2126,7 @@ extension UISuites {
           if inPlayground {
             await filmCard(ctx, film, app, hints, w, next: "Previous workspace's key")
             try await filmPress(ctx, film, app, hints, w, "key-previousWorkspace", moments: [0.15, 0.5, 1.0, 2.0]) {
-              try await pressKey(ctx, env, w, .previousWorkspace)
+              try await pressKey(ctx, env, w, .previousWorkspace, film: film.video)
             }
           } else {
             // Away: the key the card names for the way back.
@@ -1867,20 +2135,26 @@ extension UISuites {
             let back: CommandID = shown.suffix(1) == next.suffix(1) ? .nextWorkspace : shown.suffix(1) == previous.suffix(1) ? .previousWorkspace : .nextWorkspace
             ctx.log("FILM \(film.variant): away in \(app.currentWorkspace?.displayTitle ?? "?"); the card names \(shown.joined()); next is \(next.joined()), previous \(previous.joined()); pressing \(back)")
             await filmCard(ctx, film, app, hints, w, next: "the key the card names (\(back))")
-            try await filmPress(ctx, film, app, hints, w, "key-back-\(back)", moments: [0.15, 0.5, 1.0, 2.0]) { try await pressKey(ctx, env, w, back) }
+            try await filmPress(ctx, film, app, hints, w, "key-back-\(back)", moments: [0.15, 0.5, 1.0, 2.0]) { try await pressKey(ctx, env, w, back, film: film.video) }
           }
         case .workspaces:
           await filmCard(ctx, film, app, hints, w, next: hopKeyDuringShowMe ? "Show me, then ⌘↓ while it's away" : "Show me")
           if hopKeyDuringShowMe {
-            try await filmPress(ctx, film, app, hints, w, "showMe", moments: [0.15, 0.6]) { try await clickOnCard(ctx, hints, w, "tour.card.showMe") }
+            try await filmPress(ctx, film, app, hints, w, "showMe", moments: [0.15, 0.6]) { try await clickOnCard(ctx, hints, w, "tour.card.showMe", film: film.video) }
             ctx.log("FILM \(film.variant): Show me went to \(app.currentWorkspace?.displayTitle ?? "?"); the card names \(hints.tourCard?.keys.joined() ?? "-"), demo \(hints.tourCard?.demo == true)")
             try await filmPress(ctx, film, app, hints, w, "key-nextWorkspace-during-showMe", moments: [0.15, 0.5, 1.0, 1.8, 2.6, 3.4]) {
-              try await pressKey(ctx, env, w, .nextWorkspace)
+              try await pressKey(ctx, env, w, .nextWorkspace, film: film.video)
             }
             ctx.log("FILM \(film.variant): after ⌘↓ in \(app.currentWorkspace?.isPlayground == true ? "the Playground" : app.currentWorkspace?.displayTitle ?? "?"); the card names \(hints.tourCard?.keys.joined() ?? "-")")
           } else {
-            // Show me goes there and comes back by itself: frames through both.
-            try await showMe(moments: [0.15, 0.5, 1.0, 1.6, 2.2, 2.8, 3.4, 4.0])
+            // Show me goes there; its away card waits for Hop back, which comes back and goes on.
+            try await showMe(moments: [0.15, 0.5, 1.0, 1.6])
+            if await ctx.poll(timeout: 4, { onCard(w, "tour.card.hopBack") != nil }) {
+              await filmCard(ctx, film, app, hints, w, next: "Hop back")
+              try await filmPress(ctx, film, app, hints, w, "hopBack", moments: [0.15, 0.5, 1.0, 1.6]) {
+                try await clickOnCard(ctx, hints, w, "tour.card.hopBack", film: film.video)
+              }
+            }
           }
           _ = await ctx.poll(timeout: 6) { hints.tourStep != .workspaces || !hints.isTourRunning }
           if hints.tourStep == .workspaces, app.currentWorkspace?.isPlayground != true {
@@ -1890,6 +2164,23 @@ extension UISuites {
         default:
           await filmCard(ctx, film, app, hints, w, next: "Show me")
           try await showMe()
+        }
+        // A step done says so on its card, with Next: read, then Next (no timer moves it on).
+        let settled = await ctx.poll(timeout: 8) {
+          !hints.isTourRunning || hints.tourStep != step || hints.tourCard?.result != nil || (hints.tourCard != before && hints.tourCard?.hidden == false)
+        }
+        if settled, hints.tourStep == step, hints.tourCard?.result != nil {
+          // The person's own way: Return, unless a field has the keyboard (Dew Agent's input), where it's the field's.
+          let byKey = way == .own && !(w.firstResponder is NSTextView)
+          await filmCard(ctx, film, app, hints, w, next: byKey ? "Return" : "Next")
+          try await filmPress(ctx, film, app, hints, w, byKey ? "return-next" : "next", moments: [0.15, 0.5, 1.0, 1.6]) {
+            if byKey {
+              film.video?.key("Return")
+              E2EInput.pressNow(.returnKey, in: w)
+            } else {
+              try await clickOnCard(ctx, hints, w, "tour.card.next", film: film.video)
+            }
+          }
         }
         // The press moved the card on (another step, the sidebar's next part, Turn on AI's card asking again).
         let moved = await ctx.poll(timeout: 8) {
@@ -2001,6 +2292,214 @@ extension UISuites {
       try await wait(ctx, hints, "the card says it picked up where it was", timeout: 8) { hints.tourCard?.resumed == true && hints.tourCard?.hidden == false }
       try await driveTour(ctx, film, app, hints, w, env, way: .showMe, skipAt: .workspaces)
     }
+
+    // With Dew's animations off (and so with Reduce Motion), a step change is a fade: out where the card is, in at the
+    // next step's place, with no jump after it's in (it came back at its old place, then jumped).
+    s.test("tips: with animations off the card fades from one step to the next and doesn't jump once it's back",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, used: 0)
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      _ = try await ctx.workspace(d, "Tips no motion home", tree: [("mine", [])])
+      let animations = app.preferences.enableAnimations
+      app.setBoolPreference(.enableAnimations, false)
+      ctx.onCleanup {
+        if hints.isTourRunning { hints.send(.tourSkip) }
+        app.setBoolPreference(.enableAnimations, animations)
+      }
+      env.run(.restartWalkthrough)
+      try await wait(ctx, hints, "the first card is up", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
+      await jumpTo(ctx, hints, .done)
+      try await wait(ctx, hints, "the Done card is on screen") {
+        hints.tourCard?.step == .done && hints.tourCard?.hidden == false && onCard(w, "tour.card.showMe") != nil
+      }
+      env.run(.doneMainPage, keyboardShortcut: true)
+      try await wait(ctx, hints, "its result card, with Next") { hints.tourCard?.result != nil && onCard(w, "tour.card.next") != nil }
+      try await nextGlides(ctx, app, hints, w)
+    }
+
+    // Two things at once done, its card saying "Next, back to your workspace": the person goes back themselves, by the
+    // key the tour just taught. That's its Next: the tour goes on to Ask Dew there, and isn't left with no card (its
+    // card waits in the Playground).
+    s.test("tips: going home yourself from Two things at once's result card goes on to Ask Dew",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, used: 0)
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      _ = try await ctx.workspace(d, "Tips split home", tree: [("mine", [])])
+      let home = try ctx.unwrap(app.currentWorkspace, "home")
+      ctx.onCleanup {
+        if hints.isTourRunning { hints.send(.tourSkip) }
+        app.rightPanel.showing = false
+      }
+      env.run(.restartWalkthrough)
+      try await wait(ctx, hints, "the first card is up", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
+      await jumpTo(ctx, hints, .split)
+      guard hints.tourStep == .split else { return ctx.log("no Two things at once in this window (under 1000 pt wide)") }
+      try await wait(ctx, hints, "the Two things at once card is up") { hints.tourCard?.step == .split && hints.tourCard?.hidden == false }
+      env.run(.sendToSideView, keyboardShortcut: true)
+      try await wait(ctx, hints, "its result card says the window goes home next") {
+        hints.tourCard?.step == .split && hints.tourCard?.result == "Side by side. Next, back to your workspace"
+      }
+      env.run(.previousWorkspace, keyboardShortcut: true)
+      try await ctx.waitUntil("home, by the person's own key", timeout: 3) { app.currentWorkspace === home }
+      try await wait(ctx, hints, "the tour went on to Ask Dew there, its card up", timeout: 6) {
+        hints.tourStep == .askDew && hints.tourCard?.step == .askDew && hints.tourCard?.hidden == false
+      }
+      ctx.expect(app.currentWorkspace === home, "in the workspace they went to")
+    }
+
+    s.test("tips-gallery: every tip captured in light and dark", timeout: 240, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx)
+      let wasClassic = app.preferences.classicSidebar
+      let wasScheme = app.preferences.colorScheme
+      let wasAppearance = NSApp.appearance
+      let frame = w.frame
+      ctx.onCleanup {
+        hints.showForScenario(card: nil)
+        hints.showForScenario(compact: nil, in: app)
+        app.setBoolPreference(.classicSidebar, wasClassic)
+        app.preferences.colorScheme = wasScheme
+        NSApp.appearance = wasAppearance
+        app.updatePalette()
+        w.setFrame(frame, display: true)
+      }
+      app.setBoolPreference(.classicSidebar, false)
+      let screen = w.screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+      let wide = max(frame.width, min(1240, screen.width - 20))
+      w.setFrame(NSRect(x: max(screen.minX, min(frame.minX, screen.maxX - wide)), y: frame.minY, width: wide, height: max(frame.height, 760)), display: true)
+      let pageNames = [
+        "PR 812: sync fix – GitHub",
+        "PR 815: import tabs – GitHub",
+        "PR 820: sidebar – GitHub",
+        "Q4 Roadmap – Figma",
+        "Standup notes – Docs",
+      ]
+      let ws = try await ctx.workspace(d, "Work", tree: pageNames.map { ($0, []) })
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws.ws) }
+      if let workspace = app.library.workspaces.first(where: { $0.id.uuidString == ws.ws }) {
+        let primaryTabs = workspace.tabs.filter { $0.parent == nil && !$0.isNewPage }
+        for (tab, title) in zip(primaryTabs, pageNames) { app.actions.renameTab(tab, as: title) }
+        if let first = primaryTabs.first { app.actions.goToTab(first, userInitiated: false) }
+      }
+      _ = app.actions.ensureQuick()
+      _ = app.actions.ensureAgents()
+      app.refreshDisplayedTabs(immediately: true)
+      await ctx.sleep(0.6)
+
+      let skipInRegularWorkspace: Set<HintID> = [.siteSearch, .hindsight, .mediaPlayer, .agentsNewChat]
+      var tok = 8000
+      for dark in [false, true] {
+        let mode = dark ? "dark" : "light"
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        app.preferences.colorScheme = dark ? .dark : .light
+        app.updatePalette()
+        await ctx.sleep(0.5)
+        for (idx, def) in HintCatalogue.all.enumerated() where !skipInRegularWorkspace.contains(def.id) {
+          tok += 1
+          let num = String(format: "%02d", idx + 1)
+          let name = "tip-\(mode)-\(num)-\(def.id.rawValue)"
+          if def.style == .card {
+            guard let model = hints.cardModel(def.id, token: tok, window: w.windowNumber) else {
+              ctx.expect(false, "GALLERY nil model for \(name)")
+              continue
+            }
+            hints.showForScenario(card: model)
+            let shown = await ctx.poll(timeout: 3) { cardPanel(w) != nil }
+            ctx.expect(shown, "GALLERY card panel appeared for \(name)")
+            await ctx.sleep(0.45)
+            filmCapture(ctx, w, name)
+            hints.showForScenario(card: nil)
+            _ = await ctx.poll(timeout: 2) { cardPanel(w) == nil }
+            await ctx.sleep(0.2)
+          } else {
+            hints.showForScenario(compact: def.id, in: app)
+            let shown = await ctx.poll(timeout: 3) { hints.footerCard?.hint == def.id }
+            ctx.expect(shown, "GALLERY footer strip appeared for \(name)")
+            await ctx.sleep(0.45)
+            filmCapture(ctx, w, name)
+            hints.showForScenario(compact: nil, in: app)
+            _ = await ctx.poll(timeout: 2) { hints.footerCard == nil }
+            await ctx.sleep(0.2)
+          }
+        }
+      }
+    }
+
+    #if DEBUG
+    s.test("tips-agents-hub-preview: inside-Agents-hub tips in light and dark", timeout: 180, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx)
+      let wasClassic = app.preferences.classicSidebar
+      let wasScheme = app.preferences.colorScheme
+      let wasAppearance = NSApp.appearance
+      let frame = w.frame
+      let previousWorkspace = app.currentWorkspace
+      ctx.onCleanup {
+        hints.showForScenario(card: nil)
+        hints.showForScenario(compact: nil, in: app)
+        if let previousWorkspace, app.library.workspaces.contains(previousWorkspace) {
+          app.actions.hints.automated { app.actions.goToWorkspace(previousWorkspace, userInitiated: false) }
+        }
+        app.setBoolPreference(.classicSidebar, wasClassic)
+        app.preferences.colorScheme = wasScheme
+        NSApp.appearance = wasAppearance
+        app.updatePalette()
+        w.setFrame(frame, display: true)
+      }
+      app.setBoolPreference(.classicSidebar, false)
+      let screen = w.screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+      let wide = max(frame.width, min(1240, screen.width - 20))
+      w.setFrame(NSRect(x: max(screen.minX, min(frame.minX, screen.maxX - wide)), y: frame.minY, width: wide, height: max(frame.height, 760)), display: true)
+
+      let hub = app.actions.ensureAgents()
+      app.actions.hints.automated { app.actions.goToWorkspace(hub, userInitiated: false) }
+      app.refreshDisplayedTabs(immediately: true)
+      try await ctx.waitUntil("Agents hub + New chat button is visible", timeout: 6) {
+        HintAnchors.visibleFrame(.agentsNewChatButton, in: w) != nil
+      }
+      await ctx.sleep(0.5)
+
+      var tok = 9500
+      for dark in [false, true] {
+        let mode = dark ? "dark" : "light"
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        app.preferences.colorScheme = dark ? .dark : .light
+        app.updatePalette()
+        await ctx.sleep(0.45)
+
+        // A: Start any agent here (anchored right beside + New chat)
+        tok += 1
+        if let model = hints.cardModel(.agentsNewChat, token: tok, window: w.windowNumber) {
+          hints.showForScenario(card: model)
+          let shown = await ctx.poll(timeout: 3) { cardPanel(w) != nil }
+          ctx.expect(shown, "agentsNewChat card appeared in \(mode)")
+          await ctx.sleep(0.45)
+          filmCapture(ctx, w, "agents-hub-A-new-chat-\(mode)")
+          hints.showForScenario(card: nil)
+          _ = await ctx.poll(timeout: 2) { cardPanel(w) == nil }
+          await ctx.sleep(0.2)
+        }
+
+        // B, C, D: Sidebar Footer Strip tips inside Agents hub
+        for (slug, id) in [
+          ("agents-hub-B-send-to-agent", HintID.agentsSendToAgent),
+          ("agents-hub-C-side-by-side", HintID.agentsSideBySide),
+          ("agents-hub-D-reply-anywhere", HintID.agentsReplyAnywhere),
+        ] {
+          hints.showForScenario(compact: id, in: app)
+          let shown = await ctx.poll(timeout: 3) { hints.footerCard?.hint == id }
+          ctx.expect(shown, "\(slug) footer strip appeared in \(mode)")
+          await ctx.sleep(0.45)
+          filmCapture(ctx, w, "\(slug)-\(mode)")
+          hints.showForScenario(compact: nil, in: app)
+          _ = await ctx.poll(timeout: 2) { hints.footerCard == nil }
+          await ctx.sleep(0.2)
+        }
+      }
+    }
+    #endif
   }
 }
 

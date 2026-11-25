@@ -113,7 +113,19 @@ final class ErrorPageContentTests: XCTestCase {
       XCTAssertEqual(cert.title, "This connection is not private")
       XCTAssertEqual(cert.action, .forceReload)
       XCTAssertTrue(cert.text.contains("“www.example.com”"))
+      XCTAssertFalse(cert.text.contains("only allows secure connections"))
+      // A host that only allows secure connections (HSTS): no Ignore and Continue, and why.
+      for canGoBack in [true, false] {
+        let strict = try XCTUnwrap(ErrorPageContent.make(code: code, url: URL(string: "https://www.example.com/a")!, canGoBack: canGoBack,
+                                                         seed: 1, noWayPast: true))
+        XCTAssertEqual(strict.action, canGoBack ? .goBack : .editURL, "\(code), canGoBack \(canGoBack)")
+        XCTAssertEqual(strict.text, "www.example.com only allows secure connections, and its certificate isn't valid, so Dew can't open it.")
+      }
     }
+    XCTAssertEqual(try XCTUnwrap(ErrorPageContent.make(code: -107, url: nil, canGoBack: false, seed: 1, noWayPast: true)).action, .reload,
+                   "only a certificate error's card changes")
+    XCTAssertEqual(ErrorPageContent.certificateDescription(host: nil, noWayPast: true),
+                   "This site only allows secure connections, and its certificate isn't valid, so Dew can't open it.")
     let client = try XCTUnwrap(page(-110))
     XCTAssertEqual(client.icon, "🌸")
     XCTAssertEqual(client.title, "Oopsy Daisy")

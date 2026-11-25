@@ -7,6 +7,10 @@ import DewCore
 /// Space, named after the page (Mission Control, the Window menu). The browser window stays where it was and usable,
 /// its pane showing a placeholder. Esc, ⌘W, leaving that window's full screen or closing the browser window call
 /// `BrowserHandle.exitFullscreen()`; the page comes back to its pane and the window closes.
+/// A WebKit page's fullscreen is WebKit's own: it moves the web view into a window of its own in its own Space (no API
+/// keeps it in place) and gives it back. The shell opens no window for it (the runtime marks the page as in a
+/// fullscreen window, `BrowserState.isInOwnFullscreenWindow`), the pane keeps the page's view under the "Playing in full
+/// screen" card, and ⌘W, ⌃⌘F and the Picture in Picture shortcut in WebKit's window act as in the shell's.
 extension AppState {
   /// Displayed main-window pages that asked for HTML fullscreen and have no window for it yet (pop-out pages go full
   /// screen in their mini-window). Not while the page's last window is still on its way out, nor until the page has
@@ -26,12 +30,16 @@ extension AppState {
   /// What `updateHTMLFullscreen` follows: pages to present, and presented pages that left fullscreen (or went away).
   var htmlFullscreenChanges: [UUID] {
     htmlFullscreenRequests.map(\.id) + htmlFullscreenWindows.filter { !$0.state.isEnding && !$0.staysOpen }.map(\.tab.id)
+      + displayedEngineFullscreenTabs.map(\.id)
   }
 
   /// Opens a window for each new request and ends the windows whose page left fullscreen.
   func updateHTMLFullscreen() {
     for controller in htmlFullscreenWindows where !controller.state.isEnding && !controller.staysOpen { controller.end() }
     for tab in htmlFullscreenRequests { presentHTMLFullscreenWindow(for: tab) }
+    // The ones out of fullscreen (or gone) go; the shown ones come in.
+    engineFullscreenTabIDs = engineFullscreenTabIDs.filter { runtime.anyTab(withID: $0)?.liveState.inEngineFullscreenWindow == true }
+      .union(displayedEngineFullscreenTabs.map(\.id))
   }
 
   private func presentHTMLFullscreenWindow(for tab: BrowserTab) {
@@ -54,13 +62,28 @@ extension AppState {
 
   /// Every page of this window leaves HTML fullscreen (a cloud session swaps the pages).
   func exitHTMLFullscreen() {
-    for tab in htmlFullscreenTabs where tab.liveState.isFullscreen { runtime.browser(for: tab)?.exitFullscreen() }
+    for tab in htmlFullscreenTabs + engineFullscreenTabs where tab.liveState.isFullscreen { runtime.browser(for: tab)?.exitFullscreen() }
   }
 
   /// The browser window is closing (its views stop updating): the pages leave fullscreen and their windows close at
-  /// once, without animating out of full screen (AppKit can ignore that toggle while the browser window closes).
+  /// once, without animating out of full screen (AppKit can ignore that toggle while the browser window closes). A
+  /// page in the engine's own window leaves it the engine's way.
   func closeHTMLFullscreenWindows() {
     for controller in htmlFullscreenWindows { controller.end(animated: false) }
+    for tab in engineFullscreenTabs { runtime.browser(for: tab)?.exitFullscreen() }
+  }
+
+  /// This window's pages that the engine's own fullscreen window shows (WebKit's: `BrowserState
+  /// .isInOwnFullscreenWindow`), whether its panes still show them or went to other pages meanwhile. The shell presents
+  /// nothing for them: the engine moves the page and gives it back.
+  var engineFullscreenTabs: [BrowserTab] {
+    let kept = engineFullscreenTabIDs.compactMap { runtime.anyTab(withID: $0) }.filter { $0.liveState.inEngineFullscreenWindow }
+    return kept + displayedEngineFullscreenTabs.filter { tab in !kept.contains { $0 === tab } }
+  }
+
+  /// The ones its panes show now (the window takes them as its own: `engineFullscreenTabIDs`).
+  private var displayedEngineFullscreenTabs: [BrowserTab] {
+    [displayedPrimaryTab, displayedSecondaryTab].compactMap { $0 }.filter { $0.liveState.inEngineFullscreenWindow }
   }
 
   /// The page's video into Picture in Picture, or back (the shortcut, the command, the top bar's and the player card's
@@ -117,7 +140,9 @@ extension AppState {
 
   /// A window still in macOS full screen shows the page: its full-screen video window, or its mini-window.
   static func pageIsInFullScreenWindow(_ tab: BrowserTab) -> Bool {
-    NSApp.windows.contains { window in
+    // The engine's own (WebKit's), until it has given the page back.
+    if tab.liveState.inEngineFullscreenWindow { return true }
+    return NSApp.windows.contains { window in
       guard window.isVisible else { return false }
       if let fullscreen = window as? HTMLFullscreenWindow { return fullscreen.tabID == tab.id }
       return window is MiniWindow && tab.liveState.miniWindowID != nil && window.styleMask.contains(.fullScreen)

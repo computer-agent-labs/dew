@@ -45,6 +45,7 @@ extension BrowserActions {
   public func placeInAgentThread(_ page: BrowserTab, thread id: UUID) {
     guard let folder = promoteAgentThread(id), let hub = folder.workspace, page.workspace === hub else { return }
     move([page], into: folder)
+    hints.agentSignal(.agentThreadOpenedPage)
   }
 
   /// A page the thread opens (an answer's link): in its folder in the hub, in the background. Nil when the thread isn't
@@ -153,6 +154,7 @@ extension BrowserActions {
     setPrimary(chat, in: hub)
     hub.liveState.focusedOn = .secondary
     if hub === library.currentWorkspace { fx.didActivate(page) }
+    hints.signal(.agentThreadSideOpened)
     return true
   }
 
@@ -227,7 +229,7 @@ extension BrowserActions {
     guard announce else { return }
     let title = threads.count == 1 ? "Chat archived" : "\(threads.count) chats archived"
     let subtitle: String? = automatically ? "Untouched for 7 days" : threads.count == 1 ? threads[0].displayTitle : nil
-    fx.registerUndo(title: title, stack: false, undo: { [weak self] in self?.unarchiveAgentThreads(archiving) }, cleanup: nil)
+    fx.registerUndo(title: title, menuName: threads.count == 1 ? "Archive Chat" : "Archive Chats", stack: false, undo: { [weak self] in self?.unarchiveAgentThreads(archiving) }, cleanup: nil)
     fx.present(toast: .init(title: title, subtitle: subtitle, icon: "archivebox.fill", showsUndo: true))
   }
 

@@ -53,6 +53,7 @@ struct SidebarCreateButton: View {
     .accessibilityHint("New workspace, folder, page or applet")
     .accessibilityIdentifier("sidebar.create")
     .e2eFrame("sidebar.create")
+    .hintAnchor(.sidebarCreateButton)
     .dewPopover(isPresented: Binding(get: { open && sidebarShown }, set: { shown in
       // Closed by AppKit (a click outside, maybe on this "×"; the sidebar going): that click doesn't open it again.
       guard !shown, menu.isOpen else { return }
@@ -95,6 +96,7 @@ struct SidebarCreateButton: View {
     DewToolTipCenter.shared.dismissAll()
     app.layout.showingSidebarCreateMenu = true
     menu.isOpen = true
+    app.actions.hints.signal(.sidebarCreateOpened)
   }
 
   private func close() {
