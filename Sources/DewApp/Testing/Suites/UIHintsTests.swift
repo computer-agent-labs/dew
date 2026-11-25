@@ -332,6 +332,32 @@ extension UISuites {
       ctx.expectEqual(hints.ledger.records["done-key"]?.retired, .mastered, "learned by doing")
     }
 
+    // The Folder card points at one of the 3+ pages of a site whose row is on screen; with none on screen it has nothing
+    // to point at, also in a run with the test harness (only the tips gallery's staged Folder card falls back to the
+    // page in front).
+    s.test("tips: the Folder card points at a row of the repeated site on screen, and at nothing with none on screen",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx)
+      let pages = try (1...3).map { try ctx.fixture("/tab", ["n": "folder-\($0)"]) }
+      let t = try await ctx.workspace(d, "Tips folder target", tree: [("1", []), ("2", []), ("3", [])], urls: pages)
+      let ids = Set(t.order.compactMap(UUID.init(uuidString:)))
+      // A page in front, one of the site's: what the card had fallen back to.
+      try await ctx.clickRow(d, w, t.order[0])
+      try await ctx.waitUntil("a page in front", timeout: 3) { app.currentWorkspace?.primaryTab.map { ids.contains($0.id) } == true }
+      @MainActor func target() -> UUID? {
+        _ = hints.contextNow()
+        return HintAnchors.targets[w.windowNumber]?[.folderTarget]
+      }
+      try await ctx.waitUntil("the rows are on screen", timeout: 3) { ids.allSatisfy { HintAnchors.pageRowFrame($0, in: w) != nil } }
+      ctx.expect(target().map(ids.contains) == true, "with the site's rows on screen, one of them", "\(target().map { "\($0)" } ?? "none")")
+      let floating = app.layout.leftPanelFloatingEnabled
+      app.layout.showLeftPanel = false
+      ctx.onCleanup { app.setLeftPanel(showing: true, floating: floating) }
+      try await ctx.waitUntil("none of the rows on screen", timeout: 3) { ids.allSatisfy { HintAnchors.pageRowFrame($0, in: w) == nil } }
+      ctx.expect(target() == nil, "with none on screen, nothing (not the page in front)", "\(target().map { "\($0)" } ?? "none")")
+    }
+
     // Lazy Search open, or a field being typed in: the hint waits; it shows once the moment is quiet again. A hint
     // that's up gives way to typing without counting against it.
     s.test("tips: a modal or typing holds a hint back, and typing takes one down without blame",
