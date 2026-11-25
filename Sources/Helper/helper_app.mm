@@ -1853,34 +1853,6 @@ const char kColorObserver[] = R"JS((function (report) {
     const top = [], found = [];
     let reusable = true;
     let stale = false;
-    // An element's part of the signature, read once per report: the five points' chains share their ancestors (body,
-    // the page's wrappers, a header), whose styles can't change while this runs. The same values in the same order as
-    // reading them at each point.
-    const parts = new Map();
-    const partOf = el => {
-      let part = parts.get(el);
-      if (part) return part;
-      const s = getComputedStyle(el);
-      const values = [el.tagName, el.getAttribute('src') || '', el.complete, el.naturalWidth, s.backgroundColor, s.backgroundImage,
-        s.color, s.opacity, s.visibility, s.borderTopColor, s.borderTopWidth, s.filter, s.transform];
-      let plain = !(/^(IMG|PICTURE|VIDEO|CANVAS|IFRAME|EMBED|OBJECT|svg)$/.test(el.tagName) || /url\(/.test(s.backgroundImage) ||
-          (s.backdropFilter && s.backdropFilter !== 'none') || s.mixBlendMode !== 'normal');
-      // Generated content anywhere up the chain (a hero's, body's) can paint the top too: its paint is part of the
-      // signature, and anything there that isn't plain colour is unknown.
-      for (const pseudo of ['::before', '::after']) {
-        const p = getComputedStyle(el, pseudo);
-        if (p.content === 'none' || p.content === 'normal') continue;
-        values.push(pseudo, p.content, p.display, p.visibility, p.position, p.top, p.left, p.right, p.bottom, p.width, p.height,
-          p.marginTop, p.marginLeft, p.marginRight, p.marginBottom, p.translate, p.scale, p.rotate, p.transformOrigin,
-          p.perspective, p.zIndex, p.clipPath,
-          p.backgroundColor, p.backgroundImage, p.color, p.opacity, p.transform, p.filter, p.borderTopColor, p.borderTopWidth);
-        if (/url\(/.test(p.backgroundImage) || p.animationName !== 'none' || /url\(/.test(p.content)) plain = false;
-      }
-      const small = el !== document.documentElement && el !== document.body && el.getBoundingClientRect().height < innerHeight / 2;
-      part = { values, plain, small, animated: undefined };
-      parts.set(el, part);
-      return part;
-    };
     if (atTop && !scrolling) for (const fraction of [0.05, 0.25, 0.5, 0.75, 0.95]) {
       // What paints there, inside a web component too, and everything it's painted inside.
       const hit = deepHit(innerWidth * fraction, 1);
@@ -1888,15 +1860,27 @@ const char kColorObserver[] = R"JS((function (report) {
       if (rootOnly(hit === document.documentElement, innerWidth * fraction, 1)) stale = true;
       if (hit && hit.getAnimations && hit.getAnimations({ subtree: true }).length) reusable = false;
       for (let el = hit; el; el = composedParent(el)) {
-        const part = partOf(el);
-        for (const v of part.values) top.push(v);
-        if (!part.plain) reusable = false;
+        const s = getComputedStyle(el);
+        top.push(el.tagName, el.getAttribute('src') || '', el.complete, el.naturalWidth, s.backgroundColor, s.backgroundImage,
+          s.color, s.opacity, s.visibility, s.borderTopColor, s.borderTopWidth, s.filter, s.transform);
+        if (/^(IMG|PICTURE|VIDEO|CANVAS|IFRAME|EMBED|OBJECT|svg)$/.test(el.tagName) || /url\(/.test(s.backgroundImage) ||
+            (s.backdropFilter && s.backdropFilter !== 'none') || s.mixBlendMode !== 'normal') reusable = false;
         // Any running animation on the way up (a page-sized wrapper's, body's) can repaint the top.
-        if (el !== hit) {
-          if (part.animated === undefined) part.animated = !!(el.getAnimations && el.getAnimations().length);
-          if (part.animated) reusable = false;
+        if (el !== hit && el.getAnimations && el.getAnimations().length) reusable = false;
+        // Generated content anywhere up the chain (a hero's, body's) can paint the top too: its paint is part of the
+        // signature, and anything there that isn't plain colour is unknown.
+        for (const pseudo of ['::before', '::after']) {
+          const p = getComputedStyle(el, pseudo);
+          if (p.content === 'none' || p.content === 'normal') continue;
+          top.push(pseudo, p.content, p.display, p.visibility, p.position, p.top, p.left, p.right, p.bottom, p.width, p.height,
+            p.marginTop, p.marginLeft, p.marginRight, p.marginBottom, p.translate, p.scale, p.rotate, p.transformOrigin,
+            p.perspective, p.zIndex, p.clipPath,
+            p.backgroundColor, p.backgroundImage, p.color, p.opacity, p.transform, p.filter, p.borderTopColor, p.borderTopWidth);
+          if (/url\(/.test(p.backgroundImage) || p.animationName !== 'none' || /url\(/.test(p.content)) reusable = false;
         }
-        if (part.small) found.push(el);
+        if (el !== document.documentElement && el !== document.body && el.getBoundingClientRect().height < innerHeight / 2) {
+          found.push(el);
+        }
       }
     }
     // Settled at the top: the key of what's under the bar there (part of the signature: a header replaced by a lookalike
