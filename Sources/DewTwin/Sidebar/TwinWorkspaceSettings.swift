@@ -695,6 +695,8 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
   private let app: AppState
   private var popover: DewPopover?
   private var settings: TwinWorkspaceSettings?
+  /// The popover's fill following the palette (`popoverFill`), while it's open.
+  private var fillObservation: TwinObservation?
   /// Closed by a click outside it while still editing (the binding's `set(false)`): the title keeps when, so that click,
   /// on the title itself, doesn't open it again (`closedAt`). Told before the close cancels a new workspace.
   var onClosedByClick: (() -> Void)?
@@ -741,13 +743,27 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
       }
       popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxX)
       app.layout.showingLeftPanelPopover = true
-      // `popoverFill`: the theme's background at the frame's glass fill, over the popover's arrow too.
+      // `popoverFill`: the theme's background at the frame's glass fill, over the popover's arrow too. Kept up with the
+      // palette as SwiftUI's fill is: read once as it opened, it kept the colours from before the new page's picture had
+      // given the palette its own (the fill 1 level off in light, 2 in dark, in every capture of it).
+      fillObservation?.cancel()
+      fillObservation = nil
       if let frameView = controller.view.superview {
         frameView.wantsLayer = true
-        let dark = ColorMath.isDark(frameView.effectiveAppearance)
-        let opacity: Double
-        if #available(macOS 26, *) { opacity = app.palette.frameGlassFillOpacity(dark: dark) } else { opacity = 1 }
-        frameView.layer?.backgroundColor = app.palette.background.opacity(opacity).cgColor(in: frameView.effectiveAppearance)
+        let paint = { [weak self, weak frameView] in
+          guard let self, let frameView else { return }
+          let dark = ColorMath.isDark(frameView.effectiveAppearance)
+          let opacity: Double
+          if #available(macOS 26, *) { opacity = self.app.palette.frameGlassFillOpacity(dark: dark) } else { opacity = 1 }
+          frameView.layer?.backgroundColor = self.app.palette.background.opacity(opacity).cgColor(in: frameView.effectiveAppearance)
+        }
+        paint()
+        fillObservation = TwinObservation(read: { [weak self] in
+          guard let self else { return }
+          _ = self.app.palette.background
+          _ = self.app.palette.frameGlassFillOpacity(dark: true)
+          _ = self.app.palette.frameGlassFillOpacity(dark: false)
+        }, changed: { _ in paint() })
       }
     } else {
       close()
@@ -794,6 +810,8 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
 
   private func close(replaced: Bool = false) {
     placeRetry = nil
+    fillObservation?.cancel()
+    fillObservation = nil
     guard let popover else { return }
     self.popover = nil
     settings?.popoverClosed(replaced: replaced)
