@@ -129,14 +129,22 @@ public extension LiveSyncRecords {
     return synced
   }
 
-  /// A `webext` record as this Mac has it, with what the server's row holds of workspaces it doesn't send: a workspace
-  /// kept here keeps the row's value (not this Mac's to change), and one whose field this Mac no longer has goes null (it
-  /// left that workspace here: turned off, moved to everywhere, or the workspace deleted).
-  nonisolated static func keepingWorkspaceFields(_ fields: LiveFields, base: LiveFields, kept: (String) -> Bool) -> LiveFields {
-    var out = fields
-    for (field, value) in base where value != .null && fields[field] == nil {
-      guard let workspace = workspaceID(field: field) else { continue }
-      out[field] = kept(workspace) ? value : .null
+  /// A `webext` record as this Mac sends it: its own (`webextRecord`), against what it showed of the account's row
+  /// (`shown`; nil: none). A workspace it showed and no longer has goes null (it left it here: turned off, moved to
+  /// everywhere, or the workspace deleted); one kept here is neither sent nor nulled (not this Mac's to change). On only in
+  /// workspaces kept here, it says nothing of `on` (the account's off or workspaces stands, and a later move into a synced
+  /// workspace goes up), unless it showed it on everywhere: that's the person's move here, and it goes up as
+  /// "workspaces" (off on the other Macs).
+  nonisolated static func outgoingWebext(_ mine: LiveFields, shown: LiveFields?, kept: (String) -> Bool) -> LiveFields {
+    guard let shown else { return mine }
+    var out = mine
+    if mine["on"] == .string(SyncedExtension.On.workspaces.rawValue), !mine.keys.contains(where: { workspaceID(field: $0) != nil }),
+       shown["on"] != .string(SyncedExtension.On.everywhere.rawValue) {
+      out["on"] = nil
+    }
+    for (field, value) in shown where value != .null && mine[field] == nil {
+      guard let workspace = workspaceID(field: field), !kept(workspace) else { continue }
+      out[field] = .null
     }
     return out
   }

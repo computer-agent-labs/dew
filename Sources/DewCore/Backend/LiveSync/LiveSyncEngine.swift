@@ -228,6 +228,13 @@ public enum LiveSyncEngine {
     return diff(local, state: &state, now: now)
   }
 
+  /// What `diff` compares a record with: the server's row, or what the model showed of one taken in and not applied yet
+  /// (`shown`; nil: not known, and nothing is compared). Nil for none, or deleted.
+  static func comparedFields(_ k: String, _ state: LiveSyncState) -> LiveFields? {
+    if state.unapplied.contains(k) { return state.shown[k] }
+    return state.base[k].flatMap { $0.isDeleted ? nil : $0.fields }
+  }
+
   /// A pending cookie set with no cookies in it.
   static func isEmptyCookieSet(_ pending: LiveSyncState.Pending) -> Bool {
     pending.delete == nil && pending.fields[LiveCookies.field]?.value == .array([])

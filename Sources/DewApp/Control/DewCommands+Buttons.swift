@@ -92,7 +92,7 @@ extension DewCommands {
     app.preferences.buttonLayout = layout
     // Dew Agent's change, after its card: the chat's step carries the Undo, so no second one here.
     guard !buttonsAllowedOnCard else { return }
-    app.effects.registerUndo(title: summary, stack: false, undo: { [weak app] in
+    app.effects.registerUndo(title: summary, menuName: "Button Change", stack: false, undo: { [weak app] in
       guard let app, app.preferences.buttonLayout == layout else { return }
       app.preferences.buttonLayout = before
     }, cleanup: nil)

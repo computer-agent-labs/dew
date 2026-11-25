@@ -56,6 +56,8 @@ enum UIScenarios {
   static var extensionsBeforeScenario: (installed: [ExtensionInfo], settings: ExtensionSettings)?
   /// The side panel's width before `extensions` / `extensionsempty` / `extensionsscroll` set it to the usual 400 pt.
   static var panelWidthBeforeScenario: CGFloat?
+  /// The page `rowiconframes` adds (its reset closes it).
+  static var rowIconFramesTab: UUID?
   /// The pages with no icon of their own the `dewmark…` scenarios add (`addMarkPages`).
   static var markPages: [BrowserTab] = []
   /// The app icon before `dewmarklive` switched it (its reset picks it again).
@@ -268,9 +270,9 @@ enum UIScenarios {
   }
 
   enum Scenario: String, CaseIterable {
-    case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
+    case main, themed, hover, split, floating, drag, error, popup, popupdark, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
       keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, extensionsempty, extensionsscroll, miniwindow, minilinktip,
-      wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
+      wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, rowiconframes, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia, setupdia,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark, extghost,
       extghostback, extghostfloat, extghostinstall, extghostswitch, commandlocked, commandlockedside,
@@ -289,7 +291,8 @@ enum UIScenarios {
       folders, foldersdark, foldershover, foldershoverdark, dividerhover, dividerhoverdark, folderpeek, folderpeekdark, folderpeekdivider,
       wsrowrest, wsrowrestdark, wsrowbubble, wsrow, wsrowdark, wsrowcmd, wsrowcmddark, wsrowhidden, wsrownarrow, wsrowtwo, wsrowmany,
       wsrowclip, wsrowclipdark,
-      peek, wshud, sitesettings, importsheet, importsheetmany, importsheetshort, importoptions, importoptionsdark, importoptionschrome, importempty, renamemodal, listmodal, lockedurl,
+      peek, wshud, sitesettings, importsheet, importsheetmany, importsheetshort, importoptions, importoptionsdark, importoptionschrome, importempty, importpasswords, importpasswordsdark,
+      importpasswordschrome, importpasswordschromedark, renamemodal, listmodal, lockedurl,
       guidedrop, guidelow, guidescreen, guideswitch, guidemic, guidefolders, guidefoldersindew, guidefoldersclosed, guidegranted, guidelater,
       guideindew, guiderelaunch, guideclosed, guidedark, signin, signindark, dewmark, dewmarkdark, dewmarkoverview, dewmarkoverviewdark, dewmarklive, dewmarkloading, dewmarksearch, dewmarksearchdark,
       guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
@@ -528,7 +531,12 @@ enum UIScenarios {
         if let ws, let t = app.actions.createTab(in: ws, url: URL(string: "https://error.test/-105")!, switchToTab: true) {
           app.runtime.ensureBrowser(for: t)
         }
-      case .popup:
+      case .popup, .popupdark:
+        // `popupdark`: the action bar's glass in the dark theme.
+        if self == .popupdark {
+          app.preferences.colorScheme = .dark
+          app.updatePalette()
+        }
         if let t = ws?.primaryTab, let b = app.runtime.browser(for: t) as? MockBrowserHandle {
           b.simulateWindowOpen(url: URL(string: "https://accounts.example.com/signin"), disposition: .newPopup,
                                features: PopupFeatures(width: 480, height: 560, isPopup: true))
@@ -1169,6 +1177,30 @@ enum UIScenarios {
         ws?.liveState.editingAttribute = .title
       case .rename:
         if let t = ws?.primaryTab { app.sidebar.renamingTabID = t.id }
+      case .rowiconframes:
+        // A page row's icon going and coming back for a rename (`TabRowIcon`'s pivot), captured on every frame it can:
+        // the first page's row, whose icon has shown its image (`rowiconframes-shown-<in|out>-f<NN>.png`), and a new
+        // page's at the list's end whose icon never had one (Dew's mark), so it comes back without the pivot
+        // (`rowiconframes-new-…`). Times in `rowiconframes.txt`.
+        guard let ws, let shown = ws.primaryTabs.first,
+              let fresh = app.actions.createTab(in: ws, url: URL(string: "dew://acknowledgements")!, switchToTab: false) else { break }
+        UIScenarios.rowIconFramesTab = fresh.id
+        try? await Task.sleep(for: .milliseconds(900))
+        var log = ""
+        for (name, tab) in [("shown", shown), ("new", fresh)] {
+          for phase in ["in", "out"] {
+            let start = Date()
+            app.sidebar.renamingTabID = phase == "in" ? tab.id : nil
+            for i in 0..<20 {
+              WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent(
+                String(format: "rowiconframes-\(name)-\(phase)-f%02d.png", i)))
+              log += String(format: "%@ %@ f%02d %4.0f ms\n", name, phase, i, Date().timeIntervalSince(start) * 1000)
+              try? await Task.sleep(for: .milliseconds(4))
+            }
+            try? await Task.sleep(for: .milliseconds(600))
+          }
+        }
+        try? log.write(to: UIScenarios.snapshotDir.appendingPathComponent("rowiconframes.txt"), atomically: true, encoding: .utf8)
       case .select:
         if let ws, ws.primaryTabs.count > 4 {
           app.actions.toggleSelection(ws.primaryTabs[3])
@@ -1517,6 +1549,13 @@ enum UIScenarios {
         importer.currentFlow?.selectedTypes = []
       case .renamemodal:
         if let t = ws?.primaryTab { app.commandSystem?.env.modals.present(.renameTab(tabID: t.id)) }
+      case .importpasswords, .importpasswordsdark, .importpasswordschrome, .importpasswordschromedark:
+        // "Import your passwords into Dew!" on its Safari & Passwords app tab, or on its Chrome tab; light, and `…dark`.
+        let dark = self == .importpasswordsdark || self == .importpasswordschromedark
+        app.preferences.colorScheme = dark ? .dark : .light
+        app.updatePalette()
+        ImportPasswordsView.scenarioSource = self == .importpasswordschrome || self == .importpasswordschromedark ? .chrome : .safari
+        app.commandSystem?.env.modals.present(.importView(.passwords), keyboardShortcut: false)
       case .floatingopen, .floatingopendark:
         // The floating sidebar, revealed as a panel over the page (as by the left-edge hover, which would hide it again).
         if self == .floatingopendark {
@@ -2302,6 +2341,10 @@ enum UIScenarios {
         app.dragController.finish()
       case .popup, .confirm, .updateuptodate:
         while app.modals.current != nil { app.modals.dismiss() }
+      case .popupdark:
+        while app.modals.current != nil { app.modals.dismiss() }
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .commandbar, .commandtyped, .commandpalette, .editurl, .commandlocked, .commandlockedside:
         app.commandSystem?.env.modals.dismiss()
       case .keycapsprefs, .keycapsprefsdark, .keycapscheatsheet, .keycapscheatsheetdark, .keycapscommands, .keycapscommandsdark:
@@ -2365,6 +2408,12 @@ enum UIScenarios {
         UIScenarios.extensionsBeforeScenario = nil
       case .rename:
         app.sidebar.renamingTabID = nil
+      case .rowiconframes:
+        app.sidebar.renamingTabID = nil
+        if let id = UIScenarios.rowIconFramesTab, let tab = app.findTab(id) {
+          app.actions.removeTab(tab, userInitiated: false, canUndo: false)
+        }
+        UIScenarios.rowIconFramesTab = nil
       case .select:
         if let ws = app.currentWorkspace { app.actions.clearSelection(in: ws) }
       case .collapsed:
@@ -2428,6 +2477,11 @@ enum UIScenarios {
         app.updatePalette()
       case .listmodal:
         app.commandSystem?.env.modals.dismiss()
+      case .importpasswords, .importpasswordsdark, .importpasswordschrome, .importpasswordschromedark:
+        app.commandSystem?.env.modals.dismiss()
+        ImportPasswordsView.scenarioSource = nil
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfpickerdark, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported, .shelfrename, .shelfrenameedit, .shelfnameedit, .newshelfedit:
         if self == .shelfpickeralso { DemoContent.postOption(false, in: app) }
         ShelvesModalView.scenarioRows = .init()

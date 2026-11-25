@@ -39,6 +39,7 @@ private struct ToastCardView: View {
   let toast: Toast
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.colorSchemeContrast) private var contrast
 
   private var iconColor: Color {
@@ -54,12 +55,12 @@ private struct ToastCardView: View {
     VStack(alignment: .leading, spacing: 5) {
       HStack(alignment: .center, spacing: 0) {
         Image(systemName: toast.icon)
-          .font(.system(size: 18, weight: .bold, design: .rounded))
+          .font(.system(size: 16, weight: .semibold, design: .rounded))
           .foregroundStyle(iconColor)
           .frame(width: 30, alignment: .leading)
 
         Text(toast.title)
-          .font(.body.weight(.medium))
+          .font(.body.weight(.semibold))
           .foregroundStyle(.primary)
           .lineLimit(1)
 
@@ -163,6 +164,7 @@ private struct ToastCardView: View {
 private struct ToastCardBackground: View {
   static let cornerRadius = Metrics.tabRowCornerRadius
   @Environment(Palette.self) private var palette
+  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)

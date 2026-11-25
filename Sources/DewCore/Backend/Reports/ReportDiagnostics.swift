@@ -206,4 +206,56 @@ public enum ReportFlightData {
     guard !events.isEmpty else { return nil }
     return DewReportAttachment(kind: .journal, name: "journal.txt", text: journalText(events))
   }
+
+  /// What a report keeps of the main-thread freezes: the last day's, newest first, and at most `freezesLimit` bytes.
+  public static let freezesWindow: TimeInterval = 24 * 60 * 60
+  public static let freezesLimit = 1024 * 1024
+
+  /// The freezes file: the recorder's totals since Dew started (every freeze by length, recorded or not, and how late
+  /// each kind of input reached the main thread), then the last day's records as text, newest first (whole records
+  /// only, within `limit` bytes), redacted like the log. Counts, times and stacks: no keys, text or addresses. Kind
+  /// `sample`: stacks, as "Dew is slow right now"'s samples are. Nil only with neither totals nor records (no recorder).
+  public static func freezesAttachment(_ freezes: [MainFreeze], totals: MainFreezeTotals?, timeZone: TimeZone = .current,
+                                       limit: Int = freezesLimit) -> DewReportAttachment? {
+    guard totals != nil || !freezes.isEmpty else { return nil }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = timeZone
+    formatter.dateFormat = "yyyy-MM-dd HH:mm:ss xxx"
+    var text = "Main-thread freezes: the main thread 250 ms or more without a run-loop pass.\n"
+    if let totals { text += "\n" + totalsText(totals, since: formatter.string(from: totals.since)) }
+    let newest = freezes.sorted { $0.time > $1.time }
+    text += newest.isEmpty ? "\nNo freezes recorded in the last day.\n" : "\nRecorded in the last day, newest first:\n"
+    var kept = 0
+    for freeze in newest {
+      let block = "\nFreeze at \(formatter.string(from: freeze.time)) (\(freeze.lengthNote))\n"
+        + freeze.lines.map { "  " + $0 }.joined(separator: "\n") + "\n"
+      let redacted = ReportRedaction.text(block)
+      guard text.utf8.count + redacted.utf8.count <= limit else { break }
+      text += redacted
+      kept += 1
+    }
+    if kept < newest.count {
+      let left = newest.count - kept
+      text += "\n\(left) older \(left == 1 ? "freeze" : "freezes") left out (size).\n"
+    }
+    return DewReportAttachment(kind: .sample, name: "freezes.txt", text: text)
+  }
+
+  static func totalsText(_ t: MainFreezeTotals, since: String) -> String {
+    func list(_ buckets: [MainFreezeTotals.Bucket]) -> String { buckets.map { "\($0.name) \($0.count)" }.joined(separator: ", ") }
+    var text = "Since Dew started (\(since)):\n"
+    text += "  \(t.freezes) \(t.freezes == 1 ? "freeze" : "freezes")"
+    if t.freezes > 0 { text += ": " + list(t.lengths) + String(format: "; longest %.2f s", t.longestMs / 1000) }
+    text += "\n  \(t.recorded) recorded with stacks, \(t.notRecorded) counted only (past six an hour)\n"
+    if t.nestedWaits > 0 { text += "  \(t.nestedWaits) waits in a menu or modal window, not counted as freezes\n" }
+    let names = ["key": "key presses", "click": "clicks", "scroll": "scrolls", "gesture": "gestures"]
+    text += "How late input reached the main thread:\n"
+    for input in t.input {
+      text += "  \(names[input.kind] ?? input.kind) \(input.count)"
+      if input.count > 0 { text += ": " + list(input.delays) + String(format: "; worst %.0f ms", input.maxMs) }
+      text += "\n"
+    }
+    return text
+  }
 }

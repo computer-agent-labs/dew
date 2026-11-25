@@ -98,117 +98,20 @@ struct HintCardView: View {
     let ink = HintInk.onGlass(palette, increasedContrast: contrast == .increased)
     let shape = HintCardShape(side: side, tip: tip)
     let celebrating = stage == .mastered || stage == .home
-    VStack(alignment: .leading, spacing: 12) {
-      VStack(alignment: .leading, spacing: 6) {
-        header(ink, mastered: celebrating)
-        HintBodyText(parts: model.bodyParts, ink: ink.body, size: 14)
-      }
-      if celebrating, !HintLook.showsGlyph() {
-        // Just done: the ✓ stands where "Got it!" was (with no glyph beside the title there is no disc for it there,
-        // and over the title's end it would cover its last word), and the card goes home.
-        HStack(spacing: 0) {
-          Spacer(minLength: 0)
-          HintDisc(glyph: "checkmark", weight: .heavy, fill: ink.mainFill, ink: ink.mainLabel)
-            .transition(reduceMotion ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
-            .accessibilityLabel("Done")
-        }
-        .frame(height: HintButtonStyle.height)
-      } else {
-        HintActions(quiet: .init(title: "Later", id: "hint.card.later", perform: later),
-                    main: .init(title: "Got it!", id: "hint.card.gotIt", perform: gotIt), ink: ink)
-      }
-    }
-    .frame(width: HintCardMetrics.textWidth, alignment: .leading)
-    .padding(HintCardMetrics.padding)
-    .padding(side.map { Edge.Set($0) } ?? [], HintCardMetrics.tipLength)
-    .clipShape(shape)
-    // The words come in over the glass, which is there from the first frame (`HintCardSurface`).
-    .modifier(HintAppears(stage: stage))
-    .background { HintCardSurface(shape: shape, backdrop: backdrop, stage: stage) }
-    .contentShape(shape)
-    .animation(policy(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.62)), value: celebrating)
-    .accessibilityElement(children: .contain)
-    .accessibilityLabel("Tip")
-    .accessibilityIdentifier("hint.card")
-  }
-
-  /// The title as it is set: its first line beside the glyph, the rest under it at the card's full width (the
-  /// glyph's room is kept on the first line only, so a last word isn't pushed onto a line of its own). 19 pt; one that
-  /// would still run past two lines is set a size smaller and tighter, so a long hint doesn't read as a notice.
-  private struct TitleLines {
-    var first: String
-    var rest: String?
-    var size: CGFloat
-    var tight: Bool
-  }
-
-  private static func titleLines(_ title: String) -> TitleLines {
-    func lines(size: CGFloat) -> (first: String, rest: String?, restLines: Int) {
-      let font = HintType.titleNSFont(size)
-      func width(_ text: String) -> CGFloat { ceil((text as NSString).size(withAttributes: [.font: font]).width) }
-      // Beside the glyph's disc, 10 pt from it (a point to spare: the card's own text lays out a fraction differently).
-      let beside = HintLook.showsGlyph() ? HintCardMetrics.textWidth - 10 - disc - 1 : HintCardMetrics.textWidth - 1
-      let words = title.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
-      var first = "", taken = 0
-      for word in words {
-        let next = first.isEmpty ? word : first + " " + word
-        if !first.isEmpty, width(next) > beside { break }
-        first = next
-        taken += 1
-      }
-      let rest = words.dropFirst(taken).joined(separator: " ")
-      guard !rest.isEmpty else { return (first, nil, 0) }
-      let bounds = (rest as NSString).boundingRect(with: CGSize(width: HintCardMetrics.textWidth, height: .greatestFiniteMagnitude),
-                                                   options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
-      let line = font.ascender - font.descender + font.leading
-      return (first, rest, max(1, Int((bounds.height / line).rounded())))
-    }
-    let usual = lines(size: 19)
-    guard usual.restLines > 1 else { return TitleLines(first: usual.first, rest: usual.rest, size: 19, tight: false) }
-    let smaller = lines(size: 17)
-    return TitleLines(first: smaller.first, rest: smaller.rest, size: 17, tight: true)
-  }
-
-  /// The title, and the hint's glyph at the top right, in a small soft disc. `mastered` (the person just did what the
-  /// hint teaches): the disc fills with the accent and shows a ✓, the card otherwise as it was, before it goes home.
-  private func header(_ ink: HintInk, mastered: Bool) -> some View {
-    let title = Self.titleLines(model.title)
-    let font = HintType.title(title.size)
-    return VStack(alignment: .leading, spacing: title.tight ? -1 : 0) {
-      HStack(alignment: .top, spacing: 0) {
-        Text(title.first)
-          .font(font)
-          .multilineTextAlignment(.leading)
-          .fixedSize(horizontal: false, vertical: true)
-        Spacer(minLength: HintLook.showsGlyph() ? 10 : 0)
-        ZStack {
-          if mastered, HintLook.showsGlyph() {
-            HintDisc(glyph: "checkmark", weight: .heavy, fill: ink.mainFill, ink: ink.mainLabel)
-              .transition(reduceMotion ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
-              .accessibilityLabel("Done")
-          } else if HintLook.showsGlyph() {
-            HintDisc(glyph: model.icon, weight: .semibold, fill: ink.mainFill, ink: ink.discInk, soft: true, bare: HintLook.glyph == .bare)
-              .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
-              .accessibilityHidden(true)
-          }
-        }
-        // With no glyph the title has the whole line (the ✓ of a hint just done is in the last row then); the row keeps
-        // the disc's height, which is the room between a one-line title and the words.
-        .frame(width: HintLook.showsGlyph() ? Self.disc : 0, height: Self.disc, alignment: .trailing)
-      }
-      if let rest = title.rest {
-        Text(rest)
-          .font(title.tight ? font.leading(.tight) : font)
-          .multilineTextAlignment(.leading)
-          .fixedSize(horizontal: false, vertical: true)
-          .frame(maxWidth: .infinity, alignment: .leading)
-      }
-    }
-    // One heading to VoiceOver, however its lines are set.
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(model.title)
-    .accessibilityAddTraits(.isHeader)
-    .foregroundStyle(ink.title)
+    HintA2StripBody(model: model, ink: ink, mastered: celebrating, gotIt: gotIt)
+      .frame(width: 244, alignment: .leading)
+      .padding(.horizontal, 11)
+      .padding(.vertical, 9)
+      .padding(side.map { Edge.Set($0) } ?? [], HintCardMetrics.tipLength)
+      .clipShape(shape)
+      // The words come in over the glass, which is there from the first frame (`HintCardSurface`).
+      .modifier(HintAppears(stage: stage))
+      .background { HintCardSurface(shape: shape, backdrop: backdrop, stage: stage) }
+      .contentShape(shape)
+      .animation(policy(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.62)), value: celebrating)
+      .accessibilityElement(children: .contain)
+      .accessibilityLabel("Tip")
+      .accessibilityIdentifier("hint.card")
   }
 }
 
@@ -352,9 +255,10 @@ struct HintCardSurface: View {
         .opacity(stage == .hidden ? 0 : 1)
         .animation(nil, value: stage)
       }
-      // The fill, solid over the glass: with the frame's lighter fill (the 2026-11-11 rule) the sidebar's rows
-      // (Workspaces) and busy pages came through the words (2026-11-22).
-      shape.fill(palette.background)
+      // The fill, solid over the glass: warm paper in light mode, warm-neutral charcoal in dark mode (matching dark tip
+      // toasts and setup cards rather than the sidebar's cool navy) so words read crisply over busy pages.
+      let cardFill = colorScheme == .dark ? Color(red: 47 / 255, green: 45 / 255, blue: 46 / 255) : palette.background
+      shape.fill(cardFill)
         .modifier(HintEmboss(shape: shape))
         .modifier(HintAppears(stage: stage))
     }
@@ -415,6 +319,13 @@ struct HintEmboss: ViewModifier {
           .blur(radius: 1.5)
           .offset(x: 0.75, y: 1.25)
           .maskedOutside(reach: 8) { shape.fill(Color.black) }
+      }
+      .overlay {
+        if dark {
+          // Crisp hairline around the full outline, tail included, so dark cards and pointers separate cleanly from a dark sidebar.
+          shape.stroke(Color.white.opacity(0.16), lineWidth: 1.5)
+            .clipShape(shape)
+        }
       }
       .overlay {
         GeometryReader { g in
@@ -526,6 +437,7 @@ struct HintBodyText: View {
     let font = Font.system(size: size)
     let space = (size * 0.25).rounded()
     // 18.5 pt lines on 13 pt words (20 was airy over five lines); a line with key caps still clears.
+    // Only balance centred copy (e.g. finale); left-aligned cards and toasts fill their full text column naturally.
     HintFlow(alignment: alignment, spacing: space, lineHeight: (size * 1.42 * 2).rounded() / 2, balanced: alignment == .center) {
       ForEach(Array(runs.enumerated()), id: \.offset) { _, run in
         HStack(spacing: 0) {
@@ -555,6 +467,7 @@ struct HintBodyText: View {
           }
         }
         .layoutValue(key: HintSentenceEnd.self, value: Self.endsSentence(run))
+        .layoutValue(key: HintIsSingleWord.self, value: run.count == 1 && { if case .word = run[0] { return true }; return false }())
       }
     }
     .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .center))
@@ -603,7 +516,7 @@ struct HintGlassKey: View {
   @Environment(\.colorScheme) private var colorScheme
 
   /// How much of the key's side shows under its face.
-  private static let travel: CGFloat = 2
+  private static let travel: CGFloat = 1.5
 
   var body: some View {
     let dark = colorScheme == .dark
@@ -618,7 +531,11 @@ struct HintGlassKey: View {
       case .symbol(let symbol):
         Image(systemName: symbol).font(.system(size: glyph, weight: .semibold))
       case .text(let text):
-        Text(text).font(.system(size: glyph, weight: .semibold, design: .rounded)).fixedSize()
+        let bracket = text == "[" || text == "]"
+        Text(text)
+          .font(.system(size: bracket ? glyph + 1 : glyph, weight: bracket ? .bold : .semibold, design: .rounded))
+          .baselineOffset(bracket ? 1 : 0)
+          .fixedSize()
       }
     }
     .foregroundStyle(Color.primary.opacity(more ? 1 : 0.85))
@@ -626,13 +543,13 @@ struct HintGlassKey: View {
     .padding(room)
     .frame(minWidth: shown + room * 2)
     .background {
-      face.fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.17 : 0.95), Color.white.opacity(dark ? 0.06 : 0.55)],
+      face.fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.22 : 0.95), Color.white.opacity(dark ? 0.10 : 0.62)],
                                startPoint: .top, endPoint: .bottom))
-        .overlay { face.strokeBorder(Color.primary.opacity(more ? 0.4 : dark ? 0.1 : 0.08), lineWidth: more ? 1 : 0.5) }
+        .overlay { face.strokeBorder(Color.primary.opacity(more ? 0.4 : dark ? 0.16 : 0.10), lineWidth: more ? 1 : 0.5) }
         .embossed(cornerRadius: radius)
         .background {
           RoundedRectangle(cornerRadius: radius + 0.5, style: .continuous)
-            .fill(Color.black.opacity(dark ? 0.4 : 0.14))
+            .fill(Color.black.opacity(dark ? 0.24 : 0.10))
             .offset(y: Self.travel)
         }
     }
@@ -642,6 +559,11 @@ struct HintGlassKey: View {
 
 /// A piece of a card's words ends a sentence (`HintFlow` likes to break a centred line there).
 struct HintSentenceEnd: LayoutValueKey {
+  static let defaultValue = false
+}
+
+/// A run is a single plain word (no inline keycaps or icon), used by `HintFlow` to prevent single-word widow lines.
+struct HintIsSingleWord: LayoutValueKey {
   static let defaultValue = false
 }
 
@@ -692,8 +614,26 @@ struct HintFlow: Layout {
 
   /// The lines at `width`. Balanced: in no more lines than `width` takes, broken after a sentence's end where the
   /// widths allow (`ends`: the pieces that end one), and of those at the narrowest width, where the lines are most even.
-  private func lines(_ sizes: [CGSize], ends: [Bool], width: CGFloat) -> [Line] {
-    let full = wrap(sizes, width: width)
+  /// Unbalanced (left-aligned cards and toasts): fills the full width while pulling one word down when the last line
+  /// would otherwise be a lone single-word widow.
+  private func lines(_ sizes: [CGSize], ends: [Bool], singleWords: [Bool], width: CGFloat) -> [Line] {
+    var full = wrap(sizes, width: width)
+    if !balanced, width.isFinite, full.count > 1,
+       let last = full.last, last.items.count == 1,
+       let only = last.items.first, only.index < singleWords.count, singleWords[only.index],
+       full[full.count - 2].items.count >= 2 {
+      let prevIdx = full.count - 2
+      if let pulled = full[prevIdx].items.last,
+         pulled.size.width + spacing + only.size.width <= width {
+        full[prevIdx].items.removeLast()
+        full[prevIdx].width = full[prevIdx].items.reduce(0) { $0 + $1.size.width }
+          + CGFloat(max(0, full[prevIdx].items.count - 1)) * spacing
+        full[prevIdx].height = full[prevIdx].items.reduce(lineHeight) { max($0, $1.size.height) }
+        full[full.count - 1].items.insert(pulled, at: 0)
+        full[full.count - 1].width = pulled.size.width + spacing + only.size.width
+        full[full.count - 1].height = max(lineHeight, max(pulled.size.height, only.size.height))
+      }
+    }
     guard balanced, width.isFinite, full.count > 1 else { return full }
     var low = sizes.map(\.width).max() ?? 0, narrowest = width
     while narrowest - low > 1 {
@@ -717,17 +657,18 @@ struct HintFlow: Layout {
   }
 
   private func ends(_ subviews: Subviews) -> [Bool] { subviews.map { $0[HintSentenceEnd.self] } }
+  private func singleWords(_ subviews: Subviews) -> [Bool] { subviews.map { $0[HintIsSingleWord.self] } }
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
     let width = proposal.width ?? .infinity
-    let laid = lines(sizes(subviews), ends: ends(subviews), width: width)
+    let laid = lines(sizes(subviews), ends: ends(subviews), singleWords: singleWords(subviews), width: width)
     let widest = laid.map(\.width).max() ?? 0
     return CGSize(width: width.isFinite ? max(width, widest) : widest, height: laid.reduce(0) { $0 + $1.height })
   }
 
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
     var y = bounds.minY
-    for line in lines(sizes(subviews), ends: ends(subviews), width: bounds.width) {
+    for line in lines(sizes(subviews), ends: ends(subviews), singleWords: singleWords(subviews), width: bounds.width) {
       var x = bounds.minX
       switch alignment {
       case .center: x += (bounds.width - line.width) / 2
@@ -779,8 +720,12 @@ private struct HintButtonBody: View {
       .scaleEffect(configuration.isPressed ? 0.97 : 1)
       .animation(.easeOut(duration: Motion.duration(0.12)), value: configuration.isPressed)
       .animation(.easeOut(duration: Motion.duration(0.12)), value: hovering)
-      // Pointer action: none — a tip card's button lights under the pointer
-      .onHover { hovering = $0 }
+      // Pointer action: none — a tip card's button lights under the pointer, with the hand (`HintPointer`)
+      .onHover {
+        hovering = $0
+        HintPointer.button($0)
+      }
+      .onChange(of: hovering) { _, now in if HintChecks.enabled { HintChecks.buttonHover["main"] = now } }
   }
 }
 
@@ -815,8 +760,12 @@ private struct HintLinkBody: View {
       .padding(.horizontal, -8)
       .contentShape(Rectangle())
       .animation(.easeOut(duration: Motion.duration(0.12)), value: hovering)
-      // Pointer action: none — a tip card's button lights under the pointer
-      .onHover { hovering = $0 }
+      // Pointer action: none — a tip card's button lights under the pointer, with the hand (`HintPointer`)
+      .onHover {
+        hovering = $0
+        HintPointer.button($0)
+      }
+      .onChange(of: hovering) { _, now in if HintChecks.enabled { HintChecks.buttonHover["quiet"] = now } }
   }
 }
 

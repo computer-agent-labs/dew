@@ -378,12 +378,6 @@ final class MainWindow: StaysClosedWindow {
     if let event = fallback(event) { super.sendEvent(event) }
   }
 
-  /// Edit ▸ Undo / ⌘Z: text views and web content earlier in the responder chain keep their own undo; past them the
-  /// action must reach `AppDelegate.undo(_:)` (Dew undo stack) instead of NSWindow's empty undo manager.
-  override func responds(to aSelector: Selector!) -> Bool {
-    if aSelector == Selector(("undo:")) || aSelector == Selector(("redo:")) { return false }
-    return super.responds(to: aSelector)
-  }
   override var canBecomeKey: Bool { !isClosed }
 
   /// The root's layout passes up to the window's first frame, with the size each ran at and its time (E2E: one pass, at

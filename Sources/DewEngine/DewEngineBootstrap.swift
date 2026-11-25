@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import DewCore
+import UserNotifications
 
 /// Options for starting the Chromium engine.
 public struct EngineOptions: Sendable {
@@ -25,6 +26,10 @@ public struct EngineOptions: Sendable {
   /// pages start at the display's rate when `mainFrameFullRate`, and `DewEngineBootstrap.setMainFrameFullRate` changes it.
   public var liveMainFrameRate = false
   public var mainFrameFullRate = false
+  /// Sites' notifications go to macOS (not Chromium's own pop-ups: `NativeNotifications` isn't turned off). With patch
+  /// 0038 the app's `DewEngineBootstrap.notificationCenterDelegate` then becomes the notification centre's delegate
+  /// before Chromium starts, and Dew asks macOS at launch while it hasn't been asked (`SiteNotificationsAuthorization`).
+  public var systemNotifications = false
   public init(userDataDirectory: URL, accountProfile: String? = nil, useMockKeychain: Bool = false, inProcessGPU: Bool = false, remoteDebuggingPort: Int? = nil,
               unpackedExtensions: [URL] = [], extraSwitches: [String: String?] = [:], sandboxed: Bool = true) {
     self.userDataDirectory = userDataDirectory
@@ -73,6 +78,7 @@ public enum DewEngineBootstrap {
     settings.sandboxed = options.sandboxed
     settings.liveMainFrameRate = options.liveMainFrameRate
     settings.mainFrameFullRate = options.mainFrameFullRate
+    if options.systemNotifications { settings.notificationCenterDelegate = notificationCenterDelegate }
     var exitCode: Int32 = 0
     guard let core = DewEngineCore.start(with: settings, exitCode: &exitCode) else {
       lastExitCode = exitCode
@@ -90,6 +96,7 @@ public enum DewEngineBootstrap {
       return nil
     }
     CEFMediaCaptureRequest.usesFakeDevices = options.extraSwitches["use-fake-device-for-media-stream"] != nil
+    SiteNotificationsAuthorization.askAtLaunchIfUndecided()
     return CEFBrowserEngine(core: core)
   }
 
@@ -166,6 +173,16 @@ public enum DewEngineBootstrap {
   @MainActor public static func setEngineLogSizeLimitForTesting(_ bytes: Int) { DewEngineCore.setLogSizeLimitForTesting(bytes) }
   /// Tests: how many layout changes of an adopted Chrome window the engine follows per second (default 10).
   @MainActor public static func setForeignLayoutBurstLimitForTesting(_ limit: Int) { DewEngineCore.setForeignLayoutBurstLimitForTesting(limit) }
+  /// The app's notification centre delegate (its own notifications'), shared with Chromium's on an engine with patch
+  /// 0038 (`EngineOptions.systemNotifications`). It must answer `-dew_addChromiumNotificationDelegate:` and
+  /// `-dew_removeChromiumNotificationDelegate:` and pass on the responses for Chromium's notifications. Set before
+  /// `start`.
+  @MainActor public static var notificationCenterDelegate: (any NSObjectProtocol & UNUserNotificationCenterDelegate)?
+  /// Chromium posts sites' banners through UNUserNotificationCenter this run (patch 0038, app delegate installed).
+  @MainActor public static var siteNotificationsUseUserNotifications: Bool { DewEngineCore.siteNotificationsUseUserNotifications() }
+  /// Tests: macOS's answer for this Dew as read at launch (nil without patch 0038), and whether Dew asked then.
+  @MainActor public static var siteNotificationsLaunchStatus: UNAuthorizationStatus? { SiteNotificationsAuthorization.launchStatus }
+  @MainActor public static var siteNotificationsAskedAtLaunch: Bool { SiteNotificationsAuthorization.askedAtLaunch }
   /// Tests: writes `line` to dew-engine.log.
   @MainActor public static func engineLogForTesting(_ line: String) { DewEngineCore.logLine(forTesting: line) }
   /// Tests: `address` as dew-engine.log writes it, in a published build's form (site only) or a development build's.
@@ -241,6 +258,20 @@ public enum DewEngineBootstrap {
     (engine.underlying as? CEFBrowserEngine)?.core.pumpFreezes() ?? [:]
   }
 
+  /// Main-thread freezes (see `-[DewEngineCore mainFreezes]`): counts, lengths, how late input reached the main thread.
+  @MainActor public static func mainFreezes(_ engine: any BrowserEngine) -> [String: Any] {
+    (engine.underlying as? CEFBrowserEngine)?.core.mainFreezes() ?? [:]
+  }
+
+  /// Each recorded main-thread freeze, on the recorder's own thread (`+[DewEngineCore setMainFreezeHandler:]`): {at, ms, lines,
+  /// inputWaited, inFront}. One handler for the process; a later one replaces it.
+  @MainActor public static func onMainFreeze(_ handler: (@Sendable ([String: Any]) -> Void)?) {
+    DewEngineCore.setMainFreezeHandler(handler.map { h in { @Sendable record in h(record) } })
+  }
+
+  /// E2E: the main-thread freeze recorder's hourly limit starts over.
+  @MainActor public static func resetMainFreezeBudgetForTesting() { DewEngineCore.resetMainFreezeBudgetForTesting() }
+
   /// Extensions installed in an isolated profile (workspace with separate cookies); nil if unavailable (tests).
   @MainActor public static func isolatedProfileExtensions(_ engine: any BrowserEngine, profileID: String) async -> [ExtensionInfo]? {
     guard let e = engine.underlying as? CEFBrowserEngine else { return nil }
@@ -267,6 +298,12 @@ public enum DewEngineBootstrap {
   @MainActor public static func testAutoSelectNextContextMenu(_ handle: any BrowserHandle, title: String?) {
     (handle as? CEFBrowserHandle)?.core.setContextMenuTestAutoSelect(title)
   }
+
+  /// The engine has pending patch 0024 (no way past a certificate error on a host that only allows secure connections).
+  @MainActor public static var strictCertificateErrors: Bool { DewEngineCore.strictCertificateErrorsSupported() }
+
+  /// Test hook: a Chromium page's context menu being shown now, if any.
+  @MainActor public static var testShownContextMenu: NSMenu? { DewBrowser.testShownContextMenu() }
 
   /// View/layer tree around a browser's host view and inside its ghost window (diagnostics).
   @MainActor public static func viewTreeDump(_ handle: any BrowserHandle) -> String {

@@ -37,12 +37,18 @@ final class WebKitRoutingTests: XCTestCase {
     preferences.playProtectedVideoWithWebKit = true
     opened = []
     runtime.webKitRouting.openInApp = { [unowned self] url, app in self.opened.append((url, app)); return true }
-    runtime.webKitRouting.chromeInstalled = { true }
+    runtime.webKitRouting.isInstalled = { $0 == "com.google.Chrome" }
+    runtime.webKitRouting.defaultBrowser = { "com.apple.Safari" }
   }
 
   private func settle() async {
     for _ in 0..<5 { await Task.yield() }
     try? await Task.sleep(for: .milliseconds(20))
+  }
+
+  /// Runs what's already queued on the main queue, then returns: no waiting.
+  private func drainMainQueue() async {
+    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in DispatchQueue.main.async { done.resume() } }
   }
 
   private func openTab(_ url: String) async -> BrowserTab {
@@ -146,7 +152,225 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(webKitMade, 0)
   }
 
+  /// A link a WebKit page leaves to Dew (a ⌘-, middle-, ⇧- or ⌘⌥-click: `opensLinkInNewPage`) has no opener: it opens
+  /// where the click says, in the engine routing picks for its address (a new page's), and it isn't a child that keeps
+  /// its opener's engine for life.
+  func testALinkAWebKitPageLeavesToDewIsRoutedByItsAddress() async throws {
+    let tab = await openTab("https://www.netflix.com/browse")
+    let p = page(tab)
+    XCTAssertEqual(p.pageEngine, .webkit)
+    let host = PopupHost()
+    runtime.host = host
+    func open(_ address: String, _ disposition: OpenDisposition) async -> BrowserTab? {
+      let before = Set(ws.tabs.map(\.id)), url = URL(string: address)!
+      XCTAssertEqual(p.delegate?.browser(p, willOpen: url, disposition: disposition, features: PopupFeatures(), userGesture: true), .allow)
+      XCTAssertEqual(p.delegate?.browser(p, opensLinkInNewPage: url, disposition: disposition), true, "Dew opened it")
+      await settle()
+      return ws.tabs.first { !before.contains($0.id) }
+    }
+
+    let opened1 = await open("https://example.com/a", .newBackgroundTab)
+    let behind = try XCTUnwrap(opened1, "⌘-click: a page")
+    XCTAssertEqual(runtime.browser(for: behind)?.pageEngine, .chromium, "⌘-click to an ordinary site: Chromium")
+    XCTAssertTrue(behind.parent === tab, "a subpage of the page")
+    XCTAssertTrue(ws.primaryTab === tab, "behind: the page stays in front")
+    // Not a child: its own navigation to a listed site goes to WebKit, as any page's does.
+    (runtime.browser(for: behind) as? MockBrowserHandle)?.simulateNavigation(to: URL(string: "https://www.netflix.com/watch/9")!,
+                                                                            userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(runtime.browser(for: behind)?.pageEngine, .webkit, "it follows routing, not its opener")
+
+    let opened2 = await open("https://www.netflix.com/title/2", .newForegroundTab)
+    let front = try XCTUnwrap(opened2, "⌘⇧-click: a page")
+    XCTAssertEqual(runtime.browser(for: front)?.pageEngine, .webkit, "to a listed site: WebKit")
+    XCTAssertTrue(ws.primaryTab === front, "in front")
+
+    let opened3 = await open("https://example.com/s", .newWindow)
+    let side = try XCTUnwrap(opened3, "⇧-click: a page")
+    XCTAssertTrue(side.displayInSideView, "in the split screen")
+    XCTAssertEqual(runtime.browser(for: side)?.pageEngine, .chromium)
+
+    // ⌘⌥-click: a Peek, routed too; no page added.
+    runtime.linkClickModifiers = { [.command, .option] }
+    let opened4 = await open("https://www.netflix.com/title/3", .newWindow)
+    XCTAssertNil(opened4, "⌘⌥-click: no page")
+    let peek = try XCTUnwrap(host.shown.last, "a Peek shows")
+    XCTAssertTrue(runtime.isPeek(peek))
+    XCTAssertEqual(peek.pageEngine, .webkit, "a Peek of a listed site: WebKit")
+    let opened5 = await open("https://example.com/p", .newWindow)
+    XCTAssertNil(opened5)
+    XCTAssertEqual(host.shown.last?.pageEngine, .chromium, "a Peek of an ordinary site: Chromium")
+  }
+
+  /// A Chromium page's link opened by its address (a ⌘-, middle-, ⇧- or ⌘⌥-click: `OnOpenURLFromTab`, no opener) to a
+  /// listed site is Dew's to open, in WebKit; one to an ordinary site stays the page's child (the engine makes it).
+  func testAChromiumPagesOpenerlessLinkToAListedSiteOpensInWebKit() async throws {
+    let tab = await openTab("https://example.com/")
+    let p = page(tab)
+    XCTAssertEqual(p.pageEngine, .chromium)
+    let host = PopupHost()
+    runtime.host = host
+    func open(_ address: String, _ disposition: OpenDisposition) async -> (Bool?, BrowserTab?) {
+      let before = Set(ws.tabs.map(\.id)), url = URL(string: address)!
+      XCTAssertEqual(p.delegate?.browser(p, willOpen: url, disposition: disposition, features: PopupFeatures(), userGesture: true), .allow)
+      let taken = p.delegate?.browser(p, opensLinkInNewPage: url, disposition: disposition)
+      await drainMainQueue()  // a Chromium page's link opens on the next main-queue turn
+      return (taken, ws.tabs.first { !before.contains($0.id) })
+    }
+
+    let (ordinary, none) = await open("https://example.org/a", .newBackgroundTab)
+    XCTAssertEqual(ordinary, false, "⌘-click to an ordinary site: the engine opens it as the page's child, as before")
+    XCTAssertNil(none, "Dew opened nothing itself")
+
+    let (listed, opened1) = await open("https://www.netflix.com/title/1", .newBackgroundTab)
+    XCTAssertEqual(listed, true, "⌘-click to a listed site: Dew's to open")
+    let behind = try XCTUnwrap(opened1, "a page")
+    XCTAssertEqual(runtime.browser(for: behind)?.pageEngine, .webkit, "in WebKit")
+    XCTAssertTrue(behind.parent === tab, "a subpage of the page")
+    XCTAssertTrue(ws.primaryTab === tab, "behind: the page stays in front")
+
+    let (_, opened2) = await open("https://www.netflix.com/title/2", .newWindow)
+    let side = try XCTUnwrap(opened2, "⇧-click: a page")
+    XCTAssertTrue(side.displayInSideView, "in the split screen")
+    XCTAssertEqual(runtime.browser(for: side)?.pageEngine, .webkit)
+
+    let (signIn, _) = await open("https://www.netflix.com/login", .newBackgroundTab)
+    XCTAssertEqual(signIn, false, "a listed site's sign-in page opens in Chromium (the lock): the page's child, as before")
+
+    runtime.linkClickModifiers = { [.command, .option] }
+    let (_, opened3) = await open("https://www.netflix.com/title/3", .newWindow)
+    XCTAssertNil(opened3, "⌘⌥-click: no page")
+    XCTAssertEqual(host.shown.last?.pageEngine, .webkit, "a Peek of a listed site: WebKit")
+
+    runtime.preferences.playProtectedVideoWithWebKit = false
+    runtime.linkClickModifiers = { [] }
+    let (off, _) = await open("https://www.netflix.com/title/4", .newBackgroundTab)
+    XCTAssertEqual(off, false, "routing off: the page's child, as before")
+  }
+
+  /// A certificate question with no way past (HSTS) makes the error card after Go back have none either, for that page
+  /// and that host only; the next question with a way past clears it.
+  func testACertificateErrorWithNoWayPastIsRememberedForItsPagesErrorCard() async {
+    let tab = await openTab("https://example.com/")
+    let other = await openTab("https://example.org/")
+    let p = page(tab)
+    let strict = URL(string: "https://bank.example.com/login")!
+    p.delegate?.browser(p, requestsCertificateDecision: Question(url: strict, canProceed: false))
+    XCTAssertTrue(runtime.certificateErrorHasNoWayPast(tab, url: strict))
+    XCTAssertFalse(runtime.certificateErrorHasNoWayPast(tab, url: URL(string: "https://self-signed.example.com/")!), "another host")
+    XCTAssertFalse(runtime.certificateErrorHasNoWayPast(other, url: strict), "another page")
+    p.delegate?.browser(p, requestsCertificateDecision: Question(url: URL(string: "https://self-signed.example.com/")!, canProceed: true))
+    XCTAssertFalse(runtime.certificateErrorHasNoWayPast(tab, url: strict), "a later question with a way past")
+  }
+
+  /// A first load's certificate question has no card (its error card is the warning); that card's Continue anyway lets
+  /// the host's certificate through on the page's next question, once, and never for a host that only allows secure
+  /// connections. A page with something to go back to still asks.
+  func testAFirstLoadsCertificateErrorHasNoCardAndItsErrorCardsContinueAnywayLetsItThroughOnce() async throws {
+    let tab = await openTab("https://example.com/")
+    let p = page(tab)
+    let host = PopupHost()
+    runtime.host = host
+    let site = URL(string: "https://self-signed.example.com/")!
+    func ask(_ url: URL, canProceed: Bool = true, returnsToPage: Bool = false) -> Question {
+      let q = Question(url: url, canProceed: canProceed, returnsToPage: returnsToPage)
+      p.delegate?.browser(p, requestsCertificateDecision: q)
+      return q
+    }
+
+    let first = ask(site)
+    XCTAssertEqual(first.answers, [false], "a first load: turned down at once, its error card shows")
+    XCTAssertTrue(host.certificates.isEmpty, "no card")
+
+    runtime.continuePastCertificate(tab, url: site)
+    XCTAssertEqual(ask(site).answers, [true], "Continue anyway: the next question for the host is a yes")
+    XCTAssertEqual(ask(site).answers, [false], "once")
+    runtime.continuePastCertificate(tab, url: site)
+    XCTAssertEqual(ask(URL(string: "https://other.example.com/")!).answers, [false], "another host: not let through")
+    XCTAssertTrue(host.certificates.isEmpty)
+
+    let strict = URL(string: "https://bank.example.com/")!
+    XCTAssertEqual(ask(strict, canProceed: false).answers, [false])
+    runtime.continuePastCertificate(tab, url: strict)
+    XCTAssertEqual(ask(strict, canProceed: false).answers, [false], "a host that only allows secure connections: no way past")
+
+    let withPage = ask(site, returnsToPage: true)
+    XCTAssertTrue(withPage.answers.isEmpty, "a page to go back to: the card asks")
+    XCTAssertTrue(host.certificates.first === withPage)
+
+    // A pop-up's (or a Peek's) first load has no error card to warn with: its card asks, and the page's pass stays.
+    runtime.continuePastCertificate(tab, url: site)
+    p.simulateWindowOpen(url: site, disposition: .newPopup, features: PopupFeatures(width: 400, height: 500, isPopup: true))
+    await drainMainQueue()  // the child arrives on the next main-actor turn
+    let popup = try XCTUnwrap(host.shown.last as? MockBrowserHandle, "the pop-up")
+    let popupQuestion = Question(url: site, canProceed: true)
+    popup.delegate?.browser(popup, requestsCertificateDecision: popupQuestion)
+    XCTAssertTrue(popupQuestion.answers.isEmpty, "a pop-up's first load: not turned down silently")
+    XCTAssertTrue(host.certificates.last === popupQuestion, "its card asks")
+    XCTAssertEqual(ask(site).answers, [true], "the page's pass wasn't used up by the pop-up")
+  }
+
+  /// The pass Continue anyway gives is for the one load it starts: a navigation to another host, or a retry that fails
+  /// another way (offline, no such host) with no certificate question, takes it away.
+  func testContinueAnywaysPassGoesWithANavigationElsewhereOrARetryThatFailsAnotherWay() async throws {
+    let site = URL(string: "https://self-signed.example.com/")!
+    let tab = await openTab("https://example.org/a")
+    let p = page(tab)
+    runtime.host = PopupHost()
+    runtime.continuePastCertificate(tab, url: site)
+    p.simulateNavigation(to: URL(string: "https://elsewhere.example.net/")!, isRedirect: false)
+    let afterNavigation = Question(url: site, canProceed: true)
+    p.delegate?.browser(p, requestsCertificateDecision: afterNavigation)
+    XCTAssertEqual(afterNavigation.answers, [false], "gone with a navigation to another host")
+
+    chromium.unreachableHosts = [site.host()!]
+    let failing = await openTab(site.absoluteString)
+    let f = page(failing)
+    XCTAssertNotNil(f.state.lastError, "its load failed")
+    runtime.continuePastCertificate(failing, url: site)  // retried: fails again (at once, here), before any certificate
+    let afterRetry = Question(url: site, canProceed: true)
+    f.delegate?.browser(f, requestsCertificateDecision: afterRetry)
+    XCTAssertEqual(afterRetry.answers, [false], "gone once the retry failed another way")
+  }
+
+  @MainActor private final class Question: CertificateErrorRequest {
+    let url: URL?
+    let canProceed: Bool
+    let returnsToPage: Bool
+    private(set) var answers: [Bool] = []
+    var errorCode: Int { -200 }
+    var errorDescription: String { "ERR_CERT_COMMON_NAME_INVALID" }
+    init(url: URL, canProceed: Bool, returnsToPage: Bool = false) {
+      self.url = url; self.canProceed = canProceed; self.returnsToPage = returnsToPage
+    }
+    func respond(proceed: Bool) { answers.append(proceed) }
+  }
+
   // MARK: Saved choices and the menu
+
+  /// The engine switch is on every web page's menu; Safari and another browser only on a page the DRM list matches.
+  func testTheMenuOffersOtherBrowsersOnlyOnListedPages() async {
+    func ids(_ tab: BrowserTab) -> [String] {
+      runtime.contextMenuActions(for: tab, context: ContextMenuContext(pageURL: tab.url), keys: [TabRuntime.webKitRoutingMenuKey]).map(\.id)
+    }
+    let plain = await openTab("https://example.com/")
+    XCTAssertEqual(ids(plain), ["webkit.openWebKit"], "a plain page: the engine switch only")
+    let listed = await openTab("https://www.netflix.com/watch/1")
+    XCTAssertEqual(page(listed).pageEngine, .webkit)
+    XCTAssertEqual(ids(listed), ["webkit.openChromium", "webkit.openSafari", "webkit.openOtherBrowser"], "a listed page: all of them")
+    runtime.webKitRouting.isInstalled = { ["com.google.Chrome", "com.brave.Browser"].contains($0) }
+    runtime.webKitRouting.defaultBrowser = { "com.brave.Browser" }
+    let menu = runtime.contextMenuActions(for: listed, context: ContextMenuContext(pageURL: listed.url), keys: [TabRuntime.webKitRoutingMenuKey])
+    XCTAssertEqual(menu.last?.title, "Open in Brave", "the default browser, by name")
+    runtime.performContextMenuAction("webkit.openSafari", tab: listed, context: ContextMenuContext(pageURL: listed.url))
+    runtime.performContextMenuAction("webkit.openOtherBrowser", tab: listed, context: ContextMenuContext(pageURL: listed.url))
+    XCTAssertEqual(opened.map(\.1), [WebKitRouting.safariBundleID, "com.brave.Browser"], "the page goes to Safari, then to that browser")
+    runtime.webKitRouting.isInstalled = { _ in false }
+    XCTAssertEqual(ids(listed), ["webkit.openChromium", "webkit.openSafari"], "none installed: no second browser")
+    runtime.webKitRouting.open(plain, in: .webkit)
+    await settle()
+    XCTAssertEqual(ids(plain), ["webkit.openChromium"], "a plain page in WebKit: back to Chromium only")
+  }
 
   func testASavedChoiceWinsAndTheMenuSavesIt() async {
     let row = PagePreference(host: "netflix.com")
@@ -188,6 +412,60 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(page(visit).pageEngine, .chromium, "Back in the visit keeps the bar's engine over the saved choice")
   }
 
+  /// A WebKit page whose load failed (Dew's error card in place of the page; WebKit leaves its document at about:blank):
+  /// the card offers Chromium, and the exit loads the failed address there, saved for the site. A Chromium page's card, a
+  /// card with the switch off, and a card for no internet or a host that doesn't resolve don't offer it.
+  func testAFailedWebKitPageOpensItsFailedAddressInChromium() async {
+    let tab = await openTab("https://www.netflix.com/watch/1")
+    XCTAssertEqual(page(tab).pageEngine, .webkit)
+    XCTAssertFalse(runtime.webKitRouting.offersChromium(onErrorOf: tab), "a page that loaded: no card")
+    // No internet, or a host that doesn't resolve: Chromium would fail too, and the saved choice would outlast the outage.
+    for (code, what) in [(-106, "no internet"), (-105, "a host that doesn't resolve")] {
+      page(tab).simulateNavigation(to: URL(string: "https://error.test/\(code)")!, userGesture: true, isRedirect: false)
+      await settle()
+      XCTAssertEqual(page(tab).state.lastError?.code, code)
+      XCTAssertFalse(runtime.webKitRouting.offersChromium(onErrorOf: tab), "\(what): no Chromium on the card")
+    }
+    let failed = URL(string: "https://error.test/-2")!
+    page(tab).simulateNavigation(to: failed, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .webkit, "an unlisted page stays in the page's engine")
+    XCTAssertEqual(page(tab).state.lastError?.failedURL, failed)
+    page(tab).simulateAddressChange(to: URL(string: "about:blank")!)
+    XCTAssertTrue(runtime.webKitRouting.offersChromium(onErrorOf: tab))
+    runtime.preferences.playProtectedVideoWithWebKit = false
+    XCTAssertFalse(runtime.webKitRouting.offersChromium(onErrorOf: tab), "off: no exit on the card")
+    runtime.preferences.playProtectedVideoWithWebKit = true
+    let menu = runtime.contextMenuActions(for: tab, context: ContextMenuContext(pageURL: tab.url), keys: [TabRuntime.webKitRoutingMenuKey])
+    XCTAssertEqual(menu.map(\.id), ["webkit.openChromium"], "the page menu has it too, for the failed address")
+    runtime.webKitRouting.open(tab, in: .chromium)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .chromium)
+    XCTAssertEqual(page(tab).loadedURLs.last, failed, "the failed address, not about:blank")
+    XCTAssertEqual(library.pagePreference(for: failed)?.engine, .chromium, "saved for the site, as the menu's")
+    XCTAssertNotNil(page(tab).state.lastError, "it fails in Chromium too here")
+    XCTAssertFalse(runtime.webKitRouting.offersChromium(onErrorOf: tab), "a Chromium page's card")
+  }
+
+  /// The second browser: the default when it's one that plays protected video and is installed, else the list's order.
+  func testTheOtherBrowserIsTheDefaultOrTheFirstInstalled() {
+    let rows: [(name: String, default: String?, installed: Set<String>, expected: String?)] = [
+      ("default Brave, Chrome too", "com.brave.Browser", ["com.google.Chrome", "com.brave.Browser"], "Brave"),
+      ("default Safari: the list's order", "com.apple.Safari", ["com.google.Chrome", "com.brave.Browser"], "Chrome"),
+      ("default Safari, Edge and Firefox", "com.apple.Safari", ["org.mozilla.firefox", "com.microsoft.edgemac"], "Edge"),
+      ("Vivaldi and Opera before Arc and Dia", nil, ["company.thebrowser.Browser", "company.thebrowser.dia", "com.vivaldi.Vivaldi"], "Vivaldi"),
+      ("default Dew: the list's order", "com.dewbrowser.macos", ["company.thebrowser.Browser", "com.operasoftware.Opera"], "Opera"),
+      ("only Firefox", "com.apple.Safari", ["org.mozilla.firefox"], "Firefox"),
+      ("default Firefox, Chrome too", "org.mozilla.firefox", ["com.google.Chrome", "org.mozilla.firefox"], "Firefox"),
+      ("the default's id in another case", "com.google.chrome", ["com.brave.Browser", "com.google.Chrome"], "Chrome"),
+      ("plain Chromium plays no protected video", "org.chromium.Chromium", ["org.chromium.Chromium"], nil),
+      ("none", "com.apple.Safari", [], nil),
+    ]
+    for row in rows {
+      XCTAssertEqual(WebKitRouting.otherBrowser(default: row.default, installed: row.installed.contains)?.name, row.expected, row.name)
+    }
+  }
+
   // MARK: The funnel
 
   func testWebKitFailureReloadsInChromiumAndIsSaved() async {
@@ -201,7 +479,7 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertNil(tab.liveState.protectedVideoBar)
     report(tab, chromiumFails)
     XCTAssertEqual(tab.liveState.protectedVideoBar?.offer, .init(tryWebKit: false, tryChromium: false), "tried in WebKit this visit")
-    XCTAssertEqual(tab.liveState.protectedVideoBar?.chromeInstalled, true)
+    XCTAssertEqual(tab.liveState.protectedVideoBar?.otherBrowser?.name, "Chrome", "the bar's second browser")
     // The next visit to the site goes to Chromium (until Dew updates).
     let next = await openTab("https://www.netflix.com/watch/2")
     XCTAssertEqual(page(next).pageEngine, .chromium)
@@ -619,6 +897,8 @@ final class WebKitRoutingTests: XCTestCase {
     var closed: [any BrowserHandle] = []
     func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) { shown.append(popup) }
     func popupDidClose(_ popup: any BrowserHandle) { closed.append(popup) }
+    var certificates: [any CertificateErrorRequest] = []
+    func present(certificateError: any CertificateErrorRequest, for tab: BrowserTab?) { certificates.append(certificateError) }
   }
 
   /// Turned off, WebKit pop-ups close with their cards; one typed into stays; one typed into and kept as a page keeps
@@ -792,29 +1072,84 @@ final class WebKitRoutingTests: XCTestCase {
 
   // MARK: Data reaches both engines
 
+  func testCookieClearingReachesBothEnginesAndOnlyTheSelectedProfile() async {
+    let named = ProfileKind.isolated(id: "cookie-clear")
+    let marker = cookie("fixture.example", "marker")
+    for engine in [chromium!, webKit!] {
+      _ = await engine.importCookies([marker], profile: .shared)
+      _ = await engine.importCookies([marker], profile: named)
+    }
+    let first = await routing.clearCookies(profile: .shared)
+    XCTAssertTrue(first)
+    XCTAssertEqual(webKitMade, 0, "a cookie clear doesn't create a WebKit engine that never had stores")
+    _ = routing.webKitEngine()
+    let second = await routing.clearCookies(profile: named)
+    XCTAssertTrue(second)
+    let chromiumCookies = await chromium.allCookies(profile: named)
+    let webKitCookies = await webKit.allCookies(profile: named)
+    let sharedCookies = await webKit.allCookies(profile: .shared)
+    XCTAssertTrue(chromiumCookies.isEmpty && webKitCookies.isEmpty)
+    XCTAssertEqual(sharedCookies, [marker], "the other WebKit profile kept its cookies")
+    XCTAssertTrue(chromium.clearedProfiles.isEmpty && webKit.clearedProfiles.isEmpty, "cookie clearing doesn't request a full website-data clear")
+  }
+
   func testDataClearingReachesBothEngines() async {
-    let none = await routing.webKitCookies(profile: .shared)
-    XCTAssertTrue(none.isEmpty)
-    await routing.clearBrowsingData(profile: .shared, since: nil)
+    let none = await routing.websiteDataInventory(profile: .shared)
+    XCTAssertTrue(none.records.isEmpty)
+    let first = await routing.clearWebsiteData(profile: .shared)
+    XCTAssertEqual(first, .cleared)
     XCTAssertEqual(webKitMade, 0, "no WebKit store ever: nothing of WebKit is made to clear")
-    _ = await openTab("https://www.netflix.com/watch/1")
-    await routing.clearBrowsingData(profile: .shared, since: nil)
+    _ = routing.webKitEngine()
+    let second = await routing.clearWebsiteData(profile: .shared)
+    XCTAssertEqual(second, .cleared)
     XCTAssertEqual(chromium.clearedProfiles, [.shared, .shared])
     XCTAssertEqual(webKit.clearedProfiles, [.shared])
-    await routing.deleteWebsiteData(sites: ["netflix.com"], profile: .shared)
+    let selected = await routing.deleteWebsiteData(sites: ["netflix.com"], profile: .shared)
+    XCTAssertEqual(selected, .cleared)
     XCTAssertEqual(webKit.deletedWebsiteData.map { $0.sites }, [["netflix.com"]])
     // Preferences › Websites › Data lists the WebKit store's sites too.
     _ = await webKit.importCookies([cookie(".netflix.com", "NetflixId")], profile: .shared)
-    let listed = await routing.webKitCookies(profile: .shared)
-    XCTAssertEqual(listed.map(\.name), ["NetflixId"])
+    let listed = await routing.websiteDataInventory(profile: .shared)
+    XCTAssertEqual(listed.records, [WebsiteDataRecord(domain: "netflix.com", kinds: ["Cookies"])])
+    XCTAssertFalse(listed.includesSiteStorage, "WebKit rows don't hide Chromium's fallback limitation")
     // Another run: the stores are there, so clearing makes the WebKit engine to reach them.
     let later = RoutingEngine(primary: MockBrowserEngine(loadDuration: .zero), defaults: defaults) { [unowned self] in
       self.webKitMade += 1
       return MockBrowserEngine(loadDuration: .zero)
     }
     let made = webKitMade
-    await later.clearBrowsingData(profile: .shared, since: nil)
+    _ = await later.clearWebsiteData(profile: .shared)
     XCTAssertEqual(webKitMade, made + 1)
+  }
+
+  func testWebsiteDataResultsKeepIncompleteCoverageFromEitherEngine() {
+    let rows: [(WebsiteDataClearResult, WebsiteDataClearResult?, WebsiteDataClearResult)] = [
+      (.cleared, nil, .cleared), (.partial, nil, .partial), (.failed, nil, .failed),
+      (.cleared, .cleared, .cleared), (.partial, .cleared, .partial), (.cleared, .partial, .partial),
+      (.partial, .partial, .partial), (.failed, .cleared, .failed), (.cleared, .failed, .failed),
+      (.partial, .failed, .failed), (.failed, .partial, .failed), (.failed, .failed, .failed),
+    ]
+    for (primary, webKit, expected) in rows {
+      XCTAssertEqual(primary.combining(webKit), expected)
+    }
+  }
+
+  func testAClearDoesNotReachTheNextAccountsWebKitStore() async {
+    _ = routing.webKitEngine()
+    let marker = cookie("fixture.example", "marker")
+    for operation in ["cookies", "all", "site"] {
+      _ = await webKit.importCookies([marker], profile: .shared)
+      chromium.didClearData = { [unowned self] in self.routing.openProfiles(ofAccount: operation) }
+      let success: Bool
+      switch operation {
+      case "cookies": success = await routing.clearCookies(profile: .shared)
+      case "all": success = await routing.clearWebsiteData(profile: .shared).cookiesCleared
+      default: success = await routing.deleteWebsiteData(sites: ["fixture.example"], profile: .shared).cookiesCleared
+      }
+      XCTAssertFalse(success, operation)
+      let kept = await webKit.allCookies(profile: .shared)
+      XCTAssertEqual(kept, [marker], "\(operation): the old account's completion cannot clear the next account's store")
+    }
   }
 
   func testPrivatePagesGetTheirOwnContextInWebKit() async {

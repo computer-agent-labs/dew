@@ -12,7 +12,7 @@ final class PlaygroundTests: XCTestCase {
     var undos: [(title: String, undo: @MainActor () -> Void)] = []
     var unloaded: [UUID] = []
     func present(toast: ActionToast) { toasts.append(toast.title) }
-    func registerUndo(title: String, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
+    func registerUndo(title: String, menuName: String?, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
       undos.append((title, undo))
     }
     func unload(_ tab: BrowserTab) { unloaded.append(tab.id) }

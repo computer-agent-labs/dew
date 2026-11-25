@@ -34,7 +34,7 @@ struct PreviewLazySearch: View {
         VStack(spacing: 0) {
           row(.icon(search.searchIcon), title: Self.query, hint: search.search, selected: !(search.aiLit && search.ai))
           if search.ai {
-            row(.symbol("sparkles"), title: "Ask AI about this page", hint: "Tab", selected: search.aiLit)
+            row(.symbol("bubble.left.and.text.bubble.right"), title: "Ask AI about this page", hint: "Tab", selected: search.aiLit)
               .transition(.opacity.combined(with: .move(edge: .top)))
           }
           row(.icon(.asset("nytcooking")), title: "Pastéis de nata · NYT Cooking", hint: "Open page")

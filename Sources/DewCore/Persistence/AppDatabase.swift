@@ -361,6 +361,11 @@ public struct AppDatabase: Sendable {
         t.column("fromMac", .text)
       }
     }
+    // Dew Agent's run journals (`DewAgentRunJournal`): a run's steps as it goes, for a crash or force quit to come back from.
+    // This Mac's only, never synced.
+    m.registerMigration("v25-dew-agent-run-journal", foreignKeyChecks: .immediate) { db in
+      try AgentTables.createRunJournal(db)
+    }
     return m
   }
 

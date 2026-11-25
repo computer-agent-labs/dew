@@ -1,0 +1,18 @@
+diff --git a/cef/libcef/browser/file_dialog_manager.cc b/cef/libcef/browser/file_dialog_manager.cc
+index 3e5feef..94c90c9 100644
+--- a/cef/libcef/browser/file_dialog_manager.cc
++++ b/cef/libcef/browser/file_dialog_manager.cc
+@@ -125,6 +125,13 @@ FileChooserParams SelectFileToFileChooserParams(
+ 
+   std::optional<FileChooserParams::Mode> mode;
+   switch (type) {
++    // Dew: File System Access's showDirectoryPicker() asks for SELECT_FOLDER
++    // (SELECT_EXISTING_FOLDER is its no-new-folder variant). Without these the
++    // mode stayed kOpen and the client was asked for a file. kUploadFolder is
++    // the folder mode MaybeRunDelegate maps to FILE_DIALOG_OPEN_FOLDER; the
++    // delegate's one folder path reaches the listener as is.
++    case ui::SelectFileDialog::Type::SELECT_FOLDER:
++    case ui::SelectFileDialog::Type::SELECT_EXISTING_FOLDER:
+     case ui::SelectFileDialog::Type::SELECT_UPLOAD_FOLDER:
+       mode = FileChooserParams::Mode::kUploadFolder;
+       break;

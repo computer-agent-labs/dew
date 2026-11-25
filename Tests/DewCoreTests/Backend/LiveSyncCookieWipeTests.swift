@@ -174,11 +174,11 @@ final class LiveSyncCookieWipeTests: XCTestCase {
     XCTAssertEqual(cookies(b), [:])
   }
 
-  /// "Clear data (N websites)" with 5 chosen sites (one named by its host, as a page's Settings does): the same.
+  /// "Clear data (N websites)" with 5 chosen sites: only those sets are marked.
   func testClearingFiveChosenSitesOnPurposeGoesThrough() async throws {
     try await seed()
     a.clock += 20
-    await clearOnPurpose(["www.alpha.example", "beta.example", "gamma.example", "delta.example", "epsilon.example"], on: a)
+    await clearOnPurpose(["alpha.example", "beta.example", "gamma.example", "delta.example", "epsilon.example"], on: a)
     try await a.round()
     XCTAssertEqual(marked(server).count, 5)
     try await b.round()
@@ -198,7 +198,8 @@ final class LiveSyncCookieWipeTests: XCTestCase {
     XCTAssertEqual(all.count, 11)
     a.clock += 20
     a.cookieStore.cookies = [:]
-    await clearOnPurpose(["alpha.example", "beta.example"], on: a)
+    // The browser can select a storage-only host finer than the legacy cookie groups.
+    await clearOnPurpose(["alpha.example", "beta.example", "closed.gamma.example"], on: a)
     try await a.round()
     XCTAssertEqual(marked(server), ["personal/alpha.example", "personal/beta.example"])
     var kept = all

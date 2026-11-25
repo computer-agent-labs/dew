@@ -48,20 +48,31 @@ final class NowPlayingController {
 
   func togglePlay() {
     guard let tab, let session = tab.liveState.mediaSession else { return }
+    app.actions.hints.signal(.mediaPlayerUsed)
     app.runtime.mediaControl(session.isPlaying ? .pause : .play, of: tab)
   }
 
-  func next() { tab.map { app.runtime.mediaControl(.next, of: $0) } }
-  func previous() { tab.map { app.runtime.mediaControl(.previous, of: $0) } }
+  func next() {
+    guard let tab else { return }
+    app.actions.hints.signal(.mediaPlayerUsed)
+    app.runtime.mediaControl(.next, of: tab)
+  }
+  func previous() {
+    guard let tab else { return }
+    app.actions.hints.signal(.mediaPlayerUsed)
+    app.runtime.mediaControl(.previous, of: tab)
+  }
 
   /// The page's video out to Picture in Picture, or back from it.
   func togglePictureInPicture() {
     guard let tab else { return }
+    app.actions.hints.signal(.mediaPlayerUsed)
     app.togglePictureInPicture(of: tab)
   }
 
   func toggleMute() {
     guard let tab else { return }
+    app.actions.hints.signal(.mediaPlayerUsed)
     app.runtime.browser(for: tab)?.setAudioMuted(!tab.liveState.isMuted)
   }
 
@@ -72,6 +83,7 @@ final class NowPlayingController {
   /// Back when the page is played again.
   func dismiss() {
     guard let tab else { return }
+    app.actions.hints.signal(.mediaPlayerUsed)
     app.runtime.dismissMedia(of: tab)
     // Picture in Picture asked from full screen and still waiting for it to end goes too.
     app.cancelPictureInPictureAfterFullscreen(for: tab)
@@ -82,6 +94,7 @@ final class NowPlayingController {
   /// that's covered or in the Dock, that mini-window brought forward.
   func open() {
     guard let tab else { return }
+    app.actions.hints.signal(.mediaPlayerUsed)
     if tab.liveState.miniWindowID != nil, app.effects.miniWindows.window(for: tab.id) != nil {
       app.effects.miniWindows.bringForward(tabID: tab.id)
       return
@@ -108,9 +121,11 @@ final class NowPlayingController {
       pages = self.pages()
     }
     let now = Date()
+    let wasShowing = card != nil
     let result = board.update(pages, now: now)
     if card != result.card { card = result.card }
     if cardID != result.card?.id { cardID = result.card?.id }
+    if !wasShowing, card != nil { app.actions.hints.signal(.mediaCardShown) }
     wake?.cancel()
     wake = nil
     if let next = result.next {

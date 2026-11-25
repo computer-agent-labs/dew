@@ -2,10 +2,10 @@ import DewCore
 import Foundation
 import Observation
 
-/// What a problem report can carry from the Mac besides Dew's crash report, gathered when the sheet opens: each part
-/// is a row with its own tick, and what's ticked is sent, redacted
-/// as the person sees it. Defaults: health, recent problems and the log on; crash dumps and
-/// macOS's reports off. Every send asks again.
+/// What a problem report can carry from the Mac besides Dew's crash report, gathered when the sheet opens: each part is
+/// a row with its own tick, and what's ticked is sent, redacted as the person sees it. Defaults: health, recent
+/// problems and the log on; crash dumps and macOS's reports off. Every send asks again. The freeze recorder's counts
+/// and the last day's main-thread freezes (freezes.txt) go with Dew's health (in every problem report).
 @Observable @MainActor
 final class ReportBundle {
   static let window = FlightRecorder.reportWindow
@@ -17,6 +17,7 @@ final class ReportBundle {
 
   var samples: [HealthSample] = []
   var events: [JournalEvent] = []
+  var freezes: [MainFreeze] = []
   /// Dew's log: read from when the sheet opens, waited for by Send.
   let logReading = ReportLogReading()
   /// nil while it's being read.
@@ -31,6 +32,7 @@ final class ReportBundle {
   /// the sheet reads only their sizes. Crash dumps are read only at Send and See everything.
   private(set) var healthFile: DewReportAttachment?
   private(set) var journalFile: DewReportAttachment?
+  private(set) var freezesFile: DewReportAttachment?
   var logFile: DewReportAttachment? { logReading.file }
   private(set) var payloadFiles: [DewReportAttachment] = []
   /// Dew's crash report as a file, built once when the sheet finds it (`setCrash`).
@@ -64,7 +66,7 @@ final class ReportBundle {
       FlightRecorder.time("log-ready", main: .zero, total: ContinuousClock.now - started, detail: "\(text.utf8.count) bytes")
       return text
     }
-    takeFlight(source, since: since)
+    takeFlight(source, since: since, now: now)
     FlightRecorder.time("sheet-rows", main: ContinuousClock.now - started, detail: "\(samples.count) samples, \(events.count) events")
     dumps = Self.sized(source.helperCrashDumps(since: now.addingTimeInterval(-Self.dumpWindow)).prefix(Self.dumpsAtMost))
     payloads = Self.sized(source.metricKitPayloads(since: now.addingTimeInterval(-Self.payloadWindow)).prefix(Self.payloadsAtMost))
@@ -82,7 +84,7 @@ final class ReportBundle {
       slowFailed = slow.isEmpty
       capturingSlow = false
       // The quicker samples taken meanwhile, and the "slow" event.
-      takeFlight(source, since: since)
+      takeFlight(source, since: since, now: Date())
     }
     await logReading.finished()
     FlightRecorder.time("sheet-ready", main: .zero, total: ContinuousClock.now - started, detail: "log \(log?.utf8.count ?? 0) bytes")
@@ -102,11 +104,13 @@ final class ReportBundle {
 
   static func logNotReady(after timeout: Duration) -> String { ReportLogReading.notReady(after: timeout) }
 
-  private func takeFlight(_ source: any ReportDiagnosticsSource, since: Date) {
+  private func takeFlight(_ source: any ReportDiagnosticsSource, since: Date, now: Date) {
     samples = source.healthSamples(since: since)
     events = source.journalEvents(since: since)
+    freezes = source.freezes(since: now.addingTimeInterval(-ReportFlightData.freezesWindow))
     healthFile = ReportFlightData.healthAttachment(samples)
     journalFile = ReportFlightData.journalAttachment(events)
+    freezesFile = ReportFlightData.freezesAttachment(freezes, totals: source.freezeTotals())
   }
 
   static func sized(_ urls: some Sequence<URL>) -> [(url: URL, bytes: Int)] {
@@ -114,10 +118,23 @@ final class ReportBundle {
       .filter { $0.1 > 0 && $0.1 <= DewReportLimits.attachment }
   }
 
+  /// The health row's label, naming what its tick sends: health.json with samples, freezes.txt with the recorder's
+  /// counts and records. No count of freezes: they stay out of the sheet's summary (See everything shows the file). Nil
+  /// with neither: no row.
+  var healthLabel: String? {
+    switch (!samples.isEmpty, freezesFile != nil) {
+    case (true, true): "Dew's health, last 2 hours: memory, CPU, energy, the sites using the most memory, and freezes"
+    case (true, false): "Dew's health, last 2 hours: memory, CPU, energy, and the sites using the most memory"
+    case (false, true): "Dew's health: freezes and how late keys reached Dew"
+    case (false, false): nil
+    }
+  }
+
   /// The ticked files that are already built, in the sheet's order (no dumps).
   private func built(crash: ReportCrashAttachment?, includeCrash: Bool) -> [DewReportAttachment] {
     var out: [DewReportAttachment] = []
     if includeHealth, let healthFile { out.append(healthFile) }
+    if includeHealth, let freezesFile { out.append(freezesFile) }
     if includeProblems, let journalFile { out.append(journalFile) }
     if includeLog, let logFile { out.append(logFile) }
     if includeSlow { out += slow }

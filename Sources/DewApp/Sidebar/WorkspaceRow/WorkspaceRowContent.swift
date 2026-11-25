@@ -135,11 +135,22 @@ struct WorkspaceRowIcon: View {
       // 15 pt (2026-11-16; it was 18), the glyph, its corners and its slot with it.
       let k = WorkspaceRowSlots.iconSize / 18
       // Agents while a chat works: its glyph in the accent, lit, not only less gray.
-      SidebarIconView(icon: icon, color: workspace.isAgents && !workspace.isGrayedOut ? palette.accent : nil,
-                      font: .system(size: 15 * k).weight(.medium), size: WorkspaceRowSlots.iconSize, ignoreSizeForIcons: true,
-                      imageCornerRadius: 4 * k, maxGlyphWidth: 20 * k)
+      Group {
+        if let glyph = SpecialWorkspaceGlyph.glyph(for: workspace) {
+          // Dew's own workspaces draw their glyph like the All workspaces box beside them (`SpecialWorkspaceGlyph`,
+          // 2026-11-24): quiet at rest, its parts springing out on hover; Agents' in the accent while a chat works.
+          SpringGlyph(design: glyph.design, open: isHovered && !app.sidebar.isDragging, size: 24 * k)
+            .id(glyph)
+            .specialWorkspaceGlyphLook(workspace, accent: palette.accent)
+            .accessibilityLabel(workspace.displayTitle)
+        } else {
+          SidebarIconView(icon: icon, color: workspace.isAgents && !workspace.isGrayedOut ? palette.accent : nil,
+                          font: .system(size: 15 * k).weight(.medium), size: WorkspaceRowSlots.iconSize, ignoreSizeForIcons: true,
+                          imageCornerRadius: 4 * k, maxGlyphWidth: 20 * k)
+        }
+      }
         .frame(width: 20 * k, height: 20 * k)
-        .grayedOutWorkspaceIcon(workspace.isGrayedOut, emphasized: isSelected || isHovered)
+        .grayedOutWorkspaceIcon(workspace.isGrayedOut && !workspace.agentsNeedYou, emphasized: isSelected || isHovered)
         .scaleEffect(shownElsewhere ? 0.92 : 1)
     }
     .overlay(alignment: .topTrailing) {

@@ -9,8 +9,11 @@ final class HintEngineTests: XCTestCase {
   struct Rig {
     var engine: HintEngine
     var now = Date(timeIntervalSince1970: 1_800_000_000)
-    var context = HintContext(stats: [.pagesInWorkspace: 30, .unlockedPagesInWorkspace: 30, .workspaces: 1, .windowWidth: 1400],
-                              flags: [.dewAgentOn], visibleAnchors: Set(HintAnchorID.allCases))
+    var context = HintContext(stats: [.pagesInWorkspace: 30, .unlockedPagesInWorkspace: 30, .clearablePagesInWorkspace: 30,
+                                      .workspaces: 1, .windowWidth: 1400],
+                              flags: [.dewAgentOn, .regularWorkspace, .globalSearchReady, .splitClosed,
+                                      .sidebarFooterFree, .previewsOn, .agentQuestionWaiting],
+                              visibleAnchors: Set(HintAnchorID.allCases))
     var log: [HintEffect] = []
 
     /// `nets`: the crucial hints' safety nets (`HintDefinition.byUse`) are on. Off for the tests that aren't about
@@ -122,50 +125,20 @@ final class HintEngineTests: XCTestCase {
     XCTAssertNil(rig.engine.ledger.records["done-key"]?.retired, "once could be an accident")
   }
 
-  func testFindPageNeedsABusySidebar() {
-    var rig = Rig.settled()
-    rig.context.stats[.pagesInWorkspace] = 5
-    for page in 0..<6 { rig.send(.pageSwitched(page: page, via: .pointer), after: 3) }
-    XCTAssertEqual(rig.engine.openChances, [])
-    rig.context.stats[.pagesInWorkspace] = 12
-    rig.send(.pageSwitched(page: 9, via: .pointer), after: 3)
-    XCTAssertEqual(rig.engine.openChances, [.findPage])
-  }
-
-  func testFindPageCountsOnlyTheLastThreeMinutes() {
-    var rig = Rig.settled()
-    for page in 0..<4 { rig.send(.pageSwitched(page: page, via: .pointer), after: 50) }
-    rig.send(.pageSwitched(page: 7, via: .pointer), after: 50)
-    XCTAssertEqual(rig.engine.openChances, [], "the first click is over three minutes old")
-  }
-
-  func testKeySwitchesDontCountAsPointerSwitches() {
-    var rig = Rig.settled()
-    for page in 0..<8 { rig.send(.pageSwitched(page: page, via: .key), after: 3) }
-    XCTAssertEqual(rig.engine.openChances, [])
-  }
-
-  func testFlippingBetweenTwoPagesOffersTheWayBack() {
+  func testFlippingBetweenTwoPagesOffersRecentPages() {
     var rig = Rig.settled()
     for i in 0..<5 { rig.send(.pageSwitched(page: i % 2, via: .key), after: 5) }
     XCTAssertEqual(rig.engine.ledger.totals["flipBetweenTwoPages"], 1)
-    // The key back to the page just left, and (no tour was taken here) the tour's split screen again.
-    XCTAssertEqual(rig.engine.openChances, [.boomerang, .split])
-    XCTAssertEqual(rig.wake()?.hint, .boomerang, "the higher priority first")
+    XCTAssertEqual(rig.engine.openChances, [.recentPages])
+    XCTAssertEqual(rig.wake()?.hint, .recentPages)
+    rig.send(.signal(.recentPagesOpened), after: 5)
+    XCTAssertEqual(rig.engine.ledger.records["recent-pages"]?.retired, .mastered)
   }
 
   func testThreePagesInTurnAreNotAFlip() {
     var rig = Rig.settled()
     for i in 0..<9 { rig.send(.pageSwitched(page: i % 3, via: .key), after: 5) }
     XCTAssertNil(rig.engine.ledger.totals["flipBetweenTwoPages"])
-  }
-
-  func testSplitNeedsAWideWindow() {
-    var rig = Rig.settled()
-    for _ in 0..<5 { rig.send(.activity, after: 86_400) }
-    rig.context.stats[.windowWidth] = 800
-    for i in 0..<5 { rig.send(.pageSwitched(page: i % 2, via: .key), after: 5) }
-    XCTAssertEqual(rig.engine.openChances, [.boomerang])
   }
 
   func testAnUnknownStatNeverHolds() {
@@ -277,13 +250,14 @@ final class HintEngineTests: XCTestCase {
 
   func testAHintWaitsForItsControl() {
     var rig = Rig.settled()
+    rig.context.stats[.workspaces] = 3
     rig.context.visibleAnchors = []
-    for page in 0..<6 { rig.send(.pageSwitched(page: page, via: .pointer), after: 3) }
-    XCTAssertEqual(rig.engine.openChances, [.findPage])
+    rig.send(.signal(.workspaceCreated), after: 3)
+    XCTAssertEqual(rig.engine.openChances, [.overview])
     XCTAssertNil(rig.wake(after: 5), "the sidebar is hidden: it never opens it")
-    rig.context.visibleAnchors = [.lazySearchButton]
+    rig.context.visibleAnchors = [.allWorkspacesButton]
     rig.send(.contextChanged, after: 1)
-    XCTAssertEqual(rig.wake()?.hint, .findPage)
+    XCTAssertEqual(rig.wake()?.hint, .overview)
   }
 
   // MARK: - Pacing
@@ -323,11 +297,12 @@ final class HintEngineTests: XCTestCase {
     rig.threeDones()
     let first = rig.show()!
     rig.send(.ended(token: first.token, .gotIt, visibleFor: 5), after: 5)
-    for page in 0..<6 { rig.send(.pageSwitched(page: page, via: .pointer), after: 3) }
+    rig.context.stats[.workspaces] = 3
+    rig.send(.signal(.workspaceCreated), after: 3)
     XCTAssertNil(rig.wake(), "too soon after the last one")
     rig.use(2 * 3600)
-    for page in 0..<6 { rig.send(.pageSwitched(page: page, via: .pointer), after: 3) }
-    XCTAssertEqual(rig.wake()?.hint, .findPage)
+    rig.send(.signal(.workspaceCreated), after: 3)
+    XCTAssertEqual(rig.wake()?.hint, .overview)
   }
 
   func testTimeAwayIsNotActiveTime() {
@@ -338,7 +313,8 @@ final class HintEngineTests: XCTestCase {
     // A night's sleep, then two minutes of use.
     rig.send(.activity, after: 10 * 3600)
     rig.use(3 * 60)
-    for page in 0..<6 { rig.send(.pageSwitched(page: page, via: .pointer), after: 3) }
+    rig.context.stats[.workspaces] = 3
+    rig.send(.signal(.workspaceCreated), after: 3)
     XCTAssertNil(rig.wake(), "ten hours away aren't two hours of use")
   }
 
@@ -480,13 +456,15 @@ final class HintEngineTests: XCTestCase {
 
   func testOneCardAtATimeAndTheHigherPriorityFirst() {
     var rig = Rig.settled()
-    rig.context.stats[.pagesInWorkspace] = 30
-    rig.send(.signal(.pageOpened), after: 1)          // workspace (priority 2)
+    rig.send(.signal(.sidebarCreateOpened))
+    rig.context.flags = [.regularWorkspace]
+    rig.context.stats[.pageListOverflows] = 1
+    rig.send(.signal(.pageOpened), after: 1)          // clear (priority 2)
     rig.threeDones()                                  // done-key (priority 3)
-    XCTAssertEqual(Set(rig.engine.openChances), [.doneKey, .workspace])
-    // The workspace hint was first to wait; the Done key outranks it only among chances not yet picked.
+    XCTAssertEqual(Set(rig.engine.openChances), [.doneKey, .clear])
+    // Clear was first to wait; the Done key outranks it only among chances not yet picked.
     let first = rig.show()!
-    XCTAssertEqual(first.hint, .workspace)
+    XCTAssertEqual(first.hint, .clear)
     XCTAssertEqual(presents(rig.send(.wake, after: 2)), [], "never two at once")
   }
 
@@ -519,11 +497,11 @@ final class HintEngineTests: XCTestCase {
     rig.threeDones()
     let card = rig.show()!
     rig.send(.ended(token: card.token, .gotIt, visibleFor: 5), after: 5)
-    for page in 0..<6 { rig.send(.pageSwitched(page: page, via: .pointer), after: 3) }
+    for i in 0..<5 { rig.send(.pageSwitched(page: i % 2, via: .key), after: 5) }
     let second = rig.show()!
-    XCTAssertEqual(second.hint, .findPage)
+    XCTAssertEqual(second.hint, .recentPages)
     rig.send(.ended(token: second.token, .gotIt, visibleFor: 5), after: 5)
-    rig.send(.signal(.lookedLost), after: 3)
+    rig.send(.signal(.pageSavedToShelves), after: 3)
     XCTAssertNil(rig.wake(), "two a day")
   }
 
@@ -766,6 +744,7 @@ final class HintEngineTests: XCTestCase {
     var rig = Rig(pacing: pacing, nets: nets)
     rig.context.stats[.pagesInWorkspace] = 8
     rig.context.stats[.unlockedPagesInWorkspace] = 8
+    rig.context.stats[.clearablePagesInWorkspace] = 8
     rig.send(.launched(ordinary: true))
     rig.send(.setupFinished(cohort: .fresh, tour: true))
     rig.send(.tourFinish, after: 60)
@@ -817,9 +796,8 @@ final class HintEngineTests: XCTestCase {
   func testTheToursStepsAreNotRepeatedToSomeoneWhoTookIt() {
     var rig = toured()
     rig.threeDones()
-    for page in 0..<6 { rig.send(.pageSwitched(page: page, via: .pointer), after: 3) }
     for i in 0..<5 { rig.send(.pageSwitched(page: i % 2, via: .key), after: 5) }
-    XCTAssertEqual(rig.engine.openChances, [.boomerang], "no Done key, no Stay Lazy, no split screen")
+    XCTAssertEqual(rig.engine.openChances, [.recentPages], "no Done key repeated after finishing the tour")
   }
 
   func testTheThirdLinkOpenedAsAPageOffersPeek() {
@@ -863,18 +841,50 @@ final class HintEngineTests: XCTestCase {
 
   func testHidingTheSidebarOffersFocusModeAndUsingItRetiresIt() {
     var rig = toured()
-    rig.send(.command(.toggleLeftPanel, via: .other), after: 5)
+    rig.context.flags.insert(.sidebarHiddenNow)
+    rig.send(.signal(.sidebarHidden), after: 5)
+    XCTAssertNil(rig.wake(), "once could be an accident")
+    rig.send(.signal(.sidebarHidden), after: 5)
     XCTAssertEqual(rig.wake()?.hint, .focus)
     rig.send(.command(.focusMode, via: .key), after: 5)
     XCTAssertEqual(rig.engine.ledger.records["focus"]?.retired, .mastered)
   }
 
-  func testTheWayBackTakesTwoUsesToLearn() {
+  func testReopeningTheSidebarBeforeSettleCancelsFocusHint() {
     var rig = toured()
-    rig.send(.command(.previousLastAccessedPage, via: .key), after: 5)
-    XCTAssertNil(rig.engine.ledger.records["boomerang"]?.retired)
-    rig.send(.command(.previousLastAccessedPage, via: .key), after: 5)
-    XCTAssertEqual(rig.engine.ledger.records["boomerang"]?.retired, .mastered)
+    rig.context.flags.insert(.sidebarHiddenNow)
+    rig.send(.signal(.sidebarHidden), after: 5)
+    rig.send(.signal(.sidebarHidden), after: 5)
+    rig.context.flags.remove(.sidebarHiddenNow)
+    XCTAssertNil(rig.wake(), "sidebar back open: Focus tip must not fire")
+  }
+
+  func testTwoOneOffLookupsOfferQuickWorkspace() {
+    var rig = toured()
+    rig.send(.signal(.quickLookupDone), after: 5)
+    XCTAssertEqual(rig.engine.openChances, [])
+    rig.send(.signal(.quickLookupDone), after: 5)
+    XCTAssertEqual(rig.wake()?.hint, .quick)
+    rig.send(.signal(.quickOpened), after: 5)
+    XCTAssertEqual(rig.engine.ledger.records["quick"]?.retired, .mastered)
+  }
+
+  func testSavingAPageOffersShelvesAndOpeningRetiresIt() {
+    var rig = toured()
+    rig.send(.signal(.pageSavedToShelves), after: 5)
+    XCTAssertEqual(rig.wake()?.hint, .shelves)
+    rig.send(.signal(.shelvesOpened), after: 5)
+    XCTAssertEqual(rig.engine.ledger.records["shelves"]?.retired, .mastered)
+  }
+
+  func testReduceHintsWithdrawsVisibleShortcutNudge() {
+    var rig = Rig.settled()
+    for _ in 0..<3 { rig.send(.shortcutChance(.lazySearch, classic: false), after: 2) }
+    let shown = rig.show()!
+    XCTAssertEqual(shown.hint, .shortcut)
+    rig.context.reduceHints = true
+    let effects = rig.send(.contextChanged, after: 5)
+    XCTAssertTrue(effects.contains(.withdraw(token: shown.token, mastered: false)))
   }
 
   /// "Too many pages" is the list no longer fitting the sidebar, whatever the number: a folder for a site's pages,
@@ -883,6 +893,7 @@ final class HintEngineTests: XCTestCase {
     var pacing = HintPacing()
     pacing.gaps = [0, 0, 0, 0, 0]
     var rig = toured(pacing: pacing)
+    rig.send(.signal(.sidebarCreateOpened))
     rig.context.stats[.pagesInWorkspace] = 40
     rig.send(.signal(.pageOpened), after: 5)
     XCTAssertEqual(rig.engine.openChances, [], "forty pages that fit are not too many")
@@ -891,6 +902,7 @@ final class HintEngineTests: XCTestCase {
     rig.send(.signal(.pageOpened), after: 5)
     XCTAssertEqual(rig.engine.openChances, [.clear, .tidy], "no site has three pages: no folder")
     rig = toured(pacing: pacing)
+    rig.send(.signal(.sidebarCreateOpened))
     rig.context.stats[.pageListOverflows] = 1
     rig.context.stats[.pagesOfOneSite] = 3
     rig.send(.signal(.pageOpened), after: 5)
@@ -907,28 +919,109 @@ final class HintEngineTests: XCTestCase {
 
   func testWithoutDewAgentTheListThatNoLongerFitsOffersClear() {
     var rig = toured()
-    rig.context.flags = []
+    rig.send(.signal(.sidebarCreateOpened))
+    rig.context.flags = [.regularWorkspace]
     rig.context.stats[.pageListOverflows] = 1
     rig.send(.signal(.pageOpened), after: 5)
     XCTAssertEqual(rig.wake()?.hint, .clear)
   }
 
-  func testCarryingAPageToAnotherWorkspaceOffersALinkRule() {
+  func testCarryingExternalLinksToAnotherWorkspaceOffersWaypoints() {
     var rig = toured()
-    rig.send(.signal(.pageMovedToWorkspace), after: 5)
+    rig.send(.signal(.externalPageMovedToWorkspace), after: 5)
+    XCTAssertNil(rig.wake(), "one move is not a pattern")
+    rig.send(.signal(.externalPageMovedToWorkspace), after: 5)
     XCTAssertEqual(rig.wake()?.hint, .sendHome)
     var other = toured()
     other.send(.signal(.linkRuleSaved), after: 5)
-    other.send(.signal(.pageMovedToWorkspace), after: 5)
+    other.send(.signal(.externalPageMovedToWorkspace), after: 5)
+    other.send(.signal(.externalPageMovedToWorkspace), after: 5)
     XCTAssertEqual(other.engine.openChances, [])
   }
 
-  func testLeavingLazySearchEmptyHandedOffersHistory() {
+  func testNewRosterTipsAndContextualDirectRetirement() {
+    // 1. Sidebar create menu (+).
     var rig = toured()
-    rig.send(.signal(.lookedLost), after: 5)
-    XCTAssertEqual(rig.wake()?.hint, .history)
-    rig.send(.command(.lazySearchHistory, via: .key), after: 5)
-    XCTAssertEqual(rig.engine.ledger.records["history"]?.retired, .mastered)
+    rig.context.stats[.pagesInWorkspace] = 8
+    rig.send(.signal(.pageOpened), after: 5)
+    XCTAssertEqual(rig.wake()?.hint, .sidebarCreate)
+    rig.send(.signal(.sidebarCreateOpened), after: 5)
+    XCTAssertEqual(rig.engine.ledger.records["sidebar-create"]?.retired, .mastered)
+
+    // 2. Background audio Now Playing card (ignores .media busy; triggers when the card actually appears).
+    rig = toured()
+    rig.context.flags.insert(.mediaCardVisible)
+    rig.context.busy = [.media]
+    rig.send(.signal(.mediaCardShown), after: 5)
+    XCTAssertEqual(rig.wake()?.hint, .mediaPlayer)
+    rig.send(.signal(.mediaPlayerUsed), after: 5)
+    XCTAssertEqual(rig.engine.ledger.records["media-player"]?.retired, .mastered)
+
+    // 3. Archive finished spaces (4+ workspaces).
+    rig = toured()
+    rig.send(.command(.showAllWorkspaces, via: .other))
+    rig.context.stats[.workspaces] = 4
+    rig.send(.signal(.workspaceCreated), after: 5)
+    XCTAssertEqual(rig.wake()?.hint, .archiveWorkspace)
+    rig.send(.signal(.workspaceArchived), after: 5)
+    XCTAssertEqual(rig.engine.ledger.records["archive-workspace"]?.retired, .mastered)
+
+    // 4. Link Previews (5 links opened + Ask Dew on).
+    rig = toured()
+    rig.send(.signal(.peekOpened))
+    rig.context.flags.insert(.askDewOn)
+    for _ in 0..<5 { rig.send(.signal(.linkOpenedPage), after: 5) }
+    XCTAssertEqual(rig.wake()?.hint, .magicPreviews)
+    rig.send(.signal(.magicPreviewUsed), after: 5)
+    XCTAssertEqual(rig.engine.ledger.records["magic-previews"]?.retired, .mastered)
+
+    // 5. Agents hub discovery + 4 inside-hub tips.
+    rig = toured()
+    rig.context.flags.insert(.hasConnectedAgent)
+    rig.send(.signal(.dewAgentAsked), after: 5)
+    XCTAssertEqual(rig.wake()?.hint, .agentsHub)
+    rig.context.flags.remove(.regularWorkspace)
+    rig.context.flags.insert(.inAgentsHub)
+    rig.send(.signal(.agentsHubOpened), after: 5)
+    XCTAssertEqual(rig.engine.ledger.records["agents-hub"]?.retired, .mastered)
+    XCTAssertEqual(rig.wake()?.hint, .agentsNewChat)
+    rig.send(.signal(.agentsChatStarted), after: 5)
+    XCTAssertEqual(rig.engine.ledger.records["agents-new-chat"]?.retired, .mastered)
+
+    rig = toured()
+    rig.context.flags = [.inAgentsHub, .sidebarFooterFree]
+    rig.send(.signal(.agentThreadOpenedPage), after: 5)
+    XCTAssertEqual(rig.wake()?.hint, .agentsSendToAgent)
+    rig.send(.signal(.agentPickedElement), after: 5)
+    XCTAssertEqual(rig.engine.ledger.records["agents-send-to-agent"]?.retired, .mastered)
+
+    rig = toured()
+    rig.context.flags = [.inAgentsHub, .sidebarFooterFree]
+    rig.send(.signal(.agentPickedElement))
+    rig.send(.signal(.agentThreadOpenedPage), after: 5)
+    rig.send(.signal(.agentThreadOpenedPage), after: 5)
+    XCTAssertEqual(rig.wake()?.hint, .agentsSideBySide)
+    rig.send(.signal(.sideOpened), after: 5)
+    XCTAssertNil(rig.engine.ledger.records["agents-side-by-side"]?.retired, "ordinary split outside hub does not retire hub tip")
+    rig.send(.signal(.agentThreadSideOpened), after: 5)
+    XCTAssertEqual(rig.engine.ledger.records["agents-side-by-side"]?.retired, .mastered)
+
+    rig = toured()
+    rig.send(.signal(.agentWaiting), after: 5)
+    XCTAssertEqual(rig.wake()?.hint, .agentsReplyAnywhere)
+    rig.send(.signal(.agentRepliedFromSearch), after: 5)
+    XCTAssertEqual(rig.engine.ledger.records["agents-reply-anywhere"]?.retired, .mastered)
+
+    // 6. Contextual direct retirement (Site Search & Hindsight) shares persisted ledger.
+    rig = toured()
+    XCTAssertFalse(rig.engine.isRetired(.siteSearch))
+    let effects = rig.engine.retireDirect(.siteSearch, why: .gotIt, now: rig.now)
+    XCTAssertTrue(effects.contains(.save))
+    XCTAssertTrue(rig.engine.isRetired(.siteSearch))
+    XCTAssertEqual(rig.engine.ledger.records["site-search"]?.retired, .gotIt)
+    XCTAssertFalse(rig.engine.isRetired(.hindsight))
+    rig.send(.signal(.hindsightUsed), after: 5)
+    XCTAssertTrue(rig.engine.isRetired(.hindsight))
   }
 
   func testAMomentThatCannotShowIsGoneUntilItComesAgain() {
@@ -946,10 +1039,11 @@ final class HintEngineTests: XCTestCase {
   func testAMoreImportantMomentGoesFirstWhileAnotherSettles() {
     var rig = toured()
     for i in 0..<5 { rig.send(.pageSwitched(page: i % 2, via: .key), after: 5) }
-    XCTAssertEqual(rig.engine.waitingHint, .boomerang)
-    rig.send(.signal(.keptPageRevisited), after: 1)
-    XCTAssertEqual(rig.engine.waitingHint, .lock, "the page they keep is what they went back and forth to")
-    XCTAssertEqual(rig.wake()?.hint, .lock)
+    XCTAssertEqual(rig.engine.waitingHint, .recentPages)
+    rig.context.stats[.workspaces] = 3
+    rig.send(.signal(.workspaceCreated), after: 1)
+    XCTAssertEqual(rig.engine.waitingHint, .overview, "higher priority overview goes first while recent pages settles")
+    XCTAssertEqual(rig.wake()?.hint, .overview)
   }
 
   func testTenMinutesOfUseBetweenTwoHints() {
@@ -957,33 +1051,31 @@ final class HintEngineTests: XCTestCase {
     rig.comeBackAndOpenANewPage()
     let card = rig.show()!
     rig.send(.ended(token: card.token, .gotIt, visibleFor: 5), after: 5)
-    rig.send(.signal(.lookedLost), after: 5)
+    rig.send(.signal(.pageSavedToShelves), after: 5)
     XCTAssertNil(rig.wake(), "one at a time, and a breather after")
     rig.use(10 * 60)
-    rig.send(.signal(.lookedLost), after: 5)
-    XCTAssertEqual(rig.wake()?.hint, .history)
+    rig.send(.signal(.pageSavedToShelves), after: 5)
+    XCTAssertEqual(rig.wake()?.hint, .shelves)
   }
 
   // MARK: - The crucial ones' safety net
 
   /// The crucial hints show within the first hours of use even when their moment never came: Lazy Search from any app
-  /// by half an hour, Lock by an hour, Clear by two.
+  /// by half an hour, Create menu by 45 min, Clear by two hours, Overview by three hours.
   func testTheCrucialHintsShowWithinTheFirstHoursOfUse() {
     var rig = toured(nets: true)
-    rig.context.flags = []
+    rig.context.flags = [.regularWorkspace, .globalSearchReady, .sidebarFooterFree]
     rig.use(20 * 60)
     XCTAssertEqual(rig.engine.openChances, [], "26 minutes of use")
     rig.use(5 * 60)
     var card = rig.show()!
     XCTAssertEqual(card.hint, .lazyAnywhere)
     rig.send(.ended(token: card.token, .gotIt, visibleFor: 5), after: 5)
-    rig.use(20 * 60)
-    XCTAssertEqual(rig.engine.openChances, [], "51 minutes")
-    rig.use(10 * 60)
+    rig.use(15 * 60)
     card = rig.show()!
-    XCTAssertEqual(card.hint, .lock)
+    XCTAssertEqual(card.hint, .sidebarCreate)
     rig.send(.ended(token: card.token, .gotIt, visibleFor: 5), after: 5)
-    rig.use(50 * 60)
+    rig.use(65 * 60)
     XCTAssertEqual(rig.engine.openChances, [], "under two hours")
     rig.use(15 * 60)
     card = rig.show()!
@@ -999,10 +1091,10 @@ final class HintEngineTests: XCTestCase {
   func testTheSafetyNetShowsAHintOnceAndNeverOneAlreadyLearned() {
     var rig = toured(nets: true)
     rig.send(.signal(.searchedFromAnyApp), after: 5)
-    rig.send(.signal(.pageLocked), after: 5)
+    rig.send(.signal(.sidebarCreateOpened), after: 5)
     rig.send(.signal(.workspaceCleared), after: 5)
     rig.use(3 * 3600)
-    XCTAssertEqual(rig.engine.openChances, [], "all three learned before their time")
+    XCTAssertEqual(rig.engine.openChances, [], "all learned before their time")
     var other = toured(nets: true)
     other.use(25 * 60)
     let card = other.show()!
@@ -1016,9 +1108,11 @@ final class HintEngineTests: XCTestCase {
     var rig = toured(nets: true)
     rig.context.stats[.pagesInWorkspace] = 2
     rig.context.stats[.unlockedPagesInWorkspace] = 2
+    rig.context.stats[.clearablePagesInWorkspace] = 2
     rig.send(.signal(.searchedFromAnyApp), after: 5)
+    rig.send(.signal(.sidebarCreateOpened), after: 5)
     rig.use(3 * 3600)
-    XCTAssertEqual(rig.engine.openChances, [], "two pages: nothing to lock or clear")
+    XCTAssertEqual(rig.engine.openChances, [], "two pages: nothing to clear")
   }
 
   // MARK: - Sessions, days, saving
@@ -1123,9 +1217,9 @@ final class HintEngineTests: XCTestCase {
   // MARK: - The catalogue
 
   func testAHintWithoutAKeyPointsAtItsControlOrStaysAway() {
-    let find = HintCatalogue.definition(.findPage)!.copy
-    XCTAssertTrue(find.text(hasKey: true)!.contains("{keys}"))
-    XCTAssertFalse(find.text(hasKey: false)!.contains("{keys}"))
+    let overview = HintCatalogue.definition(.overview)!.copy
+    XCTAssertTrue(overview.text(hasKey: true)!.contains("{keys}"))
+    XCTAssertFalse(overview.text(hasKey: false)!.contains("{keys}"))
     XCTAssertNil(HintCatalogue.definition(.doneKey)!.copy.text(hasKey: false), "a hint about a key has nothing to say without one")
     XCTAssertEqual(HintCatalogue.definition(.tidy)!.copy.text(hasKey: false), HintCatalogue.definition(.tidy)!.copy.body)
     for step in TourStep.allCases {
@@ -1136,16 +1230,27 @@ final class HintEngineTests: XCTestCase {
   func testEveryHintIsWellFormed() {
     let ids = HintCatalogue.all.map(\.id)
     XCTAssertEqual(Set(ids).count, ids.count, "ids are unique")
+    let bannedAIIcons = HintCatalogue.bannedAIIcons
+    for icon in bannedAIIcons {
+      XCTAssertEqual(HintCatalogue.sanitizedIcon(icon, fallback: "keyboard"), "keyboard", "banned dynamic icon \(icon) must be sanitized")
+    }
+    XCTAssertEqual(HintCatalogue.sanitizedIcon("terminal"), "terminal")
     for definition in HintCatalogue.all {
+      XCTAssertFalse(definition.copy.icon.isEmpty, "\(definition.id): every tip must have an icon")
+      XCTAssertFalse(bannedAIIcons.contains(definition.copy.icon), "\(definition.id): banned AI sparkle/star/wand icon \(definition.copy.icon)")
       XCTAssertFalse(definition.copy.title.isEmpty)
+      XCTAssertFalse(definition.copy.title.contains("\u{2014}"), "\(definition.id): em dashes are banned in tip titles")
       // Short enough to stay a hint: a long card reads as a dialog.
       XCTAssertLessThanOrEqual(definition.copy.title.count, HintCatalogue.titleLimit, "\(definition.id): \(definition.copy.title)")
       XCTAssertFalse(definition.copy.title.contains("\n"), "\(definition.id): a title is one line")
       for body in [definition.copy.body, definition.copy.bodyWithoutKey].compactMap({ $0 }) {
         XCTAssertLessThanOrEqual(body.count, HintCatalogue.bodyLimit, "\(definition.id): \(body)")
+        XCTAssertFalse(body.contains("\u{2014}"), "\(definition.id): em dashes are banned in tip copy")
       }
       XCTAssertLessThanOrEqual(definition.copy.body.components(separatedBy: ". ").count, 2, "\(definition.id): two sentences at most")
-      if definition.copy.body.contains("{keys}") { XCTAssertNotNil(definition.command ?? (definition.on.isEmpty ? .lazySearch : nil), "\(definition.id) names keys") }
+      if definition.copy.body.contains("{keys}") && definition.copy.staticKeys.isEmpty {
+        XCTAssertNotNil(definition.command ?? (definition.on.isEmpty ? .lazySearch : nil), "\(definition.id) names keys")
+      }
       if definition.style == .card { XCTAssertNotNil(definition.anchor, "\(definition.id): a card points at something") }
       if !definition.on.isEmpty || !definition.onCommands.isEmpty {
         XCTAssertFalse(definition.mastery.isEmpty && definition.masteryCommands.isEmpty, "\(definition.id) can be learned")
@@ -1164,7 +1269,7 @@ final class HintEngineTests: XCTestCase {
       }
     }
     XCTAssertEqual(HintCatalogue.titleLimit, 26)
-    XCTAssertEqual(HintCatalogue.bodyLimit, 95)
+    XCTAssertEqual(HintCatalogue.bodyLimit, 110)
     // The tour's cards keep to the hints' title limit and their own for the words, in every variant.
     XCTAssertEqual(TourScript.bodyLimit, 150)
     for step in TourStep.allCases {
@@ -1240,5 +1345,51 @@ final class HintEngineTests: XCTestCase {
     let ask = TourScript.copy(.askDew, cohort: .fresh)
     XCTAssertFalse(ask.text(hasKey: false, hasControl: false).contains("up here"), "nothing to point at: no \"up here\"")
     XCTAssertLessThanOrEqual(ask.text(hasKey: false, hasControl: false).count, TourScript.bodyLimit)
+  }
+
+  func testSafetyNetWaitsForVisibleAnchorWithoutIdlePolling() {
+    var rig = Rig(nets: true)
+    rig.context.stats[.workspaces] = 3
+    rig.context.visibleAnchors = []
+    rig.send(.setupFinished(cohort: .fresh, tour: false))
+    rig.send(.signal(.searchedFromAnyApp))
+    rig.send(.signal(.sidebarCreateOpened))
+    rig.log = []
+    rig.use(3 * 3600 + 60)
+    XCTAssertTrue(rig.engine.openChances.contains(.overview), "safety net opens when eligible even before anchors are polled")
+    XCTAssertFalse(rig.log.contains { if case .wake = $0 { return true }; return false },
+                   "hidden anchor must not schedule 5 s retry wakeups while idle")
+    rig.context.visibleAnchors = [.allWorkspacesButton]
+    rig.send(.contextChanged, after: 1)
+    XCTAssertEqual(rig.wake()?.hint, .overview, "once the anchor comes into view, the safety net presents")
+  }
+
+  func testCompactTipWaitsWhenSidebarFooterUnavailable() {
+    var rig = Rig()
+    rig.send(.setupFinished(cohort: .fresh, tour: false))
+    rig.use(31 * 60)
+    rig.context.flags.remove(.sidebarFooterFree)
+    rig.send(.signal(.pageSavedToShelves), after: 1)
+    XCTAssertTrue(rig.engine.openChances.contains(.shelves), "chance stays open while sidebar footer is hidden")
+    XCTAssertNil(rig.wake(after: 3), "does not present while footer is unavailable")
+    XCTAssertTrue(rig.engine.openChances.contains(.shelves), "chance is not dropped")
+    rig.context.flags.insert(.sidebarFooterFree)
+    rig.send(.contextChanged, after: 1)
+    XCTAssertEqual(rig.wake(after: 2)?.hint, .shelves, "presents once sidebar footer becomes free")
+  }
+
+  func testReplyFromAnywhereRechecksLiveAgentQuestion() {
+    var rig = Rig()
+    rig.send(.setupFinished(cohort: .fresh, tour: false))
+    rig.use(31 * 60)
+    rig.send(.signal(.agentWaiting), after: 1)
+    XCTAssertTrue(rig.engine.openChances.contains(.agentsReplyAnywhere))
+    // Question answered or timed out before settle delay fires: strip must not show.
+    rig.context.flags.remove(.agentQuestionWaiting)
+    XCTAssertNil(rig.wake(after: 3), "does not show after waiting question cleared")
+    // When a question is still waiting, it presents normally.
+    rig.context.flags.insert(.agentQuestionWaiting)
+    rig.send(.contextChanged, after: 1)
+    XCTAssertEqual(rig.wake(after: 2)?.hint, .agentsReplyAnywhere, "presents while question is still waiting")
   }
 }
