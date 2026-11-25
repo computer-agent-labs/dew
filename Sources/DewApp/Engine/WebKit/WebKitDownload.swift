@@ -47,6 +47,9 @@ final class WebKitDownload: NSObject, DownloadItem {
   /// Reported to the engine's delegate (`didStartDownload`): it has a place.
   private var reported = false
   private var progressWatch: [NSKeyValueObservation] = []
+  /// Finder's progress bar on the part being written (`FinderDownloadProgress`): taken down before the part takes its
+  /// name (Finder can keep a bar on a renamed file) and at any end.
+  private lazy var finder = FinderDownloadProgress { [weak self] in self?.cancel() }
   private var updateScheduled = false
 
   init(id: Int, download: WKDownload, page: WebKitBrowserHandle?, startedByPage: Bool, engine: WebKitBrowserEngine) {
@@ -192,6 +195,7 @@ final class WebKitDownload: NSObject, DownloadItem {
     guard state == .inProgress || state == .paused else { return }
     state = next
     progressWatch.removeAll()
+    finder.end()
     if next != .completed, let partial { try? FileManager.default.removeItem(at: partial) }
     if let destination { engine?.release(destination) }
     // Finder hears about the file's place however it ended, as from Chrome's download status updater.
@@ -236,6 +240,7 @@ final class WebKitDownload: NSObject, DownloadItem {
     receivedBytes = download.progress.completedUnitCount
     let total = download.progress.totalUnitCount
     totalBytes = total > 0 ? total : -1
+    if let partial { finder.update(file: partial, received: receivedBytes, total: totalBytes) }
     guard reported, !updateScheduled else { return }
     updateScheduled = true
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
@@ -262,6 +267,7 @@ extension WebKitDownload: WKDownloadDelegate {
 
   func downloadDidFinish(_ download: WKDownload) {
     receivedBytes = download.progress.completedUnitCount
+    finder.end()
     finish()
   }
 

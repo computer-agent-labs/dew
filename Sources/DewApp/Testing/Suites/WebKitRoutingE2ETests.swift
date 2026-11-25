@@ -642,6 +642,66 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
                    "Where from: the shown page's moved address, not the page being loaded", "\(from)")
       }
 
+      s.test("downloads: Finder's progress bar on a file being downloaded from a Chromium and a WebKit page: shown while it downloads, taken down when it's done; Finder's ✕ cancels it",
+             timeout: 180, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let folder = try Self.downloadsFolder(ctx, app)
+        let bars = FinderBars()
+        let token = Progress.addSubscriber(forFileURL: folder) { progress in
+          let file = (progress.userInfo[.fileURLKey] as? URL)?.lastPathComponent ?? ""
+          bars.published(file, progress)
+          return { bars.unpublished(file) }
+        }
+        defer { Progress.removeSubscriber(token) }
+        // Control: one this process publishes is heard (the subscriber works here).
+        let control = Progress(totalUnitCount: 10)
+        control.kind = .file
+        control.fileOperationKind = .downloading
+        control.fileURL = folder.appendingPathComponent("control.bin")
+        FileManager.default.createFile(atPath: folder.appendingPathComponent("control.bin").path, contents: Data([1]))
+        control.publish()
+        try await ctx.waitUntil("the control is heard", timeout: 5) { bars.events("control.bin") == ["published"] }
+        control.unpublish()
+        try await ctx.waitUntil("the control goes", timeout: 5) { bars.events("control.bin") == ["published", "unpublished"] }
+
+        @MainActor func start(_ label: String, alt: Bool, name: String, size: Int, rate: Int) async throws -> DownloadEntry {
+          let (_, b) = try await Self.open(ctx, app, d, w, "/downloads/", query: ["n": label], alt: alt)
+          ctx.expectEqual(b.pageEngine, alt ? .chromium : .webkit, "\(label): its engine")
+          try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+          let before = Set(app.downloads.entries.map(\.id))
+          _ = try await ctx.js(b, "(() => { const a = document.createElement('a'); a.href = '/download/slow?size=\(size)&rate=\(rate)&name=\(name)'; document.body.appendChild(a); a.click(); a.remove(); return true })()")
+          var entry: DownloadEntry?
+          try await ctx.waitUntil("\(name) started", timeout: 15) {
+            entry = app.downloads.entries.first { !before.contains($0.id) && $0.source.originalName == name }
+            return entry != nil
+          }
+          return try ctx.unwrap(entry, name)
+        }
+        // The bar is on the file being written: Chromium's under its final name (CEF writes no part), WebKit's part.
+        for (engine, alt) in [("chromium", true), ("webkit", false)] {
+          try await ctx.step("\(engine): shown while it downloads, taken down when it's done") {
+            let name = "fp-\(engine).bin", file = alt ? name : name + DownloadNaming.partialSuffix
+            let entry = try await start("fp-\(engine)", alt: alt, name: name, size: 3_145_728, rate: 1_048_576)
+            try await ctx.waitUntil("the bar on \(file)", timeout: 10) { bars.events(file).first == "published" }
+            try await ctx.waitUntil("\(name) saved", timeout: 30) { entry.state == .completed }
+            try await ctx.waitUntil("the bar taken down", timeout: 5) { bars.events(file) == ["published", "unpublished"] }
+            if !alt { ctx.expect(bars.events(name).isEmpty, "no bar on the renamed file") }
+            ctx.expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path), "\(name) is there")
+          }
+          try await ctx.step("\(engine): Finder's ✕ cancels the download and takes the bar down") {
+            let name = "fpx-\(engine).bin", file = alt ? name : name + DownloadNaming.partialSuffix
+            let entry = try await start("fpx-\(engine)", alt: alt, name: name, size: 20_971_520, rate: 2_097_152)
+            try await ctx.waitUntil("the bar on \(file)", timeout: 10) { bars.events(file).first == "published" }
+            let bar = try ctx.unwrap(bars.progress(file), "the bar Finder sees")
+            ctx.expect(bar.isCancellable && !bar.isPausable, "cancellable, not pausable")
+            bar.cancel()
+            try await ctx.waitUntil("\(name) cancelled", timeout: 10) { entry.state == .cancelled }
+            try await ctx.waitUntil("the bar taken down", timeout: 5) { bars.events(file) == ["published", "unpublished"] }
+            if !alt { ctx.expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent(file).path), "its part removed") }
+          }
+        }
+      }
+
       s.test("downloads: the WebKit page's context menu Download Linked File saves through Dew's downloads", timeout: 90,
              requires: web.union([.foreground])) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
@@ -1541,6 +1601,18 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
     let x = try ctx.unwrap(r["x"].double, "the link's box") * zoom, y = try ctx.unwrap(r["y"].double, "the link's box") * zoom
     let view = b.view
     return view.convert(NSPoint(x: x, y: view.isFlipped ? y : view.bounds.height - y), to: nil)
+  }
+
+  /// What a folder subscriber heard of Finder's progress bars (`FinderDownloadProgress`): each file's events in order, and
+  /// the last progress published for it (the one Finder would cancel).
+  final class FinderBars: @unchecked Sendable {
+    private let lock = NSLock()
+    private var log: [String: [String]] = [:]
+    private var bars: [String: Progress] = [:]
+    func published(_ file: String, _ progress: Progress) { lock.withLock { log[file, default: []].append("published"); bars[file] = progress } }
+    func unpublished(_ file: String) { lock.withLock { log[file, default: []].append("unpublished") } }
+    func events(_ file: String) -> [String] { lock.withLock { log[file] ?? [] } }
+    func progress(_ file: String) -> Progress? { lock.withLock { bars[file] } }
   }
 
   /// The Dock-bounce notices heard (`WebKitDownload.finishedNotice`), by the file's path.
