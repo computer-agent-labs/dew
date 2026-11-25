@@ -613,8 +613,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
     for (const char* arm : {"DEW_ENGINE_NO_PAGE_SCRIPTS", "DEW_ENGINE_NO_COLOR_OBSERVER", "DEW_ENGINE_NO_EDIT_OBSERVER",
                             "DEW_ENGINE_NO_MEDIA_OBSERVER", "DEW_ENGINE_NO_FOCUS_REPORTS", "DEW_ENGINE_SKIP_SCRIPTS",
                             "DEW_ENGINE_NO_TOP_SAMPLE", "DEW_ENGINE_NO_PAGE_PICTURE", "DEW_ENGINE_NO_EXTENSION_SW_VOTER",
-                            "DEW_ENGINE_KEY_SEARCH_ON_HIDE", "DEW_ENGINE_NO_157_DEFAULTS", "DEW_ENGINE_NO_157_V8",
-                            "DEW_ENGINE_NO_157_FEATURES", "DEW_ENGINE_NO_NATIVE_FORM_SIGNAL",
+                            "DEW_ENGINE_KEY_SEARCH_ON_HIDE", "DEW_ENGINE_NO_NATIVE_FORM_SIGNAL",
                             "DEW_ENGINE_CHROMIUM_PASSKEYS"}) {
       if (const char* v = getenv(arm)) {
         Log("engine: measurement switch %s=%s", arm, v);
@@ -640,10 +639,6 @@ class App : public CefApp, public CefBrowserProcessHandler {
     if (getenv("DEW_ENGINE_NO_EXTENSION_SW_VOTER")) {
       enabled = "";
     }
-    // V8 flags for every renderer: one --js-flags switch, its pieces joined with commas (gin splits on them). Chromium
-    // copies the browser's --js-flags to each renderer it launches (RenderProcessHostImpl's kSwitchNames). An extra
-    // switch's flags go after Dew's defaults: V8 applies them in order, so `--no-fast-api-indexof` there wins.
-    std::vector<std::string> jsFlags, extraJSFlags;
     for (NSString* key in settings_.extraSwitches) {
       NSString* value = settings_.extraSwitches[key];
       if ([key isEqualToString:@"disable-features"]) {
@@ -662,10 +657,6 @@ class App : public CefApp, public CefBrowserProcessHandler {
         blinkEnabled += (blinkEnabled.empty() ? "" : ",") + ToStd(value);
         continue;
       }
-      if ([key isEqualToString:@"js-flags"]) {
-        extraJSFlags.push_back(ToStd(value));
-        continue;
-      }
       if (value.length) {
         command_line->AppendSwitchWithValue(ToStd(key), ToStd(value));
       } else {
@@ -680,74 +671,6 @@ class App : public CefApp, public CefBrowserProcessHandler {
       command_line->AppendSwitch("embedder-page-discards");
       if (!getenv("DEW_ENGINE_NO_PAGE_DISCARD")) {
         enabled += std::string(enabled.empty() ? "" : ",") + "WebContentsDiscard";
-      }
-    }
-    auto listed = [](const std::string& list, const std::string& name) {
-      for (NSString* item in [ToNS(list) componentsSeparatedByString:@","]) {
-        NSString* feature = [[item componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@":<"]]
-                                .firstObject stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-        if ([feature isEqualToString:ToNS(name)]) {
-          return true;
-        }
-      }
-      return false;
-    };
-    // Chrome 157's shipped defaults whose code Chromium 156 already has.
-    // Each is off by default in 156 and on by default in Chrome 157.0.8103.51; the
-    // 156→157 diff of the code each one switches was read, and none needs code 156 lacks. Two steps, measured apart:
-    // DEW_ENGINE_NO_157_DEFAULTS=1 leaves both out, DEW_ENGINE_NO_157_V8=1 the V8 step, DEW_ENGINE_NO_157_FEATURES=1
-    // the feature step. A name on Dew's `disabled` list (its own or an extra switch's) stays off and is logged.
-    static const char* const k157V8Flags[] = {
-        // V8 calls a DOM list's own indexOf through the fast API (156's Blink marks NodeList [V8EnableIndexOf]).
-        "--fast-api-indexof",
-        // V8 turns a DOM iterable such as a NodeList into an array through the fast API (spread, Array.from). 157 adds
-        // a validity guard and changes prototype handling: the case to test is a page that patches
-        // NodeList.prototype[Symbol.iterator] and then spreads one.
-        "--fast-api-iterable-to-list",
-    };
-    static const char* const k157Features[] = {
-        // Blink decodes a streamed script's text itself (script_streamer.cc is the same in 156 and 157).
-        "DecodeScriptsInBlink",
-        // base's UTF-8 / UTF-16 conversions take a fast path for all-ASCII text.
-        "UtfConversionAsciiFastPath",
-        // The HTTP disk cache reads and writes zstd-compressed entries. Always both: compression without
-        // decompression writes entries the cache can't read back.
-        "HttpCacheZstdDecompression",
-        "HttpCacheZstdCompression",
-        // QUIC keeps its cached server crypto configs under memory pressure, so 0-RTT resumption keeps working.
-        "IgnoreQuicCryptoConfigMemoryPressure",
-        // Speculation rules: links in the viewport are preloaded by heuristics for eager rules, and for moderate
-        // ones too (enact_candidates/true makes the moderate heuristic act, not only record candidates).
-        "PreloadingEagerViewportHeuristics",
-        "PreloadingModerateViewportHeuristics:enact_candidates/true",
-    };
-    const bool no157 = getenv("DEW_ENGINE_NO_157_DEFAULTS") != nullptr;
-    if (!no157 && !getenv("DEW_ENGINE_NO_157_V8")) {
-      for (const char* flag : k157V8Flags) {
-        jsFlags.push_back(flag);
-      }
-    }
-    jsFlags.insert(jsFlags.end(), extraJSFlags.begin(), extraJSFlags.end());
-    if (!no157 && !getenv("DEW_ENGINE_NO_157_FEATURES")) {
-      // The zstd pair goes on or off together (see above): either one disabled disables both, also one an extra switch
-      // turned on.
-      for (const char* zstd : {"HttpCacheZstdDecompression", "HttpCacheZstdCompression"}) {
-        if ((listed(disabled, "HttpCacheZstdDecompression") || listed(disabled, "HttpCacheZstdCompression")) &&
-            !listed(disabled, zstd)) {
-          disabled += std::string(disabled.empty() ? "" : ",") + zstd;
-        }
-      }
-      for (const char* feature : k157Features) {
-        const std::string name = std::string(feature).substr(0, std::string(feature).find(':'));
-        if (listed(disabled, name)) {
-          Log("engine: Chrome 157 default %s kept off (on Dew's disabled list)", name.c_str());
-          continue;
-        }
-        // Already on through an extra switch (maybe with its own parameters): listing it twice is a duplicate trial.
-        if (listed(enabled, name)) {
-          continue;
-        }
-        enabled += std::string(enabled.empty() ? "" : ",") + feature;
       }
     }
     // Chromium patch 0027 ("High refresh rate", live): the throttle is always on, so its 60 Hz interval exists in every
@@ -785,6 +708,16 @@ class App : public CefApp, public CefBrowserProcessHandler {
     {
       // Which way extension workers get priority, for diagnostics and A/B runs (a test's control arm passes
       // --disable-features=DewExtensionLease: Chromium applies disabled features over enabled ones).
+      auto listed = [](const std::string& list, const std::string& name) {
+        for (NSString* item in [ToNS(list) componentsSeparatedByString:@","]) {
+          NSString* feature = [[item componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@":<"]]
+                                  .firstObject stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+          if ([feature isEqualToString:ToNS(name)]) {
+            return true;
+          }
+        }
+        return false;
+      };
       auto on = [&](const std::string& name) { return listed(enabled, name) && !listed(disabled, name); };
       NSString* mode = on("DewExtensionLease") ? @"lease" : on("ExtensionServiceWorkerVoter") ? @"broad" : @"none";
       SetExtensionPriorityMode(mode);
@@ -801,18 +734,6 @@ class App : public CefApp, public CefBrowserProcessHandler {
     put("disable-blink-features", blinkDisabled);
     put("enable-features", enabled);
     put("enable-blink-features", blinkEnabled);
-    std::string js;
-    for (const std::string& piece : jsFlags) {
-      if (!piece.empty()) {
-        js += (js.empty() ? "" : ",") + piece;
-      }
-    }
-    if (!js.empty()) {
-      command_line->AppendSwitchWithValue("js-flags", js);
-    }
-    Log("engine: enable-features=%s", enabled.c_str());
-    Log("engine: disable-features=%s", disabled.c_str());
-    Log("engine: js-flags=%s", js.c_str());
   }
 
   void OnContextInitialized() override {
