@@ -63,6 +63,26 @@ enum TabListRowMetrics {
 
   static let emptyDropAreaVerticalInset: CGFloat = 5
 
+  /// The Tidy and Clear hairline's own height (`WorkspaceActionsRow.height`).
+  static let actionsHeight: CGFloat = 22
+  /// Under the hairline to the first row's pill, with that row's own room above its pill (`WorkspaceActionsRow.roomBelow`:
+  /// `TabColumnView.actionsToFirstPage`, 8 pt).
+  static let actionsRoomBelow: CGFloat = 8 - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
+  /// The hairline's row (`WorkspaceActionsRow.rowHeight`): as the list's first row it starts right under the title; under
+  /// the Locked section it keeps the same room above as below.
+  static func actionsRowHeight(atTop: Bool) -> CGFloat { (atTop ? 0 : actionsRoomBelow) + actionsHeight + actionsRoomBelow }
+  /// The Side section's line over its locked pages (`SideLockLine.rowHeight`).
+  static var sideLockLineHeight: CGFloat { actionsRowHeight(atTop: false) }
+  /// "Drop here to lock" (`LockDropAreaView.height`): one line in its outline, with the drop areas' room around it;
+  /// explaining (the tour's sidebar step, `EmptyAreaCopy.locked`), as tall as its words need.
+  static func lockDropAreaHeight(width: CGFloat, explains: Bool = false) -> CGFloat {
+    guard explains else { return 40 + 2 * emptyDropAreaVerticalInset }
+    let text = EmptyAreaCopy.locked as NSString
+    let h = text.boundingRect(with: NSSize(width: max(100, width - 36 - 17), height: 200), options: [.usesLineFragmentOrigin],
+                              attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).height
+    return ceil(h) + 24 + 2 * emptyDropAreaVerticalInset
+  }
+
   /// A section's "Drop a page here" area: its text's height at `width`, the icon's room when it shows one.
   @MainActor
   static func emptyDropAreaHeight(for section: TabListSection, width: CGFloat, icon: Bool = false, quick: Bool = false,

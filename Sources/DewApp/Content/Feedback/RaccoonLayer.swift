@@ -1,7 +1,6 @@
 import AppKit
 import DewCore
 import ImageIO
-import SwiftUI
 import WebKit
 
 /// Find the Raccoon outside its page, an experiment: the raccoons grab tabs from the sidebar and steal them, in colours

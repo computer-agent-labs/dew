@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// "Your buttons": the top bar's, the title bar's and the sidebar row's buttons follow
 /// `Preferences.buttonLayout`, edited in place (`ButtonEditing`). Dew's own buttons by default;
@@ -996,9 +995,8 @@ extension UISuites {
         }
         return darkest
       }
-      let slow = Animation.linear(duration: 2.5)
       // Held as a guide holds it: the edge reveal hides a bar it didn't show once a pointer reading comes from below it.
-      withAnimation(slow) { app.layout.guideHoldsTopBar = true }
+      UISuites.holdTopBarSlowly(true, app: app)
       var frames: [(Double, CGImage?)] = []
       var elapsed = 0.0
       for at in [0.5, 1.25, 2.0] {
@@ -1014,7 +1012,7 @@ extension UISuites {
         ctx.expect(abs(rest - atEighty) <= 16, "80% into the reveal the button is drawn at its full ink (wiped, not faded)",
                    "\(atEighty) against \(rest) at rest")
       }
-      withAnimation(slow) { app.layout.guideHoldsTopBar = false }
+      UISuites.holdTopBarSlowly(false, app: app)
       elapsed = 0
       for at in [0.5, 1.25, 2.0] {
         await ctx.sleep(at - elapsed); elapsed = at

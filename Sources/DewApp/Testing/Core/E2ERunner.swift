@@ -415,7 +415,7 @@ final class E2ERunner {
     return E2EEnvironmentInfo(appVersion: version, engine: engine.versionDescription, engineIsMock: engineIsMock,
                               macOS: ProcessInfo.processInfo.operatingSystemVersionString, arguments: CommandLine.arguments,
                               pid: ProcessInfo.processInfo.processIdentifier, fixturesURL: fixtures?.baseURL.absoluteString,
-                              inProcessGPU: options.inProcessGPU, hardware: cString(model))
+                              inProcessGPU: options.inProcessGPU, hardware: cString(model), backdrop: E2EBackdropPath.current)
   }
 
   private func writeResults(complete: Bool, exitCode code: Int32? = nil) {

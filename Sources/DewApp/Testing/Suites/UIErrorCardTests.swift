@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 import WebKit
 
 /// The error card over a page whose load failed (`ErrorPageView`, from `TabLiveState.loadState`). Chromium retries an
@@ -632,9 +631,9 @@ extension UISuites {
         small.isReleasedWhenClosed = false
         ctx.env.registerOwnWindow(small)
         ctx.onCleanup { small.orderOut(nil) }
-        small.contentView = NSHostingView(rootView: ErrorPageView(tab: tab, error: LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: nil))
-          .frame(width: size.width, height: size.height).environment(app).environment(app.palette)
-          .background(Color(nsColor: .windowBackgroundColor)))
+        // The card alone at `size` (UIErrorCardTests+SwiftUI.swift: today's `ErrorPageView`; the twin's own).
+        small.contentView = RaccoonE2E.smallCard(app: app, tab: tab, error: LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: nil),
+                                                 size: size)
         small.orderFront(nil)
         try await ctx.waitUntil("the card", timeout: 5) { E2EViewFrames.frame("content.errorPage.action", in: small) != nil }
         await ctx.sleep(0.8)  // the card springs in

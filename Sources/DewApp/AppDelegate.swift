@@ -3,7 +3,6 @@ import CryptoKit
 import os
 import DewCore
 import DewEngine
-import SwiftUI
 
 /// Builds the shared `AppServices` with the engine it is given (CEF or mock), restores the
 /// session and the browser windows, owns the menu bar and default-browser URL handling.

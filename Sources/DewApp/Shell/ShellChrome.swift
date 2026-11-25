@@ -637,8 +637,8 @@ struct PeekModalContainer: View {
 
   /// The eye's spring, in SwiftUI's terms (the card's shadow and outline, the page cards behind) and Core Animation's
   /// (the Peek's page and the blur): the same spring, so they all move together.
-  static let openResponse: Double = 0.42
-  static let openDamping: Double = 0.8
+  static let openResponse: Double = PeekSpring.response
+  static let openDamping: Double = PeekSpring.dampingFraction
   static let openSpring = Animation.spring(response: openResponse, dampingFraction: openDamping)
   /// The slit it opens from: this share of the card's width, this tall.
   static let slitWidthShare: CGFloat = 0.94
@@ -954,34 +954,6 @@ struct PeekBrowserView: NSViewRepresentable {
       try? await Task.sleep(for: .seconds(open.duration))
       if let layer, layer.mask === mask { layer.mask = nil }
     }
-  }
-}
-
-/// Peek's spring in Core Animation (`PeekModalContainer.openSpring`), for what's animated on layers: the Peek's page
-/// opening, the blur shrinking with the page.
-enum PeekSpring {
-  /// SwiftUI's `spring(response:dampingFraction:)` as Core Animation's: stiffness (2π / response)², damping
-  /// 4π · fraction / response, mass 1; at the app's length (`Motion`), as `openSpring` comes through `AnimationPolicy`.
-  static func animation(_ keyPath: String, from: Any?, to: Any) -> CASpringAnimation {
-    let response = Motion.response(PeekModalContainer.openResponse)
-    let animation = CASpringAnimation(keyPath: keyPath)
-    animation.mass = 1
-    animation.stiffness = pow(2 * .pi / response, 2)
-    animation.damping = 4 * .pi * PeekModalContainer.openDamping / response
-    animation.fromValue = from
-    animation.toValue = to
-    animation.duration = animation.settlingDuration  // motion: the spring is built at the app's response
-    return animation
-  }
-
-  /// `layer` (a view's, `size` big) scaled to `scale` about its centre: a view's layer turns about its anchor point (its
-  /// corner for AppKit's), so move the centre there, scale, move back.
-  static func transform(scale: CGSize, of layer: CALayer, size: CGSize) -> CATransform3D {
-    guard scale != CGSize(width: 1, height: 1) else { return CATransform3DIdentity }
-    let pivot = CGPoint(x: (0.5 - layer.anchorPoint.x) * size.width, y: (0.5 - layer.anchorPoint.y) * size.height)
-    var target = CATransform3DMakeTranslation(pivot.x, pivot.y, 0)
-    target = CATransform3DScale(target, scale.width, scale.height, 1)
-    return CATransform3DTranslate(target, -pivot.x, -pivot.y, 0)
   }
 }
 

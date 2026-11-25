@@ -69,7 +69,7 @@ struct CommandLayerRoot: View {
   /// as it's dragged, the window's) don't update the layer otherwise.
   private func topBarHeight(_ commands: CommandSystem, size: CGSize) -> CGFloat {
     guard CommandModalLayer.showsContent(commands.env.modals) else { return 0 }
-    return ShellGeometry(ShellGeometry.Input(app: app, size: size)).topBar.maxY
+    return ShellGeometry(.shell(of: app, windowSize: size)).topBar.maxY
   }
 }
 
