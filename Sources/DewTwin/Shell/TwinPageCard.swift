@@ -4,7 +4,9 @@ import DewCore
 /// A page card (PaneCards.swift's `PaneCard` + `PaneContent` + `BrowserHostView`, in AppKit): the card's clip, 1 pt inside
 /// its outline and concentric with it, and in it the engine's page view, framed at the pane's content frame by the shared
 /// `BrowserContainerView`. Ownership of the page view is BrowserHostView's: a page in its fullscreen window or a
-/// mini-window belongs to that window's host; otherwise to its pane.
+/// mini-window belongs to that window's host; otherwise to its pane. A page in the engine's own fullscreen window
+/// (WebKit's, `inEngineFullscreenWindow`) stays in its pane, its view holding the engine's placeholder, under the
+/// "Playing in full screen" card.
 ///
 /// The page, the card's faint fill under it and its outline over it, the typing ring (PaneCard's `PeekCardEdges`, the same
 /// Core Animation view), the toolbar band (`ToolbarBandFillView`, shared), a new page's backdrop (`TwinNewPage`) or the
@@ -72,6 +74,9 @@ final class TwinPageCard: NSView {
   private var paletteAhead = false
   /// A page in a mini-window or its fullscreen window: what stands in its place here.
   private var poppedOut: TwinPoppedOutPlaceholder?
+  /// A page in the engine's own fullscreen window (WebKit's): "Playing in full screen" over the page's view, which stays
+  /// here holding the engine's placeholder, and over what's drawn on it (PaneContent's last layer over `pageOverlays`).
+  private var engineFullscreenCard: TwinPoppedOutPlaceholder?
   /// The error page in the page's place (PaneContent's `ErrorPageView`), for the page and its error's code.
   private var errorPage: (tab: ObjectIdentifier, code: Int, view: TwinErrorPage)?
   /// A new page in incognito (PaneContent's `IncognitoNewPageView`).
@@ -205,7 +210,10 @@ final class TwinPageCard: NSView {
     var incognito = false
     var isFinding = false
     var miniWindow = false
+    /// In the shell's fullscreen window (not the engine's own: the page stays here then).
     var fullscreenWindow = false
+    /// In the engine's own fullscreen window (WebKit's): the page stays, under the "Playing in full screen" card.
+    var engineFullscreenWindow = false
     var pendingDeletion = false
     var error: LoadError?
     var startedFirstLoad = true
@@ -430,7 +438,8 @@ final class TwinPageCard: NSView {
     let live = tab.liveState
     p.isFinding = live.isFinding
     p.miniWindow = live.miniWindowID != nil
-    p.fullscreenWindow = live.inFullscreenWindow
+    p.fullscreenWindow = live.inFullscreenWindow && !live.inEngineFullscreenWindow
+    p.engineFullscreenWindow = live.inEngineFullscreenWindow
     p.pendingDeletion = live.pendingDeletion
     p.error = live.loadError
     p.startedFirstLoad = live.startedFirstLoad
@@ -519,7 +528,7 @@ final class TwinPageCard: NSView {
     // tree); the stand-ins cut back behind a Peek take its spring. `updatePage` then finds each where it goes.
     let cut = contentInClip.insetBy(dx: peekInset, dy: peekInset)
     let moving: [(NSView?, CGRect, Animation?)] = [
-      (poppedOut, cut, peekMotion), (errorPage?.view, cut, peekMotion),
+      (poppedOut, cut, peekMotion), (engineFullscreenCard, cut, peekMotion), (errorPage?.view, cut, peekMotion),
       (incognitoPage, inside.insetBy(dx: peekInset, dy: peekInset), peekMotion),
       (findBar, CGRect(x: 0, y: bandHeight, width: inside.width, height: findBar?.height ?? TwinFindBar.height), motion),
       (comeback, contentInClip, motion), (slowPage, contentInClip, motion), (trouble, contentInClip, motion),
@@ -625,6 +634,7 @@ final class TwinPageCard: NSView {
     r.add(tab.liveState.isFinding)
     r.add(tab.liveState.miniWindowID)
     r.add(tab.liveState.inFullscreenWindow)
+    r.add(tab.liveState.inEngineFullscreenWindow)
     r.add(tab.liveState.loadError)
     r.add(tab.liveState.pendingDeletion)
     r.add(tab.liveState.browserGeneration)
@@ -978,6 +988,7 @@ final class TwinPageCard: NSView {
       attach.release(frame: contentInClip)
       poppedOut?.removeFromSuperview()
       poppedOut = nil
+      showEngineFullscreenCard(nil)
       // Dew's own page sits on New Page's backdrop, in incognito too (`NewPageBackgroundView`); Find the Raccoon's on its
       // own night sky instead.
       showNewPage(live || page.dewPage != .findTheRaccoon, dewPage: live || page.dewPage != nil)
@@ -1043,6 +1054,7 @@ final class TwinPageCard: NSView {
       showLinkPreview(nil)
       showPrePaint(nil)
       hideAgentPick()
+      showEngineFullscreenCard(nil)
       attach.release(frame: contentInClip)
       return
     } else if let old = errorPage {
@@ -1059,6 +1071,7 @@ final class TwinPageCard: NSView {
     showLinkPreview(away ? nil : tab)
     if !away { showAgentPick(tab, frame: contentInClip) }
     showAgentCursor(tab, frame: contentInClip)
+    showEngineFullscreenCard(!away && page.engineFullscreenWindow ? tab : nil)
     // Stored state only (this runs in layout): the deferred creation checks the tab's own.
     let owned = !page.pendingDeletion && !page.miniWindow && !page.fullscreenWindow
     // `show` runs at once, inside this call (an optional closure counts as escaping, hence the explicit self).
@@ -1085,6 +1098,29 @@ final class TwinPageCard: NSView {
         }
       }
     }
+  }
+}
+
+extension TwinPageCard {
+  /// "Playing in full screen" while the engine's own window (WebKit's) shows `tab`, or none: over the page's view and
+  /// everything drawn on it, right under the cover (made after them in `applyPage`, so it's put back on top when one
+  /// came in over it). Its click ends the fullscreen, as on the shell's window's card.
+  fileprivate func showEngineFullscreenCard(_ tab: BrowserTab?) {
+    guard let tab else {
+      engineFullscreenCard?.removeFromSuperview()
+      engineFullscreenCard = nil
+      return
+    }
+    if let view = engineFullscreenCard, view.tab !== tab {
+      view.removeFromSuperview()
+      engineFullscreenCard = nil
+    }
+    let view = engineFullscreenCard ?? TwinPoppedOutPlaceholder(app: app, tab: tab)
+    engineFullscreenCard = view
+    if let coverIndex = subviews.firstIndex(of: cover), subviews.firstIndex(of: view) != coverIndex - 1 {
+      addSubview(view, positioned: .below, relativeTo: cover)
+    }
+    view.frame = contentInClip.insetBy(dx: peekInset, dy: peekInset)
   }
 }
 

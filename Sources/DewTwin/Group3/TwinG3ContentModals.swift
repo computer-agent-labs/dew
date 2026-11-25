@@ -15,15 +15,18 @@ enum Group3Prompts {
     case .externalProtocol(let request):
       return TwinExternalProtocolModal(app: app, request: request, onDismiss: dismiss)
     case .certificate(let request):
+      // `CertificateModalView`: Go back / Continue anyway; Go back only on a host that only allows secure connections
+      // (HSTS, `canProceed`), with the line saying why. Go back leaves the failed load (`returnsToPage`); on a first load
+      // there's nowhere to go, the error card shows, and it says Cancel.
       let respond = { (proceed: Bool) in
         request.respond(proceed: proceed)
         dismiss()
       }
+      let back = TwinPromptCard.Button(title: request.returnsToPage ? "Go back" : "Cancel", role: .cancelAction) { respond(false) }
+      let buttons = request.canProceed ? [back, TwinPromptCard.Button(title: "Continue anyway", role: .mildDanger) { respond(true) }] : [back]
       return TwinPromptCard(app: app, title: "This connection is not private", icon: "✋",
-                            text: ErrorPageContent.certificateDescription(host: request.url?.host()),
-                            buttons: [TwinPromptCard.Button(title: "Go back", role: .cancelAction) { respond(false) },
-                                      TwinPromptCard.Button(title: "Continue anyway", role: .mildDanger) { respond(true) }],
-                            identifier: "modal.certificate")
+                            text: ErrorPageContent.certificateDescription(host: request.url?.host(), noWayPast: !request.canProceed),
+                            buttons: buttons, identifier: "modal.certificate")
     case .deviceChooser(let request):
       return TwinDeviceChooserModal(app: app, request: request, onDismiss: dismiss)
     case .fileAccess(let question):

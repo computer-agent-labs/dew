@@ -10,6 +10,15 @@ import DewCore
 /// the Raccoon" (`TwinRaccoonPlayButton`), opens the game on its own page in Main. A small card offering it (under 420 pt
 /// high or 360 pt wide) is compact: the emoji 30 pt in 34, 10 pt above the 18 pt title, 4 pt above the callout text (at
 /// most 3 lines), the buttons 10 pt under it and 6 pt apart (10 apart, 10 + 25 pt under the text, otherwise).
+///
+/// A WebKit page that failed to load (`WebKitRouting.offersChromium`, read with the tab's engine first so the card follows
+/// a switch) adds "Open in Chromium" under them (quiet: cancel on the frame's background), and the card's right-click menu
+/// has the same item: the page's own menu can't open over the card. The buttons are one set, every one as wide as the
+/// widest (today's `.fixedSize` stack of buttons that fill it), each title centred in it.
+///
+/// A certificate error's "Continue anyway" lets the host's certificate through on the next load
+/// (`TabRuntime.continuePastCertificate`); on a host that only allows secure connections (HSTS,
+/// `certificateErrorHasNoWayPast`) the card has Go Back (or Edit Link) and the line saying why instead.
 @MainActor
 final class TwinErrorPage: NSView {
   private let app: AppState
@@ -23,6 +32,11 @@ final class TwinErrorPage: NSView {
   private let button: TwinContentNavigationButton
   /// "🦝 Play Find the Raccoon", while the card offers the game (`offersGame`).
   private var play: TwinContentNavigationButton?
+  /// "Open in Chromium", while the card offers it (`offersChromium`).
+  private var chromium: TwinContentNavigationButton?
+  /// Today's `offersChromium`, read in its observation: `layout()` reads only this (port rule 1).
+  private var offersChromium = false
+  private var chromiumObservation: TwinObservation?
   /// The card's area under the band (today's `ErrorPageView` frame, `content.errorPage`), for E2E.
   private let cardArea = TwinErrorPageArea()
   private var content: ErrorPageContent?
@@ -35,7 +49,9 @@ final class TwinErrorPage: NSView {
     self.app = app
     self.tab = tab
     self.error = error
-    content = ErrorPageContent.make(code: error.code, url: error.failedURL ?? tab.url, canGoBack: app.runtime.canGoBack(tab), seed: seed)
+    let url = error.failedURL ?? tab.url
+    content = ErrorPageContent.make(code: error.code, url: url, canGoBack: app.runtime.canGoBack(tab), seed: seed,
+                                    noWayPast: app.runtime.certificateErrorHasNoWayPast(tab, url: url))
     button = TwinContentNavigationButton(app: app, title: content?.action.rawValue ?? "", style: tab.displayInSideView ? .mainAlt : .main)
     background = app.palette.background
     super.init(frame: .zero)
@@ -45,6 +61,16 @@ final class TwinErrorPage: NSView {
       self.background = self.app.palette.background
       // The quiet button is on the frame's background (`.cancelOn(palette.background)`).
       self.play?.style = .cancelOn(self.background)
+      self.chromium?.style = .cancelOn(self.background)
+      self.needsLayout = true
+    })
+    offersChromium = Self.chromiumOffered(app: app, tab: tab)
+    chromiumObservation = TwinObservation(value: { [weak app, weak tab] () -> Bool in
+      guard let app, let tab else { return false }
+      return TwinErrorPage.chromiumOffered(app: app, tab: tab)
+    }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.offersChromium = Self.chromiumOffered(app: self.app, tab: self.tab)
       self.needsLayout = true
     })
     column.wantsLayer = true
@@ -90,10 +116,29 @@ final class TwinErrorPage: NSView {
     TwinLayerMotion.set(layer, "opacity", to: 1, animation: motion)
   }
 
+  static let openInChromium = "Open in Chromium"
+
+  /// A WebKit page's card offers Chromium (`WebKitRouting.offersChromium`). The tab's engine is read first, so the card
+  /// follows a switch.
+  private static func chromiumOffered(app: AppState, tab: BrowserTab) -> Bool {
+    tab.liveState.pageEngine == .webkit && app.runtime.webKitRouting.offersChromium(onErrorOf: tab)
+  }
+
+  /// As the page menu's "Open in Chromium": saved for the site, and the failed address loads in Chromium.
+  private func openInChromium() { app.runtime.webKitRouting.open(tab, in: .chromium) }
+
+  /// Right-click the card (the area under the band, its text and buttons too): Open in Chromium while it's offered.
+  // Pointer action: error-card-right-click
+  override func menu(for event: NSEvent) -> NSMenu? {
+    guard offersChromium, cardArea.frame.contains(convert(event.locationInWindow, from: nil)) else { return nil }
+    return TwinMenus.menu([.button(Self.openInChromium) { [weak self] in self?.openInChromium() }])
+  }
+
   private func perform() {
     guard let action = content?.action else { return }
     switch action {
-    case .reload, .forceReload: app.runtime.reload(tab)
+    case .reload: app.runtime.reload(tab)
+    case .forceReload: app.runtime.continuePastCertificate(tab, url: error.failedURL ?? tab.url)
     case .editURL: app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id)))
     case .goBack: app.runtime.goBack(tab)
     }
@@ -109,6 +154,7 @@ final class TwinErrorPage: NSView {
     let offersGame = RaccoonGame.offered(code: error.code) && RaccoonGame.fits(card.size)
     let compact = offersGame && (card.height < 420 || card.width < 360)
     showPlay(offersGame)
+    showChromium(offersChromium)
     guard let content else { column.isHidden = true; return }
     column.isHidden = false
     emoji.stringValue = content.icon
@@ -136,7 +182,10 @@ final class TwinErrorPage: NSView {
     let xh = ceil(text.sizeThatFits(NSSize(width: textWidth, height: .greatestFiniteMagnitude)).height)
     let bs = button.fittingSize
     let ps = play?.fittingSize ?? .zero
-    let buttons = bs.height + (play != nil ? buttonGap + ps.height : 0)
+    let cs = chromium?.fittingSize ?? .zero
+    // One set: every button as wide as the widest.
+    let buttonWidth = max(bs.width, ps.width, cs.width)
+    let buttons = bs.height + (play != nil ? buttonGap + ps.height : 0) + (chromium != nil ? buttonGap + cs.height : 0)
     let total = iconBox + outer + th + inner + xh + outer + buttonsTop + buttons
     column.frame = CGRect(x: area.minX, y: area.minY + max(0, (area.height - total) / 2), width: area.width, height: total)
     var y: CGFloat = 0
@@ -147,9 +196,14 @@ final class TwinErrorPage: NSView {
     y += th + inner
     text.frame = CGRect(x: (area.width - textWidth) / 2, y: y, width: textWidth, height: xh)
     y += xh + outer + buttonsTop
-    button.frame = CGRect(x: (area.width - bs.width) / 2, y: y, width: bs.width, height: bs.height)
+    let buttonX = (area.width - buttonWidth) / 2
+    button.frame = CGRect(x: buttonX, y: y, width: buttonWidth, height: bs.height)
     y += bs.height + buttonGap
-    play?.frame = CGRect(x: (area.width - ps.width) / 2, y: y, width: ps.width, height: ps.height)
+    if let play {
+      play.frame = CGRect(x: buttonX, y: y, width: buttonWidth, height: ps.height)
+      y += ps.height + buttonGap
+    }
+    chromium?.frame = CGRect(x: buttonX, y: y, width: buttonWidth, height: cs.height)
   }
 
   /// "🦝 Play Find the Raccoon" under the card's button while it offers the game (Chrome has its dinosaur; Dew has
@@ -163,6 +217,21 @@ final class TwinErrorPage: NSView {
     } else if !shown, let view = play {
       view.removeFromSuperview()
       play = nil
+    }
+  }
+
+  /// "Open in Chromium" under the card's buttons while it's offered: made, or taken away, as `offersChromium` says.
+  private func showChromium(_ shown: Bool) {
+    if shown, chromium == nil {
+      let view = TwinContentNavigationButton(app: app, title: Self.openInChromium, style: .cancelOn(background))
+      view.action = { [weak self] in self?.openInChromium() }
+      view.setAccessibilityIdentifier("content.errorPage.openInChromium")
+      E2EViewFramesTwin.tag(view, "content.errorPage.openInChromium")
+      column.addSubview(view)
+      chromium = view
+    } else if !shown, let view = chromium {
+      view.removeFromSuperview()
+      chromium = nil
     }
   }
 }

@@ -4,7 +4,9 @@ import DewCore
 /// A mini-window's content (Window/MiniWindows+SwiftUI.swift's `MiniWindowRootView`, in AppKit): the frame's glass in the
 /// window's corners, the header (`TwinMiniWindowHeader`, 46 pt), and the page card 8 pt in from the window's other
 /// edges, built like the main window's (rounded by the same rule, its page 1 pt inside a faint outline, Apple's small
-/// shadow under it). Its page in HTML fullscreen: the window goes full screen with the page edge to edge on black.
+/// shadow under it). Its page in HTML fullscreen: the window goes full screen with the page edge to edge on black. Not
+/// when the engine shows the fullscreen in its own window (WebKit's): the mini-window stays as it is, with "Playing in
+/// full screen" (`TwinPoppedOutPlaceholder`) over the engine's placeholder in the page's place, clipped to its corners.
 ///
 /// ⌘F's bar slides in over the page's top from under the header; the page's questions (and "Open subpage?") show over a
 /// 10 % scrim on the page, fading over 0.2 s.
@@ -41,6 +43,9 @@ final class TwinMiniWindowRoot: NSView {
   /// over Chromium's error page and its "Your organization doesn't allow…", above "Still waiting…" and under the trouble
   /// card. Other errors keep Chromium's page, which retries by itself. A new card for each error (today's `.id(error)`).
   private var errorPage: (error: LoadError, view: TwinErrorPage)?
+  /// "Playing in full screen" over the engine's placeholder while its own window shows the page (WebKit's,
+  /// `inEngineFullscreenWindow`): in the page's place, right over it (today's `.overlay` on the page), as in a pane.
+  private var engineFullscreenCard: TwinPoppedOutPlaceholder?
   /// The page card's shadow, in a view of its own between the header and the page (`groundView`): a sublayer added to
   /// this view's own layer went UNDER the glass's view (AppKit keeps its subviews' layers in their order, a raw sublayer
   /// below them), where the glass's backdrop sampled the shadow and drew an opaque grey.
@@ -145,6 +150,7 @@ final class TwinMiniWindowRoot: NSView {
   private func readShown() -> TwinReads {
     var r = TwinReads()
     r.add(tab.liveState.isFullscreen)
+    r.add(tab.liveState.inEngineFullscreenWindow)
     r.add(tab.liveState.isFinding)
     r.add(tab.liveState.trouble)
     r.add(shownError)
@@ -198,7 +204,8 @@ final class TwinMiniWindowRoot: NSView {
 
   private func update() {
     applyThemeAppearance()
-    let fullscreen = tab.liveState.isFullscreen
+    // Not when the engine shows the fullscreen in its own window (WebKit's): the mini-window stays as it is.
+    let fullscreen = tab.liveState.isFullscreen && !tab.liveState.inEngineFullscreenWindow
     self.fullscreen = fullscreen
     windowRadius = app.layout.windowCornerRadius
     if case .popup(let handle, let sourceID)? = modals.current { popupFront = (handle, sourceID) } else { popupFront = nil }
@@ -215,6 +222,7 @@ final class TwinMiniWindowRoot: NSView {
     updateQuestion()
     updateSlowPage()
     updateErrorPage()
+    updateEngineFullscreenCard()
     updateTip(question: question)
     needsLayout = true
   }
@@ -268,6 +276,22 @@ final class TwinMiniWindowRoot: NSView {
     if trouble.superview == nil { addSubview(trouble, positioned: .above, relativeTo: host) }
     addSubview(view, positioned: .below, relativeTo: trouble)
     errorPage = (error, view)
+  }
+
+  /// "Playing in full screen" while the engine's own window shows the page (made here, never in a layout pass): right over
+  /// the page, under everything drawn over it. Its click ends the fullscreen.
+  private func updateEngineFullscreenCard() {
+    if tab.liveState.inEngineFullscreenWindow {
+      guard engineFullscreenCard == nil else { return }
+      let view = TwinPoppedOutPlaceholder(app: app, tab: tab)
+      view.layer?.cornerCurve = .continuous
+      view.layer?.masksToBounds = true
+      addSubview(view, positioned: .above, relativeTo: host)
+      engineFullscreenCard = view
+    } else if let view = engineFullscreenCard {
+      view.removeFromSuperview()
+      engineFullscreenCard = nil
+    }
   }
 
   /// The first link from another app: under the header's right end, pointing at its ways out. Else, on a later one, the
@@ -400,7 +424,7 @@ final class TwinMiniWindowRoot: NSView {
 
   /// The Peek showing over this page, unless a prompt is up or the page is full screen.
   private var peekHandle: (handle: any BrowserHandle, sourceID: UUID)? {
-    guard !tab.liveState.isFullscreen, prompt.request == nil,
+    guard !tab.liveState.isFullscreen || tab.liveState.inEngineFullscreenWindow, prompt.request == nil,
           case .popup(let handle, let sourceID)? = modals.current, app.runtime.isPeek(handle) else { return nil }
     return (handle, sourceID)
   }
@@ -496,11 +520,14 @@ final class TwinMiniWindowRoot: NSView {
     slowPage?.layer?.cornerRadius = max(0, radius - inset)
     errorPage?.view.frame = page
     errorPage?.view.layer?.cornerRadius = max(0, radius - inset)
+    engineFullscreenCard?.frame = page
+    engineFullscreenCard?.layer?.cornerRadius = max(0, radius - inset)
     groundView.frame = bounds
     ground.isHidden = fullscreen
     ground.frame = page
     ground.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: page.size), radius: max(0, radius - inset))
-    outline.isHidden = fullscreen
+    // Under the card while the engine's window shows the page (today's outline is under it, in the page's overlay).
+    outline.isHidden = fullscreen || engineFullscreenCard != nil
     outline.frame = page
     outline.cornerRadius = radius
     outline.borderColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)

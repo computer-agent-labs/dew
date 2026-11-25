@@ -475,7 +475,8 @@ final class TwinRaccoonOffer: NSView {
 /// "🦝 Play Find the Raccoon" (RaccoonGameView.swift's `RaccoonPlayButton`): on the "No internet!" card (quiet: cancel on
 /// the frame's background) and on the game page's offer in the side pane (filled, the side's accent). Either way the game
 /// opens in Main (`AppState.playFindTheRaccoon`). `offeredBy`: the page whose "No internet!" card the button is on (the
-/// game closes when it loads again).
+/// game closes when it loads again). On the card it's as wide as the buttons it's stacked with (today's `fillSpace`): the
+/// card's layout sets its width (`TwinErrorPage`), and its title stays centred in it.
 @MainActor
 enum TwinRaccoonPlayButton {
   static func make(app: AppState, prominent: Bool = false, title: String = "🦝 Play Find the Raccoon",

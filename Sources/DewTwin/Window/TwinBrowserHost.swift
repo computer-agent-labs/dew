@@ -25,8 +25,10 @@ final class TwinPageAttach {
 
   /// `BrowserHostView.owns`: a page in its fullscreen window belongs to that window's host, a popped-out page to its
   /// mini-window's host, otherwise to its pane. The other hosts release it (never re-claim), whichever updates first.
+  /// In the engine's own fullscreen window (WebKit's), the page's view stays where it was: the engine put its placeholder
+  /// there and gives the page back to it.
   static func owns(_ tab: BrowserTab, role: Role) -> Bool {
-    if tab.liveState.inFullscreenWindow { return role == .fullscreenWindow }
+    if tab.liveState.inFullscreenWindow, !tab.liveState.inEngineFullscreenWindow { return role == .fullscreenWindow }
     return role != .fullscreenWindow && (tab.liveState.miniWindowID != nil) == (role == .miniWindow)
   }
 
