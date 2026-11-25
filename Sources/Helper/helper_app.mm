@@ -1951,49 +1951,24 @@ const char kColorObserver[] = R"JS((function (report) {
   // page (as pages do all the time while loading) are not.
   const sheet = n => n.nodeName === 'STYLE' || (n.nodeName === 'LINK' && /stylesheet/i.test(n.rel || ''));
   const isProbe = n => n.localName === 'dew-probe';
-  const onlyProbes = list => {
-    for (let i = 0; i < list.length; i++) if (!isProbe(list[i])) return false;
-    return true;
-  };
-  // One batch of records (one observer callback) is read while nothing in the page can change: what's asked of the
-  // top's elements about a target is asked once per batch (a page restyling a list item by item names the same few
-  // targets again and again), and nothing is copied per record. Cleared at each callback (`readBatch`).
-  let holdsTopAsked = null, inTopAsked = null, topGoneAsked = null;
-  const readBatch = () => { holdsTopAsked = inTopAsked = null; topGoneAsked = null; };
-  const holdsTop = t => {
-    holdsTopAsked = holdsTopAsked || new Map();
-    let v = holdsTopAsked.get(t);
-    if (v === undefined) holdsTopAsked.set(t, v = contributors.some(c => t.contains(c)));
-    return v;
-  };
-  // `inTop`: some element of the top is `t` or holds it.
-  const inTopOnce = t => {
-    inTopAsked = inTopAsked || new Map();
-    let v = inTopAsked.get(t);
-    if (v === undefined) inTopAsked.set(t, v = contributors.some(el => el === t || el.contains(t)));
-    return v;
-  };
-  const topGone = () => {
-    if (topGoneAsked === null) topGoneAsked = contributors.some(c => !c.isConnected);
-    return topGoneAsked;
-  };
   const relevantMutation = r => {
     const t = r.target;
     // The canvas probe (`canvasBase`), added and removed in one go.
-    if (r.type === 'childList' && onlyProbes(r.addedNodes) && onlyProbes(r.removedNodes)) return false;
+    if (r.type === 'childList' && [...r.addedNodes, ...r.removedNodes].every(isProbe)) return false;
     if (sheet(t) || (t.parentNode && sheet(t.parentNode))) return true;
     if (r.type === 'childList') {
       for (const n of r.addedNodes) {
         if (sheet(n)) return true;
         // A new first element of body or of an element holding the top (a header put in place).
-        if (n.nodeType === 1 && !n.previousElementSibling && (t === document.body || holdsTop(t))) return true;
+        if (n.nodeType === 1 && !n.previousElementSibling &&
+            (t === document.body || contributors.some(c => t.contains(c)))) return true;
       }
       for (const n of r.removedNodes) if (sheet(n)) return true;
       // An element of the top taken out (replaced).
-      if (r.removedNodes.length && topGone()) return true;
+      if (r.removedNodes.length && contributors.some(c => !c.isConnected)) return true;
     }
     if (t === document.documentElement || t === document.body) return r.type === 'attributes';
-    return inTopOnce(t);
+    return inTop(t);
   };
   // Settled: no scroll of a top-moving scroller for 200 ms (or a scrollend), then two frames with the same offsets.
   const settle = () => {
@@ -2036,11 +2011,7 @@ const char kColorObserver[] = R"JS((function (report) {
     try {
       const mo = new MutationObserver(records => {
         later();
-        if (dirtySent || !atTop || scrolling) return;
-        readBatch();
-        const relevant = records.some(relevantMutation);
-        readBatch();  // keeps no node the page took out
-        if (relevant) dirty();
+        if (!dirtySent && atTop && !scrolling && records.some(relevantMutation)) dirty();
       });
       // Sites also switch themes through custom attributes, e.g. data-theme / data-color-mode.
       const options = { subtree: true, childList: true, characterData: true, attributes: true };
