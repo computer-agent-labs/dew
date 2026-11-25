@@ -425,6 +425,8 @@ enum SetupSnapshots {
     if let flow = importer.currentFlow {
       flow.browsers = installedBrowsers
       flow.browser = .chrome
+      flow.profiles = profiles4
+      flow.profile = profiles4.first
       flow.stage = .chooseBrowser
       flow.scanning = false
     }

@@ -36,7 +36,9 @@ enum SetupImport {
 
   /// A browser's line under its name: what was counted, else what it can bring.
   static func detail(_ option: ImportBrowserOption) -> String {
-    if let summary = option.summary, !summary.isEmpty { return summary }
+    if let summary = option.summary, !summary.isEmpty {
+      return summary.prefix(1).uppercased() + summary.dropFirst()
+    }
     guard option.hasData else { return "Nothing to bring yet" }
     return option.browser.broughtLine
   }

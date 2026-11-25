@@ -261,9 +261,9 @@ struct SetupChoiceRow<Leading: View, Trailing: View>: View {
 private struct SetupCheckmark: Shape {
   func path(in rect: CGRect) -> Path {
     var path = Path()
-    path.move(to: CGPoint(x: rect.minX + rect.width * 0.24, y: rect.minY + rect.height * 0.515))
-    path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.425, y: rect.minY + rect.height * 0.70))
-    path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.76, y: rect.minY + rect.height * 0.30))
+    path.move(to: CGPoint(x: rect.minX + rect.width * 0.24, y: rect.minY + rect.height * 0.50))
+    path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.425, y: rect.minY + rect.height * 0.685))
+    path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.76, y: rect.minY + rect.height * 0.285))
     return path
   }
 }
@@ -415,15 +415,16 @@ struct SetupPromptCallout: View {
         .e2eFrame("setup.callout.\(action.id)")
     case .filled, .tinted:
       let filled = action.kind == .filled
+      let dark = colorScheme == .dark
       Button { if !SetupPress.isRepeatClick { action.run() } } label: {
         Text(action.title)
           .font(.system(size: 12, weight: .semibold))
-          .foregroundStyle(filled ? SetupColors.onAccent : SetupColors.accent)
+          .foregroundStyle(filled ? SetupColors.onAccent : Color.primary)
           .lineLimit(1)
           .fixedSize()
           .padding(.horizontal, 10)
           .frame(height: 24)
-          .background(shape.fill(filled ? SetupColors.accent : SetupColors.accent.opacity(0.16)))
+          .background(shape.fill(filled ? SetupColors.accent : Color.primary.opacity(dark ? 0.12 : 0.08)))
           .contentShape(shape)
       }
       .buttonStyle(SignInPressStyle())

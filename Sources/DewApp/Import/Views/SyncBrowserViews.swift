@@ -87,6 +87,9 @@ struct MigrateBrowserView: View {
     case .profiles:
       return "Pick your profiles"
     case .confirm, .importing:
+      if flow.access == .waitingForBrowserData || flow.access == .waitingForFullDiskAccess {
+        return "Allow access"
+      }
       return "What comes over"
     case .finished:
       return "All moved in"
@@ -156,10 +159,11 @@ struct MigrateBrowserView: View {
 
   /// Subtle right-aligned browser context badge on steps 2–4 (no preview pane in the modal).
   private func browserPill(_ browser: ImportBrowser) -> some View {
-    let profileNote: String? = if flow.stage != .profiles, flow.showsProfiles {
-      "\(flow.includedProfiles.count) of \(flow.profiles.count)"
-    } else {
-      nil
+    var profileNote: String? = nil
+    if flow.stage != .profiles, flow.showsProfiles {
+      let included = flow.includedProfiles.count
+      let total = flow.profiles.count
+      profileNote = included == total ? "\(total) profiles" : "\(included) of \(total) profiles"
     }
     return HStack(spacing: 6) {
       SetupAppIcon(image: importer.iconImage(for: browser), size: 18, fallback: browser.iconFallback)
@@ -326,7 +330,7 @@ struct MigrateBrowserView: View {
     let listHeight = CGFloat(visibleCount) * Self.profileRowHeight
     let rows = LazyVStack(spacing: 0) {
       ForEach(Array(profiles.enumerated()), id: \.element.id) { index, profile in
-        profileRow(profile, scrollable: scrollable, last: index == profiles.count - 1)
+        profileRow(profile, last: index == profiles.count - 1)
       }
     }
     return Group {
@@ -386,7 +390,7 @@ struct MigrateBrowserView: View {
     .allowsHitTesting(false)
   }
 
-  private func profileRow(_ profile: ImportProfile, scrollable: Bool, last: Bool) -> some View {
+  private func profileRow(_ profile: ImportProfile, last: Bool) -> some View {
     let on = flow.isIncluded(profile)
     return Button {
       importer.toggleProfile(profile, in: flow)
@@ -397,7 +401,7 @@ struct MigrateBrowserView: View {
           .foregroundStyle(.secondary)
           .frame(width: 20)
         Text(verbatim: profile.name)
-          .font(.system(size: 13.5, weight: .semibold))
+          .font(.system(size: 13.5, weight: .medium))
           .foregroundStyle(.primary)
           .lineLimit(1)
           .truncationMode(.middle)
@@ -406,7 +410,7 @@ struct MigrateBrowserView: View {
       }
       .opacity(on ? 1 : 0.55)
       .padding(.leading, 12)
-      .padding(.trailing, scrollable ? 16 : 12)
+      .padding(.trailing, 16)
       .frame(height: Self.profileRowHeight)
       .contentShape(Rectangle())
       .overlay(alignment: .bottom) {
@@ -443,13 +447,12 @@ struct MigrateBrowserView: View {
     let browser = flow.browser ?? .chrome
     let rows = SetupImport.rows(flow)
     return VStack(alignment: .leading, spacing: 12) {
-      itemsWell(rows, done: true)
-      if flow.folderCount > 0 { foldersRow }
+      itemsWell(rows, done: true, includeFoldersRow: flow.folderCount > 0)
       callout(browser: browser, done: true)
     }
   }
 
-  private func itemsWell(_ rows: [SetupImportRow], done: Bool) -> some View {
+  private func itemsWell(_ rows: [SetupImportRow], done: Bool, includeFoldersRow: Bool = false) -> some View {
     VStack(spacing: 0) {
       if !done, flow.scanning, rows.allSatisfy({ $0.count == nil }) {
         ProgressView()
@@ -457,7 +460,10 @@ struct MigrateBrowserView: View {
           .frame(maxWidth: .infinity, minHeight: 112)
       } else {
         ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-          itemRow(row, done: done, last: index == rows.count - 1)
+          itemRow(row, done: done, last: !includeFoldersRow && index == rows.count - 1)
+        }
+        if includeFoldersRow {
+          foldersRow
         }
       }
     }
@@ -584,7 +590,8 @@ struct MigrateBrowserView: View {
     }
   }
 
-  /// "2 extensions from folders · Review ›": opens `dew://unpacked-extensions` and closes the summary.
+  /// "2 extensions from folders · Review ›": sits cleanly at the bottom of the "All moved in" well and opens
+  /// `dew://unpacked-extensions`.
   private var foldersRow: some View {
     let n = flow.folderCount
     return Button {
@@ -607,14 +614,13 @@ struct MigrateBrowserView: View {
           Image(systemName: "chevron.right")
             .font(.system(size: 10, weight: .bold))
         }
-        .foregroundStyle(SetupColors.accent)
+        .foregroundStyle(.secondary)
       }
       .padding(.horizontal, 12)
-      .frame(height: 38)
-      .background { SetupListWell() }
+      .frame(height: 36)
       .contentShape(Rectangle())
     }
-    .buttonStyle(SignInPressStyle())
+    .buttonStyle(.dewPlain)
     .e2eFrame("import.extensions.folders")
   }
 
@@ -633,7 +639,7 @@ struct MigrateBrowserView: View {
     } else if flow.access == .waitingForBrowserData {
       SetupPromptCallout(icon: "lock.fill",
                          title: "Dew needs access to \(browser.displayName)’s data",
-                         detail: "Turn it on in System Settings › Privacy & Security › Files & Folders.",
+                         detail: "Turn it on in System Settings › Files & Folders.",
                          actions: waitActions(settings: .browserData))
         .e2eFrame("import.waiting")
     } else if flow.access == .waitingForFullDiskAccess {
@@ -752,9 +758,8 @@ struct MigrateBrowserView: View {
           isBack = false
           importer.continueFromProfiles(flow)
         }
-        SetupSecondaryButton(title: "Choose another browser", id: "import.secondary") {
-          isBack = true
-          importer.chooseOtherBrowser(flow)
+        SetupSecondaryButton(title: onSkip != nil ? "Maybe later" : "Cancel", id: "import.secondary") {
+          if let onSkip { onSkip() } else { importer.dismiss() }
         }
 
       case .confirm:
