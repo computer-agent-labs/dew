@@ -83,6 +83,20 @@ extension UISuites {
       app.colorScheme = previousScheme
     }
 
+    // In front: the credit's link takes a click only in the key window, and a background run's Dew never has one (its
+    // clicks reach the credit, the link never opens).
+    s.test("lazy search: the credit's licence link opens as a Dew page; the bar closes and the row isn't chosen",
+           timeout: 60, requires: [.shellDriver, .commandDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let backend = try E2EDew.backend(ctx)
+      ctx.onCleanup { system.env.modals.dismiss() }
+      _ = await backend.currencyRates.refreshIfDue(force: true)
+      try await E2EAnswerCredit.checkLink(ctx, w, app: app, system: system, text: "1000 twd in usd",
+                                          link: "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/")
+    }
+
     // In front, with real keys only: after the ⓘ's click the field still has them.
     s.test("lazy search: after the ⓘ's click the field keeps the keys: typing closes the credit, Return copies the answer",
            timeout: 60, requires: [.shellDriver, .commandDriver, .foreground]) { ctx in
@@ -232,7 +246,7 @@ extension UISuites {
 
 /// The ⓘ on a conversion's row: pressed, its credit opens under the row, the bar stays open and nothing is chosen;
 /// pressed again, it closes. Captured closed and open, in light and dark. `link`: the licence link the credit must
-/// carry (OGL's for HMRC), nil for none.
+/// carry (OGL's for HMRC), nil for none; its click is `checkLink`'s, with Dew in front.
 @MainActor
 enum E2EAnswerCredit {
   static func check(_ ctx: E2EContext, _ w: NSWindow, app: AppState, system: CommandSystem, text: String, name: String,
@@ -280,8 +294,24 @@ enum E2EAnswerCredit {
       ctx.capture(w, "lazy-search-answer-currency-\(name)-credit-\(scheme.rawValue)")
       await E2EInput.click(at: NSPoint(x: info.midX, y: info.midY), in: w)
       try await ctx.waitUntil("\(text): closed again", timeout: 3) { E2EViewFrames.frame("lazySearch.answer.credit", in: w) == nil }
-      if let link { try await clickLink(ctx, w, app: app, system: system, text: text, link: link) }
     }
+  }
+
+  /// The credit's licence link, with Dew in front (`clickLink`): the bar opened on `text`, its answer's ⓘ on screen.
+  static func checkLink(_ ctx: E2EContext, _ w: NSWindow, app: AppState, system: CommandSystem, text: String,
+                        link: String) async throws {
+    system.env.modals.dismiss()
+    try await ctx.waitUntil("closed", timeout: 3) { system.currentLazySearchModel == nil }
+    system.env.presentLazySearch()
+    try await ctx.waitUntil("command bar open", timeout: 3) { system.currentLazySearchModel != nil }
+    let model = try ctx.unwrap(system.currentLazySearchModel, "the bar's model")
+    model.searchText = text
+    try await ctx.waitUntil("\(text): the conversion first", timeout: 3) {
+      if case .copyAnswer = model.flatOptions.first?.action { return true }
+      return false
+    }
+    try await ctx.waitUntil("\(text): the ⓘ on screen", timeout: 3) { E2EViewFrames.frame("lazySearch.answer.creditButton", in: w) != nil }
+    try await clickLink(ctx, w, app: app, system: system, text: text, link: link)
   }
 
   /// With real keys (fails without them): after the ⓘ's click the field still has the keys, so typing closes the credit
