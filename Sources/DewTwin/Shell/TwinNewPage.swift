@@ -34,7 +34,7 @@ final class TwinNewPage: NSView {
   /// Today's Canvas bytes: through RenderBox, or the public route's own shader.
   private var drawsTodaysBytes: Bool { drawsWithRenderBox || TwinGradientPath.chosen == .public }
   /// The dithered picture (`look.picture`), over the gradient's layer while the look has one: nearest-neighbour both ways
-  /// (`.interpolation(.none)`), aspect fill in the box the backdrop reaches.
+  /// (`.interpolation(.none)`), aspect fill in the box the backdrop reaches, its edges on device pixels (`filledFrame`).
   private let picture = TwinStillLayer()
   /// The frost's veil (`NewPageFrost`), over the picture or gradient while `frosted`.
   private let veil = TwinStillLayer()
@@ -92,7 +92,7 @@ final class TwinNewPage: NSView {
     }
     layer?.addSublayer(gradient)
     picture.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
-    picture.contentsGravity = .resizeAspectFill
+    picture.contentsGravity = .resize
     picture.magnificationFilter = .nearest
     picture.minificationFilter = .nearest
     picture.masksToBounds = true
@@ -202,12 +202,20 @@ final class TwinNewPage: NSView {
     CGRect(x: 0, y: -reachUp, width: size.width, height: size.height + reachUp)
   }
 
+  /// The picture layer's frame: the frost's blurred picture fills the box; the dithered one lands where today's image
+  /// does (`filledFrame`).
+  private func pictureFrame(_ size: CGSize) -> CGRect {
+    let box = pictureBox(size)
+    guard !frosted, let art = look.picture?.image else { return box }
+    return Self.filledFrame(width: art.width, height: art.height, in: box, scale: window?.backingScaleFactor ?? 2)
+  }
+
   /// The corner the card's clip has, and the frame, moved with the card (`TwinLayerMotion`).
   func place(_ frame: CGRect, cornerRadius: CGFloat, animation: Animation?) {
     layer?.cornerRadius = cornerRadius
     TwinLayerMotion.set(self, frame: frame, animation: animation)
     TwinLayerMotion.set(gradient, frame: CGRect(origin: .zero, size: frame.size), animation: animation)
-    if !picture.isHidden { TwinLayerMotion.set(picture, frame: pictureBox(frame.size), animation: animation) }
+    if !picture.isHidden { TwinLayerMotion.set(picture, frame: pictureFrame(frame.size), animation: animation) }
     TwinLayerMotion.set(veil, frame: CGRect(origin: .zero, size: frame.size), animation: animation)
     draw(in: frame.size)
   }
@@ -268,6 +276,22 @@ final class TwinNewPage: NSView {
     return frostContext(window).createCGImage(blurred, from: extent, format: .RGBA8, colorSpace: window)
   }
 
+  /// Where today's `.resizable().aspectRatio(contentMode: .fill)` image lands in `box`: the picture scaled to cover it
+  /// (the larger of the two ratios), centred, then each edge put on the nearest device pixel, as SwiftUI places every
+  /// frame, and the picture stretched to that rounded frame. So the axis that overflows by under a pixel is squashed a
+  /// hair (a 1016 × 671 pt card: 3.6286 px a dot across, 3.6270 down). Core Animation's aspect fill kept both ratios
+  /// equal, its picture 0.9 px narrower, and its dots' columns fell on other pixels than today's every 10-30 px (
+  /// ~100k px a light capture of the update-ready card).
+  static func filledFrame(width: Int, height: Int, in box: CGRect, scale: CGFloat) -> CGRect {
+    guard width > 0, height > 0, box.width > 0, box.height > 0, scale > 0 else { return box }
+    let fill = max(box.width / CGFloat(width), box.height / CGFloat(height))
+    let size = CGSize(width: CGFloat(width) * fill, height: CGFloat(height) * fill)
+    let pixel = { (v: CGFloat) in (v * scale).rounded() / scale }
+    let minX = pixel(box.midX - size.width / 2), maxX = pixel(box.midX + size.width / 2)
+    let minY = pixel(box.midY - size.height / 2), maxY = pixel(box.midY + size.height / 2)
+    return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+  }
+
   private func draw(in size: CGSize) {
     guard size.width > 0, size.height > 0 else { return }
     let look = self.look
@@ -284,14 +308,15 @@ final class TwinNewPage: NSView {
         picture.contentsGravity = .resize
         picture.magnificationFilter = .linear
         picture.minificationFilter = .linear
+        picture.frame = box
       } else {
         picture.contents = art.image
-        picture.contentsGravity = .resizeAspectFill
+        picture.contentsGravity = .resize
         picture.magnificationFilter = .nearest
         picture.minificationFilter = .nearest
+        picture.frame = Self.filledFrame(width: art.image.width, height: art.image.height, in: box, scale: scale)
       }
       picture.contentsScale = scale
-      picture.frame = box
       picture.isHidden = false
       drawn = (look, size, scale, reach)
       return
