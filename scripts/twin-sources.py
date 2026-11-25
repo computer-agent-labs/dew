@@ -438,21 +438,22 @@ class Ledger:
 
     def _required_twin(self, revs: list[str]) -> None:
         # The reverse direction: every commit since the twin landed that changes the AppKit app's own files.
-        log = git("log", "--no-merges", "--reverse", "--format=%x00%H%x01%s", "--name-only", *revs, "--",
+        log = git("log", "--no-merges", "--reverse", "--format=%x00%H%x01%B%x02", "--name-only", *revs, "--",
                   *(d.rstrip("/") for d in TWIN_DIRS))
+        self.twin_refs: dict[str, set[str]] = {}
         for chunk in log.split("\0")[1:]:
-            head, _, names = chunk.partition("\n")
-            sha, _, subject = head.partition("\x01")
+            head, _, names = chunk.partition("\x02")
+            sha, _, message = head.partition("\x01")
             files = [f for f in names.splitlines() if f.startswith(TWIN_DIRS)]
             if files:
-                self.required_twin[sha] = (subject, files)
+                self.required_twin[sha] = (message.strip().split("\n", 1)[0], files)
+                self.twin_refs[sha] = set(re.findall(r"\b[0-9a-f]{7,40}\b", message))
 
     def _compare_twin(self) -> None:
         # A twin change is a port of a main change (a "ported in" line names it), or says what it is. A commit that
         # changes both apps carries its own "<sha> ported in <sha>" line (the forward rule asks for it).
-        ports = {detail for status, detail in self.lines.values() if status == "ported"}
         for sha, (subject, files) in self.required_twin.items():
-            if sha not in ports and sha not in self.twin_side:
+            if not self._is_port(sha) and sha not in self.twin_side:
                 self.problems.append(f"ledger has no line for the AppKit app's change {sha[:9]} ({subject[:70]}): "
                                      f"'twin-only {sha[:9]}: <why>' or 'today-pending {sha[:9]}: <why>'")
         for sha, (kind, detail) in self.twin_side.items():
@@ -461,6 +462,15 @@ class Ledger:
                                      f"{' or '.join(d.rstrip('/') for d in TWIN_DIRS)}")
             if kind == "today-ported" and not is_ancestor(detail, "HEAD"):
                 self.problems.append(f"ledger: 'today-ported {sha[:9]} in {detail[:9]}': {detail[:9]} is not in this tree")
+
+    def _is_port(self, sha: str) -> bool:
+        # Named by a "ported in" line, or one commit of a port in several: its message names the main commit a
+        # "ported in" line has ("... (main f3264594a)").
+        if not hasattr(self, "_ports"):
+            self._ports = {detail for status, detail in self.lines.values() if status == "ported"}
+            self._ported_main = [m for m, (status, _) in self.lines.items() if status == "ported"]
+        return sha in self._ports or any(m.startswith(ref) for ref in self.twin_refs.get(sha, ())
+                                         for m in self._ported_main)
 
     @property
     def today_pending(self) -> list[str]:
@@ -894,10 +904,10 @@ class Ledger:
     def todo(self) -> list[str]:
         out = [f"{sha[:9]} pending  # {subject[:80]} ({', '.join(Path(f).name for f in files)[:120]})"
                for sha, (subject, files) in self.required.items() if sha not in self.lines]
-        ports = {detail for status, detail in self.lines.values() if status == "ported"}
         out += [f"twin-only {sha[:9]}: <why, or today-pending {sha[:9]}: <why>>  # {subject[:80]} "
                 f"({', '.join(Path(f).name for f in files)[:120]})"
-                for sha, (subject, files) in self.required_twin.items() if sha not in ports and sha not in self.twin_side]
+                for sha, (subject, files) in self.required_twin.items()
+                if not self._is_port(sha) and sha not in self.twin_side]
         main = self.header.get("main", "HEAD")
         for path in self.required_ahead:
             if path not in self.ahead:
