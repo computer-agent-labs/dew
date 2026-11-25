@@ -285,9 +285,13 @@ extension UISuites {
       let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: ids["t"]), "tab id")), "tab")
       try await ctx.loadFixture(browser, "/theme/blue.html")   // a real navigation: back's own click goes back
       try await ctx.waitUntil("back shows", timeout: 5) { tab.liveState.canGoBack && E2EViewFrames.frame("topbar.back", in: w) != nil }
-      let start = w.frame, sidebar = app.layout.showLeftPanel
+      // Inset from the screen's edges: a screen-sized window at the bottom of a test Mac's second display stopped 30 pt
+      // into every 40 pt drag down.
+      let original = w.frame, sidebar = app.layout.showLeftPanel
+      let start = original.insetBy(dx: original.width / 10, dy: original.height / 10).integral   // whole points: AppKit rounds
+      w.setFrame(start, display: true)
       ctx.onCleanup {
-        w.setFrame(start, display: true)
+        w.setFrame(original, display: true)
         if app.layout.showLeftPanel != sidebar { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
       }
       try await ctx.env.ensureForeground(w)
@@ -382,10 +386,11 @@ extension UISuites {
     }
 
     // The same for a mini-window's header: its title-bar strip was the window server's to drag (`MiniWindowHostingView`).
-    s.test("title bar drag: a click with a small wobble on a mini-window header button (⌄, back) runs it and leaves the window where it is; the header's empty strip still drags and zooms it",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+    s.test("title bar drag: a click with a small wobble on a mini-window header button (⌄, back) or the title runs it and leaves the window where it is; the header's empty strip and the title still drag it (the title an inactive one's too), the strip zooms it",
+           requires: [.shellDriver, .commandDriver, .foreground, .fixtures, .realEngine]) { ctx in
       guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: real clicks needed") }
-      let (d, _) = try await ctx.shell()
+      let (d, main) = try await ctx.shell()
+      let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
       let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/popup/links.html")
       let id = tab.id.uuidString
       let controller = try ctx.unwrap(mini.windowController as? MiniWindowController, "mini-window controller")
@@ -425,6 +430,13 @@ extension UISuites {
       mini.makeKeyAndOrderFront(nil)
       await ctx.sleep(0.4)
       try await press("miniWindow.back", "back") { tab.liveState.canGoForward }
+      // The title, with the same wobble: it edits the address (a mini-window's title drags from 6 pt).
+      mini.makeKeyAndOrderFront(nil)
+      try await press("miniWindow.titleArea", "the title") { commands.e2eIsCommandBarOpen }
+      await E2EInput.press(.escape, in: mini)
+      try await ctx.waitUntil("the address editing closed", timeout: 3) { !commands.e2eIsCommandBarOpen }
+      mini.makeKeyAndOrderFront(nil)
+      await ctx.sleep(0.4)
 
       /// The window moved as the pointer did: 40 pt right and 40 pt down, within 2 pt (no second drag on top of the first).
       @MainActor func followed() -> Bool { abs(mini.frame.minX - start.minX - 40) <= 2 && abs(mini.frame.minY - start.minY + 40) <= 2 }
@@ -447,6 +459,30 @@ extension UISuites {
       // Just below the title pill: the header's band under it (the pill sits 5 pt above the header's bottom).
       let pill = try ctx.unwrap(E2EViewFrames.frame("miniWindow.titleBar.\(id)", in: mini), "the title pill")
       await drag("the header below the title-bar strip", from: try emptyHeader(y: pill.minY - 2))
+      // The title (`PageAddressHandleNSView`, carrying no page in a mini-window): it moves the window and edits nothing.
+      let title = try ctx.unwrap(E2EViewFrames.frame("miniWindow.titleArea", in: mini), "the title")
+      let titleAt = NSPoint(x: title.minX + title.width * 0.3, y: title.midY)
+      await drag("the title", from: titleAt)
+      ctx.expect(!commands.e2eIsCommandBarOpen, "a drag on the title doesn't edit the address")
+
+      // Another window key (as for a link's mini-window opened behind): the title drags it all the same; a plain first
+      // click makes it key and edits its address, as ⌄ acts on its first click.
+      @MainActor func inactive() async throws {
+        mini.setFrame(start, display: true)
+        main.makeKey()   // Key: a browser window, not a keyboard-taking panel
+        try await ctx.waitUntil("the mini-window isn't key", timeout: 3) { !mini.isKeyWindow }
+        await ctx.sleep(0.3)
+      }
+      try await inactive()
+      await drag("an inactive mini-window's title", from: titleAt)
+      try await inactive()
+      await RealPointer.press(at: titleAt, in: mini, wobble: 0)
+      try await ctx.waitUntil("a first click makes the mini-window key", timeout: 3) { mini.isKeyWindow }
+      ctx.expect(await ctx.poll(timeout: 3) { commands.e2eIsCommandBarOpen }, "a first click on an inactive mini-window's title edits its address")
+      ctx.log("first click on an inactive mini-window's title: key \(mini.isKeyWindow), address editing \(commands.e2eIsCommandBarOpen), \(moved())")
+      ctx.expect(mini.frame == start, "a first click on an inactive mini-window's title leaves it where it is", moved())
+      await E2EInput.press(.escape, in: mini)
+      try await ctx.waitUntil("the address editing closed", timeout: 3) { !commands.e2eIsCommandBarOpen }
 
       // A double-click on the header's empty strip zooms it (from a frame smaller than the screen's).
       mini.setFrame(start, display: true)
