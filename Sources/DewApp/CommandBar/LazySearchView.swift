@@ -110,10 +110,17 @@ struct LazySearchView: View {
     .e2eFrame("lazySearch.card")
     // An answer worked out on the Mac, over the bar (not in its layout: the bar stays where it is), 8 pt above it, as
     // tall as it is (its credit can open). Not while the tour's line has that place.
+    // (Hung from a line of no height on the card's top edge: an alignment guide on the answer left it on the field,
+    // measured, as it did the tour's line.)
     .overlay(alignment: .top) {
       if isShown, !aboveBarTaken, let answer = model.answerAboveBar {
-        LazySearchAnswerAboveBar(model: model, option: answer, wantsAccent: theme.isMagic)
-          .alignmentGuide(.top) { $0[.bottom] + 8 }
+        Color.clear
+          .frame(height: 0)
+          .overlay(alignment: .bottom) {
+            LazySearchAnswerAboveBar(model: model, option: answer, wantsAccent: theme.isMagic)
+              .fixedSize(horizontal: false, vertical: true)
+              .padding(.bottom, 8)
+          }
           .id(sessionID)
       }
     }
