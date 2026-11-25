@@ -69,13 +69,17 @@ final class CommandHoldMonitor {
     appletBadges = []
   }
 
-  /// The single modifier (⌘ in Modern, ⌃ in Classic) that jumps to workspaces by number; nil if remapped elsewhere.
+  /// The single modifier (⌘ in Modern, ⌃ in Classic) that jumps to workspaces by number; nil if none use ⌘/⌃ + digit.
   var workspaceHoldModifier: NSEvent.ModifierFlags? {
-    guard let mapping = app.commandSystem?.env.shortcuts.appMapping else { return .command }
-    let mods = (0..<9).compactMap { mapping[.goToWorkspace($0)]?.first?.modifiers }
-    guard let first = mods.first, mods.allSatisfy({ $0 == first }) else { return nil }
-    if first == .command { return .command }
-    if first == .control { return .control }
+    guard let shortcuts = app.commandSystem?.env.shortcuts else { return .command }
+    let mapping = shortcuts.appMapping
+    let candidates: [ShortcutModifiers] = shortcuts.mappingMode == .traditional ? [.control, .command] : [.command, .control]
+    for mod in candidates {
+      let hasAny = (0..<9).contains { index in
+        (mapping[.goToWorkspace(index)] ?? []).contains { $0.modifiers == mod && $0.key.character == Character("\(index + 1)") }
+      }
+      if hasAny { return mod == .command ? .command : .control }
+    }
     return nil
   }
 
