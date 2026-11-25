@@ -432,7 +432,15 @@ public enum TabDropResolver {
   @discardableResult
   public static func dropOnSplitScreen(session: TabDragSession, actions: BrowserActions) -> Outcome {
     undoableDrop(session, actions) {
-      actions.toggleTabInSideView(session.draggingTab)
+      let tab = session.draggingTab, toMain = tab.displayInSideView
+      actions.toggleTabInSideView(tab)
+      // The side page let go on the main card: with nothing left in Side the split screen closes, so the next main page
+      // dragged finds the side's drop area (it opens only over a closed split screen). In the drop, so
+      // ⌘Z opens it again with the page.
+      if toMain, let workspace = tab.workspace, workspace.secondaryTab == nil, actions.library.currentWorkspace === workspace,
+         let shown = actions.fx.rightPanelShown, shown.showing, shown.view == .sideWebView || shown.view == .home {
+        actions.fx.setSplitScreen(open: false)
+      }
       return .splitScreenToggled
     }
   }

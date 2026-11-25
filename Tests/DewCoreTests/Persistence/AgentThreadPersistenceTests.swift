@@ -81,11 +81,21 @@ final class AgentThreadPersistenceTests: XCTestCase {
     XCTAssertEqual(back.transcript, transcript)
     XCTAssertEqual(back.lastActivityAt, seen)
     XCTAssertEqual(back.readAt, seen)
-    XCTAssertEqual(back.state, .idle, "no run outlives its process")
-    XCTAssertNil(back.runID)
-    XCTAssertNil(back.pendingRequest)
-    XCTAssertEqual(restored.workingAgentThreadCount + restored.needsYouAgentThreadCount, 0)
-    XCTAssertTrue(restored.changeLog.pending.agentThreads.contains(thread.id), "settled and recorded: its row says so next")
+    if DewExtras.hasPrivateFeatures {
+      XCTAssertEqual(back.state, .idle, "no run outlives its process")
+      XCTAssertEqual(restored.interruptedAtLoad.map(\.id), [thread.id], "kept as it was saved, for analytics")
+      XCTAssertEqual(restored.interruptedAtLoad.first?.state, .needsYou)
+      XCTAssertNil(back.runID)
+      XCTAssertNil(back.pendingRequest)
+      XCTAssertEqual(restored.workingAgentThreadCount + restored.needsYouAgentThreadCount, 0)
+      XCTAssertTrue(restored.changeLog.pending.agentThreads.contains(thread.id), "settled and recorded: its row says so next")
+    } else {
+      // A build without Dew Agent leaves its cut run as saved, for Dew's own build's recovery.
+      XCTAssertEqual(back.state, .needsYou)
+      XCTAssertEqual(back.runID, request.runID)
+      XCTAssertEqual(back.pendingRequest?.id, request.id)
+      XCTAssertTrue(restored.interruptedAtLoad.isEmpty)
+    }
     let hub = try XCTUnwrap(restored.workspace(withID: Workspace.agentsWorkspaceId))
     let restoredTab = try XCTUnwrap(hub.tabs.first { $0.id == tab.id })
     XCTAssertEqual(DewPage.agentThreadID(restoredTab.url), thread.id, "its address finds it again")

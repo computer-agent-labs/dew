@@ -61,7 +61,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     s.zoomLevel = core.zoomLevel
     s.isCrashed = core.isCrashed
     s.isDiscarded = core.isDiscarded
-    if core.errorCode != 0 {
+    if core.errorCode != 0, !isLeaving(core.failedURL) {
       s.lastError = LoadError(code: core.errorCode, description: core.errorDescription ?? "", failedURL: core.failedURL,
                               isPost: core.failedLoadWasPost)
     }
@@ -291,9 +291,40 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
       seenLoadFailures = core.loadFailureCount
       for question in fileAccessQuestions.allObjects { question.withdraw() }
     }
+    leaveDeniedLoadIfCommitted()
     delegate?.browserDidUpdateState(self, changed: BrowserState.Fields(rawValue: Int(fields.rawValue)))
   }
   private var seenLoadFailures = 0
+
+  /// A certificate card's Go back on a page that was there: the failed address, until the error page Chromium commits
+  /// for the deny is left (Chrome's "Back to safety": back from the error page's entry, the failed address a forward
+  /// entry; for a failing Back or reload that's one page further back, as in Chrome). Its error is never shown meanwhile.
+  private var leavingDeniedLoad: URL?
+
+  private func isLeaving(_ failed: URL?) -> Bool {
+    guard let leaving = leavingDeniedLoad else { return false }
+    return Self.sameAddress(failed, leaving)
+  }
+
+  static func sameAddress(_ a: URL?, _ b: URL) -> Bool {
+    guard let a else { return false }
+    return a.host() == b.host() && a.path() == b.path()
+  }
+
+  private func leaveDeniedLoadIfCommitted() {
+    guard leavingDeniedLoad != nil else { return }
+    if core.errorCode == 0 {
+      // Still loading: the error page isn't in yet. Stopped with no error (the load ended some other way): done.
+      if !core.isLoading { leavingDeniedLoad = nil }
+      return
+    }
+    guard isLeaving(core.failedURL) else { leavingDeniedLoad = nil; return }  // another load's error
+    // CEF reports the history with the end of loading (OnLoadingStateChange): until then `canGoBack` can still be the
+    // old page's own, and going back would skip that page.
+    guard !core.isLoading else { return }
+    leavingDeniedLoad = nil
+    if core.canGoBack { core.goBack() }  // else nowhere to go after all: the error card shows
+  }
 
   func browser(_ browser: DewBrowser, didUpdateFavicon image: NSImage?) {
     delegate?.browser(self, didUpdateFavicon: image)
@@ -332,6 +363,10 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     guard let engine else { return }
     let h = engine.handle(for: child)
     delegate?.browser(self, didOpenChild: h, disposition: Self.disposition(disposition), features: Self.features(features))
+  }
+
+  func browser(_ browser: DewBrowser, opensURLInNewPage url: URL, disposition: DewDisposition) -> Bool {
+    delegate?.browser(self, opensLinkInNewPage: url, disposition: Self.disposition(disposition)) ?? false
   }
 
   func browser(_ browser: DewBrowser, decidePolicyFor url: URL, isMainFrame: Bool, userGesture: Bool, isRedirect: Bool,
@@ -381,7 +416,13 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     guard let delegate else { request.cancel(); return }
     switch request.kind {
     case .httpAuth: delegate.browser(self, requestsHTTPAuth: CEFHTTPAuthRequest(core: request))
-    case .certificateError: delegate.browser(self, requestsCertificateDecision: CEFCertificateErrorRequest(core: request))
+    case .certificateError:
+      // A page was there (a committed document): Go back leaves the failed load and goes back.
+      let returnsToPage = core.documentURL.map { $0.absoluteString != "about:blank" } ?? false
+      let failed = request.url
+      delegate.browser(self, requestsCertificateDecision: CEFCertificateErrorRequest(core: request, returnsToPage: returnsToPage) { [weak self] in
+        self?.leavingDeniedLoad = failed
+      })
     case .clientCertificate: delegate.browser(self, requestsClientCertificate: CEFClientCertificateRequest(core: request))
     case .fileChooser: delegate.browser(self, requestsFileChooser: CEFFileChooserRequest(core: request))
     case .externalProtocol: delegate.browser(self, requestsExternalProtocol: CEFExternalProtocolRequest(core: request))

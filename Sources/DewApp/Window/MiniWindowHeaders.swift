@@ -99,7 +99,7 @@ private struct MiniWindowActions: View {
     }
     .frame(height: Metrics.tabPillHeight - 2 * Metrics.tabPadding)
     .padding(Metrics.tabPadding)
-    .background { EmbossedCardBackground() }
+    .background { EmbossedCardBackground(stepsUp: false) }
     .fixedSize(horizontal: true, vertical: false)
   }
 

@@ -64,7 +64,7 @@ public struct HintEngine: Sendable {
   private let calendar: Calendar
 
   // Not kept between launches:
-  private struct Chance: Sendable { var openedAt: Date; var command: CommandID? }
+  private struct Chance: Sendable { var openedAt: Date; var command: CommandID?; var fromNet: Bool = false }
   private struct Pending: Sendable { var token: Int; var hint: HintID; var command: CommandID?; var dueAt: Date }
   private struct Showing: Sendable {
     var token: Int; var hint: HintID; var command: CommandID?
@@ -73,6 +73,7 @@ public struct HintEngine: Sendable {
     var impressionsBefore: [Date]; var lastImpressionActiveBefore: Double?
   }
   private var chances: [HintID: Chance] = [:]
+  private var netCooldowns: [HintID: Date] = [:]
   private var pending: Pending?
   private var showing: Showing?
   private var recentPages: [(page: Int, at: Date)] = []
@@ -93,6 +94,32 @@ public struct HintEngine: Sendable {
   public var waitingHint: HintID? { pending?.hint }
   /// Hints with a chance open right now (for `dew hints state` and tests).
   public var openChances: [HintID] { chances.keys.sorted { $0.rawValue < $1.rawValue } }
+
+  /// Whether a hint is already retired in the ledger (mastered, gotIt, unread, or later-exhausted).
+  public func isRetired(_ hint: HintID) -> Bool {
+    ledger.records[hint.rawValue]?.retired != nil
+  }
+
+  /// Directly retires a contextual tip rendered outside the normal chance queue (e.g. beside Lazy Search or inside a
+  /// Mini Window), recording the retirement in the same persisted ledger so Reset tips restores it cleanly.
+  public mutating func retireDirect(_ hint: HintID, why: HintRetirement, now: Date) -> [HintEffect] {
+    var record = ledger.records[hint.rawValue] ?? HintRecord()
+    guard record.retired == nil else { return [] }
+    if record.shows == 0 {
+      record.shows = 1
+      record.lastShown = now
+    }
+    retire(&record, why, hint: hint, now: now)
+    ledger.records[hint.rawValue] = record
+    chances[hint] = nil
+    var effects: [HintEffect] = [.save]
+    if let card = showing, card.hint == hint {
+      showing = nil
+      effects.insert(.withdraw(token: card.token, mastered: why == .mastered), at: 0)
+    }
+    if pending?.hint == hint { pending = nil }
+    return effects
+  }
 
   // MARK: - Events in
 
@@ -117,6 +144,7 @@ public struct HintEngine: Sendable {
     case .notPresented(let token):
       if showing?.token == token, let hint = showing?.hint {
         showing = nil
+        if chances[hint]?.fromNet == true { netCooldowns[hint] = now.addingTimeInterval(60) }
         chances[hint] = nil
       }
     case .ended(let token, let ending, let visibleFor):
@@ -153,6 +181,10 @@ public struct HintEngine: Sendable {
       ledger.lastImpressionActive = ledger.activeSeconds
     }
 
+    for (id, chance) in chances where now.timeIntervalSince(chance.openedAt) > pacing.chanceLifetime {
+      chances[id] = nil
+      if chance.fromNet { netCooldowns[id] = now.addingTimeInterval(300) }
+    }
     openSafetyNets(context: context, now: now)
     arbitrate(context: context, now: now, effects: &effects)
     if ledger.withoutClock != before { effects.append(.save) }
@@ -360,13 +392,13 @@ public struct HintEngine: Sendable {
     let used = ledger.activeSeconds - since
     for definition in catalogue {
       guard let byUse = definition.byUse, used >= byUse, chances[definition.id] == nil, showing?.hint != definition.id,
-            pending?.hint != definition.id
+            pending?.hint != definition.id, (netCooldowns[definition.id] ?? .distantPast) <= now
       else { continue }
       let record = ledger.records[definition.id.rawValue] ?? HintRecord()
       guard record.retired == nil, record.shows == 0, (record.notBefore ?? .distantPast) <= now, tourAllows(definition),
             holds(definition.netNeeds, context: context, now: now)
       else { continue }
-      chances[definition.id] = Chance(openedAt: now, command: nil)
+      chances[definition.id] = Chance(openedAt: now, command: nil, fromNet: true)
     }
   }
 
@@ -438,6 +470,18 @@ public struct HintEngine: Sendable {
     case .statAtMost(let stat, let most): return value(stat, context: context).map { $0 <= most } ?? false
     case .flag(let flag): return context.flags.contains(flag)
     case .all(let conditions): return conditions.allSatisfy { holds($0, context: context, now: now) }
+    }
+  }
+
+  /// Rechecks the live state predicates (`.stat`, `.statAtMost`, `.flag`) of a condition at settle/display time so a
+  /// chance never displays after the workspace, window width, sidebar, split state, or settings moved on.
+  func stateHolds(_ condition: HintCondition, context: HintContext) -> Bool {
+    switch condition {
+    case .count: return true
+    case .stat(let stat, let atLeast): return value(stat, context: context).map { $0 >= atLeast } ?? false
+    case .statAtMost(let stat, let most): return value(stat, context: context).map { $0 <= most } ?? false
+    case .flag(let flag): return context.flags.contains(flag)
+    case .all(let conditions): return conditions.allSatisfy { stateHolds($0, context: context) }
     }
   }
 
@@ -550,6 +594,7 @@ public struct HintEngine: Sendable {
     takeDown(mastered: false, now: now, effects: &effects)
     pending = nil
     chances = [:]
+    netCooldowns = [:]
     recentPages = []
     ledger.records = [:]
     ledger.shortcuts = [:]
@@ -586,23 +631,30 @@ public struct HintEngine: Sendable {
     return today < (context.reduceHints ? pacing.perDayReduced : pacing.perDay)
   }
 
-  private func mayShow(_ definition: HintDefinition, command: CommandID?, context: HintContext, now: Date) -> Bool {
-    let record = storedRecord(definition.id, command)
+  private func mayShow(_ definition: HintDefinition, chance: Chance, context: HintContext, now: Date) -> Bool {
+    let record = storedRecord(definition.id, chance.command)
     guard record.retired == nil, (record.notBefore ?? .distantPast) <= now, tourAllows(definition) else { return false }
     if context.reduceHints, !definition.showsWhenReduced { return false }
+    if definition.style == .compact, !context.flags.contains(.sidebarFooterFree) { return false }
     if let anchor = definition.anchor, !context.visibleAnchors.contains(anchor) { return false }
+    let liveCondition = chance.fromNet ? definition.netNeeds : definition.trigger
+    if !stateHolds(liveCondition, context: context) { return false }
     return true
   }
 
-  /// The open chance to take next: the highest priority that may show now, then the oldest.
+  /// The open chance to take next: quiet-ready chances first (so a busy-blocked tip never starves one that ignores that
+  /// busy bit, like Pop out during media), then highest priority, then oldest.
   private func bestChance(context: HintContext, now: Date) -> (HintDefinition, Chance)? {
     let candidates = chances.compactMap { id, chance -> (HintDefinition, Chance)? in
       guard let definition = HintCatalogue.definition(id, in: catalogue),
-            mayShow(definition, command: chance.command, context: context, now: now)
+            mayShow(definition, chance: chance, context: context, now: now)
       else { return nil }
       return (definition, chance)
     }
     return candidates.min { a, b in
+      let aReady = busy(context, for: a.0.id).isEmpty
+      let bReady = busy(context, for: b.0.id).isEmpty
+      if aReady != bReady { return aReady }
       if a.0.priority != b.0.priority { return a.0.priority > b.0.priority }
       if a.1.openedAt != b.1.openedAt { return a.1.openedAt < b.1.openedAt }
       return a.0.id.rawValue < b.0.id.rawValue
@@ -610,9 +662,12 @@ public struct HintEngine: Sendable {
   }
 
   private mutating func arbitrate(context: HintContext, now: Date, effects: inout [HintEffect]) {
-    // 1. The card that's up, when the moment stopped being right.
-    if let card = showing, !mayShowAtAll(context) || !busy(context, for: card.hint).intersection(Self.withdrawing).isEmpty {
-      takeDown(mastered: false, now: now, effects: &effects)
+    // 1. The card that's up, when the moment stopped being right (or Reduce hints turned on for a shortcut nudge).
+    if let card = showing {
+      let reducedOut = context.reduceHints && HintCatalogue.definition(card.hint, in: catalogue)?.showsWhenReduced == false
+      if !mayShowAtAll(context) || reducedOut || !busy(context, for: card.hint).intersection(Self.withdrawing).isEmpty {
+        takeDown(mastered: false, now: now, effects: &effects)
+      }
     }
     if !mayShowAtAll(context) {
       pending = nil
@@ -624,17 +679,23 @@ public struct HintEngine: Sendable {
     // 2. The hint that was waiting for things to settle.
     if let waiting = pending {
       guard let chance = chances[waiting.hint], let definition = HintCatalogue.definition(waiting.hint, in: catalogue),
-            mayShow(definition, command: waiting.command, context: context, now: now), showing == nil,
-            chance.command == waiting.command
+            mayShow(definition, chance: chance, context: context, now: now), showing == nil,
+            chance.command == waiting.command, paceAllows(context, now: now)
       else {
         pending = nil
-        chances[waiting.hint] = nil
+        if let waitingChance = chances[waiting.hint], let def = HintCatalogue.definition(waiting.hint, in: catalogue),
+           !mayShow(def, chance: waitingChance, context: context, now: now) {
+          // Keep the chance alive while its anchor/state might still come back within chanceLifetime, unless retired.
+          let record = storedRecord(def.id, waitingChance.command)
+          if record.retired != nil { chances[waiting.hint] = nil }
+        }
         return arbitrate(context: context, now: now, effects: &effects)
       }
-      // A more important chance that opened while this one was settling goes first (one action can be two moments:
-      // going back and forth between two pages is also coming back to a page they keep).
-      if let (better, chance) = bestChance(context: context, now: now), better.priority > definition.priority {
-        pending = Pending(token: nextToken, hint: better.id, command: chance.command, dueAt: now.addingTimeInterval(pacing.settle))
+      // A more important (or ready vs busy-blocked) chance that opened while this one was settling goes first.
+      if let (better, betterChance) = bestChance(context: context, now: now),
+         better.id != definition.id,
+         (better.priority > definition.priority || (!busy(context, for: definition.id).isEmpty && busy(context, for: better.id).isEmpty)) {
+        pending = Pending(token: nextToken, hint: better.id, command: betterChance.command, dueAt: now.addingTimeInterval(pacing.settle))
         nextToken += 1
         effects.append(.wake(after: pacing.settle))
         return
@@ -656,8 +717,13 @@ public struct HintEngine: Sendable {
     // 3. Nothing up, nothing waiting: the best chance, if it's time for one.
     guard showing == nil, !chances.isEmpty, paceAllows(context, now: now) else { return }
     guard let (definition, chance) = bestChance(context: context, now: now) else {
-      // A chance whose control isn't in sight (or the moment isn't quiet) may still come good: look again.
-      effects.append(.wake(after: pacing.retry))
+      // Only retry on a timer if some open chance's anchor is actually visible (waiting on a busy moment);
+      // hidden anchors wait silently for `.contextChanged` instead of polling every 5 s while idle.
+      let anyAnchorVisible = chances.keys.contains { id in
+        guard let def = catalogue.first(where: { $0.id == id }) else { return false }
+        return def.anchor.map { context.visibleAnchors.contains($0) } ?? true
+      }
+      if anyAnchorVisible { effects.append(.wake(after: pacing.retry)) }
       return
     }
     pending = Pending(token: nextToken, hint: definition.id, command: chance.command, dueAt: now.addingTimeInterval(pacing.settle))

@@ -603,6 +603,8 @@ extension AppState: CommandContext {
       key.toggleFullScreen(nil)
     } else if let video = services.windows?.open.flatMap(\.htmlFullscreenWindows).first(where: { $0.window === key }) {
       video.end()
+    } else if let tab = runtime.tab(inOwnFullscreenWindow: key) {
+      runtime.browser(for: tab)?.exitFullscreen()  // the engine's own video window (WebKit's)
     } else if services.windows?.open.contains(where: { $0.window === key }) == true || Self.canGoFullScreen(key) {
       key.toggleFullScreen(nil)
     }
@@ -824,10 +826,10 @@ extension AppState: CommandContext {
     }
   }
 
-  func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?, restored: @escaping @MainActor () -> Void) {
+  func removeFromShelves(_ ids: [String], toastTitle: String, menuName: String, subtitle: String?, restored: @escaping @MainActor () -> Void) {
     let removed = library.removeShelfItems(ids)
     guard !removed.isEmpty else { return }
-    effects.registerUndo(title: toastTitle, stack: false, undo: { [weak self] in
+    effects.registerUndo(title: toastTitle, menuName: menuName, stack: false, undo: { [weak self] in
       self?.library.restoreRemovedShelfItems(removed)
       restored()
     }, cleanup: nil)
@@ -837,7 +839,7 @@ extension AppState: CommandContext {
     let move = library.movePages(pages.map { ($0.url, $0.title) }, to: folderID, madeShelf: madeShelf)
     guard move.removedCopies > 0 else { return }
     let title = "Moved to \(placeName)"
-    effects.registerUndo(title: title, stack: false, undo: { [weak self] in self?.library.undoMove(move) }, cleanup: nil)
+    effects.registerUndo(title: title, menuName: "Move to Shelf", stack: false, undo: { [weak self] in self?.library.undoMove(move) }, cleanup: nil)
     effects.present(toast: ActionToast(title: title, subtitle: pages.count == 1 ? pages[0].title : "\(pages.count) pages",
                                        icon: "books.vertical", showsUndo: true))
   }
@@ -938,26 +940,43 @@ extension AppState: CommandContext {
 
   var profiles: [BrowserProfile] { library.profiles }
 
-  /// Preferences › Websites › Data: the sites with cookies in a profile (`profileID` nil: Personal, the shared one), in
-  /// Chromium and in WebKit routing's WebKit store (clearing reaches both). Private pages list nothing (each page's
-  /// context goes away with the page).
-  func websiteDataRecords(profileID: UUID?) async -> [WebsiteDataRecord] {
-    guard let profile = websiteDataProfile(profileID) else { return [] }
-    let webKit = await engine.routing?.webKitCookies(profile: profile) ?? []
-    return WebsiteDataCatalog.records(from: await engine.allCookies(profile: profile) + webKit)
+  /// Preferences › Websites › Data for a persistent profile (nil is Personal).
+  func websiteDataInventory(profileID: UUID?) async -> WebsiteDataInventory {
+    guard let profile = websiteDataProfile(profileID) else { return WebsiteDataInventory() }
+    return await engine.websiteDataInventory(profile: profile)
   }
 
   /// "Clear data (N websites)": those sites' cookies and storage; "Clear data (all websites)": the whole profile.
   /// The person's own act, so live sync sends the sites it empties marked `cleared`: the server takes them, however many
   /// (`LiveSyncService.websiteDataCleared`), and they go from the account's other Macs too.
-  func clearWebsiteData(domains: [String]?, profileID: UUID?) async {
-    guard let profile = websiteDataProfile(profileID) else { return }
+  @discardableResult
+  func clearWebsiteData(domains: [String]?, profileID: UUID?) async -> WebsiteDataClearResult {
+    guard let profile = library.profile(withID: profileID) else { return .failed }
+    let result: WebsiteDataClearResult
     if let domains {
-      await engine.deleteWebsiteData(sites: domains, profile: profile)
+      result = await engine.deleteWebsiteData(sites: domains, profile: profile.engineProfile)
     } else {
-      await engine.clearBrowsingData(profile: profile, since: nil)
+      result = await engine.clearWebsiteData(profile: profile.engineProfile)
     }
-    if let browserProfile = library.profile(withID: profileID) { liveSync?.websiteDataCleared(profile: browserProfile, sites: domains) }
+    if result.cookiesCleared { liveSync?.websiteDataCleared(profile: profile, sites: domains) }
+    return result
+  }
+
+  /// The command clears cookies throughout the open account, leaving other website storage in place.
+  func clearAllCookies() {
+    Task { @MainActor in
+      var allCleared = true
+      for profile in library.profiles {
+        guard await engine.clearCookies(profile: profile.engineProfile) else {
+          allCleared = false
+          continue
+        }
+        liveSync?.websiteDataCleared(profile: profile, sites: nil)
+      }
+      effects.present(toast: allCleared
+        ? ActionToast(title: "Cookies cleared", icon: "checkmark.circle.fill", sentiment: .positive)
+        : ActionToast(title: "Couldn't clear all cookies", icon: "exclamationmark.triangle.fill", sentiment: .negative))
+    }
   }
 
   /// The Chromium profile of a known profile (nil: Personal's, the shared one).
@@ -983,7 +1002,7 @@ extension AppState: CommandContext {
       guard let removed = try? await history.remove(urls: urls), !removed.isEmpty else { return }
       let toastTitle = pages == 1 ? "Removed from history" : "Removed \(pages) pages from history"
       // ⌘Z or the toast's Undo, also once History is closed.
-      effects.registerUndo(title: toastTitle, stack: false, undo: { [weak self] in
+      effects.registerUndo(title: toastTitle, menuName: "Remove from History", stack: false, undo: { [weak self] in
         // Back in History's list at once, as the removal left it at once (waiting for the database first made Undo start
         // a quarter second late); the database catches up behind it.
         restored()
@@ -1049,7 +1068,10 @@ extension AppState: CommandContext {
   // MARK: Tips
 
   /// Help › Restart walkthrough (setup's end starts the first one itself: `OnboardingSystem.finish`).
-  func startWalkthrough() { hints?.restartTour() }
+  func startWalkthrough() {
+    let pendingCohort = (NSApp.delegate as? AppDelegate)?.onboarding?.consumePendingWalkthroughCohort()
+    hints?.restartTour(cohort: pendingCohort)
+  }
   func endWalkthrough() { hints?.tourSkip() }
   func hideTip() { hints?.hideTip() }
   var isShowingTip: Bool { hints?.isShowingTip ?? false }

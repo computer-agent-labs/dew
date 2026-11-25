@@ -55,6 +55,32 @@ final class DragController {
     if let event = NSApp.currentEvent, event.type == .leftMouseDragged { handleDragged(event) }
   }
 
+  /// A page picked up by its title in the top bar (`PageAddressHandleNSView`): the same drag as from
+  /// its row. The other pane takes it (`registryHit`): the side page goes to Main on the main card, the main page to the
+  /// split screen on the side card, or on the drop area that comes in on the right while the split screen is closed
+  /// (`beginTabDrag`). Nothing in the list was picked up: no pick-up band or lock wait there. Returns whether the drag
+  /// started. `from`: where the title is (window, top-left): the page's row comes off it (`liftOff`), and the title leaves
+  /// the bar meanwhile (`TitleBarPill`), so the bar's title turns into the row the pointer carries.
+  @discardableResult
+  func beginAddressDrag(_ tab: BrowserTab, from title: CGRect? = nil) -> Bool {
+    guard Self.addressCarries(tab, app: app) else { return false }
+    if app.sidebar.tabDrag?.draggingTab === tab { return true }
+    // Before the drag tracks its first event.
+    app.sidebar.addressDragTabID = tab.id
+    beginTabDrag(tab)
+    guard app.sidebar.tabDrag?.draggingTab === tab else {
+      app.sidebar.addressDragTabID = nil
+      return false
+    }
+    pickUpBand = nil
+    lockArmsAbove = nil
+    if let title, let window, let content = window.contentView {
+      let inWindow = NSRect(x: title.minX, y: content.bounds.height - title.maxY, width: title.width, height: title.height)
+      panel?.liftOff(from: window.convertToScreen(inWindow))
+    }
+    return true
+  }
+
   /// A folder picked up by its row (one with pages): its pages move together, the folder with them, in this list only
   /// (no workspace tile, split screen, applets or mini-windows).
   func beginFolderDrag(_ folder: PageFolder) {
@@ -218,7 +244,11 @@ final class DragController {
   /// does: a slot in the list, or one lit target with no slot; over no target, neither (the page back
   /// in its place) and a release does nothing.
   private func trackTabDrag(_ session: TabDragSession, at point: CGPoint, outside: Bool, otherTargets: Bool) {
-    if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
+    // A page carried by its title never goes out to a mini-window: the bar runs along the window's top, and a short drag
+    // up from it, as a window's title is dragged, leaves the window. Out there it's over no target, and a release does
+    // nothing (a floating sidebar parked past the window's edge stays out of reach too).
+    let outsideWindow = outside && app.sidebar.addressDragTabID == nil
+    if session.isOutsideWindow != outsideWindow { session.isOutsideWindow = outsideWindow }
     guard !outside else {
       session.leaveTargets()
       if session.keptEmpty != nil { session.keptEmpty = nil }
@@ -691,7 +721,31 @@ final class DragController {
     if let (id, _) = frames.workspace(at: point), id != source?.id, app.library.workspace(withID: id) != nil {
       return .workspace(id)
     }
+    // The other pane's card, with the split screen open (picked up by its title or its row): the main card sends a side
+    // page to Main (⇧←), the side card a main page to the split screen (⇧→). Last, so the floating sidebar's tiles, "+"
+    // and applets over a card stay theirs.
+    if let tab = app.sidebar.tabDrag?.draggingTab, Self.otherPaneTakes(tab, app: app) {
+      if tab.displayInSideView, let f = frames.mainCard, f.contains(point) { return .splitScreen(toSide: false) }
+      if !tab.displayInSideView, let f = frames.sideCard, f.contains(point) { return .splitScreen(toSide: true) }
+    }
     return nil
+  }
+
+  /// Whether the other pane's card takes `tab` dragged over it (`PaneDropTarget`): a page of the current workspace
+  /// (not Agents'; not a folder or divider, which only moves in the list), with the split screen open on a page or its
+  /// home (not Dew Agent, Downloads or an extension's panel, which a drop would replace; not the drop area of a closed one,
+  /// `showHover`).
+  static func otherPaneTakes(_ tab: BrowserTab, app: AppState) -> Bool {
+    tab.workspace === app.currentWorkspace && tab.workspace?.isAgents != true && app.sidebar.tabDrag?.movesGroup != true
+      && app.rightPanel.showing && !app.rightPanel.showHover && [.sideWebView, .home].contains(app.rightPanel.sideViewType)
+  }
+
+  /// Whether a page's title in the top bar carries it (`beginAddressDrag`): the page a pane of the current workspace
+  /// shows, not in Agents (its split screen is the page beside a thread's chat). The main page with the split screen
+  /// closed too: the drop area comes in on the right.
+  static func addressCarries(_ tab: BrowserTab, app: AppState) -> Bool {
+    guard let workspace = app.currentWorkspace, tab.workspace === workspace, !workspace.isAgents else { return false }
+    return tab.displayInSideView ? app.splitScreenShowsSideTab && workspace.secondaryTab === tab : workspace.primaryTab === tab
   }
 
   // MARK: Drop
@@ -835,6 +889,7 @@ final class DragController {
       }
     }
     highlightTile(nil)
+    if app.sidebar.addressDragTabID != nil { app.sidebar.addressDragTabID = nil }
     detachTabDrag()
     if app.sidebar.workspaceDrag != nil { app.sidebar.workspaceDrag = nil }
     if app.sidebar.appletDrag != nil { app.sidebar.appletDrag = nil }
@@ -1021,6 +1076,38 @@ class DragPreviewPanelBase: NSPanel {
     self.cursorOffsetFromTop = cursorOffsetFromTop
     if frame.size != size { setContentSize(size) }
     scaler.frame = mover.bounds
+    mover.layer?.removeAnimation(forKey: Self.liftOffKey)
+  }
+
+  private static let liftOffKey = "liftOff"
+
+  /// The preview comes off `rect` (on screen): it starts there, its card's middle on `rect`'s, half see-through, and
+  /// glides to the pointer in a moment (the side page's address turning into its row as it's pulled off the top bar,
+  /// `DragController.beginAddressDrag`). The panel grows evenly round the pointer to hold the way (the preview stays
+  /// centred in it), for the rest of this drag. Not with Reduce Motion or animations off: the preview is at the pointer.
+  final func liftOff(from rect: CGRect) {
+    guard !Motion.reduceMotion, Motion.animationsAllowed, isVisible, let layer = mover.layer else { return }
+    let cursor = CGPoint(x: frame.midX, y: frame.maxY - cursorOffsetFromTop)
+    let dx = rect.midX - cursor.x, dy = rect.midY - cursor.y
+    guard abs(dx) > 0.5 || abs(dy) > 0.5 else { return }
+    let margin = ceil(max(abs(dx), abs(dy))) + 2
+    cursorOffsetFromTop += margin
+    setContentSize(NSSize(width: frame.width + 2 * margin, height: frame.height + 2 * margin))
+    scaler.frame = mover.bounds
+    follow(cursor)
+    let duration = Motion.duration(0.24)
+    let ease = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.25, 1)
+    let move = CABasicAnimation(keyPath: "transform")
+    move.fromValue = CATransform3DMakeTranslation(dx, dy, 0)
+    move.toValue = CATransform3DIdentity
+    let fade = CABasicAnimation(keyPath: "opacity")
+    fade.fromValue = 0.4
+    fade.toValue = 1
+    let group = CAAnimationGroup()
+    group.animations = [move, fade]
+    group.duration = duration  // motion: Motion.duration above
+    group.timingFunction = ease
+    layer.add(group, forKey: Self.liftOffKey)
   }
 
   /// Swallowed by a closed folder (the drop-in, `FolderDropIn`): the preview shrinks into the folder's icon (`target`,

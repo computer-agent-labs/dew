@@ -20,6 +20,7 @@ struct WorkspaceOverviewCardView: View {
   @State private var glided = false
   @Environment(Palette.self) private var palette: Palette?
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.animationPolicy) private var animationPolicy
   private var theme: CommandTheme { CommandTheme(palette) }
   /// The list's scroll view's height, which its room under the rows fills.
   @State private var listHeight: CGFloat = 0
@@ -64,37 +65,51 @@ struct WorkspaceOverviewCardView: View {
     // The window's own workspace is the raised card, as the page a workspace shows is the raised row in the sidebar
     // (no ring; "embossed or raised similar to page rows"): its fill whole and the rows' emboss
     // around it, the other cards a step back.
+    //
+    // The raise and the verdict ease over 0.15 s on these layers only (`raiseAnimation`): the fill, the outlines, the
+    // emboss, the lift and the dimming. Not on the card as a whole, which took everything else that changed in the same
+    // update with it (timing the whole card was a bug): a search's card sliding to its new
+    // place, a row's highlight fading in as the pointer crossed to the next card.
     .background {
-      shape.fill(theme.background.opacity(raised ? 1 : (colorScheme == .dark ? 0.55 : 0.6)))
-      // In the dark a whole fill is hardly lighter than a faint one: the raised card is a shade up.
-      if raised && colorScheme == .dark { shape.fill(Color.white.opacity(0.055)) }
+      ZStack {
+        shape.fill(theme.background.opacity(raised ? 1 : (colorScheme == .dark ? 0.55 : 0.6)))
+        // In the dark a whole fill is hardly lighter than a faint one: the raised card is a shade up.
+        if raised && colorScheme == .dark { shape.fill(Color.white.opacity(0.055)) }
+      }
+      .animationWrapper(Self.raiseAnimation, value: raised)
     }
     .overlay {
-      if verdict == .allowed {
-        // Where a dragged page can go (bold, as every drop area in Dew).
-        PageDropOutline(color: theme.accent, isLit: isTarget, cornerRadius: radius)
-          .allowsHitTesting(false)
-      } else if !raised {
-        shape.strokeBorder(Color.secondary.opacity(0.14), lineWidth: 0.5)
-          .allowsHitTesting(false)
+      ZStack {
+        if verdict == .allowed {
+          // Where a dragged page can go (bold, as every drop area in Dew).
+          PageDropOutline(color: theme.accent, isLit: isTarget, cornerRadius: radius)
+        } else if !raised {
+          shape.strokeBorder(Color.secondary.opacity(0.14), lineWidth: 0.5)
+        }
       }
+      .allowsHitTesting(false)
+      .animationWrapper(Self.raiseAnimation, value: verdict)
+      .animationWrapper(Self.raiseAnimation, value: raised)
     }
     .overlay(alignment: .bottom) {
-      if verdict == .allowed {
-        Text("Drop pages here")
-          .font(.system(size: 12, weight: .medium))
-          .foregroundColor(theme.accent.highlighted(.mild))
-          .frame(maxWidth: .infinity)
-          .frame(height: 36)
-          // The card's own colour behind the words (lit with the card), so the list's last rows don't show through.
-          .background {
-            let pill = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
-            pill.fill(theme.background).overlay(pill.fill(theme.accent.opacity(isTarget ? 0.12 : 0)))
-          }
-          .padding(10)
-          .allowsHitTesting(false)
-          .transition(.opacity)
+      ZStack {
+        if verdict == .allowed {
+          Text("Drop pages here")
+            .font(.system(size: 12, weight: .medium))
+            .foregroundColor(theme.accent.highlighted(.mild))
+            .frame(maxWidth: .infinity)
+            .frame(height: 36)
+            // The card's own colour behind the words (lit with the card), so the list's last rows don't show through.
+            .background {
+              let pill = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
+              pill.fill(theme.background).overlay(pill.fill(theme.accent.opacity(isTarget ? 0.12 : 0)))
+            }
+            .padding(10)
+            .allowsHitTesting(false)
+            .transition(.opacity)
+        }
       }
+      .animationWrapper(Self.raiseAnimation, value: verdict)
     }
     .clipShape(shape)
     .contentShape(shape)
@@ -104,16 +119,29 @@ struct WorkspaceOverviewCardView: View {
     .onContinuousHover { phase in
       if case .active = phase { state.hover(workspace.id, true) } else { state.hover(workspace.id, false) }
     }
-    .embossed(raised && verdict != .allowed, cornerRadius: radius)
-    // The lift under it: the emboss's own shadow is a row's, too slight under a card.
-    .shadow(color: .black.opacity(raised ? (colorScheme == .dark ? 0.35 : 0.1) : 0), radius: 7, y: 3)
-    .opacity(refuses ? 0.45 : 1)
-    .animationWrapper(.easeOut(duration: 0.15), value: verdict)
-    .animationWrapper(.easeOut(duration: 0.15), value: raised)
+    // The emboss as a layer of its own over the card, so its animation stays on it: its shadow is kept outside the
+    // card's shape and its light on top, the pixels `embossed()` on the card draws.
+    .overlay {
+      let embossed = raised && verdict != .allowed
+      Color.clear
+        .embossed(embossed, cornerRadius: radius)
+        .allowsHitTesting(false)
+        .animationWrapper(Self.raiseAnimation, value: embossed)
+    }
+    // The lift under it (the emboss's own shadow is a row's, too slight under a card) and the step back from a page it
+    // refuses: scoped to these two effects, which change only with the raise, the verdict and the appearance.
+    .animation(animationPolicy(Self.raiseAnimation)) { card in
+      card
+        .shadow(color: .black.opacity(raised ? (colorScheme == .dark ? 0.35 : 0.1) : 0), radius: 7, y: 3)
+        .opacity(refuses ? 0.45 : 1)
+    }
     .accessibilityElement(children: .contain)
     .accessibilityLabel(accessibilityTitle)
     .uiAnchor("workspaceOverview.card.\(workspace.id.uuidString)")
   }
+
+  /// A card's raise and verdict (above), at the app's length and gated by its animation preference (`AnimationPolicy`).
+  static let raiseAnimation: Animation = .easeOut(duration: 0.15)
 
   private var accessibilityTitle: String {
     var parts = [workspace.displayTitle, "\(card.pageCount) \("page".pluralize(count: card.pageCount))"]
@@ -348,10 +376,9 @@ struct WorkspaceOverviewPageRow: View {
     .padding(.trailing, 8)
     .frame(height: 32)
     .frame(maxWidth: .infinity, alignment: .leading)
-     .background { if highlighted { shape.fill(CommandTheme(palette).accent.opacity(0.25)) } }
-     // At once, also as a card rises with it (the card's raise animates its subtree): a fill fading in behind the
+     // At once, also as a card rises with it (its raise eases only the card's own look): a fill fading in behind the
      // pointer read as lag.
-     .animation(nil, value: highlighted)
+     .background { if highlighted { shape.fill(CommandTheme(palette).accent.opacity(0.25)) } }
      .contentShape(shape)
      // Only starts the drag: the state follows the pointer from there (`WorkspaceOverviewState.beginDrag`).
      // Pointer action: page-drag-to-workspace

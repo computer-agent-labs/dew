@@ -47,6 +47,21 @@ struct WorkspaceTileView: View {
 
   private var icon: WorkspaceIcon { workspace.workspaceIcon }
 
+  /// Dew's own workspaces draw their glyph like the All workspaces box (`SpecialWorkspaceGlyph`, 2026-11-24): quiet
+  /// at rest, and on hover its parts spring out; the person's workspaces show their emoji, symbol or picture.
+  @ViewBuilder private var iconView: some View {
+    if let glyph = SpecialWorkspaceGlyph.glyph(for: workspace) {
+      SpringGlyph(design: glyph.design, open: hovered, size: 22)
+        // A new design is a new glyph, not the old one's parts moving into it.
+        .id(glyph)
+        .specialWorkspaceGlyphLook(workspace, accent: palette.accent)
+        .accessibilityLabel(workspace.displayTitle)
+    } else {
+      SidebarIconView(icon: icon, color: nil, font: .system(size: 18).weight(.medium),
+                      size: 24, ignoreSizeForIcons: true, imageCornerRadius: 5, maxGlyphWidth: 38)
+    }
+  }
+
   var body: some View {
     ZStack {
       ZStack(alignment: .topTrailing) {
@@ -64,9 +79,8 @@ struct WorkspaceTileView: View {
               .allowsHitTesting(false)
           }
           ZStack(alignment: .bottomTrailing) {
-            SidebarIconView(icon: icon, color: nil, font: .system(size: 18).weight(.medium),
-                            size: 24, ignoreSizeForIcons: true, imageCornerRadius: 5, maxGlyphWidth: 38)
-              .grayedOutWorkspaceIcon(workspace.isGrayedOut, emphasized: isSelected || hovered)
+            iconView
+              .grayedOutWorkspaceIcon(workspace.isGrayedOut && !workspace.agentsNeedYou, emphasized: isSelected || hovered)
               // Sunk with its pressed-in tile.
               .scaleEffect(shownElsewhere ? 0.92 : 1)
               .offset(y: shownElsewhere ? 0.5 : 0)
@@ -689,6 +703,17 @@ struct WorkspaceDragPreviewView: View {
   var body: some View {
     WorkspaceTileView(workspace: workspace, isSelected: true, isDropTarget: false, isDragPlaceholder: false, number: nil)
       .frame(width: 38, height: 38)
+  }
+}
+
+extension View {
+  /// How lit a special workspace's glyph is: Agents in the accent while a chat works or waits on the person (under its
+  /// ✋); Quick and Shared with me holding pages at full strength; empty Quick and idle Agents in the quiet colour,
+  /// which their tile grays further (`grayedOutWorkspaceIcon`).
+  func specialWorkspaceGlyphLook(_ workspace: Workspace, accent: Color) -> some View {
+    let idle = workspace.isGrayedOut && !workspace.agentsNeedYou
+    let ink: AnyShapeStyle = workspace.isAgents && !idle ? AnyShapeStyle(accent) : idle ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
+    return foregroundStyle(ink)
   }
 }
 

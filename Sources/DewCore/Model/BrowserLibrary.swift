@@ -219,6 +219,9 @@ public final class BrowserLibrary {
   /// (`SessionStore.settleLegacyQuickWorkspaces`): the app says so once. Saved as ordinary, they
   /// aren't counted again.
   public var promotedLegacyQuickWorkspaces = 0
+  /// Threads that were working or waiting on the person when Dew last quit, as saved (their transcripts say whether Dew
+  /// saved them on its way out): told to usage stats once the app has started, then emptied.
+  public var interruptedAtLoad: [AgentThread] = []
 
   /// Quick, made when it's missing (first launch, an import, another Mac's record) and put back as Dew has it when it isn't
   /// (its name, icon, profile and place are Dew's, the same on every Mac). Recorded.
@@ -743,12 +746,6 @@ public final class BrowserLibrary {
   /// one window): where it goes by itself (next / previous, last accessed, after its workspace goes away).
   public var visibleWorkspacesInThisWindow: [Workspace] {
     otherWindowsWorkspaces.isEmpty ? visibleWorkspaces : visibleWorkspaces.filter { !isShownInOtherWindow($0) }
-  }
-
-  /// Where ⌘↑ / ⌘↓ and trackpad swipes step: this window's workspaces without an empty (grayed) Quick, which counts as
-  /// closed (2026-11-17). Its tile and ⌘ number stay, and a window already on it can still step away from it.
-  public var steppableWorkspacesInThisWindow: [Workspace] {
-    visibleWorkspacesInThisWindow.filter { !$0.isGrayedOut || $0 === currentWorkspace }
   }
 
   /// The first regular workspace no window shows (a new window opens on it), else nil.

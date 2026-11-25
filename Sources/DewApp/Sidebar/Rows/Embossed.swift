@@ -83,6 +83,18 @@ struct PressedInLight {
 struct EmbossedCardBackground: View {
   /// The page rows' 10 pt; half its height for a capsule (Dew Agent's suggestions).
   var cornerRadius: CGFloat = Metrics.tabRowCornerRadius
+  /// Off for buttons (Dew Agent's prompt suggestions and option chips, a mini-window's header buttons): they keep the frame's
+  /// fill, as before; only cards step up.
+  var stepsUp = true
+  /// How much of the theme's tint fills the card's glass: a card reads one level up from the frame under it while
+  /// staying glass. In light, the frame lets more of the backdrop through (0.65), so a card on it lets less through
+  /// (0.8) and sits a step lighter, still see-through; dark reads by its shadow and keeps the frame's, and incognito
+  /// its ink glass.
+  static func fillOpacity(dark: Bool, incognito: Bool, stepsUp: Bool = true) -> Double? {
+    if incognito { return InkGlass.glassFillOpacity }
+    if dark || !stepsUp || MaxGlass.fill != nil { return nil }
+    return min(1, Palette.glassFillOpacity(dark: false) + 0.15)
+  }
   @Environment(Palette.self) private var palette
   @Environment(\.colorScheme) private var colorScheme
 
@@ -90,7 +102,8 @@ struct EmbossedCardBackground: View {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
     Group {
       if palette.glassFrame {
-        FrameGlass(fill: palette.background, shape: shape, fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
+        FrameGlass(fill: palette.background, shape: shape,
+                   fillOpacity: Self.fillOpacity(dark: colorScheme == .dark, incognito: palette.incognito, stepsUp: stepsUp))
           .environment(\.maxGlassOverDesktop, true)   // on the frame: clear over wallpaper glass (MaxGlassWallpaper)
       } else {
         shape.fill(Color.white.opacity(colorScheme == .dark ? 0.06 : 0.42))

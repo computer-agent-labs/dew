@@ -78,8 +78,19 @@ public enum AlertCatalogue {
 
   /// "Quitting Dew?"'s text (⌘Q's first press): how to quit, and that the downloads in progress stop (quitting cancels
   /// them, and they aren't resumed at the next launch).
-  public static func quitting(activeDownloads: Int) -> String {
-    ["Hold or double tap ⌘Q to quit the app.", downloadsStop(activeDownloads)].compactMap { $0 }.joined(separator: "\n\n")
+  /// `dewAgentChats`: Dew Agent's chats with a run going (`BrowserLibrary.dewAgentRunningThreadCount`): they stop, and offer
+  /// Continue at the next launch.
+  public static func quitting(activeDownloads: Int, dewAgentChats: Int = 0) -> String {
+    ["Hold or double tap ⌘Q to quit the app.", downloadsStop(activeDownloads), dewAgentStops(dewAgentChats)].compactMap { $0 }.joined(separator: "\n\n")
+  }
+
+  /// What quitting or restarting does to Dew Agent's runs going; nil when none is.
+  public static func dewAgentStops(_ chats: Int) -> String? {
+    switch chats {
+    case ...0: nil
+    case 1: "Dew Agent is working in a chat. It will stop, and you can continue it after."
+    default: "Dew Agent is working in \(chats) chats. They will stop, and you can continue them after."
+    }
   }
 
   /// What switching to another account's data (or to none) does to the downloads in progress; nil when none run.

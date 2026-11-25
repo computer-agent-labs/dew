@@ -128,6 +128,11 @@ public struct HindsightHit: Sendable, Equatable, Identifiable {
   public var matchesAllWords = true
   /// Passages on the page that read like instructions to an AI (`DewPageText.flags`, counted when it was kept).
   public var flags = 0
+
+  public init(id: String, url: URL, title: String, capturedAt: Date, snippet: String, matchesAllWords: Bool = true, flags: Int = 0) {
+    self.id = id; self.url = url; self.title = title; self.capturedAt = capturedAt
+    self.snippet = snippet; self.matchesAllWords = matchesAllWords; self.flags = flags
+  }
 }
 
 /// What a search asks for.

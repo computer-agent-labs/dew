@@ -16,5 +16,6 @@
 	<key>LSMinimumSystemVersion</key><string>15.0</string>
 	<key>LSUIElement</key><string>1</string>
 	<key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+	<key>NSUserNotificationAlertStyle</key><string>$(DEW_HELPER_NOTIFICATION_STYLE)</string>
 </dict>
 </plist>

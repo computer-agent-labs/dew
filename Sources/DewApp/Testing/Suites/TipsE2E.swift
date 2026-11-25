@@ -35,7 +35,12 @@ import DewCore
     for toast in app.toasts.toasts { app.toasts.dismiss(id: toast.id) }
     hints.startOverForTests()
     // Silence background hints that test setup (row clicks, workspaces, pages) would otherwise open accidentally.
+    hints.send(.signal(.recentPagesOpened))
     hints.send(.signal(.sideOpened))
+    hints.send(.signal(.quickOpened))
+    hints.send(.signal(.sidebarCreateOpened))
+    hints.send(.signal(.agentsHubOpened))
+    hints.send(.signal(.workspaceArchived))
     if !keepOverview { hints.send(.command(.showAllWorkspaces, via: .other)) }
     if seconds > 0 { hints.advance(by: seconds, using: true) }
     return (app, hints)
@@ -50,7 +55,7 @@ import DewCore
       var state = hints.state()
       state["ledger"] = nil
       ctx.log("Tips when \"\(what)\" gave up: \(DewCommands.json(state).replacingOccurrences(of: "\n", with: " "))")
-      if let p = HintPresenter.lastShown { ctx.log("presenter: stage \(p.stage)") }
+      if let p = HintPresenter.lastShown { ctx.log("presenter: \(p.debugState)") }
       throw error
     }
   }
@@ -90,16 +95,20 @@ import DewCore
   /// Clicks a control on the shown card: a press and a release handed to the panel, as the window server hands the
   /// pointer's. The card has come in by then (its buttons answer once it has).
   @discardableResult
-  static func clickOnCard(_ ctx: E2EContext, _ hints: HintSystem, _ w: NSWindow, _ id: String) async throws -> NSRect {
-    // On screen and at rest: a card on its way out takes no clicks.
+  static func clickOnCard(_ ctx: E2EContext, _ hints: HintSystem, _ w: NSWindow, _ id: String,
+                             film: E2EWindowFilm? = nil) async throws -> NSRect {
+    // On screen and at rest: a card on its way out, or holding and gliding to the next step, takes no clicks.
     @MainActor func ready() -> Bool {
       onCard(w, id) != nil && HintPresenter.lastShown?.stage == .shown && cardPanel(w)?.alphaValue == 1
+        && HintPresenter.lastShown?.holding != true && HintPresenter.lastShown?.gliding != true
     }
     try await wait(ctx, hints, "the card's \(id) is on screen") { ready() }
     await ctx.sleep(0.5)
     try await wait(ctx, hints, "the card's \(id) is still on screen") { ready() }
     let panel = try ctx.unwrap(cardPanel(w), "the card's panel")
     let frame = try ctx.unwrap(E2EViewFrames.frame(id, in: panel), "\(id) on the card")
+    // (A film of the tour shows where the click landed: `E2EWindowFilm`.)
+    film?.click(at: w.convertPoint(fromScreen: panel.convertPoint(toScreen: NSPoint(x: frame.midX, y: frame.midY))))
     let panelFrame = panel.frame
     await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: panel)
     return panelFrame

@@ -25,11 +25,15 @@ enum HintAnchors {
   /// A probe that tags nothing now (`hintAnchor(_:when:)` with its tag off): never registered.
   fileprivate static let untagged = ""
 
+  /// Called when a control probe mounts in a window so `HintSystem` can recheck waiting anchored hints.
+  static var onRegister: (@MainActor () -> Void)?
+
   fileprivate static func register(_ view: NSView, key: String) {
     guard key != untagged else { return }
     var list = views[key, default: []].filter { $0.view != nil && $0.view !== view }
     list.append(Weak(view))
     views[key] = list
+    onRegister?()
   }
 
   fileprivate static func unregister(_ view: NSView, key: String) {
@@ -69,13 +73,14 @@ enum HintAnchors {
   static func visibleFrame(_ id: HintAnchorID, in window: NSWindow) -> NSRect? {
     let key: String
     switch id {
-    case .activePageRow, .playgroundPageRow:
+    case .activePageRow, .playgroundPageRow, .folderTarget:
       return targets[window.windowNumber]?[id].flatMap { pageRowFrame($0, in: window) }
     case .practiceDoneButton, .homeWorkspaceTile:
       guard let item = targets[window.windowNumber]?[id] else { return nil }
       key = Self.key(id, of: item)
-    case .lazySearchButton, .workspaceRow, .tidyBroom, .clearButton, .dewAgentButton, .allWorkspacesButton, .sidebarParts,
-         .sidebarLocked, .sidebarPages, .sidebarSide, .dewAgentSetupPrompt:
+    case .lazySearchButton, .workspaceRow, .tidyBroom, .clearButton, .dewAgentButton, .allWorkspacesButton, .quickButton,
+         .focusModeButton, .sidebarCreateButton, .nowPlayingCard, .agentsHubButton, .agentsNewChatButton,
+         .sidebarParts, .sidebarLocked, .sidebarPages, .sidebarSide, .dewAgentSetupPrompt:
       key = Self.key(id)
     }
     // A part of the sidebar is the one in the sidebar that shows: the workspace swipe keeps the neighbouring

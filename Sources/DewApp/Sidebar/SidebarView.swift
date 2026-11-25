@@ -297,17 +297,24 @@ struct TabColumnView: View {
           return true
         }
       // The note after a crash shows here until acted on (`CrashNoteCard`); then a downloaded update waits here until the
-      // restart (`UpdateReadyCard`). One card at a time: the update installs on quit anyway. It pushes the list up and
-      // takes the bottom place (2026-11-05).
+      // restart (`UpdateReadyCard`); otherwise a tip strip docks here (`SidebarTipCardView`). One card at a time.
       if let note = app.crashNote {
         CrashNoteCard(note: note, act: { showReport in app.actOnCrashNote(note, showReport: showReport) },
                       report: { app.reportCrashNote(note) })
           .padding(.top, 8)
           .padding(.bottom, cardInset)
       } else if let version = app.readyUpdateVersion {
-        UpdateReadyCard(version: version) { app.updater?.restartToUpdate() }
+        UpdateReadyCard(version: version, dewAgentChats: app.library.dewAgentRunningThreadCount) { app.updater?.restartToUpdate() }
           .padding(.top, 8)
           .padding(.bottom, cardInset)
+      } else if let tip = app.hints?.footerCard, tip.windowNumber == app.window?.windowNumber {
+        SidebarTipCardView(
+          model: tip,
+          gotIt: { app.hints?.footerCardDismissed(tip.token) },
+          onHover: { app.hints?.footerCardHover(tip.token, inside: $0) })
+          .padding(.top, 8)
+          .padding(.bottom, cardInset)
+          .transition(.opacity)
       }
     }
     // The tour's sidebar step rings the parts, top to bottom.
@@ -418,6 +425,8 @@ struct SidebarBottomWorkspaceButton: View {
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
     .accessibilityLabel(accessibilityLabel)
     .accessibilityAddTraits(workspace === app.currentWorkspace ? [.isButton, .isSelected] : .isButton)
+    .hintAnchor(.quickButton, when: workspace.isQuick)
+    .hintAnchor(.agentsHubButton, when: workspace.isAgents)
     .e2eFrame("sidebar.bottomWorkspace.\(workspace.id.uuidString)")
     .background(GeometryReader { g in
       Color.clear
@@ -523,8 +532,10 @@ struct WorkspaceTileButton: View {
     // The pointing hand on every tile: a click on the current one still acts (closes the right panel without a side
     // page, clears the badge).
     .dewPointerStyle(.link)
-    // The tour's Workspaces step rings the tile of the workspace to go back to.
+    // The tour's Workspaces step rings the tile of the workspace to go back to; Quick's tip points at Quick's tile.
     .hintAnchor(.homeWorkspaceTile, of: workspace.id)
+    .hintAnchor(.quickButton, when: workspace.isQuick)
+    .hintAnchor(.agentsHubButton, when: workspace.isAgents)
     // Inside the padding: the tip sits by the tile.
     .dewToolTip([tooltip], side: .trailing)
     // E2E: the tile as it is now, outside a drag too (`SidebarUIState.e2eDropFrames`), without the press's bounce.

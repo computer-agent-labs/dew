@@ -45,12 +45,22 @@ extension UISuites {
       await ctx.sleep(0.2)   // past the last change's frame
       SidebarRowRenderCounters.stop()
 
-      // Every row in view shows its page's last fields; and the rows further down, from their first frame in view.
+      // Every row in view shows its page's last fields; and the rows further down, once in view. The engine's image of
+      // a page's favicon comes on its own, up to seconds after the load ends, and the feed takes it on the next frame:
+      // each check waits until the rows in view show their pages' fields (a row that doesn't follow its page never does).
+      // Half a second: the feed's next frame, or its 50 ms fallback, with room for a busy main thread on a loaded Mac;
+      // a row a second behind still fails.
+      @MainActor func rowsInViewFresh(_ description: String) async {
+        var stale: [String] = []
+        let start = CACurrentMediaTime()
+        let fresh = await ctx.poll(timeout: 0.5) { stale = list.rowFieldsMismatchFreshReading(); return stale.isEmpty }
+        if fresh { ctx.log("\(description): after \(Int((CACurrentMediaTime() - start) * 1000)) ms") }
+        ctx.expectEqual(stale, [], description)
+      }
       ctx.expect(pages.allSatisfy { $0.tab.titleForTabRow == "Burst \($0.n)" }, "every page's row title is its last one")
-      ctx.expectEqual(list.rowFieldsMismatchFreshReading(), [], "the rows in view show their pages' last title, address, favicon and load")
+      await rowsInViewFresh("the rows in view show their pages' last title, address, favicon and load")
       if let last = list.rowIndex(ofTab: pages[count - 1].tab.id) { list.scrollRowToVisible(last) }
-      await ctx.sleep(0.05)
-      ctx.expectEqual(list.rowFieldsMismatchFreshReading(), [], "scrolled to the last pages: their rows show theirs too")
+      await rowsInViewFresh("scrolled to the last pages: their rows show theirs too")
       ctx.expectEqual(list.rowsMismatchFreshReading(), [], "the list has the right rows")
 
       let frames = max(1, (loadedAt - t0) * rate)

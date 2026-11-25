@@ -162,6 +162,8 @@ struct LockDropAreaView: View {
   /// The tour's sidebar step: it says what the part is for (`EmptyAreaCopy.locked`), on as many lines as that takes.
   var explains = false
   @Environment(Palette.self) private var palette
+  /// In a swipe's preview (`WorkspaceColumnPreview`): no Tips anchor, and its own test id, apart from the list's.
+  @Environment(\.sidebarPreview) private var preview
 
   /// One line of text in the outline, with the drop areas' room above and below it in the row; explaining, as tall as
   /// its words need.
@@ -188,8 +190,8 @@ struct LockDropAreaView: View {
     .foregroundColor(color.highlighted(.mild))
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(PageDropOutline(color: color, isLit: isTargeted))
-    .e2eFrame("sidebar.lockDropArea")
-    .hintAnchor(.sidebarLocked)
+    .e2eFrame(preview ? "sidebar.lockDropArea.preview" : "sidebar.lockDropArea")
+    .hintAnchor(.sidebarLocked, when: !preview)
     .padding(.vertical, EmptyTabsDropAreaView.verticalInset)
     .accessibilityHidden(true)
   }

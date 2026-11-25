@@ -251,6 +251,29 @@ void PumpWatchNoteDeferred();
 void PumpWatchPipeWriteBegin(const std::string& method, size_t bytes);
 void PumpWatchPipeWriteEnd(const std::string& method, size_t bytes);
 NSDictionary* PumpWatchStats();  // any thread
+// Shared with the main-thread freeze recorder (DewMainFreeze.mm), read off the main thread once installed.
+namespace pumpwatch {
+class Images;
+}
+const pumpwatch::Images& PumpWatchImages();
+thread_act_t PumpWatchMainThread();
+uintptr_t PumpWatchMainStackTop();
+// dladdr's names for sampled stacks (the first address of each is a pc, the rest return addresses), waited for at most a
+// second on a thread of its own; `missing` set when they didn't come in time.
+std::map<uintptr_t, std::string> PumpWatchSymbolNames(const std::vector<std::vector<uintptr_t>>& samples, bool* missing);
+bool PumpWatchCurrentTurn(uint64_t* start_ns, const char** wake);  // any thread: false when no pump turn is running
+uint64_t PumpWatchTurnsEnded();                                    // any thread
+std::string PumpWatchLoopModes();                                  // any thread: "depth 1: default"
+
+// Main-thread freeze recorder (DewMainFreeze.h/.mm): a freeze is the main thread going 250 ms without passing a run-loop
+// checkpoint while awake. Installed and started with the pump heartbeat, which forwards its run-loop activities.
+void MainFreezeInstall(CFRunLoopRef main_loop);  // main thread, from PumpWatchInstall (before its observer)
+void MainFreezeStart();
+void MainFreezeStop();
+void MainFreezeCheckpoint(CFRunLoopActivity activity);  // main thread: the heartbeat's observer
+NSDictionary* MainFreezeStats();                        // any thread
+void MainFreezeSetHandler(void (^handler)(NSDictionary* record));  // called on the recorder's thread, once a record
+void MainFreezeResetBudgetForTesting();
 // dew-engine.log's path (empty before the engine has one).
 std::string LogPath();
 // Off the main thread (the freeze watchdog): `lines` into dew-engine.log, waiting at most a second for its lock; past
@@ -383,8 +406,7 @@ void DewForgetProfileExtensionStates(void);
 - (void)browserActivated:(DewBrowser*)browser;
 - (void)clearBrowsingDataImpl:(DewProfileKind)kind
                     profileID:(nullable NSString*)profileID
-                        since:(nullable NSDate*)since
-                   completion:(void (^)(void))completion;
+                   completion:(void (^)(BOOL cookiesCleared))completion;
 - (void)extensionsStarted;
 @property(nonatomic) BOOL allowChromeCommands;
 /// Runs `block` once the profile's request context is initialized (immediately for the shared profile).
@@ -624,6 +646,7 @@ extern BOOL DewInternalBrowsersUseAlloy;
 + (instancetype)certificateErrorWithURL:(NSURL* _Nullable)url
                                    code:(NSInteger)code
                             description:(NSString*)description
+                                 strict:(BOOL)strict
                                callback:(CefRefPtr<CefCallback>)callback;
 + (instancetype)clientCertificateForHost:(NSString*)host
                                  isProxy:(BOOL)isProxy

@@ -79,6 +79,18 @@ final class UndoStackTests: XCTestCase {
     XCTAssertEqual(stack.actions.last?.title, "107")
   }
 
+  /// Edit ▸ Undo names the step `undo()` takes back: its menu name, plain "Undo" without one, nothing when empty.
+  func testMenuTitleNamesTheStepOnTop() {
+    let stack = UndoStack()
+    XCTAssertNil(stack.menuTitle)
+    stack.push(title: "Page moved", undo: {})
+    XCTAssertEqual(stack.menuTitle, "Undo")
+    stack.push(title: "Marked as done", menuName: "Mark as Done", undo: {})
+    XCTAssertEqual(stack.menuTitle, "Undo Mark as Done")
+    stack.undo()
+    XCTAssertEqual(stack.menuTitle, "Undo")
+  }
+
   func testCleanupRunsWhenActionLeavesTheMostRecentFive() {
     let stack = UndoStack()
     let log = ShellCallLog()

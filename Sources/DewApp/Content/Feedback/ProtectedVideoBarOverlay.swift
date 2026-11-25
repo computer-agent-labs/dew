@@ -4,9 +4,10 @@ import SwiftUI
 
 /// WebKit routing's bar (`ProtectedVideoBar`, the funnel's last step: protected video failed in Chromium, or in a WebKit
 /// page that stays): Dew's glass toast, as a slow page's (`SlowPageOverlay`), so nothing new is drawn. "This video can't
-/// play in Dew" with Open in Safari, Open in Chrome (when it's installed), and Try in WebKit or Load in Chromium as the
-/// funnel offers, on a row of its own. Up while its page shows here; gone when the page goes to another site, switches
-/// engine, or another page shows. Self-contained: the pane and the mini-window only place it.
+/// play in Dew" with Open in Safari, Open in <another browser that plays protected video> (when one is installed:
+/// `WebKitRouting.otherBrowser()`), and Try in WebKit or Load in Chromium as the funnel offers, on a row of its own. Up
+/// while its page shows here; gone when the page goes to another site, switches engine, or another page shows.
+/// Self-contained: the pane and the mini-window only place it.
 struct ProtectedVideoBarOverlay: View {
   let tab: BrowserTab
   @Environment(AppState.self) private var app
@@ -57,10 +58,9 @@ struct ProtectedVideoBarOverlay: View {
     var toast = Toast(id: Self.toastID(tab.id, serial: serial), title: title, text: text, icon: "play.slash", iconColorRole: .failure, sticky: true,
                       showsDismissButton: true,
                       action: Toast.Action(title: "Open in Safari", perform: act { _ = routing.openOutside(tab, bundleID: WebKitRouting.safariBundleID) }),
-                      secondaryAction: bar.chromeInstalled
-                        ? Toast.Action(title: "Open in Chrome", plain: true, perform: act {
-                          _ = routing.openOutside(tab, bundleID: WebKitRouting.chromeBundleID)
-                        }) : nil)
+                      secondaryAction: bar.otherBrowser.map { other in
+                        Toast.Action(title: "Open in \(other.name)", plain: true, perform: act { _ = routing.openOutside(tab, bundleID: other.bundleID) })
+                      })
     if bar.offer.tryWebKit { toast.moreActions.append(Toast.Action(title: "Try in WebKit", plain: true, perform: act { routing.tryIn(tab, .webkit) })) }
     if bar.offer.tryChromium {
       toast.moreActions.append(Toast.Action(title: "Load in Chromium", plain: true, perform: act { routing.tryIn(tab, .chromium) }))

@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import DewEngine
 import OSLog
 
 /// Help's reports against the mock server: the crash note's Report it, the send sheet,
@@ -211,6 +212,134 @@ extension UISuites {
       }
     }
 
+    s.test("main-thread freezes: holding the main thread 400 ms records one freeze, with where it was held and the key press that waited; 150 ms records none; the record is in the flight recorder, the journal and a problem report's freezes.txt; past six an hour freezes are counted, not recorded",
+           requires: [.shellDriver, .realEngine]) { ctx in
+      _ = try await ctx.shell()
+      let services = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.services, "services")
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      try ctx.require(FlightRecorder.isEnabled, "the flight recorder is on")
+      @MainActor func stats() -> [String: Any] { DewEngineBootstrap.mainFreezes(services.engine) }
+      @MainActor func count(_ key: String) -> Int { (stats()[key] as? Int) ?? 0 }
+      try ctx.require((stats()["installed"] as? Bool) == true, "the recorder is installed with the engine's pump")
+      DewEngineBootstrap.resetMainFreezeBudgetForTesting()
+      await ctx.sleep(1.5)  // the launch's own freezes are recorded by now
+      let recordedBefore = count("recorded")
+      let kept = services.flightRecorder.freezes.count
+      let journalBefore = FlightJournal.shared.events().filter { $0.kind == .freeze }.count
+      func held(_ freeze: MainFreeze) -> Bool { freeze.lines.contains { $0.contains("usleep") } }
+
+      // A key press (F19: nothing in Dew takes it) made now, so it queues behind the hold and waits for it.
+      let f19 = String(Character(UnicodeScalar(NSF19FunctionKey)!))
+      let key = try ctx.unwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
+                                                characters: f19, charactersIgnoringModifiers: f19, isARepeat: false,
+                                                keyCode: 80), "a key event")
+      NSApp.postEvent(key, atStart: false)
+      usleep(400_000)
+      await ctx.sleep(1)
+      usleep(150_000)
+      try await ctx.waitUntil("the 400 ms hold is recorded", timeout: 15) {
+        services.flightRecorder.freezes.dropFirst(kept).contains(where: held)
+      }
+      await ctx.sleep(1.5)  // time for a second record, if the 150 ms hold made one
+      let ours = services.flightRecorder.freezes.dropFirst(kept).filter(held)
+      ctx.expectEqual(ours.count, 1, "one record for the two holds: the 400 ms one")
+      let freeze = try ctx.unwrap(ours.first, "the record")
+      ctx.metric("main_freeze.recorded_length", freeze.ms)
+      ctx.expect(freeze.ms >= 395 && freeze.ms < 700, "about 400 ms long", "\(freeze.ms) ms")
+      let text = freeze.lines.joined(separator: "\n")
+      ctx.log(text)
+      let samples = freeze.lines.first.flatMap { line in
+        line.range(of: #"(\d+) samples"#, options: .regularExpression).map { Int(line[$0].split(separator: " ")[0]) ?? 0 }
+      } ?? 0
+      ctx.metric("main_freeze.samples", Double(samples), unit: "count")
+      ctx.expect(samples >= 4, "sampled while it lasted (every 20 ms from 250 ms in: about 8)", "\(samples)")
+      ctx.expect(text.contains("1 key press waited"), "the key press made during it waited for it", freeze.lines.first(where: { $0.hasPrefix("input:") }))
+      ctx.expect(text.contains("images: ") && text.range(of: #"[0-9A-F]{8}-[0-9A-F]{4}-"#, options: .regularExpression) != nil,
+                 "the images' UUIDs, to name frames from a build's dSYMs")
+      ctx.expect(!text.contains("/Users/"), "image names, no folders")
+      ctx.expect(FlightJournal.shared.events().filter { $0.kind == .freeze }.count > journalBefore, "a Dew froze line in the journal")
+      ctx.expect(count("recorded") > recordedBefore, "the engine counts it")
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let status = await DewCommands(appDelegate: delegate).handle(DewRequest(argv: ["status"], cwd: NSTemporaryDirectory(), json: true))
+      let statusFreezes = (try? JSONSerialization.jsonObject(with: Data(status.stdout.utf8)) as? [String: Any])?["mainFreezes"] as? [String: Any]
+      ctx.expect((statusFreezes?["lastRecord"] as? [String: Any])?["at"] is String && statusFreezes?["since"] is String,
+                 "dew status --json still answers with a freeze recorded, its times as text", String(status.stdout.prefix(200)))
+
+      // Every problem report (not only Dew is slow right now) carries it, with Dew's health.
+      let bundle = ReportBundle()
+      let loading = Task { await bundle.load(env.diagnostics, slow: false) }
+      ctx.onCleanup { loading.cancel() }
+      try await ctx.waitUntil("the report's freezes", timeout: 30) { bundle.freezesFile != nil }
+      let file = bundle.attachments(crash: nil, includeCrash: false).first { $0.name == "freezes.txt" }
+      ctx.expect(file?.text?.contains("usleep") == true, "freezes.txt in the report holds the record")
+      ctx.expect(file?.text?.contains("Since Dew started") == true && file?.text?.contains("\n  key presses ") == true,
+                 "and starts with the totals: freezes by length, and how late key presses reached the main thread",
+                 file?.text.map { String($0.prefix(600)) })
+      let label = bundle.healthLabel ?? ""
+      ctx.expect((label.hasSuffix(", and freezes") || label == "Dew's health: freezes and how late keys reached Dew")
+                 && label.rangeOfCharacter(from: .decimalDigits) == nil,
+                 "the health row names it (with or without health samples yet), with no count", label)
+      bundle.includeHealth = false
+      ctx.expect(!bundle.attachments(crash: nil, includeCrash: false).contains { $0.name == "freezes.txt" },
+                 "unticking Dew's health leaves it out")
+
+      // The hourly limit: seven 400 ms holds after a fresh hour make six records; the seventh is counted. (400 ms, as
+      // above: a hold just past 250 ms can end before a late watcher looks on a loaded Mac, and is then counted only
+      // in the totals.)
+      DewEngineBootstrap.resetMainFreezeBudgetForTesting()
+      await ctx.sleep(0.5)
+      let recorded = count("recorded")
+      let notRecorded = count("notRecorded")
+      @MainActor func counts() -> String {
+        ["freezes", "recorded", "notRecorded", "nestedWaits"].map { "\($0) \(count($0))" }.joined(separator: ", ")
+          + "; lengths \(stats()["freezeLengths"] ?? "?")"
+      }
+      ctx.log("before the seven holds: \(counts())")
+      for _ in 0..<7 {
+        usleep(400_000)
+        await ctx.sleep(0.6)
+      }
+      ctx.onCleanup { ctx.log("after the seven holds: \(counts())") }
+      try await ctx.waitUntil("six recorded", timeout: 10) { count("recorded") - recorded >= 6 }
+      try await ctx.waitUntil("the seventh counted", timeout: 10) { count("notRecorded") > notRecorded }
+      ctx.expectEqual(count("recorded") - recorded, 6, "six an hour, no more")
+    }
+
+    s.test("main-thread freezes: what the recorder costs while nothing freezes (checkpoints, watcher checks and parks over 10 s idle, and 10 s with a page scrolling)",
+           requires: [.shellDriver, .realEngine]) { ctx in
+      _ = try await ctx.shell()
+      let services = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.services, "services")
+      @MainActor func stats() -> [String: Any] { DewEngineBootstrap.mainFreezes(services.engine) }
+      @MainActor func count(_ key: String) -> Double { (stats()[key] as? NSNumber)?.doubleValue ?? 0 }
+      await ctx.sleep(2)
+      @MainActor func measure(_ name: String, during: () async -> Void) async {
+        let (c0, t0, p0) = (count("checkpoints"), count("watcherTicks"), count("watcherParks"))
+        let cpu0 = count("watcherCPUMs")
+        let start = Date()
+        await during()
+        let elapsed = Date().timeIntervalSince(start)
+        ctx.metric("main_freeze.\(name).checkpoints_per_s", (count("checkpoints") - c0) / elapsed, unit: "count")
+        ctx.metric("main_freeze.\(name).watcher_wakes_per_s", (count("watcherTicks") - t0) / elapsed, unit: "count")
+        ctx.metric("main_freeze.\(name).parks", count("watcherParks") - p0, unit: "count")
+        ctx.metric("main_freeze.\(name).watcher_cpu_us_per_s", (count("watcherCPUMs") - cpu0) * 1000 / elapsed, unit: "us")
+        ctx.log("\(name): \(Int(count("freezes"))) freezes so far")
+      }
+      await measure("idle") { await ctx.sleep(10) }
+      // Scroll events through sendEvent: each one's delay is measured on the way in.
+      await measure("scrolling") {
+        for i in 0..<200 {
+          if let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(i % 40 < 20 ? -12 : 12), wheel2: 0, wheel3: 0),
+             let event = NSEvent(cgEvent: e) {
+            NSApp.postEvent(event, atStart: false)
+          }
+          await ctx.sleep(0.05)
+        }
+      }
+      ctx.expect(true, "measured")
+    }
+
     s.test("reports: Dew is slow right now samples Dew, then the send sheet offers it with Dew's health (a chart), recent problems and the log, ticked; Send carries what's ticked, redacted",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
@@ -234,6 +363,10 @@ extension UISuites {
         .notice("e2e reports: loaded \("https://secret.example.com/inbox?token=1", privacy: .public) from \(NSHomeDirectory(), privacy: .public)")
 
       backend.reports.drafts[.problem] = "Everything stutters when I switch workspaces."
+      // A main-thread freeze as the engine records one (its lines name an address only as a test can).
+      services.flightRecorder.add(MainFreeze(time: Date(), ms: 412, lines: [
+        "main thread held 0.41 s (seen at 0.25 s, 8 samples)", "e2e freeze: https://secret.example.com/inbox?token=1",
+      ]))
       env.run(.reportSlow)
       try await ctx.waitUntil("the sheet watches Dew", timeout: 5) { E2EViewFrames.frame("report.slowCapturing", in: w) != nil }
       try await ctx.waitUntil("Dew's samples, ticked", timeout: 45) { E2EViewFrames.frame("report.includeSlow", in: w) != nil }
@@ -262,6 +395,9 @@ extension UISuites {
       ctx.expect(kinds.contains("health"), "Dew's health went (\(kinds))")
       ctx.expect(kinds.contains("log"), "the log went")
       ctx.expect(kinds.contains("sample"), "Dew's samples went")
+      let freezes = files.first { $0["name"].string == "freezes.txt" }?["text"].string ?? ""
+      ctx.expect(freezes.contains("main thread held 0.41 s"), "the main-thread freezes went with Dew's health", String(freezes.prefix(300)))
+      ctx.expect(freezes.contains("https://secret.example.com") && !freezes.contains("token=1"), "redacted: the address a site")
       ctx.expect(!kinds.contains("journal"), "unticked, recent problems stayed")
       let health = files.first { $0["kind"].string == "health" }?["text"].string ?? ""
       let samples = (try? JSONSerialization.jsonObject(with: Data(health.utf8)) as? [String: Any])?["samples"] as? [Any]
@@ -269,7 +405,7 @@ extension UISuites {
       let log = files.first { $0["kind"].string == "log" }?["text"].string ?? ""
       ctx.expect(log.contains("e2e reports: loaded https://secret.example.com from ~"), "the log line, its address a site and the home folder ~")
       ctx.expect(!log.contains("token=1") && !log.contains(NSHomeDirectory()), "nothing more of either")
-      let sample = files.first { $0["kind"].string == "sample" }?["text"].string ?? ""
+      let sample = files.first { $0["kind"].string == "sample" && $0["name"].string != "freezes.txt" }?["text"].string ?? ""
       ctx.expect(sample.contains("Call graph"), "a sample of Dew")
       ctx.expect(!sample.contains(NSHomeDirectory()), "the sample's paths lose the home folder")
       try await ctx.waitUntil("the sheet closes", timeout: 3) { env.modals.modal == nil }
@@ -521,6 +657,8 @@ private final class SlowLogDiagnostics: ReportDiagnosticsSource {
 
   func healthSamples(since: Date) -> [HealthSample] { base.healthSamples(since: since) }
   func journalEvents(since: Date) -> [JournalEvent] { base.journalEvents(since: since) }
+  func freezes(since: Date) -> [MainFreeze] { base.freezes(since: since) }
+  func freezeTotals() -> MainFreezeTotals? { base.freezeTotals() }
   func logText(since: Date, limit: Int) async -> String {
     try? await Task.sleep(for: .seconds(delay))
     return await base.logText(since: since, limit: limit)

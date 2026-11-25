@@ -155,12 +155,13 @@ public enum ProtectedPlaybackClassifier {
 /// One visit's fallback funnel: WebKit fails on a page it
 /// was routed to → Dew loads it again in Chromium by itself (once per visit, after the unsaved-input check); an explicit
 /// error saves the site's WebKit failure, a stall (`webKitKeyWaitSeconds`) doesn't (`WebKitRouting.playbackReport`);
-/// Chromium fails → the bar (Open in Safari, Open in Chrome, and Try in WebKit when the page wasn't tried in WebKit this
-/// visit). Never back to WebKit by itself; one switch per direction per visit; the bar
-/// once per attempt. A visit is a page's time on one site: it starts again when the page's main document commits on
+/// Chromium fails → the bar (Open in Safari, Open in <another browser> as `WebKitRouting.otherBrowser()` picks, and Try in
+/// WebKit when the page wasn't tried in WebKit this visit). Never back to WebKit by itself; one switch per direction per
+/// visit; the bar once per attempt. A visit is a page's time on one site: it starts again when the page's main document commits on
 /// another site.
 public struct ProtectedVideoFunnel: Sendable, Equatable {
-  /// What the bar offers besides Open in Safari (always) and Open in Chrome (when Chrome is installed).
+  /// What the bar offers besides Open in Safari (always) and Open in <another browser> (`WebKitRouting.otherBrowser()`,
+  /// when one is installed).
   public struct BarOffer: Sendable, Equatable {
     /// "Try in WebKit": a Chromium page not tried in WebKit this visit.
     public var tryWebKit: Bool
