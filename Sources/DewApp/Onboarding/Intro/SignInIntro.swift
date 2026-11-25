@@ -15,8 +15,9 @@ final class SignInIntroModel {
   /// Get started, pressed: the welcome plays on to the sign-in.
   @ObservationIgnored var resume: (() -> Void)?
   /// The ring wiping the glass's dew, in the card's points: when it starts (the story's seconds), how fast it grows (a
-  /// second) and its soft edge; nil: none.
-  @ObservationIgnored var ring: (start: Double, speed: Double, soft: Double)?
+  /// second) and its soft edge; nil: none. Observed, so a card laid out before it was set redraws with it (it's set once
+  /// or twice, never per frame).
+  var ring: (start: Double, speed: Double, soft: Double)?
 }
 
 /// The card's views under the intro's clock: they read it from the environment (`signInReveal`), so only they redraw on
@@ -186,14 +187,16 @@ final class SignInIntro: NSObject {
     window.alphaValue = 0
     window.ignoresMouseEvents = true
     model.reveal = SignInCardReveal(frame: .hidden)
+    setRing()
     app.signInIntro = model
     seeThrough()
     IntroStage.afterSystemPrompts { [weak self] answered in
       guard let self, !isFinished else { return }
       window.ignoresMouseEvents = false
-      if answered, app.requiresSignIn {
+      // Shown once the intro is set up on it (the ring, its stoplights, level and shadow), not before.
+      if answered, app.requiresSignIn, begin() {
         window.alphaValue = 1
-        if begin() { return }
+        return
       }
       isFinished = true
       app.signInIntro = nil
@@ -211,6 +214,18 @@ final class SignInIntro: NSObject {
     window.backgroundColor = .clear
   }
 
+  /// The ring wiping the glass's dew, in the card's points (its speed and edge are in screen heights), for the name's mask
+  /// (`IntroNameMask`): set before the card first lays out under the intro. A look without a ring (a shader exported
+  /// with no wipe) gets one that has passed everything from the glass's first frame, so the name isn't left hidden.
+  private func setRing() {
+    guard let ring = GlassIntro.Look.signIn.ring else {
+      model.ring = (0, .infinity, 0)
+      return
+    }
+    guard let height = (window.screen ?? NSScreen.main)?.frame.height else { return }
+    model.ring = (ring.start, ring.speed * height, ring.soft * height)
+  }
+
   /// The card hidden from its first frame and raised over the glass, which lines up with it (the window is the card by
   /// now: `MainWindowController` sized and placed it) and plays. False without the glass (no Metal).
   private func begin() -> Bool {
@@ -225,9 +240,7 @@ final class SignInIntro: NSObject {
     }
     model.reveal = SignInCardReveal(frame: .hidden)
     model.resume = { [weak self] in self?.resume() }
-    if let ring = GlassIntro.Look.signIn.ring, let height = (window.screen ?? NSScreen.main)?.frame.height {
-      model.ring = (ring.start, ring.speed * height, ring.soft * height)
-    }
+    setRing()
     app.signInIntro = model
     seeThrough()
     setStoplights(0)

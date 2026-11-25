@@ -331,6 +331,27 @@ final class FirstLaunchIntroTests: XCTestCase {
     XCTAssertEqual(timing.mark(at: IntroFrame.hidden.signTime).opacity, 0)
   }
 
+  /// The name brought in by the ring shows only where the ring has passed: hidden, never open, while the ring or the
+  /// name's place isn't known yet (a card laid out while a macOS prompt held the intro back showed the mark at once).
+  func testOnlyTheRingShowsTheName() {
+    let ring = (start: 3.5, speed: 100.0, soft: 20.0)
+    func mask(_ t: Double, ring: (start: Double, speed: Double, soft: Double)?, reach: Double?, complete: Bool = false)
+      -> IntroNameMask {
+      IntroNameMask.at(isComplete: complete, nameByRing: 1, rippleTime: t, ring: ring, scale: 2, reach: reach)
+    }
+    XCTAssertEqual(mask(1, ring: nil, reach: 100), .hidden)
+    XCTAssertEqual(mask(4, ring: ring, reach: nil), .hidden)
+    XCTAssertEqual(mask(IntroFrame.hidden.rippleTime, ring: ring, reach: 100), .hidden)
+    XCTAssertEqual(mask(3.4, ring: ring, reach: 100), .hidden)
+    XCTAssertEqual(mask(4, ring: ring, reach: 100), .ring(radius: 25, soft: 10))
+    XCTAssertEqual(mask(8, ring: ring, reach: 100), .open)
+    XCTAssertEqual(mask(1, ring: nil, reach: nil, complete: true), .open)
+    // A look without a ring: one that has passed everything from the glass's first frame.
+    let passed = (start: 0.0, speed: Double.infinity, soft: 0.0)
+    XCTAssertEqual(mask(IntroFrame.hidden.rippleTime, ring: passed, reach: 100), .hidden)
+    XCTAssertEqual(mask(0.02, ring: passed, reach: 100), .open)
+  }
+
   // MARK: When it plays
 
   func testPlaysOnlyOnAFirstLaunchSignedOutWithoutAutomation() {

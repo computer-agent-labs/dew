@@ -138,31 +138,28 @@ private struct SignInIntroGlide: ViewModifier {
     }
   }
 
-  /// Reaching past the name's frame (by `Self.maskRoom`), so its shadows aren't cut.
+  /// Reaching past the name's frame (by `Self.maskRoom`), so its shadows aren't cut. Hidden while the intro plays until
+  /// the ring and the name's place are both known (`IntroNameMask`).
   @ViewBuilder private func ringMask(center: CGPoint, scale: CGFloat) -> some View {
     let room = Self.maskRoom
-    if reveal.isComplete || IntroTiming.current.nameByRing <= 0 || frame.width <= 0 {
+    let card = Metrics.signInWindowSize
+    // The card's middle in the name's space.
+    let c = CGPoint(x: frame.width / 2 + (card.width / 2 - center.x) / scale,
+                    y: frame.height / 2 + (card.height / 2 - center.y) / scale)
+    let far = [CGPoint(x: 0, y: 0), CGPoint(x: frame.width, y: 0), CGPoint(x: 0, y: frame.height),
+               CGPoint(x: frame.width, y: frame.height)].map { hypot($0.x - c.x, $0.y - c.y) }.max()!
+    switch IntroNameMask.at(isComplete: reveal.isComplete, nameByRing: IntroTiming.current.nameByRing,
+                            rippleTime: reveal.frame.rippleTime, ring: model?.ring, scale: scale,
+                            reach: frame.width > 0 ? far + room : nil) {
+    case .open:
       Color.black.padding(-room)
-    } else if let ring = model?.ring {
-      let card = Metrics.signInWindowSize
-      let r = ring.speed * (reveal.frame.rippleTime - ring.start) / scale, soft = ring.soft / scale
-      // The card's middle in the name's space.
-      let c = CGPoint(x: frame.width / 2 + (card.width / 2 - center.x) / scale,
-                      y: frame.height / 2 + (card.height / 2 - center.y) / scale)
-      let far = [CGPoint(x: 0, y: 0), CGPoint(x: frame.width, y: 0), CGPoint(x: 0, y: frame.height),
-                 CGPoint(x: frame.width, y: frame.height)].map { hypot($0.x - c.x, $0.y - c.y) }.max()!
-      if r <= 0 {
-        Color.clear
-      } else if r - soft >= far + room {
-        Color.black.padding(-room)
-      } else {
-        RadialGradient(stops: [.init(color: .black, location: max(0, (r - soft) / r)), .init(color: .clear, location: 1)],
-                       center: UnitPoint(x: (c.x + room) / (frame.width + 2 * room), y: (c.y + room) / (frame.height + 2 * room)),
-                       startRadius: 0, endRadius: r)
-          .padding(-room)
-      }
-    } else {
-      Color.black.padding(-room)
+    case .hidden:
+      Color.clear
+    case let .ring(r, soft):
+      RadialGradient(stops: [.init(color: .black, location: max(0, (r - soft) / r)), .init(color: .clear, location: 1)],
+                     center: UnitPoint(x: (c.x + room) / (frame.width + 2 * room), y: (c.y + room) / (frame.height + 2 * room)),
+                     startRadius: 0, endRadius: r)
+        .padding(-room)
     }
   }
 
