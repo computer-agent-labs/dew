@@ -862,6 +862,22 @@ public final class TabRuntime {
     if !b.profile.isSameJar(as: expectedProfile(for: tab)) { recreateBrowser(for: tab); return }
     b.reload(ignoringCache: ignoringCache)
   }
+  /// The error card's Try Again. A WebKit page's failed load loads the address that failed again (`retryFailedLoad`):
+  /// WebKit commits nothing for it, so after a failed link a reload loads the page left under the card. Everything else
+  /// reloads as `reload` does: a Chromium page's error is committed at the failed address, so its reload retries that
+  /// (and drops the card at once, as WebKit's retry does); a crashed or stuck page, or one in another cookie jar; and a
+  /// failed form submit (POST), which the retry would load as a GET without its form, as `ErrorAutoRetry` never retries
+  /// one: the reload shows the form again.
+  public func tryAgain(_ tab: BrowserTab) {
+    guard let b = browsers[tab.id], b.pageEngine == .webkit, let error = b.state.lastError, !error.isPost,
+          tab.liveState.trouble == nil, !tab.liveState.isCrashed, hangSpells[tab.id] == nil,
+          b.profile.isSameJar(as: expectedProfile(for: tab)) else {
+      reload(tab)
+      return
+    }
+    crashReloads[tab.id] = nil
+    b.retryFailedLoad()
+  }
   public func stop(_ tab: BrowserTab) {
     tab.liveState.slowPageStopped(pendingURL: browsers[tab.id]?.state.pendingNavigationURL)  // "Stopped loading <host>"
     browsers[tab.id]?.stopLoading()

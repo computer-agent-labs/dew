@@ -99,7 +99,7 @@ struct ErrorPageView: View {
     guard let action = content?.action else { return }
     switch action {
     case .reload:
-      app.runtime.reload(tab)
+      app.runtime.tryAgain(tab)
     case .forceReload:
       app.runtime.continuePastCertificate(tab, url: error.failedURL ?? tab.url)
     case .editURL:

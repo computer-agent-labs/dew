@@ -280,7 +280,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     }
     state.pendingNavigationURL = url
     if let host = url.host(), engine?.unreachableHosts.contains(host) == true {
-      failUnreachable(url)
+      failUnreachable(url, isPost: request.method.uppercased() == "POST")
       return
     }
     if url.host() == "pending.test" {
@@ -431,7 +431,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     state.progress = 0.1
     notify([.loading, .content])
     if let host = url.host(), engine?.unreachableHosts.contains(host) == true {
-      failUnreachable(url)
+      failUnreachable(url, isPost: error.isPost)
     } else {
       startLoad(url)
     }
@@ -449,15 +449,15 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   }
 
   /// A load to a server that's down: ERR_CONNECTION_REFUSED after the engine's load time, nothing committed (the error
-  /// replaces what the page showed, as Chromium's error page does).
-  private func failUnreachable(_ url: URL) {
+  /// replaces what the page showed, as Chromium's error page does). `isPost`: it was a form's POST (`LoadError.isPost`).
+  private func failUnreachable(_ url: URL, isPost: Bool = false) {
     loadTask?.cancel()
     state.isLoading = true
     state.progress = 0.1
     notify(.loading)
     let fail = { @MainActor [weak self] in
       guard let self else { return }
-      self.state.lastError = LoadError(code: -102, description: "ERR_CONNECTION_REFUSED", failedURL: url)
+      self.state.lastError = LoadError(code: -102, description: "ERR_CONNECTION_REFUSED", failedURL: url, isPost: isPost)
       self.state.loadFailureCount += 1
       self.state.navigationPendingSince = nil
       self.state.pendingNavigationURL = nil
