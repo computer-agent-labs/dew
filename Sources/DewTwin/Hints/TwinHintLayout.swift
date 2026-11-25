@@ -276,6 +276,16 @@ enum HintCardLayout {
     return HintPlacement(card: CGRect(x: x, y: y, width: body.width, height: body.height))
   }
 
+  /// Lazy Search's step done: in the middle of the page, just under the practice page's words (they end within its top
+  /// 120 pt), where the box's results were and the eye is when the box closes (main 17cb4ae91).
+  static func underPageWords(body: CGSize, bounds b: CGRect, page: CGRect) -> HintPlacement {
+    let area = page.width >= body.width ? page : b
+    let x = max(min(area.midX - body.width / 2, b.maxX - body.width), b.minX)
+    // (The page's frame has the top bar over its words; their 120 pt start under it.)
+    let y = max(min(page.minY + Metrics.topBarHeight + 128, b.maxY - body.height), b.minY)
+    return HintPlacement(card: CGRect(x: x, y: y, width: body.width, height: body.height))
+  }
+
   static func centredLow(body: CGSize, bounds b: CGRect, page: CGRect) -> HintPlacement {
     let area = page.width >= body.width ? page : b
     let x = max(min(area.midX - body.width / 2, b.maxX - body.width), b.minX)

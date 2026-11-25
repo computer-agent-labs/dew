@@ -107,6 +107,9 @@ private struct HintCardPlan {
   var title: CGRect = .zero
   /// A hint's strip (`HintA2StripBody`), where it sits in the card.
   var strip: CGRect?
+  /// Where a tour card's words end (its title, and its instructions or its result), above its buttons' row: the words
+  /// before fade out within that much of the card as these come in (`HintCardView.takeWords`).
+  var wordsBottom: CGFloat = 0
 }
 
 /// The pieces of a card's words that stay together on a line (`HintBodyText`'s runs, line for line).
@@ -337,10 +340,9 @@ private enum HintCardPlanner {
         y += 6 + h
       }
       y += 12
-      y += body(model.bodyParts, ink: ink.body, size: 14, width: width, origin: CGPoint(x: inset.x, y: y), more: more, into: &plan.drawn)
-      y += 16
       if let result = model.result {
-        // "✓ Marked as done": the step's result, in its colour, the height of the buttons' row.
+        // The step was just done: what happened, in place of what to do (`TourResultLine`, main 17cb4ae91: the card kept
+        // saying to do what had just been done), until Next. "✓ Marked as done" in the step's colour, the buttons' height.
         let resultColour = colour.readable(on: palette.background, minimum: more ? 7 : Contrast.text)
         let text = NSAttributedString(string: result, attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .medium),
                                                                    .foregroundColor: resultColour])
@@ -351,24 +353,41 @@ private enum HintCardPlanner {
         plan.drawn.append(.text(text, words))
         plan.result = CGRect(x: inset.x, y: y, width: width, height: mainHeight)
         y += mainHeight
-      } else if model.step == .finale {
+      } else {
+        y += body(model.bodyParts, ink: ink.body, size: 14, width: width, origin: CGPoint(x: inset.x, y: y), more: more, into: &plan.drawn)
+      }
+      plan.wordsBottom = y
+      y += 16
+      // The card's buttons as the step has them (`TourCardView.actions`): the quiet one at the left, the main one at the
+      // right, or one main button across the row (the last card). One row whatever the step.
+      let skipTour = HintCardAction(title: "Skip tour", id: "tour.card.skip", perform: actions.skip)
+      let notNow = HintCardAction(title: "Not now", id: "tour.card.notNow", perform: actions.notNow)
+      if model.result == nil, model.step == .finale {
+        // (Return and Esc too, while it's up: `HintSystem.finaleKeys`.)
         let row = CGRect(x: inset.x, y: y, width: width, height: wideHeight)
         plan.main = (HintCardAction(title: "Start browsing", id: "tour.card.finish", perform: actions.finish), row, true)
         y += wideHeight
       } else {
         let row = CGRect(x: inset.x, y: y, width: width, height: mainHeight)
-        if model.step == .dewAgentSetup {
-          plan.quiet = (HintCardAction(title: "Not now", id: "tour.card.notNow", perform: actions.notNow), row)
+        if model.result != nil {
+          // The person moves on when they've read it: no timer (Return too: `HintSystem.watchResultKeys`).
+          plan.quiet = (skipTour, row)
+          plan.main = (HintCardAction(title: "Next", id: "tour.card.next", perform: actions.next), row, false)
+        } else if model.step == .dewAgentSetup {
+          // Theirs to answer: no Show me, and no Skip tour (Not now is the way past it); with AI off, "Turn on AI" first.
+          plan.quiet = (notNow, row)
           if model.needsAI { plan.main = (HintCardAction(title: "Turn on AI", id: "tour.card.goAhead", perform: actions.goAhead), row, false) }
         } else if model.step == .askDew, model.needsAI {
-          plan.quiet = (HintCardAction(title: "Not now", id: "tour.card.notNow", perform: actions.notNow), row)
+          plan.quiet = (notNow, row)
           plan.main = (HintCardAction(title: "Turn on AI", id: "tour.card.showMe", perform: actions.showMe), row, false)
         } else {
-          plan.quiet = (HintCardAction(title: "Skip tour", id: "tour.card.skip", perform: actions.skip), row)
-          if !model.demo {
-            let title = model.needsAI ? "Turn on AI" : model.step == .sidebar ? "Next" : "Show me"
-            plan.main = (HintCardAction(title: title, id: "tour.card.showMe", perform: actions.showMe), row, false)
-          }
+          plan.quiet = (skipTour, row)
+          // (The sidebar step has nothing to do but read: "Next". Show me's hop, away: "Hop back", which comes back and
+          // goes on. Ask Dew with AI off: its Show me turns AI on first.)
+          let main = model.demo ? HintCardAction(title: "Hop back", id: "tour.card.hopBack", perform: actions.showMe)
+            : HintCardAction(title: model.needsAI ? "Turn on AI" : model.step == .sidebar ? "Next" : "Show me", id: "tour.card.showMe",
+                             perform: actions.showMe)
+          plan.main = (main, row, false)
         }
         y += mainHeight
       }
@@ -400,6 +419,8 @@ struct HintCardActions {
   var finish: () -> Void = {}
   var goAhead: () -> Void = {}
   var notNow: () -> Void = {}
+  /// A step's result card: on to the next step (`HintSystem.tourNext`).
+  var next: () -> Void = {}
 }
 
 // MARK: - The glass key
@@ -890,6 +911,55 @@ final class HintCardView: NSView {
     return CATransform3DTranslate(t, -dx, -dy, 0)
   }
 
+  // MARK: From one tour step to the next
+
+  /// The tour has moved on and the card is about to go to the next step's place, or is on its way (`HintPresenter`'s
+  /// `holding` and `gliding`): its buttons fade and take no press meanwhile (`TourCardView(moving:)`).
+  private(set) var moving = false
+
+  func setMoving(_ now: Bool, animated: Bool) {
+    guard now != moving else { return }
+    moving = now
+    for button in [quiet, main] as [NSView?] {
+      guard let button, let layer = button.layer else { continue }
+      // motion: the buttons fade while the card waits for the window to settle before it moves to the next step
+      TwinLayerMotion.set(layer, "opacity", to: now ? 0.35 : 1, animation: animated ? .easeOut(duration: 0.15) : nil, gated: false)
+    }
+    quiet?.enabled = !now
+    main?.enabled = !now
+  }
+
+  /// The words before (`old`'s: its title, and its instructions or its result) fade out within this card's words as
+  /// these fade in, in the one glass, which has this card's size already (`TourCardView`'s `wordsSerial` crossfade: what
+  /// shows lies over the words laid out at their own size, clipped to them). The buttons' row is this card's at once.
+  func takeWords(from old: HintCardView) {
+    guard case .tour = content, case .tour = old.content else { return }
+    let previous = old.words
+    previous.removeFromSuperview()
+    // (Its drawing stays as it fades; its result's frame for the E2E is this card's now.)
+    previous.result = nil
+    previous.dots = nil
+    previous.title = ""
+    let clip = HintWordsClip(frame: CGRect(x: 0, y: 0, width: plan.size.width, height: plan.wordsBottom))
+    clip.addSubview(previous)
+    addSubview(clip, positioned: .above, relativeTo: words)
+    // The step's words crossfade (`HintPresenter.wordsAnimation`, a raw `withAnimation`: animations off too).
+    let fade = Animation.easeInOut(duration: 0.25)
+    if let layer = words.layer {
+      TwinLayerMotion.set(layer, "opacity", to: 0, animation: nil, gated: false)
+      // motion: the tour card's words crossfade in its one glass (the step done, the next step)
+      TwinLayerMotion.set(layer, "opacity", to: 1, animation: fade, gated: false)
+    }
+    if let layer = previous.layer {
+      // motion: the same
+      TwinLayerMotion.set(layer, "opacity", to: 0, animation: fade, gated: false)
+    }
+    Task { @MainActor [weak clip] in
+      try? await Task.sleep(for: .milliseconds(Int(max(0.25, Motion.duration(0.25)) * 1000) + 50))
+      clip?.removeFromSuperview()
+    }
+  }
+
   /// Just done: the ✓ stands where "Got it!" was, and the buttons go (a spring, or a fade with Reduce Motion).
   private func celebrate(animated: Bool) {
     // The strip: its ✓'s circle fills with the card's colour (`HintA2StripBody(mastered: celebrating)`).
@@ -954,6 +1024,26 @@ enum HintStageMotion {
     case .hidden, .leaving, .mastered: return .easeOut(duration: 0.16)
     }
   }
+}
+
+/// The words a tour card had before, fading out within the new words' frame (`HintCardView.takeWords`): it clips them,
+/// and takes no clicks.
+@MainActor
+private final class HintWordsClip: NSView {
+  override var isFlipped: Bool { true }
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.masksToBounds = true
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func isAccessibilityElement() -> Bool { false }
+  override func accessibilityChildren() -> [Any]? { [] }
 }
 
 /// The card's title, words, dots and result, drawn in one pass (they take no clicks).
@@ -1099,6 +1189,17 @@ final class HintMainButton: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// Off while the tour's card waits for and goes to the next step (`HintCardView.setMoving`): no hover, no press.
+  var enabled = true {
+    didSet {
+      guard !enabled, hovering || pressed else { return }
+      hovering = false
+      pressed = false
+      look()
+      TwinHintPointer.button(false)
+    }
+  }
+
   init(action: HintCardAction, wide: Bool) {
     self.action = action
     self.wide = wide
@@ -1154,15 +1255,21 @@ final class HintMainButton: NSView {
   override func mouseExited(with event: NSEvent) { hover(false) }
 
   private func hover(_ now: Bool) {
+    guard enabled || !now else { return }
     hovering = now
     look()
     TwinHintPointer.button(now)
     if HintChecks.enabled { HintChecks.buttonHover["main"] = now }
   }
   // Pointer action: none — a button
-  override func mouseDown(with event: NSEvent) { pressed = true; look() }
+  override func mouseDown(with event: NSEvent) {
+    guard enabled else { return }
+    pressed = true
+    look()
+  }
   // Pointer action: none — a button
   override func mouseDragged(with event: NSEvent) {
+    guard enabled else { return }
     let inside = bounds.contains(convert(event.locationInWindow, from: nil))
     if inside != pressed { pressed = inside; look() }
   }
@@ -1171,10 +1278,11 @@ final class HintMainButton: NSView {
     let inside = bounds.contains(convert(event.locationInWindow, from: nil))
     pressed = false
     look()
-    if inside { action.perform() }
+    if inside, enabled { action.perform() }
   }
 
   override func accessibilityPerformPress() -> Bool {
+    guard enabled else { return false }
     action.perform()
     return true
   }
@@ -1203,6 +1311,17 @@ final class HintQuietButton: NSView {
   private var tracking: NSTrackingArea?
 
   override var isFlipped: Bool { true }
+
+  /// Off while the tour's card waits for and goes to the next step (`HintCardView.setMoving`): no hover, no press.
+  var enabled = true {
+    didSet {
+      guard !enabled, hovering || pressed else { return }
+      hovering = false
+      pressed = false
+      look(animated: false)
+      TwinHintPointer.button(false)
+    }
+  }
 
   init(action: HintCardAction) {
     self.action = action
@@ -1260,15 +1379,21 @@ final class HintQuietButton: NSView {
   override func mouseExited(with event: NSEvent) { hover(false) }
 
   private func hover(_ now: Bool) {
+    guard enabled || !now else { return }
     hovering = now
     look(animated: true)
     TwinHintPointer.button(now)
     if HintChecks.enabled { HintChecks.buttonHover["quiet"] = now }
   }
   // Pointer action: none — a button
-  override func mouseDown(with event: NSEvent) { pressed = true; look(animated: false) }
+  override func mouseDown(with event: NSEvent) {
+    guard enabled else { return }
+    pressed = true
+    look(animated: false)
+  }
   // Pointer action: none — a button
   override func mouseDragged(with event: NSEvent) {
+    guard enabled else { return }
     let inside = bounds.contains(convert(event.locationInWindow, from: nil))
     if inside != pressed { pressed = inside; look(animated: false) }
   }
@@ -1277,10 +1402,11 @@ final class HintQuietButton: NSView {
     let inside = bounds.contains(convert(event.locationInWindow, from: nil))
     pressed = false
     look(animated: false)
-    if inside { action.perform() }
+    if inside, enabled { action.perform() }
   }
 
   override func accessibilityPerformPress() -> Bool {
+    guard enabled else { return false }
     action.perform()
     return true
   }

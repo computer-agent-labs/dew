@@ -216,7 +216,8 @@ final class TwinModalLayer: NSView {
   }
 
   /// The tour's line over Lazy Search's bar by its own height and a gap (40 pt, 6 pt: `ModalHintPill.lineHeight`), over the
-  /// bar, not in its layout, taking no clicks; it comes up and fades in after 0.25 s over 0.3 s, as the bar's own pill.
+  /// bar, not in its layout, taking no clicks; it comes up and fades in with the bar, over 0.2 s (main 17cb4ae91: the ask
+  /// moving from the card to here should read as one; it came 0.25 s after, over 0.3 s), as the bar's own pill.
   private func placeTourLine(over bar: CGRect?) {
     let line = bar == nil ? nil : wantedTourLine
     if line != tourLineText {
@@ -224,7 +225,7 @@ final class TwinModalLayer: NSView {
       tourLine = nil
       tourLineText = line
       if let line {
-        let pill = TwinModalSearchList.HintPill(app: app, hint: .init(title: line, showAfter: 0.25, fadeInDuration: 0.3))
+        let pill = TwinModalSearchList.HintPill(app: app, hint: .init(title: line, showAfter: 0, fadeInDuration: 0.2))
         pill.takesClicks = false
         E2EViewFramesTwin.tag(pill, "lazySearch.tourLine")
         addSubview(pill)

@@ -76,17 +76,35 @@ final class HintPresenter {
   private(set) var stage: HintStage = .hidden
   /// Goes up with every new card: its line and ring draw in afresh.
   private(set) var connectorSerial = 0
+  /// The tour moved on, and its card waits where it is while the window changes for the next step (the row opening,
+  /// another workspace, Dew Agent's panel), its buttons faded; then it glides (`glide`). One thing moves at a time: the
+  /// window, then the card, then its circle and line (main 17cb4ae91).
+  private(set) var holding = false
+  /// The card is on its way to the next step's place: its circle and line wait for it to land.
+  private(set) var gliding = false
+  private var glideSerial = 0
+  /// The clear room the card's panel keeps once it has glided (`glide`); nil: its own, for its entrance.
+  private var keptRoom: HintRoom?
+  /// How long the circle and line wait before they draw: after a card comes in, its settle; after a glide, a breath.
+  private(set) var connectorLead: Duration = HintConnectorTiming.lead
 
-  /// Checks only (`HintChecks.enabled`): more clear room round the card; the room the shown card's panel has; the
-  /// presenter that last put a card up; and what VoiceOver was told, in order.
+  /// Checks only (`HintChecks.enabled`: an automated run with the test harness, Debug and ReleaseE2E; a published build
+  /// reads and keeps none of these): more clear room round the card; the room the shown card's panel has; the presenter
+  /// that last put a card up (weak: a test sees it go with its window); and what VoiceOver was told, in order.
   static var extraRoom: CGFloat = 0
   private(set) static var shownRoom = HintRoom()
   private(set) static weak var lastShown: HintPresenter?
   static var announced: [String] = []
-  /// Checks: the tour card's hold and glide (main 709b72a65), which the twin's card doesn't do yet (3cf840f89 ports
-  /// them): never held, never gliding.
-  private(set) var holding = false
-  private(set) var gliding = false
+  /// Checks: what this presenter is doing, in a line.
+  var debugState: String {
+    let shown: String = switch content {
+    case .tour(let model)?: "tour \(model.step.rawValue) result \(model.result ?? "-")"
+    case .hint(let model)?: "hint \(model.token)"
+    case nil: "none"
+    }
+    return "content \(shown), stage \(stage), holding \(holding), gliding \(gliding), placement \(placement.map { "\($0.card)" } ?? "none"), "
+      + "panel \(panel.map { "\($0.frame) visible \($0.isVisible) alpha \($0.alphaValue)" } ?? "none")"
+  }
   /// Checks: the page's frame in the window (from its top left), as the cards are placed over it.
   var pageArea: CGRect { page }
   /// Checks: how often this presenter looks at its card's control now (nil: not at all).
@@ -128,8 +146,22 @@ final class HintPresenter {
   /// When the last tour card went (uptime), and the wait before the next comes in (`tourRest`).
   private var tourGoneAt: TimeInterval?
   private var restWait: Task<Void, Never>?
-  /// The rest between two tour cards (s): long enough to see one go before the next comes.
+  /// The rest between a tour card that went (a modal came over it) and the next (s): long enough to see one go before
+  /// the next comes. From one step to the next the card glides instead (`glide`).
   static let tourRest: TimeInterval = 0.35
+  /// Since when the card has held for the next step (uptime), and the next step's card and place as last seen, since
+  /// when they have stayed the same.
+  private var holdStart: TimeInterval?
+  private var settling: (content: Content, placement: HintPlacement, since: TimeInterval)?
+  /// The next step's control has to stay put this long before the card goes to it: the window's change is over.
+  static let settleTime: TimeInterval = 0.15
+  /// The least a card holds before it goes: to a new step (the window's own change), within a step (the sidebar's next
+  /// part, the other half of a hop).
+  static let leastHoldForStep: TimeInterval = 0.4
+  static let leastHoldInStep: TimeInterval = 0.25
+  /// The longest the card holds: a control that never settles (an animation that keeps going), or a next card that
+  /// never comes, doesn't keep it.
+  static let holdLimit: TimeInterval = 1.5
   /// The walkthrough's end: one band of light across the window per `finaleSweep` (`TourFinaleSweep`).
   private(set) var finaleSweep = 0
 
@@ -186,7 +218,8 @@ final class HintPresenter {
       endedEpoch = epoch
       ended = []
     }
-    if case .tour = said, app?.hints?.tourCard == nil { said = nil }
+    if case .tour = said, app?.hints?.tourCard == nil, !holdsForNextStep { said = nil }
+    if gliding { return }
     switch (content, wanted) {
     case (nil, nil):
       return
@@ -207,10 +240,32 @@ final class HintPresenter {
       }
       present(next)
     case (_?, nil):
+      // Between two steps (the next card not made yet, or waiting for its control while the window changes): the card
+      // holds where it is.
+      if holdsForNextStep { return hold(next: nil) }
+      // The system took it back (a quiet moment began, the tour ended): nobody's choice, nothing to report.
+      endHold()
       leave()
+    case (.tour(let shown)?, .tour(let model)?) where shown != model:
+      // A step done: its card says what happened in place of what to do, where it is (Lazy Search's comes back on its
+      // own: its card was down while the box was up).
+      if shown.step == model.step, shown.result == nil, model.result != nil {
+        endHold()
+        content = .tour(model)
+        replace(redraw: true, fadesWords: true)
+        // VoiceOver hears what happened and that the tour waits for them (2026-11-24).
+        announce(Self.resultAnnouncement(model.result ?? ""))
+        return
+      }
+      // The tour moved on (the next step, the sidebar's next part, the other half of a hop): the card waits for the
+      // window to settle, then goes there as one card.
+      hold(next: .tour(model))
     case (let current?, let next?):
       guard current.isSameCard(as: next) else { return leave() }
-      guard current != next else { return replace() }
+      guard current != next else {
+        endHold()
+        return replace()
+      }
       // The same card pointing at another control (the sidebar step's next part): its circle and arrow draw again there.
       if current.anchor != next.anchor { connectorSerial += 1 }
       content = next
@@ -234,8 +289,11 @@ final class HintPresenter {
       return
     }
     exit?.cancel()
+    endHold()
     self.placement = placement
+    keptRoom = nil
     content = next
+    connectorLead = HintConnectorTiming.lead
     stage = .hidden
     connectorSerial += 1
     hovering = false
@@ -245,16 +303,7 @@ final class HintPresenter {
     shownAt = Date()
     if HintChecks.enabled { Self.lastShown = self }
     if case .hint(let model) = next { app.hints?.cardPresented(token: model.token) }
-    let saying: Said = switch next {
-    case .hint(let model): .hint(epoch: endedEpoch, token: model.token)
-    case .tour(let model): .tour(model.step)
-    }
-    if saying != said {
-      said = saying
-      if HintChecks.enabled { Self.announced.append(next.announcement) }
-      NSAccessibility.post(element: window, notification: .announcementRequested,
-                           userInfo: [.announcement: next.announcement, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
-    }
+    announceOnce(next)
     guard app.preferences.enableAnimations else {
       setStage(.shown, animated: false)
       return
@@ -274,6 +323,183 @@ final class HintPresenter {
     spotlight?.sync(animated: animated)
   }
 
+  /// VoiceOver hears the card: it never takes the keyboard, so nothing else would say it's there. Once per hint and per
+  /// tour step, not each time the card comes back on screen.
+  private func announceOnce(_ next: Content) {
+    let saying: Said = switch next {
+    case .hint(let model): .hint(epoch: endedEpoch, token: model.token)
+    case .tour(let model): .tour(model.step)
+    }
+    guard saying != said else { return }
+    said = saying
+    announce(next.announcement)
+  }
+
+  private func announce(_ words: String) {
+    guard let window = app?.window, !words.isEmpty else { return }
+    if HintChecks.enabled { Self.announced.append(words) }
+    NSAccessibility.post(element: window, notification: .announcementRequested,
+                         userInfo: [.announcement: words, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+  }
+
+  /// What VoiceOver hears when a step's result shows: what happened, and that Next (or Return) goes on.
+  static func resultAnnouncement(_ result: String) -> String {
+    "\(result). Press Return, or Next, to go on."
+  }
+
+  // MARK: From one step to the next
+
+  /// The tour card on screen stays up between two steps: the tour is running and its next card isn't made yet, or waits
+  /// for its control to come into sight (the row opening, the workspace changing). Not when something covers it (a
+  /// modal, Lazy Search, another app): it goes then, as it always has. Only once the tour has moved on (Next, Show me,
+  /// the step done, the sidebar's next part, the other half of a hop): the same card waiting for its own control (a
+  /// list scrolled it away) or Tips switched off go at once.
+  private var holdsForNextStep: Bool {
+    guard case .tour(let shown)? = content, stage == .shown, let app, let hints = app.hints, hints.isTourRunning else { return false }
+    if let holdStart, ProcessInfo.processInfo.systemUptime - holdStart > Self.holdLimit { return false }
+    guard let card = hints.tourCard else { return hints.tourStep != nil && hints.tourStep != shown.step }
+    guard card.windowNumber == app.window?.windowNumber, card.hidden, card.waiting else { return false }
+    return card.step != shown.step || card.title != shown.title || card.bodyParts != shown.bodyParts
+  }
+
+  /// Holds the card where it is, its buttons faded, until the next step's card (`next`) has a place that has stayed
+  /// the same for `settleTime`: then it glides there. Looked at again on every tick meanwhile.
+  private func hold(next: Content?) {
+    guard let app, let window = app.window, stage == .shown else {
+      endHold()
+      return next.map(present) ?? leave()
+    }
+    let now = ProcessInfo.processInfo.systemUptime
+    if holdStart == nil {
+      holdStart = now
+      holding = true
+      syncMoving()
+      startTicker(.fast)
+    }
+    let overdue = now - (holdStart ?? now) > Self.holdLimit
+    guard let next else {
+      if overdue {
+        endHold()
+        leave()
+      }
+      return
+    }
+    guard let target = place(next, in: window) else {
+      endHold()
+      return leave()
+    }
+    // What the window does for the next step (the row opening, a workspace sliding in, the sidebar's parts going back
+    // into the list) takes a moment even where the control itself doesn't move: a new step waits at least that long.
+    let nextStep: TourStep? = if case .tour(let model) = next { model.step } else { nil }
+    let shownStep: TourStep? = if case .tour(let model)? = content { model.step } else { nil }
+    let least = nextStep == shownStep ? Self.leastHoldInStep : Self.leastHoldForStep
+    if let settling, settling.content == next, settling.placement == target {
+      if (now - settling.since >= Self.settleTime && now - (holdStart ?? now) >= least) || overdue { glide(to: next, target) }
+    } else {
+      settling = (next, target, now)
+    }
+  }
+
+  private func endHold() {
+    holdStart = nil
+    settling = nil
+    guard holding else { return }
+    holding = false
+    syncMoving()
+  }
+
+  /// The card's buttons fade and take no press while it holds or glides (`TourCardView(moving:)`); its shadow, circle and
+  /// line in the window step out meanwhile (`HintSpotlightView`).
+  private func syncMoving(animated: Bool = true) {
+    hosting?.card?.setMoving(holding || gliding, animated: animated)
+    spotlight?.sync(animated: animated)
+  }
+
+  /// The card goes to the next step's place as one card (0.35–0.55 s, longer the further it goes): it takes the next
+  /// step's size where it is, in a panel big enough for either card, its words crossfading in its one glass; then the
+  /// panel moves, keeping its size, so nothing in it moves but with it (before, the card's size and its shadow
+  /// had moved on SwiftUI's clock, the panel on AppKit's, and drifted apart). Its shadow in the window waits for it to
+  /// land, and so do the circle and line. Reduce Motion or animations off: no move, the card fades out, and back in at
+  /// its new place.
+  private func glide(to next: Content, _ target: HintPlacement) {
+    guard let app, let window = app.window, let panel else { return present(next) }
+    endHold()
+    let from = placement ?? target
+    // The panel's clear room stays what it is now for as long as this card is up, so the card never shifts inside its
+    // panel when its size changes (the room was for its entrance, which is over).
+    keptRoom = room
+    content = next
+    announceOnce(next)
+    let animates = app.preferences.enableAnimations && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    gliding = true
+    glideSerial += 1
+    let serial = glideSerial
+    connectorLead = HintConnectorTiming.afterGlide
+    hosting?.hitPath = nil
+    let current: @MainActor () -> Bool = { [weak self] in self?.gliding == true && self?.glideSerial == serial }
+    // Once, by the animation's end or, should AppKit not say (a window on a desktop that isn't shown), by the clock.
+    let landed: @MainActor () -> Void = { [weak self] in
+      guard let self, current() else { return }
+      self.placement = target
+      self.gliding = false
+      self.connectorSerial += 1
+      self.applyFrame(in: window)
+      self.syncMoving()
+      self.lastMoved = ProcessInfo.processInfo.systemUptime
+      self.startTicker(.fast)
+      self.reconcile()
+    }
+    let distance = hypot(target.card.minX - from.card.minX, target.card.minY - from.card.minY)
+    let time = animates ? min(0.55, max(0.35, 0.3 + Double(distance) / 2400)) : 0.24
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(Int(time * 1000) + 150))
+      guard let self, current() else { return }
+      if !animates { self.panel?.alphaValue = 1 }
+      landed()
+    }
+    guard animates else {
+      // The old card stays as it is while it fades out; the next one is put in at its own place, and fades in there.
+      syncMoving(animated: false)
+      // motion: Reduce Motion: one crossfade, out at the old place and in at the new
+      NSAnimationContext.runAnimationGroup({ context in
+        context.duration = 0.12
+        panel.animator().alphaValue = 0
+      }, completionHandler: { [weak self] in
+        MainActor.assumeIsolated {
+          guard let self, current() else { return }
+          self.placement = target
+          // (Straight there: `applyFrame` waits for the glide to end, and the card would come back where it was, then
+          // jump. `landed` puts its click area back.)
+          panel.setFrame(self.panelFrame(card: target.card, in: window), display: false)
+          self.layoutCard(fadesWords: false)
+          panel.displayIfNeeded()
+          // motion: the same crossfade, in
+          NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.12
+            panel.animator().alphaValue = 1
+          }, completionHandler: { MainActor.assumeIsolated { landed() } })
+        }
+      })
+      return
+    }
+    // The next step's size, where the card is now, in a panel that holds either card.
+    var staged = target
+    staged.card.origin = from.card.origin
+    let both = CGSize(width: max(from.card.width, target.card.width), height: max(from.card.height, target.card.height))
+    placement = staged
+    panel.setFrame(panelFrame(card: CGRect(origin: from.card.origin, size: both), in: window), display: false)
+    layoutCard(fadesWords: true)
+    syncMoving(animated: false)
+    panel.displayIfNeeded()
+    // motion: the tour's card glides to the next step (one place for the eye)
+    NSAnimationContext.runAnimationGroup({ context in
+      context.duration = time
+      context.timingFunction = CAMediaTimingFunction(controlPoints: 0.42, 0, 0.58, 1)
+      context.allowsImplicitAnimation = true
+      panel.animator().setFrame(panelFrame(card: CGRect(origin: target.card.origin, size: both), in: window), display: true)
+    }, completionHandler: { MainActor.assumeIsolated { landed() } })
+  }
+
   /// Where `content` goes in `window`, or nil when a hint's control isn't in sight (today's `place`).
   private func place(_ content: Content, in window: NSWindow) -> HintPlacement? {
     guard let view = window.contentView else { return nil }
@@ -287,6 +513,21 @@ final class HintPresenter {
       if bounds.intersects(onScreen) { bounds = bounds.intersection(onScreen) }
     }
     let body = bodySize(content)
+    if case .tour(let model) = content, model.result != nil {
+      // Lazy Search's: just under the practice page's words, in the middle, where the box's results were and the eye is
+      // (its card was down while the box was up).
+      if model.step == .lazySearch { return HintCardLayout.underPageWords(body: body, bounds: bounds, page: page).rounded() }
+      // Any other step's stays where it was when the step was done (what it rang changes under
+      // it), its top where it was; its circle and line go (`HintSpotlightView`).
+      if let placement, case .tour(let shown)? = self.content, shown.step == model.step {
+        var kept = placement
+        let tip: CGFloat = placement.tip == nil ? 0 : HintCardMetrics.tipLength
+        let horizontal = placement.side == .leading || placement.side == .trailing
+        kept.card.size = CGSize(width: body.width + (horizontal ? tip : 0), height: body.height + (horizontal ? 0 : tip))
+        if kept.card.maxY > bounds.maxY { kept.card.origin.y = max(bounds.minY, bounds.maxY - kept.card.height) }
+        return kept.rounded()
+      }
+    }
     let anchor = content.anchor.flatMap { id in Self.anchorFrame(id, in: window).map { (id, $0) } }
     guard let (id, frame) = anchor else {
       if content.isFinale {
@@ -437,14 +678,18 @@ final class HintPresenter {
       skip: { [weak self] in self?.app?.hints?.tourSkip() }, showMe: { [weak self] in self?.app?.hints?.tourShowMe() },
       finish: { [weak self] in self?.app?.hints?.tourFinish() },
       goAhead: { [weak self] in self?.app?.hints?.tourDewAgentSetupGoAhead() },
-      notNow: { [weak self] in self?.app?.hints?.tourDewAgentSetupNotNow() })
+      notNow: { [weak self] in self?.app?.hints?.tourDewAgentSetupNotNow() },
+      next: { [weak self] in self?.app?.hints?.tourNext() })
     let card = HintCardView(content: content, side: placement.side, tip: placement.tip, palette: app.palette, actions: actions)
     card.setStage(stage, animated: false)
+    // (On its way to the next step, or waiting to go: its buttons faded, as the card before had them.)
+    card.setMoving(holding || gliding, animated: false)
     return card
   }
 
   /// The clear room the placed card's panel has round it.
   private var room: HintRoom {
+    if let keptRoom { return keptRoom }
     guard let placement else { return HintRoom() }
     return .around(placement.card.size, home: placement.home, rises: HintLook.entrance == .rise,
                    extra: HintChecks.enabled ? Self.extraRoom : 0)
@@ -474,39 +719,63 @@ final class HintPresenter {
   }
 
   /// The panel over the card's place: the card and its clear room, in screen coordinates; clicks and hover count inside
-  /// the card's outline only.
-  private func applyFrame(in window: NSWindow) {
-    guard let panel, let placement, let content, let height = window.contentView?.bounds.height else { return }
-    let room = self.room
-    let card = placement.card
-    let inWindow = NSRect(x: card.minX - room.left, y: height - card.maxY - room.bottom, width: card.width + room.left + room.right,
-                          height: card.height + room.top + room.bottom)
-    let frame = window.convertToScreen(inWindow)
+  /// the card's outline only. Not while the card glides: the glide moves the panel, and puts it right when it lands.
+  private func applyFrame(in window: NSWindow, fadesWords: Bool = false) {
+    guard let panel, let placement, !gliding else { return }
+    let frame = panelFrame(card: placement.card, in: window)
     if panel.frame != frame { panel.setFrame(frame, display: true) }
-    if let view = self.card(for: content, placement: placement) {
-      hosting?.show(view)
-      let place = CGRect(x: room.left, y: room.top, width: card.width, height: card.height)
-      if view.frame != place {
-        view.frame = place
-        // (Its scale about its tip's point follows its frame.)
-        view.home = placement.home
-        view.setStage(stage, animated: false)
-      }
-      view.home = placement.home
-    }
+    layoutCard(fadesWords: fadesWords)
     if !isLeaving {
+      let room = self.room
       hosting?.hitPath = HintCardShape(side: placement.side, tip: placement.tip)
-        .path(in: CGRect(x: room.left, y: room.top, width: card.width, height: card.height))
+        .path(in: CGRect(x: room.left, y: room.top, width: placement.card.width, height: placement.card.height))
     }
     if HintChecks.enabled { Self.shownRoom = room }
   }
 
-  /// The card's text or its control's place changed: it's measured and placed again (`redraw`: what it shows changed).
-  private func replace(redraw: Bool = false) {
-    guard let app, let window = app.window, let content, !isLeaving else { return }
-    // A tour card's control gone for a moment: the card stays where it is. The tour hides it if the control stays away.
-    if content.isTour, let anchor = content.anchor, placement?.target != nil, Self.anchorFrame(anchor, in: window) == nil {
-      if redraw { applyFrame(in: window); spotlight?.sync(animated: true) }
+  /// The card as it shows now in its panel, at its place past the clear room. `fadesWords`: a tour card's words changed
+  /// in place or on the way (its result, the next step): the words before fade out in the new card as its own come in
+  /// (`TourCardView`'s `wordsSerial`).
+  private func layoutCard(fadesWords: Bool) {
+    guard let content, let placement, let view = self.card(for: content, placement: placement) else { return }
+    let before = hosting?.card
+    hosting?.show(view)
+    if fadesWords, let before, before !== view {
+      // (A raw `withAnimation` today: with animations off too.)
+      view.takeWords(from: before)
+    }
+    let room = self.room
+    let place = CGRect(x: room.left, y: room.top, width: placement.card.width, height: placement.card.height)
+    if view.frame != place {
+      view.frame = place
+      // (Its scale about its tip's point follows its frame.)
+      view.home = placement.home
+      view.setStage(stage, animated: false)
+    }
+    view.home = placement.home
+  }
+
+  /// The panel's frame on screen for a card at `card` (window coordinates from the top left): the card and its clear
+  /// room.
+  private func panelFrame(card: CGRect, in window: NSWindow) -> NSRect {
+    let height = window.contentView?.bounds.height ?? 0
+    let room = self.room
+    let inWindow = NSRect(x: card.minX - room.left, y: height - card.maxY - room.bottom, width: card.width + room.left + room.right,
+                          height: card.height + room.top + room.bottom)
+    return window.convertToScreen(inWindow)
+  }
+
+  /// The card's text or its control's place changed: it's measured and placed again (`redraw`: what it shows changed;
+  /// `fadesWords`: a tour step's result came in place of its words). Not while the card holds for the next step or glides
+  /// there.
+  private func replace(redraw: Bool = false, fadesWords: Bool = false) {
+    guard let app, let window = app.window, let content, !isLeaving, !gliding, !holding else { return }
+    // A tour card's control gone for a moment (the ✓ it rings moves with the page in front): the card stays where it
+    // is. The tour hides it if the control stays away. (A step's result card keeps its place by itself, at its own size:
+    // `place`.)
+    let isResult: Bool = if case .tour(let model) = content { model.result != nil } else { false }
+    if content.isTour, !isResult, let anchor = content.anchor, placement?.target != nil, Self.anchorFrame(anchor, in: window) == nil {
+      if redraw { applyFrame(in: window, fadesWords: fadesWords); spotlight?.sync(animated: true) }
       return
     }
     guard let next = place(content, in: window) else {
@@ -515,7 +784,7 @@ final class HintPresenter {
     }
     guard next != placement || redraw else { return }
     placement = next
-    applyFrame(in: window)
+    applyFrame(in: window, fadesWords: fadesWords)
     spotlight?.sync(animated: true)
   }
 
@@ -532,7 +801,8 @@ final class HintPresenter {
   /// Looks at the control's place while a card is up: 30 times a second while the place changes, three times a second
   /// once it has been still for a second; not at all for a card with no control, nor while Dew isn't in front.
   private func startTicker(_ rate: TickRate) {
-    guard content?.anchor != nil, looksNow else { return stopTicker() }
+    // (A card holding for the next step looks too, whatever it points at: it's waiting for the next control.)
+    guard content?.anchor != nil || holding, looksNow else { return stopTicker() }
     if let ticker, ticker.timeInterval == rate.interval { return }
     ticker?.invalidate()
     let timer = Timer(timeInterval: rate.interval, repeats: true) { [weak self] _ in
@@ -555,7 +825,9 @@ final class HintPresenter {
     guard let app, let window = app.window, panel != nil, content != nil else { return }
     guard looksNow else { return stopTicker() }
     guard window.isVisible, !window.isMiniaturized else { return startTicker(.slow) }
-    guard !inFullScreenTransition else { return }
+    guard !inFullScreenTransition, !gliding else { return }
+    // Between two steps: is the next step's control in its place yet?
+    if holding { return reconcile() }
     refreshChrome()
     let before = placement
     replace()
@@ -677,6 +949,9 @@ final class HintPresenter {
   /// The card is gone: its panel leaves the window, and whatever the system wants next shows.
   private func takeDown(looksAgain: Bool = true) {
     exit = nil
+    endHold()
+    gliding = false
+    keptRoom = nil
     if content?.isTour == true { tourGoneAt = ProcessInfo.processInfo.systemUptime }
     stopTicker()
     for observer in observers { NotificationCenter.default.removeObserver(observer) }

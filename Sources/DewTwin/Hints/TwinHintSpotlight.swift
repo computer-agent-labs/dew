@@ -165,6 +165,15 @@ struct HandCircle {
   }
 }
 
+/// When the circle and line start to draw (`HintConnectorTiming`).
+@MainActor
+enum HintConnectorTiming {
+  /// After a card comes in: once it has settled.
+  static let lead: Duration = .milliseconds(Int((0.03 + HintStageMotion.settleTime + 0.08) * 1000))
+  /// After the tour's card has glided to the next step: it has landed already, so a breath.
+  static let afterGlide: Duration = .milliseconds(80)
+}
+
 /// The in-window layer (`HintSpotlightLayer`): told by its presenter when the card, its place or its stage changed.
 @MainActor
 final class HintSpotlightView: NSView {
@@ -180,6 +189,8 @@ final class HintSpotlightView: NSView {
   private var shownPlacement: HintPlacement?
   private var shownContent: HintPresenter.Content?
   private var sweepLayer: CAGradientLayer?
+  /// The card's shadow is out while the tour's card holds for the next step or glides there (main 17cb4ae91).
+  private var shadowAway = false
 
   override var isFlipped: Bool { true }
 
@@ -218,8 +229,12 @@ final class HintSpotlightView: NSView {
     let dark = ColorMath.isDark(appearance)
     let scale = window?.backingScaleFactor ?? 2
     let stage = presenter.stage
+    // While the tour's card waits for the next step or is on its way there, its shadow steps out; it comes back, made
+    // afresh, where the card has landed, so it never travels on a clock of its own and trails the card as a ghost
+    // (today's `if !presenter.holding, !presenter.gliding` round `HintCardShadow`, with its 0.15 s opacity transition).
+    let away = presenter.holding || presenter.gliding
     // The card's shadow.
-    if placement != shownPlacement || content.isTour != shownContent?.isTour {
+    if !away, placement != shownPlacement || content.isTour != shownContent?.isTour {
       let reach = HintCardShadowMetrics.reach
       let shape = HintCardShape(side: placement.side, tip: placement.tip)
       cardShadow.contents = HintArt.cardShadow(size: placement.card.size, shape: shape, dark: dark, soft: content.isTour && dark, scale: scale)
@@ -230,7 +245,18 @@ final class HintSpotlightView: NSView {
       cardShadow.frame = placement.card.insetBy(dx: -reach, dy: -reach)
       CATransaction.commit()
     }
-    stageShadow(stage, placement: placement, animated: animated)
+    if away {
+      shadowAway = true
+      // motion: the shadow steps out while the card holds and glides to the next step
+      TwinLayerMotion.set(cardShadow, "opacity", to: 0, animation: animated ? .easeOut(duration: 0.15) : nil, gated: false)
+    } else if shadowAway {
+      shadowAway = false
+      // motion: the shadow fades back in under the card once it has landed
+      TwinLayerMotion.set(cardShadow, "opacity", to: stage == .shown || stage == .mastered ? 1 : 0,
+                          animation: animated ? .easeOut(duration: 0.15) : nil, gated: false)
+    } else {
+      stageShadow(stage, placement: placement, animated: animated)
+    }
     // The control lit like a selected row (a hint card): comes and goes with the card.
     if let target = placement.target, let fill = placement.plate {
       plate.isHidden = false
@@ -247,7 +273,8 @@ final class HintSpotlightView: NSView {
     // `thin: !content.isTour`: a 1.5 pt line and a ring concentric with the control, never the marker).
     let thin = !content.isTour || HintLook.line != .marker
     let marks = thin ? placement.line != nil || placement.target != nil : placement.line != nil && placement.target != nil
-    if placement.plate == nil, marks {
+    // (Not while the card waits for the window or is on its way to the next step: they draw once it has landed.)
+    if placement.plate == nil, marks, !away {
       let colour = content.colour(palette)
       func build(keepsProgress: Bool) {
         if thin {
@@ -275,7 +302,8 @@ final class HintSpotlightView: NSView {
     } else {
       removeConnector()
     }
-    shownPlacement = placement
+    // (Away, nothing is drawn for this place: where the card lands, the shadow is made afresh.)
+    shownPlacement = away ? nil : placement
     shownContent = content
   }
 
@@ -312,6 +340,7 @@ final class HintSpotlightView: NSView {
   }
 
   private func clear() {
+    shadowAway = false
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     cardShadow.removeAllAnimations()
@@ -335,9 +364,8 @@ final class HintSpotlightView: NSView {
 
   // MARK: The circle and the arrow
 
-  /// The line starts a moment after the card has settled and takes 0.3 s; the circle before it, 0.45 s (a hand takes a
-  /// little longer round a circle than a machine round a ring), each stroke of the head 0.07 s.
-  private static let lead = 0.03 + HintStageMotion.settleTime + 0.08
+  /// The line takes 0.3 s; the circle before it, 0.45 s (a hand takes a little longer round a circle than a machine round
+  /// a ring), each stroke of the head 0.07 s. They start after the presenter's `connectorLead` (`HintConnectorTiming`).
   private static let lineTime = 0.3, overlap = 0.06, circleTime = 0.45, wingTime = 0.07
 
   /// The group: the circle's pieces, the line and the head's two strokes, at 90 % with the marker's soft shadow; drawn
@@ -399,8 +427,9 @@ final class HintSpotlightView: NSView {
     guard !wasDrawn else { return }
     drawn = false
     let moves = self.moves
+    let lead = presenter?.connectorLead ?? HintConnectorTiming.lead
     drawTask = Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .seconds(moves ? Self.lead : 0.12))
+      try? await Task.sleep(for: moves ? lead : .milliseconds(120))
       guard let self, !Task.isCancelled, self.connector === group else { return }
       self.drawn = true
       let all = [lineLayer, wing1, wing2] + circlePieces.map { $0.0 }
@@ -500,9 +529,10 @@ final class HintSpotlightView: NSView {
     guard !wasDrawn else { return }
     drawn = false
     let moves = self.moves
+    let lead = presenter?.connectorLead ?? HintConnectorTiming.lead
     let hasLine = line != nil
     drawTask = Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .seconds(moves ? Self.lead : 0.12))
+      try? await Task.sleep(for: moves ? lead : .milliseconds(120))
       guard let self, !Task.isCancelled, self.connector === group else { return }
       self.drawn = true
       CATransaction.begin()
