@@ -224,6 +224,9 @@ final class ButtonEditing {
     let next = list.indices.contains(index + 1) ? list[index + 1] : nil
     app.preferences.buttonLayout.remove(item, from: place)
     guard !app.preferences.buttonLayout.items(place).contains(item) else { return }
+    // The panel's search let go of the keyboard: with its typing still undoable, Edit ▸ Undo (⌘Z) would take that back
+    // (`EditUndo`) rather than the button just taken away.
+    app.buttonEditing.searchLetsGoOfKeyboard()
     let name = BarButtons.title(item, app: app)
     // A built-in goes to the panel's Hidden; a command or a space is gone (the pick of "Hidden").
     let hidden: Bool = { if case .builtIn = item { return true } else { return false } }()
@@ -291,6 +294,11 @@ final class ButtonEditing {
   }
 
   // MARK: Editing
+
+  /// While customizing, the panel's search gives the keyboard to the window (as when customizing began).
+  func searchLetsGoOfKeyboard() {
+    if isEditing, searchHasKeyboard { owner?.window?.makeFirstResponder(nil) }
+  }
 
   /// Ends customizing; the page gets the keyboard back (not when the window is closing).
   func done(refocus: Bool = true) {
