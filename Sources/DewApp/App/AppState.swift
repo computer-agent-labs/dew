@@ -242,6 +242,11 @@ final class AppState {
   /// Page the last `focusDisplayedPage` pass was for: a pass for the same page (not a switch) leaves the keyboard focus
   /// in an extension popup.
   @ObservationIgnored private var focusPassTabID: UUID?
+  /// The side page whose cards the person resized the panel over (the divider dragged while it was grown for them): it
+  /// isn't grown for them again until its last card goes (`fitSideCard`).
+  @ObservationIgnored var sideCardFitDeclined: UUID?
+  /// How much narrower the side page was than the panel when last read (`AppState.sidePageInset`).
+  @ObservationIgnored var sidePageInsetSeen: CGFloat?
   /// A pass that found the window not key (a `dew` or agent switch while Dew is behind another app): the page gets the
   /// keyboard focus when the window next becomes key, if nothing else has it then (`windowBecameKey`). A page hidden
   /// with the focus in it hands it to the window (DewBrowser `-setVisible:`), so nothing else would give it back.
@@ -276,7 +281,11 @@ final class AppState {
     modals.onShownChange = { [weak self] showing in self?.shellModalShownChanged(showing) }
 
     rightPanel.windowWidthProvider = { [weak self] in self?.windowWidth }
-    rightPanel.didOpenStep = { [weak self] in self?.showSidePageAtOpenStep() }
+    rightPanel.didOpenStep = { [weak self] in
+      self?.showSidePageAtOpenStep()
+      self?.fitSideCard()
+    }
+    rightPanel.temporaryWidthDropped = { [weak self] in self?.sideCardFitDropped() }
     // An entry on Ask Dew is decided, and counted as the person's use when it's theirs, once the panel is open or
     // opening (the turn after: an open's width step comes after its entry), not only when the panel next draws
     // (the panel's hooks), which a window that isn't drawing may not do for a while. Each entry is handled once.
@@ -577,6 +586,9 @@ final class AppState {
       if !left.isEmpty { self.services.needsYou.holdQuestions(ofPages: left) }
       // A held question whose page shows now becomes its page's card; a chat's ask whose chat shows now goes (`NeedsYou`).
       self.services.needsYou.panesChanged()
+      // A side page's card wider than its pane grows the panel for now, and the page shown there now may have none
+      // (`fitSideCard`).
+      self.fitSideCard()
       if engineAfterCommit, Self.defersEngineUntilCommitted {
         self.syncEngineVisibilityAfterCommit()
       } else {

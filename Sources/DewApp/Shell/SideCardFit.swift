@@ -1,0 +1,59 @@
+import AppKit
+import DewCore
+
+/// A side page's card wider than its pane: the right panel grows for now to fit the widest card in the page's list, and
+/// goes back to the person's width when the last one closes (`RightPanelState.temporaryWidth`, never saved).
+/// - A site's question, an alert, a sign-in box, any prompt card: its own width (`ContentModalCard`, 300 pt).
+/// - A pop-up: the width it asked for: an extension's window its size (its card takes it), a page's `window.open` its
+///   `width=`, up to the standard card's (548 pt). A pop-up that asked for none isn't grown for (it fits the pane,
+///   `PageCardsRoot`), nor is a Peek.
+/// - The usual margin each side (`PresentedModalView.popupMargin`), as wherever the card fits.
+/// - No wider than the window's share for the side view (`RightPanelState.maxWidth`, as a divider drag): the main pane
+///   keeps the rest, and a card still wider fits the pane as before (`PageCardsRoot.paneCardWidth`).
+/// - The divider dragged while it's grown: the person's new width stands and is saved; the page's cards don't grow it
+///   again until its last one goes.
+extension AppState {
+  /// Grows the right panel for the side page's cards, or gives the person's width back: after a page's cards change
+  /// (`PageCards`) and whenever the displayed pages do.
+  func fitSideCard() {
+    if let declined = sideCardFitDeclined, PageCards.existingPresenter(for: declined)?.current == nil { sideCardFitDeclined = nil }
+    rightPanel.setTemporaryWidth(sideCardNeed())
+  }
+
+  /// The person dragged the divider while the panel was grown for the side page's cards.
+  func sideCardFitDropped() {
+    sideCardFitDeclined = displayedSecondaryTab?.id
+  }
+
+  /// The panel width the side page's widest card needs (nil: none to grow for).
+  private func sideCardNeed() -> CGFloat? {
+    guard !isClosed, rightPanel.showing, splitScreenShowsSideTab, let side = displayedSecondaryTab,
+          side.liveState.miniWindowID == nil, !side.liveState.inFullscreenWindow, sideCardFitDeclined != side.id,
+          let list = PageCards.existingPresenter(for: side.id),
+          let widest = list.stack.compactMap(naturalCardWidth).max() else { return nil }
+    return widest + 2 * PresentedModalView.popupMargin + sidePageInset(side)
+  }
+
+  /// How much narrower the side page is than the panel (the window's margin, the card's edge): read off the page while
+  /// the panel is at the person's width and settled, kept for while it's grown (`sidePageInsetSeen`).
+  private func sidePageInset(_ side: BrowserTab) -> CGFloat {
+    if rightPanel.temporaryWidth == nil, rightPanel.width == rightPanel.contentWidth,
+       let page = runtime.browser(for: side)?.view, page.window != nil {
+      let inset = rightPanel.width - page.bounds.width
+      if inset >= 0, inset <= 4 * ShellGeometry.margin { sidePageInsetSeen = inset }
+    }
+    return sidePageInsetSeen ?? (isFullScreen && focus.focusMode ? 0 : ShellGeometry.margin) + 2
+  }
+
+  /// The width `modal` takes where it fits: a prompt card's own, a pop-up's asked-for width (nil: none asked, or a Peek).
+  private func naturalCardWidth(_ modal: ModalPresenter.Modal) -> CGFloat? {
+    if case .popup(let handle, _) = modal {
+      guard !runtime.isPeek(handle) else { return nil }
+      // An extension's window takes the size it asked for (`PresentedModalView.popupCardSize`); a page's pop-up the
+      // standard card, which the width it asked for fits within.
+      if let size = runtime.popupContentSize(of: handle) { return max(size.width, PresentedModalView.popupMinimum.width) }
+      return runtime.popupRequestedWidth(of: handle).map { min($0, Metrics.popupModalSize.width) }
+    }
+    return Metrics.modalWidthSkinny
+  }
+}

@@ -70,6 +70,8 @@ enum PageCards {
     if presenter.current != nil { for entry in layers[tabID] ?? [] { entry.view?.focusCardField() } }
     // The page under a card stops hovering, wherever it is (shown or not: it keeps that until its last card goes).
     guard let app = (NSApp.delegate as? AppDelegate)?.appState else { return }
+    // A side page's card wider than its pane grows the right panel for now; its last card gone, it goes back.
+    for window in app.allWindows where window.displayedSecondaryTab?.id == tabID { window.fitSideCard() }
     if let tab = app.library.tab(withID: tabID), let browser = app.runtime.browser(for: tab) {
       let shownIn = app.allWindows.first { [$0.displayedPrimaryTab, $0.displayedSecondaryTab].contains { $0 === tab } }
       if let shownIn { shownIn.updateMouseShield() } else { browser.setIgnoresMouseMoves(presenter.current != nil) }

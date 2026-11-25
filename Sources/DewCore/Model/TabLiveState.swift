@@ -218,6 +218,9 @@ public final class TabLiveState {
   /// The sizes extensions' popup windows shown over this page asked for (`chrome.windows.create` / `update` width and
   /// height), by browser: their cards take them (`TabRuntime.popupContentSize(of:)`).
   public var popupContentSizes: [BrowserID: CGSize] = [:]
+  /// The width each of its popups asked for when it opened (`window.open`'s `width=`), by browser: a side page's pane grows
+  /// for it for now (`AppState.fitSideCard`). Not observed: read when its card comes up.
+  @ObservationIgnored public var popupRequestedWidths: [BrowserID: CGFloat] = [:]
   /// The tab was opened by another tab (window.open/_blank): "back" closes it and returns to the opener.
   public weak var opener: BrowserTab?
   /// What its pane showed when this New Page took it (⌘T, the New Page button, a folder's New Page): the page, the

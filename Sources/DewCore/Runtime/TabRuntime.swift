@@ -1540,6 +1540,12 @@ public final class TabRuntime {
     return popups[id].flatMap(findTab)?.liveState.popupContentSizes[id]
   }
 
+  /// The width a page's `popup` asked for when it opened (`window.open`'s `width=`); nil when it asked for none.
+  public func popupRequestedWidth(of popup: any BrowserHandle) -> CGFloat? {
+    let id = registeredID(of: popup)
+    return popups[id].flatMap(findTab)?.liveState.popupRequestedWidths[id]
+  }
+
   /// The page a download came from: the one whose browser started it (a popup's: the page that opened it), and whether
   /// Dew Agent is off for it (a private page or popup). Nil when no page has that browser.
   public func downloadSource(_ browser: BrowserID) -> (tab: BrowserTab, dewAgentIsOff: Bool)? {
@@ -3457,6 +3463,7 @@ public final class TabRuntime {
       popups[child.id] = source.id
       cookieNudgePopups[child.id] = source.id
       popupHandles[child.id] = child
+      if let width = features.width, width > 0 { source.liveState.popupRequestedWidths[child.id] = CGFloat(width) }
       child.delegate = delegateProxy
       source.liveState.popupBrowserID = child.id
       followSignIn(child, openedBy: source, isPopup: true)
@@ -4715,6 +4722,7 @@ extension TabLiveState {
   func forgetPopup(_ id: BrowserID) {
     if popupBrowserID == id { popupBrowserID = nil }
     popupContentSizes[id] = nil
+    popupRequestedWidths[id] = nil
   }
 }
 
