@@ -39,6 +39,8 @@ extension TwinPromptCard {
     private var id: String { spec.testID ?? "promptModal.button.\(spec.title)" }
 
     var idealWidth: CGFloat { answer.idealWidth + 32 }
+    /// Its ideal size: its parts' words 12 pt above and below, as `ActionButton`'s (`ContentModalSplitPartStyle`).
+    override var fittingSize: NSSize { NSSize(width: ceil(idealWidth), height: ActionButton.height) }
 
     init(app: AppState, spec: Button, splitPadding: CGFloat = 15) {
       self.app = app
