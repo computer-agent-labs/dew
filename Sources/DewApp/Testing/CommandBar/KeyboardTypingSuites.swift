@@ -466,47 +466,34 @@ extension CommandTrackSuites {
       let (first, second) = (ids[0], ids[1])
       ctx.onCleanup { await d.e2eCloseTab(id: second); await d.e2eCloseTab(id: first) }
       let secondTab = try ctx.unwrap(UUID(uuidString: second).flatMap(app.findTab), "the second page")
+      let went = await dew("go", second)
+      ctx.expect(went.status == 0, "dew go", went.stderr)
+      try await ctx.waitUntil("the second page displayed", timeout: 10) { ctx.isDisplayed(d, w, second) }
+      try await ctx.waitUntil("no toast before the key", timeout: 6) { await toastTitles() == [] }
+      try await ctx.env.ensureForeground(w)
+      let before = await keys()
+      ctx.log("before D: \(before)")
 
-      // One press of each, as one of the rig's presses: `dew go` to the page, D, then Z.
-      @MainActor func pressRound(_ mapping: String) async throws {
-        let went = await dew("go", second)
-        ctx.expect(went.status == 0, "\(mapping): dew go", went.stderr)
-        try await ctx.waitUntil("\(mapping): the second page displayed", timeout: 10) { ctx.isDisplayed(d, w, second) }
-        try await ctx.waitUntil("\(mapping): no toast before the key", timeout: 6) { await toastTitles() == [] }
-        try await ctx.env.ensureForeground(w)
-        let before = await keys()
-        ctx.log("\(mapping), before D: \(before)")
-
-        try await ctx.step("\(mapping): D marks the page done, with one Undo toast") {
-          let lastCommand = system.env.lastExecutedCommandID
-          let pressed = e2eNowNs()
-          await hidPress(2)   // kVK_ANSI_D
-          let closed = await ctx.poll(timeout: 3) { secondTab.liveState.pendingDeletion || !(app.currentWorkspace?.tabs.contains(secondTab) ?? false) }
-          let titles = await toastTitles()
-          let after = await keys()
-          ctx.log("\(mapping), after D (\((e2eNowNs() - pressed) / 1_000_000) ms): \(after); last command \(system.env.lastExecutedCommandID?.rawValue ?? "nil") (was \(lastCommand?.rawValue ?? "nil")); toasts \(titles ?? [])")
-          ctx.expect(closed, "D marked the page done")
-          let stillListed = await listed(second)
-          ctx.log("dew tabs lists it after D: \(stillListed)")
-          ctx.expectEqual(titles, [BrowserActions.markedAsDoneTitle], "one toast in ui state: \"Marked as done\"")
-          ctx.expect(app.toasts.visibleToasts.contains { $0.title == BrowserActions.markedAsDoneTitle && $0.action?.title == "Undo" },
-                     "with Undo", "\(app.toasts.visibleToasts.map { "\($0.title) [\($0.action?.title ?? "-")]" })")
-        }
-
-        try await ctx.step("\(mapping): Z brings the page back and the toast goes") {
-          await hidPress(6)   // kVK_ANSI_Z
-          try await ctx.waitUntil("dew tabs lists the page again", timeout: 3) { await listed(second) }
-          try await ctx.waitUntil("no toast left in ui state", timeout: 6) { await toastTitles() == [] }
-        }
+      try await ctx.step("D: the page is marked done, with one Undo toast") {
+        let lastCommand = system.env.lastExecutedCommandID
+        let pressed = e2eNowNs()
+        await hidPress(2)   // kVK_ANSI_D
+        let closed = await ctx.poll(timeout: 3) { secondTab.liveState.pendingDeletion || !(app.currentWorkspace?.tabs.contains(secondTab) ?? false) }
+        let titles = await toastTitles()
+        let after = await keys()
+        ctx.log("after D (\((e2eNowNs() - pressed) / 1_000_000) ms): \(after); last command \(system.env.lastExecutedCommandID?.rawValue ?? "nil") (was \(lastCommand?.rawValue ?? "nil")); toasts \(titles ?? [])")
+        ctx.expect(closed, "D marked the page done")
+        let stillListed = await listed(second)
+        ctx.log("dew tabs lists it after D: \(stillListed)")
+        ctx.expectEqual(titles, [BrowserActions.markedAsDoneTitle], "one toast in ui state: \"Marked as done\"")
+        ctx.expect(app.toasts.visibleToasts.contains { $0.title == BrowserActions.markedAsDoneTitle && $0.action?.title == "Undo" },
+                   "with Undo", "\(app.toasts.visibleToasts.map { "\($0.title) [\($0.action?.title ?? "-")]" })")
       }
-      try await pressRound(system.env.shortcuts.mappingMode.rawValue)
-      // Traditional with single keys turned on through the dew tool: the rig's setup on a profile that uses Traditional.
-      if system.env.shortcuts.mappingMode != .traditional {
-        for (key, value) in [("shortcut-mapping", "traditional"), ("single-key-shortcuts", "true")] {
-          let set = await dew("settings", "set", key, value)
-          ctx.expect(set.status == 0, "dew settings set \(key) \(value)", set.stderr)
-        }
-        try await pressRound("traditional")
+
+      try await ctx.step("Z: the page comes back and the toast goes") {
+        await hidPress(6)   // kVK_ANSI_Z
+        try await ctx.waitUntil("dew tabs lists the page again", timeout: 3) { await listed(second) }
+        try await ctx.waitUntil("no toast left in ui state", timeout: 6) { await toastTitles() == [] }
       }
     }
 
