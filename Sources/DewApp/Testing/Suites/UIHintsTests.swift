@@ -1129,7 +1129,6 @@ extension UISuites {
         let button = try ctx.unwrap(E2EViewFrames.visibleFrame("topbar.lazySearch", in: w), "the Lazy Search button")
         await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
         try await ctx.waitUntil("Lazy Search open", timeout: 3) { system.currentLazySearchModel != nil }
-        let model = try ctx.unwrap(system.currentLazySearchModel, "Lazy Search")
         try await ctx.waitUntil("the card steps aside and Lazy Search says the step", timeout: 3) {
           hints.tourCard?.hidden == true && hints.lazySearchLine == "Type “page two” and pick it"
         }
@@ -1141,42 +1140,7 @@ extension UISuites {
         ctx.expect(line.minY >= bar.maxY - 1, "the line sits over the bar, not on its field", "line \(line), bar \(bar)")
         ctx.capture(w, "tips tour step 1 Lazy Search's line")
         try await ctx.waitUntil("its panel leaves the screen", timeout: 3) { cardPanel(w) == nil }
-        try await ctx.waitUntil("the bar's field focused", timeout: 3) { w.firstResponder is NSTextView }
-        let editor = try ctx.unwrap(w.firstResponder as? NSTextView, "the field editor")
-        editor.insertText("page two", replacementRange: editor.selectedRange())
-        let wanted = try ctx.unwrap(playground.tabs.first { $0.title == "Page two" }, "Page two")
-        // An open page a search finds is a Top Hit: a history row that knows its open page.
-        @MainActor func isWanted(_ option: LazySearchOption?) -> Bool {
-          switch option?.action {
-          case .tab(let id, _): return id == wanted.id
-          case .historyItem(_, let open, _): return open == wanted.id
-          default: return false
-          }
-        }
-        do {
-          try await ctx.waitUntil("Page two is among the results", timeout: 5) { model.flatOptions.contains(where: isWanted) }
-        } catch {
-          ctx.log("searched \"\(model.searchText)\": \(model.flatOptions.prefix(8).map { "\($0.title) [\($0.action)]".prefix(90) })")
-          throw error
-        }
-        // Lazy Search's first row is the web search; the page is a Top Hit under it.
-        let target = try ctx.unwrap(model.flatOptions.firstIndex(where: isWanted), "Page two's row")
-        ctx.log("rows for \"page two\": \(model.flatOptions.count), Page two at \(target), highlighted \(model.highlightedIndex)")
-        if ctx.canUseRealInput(w) {
-          // Down to it and Return, as a person would.
-          for _ in 0..<target where !isWanted(model.selectedOption) {
-            let before = model.highlightedIndex
-            await E2EInput.press(.downArrow, in: w)
-            _ = await ctx.poll(timeout: 0.5) { model.highlightedIndex != before }
-          }
-          try ctx.require(isWanted(model.selectedOption), "↓ moves the highlight down to Page two",
-                          "highlighted \(model.highlightedIndex): \(String(describing: model.selectedOption?.action))")
-          await E2EInput.press(.returnKey, in: w)
-        } else {
-          // Dew isn't in front (a background run): keys don't reach a field there. The row's own pick, as a click on it.
-          ctx.log("no real keys in this run: picking the row through Lazy Search's model")
-          model.choose(at: target)
-        }
+        let wanted = try await pickPageTwo(ctx, system, w, playground: playground)
         // The card comes back where the eye is: under the page's words, in the middle, pointing at nothing.
         try await wait(ctx, hints, "the step's result card is up") { hints.tourCard?.result != nil && hints.tourCard?.hidden == false && cardPanel(w) != nil }
         ctx.expectEqual(d.e2eActiveTabID(), wanted.id.uuidString, "and Page two is in front")
@@ -1981,6 +1945,54 @@ extension UISuites {
       return (w, app, hints, env, film)
     }
 
+    /// Lazy Search is open on the tour's step: "page two" goes into its field (through the field editor) and Page two's
+    /// row is picked. With Dew in front, by real keys: ↓ to the row unless it's highlighted already, and Return. In a
+    /// background run keys don't reach a field (Dew has no key window), so by the row's own pick, as a click on it.
+    @MainActor @discardableResult
+    func pickPageTwo(_ ctx: E2EContext, _ system: CommandSystem, _ w: NSWindow, playground: Workspace,
+                     film: E2EWindowFilm? = nil) async throws -> BrowserTab {
+      try await ctx.waitUntil("Lazy Search open", timeout: 3) { system.currentLazySearchModel != nil }
+      let model = try ctx.unwrap(system.currentLazySearchModel, "Lazy Search")
+      try await ctx.waitUntil("the bar's field focused", timeout: 3) { w.firstResponder is NSTextView }
+      let editor = try ctx.unwrap(w.firstResponder as? NSTextView, "the field editor")
+      film?.key("page two")
+      editor.insertText("page two", replacementRange: editor.selectedRange())
+      let wanted = try ctx.unwrap(playground.tabs.first { $0.title == "Page two" }, "Page two")
+      // An open page a search finds is a Top Hit: a history row that knows its open page.
+      @MainActor func isWanted(_ option: LazySearchOption?) -> Bool {
+        switch option?.action {
+        case .tab(let id, _): return id == wanted.id
+        case .historyItem(_, let open, _): return open == wanted.id
+        default: return false
+        }
+      }
+      do {
+        try await ctx.waitUntil("Page two is among the results", timeout: 5) { model.flatOptions.contains(where: isWanted) }
+      } catch {
+        ctx.log("searched \"\(model.searchText)\": \(model.flatOptions.prefix(8).map { "\($0.title) [\($0.action)]".prefix(90) })")
+        throw error
+      }
+      let target = try ctx.unwrap(model.flatOptions.firstIndex(where: isWanted), "Page two's row")
+      ctx.log("rows for \"page two\": \(model.flatOptions.count), Page two at \(target), highlighted \(model.highlightedIndex)")
+      if ctx.canUseRealInput(w) {
+        // Down to it and Return, as a person would.
+        for _ in 0..<target where !isWanted(model.selectedOption) {
+          let before = model.highlightedIndex
+          film?.key("↓")
+          await E2EInput.press(.downArrow, in: w)
+          _ = await ctx.poll(timeout: 0.5) { model.highlightedIndex != before }
+        }
+        try ctx.require(isWanted(model.selectedOption), "↓ moves the highlight down to Page two",
+                        "highlighted \(model.highlightedIndex): \(String(describing: model.selectedOption?.action))")
+        film?.key("Return")
+        await E2EInput.press(.returnKey, in: w)
+      } else {
+        ctx.log("no real keys in this run: picking the row through Lazy Search's model")
+        model.choose(at: target)
+      }
+      return wanted
+    }
+
     /// The tour from the card that's up to its end (or `skipAt`), the person's `way`.
     /// `hopKeyDuringShowMe`: on "Hop between them", Show me, then the person's own ⌘↓ while Show me is still away.
     @MainActor func driveTour(_ ctx: E2EContext, _ film: TourFilm, _ app: AppState, _ hints: HintSystem, _ w: NSWindow,
@@ -2097,14 +2109,10 @@ extension UISuites {
         case .lazySearch where way == .own:
           await filmCard(ctx, film, app, hints, w, next: "Lazy Search's key, type “page two”, Return")
           try await filmPress(ctx, film, app, hints, w, "key-lazySearch", moments: [0.15, 0.5]) { try await pressKey(ctx, env, w, .lazySearch, film: film.video) }
-          _ = await ctx.poll(timeout: 3) { env.modals.modal != nil }
-          try await filmPress(ctx, film, app, hints, w, "type-page-two", moments: [0.4, 1.0]) {
-            film.video?.key("page two")
-            await E2EInput.type("page two", in: w)
-          }
-          try await filmPress(ctx, film, app, hints, w, "return") {
-            film.video?.key("Return")
-            E2EInput.pressNow(.returnKey, in: w)
+          let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+          let playground = try ctx.unwrap(app.actions.playground, "the Playground")
+          try await filmPress(ctx, film, app, hints, w, "type-page-two-pick", moments: [0.4, 1.0]) {
+            _ = try await pickPageTwo(ctx, system, w, playground: playground, film: film.video)
           }
         case .done where way == .own:
           await filmCard(ctx, film, app, hints, w, next: "Done's key")
