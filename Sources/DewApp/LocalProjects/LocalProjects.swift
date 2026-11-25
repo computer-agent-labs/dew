@@ -43,6 +43,8 @@ final class LocalProjects {
   /// What Start would run, by address, read when a remembered project isn't running (nil: no Start, Open in Terminal).
   private(set) var startPlans: [String: DevServerPlan] = [:]
   @ObservationIgnored private var planTasks: [String: Task<Void, Never>] = [:]
+  /// Errors on watched projects' pages.
+  @ObservationIgnored let errors: LocalPageErrorWatch
   @ObservationIgnored private let table: ListeningTable
   @ObservationIgnored private let files: ProjectFiles
   @ObservationIgnored private let preferences: Preferences
@@ -78,6 +80,7 @@ final class LocalProjects {
        table: ListeningTable = SystemListeningTable(), files: ProjectFiles = DiskProjectFiles()) {
     memory = LocalPortMemory(defaults: defaults)
     servers = DevServers(defaults: defaults, preferences: preferences)
+    errors = LocalPageErrorWatch(defaults: defaults, runtime: runtime, library: library)
     self.preferences = preferences
     self.library = library
     self.runtime = runtime
@@ -127,10 +130,12 @@ final class LocalProjects {
   private func pageLoaded(_ tab: BrowserTab) {
     guard isOn, let address = LocalAddress(tab.url) else {
       if tab.liveState.localProjectName != nil { tab.liveState.localProjectName = nil }
+      errors.stop(tab.id)
       return
     }
     // The name it had for this address straight away; a look then confirms it.
     name(tab, from: states[address.key])
+    errors.update(tab, state: states[address.key])
     look(address)
   }
 
@@ -195,7 +200,10 @@ final class LocalProjects {
       memory.remember(RememberedProject(folder: found.project.folder.path, name: found.project.name, tool: found.tool,
                                         command: found.command, manual: found.manual, seen: Date()), for: address)
     }
-    for tab in library.allTabs where LocalAddress(tab.url)?.key == address.key { name(tab, from: state) }
+    for tab in library.allTabs where LocalAddress(tab.url)?.key == address.key {
+      name(tab, from: state)
+      errors.update(tab, state: state)
+    }
   }
 
   private func name(_ tab: BrowserTab, from state: State?) {
@@ -291,6 +299,16 @@ final class LocalProjects {
     var now = await Self.queue.run { DevServerPlan.make(folder: folder, port: port, files: files, mayRead: mayRead) }
     now?.lastServedBy = plan.lastServedBy
     return now
+  }
+
+  // MARK: Errors
+
+  /// The card's "Watch for errors": this project's open pages are watched (or not) from now on.
+  func watchErrors(_ folder: URL, _ on: Bool) {
+    let tabs = library.allTabs.filter { LocalAddress($0.url) != nil }
+    errors.setWatched(folder, on, tabs: tabs) { [weak self] tab in
+      LocalAddress(tab.url).flatMap { self?.states[$0.key] }
+    }
   }
 
   // MARK: The card
@@ -457,6 +475,7 @@ final class LocalProjects {
       // The dev servers Dew started stop: off, nothing would show them or stop them.
       let servers = servers
       Task { await servers.stopAll() }
+      errors.turnOff()
       changedCounts.clear()
       for tab in library.allTabs where tab.liveState.localProjectName != nil { tab.liveState.localProjectName = nil }
     }

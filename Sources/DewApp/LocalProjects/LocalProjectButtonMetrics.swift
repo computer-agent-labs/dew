@@ -27,6 +27,21 @@ enum LocalProjectButtonMetrics {
     width(label.button) + (label.server != nil ? dotRoom : 0)
   }
 
+  /// A watched page's errors on the button: a red "2 errors" after the label, 11 pt semibold in white, 5 pt across,
+  /// 16 pt tall.
+  static let badgeFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
+  static func errorsText(_ count: Int) -> String { count == 1 ? "1 error" : "\(count) errors" }
+  /// What VoiceOver reads for the button: its label, then its page's errors when it shows them.
+  static func accessibility(_ label: LocalProjectChipLabel, errors: Int) -> String {
+    errors > 0 ? "\(label.accessibility), \(errorsText(errors))" : label.accessibility
+  }
+  static func badgeWidth(_ errors: Int) -> CGFloat {
+    errors > 0 ? ceil((errorsText(errors) as NSString).size(withAttributes: [.font: badgeFont]).width) + 10 + spacing : 0
+  }
+
+  /// The button's width with its errors' badge.
+  static func width(_ label: LocalProjectChipLabel, errors: Int) -> CGFloat { width(label) + badgeWidth(errors) }
+
   /// The mark's point size (the branch glyph a point larger than the project's `</>`).
   static func markSize(_ mark: LocalProjectButton.Mark) -> CGFloat { mark == .branch ? 11 : 10 }
 }

@@ -667,6 +667,9 @@ extension DewCommands {
               + "permission (the camera, notifications…) is only turned down (dismiss) or put to the person (ask): only they allow it.") { dew, args in
       try await dew.dialog(args)
     },
+    // A local page's project (DewCommands+LocalProjects.swift)
+    Command(name: "project", usage: "project [--folder <path>]",
+            summary: "The local pages Dew has open that a folder's project serves (this folder by default): what serves each, and the errors they threw when the project's card watches for errors (file:line through its source maps).") { dew, args in try await dew.project(args) },
     // A page's console and requests, as files (DewCommands+Logs.swift)
     Command(name: "console", usage: "console [--tab <page>] [--level debug|info|warning|error] [--since 30s|14:02:03|last|load] [--follow [--timeout s]] [--jsonl] [-o file] [--reload] [--stop] [--max-chars n] [--offset n]",
             summary: "A page's console (messages, errors with their stacks) written to a file in $TMPDIR/dew/: prints its path and a summary. Watching starts with the first look; --follow streams. Secrets in addresses are left out.") { dew, args in try await dew.console(args) },

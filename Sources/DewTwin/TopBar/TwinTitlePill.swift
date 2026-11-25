@@ -165,6 +165,8 @@ final class TwinTitlePill: NSView {
     var project: LocalProjectChipLabel?
     /// The page's temporary width fit (`TabLiveState.pageWidthFitFactor`), nil at its own zoom.
     var pageWidthFitFactor: Double?
+    /// A watched page's errors, counted on the project's button (slice 3).
+    var projectErrors = 0
     var accent: NSColor = .accentMain
     var showsURL = false
     var crumb: Crumb?
@@ -519,7 +521,10 @@ final class TwinTitlePill: NSView {
     s.hasVideo = live.hasVideo
     s.inPictureInPicture = live.isInPictureInPicture
     s.showsPasswords = app.passwords?.showsKeyButton(tabID: tab.id) == true
-    if !miniWindow { s.project = Self.projectLabel(tab: tab, app: app) }
+    if !miniWindow {
+      s.project = Self.projectLabel(tab: tab, app: app)
+      if s.project != nil { s.projectErrors = app.localProjects.errors.count(for: tab) }
+    }
     s.pageWidthFitFactor = live.pageWidthFitFactor
     s.accent = side ? app.palette.accentAlt : app.palette.accent
     s.showsURL = app.preferences.showURLInTitleBar
@@ -600,7 +605,7 @@ final class TwinTitlePill: NSView {
 
   /// A button's room: the project's from its label (`TitleBarPill.situationalWidth`), the others' their own.
   private func width(of button: PillButton, _ s: Shown) -> CGFloat {
-    if button == .project, let label = s.project { return LocalProjectButtonMetrics.width(label) }
+    if button == .project, let label = s.project { return LocalProjectButtonMetrics.width(label, errors: s.projectErrors) }
     return button.width
   }
 
@@ -636,7 +641,7 @@ final class TwinTitlePill: NSView {
     let left = CGFloat(1 + (focus ? 1 : 0) + (summary ? 1 : 0)) * iconWidth
       + (isPrivate ? TwinIncognitoTag.width + TwinIncognitoTag.leading : 0) + navigation
     let crumb = app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true && tab.workspace != nil
-    let projectWidth = projectLabel(tab: tab, app: app).map { LocalProjectButtonMetrics.width($0) } ?? 0
+    let projectWidth = projectLabel(tab: tab, app: app).map { LocalProjectButtonMetrics.width($0, errors: app.localProjects.errors.count(for: tab)) } ?? 0
     let situational = (live.pageWidthFitFactor != nil ? 1 : 0) + (live.hasVideo ? 1 : 0) + (app.passwords?.showsKeyButton(tabID: tab.id) == true ? 1 : 0)
       + (AppExtras.topBar?.showsTranslator(on: tab, app: app) == true ? 1 : 0)
     let right = CGFloat(situational + (foldable(app).isEmpty ? 0 : 1)) * iconWidth + projectWidth
@@ -990,6 +995,7 @@ final class TwinTitlePill: NSView {
         project.ink = ink
         project.accent = s.accent
         project.label = s.project
+        project.errors = s.projectErrors
         let arriving = project.isHidden || project.frame.isEmpty
         if arriving { TwinLayerMotion.set(project, frame: frame, animation: nil) } else { put(project, frame) }
         if arriving { fadeProject(in: true) }

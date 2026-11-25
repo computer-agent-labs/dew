@@ -939,7 +939,7 @@ struct TitleBarPill: View {
   /// A situational button's room: an icon's, or the project button's label.
   static func situationalWidth(_ button: TitleButton, tab: BrowserTab, app: AppState, iconWidth: CGFloat) -> CGFloat {
     guard button == .project, let label = projectLabel(tab: tab, app: app) else { return iconWidth }
-    return LocalProjectChip.width(label)
+    return LocalProjectChip.width(label, errors: app.localProjects.errors.count(for: tab))
   }
 
   /// The title bar's buttons the main pill may fold, in the layout's order: copy link, the person's own while they run,

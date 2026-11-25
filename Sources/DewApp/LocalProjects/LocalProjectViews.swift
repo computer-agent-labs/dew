@@ -28,8 +28,12 @@ struct LocalProjectChip: View {
     LocalProjectChipLabel.make(state, run: run)
   }
 
-  /// Its width in the pill, from its label (the pill adds up its buttons' room before laying them out).
-  static func width(_ label: Label) -> CGFloat { LocalProjectButtonMetrics.width(label) }
+  /// Its width in the pill, from its label and its error count (the pill adds up its buttons' room before laying them
+  /// out).
+  static func width(_ label: Label, errors: Int = 0) -> CGFloat { LocalProjectButtonMetrics.width(label, errors: errors) }
+
+  static let badgeFont = LocalProjectButtonMetrics.badgeFont
+  static func errorsText(_ count: Int) -> String { LocalProjectButtonMetrics.errorsText(count) }
 
   var body: some View {
     if let (address, state) = app.localProjects.state(for: tab.url),
@@ -46,6 +50,16 @@ struct LocalProjectChip: View {
             .frame(width: Self.markRoom)
           if let text = label.text { Text(text).font(Font(Self.font)).lineLimit(1).truncationMode(.middle) }
           if label.dot { Circle().fill(accent).frame(width: 6, height: 6) }
+          let errors = app.localProjects.errors.count(for: tab)
+          if errors > 0 {
+            // The watched page's errors (slice 3): red, counted.
+            Text(Self.errorsText(errors)).font(Font(Self.badgeFont)).foregroundStyle(.white)
+              .padding(.horizontal, 5).frame(height: 16)
+              .background(Color.red.opacity(0.85), in: Capsule())
+              .fixedSize()
+              .accessibilityIdentifier("topbar.localProject.errors")
+              .e2eFrame("topbar.localProject.errors")
+          }
         }
         .foregroundColor(showing || hovering ? ink?.accent(accent, opacity: 0.9) ?? accent : ink?.icon ?? .secondary)
         .padding(.horizontal, Self.horizontalPadding)
@@ -62,7 +76,7 @@ struct LocalProjectChip: View {
       // Pointer action: none — the hover look
       .onHover { hovering = $0 }
       .dewToolTip([DewToolTip(label.help)])
-      .accessibilityLabel(label.accessibility)
+      .accessibilityLabel(LocalProjectButtonMetrics.accessibility(label, errors: app.localProjects.errors.count(for: tab)))
       .accessibilityIdentifier("topbar.localProject")
       .e2eFrame(side ? "topbar.side.localProject" : "topbar.localProject")
       // A guarded folder not read yet: opening the card reads it and macOS asks; the card stays beside its prompt.
@@ -169,6 +183,9 @@ struct LocalProjectCard: View {
     actions(project.folder).padding(.top, 12)
     if let run = projects.servers.run(for: project.folder) {
       DevServerControls(run: run, tab: tab, close: close).padding(.top, 10)
+    }
+    if found.guardedPlace == nil {
+      LocalPageErrorsSection(tab: tab, project: project, close: close).padding(.top, 12)
     }
     let others = projects.otherPages[project.folder.path] ?? []
     if !others.isEmpty {
