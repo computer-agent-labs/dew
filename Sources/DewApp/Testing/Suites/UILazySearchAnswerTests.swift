@@ -293,10 +293,7 @@ enum E2EAnswerCredit {
     try await ctx.waitUntil("command bar open", timeout: 3) { system.currentLazySearchModel != nil }
     let model = try ctx.unwrap(system.currentLazySearchModel, "the bar's model")
     model.searchText = text
-    try await ctx.waitUntil("\(text): the conversion first", timeout: 3) {
-      if case .copyAnswer = model.flatOptions.first?.action { return true }
-      return false
-    }
+    try await ctx.waitUntil("\(text): the conversion", timeout: 3) { model.answerRow != nil }
     try await ctx.waitUntil("\(text): the ⓘ on screen", timeout: 3) { E2EViewFrames.frame("lazySearch.answer.creditButton", in: w) != nil }
     try await clickLink(ctx, w, app: app, system: system, text: text, link: link)
   }
