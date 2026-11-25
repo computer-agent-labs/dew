@@ -671,17 +671,25 @@ class Ledger:
             if files:
                 commits.append((sha, subject, files))
         queries = [f"{sha}:{f}\n{sha}^:{f}" for sha, _, files in commits for f in files]
-        blobs = self._blobs([q for pair in queries for q in pair.split("\n")])
+        swiftui = self._imports_swiftui([q for pair in queries for q in pair.split("\n")])
         for sha, subject, files in commits:
             hits = []
             for f in files:
-                text = blobs.get(f"{sha}:{f}")
-                if text is None:
-                    text = blobs.get(f"{sha}^:{f}", "")
-                if f in left_out_now or SWIFTUI_IMPORT.search(text):
+                found = swiftui.get(f"{sha}:{f}")
+                if found is None:
+                    found = swiftui.get(f"{sha}^:{f}", False)
+                if f in left_out_now or found:
                     hits.append(f)
             if hits:
                 self.required[sha] = (subject, hits)
+
+    def _imports_swiftui(self, specs: list[str], batch: int = 300) -> dict[str, bool]:
+        """Whether each blob imports SwiftUI, read in bounded batches so the history scan never holds every blob's text
+        at once (a full main history is thousands of files)."""
+        out: dict[str, bool] = {}
+        for i in range(0, len(specs), batch):
+            out.update((spec, bool(SWIFTUI_IMPORT.search(text))) for spec, text in self._blobs(specs[i:i + batch]).items())
+        return out
 
     def _blobs(self, specs: list[str]) -> dict[str, str]:
         proc = subprocess.run(["git", "-C", str(ROOT), "cat-file", "--batch"], input="\n".join(specs).encode() + b"\n",
@@ -785,7 +793,7 @@ class Ledger:
             own = [""] * (len(sources) - len(own)) + own  # a head with fewer commits of its own than picks
             if sources[-1] != own[-1]:
                 self.problems.append(f"{where}: the last pick is of {sources[-1][:9]}, but {head[:9]}'s newest commit "
-                                     f"(not a merge, on its first-parent line) is {own[-1][:9] or "none"}: pick it too, or "
+                                     f"(not a merge, on its first-parent line) is {own[-1][:9] or 'none'}: pick it too, or "
                                      f"name the right head")
             elif sources != own:
                 gap = next(i for i in range(len(sources)) if sources[i] != own[i])
@@ -1360,7 +1368,9 @@ def lint_resident(main_ref: str | None) -> int:
                       f"compiles; the twin wouldn't link): {', '.join(sorted(plan.open)[:8])}; see --report")
     ledger = Ledger(plan, main_ref, merges=False)
     print(ledger.summary())
-    if ledger.skipped:
+    if ledger.skipped == "shallow clone":
+        print("note: shallow clone: the ledger's history isn't checked here (a full clone checks it)")
+    elif ledger.skipped:
         errors.append(f"the ledger can't be read here ({ledger.skipped}): the twin is on main, so its ledger is checked")
     elif ledger.resident is None:
         errors.append("the twin is on main, but the ledger didn't read so (add 'resident: <sha>')")
