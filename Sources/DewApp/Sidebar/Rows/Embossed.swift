@@ -115,8 +115,8 @@ struct EmbossedCardBackground: View {
 
 /// The bottom of a key, from the landing page's keys (site.css `.btn.light` / `.btn`; 2026-11-25: its bottom
 /// rim, half the page's 3 pt depth, in light and dark): the key's side showing below the face (slate in
-/// light, black in dark); in light a line pressed in along the face's bottom, in dark the face darkening toward its
-/// bottom. It goes under the page rows' emboss (`EmbossedEdges`), which keeps the light along the top and the shadow: the
+/// light, black in dark); in light a line pressed in along the face's bottom, in dark nothing on the face (it stays
+/// flat). It goes under the page rows' emboss (`EmbossedEdges`), which keeps the light along the top and the shadow: the
 /// only new part is the bottom (2026-11-25). The side is drawn outside the face only, so glass never shows it
 /// through.
 struct KeyEdge: ViewModifier {
@@ -130,14 +130,9 @@ struct KeyEdge: ViewModifier {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
     content
       .overlay {
-        if dark {
-          // Dark: no light along the bottom (a white foot joined the emboss's light round the right end into one rim;
-          // 2026-11-25). The face darkens toward its bottom instead, so it reads as curved glass, as a page row.
-          LinearGradient(stops: [.init(color: .black.opacity(0), location: 0.45), .init(color: .black.opacity(0.22), location: 1)],
-                         startPoint: .top, endPoint: .bottom)
-            .clipShape(shape)
-            .allowsHitTesting(false)
-        } else {
+        // Light only. Dark draws nothing on the face: a white foot there joined the emboss's light round the right end
+        // into one rim, and a fade toward the bottom lost to a flat face.
+        if !dark {
           shape.fill(Color.black.opacity(0.06))
             .maskedOutside(reach: 4) { shape.offset(y: -2) }
             .clipShape(shape)
