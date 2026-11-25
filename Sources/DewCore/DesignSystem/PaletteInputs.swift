@@ -132,13 +132,17 @@ public struct WallpaperColors: Equatable, Sendable {
   public var accent: RGBA?
   /// 5th key colour.
   public var mid: RGBA?
+  /// A new-page picture's selection accent over its frosted page (`NewPageBackdrop.Look.selection`); nil elsewhere.
+  public var selection: RGBA?
 
-  public init(average: RGBA? = nil, neutral: RGBA? = nil, neutralDark: RGBA? = nil, accent: RGBA? = nil, mid: RGBA? = nil) {
+  public init(average: RGBA? = nil, neutral: RGBA? = nil, neutralDark: RGBA? = nil, accent: RGBA? = nil, mid: RGBA? = nil,
+              selection: RGBA? = nil) {
     self.average = average
     self.neutral = neutral
     self.neutralDark = neutralDark
     self.accent = accent
     self.mid = mid
+    self.selection = selection
   }
 
   /// `ImageColors.isBasicallyMonochrome`.

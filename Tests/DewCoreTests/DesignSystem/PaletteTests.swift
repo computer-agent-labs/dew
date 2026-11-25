@@ -209,33 +209,35 @@ final class PaletteTests: XCTestCase {
     assertHex(dark.background.rgba(for: Appearances.dark), night.hex)   // dark, frosted and plain: the raw average
   }
 
-  /// The selected pill and tile over the hub's frosted pictures take the picture's own colour as an accent (the
-  /// lavender a workspace shows, not mandarin over lavender's dusty rose), only while every background is frosted and
-  /// no page lends an accent; the accent itself (buttons, Send) stays the brand's.
+  /// The selected pill and tile over the hub's frosted pictures take the picture's own selection accent (the lavender a
+  /// workspace shows, not mandarin over lavender's dusty rose, nor the last page's accent), only while every background
+  /// is frosted; the accent itself (buttons, Send) stays as it was.
   func testFrostedPicturesGiveTheSelectionThePicturesColour() {
-    let lavender = RGBA(hex: "B3B6F1")!
+    let look = NewPageBackdrop.lavenderSky.light
+    let lavender = try? XCTUnwrap(look.selection)
     let palette = Palette(setting: .magic, systemIsDark: false)
-    palette.apply(wallpaper: WallpaperColors(average: lavender))
+    palette.apply(wallpaper: look.wallpaperColors)
     palette.backdropAppeared(frosted: true)
-    let tint = palette.frostedSelection?.rgba(for: Appearances.light)
-    XCTAssertNotNil(tint, "frosted alone: the picture's colour")
-    // Lavender's hue, a full accent (a pastel average fails roundedToAccent's colourful test: forced, not mandarin).
-    XCTAssertEqual(tint?.hsluv.hue ?? 0, lavender.hsluv.hue, accuracy: 2, "the picture's hue")
-    XCTAssertGreaterThan(tint?.hsluv.saturation ?? 0, 90, "an accent, not the pastel average")
+    XCTAssertEqual(palette.frostedSelection?.rgba(for: Appearances.light).hex, lavender?.hex, "frosted alone: the picture's")
     XCTAssertEqual(palette.accent, .accentMain, "buttons and Send keep the brand's accent")
+    // Over the frosted frame, at the pill's 25 %: the regular workspace's lavender (#C8C4F6), within a few steps.
+    if let lavender {
+      let frame = NewPageBackdrop.Frost.veiled(look.average, dark: false)
+      let pill = [(frame.r, lavender.r), (frame.g, lavender.g), (frame.b, lavender.b)].map { ($0.0 * 0.75 + $0.1 * 0.25) * 255 }
+      for (got, want) in zip(pill, [200.0, 196, 246]) { XCTAssertEqual(got, want, accuracy: 8, "the pill on the frosted frame") }
+    }
     // A plain background beside it: the selection as before.
     palette.backdropAppeared(frosted: false)
     XCTAssertNil(palette.frostedSelection, "a plain background on screen: the accent as before")
     palette.backdropDisappeared(frosted: false)
-    XCTAssertNotNil(palette.frostedSelection)
-    // A page lending an accent: that one, as in every workspace.
-    palette.apply(page: PageColors(themeColor: RGBA(hex: "1E88E5")!))
-    XCTAssertNil(palette.frostedSelection, "a page's accent wins")
+    // The accent a page lent before (Magic keeps it): not on screen, the picture's still.
+    palette.apply(page: PageColors(themeColor: RGBA(hex: "1E88E5")))
+    XCTAssertEqual(palette.frostedSelection?.rgba(for: Appearances.light).hex, lavender?.hex, "the picture's, not the last page's")
     palette.apply(page: nil)
-    // A grey picture: no tint of its own. Off Magic: none.
-    palette.apply(wallpaper: WallpaperColors(average: RGBA(hex: "808080")!))
-    XCTAssertNil(palette.frostedSelection, "a grey picture lends nothing")
-    palette.apply(wallpaper: WallpaperColors(average: lavender))
+    // A warm picture with none of its own: the accent as before. Off Magic: none.
+    palette.apply(wallpaper: NewPageBackdrop.butterApricot.light.wallpaperColors)
+    XCTAssertNil(palette.frostedSelection, "a picture without one keeps the accent")
+    palette.apply(wallpaper: look.wallpaperColors)
     palette.setting = .light
     XCTAssertNil(palette.frostedSelection, "only in Magic")
   }

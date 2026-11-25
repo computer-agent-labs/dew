@@ -178,10 +178,10 @@ public final class Palette {
   /// Raspberry, or the accent in magic mode.
   public private(set) var accentComplement: Color = .accentComplement
   /// The selected page's pill and the selected workspace tile over the Agents hub's frosted pictures (Magic, every
-  /// background on screen frosted, no page lending an accent): the picture's own colour as an accent (its average's
-  /// hue, lavender for the lavender sky), the same family a workspace showing a page takes, instead of the brand's
-  /// mandarin that the picture can't lend. Nil everywhere else: the callers' accent as before. Buttons, Send and the
-  /// other accents keep `accent`.
+  /// background on screen frosted): the picture's own selection accent (`NewPageBackdrop.Look.selection`: lavender for
+  /// the lavender sky), the family a workspace showing a page takes, instead of the brand's mandarin over lavender's
+  /// dusty rose. Nil everywhere else, and for a picture without one: the accent as before. Buttons, Send and the other
+  /// accents keep `accent`.
   public private(set) var frostedSelection: Color?
   /// Accent for "here" modifiers (pink fallback).
   public private(set) var accentHereModifier: Color = Swatch.pink
@@ -330,10 +330,10 @@ public final class Palette {
       pageAccent = nil
     }
     let accentSource = pageAccent ?? activeWallpaper?.accent
-    // The frosted pictures alone, nothing lending an accent: the picture's raw average as an accent (a pastel average
-    // fails `roundedToAccent`'s colourful test, so it's forced; a grey one gives none).
-    let frostedSelectionSource: RGBA? = frostedOnly && showsWallpaper && accentSource == nil
-      ? wallpaper?.average.flatMap { $0.isBasicallyMonochrome ? nil : $0.roundedToAccent(failable: false) } : nil
+    // The frosted pictures alone: the picture's own selection accent (`NewPageBackdrop.Look.selection`, set by hand: its
+    // pastel average fails `roundedToAccent`'s colourful test, and forced it turns lime or navy on other pictures). Whatever page was open before (Magic keeps its accent) isn't on screen: the hub's
+    // selection is the picture's, every time.
+    let frostedSelectionSource: RGBA? = frostedOnly && showsWallpaper ? wallpaper?.selection : nil
 
     // Non-magic outputs don't depend on the page, so page changes don't republish them; nor do incognito's.
     let isMagic = setting == .magic && !incognito
