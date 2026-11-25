@@ -8,14 +8,16 @@ import SwiftUI
 
 /// The setup's colours beyond the card's: the accent and what sits on it, the glass fills' ink and paper.
 enum SetupColors {
-  static let grape = SignInCardColors.grape
+  /// The AI symbols: the spark's fig, its light value in both appearances as grape was (the setup's picture of Lazy Search
+  /// draws its own light or dark theme, whatever the app's is).
+  static let fig = SignInCardColors.fig
   /// A badge's, a radio's, a check's, a switch's and the current step's fill; the picked card's ring.
   static let accent = SignInCardColors.accent
   /// A badge's symbol, a radio's and a check's tick.
   static let onAccent = SignInCardColors.onAccent
   /// The card's static backgrounds (`Palette`), for glass filled like the frame.
-  static let paper = Color(red: 1, green: 252 / 255, blue: 250 / 255)
-  static let ink = Color(red: 21 / 255, green: 23 / 255, blue: 30 / 255)
+  static let paper = BrandColor.zero.color(dark: false)
+  static let ink = BrandColor.zero.color(dark: true)
 }
 
 /// The setup's sizes.

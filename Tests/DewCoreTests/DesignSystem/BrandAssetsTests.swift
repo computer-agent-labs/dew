@@ -32,6 +32,13 @@ final class BrandAssetsTests: XCTestCase {
     assertHex(alt.rgba(for: Appearances.light), "B7A3FF")
   }
 
+  func testFixedCatalogColoursIgnoreTheAppearanceTheyAreDrawnIn() {
+    // `color(dark:)`: one appearance's value, the same whatever the view's appearance (the sign-in spark, incognito's tag).
+    let lightMandarin = BrandColor.mandarin.color(dark: false)
+    assertHex(lightMandarin.rgba(for: Appearances.dark), "FF9638", tolerance: 0)
+    assertHex(BrandColor.fig.color(dark: true).rgba(for: Appearances.light), "C1B4FF", tolerance: 1)
+  }
+
   func testCustomSymbolsAndImagesLoad() {
     for symbol in DewSymbol.allCases {
       XCTAssertNotNil(DewImage.nsImage(named: symbol.rawValue), symbol.rawValue)

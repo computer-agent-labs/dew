@@ -57,7 +57,7 @@ struct AIColumn: View {
         SetupSettingRow(id: "setup.basics.ai", title: "AI features", toggle: on,
                         action: { system.setAI(!on) }) {
           Image(systemName: "slider.horizontal.3").font(.system(size: 17, weight: .medium))
-            .foregroundStyle(on ? SetupColors.grape : .secondary)
+            .foregroundStyle(on ? SetupColors.fig : .secondary)
         }
         SetupSectionLabel(text: "What it does").padding(.top, 20)
         VStack(alignment: .leading, spacing: 8) {

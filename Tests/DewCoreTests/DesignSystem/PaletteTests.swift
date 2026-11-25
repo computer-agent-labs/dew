@@ -27,7 +27,7 @@ final class PaletteTests: XCTestCase {
     XCTAssertEqual(palette.accent, .accentMain)
     XCTAssertEqual(palette.accentAlt, .accentSide)
     XCTAssertEqual(palette.accentComplement, .accentComplement)
-    XCTAssertEqual(palette.accentHereModifier, Swatch.pink)
+    XCTAssertEqual(palette.accentHereModifier, Swatch.raspberry)
     XCTAssertEqual(palette.preferredColorScheme, .light)
     assertHex(palette.titleBar.rgba(for: Appearances.light), "FFF2E8")
     assertHex(palette.titleBar.rgba(for: Appearances.dark), "232630")
@@ -62,7 +62,7 @@ final class PaletteTests: XCTestCase {
     let palette = Palette(setting: .magic)
     palette.apply(page: PageColors(background: RGBA(hex: "FFFFFF"), faviconAccent: RGBA(hex: "808080")))
     XCTAssertEqual(palette.accent, .accentMain)
-    XCTAssertEqual(palette.accentHereModifier, Swatch.pink)
+    XCTAssertEqual(palette.accentHereModifier, Swatch.raspberry)
 
     palette.includeFaviconColor = true
     XCTAssertNotEqual(palette.accent, .accentMain)

@@ -21,6 +21,26 @@ public enum BrandColor: String, CaseIterable, Sendable {
     return NSColor(name: nil) { ColorMath.isDark($0) ? NSColor(themeRGBA: dark) : NSColor(themeRGBA: light) }
   }
 
+  /// The catalog colour's components as stored (Display-P3 ones for the P3 colours) in the light or dark appearance: for
+  /// code that needs the numbers (a CSS page, comparisons, mixing), so they're never typed out by hand.
+  public func rgba(dark: Bool) -> RGBA {
+    let stored = dark ? fallback.dark : fallback.light
+    guard let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) else { return stored }
+    var resolved: RGBA?
+    appearance.performAsCurrentDrawingAppearance { resolved = NSColor.themeRGBA(of: nsColor.cgColor) }
+    return resolved ?? stored
+  }
+
+  /// Whether the catalog stores it in Display P3 (today mandarin, raspberry and fig) rather than sRGB, read from the
+  /// colorset itself.
+  var isDisplayP3: Bool {
+    var isP3 = false
+    NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
+      isP3 = (nsColor.cgColor.colorSpace?.name as String?) == (CGColorSpace.displayP3 as String)
+    }
+    return isP3
+  }
+
   /// Asset values (components as stored; P3 ones are Display-P3 components).
   private var fallback: (light: RGBA, dark: RGBA) {
     switch self {
