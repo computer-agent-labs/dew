@@ -412,14 +412,21 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertTrue(isJump(cased.flatOptions[1], to: exact.id), "the address as typed: \(cased.flatOptions[1].title)")
   }
 
-  /// A private page is never the page to jump to from a bar that doesn't open into private browsing (⌥⌘N's here).
+  /// A private page is the page to jump to only from a bar that opens into private browsing: the incognito workspace's
+  /// own bar, not ⌥⌘N's (it opens into an ordinary mini-window).
   func testAPrivatePageIsNoJumpRowForAnOrdinaryBar() {
-    context.workspaces[1].isPrivate = true
-    context.tabs[3].isPrivate = true
+    context.workspaces[0].isPrivate = true
+    for i in 0..<3 { context.tabs[i].isPrivate = true }
+    let figma = context.tabs[2].id
+    let incognito = makeModel()
+    incognito.searchText = "fig"
+    incognito.setAutocompleteSuggestion("figma.com")
+    XCTAssertEqual(top(incognito), ["go", "jump"], "its own private page, no Dew Agent in incognito")
+    XCTAssertTrue(isJump(incognito.flatOptions[1], to: figma))
     let mini = makeModel(LazySearchRequest(opensInMiniWindow: true))
-    mini.searchText = "you"
-    mini.setAutocompleteSuggestion("youtube.com")
-    XCTAssertEqual(top(mini), ["go"], "no private YouTube page offered")
+    mini.searchText = "fig"
+    mini.setAutocompleteSuggestion("figma.com")
+    XCTAssertEqual(top(mini), ["go"], "no private Figma page offered to ⌥⌘N's bar")
   }
 
   /// A folder on the Mac: Go to it, nothing to ask Dew about; a site's path is a website, and asked about.
