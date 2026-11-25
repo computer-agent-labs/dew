@@ -141,6 +141,109 @@ extension UISuites {
       }
     }
 
+    // A modal larger than the right panel grows the panel while it's open; once it closes, the panel goes back to its
+    // own size (`AppState.fitSideCard`).
+    s.test("page cards: a side page's card wider than its pane grows the right panel for now; closed, the person's width is back (an alert, a pop-up asking for 500 pt, a drag while grown stands)",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Page cards grow", tree: [("main", []), ("side", [])],
+                                      urls: [try ctx.fixture("/tab", ["n": "main"]), try ctx.fixture("/tab", ["n": "side"])])
+      try await ctx.clickRow(d, w, t["main"])
+      _ = try await ctx.readyBrowser(d, w, t["main"])
+      let sideTab = try ctx.unwrap(app.library.tab(withID: UUID(uuidString: t["side"])!), "the side page")
+      app.actions.setSecondary(sideTab, in: try ctx.unwrap(app.currentWorkspace, "workspace"))
+      // The person's saved width comes back for the specs after this one: set while the panel is open, then closed.
+      let savedWidth = app.rightPanel.savedWidth
+      app.effects.setSplitScreen(open: true)
+      ctx.onCleanup {
+        app.cards.dismissAllInWindow(closingPopups: true)
+        app.rightPanel.width = savedWidth
+        app.effects.setSplitScreen(open: false)
+      }
+      try await ctx.waitUntil("the side page shows", timeout: 8) {
+        d.e2eBrowser(tabID: t["side"]).map { $0.view.window === w && !$0.state.isLoading } ?? false
+      }
+      let side = try ctx.unwrap(d.e2eBrowser(tabID: t["side"]), "side browser")
+      // The person's width: the narrowest.
+      app.rightPanel.width = RightPanelState.minWidth
+      @MainActor func pane() -> NSRect { side.view.convert(side.view.bounds, to: nil) }
+      @MainActor func atPersonsWidth() -> Bool { abs(app.rightPanel.width - RightPanelState.minWidth) < 0.5 }
+      try await ctx.waitUntil("the side pane is at its narrowest", timeout: 4) { atPersonsWidth() && pane().width < 200 }
+      @MainActor func alertUp() -> Bool { d.e2ePresentedModalIDs().contains { $0.hasPrefix("js.") } }
+
+      // The side page's widths while its pane moves, sampled every few milliseconds: one layout each way, at the grow's
+      // start and at the give-back's end. A page resized on the way (in steps) held the window's frames until it had
+      // drawn, and just after its alert it's busy: the give-back showed its start, one frame and its end.
+      final class Widths { var seen: [CGFloat] = [] }
+      @MainActor func sampleWidths(for seconds: Double) -> (Widths, Task<Void, Never>) {
+        let widths = Widths()
+        let start = CACurrentMediaTime()
+        let task = Task { @MainActor in
+          while CACurrentMediaTime() - start < seconds {
+            let w = side.view.frame.width
+            if widths.seen.last.map({ abs($0 - w) > 0.5 }) ?? true { widths.seen.append(w) }
+            try? await Task.sleep(for: .milliseconds(4))
+          }
+        }
+        return (widths, task)
+      }
+
+      try await ctx.step("an alert grows it to fit, the page laid out once each way; closed, the person's width is back") {
+        let (grow, growing) = sampleWidths(for: 1.2)
+        _ = try await ctx.js(side, "(setTimeout(function () { alert('Hello from the side page') }, 0), 1)")
+        try await ctx.waitUntil("the side page's alert shows", timeout: 6) { alertUp() }
+        let need = Metrics.modalWidthSkinny + 2 * PresentedModalView.popupMargin
+        try await ctx.waitUntil("the panel grows for the card", timeout: 4) { pane().width >= need - 0.5 }
+        await growing.value
+        ctx.expect(grow.seen.count == 2, "the side page resized once as it grew", "\(grow.seen)")
+        let card = try ctx.unwrap(UIAnchors.frame("contentModal.card", in: w), "the alert's card")
+        ctx.expect(abs(card.width - Metrics.modalWidthSkinny) <= 1, "the card at its own width", "\(card.width)")
+        ctx.expect(pane().insetBy(dx: -0.5, dy: -0.5).contains(card), "the card inside the pane", "card \(card), pane \(pane())")
+        ctx.expectEqual(app.rightPanel.savedWidth, RightPanelState.minWidth, "the person's width is kept, not the grown one")
+        ctx.capture(w, "grow-alert-side")
+        let (back, givingBack) = sampleWidths(for: 1.2)
+        app.cards.dismissAllInWindow()
+        try await ctx.waitUntil("closed, the person's width is back", timeout: 4) { !alertUp() && atPersonsWidth() }
+        await givingBack.value
+        ctx.expect(back.seen.count == 2, "the side page resized once, at the end of the give-back", "\(back.seen)")
+      }
+
+      try await ctx.step("a pop-up asking for 500 pt grows it to that, with the margins; closed, the person's width is back") {
+        let child = try ctx.fixture("/popup/child.html", ["via": "grow"])
+        _ = try await ctx.js(side, "(window.open(\(ctx.jsString(child.absoluteString)), 'grow', 'popup,width=500,height=600'), 1)", userGesture: true)
+        try await ctx.waitUntil("the side page's pop-up shows", timeout: 6) {
+          d.e2ePresentedPopupTabID().flatMap(d.e2eBrowser(tabID:))?.view.window === w
+        }
+        let popup = try ctx.unwrap(d.e2ePresentedPopupTabID().flatMap(d.e2eBrowser(tabID:)), "the pop-up")
+        // The page as wide as the pop-up asked, with the margins (unless the window's share for the side view stops it).
+        let want = 500 + 2 * PresentedModalView.popupMargin
+        try await ctx.waitUntil("the panel grows for the pop-up", timeout: 4) {
+          abs(pane().width - want) < 1 || (pane().width < want && abs(app.rightPanel.width - app.rightPanel.maxWidth) < 0.5)
+        }
+        await ctx.sleep(0.6)
+        let shown = popup.view.convert(popup.view.bounds, to: nil)
+        ctx.expect(abs(shown.width - min(500, pane().width - 2 * PresentedModalView.popupMargin)) <= 1, "the pop-up as wide as it asked",
+                   "\(shown.width) in a pane \(pane().width)")
+        ctx.expectEqual(app.rightPanel.savedWidth, RightPanelState.minWidth, "the person's width is kept, not the grown one")
+        ctx.capture(w, "grow-popup-side")
+        app.cards.dismissAllInWindow(closingPopups: true)
+        try await ctx.waitUntil("closed, the person's width is back", timeout: 4) { d.e2ePresentedPopupTabID() == nil && atPersonsWidth() }
+      }
+
+      try await ctx.step("the divider dragged while it's grown: the person's new width stands when the card closes") {
+        _ = try await ctx.js(side, "(setTimeout(function () { alert('Again') }, 0), 1)")
+        try await ctx.waitUntil("the alert shows", timeout: 6) { alertUp() }
+        try await ctx.waitUntil("the panel grows for it", timeout: 4) { !atPersonsWidth() }
+        app.rightPanel.width = 260  // as the divider's drag sets it
+        app.cards.dismissAllInWindow()
+        try await ctx.waitUntil("the alert closes", timeout: 4) { !alertUp() }
+        await ctx.sleep(0.4)
+        ctx.expectEqual(app.rightPanel.width, 260, "the dragged width stays")
+        ctx.expectEqual(app.rightPanel.savedWidth, 260, "and is the person's")
+      }
+    }
+
     s.test("page cards: a site's question and an alert go and come back with their page", timeout: 120,
            requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()

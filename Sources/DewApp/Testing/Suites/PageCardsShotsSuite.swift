@@ -164,6 +164,30 @@ final class PageCardsShotsSuites: E2ESuiteProvider {
         scene.app.effects.setSplitScreen(open: false)
       }
 
+      s.test("the narrowest side pane grown for a card: an alert, a pop-up asking for 500 pt", timeout: 120, requires: needs) { ctx in
+        let scene = try await Scene(ctx, "split-grow")
+        let main = try await scene.page(try ctx.fixture("/tab", ["n": "main"]))
+        let side = try await scene.page(try ctx.fixture("/tab", ["n": "side"]))
+        try await scene.show(main)
+        try await scene.split(side: side)
+        let width = scene.app.rightPanel.width
+        ctx.onCleanup { scene.app.rightPanel.width = width }
+        scene.app.rightPanel.width = RightPanelState.minWidth
+        try await Task.sleep(for: .milliseconds(900))
+        try await scene.alert(side)
+        try await Task.sleep(for: .milliseconds(700))
+        await scene.shot("26-split-narrowest-grown-alert-side")
+        await scene.answerAll()
+        try await Task.sleep(for: .milliseconds(900))
+        try await scene.openPopup(from: side, name: "grow")
+        try await Task.sleep(for: .milliseconds(500))
+        await scene.shot("27-split-narrowest-grown-popup-side")
+        Scene.dismissAll(scene.app)
+        try await Task.sleep(for: .milliseconds(900))
+        await scene.shot("28-split-narrowest-after-close")
+        scene.app.effects.setSplitScreen(open: false)
+      }
+
       // A site's question, not an alert: Chromium leaves full screen for an alert.
       s.test("HTML full screen: its page's question", timeout: 120, requires: needs) { ctx in
         let scene = try await Scene(ctx, "full-screen")
