@@ -1354,7 +1354,8 @@ public final class LiveSyncService: LiveSyncTap {
   public func websiteDataCleared(profile: BrowserProfile, sites: [String]?) {
     guard isActive, let ledger else { return }
     let prefix = LiveSyncRecords.cookies + "/" + LiveCookies.profileKey(profile) + "/"
-    let keys = sites.map { $0.map { prefix + (WebsiteDataCatalog.site(ofCookieDomain: $0) ?? $0.lowercased()) } }
+    // Engine site keys can be narrower than the legacy sync groups. Only mark a matching group as deliberately cleared.
+    let keys = sites.map { $0.filter { WebsiteDataCatalog.site(ofCookieDomain: $0) == $0 }.map { prefix + $0 } }
       ?? ledger.state.base.keys.filter { $0.hasPrefix(prefix) }
     guard !keys.isEmpty else { return }
     clears += 1

@@ -70,22 +70,41 @@ public final class RoutingEngine: BrowserEngine {
 
   public func setUserScripts(_ scripts: [UserScript]) { primary.setUserScripts(scripts) }
 
-  public func clearBrowsingData(profile: ProfileKind, since: Date?) async {
-    await primary.clearBrowsingData(profile: profile, since: since)
-    await webKitForData?.clearBrowsingData(profile: profile, since: since)
+  public func clearWebsiteData(profile: ProfileKind) async -> WebsiteDataClearResult {
+    let generation = accountGeneration
+    let primaryResult = await primary.clearWebsiteData(profile: profile)
+    guard accountGeneration == generation else { return .failed }
+    return primaryResult.combining(await webKitForData?.clearWebsiteData(profile: profile))
+  }
+
+  public func clearCookies(profile: ProfileKind) async -> Bool {
+    let generation = accountGeneration
+    let primaryCleared = await primary.clearCookies(profile: profile)
+    guard accountGeneration == generation else { return false }
+    let webKitCleared = await webKitForData?.clearCookies(profile: profile) ?? true
+    return primaryCleared && webKitCleared
   }
 
   public func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int { await primary.setCookies(cookies, profile: profile) }
   public func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int { await primary.importCookies(cookies, profile: profile) }
   public func allCookies(profile: ProfileKind) async -> [CookieRecord] { await primary.allCookies(profile: profile) }
-  /// The WebKit store's cookies of `profile` (Preferences › Websites › Data lists their sites beside Chromium's); none
-  /// when no WebKit store was ever made. `allCookies` stays Chromium's (sync and export read it).
-  public func webKitCookies(profile: ProfileKind) async -> [CookieRecord] { await webKitForData?.allCookies(profile: profile) ?? [] }
+  public func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory {
+    let generation = accountGeneration
+    var inventory = await primary.websiteDataInventory(profile: profile)
+    guard accountGeneration == generation else { return WebsiteDataInventory() }
+    let webKit = await webKitForData?.websiteDataInventory(profile: profile)
+    guard accountGeneration == generation else { return WebsiteDataInventory() }
+    inventory.records = WebsiteDataCatalog.merged(inventory.records + (webKit?.records ?? []))
+    return inventory
+  }
   public func flushCookies(profile: ProfileKind) async { await primary.flushCookies(profile: profile) }
 
-  public func deleteWebsiteData(sites: [String], profile: ProfileKind) async {
-    await primary.deleteWebsiteData(sites: sites, profile: profile)
-    await webKitForData?.deleteWebsiteData(sites: sites, profile: profile)
+  @discardableResult
+  public func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult {
+    let generation = accountGeneration
+    let primaryResult = await primary.deleteWebsiteData(sites: sites, profile: profile)
+    guard accountGeneration == generation else { return .failed }
+    return primaryResult.combining(await webKitForData?.deleteWebsiteData(sites: sites, profile: profile))
   }
 
   public func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
@@ -144,6 +163,15 @@ public final class RoutingEngine: BrowserEngine {
   public func shutdown() async {
     await webKit?.shutdown()
     await primary.shutdown()
+  }
+}
+
+extension WebsiteDataClearResult {
+  /// A profile's clear reaches both engines once WebKit has stores; neither engine can hide the other's incomplete clear.
+  func combining(_ other: Self?) -> Self {
+    if self == .failed || other == .failed { return .failed }
+    if self == .partial || other == .partial { return .partial }
+    return .cleared
   }
 }
 

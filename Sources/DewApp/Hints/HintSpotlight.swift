@@ -37,7 +37,7 @@ struct HintSpotlightLayer: View {
           // changed (the row marked done left, the box closed, Dew Agent's button moved as its panel opened), so they go
           // at once rather than ring an empty spot (2026-11-21).
           let done: Bool = { if case .tour(let model) = content { return model.result != nil }; return false }()
-          HintConnector(placement: placement, colour: content.colour(palette), shown: presenter.stage == .shown)
+          HintConnector(placement: placement, colour: content.colour(palette), shown: presenter.stage == .shown, thin: !content.isTour)
             .id(presenter.connectorSerial)
             .opacity(done ? 0 : 1)
             // motion: the step's circle and arrow leave as its result shows, quicker than the card's own exit
@@ -82,6 +82,8 @@ private struct HintConnector: View {
   let colour: Color
   /// The card is up (not on its way in or out).
   let shown: Bool
+  /// Use the clean thin rounded connector + concentric ring (hint cards) rather than the tour's hand-drawn marker.
+  var thin = false
   @State private var drawn = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.animationPolicy) private var policy
@@ -100,7 +102,7 @@ private struct HintConnector: View {
     let moves = policy.enabled && !reduceMotion
     let hasLine = placement.line != nil
     ZStack(alignment: .topLeading) {
-      if HintLook.line == .marker, let line = placement.line, let target = placement.target {
+      if !thin, HintLook.line == .marker, let line = placement.line, let target = placement.target {
         // The agents' marker (`AgentPointingArrow`, "Marker" for them, 2026-11-09; for these, 2026-11-18): a
         // 4 pt felt tip in the colour, an open head on a straight last stretch, one layer of ink with a soft shadow and
         // no outline. The control is circled by hand, and the line lands on that circle. In this order: the card lands,

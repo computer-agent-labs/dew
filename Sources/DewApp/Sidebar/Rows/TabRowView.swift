@@ -641,7 +641,15 @@ struct TabRowIcon: View {
   @Environment(AppState.self) private var app
   @Environment(\.animationPolicy) private var animationPolicy
   @Environment(Palette.self) private var palette
-  @State private var firstLoad = true
+  /// The icon hasn't shown an image yet: its first insertion doesn't pivot in. Set by the favicon as its image first
+  /// shows, in a box this view doesn't observe: setting it draws nothing again (as a plain state it re-ran this body and
+  /// the favicon's, with nothing changed, in the image's own frame, on every row). The transition reads it whenever a
+  /// branch change (rename, hover on the left half, back to the locked address) runs this body.
+  @State private var firstLoad = FirstLoad()
+
+  @MainActor final class FirstLoad {
+    var value = true
+  }
   @Environment(\.sidebarRowShown) private var feedShown
 
   private var showActive: Bool {
@@ -681,10 +689,10 @@ struct TabRowIcon: View {
         // A page with a Dew Agent report shows the report's emoji.
         Text(verbatim: emoji).font(.system(size: 13)).frame(width: 15, height: 15)
       } else {
-        TabFaviconView(tab: tab, size: Metrics.faviconSize, firstLoad: $firstLoad, countsRenders: true, lit: isHighlighted)
+        TabFaviconView(tab: tab, size: Metrics.faviconSize, firstLoad: firstLoad, countsRenders: true, lit: isHighlighted)
       }
     }
-    .transition(firstLoad ? .asymmetric(insertion: .identity, removal: .simplePivotY(reversed: isRenaming || hoveringLeftHalf, policy: animationPolicy))
+    .transition(firstLoad.value ? .asymmetric(insertion: .identity, removal: .simplePivotY(reversed: isRenaming || hoveringLeftHalf, policy: animationPolicy))
                 : .simplePivotY(reversed: isRenaming || hoveringLeftHalf, policy: animationPolicy))
     .dewPointerStyle(.grabIdle)
     .compositingGroup()
@@ -720,7 +728,8 @@ struct TabFaviconView: View {
   let tab: BrowserTab
   var size: CGFloat = 15
   var cornerRadius: CGFloat = 3.2
-  var firstLoad: Binding<Bool>?
+  /// A page row's (`TabRowIcon.firstLoad`): cleared as the image first shows.
+  var firstLoad: TabRowIcon.FirstLoad?
   /// A page row's (`SidebarRowRenderCounters`).
   var countsRenders = false
   /// The open page's row, or the tab shown: an agent thread's icon takes the accent (`AgentThreadIcon`).
@@ -757,7 +766,7 @@ struct TabFaviconView: View {
           .smoothCornerRadius(cornerRadius)
           // A black (or white) see-through icon on a surface of its own lightness gets a faint plate.
           .modifier(FaviconPlate(image: image, cornerRadius: cornerRadius))
-          .onAppear { firstLoad?.wrappedValue = false }
+          .onAppear { firstLoad?.value = false }
       } else if icon == .loading {
         FaviconPlaceholder(size: size)
       } else {

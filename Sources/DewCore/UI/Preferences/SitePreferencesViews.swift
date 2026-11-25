@@ -113,7 +113,10 @@ public struct SitePreferencesView: View {
   /// The page the popover is about (the site menu): its site's page tweaks show, and "Hide something…" points at it.
   var tabID: UUID?
   @State private var resetHovered = false
+  @State private var confirmingWebsiteDataClear = false
   @State private var clearedWebsiteData = false
+  @State private var clearingWebsiteData = false
+  @State private var websiteDataClearProblem: String?
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dewPopoverClose) private var closePopover
 
@@ -200,26 +203,71 @@ public struct SitePreferencesView: View {
         tweaksSection(library: library, host: host, tabID: tabID)
       }
 
-      if showsWebsiteData, let host = editor.host, let profile = editor.websiteDataProfile, let profileID = Self.profileID(of: profile) {
+      if showsWebsiteData, let site = editor.websiteDataSite, let profile = editor.websiteDataProfile, let profileID = Self.profileID(of: profile) {
         sectionTitle("Website data")
-        HStack(spacing: 0) {
-          Text("Cookies, cache & local storage").font(SettingsMetrics.titleFont)
-          Spacer(minLength: 0)
-          // "Cleared" is a success message, so it stays full strength (not `.disabled`, which dims), without hover, and
-          // does nothing.
-          Button {
-            guard !clearedWebsiteData else { return }
-            clearedWebsiteData = true
-            Task { await env?.context.clearWebsiteData(domains: [host], profileID: profileID) }
-          } label: {
-            Text(clearedWebsiteData ? "Cleared" : "Clear").font(.callout).padding(.horizontal, 3)
-          }
-          .buttonStyle(.simple(theme.accent, slim: true, disabled: clearedWebsiteData))
-        }
+        websiteDataControls(site: site, profileID: profileID)
       }
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 12)
+  }
+
+  @ViewBuilder private func websiteDataControls(site: String, profileID: UUID?) -> some View {
+    if confirmingWebsiteDataClear {
+      Text("Clearing data for \(site) may sign you out of other subdomains and services in this browser profile.")
+        .font(SettingsMetrics.subtitleFont)
+        .foregroundColor(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      HStack(spacing: 8) {
+        Button("Cancel") { confirmingWebsiteDataClear = false }
+          .buttonStyle(.simple(.secondary, slim: true))
+          .e2eFrame("sitePreferences.clearData.cancel")
+        Button("Clear data", role: .destructive) {
+          confirmingWebsiteDataClear = false
+          clearWebsiteData(site: site, profileID: profileID)
+        }
+        .buttonStyle(.simple(.mildDanger, slim: true))
+        .e2eFrame("sitePreferences.clearData.confirm")
+      }
+      .frame(maxWidth: .infinity, alignment: .trailing)
+    } else {
+      let asksFirst = site != editor.host
+      let actionTitle = asksFirst ? "Clear data for \(site)…" : "Clear site data"
+      Button {
+        guard !clearedWebsiteData, !clearingWebsiteData else { return }
+        if asksFirst {
+          confirmingWebsiteDataClear = true
+        } else {
+          clearWebsiteData(site: site, profileID: profileID)
+        }
+      } label: {
+        Text(clearingWebsiteData ? "Clearing…" : clearedWebsiteData ? "Cleared" : actionTitle)
+          .font(.callout)
+          .padding(.horizontal, 3)
+      }
+      .buttonStyle(.simple(theme.accent, slim: true, disabled: clearedWebsiteData || clearingWebsiteData))
+      .e2eFrame("sitePreferences.clearData.action")
+      .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+    if let websiteDataClearProblem {
+      Text(websiteDataClearProblem).font(SettingsMetrics.subtitleFont).foregroundColor(.secondary)
+    }
+  }
+
+  private func clearWebsiteData(site: String, profileID: UUID?) {
+    guard !clearedWebsiteData, !clearingWebsiteData, let env else { return }
+    clearingWebsiteData = true
+    websiteDataClearProblem = nil
+    Task {
+      let result = await env.context.clearWebsiteData(domains: [site], profileID: profileID)
+      clearingWebsiteData = false
+      switch result {
+      case .cleared: clearedWebsiteData = true
+      case .partial: websiteDataClearProblem = "Cookies were cleared. Some other website data may still be stored."
+      case .failed: websiteDataClearProblem = "Dew couldn't finish clearing this website's data."
+      }
+    }
   }
 
   /// The site's page tweaks: "2 tweaks on youtube.com", each with its switch and, once it

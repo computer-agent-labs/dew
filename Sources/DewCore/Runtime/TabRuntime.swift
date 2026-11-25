@@ -987,7 +987,7 @@ public final class TabRuntime {
     // Closed at a sign-in's step ("check your email": the mail's magic link signs in in another page): its page shows
     // whatever it is now. Closed at the sign-in page itself (changed their mind): the page is left as it was.
     if signIn?.signingIn == true, LeftoverPages.hasSignInStepWord(url) { reload(source) }
-    actions.fx.registerUndo(title: BrowserActions.peekClosedTitle, stack: false, undo: { [weak self, weak source] in
+    actions.fx.registerUndo(title: BrowserActions.peekClosedTitle, menuName: "Close Peek", stack: false, undo: { [weak self, weak source] in
       guard let self, let source else { return }
       self.showInPeek(url, over: source, signIn: signIn)
     }, cleanup: nil)
@@ -1832,9 +1832,11 @@ public final class TabRuntime {
     }
     if changed.contains(.mediaSession) { setMediaSession(state.mediaSession, of: tab) }
     // A video with sound began on a page in front (a muted one playing by itself is nobody's doing): the moment for
-    // Tips' "this video can float".
-    if !wasPlayingVideo, live.hasVideo, live.isPlayingAudio, live.miniWindowID == nil, let workspace = tab.workspace,
-       workspace === library.currentWorkspace, tab === workspace.primaryTab || tab === workspace.secondaryTab {
+    // Tips' "this video can float". Skip fullscreen playback.
+    if !wasPlayingVideo, live.hasVideo, live.isPlayingAudio, live.miniWindowID == nil, !live.isFullscreen, !live.inFullscreenWindow,
+       let workspace = tab.workspace, workspace === library.currentWorkspace,
+       tab === workspace.primaryTab || tab === workspace.secondaryTab {
+      actions.hints.lastVideoStartedInSide = (tab === workspace.secondaryTab && tab !== workspace.primaryTab)
       actions.hints.signal(.videoStarted)
     }
     if changed.contains(.focus) {
@@ -2248,19 +2250,20 @@ public final class TabRuntime {
         adopt(child, for: tab)
         tab.liveState.opener = source
         didOpenPage(tab, from: source, foreground: true)
-        if clicked { actions.hints.signal(.linkOpenedPage) }
       }
     // Pointer action: link-command-click
     case .newBackgroundTab, .newForegroundTab, .offTheRecord, .other, .currentTab, .saveToDisk:
       if let source, source.liveState.miniWindowID != nil, disposition == .newForegroundTab || disposition == .newBackgroundTab,
          askBeforeOpeningSubpage(child, from: source) { return }
-      openChildTab(child, from: source, url: url, foreground: disposition != .newBackgroundTab)
-      if clicked { actions.hints.signal(.linkOpenedPage) }
+      if openChildTab(child, from: source, url: url, foreground: disposition != .newBackgroundTab), clicked {
+        actions.hints.signal(.linkOpenedPage)
+      }
     }
   }
 
-  private func openChildTab(_ child: any BrowserHandle, from source: BrowserTab?, url: URL, foreground: Bool) {
-    guard let workspace = destination(forPagesOf: source) else { child.close(force: true); return }
+  @discardableResult
+  private func openChildTab(_ child: any BrowserHandle, from source: BrowserTab?, url: URL, foreground: Bool) -> Bool {
+    guard let workspace = destination(forPagesOf: source) else { child.close(force: true); return false }
     // An applet's links open as top-level pages (`destination(forPagesOf:)`), not as its subpages (it belongs to no
     // workspace).
     let parent = source?.isApplet == true ? nil : source
@@ -2273,7 +2276,9 @@ public final class TabRuntime {
       if let source { followSignIn(child, openedBy: source, isPopup: false) }
       if foreground { actions.goToTab(tab, userInitiated: false) }
       didOpenPage(tab, from: source, foreground: foreground)
+      return true
     }
+    return false
   }
 
   /// Gives the new page `tab` Chrome's `child`, unless `tab` is private and `child` isn't off the record (a tab an

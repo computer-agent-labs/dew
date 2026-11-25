@@ -222,7 +222,7 @@ final class ButtonEditing {
     // A built-in goes to the panel's Hidden; a command or a space is gone (the pick of "Hidden").
     let hidden: Bool = { if case .builtIn = item { return true } else { return false } }()
     let title = "\(hidden ? "Hid" : "Removed") \(name)"
-    app.effects.registerUndo(title: title, stack: false, undo: { [weak app] in
+    app.effects.registerUndo(title: title, menuName: hidden ? "Hide Button" : "Remove Button", stack: false, undo: { [weak app] in
       guard let app else { return }
       if case .builtIn(.backForward) = item {
         app.preferences.buttonLayout.restore(.backForward)

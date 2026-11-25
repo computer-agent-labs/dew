@@ -480,11 +480,15 @@ extension Commands {
         let chrome = inv.context.chrome
         guard chrome.walkthroughComplete else { return }
         if chrome.isSmallWindow {
-          inv.context.setLeftPanel(showing: !chrome.leftPanelShowing, floating: chrome.leftPanelFloating)
+          let nextShowing = !chrome.leftPanelShowing
+          inv.context.setLeftPanel(showing: nextShowing, floating: chrome.leftPanelFloating)
+          if !nextShowing && !chrome.focusMode { inv.env.hints.signal(.sidebarHidden) }
         } else if chrome.leftPanelFloating && !chrome.focusMode {
           inv.context.setLeftPanel(showing: true, floating: false)
         } else {
-          inv.context.setLeftPanel(showing: !chrome.leftPanelShowing, floating: chrome.leftPanelFloating)
+          let nextShowing = !chrome.leftPanelShowing
+          inv.context.setLeftPanel(showing: nextShowing, floating: chrome.leftPanelFloating)
+          if !nextShowing && !chrome.focusMode { inv.env.hints.signal(.sidebarHidden) }
         }
       },
 

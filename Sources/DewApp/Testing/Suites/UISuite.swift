@@ -67,24 +67,12 @@ final class UISuites: E2ESuiteProvider {
         await E2EInput.press("w", modifiers: .command, in: w)   // closing the last tab → the previous one becomes active
         try await ctx.waitUntil("last tab removed", timeout: 3) { ctx.tab(d, o[2]) == nil }
         ctx.expectEqual(d.e2eActiveTabID(), o[0], "closing the last tab selects the previous one")
-        let undoTarget = NSApp.target(forAction: Selector(("undo:")), to: nil, from: nil).map { String(describing: type(of: $0)) } ?? "nil"
-        ctx.log("⌘Z → undo: resolves to \(undoTarget); first responder \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
-        // The page shown after the switch takes the keyboard focus on the next turn: once it has it, Edit ▸ Undo is
-        // the page's own undo (as in any browser); ⌘Z itself still reaches the app's (checked below).
-        let pageFocused = w.firstResponder.map { String(describing: type(of: $0)) } == "RenderWidgetHostViewCocoa"
-        ctx.expect(undoTarget == "AppDelegate" || pageFocused, "Edit ▸ Undo (⌘Z) reaches the app's undo (responder chain) until the page takes the focus",
-                   "undo: resolves to \(undoTarget)")
+        ctx.log("⌘Z: first responder \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
+        // Whether the next page has the keyboard yet or not, ⌘Z is Dew's undo there (Edit ▸ Undo too: UIEditUndoMenuTests).
         await E2EInput.press("z", modifiers: .command, in: w)
-        if await ctx.poll(timeout: 1.5, { ctx.tab(d, o[2]) != nil }) {
-          await E2EInput.press("z", modifiers: .command, in: w)
-          try await ctx.waitUntil("second ⌘Z restores the first closed tab", timeout: 3) { ctx.tab(d, o[1]) != nil }
-        } else {
-          ctx.expect(false, "⌘Z restores the last closed tab", "no effect; verifying undo semantics through the app's undo action instead")
-          await d.e2eUndo()
-          try await ctx.waitUntil("undo restores the last closed tab", timeout: 3) { ctx.tab(d, o[2]) != nil }
-          await d.e2eUndo()
-          try await ctx.waitUntil("second undo restores the first closed tab", timeout: 3) { ctx.tab(d, o[1]) != nil }
-        }
+        try await ctx.waitUntil("⌘Z restores the last closed tab", timeout: 3) { ctx.tab(d, o[2]) != nil }
+        await E2EInput.press("z", modifiers: .command, in: w)
+        try await ctx.waitUntil("second ⌘Z restores the first closed tab", timeout: 3) { ctx.tab(d, o[1]) != nil }
         ctx.expectEqual(ctx.order(d, t.ws), o, "⌘Z restores the original positions")
         ctx.checkTree(d, "after ⌘Z")
         await ctx.checkPersisted(d, "after ⌘Z")
@@ -1123,6 +1111,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Mini-window: D / ⌘W mark its page as done (UIMiniWindowShortcutTests.swift)
       addMiniWindowShortcutTests(s)
 
+      // MARK: Edit ▸ Undo: Dew's last step or a field's typing, one item (UIEditUndoMenuTests.swift)
+      addEditUndoMenuTests(s)
+
       // MARK: Mini-window: what its page asks shows there, not in the main window (UIMiniWindowPromptTests.swift)
       addMiniWindowPromptTests(s)
 
@@ -1342,6 +1333,8 @@ final class UISuites: E2ESuiteProvider {
       addWorkspaceProfileTests(s)
       // MARK: The Workspaces sheet: every workspace's pages; go to one, drag one to another workspace (UIWorkspaceOverviewTests.swift)
       addWorkspaceOverviewTests(s)
+      // MARK: Dew's own workspaces' glyphs, rest and hovered (UISpecialWorkspaceIconsTests.swift)
+      addSpecialWorkspaceIconTests(s)
       // MARK: Extensions reach every profile's workspaces (UIExtensionProfileTests.swift)
       addExtensionProfileTests(s)
       // MARK: Installing: the Web Store prompt left unanswered, unpacked folders (UIExtensionInstallTests.swift)

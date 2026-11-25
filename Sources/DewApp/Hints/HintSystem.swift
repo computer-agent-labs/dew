@@ -18,6 +18,11 @@ import Observation
 final class HintSystem {
   /// The card hint to show (style `.card`), or nil. The UI shows it beside `anchor` in `window`, then calls `cardPresented`.
   private(set) var card: HintCardModel?
+  /// The compact hint to show in the sidebar footer strip (style `.compact`), or nil.
+  private(set) var footerCard: HintCardModel?
+  /// Increments whenever a contextual tip (Lazy Search side tip or Mini Window search tip) retires or resets, so the
+  /// views that show it refresh at once.
+  private(set) var contextualRevision = 0
   /// The tour's card, or nil.
   private(set) var tourCard: TourCardModel?
   /// What Lazy Search's own 💡 line says while the tour's first step has it open (the card steps aside for it), over the
@@ -71,6 +76,9 @@ final class HintSystem {
   @ObservationIgnored private var handling = false
   @ObservationIgnored private var queued: [HintEvent] = []
   @ObservationIgnored private var lastBusy: HintBusy = []
+  @ObservationIgnored private var lastSidebarVisible: Bool?
+  @ObservationIgnored private var sidebarRevealWork: ScheduledWork?
+  @ObservationIgnored private var anchorRecheckWork: ScheduledWork?
   @ObservationIgnored private var observers: [any NSObjectProtocol] = []
   @ObservationIgnored private var stopped = false
   /// The watch on the quiet-moment reasons now in force (`watchQuiet`), and the window it was set up for: an older watch
@@ -108,22 +116,17 @@ final class HintSystem {
   @ObservationIgnored private var lastActivity: Date?
   @ObservationIgnored private var menuTracking = false
 
-  // The pages the person keeps coming back to (in memory, this session only: nothing about a page is written down).
-  @ObservationIgnored private var picks: [UUID: Int] = [:]
-  @ObservationIgnored private var picksSession: Date?
-  @ObservationIgnored private var keptOffered: Set<UUID> = []
-  /// The page the Lock hint is about: it shows only while that page is the one in front.
-  @ObservationIgnored private var lockTarget: UUID?
-  /// The page the Lock card that is up is about. Its own: `lockTarget` moves on to the next page the person keeps
-  /// coming back to, which may be the very page that comes to the front under the card.
-  @ObservationIgnored private var lockCardPage: UUID?
+  /// The qualifying page and workspace a shown Folder card points at.
+  @ObservationIgnored private var folderCardPage: UUID?
+  @ObservationIgnored private var folderCardWorkspace: UUID?
 
-  /// The compact hint on screen: a toast in a main window.
+  /// The compact hint on screen: a sidebar footer strip in a main window.
   private struct Compact {
     var token: Int
-    var toastID: String
+    var hint: HintID
     weak var app: AppState?
     var shownAt: Date
+    var hovered = false
   }
   @ObservationIgnored private var compact: Compact?
   /// When the card UI said the card is on screen (nil: not yet), and whether the pointer is on it.
@@ -227,11 +230,29 @@ final class HintSystem {
     reporter.onLazySearchPick = { [weak self] id in self?.lazySearchPicked(id) }
     reporter.onPageDone = { [weak self] id in self?.practicePageDone(id) }
     reporter.onSideOpened = { [weak self] id in self?.sideOpened(id) }
-    reporter.onPageSwitch = { [weak self] id, _ in self?.pagePicked(id) }
     // A `dew` command's own task, and the keys and clicks it posts (and what those set off right after): not the person.
     reporter.isAutomatedElsewhere = { [weak self] in
       DewCommands.caller != nil || AppActivation.dewCommandsRunning > 0
         || ProcessInfo.processInfo.systemUptime - (self?.dewInputAt ?? 0) < 0.25
+    }
+    AppExtras.hints?.watchAgents(asked: { [weak self] in
+      self?.services?.actions.hints.agentSignal(.agentWaiting)
+    }, answeredFromSearch: { [weak self] in
+      self?.services?.actions.hints.signal(.agentRepliedFromSearch)
+    })
+    HintAnchors.onRegister = { [weak self] in
+      self?.scheduleAnchorRecheck()
+    }
+  }
+
+  /// Coalesced recheck when a tagged control mounts in a window, so waiting anchored hints wake immediately.
+  private func scheduleAnchorRecheck() {
+    guard isEnabled, !stopped, hasStake, card == nil, anchorRecheckWork == nil else { return }
+    anchorRecheckWork = scheduler.schedule(after: .milliseconds(100)) { [weak self] in
+      guard let self else { return }
+      self.anchorRecheckWork = nil
+      guard self.hasStake, self.card == nil else { return }
+      self.send(.contextChanged)
     }
   }
 
@@ -296,13 +317,19 @@ final class HintSystem {
     }
     for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
                  NSWindow.didEndLiveResizeNotification, NSMenu.didBeginTrackingNotification, NSMenu.didEndTrackingNotification,
-                 NSWindow.willBeginSheetNotification, NSWindow.didEndSheetNotification] {
+                 NSWindow.willBeginSheetNotification, NSWindow.didEndSheetNotification, NSView.boundsDidChangeNotification] {
       observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
         let name = note.name
         nonisolated(unsafe) let menu = note.object as? NSMenu
         let sheetWindow = note.object as? NSWindow
         MainActor.assumeIsolated {
           guard let self else { return }
+          // Scrolling a sidebar table can bring an existing target row (e.g. `.folderTarget`) into view without mounting a new probe.
+          if name == NSView.boundsDidChangeNotification {
+            guard self.hasStake, self.card == nil else { return }
+            self.scheduleAnchorRecheck()
+            return
+          }
           // A sheet on a window is a modal there (it isn't attached yet when it's announced: it's kept by window).
           if name == NSWindow.willBeginSheetNotification, let sheetWindow { self.sheets.insert(sheetWindow.windowNumber) }
           if name == NSWindow.didEndSheetNotification, let sheetWindow {
@@ -351,18 +378,25 @@ final class HintSystem {
     for work in timers.values { work.cancel() }
     timers = [:]
     deadlines = [:]
+    sidebarRevealWork?.cancel()
+    sidebarRevealWork = nil
+    anchorRecheckWork?.cancel()
+    anchorRecheckWork = nil
     saveWork?.cancel()
     tourPoll?.cancel()
     tourPoll = nil
     cardGoneWork?.cancel()
     quietWatch += 1
     quietWatching = false
-    if let compact { compact.app?.toasts.dismiss(id: compact.toastID) }
     compact = nil
+    footerCard = nil
     card = nil
     tourCard = nil
     lazySearchLine = nil
     tourDoneRow = nil
+    AgentPresence.shared.onQuestionAsked = nil
+    AgentPresence.shared.onQuestionAnsweredFromSearch = nil
+    HintAnchors.onRegister = nil
     let reporter = services?.actions.hints
     reporter?.sink = nil
     reporter?.onLazySearchPick = nil
@@ -433,6 +467,12 @@ final class HintSystem {
   /// Something the person did, said by the code that did it (`HintReporter`).
   private func reported(_ event: HintEvent) {
     if case .signal(.workspaceSwitched) = event { workspaceSwitched() }
+    if case .signal(.searchedFromAnyApp) = event {
+      services?.miniWindows.clearSearchTip()
+      contextualRevision &+= 1
+    }
+    if case .signal(.siteSearchUsed) = event { contextualRevision &+= 1 }
+    if case .signal(.hindsightUsed) = event { contextualRevision &+= 1 }
     if case .command(_, let via) = event, via == .key || via == .classicKey {
       // The key ran a command: that isn't typing.
       commandKey = ProcessInfo.processInfo.systemUptime
@@ -565,7 +605,7 @@ final class HintSystem {
     // Another of Dew's teaching surfaces is up: one at a time. Hindsight's one-time offer and a site's suggestion toast
     // (they asked first: `mayShowOtherTeaching`, `isTeaching`), a mini-window's tip, and a guide Dew Agent is playing (its box and card
     // point at controls as the tour's do; the person asked for it, so Tips wait until it ends).
-    if app.toasts.toasts.contains(where: { $0.id == HindsightService.offerToastID || $0.id.hasPrefix(SiteSuggestionToaster.toastIDPrefix) })
+    if app.toasts.toasts.contains(where: { $0.id == HindsightService.offerToastID || $0.id.hasPrefix(SiteSuggestionToaster.toastIDPrefix) || $0.id == "shelves.saved" })
         || services.miniWindows.isShowingTeachingTip || GuidePlayer.shared.isPlaying {
       busy.insert(.attention)
     }
@@ -608,27 +648,39 @@ final class HintSystem {
     var context = HintContext(tipsOn: services.preferences.enableNudges, reduceHints: services.preferences.reduceHints, busy: busyNow())
     guard let app = keyApp, let window = app.window else { return context }
     if let workspace = app.currentWorkspace {
+      let regular = !workspace.isPrivate && !workspace.isBuiltIn
+      if regular { context.flags.insert(.regularWorkspace) }
+      if workspace.isAgents { context.flags.insert(.inAgentsHub) }
       context.stats[.pagesInWorkspace] = workspace.tabs.count
       context.stats[.unlockedPagesInWorkspace] = workspace.tabs.reduce(0) { $0 + ($1.locked ? 0 : 1) }
+      context.stats[.clearablePagesInWorkspace] = workspace.tabs.reduce(0) { $0 + (LockedSection.isClearTarget($1) ? 1 : 0) }
       // "Too many pages" is the list no longer fitting the sidebar, whatever their number; then, the most loose
       // pages one site has (a folder's worth).
       let overflows = app.dragController.tabList?.mainListOverflows == true
       context.stats[.pageListOverflows] = overflows ? 1 : 0
-      if overflows {
-        var sites: [String: Int] = [:]
-        for tab in workspace.tabs where !tab.locked && tab.folderID == nil && tab.parent == nil && !tab.displayInSideView {
-          if let host = tab.url?.host { sites[host, default: 0] += 1 }
-        }
-        context.stats[.pagesOfOneSite] = sites.values.max() ?? 0
+      if overflows && regular {
+        context.stats[.pagesOfOneSite] = Self.topLooseSitePages(in: workspace).count
       }
-      // Tidy asks Dew: only where Dew Agent may be asked (signed in, Tidy on, not incognito or one of Dew's own).
-      if !workspace.isPrivate, !workspace.isBuiltIn, AppExtras.hints?.tidyAsksDew(workspace, services: services) == true {
+      // Tidy asks Dew: only where Dew Agent may be asked (signed in, Tidy on, regular workspace, canTidy, not already tidying).
+      if regular, AppExtras.hints?.tidyAsksDew(workspace, services: services) == true {
         context.flags.insert(.dewAgentOn)
       }
     }
+    if env?.shortcuts.searchFromAnyAppShortcut != nil { context.flags.insert(.globalSearchReady) }
+    if !app.layout.showLeftPanel && !app.focus.focusMode { context.flags.insert(.sidebarHiddenNow) }
+    if !app.splitScreenShowsSideTab { context.flags.insert(.splitClosed) }
     // Dew Agent can be asked (Settings › AI), and answers someone signed in.
     if askDewOn { context.flags.insert(.askDewOn) }
+    if services.backend?.ai.isOn(.previews) == true { context.flags.insert(.previewsOn) }
     if services.backend?.account.isSignedIn == true { context.flags.insert(.signedIn) }
+    if app.nowPlaying.card != nil { context.flags.insert(.mediaCardVisible) }
+    if !(NSApp.keyWindow is MiniWindow), app.layout.showLeftPanel, app.crashNote == nil, app.readyUpdateVersion == nil {
+      context.flags.insert(.sidebarFooterFree)
+    }
+    if AppExtras.hints?.agentQuestionWaiting == true { context.flags.insert(.agentQuestionWaiting) }
+    if services.preferences.allowCommandLineControl || !services.library.agentThreads.isEmpty || AppExtras.hints?.agentMarksShown == true {
+      context.flags.insert(.hasConnectedAgent)
+    }
     // The workspaces the person made or was given: not incognito ones or Dew's own (Quick, Shared with me, the Playground).
     context.stats[.workspaces] = services.library.workspaces.filter { !$0.isPrivate && !$0.isBuiltIn }.count
     context.stats[.windowWidth] = Int(window.frame.width)
@@ -643,11 +695,37 @@ final class HintSystem {
     return Set(HintAnchorID.allCases.filter { HintAnchors.visibleFrame($0, in: window) != nil })
   }
 
+  /// The loose top-level Main pages of the site with the most such pages in `workspace`.
+  private static func topLooseSitePages(in workspace: Workspace) -> [BrowserTab] {
+    var byHost: [String: [BrowserTab]] = [:]
+    for tab in workspace.tabs where !tab.locked && tab.folderID == nil && tab.parent == nil && !tab.displayInSideView {
+      if let host = tab.url?.host, !host.isEmpty { byHost[host, default: []].append(tab) }
+    }
+    return byHost.values.max(by: { $0.count < $1.count }) ?? []
+  }
+
   /// Which page (or workspace) each anchor that is one of several means in this window now: the page in front, the
-  /// tour's practice page and its ✓, and the tile of the workspace the tour goes back to.
+  /// qualifying folder target page, the tour's practice page and its ✓, and the tile of the workspace the tour goes back to.
   private func setRowTargets(for app: AppState, _ window: NSWindow) {
     var targets: [HintAnchorID: UUID] = [:]
-    if let active = app.currentWorkspace?.primaryTab { targets[.activePageRow] = active.id }
+    if let workspace = app.currentWorkspace {
+      if let active = workspace.primaryTab { targets[.activePageRow] = active.id }
+      if !workspace.isPrivate && !workspace.isBuiltIn {
+        // Keep a visible Folder card pinned to its original row so scrolling never jumps "this page" onto another tab.
+        if card?.hint == .folder, card?.windowNumber == window.windowNumber, let pinned = folderCardPage {
+          targets[.folderTarget] = pinned
+        } else {
+          let group = Self.topLooseSitePages(in: workspace)
+          if group.count >= 3,
+             let visible = group.first(where: { HintAnchors.pageRowFrame($0.id, in: window) != nil }) {
+            targets[.folderTarget] = visible.id
+          } else if HintChecks.enabled, let active = workspace.primaryTab {
+            // UI scenarios show every tip over demo data even when no site repeats 3x.
+            targets[.folderTarget] = active.id
+          }
+        }
+      }
+    }
     if let playground = services?.actions.playground, app.currentWorkspace === playground {
       let practice = playground.primaryTabs.filter(\.isPlaygroundPractice)
       if let page = practice.first(where: { $0 === playground.primaryTab }) ?? practice.first {
@@ -682,12 +760,26 @@ final class HintSystem {
     quietWatch += 1
     let watch = quietWatch
     quietWatching = true
+    if watchedApp !== keyApp || lastSidebarVisible == nil { lastSidebarVisible = keyApp?.layout.sidebarVisible }
     watchedApp = keyApp
     withObservationTracking {
       _ = busyNow(watched: true)
       _ = tourInputs()
-      // The Lock card is about the page in front: another one coming to the front is heard too.
-      if let card, card.hint == .lock { _ = pageInFront(ofWindow: card.windowNumber) }
+      if hasStake {
+        _ = keyApp?.layout.sidebarVisible
+        _ = keyApp?.layout.showLeftPanel
+        _ = keyApp?.readyUpdateVersion
+        _ = keyApp?.crashNote
+        _ = services?.windows.active
+      }
+      if let compact {
+        _ = compact.app?.isClosed
+        _ = compact.app?.layout.showLeftPanel
+        _ = compact.app?.readyUpdateVersion
+        _ = compact.app?.crashNote
+      }
+      // The Folder card points at a specific row: another page or workspace coming to the front is heard too.
+      if let card, card.hint == .folder { _ = pageInFront(ofWindow: card.windowNumber) }
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in
         guard let self, self.quietWatch == watch else { return }
@@ -710,6 +802,13 @@ final class HintSystem {
       }
     }
     checkLockCard()
+    if let compact {
+      let owner = compact.app
+      if owner == nil || owner?.isClosed == true || owner !== keyApp || owner?.layout.showLeftPanel != true
+          || owner?.readyUpdateVersion != nil || owner?.crashNote != nil {
+        endCompact(.withdrawn)
+      }
+    }
     let busy = busyNow()
     // A mastered card playing its ✓ and its way home has nothing of the engine's behind it any more (the hint is
     // retired), so no withdrawal would come: a quiet moment beginning drops its model here, and the card UI takes the
@@ -718,11 +817,35 @@ final class HintSystem {
       cardGoneWork?.cancel()
       self.card = nil
     }
+    let sidebarVisible = keyApp?.layout.sidebarVisible
+    let sidebarChanged = sidebarVisible != lastSidebarVisible
     if busy != lastBusy {
       lastBusy = busy
       if hasStake { send(.contextChanged) }
     }
+    if sidebarChanged {
+      lastSidebarVisible = sidebarVisible
+      sidebarRevealWork?.cancel()
+      sidebarRevealWork = nil
+      if sidebarVisible == true, hasStake {
+        // Wait for the sidebar slide animation (`fastSnap`) to bring its anchors inside window bounds.
+        sidebarRevealWork = scheduler.schedule(after: .milliseconds(350)) { [weak self] in
+          guard let self, self.hasStake else { return }
+          self.sidebarRevealWork = nil
+          self.send(.contextChanged)
+        }
+      }
+    }
     watchQuietIfNeeded()
+  }
+
+  /// A main window closed: withdraw any sidebar footer strip owned by it so it never stays stranded.
+  func windowClosed(_ app: AppState) {
+    if compact?.app === app {
+      endCompact(.withdrawn)
+    } else if footerCard?.windowNumber == app.window?.windowNumber {
+      footerCard = nil
+    }
   }
 
   /// The page in front in a window (read under the quiet watch, so its change is heard).
@@ -730,11 +853,14 @@ final class HintSystem {
     services?.windows.open.first { $0.window?.windowNumber == number }?.currentWorkspace?.primaryTab
   }
 
-  /// The Lock card says "lock this page" beside the row of the page in front. When another page comes to the front it
-  /// would follow to that row and ask to lock the wrong page: it is taken back instead, as nobody's choice.
+  /// The Folder card points at a specific row ("this page"): if the page or workspace moved on, withdraw as
+  /// nobody's choice rather than pointing at the wrong page.
   private func checkLockCard() {
-    guard let card, card.hint == .lock, !card.mastered, pageInFront(ofWindow: card.windowNumber)?.id != lockCardPage else { return }
-    cardEnded(token: card.token, .withdrawn, visibleFor: 0)
+    guard let card, !card.mastered, card.hint == .folder else { return }
+    let ws = services?.windows.open.first { $0.window?.windowNumber == card.windowNumber }?.currentWorkspace
+    let stillValid = ws?.id == folderCardWorkspace
+      && ws?.tabs.contains(where: { $0.id == folderCardPage && !$0.locked && $0.folderID == nil }) == true
+    if !stillValid { cardEnded(token: card.token, .withdrawn, visibleFor: 0) }
   }
 
   // MARK: Effects out
@@ -773,40 +899,116 @@ final class HintSystem {
 
   /// A hint's words with its keys as they are now (the mode, the layout, the person's own keys). Nil: its command has
   /// no key and the hint has nothing to say without one.
-  private func words(_ copy: HintCopy, command: CommandID?) -> (text: String, keys: [String])? {
-    let keys = command.flatMap { env?.shortcuts.keycaps(for: shownCommand($0)) } ?? []
-    guard let text = copy.text(hasKey: !keys.isEmpty) else { return nil }
-    return (text, text.contains("{keys}") ? keys : [])
+  private func words(_ copy: HintCopy, command: CommandID?) -> (title: String, text: String, keys: [String])? {
+    let keys = !copy.staticKeys.isEmpty ? copy.staticKeys : (command.flatMap { env?.shortcuts.keycaps(for: shownCommand($0)) } ?? [])
+    var title = copy.title
+    guard var text = copy.text(hasKey: !keys.isEmpty) else { return nil }
+    // Give common per-command shortcut nudges concrete press-release copy instead of a generic template.
+    if title.contains("{command}") || text.contains("{command}") || text.contains("{commandLower}") {
+      if let command, let specific = Self.commandBenefit(command) {
+        title = specific.title
+        text = specific.body
+      } else {
+        let bare = command.flatMap { commandTitle($0) } ?? "This action"
+        let lower: String = {
+          guard let first = bare.first else { return bare }
+          if bare.dropFirst().first?.isUppercase == true { return bare }
+          return first.lowercased() + bare.dropFirst()
+        }()
+        title = title.replacingOccurrences(of: "{command}", with: bare)
+        text = text.replacingOccurrences(of: "{command}", with: bare)
+          .replacingOccurrences(of: "{commandLower}", with: lower)
+      }
+    }
+    return (title, text, text.contains("{keys}") ? keys : [])
+  }
+
+  /// Outcome-focused copy for high-frequency commands surfaced by `.shortcut` and `.dewWay`.
+  private static func commandBenefit(_ id: CommandID) -> (title: String, body: String)? {
+    switch id {
+    case .toggleExtensionsManager:
+      ("Extensions in one press", "Turn extensions on or off and reach their controls without a menu. Press {keys}.")
+    case .copyLinkMainPage:
+      ("Copy a page’s link fast", "Copy this page’s link to paste anywhere, no address bar needed. Press {keys}.")
+    case .reloadPage:
+      ("Reload in one press", "Refresh the current page right from your keyboard. Press {keys}.")
+    case .reopenClosedPage:
+      ("Bring back a closed page", "Reopen the last page you closed without digging through History. Press {keys}.")
+    case .findText:
+      ("Find words on a page", "Jump straight to any text on this page from your keyboard. Press {keys}.")
+    default:
+      nil
+    }
+  }
+
+  /// Human-readable command name for `{command}` in per-command shortcut nudges.
+  private func commandTitle(_ id: CommandID) -> String? {
+    guard let env, let title = env.registry[id]?.row?(env)?.title, !title.isEmpty else { return nil }
+    return title
+  }
+
+  /// SF Symbol icon for per-command shortcut nudges, normalized to outline style so toast icons stay visually consistent.
+  private func commandIcon(_ id: CommandID) -> String? {
+    guard let env, case .symbol(let name) = env.registry[id]?.row?(env)?.icon, !name.isEmpty else { return nil }
+    return name.hasSuffix(".fill") ? String(name.dropLast(5)) : name
   }
 
   private func present(_ presentation: HintPresentation) {
     let token = presentation.token
     guard let definition = HintCatalogue.definition(presentation.hint, in: engine.catalogue),
-          let app = keyApp, let window = app.window, !app.isClosed,
-          let wording = words(definition.copy, command: presentation.command ?? definition.command) else {
+          let app = keyApp, let window = app.window, !app.isClosed else {
       return send(.notPresented(token: token))
     }
-    // The Lock hint is about the page in front (the one they keep coming back to, when that set it off): one that
-    // can be locked.
-    if presentation.hint == .lock {
-      guard let page = app.currentWorkspace?.primaryTab, !page.locked, !page.isApplet, page.workspace?.isPlayground != true else {
+    // Revalidate mode for Dew-way shortcut nudges (a queued Modern chance must not show after switching to Traditional).
+    if presentation.hint == .dewWay, env?.shortcuts.mappingMode != .modern {
+      return send(.notPresented(token: token))
+    }
+    // Pop-out: verify a visible foreground pane (active applet or primary tab, or visible side tab) is still playing
+    // audible video and not fullscreen, and match its pane's shortcut.
+    var effectiveCommand = presentation.command ?? definition.command
+    if presentation.hint == .popOut {
+      guard app.htmlFullscreenWindows.isEmpty else { return send(.notPresented(token: token)) }
+      let primary = app.library.activeApplet ?? app.currentWorkspace?.primaryTab
+      let secondary = app.splitScreenShowsSideTab ? app.currentWorkspace?.secondaryTab : nil
+      let isPlaying: (BrowserTab?) -> Bool = { tab in
+        guard let live = tab?.liveState else { return false }
+        return live.hasVideo && live.isPlayingAudio && live.miniWindowID == nil && !live.isFullscreen && !live.inFullscreenWindow
+      }
+      let sidePreferred = services?.actions.hints.lastVideoStartedInSide == true
+      if isPlaying(secondary) && (sidePreferred || !isPlaying(primary)) {
+        effectiveCommand = .toggleSidePagePopOut
+      } else if !isPlaying(primary) && !isPlaying(secondary) {
         return send(.notPresented(token: token))
       }
-      lockTarget = page.id
+    }
+    guard let wording = words(definition.copy, command: effectiveCommand) else {
+      return send(.notPresented(token: token))
+    }
+    // The Folder hint must point at an actual qualifying loose page in a regular workspace.
+    if presentation.hint == .folder {
+      setRowTargets(for: app, window)
+      guard let ws = app.currentWorkspace, !ws.isPrivate, !ws.isBuiltIn,
+            let target = HintAnchors.targets[window.windowNumber]?[.folderTarget] else {
+        return send(.notPresented(token: token))
+      }
+      folderCardPage = target
+      folderCardWorkspace = ws.id
     }
     switch definition.style {
     case .compact:
-      let glyphs = (presentation.command ?? definition.command).flatMap { env?.shortcuts.glyphs(for: shownCommand($0)) }
-      presentCompact(token: token, copy: definition.copy, text: wording.text, keys: wording.keys, glyphs: glyphs, in: app)
+      let rawIcon = (presentation.hint == .shortcut || presentation.hint == .dewWay)
+        ? (effectiveCommand.flatMap { commandIcon($0) } ?? definition.copy.icon)
+        : definition.copy.icon
+      let icon = HintCatalogue.sanitizedIcon(rawIcon, fallback: definition.copy.icon)
+      presentCompact(token: token, hint: presentation.hint, icon: icon, title: wording.title, text: wording.text, keys: wording.keys, in: app)
     case .card:
-      guard let model = cardModel(presentation.hint, command: presentation.command, token: token, window: window.windowNumber) else {
+      guard let model = cardModel(presentation.hint, command: effectiveCommand, token: token, window: window.windowNumber) else {
         return send(.notPresented(token: token))
       }
       cardGoneWork?.cancel()
       disarm(.cardFade)
       cardShownAt = nil
       cardHovered = false
-      if presentation.hint == .lock { lockCardPage = lockTarget }
       card = model
       // No card UI answering (it isn't there, or its window went): as if it couldn't be placed.
       arm(.cardAnswer, after: 3)
@@ -818,7 +1020,7 @@ final class HintSystem {
   func cardModel(_ hint: HintID, command: CommandID? = nil, token: Int, window: Int) -> HintCardModel? {
     guard let definition = HintCatalogue.definition(hint, in: engine.catalogue), let anchor = definition.anchor,
           let wording = words(definition.copy, command: command ?? definition.command) else { return nil }
-    return HintCardModel(token: token, hint: hint, icon: definition.copy.icon, title: definition.copy.title,
+    return HintCardModel(token: token, hint: hint, icon: HintCatalogue.sanitizedIcon(definition.copy.icon), title: wording.title,
                          body: HintText.withoutKeys(wording.text), bodyParts: HintText.parts(wording.text, keys: wording.keys),
                          keys: wording.keys, anchor: anchor, windowNumber: window, mastered: false)
   }
@@ -892,8 +1094,8 @@ final class HintSystem {
   private func withdraw(_ token: Int, mastered: Bool) {
     if let compact, compact.token == token {
       disarm(.compactFade)
-      compact.app?.toasts.dismiss(id: compact.toastID)
       self.compact = nil
+      self.footerCard = nil
     }
     guard card?.token == token else { return }
     disarm(.cardAnswer)
@@ -940,23 +1142,32 @@ final class HintSystem {
   /// A hint is on screen (not the tour's card: "End walkthrough" is its command).
   var isShowingTip: Bool { compact != nil || card != nil }
 
-  // MARK: Compact hints: a sticky toast in the key main window
+  // MARK: Compact hints: sidebar footer strip in the key main window
 
-  private func compactToast(id: String, copy: HintCopy, text: String, keys: [String], glyphs: String?,
-                            onDismiss: @escaping @MainActor @Sendable () -> Void) -> Toast {
-    let line = HintText.toastLine(text, keys: keys, glyphs: glyphs)
-    return Toast(id: id, title: copy.title, text: line.text, icon: copy.icon, iconColorRole: .accent, sticky: true,
-                 showsDismissButton: true, keys: keys, keysLabel: line.keysLabel, glassKeys: true, onDismiss: onDismiss)
+  private func footerCardModel(token: Int, hint: HintID, icon: String, title: String, text: String, keys: [String],
+                               windowNumber: Int) -> HintCardModel {
+    HintCardModel(token: token, hint: hint, icon: icon, title: title, body: HintText.withoutKeys(text),
+                  bodyParts: HintText.parts(text, keys: keys), keys: keys, anchor: .lazySearchButton,
+                  windowNumber: windowNumber, mastered: false)
   }
 
-  /// UI scenarios only: a compact hint's toast with the catalogue's words, with no chance, pacing or ledger behind it.
-  /// The two per-command ones ("Next time, the shortcut!") are shown for Done's key.
-  func showForScenario(compact hint: HintID, in app: AppState) {
-    guard HintChecks.enabled, let definition = HintCatalogue.definition(hint, in: engine.catalogue) else { return }
-    let command = definition.command ?? .doneMainPage
+  /// UI scenarios only: a compact hint's sidebar footer strip with the catalogue's words, with no chance, pacing or ledger behind it.
+  /// Pass `nil` to clear the scenario strip.
+  func showForScenario(compact hint: HintID?, in app: AppState) {
+    guard HintChecks.enabled else { return }
+    guard let hint else {
+      if compact == nil { footerCard = nil }
+      return
+    }
+    guard let definition = HintCatalogue.definition(hint, in: engine.catalogue), let window = app.window else { return }
+    let command: CommandID? = definition.command ?? (hint == .shortcut ? .toggleExtensionsManager : hint == .dewWay ? .copyLinkMainPage : nil)
     guard let wording = words(definition.copy, command: command) else { return }
-    app.toasts.post(compactToast(id: "hint.scenario", copy: definition.copy, text: wording.text, keys: wording.keys,
-                                 glyphs: env?.shortcuts.glyphs(for: shownCommand(command))) {})
+    let rawIcon = (hint == .shortcut || hint == .dewWay)
+      ? (command.flatMap { commandIcon($0) } ?? definition.copy.icon)
+      : definition.copy.icon
+    let icon = HintCatalogue.sanitizedIcon(rawIcon, fallback: definition.copy.icon)
+    footerCard = footerCardModel(token: -2, hint: hint, icon: icon, title: wording.title, text: wording.text,
+                                 keys: wording.keys, windowNumber: window.windowNumber)
   }
 
   /// The command whose keys a card or tip shows for `id`: its own, except where the person's shortcuts have a key they
@@ -967,33 +1178,54 @@ final class HintSystem {
     return id
   }
 
-  private func presentCompact(token: Int, copy: HintCopy, text: String, keys: [String], glyphs: String?, in app: AppState) {
-    // Never in a mini-window's toasts: the main window with the keyboard only.
-    guard !(NSApp.keyWindow is MiniWindow) else { return send(.notPresented(token: token)) }
-    let id = "hint.\(token)"
-    let posted = app.toasts.post(compactToast(id: id, copy: copy, text: text, keys: keys, glyphs: glyphs) { [weak self] in
-      self?.compactDismissed(token)
-    })
-    guard posted else { return send(.notPresented(token: token)) }
-    compact = Compact(token: token, toastID: id, app: app, shownAt: now)
-    announce(copy.title, HintText.spoken(HintText.parts(text, keys: keys)))
+  private func presentCompact(token: Int, hint: HintID, icon: String, title: String, text: String, keys: [String], in app: AppState) {
+    // Only in a main window whose sidebar is open and free of higher-priority footer cards (crash note or update card).
+    guard !(NSApp.keyWindow is MiniWindow), let window = app.window, app.layout.showLeftPanel,
+          app.crashNote == nil, app.readyUpdateVersion == nil else {
+      return send(.notPresented(token: token))
+    }
+    compact = Compact(token: token, hint: hint, app: app, shownAt: now)
+    footerCard = footerCardModel(token: token, hint: hint, icon: icon, title: title, text: text, keys: keys, windowNumber: window.windowNumber)
+    // Rebuild the quiet watch so `compact.app`'s update/crash/sidebar/close fields are tracked immediately.
+    watchQuiet()
+    announce(title, HintText.spoken(HintText.parts(text, keys: keys)))
     send(.presented(token: token))
-    // Gone after 6 s untouched; never while VoiceOver reads it.
+    // Gone after 6 s untouched; never while hovered or while VoiceOver reads it.
     if !isVoiceOverOn() { arm(.compactFade, after: 6) }
   }
 
-  /// Its ✕ (or "Clear all"): "Got it!".
+  /// The footer strip's ✓ button clicked: "Got it!".
+  func footerCardDismissed(_ token: Int) {
+    if compact == nil, footerCard?.token == token {
+      footerCard = nil
+      return
+    }
+    compactDismissed(token)
+  }
+
+  /// Hovering the sidebar footer strip pauses its auto-fade until the pointer leaves.
+  func footerCardHover(_ token: Int, inside: Bool) {
+    guard compact?.token == token else { return }
+    compact?.hovered = inside
+    if inside {
+      disarm(.compactFade)
+    } else if !isVoiceOverOn() {
+      arm(.compactFade, after: 6)
+    }
+  }
+
+  /// Its ✓ button: "Got it!".
   private func compactDismissed(_ token: Int) {
     guard let compact, compact.token == token else { return }
     disarm(.compactFade)
     self.compact = nil
+    self.footerCard = nil
     send(.ended(token: token, .gotIt, visibleFor: now.timeIntervalSince(compact.shownAt)))
   }
 
   private func compactFaded() {
     guard let compact, !isVoiceOverOn() else { return }
-    // Still there because the pointer is on it: not yet.
-    if compact.app?.toasts.isHovered == true {
+    if compact.hovered {
       arm(.compactFade, after: 2)
       return
     }
@@ -1003,9 +1235,51 @@ final class HintSystem {
   private func endCompact(_ ending: HintEnding) {
     guard let compact else { return }
     disarm(.compactFade)
-    compact.app?.toasts.dismiss(id: compact.toastID)
     self.compact = nil
+    self.footerCard = nil
     send(.ended(token: compact.token, ending, visibleFor: now.timeIntervalSince(compact.shownAt)))
+  }
+
+  // MARK: Contextual tips (beside Lazy Search rows & inside Mini Windows)
+
+  /// Site Search or Ask Hindsight card shown right beside the matching Lazy Search row.
+  func lazySearchSideTip(for model: LazySearchModel) -> HintCardModel? {
+    _ = contextualRevision
+    guard isEnabled, !stopped, services?.preferences.enableNudges == true, services?.preferences.reduceHints == false, !isTourRunning else { return nil }
+    if model.siteSearchTip != nil, !engine.isRetired(.siteSearch) {
+      return contextualModel(.siteSearch)
+    }
+    if model.flatOptions.contains(where: \.fromHindsight), !engine.isRetired(.hindsight) {
+      return contextualModel(.hindsight)
+    }
+    return nil
+  }
+
+  /// Start timestamp of the current Tips session (advances after 30 min of inactivity).
+  var currentSessionID: Date? { engine.ledger.sessionStartedAt }
+
+  /// Search from any app (⌥⌘N) strip shown once per session on a 2nd+ external Mini Window.
+  func miniWindowSearchTip() -> HintCardModel? {
+    _ = contextualRevision
+    guard isEnabled, !stopped, services?.preferences.enableNudges == true, services?.preferences.reduceHints == false, !isTourRunning,
+          env?.shortcuts.searchFromAnyAppShortcut != nil, !engine.isRetired(.lazyAnywhere) else { return nil }
+    return contextualModel(.lazyAnywhere)
+  }
+
+  /// Retires a contextual tip (Site Search, Hindsight, or Mini Window Search from any app) directly in the persisted ledger.
+  func retireContextualTip(_ id: HintID, mastered: Bool) {
+    guard isEnabled, !stopped else { return }
+    perform(engine.retireDirect(id, why: mastered ? .mastered : .gotIt, now: now))
+    contextualRevision &+= 1
+    if id == .lazyAnywhere { services?.miniWindows.clearSearchTip() }
+  }
+
+  private func contextualModel(_ id: HintID) -> HintCardModel? {
+    guard let definition = HintCatalogue.definition(id, in: engine.catalogue),
+          let wording = words(definition.copy, command: definition.command) else { return nil }
+    return HintCardModel(token: -1, hint: id, icon: definition.copy.icon, title: wording.title,
+                         body: HintText.withoutKeys(wording.text), bodyParts: HintText.parts(wording.text, keys: wording.keys),
+                         keys: wording.keys, anchor: definition.anchor ?? .lazySearchButton, windowNumber: 0, mastered: false)
   }
 
   /// VoiceOver was switched on or off. On: no hint that is up fades any more, however far its wait had got. Off: a
@@ -1027,24 +1301,6 @@ final class HintSystem {
     guard NSWorkspace.shared.isVoiceOverEnabled, let window = keyApp?.window else { return }
     NSAccessibility.post(element: window, notification: .announcementRequested,
                          userInfo: [.announcement: "\(title). \(body)", .priority: NSAccessibilityPriorityLevel.medium.rawValue])
-  }
-
-  // MARK: Counting pages the person keeps coming back to
-
-  /// A page the person picked (a sidebar click, a key, Lazy Search). One that has been around for over a day, isn't
-  /// locked and was picked four times this session is one they keep: a chance for the Lock hint.
-  private func pagePicked(_ id: UUID) {
-    if picksSession != engine.ledger.sessionStartedAt {
-      picksSession = engine.ledger.sessionStartedAt
-      picks = [:]
-      keptOffered = []
-    }
-    picks[id, default: 0] += 1
-    guard picks[id, default: 0] >= 4, !keptOffered.contains(id), let tab = services?.library.tab(withID: id), !tab.locked, !tab.isApplet,
-          tab.workspace?.isPlayground != true, now.timeIntervalSince(tab.createdAt) > 86_400 else { return }
-    keptOffered.insert(id)
-    lockTarget = id
-    send(.signal(.keptPageRevisited))
   }
 
   // MARK: Settings and commands
@@ -1087,6 +1343,7 @@ final class HintSystem {
     } else {
       send(.reset)
     }
+    contextualRevision &+= 1
   }
 
   // MARK: - Dew's other teaching surfaces
@@ -1854,7 +2111,7 @@ final class HintSystem {
   }
 
   /// A page was marked done by the person (`HintReporter.pageDone`: never a script's, an agent's or the tour's own
-  /// doing): the tour's Done step, when it was a practice page.
+  /// doing): finishes the tour's Done step for practice pages.
   private func practicePageDone(_ id: UUID) {
     guard let tour, tour.step == .done, tour.prepared, !tourSilenced, let actions = services?.actions,
           actions.recentlyClosed.contains(where: { $0.id == id && $0.isPlaygroundPractice }) else { return }
@@ -2016,8 +2273,6 @@ final class HintSystem {
   var openChances: [HintID] { engine.openChances }
   var waitingHint: HintID? { engine.waitingHint }
   var visibleHint: (token: Int, hint: HintID, command: CommandID?, presented: Bool)? { engine.visible }
-  /// The compact hint's toast, when one is up.
-  var compactToastID: String? { compact?.toastID }
   var tourStep: TourStep? { engine.ledger.tour.step }
 
   /// Tests: the pacing the engine runs on (to shorten a wait a test can't sit through).
@@ -2031,8 +2286,9 @@ final class HintSystem {
   func startOverForTests() {
     guard isEnabled else { return }
     holdsTimers = true
-    if let compact { compact.app?.toasts.dismiss(id: compact.toastID) }
     compact = nil
+    footerCard = nil
+    contextualRevision &+= 1
     card = nil
     cardShownAt = nil
     cardHovered = false
@@ -2054,15 +2310,17 @@ final class HintSystem {
     for work in timers.values { work.cancel() }
     timers = [:]
     deadlines = [:]
+    sidebarRevealWork?.cancel()
+    sidebarRevealWork = nil
+    anchorRecheckWork?.cancel()
+    anchorRecheckWork = nil
     queued = []
     engine = HintEngine(ledger: HintLedger())
     // (Without the crucial hints' safety nets: a test that uses Dew for half an hour is offered nothing by itself.)
     engine.pacing.safetyNets = false
     tokenEpoch = Self.newTokenEpoch()
-    picks = [:]
-    keptOffered = []
-    lockTarget = nil
-    lockCardPage = nil
+    folderCardPage = nil
+    folderCardWorkspace = nil
     lastKeyDown = nil
     lastActivity = nil
     statOverrides = [:]
@@ -2093,7 +2351,15 @@ final class HintSystem {
       cardShownAt = nil
       cardHovered = false
     }
-    if let model { setRowTargets(inWindow: model.windowNumber) }
+    folderCardPage = nil
+    folderCardWorkspace = nil
+    if let model {
+      setRowTargets(inWindow: model.windowNumber)
+      if model.hint == .folder {
+        folderCardPage = HintAnchors.targets[model.windowNumber]?[.folderTarget]
+        folderCardWorkspace = services?.windows.open.first { $0.window?.windowNumber == model.windowNumber }?.currentWorkspace?.id
+      }
+    }
     card = model
     if let model, model.mastered { dropMasteredCard(model.token) }
   }
@@ -2150,7 +2416,7 @@ final class HintSystem {
         d["title"] = card.title; d["anchor"] = card.anchor.rawValue; d["keys"] = card.keys; d["mastered"] = card.mastered
         d["onScreen"] = cardShownAt != nil
       }
-      if let compact { d["toast"] = compact.toastID }
+      if let compact { d["surface"] = "footer"; d["title"] = footerCard?.title ?? ""; d["hint"] = compact.hint.rawValue }
       out["visible"] = d
     }
     if let tourCard {
@@ -2192,13 +2458,6 @@ struct HintCardModel: Equatable, Identifiable {
   var windowNumber: Int
   /// Just did what it teaches: the UI plays its "going home" exit, then drops it.
   var mastered: Bool
-}
-
-enum HintTextPart: Equatable {
-  case text(String)
-  case keys([String])
-  /// A control's own icon in the words (`{more}`: the ⋯ button's; `{done}`: a row's ✓).
-  case icon(String)
 }
 
 struct TourCardModel: Equatable {

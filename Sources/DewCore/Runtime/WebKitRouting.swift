@@ -1,8 +1,18 @@
 import AppKit
 import Foundation
 
+/// Another browser on this Mac that can play protected video, offered beside Safari as "Open in <name>"
+/// (`WebKitRouting.otherBrowser()`): in a DRM-list page's menu and on the protected-video bar.
+public struct ProtectedVideoBrowser: Equatable, Sendable {
+  public let bundleID: String
+  /// Short, for the label: "Edge", not "Microsoft Edge".
+  public let name: String
+  public init(bundleID: String, name: String) { self.bundleID = bundleID; self.name = name }
+}
+
 /// The bar over a page whose protected video can't play (the funnel's last step): "This video can't play in Dew", Open
-/// in Safari, Open in Chrome (when installed), and Try in WebKit or Load in Chromium as the funnel offers.
+/// in Safari, Open in <another browser that plays protected video> (when one is installed), and Try in WebKit or Load in
+/// Chromium as the funnel offers.
 public struct ProtectedVideoBar: Equatable, Sendable {
   public enum Reason: Sendable, Equatable {
     /// An explicit error (`ProtectedPlaybackClassifier`).
@@ -14,11 +24,12 @@ public struct ProtectedVideoBar: Equatable, Sendable {
   }
   public var offer: ProtectedVideoFunnel.BarOffer
   public var reason: Reason
-  public var chromeInstalled: Bool
+  /// The bar's second browser (`WebKitRouting.otherBrowser()`, when the bar came up); nil: none installed.
+  public var otherBrowser: ProtectedVideoBrowser?
   /// Bumped for each bar: one shown again after it was dismissed is a new one. Its actions act only while it's up.
   public var serial: Int
-  public init(offer: ProtectedVideoFunnel.BarOffer, reason: Reason = .failed, chromeInstalled: Bool, serial: Int) {
-    self.offer = offer; self.reason = reason; self.chromeInstalled = chromeInstalled; self.serial = serial
+  public init(offer: ProtectedVideoFunnel.BarOffer, reason: Reason = .failed, otherBrowser: ProtectedVideoBrowser?, serial: Int) {
+    self.offer = offer; self.reason = reason; self.otherBrowser = otherBrowser; self.serial = serial
   }
 }
 
@@ -64,8 +75,13 @@ public final class WebKitRouting {
     var barChoice: (site: String, engine: PageEngine)?
   }
 
-  /// Chrome is on this Mac (the bar's and the menu's Open in Chrome). Tests set it.
-  public var chromeInstalled: @MainActor () -> Bool = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: WebKitRouting.chromeBundleID) != nil }
+  /// An app with this bundle id is on this Mac (`otherBrowser()`). Tests set it.
+  public var isInstalled: @MainActor (String) -> Bool = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }
+  /// The bundle id of the app that opens web links (the person's default browser), or nil. Tests set it.
+  public var defaultBrowser: @MainActor () -> String? = {
+    guard let url = URL(string: "https://example.com"), let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return nil }
+    return Bundle(url: app)?.bundleIdentifier
+  }
   /// Opens `url` in the app with that bundle id; false when it isn't there. Tests record instead.
   public var openInApp: @MainActor (URL, String) -> Bool = { url, bundleID in
     guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return false }
@@ -78,11 +94,32 @@ public final class WebKitRouting {
   public var log: (@MainActor (String) -> Void)?
 
   public static let safariBundleID = "com.apple.Safari"
-  public static let chromeBundleID = "com.google.Chrome"
+  /// The browsers "Open in <name>" can offer beside Safari, in order after the person's default: each plays protected
+  /// video (Widevine). Plain Chromium has none, so it isn't here; neither is Dew.
+  public static let otherBrowsers: [ProtectedVideoBrowser] = [
+    .init(bundleID: "com.google.Chrome", name: "Chrome"),
+    .init(bundleID: "com.microsoft.edgemac", name: "Edge"),
+    .init(bundleID: "com.brave.Browser", name: "Brave"),
+    .init(bundleID: "com.vivaldi.Vivaldi", name: "Vivaldi"),
+    .init(bundleID: "com.operasoftware.Opera", name: "Opera"),
+    .init(bundleID: "company.thebrowser.Browser", name: "Arc"),
+    .init(bundleID: "company.thebrowser.dia", name: "Dia"),
+    .init(bundleID: "org.mozilla.firefox", name: "Firefox"),
+  ]
   public static let signInNote = "Sign in once here with your password; Dew keeps it."
   /// The services and profiles whose cookies were carried over (`willLoad`), and whose sign-in note showed.
   public static let portedKey = "webKitCookiePorted"
   public static let notedKey = "webKitSignInNoted"
+
+  /// The browser to offer beside Safari: the person's default when it's on `otherBrowsers` and installed, else the first
+  /// installed one in the list's order; nil when none is. Read each time (a menu, a bar), so an install shows at once.
+  public func otherBrowser() -> ProtectedVideoBrowser? { Self.otherBrowser(default: defaultBrowser(), installed: isInstalled) }
+
+  static func otherBrowser(default defaultID: String?, installed: @MainActor (String) -> Bool) -> ProtectedVideoBrowser? {
+    if let defaultID, let browser = otherBrowsers.first(where: { $0.bundleID.caseInsensitiveCompare(defaultID) == .orderedSame }),
+       installed(browser.bundleID) { return browser }
+    return otherBrowsers.first { installed($0.bundleID) }
+  }
 
   init(runtime: TabRuntime, defaults: UserDefaults = .standard) {
     self.runtime = runtime
@@ -246,7 +283,7 @@ public final class WebKitRouting {
         pages[tab.id] = safe
         barSerial += 1
         tab.liveState.protectedVideoBar = ProtectedVideoBar(offer: .init(tryChromium: true), reason: .routingOff,
-                                                            chromeInstalled: chromeInstalled(), serial: barSerial)
+                                                            otherBrowser: otherBrowser(), serial: barSerial)
         continue
       }
       runtime.switchEngine(tab, to: .chromium, url: url)
@@ -325,7 +362,7 @@ public final class WebKitRouting {
     case .showBar(let offer):
       barSerial += 1
       tab.liveState.protectedVideoBar = ProtectedVideoBar(offer: offer, reason: failure == .stall ? .stalled : .failed,
-                                                          chromeInstalled: chromeInstalled(), serial: barSerial)
+                                                          otherBrowser: otherBrowser(), serial: barSerial)
     }
   }
 
@@ -356,7 +393,7 @@ public final class WebKitRouting {
     runtime.switchEngine(tab, to: engine, url: url)
   }
 
-  /// Open in Safari / Open in Chrome: the page's address in that app.
+  /// Open in Safari / Open in <another browser>: the page's address in that app.
   @discardableResult
   public func openOutside(_ tab: BrowserTab, bundleID: String) -> Bool {
     guard let url = runtime.browser(for: tab)?.state.url ?? tab.url, EngineRouter.isWeb(url) else { return false }
@@ -500,15 +537,16 @@ public final class WebKitRouting {
 
 // MARK: The page's context menu: the manual exits
 
-/// "Open in WebKit" / "Open in Chromium" (saved for the site) and "Open in Safari" / "Open in Chrome" (Chrome only when
-/// it's installed), in a page's context menu while WebKit routing is on: for what the failure watcher misses (a "browser
-/// not supported" page). A Chromium page's menu is Chromium's (`contextMenuActionsFor`); a WebKit page's is WebKit's,
-/// with the same items (`WebKitBrowserHandle`). On a right-click in the page itself (not a link, an image, a field or a
-/// selection, which have their own items).
+/// "Open in WebKit" / "Open in Chromium" (saved for the site) on any web page, and "Open in Safari" / "Open in <another
+/// browser that plays protected video>" (`WebKitRouting.otherBrowser()`, when one is installed) on a page the DRM list
+/// matches (`DRMRouteMatcher`), in a page's context menu while WebKit routing is on: for what the failure watcher misses
+/// (a "browser not supported" page). A Chromium page's menu is Chromium's (`contextMenuActionsFor`); a WebKit page's is
+/// WebKit's, with the same items (`WebKitBrowserHandle`). On a right-click in the page itself (not a link, an image, a
+/// field or a selection, which have their own items).
 extension TabRuntime {
   static let webKitRoutingMenuKey = "webkit-routing"
   enum WebKitRoutingMenu: String {
-    case openWebKit = "webkit.openWebKit", openChromium = "webkit.openChromium", openSafari = "webkit.openSafari", openChrome = "webkit.openChrome"
+    case openWebKit = "webkit.openWebKit", openChromium = "webkit.openChromium", openSafari = "webkit.openSafari", openOtherBrowser = "webkit.openOtherBrowser"
   }
 
   func webKitRoutingMenuItems(_ tab: BrowserTab, _ context: ContextMenuContext) -> [ContextMenuAction] {
@@ -516,9 +554,13 @@ extension TabRuntime {
           context.selectionText?.isEmpty ?? true, let browser = browser(for: tab),
           let url = browser.state.url ?? tab.url, EngineRouter.isWeb(url) else { return [] }
     var items = [browser.pageEngine == .chromium ? ContextMenuAction(id: WebKitRoutingMenu.openWebKit.rawValue, title: "Open in WebKit")
-                                                 : ContextMenuAction(id: WebKitRoutingMenu.openChromium.rawValue, title: "Open in Chromium"),
-                 ContextMenuAction(id: WebKitRoutingMenu.openSafari.rawValue, title: "Open in Safari")]
-    if webKitRouting.chromeInstalled() { items.append(ContextMenuAction(id: WebKitRoutingMenu.openChrome.rawValue, title: "Open in Chrome")) }
+                                                 : ContextMenuAction(id: WebKitRoutingMenu.openChromium.rawValue, title: "Open in Chromium")]
+    // Another browser only where protected video is the point: a page the DRM list matches.
+    guard DRMRouteMatcher.shipped.match(url) != nil else { return items }
+    items.append(ContextMenuAction(id: WebKitRoutingMenu.openSafari.rawValue, title: "Open in Safari"))
+    if let other = webKitRouting.otherBrowser() {
+      items.append(ContextMenuAction(id: WebKitRoutingMenu.openOtherBrowser.rawValue, title: "Open in \(other.name)"))
+    }
     return items
   }
 
@@ -532,7 +574,8 @@ extension TabRuntime {
         case .openWebKit: self.webKitRouting.open(tab, in: .webkit)
         case .openChromium: self.webKitRouting.open(tab, in: .chromium)
         case .openSafari: self.webKitRouting.openOutside(tab, bundleID: WebKitRouting.safariBundleID)
-        case .openChrome: self.webKitRouting.openOutside(tab, bundleID: WebKitRouting.chromeBundleID)
+        case .openOtherBrowser:
+          if let other = self.webKitRouting.otherBrowser() { self.webKitRouting.openOutside(tab, bundleID: other.bundleID) }
         }
       })
   }

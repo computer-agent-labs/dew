@@ -108,8 +108,11 @@ extension Commands {
         CommandRow(title: "Clear all cookies", icon: .symbol("trash.circle.fill"), category: .advanced, keywords: "reset", priority: .low)
       }) { inv in
         inv.modals.present(.sensitiveOperation(SensitiveOperation(
-          title: "Goodbye cookies!", message: "This is permanent, are you sure you want to clear all your cookies?", icon: .symbol("trash.circle.fill"),
-          buttons: [ModalButton(title: "Clear all cookies", style: .mainAction) { [context = inv.context] in context.clearAllCookies() }])),
+          title: "Goodbye cookies!", message: "This clears cookies from Personal and every other profile. It can sign you out of websites. If you sync cookies, the clear reaches your other Macs too.", icon: .symbol("trash.circle.fill"),
+          buttons: [ModalButton(title: "Clear all cookies", style: .mainAction) { [context = inv.context, modals = inv.modals] in
+            modals.dismiss()
+            context.clearAllCookies()
+          }])),
           keyboardShortcut: inv.keyboardShortcut)
       },
 

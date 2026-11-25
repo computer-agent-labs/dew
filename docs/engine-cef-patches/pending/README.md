@@ -4,7 +4,7 @@ A patch here is on main but not yet in the release engine (`ThirdParty/cef/<dist
 release build): `scripts/build-codec-cef.sh` and the publisher's check only read `docs/engine-cef-patches/*.patch`,
 so releases go out without it. The app must fall back when the patch's exports are missing.
 
-Waiting now: nothing. 0033 (Chrome's "Allow this time"), 0034 (Web Bluetooth asks macOS first) and 0035 (extension
+Waiting now: 0036 (website data inventory and clearing). 0033 (Chrome's "Allow this time"), 0034 (Web Bluetooth asks macOS first) and 0035 (extension
 installs into a profile with no page) moved to the top level together on 2026-11-20, with the
 official 158 engine that holds them (`4C4C4474-5555-3144-A165-6B8BA6BE6306`); their stories are in `../README.md`.
 
@@ -27,6 +27,15 @@ eager, and the login script keeps K1 and K2. The signal stays on in a renderer w
 scripts (its loaded documents keep their native watch after Dew Keychain is switched off); frames there without the
 scripts get a no-op script run per batch of form changes. The `passwords (0026 native signal)` E2Es in the `cmd` suite
 are its gate; they are ENV-blocked on an engine without 0026.
+
+**0036** adds a website-data inventory and remover scoped to a loaded regular profile. The inventory uses Chromium's
+browsing-data model to find cookies, Local Storage and quota-managed site storage, including for closed sites with no
+cookies. A selected-site clear uses the same site key as the inventory and deletes that site's cookies and DOM storage
+across its origins. The clear callback reports cookie completion separately so a partial clear can still sync deliberate
+cookie removal. Older engines keep the cookie inventory and best-effort clearing, with limited coverage shown in Settings.
+The real-engine gate is `website-data-clear` with and without the patch, plus `sync-cookie-wipe` for cookie propagation.
+The exports stay at the end of `chrome_browser_context.cc`, outside 0010's patch context, so the source manifest can
+reverse-check both patches independently.
 
 Before that: 0011, 0012, 0013, 0014, 0016, 0017, 0018, 0019, 0020 and 0021 waited here (from 2026-11-04 on) and moved
 to the top level together on 2026-11-11, with the official 156 engine that holds them (see `../8078/README.md`). 0015

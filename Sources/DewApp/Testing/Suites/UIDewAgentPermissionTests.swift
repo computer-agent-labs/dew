@@ -667,7 +667,7 @@ extension UISuites {
       // Settings: two E2E Terminals, each saying who signed it.
       let names = store.byAgent.map(\.agentName).filter { $0.hasPrefix("E2E Terminal") }
       ctx.expect(names.contains("E2E Terminal (E2E Maker)") && names.count == 2, "both say who signed them", "\(names)")
-      env.modals.present(.accountPreferences(.dewAgent))
+      try await AgentAccessE2E.open(ctx, env, in: w)
       let link = try await ctx.visibleControl("preferences.link.advanced.agentAccess", in: w, "the Agent access row",
                                               scrollingIn: AgentAccessE2E.list)
       await E2EInput.click(at: NSPoint(x: link.midX, y: link.midY), in: w)

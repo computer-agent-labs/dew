@@ -1159,7 +1159,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     guard let app = appState, let tab = app.focusedTab else { return }
     app.actions.removeTab(tab)
   }
-  @objc func undo(_ sender: Any?) { appState?.undo() }
   @objc func reloadPage(_ sender: Any?) {
     guard let app = appState, let tab = app.focusedTab else { return }
     app.runtime.reload(tab)

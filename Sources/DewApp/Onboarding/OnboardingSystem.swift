@@ -60,6 +60,240 @@ final class OnboardingSystem {
   /// The applets setup added, by tile: going back and unpicking one takes it off again.
   @ObservationIgnored var addedApplets: [String: UUID] = [:]
 
+  // MARK: Agents
+
+  /// One row in Setup's Connect agents list: installed agents that write to the same config destination (e.g. the
+  /// shared `~/.agents/skills` folder) are grouped into one selectable row so checkboxes always match what gets written.
+  struct SetupAgentGroup: Identifiable, Equatable {
+    var id: String
+    var agents: [DewConnect.Agent]
+    var installed: Bool
+    var sharedDestination: Bool
+  }
+
+  /// Agents shown in Setup by default (detected ones bubble to the top; Claude Desktop and other desktop agents are
+  /// appended automatically when installed on this Mac).
+  static let setupAgents: [DewConnect.Agent] = [.claudeCode, .codex, .cursor, .gemini, .opencode]
+  let agentConnect = DewConnectModel()
+  private(set) var detectedAgents: Set<DewConnect.Agent> = []
+  private(set) var selectedAgents: Set<DewConnect.Agent> = []
+  private(set) var agentsLoaded = false
+  /// Per-agent errors from the last Connect attempt on the Setup Agents step (empty when everything succeeded).
+  private(set) var agentConnectErrors: [String] = []
+  /// Tests & snapshots: detected agents to display without touching the Mac's real home or agent configs.
+  @ObservationIgnored var agentsForSnapshots: Set<DewConnect.Agent>?
+
+  /// Ordered agents for the Setup Agents step: installed on this Mac first, then the remaining supported agents.
+  var orderedSetupAgents: [DewConnect.Agent] {
+    var list = Self.setupAgents
+    for extra in DewConnect.Agent.allCases where detectedAgents.contains(extra) && !list.contains(extra) {
+      list.append(extra)
+    }
+    return list.filter { detectedAgents.contains($0) } + list.filter { !detectedAgents.contains($0) }
+  }
+
+  /// Setup rows grouped by destination for installed agents: reuses `DewConnectModel`'s resolved rows (which honour
+  /// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, etc.), plus any bundle-detected agent (such as Claude Desktop before its first
+  /// launch) not yet listed in `agentConnect.rows`.
+  var setupAgentGroups: [SetupAgentGroup] {
+    let ordered = orderedSetupAgents
+    var groups: [SetupAgentGroup] = []
+    var covered = Set<DewConnect.Agent>()
+    if agentsForSnapshots == nil, !agentConnect.rows.isEmpty {
+      for row in agentConnect.rows {
+        let active = ordered.filter { detectedAgents.contains($0) && row.agents.contains($0) && !covered.contains($0) }
+        guard !active.isEmpty else { continue }
+        for agent in active { covered.insert(agent) }
+        groups.append(SetupAgentGroup(
+          id: active.count > 1 ? row.id : active[0].rawValue,
+          agents: active, installed: true, sharedDestination: active.count > 1))
+      }
+      for agent in ordered where detectedAgents.contains(agent) && !covered.contains(agent) {
+        covered.insert(agent)
+        groups.append(SetupAgentGroup(id: agent.rawValue, agents: [agent], installed: true, sharedDestination: false))
+      }
+    } else {
+      let installedShared = ordered.filter { detectedAgents.contains($0) && $0.hasShell && $0 != .claudeCode }
+      var emittedShared = false
+      for agent in ordered where detectedAgents.contains(agent) {
+        if agent.hasShell && agent != .claudeCode {
+          if !emittedShared {
+            emittedShared = true
+            groups.append(SetupAgentGroup(
+              id: installedShared.count > 1 ? "shared-skills" : agent.rawValue,
+              agents: installedShared, installed: true, sharedDestination: installedShared.count > 1))
+          }
+        } else {
+          groups.append(SetupAgentGroup(id: agent.rawValue, agents: [agent], installed: true, sharedDestination: false))
+        }
+      }
+    }
+    for agent in ordered where !detectedAgents.contains(agent) {
+      groups.append(SetupAgentGroup(id: agent.rawValue, agents: [agent], installed: false, sharedDestination: false))
+    }
+    return groups
+  }
+
+  func loadAgentsIfNeeded() async {
+    agentApplyEpoch &+= 1
+    if let scripted = agentsForSnapshots {
+      detectedAgents = scripted
+      if !agentsLoaded {
+        selectedAgents = scripted
+        agentsLoaded = true
+      }
+      return
+    }
+    guard agentConnect.isAvailable else {
+      agentsLoaded = true
+      return
+    }
+    if agentConnect.machine == nil { await agentConnect.load() }
+    var detected = Set(agentConnect.rows.flatMap(\.agents))
+    // Claude Desktop's Application Support folder can linger after uninstall and may be absent before first launch,
+    // so check the installed app bundle for Setup visibility.
+    let claudeDesktopInstalled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop") != nil
+    if claudeDesktopInstalled {
+      detected.insert(.claudeDesktop)
+    } else {
+      detected.remove(.claudeDesktop)
+    }
+    detectedAgents = detected
+    if !agentsLoaded {
+      selectedAgents = detected
+      agentsLoaded = true
+    }
+  }
+
+  func toggleAgent(_ agent: DewConnect.Agent) {
+    guard detectedAgents.contains(agent) else { return }
+    let targetGroup = setupAgentGroups.first { $0.installed && $0.agents.contains(agent) }?.agents ?? [agent]
+    toggleAgentGroup(targetGroup)
+  }
+
+  func toggleAgentGroup(_ agents: [DewConnect.Agent]) {
+    let valid = agents.filter { detectedAgents.contains($0) }
+    guard !valid.isEmpty else { return }
+    agentApplyEpoch &+= 1
+    agentConnectErrors = []
+    pathWarningAcknowledged = false
+    let allSelected = valid.allSatisfy { selectedAgents.contains($0) }
+    if allSelected {
+      for agent in valid { selectedAgents.remove(agent) }
+    } else {
+      for agent in valid { selectedAgents.insert(agent) }
+    }
+  }
+
+  func skipAgents() {
+    agentApplyEpoch &+= 1
+    selectedAgents = []
+    agentConnectErrors = []
+    pathWarningAcknowledged = false
+    model.advance()
+  }
+
+  private var pathWarningAcknowledged = false
+  private var agentApplyEpoch = 0
+
+  private func applySelectedAgents() async -> Bool {
+    guard agentsLoaded else { return false }
+    guard !selectedAgents.intersection(detectedAgents).isEmpty, agentsForSnapshots == nil,
+          let dew = DewConnectModel.thisDew?() else {
+      agentConnectErrors = []
+      pathWarningAcknowledged = false
+      return true
+    }
+    agentApplyEpoch &+= 1
+    let epoch = agentApplyEpoch
+    // Reload login-shell PATH and config state when retrying after an earlier error or PATH warning.
+    if !agentConnectErrors.isEmpty {
+      await agentConnect.load()
+    }
+    // Re-check page and apply epoch after awaiting: skipping, toggling, or navigating away/back invalidates this attempt.
+    guard model.page == .agents, epoch == agentApplyEpoch else { return false }
+    let chosen = selectedAgents.intersection(detectedAgents)
+    guard !chosen.isEmpty else {
+      agentConnectErrors = []
+      pathWarningAcknowledged = false
+      return true
+    }
+    guard let machine = agentConnect.machine else {
+      agentConnectErrors = []
+      pathWarningAcknowledged = false
+      return true
+    }
+    let shellAgents = Array(chosen.filter(\.hasShell))
+    let mcpAgents = Array(chosen.filter { !$0.hasShell })
+    var plans: [(plan: DewConnect.Plan, isShell: Bool)] = []
+    if !shellAgents.isEmpty {
+      plans.append((DewConnect.plan(.init(agents: shellAgents, parts: [.command, .skill]), dew: dew, on: machine), true))
+    }
+    if !mcpAgents.isEmpty {
+      plans.append((DewConnect.plan(.init(agents: mcpAgents, parts: [.command, .mcp]), dew: dew, on: machine), false))
+    }
+    // Check conflicts before writing anything, so a blocked or conflicting agent never leaves partial connections or
+    // CLI control enabled if the user clicks Not now.
+    var conflictErrors: [String] = []
+    var pathNotes: [String] = []
+    for entry in plans {
+      for step in entry.plan.steps where step.action == .blocked || step.action == .leftAlone {
+        let who = step.agents.isEmpty ? "Dew CLI" : step.agents.map(\.displayName).joined(separator: ", ")
+        let fallback = step.action == .leftAlone ? "existing config left alone" : "could not update config"
+        conflictErrors.append("\(who): \(step.reason ?? fallback)")
+      }
+      if entry.isShell, !entry.plan.notes.isEmpty {
+        pathNotes.append(contentsOf: entry.plan.notes)
+      }
+    }
+    if !conflictErrors.isEmpty {
+      pathWarningAcknowledged = false
+      agentConnectErrors = conflictErrors + pathNotes
+      return false
+    }
+    // Report shell PATH issues once so the user can fix their profile and retry (reloading PATH above), or click
+    // Connect again to connect anyway and finish PATH setup later in Settings without getting trapped in Setup.
+    if !pathNotes.isEmpty, !pathWarningAcknowledged {
+      pathWarningAcknowledged = true
+      agentConnectErrors = pathNotes + ["Click Connect again to continue now, or fix your shell PATH first (you can also finish PATH later in Settings)."]
+      return false
+    }
+    var commandOK = true
+    var agentConnected = false
+    var failures: [String] = []
+    for entry in plans {
+      let result = DewConnect.apply(entry.plan, dew: dew, on: machine)
+      for step in result.steps {
+        switch step.action {
+        case .blocked, .failed, .leftAlone:
+          if step.kind == .command { commandOK = false }
+          let who = step.agents.isEmpty ? "Dew CLI" : step.agents.map(\.displayName).joined(separator: ", ")
+          let fallback = step.action == .leftAlone ? "existing config left alone" : (step.action == .blocked ? "could not update config" : "connection failed")
+          failures.append("\(who): \(step.reason ?? fallback)")
+        case .add, .update, .unchanged:
+          if !result.blocked, step.kind == .skill || step.kind == .mcp {
+            agentConnected = true
+          }
+        case .remove:
+          break
+        }
+      }
+    }
+    if !failures.isEmpty {
+      if commandOK && agentConnected {
+        failures.append("Some selected agents connected, but CLI control stays off until all errors are resolved or skipped.")
+      }
+      agentConnectErrors = failures
+      return false
+    }
+    if commandOK && agentConnected {
+      env.context.setBoolPreference(.allowCommandLineControl, true)
+    }
+    agentConnectErrors = []
+    pathWarningAcknowledged = false
+    return true
+  }
+
   // MARK: Default browser
 
   private(set) var defaultBrowserName: String?
@@ -84,8 +318,8 @@ final class OnboardingSystem {
   /// and no tabs. With AI off too (2026-11-19): the walkthrough's card asks for AI to be
   /// turned on when it comes to it.
   var offersSetup: Bool {
-    guard let summary = importSummary, let app, AppExtras.onboarding?.setUpWithDew(app) != nil else { return false }
-    return summary.tabs >= Self.setupMinimumPages || (summary.bookmarks > 0 && setupCounts.bookmarks > 0)
+    // A build without Dew Agent has no Set Up with Dew.
+    false
   }
 
   /// What Set Up with Dew would sort, as the library is now (the tick's "your 214 pages and 1,300 bookmarks"): read
@@ -154,6 +388,8 @@ final class OnboardingSystem {
     }
     model.canLeave = { [weak self] page in await self?.canLeave(page) ?? true }
     model.onComplete = { [weak self] in self?.finish() }
+    // A build without Dew Agent has no Connect agents page.
+    model.leftOut = { [.agents] }
     refreshDefaultBrowser()
   }
 
@@ -240,10 +476,7 @@ final class OnboardingSystem {
     onFinished()
     let cohort: TourCohort = broughtSpaces ? .imported : .fresh
     // The walkthrough first, and Set Up with Dew near its end, asked on its own card (`TourStep.dewAgentSetup`).
-    let tours = app?.hints?.setupFinished(cohort: cohort, tour: startsWalkthroughOnCompletion, dewAgentSetup: setsUp) ?? false
-    // No walkthrough (Tips off, a returning account): the tick starts it now, as the command does.
-    guard setsUp, !tours, let app, let setUpWithDew = AppExtras.onboarding?.setUpWithDew(app) else { return }
-    setUpWithDew(app, false)
+    _ = app?.hints?.setupFinished(cohort: cohort, tour: startsWalkthroughOnCompletion, dewAgentSetup: setsUp) ?? false
   }
 
   /// Launched with the walkthrough still waiting for a setup from the last run (it quit first): the walkthrough now.

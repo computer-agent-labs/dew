@@ -170,6 +170,7 @@ public extension CommandEnvironment {
         commandItem(.showHelp, "Dew Help"),
       ]),
     ], systemKeys: [
+      "undo": editUndoMenuKey,
       "findNext": standardMenuKey(Shortcut("g", .command)),
       "findPrevious": standardMenuKey(Shortcut("g", [.command, .shift])),
     ].compactMapValues { $0 })

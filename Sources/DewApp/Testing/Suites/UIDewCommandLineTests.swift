@@ -1058,6 +1058,10 @@ extension UISuites {
                  "the main window", "\(calm["windows"] ?? "")")
       ctx.expect(["shown", "floating", "hidden"].contains(calm["sidebar"] as? String ?? ""), "the sidebar's state", "\(calm["sidebar"] ?? "")")
 
+      // The pointer on the page below where the bar's rows show (not on the window's edges, where the sidebar comes
+      // out): run with tests that need the front, the real pointer stays where an earlier test left it, and a row
+      // under it takes the highlight.
+      await E2EInput.hover(to: NSPoint(x: try ctx.unwrap(w.contentView, "content view").bounds.midX, y: 12), in: w)
       ctx.expectEqual(await dew("run", "lazySearch").status, 0, "dew run lazySearch")
       try await ctx.waitUntil("ui state shows the command bar", timeout: 3) { await state()["commandBar"] != nil }
       let open = await state()

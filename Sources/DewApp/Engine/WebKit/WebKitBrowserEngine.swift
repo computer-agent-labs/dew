@@ -142,9 +142,16 @@ final class WebKitBrowserEngine: BrowserEngine {
 
   // MARK: Data
 
-  func clearBrowsingData(profile: ProfileKind, since: Date?) async {
-    guard let store = existingStore(for: profile) else { return }
-    await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: since ?? .distantPast)
+  func clearWebsiteData(profile: ProfileKind) async -> WebsiteDataClearResult {
+    guard let store = existingStore(for: profile) else { return .cleared }
+    await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+    return .cleared
+  }
+
+  func clearCookies(profile: ProfileKind) async -> Bool {
+    guard let store = existingStore(for: profile) else { return true }
+    await store.removeData(ofTypes: [WKWebsiteDataTypeCookies], modifiedSince: .distantPast)
+    return true
   }
 
   func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int {
@@ -162,16 +169,39 @@ final class WebKitBrowserEngine: BrowserEngine {
     return await store.httpCookieStore.allCookies().map(CookieRecord.init(httpCookie:))
   }
 
-  func deleteWebsiteData(sites: [String], profile: ProfileKind) async {
-    guard let store = existingStore(for: profile), !sites.isEmpty else { return }
+  func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory {
+    guard let store = existingStore(for: profile) else { return WebsiteDataInventory() }
+    let records = await store.dataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes())
+    let rows = records.compactMap { record -> WebsiteDataRecord? in
+      guard let site = Self.websiteDataSite(record) else { return nil }
+      let names = [
+        (WKWebsiteDataTypeCookies, "Cookies"),
+        (WKWebsiteDataTypeLocalStorage, "Local Storage"),
+        (WKWebsiteDataTypeIndexedDBDatabases, "IndexedDB"),
+        (WKWebsiteDataTypeFetchCache, "Cache Storage"),
+      ]
+      var kinds = names.filter { record.dataTypes.contains($0.0) }.map { $0.1 }
+      if !record.dataTypes.isSubset(of: Set(names.map { $0.0 })) { kinds.append("Site storage") }
+      return WebsiteDataRecord(domain: site, kinds: kinds)
+    }
+    return WebsiteDataInventory(records: WebsiteDataCatalog.merged(rows))
+  }
+
+  @discardableResult
+  func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult {
+    guard !sites.isEmpty else { return .failed }
+    guard let store = existingStore(for: profile) else { return .cleared }
     let wanted = Set(sites.map { $0.lowercased() })
     let types = WKWebsiteDataStore.allWebsiteDataTypes()
-    let records = await store.dataRecords(ofTypes: types).filter { record in
-      let name = record.displayName.lowercased()
-      return wanted.contains(name) || wanted.contains(SiteMatching.site(of: name))
-    }
-    guard !records.isEmpty else { return }
+    let records = await store.dataRecords(ofTypes: types).filter { Self.websiteDataSite($0).map(wanted.contains) ?? false }
+    guard !records.isEmpty else { return .cleared }
     await store.removeData(ofTypes: types, for: records)
+    return .cleared
+  }
+
+  private static func websiteDataSite(_ record: WKWebsiteDataRecord) -> String? {
+    // WebKit already groups its records by site. Match that key when deleting the records.
+    return SiteMatching.normalizedHost(record.displayName).flatMap(PublicSuffixList.asciiHost)
   }
 
   func deleteProfileData(_ profile: ProfileKind) async {

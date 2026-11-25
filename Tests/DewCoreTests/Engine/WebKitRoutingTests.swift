@@ -37,7 +37,8 @@ final class WebKitRoutingTests: XCTestCase {
     preferences.playProtectedVideoWithWebKit = true
     opened = []
     runtime.webKitRouting.openInApp = { [unowned self] url, app in self.opened.append((url, app)); return true }
-    runtime.webKitRouting.chromeInstalled = { true }
+    runtime.webKitRouting.isInstalled = { $0 == "com.google.Chrome" }
+    runtime.webKitRouting.defaultBrowser = { "com.apple.Safari" }
   }
 
   private func settle() async {
@@ -148,6 +149,30 @@ final class WebKitRoutingTests: XCTestCase {
 
   // MARK: Saved choices and the menu
 
+  /// The engine switch is on every web page's menu; Safari and another browser only on a page the DRM list matches.
+  func testTheMenuOffersOtherBrowsersOnlyOnListedPages() async {
+    func ids(_ tab: BrowserTab) -> [String] {
+      runtime.contextMenuActions(for: tab, context: ContextMenuContext(pageURL: tab.url), keys: [TabRuntime.webKitRoutingMenuKey]).map(\.id)
+    }
+    let plain = await openTab("https://example.com/")
+    XCTAssertEqual(ids(plain), ["webkit.openWebKit"], "a plain page: the engine switch only")
+    let listed = await openTab("https://www.netflix.com/watch/1")
+    XCTAssertEqual(page(listed).pageEngine, .webkit)
+    XCTAssertEqual(ids(listed), ["webkit.openChromium", "webkit.openSafari", "webkit.openOtherBrowser"], "a listed page: all of them")
+    runtime.webKitRouting.isInstalled = { ["com.google.Chrome", "com.brave.Browser"].contains($0) }
+    runtime.webKitRouting.defaultBrowser = { "com.brave.Browser" }
+    let menu = runtime.contextMenuActions(for: listed, context: ContextMenuContext(pageURL: listed.url), keys: [TabRuntime.webKitRoutingMenuKey])
+    XCTAssertEqual(menu.last?.title, "Open in Brave", "the default browser, by name")
+    runtime.performContextMenuAction("webkit.openSafari", tab: listed, context: ContextMenuContext(pageURL: listed.url))
+    runtime.performContextMenuAction("webkit.openOtherBrowser", tab: listed, context: ContextMenuContext(pageURL: listed.url))
+    XCTAssertEqual(opened.map(\.1), [WebKitRouting.safariBundleID, "com.brave.Browser"], "the page goes to Safari, then to that browser")
+    runtime.webKitRouting.isInstalled = { _ in false }
+    XCTAssertEqual(ids(listed), ["webkit.openChromium", "webkit.openSafari"], "none installed: no second browser")
+    runtime.webKitRouting.open(plain, in: .webkit)
+    await settle()
+    XCTAssertEqual(ids(plain), ["webkit.openChromium"], "a plain page in WebKit: back to Chromium only")
+  }
+
   func testASavedChoiceWinsAndTheMenuSavesIt() async {
     let row = PagePreference(host: "netflix.com")
     row.engine = .chromium
@@ -188,6 +213,25 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(page(visit).pageEngine, .chromium, "Back in the visit keeps the bar's engine over the saved choice")
   }
 
+  /// The second browser: the default when it's one that plays protected video and is installed, else the list's order.
+  func testTheOtherBrowserIsTheDefaultOrTheFirstInstalled() {
+    let rows: [(name: String, default: String?, installed: Set<String>, expected: String?)] = [
+      ("default Brave, Chrome too", "com.brave.Browser", ["com.google.Chrome", "com.brave.Browser"], "Brave"),
+      ("default Safari: the list's order", "com.apple.Safari", ["com.google.Chrome", "com.brave.Browser"], "Chrome"),
+      ("default Safari, Edge and Firefox", "com.apple.Safari", ["org.mozilla.firefox", "com.microsoft.edgemac"], "Edge"),
+      ("Vivaldi and Opera before Arc and Dia", nil, ["company.thebrowser.Browser", "company.thebrowser.dia", "com.vivaldi.Vivaldi"], "Vivaldi"),
+      ("default Dew: the list's order", "com.dewbrowser.macos", ["company.thebrowser.Browser", "com.operasoftware.Opera"], "Opera"),
+      ("only Firefox", "com.apple.Safari", ["org.mozilla.firefox"], "Firefox"),
+      ("default Firefox, Chrome too", "org.mozilla.firefox", ["com.google.Chrome", "org.mozilla.firefox"], "Firefox"),
+      ("the default's id in another case", "com.google.chrome", ["com.brave.Browser", "com.google.Chrome"], "Chrome"),
+      ("plain Chromium plays no protected video", "org.chromium.Chromium", ["org.chromium.Chromium"], nil),
+      ("none", "com.apple.Safari", [], nil),
+    ]
+    for row in rows {
+      XCTAssertEqual(WebKitRouting.otherBrowser(default: row.default, installed: row.installed.contains)?.name, row.expected, row.name)
+    }
+  }
+
   // MARK: The funnel
 
   func testWebKitFailureReloadsInChromiumAndIsSaved() async {
@@ -201,7 +245,7 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertNil(tab.liveState.protectedVideoBar)
     report(tab, chromiumFails)
     XCTAssertEqual(tab.liveState.protectedVideoBar?.offer, .init(tryWebKit: false, tryChromium: false), "tried in WebKit this visit")
-    XCTAssertEqual(tab.liveState.protectedVideoBar?.chromeInstalled, true)
+    XCTAssertEqual(tab.liveState.protectedVideoBar?.otherBrowser?.name, "Chrome", "the bar's second browser")
     // The next visit to the site goes to Chromium (until Dew updates).
     let next = await openTab("https://www.netflix.com/watch/2")
     XCTAssertEqual(page(next).pageEngine, .chromium)
@@ -792,29 +836,84 @@ final class WebKitRoutingTests: XCTestCase {
 
   // MARK: Data reaches both engines
 
+  func testCookieClearingReachesBothEnginesAndOnlyTheSelectedProfile() async {
+    let named = ProfileKind.isolated(id: "cookie-clear")
+    let marker = cookie("fixture.example", "marker")
+    for engine in [chromium!, webKit!] {
+      _ = await engine.importCookies([marker], profile: .shared)
+      _ = await engine.importCookies([marker], profile: named)
+    }
+    let first = await routing.clearCookies(profile: .shared)
+    XCTAssertTrue(first)
+    XCTAssertEqual(webKitMade, 0, "a cookie clear doesn't create a WebKit engine that never had stores")
+    _ = routing.webKitEngine()
+    let second = await routing.clearCookies(profile: named)
+    XCTAssertTrue(second)
+    let chromiumCookies = await chromium.allCookies(profile: named)
+    let webKitCookies = await webKit.allCookies(profile: named)
+    let sharedCookies = await webKit.allCookies(profile: .shared)
+    XCTAssertTrue(chromiumCookies.isEmpty && webKitCookies.isEmpty)
+    XCTAssertEqual(sharedCookies, [marker], "the other WebKit profile kept its cookies")
+    XCTAssertTrue(chromium.clearedProfiles.isEmpty && webKit.clearedProfiles.isEmpty, "cookie clearing doesn't request a full website-data clear")
+  }
+
   func testDataClearingReachesBothEngines() async {
-    let none = await routing.webKitCookies(profile: .shared)
-    XCTAssertTrue(none.isEmpty)
-    await routing.clearBrowsingData(profile: .shared, since: nil)
+    let none = await routing.websiteDataInventory(profile: .shared)
+    XCTAssertTrue(none.records.isEmpty)
+    let first = await routing.clearWebsiteData(profile: .shared)
+    XCTAssertEqual(first, .cleared)
     XCTAssertEqual(webKitMade, 0, "no WebKit store ever: nothing of WebKit is made to clear")
-    _ = await openTab("https://www.netflix.com/watch/1")
-    await routing.clearBrowsingData(profile: .shared, since: nil)
+    _ = routing.webKitEngine()
+    let second = await routing.clearWebsiteData(profile: .shared)
+    XCTAssertEqual(second, .cleared)
     XCTAssertEqual(chromium.clearedProfiles, [.shared, .shared])
     XCTAssertEqual(webKit.clearedProfiles, [.shared])
-    await routing.deleteWebsiteData(sites: ["netflix.com"], profile: .shared)
+    let selected = await routing.deleteWebsiteData(sites: ["netflix.com"], profile: .shared)
+    XCTAssertEqual(selected, .cleared)
     XCTAssertEqual(webKit.deletedWebsiteData.map { $0.sites }, [["netflix.com"]])
     // Preferences › Websites › Data lists the WebKit store's sites too.
     _ = await webKit.importCookies([cookie(".netflix.com", "NetflixId")], profile: .shared)
-    let listed = await routing.webKitCookies(profile: .shared)
-    XCTAssertEqual(listed.map(\.name), ["NetflixId"])
+    let listed = await routing.websiteDataInventory(profile: .shared)
+    XCTAssertEqual(listed.records, [WebsiteDataRecord(domain: "netflix.com", kinds: ["Cookies"])])
+    XCTAssertFalse(listed.includesSiteStorage, "WebKit rows don't hide Chromium's fallback limitation")
     // Another run: the stores are there, so clearing makes the WebKit engine to reach them.
     let later = RoutingEngine(primary: MockBrowserEngine(loadDuration: .zero), defaults: defaults) { [unowned self] in
       self.webKitMade += 1
       return MockBrowserEngine(loadDuration: .zero)
     }
     let made = webKitMade
-    await later.clearBrowsingData(profile: .shared, since: nil)
+    _ = await later.clearWebsiteData(profile: .shared)
     XCTAssertEqual(webKitMade, made + 1)
+  }
+
+  func testWebsiteDataResultsKeepIncompleteCoverageFromEitherEngine() {
+    let rows: [(WebsiteDataClearResult, WebsiteDataClearResult?, WebsiteDataClearResult)] = [
+      (.cleared, nil, .cleared), (.partial, nil, .partial), (.failed, nil, .failed),
+      (.cleared, .cleared, .cleared), (.partial, .cleared, .partial), (.cleared, .partial, .partial),
+      (.partial, .partial, .partial), (.failed, .cleared, .failed), (.cleared, .failed, .failed),
+      (.partial, .failed, .failed), (.failed, .partial, .failed), (.failed, .failed, .failed),
+    ]
+    for (primary, webKit, expected) in rows {
+      XCTAssertEqual(primary.combining(webKit), expected)
+    }
+  }
+
+  func testAClearDoesNotReachTheNextAccountsWebKitStore() async {
+    _ = routing.webKitEngine()
+    let marker = cookie("fixture.example", "marker")
+    for operation in ["cookies", "all", "site"] {
+      _ = await webKit.importCookies([marker], profile: .shared)
+      chromium.didClearData = { [unowned self] in self.routing.openProfiles(ofAccount: operation) }
+      let success: Bool
+      switch operation {
+      case "cookies": success = await routing.clearCookies(profile: .shared)
+      case "all": success = await routing.clearWebsiteData(profile: .shared).cookiesCleared
+      default: success = await routing.deleteWebsiteData(sites: ["fixture.example"], profile: .shared).cookiesCleared
+      }
+      XCTAssertFalse(success, operation)
+      let kept = await webKit.allCookies(profile: .shared)
+      XCTAssertEqual(kept, [marker], "\(operation): the old account's completion cannot clear the next account's store")
+    }
   }
 
   func testPrivatePagesGetTheirOwnContextInWebKit() async {

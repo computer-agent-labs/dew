@@ -1149,6 +1149,13 @@ public enum BrowserColorScheme: Sendable {
   case system, light, dark
 }
 
+/// The outcome of clearing website data. Older engines can clear cookies even when some storage cannot be cleared.
+public enum WebsiteDataClearResult: Equatable, Sendable {
+  case cleared, partial, failed
+
+  public var cookiesCleared: Bool { self != .failed }
+}
+
 @MainActor public protocol BrowserEngine: AnyObject {
   var delegate: (any BrowserEngineDelegate)? { get set }
   var extensions: any ExtensionsController { get }
@@ -1166,7 +1173,9 @@ public enum BrowserColorScheme: Sendable {
   func createBrowser(_ config: BrowserConfig) -> any BrowserHandle
   /// Scripts injected into every browser created after the call (and into new documents of existing ones).
   func setUserScripts(_ scripts: [UserScript])
-  func clearBrowsingData(profile: ProfileKind, since: Date?) async
+  func clearWebsiteData(profile: ProfileKind) async -> WebsiteDataClearResult
+  /// Clears the profile's cookie jar, including cookies of sites with no open page, and flushes the change to disk.
+  func clearCookies(profile: ProfileKind) async -> Bool
   /// Import cookies (SigmaOS / other browsers) into a profile.
   func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int
   /// Stores engine-neutral cookies in a profile with every attribute the engine keeps and returns how many were
@@ -1176,11 +1185,14 @@ public enum BrowserColorScheme: Sendable {
   /// Every cookie in a profile's store, expired ones excluded (engine → model, docs/cookies.md). CEF reports partitioned
   /// (CHIPS) cookies without their partition key.
   func allCookies(profile: ProfileKind) async -> [CookieRecord]
+  /// Lists stored website data on demand, including sites with no open page.
+  func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory
   /// Writes a profile's pending cookie changes to disk.
   func flushCookies(profile: ProfileKind) async
-  /// Deletes the stored data of some sites (registrable domains) in a profile: their cookies, and the storage
-  /// (local storage, IndexedDB, cache storage, service workers) of their http(s) origins with and without "www.".
-  func deleteWebsiteData(sites: [String], profile: ProfileKind) async
+  /// Deletes cookies and site storage for the selected site keys in one profile.
+  /// Engines without storage-aware filtering can report partial coverage.
+  @discardableResult
+  func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult
   /// Per-origin content setting (camera, mic, geolocation, notifications, autoplay, popups, ads…). Camera / microphone
   /// also go to the origins of that site (host with or without "www.") a prompt was answered for in the profile (http,
   /// another port): the app's settings for a site reach its prompts' answers.

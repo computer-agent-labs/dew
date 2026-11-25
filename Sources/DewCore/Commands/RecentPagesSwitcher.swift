@@ -70,6 +70,7 @@ public extension CommandEnvironment {
       recentPages.open(pages: RecentPagesSwitcher.ordered(tabs: context.tabs, workspaces: context.workspaces,
         currentWorkspaceID: context.currentWorkspaceID, activeTabID: context.activeTabID), backwards: backwards,
         now: ProcessInfo.processInfo.systemUptime)
+      if recentPages.isOpen { hints.signal(.recentPagesOpened) }
     }
     // A menu click or a remapped key without Control has no modifier release to wait for.
     if !keyboardShortcut { commitRecentPage() }

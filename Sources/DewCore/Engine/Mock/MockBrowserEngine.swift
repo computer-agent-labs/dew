@@ -48,9 +48,18 @@ public final class MockBrowserEngine: BrowserEngine {
 
   public func setUserScripts(_ scripts: [UserScript]) { userScripts = scripts }
   public private(set) var clearedProfiles: [ProfileKind] = []
-  public func clearBrowsingData(profile: ProfileKind, since: Date?) async {
+  /// A controlled completion boundary for tests of an account switch during a data clear.
+  public var didClearData: (@MainActor () -> Void)?
+  public func clearWebsiteData(profile: ProfileKind) async -> WebsiteDataClearResult {
     clearedProfiles.append(profile)
-    if since == nil { cookieStores[profile] = nil }
+    cookieStores[profile] = nil
+    didClearData?()
+    return .cleared
+  }
+  public func clearCookies(profile: ProfileKind) async -> Bool {
+    cookieStores[profile] = nil
+    didClearData?()
+    return true
   }
   public func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int { cookies.count }
   /// In-memory cookie stores (`importCookies` / `allCookies`), per profile.
@@ -106,9 +115,12 @@ public final class MockBrowserEngine: BrowserEngine {
   }
   public func deleteProfileData(_ profile: ProfileKind) async {}
   public private(set) var deletedWebsiteData: [(sites: [String], profile: ProfileKind)] = []
-  public func deleteWebsiteData(sites: [String], profile: ProfileKind) async {
+  @discardableResult
+  public func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult {
     deletedWebsiteData.append((sites, profile))
     cookieStores[profile] = cookieStores[profile]?.filter { !WebsiteDataCatalog.cookie(domain: $0.value.domain, isIn: Set(sites)) }
+    didClearData?()
+    return .cleared
   }
   /// Last values passed to the profile-wide settings (nil = never set).
   public private(set) var thirdPartyCookiesAllowed: Bool?

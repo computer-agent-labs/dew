@@ -58,7 +58,7 @@ extension OnboardingSystem {
     case .appIcon:
       // The Dock under the window, the icon picked in it.
       spec.overlay = .dock(icon: appIcon.rawValue)
-    case .look, .basics, .ai, .defaultBrowser, .welcome:
+    case .look, .basics, .ai, .agents, .defaultBrowser, .welcome:
       break
     }
     if model.page != .importData, colorScheme == .magic { spec.frameTint = twinMagicTint.opacity(0.15) }
@@ -257,6 +257,7 @@ final class TwinSetupView: NSView {
     case .appIcon: return TwinAppIconColumn(app: app, system: system)
     case .basics: return TwinSearchColumn(app: app, system: system)
     case .ai: return TwinAIColumn(app: app, system: system)
+    case .agents: return NSView()
     case .browsing: return TwinBrowsingColumn(app: app, system: system)
     case .defaultBrowser: return TwinDefaultBrowserColumn(app: app, system: system)
     case .welcome: return TwinWelcomeColumn(app: app, system: system)

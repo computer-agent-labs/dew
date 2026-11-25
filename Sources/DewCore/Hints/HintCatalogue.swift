@@ -8,37 +8,64 @@ public struct HintID: RawRepresentable, Hashable, Sendable, Codable, Expressible
   public var description: String { rawValue }
 
   // Set off by what the person just did:
-  /// Lazy Search from any app, for someone who came back to Dew to search.
+  /// Site Search beside the matching row in Lazy Search (e.g. typing "youtube").
+  public static let siteSearch: HintID = "site-search"
+  /// Lazy Search from any app (Footer Strip when returning to Dew, or inside a 2nd+ Mini Window).
   public static let lazyAnywhere: HintID = "lazy-anywhere"
-  /// The Workspaces sheet, for someone who just made a second workspace.
+  /// The Workspaces sheet, for someone with three or more workspaces.
   public static let overview: HintID = "overview"
-  /// ⌘⌥-click, for someone who opens link after link as pages.
+  /// Quick workspace, for someone doing repeated one-off lookups in a regular workspace.
+  public static let quick: HintID = "quick"
+  /// Bottom-right "+" Create menu in the sidebar.
+  public static let sidebarCreate: HintID = "sidebar-create"
+  /// Sidebar Now Playing mini media player card.
+  public static let mediaPlayer: HintID = "media-player"
+  /// Ctrl-Tab Recent Pages switcher, for someone flipping between pages.
+  public static let recentPages: HintID = "recent-pages"
+  /// Ask Hindsight beside the "From pages you read" passage rows in Lazy Search.
+  public static let hindsight: HintID = "hindsight"
+  /// Archiving finished workspaces, for someone with four or more workspaces.
+  public static let archiveWorkspace: HintID = "archive-workspace"
+  /// Hold-Command Link Previews when Dew Agent is on.
+  public static let magicPreviews: HintID = "magic-previews"
+  /// Open the Agents hub workspace from the bottom bar.
+  public static let agentsHub: HintID = "agents-hub"
+  /// Inside Agents hub: start any agent from + New chat.
+  public static let agentsNewChat: HintID = "agents-new-chat"
+  /// Inside Agents hub: point at any page element with Send to Agent.
+  public static let agentsSendToAgent: HintID = "agents-send-to-agent"
+  /// Inside Agents hub: inspect a thread's pages side by side.
+  public static let agentsSideBySide: HintID = "agents-side-by-side"
+  /// Reply to a waiting agent from Lazy Search without switching workspaces.
+  public static let agentsReplyAnywhere: HintID = "agents-reply-anywhere"
+  /// ⌥⌘-click, for someone who opens link after link as pages.
   public static let peek: HintID = "peek"
   /// A page out in its own small window, for someone whose video just began.
   public static let popOut: HintID = "pop-out"
-  public static let lock: HintID = "lock"
   /// A folder, for a page list that no longer fits and has a site's pages in a row.
   public static let folder: HintID = "folder"
   public static let tidy: HintID = "tidy"
   /// Clear, for a page list that no longer fits.
   public static let clear: HintID = "clear"
-  /// A link rule, for someone who carries a page to another workspace by hand.
+  /// Shelves, for someone who just saved a page for later.
+  public static let shelves: HintID = "shelves"
+  /// Waypoints, for someone who moves links from other apps between workspaces by hand.
   public static let sendHome: HintID = "send-home"
-  /// History, for someone who left Lazy Search empty-handed.
-  public static let history: HintID = "history"
-  /// The page they just left, for someone going back and forth between two.
-  public static let boomerang: HintID = "boomerang"
-  /// Focus mode, for someone who hides the sidebar.
+  /// Focus mode, for someone who repeatedly hides the sidebar.
   public static let focus: HintID = "focus"
   public static let cheatSheet: HintID = "cheat-sheet"
-  // The tour's steps again, for someone who didn't take it to its end (`HintDefinition.repeatsTour`):
+  // Tour backup for someone who skipped the tour:
   public static let doneKey: HintID = "done-key"
+  // Retired legacy IDs (kept as constants only for backwards-compatible ledger decoding and scenario lookups):
+  public static let lock: HintID = "lock"
+  public static let history: HintID = "history"
+  public static let boomerang: HintID = "boomerang"
   public static let findPage: HintID = "find-page"
   public static let workspace: HintID = "workspace"
   public static let split: HintID = "split"
-  /// "Next time, use the shortcut!": one hint for every command, remembered per command (`HintLedger.shortcuts`).
+  /// "Faster with a shortcut": one hint for every command, remembered per command (`HintLedger.shortcuts`).
   public static let shortcut: HintID = "shortcut"
-  /// "Next time, try the Dew way!": a classic shortcut used where Dew has its own.
+  /// "Try Dew’s single-key way": a classic shortcut used where Dew has its own.
   public static let dewWay: HintID = "dew-way"
 }
 
@@ -70,18 +97,21 @@ public struct HintCopy: Sendable, Equatable {
   /// SF Symbol.
   public var icon: String
   public var title: String
-  /// One or two short sentences. `{keys}` stands for the hint's command's keycaps, in the mode and layout in use.
+  /// One or two short sentences explaining what the feature does, why it matters, and how to use it.
+  /// `{keys}` stands for the hint's command's keycaps (or `staticKeys`), `{command}` for a per-command hint's title.
   public var body: String
   /// What it says when the command has no key (single-key shortcuts off, or none by default): it points at the control.
   /// Nil: the hint has nothing to say without a key, and doesn't show.
   public var bodyWithoutKey: String?
-  public init(icon: String, title: String, body: String, bodyWithoutKey: String? = nil) {
-    self.icon = icon; self.title = title; self.body = body; self.bodyWithoutKey = bodyWithoutKey
+  /// Fixed modifier/key caps for gestures not bound to a command (e.g. Peek's `["option", "command"]`).
+  public var staticKeys: [String]
+  public init(icon: String, title: String, body: String, bodyWithoutKey: String? = nil, staticKeys: [String] = []) {
+    self.icon = icon; self.title = title; self.body = body; self.bodyWithoutKey = bodyWithoutKey; self.staticKeys = staticKeys
   }
 
   /// The body for a command that has a key or not; nil when the hint can't be shown without one.
   public func text(hasKey: Bool) -> String? {
-    if hasKey || !body.contains("{keys}") { return body }
+    if hasKey || !staticKeys.isEmpty || !body.contains("{keys}") { return body }
     return bodyWithoutKey
   }
 }
@@ -130,138 +160,226 @@ public struct HintDefinition: Sendable, Equatable {
 
 /// The hints Dew knows. Each is set off by something the person just did and shows right then, beside what it's
 /// about; none repeats the tour for
-/// someone who took it (the drip feed teaches what the tour did not). Copy keeps the nudge voice
-/// ("Stay Lazy", "Like a todo-list", "My precious 💍"). Two short sentences at most, plain words,
-/// and a hint never does the thing for the person. Short enough to stay a hint (a long card reads as a dialog): a
-/// title is one line of `titleLimit` characters at most, a body `bodyLimit`.
+/// someone who took it. Copy leads with the user takeaway (what the feature does and why it matters) followed by
+/// the action, in two short sentences at most. Short enough to stay a tip: a title is one line of `titleLimit`
+/// characters at most, a body `bodyLimit`.
 public enum HintCatalogue {
   public static let titleLimit = 26
-  public static let bodyLimit = 95
+  public static let bodyLimit = 110
+  /// Banned sparkle/star/wand SF Symbols that must never appear on tips or AI surfaces.
+  public static let bannedAIIcons: Set<String> = ["sparkles", "sparkle", "wand.and.stars", "wand.and.rays", "star", "star.fill"]
+
+  /// Ensures dynamic command icons (e.g. shortcut nudges) never display a banned AI sparkle/star/wand glyph.
+  public static func sanitizedIcon(_ name: String, fallback: String = "command") -> String {
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, !bannedAIIcons.contains(trimmed) else { return fallback }
+    return trimmed
+  }
 
   public static let all: [HintDefinition] = [
-    // MARK: Set off by what the person just did
-    // Came back to Dew from another app and opened a New Page: they came to look something up, and next time Lazy
-    // Search can come to them. Within a minute of coming back. Crucial: by half an hour of use.
+    // MARK: Contextual beside Lazy Search rows (rendered beside Lazy Search when their row appears)
     HintDefinition(
-      id: .lazyAnywhere, priority: 5, style: .card, anchor: .lazySearchButton, on: [.newPageOpened],
-      trigger: .count(.cameBackToDew, atLeast: 1, within: .seconds(60)),
-      mastery: [.searchedFromAnyApp], command: .searchFromAnyApp, byUse: 30 * 60,
-      copy: HintCopy(icon: "magnifyingglass", title: "Stay where you are",
-                     body: "Use Lazy Search without leaving your current app. Press {keys} from anywhere.")),
-    // A third workspace made, or gone to: every workspace and its pages in one sheet. It points at the All workspaces
-    // button. Crucial: by three hours of use, for someone with three or more.
+      id: .siteSearch, priority: 5, style: .compact,
+      mastery: [.siteSearchUsed],
+      copy: HintCopy(icon: "magnifyingglass", title: "Search any site directly",
+                     body: "Press {keys} right here in Lazy Search to search inside this site.",
+                     staticKeys: ["tab"])),
+    HintDefinition(
+      id: .hindsight, priority: 4, style: .compact,
+      mastery: [.hindsightUsed],
+      copy: HintCopy(icon: "text.magnifyingglass", title: "Ask Hindsight",
+                     body: "Search any page by what you read inside it, right from Lazy Search.")),
+
+    // MARK: Anchored next to their clickable control (unified compact card with directional beak)
+    // Focus mode: actively hid the sidebar twice in one session; anchored under the top-right Focus icon.
+    HintDefinition(
+      id: .focus, priority: 3, style: .card, anchor: .focusModeButton, on: [.sidebarHidden],
+      trigger: .all([.count(.sidebarHidden, atLeast: 2, within: .session), .flag(.sidebarHiddenNow)]),
+      mastery: [.focusModeEntered], masteryCommands: [.focusMode], command: .focusMode,
+      copy: HintCopy(icon: "circle.circle", title: "Read without distractions",
+                     body: "Hide the sidebar and top bar so only the page shows. Press {keys}.",
+                     bodyWithoutKey: "Hide the sidebar and top bar so only the page shows. Click Focus above.")),
+    // Bottom-right "+" Create menu in the sidebar.
+    HintDefinition(
+      id: .sidebarCreate, priority: 3, style: .card, anchor: .sidebarCreateButton, on: [.pageOpened],
+      trigger: .all([.stat(.pagesInWorkspace, atLeast: 8), .flag(.regularWorkspace)]),
+      mastery: [.sidebarCreateOpened], byUse: 45 * 60,
+      netNeeds: .flag(.regularWorkspace),
+      copy: HintCopy(icon: "plus.square.on.square", title: "Create anything from +",
+                     body: "Start a workspace, incognito space, folder, or applet here, or drop a page onto it.")),
+    // Sidebar Now Playing mini media player card.
+    HintDefinition(
+      id: .mediaPlayer, priority: 4, style: .card, anchor: .nowPlayingCard, on: [.mediaCardShown],
+      trigger: .flag(.mediaCardVisible),
+      mastery: [.mediaPlayerUsed], ignores: [.media],
+      copy: HintCopy(icon: "speaker.wave.2.fill", title: "Background audio",
+                     body: "Play, pause, or jump straight back to the page playing audio right here.")),
+    // A third regular workspace made or switched to: every workspace and its pages in one sheet.
     HintDefinition(
       id: .overview, priority: 5, style: .card, anchor: .allWorkspacesButton, on: [.workspaceCreated, .workspaceSwitched],
-      trigger: .stat(.workspaces, atLeast: 3),
+      trigger: .all([.stat(.workspaces, atLeast: 3), .flag(.regularWorkspace)]),
       masteryCommands: [.showAllWorkspaces], command: .showAllWorkspaces, byUse: 3 * 3600,
-      netNeeds: .stat(.workspaces, atLeast: 3),
-      copy: HintCopy(icon: "rectangle.3.group.fill", title: "The bird's-eye view",
-                     body: "See every workspace and its pages at once: {keys}.",
-                     bodyWithoutKey: "See every workspace and its pages at once: click All workspaces.")),
-    // A page they keep coming back to (`HintSignal.keptPageRevisited`). Crucial: by an hour of use.
+      netNeeds: .all([.stat(.workspaces, atLeast: 3), .flag(.regularWorkspace)]),
+      copy: HintCopy(icon: "dew.clutterBox", title: "See every workspace",
+                     body: "Spot any open page across all your workspaces in one view. Press {keys}.",
+                     bodyWithoutKey: "Spot any open page across all your workspaces in one view. Click All workspaces.")),
+    // Two quick one-off lookups opened and marked Done inside a regular project workspace in one session.
     HintDefinition(
-      id: .lock, priority: 4, style: .card, anchor: .activePageRow, on: [.keptPageRevisited],
-      trigger: .count(.keptPageRevisited, atLeast: 1, within: .session),
-      mastery: [.pageLocked], command: .lockMainPage, byUse: 3600, netNeeds: .stat(.pagesInWorkspace, atLeast: 3),
-      copy: HintCopy(icon: "lock.fill", title: "My precious 💍",
-                     body: "Keep this page open, even when you Clear. Press {keys} to lock it.",
-                     bodyWithoutKey: "Lock this page to keep it open, even when you Clear.")),
-    // The page list no longer fits the sidebar: a folder when a site has three loose pages or more, then the broom,
-    // then Clear.
+      id: .quick, priority: 4, style: .card, anchor: .quickButton, on: [.quickLookupDone],
+      trigger: .all([.count(.quickLookupDone, atLeast: 2, within: .session), .flag(.regularWorkspace)]),
+      mastery: [.quickOpened], masteryCommands: [.goToQuick], command: .goToQuick,
+      copy: HintCopy(icon: "bolt", title: "Quick space for lookups",
+                     body: "A scratch space for one-off checks so project pages stay tidy. Press {keys} for Quick.",
+                     bodyWithoutKey: "A scratch space for one-off checks so project pages stay tidy. Click Quick below.")),
+    // The page list no longer fits the sidebar: a folder when one site has three loose pages or more.
     HintDefinition(
-      id: .folder, priority: 4, style: .card, anchor: .activePageRow, on: [.pageOpened],
-      trigger: .all([.stat(.pageListOverflows, atLeast: 1), .stat(.pagesOfOneSite, atLeast: 3)]),
+      id: .folder, priority: 4, style: .card, anchor: .folderTarget, on: [.pageOpened],
+      trigger: .all([.stat(.pageListOverflows, atLeast: 1), .stat(.pagesOfOneSite, atLeast: 3), .flag(.regularWorkspace)]),
       mastery: [.folderMade],
-      copy: HintCopy(icon: "folder.fill", title: "Keep them together",
-                     body: "Group a site's pages in a folder. Right-click one, pick Turn into Folder, and drag the rest in.")),
-    // Tidy asks Dew (it sends the pages' titles and addresses): the hint says so, and never starts it.
+      copy: HintCopy(icon: "folder", title: "Group a site’s pages",
+                     body: "Keep scattered pages from one site together. Right-click this page and pick\u{00A0}Turn\u{00A0}into\u{00A0}Folder.")),
+    // Tidy asks Dew (uses Dew's real broom icon, zero sparkles).
     HintDefinition(
       id: .tidy, priority: 3, style: .card, anchor: .tidyBroom, on: [.pageOpened],
-      trigger: .all([.stat(.pageListOverflows, atLeast: 1), .flag(.dewAgentOn)]),
+      trigger: .all([.stat(.pageListOverflows, atLeast: 1), .flag(.dewAgentOn), .flag(.regularWorkspace)]),
       mastery: [.tidyUsed, .workspaceCleared],
-      copy: HintCopy(icon: "sparkles", title: "A little breathing room",
-                     body: "Let Dew Agent sort your pages into groups with the broom. One undo puts everything back.")),
-    // Crucial: by two hours of use, in a workspace with enough pages for it to mean something.
+      copy: HintCopy(icon: "dew.tidyBroom", title: "Sort pages with Dew",
+                     body: "Let Dew Agent group a messy list by topic. Click the broom, or press {keys} to undo.",
+                     staticKeys: ["command", "z"])),
+    // Crucial: by two hours of use, in a workspace with enough actual Clear targets.
     HintDefinition(
       id: .clear, priority: 2, style: .card, anchor: .clearButton, on: [.pageOpened],
-      trigger: .stat(.pageListOverflows, atLeast: 1),
-      mastery: [.workspaceCleared], byUse: 2 * 3600, netNeeds: .stat(.unlockedPagesInWorkspace, atLeast: 6),
-      copy: HintCopy(icon: "tornado", title: "Clean slate",
-                     body: "Clear closes pages in this workspace, keeping locked ones safe. You can undo it.")),
+      trigger: .all([.stat(.pageListOverflows, atLeast: 1), .stat(.clearablePagesInWorkspace, atLeast: 1), .flag(.regularWorkspace)]),
+      mastery: [.workspaceCleared], byUse: 2 * 3600,
+      netNeeds: .all([.stat(.clearablePagesInWorkspace, atLeast: 6), .flag(.regularWorkspace)]),
+      copy: HintCopy(icon: "tornado", title: "Clear the clutter",
+                     body: "Sweep away unlocked pages at once. Locked pages stay safe, and undo brings closed pages back.")),
+    // Agents hub discovery tip: anchored right above the Agents hub button in the bottom bar.
+    HintDefinition(
+      id: .agentsHub, priority: 4, style: .card, anchor: .agentsHubButton, on: [.dewAgentAsked, .pageOpened],
+      trigger: .all([.flag(.hasConnectedAgent), .flag(.regularWorkspace)]),
+      mastery: [.agentsHubOpened], byUse: 90 * 60,
+      netNeeds: .all([.flag(.hasConnectedAgent), .flag(.regularWorkspace)]),
+      copy: HintCopy(icon: "terminal", title: "Open the Agents hub",
+                     body: "Run Claude Code, Codex, and Dew Agent threads with their own pages right here. Click below to open it.")),
+    // Inside Agents hub A: anchored beside + New chat.
+    HintDefinition(
+      id: .agentsNewChat, priority: 5, style: .card, anchor: .agentsNewChatButton, on: [.agentsHubOpened],
+      trigger: .flag(.inAgentsHub),
+      mastery: [.agentsChatStarted],
+      copy: HintCopy(icon: "plus.bubble", title: "Start any agent here",
+                     body: "Pick Dew Agent, Claude Code, Codex, or Cursor from the composer. Each thread keeps its own pages.")),
+
+    // MARK: Update-Style Strip in Sidebar Footer (zero floating notification toasts)
+    // Flipping back and forth between pages: Ctrl-Tab Recent Pages switcher.
+    HintDefinition(
+      id: .recentPages, priority: 3, style: .compact, on: [.flipBetweenTwoPages],
+      trigger: .count(.flipBetweenTwoPages, atLeast: 1, within: .seconds(120)),
+      mastery: [.recentPagesOpened],
+      copy: HintCopy(icon: "clock.arrow.2.circlepath", title: "See your recent pages",
+                     body: "Hold {keys} to flip through recent pages across workspaces.",
+                     staticKeys: ["control", "tab"])),
+    // Came back to Dew from another app and opened a New Page (also offered inside a 2nd+ Mini Window).
+    HintDefinition(
+      id: .lazyAnywhere, priority: 5, style: .compact, on: [.newPageOpened],
+      trigger: .all([.count(.cameBackToDew, atLeast: 1, within: .seconds(60)), .flag(.globalSearchReady)]),
+      mastery: [.searchedFromAnyApp], command: .searchFromAnyApp, byUse: 30 * 60,
+      netNeeds: .flag(.globalSearchReady),
+      copy: HintCopy(icon: "magnifyingglass", title: "Search from any app",
+                     body: "Open pages or search from any app without switching windows. Press {keys}.")),
+    // Four or more workspaces: archive finished projects.
+    HintDefinition(
+      id: .archiveWorkspace, priority: 2, style: .compact, on: [.workspaceCreated, .workspaceSwitched],
+      trigger: .all([.stat(.workspaces, atLeast: 4), .flag(.regularWorkspace)]),
+      mastery: [.workspaceArchived],
+      copy: HintCopy(icon: "archivebox", title: "Archive finished spaces",
+                     body: "Tuck finished projects away without losing their pages. Right-click a workspace to archive it.")),
+    // Hold Command over links for Link Previews when previews are enabled (zero wands/stars).
+    HintDefinition(
+      id: .magicPreviews, priority: 2, style: .compact, on: [.linkOpenedPage],
+      trigger: .all([.count(.linkOpenedPage, atLeast: 5, within: .session), .flag(.previewsOn)]),
+      mastery: [.magicPreviewUsed],
+      copy: HintCopy(icon: "doc.text.magnifyingglass", title: "Link Previews",
+                     body: "Hold {keys} over any link to preview a quick summary before opening it.",
+                     staticKeys: ["command"])),
+    // First page saved to Shelves.
+    HintDefinition(
+      id: .shelves, priority: 3, style: .compact, on: [.pageSavedToShelves],
+      trigger: .count(.pageSavedToShelves, atLeast: 1, within: .session),
+      mastery: [.shelvesOpened], masteryCommands: [.showShelves, .searchShelves], command: .showShelves,
+      copy: HintCopy(icon: "books.vertical", title: "Stash pages on Shelves",
+                     body: "Save pages for later from a page’s menu. Press {keys} to open Shelves.",
+                     bodyWithoutKey: "Save pages for later from a page’s menu. Open Shelves to bring them back.")),
     // The third link opened as a page of its own in one sitting.
     HintDefinition(
       id: .peek, priority: 3, style: .compact, on: [.linkOpenedPage],
       trigger: .count(.linkOpenedPage, atLeast: 3, within: .session),
       mastery: [.peekOpened],
-      copy: HintCopy(icon: "eye.fill", title: "Just a peek",
-                     body: "Preview a link without leaving your page: ⌘⌥-click it.")),
-    // A video with sound just began: not held back by it (it's a toast, never over the page).
+      copy: HintCopy(icon: "eye", title: "Peek without a new page",
+                     body: "Preview links in a quick overlay without opening a page. Hold {keys} and click a link.",
+                     staticKeys: ["option", "command"])),
+    // A video with sound just began.
     HintDefinition(
       id: .popOut, priority: 3, style: .compact, on: [.videoStarted],
       trigger: .count(.videoStarted, atLeast: 1, within: .session),
-      masteryCommands: [.toggleMainPagePopOut, .toggleSidePagePopOut], command: .toggleMainPagePopOut, ignores: [.media],
-      copy: HintCopy(icon: "pip.fill", title: "Pocket-sized", body: "Keep watching while you work. Pop this page into a mini-window: {keys}.")),
-    // A page carried to another workspace by hand: a rule can do that.
+      mastery: [.pagePoppedOut], masteryCommands: [.toggleMainPagePopOut, .toggleSidePagePopOut], command: .toggleMainPagePopOut,
+      ignores: [.media],
+      copy: HintCopy(icon: "pip", title: "Keep watching anywhere",
+                     body: "Float this video in a mini-window over your other apps while you work. Press {keys}.")),
+    // Two links from other apps moved between regular workspaces by hand: Waypoints.
     HintDefinition(
-      id: .sendHome, priority: 2, style: .compact, on: [.pageMovedToWorkspace],
-      trigger: .count(.pageMovedToWorkspace, atLeast: 1, within: .session),
+      id: .sendHome, priority: 2, style: .compact, on: [.externalPageMovedToWorkspace],
+      trigger: .count(.externalPageMovedToWorkspace, atLeast: 2, within: .session),
       mastery: [.linkRuleSaved],
-      copy: HintCopy(icon: "airplane.arrival", title: "Send it home",
-                     body: "Send a site's links from other apps to one workspace. In Pages & Links, pick “Set waypoints…”.")),
-    // Looked for something and left without it (`HintSignal.lookedLost`).
-    HintDefinition(
-      id: .history, priority: 2, style: .compact, on: [.lookedLost],
-      trigger: .count(.lookedLost, atLeast: 1, within: .session),
-      masteryCommands: [.lazySearchHistory], command: .lazySearchHistory,
-      copy: HintCopy(icon: "clock.arrow.circlepath", title: "Time machine", body: "Find any page you've opened, by day: {keys}.")),
-    HintDefinition(
-      id: .boomerang, priority: 2, style: .compact, on: [.flipBetweenTwoPages],
-      trigger: .count(.flipBetweenTwoPages, atLeast: 1, within: .seconds(120)),
-      masteryCommands: [.previousLastAccessedPage], masteryCount: 2, command: .previousLastAccessedPage,
-      copy: HintCopy(icon: "arrow.uturn.backward", title: "Boomerang", body: "Jump back to the page you just left: {keys}.")),
-    // The sidebar shown or hidden by hand.
-    HintDefinition(
-      id: .focus, priority: 1, style: .compact, onCommands: [.toggleLeftPanel],
-      masteryCommands: [.focusMode], command: .focusMode,
-      copy: HintCopy(icon: "rectangle.inset.filled", title: "Just the page", body: "Hide the sidebar and top bar: {keys}.")),
+      copy: HintCopy(icon: "arrow.triangle.branch", title: "Route links automatically",
+                     body: "Send Mail and Slack links to the right workspace in Settings\u{00A0}›\u{00A0}Pages\u{00A0}&\u{00A0}Links.")),
+    // Shortcut cheat sheet.
     HintDefinition(
       id: .cheatSheet, priority: 1, style: .compact, on: [.commandByKey],
       trigger: .stat(.distinctKeyCommands, atLeast: 6),
       mastery: [.cheatSheetOpened], command: .toggleCheatSheet,
-      copy: HintCopy(icon: "command.circle.fill", title: "Run even faster", body: "See every shortcut in one place: {keys}.")),
-    // MARK: The tour's steps again (only for someone who didn't take the tour to its end)
+      copy: HintCopy(icon: "command", title: "Every shortcut at a glance",
+                     body: "See every Dew shortcut in one searchable sheet. Press {keys}.")),
+    // Inside Agents hub B: Send to Agent element picker.
+    HintDefinition(
+      id: .agentsSendToAgent, priority: 4, style: .compact, on: [.agentThreadOpenedPage],
+      trigger: .all([.count(.agentThreadOpenedPage, atLeast: 1, within: .session), .flag(.inAgentsHub)]),
+      mastery: [.agentPickedElement], masteryCommands: [.sendToAgent],
+      copy: HintCopy(icon: "scope", title: "Send any part of a page",
+                     body: "Use Send to Agent to click an element or drag an area and send it straight to your agent.")),
+    // Inside Agents hub C: Inspect thread folder pages side by side.
+    HintDefinition(
+      id: .agentsSideBySide, priority: 3, style: .compact, on: [.agentThreadOpenedPage],
+      trigger: .all([.count(.agentThreadOpenedPage, atLeast: 2, within: .session), .flag(.inAgentsHub)]),
+      mastery: [.agentThreadSideOpened],
+      copy: HintCopy(icon: "rectangle.split.2x1", title: "Inspect pages side by side",
+                     body: "Every thread keeps its pages in its folder. Click any page to inspect it beside the chat.")),
+    // Inside Agents hub D: Reply to waiting agents from Lazy Search anywhere.
+    HintDefinition(
+      id: .agentsReplyAnywhere, priority: 4, style: .compact, on: [.agentWaiting],
+      trigger: .all([.count(.agentWaiting, atLeast: 1, within: .session), .flag(.regularWorkspace), .flag(.agentQuestionWaiting)]),
+      mastery: [.agentRepliedFromSearch],
+      copy: HintCopy(icon: "text.bubble", title: "Reply from anywhere",
+                     body: "Open Lazy Search, type agents, then hit {keys} to jump straight to any waiting thread.",
+                     staticKeys: ["tab"])),
+
+    // MARK: Tour backup (only for someone who skipped the tour)
     HintDefinition(
       id: .doneKey, priority: 3, style: .compact, on: [.doneByPointer],
       trigger: .count(.doneByPointer, atLeast: 3, within: .session),
       mastery: [.doneByKey], masteryCount: 2, command: .doneMainPage, repeatsTour: true,
-      copy: HintCopy(icon: "checkmark", title: "Like a to-do list", body: "Mark pages as done from your keyboard: {keys}.")),
-    HintDefinition(
-      id: .findPage, priority: 3, style: .card, anchor: .lazySearchButton, on: [.switchByPointer],
-      trigger: .all([.count(.switchByPointer, atLeast: 5, within: .seconds(180)), .stat(.pagesInWorkspace, atLeast: 12)]),
-      mastery: [.foundPageInLazySearch], masteryCount: 2, command: .lazySearch, repeatsTour: true,
-      copy: HintCopy(icon: "magnifyingglass", title: "Stay Lazy", body: "Jump straight to any open page by name. Press {keys} and start typing.",
-                     bodyWithoutKey: "Jump straight to any open page by name. Click Lazy Search and start typing.")),
-    HintDefinition(
-      id: .workspace, priority: 2, style: .card, anchor: .workspaceRow, on: [.pageOpened],
-      trigger: .all([.stat(.pagesInWorkspace, atLeast: 20), .statAtMost(.workspaces, 1)]),
-      mastery: [.workspaceCreated, .workspaceSwitched], command: .createWorkspace, repeatsTour: true,
-      copy: HintCopy(icon: "rectangle.3.group", title: "Room for another project",
-                     body: "Keep each project's pages separate in its own workspace. Press {keys} to start one.",
-                     bodyWithoutKey: "Keep each project's pages separate in its own workspace.")),
-    HintDefinition(
-      id: .split, priority: 1, style: .card, anchor: .activePageRow, on: [.flipBetweenTwoPages],
-      trigger: .all([.count(.flipBetweenTwoPages, atLeast: 1, within: .seconds(120)), .stat(.windowWidth, atLeast: 1000)]),
-      mastery: [.sideOpened], command: .sendToSideView, repeatsTour: true,
-      copy: HintCopy(icon: "rectangle.righthalf.inset.filled", title: "Two things at once",
-                     body: "See both pages side by side: press {keys}, or drag this one to the right side.",
-                     bodyWithoutKey: "See both pages side by side: drag this one to the right side.")),
+      copy: HintCopy(icon: "checkmark", title: "Mark pages done faster",
+                     body: "Finished with a page? Mark it done to archive it from your list. Press {keys}.")),
+
     // MARK: Per command (offered by `HintEvent.shortcutChance`, never by a signal)
     HintDefinition(
       id: .shortcut, priority: 1, style: .compact, showsWhenReduced: false,
-      copy: HintCopy(icon: "keyboard.fill", title: "Next time, the shortcut!", body: "{keys}")),
+      copy: HintCopy(icon: "keyboard", title: "{command}",
+                     body: "Run {commandLower} right from your keyboard instead of the menu. Press {keys}.")),
     HintDefinition(
       id: .dewWay, priority: 1, style: .compact, showsWhenReduced: false,
-      copy: HintCopy(icon: "keyboard.fill", title: "Next time, the Dew way!", body: "Try {keys}")),
+      copy: HintCopy(icon: "command", title: "{command} in one key",
+                     body: "Trigger {commandLower} with a single key in Dew mode. Press {keys}.")),
   ]
 
   public static func definition(_ id: HintID, in catalogue: [HintDefinition] = all) -> HintDefinition? {
@@ -406,8 +524,8 @@ public enum TourScript {
                       command: .doneMainPage, anchor: .practiceDoneButton)
     case .workspaceRow:
       let body = cohort == .imported
-        ? "Your spaces came over as workspaces, one per project. Hover or click the name to see them all. Click {more} on one to edit it."
-        : "Give each project its own workspace. Hover or click the name to see them all. Click {more} on one to edit it."
+        ? "Your spaces came over as workspaces, one per project. Hover the name to see them all, and click {more} on one to edit it."
+        : "Give each project its own workspace. Hover the name to see them all, and click {more} on one to edit it."
       return TourCopy(subtitle: "", title: "Workspaces", body: body, bodyWithoutKey: body,
                       command: nil, anchor: .workspaceRow)
     case .workspaces:
@@ -417,7 +535,7 @@ public enum TourScript {
       let backWithoutKey = "Now come back to the Playground. Click it, or swipe back."
       // Show me goes there and back by itself (its second half showed Show me, then went on by
       // itself; it is timed so it reads clearly).
-      let demo = "That's another workspace. Heading back to the Playground…"
+      let demo = "That's another workspace. Heading back to the Playground."
       // With the row: one card for the row and the hop (the two cards and the switch between them were confusing). It
       // comes with the row open, and its ⋯ lit.
       if row {
@@ -470,8 +588,8 @@ public enum TourScript {
     case .finale:
       // What stays with them: tips that come when they fit, and asking. (Where Ask Dew is off: Lazy Search.)
       let body = dewAgent
-        ? "The Playground closes now. Dew will share new tips as you go. Ask Dew any time."
-        : "The Playground closes now. Dew will share new tips as you go. Lazy Search has every command."
+        ? "The Playground closes now, and Dew will share tips as you go. Ask Dew any time."
+        : "The Playground closes now. Dew will share tips as you go."
       return TourCopy(subtitle: "", title: "You're all set!", body: body, bodyWithoutKey: body)
     }
   }
