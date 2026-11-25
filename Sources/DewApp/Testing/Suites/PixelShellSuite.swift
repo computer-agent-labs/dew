@@ -214,8 +214,7 @@ enum PixelShell {
     // A picture look: the bitmap the picture layer holds, under the same name (the backdrop's own pixels, before the
     // sheet's dim and glass).
     if let art = backdropPictureArt {
-      guard let layer = backdropPictureLayer(window, frame, art), let contents = layer.contents,
-            let png = E2ECapture.pngData(unsafeBitCast(contents as CFTypeRef, to: CGImage.self)) else {
+      guard let layer = backdropPictureLayer(window, frame, art), let png = pictureLayerPNG(layer, scale: window.backingScaleFactor) else {
         ctx.log("picture backdrop \(what): no picture layer"); return
       }
       ctx.log("picture backdrop \(what): \(describePicture(layer, root))")
@@ -369,14 +368,25 @@ enum PixelShell {
       }
       return within(frame) || within(flipped)
     }
+    // The twin hands its layer the picture's own CGImage (`contentsGravity` aspect fill over the card's box). SwiftUI's
+    // `Image` hands Core Animation an image of its own (not a CGImage), in a box that is the picture aspect-filled over
+    // the backdrop: the picture's proportions, as wide as the backdrop or about as tall (it reaches under the band).
+    let artAspect = CGFloat(art.image.width) / CGFloat(art.image.height)
+    func isPicture(_ contents: Any, _ box: CGRect) -> Bool {
+      if CFGetTypeID(contents as CFTypeRef) == CGImage.typeID {
+        let image = unsafeBitCast(contents as CFTypeRef, to: CGImage.self)
+        return image === art.image || (image.width == art.image.width && image.height == art.image.height)
+      }
+      guard box.height > 0, abs(box.width / box.height - artAspect) <= artAspect * 0.005 else { return false }
+      let asWide = abs(box.width - frame.width) <= 1
+      let asTall = box.height >= frame.height - 1 && box.height <= frame.height + 60
+      return asWide || asTall
+    }
     func find(_ l: CALayer) -> CALayer? {
       guard !l.isHidden, l.opacity > 0 else { return nil }
-      if let contents = l.contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID {
-        let image = unsafeBitCast(contents as CFTypeRef, to: CGImage.self)
-        if image === art.image || (image.width == art.image.width && image.height == art.image.height),
-           covers(l.convert(l.bounds, to: root)) {
-          return l
-        }
+      if let contents = l.contents {
+        let box = l.convert(l.bounds, to: root)
+        if covers(box), isPicture(contents, box) { return l }
       }
       for s in l.sublayers ?? [] { if let hit = find(s) { return hit } }
       return nil
@@ -384,11 +394,27 @@ enum PixelShell {
     return find(root)
   }
 
+  /// The picture layer's own pixels: its CGImage as it is (the twin), else the layer drawn alone at its box's size
+  /// (SwiftUI's image layer), before anything is composited over it.
+  static func pictureLayerPNG(_ layer: CALayer, scale: CGFloat) -> Data? {
+    if let contents = layer.contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID {
+      return E2ECapture.pngData(unsafeBitCast(contents as CFTypeRef, to: CGImage.self))
+    }
+    let w = Int((layer.bounds.width * scale).rounded()), h = Int((layer.bounds.height * scale).rounded())
+    guard w > 0, h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let cg = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    cg.scaleBy(x: scale, y: scale)
+    layer.render(in: cg)
+    return cg.makeImage().flatMap { E2ECapture.pngData($0) }
+  }
+
   /// The picture layer for the log: its box in the window, whether it holds the very bitmap, its scaling and filters.
   static func describePicture(_ l: CALayer, _ root: CALayer?) -> String {
     let box = root.map { l.convert(l.bounds, to: $0) } ?? l.frame
     let same = backdropPictureArt.map { art in l.contents.map { $0 as AnyObject } === art.image } ?? false
-    return "\(type(of: l)) box \(box) same bitmap \(same) gravity \(l.contentsGravity.rawValue) rect \(l.contentsRect) "
+    let kind = l.contents.map { CFCopyTypeIDDescription(CFGetTypeID($0 as CFTypeRef)) as String } ?? "none"
+    return "\(type(of: l)) box \(box) contents \(kind) same bitmap \(same) gravity \(l.contentsGravity.rawValue) rect \(l.contentsRect) "
       + "filters \(l.magnificationFilter.rawValue)/\(l.minificationFilter.rawValue)"
   }
 
