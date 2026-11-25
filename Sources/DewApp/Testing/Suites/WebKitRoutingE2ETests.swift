@@ -520,17 +520,17 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           }
           let running = try ctx.unwrap(entry, "the slow download")
           ctx.expectEqual(running.total, 20_971_520, "its size from Content-Length")
-          let part = folder.appendingPathComponent("e2e-large.bin" + DownloadNaming.partialSuffix)
-          ctx.expect(FileManager.default.fileExists(atPath: part.path), "written as a part while under way")
-          ctx.expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("e2e-large.bin").path), "not under its name yet")
+          // Written under its name from the start, as Dew's Chromium downloads are (no "name.crdownload").
+          let file = folder.appendingPathComponent("e2e-large.bin")
+          ctx.expect(FileManager.default.fileExists(atPath: file.path), "written under its name while under way")
+          ctx.expect(!FileManager.default.fileExists(atPath: file.path + DownloadNaming.partialSuffix), "no part")
           await ctx.sleep(0.5)
           _ = ctx.capture(w, "webkit-downloads-progress")
           running.item?.cancel()
           try await ctx.waitUntil("cancelled", timeout: 5) { running.state == .cancelled }
           await ctx.sleep(1)
-          ctx.expect(!FileManager.default.fileExists(atPath: part.path), "its part removed")
-          ctx.expectEqual(notices.count(folder.appendingPathComponent("e2e-large.bin")), 0, "no Dock bounce for a cancelled one")
-          ctx.expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("e2e-large.bin").path), "nothing saved")
+          ctx.expect(!FileManager.default.fileExists(atPath: file.path), "what it wrote is removed: nothing saved")
+          ctx.expectEqual(notices.count(file), 0, "no Dock bounce for a cancelled one")
         }
 
         // Ask me first (no folder set): the folder question, as for Chromium's; none chosen, nothing saved anywhere.
@@ -677,19 +677,18 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           }
           return try ctx.unwrap(entry, name)
         }
-        // The bar is on the file being written: Chromium's under its final name (CEF writes no part), WebKit's part.
+        // The bar is on the file being written, under its final name for both engines (neither writes a part).
         for (engine, alt) in [("chromium", true), ("webkit", false)] {
           try await ctx.step("\(engine): shown while it downloads, taken down when it's done") {
-            let name = "fp-\(engine).bin", file = alt ? name : name + DownloadNaming.partialSuffix
+            let name = "fp-\(engine).bin", file = name
             let entry = try await start("fp-\(engine)", alt: alt, name: name, size: 3_145_728, rate: 1_048_576)
             try await ctx.waitUntil("the bar on \(file)", timeout: 10) { bars.events(file).first == "published" }
             try await ctx.waitUntil("\(name) saved", timeout: 30) { entry.state == .completed }
             try await ctx.waitUntil("the bar taken down", timeout: 5) { bars.events(file) == ["published", "unpublished"] }
-            if !alt { ctx.expect(bars.events(name).isEmpty, "no bar on the renamed file") }
             ctx.expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path), "\(name) is there")
           }
           try await ctx.step("\(engine): Finder's ✕ cancels the download and takes the bar down") {
-            let name = "fpx-\(engine).bin", file = alt ? name : name + DownloadNaming.partialSuffix
+            let name = "fpx-\(engine).bin", file = name
             let entry = try await start("fpx-\(engine)", alt: alt, name: name, size: 20_971_520, rate: 2_097_152)
             try await ctx.waitUntil("the bar on \(file)", timeout: 10) { bars.events(file).first == "published" }
             let bar = try ctx.unwrap(bars.progress(file), "the bar Finder sees")
@@ -697,7 +696,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
             bar.cancel()
             try await ctx.waitUntil("\(name) cancelled", timeout: 10) { entry.state == .cancelled }
             try await ctx.waitUntil("the bar taken down", timeout: 5) { bars.events(file) == ["published", "unpublished"] }
-            if !alt { ctx.expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent(file).path), "its part removed") }
+            if !alt { ctx.expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent(file).path), "what it wrote is removed") }
           }
         }
       }

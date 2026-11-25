@@ -7,9 +7,9 @@ import WebKit
 /// Chromium's (`BrowserEngineDelegate`): a page that never downloads refuses it first, then "Ask me first" asks for a
 /// folder (none cancels), else the delegate's folder or ~/Downloads; the name is made free there (`DownloadNaming`). It
 /// is reported once it has a place, then as it goes and once it ends. One the page started itself is held to Chrome's
-/// limit on a page's own downloads first (`WebKitBrowserHandle.mayStartDownload`). WebKit writes "name.crdownload" (WebKit itself would
-/// write the final name from the first byte) and the file takes its name once complete; a cancelled or failed one's part
-/// is removed. The complete file is quarantined as Chromium's are: by Dew, as a web download, with where it came from
+/// limit on a page's own downloads first (`WebKitBrowserHandle.mayStartDownload`). WebKit writes the final name from
+/// the first byte, as CEF writes Dew's Chromium downloads (no "name.crdownload", no rename); a cancelled or failed one's
+/// file is removed once WebKit had written into it (`ownsItsFile`). The complete file is quarantined as Chromium's are: by Dew, as a web download, with where it came from
 /// (the file's and the page's http(s) addresses), never a private page's. Once complete, the Dock's Downloads stack
 /// bounces for it, as for a Chromium page's (`finishedNotice`).
 ///
@@ -42,13 +42,15 @@ final class WebKitDownload: NSObject, DownloadItem {
   /// The page it came from (`kLSQuarantineOriginURLKey`): its document, not a load under way (the one that became this
   /// download), when that's an http(s) page.
   private let pageURL: URL?
-  /// Where WebKit writes until it's complete (`destination` + `DownloadNaming.partialSuffix`).
-  private var partial: URL?
+  /// The file at its name is this download's: WebKit has written into it. Not decided when the name is given: a file can
+  /// appear there before WebKit creates its own (another engine's download of the same name in the same instant), and
+  /// WebKit then fails without writing, which mustn't remove that file. Data saved at once (the PDF viewer's) is written
+  /// without overwriting, so it never owns a file that was there.
+  private var ownsItsFile: Bool { (download?.progress.completedUnitCount ?? 0) > 0 }
   /// Reported to the engine's delegate (`didStartDownload`): it has a place.
   private var reported = false
   private var progressWatch: [NSKeyValueObservation] = []
-  /// Finder's progress bar on the part being written (`FinderDownloadProgress`): taken down before the part takes its
-  /// name (Finder can keep a bar on a renamed file) and at any end.
+  /// Finder's progress bar on the file being written (`FinderDownloadProgress`), taken down at any end.
   private lazy var finder = FinderDownloadProgress { [weak self] in self?.cancel() }
   private var updateScheduled = false
 
@@ -84,9 +86,9 @@ final class WebKitDownload: NSObject, DownloadItem {
     if !suggestedFilename.isEmpty { self.suggestedFilename = suggestedFilename }
     totalBytes = Int64(data.count)
     Task { @MainActor in
-      guard let partial = await self.place() else { return }
+      guard let file = await self.place() else { return }
       do {
-        try data.write(to: partial, options: .withoutOverwriting)
+        try data.write(to: file, options: .withoutOverwriting)
         self.receivedBytes = Int64(data.count)
         self.finish()
       } catch {
@@ -99,8 +101,11 @@ final class WebKitDownload: NSObject, DownloadItem {
 
   func cancel() {
     guard state == .inProgress || state == .paused else { return }
-    // WebKit may write a last chunk before it stops: its part goes again once it has.
-    download?.cancel { [partial] _ in if let partial { try? FileManager.default.removeItem(at: partial) } }
+    // WebKit may write a last chunk before it stops: once it has, its file goes if WebKit wrote into it (judged then, so
+    // a chunk after the cancel counts too).
+    download?.cancel { [download, destination] _ in
+      if (download?.progress.completedUnitCount ?? 0) > 0, let destination { try? FileManager.default.removeItem(at: destination) }
+    }
     end(.cancelled)
   }
   func pause() {}
@@ -150,31 +155,16 @@ final class WebKitDownload: NSObject, DownloadItem {
       }
     }
     destination = final
-    let partial = URL(fileURLWithPath: final.path + DownloadNaming.partialSuffix)
-    self.partial = partial
     reported = true
     delegate.engine(engine, didStartDownload: self)
-    return partial
+    return final
   }
 
   // MARK: The end
 
-  /// Complete: the part takes its name (a free one, should a file have taken it meanwhile) and is quarantined.
+  /// Complete: the file (written under its name from the start) is quarantined.
   private func finish() {
-    guard state == .inProgress, let partial, let final = destination, let engine else { return }
-    var target = final
-    if FileManager.default.fileExists(atPath: target.path) {
-      engine.release(final)
-      target = engine.reserveDestination(in: final.deletingLastPathComponent(), name: final.lastPathComponent)
-    }
-    do {
-      try FileManager.default.moveItem(at: partial, to: target)
-    } catch {
-      engine.release(target)
-      end(.failed(error.localizedDescription))
-      return
-    }
-    destination = target
+    guard state == .inProgress, let target = destination else { return }
     quarantine(target)
     let size = (try? FileManager.default.attributesOfItem(atPath: target.path)[.size] as? NSNumber)?.int64Value
     receivedBytes = size ?? receivedBytes
@@ -190,13 +180,14 @@ final class WebKitDownload: NSObject, DownloadItem {
     DistributedNotificationCenter.default().postNotificationName(finishedNotice, object: file.path, userInfo: nil, deliverImmediately: true)
   }
 
-  /// Ended: reported (when it was), its part removed unless complete, its name freed and let go by the engine.
+  /// Ended: reported (when it was), its file removed unless complete (when it made it), its name freed and let go by the
+  /// engine.
   private func end(_ next: DownloadState) {
     guard state == .inProgress || state == .paused else { return }
     state = next
     progressWatch.removeAll()
     finder.end()
-    if next != .completed, let partial { try? FileManager.default.removeItem(at: partial) }
+    if next != .completed, ownsItsFile, let destination { try? FileManager.default.removeItem(at: destination) }
     if let destination { engine?.release(destination) }
     // Finder hears about the file's place however it ended, as from Chrome's download status updater.
     if reported, let destination { NSWorkspace.shared.noteFileSystemChanged(destination.path) }
@@ -240,7 +231,7 @@ final class WebKitDownload: NSObject, DownloadItem {
     receivedBytes = download.progress.completedUnitCount
     let total = download.progress.totalUnitCount
     totalBytes = total > 0 ? total : -1
-    if let partial { finder.update(file: partial, received: receivedBytes, total: totalBytes) }
+    if let destination { finder.update(file: destination, received: receivedBytes, total: totalBytes) }
     guard reported, !updateScheduled else { return }
     updateScheduled = true
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
@@ -260,14 +251,13 @@ extension WebKitDownload: WKDownloadDelegate {
     mimeType = response.mimeType ?? ""
     url = url ?? response.url
     if response.expectedContentLength > 0 { totalBytes = response.expectedContentLength }
-    guard let partial = await place() else { return nil }
+    guard let file = await place() else { return nil }
     watchProgress(download)
-    return partial
+    return file
   }
 
   func downloadDidFinish(_ download: WKDownload) {
     receivedBytes = download.progress.completedUnitCount
-    finder.end()
     finish()
   }
 

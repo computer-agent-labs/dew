@@ -16,8 +16,9 @@ public struct SystemFinderProgressPublisher: FinderProgressPublisher {
 /// Finder's progress bar on a file being downloaded, as Chrome's download status updater (`download_status_updater_mac.mm`)
 /// shows one: a published file `Progress` (downloading, the file's URL, received of total bytes) while the download writes
 /// the file, cancellable (Finder's ✕ on the icon cancels the download), not pausable. Taken down once (`end`) and never
-/// shown again: at any end, when Safe Browsing flags the file, and before the file is renamed (Finder can keep the bar on
-/// a renamed file, crbug.com/40217637). Each engine's download drives one (`CEFDownloadItem`, `WebKitDownload`).
+/// shown again: at any end, when Safe Browsing flags the file, and before any rename (Finder can keep the bar on a renamed
+/// file, crbug.com/40217637; Dew's downloads keep their name). Each engine's download drives one (`CEFDownloadItem`,
+/// `WebKitDownload`).
 @MainActor public final class FinderDownloadProgress {
   private let publisher: any FinderProgressPublisher
   private let cancel: @MainActor @Sendable () -> Void
