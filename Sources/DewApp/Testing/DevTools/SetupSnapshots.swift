@@ -356,11 +356,13 @@ enum SetupSnapshots {
       ImportProfile(name: "Design Systems & Brand Research", directory: home.appendingPathComponent("Profile 2")),
       ImportProfile(name: "Side Projects & Open Source", directory: home.appendingPathComponent("Profile 3")),
     ]
-    let profiles8 = profiles4 + [
+    let profiles10 = profiles4 + [
       ImportProfile(name: "Client Staging (qa@client.example.com)", directory: home.appendingPathComponent("Profile 4")),
       ImportProfile(name: "Investor Relations & Board Prep", directory: home.appendingPathComponent("Profile 5")),
       ImportProfile(name: "Recruiting & Candidate Reviews", directory: home.appendingPathComponent("Profile 6")),
       ImportProfile(name: "Finance & Legal Operations", directory: home.appendingPathComponent("Profile 7")),
+      ImportProfile(name: "Marketing & Launch Assets", directory: home.appendingPathComponent("Profile 8")),
+      ImportProfile(name: "Security & Compliance Audits", directory: home.appendingPathComponent("Profile 9")),
     ]
     let sampleWindowTabs = [
       ImportedSessionTab(url: URL(string: "https://linear.app")!, title: "Linear", locked: true),
@@ -440,10 +442,10 @@ enum SetupSnapshots {
     }
     await shotAppearance("migration-profiles-4")
 
-    // 3. Pick your profiles (8 profiles, scrollable)
+    // 3. Pick your profiles (10 profiles, scrollable inside fixed-height sheet)
     if let flow = importer.currentFlow {
       configureWhat(flow)
-      flow.profiles = profiles8
+      flow.profiles = profiles10
       flow.stage = .profiles
     }
     await shotAppearance("migration-profiles-8")

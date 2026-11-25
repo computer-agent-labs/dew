@@ -12,6 +12,12 @@ struct SyncBrowserModalView: View {
 
   /// The 18 pt of the app's other sheets (Settings, the dialogs).
   static let cornerRadius: CGFloat = 18
+  /// Consistent sheet height across every step so the modal never grows or shrinks; tall lists scroll inside.
+  static let preferredHeight: CGFloat = 568
+  /// In a short window the card stops this far above the window's bottom (the scrollable area gives way first).
+  static let bottomClearance: CGFloat = 24
+
+  var height: CGFloat = Self.preferredHeight
 
   var body: some View {
     VStack(spacing: 0) {
@@ -20,6 +26,7 @@ struct SyncBrowserModalView: View {
     .padding(.horizontal, 28)
     .padding(.top, 20)
     .padding(.bottom, 18)
+    .frame(height: height)
     .background {
       if LiquidGlass.isAvailable {
         PanelGlass(cornerRadius: Self.cornerRadius, rimInset: 1)
@@ -32,8 +39,7 @@ struct SyncBrowserModalView: View {
     }
     .panelOverlay(showShadow: false, showOverlay: true, cornerRadius: Self.cornerRadius)
     .e2eFrame("import.sheet")
-    // In a short window the card stops this far above the window's bottom (the list gives way first).
-    .padding(.bottom, 24)
+    .padding(.bottom, Self.bottomClearance)
     .onDisappear { importer.importViewDidClose(flow) }
   }
 }
@@ -46,7 +52,7 @@ struct MigrateBrowserView: View {
   /// Onboarding: "Maybe later" skips the step. Nil in the modal ("Cancel" closes it).
   var onSkip: (() -> Void)?
 
-  private struct ProfileScrollMetrics: Equatable {
+  private struct ModalScrollMetrics: Equatable {
     var offset: CGFloat = 0
     var contentHeight: CGFloat = 0
     var visibleHeight: CGFloat = 0
@@ -54,10 +60,11 @@ struct MigrateBrowserView: View {
 
   @State private var showsAllBrowsers = false
   @State private var isBack = false
-  @State private var profileScroll = ProfileScrollMetrics()
+  @State private var profileScroll = ModalScrollMetrics()
+  @State private var itemsScroll = ModalScrollMetrics()
 
-  /// Rows shown before "More browsers" (matching Setup's `ImportPickColumn`).
-  private static let shownBeforeMore = 3
+  /// Rows shown before "More browsers" (fills the consistent sheet height cleanly alongside "More browsers").
+  private static let shownBeforeMore = 4
 
   private var stepCount: Int { flow.showsProfiles ? 4 : 3 }
 
@@ -126,6 +133,8 @@ struct MigrateBrowserView: View {
         }
       }
       .padding(.top, 14)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      .layoutPriority(-1)
       .id(stageKey)
       .transition(.asymmetric(
         insertion: .opacity.combined(with: .offset(x: isBack ? -10 : 10)),
@@ -135,7 +144,7 @@ struct MigrateBrowserView: View {
       footerActions
         .padding(.top, 14)
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .animationWrapper(.easeInOut(duration: 0.22), value: stageKey)
     .overlay {
       Color.clear.e2eFrame("import.stage.\(stageKey)").allowsHitTesting(false)
@@ -198,7 +207,7 @@ struct MigrateBrowserView: View {
     let sources = orderedSources
     let showsSigma = showsSigmaOS
     let totalRows = sources.count + (showsSigma ? 1 : 0)
-    return Group {
+    return VStack(alignment: .leading, spacing: 0) {
       if totalRows == 0 {
         emptyBrowsersView
       } else if showsAllBrowsers || totalRows <= Self.shownBeforeMore + 1 {
@@ -211,8 +220,9 @@ struct MigrateBrowserView: View {
           .padding(1)
           .e2eFrame("import.list.rows")
         }
-        .scrollIndicators(totalRows > 4 ? .visible : .automatic)
-        .frame(minHeight: min(contentHeight, 58), maxHeight: min(contentHeight, 256))
+        .scrollIndicators(totalRows > Self.shownBeforeMore + 1 ? .visible : .automatic)
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(minHeight: min(contentHeight, 58), maxHeight: contentHeight)
         .layoutPriority(-1)
         .e2eFrame("import.list")
       } else {
@@ -229,10 +239,12 @@ struct MigrateBrowserView: View {
           .e2eFrame("import.list.rows")
         }
         .scrollIndicators(.automatic)
+        .scrollBounceBehavior(.basedOnSize)
         .frame(minHeight: min(collapsedHeight, 58), maxHeight: collapsedHeight)
         .layoutPriority(-1)
         .e2eFrame("import.list")
       }
+      Spacer(minLength: 0).layoutPriority(-2)
     }
   }
 
@@ -321,73 +333,64 @@ struct MigrateBrowserView: View {
   // MARK: Step 2 — Pick your profiles
 
   private static let profileRowHeight: CGFloat = 42
-  private static let maxVisibleProfiles = 5
 
   private var profilesContent: some View {
     let profiles = flow.profiles
-    let scrollable = profiles.count > Self.maxVisibleProfiles
-    let visibleCount = min(profiles.count, Self.maxVisibleProfiles)
-    let listHeight = CGFloat(visibleCount) * Self.profileRowHeight
+    let totalHeight = CGFloat(profiles.count) * Self.profileRowHeight
     let rows = LazyVStack(spacing: 0) {
       ForEach(Array(profiles.enumerated()), id: \.element.id) { index, profile in
         profileRow(profile, last: index == profiles.count - 1)
       }
     }
-    return Group {
-      if scrollable {
-        ScrollView(.vertical) {
-          rows.scrollTargetLayout()
-        }
-        .scrollIndicators(.hidden)
-        .scrollTargetBehavior(.viewAligned)
-        .onScrollGeometryChange(for: ProfileScrollMetrics.self) { geo in
-          ProfileScrollMetrics(offset: geo.contentOffset.y + geo.contentInsets.top,
-                               contentHeight: geo.contentSize.height,
-                               visibleHeight: geo.containerSize.height)
-        } action: { _, value in
-          profileScroll = value
-        }
-        .frame(minHeight: min(listHeight, Self.profileRowHeight), maxHeight: listHeight)
-        .overlay(alignment: .trailing) {
-          profileScrollIndicator(totalRows: profiles.count, listHeight: listHeight)
-        }
-        .layoutPriority(-1)
-      } else {
-        ScrollView(.vertical) {
-          rows
-        }
-        .scrollIndicators(.hidden)
-        .scrollDisabled(true)
-        .frame(minHeight: min(listHeight, Self.profileRowHeight), maxHeight: listHeight)
-        .layoutPriority(-1)
+    return VStack(alignment: .leading, spacing: 0) {
+      ScrollView(.vertical) {
+        rows.scrollTargetLayout()
       }
+      .scrollIndicators(.hidden)
+      .scrollBounceBehavior(.basedOnSize)
+      .scrollTargetBehavior(.viewAligned)
+      .onScrollGeometryChange(for: ModalScrollMetrics.self) { geo in
+        ModalScrollMetrics(offset: geo.contentOffset.y + geo.contentInsets.top,
+                           contentHeight: geo.contentSize.height,
+                           visibleHeight: geo.containerSize.height)
+      } action: { _, value in
+        profileScroll = value
+      }
+      .frame(minHeight: min(totalHeight, Self.profileRowHeight), maxHeight: totalHeight)
+      .overlay(alignment: .trailing) {
+        modalScrollIndicator(metrics: profileScroll)
+      }
+      .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .background { SetupListWell() }
+      .layoutPriority(-1)
+      .e2eFrame("import.profiles")
+
+      Spacer(minLength: 0).layoutPriority(-2)
     }
-    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-    .background { SetupListWell() }
-    .e2eFrame("import.profiles")
   }
 
-  /// Always-visible subtle capsule thumb for 6+ profiles so scrollability is clear regardless of macOS scrollbar settings.
-  private func profileScrollIndicator(totalRows: Int, listHeight: CGFloat) -> some View {
-    let trackInset: CGFloat = 6
-    let trackHeight = max(20, listHeight - trackInset * 2)
-    let contentH = max(profileScroll.contentHeight, CGFloat(totalRows) * Self.profileRowHeight)
-    let visibleH = max(profileScroll.visibleHeight, listHeight)
-    let ratio = min(1, max(0.2, visibleH / max(1, contentH)))
-    let thumbH = max(24, trackHeight * ratio)
-    let maxScroll = max(1, contentH - visibleH)
-    let progress = min(1, max(0, profileScroll.offset / maxScroll))
-    let thumbY = progress * (trackHeight - thumbH)
-    return VStack(spacing: 0) {
-      Capsule()
-        .fill(Color.primary.opacity(0.22))
-        .frame(width: 4, height: thumbH)
-        .offset(y: thumbY)
-      Spacer(minLength: 0)
+  /// Always-visible subtle capsule thumb whenever a list overflows its available height.
+  @ViewBuilder
+  private func modalScrollIndicator(metrics: ModalScrollMetrics) -> some View {
+    if metrics.contentHeight > metrics.visibleHeight + 2, metrics.visibleHeight > 20 {
+      let trackInset: CGFloat = 6
+      let trackHeight = max(20, metrics.visibleHeight - trackInset * 2)
+      let ratio = min(1, max(0.2, metrics.visibleHeight / max(1, metrics.contentHeight)))
+      let thumbH = max(24, trackHeight * ratio)
+      let maxScroll = max(1, metrics.contentHeight - metrics.visibleHeight)
+      let progress = min(1, max(0, metrics.offset / maxScroll))
+      let thumbY = progress * (trackHeight - thumbH)
+      VStack(spacing: 0) {
+        Capsule()
+          .fill(Color.primary.opacity(0.22))
+          .frame(width: 4, height: thumbH)
+          .offset(y: thumbY)
+        Spacer(minLength: 0)
+      }
+      .frame(height: trackHeight)
+      .padding(.trailing, 4)
+      .allowsHitTesting(false)
     }
-    .frame(height: trackHeight)
-    .padding(.trailing, 4)
-    .allowsHitTesting(false)
   }
 
   private func profileRow(_ profile: ImportProfile, last: Bool) -> some View {
@@ -435,9 +438,10 @@ struct MigrateBrowserView: View {
   private var whatComesOverContent: some View {
     let browser = flow.browser ?? .chrome
     let rows = SetupImport.rows(flow)
-    return VStack(alignment: .leading, spacing: 12) {
+    return VStack(alignment: .leading, spacing: 0) {
       itemsWell(rows, done: false)
-      callout(browser: browser, done: false)
+      callout(browser: browser, done: false, topPadding: 12)
+      Spacer(minLength: 0).layoutPriority(-2)
     }
   }
 
@@ -446,27 +450,50 @@ struct MigrateBrowserView: View {
   private var allMovedInContent: some View {
     let browser = flow.browser ?? .chrome
     let rows = SetupImport.rows(flow)
-    return VStack(alignment: .leading, spacing: 10) {
+    return VStack(alignment: .leading, spacing: 0) {
       itemsWell(rows, done: true)
-      if flow.folderCount > 0 { foldersRow }
-      callout(browser: browser, done: true)
+      if flow.folderCount > 0 {
+        foldersRow
+          .padding(.top, 10)
+      }
+      callout(browser: browser, done: true, topPadding: 10)
+      Spacer(minLength: 0).layoutPriority(-2)
     }
   }
 
   private func itemsWell(_ rows: [SetupImportRow], done: Bool) -> some View {
-    VStack(spacing: 0) {
-      if !done, flow.scanning, rows.allSatisfy({ $0.count == nil }) {
-        ProgressView()
-          .controlSize(.small)
-          .frame(maxWidth: .infinity, minHeight: 112)
-      } else {
-        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-          itemRow(row, done: done, last: index == rows.count - 1)
+    let isScanningPlaceholder = !done && flow.scanning && rows.allSatisfy { $0.count == nil }
+    let contentHeight: CGFloat = isScanningPlaceholder ? 118 : CGFloat(rows.count) * 34 + 6
+    return ScrollView(.vertical) {
+      VStack(spacing: 0) {
+        if isScanningPlaceholder {
+          ProgressView()
+            .controlSize(.small)
+            .frame(maxWidth: .infinity, minHeight: 112)
+        } else {
+          ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+            itemRow(row, done: done, last: index == rows.count - 1)
+          }
         }
       }
+      .padding(.vertical, 3)
     }
-    .padding(.vertical, 3)
+    .scrollIndicators(.hidden)
+    .scrollBounceBehavior(.basedOnSize)
+    .onScrollGeometryChange(for: ModalScrollMetrics.self) { geo in
+      ModalScrollMetrics(offset: geo.contentOffset.y + geo.contentInsets.top,
+                         contentHeight: geo.contentSize.height,
+                         visibleHeight: geo.containerSize.height)
+    } action: { _, value in
+      itemsScroll = value
+    }
+    .frame(minHeight: min(contentHeight, 72), maxHeight: contentHeight)
+    .overlay(alignment: .trailing) {
+      modalScrollIndicator(metrics: itemsScroll)
+    }
+    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     .background { SetupListWell() }
+    .layoutPriority(-1)
     .e2eFrame("import.items")
   }
 
@@ -529,7 +556,7 @@ struct MigrateBrowserView: View {
       .opacity(lit ? 1 : 0.52)
       .padding(.leading, 12)
       .padding(.trailing, 16)
-      .frame(height: 36)
+      .frame(height: 34)
       .contentShape(Rectangle())
       .overlay(alignment: .bottom) {
         if !last {
@@ -627,7 +654,7 @@ struct MigrateBrowserView: View {
   // MARK: Callouts
 
   @ViewBuilder
-  private func callout(browser: ImportBrowser, done: Bool) -> some View {
+  private func callout(browser: ImportBrowser, done: Bool, topPadding: CGFloat) -> some View {
     let hasData = importer.hasData(browser)
     if let problem = flow.problem, flow.access != .waitingForBrowserData, flow.access != .waitingForFullDiskAccess {
       let partial = flow.summary.map { !$0.succeeded.isEmpty } ?? false
@@ -635,12 +662,14 @@ struct MigrateBrowserView: View {
                          title: (done || partial) ? "Not everything came over" : "Nothing came over",
                          detail: problem.message,
                          actions: problemActions(problem))
+        .padding(.top, topPadding)
         .e2eFrame("import.problem")
     } else if flow.access == .waitingForBrowserData {
       SetupPromptCallout(icon: "lock.fill",
                          title: "Dew needs access to \(browser.displayName)’s data",
                          detail: "Turn it on in System Settings › Files & Folders.",
                          actions: waitActions(settings: .browserData))
+        .padding(.top, topPadding)
         .e2eFrame("import.waiting")
     } else if flow.access == .waitingForFullDiskAccess {
       VStack(alignment: .leading, spacing: 8) {
@@ -665,29 +694,37 @@ struct MigrateBrowserView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background { SetupListWell() }
       }
+      .padding(.top, topPadding)
       .e2eFrame("import.waiting")
     } else if done {
       SetupPromptCallout(icon: "checkmark", title: "\(browser.displayName) stays as it was", done: true)
+        .padding(.top, topPadding)
         .e2eFrame("import.doneCallout")
     } else if flow.access == .authorizingFolder {
       SetupPromptCallout(icon: "folder.fill", title: "Choose Authorize in the window that opened")
+        .padding(.top, topPadding)
     } else if flow.access == .checking {
       SetupPromptCallout(icon: "lock.fill", title: "Checking access to \(browser.appName)…")
+        .padding(.top, topPadding)
     } else if !hasData {
       SetupPromptCallout(icon: "exclamationmark", title: "No \(browser.displayName) data found on this Mac")
+        .padding(.top, topPadding)
     } else if let prompt = flow.activePrompt ?? flow.upcomingPrompts.first {
       switch prompt {
       case .keychain:
         SetupPromptCallout(icon: "key.fill", title: "Your Mac will ask for your password",
                            detail: "The one you unlock it with. Then click **Allow**.")
+          .padding(.top, topPadding)
           .e2eFrame("import.headsUp")
       case .browserData:
         SetupPromptCallout(icon: "lock.fill", title: "Let Dew read \(browser.displayName)’s data",
                            detail: "Click **Authorize** in the window that opens.")
+          .padding(.top, topPadding)
           .e2eFrame("import.headsUp")
       case .fullDiskAccess:
         SetupPromptCallout(icon: "lock.shield.fill", title: "Let Dew read \(browser.displayName)",
                            detail: "Click **Authorize** in the window that opens.")
+          .padding(.top, topPadding)
           .e2eFrame("import.headsUp")
       }
     }

@@ -1473,9 +1473,10 @@ final class CommandTrackSuites: E2ESuiteProvider {
 
         // Window coordinates grow upward: a frame's minY is its bottom.
         for height: CGFloat in [800, 440] {
-          try await ctx.step("every browser in a \(Int(height)) pt window: More browsers expands, list bounded at 256 pt and scrolls to last row") {
+          try await ctx.step("every browser in a \(Int(height)) pt window: More browsers expands, list scrolls inside the fixed-height sheet to last row") {
             await resize(height)
             try await show(ImportBrowser.allCases)
+            let collapsedSheet = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "the collapsed card")
             let more = try await ctx.visibleControl("import.moreBrowsers", in: w, "More browsers row")
             await E2EInput.click(at: NSPoint(x: more.midX, y: more.midY), in: w)
             try await ctx.waitUntil("expanded", timeout: 3) { E2EViewFrames.frame("import.moreBrowsers", in: w) == nil }
@@ -1487,7 +1488,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
             let rows = try ctx.unwrap(E2EViewFrames.frame("import.list.rows", in: w), "the rows")
             let firstRow = try ctx.unwrap(E2EViewFrames.frame("import.row.chrome", in: w), "the first row")
             ctx.log("window \(Int(content)) pt; card \(Int(sheet.minY))–\(Int(sheet.maxY)), title \(Int(title.minY))–\(Int(title.maxY)), list \(Int(list.minY))–\(Int(list.maxY)), rows \(Int(rows.height)) pt")
-            ctx.expect(list.height <= 256.5, "the list is at most 256 pt (\(Int(list.height)) pt)")
+            ctx.expect(abs(sheet.height - collapsedSheet.height) < 1, "expanding More browsers keeps the sheet height constant (\(Int(collapsedSheet.height)) vs \(Int(sheet.height)) pt)")
+            ctx.expect(list.height <= 354, "the list stays within the fixed sheet's scrollable area (\(Int(list.height)) pt)")
             ctx.expect(list.height >= firstRow.height, "at least a whole row shows (\(Int(list.height)) pt, a row \(Int(firstRow.height)) pt)")
             ctx.expect(sheet.minY >= 23, "the card's bottom is at least 24 pt above the window's (\(Int(sheet.minY)) pt)")
             ctx.expect(content - sheet.maxY >= content * 0.2 - 1, "the card isn't moved up (\(Int(content - sheet.maxY)) pt from the window's top)")
@@ -1512,14 +1514,48 @@ final class CommandTrackSuites: E2ESuiteProvider {
           }
         }
 
-        try await ctx.step("two browsers in an 800 pt window: the list holds its rows exactly, no scroll") {
+        try await ctx.step("two browsers in an 800 pt window: the list holds its rows without scrolling while the sheet keeps its fixed height") {
           await resize(800)
           importer.importLegacySigmaOS = nil
           try await show([.safari, .chrome])
+          let sheet = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "the card")
           let list = try ctx.unwrap(E2EViewFrames.frame("import.list", in: w), "the list")
           let rows = try ctx.unwrap(E2EViewFrames.frame("import.list.rows", in: w), "the rows")
+          ctx.expect(abs(sheet.height - SyncBrowserModalView.preferredHeight) < 1, "the sheet keeps its fixed height (\(Int(sheet.height)) pt)")
           ctx.expect(abs(rows.height - list.height) < 1, "the list holds its rows exactly (\(Int(rows.height)) of \(Int(list.height)) pt)")
           ctx.capture(w, "import-chooser-few")
+        }
+
+        try await ctx.step("sheet height stays constant across Pick, Profiles, What comes over, and All moved in") {
+          await resize(800)
+          try await show([.chrome, .arc])
+          let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+          let pickHeight = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "pick sheet").height
+          flow.profiles = [
+            ImportProfile(name: "Personal", directory: home.appendingPathComponent("Default"), isDefault: true),
+            ImportProfile(name: "Work", directory: home.appendingPathComponent("Profile 1")),
+          ]
+          flow.profile = flow.profiles.first
+          flow.stage = .profiles
+          try await ctx.waitUntil("profiles stage", timeout: 3) { E2EViewFrames.frame("import.profiles", in: w) != nil }
+          await ctx.sleep(0.3)
+          let profilesHeight = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "profiles sheet").height
+          flow.stage = .confirm
+          try await ctx.waitUntil("confirm stage", timeout: 3) { E2EViewFrames.frame("import.items", in: w) != nil }
+          await ctx.sleep(0.3)
+          let confirmHeight = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "confirm sheet").height
+          flow.stage = .finished
+          try await ctx.waitUntil("finished stage", timeout: 3) { E2EViewFrames.frame("import.stage.done", in: w) != nil }
+          await ctx.sleep(0.3)
+          let doneHeight = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "done sheet").height
+          ctx.expect(abs(pickHeight - SyncBrowserModalView.preferredHeight) < 1,
+                     "pick sheet is \(Int(SyncBrowserModalView.preferredHeight)) pt (\(Int(pickHeight)) pt)")
+          ctx.expect(abs(profilesHeight - pickHeight) < 1,
+                     "profiles sheet matches pick (\(Int(profilesHeight)) vs \(Int(pickHeight)) pt)")
+          ctx.expect(abs(confirmHeight - pickHeight) < 1,
+                     "confirm sheet matches pick (\(Int(confirmHeight)) vs \(Int(pickHeight)) pt)")
+          ctx.expect(abs(doneHeight - pickHeight) < 1,
+                     "done sheet matches pick (\(Int(doneHeight)) vs \(Int(pickHeight)) pt)")
         }
       }
 
