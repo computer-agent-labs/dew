@@ -27,6 +27,17 @@ imports SwiftUI (or Swift Charts, which is SwiftUI), plus its own Sources/DewTwi
               the picks are still checked). Every other `git cherry-pick -x` in <ledger main:>..HEAD of a commit main
               lacks (not brought in by a merged main-ahead head, not picked from the twin itself) must be named by
               such a line or carry "picked-exempt: <twin sha>  # why" (a note says when it needs none any more).
+  --lint      `make lint`'s check (scripts/lint.py rule 8): nothing unless the twin lives on main; there, the
+              main-resident check below, an open type failing too, "pending" not.
+  --pending-older-than DAYS   lists the "pending" lines that went in more than DAYS ago (git blame of the ledger);
+              exit 1 when there is one (for a daily check).
+
+Main-resident mode, once the twin's commits are in main: the ledger's "resident: <sha>" line
+says so, or main's ref (--main, else origin/main, else main: the first this clone has) has Sources/DewTwin in its tree.
+The branch-only checks retire there ("main:" falling behind main, twin-ahead and main-ahead lines, the merge guard);
+every commit since the twin's own history (the ancestors of the commits that moved "main:", the twin's merges of
+main) that touches a file the twin leaves out needs its line, none may bring SwiftUI into a file the twin compiled
+without an "excluded:" line, and twin.yml, the no-SwiftUI rule and the open types are checked as before.
 
 Config/twin-main-ledger.txt keeps the twin in step with main. Every main
 commit since the fork that touches a file the twin leaves out has a line: "ported in <twin sha>", "n/a: <why>" or
@@ -322,8 +333,9 @@ class Ledger:
     # line, and that none drops a file the twin compiled (it imports SwiftUI again) without an "excluded:" line.
 
     def _resident(self, main_ref: str | None, main: str) -> dict | None:
-        """None on the twin's branch. On main: {"base": the twin's tree as it went into main, "tips": the commits whose
-        ancestors are the twin's own history (no line needed), "how": how it was found}.
+        """None on the twin's branch. On main: {"bases": the twin's trees as they went into main (the newest of the
+        commits below: their ancestors are the twin's own history, which needs no line; usually one), "base": the
+        first, "tips": all of them, "how": how it was found}.
 
         How it is told: the ledger's "resident: <sha>" line (the commit main took the twin at, or the twin's last merge
         of main before that), or else main's ref (--main, else origin/main, else main: the first this clone has) has
@@ -338,7 +350,7 @@ class Ledger:
             elif not is_ancestor(main, base):
                 self.problems.append(f"ledger 'resident: {base[:9]}' doesn't hold 'main: {main[:9]}' (the twin's last "
                                      f"merge of main is in what main took)")
-            return {"base": base, "tips": [base], "how": f"the ledger's 'resident: {base[:9]}'"}
+            return {"base": base, "bases": [base], "tips": [base], "how": f"the ledger's 'resident: {base[:9]}'"}
         refs = [main_ref] if main_ref else ["origin/main", "main"]
         for ref in refs:
             if subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", ref + "^{commit}"],
@@ -347,31 +359,50 @@ class Ledger:
             if subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", f"{ref}:{TWIN_APP_DIR}"],
                               capture_output=True).returncode != 0:
                 return None
-            moved = git("log", "--format=%H", "--diff-merges=first-parent", "-G", r"^main:[[:space:]]", "HEAD", "--",
-                        rel(LEDGER)).split()
-            # A move, not the ledger's arrival: main taking the twin by a merge whose first parent is main's own line
-            # brings the whole ledger in; that merge is main's, and main's commits in it need their lines.
-            had = self._blobs([f"{c}^1:{rel(LEDGER)}" for c in moved])
-            tips = [c for c in moved if f"{c}^1:{rel(LEDGER)}" in had]
+            tips = self._main_moves()
             if not tips:
                 self.problems.append(f"{ref} holds the twin, but no commit in this tree moved the ledger's 'main:': add "
                                      f"'resident: <the twin's last merge of main>'")
-                return {"base": main, "tips": [main], "how": f"{ref} holds {TWIN_APP_DIR}"}
-            return {"base": tips[0], "tips": tips, "how": f"{ref} holds {TWIN_APP_DIR}"}
+                tips = [main]
+            bases = git("merge-base", "--independent", *tips).split() if len(tips) > 1 else tips
+            return {"base": bases[0], "bases": bases, "tips": tips, "how": f"{ref} holds {TWIN_APP_DIR}"}
         return None
 
+    def _main_moves(self) -> list[str]:
+        # Every commit in this tree whose ledger's "main:" differs from its first parent's: the twin's merges of main
+        # (a merge whose first parent is the twin's line), and the commits that moved the line by hand. Not the
+        # ledger's arrival: main taking the twin by a merge whose first parent is main's own line brings the whole
+        # ledger in, and that merge is main's (main's commits in it need their lines). Blob ids first, then only the
+        # ledger versions that changed are read.
+        path = rel(LEDGER)
+        rows = [line.split() for line in git("rev-list", "--parents", "HEAD").splitlines()]
+        proc = subprocess.run(["git", "-C", str(ROOT), "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+                              input="".join(f"{r[0]}:{path}\n" for r in rows), capture_output=True, text=True)
+        blob = {}
+        for r, line in zip(rows, proc.stdout.splitlines()):
+            parts = line.split()
+            if len(parts) == 2 and parts[1] == "blob":
+                blob[r[0]] = parts[0]
+        changed = [r for r in rows if len(r) > 1 and r[0] in blob and r[1] in blob and blob[r[0]] != blob[r[1]]]
+        texts = self._blobs(sorted({blob[r[0]] for r in changed} | {blob[r[1]] for r in changed}))
+
+        def main_of(oid: str) -> str | None:
+            m = re.search(r"^main:\s+([0-9a-f]{7,40})", texts.get(oid, ""), re.M)
+            return m.group(1) if m else None
+        return [r[0] for r in changed if main_of(blob[r[0]]) != main_of(blob[r[1]])]
+
     def _check_resident(self, plan: Plan, fork: str, main: str) -> None:
-        base, tips = self.resident["base"], self.resident["tips"]
         # "main:" stays at the last main merged into the twin before it landed: a main commit after the landing holds
         # the twin itself, and moving "main:" there would count every commit before it as the twin's own.
         if subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", f"{main}:{TWIN_APP_DIR}"],
                           capture_output=True).returncode == 0:
             self.problems.append(f"ledger 'main: {main[:9]}' holds the twin: on main 'main:' stays the last main merged "
                                  f"into the twin before it landed (put it back)")
-        self._check_dropped_since(base)
+        for base in self.resident["bases"]:
+            self._check_dropped_since(base)
         # The lines the branch kept (fork..main:), and every commit since the twin's own history (main's, after it).
         self._required(plan, [f"{fork}..{main}"])
-        self._required(plan, ["HEAD", *(f"^{t}" for t in tips), f"^{fork}"])
+        self._required(plan, ["HEAD", f"^{fork}", *(f"^{b}" for b in self.resident["bases"])])
         self._compare(main, twin_ahead=False)
         retired = [(len(self.ahead), "twin-ahead"),
                    (len(self.main_ahead) + len(self.main_ahead_picked), "main-ahead"),
