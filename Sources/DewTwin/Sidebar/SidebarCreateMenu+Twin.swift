@@ -99,6 +99,8 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     })
     updateAccessibility()
     E2EViewFramesTwin.tag(self, "sidebar.create")
+    // The Create menu's tip points at the "+" (`.hintAnchor(.sidebarCreateButton)`).
+    HintAnchors.tag(self, .sidebarCreateButton)
   }
 
   @available(*, unavailable)
@@ -284,6 +286,8 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     DewToolTipCenter.shared.dismissAll()
     app.layout.showingSidebarCreateMenu = true
     isOpen = true
+    // Tips learn the Create menu was opened (`.signal(.sidebarCreateOpened)`).
+    app.actions.hints.signal(.sidebarCreateOpened)
     updateAccessibility()
     needsLayout = true
     present()

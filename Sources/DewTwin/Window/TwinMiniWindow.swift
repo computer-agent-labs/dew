@@ -52,6 +52,9 @@ final class TwinMiniWindowRoot: NSView {
   /// over the glass).
   private let outline = TwinStillLayer()
   private var tip: TwinMiniWindowTip?
+  /// The Search from any app strip (⌥⌘N) at the window's bottom left, and its 6 s fade (paused while hovered).
+  private var searchTip: TwinSidebarTipCard?
+  private var searchTipFade: DispatchWorkItem?
   /// ⌘F: over the top of the page, as in a pane.
   private var findBar: TwinFindBar?
   /// "Open subpage?" or the page's question, over a 10 % scrim on the page.
@@ -146,6 +149,10 @@ final class TwinMiniWindowRoot: NSView {
     r.add(tab.liveState.trouble)
     r.add(shownError)
     r.add(state.showsTip)
+    r.add(state.offersSearchTip)
+    r.add(tab.liveState.miniWindowOnScreen)
+    r.add(app.effects.miniWindows.hasActiveIntroTip)
+    r.add(state.offersSearchTip ? app.hints?.miniWindowSearchTip() : nil)
     r.add(state.showWorkspaceList)
     r.add(state.looksKey)
     r.add(prompt.request?.title)
@@ -263,10 +270,13 @@ final class TwinMiniWindowRoot: NSView {
     errorPage = (error, view)
   }
 
-  /// The first link from another app: under the header's right end, pointing at its ways out.
+  /// The first link from another app: under the header's right end, pointing at its ways out. Else, on a later one, the
+  /// Search from any app strip (`SidebarTipCardView` at the bottom left). Both only while the window is on screen and
+  /// nothing covers its page (`MiniWindowController.canShowOverlayTip`, the rule `HintSystem` arbitrates with).
   private func updateTip(question: Bool) {
     let state = self.state
-    let showsTip = state.showsTip && !fullscreen && !question && !state.showWorkspaceList
+    let canShowTip = tab.liveState.miniWindowOnScreen && !fullscreen && !question && !state.showWorkspaceList
+    let showsTip = state.showsTip && canShowTip
     if showsTip, tip == nil {
       let view = TwinMiniWindowTip(app: app, tab: tab) { [weak state] in state?.showsTip = false }
       addSubview(view)
@@ -275,6 +285,48 @@ final class TwinMiniWindowRoot: NSView {
       view.removeFromSuperview()
       tip = nil
     }
+    let model = !showsTip && state.offersSearchTip && canShowTip && !app.effects.miniWindows.hasActiveIntroTip
+      ? app.hints?.miniWindowSearchTip() : nil
+    if let model, searchTip?.model != model {
+      searchTip?.removeFromSuperview()
+      let view = TwinSidebarTipCard(app: app, model: model, gotIt: { [weak app, weak state] in
+        state?.offersSearchTip = false
+        app?.hints?.retireContextualTip(.lazyAnywhere, mastered: false)
+      }, onHover: { [weak self] inside in self?.searchTipHovered(inside) })
+      // `.shadow(color: .black.opacity(0.22), radius: 14, y: 6)`.
+      view.layer?.shadowColor = NSColor.black.cgColor
+      view.layer?.shadowOpacity = 0.22
+      view.layer?.shadowRadius = 14
+      TwinShadow.setOffset(down: 6, on: view.layer!)
+      addSubview(view)
+      searchTip = view
+      view.layer?.opacity = 0
+      // motion: the strip fades in (`.transition(.opacity)`)
+      TwinLayerMotion.set(view.layer!, "opacity", to: 1, animation: AnimationPolicy.app(.easeInOut(duration: 0.35)))
+      needsLayout = true
+      searchTipHovered(false)
+    } else if model == nil, let view = searchTip {
+      searchTip = nil
+      searchTipFade?.cancel()
+      searchTipFade = nil
+      // motion: the strip fades out (`.transition(.opacity)`)
+      let motion = AnimationPolicy.app(.easeInOut(duration: 0.35))
+      TwinLayerMotion.set(view.layer!, "opacity", to: 0, animation: motion)
+      DispatchQueue.main.asyncAfter(deadline: .now() + (motion == nil ? 0 : 0.4)) { [weak view] in view?.removeFromSuperview() }
+    }
+  }
+
+  /// Untouched for 6 s the strip goes (as the sidebar's footer strip does); never while hovered or under VoiceOver.
+  private func searchTipHovered(_ inside: Bool) {
+    searchTipFade?.cancel()
+    searchTipFade = nil
+    guard !inside, searchTip != nil, !NSWorkspace.shared.isVoiceOverEnabled else { return }
+    let work = DispatchWorkItem { [weak self] in
+      guard let self, self.searchTip != nil, !NSWorkspace.shared.isVoiceOverEnabled else { return }
+      self.state.offersSearchTip = false
+    }
+    searchTipFade = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
   }
 
   /// The find bar slides in from under the header (0.2 s, easing in and out) and back.
@@ -474,6 +526,11 @@ final class TwinMiniWindowRoot: NSView {
     if let tip {
       let size = tip.fittingSize
       tip.frame = CGRect(x: bounds.width - 10 - size.width, y: headerHeight + 4, width: size.width, height: size.height)
+    }
+    if let searchTip {
+      // 264 pt wide, 14 pt in from the window's bottom left.
+      let height = TwinSidebarTipCard.height(searchTip.model, width: 264)
+      searchTip.frame = CGRect(x: 14, y: bounds.height - 14 - height, width: 264, height: height)
     }
   }
 }
@@ -685,6 +742,8 @@ final class TwinMiniWindowActions: NSView {
     self.state = state
     self.workspaceList = workspaceList
     background = TwinEmbossedCard(app: app)
+    // The header's buttons keep the frame's fill (`EmbossedCardBackground(stepsUp: false)`, main ee733a16a).
+    background.stepsUp = false
     keep = KeepButton(app: app, tab: tab)
     super.init(frame: .zero)
     wantsLayer = true

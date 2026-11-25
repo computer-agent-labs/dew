@@ -34,6 +34,22 @@ final class TwinModalLayer: NSView {
   /// The line as its observation last read it (`layout()` reads this, not the hints).
   private var wantedTourLine: String?
   private var tourLineObservation: TwinObservation?
+  /// The contextual tip beside a Lazy Search row (CommandModalLayer's `LazySearchSideTipModifier`): what its observation
+  /// last read (the tip and the option it's about), the bar and model it reads them from, the card and the row's spot.
+  private struct SideTipWanted: Equatable {
+    var model: HintCardModel
+    var optionID: String
+  }
+  private var wantedSideTip: SideTipWanted?
+  private var sideTipObservation: TwinObservation?
+  private weak var sideTipBar: TwinLazySearch?
+  private weak var sideTipLazyModel: LazySearchModel?
+  private var sideTip: TwinLazySearchSideTip?
+  /// The row the tip is about (`lazySearch.tipTargetRow`, today's `.e2eFrame` on the measured row).
+  private let sideTipRow = HintAnchorSpot()
+  /// Where the bar was last placed and how far down the window its top is (`barTopOffset`).
+  private var sideTipBarFrame: CGRect?
+  private var sideTipBarTop: CGFloat = 0
   private var keepsCommandBar: Bool { miniWindowTabID == nil && !CommandModalLayer.rebuildsCommandBar }
   /// The content last placed (the import panel's stage changes ease; a new one is placed at once).
   private weak var placedContent: NSView?
@@ -347,7 +363,107 @@ final class TwinModalLayer: NSView {
         if miniWindowTabID == nil, view is TwinLazySearch { TwinCommandBarCommits.opened(session: modals.modalID, layer: self) }
       }
     }
+    watchSideTip()
     needsLayout = true
+  }
+
+  // MARK: The side tip
+
+  /// Follows the bar shown now (and its model: a kept bar reopens with another): which tip it has, read under observation.
+  private func watchSideTip() {
+    let bar = content as? TwinLazySearch
+    guard bar !== sideTipBar || bar?.model !== sideTipLazyModel else { return }
+    sideTipBar?.onListMoved = nil
+    sideTipBar = bar
+    sideTipLazyModel = bar?.model
+    bar?.onListMoved = { [weak self] in self?.placeSideTip() }
+    sideTipObservation = bar == nil ? nil : TwinObservation(value: { [weak self] in self?.readSideTip() }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.wantedSideTip = self.readSideTip()
+      self.placeSideTip()
+    })
+    wantedSideTip = readSideTip()
+  }
+
+  /// Site Search's tip while a site search is offered on Tab (beside the row Tab targets), else Ask Hindsight's while a
+  /// Hindsight row shows (beside the first); none while the tour's line is over the bar (`hints.lazySearchLine`).
+  private func readSideTip() -> SideTipWanted? {
+    guard let bar = sideTipBar, let hints = app.hints, hints.lazySearchLine == nil else { return nil }
+    let model = bar.model
+    guard let tip = hints.lazySearchSideTip(for: model) else { return nil }
+    let optionID: String?
+    switch tip.hint {
+    case .siteSearch:
+      optionID = model.tabTargetIndex.flatMap { i in model.flatOptions.indices.contains(i) ? model.flatOptions[i].id : nil }
+    case .hindsight:
+      optionID = model.flatOptions.first(where: \.fromHindsight)?.id
+    default:
+      optionID = nil
+    }
+    return optionID.map { SideTipWanted(model: tip, optionID: $0) }
+  }
+
+  private static let sideTipGap: CGFloat = 10
+  private static let sideTipEstimatedHeight: CGFloat = 96
+  private static let sideTipDefaultY: CGFloat = 22
+  private static let sideTipMaxY: CGFloat = 54
+
+  /// The tip beside its row when the window has room on the bar's right (the whole card, 10 pt from the bar, 8 pt to
+  /// spare) and its tip can reach the row's middle without being pushed past it; else centred over the bar (92 pt up,
+  /// never above the window's top). Only while the row is in the list's visible part. Its ✓ retires it.
+  private func placeSideTip() {
+    guard shown, let barFrame = sideTipBarFrame, let bar = sideTipBar, bar === content, let wanted = wantedSideTip, let hints = app.hints,
+          let target = bar.tipTarget(optionID: wanted.optionID), !target.row.isEmpty, !target.viewport.isEmpty,
+          target.row.midY >= target.viewport.minY, target.row.midY <= target.viewport.maxY else {
+      removeSideTip()
+      return
+    }
+    let row = target.row
+    let rightSpace = (bounds.width - barFrame.width) / 2
+    let fitsWidth = rightSpace >= TwinLazySearchSideTip.sideWidth + Self.sideTipGap + 8
+    var side: (cardY: CGFloat, tipY: CGFloat)?
+    if fitsWidth {
+      let maxCardY = max(0, bounds.height - sideTipBarTop - Self.sideTipEstimatedHeight - 12)
+      let cardY = max(0, min(row.midY - Self.sideTipDefaultY, maxCardY))
+      let ideal = row.midY - cardY
+      if ideal >= Self.sideTipDefaultY - 1, ideal <= Self.sideTipMaxY + 1 {
+        side = (cardY, min(max(ideal, Self.sideTipDefaultY), Self.sideTipMaxY))
+      }
+    }
+    let card: TwinLazySearchSideTip
+    if let shownTip = sideTip, shownTip.model == wanted.model {
+      shownTip.set(side: side == nil ? nil : .leading, tipY: side?.tipY ?? Self.sideTipDefaultY)
+      card = shownTip
+    } else {
+      sideTip?.removeFromSuperview()
+      let hint = wanted.model.hint
+      card = TwinLazySearchSideTip(app: app, model: wanted.model, side: side == nil ? nil : .leading,
+                                   tipY: side?.tipY ?? Self.sideTipDefaultY) { [weak hints] in
+        hints?.retireContextualTip(hint, mastered: false)
+      }
+      addSubview(card)
+      sideTip = card
+    }
+    let size = card.size
+    if let side {
+      card.frame = CGRect(x: barFrame.maxX + Self.sideTipGap, y: barFrame.minY + side.cardY, width: size.width, height: size.height)
+    } else {
+      card.frame = CGRect(x: (barFrame.midX - size.width / 2).rounded(), y: barFrame.minY + max(-92, -sideTipBarTop + 8),
+                          width: size.width, height: size.height)
+    }
+    // The measured row, for the E2E suites.
+    if sideTipRow.superview !== self { addSubview(sideTipRow) }
+    sideTipRow.frame = row.offsetBy(dx: barFrame.minX, dy: barFrame.minY)
+    E2EViewFramesTwin.tag(sideTipRow, "lazySearch.tipTargetRow")
+  }
+
+  private func removeSideTip() {
+    sideTip?.removeFromSuperview()
+    sideTip = nil
+    if sideTipRow.superview != nil {
+      E2EViewFramesTwin.untag(sideTipRow)
+      sideTipRow.removeFromSuperview()
+    }
   }
 
   /// A modal leaving with the keyboard gives it up first, as today's does when SwiftUI takes its field away. AppKit leaves
@@ -373,6 +489,8 @@ final class TwinModalLayer: NSView {
     recentPages?.frame = bounds
     guard let content, let modal = shownModal, !(content is TwinEmptyModal) else {
       placeTourLine(over: nil)
+      sideTipBarFrame = nil
+      removeSideTip()
       panelShadow.isHidden = true
       return
     }
@@ -443,6 +561,11 @@ final class TwinModalLayer: NSView {
     placedContent = content
     TwinLayerMotion.set(content, frame: frame, animation: placeMotion)
     placeTourLine(over: content is TwinLazySearch && shown ? frame : nil)
+    // The side tip beside the bar's row, or over the bar (`.lazySearchSideTip(…)`, only while the bar shows).
+    watchSideTip()
+    sideTipBarFrame = content is TwinLazySearch ? frame : nil
+    sideTipBarTop = top
+    placeSideTip()
     // Lazy Search's card draws its shadow round its own frame (`lazySearchDrawsOwnShadow`; not with
     // `DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY=1`, nor before macOS 26): placed here, on the card's motion, and none of the layer's.
     let search = content as? TwinLazySearch

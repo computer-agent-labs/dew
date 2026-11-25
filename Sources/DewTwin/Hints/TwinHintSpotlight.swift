@@ -243,14 +243,26 @@ final class HintSpotlightView: NSView {
     } else {
       plate.isHidden = true
     }
-    // The circle and the arrow (a tour card).
-    if HintLook.line == .marker, placement.plate == nil, let line = placement.line, let target = placement.target {
+    // The circle and the arrow (a tour card); a hint card's line and ring are the clean thin ones (`HintConnector`'s
+    // `thin: !content.isTour`: a 1.5 pt line and a ring concentric with the control, never the marker).
+    let thin = !content.isTour || HintLook.line != .marker
+    let marks = thin ? placement.line != nil || placement.target != nil : placement.line != nil && placement.target != nil
+    if placement.plate == nil, marks {
+      let colour = content.colour(palette)
+      func build(keepsProgress: Bool) {
+        if thin {
+          buildThinConnector(line: placement.line, target: placement.target, radius: placement.targetRadius, colour: colour,
+                             appearance: appearance, keepsProgress: keepsProgress)
+        } else if let line = placement.line, let target = placement.target {
+          buildConnector(line: line, target: target, colour: colour, appearance: appearance, dark: dark, keepsProgress: keepsProgress)
+        }
+      }
       if presenter.connectorSerial != drawnSerial {
         drawnSerial = presenter.connectorSerial
-        buildConnector(line: line, target: target, colour: content.colour(palette), appearance: appearance, dark: dark)
-      } else if placement != shownPlacement || content.colour(palette) != shownContent?.colour(palette) {
+        build(keepsProgress: false)
+      } else if placement != shownPlacement || colour != shownContent?.colour(palette) {
         // The card moved (a resize, the sidebar): its circle and arrow follow at once, as drawn as they were.
-        buildConnector(line: line, target: target, colour: content.colour(palette), appearance: appearance, dark: dark, keepsProgress: true)
+        build(keepsProgress: true)
       }
       let done: Bool = { if case .tour(let model) = content { return model.result != nil }; return false }()
       if let connector {
@@ -426,6 +438,205 @@ final class HintSpotlightView: NSView {
       draw(wing1, delay: afterCircle + Self.lineTime, duration: Self.wingTime)
       draw(wing2, delay: afterCircle + Self.lineTime + Self.wingTime, duration: Self.wingTime)
     }
+  }
+
+  // MARK: The thin line and ring
+
+  /// A hint card's connector (`HintConnector` with `thin`): the line (`HintLineShape`) in the colour, 1.5 pt with round
+  /// ends, drawn out of the card over 0.3 s; then the ring round the control (`HintRingShape`, `HintLook.ringWidth`),
+  /// concentric with it, drawn both ways from where the line meets it over 0.22 s, starting 0.06 s before the line ends.
+  /// No shadow. Whole and faded in with Reduce Motion or animations off.
+  private func buildThinConnector(line: HintLine?, target: CGRect?, radius: CGFloat, colour: NSColor, appearance: NSAppearance,
+                                  keepsProgress: Bool) {
+    let wasDrawn = keepsProgress && drawn
+    let opacity = connector?.opacity ?? 0
+    connector?.removeFromSuperlayer()
+    drawTask?.cancel()
+    let group = CALayer()
+    group.frame = bounds
+    group.allowsGroupOpacity = true
+    group.opacity = keepsProgress ? opacity : 0
+    let ink = colour.cgColor(in: appearance)
+    var lineLayer: CAShapeLayer?
+    if let line {
+      let shape = CAShapeLayer()
+      shape.path = Self.linePath(line)
+      shape.fillColor = nil
+      shape.strokeColor = colour.opacity(HintLook.lineOpacity).cgColor(in: appearance)
+      shape.lineWidth = 1.5
+      shape.lineCap = .round
+      shape.lineJoin = .round
+      shape.strokeEnd = wasDrawn ? 1 : 0
+      group.addSublayer(shape)
+      lineLayer = shape
+    }
+    var ringLayer: CAShapeLayer?
+    if let target {
+      let r = min(radius, target.height / 2, target.width / 2)
+      if HintLook.ringFill {
+        // A breath of the colour inside, as the ring closes.
+        let fill = CAShapeLayer()
+        fill.path = TwinShapes.continuousAsSwiftUI(target, radius: r)
+        fill.fillColor = colour.opacity(0.08).cgColor(in: appearance)
+        group.addSublayer(fill)
+      }
+      // The ring as a line of points starting opposite where the line meets it, so its drawn part (centred on 0.5)
+      // grows both ways from the meeting point.
+      let from = line?.end ?? CGPoint(x: target.minX, y: target.midY)
+      let shape = CAShapeLayer()
+      shape.path = Self.ringPath(target, radius: r, from: from)
+      shape.fillColor = nil
+      shape.strokeColor = ink
+      shape.lineWidth = HintLook.ringWidth
+      shape.lineCap = .round
+      shape.lineJoin = .round
+      shape.strokeStart = wasDrawn ? 0 : 0.5
+      shape.strokeEnd = wasDrawn ? 1 : 0.5
+      group.addSublayer(shape)
+      ringLayer = shape
+    }
+    layer?.addSublayer(group)
+    connector = group
+    guard !wasDrawn else { return }
+    drawn = false
+    let moves = self.moves
+    let hasLine = line != nil
+    drawTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(moves ? Self.lead : 0.12))
+      guard let self, !Task.isCancelled, self.connector === group else { return }
+      self.drawn = true
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      lineLayer?.strokeEnd = 1
+      ringLayer?.strokeStart = 0
+      ringLayer?.strokeEnd = 1
+      CATransaction.commit()
+      self.sync(animated: true)
+      guard moves else { return }
+      let now = CACurrentMediaTime()
+      let speed = Motion.duration(1) > 0 ? 1 / Motion.duration(1) : 1
+      let easeInOut = CAMediaTimingFunction(name: .easeInEaseOut)
+      func draw(_ shape: CAShapeLayer, _ key: String, from: CGFloat, to: CGFloat, delay: Double, duration: Double) {
+        let animation = CABasicAnimation(keyPath: key)
+        animation.fromValue = from
+        animation.toValue = to
+        animation.duration = duration  // motion: a hint's thin line and ring (`HintConnector`), at the app's length through `speed`
+        animation.timingFunction = easeInOut
+        animation.beginTime = now + delay / speed
+        animation.speed = Float(speed)
+        animation.fillMode = .backwards
+        shape.add(animation, forKey: key)
+      }
+      if let lineLayer { draw(lineLayer, "strokeEnd", from: 0, to: 1, delay: 0, duration: Self.lineTime) }
+      if let ringLayer {
+        let delay = hasLine ? Self.lineTime - Self.overlap : 0
+        draw(ringLayer, "strokeStart", from: 0.5, to: 0, delay: delay, duration: Self.ringTime)
+        draw(ringLayer, "strokeEnd", from: 0.5, to: 1, delay: delay, duration: Self.ringTime)
+      }
+    }
+  }
+
+  private static let ringTime = 0.22
+
+  /// The line (`HintLineShape`, `HintLook.route`'s default "corners"): straight when the card's edge and the control are
+  /// level, else out from the card, a rounded corner, across (at `bend` when given), a rounded corner, and in to the ring.
+  static func linePath(_ line: HintLine) -> CGPath {
+    let path = CGMutablePath()
+    let a = line.start, b = line.end
+    let dx = b.x - a.x, dy = b.y - a.y
+    path.move(to: a)
+    let turn = line.horizontal ? abs(dy) : abs(dx)
+    let r = min(HintCardMetrics.lineCorner, abs(dx) / 2, abs(dy) / 2)
+    guard turn >= 1 else {
+      path.addLine(to: b)
+      return path
+    }
+    if HintLook.route == .curve {
+      if line.horizontal {
+        path.addCurve(to: b, control1: CGPoint(x: a.x + dx * 0.55, y: a.y), control2: CGPoint(x: b.x - dx * 0.55, y: b.y))
+      } else {
+        path.addCurve(to: b, control1: CGPoint(x: a.x, y: a.y + dy * 0.55), control2: CGPoint(x: b.x, y: b.y - dy * 0.55))
+      }
+      return path
+    }
+    guard r >= 1 else {
+      path.addLine(to: b)
+      return path
+    }
+    let sx: CGFloat = dx > 0 ? 1 : -1, sy: CGFloat = dy > 0 ? 1 : -1
+    if line.horizontal, let bend = line.bend, abs(b.x - bend) >= 2, abs(a.x - bend) >= 2 {
+      let c = min(HintCardMetrics.lineBendCorner, abs(b.x - bend), abs(a.x - bend), abs(dy) / 2)
+      path.addLine(to: CGPoint(x: bend - sx * c, y: a.y))
+      path.addQuadCurve(to: CGPoint(x: bend, y: a.y + sy * c), control: CGPoint(x: bend, y: a.y))
+      path.addLine(to: CGPoint(x: bend, y: b.y - sy * c))
+      path.addQuadCurve(to: CGPoint(x: bend + sx * c, y: b.y), control: CGPoint(x: bend, y: b.y))
+      path.addLine(to: b)
+    } else if line.horizontal {
+      let midX = (a.x + b.x) / 2
+      path.addLine(to: CGPoint(x: midX - sx * r, y: a.y))
+      path.addQuadCurve(to: CGPoint(x: midX, y: a.y + sy * r), control: CGPoint(x: midX, y: a.y))
+      path.addLine(to: CGPoint(x: midX, y: b.y - sy * r))
+      path.addQuadCurve(to: CGPoint(x: midX + sx * r, y: b.y), control: CGPoint(x: midX, y: b.y))
+      path.addLine(to: b)
+    } else {
+      let midY = (a.y + b.y) / 2
+      path.addLine(to: CGPoint(x: a.x, y: midY - sy * r))
+      path.addQuadCurve(to: CGPoint(x: a.x + sx * r, y: midY), control: CGPoint(x: a.x, y: midY))
+      path.addLine(to: CGPoint(x: b.x - sx * r, y: midY))
+      path.addQuadCurve(to: CGPoint(x: b.x, y: midY + sy * r), control: CGPoint(x: b.x, y: midY))
+      path.addLine(to: b)
+    }
+    return path
+  }
+
+  /// The control's continuous rounded outline as a closed line of points, starting opposite the point nearest `from`.
+  static func ringPath(_ rect: CGRect, radius: CGFloat, from: CGPoint) -> CGPath {
+    // The outline's points: its lines as they are, its curves in short steps.
+    var points: [CGPoint] = []
+    var current = CGPoint.zero, first = CGPoint.zero
+    TwinShapes.continuousAsSwiftUI(rect, radius: radius).applyWithBlock { element in
+      let e = element.pointee
+      switch e.type {
+      case .moveToPoint:
+        current = e.points[0]; first = current; points.append(current)
+      case .addLineToPoint:
+        current = e.points[0]; points.append(current)
+      case .addQuadCurveToPoint:
+        let c = e.points[0], to = e.points[1]
+        for i in 1...12 {
+          let t = CGFloat(i) / 12, u = 1 - t
+          points.append(CGPoint(x: u * u * current.x + 2 * u * t * c.x + t * t * to.x, y: u * u * current.y + 2 * u * t * c.y + t * t * to.y))
+        }
+        current = to
+      case .addCurveToPoint:
+        let c1 = e.points[0], c2 = e.points[1], to = e.points[2]
+        for i in 1...12 {
+          let t = CGFloat(i) / 12, u = 1 - t
+          let x = u * u * u * current.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * to.x
+          let y = u * u * u * current.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * to.y
+          points.append(CGPoint(x: x, y: y))
+        }
+        current = to
+      case .closeSubpath:
+        current = first
+      @unknown default:
+        break
+      }
+    }
+    if let last = points.last, let head = points.first, hypot(last.x - head.x, last.y - head.y) < 0.01 { points.removeLast() }
+    guard points.count > 2 else { return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil) }
+    // How far along the outline each point is.
+    var along: [CGFloat] = [0]
+    for i in 1..<points.count { along.append(along[i - 1] + hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)) }
+    let total = along[along.count - 1] + hypot(points[0].x - points[points.count - 1].x, points[0].y - points[points.count - 1].y)
+    let nearest = points.indices.min { hypot(points[$0].x - from.x, points[$0].y - from.y) < hypot(points[$1].x - from.x, points[$1].y - from.y) } ?? 0
+    // The point half the outline away from the nearest one.
+    let opposite = (along[nearest] + total / 2).truncatingRemainder(dividingBy: total)
+    let start = along.firstIndex { $0 >= opposite } ?? 0
+    let path = CGMutablePath()
+    path.move(to: points[start])
+    for k in 1...points.count { path.addLine(to: points[(start + k) % points.count]) }
+    return path
   }
 
   /// One piece of the circle drawing in as the pen passes it: the whole stroke's progress runs 0 → 1 on an ease-in-out

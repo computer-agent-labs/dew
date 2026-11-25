@@ -122,6 +122,8 @@ final class TwinNowPlayingCard: NSView {
     setAccessibilityRole(.group)
     setAccessibilityIdentifier("sidebar.nowPlaying")
     E2EViewFramesTwin.tag(self, "sidebar.nowPlaying")
+    // The media player's tip points at the card (`.hintAnchor(.nowPlayingCard)`).
+    HintAnchors.tag(self, .nowPlayingCard)
     shown = readShown()
     // What the card shows, read here and kept: `layout()` and `height` (the sidebar's layout reads it) read only `shown`.
     observation = TwinObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in

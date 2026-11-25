@@ -41,6 +41,9 @@ final class TwinSidebarBottomWorkspaceButton: NSView {
     }
     E2EViewFramesTwin.tag(self, "sidebar.bottomWorkspace.\(workspace.id.uuidString)")
     E2EViewFramesTwin.tag(tileBox, "sidebar.bottomWorkspace.tile.\(workspace.id.uuidString)")
+    // Quick's and the Agents hub's tips point at their buttons (`.hintAnchor(.quickButton, when: workspace.isQuick)`,
+    // `.hintAnchor(.agentsHubButton, when: workspace.isAgents)`); the tile inside keeps its own tag (the tour's).
+    if workspace.isQuick { HintAnchors.tag(self, .quickButton) } else if workspace.isAgents { HintAnchors.tag(self, .agentsHubButton) }
     refreshAccessibility()
   }
 

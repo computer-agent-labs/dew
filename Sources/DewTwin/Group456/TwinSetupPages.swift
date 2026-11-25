@@ -257,6 +257,7 @@ final class TwinSetupView: NSView {
     case .appIcon: return TwinAppIconColumn(app: app, system: system)
     case .basics: return TwinSearchColumn(app: app, system: system)
     case .ai: return TwinAIColumn(app: app, system: system)
+    // A build without it has no such page (`OnboardingModel.path`).
     case .agents: return NSView()
     case .browsing: return TwinBrowsingColumn(app: app, system: system)
     case .defaultBrowser: return TwinDefaultBrowserColumn(app: app, system: system)
@@ -441,7 +442,7 @@ private final class TwinImportPickColumn: TwinSetupPageColumn {
   private func makeContent() -> NSView {
     let sources = system.sources
     if sources.isEmpty {
-      return TwinTextRow("No other browser on this Mac has anything to bring. Start fresh, and pick your apps next.",
+      return TwinTextRow("Nothing to bring from other browsers.",
                          font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
     }
     if system.showsAllSources || sources.count <= Self.shownBeforeMore + 1 {
@@ -577,7 +578,7 @@ private final class TwinImportWhatColumn: TwinSetupPageColumn {
   private struct Callout: Equatable {
     var icon: String
     var title: String
-    var detail: String
+    var detail: String?
     var done = false
     var actions: [ActionSpec] = []
     var e2e: String?
@@ -641,8 +642,8 @@ private final class TwinImportWhatColumn: TwinSetupPageColumn {
       return ("Continue", nil, { [weak system = self.system] in system?.leaveImport() })
     case .importing:
       let progress = flow?.progress
-      let title = progress?.phase == .saving ? "Putting it in place…" : progress?.phase == .waitingForKeychain ? "Waiting for your password…"
-        : progress == nil ? "Checking with your Mac…" : "Bringing it over…"
+      let title = progress?.phase == .saving ? "Putting it in place" : progress?.phase == .waitingForKeychain ? "Waiting for your password"
+        : progress == nil ? "Checking with your Mac" : "Bringing it over"
       return (title, progress?.fraction ?? 0, {})
     case .pick, .what:
       if flow?.nothingSelected ?? true {
@@ -706,13 +707,13 @@ private final class TwinImportWhatColumn: TwinSetupPageColumn {
       return Callout(icon: "exclamationmark", title: done ? "Not everything came over" : "Nothing came over", detail: problem.message,
                      actions: problemActions(problem, flow: flow), e2e: "setup.importProblem")
     } else if flow.access == .waitingForBrowserData {
-      return Callout(icon: "lock.fill", title: "Dew needs access to \(browser.displayName)’s data", detail: "Turn it on in System Settings.",
+      return Callout(icon: "lock.fill", title: "Dew needs access to \(browser.displayName)’s data", detail: nil,
                      actions: waitActions(flow, settings: .browserData), e2e: "setup.importWaiting")
     } else if flow.access == .waitingForFullDiskAccess {
       return Callout(icon: "lock.shield.fill", title: "Waiting for Full Disk Access", detail: "Drag Dew into the list that opened, then turn it on.",
                      actions: waitActions(flow, settings: .fullDiskAccess), e2e: "setup.importWaiting")
     } else if done {
-      return Callout(icon: "checkmark", title: "\(browser.displayName) stays as it was", detail: "Nothing there was changed or deleted.", done: true)
+      return Callout(icon: "checkmark", title: "\(browser.displayName) stays as it was", detail: nil, done: true)
     } else if let prompt = flow.activePrompt ?? flow.upcomingPrompts.first {
       switch prompt {
       case .keychain:
@@ -1142,10 +1143,9 @@ private final class TwinPickAppsColumn: TwinSetupPageColumn {
 
   private var countText: String {
     let picked = system.pickedApps.count
-    let left = system.appletPlaces - picked
     let places = system.appletPlaces
-    if picked == 0 { return places == 0 ? "No app slots left" : "Pick up to \(places) app\(places == 1 ? "" : "s")" }
-    return left > 0 ? "\(picked) picked · room for \(left) more" : "\(picked) picked · that’s all of them"
+    if picked == 0 { return places == 0 ? "No app slots left" : "Pick up to \(places)" }
+    return "\(picked) of \(places) picked"
   }
 }
 
@@ -1433,7 +1433,7 @@ private final class TwinDefaultBrowserColumn: TwinSetupPageColumn {
       guard let system else { return }
       Task { await system.model.next() }
     }
-    super.init(app: app, system: system, title: "Make it the default", subtitle: "Links from Mail, Slack, and other apps will open in Dew.", primary: primary)
+    super.init(app: app, system: system, title: "Make it the default", subtitle: "", primary: primary)
     start()
   }
 
@@ -1452,8 +1452,8 @@ private final class TwinDefaultBrowserColumn: TwinSetupPageColumn {
   override func refresh(animation: Animation?) {
     super.refresh(animation: animation)
     let already = system.dewIsDefault
-    titleView.update(title: "Make it the default", subtitle: already ? "Dew is already your default." : "Links from Mail, Slack, and other apps will open in Dew.")
-    primary.update(title: already ? "Continue" : system.askingForDefault ? "Waiting for your Mac…" : "Make Dew my default", progress: nil,
+    titleView.update(title: already ? "Dew is your default" : "Make it the default", subtitle: "")
+    primary.update(title: already ? "Continue" : system.askingForDefault ? "Waiting for your Mac" : "Make Dew my default", progress: nil,
                    animation: animation)
     setSecondary(already ? nil : notNow)
     let key = "\(already)|\(system.defaultBrowserName ?? "-")|\(system.defaultBrowserURL?.path ?? "-")|\(system.defaultDeclined)"

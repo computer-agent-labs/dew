@@ -1033,6 +1033,7 @@ final class TwinLazySearch: NSView {
     var byID: [String: Int] = [:]
     for (i, place) in placed.enumerated() where place.kind != .header { byID[place.id] = i }
     placeByID = byID
+    defer { onListMoved?() }
     listIsLazy = !Self.realizesAllRows && shown.sections.reduce(0, { $0 + $1.options.count }) > 20
     contentHeight = y
     // As tall as the rows, up to the tallest height that ends on a whole row; a capped list keeps 8 pt under it.
@@ -1159,7 +1160,20 @@ final class TwinLazySearch: NSView {
     guard isShown, !layingOutList, !places.isEmpty else { return }
     realizeRows(showing: false, motion: nil, highlighted: shown.highlighted, appearance: effectiveAppearance,
                 scale: window?.backingScaleFactor ?? 2)
+    onListMoved?()
   }
+
+  /// The side tip's measurements (LazySearchView's `LazySearchTipTargetRowFrameKey` and `LazySearchViewportFrameKey`):
+  /// where the row of `optionID` is and the list's visible part, both in the bar from its top left; nil while that row
+  /// isn't in the list.
+  func tipTarget(optionID: String) -> (row: CGRect, viewport: CGRect)? {
+    guard let i = placeByID[optionID], places.indices.contains(i) else { return nil }
+    let clip = scroll.contentView
+    return (convert(places[i].frame, from: list), convert(clip.bounds, from: clip))
+  }
+
+  /// Told when the list scrolls or is laid out again: the side tip follows its row.
+  var onListMoved: (() -> Void)?
 
   override func layout() {
     super.layout()
@@ -1333,6 +1347,7 @@ final class TwinLazySearch: NSView {
       }
     }
     if list.frame.width != size.width { layOutList(historyMotion: nil) }
+    onListMoved?()
   }
 
   // MARK: Views

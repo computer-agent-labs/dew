@@ -88,9 +88,11 @@ final class TwinTopBar: NSView {
     for view in [leftChrome, lights, sidebarProbe, sidebarToggle, sidebarRow] as [NSView] { leftSegment.addSubview(view) }
     for view in [mainChrome, rightChrome, mainPill, sidePill, rightCluster] as [NSView] { mainSegment.addSubview(view) }
     E2EViewFramesTwin.tag(sidebarProbe, "topbar.sidebarRow")
-    // Tips point at Lazy Search's and Dew Agent's buttons (TopBarView's `.hintAnchor(.lazySearchButton)`, `.dewAgentButton`).
+    // Tips point at Lazy Search's, Dew Agent's and Focus mode's buttons (TopBarView's `.hintAnchor(.lazySearchButton)`,
+    // `.dewAgentButton`, `.focusModeButton`).
     HintAnchors.tag(lazySearch, .lazySearchButton)
     HintAnchors.tag(dewAgent, .dewAgentButton)
+    HintAnchors.tag(focusMode, .focusModeButton)
     sidebarRow.barProbe = sidebarProbe
     for cluster in [rightCluster, sidebarRow] {
       cluster.onChange = { [weak self] motion in self?.relayout(motion) }
@@ -127,12 +129,18 @@ final class TwinTopBar: NSView {
     }
     sidebarToggle.action = { [weak app] in
       guard let app else { return }
+      let wasShowing = app.layout.showLeftPanel
       withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
+      // Tips learn the sidebar was hidden by hand (TopBarView's `.signal(.sidebarHidden)`), not by focus mode.
+      if wasShowing && !app.layout.showLeftPanel && !app.focus.focusMode {
+        app.actions.hints.signal(.sidebarHidden)
+      }
     }
     lazySearch.action = { [weak app] in app?.openCommandBar?(CommandBarRequest(mode: .search)) }
     focusMode.action = { [weak app] in
       guard let app else { return }
       let toast = withFocusModeToggle { app.focus.toggleFocusMode() }
+      if app.focus.focusMode { app.actions.hints.signal(.focusModeEntered) }
       DispatchQueue.main.async { MainActor.assumeIsolated { app.toasts.post(toast) } }
     }
     dewAgent.action = { [weak app] in app?.commandSystem?.env.run(.toggleAssistant) }

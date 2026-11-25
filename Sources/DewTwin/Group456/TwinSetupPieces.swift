@@ -707,13 +707,23 @@ final class TwinSetupTitle: TwinSetupBox {
 /// The step's main action (SetupPieces.swift's `SetupPrimaryButton` in `SignInCardButtonStyle(.action)`): flat mandarin,
 /// full width, 40 pt, r9, no shadow (no glow under action buttons; gone on main with the Tips
 /// walkthrough, 4b2f50d89), its title 14 pt semibold in the paper/ink that sits
-/// on the accent, an optional symbol 7 pt after it (12 pt bold); never faded; Return presses it. While something runs,
-/// its progress fills it from the left in white at 22 % (ease-out 0.3 s), and it takes no clicks.
+/// on the accent, an optional symbol 7 pt after it (12 pt bold); Return presses it. While something runs, its progress
+/// fills it from the left in white at 22 % (ease-out 0.3 s), and it takes no clicks. `disabled` (Connect agents while
+/// they're still being found): at 55 %, no clicks, no Return.
 @MainActor
 final class TwinSetupPrimaryButton: TwinSetupButton {
   private(set) var title: String
   private(set) var icon: String?
   private(set) var progress: Double?
+  /// `.disabled(disabled).opacity(disabled ? 0.55 : 1)`.
+  var disabled = false {
+    didSet {
+      guard disabled != oldValue else { return }
+      alphaValue = disabled ? 0.55 : 1
+      allowsHits = progress == nil && !disabled
+      setAccessibilityEnabled(!disabled)
+    }
+  }
   let id: String
   private let fill = TwinSetupLayers.quiet(TwinStillLayer())
   private let progressClip = TwinSetupLayers.quiet(TwinStillLayer())
@@ -722,12 +732,17 @@ final class TwinSetupPrimaryButton: TwinSetupButton {
   private let glyph = TwinSetupLayers.quiet(TwinStillLayer())
   private var monitor: Any?
 
-  init(title: String, icon: String? = nil, progress: Double? = nil, id: String = "setup.primary", action: @escaping () -> Void) {
+  init(title: String, icon: String? = nil, progress: Double? = nil, disabled: Bool = false, id: String = "setup.primary",
+       action: @escaping () -> Void) {
     self.title = title
     self.icon = icon
     self.progress = progress
     self.id = id
     super.init(press: .action, action: action)
+    // (Its observer doesn't run in its own init.)
+    self.disabled = disabled
+    alphaValue = disabled ? 0.55 : 1
+    setAccessibilityEnabled(!disabled)
     guardsRepeatClick = true
     fill.cornerCurve = .continuous
     fill.cornerRadius = 9
@@ -762,7 +777,7 @@ final class TwinSetupPrimaryButton: TwinSetupButton {
       apply()
       needsLayout = true
     }
-    allowsHits = progress == nil
+    allowsHits = progress == nil && !disabled
     if old != progress {
       // `.animationWrapper(.easeOut(duration: 0.3), value: progress)` on the fill; appearing, it's there at once.
       placeBar(animation: old != nil && progress != nil ? AnimationPolicy.app(.easeOut(duration: 0.3)) : nil)
@@ -772,7 +787,7 @@ final class TwinSetupPrimaryButton: TwinSetupButton {
   private func apply() {
     label.stringValue = title
     setAccessibilityLabel(title)
-    allowsHits = progress == nil
+    allowsHits = progress == nil && !disabled
   }
 
   private func placeBar(animation: Animation?) {
@@ -824,7 +839,7 @@ final class TwinSetupPrimaryButton: TwinSetupButton {
     guard window != nil else { return }
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
       guard let self, event.window === self.window, event.keyCode == 36 || event.keyCode == 76,
-            event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, self.answersReturn else { return event }
+            event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, !self.disabled, self.answersReturn else { return event }
       self.action()
       return nil
     }
@@ -1497,11 +1512,15 @@ final class TwinSetupPromptCallout: TwinSetupBox {
   private let glyph = TwinSetupLayers.quiet(TwinStillLayer())
   private let titleLabel: NSTextField
   private let detailLabel: NSTextField
+  /// A line under the title (`detail`, optional now: a callout can be its title alone).
+  private let hasDetail: Bool
   private let actionButtons: [TwinSetupCalloutButton]
 
-  init(icon: String, title: String, detail: String, done: Bool = false, actions: [TwinSetupCalloutAction] = []) {
+  init(icon: String, title: String, detail: String? = nil, done: Bool = false, actions: [TwinSetupCalloutAction] = []) {
     self.icon = icon
     self.done = done
+    let detail = detail ?? ""
+    hasDetail = !detail.isEmpty
     titleLabel = TwinSetupText.wrapping(title, font: .systemFont(ofSize: 12.5, weight: .semibold))
     let detailText = NSMutableAttributedString(attributedString: TwinSetupText.markdown(detail, font: .systemFont(ofSize: 11.5), color: .secondaryLabelColor))
     let paragraph = NSMutableParagraphStyle()
@@ -1519,6 +1538,7 @@ final class TwinSetupPromptCallout: TwinSetupBox {
     for l in [backdrop, edge, disc, glyph] { layer?.addSublayer(l) }
     addSubview(titleLabel)
     addSubview(detailLabel)
+    detailLabel.isHidden = !hasDetail
     for button in actionButtons { addSubview(button) }
   }
 
@@ -1531,12 +1551,13 @@ final class TwinSetupPromptCallout: TwinSetupBox {
   private func textBlock(width: CGFloat) -> (title: CGFloat, detail: CGFloat, actions: CGFloat) {
     let tw = max(0, width - 10 - 18 - 9 - 12)
     let actions = actionButtons.map { $0.intrinsicContentSize.height }.max().map { $0 + (linksOnly ? 5 : 10) } ?? 0
-    return (max(18, TwinSetupText.height(titleLabel, width: tw)), TwinSetupText.height(detailLabel, width: tw), actions)
+    // The detail 2 pt under the title (`.padding(.top, 2)`), when there is one.
+    return (max(18, TwinSetupText.height(titleLabel, width: tw)), hasDetail ? 2 + TwinSetupText.height(detailLabel, width: tw) : 0, actions)
   }
 
   override func height(width: CGFloat) -> CGFloat {
     let t = textBlock(width: width)
-    return t.title + 2 + t.detail + t.actions + 24
+    return t.title + t.detail + t.actions + 24
   }
 
   override func layout() {
@@ -1566,8 +1587,8 @@ final class TwinSetupPromptCallout: TwinSetupBox {
     titleLabel.textColor = .labelColor
     let th = TwinSetupText.height(titleLabel, width: w)
     TwinSetupText.place(titleLabel, x: x, y: y + (t.title - th) / 2, width: w, height: th)
-    y += t.title + 2
-    TwinSetupText.place(detailLabel, x: x, y: y, width: w, height: t.detail)
+    y += t.title
+    if hasDetail { TwinSetupText.place(detailLabel, x: x, y: y + 2, width: w, height: t.detail - 2) }
     y += t.detail + (linksOnly ? 5 : 10)
     let rowHeight = actionButtons.map { $0.intrinsicContentSize.height }.max() ?? 0
     var ax = x

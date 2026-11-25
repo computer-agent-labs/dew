@@ -8,7 +8,7 @@ import DewCore
 /// inside the stack's clip with a fade (0.8-damped; 0.55 for the only one); hover fans out on a 0.5 s 0.55-damped
 /// interactive spring. "Clear all" shows above the cards after a short hover. Only the cards and Clear all take clicks.
 ///
-/// A card: the icon (18 pt bold rounded, in a 30 pt column), the title (body medium), ✕; then the text, the struck text,
+/// A card: the icon (16 pt semibold rounded, in a 30 pt column), the title (body semibold), ✕; then the text, the struck text,
 /// the key caps, the action pills and the progress bar, 30 pt in; 15 pt above and below, 18 at the sides; on the frame's
 /// glass with the page rows' emboss, or the frame colour with a 0.5 pt hairline.
 ///
@@ -57,7 +57,8 @@ final class TwinToasts: NSView {
 
   static let width: CGFloat = 350
   static let clipMargin: CGFloat = 20
-  static let bottomMargin: CGFloat = ToastStackLayout.margin + 5
+  /// Floats the stack clear of the page card's bottom edge (`ToastStack.bottomMargin`: `APP_MARGIN` + 18 pt).
+  static let bottomMargin: CGFloat = ToastStackLayout.margin + 18
   static let glassShadowRoom: CGFloat = 8
 
   /// Shown while this window looks key (the main window's: it's key; a mini-window's: `MiniWindowState.looksKey`, fading
@@ -945,7 +946,7 @@ final class TwinToasts: NSView {
       case .accent: palette.accent
       case .accentAlt: palette.accentAlt
       }
-      if let symbol = TwinSymbols.image(toast.icon, pointSize: 18, weight: .bold, color: iconColor, appearance: appearance, scale: scale) {
+      if let symbol = TwinSymbols.image(toast.icon, pointSize: 16, weight: .semibold, color: iconColor, appearance: appearance, scale: scale) {
         if symbol.isLayered {
           icon.mask = nil
           icon.backgroundColor = nil
@@ -965,7 +966,7 @@ final class TwinToasts: NSView {
         }
         icon.bounds = CGRect(origin: .zero, size: symbol.size)
       }
-      title.attributedStringValue = NSAttributedString(string: toast.title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium),
+      title.attributedStringValue = NSAttributedString(string: toast.title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold),
                                                                                          .foregroundColor: NSColor.labelColor])
       text.stringValue = toast.text
       text.font = .systemFont(ofSize: 13)

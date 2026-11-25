@@ -178,6 +178,7 @@ final class TwinSidebar: NSView {
       _ = self?.app.services.updateCardState
       _ = self?.app.services.updateCardAnswering
       _ = self?.app.crashNote
+      _ = self?.app.hints?.footerCard
     }, changed: { [weak self] _ in
       self?.updateNowPlaying()
       self?.updateUpdateCard()
@@ -573,26 +574,42 @@ final class TwinSidebar: NSView {
     relayout(motion)
   }
 
-  /// `TabColumnView`'s card: the note after a crash (not built yet), else a downloaded update's card until the restart. It
-  /// pushes the list up and takes the bottom place, sliding up from the bottom edge and fading in (fastSnap).
+  /// `TabColumnView`'s card: the note after a crash (not built yet), else a downloaded update's card until the restart,
+  /// else the tip strip a compact hint docks here (`SidebarTipCardView`, this window's only). One card at a time. It
+  /// pushes the list up and takes the bottom place, sliding up from the bottom edge and fading in (fastSnap); the tip
+  /// strip fades in and out in place (`.transition(.opacity)`).
   private func updateUpdateCard(animated: Bool = true) {
     let note = app.crashNote
     let version = note == nil ? app.readyUpdateVersion : nil
+    let tip = note == nil && version == nil ? app.hints?.footerCard.flatMap { card in
+      card.windowNumber == app.window?.windowNumber ? card : nil
+    } : nil
     let key = note.map { "note:\($0.kind):\($0.runLaunchedAt.timeIntervalSince1970)" } ?? version.map { "update:\($0)" }
+      ?? tip.map { "tip:\($0.token)" }
+    // The same tip just learned: its ✓ fills in place.
+    if let tip, let card = updateCard as? TwinSidebarTipCard { card.setMastered(tip.mastered) }
     guard key != shownCard else { return }
     shownCard = key
     let motion = animated ? AnimationPolicy.app(.fastSnap) : nil
     if let old = updateCard {
       updateCard = nil
-      TwinLayerMotion.set(old, frame: old.frame.offsetBy(dx: 0, dy: old.frame.height + 8), animation: motion)  // in its own host
+      // (The tip strip only fades.)
+      if !(old is TwinSidebarTipCard) {
+        TwinLayerMotion.set(old, frame: old.frame.offsetBy(dx: 0, dy: old.frame.height + 8), animation: motion)  // in its own host
+      }
       TwinLayerMotion.set(old.layer!, "opacity", to: 0, animation: motion)
       DispatchQueue.main.asyncAfter(deadline: .now() + (motion == nil ? 0 : 0.6)) { [weak old] in old?.removeFromSuperview() }
     }
-    if let card: NSView = note.map({ TwinCrashNoteCard(app: app, note: $0) }) ?? version.map({ TwinUpdateReadyCard(app: app, version: $0) }) {
+    let tipCard: NSView? = tip.map { model in
+      TwinSidebarTipCard(app: app, model: model,
+                         gotIt: { [weak app] in app?.hints?.footerCardDismissed(model.token) },
+                         onHover: { [weak app] inside in app?.hints?.footerCardHover(model.token, inside: inside) })
+    }
+    if let card: NSView = note.map({ TwinCrashNoteCard(app: app, note: $0) }) ?? version.map({ TwinUpdateReadyCard(app: app, version: $0) }) ?? tipCard {
       columnHost.addSubview(card)
       updateCard = card
       let place = updateCardFrame(below: columnBottom)
-      card.frame = place.offsetBy(dx: -columnOrigin.x, dy: place.height + 8 - columnOrigin.y)
+      card.frame = place.offsetBy(dx: -columnOrigin.x, dy: (card is TwinSidebarTipCard ? 0 : place.height + 8) - columnOrigin.y)
       card.layer?.opacity = 0
       card.layoutSubtreeIfNeeded()
       TwinLayerMotion.set(card.layer!, "opacity", to: 1, animation: motion)
@@ -661,7 +678,8 @@ final class TwinSidebar: NSView {
     let left: CGFloat = c.minX + 8 + (shown.rowOn ? 0 : Metrics.workspaceTilePitch + 8)
     let inset = shown.rowOn || nowPlaying != nil ? 0 : Self.cardBottomInset
     let width = max(0, c.maxX - left - 8)
-    let height = (updateCard as? TwinCrashNoteCard)?.height(for: width) ?? TwinUpdateReadyCard.height
+    let height = (updateCard as? TwinCrashNoteCard)?.height(for: width)
+      ?? (updateCard as? TwinSidebarTipCard).map { TwinSidebarTipCard.height($0.model, width: width) } ?? TwinUpdateReadyCard.height
     return CGRect(x: left, y: bottom - inset - height, width: width, height: height)
   }
 

@@ -68,7 +68,10 @@ final class TwinPreviewLazySearch: NSView {
     CATransaction.commit()
 
     var rows = [Row(key: "search", icon: .icon(search.searchIcon), title: Self.query, hint: search.search, selected: !(search.aiLit && search.ai))]
-    if search.ai { rows.append(Row(key: "ai", icon: .symbol("sparkles"), title: "Ask AI about this page", hint: "Tab", selected: search.aiLit)) }
+    if search.ai {
+      rows.append(Row(key: "ai", icon: .symbol("bubble.left.and.text.bubble.right"), title: "Ask AI about this page", hint: "Tab",
+                      selected: search.aiLit))
+    }
     rows.append(Row(key: "page", icon: .icon(.asset("nytcooking")), title: "Pastéis de nata · NYT Cooking", hint: "Open page"))
 
     let frame = SetupPreviewSpec.lazySearchFrame

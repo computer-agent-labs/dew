@@ -41,11 +41,12 @@ enum SetupWideTile {
   }
 }
 
-/// The AI step's lines (SetupBasicsPages.swift's `AIColumn.groups`): what each of Settings › AI's groups does, in a line.
+/// The AI step's lines (SetupBasicsPages.swift's `AIColumn.groups`): what each of Settings › AI's headline capabilities
+/// does, in a line.
 enum AIColumn {
   static let groups: [(symbol: String, title: String, detail: String)] = [
     ("bubble.left.and.text.bubble.right", "Dew Agent", "Ask questions or run tasks"),
-    ("text.magnifyingglass", "Reading", "Previews, summaries, rewording"),
+    ("terminal", "Agents", "Work with Claude Code & Codex"),
     ("folder", "Organizing", "Names and tidies your pages"),
   ]
 }
@@ -139,16 +140,20 @@ final class TwinSetupWideTile: TwinSetupButton {
   }
 }
 
-/// A setting across the column (`SetupSettingRow`): its icon in a 24 pt box, its name (13.5 pt semibold) over what it's set
-/// to (11.5 pt grey, one line), then a switch, or a chevron in a faint circle when a click opens its choices; 12 pt in,
-/// 11 apart, 48 tall, on a choice's card. The whole row flips the switch or opens them.
+/// A setting across the column (`SetupSettingRow`): its icon in a 24 pt box, its name (13.5 pt semibold), over a line
+/// (11.5 pt grey, one line) when it has one, then a switch, or the picked value (13 pt grey, one line) 8 pt before a
+/// chevron in a faint circle when a click opens its choices; 12 pt in, 11 apart, 48 tall, on a choice's card. The whole
+/// row flips the switch or opens them.
 @MainActor
 final class TwinSetupSettingRow: TwinSetupButton {
   struct State: Equatable {
+    /// Empty: no line under the name.
     var detail: String
     var toggle: Bool?
     var symbol: String
     var symbolColor: NSColor
+    /// The picked value beside the chevron (the password manager's name).
+    var value: String? = nil
   }
 
   private let title: String
@@ -157,6 +162,7 @@ final class TwinSetupSettingRow: TwinSetupButton {
   private let icon: TwinSetupSymbol
   private let titleLabel: NSTextField
   private let detailLabel: NSTextField
+  private let valueLabel: NSTextField
   private let toggleSwitch: TwinSetupSwitch?
   private let chevron: TwinSetupSymbol?
   private let chevronDisc = TwinSetupLayers.quiet(CAShapeLayer())
@@ -167,6 +173,7 @@ final class TwinSetupSettingRow: TwinSetupButton {
     icon = TwinSetupSymbol(state.symbol, pointSize: 17, weight: .medium, color: state.symbolColor, frameWidth: 24)
     titleLabel = TwinSetupText.line(title, font: .systemFont(ofSize: 13.5, weight: .semibold))
     detailLabel = TwinSetupText.line(state.detail, font: .systemFont(ofSize: SetupRowDetail.size), color: .secondaryLabelColor)
+    valueLabel = TwinSetupText.line(state.value ?? "", font: .systemFont(ofSize: 13), color: .secondaryLabelColor)
     toggleSwitch = state.toggle.map { TwinSetupSwitch(on: $0) }
     self.chevron = state.toggle == nil && chevron
       ? TwinSetupSymbol("chevron.up.chevron.down", pointSize: 10, weight: .bold, color: .secondaryLabelColor) : nil
@@ -175,6 +182,7 @@ final class TwinSetupSettingRow: TwinSetupButton {
     addSubview(icon)
     addSubview(titleLabel)
     addSubview(detailLabel)
+    addSubview(valueLabel)
     if let toggleSwitch { addSubview(toggleSwitch) }
     if let chevronView = self.chevron {
       layer?.addSublayer(chevronDisc)
@@ -189,7 +197,7 @@ final class TwinSetupSettingRow: TwinSetupButton {
 
   private func applyAccessibility() {
     setAccessibilityLabel(title)
-    setAccessibilityValue(state.toggle.map { $0 ? "On" : "Off" } ?? state.detail)
+    setAccessibilityValue(state.toggle.map { $0 ? "On" : "Off" } ?? state.value ?? state.detail)
   }
 
   func update(_ new: State, animation: Animation?) {
@@ -198,6 +206,7 @@ final class TwinSetupSettingRow: TwinSetupButton {
     icon.name = new.symbol
     icon.color = new.symbolColor
     detailLabel.stringValue = new.detail
+    valueLabel.stringValue = new.value ?? ""
     if let on = new.toggle { toggleSwitch?.update(on: on, animation: animation) }
     applyAccessibility()
     needsLayout = true
@@ -222,13 +231,27 @@ final class TwinSetupSettingRow: TwinSetupButton {
       trailing -= 22
     }
     let x: CGFloat = 12 + 24 + 11
+    let titleWidth = TwinSetupText.size(titleLabel).width
+    // The picked value, 8 pt before the chevron, giving way to the name.
+    let hasValue = chevron != nil && !(state.value ?? "").isEmpty
+    valueLabel.isHidden = !hasValue
+    if hasValue {
+      valueLabel.textColor = .secondaryLabelColor
+      let vs = TwinSetupText.size(valueLabel)
+      let width = min(vs.width, max(0, trailing - 8 - 6 - 11 - x - titleWidth))
+      TwinSetupText.place(valueLabel, x: trailing - 8 - width, y: (bounds.height - vs.height) / 2, width: width)
+      trailing -= 8 + width
+    }
     let room = max(0, trailing - 6 - 11 - x)
     titleLabel.textColor = .labelColor
     detailLabel.textColor = .secondaryLabelColor
     let ts = TwinSetupText.size(titleLabel), ds = TwinSetupText.size(detailLabel)
-    let top = (bounds.height - (ts.height + 1 + ds.height)) / 2
+    // No line under the name: the name alone, centred.
+    let hasDetail = !state.detail.isEmpty
+    detailLabel.isHidden = !hasDetail
+    let top = hasDetail ? (bounds.height - (ts.height + 1 + ds.height)) / 2 : (bounds.height - ts.height) / 2
     TwinSetupText.place(titleLabel, x: x, y: top, width: min(ts.width, room))
-    TwinSetupText.place(detailLabel, x: x, y: top + ts.height + 1, width: min(ds.width, room))
+    if hasDetail { TwinSetupText.place(detailLabel, x: x, y: top + ts.height + 1, width: min(ds.width, room)) }
   }
 }
 
@@ -394,8 +417,7 @@ final class TwinAIColumn: TwinSetupPageColumn {
 
   private static func aiState(_ system: OnboardingSystem) -> TwinSetupSettingRow.State {
     let on = system.aiOn
-    return .init(detail: on ? "On · tune each in Settings" : "Off across Dew", toggle: on, symbol: "sparkles",
-                 symbolColor: on ? TwinSetupColors.grape : .secondaryLabelColor)
+    return .init(detail: "", toggle: on, symbol: "slider.horizontal.3", symbolColor: on ? TwinSetupColors.grape : .secondaryLabelColor)
   }
 
   override func readState() {
@@ -475,8 +497,7 @@ final class TwinBrowsingColumn: TwinSetupPageColumn {
     }
     passwords = TwinSetupSettingRow(id: "setup.basics.passwords", title: "Passwords", state: TwinBrowsingColumn.passwordsState(system), chevron: true) {}
     cards = [ShortcutMappingMode.modern, .traditional].map { mode in
-      (mode, TwinSetupShortcutCard(mode: mode, line: mode == .modern ? "Single keys, no ⌘" : "Same as other browsers",
-                                   on: system.settings.shortcutMappingMode == mode) { [weak system] in system?.setShortcutMode(mode) })
+      (mode, TwinSetupShortcutCard(mode: mode, on: system.settings.shortcutMappingMode == mode) { [weak system] in system?.setShortcutMode(mode) })
     }
     let primary = TwinSetupPrimaryButton(title: "Continue") { [weak system] in
       guard let system else { return }
@@ -518,8 +539,7 @@ final class TwinBrowsingColumn: TwinSetupPageColumn {
 
   private static func adBlockerState(_ system: OnboardingSystem) -> TwinSetupSettingRow.State {
     let on = system.adBlockerOn
-    return .init(detail: on ? system.adBlockerExtensionName ?? "Blocks ads and trackers" : "Shows ads", toggle: on,
-                 symbol: on ? "checkmark.shield" : "shield.slash", symbolColor: on ? .systemGreen : .secondaryLabelColor)
+    return .init(detail: "", toggle: on, symbol: on ? "checkmark.shield" : "shield.slash", symbolColor: on ? .systemGreen : .secondaryLabelColor)
   }
 
   private static func passwordsState(_ system: OnboardingSystem) -> TwinSetupSettingRow.State {
@@ -528,21 +548,16 @@ final class TwinBrowsingColumn: TwinSetupPageColumn {
     // the row shows the pick at once, as it will once it's in (Dew Keychain fills meanwhile).
     let current = provider?.shownDefault(.passwordManager) ?? ExtensionDefaults.builtIn
     let name = provider?.passwordManagerChoices.first { $0.id == current }?.title
-    let detail: String
+    // What fills them in, beside the chevron (`SetupPasswordsRow.value`).
+    let value: String
     switch current {
-    case ExtensionDefaults.builtIn:
-      // "Dew Keychain · 214 from Arc"; with a browser's name too long for the line, "… 2,145 imported".
-      if let imported = system.importedPasswords {
-        let from = "Dew Keychain · \(imported.count) from \(imported.source)"
-        detail = SetupRowDetail.fits(from, chevron: true) ? from : "Dew Keychain · \(imported.count) imported"
-      } else {
-        detail = "Dew Keychain, synced"
-      }
-    case ExtensionDefaults.off: detail = "Dew autofill off"
-    default: detail = name ?? "Extension"
+    case ExtensionDefaults.builtIn: value = "Dew Keychain"
+    case ExtensionDefaults.off: value = "Off"
+    default: value = name ?? "Extension"
     }
     let off = current == ExtensionDefaults.off
-    return .init(detail: detail, toggle: nil, symbol: off ? "key.slash" : "key", symbolColor: off ? .secondaryLabelColor : TwinSetupColors.accent)
+    return .init(detail: "", toggle: nil, symbol: off ? "key.slash" : "key", symbolColor: off ? .secondaryLabelColor : TwinSetupColors.accent,
+                 value: value)
   }
 
   private static func passwordChoices(_ system: OnboardingSystem) -> [TwinSetupGlassMenu.Choice] {
@@ -550,7 +565,7 @@ final class TwinBrowsingColumn: TwinSetupPageColumn {
     let current = provider.shownDefault(.passwordManager)
     return provider.passwordManagerChoices.map { choice in
       let builtIn = choice.id == ExtensionDefaults.builtIn
-      return TwinSetupGlassMenu.Choice(id: choice.id, title: choice.title, subtitle: builtIn ? "Built in, synced with iCloud" : nil,
+      return TwinSetupGlassMenu.Choice(id: choice.id, title: choice.title, subtitle: nil,
                                        icon: builtIn ? nil : choice.icon, logo: builtIn, selected: choice.id == current) {
         provider.setDefaultInSetup(choice.id, kind: .passwordManager)
       }
@@ -577,9 +592,9 @@ final class TwinBrowsingColumn: TwinSetupPageColumn {
   }
 }
 
-/// A shortcut mode's card on Browse in peace: its name (13.5 pt semibold), a new page's keys as keycaps with "New page"
-/// (11.5 pt grey, 3 pt after them), what it means (11 pt grey, one line); 10 pt in, 6 apart, on a choice's card (12 pt
-/// corners), the picked one with its check (16 pt, 8 pt in).
+/// A shortcut mode's card on Browse in peace: its name (13.5 pt semibold) over a new page's keys as keycaps with "New
+/// page" (11.5 pt grey, 3 pt after them); 10 pt in, 6 apart, on a choice's card (12 pt corners), the picked one with its
+/// check (16 pt, 8 pt in).
 @MainActor
 final class TwinSetupShortcutCard: TwinSetupButton {
   var on: Bool { didSet { if on != oldValue { apply() } } }
@@ -587,18 +602,16 @@ final class TwinSetupShortcutCard: TwinSetupButton {
   private let title: NSTextField
   private let keycaps: [TwinSetupKeycap]
   private let does: NSTextField
-  private let line: NSTextField
   private let radio = TwinSetupRadio(on: true, size: 16)
 
-  init(mode: ShortcutMappingMode, line text: String, on: Bool, pick: @escaping () -> Void) {
+  init(mode: ShortcutMappingMode, on: Bool, pick: @escaping () -> Void) {
     self.on = on
     title = TwinSetupText.line(mode.title, font: .systemFont(ofSize: 13.5, weight: .semibold))
     keycaps = SetupShortcutExample.keys(mode).map { TwinSetupKeycap($0) }
     does = TwinSetupText.line(SetupShortcutExample.does, font: .systemFont(ofSize: 11.5), color: .secondaryLabelColor)
-    line = TwinSetupText.line(text, font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
     super.init(press: .signIn, action: pick)
     addSubview(card)
-    for view in [title, does, line] as [NSView] { addSubview(view) }
+    for view in [title, does] as [NSView] { addSubview(view) }
     for keycap in keycaps { addSubview(keycap) }
     addSubview(radio)
     setAccessibilityLabel(mode.title)
@@ -617,7 +630,7 @@ final class TwinSetupShortcutCard: TwinSetupButton {
   }
 
   override func height(width: CGFloat) -> CGFloat {
-    10 + TwinSetupText.size(title).height + 6 + 18 + 6 + TwinSetupText.size(line).height + 10
+    10 + TwinSetupText.size(title).height + 6 + 18 + 10
   }
 
   override func layout() {
@@ -625,7 +638,6 @@ final class TwinSetupShortcutCard: TwinSetupButton {
     card.frame = bounds
     title.textColor = .labelColor
     does.textColor = .secondaryLabelColor
-    line.textColor = .secondaryLabelColor
     let room = bounds.width - 20
     let ts = TwinSetupText.size(title)
     TwinSetupText.place(title, x: 10, y: 10, width: min(ts.width, room))
@@ -638,8 +650,6 @@ final class TwinSetupShortcutCard: TwinSetupButton {
     }
     let ds = TwinSetupText.size(does)
     TwinSetupText.place(does, x: x - 4 + 3 + 4, y: keysY + (18 - ds.height) / 2, width: min(ds.width, max(0, bounds.width - 10 - x - 3)))
-    let ls = TwinSetupText.size(line)
-    TwinSetupText.place(line, x: 10, y: keysY + 18 + 6, width: min(ls.width, room))
     radio.frame = CGRect(x: bounds.width - 8 - 16, y: 8, width: 16, height: 16)
   }
 }
@@ -881,9 +891,9 @@ final class TwinSetupGlassMenuPresenter: NSObject, NSPopoverDelegate {
 
 // MARK: - Pick your icon
 
-/// Pick your icon (SetupPages.swift's `AppIconColumn`): Settings' App icon choices as 96 × 108 tiles, three to a row 11
-/// apart, each the icon (58 pt, its Dark one in Dark), its name (12.5 pt semibold) and what it is (10.5 pt grey); picked,
-/// it's on the Dock at once.
+/// Pick your icon (SetupPages.swift's `AppIconColumn`): Settings' App icon choices as 96 × 92 tiles, three to a row 11
+/// apart, each the icon (58 pt, its Dark one in Dark) over its name (12.5 pt semibold), 4 pt apart; picked, it's on the
+/// Dock at once.
 @MainActor
 final class TwinAppIconColumn: TwinSetupPageColumn {
   private let tiles: [(AppIconController.Choice, TwinSetupAppIconTile)]
@@ -901,10 +911,10 @@ final class TwinAppIconColumn: TwinSetupPageColumn {
     let views = tiles.map(\.1)
     let stack = TwinSetupStack(parts: views) { _ in
       let frames = views.enumerated().map { k, tile in
-        (tile as NSView, CGRect(x: CGFloat(k % 3) * (96 + 11), y: CGFloat(k / 3) * (108 + 11), width: 96, height: 108))
+        (tile as NSView, CGRect(x: CGFloat(k % 3) * (96 + 11), y: CGFloat(k / 3) * (92 + 11), width: 96, height: 92))
       }
       let rows = (views.count + 2) / 3
-      return (frames, CGFloat(rows) * 108 + CGFloat(max(0, rows - 1)) * 11)
+      return (frames, CGFloat(rows) * 92 + CGFloat(max(0, rows - 1)) * 11)
     }
     setContent(stack, animation: nil)
     start()
@@ -932,14 +942,12 @@ final class TwinSetupAppIconTile: TwinSetupButton {
   private let card = TwinSetupSelectableCard(selected: false, cornerRadius: 12)
   private let picture = TwinSetupLayers.quiet(TwinStillLayer())
   private let title: NSTextField
-  private let detail: NSTextField
   private let radio = TwinSetupRadio(on: true, size: 14)
 
   init(choice: AppIconController.Choice, on: Bool, pick: @escaping () -> Void) {
     self.choice = choice
     self.on = on
     title = TwinSetupText.line(choice.title, font: .systemFont(ofSize: 12.5, weight: .semibold))
-    detail = TwinSetupText.line(choice.detail, font: .systemFont(ofSize: 10.5), color: .secondaryLabelColor)
     super.init(press: .signIn, action: pick)
     addSubview(card)
     picture.contentsGravity = .resize
@@ -949,7 +957,6 @@ final class TwinSetupAppIconTile: TwinSetupButton {
     picture.zPosition = 1
     layer?.addSublayer(picture)
     addSubview(title)
-    addSubview(detail)
     addSubview(radio)
     setAccessibilityLabel("\(choice.title) app icon")
     E2EViewFramesTwin.tag(self, "setup.appIcon.\(choice.rawValue)")
@@ -975,14 +982,12 @@ final class TwinSetupAppIconTile: TwinSetupButton {
     super.layout()
     card.frame = bounds
     title.textColor = .labelColor
-    detail.textColor = .secondaryLabelColor
-    let ts = TwinSetupText.size(title), ds = TwinSetupText.size(detail)
-    let top = (bounds.height - (58 + 1 + ts.height + ds.height)) / 2
+    let ts = TwinSetupText.size(title)
+    let top = (bounds.height - (58 + 4 + ts.height)) / 2
     picture.frame = CGRect(x: (bounds.width - 58) / 2, y: top, width: 58, height: 58)
     picture.contents = choice.image(dark: isDark)
-    let tw = min(ts.width, bounds.width - 8), dw = min(ds.width, bounds.width - 8)
-    TwinSetupText.place(title, x: (bounds.width - tw) / 2, y: top + 58 + 1, width: tw)
-    TwinSetupText.place(detail, x: (bounds.width - dw) / 2, y: top + 58 + 1 + ts.height, width: dw)
+    let tw = min(ts.width, bounds.width - 8)
+    TwinSetupText.place(title, x: (bounds.width - tw) / 2, y: top + 58 + 4, width: tw)
     radio.frame = CGRect(x: bounds.width - 5 - 14, y: 5, width: 14, height: 14)
   }
 }
@@ -1005,7 +1010,7 @@ final class TwinSetupPersonalTile: TwinSetupButton {
   init(app: AppState, spec: SetupPreviewSpec, magicTint: NSColor, action: @escaping () -> Void) {
     thumbnail = TwinSetupLookThumbnail(app: app, look: .custom, spec: spec, magicTint: magicTint)
     titleLabel = TwinSetupText.line(ColorSchemeSetting.custom.title, font: .systemFont(ofSize: 13.5, weight: .semibold))
-    detailLabel = TwinSetupText.wrapping("Custom colors, light or dark", font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
+    detailLabel = TwinSetupText.line("Your own colors", font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
     super.init(press: .signIn, action: action)
     addSubview(card)
     addSubview(thumbnail)
@@ -1026,7 +1031,6 @@ final class TwinSetupPersonalTile: TwinSetupButton {
       self.on = on
       card.selected = on
       radio.isHidden = !on
-      detailLabel.stringValue = on ? "Your colors. Click to edit" : "Custom colors, light or dark"
       setAccessibilitySelected(on)
       needsLayout = true
     }
@@ -1046,12 +1050,14 @@ final class TwinSetupPersonalTile: TwinSetupButton {
     let room = max(0, chevron.frame.minX - 8 - x)
     titleLabel.textColor = .labelColor
     let tsz = TwinSetupText.size(titleLabel)
-    let dh = TwinSetupText.height(detailLabel, width: room)
+    // One line (`.lineLimit(1)`).
+    let dsz = TwinSetupText.size(detailLabel)
+    let dh = dsz.height
     let rowH = max(tsz.height, on ? 16 : 0)
     let top = (bounds.height - (rowH + 2 + dh)) / 2
     TwinSetupText.place(titleLabel, x: x, y: top + (rowH - tsz.height) / 2, width: min(tsz.width, room))
     radio.frame = CGRect(x: x + min(tsz.width, room) + 6, y: top + (rowH - 16) / 2, width: 16, height: 16)
-    TwinSetupText.place(detailLabel, x: x, y: top + rowH + 2, width: room, height: dh)
+    TwinSetupText.place(detailLabel, x: x, y: top + rowH + 2, width: min(dsz.width, room), height: dh)
   }
 }
 

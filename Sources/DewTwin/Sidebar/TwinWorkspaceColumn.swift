@@ -373,6 +373,10 @@ final class TwinWorkspaceColumn: NSView {
     private var tracking: NSTrackingArea?
     private var observation: TwinObservation?
     private let badge = TwinNumberBadge()
+    /// Quick's and the Agents hub's tips point at their tiles (`.hintAnchor(.quickButton, when: workspace.isQuick)`,
+    /// `.hintAnchor(.agentsHubButton, when: workspace.isAgents)`): the tile itself carries the tour's tag, so a spot the
+    /// tile's size carries this one (today's second probe in the tile's background).
+    private let hintSpot = HintAnchorSpot()
     /// ⌘ held: the number ⌘ and it takes (1…9).
     var number: Int?
     /// This tile is being dragged: its place an empty tile in the selection's colour at 40 %.
@@ -389,6 +393,8 @@ final class TwinWorkspaceColumn: NSView {
     private let dot = TwinStillLayer()
     /// The Agents tile's ✋ (`AgentsNeedYouBadge`), over its corner while an agent waits on the person.
     private let hand = TwinStillLayer()
+    /// Dew's own workspaces' glyph (`SpecialWorkspaceGlyph`), in the icon's layer in place of its picture (made on first use).
+    private var springGlyph: TwinSpringGlyph?
     private var wasLit: Bool?
     /// The icon as last drawn, and what it was drawn from: a layout for anything else (selection, hover, ⌘'s number, a
     /// drag) keeps it. Drawn on every layout it was most of the tiles' first layout (at launch: 21 tiles,
@@ -425,9 +431,14 @@ final class TwinWorkspaceColumn: NSView {
       var agentsNeedYou = false
       var isPrivate = false
       var incognitoIcon = false
-      /// `Workspace.isGrayedOut`: Quick while it's empty (its icon without colour, at 45 %, 70 % shown or hovered).
+      /// `Workspace.isGrayedOut` while no agent waits on the person: Quick while it's empty, Agents while idle (its icon
+      /// without colour, at 45 %, 70 % shown or hovered).
       var grayedOut = false
       var workspaceIcon: WorkspaceIcon?
+      /// Dew's own workspaces' glyph (`SpecialWorkspaceGlyph.glyph(for:)`, read here so a switch of `DewQuickGlyph` or
+      /// `DewAgentsGlyph` draws again), and its ink (`specialWorkspaceGlyphLook`).
+      var glyph: SpecialWorkspaceGlyph?
+      var glyphInk = NSColor.clear
       /// The loaded image or site icon, once it has loaded.
       var loaded: NSImage?
       var elsewhere = false
@@ -448,7 +459,11 @@ final class TwinWorkspaceColumn: NSView {
         agentsNeedYou = workspace.agentsNeedYou
         isPrivate = workspace.isPrivate
         incognitoIcon = workspace.icon == Workspace.incognitoIcon
-        grayedOut = workspace.isGrayedOut
+        // Today's `grayedOutWorkspaceIcon(workspace.isGrayedOut && !workspace.agentsNeedYou, …)`: Agents waiting on the
+        // person is lit, not grayed.
+        grayedOut = workspace.isGrayedOut && !workspace.agentsNeedYou
+        glyph = SpecialWorkspaceGlyph.glyph(for: workspace)
+        glyphInk = SpecialWorkspaceGlyph.ink(for: workspace, accent: app.palette.accent)
         let icon: WorkspaceIcon = workspace.workspaceIcon
         workspaceIcon = icon
         loaded = TwinWorkspaceIcon.loadedImage(icon)
@@ -498,6 +513,10 @@ final class TwinWorkspaceColumn: NSView {
       hand.isHidden = true
       layer?.addSublayer(hand)
       addSubview(badge)
+      if workspace.isQuick || workspace.isAgents {
+        addSubview(hintSpot, positioned: .below, relativeTo: nil)
+        HintAnchors.tag(hintSpot, workspace.isQuick ? .quickButton : .agentsHubButton)
+      }
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
       setAccessibilityLabel(workspace.displayTitle)
@@ -532,6 +551,7 @@ final class TwinWorkspaceColumn: NSView {
       let launchTally = TwinLaunchTally.begin()
       defer { TwinLaunchTally.end("workspaceTile.layout", launchTally) }
       super.layout()
+      if hintSpot.superview != nil { hintSpot.frame = bounds }
       let appearance = effectiveAppearance
       let shown = self.shown
       let selected = shown.selected
@@ -574,7 +594,30 @@ final class TwinWorkspaceColumn: NSView {
       let key = IconKey(icon: iconShown, grayed: grayed, accent: nil, appearance: appearance.name, scale: scale,
                         image: loaded)
       let drawn: TwinWorkspaceIcon.Drawn?
-      if let last = drawnIcon, last.key == key {
+      if let glyph = shown.glyph {
+        // Dew's own workspaces draw their glyph like the All workspaces box (`SpringGlyph(size: 22)`, 2026-11-24):
+        // quiet at rest, and on hover its parts spring out; in its ink (`specialWorkspaceGlyphLook`), grayed as the
+        // picture is. In the icon's layer, so the icon's sink, shrink and gray move it too.
+        drawn = nil
+        if drawnIcon != nil || icon.contents != nil {
+          TwinSymbols.clear(icon)
+          icon.contents = nil
+          drawnIcon = nil
+        }
+        let spring: TwinSpringGlyph
+        if let springGlyph {
+          spring = springGlyph
+        } else {
+          spring = TwinSpringGlyph()
+          icon.addSublayer(spring.layer)
+          springGlyph = spring
+        }
+        spring.layer.isHidden = false
+        // 22 pt, centred on the tile (bounds and position: the icon may be scaled by its sink or shrink).
+        icon.bounds = CGRect(x: 0, y: 0, width: 22, height: 22)
+        icon.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        spring.show(glyph, open: hovered, frame: icon.bounds, color: shown.glyphInk, appearance: appearance, scale: scale, host: self)
+      } else if let last = drawnIcon, last.key == key {
         drawn = last.drawn
       } else {
         // A failed draw isn't kept: the next layout tries again, as every layout did.
@@ -587,6 +630,10 @@ final class TwinWorkspaceColumn: NSView {
           drawn.apply(to: icon)
           icon.contentsScale = scale
         }
+      }
+      if shown.glyph == nil, let springGlyph {
+        springGlyph.stop()
+        springGlyph.layer.isHidden = true
       }
       // On whole pixels, as SwiftUI places the icon in its box (a glyph was a pixel off and blurred, an emoji a
       // pixel high).
