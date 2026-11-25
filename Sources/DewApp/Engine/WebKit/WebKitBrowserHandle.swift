@@ -9,7 +9,8 @@ import WebKit
 /// screen sharing, file uploads, HTTP sign-in, certificate errors, other apps' links), its editable focus
 /// (`WebKitFocusScript`), its keyboard focus (the web view becoming first responder) and its links clicked with ⌘, ⇧ or
 /// the middle button (`OpenDisposition.forLinkClick`: WebKit asks them as navigations of the page, Chromium opens them
-/// itself). Downloads save as Chromium's (`WebKitDownloadPolicy`, `WebKitDownload`). DevTools, view source and printing
+/// itself). Downloads save as Chromium's (`WebKitDownloadPolicy`, `WebKitDownload`). A site's notifications go through
+/// Dew (`WebKitNotifications`). DevTools, view source and printing
 /// do nothing, and the page can't be freed in place: `capabilities` says so. No snapshot is taken while it shows
 /// protected video. The web view stays transparent until its first document has drawn (`painted`), so the page's colour
 /// shows until then, never a white frame (transparent, not hidden: WebKit runs no animation frames for a hidden view,
@@ -48,6 +49,10 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   var waitingPrompts: [UUID: @MainActor () -> Void] = [:]
   /// Main-frame loads started: an answer about one load (a certificate error's) is for that load only.
   private(set) var loadGeneration = 0
+  /// The page's notification questions on Dew's card: answered dismissed when the page closes.
+  private var notificationQuestions: [WebKitNotificationPermissionRequest] = []
+  /// Preferences › Advanced "From webpages" muted this page's document (`setNotificationsMuted`).
+  private(set) var notificationsMuted = false
   private let messages: WebKitMessageProxy
   /// The documents' media sessions (the player card's), and the frame each document reported from: its play / pause
   /// go there.
@@ -326,9 +331,43 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     let waiting = waitingPrompts.values
     waitingPrompts.removeAll()
     for answerNo in waiting { answerNo() }
+    for question in notificationQuestions { question.respond(.dismiss, remember: false) }
+    notificationQuestions.removeAll()
+    WebKitNotifications.shared.pageClosed(self)
     view.removeFromSuperview()
     engine?.pageClosed(self)
     delegate?.browserDidClose(self)
+  }
+
+  // MARK: Notifications (`WebKitNotifications`)
+
+  /// WebKit's handle for this page in its C calls (a notification's page).
+  var pageRef: UnsafeRawPointer? {
+    let selector = NSSelectorFromString("_pageRefForTransitionToWKWebView")
+    guard webView.responds(to: selector), let imp = webView.method(for: selector) else { return nil }
+    typealias Getter = @convention(c) (AnyObject, Selector) -> UnsafeRawPointer?
+    return unsafeBitCast(imp, to: Getter.self)(webView, selector)
+  }
+
+  func setNotificationsMuted(_ muted: Bool) { notificationsMuted = muted }
+
+  /// A notification dropped while muted: reported as a Chromium page's filter reports it (its workspace's badge).
+  func reportBlockedNotification() {
+    delegate?.browser(self, didReceiveScriptMessage: WebNotificationFilter.messageName, body: "", origin: state.url, isMainFrame: true)
+  }
+
+  /// Its notification was clicked: the page shows (as a Chromium page's `focus()` from its click handler would).
+  func notificationClicked() {
+    guard !closed else { return }
+    delegate?.browser(self, requestsActivation: .notificationClick)
+  }
+
+  /// The site's notification question on Dew's card; with no delegate (or closed), dismissed.
+  func ask(_ question: WebKitNotificationPermissionRequest) {
+    guard !closed, let delegate else { question.respond(.dismiss, remember: false); return }
+    notificationQuestions.append(question)
+    delegate.browser(self, requestsPermission: question)
+    notificationQuestions.removeAll { $0.isAnswered }
   }
 
   // MARK: Messages from the page's watcher
@@ -580,6 +619,8 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
         openInAnotherApp(url, from: navigationAction.sourceFrame, userGesture: Self.isUserInitiated(navigationAction))
         return .cancel
       }
+      // Its origin's notification permission, in WebKit before the document exists.
+      WebKitNotifications.shared.navigating(to: url, profile: profile)
       return .allow
     case .cancel, .handledByApp: return .cancel
     }
@@ -669,6 +710,9 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     // A main-frame commit: the documents that had a field focused are gone (one back from the cache says so again).
     editableFrames.removeAll()
     s.isEditableFocused = false
+    // A new document starts unmuted (as a Chromium page's filter script does); the app sends the mute again.
+    notificationsMuted = false
+    notificationQuestions.removeAll { $0.isAnswered }
     set(s, [.url, .loading, .content, .media, .crash, .mediaSession, .focus])
     delegate?.browserDidStartMainDocument(self)
     showWhenPainted()
@@ -794,6 +838,20 @@ extension WebKitBrowserHandle: WKUIDelegate {
     }
     dialogs.removeAll { $0.isAnswered }
     return answer
+  }
+
+  /// A site's `Notification.requestPermission()` (WebKit's private UI-delegate call; WebKit asks only with a user
+  /// gesture).
+  @objc(_webView:requestNotificationPermissionForSecurityOrigin:decisionHandler:)
+  func webView(_ webView: WKWebView, requestNotificationPermissionFor origin: WKSecurityOrigin, decisionHandler: @escaping (Bool) -> Void) {
+    WebKitNotifications.shared.requestPermission(from: self, origin: Self.url(of: origin), decide: decisionHandler)
+  }
+
+  /// A service worker's `client.focus()` for this page (from its `notificationclick`): the page shows.
+  @objc(_focusWebViewFromServiceWorker:)
+  func focusFromServiceWorker(_ webView: WKWebView) {
+    guard !closed else { return }
+    delegate?.browser(self, requestsActivation: .notificationClick)
   }
 
   func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin, initiatedBy frame: WKFrameInfo,

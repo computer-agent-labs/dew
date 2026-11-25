@@ -166,4 +166,7 @@ public extension BrowserHandle {
   func pageContent() async throws -> PageContentReply { throw PageContentUnavailable() }
   var lastPicture: PagePicture? { nil }
   func retryFailedLoad() {}
+  func setNotificationsMuted(_ muted: Bool) {
+    Task { @MainActor in _ = try? await evaluateJavaScript(WebNotificationFilter.muteScript(muted)) }
+  }
 }

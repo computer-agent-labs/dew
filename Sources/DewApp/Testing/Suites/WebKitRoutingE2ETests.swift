@@ -1187,6 +1187,227 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         expectStayed("⌘⌥-click")
       }
 
+      // Delivery goes to the test (`testDeliver`): the hosts run without Notification Center, and macOS's own question
+      // about Dew's notifications needs a person.
+      s.test("site notifications on a WebKit page: Dew's card, kept with Chromium's, shown, a click back to the page, close, tag, service worker, muted",
+             timeout: 150, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let engine = app.runtime.engine
+        let base = try ctx.fixture("/")
+        let origin = try ctx.unwrap(URL(string: "\(base.scheme ?? "http")://\(base.host ?? "localhost"):\(base.port ?? 80)"), "origin")
+        // Earlier runs' answers for the fixture's origin go (Chromium keeps them in the test profile).
+        engine.setContentSetting(.notifications, origin: origin, value: .default, profile: .shared)
+        let poster = SiteNotificationPoster.shared
+        var posted: [SiteNotificationPoster.Content] = []
+        var removed: [String] = []
+        poster.testDeliver = { posted.append($0); return true }
+        poster.testRemoved = { removed += $0 }
+        let setting = app.notificationSetting
+        ctx.onCleanup {
+          poster.testDeliver = nil
+          poster.testRemoved = nil
+          app.notificationSetting = setting
+          engine.setContentSetting(.notifications, origin: origin, value: .default, profile: .shared)
+        }
+
+        // Steps in the system log too (a VM run's app that ends early leaves no results).
+        @MainActor func step(_ what: String) { ctx.log(what); NSLog("Dew E2E notifications: %@", what) }
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/agent/permissions.html")
+        ctx.expectEqual(b.pageEngine, .webkit, "listed: a WebKit page")
+        let page = try ctx.unwrap(b as? WebKitBrowserHandle, "the WebKit page")
+        step("the WebKit page is open")
+        @MainActor func questions() -> [(ModalPresenter, ModalPresenter.Modal)] {
+          app.allWindows.map(\.modals).flatMap { presenter in
+            presenter.stack.filter { $0.isPermissionPrompt && presenter.asker(of: $0) == tab.id }.map { (presenter, $0) }
+          }
+        }
+        @MainActor func answer(_ decision: PermissionDecision, remember: Bool) throws {
+          let (presenter, modal) = try ctx.unwrap(questions().last, "the question")
+          guard case .permission(let request, _) = modal else { try ctx.fail("not a permission question: \(modal.id)") }
+          ctx.expectEqual(request.kinds, [.notifications], "a notifications question")
+          request.respond(decision, remember: remember)
+          presenter.remove(id: modal.id)
+        }
+        // WebKit asks only with a user gesture; its scripts have one.
+        @MainActor func ask() async throws {
+          _ = try await ctx.js(b, "delete __answers.notify, document.getElementById('notify').click(), 1", userGesture: true)
+        }
+        @MainActor func asked(_ what: String) async throws {
+          guard await ctx.poll(timeout: 5, { questions().count == 1 }) else {
+            let heard = try? await ctx.js(b, "String(__answers.notify) + ', ' + Notification.permission").string
+            try ctx.fail("\(what): \(questions().count) questions; the page heard \(heard ?? "?")")
+          }
+        }
+        @MainActor func permission() async throws -> String? { try await ctx.js(b, "Notification.permission").string }
+        ctx.onCleanup {
+          for (presenter, modal) in questions() {
+            if case .permission(let r, _) = modal { r.respond(.dismiss, remember: false) }
+            presenter.remove(id: modal.id)
+          }
+        }
+
+        ctx.expectEqual(try await permission(), "default", "nothing decided: default")
+        // Not now (Don't allow without Remember): the page hears "denied", nothing is kept, and it may ask again.
+        try await ask()
+        try await asked("the WebKit page asks on Dew's card")
+        await Self.captureBoth(ctx, app, w, "notifications-card")
+        try answer(.deny, remember: false)
+        try await ctx.waitForJS(b, "__answers.notify === 'denied'", timeout: 5)
+        try await ctx.waitForJS(b, "Notification.permission === 'default'", timeout: 3)
+        let kept = engine.contentSetting(.notifications, origin: origin, profile: .shared)
+        ctx.expect(kept == .ask || kept == .default, "nothing kept (Chrome's default: ask)", "\(kept)")
+        try await ask()
+        try await asked("asked again after Don't allow without Remember")
+        // Don't allow with Remember: kept as Chromium's block, so the site isn't asked again.
+        try answer(.deny, remember: true)
+        try await ctx.waitForJS(b, "__answers.notify === 'denied'", timeout: 5)
+        ctx.expectEqual(engine.contentSetting(.notifications, origin: origin, profile: .shared), .block, "kept for the site, in Chromium's settings")
+        ctx.expectEqual(try await permission(), "denied", "denied")
+        try await ask()
+        try await ctx.waitForJS(b, "__answers.notify === 'denied'", timeout: 5)
+        ctx.expect(questions().isEmpty, "not asked again")
+        step("asked, Not now, Don't allow kept")
+        // A Chromium page of the same site hears the same.
+        let twin = try await ctx.workspace(d, "Chromium twin", tree: [("t", [])], urls: [try ctx.fixture("/agent/permissions.html")])
+        let twinTab = try ctx.unwrap(UUID(uuidString: try ctx.unwrap(twin["t"], "twin")).flatMap { app.library.tab(withID: $0) }, "twin tab")
+        try await ctx.clickRow(d, w, twin["t"])
+        let twinB = try await ctx.readyBrowser(d, w, twin["t"], fixtureReady: false, timeout: 30)
+        let twinURL = try ctx.unwrap(twinB.state.url, "twin url")
+        _ = twinURL
+        // The person's "Try in Chromium": the rest of the visit stays there.
+        app.runtime.webKitRouting.tryIn(twinTab, .chromium)
+        @MainActor func chromiumTwin() throws -> any BrowserHandle {
+          try ctx.unwrap(app.runtime.browser(for: twinTab).flatMap { $0.pageEngine == .chromium ? $0 : nil }, "the Chromium twin")
+        }
+        try await ctx.waitUntil("the twin is a Chromium page that loaded", timeout: 20) {
+          guard let c = try? chromiumTwin() else { return false }
+          return (try? await c.evaluateJavaScript("document.readyState === 'complete' && typeof __answers === 'object'")) == "true"
+        }
+        let chromium = try chromiumTwin()
+        ctx.expectEqual(try await ctx.js(chromium, "Notification.permission").string, "denied", "the Chromium page of the site: denied too")
+
+        // Website settings back to "Ask": the WebKit page hears "default" at once (no reload).
+        engine.setContentSetting(.notifications, origin: origin, value: .default, profile: .shared)
+        try await ctx.waitForJS(b, "Notification.permission === 'default'", timeout: 3)
+        // Profiles don't share WebKit's permission list: a private page of the site, open before the shared page's Allow,
+        // stays "default" through it and the shared page's navigations; an isolated profile's page of the site (nothing
+        // decided there) navigating leaves the shared page granted, its notifications shown (below).
+        let webKit = try ctx.unwrap(app.runtime.engine.routing?.webKit as? WebKitBrowserEngine, "the WebKit engine")
+        let probe = E2EBrowserProbe(name: "other profiles")
+        let profileTag = "e2e-notifications-" + UUID().uuidString.prefix(8).lowercased()
+        @MainActor func otherPage(_ profile: ProfileKind) async throws -> any BrowserHandle {
+          let other = webKit.createBrowser(BrowserConfig(initialURL: nil, profile: profile, engine: .webkit))
+          other.delegate = probe  // its navigations go through the policy, as a tab's do
+          ctx.onCleanup { other.close(force: true) }
+          other.load(try ctx.fixture("/agent/permissions.html"))
+          try await ctx.waitForJS(other, "document.readyState === 'complete' && typeof __answers === 'object'", timeout: 15)
+          return other
+        }
+        let privatePage = try await otherPage(.incognito(id: profileTag))
+        ctx.expectEqual(try await ctx.js(privatePage, "Notification.permission").string, "default", "a private page of the site: default")
+        // Back to the page; Allow: kept (Chrome has no one-time notification grant), and the Chromium page has it too.
+        app.goToTab(tab.id)
+        try await ctx.waitUntil("back on the page", timeout: 5) { app.library.currentWorkspace === tab.workspace }
+        try await ask()
+        try await asked("asked after Website settings' Ask")
+        try answer(.allow, remember: false)
+        try await ctx.waitForJS(b, "__answers.notify === 'granted' && Notification.permission === 'granted'", timeout: 5)
+        ctx.expectEqual(engine.contentSetting(.notifications, origin: origin, profile: .shared), .allow, "Allow is kept")
+        try await ctx.waitForJS(chromium, "Notification.permission === 'granted'", timeout: 5)
+
+        ctx.expectEqual(try await ctx.js(privatePage, "Notification.permission").string, "default",
+                        "the private page: still default after the shared page's Allow")
+        _ = try await ctx.js(b, "window.__before = 1")
+        app.runtime.reload(tab)
+        try await ctx.waitForJS(b, "!window.__before && typeof __answers === 'object' && document.readyState === 'complete'", timeout: 10)
+        ctx.expectEqual(try await permission(), "granted", "the reloaded shared page: granted")
+        await ctx.sleep(0.5)
+        ctx.expectEqual(try await ctx.js(privatePage, "Notification.permission").string, "default",
+                        "the private page: still default after the shared page navigated")
+        let isolatedPage = try await otherPage(.isolated(id: profileTag))
+        ctx.expectEqual(try await ctx.js(isolatedPage, "Notification.permission").string, "default", "an isolated profile's page: its own (nothing)")
+        await ctx.sleep(0.5)
+        ctx.expectEqual(try await permission(), "granted", "the shared page: still granted after the isolated page navigated")
+        step("profiles apart")
+
+        step("allowed")
+        // A notification: posted as Dew with the site under its title, and the page hears show.
+        _ = try await ctx.js(b, """
+          (() => { window.__events = []; window.__n = new Notification('Dew E2E', { body: 'From a WebKit page', tag: 'e2e' });
+          ['show', 'click', 'close', 'error'].forEach(k => __n['on' + k] = () => __events.push(k)); return 1 })()
+          """)
+        try await ctx.waitForJS(b, "__events.includes('show')", timeout: 5)
+        step("shown")
+        let first = try ctx.unwrap(posted.last, "posted")
+        ctx.expectEqual(first.title, "Dew E2E", "title")
+        ctx.expectEqual(first.site, origin.host, "the site under the title")
+        ctx.expectEqual(first.body, "From a WebKit page", "body")
+        // The same tag replaces it: one banner (the same identifier), and the first hears close.
+        _ = try await ctx.js(b, """
+          (() => { window.__m = new Notification('Dew E2E again', { tag: 'e2e' });
+          ['show', 'click', 'close'].forEach(k => __m['on' + k] = () => __events.push(k + '2')); return 1 })()
+          """)
+        try await ctx.waitForJS(b, "__events.includes('show2') && __events.includes('close')", timeout: 5)
+        let second = try ctx.unwrap(posted.last, "posted again")
+        ctx.expectEqual(second.identifier, first.identifier, "a tag's notification replaces its banner")
+
+        // A click from another workspace: Dew shows the page, which hears click.
+        _ = try await ctx.workspace(d, "Elsewhere", tree: [("o", [])])
+        try await ctx.waitUntil("another workspace is current", timeout: 5) { app.library.currentWorkspace !== tab.workspace }
+        poster.clicked(second.identifier)
+        try await ctx.waitUntil("the click shows the page's workspace", timeout: 5) { app.library.currentWorkspace === tab.workspace }
+        try await ctx.waitForJS(b, "__events.includes('click2')", timeout: 5)
+        let firstClicked = try await ctx.js(b, "__events.includes('click')").bool
+        ctx.expectEqual(firstClicked, false, "only the clicked one hears it")
+
+        // The page's close() takes its banner off.
+        _ = try await ctx.js(b, "(() => { window.__k = new Notification('to close'); __k.onshow = () => { __events.push('show3'); __k.close() }; return 1 })()")
+        try await ctx.waitForJS(b, "__events.includes('show3')", timeout: 5)
+        let third = try ctx.unwrap(posted.last, "the third")
+        try await ctx.waitUntil("close() takes the banner off", timeout: 3) { removed.contains(third.identifier) }
+
+        // A service worker's notification (`registration.showNotification`): posted for the site's profile; a click runs
+        // the worker's notificationclick.
+        _ = try await ctx.js(b, """
+          (() => { window.__sw = []; navigator.serviceWorker.onmessage = e => __sw.push(e.data);
+          navigator.serviceWorker.register('/agent/notify-sw.js').then(() => navigator.serviceWorker.ready)
+            .then(r => r.showNotification('Dew E2E worker', { body: 'From a service worker' }))
+            .then(() => __sw.push('shown'), e => __sw.push('error ' + e)); return 1 })()
+          """)
+        try await ctx.waitForJS(b, "__sw.includes('shown')", timeout: 10)
+        let worker = try ctx.unwrap(posted.last, "the worker's")
+        ctx.expectEqual(worker.title, "Dew E2E worker", "the worker's notification is posted")
+        poster.clicked(worker.identifier)
+        try await ctx.waitForJS(b, "__sw.includes('swclick')", timeout: 5)
+        // Its click opening a window (`clients.openWindow`, the data store's delegate): a new page in the profile.
+        let openPath = "/nav/a.html"
+        _ = try await ctx.js(b, "(navigator.serviceWorker.ready.then(r => r.showNotification('Dew E2E opens', { data: { open: '\(openPath)?sw=1' } })).then(() => __sw.push('shown2')), 1)")
+        try await ctx.waitForJS(b, "__sw.includes('shown2')", timeout: 10)
+        poster.clicked(try ctx.unwrap(posted.last, "the opening one").identifier)
+        try await ctx.waitUntil("the worker's openWindow opens a page", timeout: 10) {
+          app.library.allTabs.contains { $0.url?.path == openPath && $0.url?.query == "sw=1" }
+        }
+        // What the worker's promise got (a window client, or null for a page its scope doesn't cover), for the log.
+        _ = await ctx.poll(timeout: 5) { (try? await b.evaluateJavaScript("__sw.some(m => m.startsWith('opened'))")) == "true" }
+        ctx.log("the worker heard: " + ((try? await ctx.js(b, "__sw.join(', ')").string) ?? "?"))
+
+        // "Current workspace only": in another workspace the page is muted, drops it and badges its workspace.
+        app.notificationSetting = .currentWorkspace
+        _ = try await ctx.workspace(d, "Elsewhere again", tree: [("o", [])])
+        try await ctx.waitUntil("the page is muted", timeout: 5) { page.notificationsMuted }
+        let before = posted.count
+        let workspace = try ctx.unwrap(tab.workspace, "the page's workspace")
+        _ = try await ctx.js(b, "(new Notification('muted'), 1)")
+        try await ctx.waitUntil("the dropped notification badges its workspace", timeout: 5) { workspace.showBadge }
+        ctx.expectEqual(posted.count, before, "nothing posted while muted")
+        // Its service worker's too: every open page of the site in the profile is muted.
+        workspace.showBadge = false
+        _ = try await ctx.js(b, "(navigator.serviceWorker.ready.then(r => r.showNotification('muted worker')).then(() => __sw.push('muted shown')), 1)")
+        try await ctx.waitForJS(b, "__sw.includes('muted shown')", timeout: 10)
+        try await ctx.waitUntil("the dropped worker notification badges its workspace", timeout: 5) { workspace.showBadge }
+        ctx.expectEqual(posted.count, before, "nothing posted for a muted page's worker")
+      }
+
     }]
   }
 

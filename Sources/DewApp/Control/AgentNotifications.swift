@@ -41,6 +41,15 @@ final class AgentNotifications: NSObject, UNUserNotificationCenterDelegate, @unc
 
   func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                               withCompletionHandler completionHandler: @escaping () -> Void) {
+    // A site's notification from a WebKit page (`SiteNotificationPoster`; no Chromium id, so not Chromium's): its page
+    // shows and hears the click.
+    if let id = SiteNotificationRegistry<WebKitSiteNotification>.identifier(in: response.notification.request.content.userInfo) {
+      completionHandler()
+      if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+        Task { @MainActor in SiteNotificationPoster.shared.clicked(id) }
+      }
+      return
+    }
     let isSites = NotificationCenterSharing.owner(ofUserInfo: response.notification.request.content.userInfo) == .sites
     // A click on a site's banner brings Dew forward, as macOS does for a click on any app's notification and as Chrome
     // does: Chromium's UN service asks macOS not to (`shouldBackgroundDefaultAction`) and only hands the click to the

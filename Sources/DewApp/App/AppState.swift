@@ -956,7 +956,7 @@ final class AppState {
     }
     for update in notificationMuting.updates(for: pages, setting: preferences.notificationSetting) {
       guard let tab = library.tab(withID: update.tabID), let browser = runtime.browser(for: tab) else { continue }
-      Task { @MainActor in _ = try? await browser.evaluateJavaScript(WebNotificationFilter.muteScript(update.muted)) }
+      browser.setNotificationsMuted(update.muted)
     }
   }
 

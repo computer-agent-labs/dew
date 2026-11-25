@@ -726,6 +726,10 @@ public struct PageCapabilities: Sendable, Equatable {
   /// `state.preferredContentSize` (a page wider than `maximum` scrolls).
   func setAutoResize(minimum: CGSize, maximum: CGSize)
   func setAudioMuted(_ muted: Bool)
+  /// Preferences › Advanced "Notifications — From webpages" (`WebNotificationMuting`): while muted, the page's current
+  /// document shows no notification and reports each one it tried (`WebNotificationFilter.messageName`). A new document
+  /// starts unmuted. Default: the filter script in the page's main world (Chromium); a WebKit page holds the flag itself.
+  func setNotificationsMuted(_ muted: Bool)
   /// Asks the page's media session to play, pause, or go to the next / previous track: the page's own handler when it
   /// took one, else (play and pause) the element the session follows. Nothing happens without a session.
   func mediaControl(_ action: MediaControlAction)

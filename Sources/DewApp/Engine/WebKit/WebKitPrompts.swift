@@ -16,7 +16,7 @@ import WebKit
 // - certificate errors: the failed load → `requestsCertificateDecision`, then the host's certificate let through for
 //   this run (the challenge) and the page loaded again;
 // - another app's link: `decidePolicyFor` → `requestsExternalProtocol` (`WebKitBrowserHandle`).
-// Notifications stay refused: WKWebView has no public way to show a page's notifications.
+// Notifications: `WebKitNotifications` (WebKit's private notification calls, Dew's card, posted by Dew).
 // Every question still open when the page closes is answered no (`waitingPrompts`), and an answer comes once.
 
 extension WebKitBrowserHandle {

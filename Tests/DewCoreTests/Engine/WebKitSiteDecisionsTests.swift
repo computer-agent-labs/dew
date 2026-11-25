@@ -122,6 +122,11 @@ final class WebKitSiteDecisionsTests: XCTestCase {
     XCTAssertEqual(webKit.contentSetting(.geolocation, origin: site, profile: privatePage), .block)
     XCTAssertEqual(webKit.contentSetting(.camera, origin: site, profile: .shared), .allow)
     XCTAssertEqual(chromium.contentSetting(.camera, origin: site, profile: .shared), .allow, "Chromium's as before")
+    // The notifications default ("From webpages: Never") too: WebKit's notifications read every known site again.
+    routing.setDefaultContentSetting(.notifications, value: .block)
+    routing.setDefaultContentSetting(.camera, value: .block)
+    XCTAssertEqual(webKit.defaultContentSettings[.notifications], .block)
+    XCTAssertNil(webKit.defaultContentSettings[.camera], "only notifications' default is the WebKit engine's business")
 
     let other = ProfileKind.incognito(id: "tab-9")
     webKit.setContentSetting(.microphone, origin: site, value: .allow, profile: other)

@@ -10,6 +10,7 @@ import WebKit
 /// Extensions and DevTools are Chromium's only: a WebKit page has none (`PageCapabilities.none`). Its site prompts
 /// (location, camera, microphone, screen sharing) answer from Chromium's site settings and keep their answers there
 /// (`siteDecisions`), so both engines' pages share them; a private page's are kept here.
+/// A site's notifications (`WebKitNotifications`) answer from and keep to the same site settings (`siteDecisions`).
 @MainActor
 final class WebKitBrowserEngine: BrowserEngine {
   weak var delegate: (any BrowserEngineDelegate)?
@@ -26,6 +27,8 @@ final class WebKitBrowserEngine: BrowserEngine {
   private var privateStores: [String: WKWebsiteDataStore] = [:]
   /// The persistent profiles' stores of the open account, made once each: pages and the cookie port share one.
   private var stores: [UUID: WKWebsiteDataStore] = [:]
+  /// Each persistent store's profile (a service worker's notification names its store).
+  private var storeProfiles: [UUID: ProfileKind] = [:]
   private var nextID = 0
   /// `applicationNameForUserAgent` of every page; nil: the stock user agent. Set when a page is made, so its
   /// redirects and popups keep it. Its WebKit token is WebKit's frozen one until the first page's own user agent was
@@ -53,10 +56,19 @@ final class WebKitBrowserEngine: BrowserEngine {
   let siteDecisions: WebKitSiteDecisions
 
   /// `settings`: the engine whose site settings a WebKit page's prompts share (Chromium, `RoutingEngine.primary`).
-  init(account: String?, dataRoot: URL, settings: (any BrowserEngine)? = nil) {
+  init(account: String?, dataRoot: URL, settings: (any BrowserEngine)? = nil, mayAskMacOSForNotifications: Bool = false) {
     self.account = account
     self.dataRoot = dataRoot.standardizedFileURL.path
     siteDecisions = WebKitSiteDecisions(shared: settings)
+    let notifications = WebKitNotifications.shared
+    notifications.engine = self
+    notifications.setting = { [weak self] origin, profile in
+      self?.siteDecisions.value(.notifications, origin: origin, profile: profile) ?? .default
+    }
+    notifications.keep = { [weak self] origin, value, profile in
+      self?.siteDecisions.set(.notifications, origin: origin, value: value, profile: profile)
+    }
+    notifications.poster.mayAskMacOS = mayAskMacOSForNotifications
   }
 
   /// Automation: WebKit's own fake camera and microphone (a test Mac has none), as Chromium's fake devices.
@@ -97,6 +109,7 @@ final class WebKitBrowserEngine: BrowserEngine {
     if let store = stores[id] { return store }
     let store = WKWebsiteDataStore(forIdentifier: id)
     stores[id] = store
+    storeProfiles[id] = profile
     return store
   }
 
@@ -108,8 +121,24 @@ final class WebKitBrowserEngine: BrowserEngine {
 
   // MARK: Pages
 
+  /// Each profile's process pool (a popup's configuration is its opener's copy, so it keeps its opener's). WebKit keeps
+  /// its notification permission map per pool (`WebKitNotifications`), so profiles never share one: a private page never
+  /// hears the person's answers, and one profile's never hides another's. A persistent profile's pool is kept for the
+  /// run (macOS 15 gives each new configuration a pool of its own, and a notification manager whose pool went crashed
+  /// WebKit); a private context's goes with its store, and no provider is ever installed on it.
+  private var pools: [String: WKProcessPool] = [:]
+
+  func processPool(for profile: ProfileKind) -> WKProcessPool {
+    let key = WebKitNotifications.profileKey(profile)
+    if let pool = pools[key] { return pool }
+    let pool = WKProcessPool()
+    pools[key] = pool
+    return pool
+  }
+
   func createBrowser(_ config: BrowserConfig) -> any BrowserHandle {
     let configuration = WKWebViewConfiguration()
+    configuration.processPool = processPool(for: config.profile)
     configuration.websiteDataStore = store(for: config.profile)
     return makePage(configuration: configuration, config: config)
   }
@@ -131,6 +160,7 @@ final class WebKitBrowserEngine: BrowserEngine {
     // Delete with no field focused goes Back in WebKit (its default; Chromium dropped it in 2016): a Delete on a player
     // left the video. Off, as on Dew's Chromium pages.
     Self.setPrivatePreference("backspaceKeyNavigationEnabled", false, in: configuration.preferences)
+    WebKitNotifications.shared.prepare(configuration, profile: config.profile)
     let page = WebKitBrowserHandle(id: BrowserID(Self.idBase + nextID), profile: config.profile, configuration: configuration,
                                    backgroundColor: config.backgroundColor, engine: self)
     page.applyColorScheme(colorScheme)
@@ -145,6 +175,17 @@ final class WebKitBrowserEngine: BrowserEngine {
     let setter = "_set" + key.prefix(1).uppercased() + key.dropFirst() + ":"
     guard preferences.responds(to: NSSelectorFromString(setter)) else { return }
     preferences.setValue(value, forKey: key)
+  }
+
+  /// The persistent profile of a store this run made (a service worker's notification).
+  func profile(forStoreIdentifier id: UUID) -> ProfileKind? { storeProfiles[id] }
+
+  /// A service worker's `clients.openWindow(url)` (its notification's click): a new page in the profile, adopted as a
+  /// tab as an extension's would be.
+  func openPageForServiceWorker(_ url: URL, profile: ProfileKind) -> WKWebView? {
+    let page = createBrowser(BrowserConfig(initialURL: url, profile: profile)) as! WebKitBrowserHandle
+    delegate?.engine(self, didCreateUnparentedBrowser: page, disposition: .newForegroundTab)
+    return page.webView
   }
 
   /// WebKit pages' ids sit far above Chromium's (`BrowserID`), so the two never meet in Dew's tables. Downloads' too
@@ -221,6 +262,7 @@ final class WebKitBrowserEngine: BrowserEngine {
           !livePages.contains(where: { if case .incognito(let other, _) = $0.profile { return other == id } else { return false } }),
           let store = privateStores.removeValue(forKey: id) else { return }
     forgetAutomaticDownloads(of: page.profile)
+    pools[WebKitNotifications.profileKey(page.profile)] = nil
     store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
     siteDecisions.forget(page.profile)
   }
@@ -306,6 +348,7 @@ final class WebKitBrowserEngine: BrowserEngine {
     if case .incognito(let id, _) = profile {
       privateStores[id]?.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
       privateStores[id] = nil
+      pools[WebKitNotifications.profileKey(profile)] = nil
       return
     }
     guard let id = storeIdentifier(for: profile) else { return }
@@ -325,12 +368,16 @@ final class WebKitBrowserEngine: BrowserEngine {
   // lasting write ends an Allow for this visit, as Chrome's do (a site row's "Ask me first" doesn't, patch 0033).
   func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
     if profile.isIncognito { siteDecisions.set(kind, origin: origin, value: value, profile: profile) } else { siteDecisions.endOnce(kind, origin: origin, profile: profile) }
+    if kind == .notifications { WebKitNotifications.shared.settingChanged(origin: origin, profile: profile) }
   }
   func clearContentSetting(_ kind: ContentSettingKind, origin: URL, ifCurrently value: ContentSettingValue, profile: ProfileKind) {
-    guard profile.isIncognito, siteDecisions.keptValue(kind, origin: origin, profile: profile) == value else { return }
-    siteDecisions.set(kind, origin: origin, value: .default, profile: profile)
+    if profile.isIncognito, siteDecisions.keptValue(kind, origin: origin, profile: profile) == value {
+      siteDecisions.set(kind, origin: origin, value: .default, profile: profile)
+    }
+    if kind == .notifications { WebKitNotifications.shared.settingChanged(origin: origin, profile: profile) }
   }
   func reconcileContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
+    if kind == .notifications { WebKitNotifications.shared.settingChanged(origin: origin, profile: profile) }
     if value == .ask || value == .default, siteDecisions.isAllowedOnce(kind, origin: origin, profile: profile) { return }
     guard profile.isIncognito else { siteDecisions.endOnce(kind, origin: origin, profile: profile); return }
     guard siteDecisions.keptValue(kind, origin: origin, profile: profile) != value else { return }
@@ -342,6 +389,9 @@ final class WebKitBrowserEngine: BrowserEngine {
   func contentSettingIsAllowedOnce(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> Bool {
     siteDecisions.isAllowedOnce(kind, origin: origin, profile: profile)
   }
+  func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) {
+    if kind == .notifications { WebKitNotifications.shared.defaultChanged() }
+  }
 
   func setColorScheme(_ scheme: BrowserColorScheme) {
     colorScheme = scheme
@@ -352,6 +402,7 @@ final class WebKitBrowserEngine: BrowserEngine {
     cancelDownloads()
     forgetAutomaticDownloads(of: nil)
     for page in livePages { page.close(force: true) }
+    WebKitNotifications.shared.accountClosed()
     privateStores.removeAll()
     stores.removeAll()
   }

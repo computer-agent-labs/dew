@@ -152,6 +152,7 @@ public final class RoutingEngine: BrowserEngine {
 
   public func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) {
     primary.setDefaultContentSetting(kind, value: value)
+    if kind == .notifications { webKit?.setDefaultContentSetting(kind, value: value) }
   }
   public func setProtectedPlaybackWatch(_ on: Bool) { primary.setProtectedPlaybackWatch(on) }
   public func setPictureInPictureCorners(radius: CGFloat, continuous: Bool) { primary.setPictureInPictureCorners(radius: radius, continuous: continuous) }
