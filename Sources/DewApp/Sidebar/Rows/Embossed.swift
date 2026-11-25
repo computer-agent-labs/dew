@@ -115,9 +115,10 @@ struct EmbossedCardBackground: View {
 
 /// The bottom of a key, from the landing page's keys (site.css `.btn.light` / `.btn`; 2026-11-25: its bottom
 /// rim, half the page's 3 pt depth, in light and dark): the key's side showing below the face (slate in
-/// light, black in dark) and a line pressed in along the face's bottom. It goes under the page rows' emboss
-/// (`EmbossedEdges`), which keeps the light along the top and the shadow: the only new part is the bottom
-/// (2026-11-25). The side is drawn outside the face only, so glass never shows it through.
+/// light, black in dark); in light a line pressed in along the face's bottom, in dark the face darkening toward its
+/// bottom. It goes under the page rows' emboss (`EmbossedEdges`), which keeps the light along the top and the shadow: the
+/// only new part is the bottom (2026-11-25). The side is drawn outside the face only, so glass never shows it
+/// through.
 struct KeyEdge: ViewModifier {
   var cornerRadius: CGFloat
   /// How far the side shows below the face (the landing page's is 3).
@@ -129,10 +130,19 @@ struct KeyEdge: ViewModifier {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
     content
       .overlay {
-        shape.fill(dark ? Color.white.opacity(0.07) : Color.black.opacity(0.06))
-          .maskedOutside(reach: 4) { shape.offset(y: -2) }
-          .clipShape(shape)
-          .allowsHitTesting(false)
+        if dark {
+          // Dark: no light along the bottom (a white foot joined the emboss's light round the right end into one rim;
+          // 2026-11-25). The face darkens toward its bottom instead, so it reads as curved glass, as a page row.
+          LinearGradient(stops: [.init(color: .black.opacity(0), location: 0.45), .init(color: .black.opacity(0.22), location: 1)],
+                         startPoint: .top, endPoint: .bottom)
+            .clipShape(shape)
+            .allowsHitTesting(false)
+        } else {
+          shape.fill(Color.black.opacity(0.06))
+            .maskedOutside(reach: 4) { shape.offset(y: -2) }
+            .clipShape(shape)
+            .allowsHitTesting(false)
+        }
       }
       .background {
         shape.fill(dark ? Color.black.opacity(0.55) : Color(red: 30 / 255, green: 40 / 255, blue: 70 / 255).opacity(0.24))
