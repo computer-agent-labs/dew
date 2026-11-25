@@ -660,8 +660,8 @@ struct LazySearchHighlight: View {
         .embossed(cornerRadius: 8)
     } else {
       // The highlighted row is a raised glass key (glass only, then the landing page's key edge, "7",
-      // in light and dark): glass a step lighter than the panel, so it stands off it, with the page rows' emboss and a
-      // key's side under it (`KeyEdge`, 1.5 pt).
+      // in light and dark): glass a step lighter than the panel, so it stands off it, with a keycap's edges (`KeyEdge`: a
+      // light along the top, the key's 1.5 pt side under it).
       LazySearchRaisedRow()
     }
   }
@@ -689,7 +689,6 @@ private struct LazySearchRaisedRow: View {
       }
     }
     .keyEdge(cornerRadius: 8)
-    .embossed(cornerRadius: 8)
   }
 }
 
