@@ -18,6 +18,18 @@ final class TwinEmbossedCard: NSView {
   /// A true circle (`EmbossedGlassCircle`'s `Circle()` fills), not the continuous corner: that one caps a 24 pt shape's
   /// corners at 7.9 pt, a rounded square (measured 20 Nov: the restart button).
   var isCircle = false { didSet { if isCircle != oldValue { needsLayout = true } } }
+  /// Off for buttons (Dew Agent's prompt suggestions and option chips, a mini-window's header buttons, the restart circle):
+  /// they keep the frame's fill; only cards step up (`EmbossedCardBackground.stepsUp`, main ee733a16a).
+  var stepsUp = true { didSet { if stepsUp != oldValue { needsLayout = true } } }
+
+  /// How much of the theme's tint fills the card's glass (`EmbossedCardBackground.fillOpacity`): in light a card on the
+  /// frame's glass (0.65) fills at 0.8, a step lighter and still see-through; dark keeps the frame's, incognito its ink
+  /// glass, and `--dew-glass-fill=` its own. Nil: the frame's.
+  static func fillOpacity(dark: Bool, incognito: Bool, stepsUp: Bool = true) -> Double? {
+    if incognito { return InkGlass.glassFillOpacity }
+    if dark || !stepsUp || MaxGlass.fill != nil { return nil }
+    return min(1, Palette.glassFillOpacity(dark: false) + 0.15)
+  }
   /// The palette's part of the look, kept from its observation: `layout()` reads only this.
   private struct Shown: Equatable {
     var glassFrame = false
@@ -92,7 +104,7 @@ final class TwinEmbossedCard: NSView {
       view.cornerRadius = min(cornerRadius, bounds.height / 2)
       fill.frame = view.bounds
       // The opacity in the colour, as today's `FrameGlass`.
-      let fillOpacity = look.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      let fillOpacity = Self.fillOpacity(dark: dark, incognito: look.incognito, stepsUp: stepsUp) ?? Palette.glassFillOpacity(dark: dark)
       fill.layer?.backgroundColor = look.background.opacity(fillOpacity).cgColor(in: appearance)
       fill.alphaValue = 1
       chip.isHidden = true
@@ -426,6 +438,8 @@ final class TwinUpdateReadyCard: NSView {
     init(app: AppState) {
       self.app = app
       circle = TwinEmbossedCard(app: app)
+      // `EmbossedGlassCircle`'s own `FrameGlass` keeps the frame's fill (only `EmbossedCardBackground` cards step up).
+      circle.stepsUp = false
       super.init(frame: .zero)
       wantsLayer = true
       addSubview(circle)

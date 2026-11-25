@@ -551,10 +551,12 @@ final class TwinAgentDialogCard: TwinG3Modal {
 /// The way out (`AgentDialogDecline`): as quiet as the main choice is loud but never looking switched off: its title
 /// (13 pt medium, the label's colour) and "esc" 8 pt after it (12 pt medium, grey: no key cap on a button) only when Esc
 /// answers it (an agent's own prompt's Deny takes clicks only; main e4b7096e5), 12 pt in, on the primary at 7 % (11 % in
-/// dark), r8, at least 28 pt tall (as tall as the main answer in its row).
+/// dark), r8, at least 28 pt tall (as tall as the main answer in its row). Compact (Edit's card in Dew Agent's chat, main
+/// 59c76ad80: small enough for a title's line): 9 pt in, at least 24 pt tall, never stretched taller.
 @MainActor
 final class TwinAgentDialogDecline: NSView {
   private let spec: TwinPromptCard.Button
+  private let compact: Bool
   private let fill = TwinStillLayer()
   private let label = TwinLabel(labelWithString: "")
   private let esc = TwinLabel(labelWithString: "esc")
@@ -562,8 +564,9 @@ final class TwinAgentDialogDecline: NSView {
   private var pressed = false
   private var tracking: NSTrackingArea?
 
-  init(app: AppState, spec: TwinPromptCard.Button) {
+  init(app: AppState, spec: TwinPromptCard.Button, compact: Bool = false) {
     self.spec = spec
+    self.compact = compact
     super.init(frame: .zero)
     wantsLayer = true
     fill.cornerRadius = 8
@@ -593,10 +596,18 @@ final class TwinAgentDialogDecline: NSView {
   override func accessibilityChildren() -> [Any]? { [] }
   override func accessibilityPerformPress() -> Bool { spec.action(); return true }
 
+  /// Its words' room from its sides.
+  private var padding: CGFloat { compact ? 9 : 12 }
+
   override var fittingSize: NSSize {
     let ls = label.intrinsicContentSize, es = esc.intrinsicContentSize
     let key = esc.isHidden ? 0 : 8 + (es.width - 4)
-    return NSSize(width: ceil(12 + (ls.width - 4) + key + 12), height: max(28, ls.height))
+    return NSSize(width: ceil(padding + (ls.width - 4) + key + padding), height: max(compact ? 24 : 28, ls.height))
+  }
+
+  /// Its words' first baseline from its top, as laid out (a title's line aligns on it: `.firstTextBaseline`).
+  var firstBaseline: CGFloat {
+    (fittingSize.height - label.intrinsicContentSize.height) / 2 + label.firstBaselineOffsetFromTop
   }
 
   override func layout() {
@@ -611,7 +622,7 @@ final class TwinAgentDialogDecline: NSView {
     let ls = label.intrinsicContentSize, es = esc.intrinsicContentSize
     // Wider than its words (a row's buttons at one width): they sit in its middle, as SwiftUI's frame centres the HStack.
     let lead = max(0, (bounds.width - fittingSize.width) / 2)
-    label.frame = CGRect(x: lead + 12 - 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
+    label.frame = CGRect(x: lead + padding - 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
     esc.frame = CGRect(x: label.frame.maxX - 2 + 8 - 2, y: (bounds.height - es.height) / 2, width: es.width, height: es.height)
   }
 
