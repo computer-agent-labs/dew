@@ -10,7 +10,8 @@ import WebKit
 /// limit on a page's own downloads first (`WebKitBrowserHandle.mayStartDownload`). WebKit writes "name.crdownload" (WebKit itself would
 /// write the final name from the first byte) and the file takes its name once complete; a cancelled or failed one's part
 /// is removed. The complete file is quarantined as Chromium's are: by Dew, as a web download, with where it came from
-/// (the file's and the page's http(s) addresses), never a private page's.
+/// (the file's and the page's http(s) addresses), never a private page's. Once complete, the Dock's Downloads stack
+/// bounces for it, as for a Chromium page's (`finishedNotice`).
 ///
 /// From a `WKDownload` (a navigation or a response that saves, the context menu's Download items), or from data WebKit
 /// hands over (the PDF viewer's save: `WebKitDownload(data:)`). There is no Safe Browsing (`danger` is `.none`), and
@@ -176,6 +177,14 @@ final class WebKitDownload: NSObject, DownloadItem {
     receivedBytes = size ?? receivedBytes
     if totalBytes < 0 { totalBytes = receivedBytes }
     end(.completed)
+    Self.announceFinished(target)
+  }
+
+  /// The notice the Dock's Downloads stack bounces for, with the complete file's path: what Chrome's download status
+  /// updater posts for a Chromium page's download (only a complete one: cancelled or failed ones say nothing).
+  static let finishedNotice = Notification.Name("com.apple.DownloadFileFinished")
+  private static func announceFinished(_ file: URL) {
+    DistributedNotificationCenter.default().postNotificationName(finishedNotice, object: file.path, userInfo: nil, deliverImmediately: true)
   }
 
   /// Ended: reported (when it was), its part removed unless complete, its name freed and let go by the engine.
@@ -185,6 +194,8 @@ final class WebKitDownload: NSObject, DownloadItem {
     progressWatch.removeAll()
     if next != .completed, let partial { try? FileManager.default.removeItem(at: partial) }
     if let destination { engine?.release(destination) }
+    // Finder hears about the file's place however it ended, as from Chrome's download status updater.
+    if reported, let destination { NSWorkspace.shared.noteFileSystemChanged(destination.path) }
     if reported, let engine { engine.delegate?.engine(engine, downloadDidUpdate: self) }
     engine?.downloadEnded(self)
   }

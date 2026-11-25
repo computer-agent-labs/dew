@@ -461,7 +461,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expect(erasedByFullClear == nil, "full clearing removes WebKit local storage")
       }
 
-      s.test("downloads: a WebKit page's attachment (one WebKit could show too), a file it can't show, <a download>, blob: and data: exports and a ⌥-click save through Dew's downloads, named and quarantined as Chromium's; the page stays; progress and cancel; Ask me first asks; a second unclicked one asks (Not now, Always allow for the site, dew dialog deny)",
+      s.test("downloads: a WebKit page's attachment (one WebKit could show too), a file it can't show, <a download>, blob: and data: exports and a ⌥-click save through Dew's downloads, named and quarantined as Chromium's; the page stays; progress and cancel; Ask me first asks; a second unclicked one asks (Not now, Always allow for the site, dew dialog deny); the Dock bounces once for each in the list",
              // Foreground: a person's clicks on the page (the limit counts them, ⌥-click) reach a WebKit page only in front.
              timeout: 180, requires: web.union([.foreground])) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
@@ -476,6 +476,11 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           ("#blob", "e2e-blob.txt", "a blob: export"), ("#data", "e2e-data.txt", "a data: export"),
           ("#attachment", "e2e-attachment (1).txt", "the same name again"),
         ]
+        // The Dock's Downloads stack bounces for each complete one (`WebKitDownload.finishedNotice`), as for Chromium's.
+        let notices = FinishedNotices()
+        DistributedNotificationCenter.default().addObserver(notices, selector: #selector(FinishedNotices.heard(_:)), name: WebKitDownload.finishedNotice,
+                                                            object: nil, suspensionBehavior: .deliverImmediately)
+        defer { DistributedNotificationCenter.default().removeObserver(notices) }
         // Real clicks: a page's download nobody clicked for counts against Chrome's limit (the steps further down).
         try await ctx.waitUntil("the WebKit page shows", timeout: 15) { !b.state.awaitsFirstDraw && app.runtime.shownView(for: tab) === b.view }
         for row in rows {
@@ -484,6 +489,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
             let point = try await Self.linkPoint(ctx, b, String(row.selector.dropFirst()))
             let entry = try await Self.download(ctx, app, original) { await E2EInput.click(at: point, in: w) }
             try Self.expectSaved(ctx, entry, as: row.name, in: folder, from: b, page: page)
+            await notices.expectOne(ctx, for: folder.appendingPathComponent(row.name))
             if row.name == "e2e-attachment.txt" {
               ctx.expectEqual((try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(row.name).path)[.size] as? Int) ?? -1,
                               4096, "its size")
@@ -523,6 +529,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           try await ctx.waitUntil("cancelled", timeout: 5) { running.state == .cancelled }
           await ctx.sleep(1)
           ctx.expect(!FileManager.default.fileExists(atPath: part.path), "its part removed")
+          ctx.expectEqual(notices.count(folder.appendingPathComponent("e2e-large.bin")), 0, "no Dock bounce for a cancelled one")
           ctx.expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("e2e-large.bin").path), "nothing saved")
         }
 
@@ -1290,6 +1297,26 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
     let x = try ctx.unwrap(r["x"].double, "the link's box") * zoom, y = try ctx.unwrap(r["y"].double, "the link's box") * zoom
     let view = b.view
     return view.convert(NSPoint(x: x, y: view.isFlipped ? y : view.bounds.height - y), to: nil)
+  }
+
+  /// The Dock-bounce notices heard (`WebKitDownload.finishedNotice`), by the file's path.
+  final class FinishedNotices: NSObject, @unchecked Sendable {
+    private let lock = NSLock()
+    private var paths: [String] = []
+    @objc func heard(_ note: Notification) {
+      guard let path = note.object as? String else { return }
+      lock.withLock { paths.append(URL(fileURLWithPath: path).resolvingSymlinksInPath().path) }
+    }
+    func count(_ file: URL) -> Int {
+      let path = file.resolvingSymlinksInPath().path
+      return lock.withLock { paths.filter { $0 == path }.count }
+    }
+    /// Heard once for `file` (the notice crosses the distributed center, so it's waited for), and not again.
+    @MainActor func expectOne(_ ctx: E2EContext, for file: URL) async {
+      _ = await ctx.poll(timeout: 3, interval: 0.05) { self.count(file) > 0 }
+      await ctx.sleep(0.3)
+      ctx.expectEqual(count(file), 1, "the Dock bounces once for \(file.lastPathComponent)")
+    }
   }
 
   /// A download the page starts with no click of a person's (a script's link click to an attachment).
