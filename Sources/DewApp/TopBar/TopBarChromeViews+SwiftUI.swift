@@ -56,3 +56,27 @@ struct TopBarHistoryButtonSurface: NSViewRepresentable {
     view.cancelPress()
   }
 }
+
+/// A page's title as its handle (`PageAddressHandleNSView`): a click edits the link, a drag carries the page.
+struct PageAddressHandle: NSViewRepresentable {
+  /// Where a press is on the title (x, in the handle): a drag from there carries the page, from beside it the window.
+  var pageSpan: ClosedRange<CGFloat>
+  /// The title's hover (its tooltip and look), which the SwiftUI under it no longer sees.
+  var onHover: @MainActor (Bool) -> Void
+  var onClick: @MainActor () -> Void
+  var onDrag: @MainActor () -> Bool
+  /// Held down (true) or let go (the title's press look).
+  var onPress: @MainActor (Bool) -> Void
+
+  func makeNSView(context: Context) -> PageAddressHandleNSView { PageAddressHandleNSView() }
+
+  func updateNSView(_ view: PageAddressHandleNSView, context: Context) {
+    view.pageSpan = pageSpan
+    view.onHover = onHover
+    view.onClick = onClick
+    view.onDrag = onDrag
+    view.onPress = onPress
+    view.pointer = true
+    if view.accessibilityIdentifier() != "topbar.pageHandle" { view.setAccessibilityIdentifier("topbar.pageHandle") }
+  }
+}

@@ -1027,6 +1027,9 @@ final class SidebarUIState {
   /// while the sidebar is hidden, nil while it isn't shown at all (HTML fullscreen).
   @ObservationIgnored var frameInWindow: CGRect?
   var renamingTabID: UUID?
+  /// The page carried off by its title in the top bar (`DragController.beginAddressDrag`), until the drag ends: its title
+  /// has left the bar (`TitleBarPill`).
+  var addressDragTabID: UUID?
   /// The folder or divider whose name is being edited (`FolderRowView`, `DividerRowView`).
   var renamingFolderItemID: UUID?
   /// The folder or divider whose icon picker is open.
@@ -1096,6 +1099,10 @@ struct SidebarDropFrames {
   /// The "+" is pinned past the scrolling tiles (the workspace row), not one of them (the column).
   var newWorkspaceButtonPinned = false
   var splitScreen: CGRect?
+  /// The main card while a side page is dragged, and the side card while a main page is, with the split screen open
+  /// (`PaneDropTarget`): a release there sends the page across.
+  var mainCard: CGRect?
+  var sideCard: CGRect?
   /// The applets section (current workspace's column).
   var applets: CGRect?
 

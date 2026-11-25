@@ -763,6 +763,8 @@ struct TitleBarPill: View {
   final class TitleEdges {
     var pillMinX: CGFloat?
     var titleMinX: CGFloat?
+    /// The title's frame (window, top-left), the side page's only: its row comes off it when the address is dragged.
+    var title: CGRect?
   }
 
   enum HoverZone { case left, center, right }
@@ -1042,11 +1044,17 @@ struct TitleBarPill: View {
           }
           // Held: the title presses in; the click area over it (`titleClickArea`) stays put.
           .pressShrink(pressingTitle, scale: 0.97)
+          // The part of the address that carries the page (`addressHandle`): the favicon and the title.
+          .anchorPreference(key: PageAddressAnchors.self, value: .bounds) { PageAddressAnchors(title: $0) }
+          // Carried off by its title: it has left the bar, as the row it became (`DragController.beginAddressDrag`).
+          .opacity(!miniWindow && app.sidebar.addressDragTabID == tab.id ? 0 : 1)
+          .animationWrapper(.fastSnap, value: app.sidebar.addressDragTabID == tab.id)
         }
         // Faded on the band, unless its colour is a mid-tone the faded text doesn't read on (`ToolbarInk.strong`).
         .opacity(ink?.textOpacity(0.8) ?? 0.8)
         // Where the title starts: an agent's marker label may use the row up to there (`AgentEdgeLabel`).
         .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { edges.titleMinX = $0; publishTitleGap() }
+        .onGeometryChange(for: CGRect?.self, of: { miniWindow ? nil : $0.frame(in: .global) }) { edges.title = $0 }
         .e2eFrame("\(miniWindow ? "miniWindow" : "topbar").title.\(tab.id.uuidString)")
         // Its ideal is its least when the pill's variants are tried (`idealWidth(_:)`): a variant fits when its buttons
         // leave the title that much.
@@ -1088,6 +1096,33 @@ struct TitleBarPill: View {
       }
       .layoutPriority(-1)
     }
+    // Over everything in the pill: the address's room (the title's click area), the title inside it carrying the page.
+    .overlayPreferenceValue(PageAddressAnchors.self) { anchors in
+      if showsAddressHandle, let titleAnchor = anchors.title, let areaAnchor = anchors.area {
+        GeometryReader { g in
+          let area = g[areaAnchor], title = g[titleAnchor]
+          // A little past the title's ends.
+          let span = (title.minX - 6 - area.minX)...(max(title.minX - 6, title.maxX + 6) - area.minX)
+          addressHandle(pageSpan: span).frame(width: area.width, height: area.height).offset(x: area.minX, y: area.minY)
+        }
+      }
+    }
+  }
+
+  /// The page's title is its handle in the main window's bars (2026-11-25): not a mini-window's, not while
+  /// customizing the buttons, not in Agents.
+  private var showsAddressHandle: Bool { !miniWindow && !isEditing && tab.workspace?.isAgents != true }
+
+  /// The page's address as its handle, over the title's click area: a click anywhere on it edits the link, as the
+  /// button under it does; a drag from the title (`pageSpan`, x in the area) carries the page off as its row to the
+  /// other pane (`PageAddressHandleNSView`), a drag from beside the title moves the window, as the bar's empty space
+  /// does.
+  private func addressHandle(pageSpan: ClosedRange<CGFloat>) -> some View {
+    PageAddressHandle(pageSpan: pageSpan,
+                      onHover: { hoverZone(.center, $0) },
+                      onClick: { editLink() },
+                      onDrag: { app.dragController.beginAddressDrag(tab, from: edges.title) },
+                      onPress: { pressingTitle = $0 })
   }
 
   /// The left title-bar button `.summary` (Dew Agent "Summarize"); New Pages only while they have a report. Never on an
@@ -1130,14 +1165,19 @@ struct TitleBarPill: View {
   /// The title: a click edits the address. The pointing hand, and the title presses in while held (
   /// both windows); a mini-window's pill, its address bar, also fills while hovered (the main window's stays bare,
   /// 2026-09-29).
+  /// The title's click: the link in the command bar, to edit or replace.
+  private func editLink() {
+    app.commandSystem?.env.recordSuggestionSignal?(.addressChecked, tab.id)
+    app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id)))
+  }
+
   private var titleClickArea: some View {
-    Button {
-      app.commandSystem?.env.recordSuggestionSignal?(.addressChecked, tab.id)
-      app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id)))
-    } label: {
+    Button { editLink() } label: {
       Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
     }
     .buttonStyle(PressReportingButtonStyle { pressingTitle = $0 })
+    // Where the page's handle goes (`addressHandle`).
+    .anchorPreference(key: PageAddressAnchors.self, value: .bounds) { PageAddressAnchors(area: $0) }
     // Gone while held: no let-go comes.
     .onDisappear { pressingTitle = false }
     .accessibilityLabel("Edit address")
@@ -1623,6 +1663,19 @@ extension EnvironmentValues {
   var topBarLeftSegmentLeaving: TopBarLeftSegmentMotion.Way {
     get { self[TopBarLeftSegmentLeavingKey.self] }
     set { self[TopBarLeftSegmentLeavingKey.self] = newValue }
+  }
+}
+
+/// Where a pill's address handle goes (`TitleBarPill.addressHandle`): the title's click area, and the title in it (favicon
+/// and words).
+private struct PageAddressAnchors: PreferenceKey {
+  var title: Anchor<CGRect>?
+  var area: Anchor<CGRect>?
+  static let defaultValue = PageAddressAnchors()
+  static func reduce(value: inout PageAddressAnchors, nextValue: () -> PageAddressAnchors) {
+    let next = nextValue()
+    value.title = value.title ?? next.title
+    value.area = value.area ?? next.area
   }
 }
 

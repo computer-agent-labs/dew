@@ -181,11 +181,14 @@ struct SplitHandleView: View {
 /// frame is registered by `SplitScreenDropTargetOverlay`.
 struct SplitScreenDropTargets: View {
   var cornerRadius: CGFloat = 0
+  /// The side's target (a main page sent to the split screen), or the main card's (a side page sent to Main,
+  /// `PaneDropTarget`).
+  var toSide = true
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
   var body: some View {
-    let hovered = app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: true)
+    let hovered = app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: toSide)
     ZStack {
       if LiquidGlass.isAvailable {
         PanelGlass(cornerRadius: cornerRadius)
@@ -193,9 +196,9 @@ struct SplitScreenDropTargets: View {
         VisualEffectBackground()
       }
       (hovered ? palette.accentAlt.opacity(0.3) : palette.accentAlt.opacity(0.1))
-      Image(systemName: "rectangle.righthalf.inset.fill.arrow.right")
+      Image(systemName: toSide ? "rectangle.righthalf.inset.fill.arrow.right" : "rectangle.lefthalf.inset.fill.arrow.left")
         .font(.system(size: 30, weight: .medium))
-        .foregroundStyle(hovered ? Color.accentSide : Color.secondary.opacity(0.4))
+        .foregroundStyle(hovered ? (toSide ? Color.accentSide : Color.accentMain) : Color.secondary.opacity(0.4))
         .padding(15)
     }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
@@ -218,6 +221,41 @@ struct SplitScreenDropTargetOverlay: View {
           .onChange(of: g.frame(in: .global)) { _, f in app.sidebar.dropFrames.splitScreen = f }
       })
       .onDisappear { app.sidebar.dropFrames.splitScreen = nil }
+  }
+}
+
+/// A pane's card as a drop target while the split screen is open and a page of the other pane is dragged (by its title in
+/// the top bar, `DragController.beginAddressDrag`, or its row): over the main card a side page goes to Main (⇧←), over
+/// the side card a main page goes to the split screen (⇧→). The card blurs under glass, as the drop area of a closed
+/// split screen does (2026-11-25), with an arrow toward its pane. Its own view, so the drag's start and end run
+/// only this body, not the root's. Registers the drop frame for the drag engine.
+struct PaneDropTarget: View {
+  /// The side card (a main page dragged), or the main card (a side page dragged).
+  let toSide: Bool
+  let card: CGRect
+  let cornerRadius: CGFloat
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+
+  var body: some View {
+    if let tab = app.sidebar.tabDrag?.draggingTab, app.sidebar.appletDrag == nil, tab.displayInSideView != toSide,
+       DragController.otherPaneTakes(tab, app: app) {
+      FadingDropTargetHost(content: AnyView(SplitScreenDropTargets(cornerRadius: cornerRadius, toSide: toSide).environment(app).environment(palette)),
+                           cornerRadius: cornerRadius)
+        .frame(width: max(0, card.width), height: max(0, card.height))
+        .background(GeometryReader { g in
+          Color.clear.onAppear { register(g.frame(in: .global)) }
+            .onChange(of: g.frame(in: .global)) { _, f in register(f) }
+        })
+        .onDisappear { register(nil) }
+        .offset(x: card.minX, y: card.minY)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .allowsHitTesting(false)
+    }
+  }
+
+  private func register(_ frame: CGRect?) {
+    if toSide { app.sidebar.dropFrames.sideCard = frame } else { app.sidebar.dropFrames.mainCard = frame }
   }
 }
 

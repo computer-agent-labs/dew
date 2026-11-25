@@ -1299,6 +1299,8 @@ final class UISuites: E2ESuiteProvider {
       addSwitchTurnTests(s)
       // MARK: ⌘→ puts the side page in the side card in the open's own pass (UISplitOpenStepTests.swift)
       addSplitOpenStepTests(s)
+      // MARK: The side page dragged by its address onto the main card goes to Main (UISidePageAddressDragTests.swift)
+      addSidePageAddressDragTests(s)
       // MARK: A click on the split divider keeps the chosen width (UISplitDividerTests.swift)
       addSplitDividerTests(s)
 
