@@ -77,34 +77,35 @@ struct FindBarView: View {
             step(forward: NSApp.currentEvent?.modifierFlags.contains(.shift) != true)
           }
           .accessibilityIdentifier("findBar.field")
+          .e2eFrame("findBar.field.\(tab?.id.uuidString ?? "peek")")
 
-        if hasQuery, let result = find.findResult {
-          let canStep = FindInPageCopy.canStep(result)
-          HStack(spacing: 0) {
-            Button { step(forward: false) } label: {
-              Image(systemName: "chevron.left").frame(width: 25, height: 30)
-            }
-            .accessibilityLabel("Previous match")
-            .buttonStyle(TopBarButtonStyle(options: canStep ? [.useSystemIcon] : [.useSystemIcon, .disabled]))
-            .disabled(!canStep)
-            // Outside `disabled`: a disabled button still says what it is.
-            .dewToolTip("Previous match")
-            .accessibilityIdentifier("findBar.previous")
-
-            Divider().padding(.vertical, 5).opacity(0.5)
-
-            Button { step(forward: true) } label: {
-              Image(systemName: "chevron.right").frame(width: 25, height: 30)
-            }
-            .accessibilityLabel("Next match")
-            .buttonStyle(TopBarButtonStyle(options: canStep ? [.useSystemIcon] : [.useSystemIcon, .disabled]))
-            .disabled(!canStep)
-            .dewToolTip("Next match")
-            .accessibilityIdentifier("findBar.next")
-            .e2eFrame("findBar.next.\(tab?.id.uuidString ?? "peek")")
+        // Always there, off until there's a match to step to: they came in with the search's first answer, between the
+        // field and Done, so the field moved left by their width just after ⌘F's bar appeared (and the row grew
+        // taller), and back as Done ended the search while the bar left.
+        HStack(spacing: 0) {
+          Button { step(forward: false) } label: {
+            Image(systemName: "chevron.left").frame(width: 25, height: 30)
           }
-          .frame(height: 30)
+          .accessibilityLabel("Previous match")
+          .buttonStyle(TopBarButtonStyle(options: canStep ? [.useSystemIcon] : [.useSystemIcon, .disabled]))
+          .disabled(!canStep)
+          // Outside `disabled`: a disabled button still says what it is.
+          .dewToolTip("Previous match")
+          .accessibilityIdentifier("findBar.previous")
+
+          Divider().padding(.vertical, 5).opacity(0.5)
+
+          Button { step(forward: true) } label: {
+            Image(systemName: "chevron.right").frame(width: 25, height: 30)
+          }
+          .accessibilityLabel("Next match")
+          .buttonStyle(TopBarButtonStyle(options: canStep ? [.useSystemIcon] : [.useSystemIcon, .disabled]))
+          .disabled(!canStep)
+          .dewToolTip("Next match")
+          .accessibilityIdentifier("findBar.next")
+          .e2eFrame("findBar.next.\(tab?.id.uuidString ?? "peek")")
         }
+        .frame(height: 30)
 
         ContentNavigationButton(title: "Done", style: followsBand ? .cancelOn(tint.color) : .cancel, inModal: true, action: done)
           .frame(width: 60)
@@ -153,6 +154,8 @@ struct FindBarView: View {
   }
 
   private var hasQuery: Bool { !find.findQuery.isEmpty }
+  /// ‹ › step through the matches of the field's text, once the engine has counted some.
+  private var canStep: Bool { hasQuery && FindInPageCopy.canStep(find.findResult) }
 
   private struct FocusRequest: Equatable {
     /// Whose find: a page's or a Peek's.
