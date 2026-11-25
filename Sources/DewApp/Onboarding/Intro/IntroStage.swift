@@ -28,20 +28,31 @@ enum IntroStage {
   /// The prompts the sign-in card's intro holds under it when they're up as it starts: those, and macOS's alerts
   /// (permission asks).
   static let heldOwners = promptOwners.union(["UserNotificationCenter"])
+  /// Those with a field to type into (a password or Keychain ask): what gets the keyboard once the intro is done. The
+  /// others (Gatekeeper's check, a permission alert) have only buttons, which a Return meant for Dew would press.
+  static let passwordOwners: Set<String> = ["SecurityAgent"]
 
   /// One of those prompts is on screen (owner names need no screen-recording permission).
   static var promptShowing: Bool { promptShowing(owners: promptOwners) }
 
   /// A window of one of `owners` is on screen.
-  static func promptShowing(owners: Set<String>) -> Bool {
+  static func promptShowing(owners: Set<String>) -> Bool { !prompts(owners: owners).isEmpty }
+
+  /// The front one of `owners`' windows on screen: its process, and its owner's name.
+  static func frontPrompt(owners: Set<String>) -> (pid: pid_t, owner: String)? { prompts(owners: owners).first }
+
+  /// `owners`' windows on screen, front to back.
+  static func prompts(owners: Set<String>) -> [(pid: pid_t, owner: String)] {
     guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
-    else { return false }
-    return list.contains { info in
+    else { return [] }
+    return list.compactMap { info in
       guard let owner = info[kCGWindowOwnerName as String] as? String, owners.contains(owner),
+            let pid = info[kCGWindowOwnerPID as String] as? pid_t,
             (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
-            let bounds = (info[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) })
-      else { return false }
-      return bounds.width > 40 && bounds.height > 40
+            let bounds = (info[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) }),
+            bounds.width > 40, bounds.height > 40
+      else { return nil }
+      return (pid, owner)
     }
   }
 

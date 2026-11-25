@@ -82,6 +82,9 @@ enum IntroLaunch {
     launch("alerts coming and going at 1 3 5 and 7 s",
            [Step(.alert, at: 1, until: 2.5), Step(.alert, at: 3, until: 4.5), Step(.alert, at: 5, until: 6.5),
             Step(.alert, at: 7, until: 8.5)], film: true)
+    // The intro's last frame is at about 12 s; the card stays raised while the other windows slide back, a second or so.
+    launch("a password prompt at 12.05 s as the other windows slide back", [Step(.password, at: 12.05)])
+    launch("a system alert at 12.05 s as the other windows slide back", [Step(.alert, at: 12.05)])
     launch("again: a password prompt up before it starts", [Step(.password)])
     launch("again: a password prompt at 3.5 s just before the ring", [Step(.password, at: 3.5)])
     // Around the ring's start (3.8 s), where a prompt taking the focus once left the mark out (1 launch of 28).
@@ -101,6 +104,29 @@ enum IntroLaunch {
         try await run(ctx, [Step(.keychain, at: 0.3)], film: n == 1, clickGetStarted: true)
       }
     }
+    // The welcome's keyboard: whoever has it when Get started comes, Dew takes it, so a key presses
+    // Get started; once the intro is done a password box that's up has it, to be typed into. Space, not Return: should
+    // the box have the keyboard after all, a space lands in its password field and answers nothing.
+    func welcome(_ n: Int, _ name: String, _ steps: [Step], _ extra: [String] = []) {
+      s.test("welcome \(n): \(name) and Space on Get started", timeout: 150) { ctx in
+        try await run(ctx, steps, film: n == 1 || n == 4, keyGetStarted: true, extra: extra)
+      }
+    }
+    for n in 1...3 { welcome(n, "a Keychain box at 0.3 s", [Step(.keychain, at: 0.3)]) }
+    for n in 4...6 { welcome(n, "a Keychain box at 8.2 s", [Step(.keychain, at: 8.2)]) }
+    welcome(7, "a password prompt at 8.2 s", [Step(.password, at: 8.2)])
+    welcome(8, "no prompt", [])
+    welcome(12, "a system alert at 8.2 s", [Step(.alert, at: 8.2)])
+    // An alert early in the launch: while the key panel took an alert's keys too and handed them to the card as Dew came
+    // forward, the card read as Dew's key window with the alert under the intro having the keys again (4 of 53
+    // launches). The panel is for password boxes only now, and keeps the keys while the box is up.
+    for n in 13...16 { welcome(n, "a system alert at 1 s", [Step(.alert, at: 1)]) }
+    // A box that goes while the intro plays (answered, for a person): the keys are the card's again.
+    welcome(17, "a password prompt at 3.5 s gone at 6 s", [Step(.password, at: 3.5, until: 6)])
+    for n in 9...10 { welcome(n, "the key panel alone under a Keychain box at 8.2 s", [Step(.keychain, at: 8.2)], ["--intro-keyboard=panel"]) }
+    // Now and then macOS refuses every ask of Dew's to be the active app under a box (3 of 24 launches): there
+    // the key panel has the keys, as in the launches that leave it alone to.
+    welcome(11, "the key panel alone under a Keychain box at 0.3 s", [Step(.keychain, at: 0.3)], ["--intro-keyboard=panel"])
     s.test("a swipe to another Space at 2.5 s ends it and leaves nothing behind", timeout: 150) { ctx in
       try await run(ctx, [], swipeAt: 2.5)
     }
@@ -464,7 +490,7 @@ enum IntroLaunch {
       return nil
     }
     let window = windows().first { $0.number == raised.window }
-    if kind == .keychain { raised.ownerPid = window?.pid }
+    raised.ownerPid = window?.pid
     ctx.log("\(kind.rawValue) prompt up: window \(raised.window ?? 0) of \(kind.owner), layer \(window?.layer ?? -1), \(window?.bounds ?? .zero)")
     return raised
   }
@@ -545,8 +571,10 @@ enum IntroLaunch {
 
   /// One first launch of a second copy, with `steps`' prompts, and (if `swipeAt`) a swipe to the next Space then.
   /// `clickGetStarted`: nothing presses Get started for it; this app clicks it, for real, once the welcome waits.
+  /// `keyGetStarted`: nor then; this app presses Space, for real, once the copy says it has the keyboard there.
+  /// `extra`: more switches for the copy.
   static func run(_ ctx: E2EContext, _ steps: [Step], swipeAt: Double? = nil, film: Bool = false,
-                  clickGetStarted: Bool = false) async throws {
+                  clickGetStarted: Bool = false, keyGetStarted: Bool = false, extra: [String] = []) async throws {
     if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { try ctx.skip("Reduce Motion is on: the card fades in, no intro") }
     let me = ProcessInfo.processInfo.processIdentifier
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("dew-intro-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -558,6 +586,10 @@ enum IntroLaunch {
     // The copy's own Keychain ask: an item of this launch's that only `security` may read. Never with the login keychain
     // locked (`security` itself would ask to unlock it).
     let securityBefore = Set(windows().filter { $0.owner == Kind.keychain.owner }.map(\.number))
+    // With Full Keyboard Access a dialog's buttons take Space: no key is posted then.
+    if keyGetStarted, ((UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?["AppleKeyboardUIMode"] as? Int) ?? 0) & 2 != 0 {
+      try ctx.skip("Full Keyboard Access is on: a posted Space could press a dialog's button")
+    }
     var keychainService: String?
     if let step = steps.first(where: { $0.kind == .keychain }) {
       guard KeychainHindsightKeyStore.defaultKeychainUnlocked() else { try ctx.skip("the login keychain is locked") }
@@ -582,18 +614,22 @@ enum IntroLaunch {
       _ = await ctx.poll(timeout: 6, interval: 0.2) { copies.allSatisfy(\.isTerminated) }
       for copy in copies where !copy.isTerminated { copy.forceTerminate() }
       if let keychainService {
-        // The box outlives the copy that asked: whatever of it is still up goes by its process id; then the item, by the
-        // tool that made it.
+        // The box outlives the copy that asked: if this launch's is still up, the process that showed it goes, by the id
+        // it was seen with (no other SecurityAgent is touched); then the item, by the tool that made it.
+        let mine = Set(raised.filter { $0.kind == .keychain }.compactMap(\.ownerPid))
         var ended = 0
-        for _ in 0..<3 where !securityBoxes(since: securityBefore).isEmpty {
-          for pid in Set(securityBoxes(since: securityBefore).map(\.pid)) {
+        for _ in 0..<3 where securityBoxes(since: securityBefore).contains(where: { mine.contains($0.pid) }) {
+          for pid in mine {
             Raised.endBox(pid)
             ended += 1
           }
           await ctx.sleep(1.5)
         }
         let removed = tool("/usr/bin/security", ["delete-generic-password", "-s", keychainService])
-        ctx.log("cleanup: Keychain boxes ended here: \(ended); still on screen: \(securityBoxes(since: securityBefore).count); the item removed: \(removed.status == 0)")
+        let left = securityBoxes(since: securityBefore)
+        ctx.log("cleanup: Keychain boxes ended here: \(ended); still on screen: \(left.count); the item removed: \(removed.status == 0)")
+        ctx.expect(left.isEmpty, "no SecurityAgent box is left on screen after the launch", left.map { "pid \($0.pid) \($0.bounds)" }.joined(separator: "; "))
+        ctx.expect(removed.status == 0, "the launch's Keychain item is removed", removed.output)
       }
       if swipedAway, ownWindow?.isOnActiveSpace == false {
         swipe(right: false)
@@ -619,7 +655,8 @@ enum IntroLaunch {
                       "--passwords-test-store", "--user-data-dir=\(root.appendingPathComponent("profile").path)", "--settings-in-profile",
                       "--dew-api=http://127.0.0.1:9/mock-api", "--dew-files=http://127.0.0.1:9/mock-files",
                       "--component-updater=disable-background-downloads", "--intro", "--intro-watch=\(watch.path)"]
-    if !clickGetStarted { open.arguments?.append("--intro-watch-press=9") }
+    if !clickGetStarted, !keyGetStarted { open.arguments?.append("--intro-watch-press=9") }
+    open.arguments?.append(contentsOf: extra)
     if let keychainService, let at = steps.first(where: { $0.kind == .keychain })?.at {
       open.arguments?.append("--intro-watch-keychain=\(keychainService)@\(at)")
     }
@@ -644,6 +681,8 @@ enum IntroLaunch {
     var swipeTime: Double?
     var lines: [String] = []
     var clicks = 0, clicksToStart: Int?
+    var keys = 0, keysToStart: Int?, lastKeyboard = "none read", pressedUnder: [String] = []
+    var tookAt: Double?, laterKeys = 0
     let deadline = Date().addingTimeInterval(60)
     while Date() < deadline {
       let clock = Date().timeIntervalSince1970 - startedAt
@@ -689,6 +728,43 @@ enum IntroLaunch {
         }
         // Neither click took: nothing more to wait for.
         if !taken, clicks == 2, clock >= 18 { break }
+      }
+      // Get started, by a real Space: from 10.5 s, once more 2.5 s later if it didn't take; and one more a second after
+      // it took, while the last of the intro plays over the box (a key then mustn't reach the box either). Only while
+      // the copy just said it has the keys (Dew in front with the card the key window, or its key panel the key window),
+      // and the app in front agrees: the copy, or, under the key panel, this launch's own box.
+      if keyGetStarted {
+        let taken = FileManager.default.fileExists(atPath: watch.appendingPathComponent("resumed.json").path)
+        if taken, keysToStart == nil {
+          keysToStart = keys
+          tookAt = clock
+          ctx.log(String(format: "%.2f s: Get started took after \(keys) Space(s)", clock))
+        }
+        let wantsFirst = !taken && keys < 2 && clock >= 10.5 + 2.5 * Double(keys)
+        let wantsLater = taken && laterKeys == 0 && doneAt == nil && clock >= (tookAt ?? clock) + 1
+        if wantsFirst || wantsLater, let state = json(watch.appendingPathComponent("keyboard.json")) {
+          let active = state["active"] as? Bool == true, cardKey = state["cardKey"] as? Bool == true
+          let panelKey = state["panelKey"] as? Bool == true, holding = state["holding"] as? Bool == true
+          let fresh = (state["clock"] as? Double).map { clock - $0 < 0.35 } ?? false
+          let front = NSWorkspace.shared.frontmostApplication
+          let boxes = Set(raised.filter { !$0.ended && ($0.kind == .keychain || $0.kind == .password) }.compactMap(\.ownerPid))
+          // The copy in front with the card or its key panel the key window, or this launch's own box in front under
+          // the key panel.
+          let agrees = active && (cardKey || panelKey) ? front?.processIdentifier == pid_t(pid)
+            : panelKey && front.map { boxes.contains($0.processIdentifier) } == true
+          lastKeyboard = "Dew in front \(active), card key \(cardKey), panel key \(panelKey), welcome waiting \(holding); in front: \(front?.localizedName ?? "?")"
+          if fresh, agrees, holding || wantsLater {
+            if wantsLater { laterKeys += 1 } else { keys += 1 }
+            pressedUnder.append(panelKey ? "panel" : "card")
+            ctx.log(String(format: "%.2f s: Space (\(wantsLater ? "after Get started" : "\(keys)")); the copy: \(lastKeyboard)", clock))
+            for down in [true, false] {
+              CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: down)?.post(tap: .cghidEventTap)
+              await ctx.sleep(0.06)
+            }
+          }
+        }
+        // No key took (or none could be pressed): nothing more to wait for.
+        if !taken, clock >= 19 { break }
       }
       if let swipeAt, swipeTime == nil, clock >= swipeAt {
         swipe(right: true)
@@ -753,6 +829,33 @@ enum IntroLaunch {
       ctx.log("the copy's Keychain read: \(answer.map { "answered, \($0)" } ?? "still waiting on the box")")
       ctx.expect(answer == nil, "macOS asked for the copy's Keychain read (it waits on the box)", "\(answer ?? [:])")
     }
+    if let events = try? Data(contentsOf: watch.appendingPathComponent("events.txt")) {
+      ctx.attach(events, name: "events.txt")
+      ctx.log("what the intro did about the focus: " + (String(data: events, encoding: .utf8) ?? "").replacingOccurrences(of: "\n", with: " | "))
+    }
+    if keyGetStarted {
+      ctx.metric("intro.keysToGetStarted", Double(keysToStart ?? -1), unit: "keys")
+      ctx.expect(keys > 0, "Dew has the keyboard while the welcome waits", lastKeyboard)
+      ctx.expect(keysToStart != nil, "Space on Get started starts the sign-in", "\(keys) pressed, none took; \(lastKeyboard)")
+      ctx.expect(keysToStart == 1, "the first Space takes", "\(keysToStart.map { "\($0)" } ?? "none")")
+      // The keys stayed Dew's from the welcome to the end, and the key after Get started reached Dew, not the box.
+      let done = json(watch.appendingPathComponent("done.json"))
+      let gap = done?["maxKeyboardGap"] as? Double ?? -1, seen = done?["keys"] as? Int ?? -1
+      ctx.metric("intro.maxKeyboardGap", gap * 1000)
+      ctx.expect(gap >= 0 && gap <= 0.2, "the keys are Dew's from the welcome to the intro's end", String(format: "longest stretch without: %.2f s", gap))
+      ctx.expect(laterKeys == 1, "a Space can be pressed after Get started (the keys still Dew's)", lastKeyboard)
+      ctx.expect(seen >= keys + laterKeys, "every Space pressed reached the intro", "\(seen) seen of \(keys + laterKeys) pressed")
+      if extra.contains("--intro-keyboard=panel") {
+        ctx.expect(!pressedUnder.isEmpty && pressedUnder.allSatisfy { $0 == "panel" }, "the key panel had the keys under the box at each press",
+                   pressedUnder.joined(separator: ", "))
+      }
+      ctx.log("keys pressed under: \(pressedUnder.joined(separator: ", "))")
+      // The key panel kept the keys till the card was at rest, and is gone since (the box has them, not a window of Dew's).
+      if pressedUnder.contains("panel"), let rest = json(watch.appendingPathComponent("rest.json")) {
+        ctx.expect(rest["panelKeyAtRest"] as? Bool == true, "the key panel had the keys till the card was at rest", "\(rest)")
+        ctx.expect(rest["panelUp"] as? Bool == false && rest["key"] as? Bool == false, "no window of Dew's has the keys once the box is in sight", "\(rest)")
+      }
+    }
     if clickGetStarted {
       ctx.metric("intro.clicksToGetStarted", Double(clicksToStart ?? -1), unit: "clicks")
       ctx.expect(clicksToStart != nil, "a click on Get started starts the sign-in while a hidden Keychain box has the keyboard",
@@ -768,6 +871,12 @@ enum IntroLaunch {
     let frames = done["frames"] as? Int ?? 0
     ctx.log("ended at \(doneAt.map { String(format: "%.2f", $0) } ?? "?") s: played through \(playedThrough), \(frames) frames; at rest: \(rest); the card in the window list: \(windows().first { $0.number == card }.map { "layer \($0.layer) \($0.bounds)" } ?? "not on screen")")
     ctx.metric("intro.frames", Double(frames), unit: "frames")
+    // The frames' pace (recorded, not judged: a prompt's coming costs the Mac a frame or two whatever Dew does).
+    if let longest = done["longestFrame"] as? Double {
+      ctx.metric("intro.longestFrame", longest * 1000)
+      ctx.log(String(format: "the longest wait for a frame: %.0f ms, ending at %.2f s; %d frames late", longest * 1000,
+                     done["longestFrameAt"] as? Double ?? -1, done["lateFrames"] as? Int ?? -1))
+    }
     if swipedAway {
       ctx.expect(!playedThrough, "a swipe to another Space ends the intro (not counted as played)")
       ctx.expect((doneAt ?? 99) < (swipeTime ?? 0) + 3, "it ends within 3 s of the swipe", "ended at \(doneAt ?? -1) s")
@@ -840,6 +949,12 @@ enum IntroLaunch {
       let front = windows().first { $0.layer == 0 && $0.bounds.width > 300 && $0.bounds.height > 200 }
       ctx.expect(front?.number == card, "the card is in front of the other apps' windows at the end",
                  front.map { "in front: \($0.owner) \($0.bounds)" })
+      // A password box that's up has the keyboard now, to be typed into (Dew hands it over if it had it).
+      for prompt in raised where !prompt.ended && (prompt.kind == .keychain || prompt.kind == .password) {
+        let boxHasIt = await ctx.poll(timeout: 3, interval: 0.1) { NSWorkspace.shared.frontmostApplication?.processIdentifier == prompt.ownerPid }
+        ctx.expect(boxHasIt, "the \(prompt.kind.rawValue) box has the keyboard once the intro is done",
+                   "in front: \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
+      }
       raised.forEach { $0.end() }
       let focused = await ctx.poll(timeout: 5, interval: 0.1) { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(pid) }
       // A copy opened under a password prompt never had the focus, and macOS doesn't let it take it afterwards: the app in
