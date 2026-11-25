@@ -32,6 +32,30 @@ extension Commands {
         }
       },
 
+      CommandDefinition(.toggleLockPage, row: { env in
+        let tab = env.context.activeTabID.flatMap(env.context.tab) ?? env.context.primaryTab
+        let inQuick = env.context.currentWorkspace?.isQuick == true
+        let locked = tab?.isLocked == true
+        return CommandRow(title: locked ? "Unlock page" : "Lock or unlock page",
+                          subtitle: !locked && inQuick ? quickRefusal : tab?.commandSubtitle,
+                          icon: .symbol(locked ? "lock.open.fill" : "lock.fill"),
+                          disabled: tab == nil || (!locked && inQuick),
+                          category: .customization, keywords: "pin unpin tab lock unlock toggle", priority: .medium)
+      }) { inv in
+        inv.withSelectionTarget(.activeTab) { target in
+          switch target {
+          case .selection(let ids):
+            let allLocked = ids.allSatisfy { inv.context.tab($0)?.isLocked == true }
+            if !allLocked && inv.context.currentWorkspace?.isQuick == true { return }
+            inv.context.setTabLocked(ids, locked: !allLocked)
+          case .tab(let id):
+            guard let tab = inv.context.tab(id) else { return }
+            if !tab.isLocked && inv.context.currentWorkspace?.isQuick == true { return }
+            inv.context.setTabLocked([id], locked: !tab.isLocked)
+          }
+        }
+      },
+
       CommandDefinition(.renameMainPage, row: { env in
         CommandRow(title: "Rename page", icon: .symbol("highlighter"), disabled: env.context.primaryTabID == nil, category: .customization,
                    keywords: "edit modify tab", priority: .high)
@@ -49,7 +73,7 @@ extension Commands {
         inv.context.customizeButtons()
       },
 
-      CommandDefinition(.newFolder, persistedID: false, row: { env in
+      CommandDefinition(.newFolder, row: { env in
         CommandRow(title: env.context.isSelectMode ? "New folder with selected pages" : "New folder",
                    subtitle: "group pages in the sidebar", icon: .symbol("folder.badge.plus"),
                    disabled: !env.context.canMakeNewFolder, category: .customization,
@@ -285,11 +309,18 @@ extension Commands {
 
   static var lazySearch: [CommandDefinition] {
     [
-      CommandDefinition(.newPage, persistedID: false, fixedRow: {
+      CommandDefinition(.newPage, fixedRow: {
         CommandRow(title: "New page", subtitle: "open a new page and mentally reset", icon: .symbol("magnifyingglass"), category: .lazySearch,
                    keywords: "new tab go to page", priority: .critical)
       }) { inv in
         inv.env.newPageCommand(inSide: false)
+      },
+
+      CommandDefinition(.newPageInSide, fixedRow: {
+        CommandRow(title: "New side page", subtitle: "open a new page in split screen", icon: .symbol("magnifyingglass"), shiftOption: true,
+                   category: .lazySearch, keywords: "new tab split screen side page", priority: .medium)
+      }) { inv in
+        inv.env.newPageCommand(inSide: true)
       },
 
       CommandDefinition(.lazySearch, fixedRow: {
@@ -380,6 +411,11 @@ extension Commands {
         CommandRow(title: "New window", subtitle: "your workspaces in another window, side by side or on another screen",
                    icon: .symbol("macwindow.badge.plus"), category: .navigation, keywords: "open second monitor screen display", priority: .medium)
       }) { inv in inv.context.openNewWindow() },
+
+      CommandDefinition(.newPrivateWindow, global: true, fixedRow: {
+        CommandRow(title: "New private window", subtitle: "a new window on a private workspace",
+                   icon: .symbol("macwindow.badge.plus"), category: .navigation, keywords: "incognito private window", priority: .medium)
+      }) { inv in inv.context.openNewPrivateWindow() },
 
       CommandDefinition(.closeWindow, global: true, fixedRow: {
         CommandRow(title: "Close window", subtitle: "its workspace keeps everything", icon: .symbol("macwindow"),

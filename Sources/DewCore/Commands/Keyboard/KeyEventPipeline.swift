@@ -241,14 +241,7 @@ public final class KeyEventPipeline {
       return context.focusedArea == target ? .passThrough : consumed(event)
     }
 
-    // 11. ⌘; toggles focus main ↔ split (works regardless of the page, unless websites are preferred; under "Always the
-    // website" the page gets it first, then the second pass runs it).
-    if isToggleFocusKey(event, keyCharacter: keyCharacter), env.currentShortcutMode != .preferWebsite {
-      env.run(.toggleFocus, keyboardShortcut: true)
-      return consumed(event)
-    }
-
-    // 12. ⌘A selects all pages in multi-select mode. ⌘A alone: ⇧⌘A is a shortcut's (the Workspaces sheet).
+    // 11. ⌘A selects all pages in multi-select mode. ⌘A alone: ⇧⌘A is a shortcut's (the Workspaces sheet).
     if env.strictMappingState(snapshot) == .app, flags == .command, keyCharacter == "a" {
       guard context.isSelectMode else { return .passThrough }
       env.run(.selectAllPages, keyboardShortcut: true)
@@ -290,14 +283,6 @@ public final class KeyEventPipeline {
   }
 
   private func secondPass(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> KeyDispatch {
-    // "Always the website": ⌘; the page passed on (step 11 gave it the page first).
-    if env.settings.settings.shortcutPreference == .preferWebsite, env.strictMappingState(snapshot, overPageTyping: true) == .app,
-       isToggleFocusKey(event, keyCharacter: shortcutCharacters(event).label) {
-      if matchesBlockedPress(event) { processShortcutOnKeyUp = nil }
-      storedBlockedPress = nil
-      env.run(.toggleFocus, keyboardShortcut: true)
-      return consumed(event)
-    }
     guard let match = secondPassMatch(event, snapshot: snapshot) else { return .passThrough }
     // The page passed on it and Dew runs it: no toast for a quick second press. A slow page answering the first press
     // after the second one's key-up: the toast just shown for it is taken back.
@@ -326,7 +311,11 @@ public final class KeyEventPipeline {
     // A mini-window asking something ("Open subpage?", a page's question): the page under the question keeps its keys
     // from the shortcuts too. A popup there takes its own commands (`guaranteedMappingState`).
     if let tabID = snapshot.miniWindowTabID, context.isMiniWindowPrompting(tabID), context.popupModalTabID == nil { return nil }
-    let flags = event.relevantModifiers
+    // Strip `.function` when fn is the override modifier (macOS sets fn on arrow / Page Up / Page Down events, and
+    // `matchingModifiers(overrideFlag: .function)` leaves it off those shortcuts), or the override flag when held.
+    let flags = env.overrideFlag == .function || keyboard.overrideMode
+      ? event.relevantModifiers.subtracting(env.overrideFlag)
+      : event.relevantModifiers
     // Typed into a field without ⌘ (and no override key): only a ⌘ shortcut may run after the page (the field rule
     // below), and a ⌘ shortcut matches only an event with ⌘ (`MatchKey`: its own modifiers, or none of ⌘ for a key typed
     // with ⇧). So no shortcut does, and the walk over every shortcut is skipped: it ran for each key typed into a page,
@@ -371,14 +360,6 @@ public final class KeyEventPipeline {
     return matchTiers(event, keys: keys).contains { tier in
       shortcuts.contains { tier.matches($0, shortcutFlags: $0.matchingModifiers(overrideFlag: env.overrideFlag), eventFlags: eventFlags) }
     }
-  }
-
-  /// ⌘; (step 11). Where no key prints ";" (French, Spanish, German…), the key macOS gives ⌘; (`commandKeyCode`), as for
-  /// the mapping's ⌘ shortcuts.
-  private func isToggleFocusKey(_ event: KeyEvent, keyCharacter: Character?) -> Bool {
-    let flags = event.relevantModifiers
-    guard flags.contains(.command) else { return false }
-    return keyCharacter == ";" || translator.commandCharacter(forKeyCode: event.keyCode, modifiers: .command) == ";"
   }
 
   // MARK: - Main dispatch (step 14)

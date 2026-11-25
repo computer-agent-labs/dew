@@ -97,15 +97,59 @@ final class CommandRegistryTests: XCTestCase {
     }
   }
 
-  func testRemappableOrderMatchesOldRules() {
+  func testRemappableOrderIncludesAllEditableCommands() {
     let remappable = Set(CommandRegistry.standard.remappableOrder)
-    XCTAssertTrue(remappable.contains(.doneMainPage))
-    XCTAssertTrue(remappable.contains(.renameMainPage))
-    XCTAssertFalse(remappable.contains(.newPage), "old id nil")
+    for id: CommandID in [
+      .doneMainPage, .renameMainPage, .newPage, .newPageInSide, .newFolder, .newPrivateWindow, .toggleLockPage,
+      .toggleFocus, .goToWorkspace(0), .goToPage(0), .goToPage(8), .goToApplet(0),
+      .moveWorkspaceUp, .moveWorkspaceDown, .windowFullscreen, .zoomTextIn, .zoomTextOut,
+      .closePeek, .keepPopupAsPage,
+    ] {
+      XCTAssertTrue(remappable.contains(id), "\(id.rawValue) is remappable")
+    }
     XCTAssertFalse(remappable.contains(.resetAccount), "old id nil")
-    XCTAssertFalse(remappable.contains(.goToWorkspace(0)), "no command-bar row")
-    XCTAssertFalse(remappable.contains(.goToApplet(0)), "no command-bar row")
     XCTAssertFalse(remappable.contains(.smoothScrollDown), "documentation row")
+  }
+
+  func testShortcutSettingsCommandsIncludeShortcutOnlyWithoutClutteringPalette() {
+    let paletteIDs = Set(env.paletteCommands().map(\.id))
+    let settingsIDs = Set(env.shortcutSettingsCommands().map(\.id))
+    for id: CommandID in [.goToWorkspace(0), .goToPage(0), .goToApplet(0), .windowFullscreen, .zoomTextIn, .closePeek, .keepPopupAsPage] {
+      XCTAssertFalse(paletteIDs.contains(id), "\(id.rawValue) stays out of ⌘K palette")
+      XCTAssertTrue(settingsIDs.contains(id), "\(id.rawValue) appears in Settings › Shortcuts")
+    }
+    XCTAssertTrue(paletteIDs.contains(.newPageInSide), "New side page is in palette too")
+    XCTAssertTrue(paletteIDs.contains(.newPrivateWindow))
+    XCTAssertTrue(paletteIDs.contains(.toggleLockPage))
+  }
+
+  func testNewPrivateWindowGoToPageAndToggleLockPage() {
+    env.run(.newPrivateWindow, keyboardShortcut: true)
+    XCTAssertEqual(context.log.last, "openNewPrivateWindow")
+
+    // Go to page 2 (index 1) and Go to last page (index 8, Chrome's ⌘9).
+    let mainTabs = context.tabs.filter { $0.workspaceID == context.currentWorkspaceID && !$0.isInSideView }
+    XCTAssertGreaterThanOrEqual(mainTabs.count, 3)
+    env.run(.goToPage(1), keyboardShortcut: true)
+    XCTAssertEqual(context.primaryTabID, mainTabs[1].id)
+    env.run(.goToPage(8), keyboardShortcut: true)
+    XCTAssertEqual(context.primaryTabID, mainTabs.last?.id, "index 8 jumps to the last page in the active pane")
+
+    // Toggle lock page locks then unlocks; in Quick it is disabled.
+    context.primaryTabID = context.tabs[0].id
+    context.tabs[0].isLocked = false
+    env.run(.toggleLockPage, keyboardShortcut: true)
+    XCTAssertTrue(context.tabs[0].isLocked)
+    env.run(.toggleLockPage, keyboardShortcut: true)
+    XCTAssertFalse(context.tabs[0].isLocked)
+    let quick = WorkspaceSummary(id: Workspace.quickWorkspaceId, title: Workspace.quickTitle, icon: Workspace.quickIcon,
+                                 isSpecial: true, tabCount: 1, isQuick: true)
+    context.workspaces.append(quick)
+    context.tabs[0].workspaceID = quick.id
+    context.currentWorkspaceID = quick.id
+    XCTAssertEqual(env.row(.toggleLockPage)?.disabled, true)
+    env.run(.toggleLockPage, keyboardShortcut: true)
+    XCTAssertFalse(context.tabs[0].isLocked, "Quick pages cannot be locked")
   }
 
   func testCategoriesAndSectionTitles() {
@@ -515,9 +559,15 @@ final class CommandRegistryTests: XCTestCase {
     env.shortcuts.setShortcuts([Shortcut("j", .command)], for: .lazySearchCommands)
     XCTAssertEqual(commandsMenu().shortcut, Shortcut("j", .command))
     let file = env.menuBarModel().menus.first { $0.title == "File" }!
-    XCTAssertEqual(file.items.map(\.title), ["New Window", "Close Window", "", "Print"], "no New/Save/Close on ⌘N / ⌘S / ⌘W")
+    XCTAssertEqual(file.items.map(\.title), ["New Window", "New Private Window", "Close Window", "", "Print"], "no New/Save/Close on ⌘N / ⌘S / ⌘W")
     XCTAssertEqual(file.items.first?.shortcut, Shortcut("n", [.command, .option]))
-    XCTAssertEqual(file.items[1].shortcut, Shortcut("w", [.command, .shift]))
+    XCTAssertNil(file.items[1].shortcut, "Modern keeps ⇧⌘N for New Private Workspace")
+    XCTAssertEqual(file.items[2].shortcut, Shortcut("w", [.command, .shift]))
+    env.setMappingMode(.traditional)
+    let classicFile = env.menuBarModel().menus.first { $0.title == "File" }!
+    XCTAssertEqual(classicFile.items[0].shortcut, Shortcut("n", .command))
+    XCTAssertEqual(classicFile.items[1].shortcut, Shortcut("n", [.command, .shift]))
+    XCTAssertEqual(classicFile.items[2].shortcut, Shortcut("w", [.command, .shift]))
   }
 
   /// The standard items' keys follow remaps too (sweep, 2026-11-18): Edit › Find… takes Find in page's keys, and Find

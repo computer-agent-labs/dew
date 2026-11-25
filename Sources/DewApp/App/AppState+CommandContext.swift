@@ -619,6 +619,7 @@ extension AppState: CommandContext {
   }
 
   func openNewWindow() { services.windows.openNewWindow() }
+  func openNewPrivateWindow() { services.windows.openNewWindow(private: true) }
 
   /// Close Window (⇧⌘W, File › Close Window) closes the window in front, where it otherwise went to the browser window
   /// behind (with only one browser window, Dew quit). A mini-window closes as its close light does (quietly, its page

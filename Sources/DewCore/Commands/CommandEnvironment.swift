@@ -472,13 +472,18 @@ public final class CommandEnvironment {
       ]), large: false))
   }
 
-  /// Change the default mapping. Switching to Modern forces single-key shortcuts on; switching style also moves
-  /// "When shortcuts clash" to the new style's default, unless it was picked by hand (2026-11-09).
+  /// Change the default mapping. Switching to Modern forces single-key shortcuts on; switching to Traditional turns
+  /// single-key shortcuts off by default (opt-in in Settings › Shortcuts). Switching style also moves "When shortcuts
+  /// clash" to the new style's default, unless it was picked by hand.
   public func setMappingMode(_ mode: ShortcutMappingMode) {
     var updated = settings.settings
     let switched = updated.shortcutMappingMode != mode
     updated.shortcutMappingMode = mode
-    if mode == .modern { updated.enableSingleKeyShortcuts = true }
+    if mode == .modern {
+      updated.enableSingleKeyShortcuts = true
+    } else if switched {
+      updated.enableSingleKeyShortcuts = false
+    }
     if switched, !updated.shortcutPreferenceSetByHand {
       updated.shortcutPreference = CommandSettings.defaultShortcutPreference(for: mode)
     }

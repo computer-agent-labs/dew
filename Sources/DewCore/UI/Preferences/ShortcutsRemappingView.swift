@@ -45,7 +45,7 @@ struct ShortcutsRemappingView: View {
   var body: some View {
     let conflicting = store.conflictingShortcuts
     let conflictingSet = Set(conflicting)
-    let paletteCommands = env.paletteCommands()
+    let paletteCommands = env.shortcutSettingsCommands()
     // Every command's name, to name the other side of a clash: its row may be searched or filtered away, or not exist.
     let titles = conflicting.isEmpty ? [:] : env.shortcutNames(paletteCommands)
     VStack(alignment: .leading, spacing: 15) {
