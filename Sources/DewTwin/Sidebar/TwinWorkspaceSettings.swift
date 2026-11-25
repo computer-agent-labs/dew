@@ -591,7 +591,14 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     /// to a whole point, the symbol as wide as its image (9 pt for the 9 pt semibold ⇕). The twin had the label's frame − 4
     /// and 8 for the ⇕: 5 pt narrower, so the trailing button sat 2 px right of today's (20 Nov; measured on
     /// a Mac: SwiftUI's label 102 pt for "Personal").
-    private var wordsWidth: CGFloat { ceil(name.attributedStringValue.size().width) }
+    ///
+    /// Rounded up to a device pixel, not a whole point: SwiftUI puts a `Text`'s frame on the pixel grid, so at 2x
+    /// "Personal" is half a point narrower than the whole point the twin took, and the badge and name sat 1-1.5 px left of
+    /// today's (macOS 27 at 2x: badge centre 437.4 px vs 438.9). At 1x a pixel is a point, as before.
+    private var wordsWidth: CGFloat {
+      let scale = window?.backingScaleFactor ?? 2
+      return ceil(name.attributedStringValue.size().width * scale) / scale
+    }
     private var chevronWidth: CGFloat { chevron.bounds.width > 0 ? chevron.bounds.width : 9 }
 
     override var fittingSize: NSSize {
@@ -611,6 +618,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
                                        scale: scale) {
         image.apply(to: chevron)
         chevron.bounds = CGRect(origin: .zero, size: image.size)
+        chevronSymbol = image
       }
       needsLayout = true
     }
@@ -636,8 +644,16 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
       initial.frame = CGRect(x: badge.frame.midX - iss.width / 2, y: badge.frame.midY - iss.height / 2, width: iss.width, height: iss.height)
       let ns = name.intrinsicContentSize
       name.place(text: CGRect(x: badge.frame.maxX + 5, y: (bounds.height - ns.height) / 2, width: wordsWidth, height: ns.height))
-      chevron.position = CGPoint(x: badge.frame.maxX + 5 + wordsWidth + 5 + chevronWidth / 2, y: bounds.midY)
+      let slot = CGRect(x: badge.frame.maxX + 5 + wordsWidth + 5, y: 0, width: chevronWidth, height: bounds.height)
+      if let chevronSymbol {
+        // Centred as SwiftUI centres a symbol: by its picture's box, on a pixel (`Rendered.origin`). By its frame's middle
+        // the ⇕ sat a pixel above today's (ink centre 197.4 px vs 198.4).
+        chevron.frame = CGRect(origin: chevronSymbol.origin(centredIn: slot, scale: window?.backingScaleFactor ?? 2), size: chevronSymbol.size)
+      } else {
+        chevron.position = CGPoint(x: slot.midX, y: slot.midY)
+      }
     }
+    private var chevronSymbol: TwinSymbols.Rendered?
 
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
