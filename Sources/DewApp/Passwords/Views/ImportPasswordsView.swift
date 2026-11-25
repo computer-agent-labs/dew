@@ -20,23 +20,31 @@ struct ImportPasswordsView: View {
   @State private var hovered: Source?
   @State private var errorMessage: String?
 
-  /// One numbered step: its words, then the menu path to click through (shown as tags joined by "›").
+  /// One numbered step: words and the things to click (tags), in reading order. Two tags in a row are a menu path,
+  /// joined by "›"; words that start with punctuation (", then") hug the tag before them.
   struct Step: Equatable {
-    var text: String
-    var path: [String] = []
+    enum Piece: Equatable {
+      case words(String)
+      case tag(String)
+    }
+
+    var pieces: [Piece]
+
+    init(_ pieces: Piece...) { self.pieces = pieces }
   }
 
-  /// The export steps for Chrome and the Passwords app; nil for "other", which gets `otherText` instead.
+  /// The export steps for Chrome and the Passwords app; nil for "other", which gets `otherText` instead. Chrome's follow
+  /// its help page (support.google.com/chrome/answer/13068232); the Passwords app's are the same on macOS 15 and later.
   static func steps(_ source: Source) -> [Step]? {
-    let comeBack = Step(text: "Come back here and select the file")
+    let comeBack = Step(.words("Come back here and select the file"))
     switch source {
     case .chrome:
-      return [Step(text: "In Chrome, go to", path: ["Settings", "Autofill and passwords", "Google Password Manager"]),
-              Step(text: "Click", path: ["Settings", "Export passwords"]),
+      return [Step(.words("In Chrome's ⋮ menu, choose"), .tag("Passwords and autofill"), .tag("Google Password Manager")),
+              Step(.words("Click"), .tag("Settings"), .words(", then"), .tag("Download file"), .words("under Export passwords")),
               comeBack]
     case .safari:
-      return [Step(text: "Open the **Passwords** app"),
-              Step(text: "In the menu bar, choose", path: ["File", "Export All Passwords to File"]),
+      return [Step(.words("Open the **Passwords** app")),
+              Step(.words("In the menu bar, choose"), .tag("File"), .tag("Export All Passwords to File")),
               comeBack]
     case .other:
       return nil
@@ -74,9 +82,8 @@ struct ImportPasswordsView: View {
     }
   }
 
-  /// A number in an accent circle (the Select file button's colours), then the step's words and its menu path's tags,
-  /// wrapping at the dialog's width: a "›" stays at the end of its line, so a line never starts with one. The words and
-  /// the tags share a height, so their text sits on one baseline.
+  /// A number in an accent circle (the Select file button's colours), then the step's words and tags, wrapping at the
+  /// dialog's width (`units`). The words and the tags share a height, so their text sits on one baseline.
   private func stepRow(_ number: Int, _ step: Step) -> some View {
     HStack(alignment: .top, spacing: 8) {
       Text("\(number)")
@@ -86,17 +93,11 @@ struct ImportPasswordsView: View {
         .background(Circle().fill(theme.accent))
         .frame(height: Self.stepLineHeight)
       StepWordsFlow(spacing: 4) {
-        Text(LocalizedStringKey(step.text))
-          .fixedSize(horizontal: false, vertical: true)
-          .frame(minHeight: Self.stepLineHeight)
-        ForEach(Array(step.path.enumerated()), id: \.offset) { index, item in
-          HStack(spacing: 4) {
-            Text(item)
-              .fontWeight(.medium)
-              .padding(.horizontal, 5)
-              .frame(height: Self.stepLineHeight)
-              .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.08)))
-            if index < step.path.count - 1 { Text("›").foregroundColor(.secondary) }
+        ForEach(Array(Self.units(step).enumerated()), id: \.offset) { _, unit in
+          HStack(spacing: 0) {
+            ForEach(Array(unit.enumerated()), id: \.offset) { index, bit in
+              stepBit(bit).padding(.leading, index == 0 ? 0 : bit.hugs ? 1 : 4)
+            }
           }
         }
       }
@@ -105,14 +106,69 @@ struct ImportPasswordsView: View {
     .accessibilityLabel(Self.spoken(number, step))
   }
 
+  /// A piece of a step as laid out: a "›" after a tag that another tag follows.
+  enum StepBit: Equatable {
+    case piece(Step.Piece)
+    case chevron
+
+    /// Punctuation that sits right after the tag before it.
+    var hugs: Bool {
+      if case .piece(.words(let text)) = self, let first = text.first { return first.isPunctuation }
+      return false
+    }
+  }
+
+  /// The step's pieces in the units the flow wraps: each piece starts one, except that a "›" and words starting with
+  /// punctuation stay on the line of the tag before them (a line never starts with either).
+  static func units(_ step: Step) -> [[StepBit]] {
+    var units: [[StepBit]] = []
+    for (index, piece) in step.pieces.enumerated() {
+      let bit = StepBit.piece(piece)
+      if bit.hugs, !units.isEmpty { units[units.count - 1].append(bit) } else { units.append([bit]) }
+      if case .tag = piece, index + 1 < step.pieces.count, case .tag = step.pieces[index + 1] {
+        units[units.count - 1].append(.chevron)
+      }
+    }
+    return units
+  }
+
+  @ViewBuilder private func stepBit(_ bit: StepBit) -> some View {
+    switch bit {
+    case .piece(.words(let text)):
+      Text(LocalizedStringKey(text))
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(minHeight: Self.stepLineHeight)
+    case .piece(.tag(let text)):
+      Text(text)
+        .fontWeight(.medium)
+        .padding(.horizontal, 5)
+        .frame(height: Self.stepLineHeight)
+        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.08)))
+    case .chevron:
+      Text("›").foregroundColor(.secondary)
+    }
+  }
+
   /// A step's line height: a menu tag's (text and 2 pt above and below).
   static let stepLineHeight: CGFloat = 20
 
-  /// What VoiceOver reads for a step: "Step 2: In the menu bar, choose File, then Export All Passwords to File".
+  /// What VoiceOver reads for a step: "Step 2: In the menu bar, choose File, then Export All Passwords to File", or
+  /// "Step 2: Click Settings, then Download file under Export passwords".
   static func spoken(_ number: Int, _ step: Step) -> String {
-    let words = (try? AttributedString(markdown: step.text)).map { String($0.characters) } ?? step.text
-    let path = step.path.isEmpty ? "" : " " + step.path.joined(separator: ", then ")
-    return "Step \(number): \(words)\(path)"
+    var line = "Step \(number):"
+    var previousWasTag = false
+    for piece in step.pieces {
+      switch piece {
+      case .words(let text):
+        let plain = (try? AttributedString(markdown: text)).map { String($0.characters) } ?? text
+        line += (plain.first?.isPunctuation == true ? "" : " ") + plain
+        previousWasTag = false
+      case .tag(let text):
+        line += (previousWasTag ? ", then " : " ") + text
+        previousWasTag = true
+      }
+    }
+    return line
   }
 
   /// Chrome's own icon, as the import grid shows it (`ImportSystem.icon(for:)`: the installed app's, else Dew's copy, else
