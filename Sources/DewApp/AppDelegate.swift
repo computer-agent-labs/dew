@@ -444,6 +444,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     commands.resolver.browserContaining = { [weak self] responder in
       let app = self?.app(containing: responder)
       return app?.browserHandle(containing: responder) ?? app?.extensions?.popupBrowser(containing: responder)
+        ?? GoogleBrowserSignInWindow.browser(containing: responder)
     }
     commands.resolver.isExtensionPopup = { [weak app] responder in app?.extensions?.popupBrowser(containing: responder) != nil }
     commands.resolver.isPopupModal = { [weak self] responder in self?.app(containing: responder)?.popupModalBrowser(containing: responder) != nil }

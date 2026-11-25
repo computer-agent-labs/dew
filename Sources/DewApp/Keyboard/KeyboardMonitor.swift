@@ -44,7 +44,7 @@ final class KeyboardFocusResolver {
       kind = .other(htmlFullscreenTabID: htmlFullscreenTabID(window))
     }
     let isMiniWindow = miniTabID != nil
-    return KeyboardFocusSnapshot(window: kind, responder: responder(in: window, isMiniWindow: isMiniWindow),
+    return KeyboardFocusSnapshot(window: kind, responder: responder(in: window, isMiniWindow: isMiniWindow, isBrowserWindow: kind == .main),
                                  editableFocused: editableFocused(in: window, isMiniWindow: isMiniWindow))
   }
 
@@ -69,14 +69,15 @@ final class KeyboardFocusResolver {
     return false
   }
 
-  private func responder(in window: NSWindow, isMiniWindow: Bool) -> KeyboardFocusSnapshot.Responder {
+  private func responder(in window: NSWindow, isMiniWindow: Bool, isBrowserWindow: Bool) -> KeyboardFocusSnapshot.Responder {
     guard let firstResponder = window.firstResponder, firstResponder !== window else { return .window }
     if isDevTools(firstResponder) { return .devTools }
     if isExtensionPopup(firstResponder) { return .extensionPopup }
     if let area = webArea(firstResponder) { return .webContent(area) }
     // A mini-window's page: its only web content (`.primary`, as the pipeline treats it). A popup modal's page too, in
-    // either window: typing in its fields is typing.
-    if isMiniWindow, browserContaining(firstResponder) != nil { return .webContent(.primary) }
+    // either window: typing in its fields is typing. So is the page of a window that isn't a browser window (Google
+    // sign-in's): the main window's panes don't stand in for it, and its fields' ⌘Z is its own (`EditUndo`).
+    if isMiniWindow || !isBrowserWindow, browserContaining(firstResponder) != nil { return .webContent(.primary) }
     if isPopupModal(firstResponder) { return .webContent(.primary) }
     if let textView = firstResponder as? NSTextView {
       return .textField(isCommandBar: CommandBarFieldRegistry.isCommandBarFieldEditor(textView), isEmpty: textView.string.isEmpty)
