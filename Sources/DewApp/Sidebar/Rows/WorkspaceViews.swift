@@ -40,7 +40,7 @@ struct WorkspaceTileView: View {
 
   private var backgroundColor: Color {
     if isSelected || isDropTarget || isDragPlaceholder {
-      return palette.neutralSelection?.tile ?? palette.accentComplement.opacity(0.25)
+      return palette.neutralSelection?.tile ?? (palette.frostedSelection ?? palette.accentComplement).opacity(0.25)
     }
     return palette.frameHighlight
   }

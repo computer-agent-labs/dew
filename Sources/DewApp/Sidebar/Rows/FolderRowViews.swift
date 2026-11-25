@@ -73,7 +73,7 @@ struct DividerBoxMark: View {
 @MainActor
 enum SidebarTint {
   static func base(_ app: AppState, _ palette: Palette) -> Color {
-    app.preferences.colorScheme == .magic ? palette.accent : sidebarSectionColor(.main, palette: palette)
+    app.preferences.colorScheme == .magic ? palette.frostedSelection ?? palette.accent : sidebarSectionColor(.main, palette: palette)
   }
 
   /// An open page's pill.

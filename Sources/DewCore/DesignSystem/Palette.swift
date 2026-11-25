@@ -177,6 +177,12 @@ public final class Palette {
   public private(set) var accentAlt: Color = .accentSide
   /// Raspberry, or the accent in magic mode.
   public private(set) var accentComplement: Color = .accentComplement
+  /// The selected page's pill and the selected workspace tile over the Agents hub's frosted pictures (Magic, every
+  /// background on screen frosted, no page lending an accent): the picture's own colour as an accent (its average's
+  /// hue, lavender for the lavender sky), the same family a workspace showing a page takes, instead of the brand's
+  /// mandarin that the picture can't lend. Nil everywhere else: the callers' accent as before. Buttons, Send and the
+  /// other accents keep `accent`.
+  public private(set) var frostedSelection: Color?
   /// Accent for "here" modifiers (pink fallback).
   public private(set) var accentHereModifier: Color = Swatch.pink
   /// The Custom theme's frame gradient, top-leading to bottom-trailing (nil: the frame is `background`, flat).
@@ -297,6 +303,7 @@ public final class Palette {
     var pageColor: PageColor?
     var titleSource: TitleSource?
     var accentSource: RGBA?
+    var frostedSelectionSource: RGBA?
     var customTheme: CustomTheme?
   }
 
@@ -323,6 +330,10 @@ public final class Palette {
       pageAccent = nil
     }
     let accentSource = pageAccent ?? activeWallpaper?.accent
+    // The frosted pictures alone, nothing lending an accent: the picture's raw average as an accent (a pastel average
+    // fails `roundedToAccent`'s colourful test, so it's forced; a grey one gives none).
+    let frostedSelectionSource: RGBA? = frostedOnly && showsWallpaper && accentSource == nil
+      ? wallpaper?.average.flatMap { $0.isBasicallyMonochrome ? nil : $0.roundedToAccent(failable: false) } : nil
 
     // Non-magic outputs don't depend on the page, so page changes don't republish them; nor do incognito's.
     let isMagic = setting == .magic && !incognito
@@ -339,6 +350,7 @@ public final class Palette {
     }
     let inputs = Inputs(incognito: incognito, setting: setting, systemIsDark: readsSystem && systemIsDark, pageColor: isMagic ? effectivePageColor : nil,
                         titleSource: isMagic ? titleSource : nil, accentSource: isMagic ? accentSource : nil,
+                        frostedSelectionSource: isMagic ? frostedSelectionSource : nil,
                         customTheme: setting == .custom && !incognito ? customTheme : nil)
     guard inputs != lastInputs else { return }
     lastInputs = inputs
@@ -346,6 +358,7 @@ public final class Palette {
     frameGradient = nil
     frameGrain = 0
     frameGlassBoost = 0
+    frostedSelection = inputs.frostedSelectionSource.map { Color(rgba: $0) }
     guard !incognito else {
       // Ink glass: the frame and the toolbar bands ink, the brand accents (their dark shades), always dark.
       background = InkGlass.frame

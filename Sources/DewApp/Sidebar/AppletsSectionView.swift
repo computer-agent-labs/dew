@@ -137,7 +137,7 @@ private extension View {
 /// The tint of an open page (`TabRowView.tabColor`): the accent in Magic mode, else the main section's colour.
 @MainActor
 private func appletTint(_ app: AppState, _ palette: Palette) -> Color {
-  app.preferences.colorScheme == .magic ? palette.accent : sidebarSectionColor(.main, palette: palette)
+  app.preferences.colorScheme == .magic ? palette.frostedSelection ?? palette.accent : sidebarSectionColor(.main, palette: palette)
 }
 
 /// One applet: its favicon on a tile; the open applet takes the selection tint, hovering adds half of it. While ⌥ is
