@@ -183,20 +183,9 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
 
   // MARK: System groups
 
-  /// A shortcut's modifiers as a key equivalent's.
-  private static func mask(_ modifiers: ShortcutModifiers) -> NSEvent.ModifierFlags {
-    var mask: NSEvent.ModifierFlags = []
-    if modifiers.contains(.command) { mask.insert(.command) }
-    if modifiers.contains(.shift) { mask.insert(.shift) }
-    if modifiers.contains(.option) { mask.insert(.option) }
-    if modifiers.contains(.control) { mask.insert(.control) }
-    if modifiers.contains(.function) { mask.insert(.function) }
-    return mask
-  }
-
   private func addSystem(_ name: String, entry: MenuBarModel.Item, to menu: NSMenu) {
     func item(_ title: String, _ action: Selector?, _ key: String = "", _ mask: NSEvent.ModifierFlags = [.command], target: AnyObject? = nil) {
-      let i = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+      let i = menu.addItem(withTitle: title, action: action, keyEquivalent: MenuBarModel.keyEquivalent(key, shift: mask.contains(.shift)))
       if !key.isEmpty { i.keyEquivalentModifierMask = mask }
       i.target = target
     }
@@ -204,8 +193,7 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
     func keyed(_ title: String, _ action: Selector?, _ shortcut: Shortcut?, in menu: NSMenu, target: AnyObject? = nil) -> NSMenuItem {
       let i = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
       if let shortcut, !shortcut.isFake {
-        i.keyEquivalent = String(shortcut.key.character).lowercased()
-        i.keyEquivalentModifierMask = Self.mask(shortcut.modifiers)
+        (i.keyEquivalent, i.keyEquivalentModifierMask) = shortcut.menuKeyEquivalent
       }
       i.target = target
       return i
@@ -214,7 +202,7 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
       let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
       let sub = NSMenu(title: title)
       for (t, action, key, mask) in items {
-        let i = sub.addItem(withTitle: t, action: action, keyEquivalent: key)
+        let i = sub.addItem(withTitle: t, action: action, keyEquivalent: MenuBarModel.keyEquivalent(key, shift: mask.contains(.shift)))
         if !key.isEmpty { i.keyEquivalentModifierMask = mask }
       }
       parent.submenu = sub
