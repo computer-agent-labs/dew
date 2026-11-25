@@ -40,12 +40,13 @@ struct ToastStackView: View {
         .transition(.move(edge: .bottom))
       }
     }
-    .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
 #if DEW_E2E
     .modifier(ToastSlideProbe(progress: toasts.isEmpty ? 0 : 1))
 #endif
     .animationWrapper(.spring(dampingFraction: 0.55), value: toasts.isEmpty)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    // The whole window's size (the stack's own frame is only its column).
+    .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
     .accessibilityIdentifier("content.toastStack")
   }
 }
