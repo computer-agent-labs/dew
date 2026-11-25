@@ -36,8 +36,8 @@ enum CommandLayer {
 }
 
 /// The command layer's root view: what the root drew for the command modals (the active window's, not on the sign-in
-/// card), with the environment the root gave them (palette, colour scheme, animation policy), then the inactive window's
-/// dim.
+/// card), with the environment the root gave them (the window's state, palette, colour scheme, animation policy), then
+/// the inactive window's dim.
 struct CommandLayerRoot: View {
   let app: AppState
 
@@ -53,6 +53,9 @@ struct CommandLayerRoot: View {
       }
       .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
     }
+    // The window's state, as the root gives its views: the sign-in card reads it (a link that switches accounts says the
+    // downloads in progress will stop).
+    .environment(app)
     .environment(app.palette)
     .environment(\.colorScheme, app.showsWelcomeCard ? app.palette.signInColorScheme : app.palette.resolvedColorScheme)
     .sidebarAnimationPolicy(app)
