@@ -1542,6 +1542,20 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(model.answerAboveBar?.title, "4")
     model.searchText = ""
     XCTAssertNil(model.answerAboveBar, "gone with the text")
+    // A site's search, and an extension's: what's typed goes to them, the answer doesn't follow it in (nor stay out after).
+    model = makeModel()
+    model.enterMode(.site(SiteSearch.builtIn[0]))
+    model.searchText = "2+2"
+    XCTAssertNil(model.answerAboveBar, "a site's search")
+    context.activeExtensions = [ExtensionSummary(id: "ext", name: "Bookface", omniboxKeyword: "bf")]
+    model = makeModel()
+    model.searchText = "2+2"
+    XCTAssertEqual(model.answerAboveBar?.title, "4")
+    model.setOmniboxExtension(context.activeExtensions[0])
+    XCTAssertNil(model.answerAboveBar, "an extension's search keeps the text, not the answer")
+    XCTAssertFalse(model.copyAnswerAboveBar())
+    model.setOmniboxExtension(nil)
+    XCTAssertEqual(model.answerAboveBar?.title, "4", "back with the bar's own search")
   }
 
   func testLocalAnswersShowInPrivateBrowsing() {

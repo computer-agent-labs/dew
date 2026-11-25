@@ -674,11 +674,13 @@ public final class LazySearchModel {
   /// private browsing too: nothing leaves the Mac. Computed once per text and minute; a city's time is redrawn as the
   /// minute turns while the bar stays open.
   public var localAnswer: LazySearchLocalAnswer? {
+    // (Before the cache: a mode keeps the text, so a cached answer would follow it in, or a cached none out.)
+    guard filterValue == nil, omniboxExtension == nil else { return nil }
     let text = self.text
     let now = env.now()
     let minute = Int(now.timeIntervalSince1970 / 60)
     if let cached = localAnswerCache, cached.text == text, cached.minute == minute { return cached.value }
-    let value = filterValue == nil && omniboxExtension == nil ? LazySearchLocalAnswer.answer(for: text, now: now, rates: snapshot.currencyRates) : nil
+    let value = LazySearchLocalAnswer.answer(for: text, now: now, rates: snapshot.currencyRates)
     localAnswerCache = (text, minute, value)
     if value?.kind == .time { scheduleAnswerRefresh(after: 60 - now.timeIntervalSince1970.truncatingRemainder(dividingBy: 60)) }
     return value
@@ -1521,7 +1523,7 @@ public final class LazySearchModel {
       }
     }
     built = built.filter { !$0.options.isEmpty }
-    let answer = filterValue == nil && siteSearch == nil && !opensInMiniWindow ? answerOption : nil
+    let answer = filterValue == nil && omniboxExtension == nil && siteSearch == nil && !opensInMiniWindow ? answerOption : nil
     if answer != answerAboveBar { answerAboveBar = answer }
     if let keep, let index = built.flatMap(\.options).firstIndex(where: { $0.id == keep }) {
       highlightedIndex = index

@@ -75,7 +75,7 @@ extension UISuites {
       }
     }
 
-    s.test("lazy search: a conversion's ⓘ opens its rates' credit under the row; the bar stays and nothing is chosen",
+    s.test("lazy search: a conversion's ⓘ opens its rates' credit above the answer; the bar stays and nothing is chosen",
            timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")

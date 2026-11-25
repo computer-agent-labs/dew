@@ -390,7 +390,8 @@ struct LazySearchAnswerAboveBar: View {
 
   /// What VoiceOver says once the answer settles (said again when the answer or its question changes).
   private var announcement: String {
-    "\(option.spoken ?? "\(option.title), \(option.subtitle ?? "")"). Command C copies it."
+    let said = option.spoken ?? "\(option.title), \(option.subtitle ?? "")"
+    return "\(said.hasSuffix(".") ? String(said.dropLast()) : said). Command C copies it."
   }
 
   /// The answer's line (52 pt and 4 above and below) and the 8 pt gap to the bar, and 8 pt from the window's edge.

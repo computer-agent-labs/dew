@@ -133,7 +133,7 @@ final class NavigableNSTextField: NSTextField {
     if let copyWhenNothingSelected, event.type == .keyDown, !event.isARepeat, let editor = currentEditor(), editor.selectedRange.length == 0,
        window?.firstResponder === editor, (editor as? NSTextView)?.hasMarkedText() != true,
        event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]) == .command,
-       event.charactersIgnoringModifiers?.lowercased() == "c", copyWhenNothingSelected() {
+       event.commandKeyCharacter == "c", copyWhenNothingSelected() {
       return true
     }
     return super.performKeyEquivalent(with: event)
