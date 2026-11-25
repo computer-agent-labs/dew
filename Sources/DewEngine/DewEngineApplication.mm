@@ -1,6 +1,7 @@
 #import "DewEngineApplication.h"
 
 #include "include/cef_application_mac.h"
+#import "Internal/DewMainFreezeInput.h"
 #import "Internal/DewPersonInput.h"
 #import "Internal/DewPumpActivity.h"
 #import "Internal/DewScrollInput.h"
@@ -34,6 +35,7 @@
 }
 
 - (void)sendEvent:(NSEvent*)event {
+  const int dispatching = DewMainFreezeEventBegin(event);  // how late it came, and what a freeze was handling
   [DewEngineApplication notePumpActivityForEvent:event];
   if (event.type == NSEventTypeScrollWheel) {
     DewNoteScrollInput(event);  // the page's top colour waits for scrolling (and a rubber-band) to settle
@@ -55,6 +57,7 @@
     default:
       break;
   }
+  DewMainFreezeEventEnd(dispatching);
 }
 
 // -[NSApplication terminate:] runs applicationShouldTerminate: / applicationWillTerminate: (engine shutdown ->

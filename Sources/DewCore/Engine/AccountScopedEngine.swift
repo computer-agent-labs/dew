@@ -53,9 +53,19 @@ public final class AccountScopedEngine: BrowserEngine {
     wrapped.setUserScripts(scripts)
   }
 
-  public func clearBrowsingData(profile: ProfileKind, since: Date?) async {
-    guard !refuse() else { return }
-    await wrapped.clearBrowsingData(profile: profile, since: since)
+  public func clearWebsiteData(profile: ProfileKind) async -> WebsiteDataClearResult {
+    guard !refuse() else { return .failed }
+    return await wrapped.clearWebsiteData(profile: profile)
+  }
+
+  public func requiresSecureConnections(host: String, profile: ProfileKind) async -> Bool {
+    guard !refuse() else { return false }
+    return await wrapped.requiresSecureConnections(host: host, profile: profile)
+  }
+
+  public func clearCookies(profile: ProfileKind) async -> Bool {
+    guard !refuse() else { return false }
+    return await wrapped.clearCookies(profile: profile)
   }
 
   public func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int {
@@ -73,14 +83,20 @@ public final class AccountScopedEngine: BrowserEngine {
     return await wrapped.allCookies(profile: profile)
   }
 
+  public func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory {
+    guard !refuse() else { return WebsiteDataInventory() }
+    let inventory = await wrapped.websiteDataInventory(profile: profile)
+    return isOpen ? inventory : WebsiteDataInventory()
+  }
+
   public func flushCookies(profile: ProfileKind) async {
     guard !refuse() else { return }
     await wrapped.flushCookies(profile: profile)
   }
 
-  public func deleteWebsiteData(sites: [String], profile: ProfileKind) async {
-    guard !refuse() else { return }
-    await wrapped.deleteWebsiteData(sites: sites, profile: profile)
+  public func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult {
+    guard !refuse() else { return .failed }
+    return await wrapped.deleteWebsiteData(sites: sites, profile: profile)
   }
 
   public func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {

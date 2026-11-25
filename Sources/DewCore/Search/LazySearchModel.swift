@@ -43,6 +43,9 @@ public final class LazySearchModel {
   @ObservationIgnored public var keptDebounce: TimeInterval = 0.12
   /// Builder runs (tests / perf).
   @ObservationIgnored public private(set) var computeCount = 0
+  /// Where the pointer rested when the rows last changed (`recompute`, and the bar scrolling for the keyboard): a row's
+  /// hover takes the highlight only once the pointer has moved from there.
+  @ObservationIgnored public var restingPointer = RestingPointer()
   /// How long the last rebuild of the rows took (ms): the bar's own work per key, apart from drawing (climb E2E).
   @ObservationIgnored public private(set) var lastRecomputeMs: Double = 0
 
@@ -687,14 +690,20 @@ public final class LazySearchModel {
   /// Something was picked in this presentation.
   public private(set) var performedAny = false
 
-  /// Closed like this, the person looked for something and didn't take anything: a few words typed (a phrase, not a
-  /// name's first letters), nothing picked.
+  /// Closed like this, the person looked for a page and didn't take anything: a few words typed (not a single name's
+  /// first letters, and not an obvious "how to …" help question), nothing picked.
   public var wasLeftEmpty: Bool {
-    !performedAny && text.split(whereSeparator: { $0 == " " || $0.isNewline }).count >= 3
+    guard !performedAny else { return false }
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let words = trimmed.split(whereSeparator: { $0 == " " || $0.isNewline })
+    guard words.count >= 3 else { return false }
+    for prefix in ["how to ", "how do ", "where is ", "what is "] where trimmed.hasPrefix(prefix) { return false }
+    return true
   }
 
   public func perform(_ option: LazySearchOption, sectionTitle: String = "", secondaryAction: LazySearchSecondaryAction? = nil) {
     performedAny = true
+    if option.fromHindsight { env.hints.signal(.hindsightUsed) }
     let ctx = env.context
     let side = openInSide
     let here = openHere
@@ -1417,6 +1426,8 @@ public final class LazySearchModel {
   /// move it under the person's ⏎.
   public func recompute(keepingHighlight: Bool = false) {
     computeCount += 1
+    // Here, before the view draws the new rows: a new row's hover can come in the same update as they do.
+    restingPointer.rest()
     let current = flatOptions[safe: highlightedIndex]?.id
     let keep = keepingHighlight ? current : nil
     let held = tabHeldDestination.flatMap { held in current.map(Self.destination(of:)) == held ? held : nil }
@@ -1553,6 +1564,15 @@ extension LazySearchModel {
       }
     }
     return nil
+  }
+
+  /// Contextual Site Search tip when the user types a site name or keyword (e.g. "youtube", "yt", "github") and
+  /// pressing Tab right now will enter Site Search for that site (never app-filter targets).
+  public var siteSearchTip: SiteSearch? {
+    guard siteSearch == nil, filterValue == nil, omniboxExtension == nil, !isPrivate else { return nil }
+    let typed = text.trimmingCharacters(in: .whitespaces).lowercased()
+    guard typed.count >= 2, !typed.contains(" "), case .site(let site) = tabTarget?.mode else { return nil }
+    return site
   }
 
   /// A Site Search of the shipped list (`SiteSearch+Bundled`) or learned from history, not one of the first few or yours:
@@ -1704,6 +1724,7 @@ extension LazySearchModel {
     switch mode {
     case .site(let site):
       siteSearch = site
+      env.hints.signal(.siteSearchUsed)
       suggestionsTask?.cancel()
       searchSuggestions = []
       // (The previous text's grey completion would be searched on the site otherwise.)
@@ -1794,7 +1815,7 @@ extension LazySearchModel {
     guard let id = option.shelfItemID else { return false }
     removedShelfItemIDs.insert(id)
     // Undo while the bar is open (the toast's Undo leaves it open, ⌘Z too): the row comes back at once.
-    env.context.removeFromShelves([id], toastTitle: "Removed from Shelves", subtitle: option.title) { [weak self] in
+    env.context.removeFromShelves([id], toastTitle: "Removed from Shelves", menuName: "Remove from Shelves", subtitle: option.title) { [weak self] in
       guard let self, self.removedShelfItemIDs.remove(id) != nil else { return }
       self.refreshSnapshot()
     }

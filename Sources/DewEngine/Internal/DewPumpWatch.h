@@ -332,12 +332,20 @@ struct Image {
   uintptr_t start = 0;
   uintptr_t end = 0;
   char name[64] = {};  // the image's file name only, never its folder
+  uint8_t uuid[16] = {};  // LC_UUID: matches the build's dSYM, to name its frames later (all zero: none)
+  bool has_uuid = false;
 };
+
+// "1A2B3C4D-…" (uppercase, as dwarfdump prints it).
+inline std::string UUIDText(const uint8_t* u) {
+  return Format("%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X", u[0], u[1], u[2], u[3], u[4],
+                u[5], u[6], u[7], u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]);
+}
 
 class Images {
  public:
   static constexpr size_t kMax = 2048;
-  void Add(uintptr_t start, uintptr_t end, const char* path) {
+  void Add(uintptr_t start, uintptr_t end, const char* path, const uint8_t* uuid = nullptr) {
     if (count_ >= kMax || !path) {
       return;
     }
@@ -346,6 +354,10 @@ class Images {
     image.start = start;
     image.end = end;
     snprintf(image.name, sizeof(image.name), "%s", slash ? slash + 1 : path);
+    if (uuid) {
+      memcpy(image.uuid, uuid, sizeof(image.uuid));
+      image.has_uuid = true;
+    }
   }
   const Image* Find(uintptr_t pc) const {
     for (size_t i = 0; i < count_; ++i) {
@@ -366,15 +378,21 @@ class Images {
         continue;
       }
       const auto* cmd = (const struct load_command*)(header + 1);
+      uintptr_t text_size = 0;
+      const uint8_t* uuid = nullptr;
       for (uint32_t c = 0; c < header->ncmds; ++c) {
         if (cmd->cmd == LC_SEGMENT_64) {
           const auto* seg = (const struct segment_command_64*)cmd;
           if (strcmp(seg->segname, "__TEXT") == 0) {
-            Add((uintptr_t)header, (uintptr_t)header + seg->vmsize, path);
-            break;
+            text_size = seg->vmsize;
           }
+        } else if (cmd->cmd == LC_UUID) {
+          uuid = ((const struct uuid_command*)cmd)->uuid;
         }
         cmd = (const struct load_command*)((const char*)cmd + cmd->cmdsize);
+      }
+      if (text_size) {
+        Add((uintptr_t)header, (uintptr_t)header + text_size, path, uuid);
       }
     }
   }

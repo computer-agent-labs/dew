@@ -15,6 +15,12 @@ final class WebsiteDataCatalogTests: XCTestCase {
     ])
     XCTAssertEqual(records.map(\.domain), ["bbc.co.uk", "github.com", "linear.app"])
     XCTAssertEqual(records.first?.kinds, ["Cookies"])
+    let merged = WebsiteDataCatalog.merged(records + [
+      WebsiteDataRecord(domain: "github.com", kinds: ["Local Storage", "Cookies"]),
+      WebsiteDataRecord(domain: "storage.example", kinds: ["Site storage"]),
+    ])
+    XCTAssertEqual(merged.first { $0.domain == "github.com" }?.kinds, ["Cookies", "Local Storage"])
+    XCTAssertEqual(merged.last, WebsiteDataRecord(domain: "storage.example", kinds: ["Site storage"]))
   }
 
   func testClearingSitesDeletesTheirCookiesOnlyInThatProfile() async {

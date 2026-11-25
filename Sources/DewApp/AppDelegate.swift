@@ -449,8 +449,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     commands.resolver.isExtensionPopup = { [weak app] responder in app?.extensions?.popupBrowser(containing: responder) != nil }
     commands.resolver.isPopupModal = { [weak self] responder in self?.app(containing: responder)?.popupModalBrowser(containing: responder) != nil }
     commands.resolver.htmlFullscreenTabID = { [weak self] window in
-      guard window is HTMLFullscreenWindow else { return nil }
+      // WebKit's own fullscreen window (`BrowserHandle.ownFullscreenWindow`) is a page's video window too.
+      guard window is HTMLFullscreenWindow else { return self?.services?.runtime.tab(inOwnFullscreenWindow: window)?.id }
       return self?.services?.windows.open.lazy.compactMap { $0.htmlFullscreenTab(in: window) }.first?.id
+    }
+    // ⌘W in the engine's own fullscreen window takes the page out of fullscreen, as in the shell's window
+    // (`HTMLFullscreenWindowController.windowShouldClose`); it has no close of its own.
+    commands.monitor.closeKeyWindow = { [weak self] window in
+      guard let runtime = self?.services?.runtime, let tab = runtime.tab(inOwnFullscreenWindow: window) else { return window.performClose(nil) }
+      runtime.browser(for: tab)?.exitFullscreen()
     }
     app.keyEventHandler = { [weak commands] event, isPreDispatch in
       commands?.handleEngineKeyEvent(event, isPreDispatch: isPreDispatch) ?? false
@@ -917,6 +924,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // The windows open now come back at the next launch.
     services?.windows.prepareForQuit()
     QuitMarks.mark("quit.windowsSaved")
+    // Dew Agent's runs going now come back as interrupted, with Continue (saved before the flush).
+    if let services { AppExtras.core?.savingRunningChats(services) }
     appState?.shutdown()
     QuitMarks.mark("quit.sessionFlushed")
     services?.stopFlightRecorder(quitting: true)
@@ -1077,6 +1086,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     AppExtras.core?.terminating(services)
     QuitMarks.mark("quit.cropsDeleted")
     services?.hints?.stop(quitting: true)
+    // Done already when the quit came through `shutDownThenTerminate`; not when something terminates Dew directly.
+    if let services { AppExtras.core?.savingRunningChats(services) }
     appState?.shutdown()
     QuitMarks.mark("quit.sessionFlushedAgain")
     defer { QuitMarks.mark("app.willTerminateEnd") }
@@ -1156,7 +1167,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     guard let app = appState, let tab = app.focusedTab else { return }
     app.actions.removeTab(tab)
   }
-  @objc func undo(_ sender: Any?) { appState?.undo() }
   @objc func reloadPage(_ sender: Any?) {
     guard let app = appState, let tab = app.focusedTab else { return }
     app.runtime.reload(tab)

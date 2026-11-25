@@ -1,0 +1,136 @@
+diff --git a/chrome/services/mac_notifications/mac_notification_provider_impl.mm b/chrome/services/mac_notifications/mac_notification_provider_impl.mm
+index 0da7ef1..bf7a259 100644
+--- a/chrome/services/mac_notifications/mac_notification_provider_impl.mm
++++ b/chrome/services/mac_notifications/mac_notification_provider_impl.mm
+@@ -10,6 +10,7 @@
+ #include <utility>
+ 
+ #include "base/check.h"
++#include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "base/functional/callback_helpers.h"
+ #include "chrome/common/chrome_features.h"
+@@ -31,6 +32,21 @@
+     mojo::PendingRemote<mojom::MacNotificationActionHandler> handler) {
+   DCHECK(!service_);
+ 
++  // Dew: in the browser process (the in-process banner provider; the browser
++  // has no --type) notifications go through UNUserNotificationCenter. macOS
++  // refuses NSUserNotificationCenter from an app that also uses
++  // UNUserNotificationCenter ("You can't mix modern clients with legacy
++  // clients"), which the embedder does for its own notifications. The
++  // "Alerts" helper (its own bundle) keeps NSUserNotificationCenter below.
++  if (!base::CommandLine::ForCurrentProcess()->HasSwitch("type")) {
++    auto service_un = std::make_unique<MacNotificationServiceUN>(
++        std::move(handler), base::DoNothing(),
++        [UNUserNotificationCenter currentNotificationCenter]);
++    service_un->Bind(std::move(service));
++    service_ = std::move(service_un);
++    return;
++  }
++
+ // MacNotificationServiceNS implements the Chromium interface to the
+ // NSUserNotificationCenter deprecated API. It is in the process of being
+ // replaced by UNNotification, above, and warnings about its deprecation are not
+@@ -46,3 +62,12 @@
+ }
+ 
+ }  // namespace mac_notifications
++
++// Dew: present when the browser's own notifications go through
++// UNUserNotificationCenter (above). The embedder then makes its notification
++// centre delegate the centre's delegate before startup; see
++// MacNotificationServiceUN.
++extern "C" __attribute__((visibility("default"))) int
++dew_mac_notifications_un_v1() {
++  return 1;
++}
+diff --git a/chrome/services/mac_notifications/mac_notification_service_un.mm b/chrome/services/mac_notifications/mac_notification_service_un.mm
+index ad07135..a7d6ae9 100644
+--- a/chrome/services/mac_notifications/mac_notification_service_un.mm
++++ b/chrome/services/mac_notifications/mac_notification_service_un.mm
+@@ -132,6 +132,15 @@ bool IsAttachmentError(NSError* _Nullable error) {
+ 
+ }  // namespace
+ 
++// Dew: the embedder's notification centre delegate, when it shares the centre
++// with Chromium (Dew's own notifications use it too).
++@interface NSObject (DewNotificationCenterSharing)
++- (void)dew_addChromiumNotificationDelegate:
++    (id<UNUserNotificationCenterDelegate>)delegate;
++- (void)dew_removeChromiumNotificationDelegate:
++    (id<UNUserNotificationCenterDelegate>)delegate;
++@end
++
+ namespace mac_notifications {
+ 
+ struct MacNotificationServiceUN::PendingDelivery {
+@@ -160,7 +169,16 @@ bool IsAttachmentError(NSError* _Nullable error) {
+       initWithActionHandler:base::BindRepeating(
+                                 &MacNotificationServiceUN::OnNotificationAction,
+                                 weak_factory_.GetWeakPtr())];
+-  notification_center_.delegate = delegate_;
++  // Dew: an embedder delegate that shares the centre with Chromium (it answers
++  // -dew_addChromiumNotificationDelegate:) gets ours and passes on the
++  // responses for Chromium's notifications; otherwise ours is the delegate.
++  id<UNUserNotificationCenterDelegate> embedder = notification_center_.delegate;
++  if ([embedder respondsToSelector:@selector(
++                    dew_addChromiumNotificationDelegate:)]) {
++    [(id)embedder dew_addChromiumNotificationDelegate:delegate_];
++  } else {
++    notification_center_.delegate = delegate_;
++  }
+ 
+   // Query current notification settings and authorization status.
+   SynchronizePermissionStatus(/*log_result=*/true);
+@@ -193,7 +211,13 @@ bool IsAttachmentError(NSError* _Nullable error) {
+ MacNotificationServiceUN::~MacNotificationServiceUN() {
+   [NSNotificationCenter.defaultCenter
+       removeObserver:did_become_active_observer_];
+-  [notification_center_ setDelegate:nil];
++  id<UNUserNotificationCenterDelegate> current = notification_center_.delegate;
++  if ([current respondsToSelector:@selector(
++                   dew_removeChromiumNotificationDelegate:)]) {
++    [(id)current dew_removeChromiumNotificationDelegate:delegate_];
++  } else if (current == delegate_) {
++    [notification_center_ setDelegate:nil];
++  }
+ }
+ 
+ void MacNotificationServiceUN::Bind(
+@@ -446,6 +470,10 @@ bool IsAttachmentError(NSError* _Nullable error) {
+     for (UNNotification* toast in toasts) {
+       NSDictionary* user_info = toast.request.content.userInfo;
+       NSString* toast_id = [user_info objectForKey:kNotificationId];
++      // Dew: the embedder's own notifications share the centre; not ours.
++      if (!toast_id) {
++        continue;
++      }
+       NSString* toast_profile_id =
+           [user_info objectForKey:kNotificationProfileId];
+       bool toast_incognito =
+@@ -523,7 +551,12 @@ bool IsAttachmentError(NSError* _Nullable error) {
+ 
+ void MacNotificationServiceUN::CloseAllNotifications() {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+-  [notification_center_ removeAllDeliveredNotifications];
++  // Dew: only Chromium's; the embedder's own notifications share the centre.
++  NSMutableArray<NSString*>* identifiers = [NSMutableArray array];
++  for (const auto& [notification_id, notification] : delivered_notifications_) {
++    [identifiers addObject:base::SysUTF8ToNSString(notification_id)];
++  }
++  [notification_center_ removeDeliveredNotificationsWithIdentifiers:identifiers];
+   category_manager_.ReleaseAllCategories();
+   delivered_notifications_.clear();
+ }
+@@ -711,6 +744,10 @@ bool IsAttachmentError(NSError* _Nullable error) {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+ 
+   for (UNNotification* notification in notifications) {
++    // Dew: the embedder's own notifications share the centre; not ours.
++    if (![notification.request.content.userInfo objectForKey:kNotificationId]) {
++      continue;
++    }
+     auto meta = mac_notifications::GetMacNotificationMetadata(
+         notification.request.content.userInfo);
+     std::string notification_id = DeriveMacNotificationId(meta->id);

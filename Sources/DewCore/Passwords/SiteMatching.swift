@@ -50,11 +50,11 @@ public enum SiteMatching {
   }
 
   static func samePasswordSite(_ lhs: String, _ rhs: String) -> Bool {
-    passwordSite(of: lhs) == passwordSite(of: rhs)
+    registrableSite(of: lhs) == registrableSite(of: rhs)
   }
 
-  /// Only widen an exact hostname match when the list recognizes the registry or hosting suffix.
-  private static func passwordSite(of raw: String) -> String {
+  /// Use the full public suffix list, keeping the exact host when the registry or hosting suffix is unknown.
+  static func registrableSite(of raw: String) -> String {
     let host = normalizedHost(raw) ?? raw.lowercased()
     guard !host.allSatisfy({ $0.isNumber || $0 == "." }), !host.contains(":"),
           let ascii = PublicSuffixList.asciiHost(host) else { return host }
@@ -66,9 +66,9 @@ public enum SiteMatching {
   public static func credentials(_ all: [SavedCredential], forPageHost pageHost: String, typedUsername: String = "") -> [SavedCredential] {
     guard let host = normalizedHost(pageHost) else { return [] }
     let typed = typedUsername.lowercased()
-    let pageSite = passwordSite(of: host)
+    let pageSite = registrableSite(of: host)
     return all
-      .filter { passwordSite(of: $0.host) == pageSite }
+      .filter { registrableSite(of: $0.host) == pageSite }
       .sorted { lhs, rhs in
         func key(_ c: SavedCredential) -> (Int, Int, String, String) {
           (c.host == host ? 0 : 1, !typed.isEmpty && c.username.lowercased().hasPrefix(typed) ? 0 : 1, c.username.lowercased(), c.host)

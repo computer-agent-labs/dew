@@ -153,6 +153,10 @@ public struct BrowserState: Equatable, Sendable {
   public var isMuted: Bool = false
   /// HTML fullscreen (element.requestFullscreen).
   public var isFullscreen: Bool = false
+  /// The engine shows the page's fullscreen in a window of its own (WebKit's, in its own Space): the shell presents no
+  /// window for it, and the page counts as shown there. Still true while that window takes the page back (`isFullscreen`
+  /// is false by then). Told with `.fullscreen`.
+  public var isInOwnFullscreenWindow: Bool = false
   /// `<meta name="theme-color">` if present.
   public var themeColor: RGBA?
   /// Sampled color of the top rows of the rendered page ("Magic" theme input); nil when the strip isn't uniform.
@@ -292,6 +296,20 @@ public enum OpenDisposition: Sendable, Equatable {
   case saveToDisk         // ⌥-click / download attribute
   case offTheRecord
   case other
+
+  /// Where a link clicked with `modifiers` (or the middle button) opens, as Chromium decides it on a Mac
+  /// (`DispositionFromClick`): ⌘ or the middle button a page behind (⇧ too: in front), ⇧ alone the other pane, ⌘⌥
+  /// Chromium 158's split view (`.newWindow`; Dew shows it in Peek, `TabRuntime.opensInPeek`). Nil: the page itself (a
+  /// plain click; ⌥ alone, Chromium's download; ⌃, a right-click on a Mac). For an engine that leaves modifier clicks
+  /// to the app (WebKit).
+  public static func forLinkClick(modifiers: NSEvent.ModifierFlags, middleButton: Bool) -> OpenDisposition? {
+    let shift = modifiers.contains(.shift)
+    if middleButton || modifiers.contains(.command) {
+      if !middleButton, !shift, modifiers.contains(.option) { return .newWindow }
+      return shift ? .newForegroundTab : .newBackgroundTab
+    }
+    return shift ? .newWindow : nil
+  }
 }
 
 public struct PopupFeatures: Sendable, Equatable {
@@ -472,6 +490,14 @@ public enum NavigationPolicy: Sendable, Equatable {
   var url: URL? { get }
   var errorCode: Int { get }
   var errorDescription: String { get }
+  /// False for a host that only allows secure connections (HSTS, as Chrome does): no way past the error, and a
+  /// `respond(proceed: true)` is a Go back.
+  var canProceed: Bool { get }
+  /// Go back (`respond(proceed: false)`) leaves the failed load and goes back, with no error card (Chrome's "Back to
+  /// safety"): for a link or a typed address, to the page the person was on (a Chromium page's failing Back or reload
+  /// goes one further, as in Chrome). False on a first load, with no page to go back to: the error card shows, and the
+  /// card's button says Cancel.
+  var returnsToPage: Bool { get }
   func respond(proceed: Bool)
 }
 
@@ -694,6 +720,8 @@ public struct PageCapabilities: Sendable, Equatable {
   /// While true, mouse-move/hover events are not delivered to the page (the floating sidebar's panel, modals over content).
   func setIgnoresMouseMoves(_ ignore: Bool)
   func exitFullscreen()
+  /// The engine's own fullscreen window while the page is in it (`BrowserState.isInOwnFullscreenWindow`), else nil.
+  var ownFullscreenWindow: NSWindow? { get }
 
   /// Find in page, as Chrome's find bar does: a new search (`findNext` false) starts on its first match, a step
   /// (`findNext` true) goes to the next (`forward`) or previous match, a step with another text is a new search, and a
@@ -706,6 +734,10 @@ public struct PageCapabilities: Sendable, Equatable {
   /// `state.preferredContentSize` (a page wider than `maximum` scrolls).
   func setAutoResize(minimum: CGSize, maximum: CGSize)
   func setAudioMuted(_ muted: Bool)
+  /// Preferences › Advanced "Notifications — From webpages" (`WebNotificationMuting`): while muted, the page's current
+  /// document shows no notification and reports each one it tried (`WebNotificationFilter.messageName`). A new document
+  /// starts unmuted. Default: the filter script in the page's main world (Chromium); a WebKit page holds the flag itself.
+  func setNotificationsMuted(_ muted: Bool)
   /// Asks the page's media session to play, pause, or go to the next / previous track: the page's own handler when it
   /// took one, else (play and pause) the element the session follows. Nothing happens without a session.
   func mediaControl(_ action: MediaControlAction)
@@ -796,6 +828,13 @@ public struct PageCapabilities: Sendable, Equatable {
   func browser(_ browser: any BrowserHandle, willOpen url: URL?, disposition: OpenDisposition, features: PopupFeatures, userGesture: Bool) -> OpenDecision
   /// A child browser created by the page (window.open / target=_blank). The app decides where it lives.
   func browser(_ browser: any BrowserHandle, didOpenChild child: any BrowserHandle, disposition: OpenDisposition, features: PopupFeatures)
+  /// A link clicked with a modifier (⌘, ⇧, ⌘⌥, the middle button) that the engine offers the app rather than opening
+  /// a child itself, after `willOpen` allowed it: WebKit asks it as a navigation of the page; Chromium opens it by its
+  /// address (`OnOpenURLFromTab`). It has no `window.opener`, so the app may open it as a new page of its own would
+  /// open, where `disposition` says, in the engine routing picks for `url`. True: the app opened it (or dropped it);
+  /// false: the engine goes on as before (WebKit: the click navigates the page itself; Chromium: it opens the link as
+  /// the page's child).
+  func browser(_ browser: any BrowserHandle, opensLinkInNewPage url: URL, disposition: OpenDisposition) -> Bool
 
   /// Every main-frame and sub-frame navigation before it starts (locked tabs, external schemes, per-site prefs).
   func browser(_ browser: any BrowserHandle, decidePolicyFor request: NavigationRequest) -> NavigationPolicy
@@ -1145,6 +1184,13 @@ public enum BrowserColorScheme: Sendable {
   case system, light, dark
 }
 
+/// The outcome of clearing website data. Older engines can clear cookies even when some storage cannot be cleared.
+public enum WebsiteDataClearResult: Equatable, Sendable {
+  case cleared, partial, failed
+
+  public var cookiesCleared: Bool { self != .failed }
+}
+
 @MainActor public protocol BrowserEngine: AnyObject {
   var delegate: (any BrowserEngineDelegate)? { get set }
   var extensions: any ExtensionsController { get }
@@ -1162,7 +1208,13 @@ public enum BrowserColorScheme: Sendable {
   func createBrowser(_ config: BrowserConfig) -> any BrowserHandle
   /// Scripts injected into every browser created after the call (and into new documents of existing ones).
   func setUserScripts(_ scripts: [UserScript])
-  func clearBrowsingData(profile: ProfileKind, since: Date?) async
+  func clearWebsiteData(profile: ProfileKind) async -> WebsiteDataClearResult
+  /// Whether `host` only allows secure connections in `profile` (HSTS: the engine's preload list and what sites asked
+  /// for there; a private profile, or one the engine hasn't loaded, gets the preload list only). False when the engine
+  /// can't say.
+  func requiresSecureConnections(host: String, profile: ProfileKind) async -> Bool
+  /// Clears the profile's cookie jar, including cookies of sites with no open page, and flushes the change to disk.
+  func clearCookies(profile: ProfileKind) async -> Bool
   /// Import cookies (SigmaOS / other browsers) into a profile.
   func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int
   /// Stores engine-neutral cookies in a profile with every attribute the engine keeps and returns how many were
@@ -1172,11 +1224,14 @@ public enum BrowserColorScheme: Sendable {
   /// Every cookie in a profile's store, expired ones excluded (engine → model, docs/cookies.md). CEF reports partitioned
   /// (CHIPS) cookies without their partition key.
   func allCookies(profile: ProfileKind) async -> [CookieRecord]
+  /// Lists stored website data on demand, including sites with no open page.
+  func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory
   /// Writes a profile's pending cookie changes to disk.
   func flushCookies(profile: ProfileKind) async
-  /// Deletes the stored data of some sites (registrable domains) in a profile: their cookies, and the storage
-  /// (local storage, IndexedDB, cache storage, service workers) of their http(s) origins with and without "www.".
-  func deleteWebsiteData(sites: [String], profile: ProfileKind) async
+  /// Deletes cookies and site storage for the selected site keys in one profile.
+  /// Engines without storage-aware filtering can report partial coverage.
+  @discardableResult
+  func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult
   /// Per-origin content setting (camera, mic, geolocation, notifications, autoplay, popups, ads…). Camera / microphone
   /// also go to the origins of that site (host with or without "www.") a prompt was answered for in the profile (http,
   /// another port): the app's settings for a site reach its prompts' answers.

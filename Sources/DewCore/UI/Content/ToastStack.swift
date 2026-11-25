@@ -14,8 +14,8 @@ import SwiftUI
 /// (`ToastPeekMask`): the rest of it, under the next card, would show through it.
 public struct ToastStack<Item: Identifiable, Card: View>: View {
   public static var width: CGFloat { 350 }
-  /// Old `APP_MARGIN + 5` below the stack.
-  public static var bottomMargin: CGFloat { ToastStackLayout.margin + 5 }
+  /// Floats the toast stack cleanly above the page card's bottom edge (`APP_MARGIN` + 18 pt).
+  public static var bottomMargin: CGFloat { ToastStackLayout.margin + 18 }
   /// Transparent margin inside the clip above and beside the cards (old `.padding([.top, .horizontal], 20)`).
   public static var clipMargin: CGFloat { 20 }
   /// Room the clip leaves below glass cards for their own shadow (the emboss's, 5 pt down and right).

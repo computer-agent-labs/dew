@@ -38,11 +38,13 @@ public enum CommandTarget: Sendable {
   case activeTab
   /// Key mini-window's tab, else the main tab.
   case miniWindowAndPrimaryTab
+  /// Key mini-window's tab, else the side tab.
+  case miniWindowAndSecondaryTab
   case primaryTab
   case secondaryTab
 
   /// Resolves to the key mini-window's tab when there is one.
-  public var includesMiniWindow: Bool { self == .activeTab || self == .miniWindowAndPrimaryTab }
+  public var includesMiniWindow: Bool { self == .activeTab || self == .miniWindowAndPrimaryTab || self == .miniWindowAndSecondaryTab }
 }
 
 /// A registered command.
@@ -123,6 +125,7 @@ public struct CommandInvocation {
     switch target {
     case .activeTab: return context.activeTabID
     case .miniWindowAndPrimaryTab: return context.miniWindowOrPrimaryTabID
+    case .miniWindowAndSecondaryTab: return context.miniWindowTabID ?? context.secondaryTabID
     case .primaryTab: return context.primaryTabID
     case .secondaryTab: return context.secondaryTabID
     }

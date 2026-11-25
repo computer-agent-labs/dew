@@ -241,13 +241,20 @@ final class DownloadEntry: Identifiable {
   @ObservationIgnored weak var item: (any DownloadItem)?
   init(item: any DownloadItem) {
     id = item.id
-    filename = item.suggestedFilename
+    filename = DownloadNaming.shownName(suggested: item.suggestedFilename, destination: item.destination)
+    // The name the site offered: Tidy Downloads names from it (and reads the file's own name when it renames).
     source = DownloadSource(originalName: item.suggestedFilename)
     self.item = item
     update(from: item)
   }
   func update(from item: any DownloadItem) {
     destination = movedTo ?? item.destination
+    // The name it's saved under ("name (1).ext" beside a file of the same name), not the one offered; once Dew moved it,
+    // the moved name stays (`moved(to:)`).
+    if movedTo == nil {
+      let shown = DownloadNaming.shownName(suggested: item.suggestedFilename, destination: item.destination)
+      if shown != filename { filename = shown }
+    }
     received = item.receivedBytes
     total = item.totalBytes
     state = item.state
@@ -382,8 +389,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
                           sticky: toast.sticky, showsDismissButton: toast.sticky, action: action))
   }
 
-  func registerUndo(title: String, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
-    app.undoStack.push(title: title, stackUndo: stack, undo: undo, cleanup: cleanup ?? {})
+  func registerUndo(title: String, menuName: String?, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
+    app.undoStack.push(title: title, menuName: menuName, stackUndo: stack, undo: undo, cleanup: cleanup ?? {})
   }
   var undoChangeCount: Int? { app.undoStack.changeCount }
   func removeLastUndo() { app.undoStack.removeLast() }
@@ -503,6 +510,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   ///   <workspace>" instead of the window controls.
   func openMiniWindows(for tabs: [BrowserTab], external: Bool) {
     for (i, tab) in tabs.enumerated() { miniWindows.open(tab: tab, app: app, index: i, external: external) }
+    if !external, !tabs.isEmpty { app.actions.hints.signal(.pagePoppedOut) }
     app.refreshDisplayedTabs(immediately: true)
   }
 
@@ -952,7 +960,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       // A clear name isn't renamed: the page isn't read at all.
       if !off { AppExtras.downloadRename?.downloadStarted(entry, item: item, from: tab, in: app) }
     }
-    app.toasts.post(Toast(id: "download.\(item.id)", title: "Downloading…", text: item.suggestedFilename, icon: "arrow.down.circle.fill",
+    app.toasts.post(Toast(id: "download.\(item.id)", title: "Downloading…", text: entry.filename, icon: "arrow.down.circle.fill",
                           iconColorRole: .accent, sticky: true, showsDismissButton: true, progress: 0))
   }
 
@@ -991,7 +999,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       app.toasts.dismiss(id: id)
       app.toasts.dismiss(id: id + ".danger")
       if case .failed = item.state {
-        app.toasts.post(Toast(id: id + ".failed", title: "Can’t download file…", text: item.suggestedFilename, icon: "rays", iconColorRole: .failure))
+        app.toasts.post(Toast(id: id + ".failed", title: "Can’t download file…", text: entry.filename, icon: "rays", iconColorRole: .failure))
       }
     }
   }

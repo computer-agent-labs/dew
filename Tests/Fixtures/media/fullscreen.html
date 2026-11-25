@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>HTML fullscreen</title>
+<!-- ?src=mp4: the video is H.264 (WebKit pages); else VP9. -->
 <link rel="stylesheet" href="/lib/fixture.css">
 <script src="/__config.js"></script>
 <script src="/lib/fixture.js"></script>
@@ -18,6 +19,7 @@
 <script>
 (function () {
   const stage = document.getElementById('stage');
+  if (F.params.get('src') === 'mp4') document.getElementById('v').src = '/media/test-h264.mp4';
   F.report('fullscreen', false);
   document.addEventListener('fullscreenchange', function () {
     const on = !!document.fullscreenElement;

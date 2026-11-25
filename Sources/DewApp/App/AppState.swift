@@ -146,6 +146,9 @@ final class AppState {
   @ObservationIgnored private(set) var isClosed = false
   /// The window (set by `MainWindowController`).
   @ObservationIgnored weak var window: NSWindow?
+  /// The pointer is on this window's Tips card (`HintPresenter`): the card covers the page under it, which gets no
+  /// moves meanwhile (`updateMouseShield`).
+  @ObservationIgnored var pointerOnHintCard = false
   /// This window's layer for Find the Raccoon's raccoons out at the sidebar (`RaccoonLayerView`).
   @ObservationIgnored weak var raccoonLayer: RaccoonLayerView?
   /// Find the Raccoon is on screen in this window: the window is in the Dark theme while it is, whatever the theme
@@ -166,6 +169,9 @@ final class AppState {
   var isFullScreen = false
   /// Windows presenting this window's pages in HTML fullscreen, one per page (see `HTMLFullscreen.swift`).
   var htmlFullscreenWindows: [HTMLFullscreenWindowController] = []
+  /// This window's pages the engine's own fullscreen window took (WebKit's), kept while it shows them, shown here or
+  /// not any more (the pane went to another page): closing this window ends their fullscreen (`engineFullscreenTabs`).
+  @ObservationIgnored var engineFullscreenTabIDs: Set<UUID> = []
   /// Picture in Picture asked from a page's full screen, waiting for the page to leave it (`togglePictureInPicture(of:)`).
   @ObservationIgnored var pictureInPictureAfterFullscreen: (tabID: UUID, request: UUID, task: Task<Void, Never>)?
   var isKeyWindow = true
@@ -953,7 +959,7 @@ final class AppState {
     }
     for update in notificationMuting.updates(for: pages, setting: preferences.notificationSetting) {
       guard let tab = library.tab(withID: update.tabID), let browser = runtime.browser(for: tab) else { continue }
-      Task { @MainActor in _ = try? await browser.evaluateJavaScript(WebNotificationFilter.muteScript(update.muted)) }
+      browser.setNotificationsMuted(update.muted)
     }
   }
 
@@ -1024,6 +1030,9 @@ final class SidebarUIState {
   /// while the sidebar is hidden, nil while it isn't shown at all (HTML fullscreen).
   @ObservationIgnored var frameInWindow: CGRect?
   var renamingTabID: UUID?
+  /// The page carried off by its title in the top bar (`DragController.beginAddressDrag`), until the drag ends: its title
+  /// has left the bar (`TitleBarPill`).
+  var addressDragTabID: UUID?
   /// The folder or divider whose name is being edited (`FolderRowView`, `DividerRowView`).
   var renamingFolderItemID: UUID?
   /// The folder or divider whose icon picker is open.
@@ -1093,6 +1102,10 @@ struct SidebarDropFrames {
   /// The "+" is pinned past the scrolling tiles (the workspace row), not one of them (the column).
   var newWorkspaceButtonPinned = false
   var splitScreen: CGRect?
+  /// The main card while a side page is dragged, and the side card while a main page is, with the split screen open
+  /// (`PaneDropTarget`): a release there sends the page across.
+  var mainCard: CGRect?
+  var sideCard: CGRect?
   /// The applets section (current workspace's column).
   var applets: CGRect?
 

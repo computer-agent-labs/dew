@@ -4,7 +4,8 @@ import Foundation
 /// Dew's engine with a second one beside it: Chromium (`primary`, CEF) for every page, and a system
 /// WebKit engine for the pages WebKit routing sends there (`BrowserConfig.engine`, `WebKitRouting`). The WebKit engine
 /// is made on the first WebKit page, never at launch and never warmed: with the feature off, or before its first
-/// page, nothing of WebKit loads. Extensions, content settings and cookie imports stay Chromium's; profile data calls
+/// page, nothing of WebKit loads. Extensions, content settings and cookie imports stay Chromium's (a WebKit page's site
+/// prompts read and keep their answers there, a private page's in the WebKit engine); profile data calls
 /// (clearing browsing data, a site's data, a deleted profile's) reach both engines: WebKit's stores are cleared even when
 /// no WebKit page was made in this run, once a store was ever made (`webKitStoresUsed`).
 @MainActor
@@ -70,38 +71,70 @@ public final class RoutingEngine: BrowserEngine {
 
   public func setUserScripts(_ scripts: [UserScript]) { primary.setUserScripts(scripts) }
 
-  public func clearBrowsingData(profile: ProfileKind, since: Date?) async {
-    await primary.clearBrowsingData(profile: profile, since: since)
-    await webKitForData?.clearBrowsingData(profile: profile, since: since)
+  public func requiresSecureConnections(host: String, profile: ProfileKind) async -> Bool {
+    await primary.requiresSecureConnections(host: host, profile: profile)
+  }
+
+  public func clearWebsiteData(profile: ProfileKind) async -> WebsiteDataClearResult {
+    let generation = accountGeneration
+    let primaryResult = await primary.clearWebsiteData(profile: profile)
+    guard accountGeneration == generation else { return .failed }
+    return primaryResult.combining(await webKitForData?.clearWebsiteData(profile: profile))
+  }
+
+  public func clearCookies(profile: ProfileKind) async -> Bool {
+    let generation = accountGeneration
+    let primaryCleared = await primary.clearCookies(profile: profile)
+    guard accountGeneration == generation else { return false }
+    let webKitCleared = await webKitForData?.clearCookies(profile: profile) ?? true
+    return primaryCleared && webKitCleared
   }
 
   public func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int { await primary.setCookies(cookies, profile: profile) }
   public func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int { await primary.importCookies(cookies, profile: profile) }
   public func allCookies(profile: ProfileKind) async -> [CookieRecord] { await primary.allCookies(profile: profile) }
-  /// The WebKit store's cookies of `profile` (Preferences › Websites › Data lists their sites beside Chromium's); none
-  /// when no WebKit store was ever made. `allCookies` stays Chromium's (sync and export read it).
-  public func webKitCookies(profile: ProfileKind) async -> [CookieRecord] { await webKitForData?.allCookies(profile: profile) ?? [] }
+  public func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory {
+    let generation = accountGeneration
+    var inventory = await primary.websiteDataInventory(profile: profile)
+    guard accountGeneration == generation else { return WebsiteDataInventory() }
+    let webKit = await webKitForData?.websiteDataInventory(profile: profile)
+    guard accountGeneration == generation else { return WebsiteDataInventory() }
+    inventory.records = WebsiteDataCatalog.merged(inventory.records + (webKit?.records ?? []))
+    return inventory
+  }
   public func flushCookies(profile: ProfileKind) async { await primary.flushCookies(profile: profile) }
 
-  public func deleteWebsiteData(sites: [String], profile: ProfileKind) async {
-    await primary.deleteWebsiteData(sites: sites, profile: profile)
-    await webKitForData?.deleteWebsiteData(sites: sites, profile: profile)
+  @discardableResult
+  public func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult {
+    let generation = accountGeneration
+    let primaryResult = await primary.deleteWebsiteData(sites: sites, profile: profile)
+    guard accountGeneration == generation else { return .failed }
+    return primaryResult.combining(await webKitForData?.deleteWebsiteData(sites: sites, profile: profile))
   }
 
+  // A WebKit page's site prompts read the persistent profiles' settings from Chromium (`WebKitSiteDecisions`). Writes
+  // reach the WebKit engine too: it keeps its private pages' (Chromium has no context for them), and a lasting write
+  // ends a WebKit page's Allow for this visit, as it ends Chromium's.
   public func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
     primary.setContentSetting(kind, origin: origin, value: value, profile: profile)
+    webKit?.setContentSetting(kind, origin: origin, value: value, profile: profile)
   }
   public func clearContentSetting(_ kind: ContentSettingKind, origin: URL, ifCurrently value: ContentSettingValue, profile: ProfileKind) {
     primary.clearContentSetting(kind, origin: origin, ifCurrently: value, profile: profile)
+    webKit?.clearContentSetting(kind, origin: origin, ifCurrently: value, profile: profile)
   }
   public func reconcileContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
     primary.reconcileContentSetting(kind, origin: origin, value: value, profile: profile)
+    webKit?.reconcileContentSetting(kind, origin: origin, value: value, profile: profile)
   }
   public func contentSetting(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> ContentSettingValue {
-    primary.contentSetting(kind, origin: origin, profile: profile)
+    let value = primary.contentSetting(kind, origin: origin, profile: profile)
+    guard value == .default, profile.isIncognito, let webKit else { return value }
+    return webKit.contentSetting(kind, origin: origin, profile: profile)
   }
   public func contentSettingIsAllowedOnce(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> Bool {
     primary.contentSettingIsAllowedOnce(kind, origin: origin, profile: profile)
+      || webKit?.contentSettingIsAllowedOnce(kind, origin: origin, profile: profile) == true
   }
 
   public func deleteProfileData(_ profile: ProfileKind) async {
@@ -123,6 +156,7 @@ public final class RoutingEngine: BrowserEngine {
 
   public func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) {
     primary.setDefaultContentSetting(kind, value: value)
+    if kind == .notifications { webKit?.setDefaultContentSetting(kind, value: value) }
   }
   public func setProtectedPlaybackWatch(_ on: Bool) { primary.setProtectedPlaybackWatch(on) }
   public func setPictureInPictureCorners(radius: CGFloat, continuous: Bool) { primary.setPictureInPictureCorners(radius: radius, continuous: continuous) }
@@ -144,6 +178,15 @@ public final class RoutingEngine: BrowserEngine {
   public func shutdown() async {
     await webKit?.shutdown()
     await primary.shutdown()
+  }
+}
+
+extension WebsiteDataClearResult {
+  /// A profile's clear reaches both engines once WebKit has stores; neither engine can hide the other's incomplete clear.
+  func combining(_ other: Self?) -> Self {
+    if self == .failed || other == .failed { return .failed }
+    if self == .partial || other == .partial { return .partial }
+    return .cleared
   }
 }
 

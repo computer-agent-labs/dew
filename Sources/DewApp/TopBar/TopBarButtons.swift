@@ -151,8 +151,9 @@ struct TopBarItemButton: View {
   }
 }
 
-/// The variants a place may be drawn as, most buttons first (`ViewThatFits` picks the first that fits): its first `keep`
-/// buttons and, when some folded, a "…" listing the rest. The last keeps none.
+/// The variants a place may be drawn as, most buttons first (the place shows the first that fits: `TopBarRightButtons`
+/// and the title pill pick it from their room, the sidebar's row by `ViewThatFits`): its first `keep` buttons and, when
+/// some folded, a "…" listing the rest. The last keeps none.
 struct ButtonFold: Identifiable {
   let shown: [ButtonLayout.Item]
   let folded: [ButtonLayout.Item]

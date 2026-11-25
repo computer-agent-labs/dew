@@ -17,13 +17,37 @@ final class ReportDiagnosticsProvider: ReportDiagnosticsSource {
   init(services: AppServices) {
     self.services = services
     metricKitFolder = services.dataDirectory.appendingPathComponent("Diagnostics/MetricKit", isDirectory: true)
-    if FlightRecorder.isEnabled { MetricKitWatch.shared.start(folder: metricKitFolder) }
+    if FlightRecorder.isEnabled {
+      MetricKitWatch.shared.start(folder: metricKitFolder)
+      Self.keepFreezes(in: services)
+    }
+  }
+
+  /// The engine's main-thread freezes (on its recorder's thread, once each has ended): kept with the flight recorder's
+  /// samples, and a line in the journal. Made with each account's data, so the open account's recorder takes them; one
+  /// whose data is closing (`stopped`) takes none.
+  private static func keepFreezes(in services: AppServices) {
+    DewEngineBootstrap.onMainFreeze { [weak services] record in
+      guard let freeze = MainFreeze(engineRecord: record) else { return }
+      Task { @MainActor [weak services] in
+        guard let recorder = services?.flightRecorder, !recorder.stopped else { return }
+        recorder.add(freeze)
+        recorder.journal.note(.freeze, note: freeze.lengthNote, at: freeze.time)
+      }
+    }
   }
 
   func healthSamples(since: Date) -> [HealthSample] { services?.flightRecorder.samples(since: since) ?? [] }
 
   func journalEvents(since: Date) -> [JournalEvent] {
     FlightRecorder.isEnabled ? FlightJournal.shared.events(since: since) : []
+  }
+
+  func freezes(since: Date) -> [MainFreeze] { services?.flightRecorder.freezes(since: since) ?? [] }
+
+  func freezeTotals() -> MainFreezeTotals? {
+    guard FlightRecorder.isEnabled, let engine = services?.engine else { return nil }
+    return MainFreezeTotals(engineStats: DewEngineBootstrap.mainFreezes(engine))
   }
 
   /// The log since `since`, and never from before this account's data opened in this process (another account's may

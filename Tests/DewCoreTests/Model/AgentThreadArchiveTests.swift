@@ -428,7 +428,7 @@ final class AgentThreadArchiveTests: XCTestCase {
   func testRelaunchLeavesInterruptedThreadsInert() throws {
     let (thread, _) = try kept(state: .needsYou)
     XCTAssertNotNil(library.agentThread(thread.id)?.pendingRequest)
-    library.settleInterruptedAgentThreads()
+    library.settleInterruptedAgentThreads(dewAgentRecovers: true)  // as Dew's own build, which recovers Dew Agent's runs
     let settled = try XCTUnwrap(library.agentThread(thread.id))
     XCTAssertEqual(settled.state, .idle)
     XCTAssertNil(settled.runID)

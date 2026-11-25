@@ -59,15 +59,15 @@ final class LiveExtensionsRecordsTests: XCTestCase {
     XCTAssertEqual(LiveSyncRecords.syncedExtension(["on": .string("somewhere")], over: mine, id: darkReader), mine, "a newer build's value: this Mac's stays")
   }
 
-  /// A workspace this Mac left goes null; one kept here keeps the row's value.
-  func testAWorkspaceLeftHereGoesNullAndAKeptOneKeepsTheRowsValue() {
+  /// A workspace this Mac showed and left goes null; one kept here is neither sent nor nulled.
+  func testAWorkspaceLeftHereGoesNullAndAKeptOneIsLeftAlone() {
     let kept = UUID().uuidString
-    let base: LiveFields = ["on": .string("workspaces"), LiveSyncRecords.workspaceField(work)!: .string("on"),
-                            LiveSyncRecords.workspaceField(kept)!: .string("pinned")]
+    let shown: LiveFields = ["on": .string("workspaces"), LiveSyncRecords.workspaceField(work)!: .string("on"),
+                             LiveSyncRecords.workspaceField(kept)!: .string("pinned")]
     let mine: LiveFields = ["on": .string("everywhere"), "pinned": .bool(false), "name": .string("x")]
-    let out = LiveSyncRecords.keepingWorkspaceFields(mine, base: base) { $0 == kept }
+    let out = LiveSyncRecords.outgoingWebext(mine, shown: shown) { $0 == kept }
     XCTAssertEqual(out[LiveSyncRecords.workspaceField(work)!], .null)
-    XCTAssertEqual(out[LiveSyncRecords.workspaceField(kept)!], .string("pinned"))
+    XCTAssertNil(out[LiveSyncRecords.workspaceField(kept)!])
   }
 
   /// What goes: a Web Store install, not an unpacked one (its id is shaped like a store id) nor a known ad blocker.
@@ -245,6 +245,126 @@ final class LiveExtensionsSyncTests: XCTestCase {
       XCTAssertTrue(mac.extensions!.isActive(darkReader, in: one.id), mac.deviceID)
       XCTAssertTrue(mac.extensions!.isActive(darkReader, in: two.id), mac.deviceID)
     }
+  }
+
+  /// `mac`'s next sync pulls a row a page; once all of `keys` are taken in and not applied yet, its Chrome list is
+  /// refreshed and live sync looks at its extensions again (Chrome's list changing while a pull is still going). Returns
+  /// whether that happened.
+  private func refreshingMidPull(_ mac: LiveMac, once keys: [String]) async throws -> Bool {
+    @MainActor final class Refreshed { var done = false }
+    let refreshed = Refreshed()
+    server.pullPageLimit = 1
+    server.beforePull = {
+      await Task { @MainActor in
+        guard !refreshed.done, keys.allSatisfy(mac.live.state.unapplied.contains) else { return }
+        refreshed.done = true
+        mac.extensions!.reloadInstalled()
+        for _ in 0..<5 { await Task.yield() }
+      }.value
+    }
+    try await mac.round()
+    server.beforePull = nil
+    server.pullPageLimit = nil
+    return refreshed.done
+  }
+
+  private func key(_ id: String) -> String { LiveRecordKey(LiveSyncRecords.webext, id).string }
+
+  /// Another Mac's new place, taken in and not applied yet when this Mac's extensions are looked at again: it isn't
+  /// taken for a workspace this Mac left, so it isn't sent back null.
+  func testAnotherMacsPlaceTakenInButNotAppliedYetIsntSentBackAsLeft() async throws {
+    let one = Fixture.workspace("One", in: a.library)
+    a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    b.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    try await a.start()
+    try await b.start()
+    try await a.round()
+    try await b.round()
+    a.extensions!.move(darkReader, to: .workspace(one.id), from: one.id)
+    await noted()
+    try await a.round()
+    // A row after it, so B's pull goes on to another page once it has A's.
+    _ = Fixture.workspace("Later", in: a.library)
+    try await a.round()
+    let refreshed = try await refreshingMidPull(b, once: [key(darkReader)])
+    XCTAssertTrue(refreshed, "B's extensions looked at again between taking A's row and applying it")
+    XCTAssertTrue(b.extensions!.isActive(darkReader, in: one.id), "A's place applied on B")
+    try await b.round()
+    let field = try XCTUnwrap(LiveSyncRecords.workspaceField(one.id.uuidString))
+    XCTAssertEqual(row(darkReader)?.fields[field] as? String, "on", "A's place stays the account's")
+    try await a.round()
+    XCTAssertTrue(a.extensions!.isActive(darkReader, in: one.id), "and A's")
+  }
+
+  /// An extension this Mac doesn't take (unpacked here under the same id) keeps the account's row as it is: another
+  /// Mac's change taken in mid-pull isn't sent back as this Mac's (newer than it is), so that Mac's later move still
+  /// wins; and a record new to this Mac (one it never showed) isn't emptied or deleted meanwhile.
+  func testAnExtensionThisMacDoesntTakeDoesntSendBackAnotherMacsChangeTakenInMidPull() async throws {
+    let one = Fixture.workspace("One", in: a.library)
+    a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    a.extensions!.move(darkReader, to: .workspace(one.id), from: one.id)
+    b.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader", unpacked: true)])
+    try await a.start()
+    try await b.start()
+    try await a.round()
+    try await b.round()
+    a.extensions!.move(darkReader, to: .disabled, from: one.id)
+    a.install(grammarly, "Grammarly")
+    await noted()
+    try await a.round()
+    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "off")
+    let grammarlyRow = try XCTUnwrap(row(grammarly), "Grammarly is the account's")
+    _ = Fixture.workspace("Later", in: a.library)
+    try await a.round()
+    b.clock = a.clock + 100
+    let refreshed = try await refreshingMidPull(b, once: [key(darkReader), key(grammarly)])
+    XCTAssertTrue(refreshed, "B's extensions looked at again with both rows taken in and not applied")
+    a.extensions!.move(darkReader, to: .global, from: nil)
+    await noted()
+    try await a.round()
+    try await b.round()
+    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "everywhere", "A's later move stays the account's")
+    XCTAssertNil(row(grammarly)?.deletedAt, "the record new to B isn't deleted")
+    XCTAssertEqual(row(grammarly)?.fields as NSDictionary?, grammarlyRow.fields as NSDictionary, "nor changed")
+    XCTAssertEqual(b.extensions!.syncedInstallsWanted, [grammarly], "B takes it in as the account's")
+  }
+
+  /// On only in A's private workspace, the account's "off" held over it: B's move to everywhere, taken in on A while A's
+  /// pull is still going, isn't sent back as A's "workspaces" (off on every other Mac).
+  func testAPrivateOnlyPlaceDoesntSendBackAnotherMacsEverywhereTakenInMidPull() async throws {
+    let secret = Fixture.workspace("Secret", in: a.library)
+    secret.isPrivate = true
+    let shared = Fixture.workspace("Shared", in: a.library)
+    a.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    a.extensions!.move(darkReader, to: .workspace(secret.id), from: secret.id)
+    b.useExtensions([LiveMac.storeExtension(darkReader, "Dark Reader")])
+    try await a.start()
+    try await b.start()
+    for mac in [b!, a!, b!, a!] {
+      await noted()
+      try await mac.round()
+    }
+    // B (which sees it nowhere) moves it to everywhere, then turns it off: A holds the account's "off".
+    for to in [ExtensionScope.global, .disabled] {
+      b.extensions!.move(darkReader, to: to, from: nil)
+      await noted()
+      try await b.round()
+      try await a.round()
+    }
+    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "off")
+    XCTAssertTrue(a.extensions!.isActive(darkReader, in: secret.id))
+    b.extensions!.move(darkReader, to: .global, from: nil)
+    await noted()
+    try await b.round()
+    _ = Fixture.workspace("Later", in: b.library)
+    try await b.round()
+    a.clock = b.clock + 100
+    let refreshed = try await refreshingMidPull(a, once: [key(darkReader)])
+    XCTAssertTrue(refreshed, "A's extensions looked at again between taking B's row and applying it")
+    try await a.round()
+    try await b.round()
+    XCTAssertEqual(row(darkReader)?.fields["on"] as? String, "everywhere", "B's move stays the account's")
+    XCTAssertTrue(b.extensions!.isActive(darkReader, in: shared.id), "and on everywhere on B")
   }
 
   /// On only in A's private workspace: B (which can't see it) keeps the account's "workspaces" instead of sending "off",

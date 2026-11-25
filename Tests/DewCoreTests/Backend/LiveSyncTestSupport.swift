@@ -106,6 +106,20 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
   }
   private var _beforePush: (@Sendable () async throws -> Void)?
 
+  /// Awaited before a pull is answered (a test acts while a sync is between two pages).
+  var beforePull: (@Sendable () async throws -> Void)? {
+    get { lock.withLock { _beforePull } }
+    set { lock.withLock { _beforePull = newValue } }
+  }
+  private var _beforePull: (@Sendable () async throws -> Void)?
+
+  /// At most this many rows a pulled page (a longer history's pages), whatever the app asks for.
+  var pullPageLimit: Int? {
+    get { lock.withLock { _pullPageLimit } }
+    set { lock.withLock { _pullPageLimit = newValue } }
+  }
+  private var _pullPageLimit: Int?
+
   func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
     lock.withLock { _requests.append(request.url?.path ?? "") }
     if offline { throw URLError(.notConnectedToInternet) }
@@ -134,7 +148,8 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
       }) { throw URLError(.networkConnectionLost) }
       let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
       let after = Int(q.first { $0.name == "after" }?.value ?? "0") ?? 0
-      let limit = Int(q.first { $0.name == "limit" }?.value ?? "500") ?? 500
+      let limit = min(Int(q.first { $0.name == "limit" }?.value ?? "500") ?? 500, pullPageLimit ?? .max)
+      if let beforePull { try await beforePull() }
       return json(lock.withLock { page(after: after, limit: limit) })
     case ("POST", "/v1/sync/records"):
       let lost = lock.withLock { () -> Bool in

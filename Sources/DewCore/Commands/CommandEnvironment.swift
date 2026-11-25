@@ -535,18 +535,11 @@ extension CommandEnvironment: ModalCenterDelegate {
     if let oldValue, newValue == nil { noteLeftEmptyHanded(oldValue) }
   }
 
-  /// Someone who looked for something and left without it (Tips' "Just ask"): Help closed with no row picked, or Lazy
-  /// Search closed on a few words with nothing picked. Not ⌥⌘N's bar, an address being edited, or a filtered list.
+  /// Someone who looked for a page in Lazy Search and left without picking anything (History's tip). Closing Help
+  /// never counts as looking for browsing history; nor does ⌥⌘N's bar, an address being edited, or a filtered list.
   private func noteLeftEmptyHanded(_ closed: Modal) {
     guard hints.sink != nil, !hints.isAutomated else { return }
     switch closed {
-    case .help:
-      // After this turn: a picked row's command runs right after Help closes.
-      let before = runCountAtModal
-      Task { @MainActor [weak self] in
-        guard let self, self.runCount == before, self.modals.modal == nil else { return }
-        self.hints.signal(.lookedLost)
-      }
     case .lazySearch(let request):
       guard !request.opensInMiniWindow, request.filter == nil, request.tabID == nil else { return }
       if closedLazySearchWasLeftEmpty?() == true { hints.signal(.lookedLost) }
