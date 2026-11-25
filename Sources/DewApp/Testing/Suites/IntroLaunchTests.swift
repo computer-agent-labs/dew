@@ -60,25 +60,30 @@ enum IntroLaunch {
   }
 
   static func add(_ s: E2ESuite) {
-    func launch(_ name: String, _ steps: [Step]) {
-      s.test(name, timeout: 150) { ctx in try await run(ctx, steps) }
+    func launch(_ name: String, _ steps: [Step], film: Bool = false) {
+      s.test(name, timeout: 150) { ctx in try await run(ctx, steps, film: film) }
     }
-    launch("no prompt: the intro plays to its end", [])
-    launch("a system alert up before it starts", [Step(.alert)])
-    launch("a password prompt up before it starts", [Step(.password)])
+    launch("no prompt: the intro plays to its end", [], film: true)
+    launch("a system alert up before it starts", [Step(.alert)], film: true)
+    launch("a password prompt up before it starts", [Step(.password)], film: true)
     launch("a dialog up before it starts and gone at 4 s", [Step(.dialog, until: 4)])
     launch("a system alert at 1 s in the dark", [Step(.alert, at: 1)])
-    launch("a password prompt at 3.5 s just before the ring", [Step(.password, at: 3.5)])
+    launch("a password prompt at 3.5 s just before the ring", [Step(.password, at: 3.5)], film: true)
     launch("a dialog at 5 s and an alert at 6.5 s while the name writes", [Step(.dialog, at: 5), Step(.alert, at: 6.5)])
     launch("a password prompt at 8.2 s while the welcome waits", [Step(.password, at: 8.2)])
     launch("a system alert at 11 s while the card builds", [Step(.alert, at: 11)])
     launch("all three: an alert before then a dialog at 2 s and a password prompt at 6 s",
-           [Step(.alert), Step(.dialog, at: 2), Step(.password, at: 6)])
+           [Step(.alert), Step(.dialog, at: 2), Step(.password, at: 6)], film: true)
     launch("alerts coming and going at 1 3 5 and 7 s",
            [Step(.alert, at: 1, until: 2.5), Step(.alert, at: 3, until: 4.5), Step(.alert, at: 5, until: 6.5),
-            Step(.alert, at: 7, until: 8.5)])
+            Step(.alert, at: 7, until: 8.5)], film: true)
     launch("again: a password prompt up before it starts", [Step(.password)])
     launch("again: a password prompt at 3.5 s just before the ring", [Step(.password, at: 3.5)])
+    // Around the ring's start (3.8 s), where a prompt taking the focus once left the mark out (1 launch of 28).
+    for n in 1...6 { launch("ring \(n): a password prompt at 3.5 s", [Step(.password, at: 3.5)]) }
+    launch("ring 7: a password prompt at 3.0 s", [Step(.password, at: 3.0)])
+    launch("ring 8: a password prompt at 3.7 s", [Step(.password, at: 3.7)])
+    launch("ring 9: a system alert at 3.5 s", [Step(.alert, at: 3.5)])
     s.test("a swipe to another Space at 2.5 s ends it and leaves nothing behind", timeout: 150) { ctx in
       try await run(ctx, [], swipeAt: 2.5)
     }
@@ -201,26 +206,28 @@ enum IntroLaunch {
     up?.post(tap: .cghidEventTap)
   }
 
-  /// The share of near-white pixels in the 80-point square at the middle of a watch picture (`cardWidth`: the card's,
-  /// in points; the picture has 90 points around it): 0 on the bare glass, about a third with the mark there.
-  static func whiteAtMiddle(_ url: URL, cardWidth: CGFloat) -> Double? {
-    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-          let image = CGImageSourceCreateImageAtIndex(source, 0, nil), cardWidth > 0 else { return nil }
-    let side = max(8, Int(80 * CGFloat(image.width) / (cardWidth + 180)))
-    guard let patch = image.cropping(to: CGRect(x: (image.width - side) / 2, y: (image.height - side) / 2, width: side, height: side))
-    else { return nil }
-    var pixels = [UInt8](repeating: 0, count: side * side * 4)
+  /// The share of light pixels (every channel over `floor`) in a picture of the card's middle, the card alone
+  /// (see-through counts as none): 0 with nothing there, about a quarter with the mark's tile. The tile is near white
+  /// (about 242 of 255) and a little dimmer (about 225) while a password prompt has the focus and Dew's window draws as
+  /// inactive (seen in 5 of 74 launches): 200 takes both for the mark, 232 only the full brightness.
+  static func whiteShare(_ url: URL, floor: UInt8 = 200) -> Double? {
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+          image.width > 0, image.height > 0 else { return nil }
+    let width = image.width, height = image.height
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
     let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
-      guard let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
-                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+      guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
       else { return false }
-      context.draw(patch, in: CGRect(x: 0, y: 0, width: side, height: side))
+      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
       return true
     }
     guard drawn else { return nil }
     var white = 0
-    for i in stride(from: 0, to: pixels.count, by: 4) where pixels[i] > 225 && pixels[i + 1] > 225 && pixels[i + 2] > 225 { white += 1 }
-    return Double(white) / Double(side * side)
+    for i in stride(from: 0, to: pixels.count, by: 4) where pixels[i] > floor && pixels[i + 1] > floor && pixels[i + 2] > floor && pixels[i + 3] > 200 {
+      white += 1
+    }
+    return Double(white) / Double(width * height)
   }
 
   /// The watch pictures at `clocks` (hundredths of a second) side by side in rows of five, as a JPEG.
@@ -248,7 +255,7 @@ enum IntroLaunch {
   }
 
   /// One first launch of a second copy, with `steps`' prompts, and (if `swipeAt`) a swipe to the next Space then.
-  static func run(_ ctx: E2EContext, _ steps: [Step], swipeAt: Double? = nil) async throws {
+  static func run(_ ctx: E2EContext, _ steps: [Step], swipeAt: Double? = nil, film: Bool = false) async throws {
     if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { try ctx.skip("Reduce Motion is on: the card fades in, no intro") }
     let me = ProcessInfo.processInfo.processIdentifier
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("dew-intro-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -397,7 +404,7 @@ enum IntroLaunch {
     guard let done, let rest else { try ctx.fail("the intro didn't end within 60 s of its first frame") }
     let playedThrough = done["playedThrough"] as? Bool ?? false
     let frames = done["frames"] as? Int ?? 0
-    ctx.log("ended at \(doneAt.map { String(format: "%.2f", $0) } ?? "?") s: played through \(playedThrough), \(frames) frames; at rest: \(rest)")
+    ctx.log("ended at \(doneAt.map { String(format: "%.2f", $0) } ?? "?") s: played through \(playedThrough), \(frames) frames; at rest: \(rest); the card in the window list: \(windows().first { $0.number == card }.map { "layer \($0.layer) \($0.bounds)" } ?? "not on screen")")
     ctx.metric("intro.frames", Double(frames), unit: "frames")
     if swipedAway {
       ctx.expect(!playedThrough, "a swipe to another Space ends the intro (not counted as played)")
@@ -411,19 +418,24 @@ enum IntroLaunch {
     ctx.expect(rest["visible"] as? Bool == true, "the card is showing at the end")
 
     // The mark: not before the ring, there after it.
-    let pictures = ((try? FileManager.default.contentsOfDirectory(atPath: watch.path)) ?? []).filter { $0.hasPrefix("w") && $0.hasSuffix(".jpg") }.sorted()
-    var early: [Double] = [], shown: [Double] = []
+    let pictures = ((try? FileManager.default.contentsOfDirectory(atPath: watch.path)) ?? []).filter { $0.hasPrefix("m") && $0.hasSuffix(".png") }.sorted()
+    var early: [Double] = [], shown: [Double] = [], bright: [Double] = []
     for name in pictures {
-      guard let hundredths = Int(name.dropFirst().dropLast(4)), let white = whiteAtMiddle(watch.appendingPathComponent(name), cardWidth: cardWidth)
-      else { continue }
+      guard let hundredths = Int(name.dropFirst().dropLast(4)), let white = whiteShare(watch.appendingPathComponent(name)) else { continue }
       if hundredths <= 350 { early.append(white) }
-      if hundredths >= 475, hundredths <= 575 { shown.append(white) }
+      if hundredths >= 475, hundredths <= 575 {
+        shown.append(white)
+        bright.append(whiteShare(watch.appendingPathComponent(name), floor: 232) ?? 0)
+      }
     }
+    // Recorded, not judged: the mark at full brightness (0 when it drew dimmer, the window inactive under a password prompt).
+    ctx.metric("intro.markAtFullBrightness", bright.min() ?? 0, unit: "share")
+    if let least = bright.min(), least < 0.05, !shown.isEmpty { ctx.log("the mark drew dimmer after the ring (the window inactive): full-brightness share \(least)") }
     ctx.log("the mark's place: white share before the ring \(early.map { String(format: "%.3f", $0) }), after it \(shown.map { String(format: "%.3f", $0) }); \(pictures.count) pictures")
     ctx.expect(!early.isEmpty, "pictures of the first 3.5 s were taken", "\(pictures.count) pictures, card width \(cardWidth)")
-    ctx.expect(early.allSatisfy { $0 < 0.02 }, "the mark isn't on the glass before the ring", "white share \(early.max() ?? 0)")
+    ctx.expect(early.allSatisfy { $0 < 0.01 }, "the mark isn't on the glass before the ring", "white share \(early.max() ?? 0)")
     if !swipedAway {
-      ctx.expect(!shown.isEmpty && shown.allSatisfy { $0 > 0.15 }, "the mark is there once the ring has passed", "white share \(shown.min() ?? 0)")
+      ctx.expect(!shown.isEmpty && shown.allSatisfy { $0 > 0.12 }, "the mark is there once the ring has passed", "white share \(shown.min() ?? 0)")
     }
     // Pictures: the card through the intro, the whole screen at the same moments, and the card around the ring.
     func attachSheet(_ name: String, _ wanted: [String]) {
@@ -432,10 +444,13 @@ enum IntroLaunch {
       }
     }
     let moments = ["0050", "0200", "0350", "0400", "0450", "0650", "0850", "1050", "1150"]
-    attachSheet("intro.jpg", moments.map { "w\($0).jpg" } + ["rest.jpg"])
     attachSheet("screen.jpg", moments.map { "s\($0).jpg" } + ["srest.jpg"])
-    attachSheet("ring.jpg", stride(from: 375, through: 600, by: 25).map { String(format: "w%04d.jpg", $0) })
-    attachSheet("ring-screen.jpg", stride(from: 375, through: 600, by: 25).map { String(format: "s%04d.jpg", $0) })
+    attachSheet("ring.jpg", stride(from: 375, through: 600, by: 25).map { String(format: "s%04d.jpg", $0) })
+    // The screen as it showed, whole: three moments of every launch, and every picture of the launches kept as films.
+    let screens = ((try? FileManager.default.contentsOfDirectory(atPath: watch.path)) ?? []).filter { $0.hasPrefix("s") && $0.hasSuffix(".jpg") }.sorted()
+    for name in screens where film || ["s0450.jpg", "s0850.jpg", "srest.jpg"].contains(name) {
+      if let data = try? Data(contentsOf: watch.appendingPathComponent(name)) { ctx.attach(data, name: name) }
+    }
 
     // Prompts: behind the glass while it played, in front of the card once it's done.
     ctx.log("prompts behind the intro in \(behindGlass) looks, over it in \(overGlass); this copy in front in \(front) of \(samples) looks")
@@ -454,6 +469,22 @@ enum IntroLaunch {
       }
     }
     ctx.expect(!windows().contains { $0.pid == pid_t(pid) && $0.layer >= 1000 }, "nothing of the intro is left on screen")
+    if !swipedAway {
+      // The card is the front window among the apps' own (a prompt of macOS's may be over it), and once every prompt is
+      // gone (taken away here; answered, for a person) the copy has the focus.
+      let front = windows().first { $0.layer == 0 && $0.bounds.width > 300 && $0.bounds.height > 200 }
+      ctx.expect(front?.number == card, "the card is in front of the other apps' windows at the end",
+                 front.map { "in front: \($0.owner) \($0.bounds)" })
+      raised.forEach { $0.end() }
+      let focused = await ctx.poll(timeout: 5, interval: 0.1) { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(pid) }
+      // A copy opened under a password prompt never had the focus, and macOS doesn't let it take it afterwards: the app in
+      // front before gets it back, the card in front of its windows. Judged only when the prompts came after the launch.
+      if steps.contains(where: { $0.at == nil && $0.kind == .password }) {
+        ctx.log("the copy has the focus once no prompt is left: \(focused) (opened under a password prompt: not judged)")
+      } else {
+        ctx.expect(focused, "the copy has the focus once no prompt is left", "in front: pid \(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), the copy \(pid)")
+      }
+    }
     if swipeIgnored { try ctx.skip("this Mac has one Space (or the move-a-Space shortcut is off): the swipe did nothing") }
   }
 }

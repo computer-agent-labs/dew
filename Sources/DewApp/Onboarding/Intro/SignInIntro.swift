@@ -377,6 +377,7 @@ final class SignInIntro: NSObject {
         window.makeKeyAndOrderFront(nil)
       }
       bringPopupsForward()
+      Self.followHeldPrompt(window)
       desktopReturned = true
       Self.log.notice("intro handoff: desktop=\(IntroStage.showDesktopOn) key=\(self.window.isKeyWindow) active=\(NSApp.isActive)")
       finished()
@@ -413,6 +414,32 @@ final class SignInIntro: NSObject {
       focusTakeBacks += 1
       Self.log.notice("\(name, privacy: .public) took the focus during the intro: taking it back")
       AppActivation.activate(ignoringOtherApps: true)
+    }
+  }
+
+  /// A macOS prompt is still up at the end and has the focus (a password ask keeps it whatever Dew does, and the windows
+  /// sliding back come with the app that was in front before): the card comes in front of those windows all the same, the
+  /// prompt over it, and takes the focus once the prompt is answered (within 2 minutes; not if the person went to Dew, or
+  /// the card left the Space, meanwhile). Seen on macOS 27 (E2E `intro`, 2026-11-25): the card ended behind another app's
+  /// window, with no focus after the answer.
+  private static func followHeldPrompt(_ window: NSWindow) {
+    guard !AppActivation.suppressedAtLaunch, IntroStage.mayActivate, window.isVisible, window.isOnActiveSpace,
+          IntroStage.promptShowing(owners: IntroStage.heldOwners) else { return }
+    window.orderFrontRegardless()
+    guard !NSApp.isActive else { return }
+    log.notice("a macOS prompt has the focus at the intro's end: the card takes it once it's answered")
+    Task { @MainActor in
+      let until = CACurrentMediaTime() + 120
+      while CACurrentMediaTime() < until {
+        try? await Task.sleep(for: .milliseconds(250))
+        guard IntroStage.mayActivate, window.isVisible, window.isOnActiveSpace, !NSApp.isActive else { return }
+        if !IntroStage.promptShowing(owners: IntroStage.heldOwners) {
+          AppActivation.activate(ignoringOtherApps: true)
+          window.makeKeyAndOrderFront(nil)
+          log.notice("the macOS prompt is answered: the card has the focus")
+          return
+        }
+      }
     }
   }
 
@@ -611,6 +638,16 @@ final class SignInIntroCapture {
     return create(rect, belowAndIncluding, UInt32(window.windowNumber), bestResolution)?.takeRetainedValue()
   }
 
+  /// The 120-point square at the middle of `window`, the window alone with nothing under it: where the intro's mark
+  /// first shows.
+  static func middleImage(of window: NSWindow) -> CGImage? {
+    guard let create = createImage, let primary = NSScreen.screens.first else { return nil }
+    let frame = window.frame
+    let rect = CGRect(x: frame.midX - 60, y: primary.frame.height - frame.midY - 60, width: 120, height: 120)
+    let includingWindow: UInt32 = 1 << 3, bestResolution: UInt32 = 1 << 3
+    return create(rect, includingWindow, UInt32(window.windowNumber), bestResolution)?.takeRetainedValue()
+  }
+
   /// The whole of `window`'s screen as it shows, at one pixel a point: every window on it where macOS lets this app see
   /// them (Screen Recording), else Dew's own over the desktop picture.
   static func screenImage(of window: NSWindow) -> CGImage? {
@@ -634,11 +671,10 @@ final class SignInIntroCapture {
 /// A live run of the intro watched from outside, for the E2E suite `intro` (`--intro-watch=<dir>`, a developer switch,
 /// with `--intro` on a dev copy): the intro plays in real time as at any first launch, and the folder gets
 /// - `started.json` at the glass's first frame (this process's id, its windows' numbers),
-/// - `w<NNNN>.jpg` at each quarter second of the intro's clock (NNNN: hundredths of a second): the card and the windows
-///   under it, as `--intro-frames` captures them, and `s<NNNN>.jpg`: the whole screen as it shows, at a pixel a point
+/// - at each quarter second of the intro's clock (NNNN: hundredths of a second), `m<NNNN>.png`: the middle of the card,
+///   the card alone (where the mark first shows), and `s<NNNN>.jpg`: the whole screen as it shows, at a pixel a point
 ///   (other apps' windows only where macOS lets this app see them),
-/// - `done.json` when it ends (played to the end or cut short, its frames), and `rest.jpg` / `srest.jpg` 3 s later, the
-///   card at rest.
+/// - `done.json` when it ends (played to the end or cut short, its frames), and `srest.jpg` 3 s later, the card at rest.
 /// `--intro-watch-press=<t>`: Get started pressed at second `t` of the clock (else the welcome waits for a real press).
 /// `--intro-watch-quit`: Dew quits 4 s after the end.
 @MainActor
@@ -664,8 +700,9 @@ final class SignInIntroWatch {
   func frame(_ intro: SignInIntro, clock: Double) {
     guard !done, clock >= 0 else { return }
     if lastQuarter < 0 {
+      let frame = intro.cardWindow.frame
       write("started.json", ["pid": Int(ProcessInfo.processInfo.processIdentifier), "card": intro.cardWindow.windowNumber,
-                             "at": Date().timeIntervalSince1970])
+                             "at": Date().timeIntervalSince1970, "width": Double(frame.width), "height": Double(frame.height)])
     }
     // Pressed again each frame for a while: it takes only once the button is in (`FirstLaunchIntroClock.resume`).
     if let pressAt, clock >= pressAt, clock < pressAt + 3 { intro.resume() }
@@ -674,7 +711,7 @@ final class SignInIntroWatch {
     lastQuarter = quarter
     let name = String(format: "%04d.jpg", quarter * 25)
     DispatchQueue.main.async { [self] in
-      save(SignInIntroCapture.image(around: intro.cardWindow), "w" + name)
+      save(SignInIntroCapture.middleImage(of: intro.cardWindow), "m" + name.replacingOccurrences(of: ".jpg", with: ".png"))
       save(SignInIntroCapture.screenImage(of: intro.cardWindow), "s" + name)
     }
   }
@@ -686,9 +723,9 @@ final class SignInIntroWatch {
                         "at": Date().timeIntervalSince1970])
     Task { @MainActor [self] in
       try? await Task.sleep(for: .seconds(3))
-      save(SignInIntroCapture.image(around: intro.cardWindow), "rest.jpg")
       save(SignInIntroCapture.screenImage(of: intro.cardWindow), "srest.jpg")
       write("rest.json", ["level": intro.cardWindow.level.rawValue, "visible": intro.cardWindow.isVisible,
+                          "frame": NSStringFromRect(intro.cardWindow.frame),
                           "key": intro.cardWindow.isKeyWindow, "active": NSApp.isActive, "at": Date().timeIntervalSince1970])
       try? await Task.sleep(for: .seconds(1))
       if quits { NSApp.terminate(nil) }
@@ -702,8 +739,8 @@ final class SignInIntroWatch {
 
   private func save(_ image: CGImage?, _ name: String) {
     let url = directory.appendingPathComponent(name)
-    guard let image,
-          let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { return }
+    let type = name.hasSuffix(".png") ? UTType.png : UTType.jpeg
+    guard let image, let destination = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil) else { return }
     CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
     CGImageDestinationFinalize(destination)
   }
