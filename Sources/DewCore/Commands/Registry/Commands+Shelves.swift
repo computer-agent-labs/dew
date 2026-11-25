@@ -49,6 +49,7 @@ extension Commands {
     let windowID: UUID? = switch target {
     case .activeTab: context.activeTabID
     case .miniWindowAndPrimaryTab: context.miniWindowOrPrimaryTabID
+    case .miniWindowAndSecondaryTab: context.miniWindowTabID ?? context.secondaryTabID
     case .primaryTab: context.primaryTabID
     case .secondaryTab: context.secondaryTabID
     }
