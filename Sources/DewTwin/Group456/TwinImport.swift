@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import Observation
 import QuartzCore
 
 extension ImportSystem {
@@ -195,7 +196,7 @@ final class TwinMigrateBrowserView: NSView, TwinListRow {
     _ = flow.kinds
     _ = flow.selectedTypes
     _ = flow.excludedProfiles // Import waits for a ticked profile (`nothingSelected`)
-    _ = flow.showOptions
+    _ = flow.twinShowsOptions
     _ = flow.mayNeedRelaunch
     _ = flow.keychainAllowed
     _ = flow.extensions
@@ -212,8 +213,9 @@ final class TwinMigrateBrowserView: NSView, TwinListRow {
   private var wanted: Shown {
     switch flow.stage {
     case .chooseBrowser: return .chooser
-    case .confirm, .importing, .finished: return .confirm
-    case .extensions: return .extensions
+    // Main's redesign (d9b2829ed) added a Profiles step and dropped the extensions list: until the twin's sheet is
+    // ported, Profiles shows the confirm step, whose profile list it already has.
+    case .profiles, .confirm, .importing, .finished: return .confirm
     }
   }
 
@@ -675,7 +677,7 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
     }
     start.setAccessibilityIdentifier("import.start")
     clip.addSubview(start)
-    options.action = { [weak self] in self?.flow.showOptions = true }
+    options.action = { [weak self] in self?.flow.twinShowsOptions = true }
     options.setAccessibilityLabel("Import options")
     clip.addSubview(options)
     optionsTip = TwinToolTip(on: options, app: app) { [DewToolTip("Import options")] }
@@ -700,7 +702,7 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
                color: importer.twinAccent(for: browser) ?? app.palette.accent, motion: motion)
     start.setEnabled(!(busy || !hasData || flow.nothingSelected), motion: motion)
     options.setEnabled(!busy, motion: motion)
-    options.open = flow.showOptions
+    options.open = flow.twinShowsOptions
     // The part in the middle, built again when what it says changes (each `if` branch is its own view: on the change's
     // animation the old one fades out and the new one in, SwiftUI's default `.opacity` transition).
     let key = middleSignature(browser, hasData: hasData)
@@ -939,10 +941,10 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
     return TwinImportColumn([note(problem.message), TwinImportButtonRow(buttons, spacing: 8)], spacing: 8, bottom: 5)
   }
 
-  // MARK: The options popover (`.popover(isPresented: $flow.showOptions, arrowEdge: .trailing)`)
+  // MARK: The options popover (`.popover(isPresented: $flow.twinShowsOptions, arrowEdge: .trailing)`)
 
   private func syncPopover() {
-    if flow.showOptions {
+    if flow.twinShowsOptions {
       guard popover == nil, options.window != nil else {
         popover?.contentSize = optionsView?.fittingSize ?? .zero
         return
@@ -988,7 +990,7 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
     popover = nil
     optionsView?.dismantle()
     optionsView = nil
-    if flow.showOptions { flow.showOptions = false }
+    if flow.twinShowsOptions { flow.twinShowsOptions = false }
   }
 
   // MARK: Layout
@@ -1208,7 +1210,7 @@ final class TwinImportOptionsButton: NSView {
 
   private var target: CGFloat { (hovering || open ? 0.6 : 1) * (isEnabled ? 1 : StandardButtonStyleOpacity.disabled) }
 
-  /// The hover / open dimming: `.animationWrapper(.easeInOut(duration: 0.1), value: hoveredOptions || flow.showOptions)`.
+  /// The hover / open dimming: `.animationWrapper(.easeInOut(duration: 0.1), value: hoveredOptions || flow.twinShowsOptions)`.
   private func refresh() {
     TwinLayerMotion.set(glyph, "opacity", to: target, animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
   }
@@ -1614,7 +1616,7 @@ final class TwinImportOptionsView: NSView {
   func dismantle() { observation?.cancel() }
 
   /// `.onExitCommand`.
-  override func cancelOperation(_ sender: Any?) { flow.showOptions = false }
+  override func cancelOperation(_ sender: Any?) { flow.twinShowsOptions = false }
 
   private func countText(_ kind: ImportKindOption) -> String? {
     guard let count = kind.count else { return nil }
@@ -2059,7 +2061,7 @@ final class TwinImportExtensionsListView: TwinImportStage {
     pageKey = text
     done = TwinGuideActionButton(title: "Done", role: .mainAction, keys: ["return"], palette: app.palette) { [weak importer, weak flow] in
       guard let importer, let flow else { return }
-      importer.finishExtensions(flow)
+      importer.finishImport(flow)
     }
     super.init(frame: .zero)
     wantsLayer = true
@@ -2136,7 +2138,7 @@ final class TwinImportExtensionsListView: TwinImportStage {
     if count > 0 {
       let row = folders ?? TwinImportFoldersRow(app: app) { [weak importer, weak flow] in
         guard let importer, let flow else { return }
-        importer.finishExtensions(flow)
+        importer.finishImport(flow)
         importer.commands.extensions?.openUnpackedExtensionsPage()
       }
       if folders == nil {
@@ -2658,6 +2660,27 @@ final class TwinImportFolderGuideView: NSView {
     if let dots {
       let ds = dots.fittingSize
       dots.frame = CGRect(x: right - ds.width, y: mid - ds.height / 2, width: ds.width, height: ds.height)
+    }
+  }
+}
+
+// MARK: - The options popover's state
+
+/// Whether the twin's import sheet shows its options popover. Today's flow kept it (`ImportFlow.showOptions`) until main's
+/// import redesign (a50b60fbc..73902434a) took the popover out; the twin's sheet isn't ported yet (ledger: pending), so it
+/// keeps the state here, observed like the flow's own.
+@MainActor @Observable
+final class TwinImportOptionsState {
+  static let shared = TwinImportOptionsState()
+  var shown: Set<ObjectIdentifier> = []
+}
+
+extension ImportFlow {
+  var twinShowsOptions: Bool {
+    get { TwinImportOptionsState.shared.shown.contains(ObjectIdentifier(self)) }
+    set {
+      if newValue { TwinImportOptionsState.shared.shown.insert(ObjectIdentifier(self)) }
+      else { TwinImportOptionsState.shared.shown.remove(ObjectIdentifier(self)) }
     }
   }
 }
