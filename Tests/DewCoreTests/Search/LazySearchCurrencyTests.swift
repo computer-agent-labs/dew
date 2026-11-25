@@ -139,7 +139,7 @@ final class LazySearchCurrencyTests: XCTestCase {
     XCTAssertNil(answer("5 usd in eur", rates: old, now: january.addingTimeInterval(30 * 86_400)), "a month old: no answer")
   }
 
-  func testTheBarListsAConversionFirstWithTheRatesInItsSpokenText() throws {
+  func testTheBarShowsAConversionWithTheRatesInItsSpokenText() throws {
     let context = PreviewCommandContext.sample()
     let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
     // The table's day, not today's: rates 30 days old answer nothing, so a real clock would fail this from December.
@@ -149,7 +149,7 @@ final class LazySearchCurrencyTests: XCTestCase {
     env.modals.present(.lazySearch(LazySearchRequest()))
     let model = LazySearchModel(env: env, snapshot: snapshot)
     model.searchText = "5 usd in eur"
-    let row = model.flatOptions.first { $0.style == .answer }
+    let row = model.answerAboveBar
     XCTAssertEqual(row?.style, .answer)
     XCTAssertEqual(row?.subtitle, "5 USD", "the row keeps to the question")
     XCTAssertEqual(row?.credit, "Converted with rates from the European Central Bank, November 12, 2026", "cited by the ⓘ: no link, none asked for")

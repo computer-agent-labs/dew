@@ -81,13 +81,13 @@ Every candidate gets a score on one 0–1000 scale (`LazySearchScoring`):
 | A page named exactly (every typed word a whole title word, 2 words or 5+ letters) | +120 if it's the only one (+40 if several); an open one +90 more |
 
 - **The top rows are always the same, in the same order**: first the web, Go to the address typed or the site the
-  grey completion offers, else Search; after Go to, that site's page already open elsewhere, to jump to; then **Ask
-  Dew Agent**, for anything typed (not in private browsing, with Ask Dew off, in ⌥⌘N's bar, or for a full address). So ⏎
-  always goes or searches; ↓ then ⏎ jumps or asks. Only `/`, `*` and `#` put their mode first. A search has no page to
-  jump to: Ask Dew is second.
+  grey completion offers, else Search; after Go to, that site's page already open elsewhere, to jump to; after Search,
+  **Ask Dew** (not in private browsing, with Ask Dew off, or in ⌥⌘N's bar). No Ask Dew (nor the Help row) for a
+  web page: an address, a path or a site completing in grey. So ⏎ always goes or searches; ↓ then ⏎ jumps or asks.
+  Only `/`, `*` and `#` put their mode first.
 - Nothing scored goes above them: an open page, a workspace, an agent or a command named by what's typed heads the
-  groups under them (the scores below order the groups and their rows). An answer worked out on the Mac comes right
-  under the top rows. Search comes under Go to, with an extension's search and the modes named by what's typed.
+  groups under them (the scores below order the groups and their rows). An answer worked out on the Mac shows over
+  the bar, out of its rows (⌘C or a click copies it). Search comes under Go to, with an extension's search and the modes named by what's typed.
 - Then groups, ordered by their best row: **Pages** (4), **Agents** (3), **Commands** (4), **Workspaces** (2), **Folders** (3). (Tags went when they became shelves.)
   Your own AI commands are commands: their emoji and "– Ask Dew"; they run on the page in front.
 - Past searches (Google, Bing, DuckDuckGo, Ecosia, Perplexity, YouTube results) don't count as the site: "goo" means

@@ -684,6 +684,31 @@ public final class LazySearchModel {
     return value
   }
   @ObservationIgnored private var localAnswerCache: (text: String, minute: Int, value: LazySearchLocalAnswer?)?
+
+  /// The answer as a row: its kind's glyph, what it answers, the answer, and its credit (a click or ⌘C copies it).
+  private var answerOption: LazySearchOption? {
+    guard let answer = localAnswer else { return nil }
+    var row = LazySearchOption(
+      id: "Answer|answer", action: .copyAnswer(answer.copyText), title: answer.value, subtitle: answer.question,
+      icon: .symbol(answer.symbol), style: .answer, spoken: answer.spoken, credit: answer.credit)
+    row.creditLinks = answer.creditLinks
+    return row
+  }
+
+  /// The answer shown over the bar, like the tips, not in its list: never a row ⏎ or the arrows reach, so the top rows
+  /// stay the same. Set with the rows (`recompute`):
+  /// only for text typed in the default mode (not History, ⌘K's commands, a site's search or a mode), and not in ⌥⌘N's
+  /// bar, which only opens pages (and has no room over it, at the screen's corner).
+  public private(set) var answerAboveBar: LazySearchOption?
+
+  /// The answer over the bar, copied (a click on it, or ⌘C with nothing selected in the field), as ⏎ on its row: the
+  /// bar closes and a toast says what was copied. False when there's none.
+  @discardableResult public func copyAnswerAboveBar() -> Bool {
+    guard !disabled, let row = answerAboveBar else { return false }
+    env.lazySearchChoices += 1
+    perform(row, sectionTitle: "Answer")
+    return true
+  }
   @ObservationIgnored private var answerRefresh: Task<Void, Never>?
 
   /// Rebuilds the rows when the minute turns, for a city's time (once; the next build schedules the next).
@@ -1495,6 +1520,8 @@ public final class LazySearchModel {
       }
     }
     built = built.filter { !$0.options.isEmpty }
+    let answer = filterValue == nil && siteSearch == nil && !opensInMiniWindow ? answerOption : nil
+    if answer != answerAboveBar { answerAboveBar = answer }
     if let keep, let index = built.flatMap(\.options).firstIndex(where: { $0.id == keep }) {
       highlightedIndex = index
     } else if let held, let index = built.flatMap(\.options).firstIndex(where: { Self.destination(of: $0.id) == held }) {

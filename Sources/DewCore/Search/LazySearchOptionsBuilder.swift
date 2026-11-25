@@ -117,34 +117,35 @@ struct LazySearchOptionsBuilder {
     // guess picked (sending to Dew Agent what was meant to open a page):
     // 1. the web: Go to the address typed or completed in grey, else Search;
     // 2. after Go to, that site's page already open elsewhere, to jump to (`jumpOption`);
-    // 3. Ask Dew.
-    // A search has no page to jump to: Ask Dew is second. Everything else (pages, workspaces, commands…) comes after.
+    // 3. under a search, Ask Dew (second: a search has no page to jump to). Not for a web page.
+    // Everything else (pages, workspaces, commands…) comes after.
     var top: [LazySearchOption] = []
     // "/", "*" and "#" are a mode's key, not something to look up: their mode comes first ("/" → every command).
     let typed = text.trimmingCharacters(in: .whitespaces)
     let symbolMode = ["/", "*", "#"].contains(typed) ? modeRows.first(where: \.leads) : nil
     if let symbolMode { top.append(symbolMode.option) }
-    // Nobody searches a full address ("https://…", as ⌘L shows the page's), nor asks Dew about one: Go to alone.
+    // Nobody searches a full address ("https://…", as ⌘L shows the page's): Go to alone.
     let fullAddress = addressText.contains("://") && URL.isWebsite(addressText)
     let search = searchSection().options
     var jump: LazySearchOption?
-    if let goTo = goToText() {
+    let goTo = goToText()
+    if let goTo {
       top.append(goToOption(goTo))
       jump = walkthroughPages ? nil : jumpOption(to: goTo)
       if let jump { top.append(jump) }
     } else if let first = search.first {
       top.append(first)
     }
-    // (A folder on the Mac, "/Users/me/", isn't asked about either; "github.com/apple/" is a website.)
-    let localPath = !URL.isWebsite(addressText) && URL.isLocalPath(addressText)
-    if model.canAskDew, !fullAddress, !localPath, symbolMode == nil { top.append(askDewOption()) }
+    // Ask Dew only under a search: not for a web page, an
+    // address typed or a site completing in grey, nor for a folder on the Mac or a mode's key.
+    if model.canAskDew, goTo == nil, symbolMode == nil { top.append(askDewOption()) }
 
     var sections: [LazySearchSection] = [section("", top)]
     // Search under Go to ("git" completing to github.com still searches "git"), an extension's own search, and the
     // modes named by what's typed ("youtube", "agen", "yt") with ⇥ on their right: how Site Search, Agents and Ask
     // Dew Agent are found without knowing their keyword. A keyword typed in full opens its mode with ⇥.
     var more: [LazySearchOption] = []
-    if top.contains(where: { if case .goTo = $0.action { return true }; return false }), !fullAddress, let first = search.first {
+    if goTo != nil, !fullAddress, let first = search.first {
       more.append(first)
     }
     if !fullAddress { more += search.dropFirst() }
@@ -196,8 +197,8 @@ struct LazySearchOptionsBuilder {
       }
     }
 
-    // Main's rows (merged 2026-11-13): pages you read (Hindsight), settings with Dew's Help, answers worked out on the
-    // Mac, your reports. None goes above the top rows.
+    // Main's rows: pages you read (Hindsight), settings with Dew's Help, your reports. None goes
+    // above the top rows. (Answers worked out on the Mac show over the bar: `LazySearchModel.answerAboveBar`.)
     if !walkthroughPages, let read = readSection(shown: Set(sections.flatMap(\.options).compactMap(\.url))) {
       // Under the pages the text named (else under Search).
       let under = sections.lastIndex { $0.title == "Pages" } ?? sections.lastIndex { $0.title.isEmpty }
@@ -207,20 +208,13 @@ struct LazySearchOptionsBuilder {
     if !settings.isEmpty {
       let index = sections.firstIndex { $0.title == "Commands" } ?? sections.count
       sections.insert(section("Settings", settings.map(settingOption)), at: index)
-      if model.canAskDew {
+      // Not for a web page, as Ask Dew isn't ("youtube" completing to youtube.com, though it names a setting).
+      if model.canAskDew, goTo == nil {
         let after = (sections.firstIndex { $0.title == "Commands" } ?? index) + 1
         sections.insert(section("Help", [LazySearchOption(
           id: "Help|ask", action: .askHelp, title: "Ask Dew's Help about “\(text.trimmingCharacters(in: .whitespaces))”",
           icon: .custom("dew.sparkle.filled"), iconTint: .dewAgent)]), at: min(after, sections.count))
       }
-    }
-    if let answer = model.localAnswer {
-      var row = LazySearchOption(
-        id: "Answer|answer", action: .copyAnswer(answer.copyText), title: answer.value, subtitle: answer.question,
-        icon: .symbol(answer.symbol), style: .answer, spoken: answer.spoken, credit: answer.credit)
-      row.creditLinks = answer.creditLinks
-      // Right under the top rows: in view, never what ⏎ does first.
-      sections.insert(section("Answer", [row]), at: 1)
     }
     let reports = matchingReports(LazySearchRanking.topHitTerms(text))
     if !reports.isEmpty { sections.append(section("Your reports", reports)) }

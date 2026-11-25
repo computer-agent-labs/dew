@@ -254,30 +254,21 @@ struct LazySearchAnswerRow: View {
   var toggleCredit: () -> Void = {}
   /// A click on the line chooses the row (Copy); the credit under it keeps its clicks for its link.
   var choose: () -> Void = {}
+  /// Over the bar (`LazySearchAnswerAboveBar`): "Copy" and its keys (⌘C) always on the right, as no ⏎ reaches it; the
+  /// credit opens above the line (the line stays by the bar, its ⓘ under the pointer), at most `creditRoom` tall, then
+  /// scrolled.
+  var copyKeys = false
+  var creditRoom: CGFloat?
+  @State private var creditHeight: CGFloat = 0
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
+      if copyKeys { creditView }
       line
         .padding(.horizontal, 16)
         .contentShape(Rectangle())
         .onTapGesture(perform: choose)
-      if creditOpen, let credit = option.credit {
-        // The credit as the source asks: names and days, and a licence's link where it asks for one (OGL's), in Dew's
-        // accent so it reads as a link.
-        let text = LazySearchLocalAnswer.creditText(credit, links: option.creditLinks)
-        Text(text)
-          .font(.system(size: 12))
-          .foregroundColor(.secondary)
-          .tint(CommandTheme(palette).accent)
-          .fixedSize(horizontal: false, vertical: true)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.leading, 48)
-          .padding(.trailing, 16)
-          .padding(.bottom, 10)
-          // VoiceOver already reads the credit with the row (`spoken`): the open credit only for a link to reach.
-          .accessibilityHidden(!text.runs.contains { $0.link != nil })
-          .e2eFrame("lazySearch.answer.credit")
-      }
+      if !copyKeys { creditView }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .background {
@@ -285,6 +276,34 @@ struct LazySearchAnswerRow: View {
     }
     .padding(.horizontal, 8)
     .e2eFrame("lazySearch.answer")
+  }
+
+  @ViewBuilder private var creditView: some View {
+    if creditOpen, let credit = option.credit {
+      // The credit as the source asks: names and days, and a licence's link where it asks for one (OGL's), in Dew's
+      // accent so it reads as a link.
+      let text = LazySearchLocalAnswer.creditText(credit, links: option.creditLinks)
+      let words = Text(text)
+        .font(.system(size: 12))
+        .foregroundColor(.secondary)
+        .tint(CommandTheme(palette).accent)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 48)
+        .padding(.trailing, 16)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { creditHeight = $0 }
+      Group {
+        if let creditRoom, creditHeight + 10 > creditRoom {
+          ScrollView { words }.frame(height: max(0, creditRoom - 10))
+        } else {
+          words
+        }
+      }
+      // VoiceOver already reads the credit with the row (`spoken`): the open credit only for a link to reach.
+      .accessibilityHidden(!text.runs.contains { $0.link != nil })
+      .e2eFrame("lazySearch.answer.credit")
+      .padding(copyKeys ? .top : .bottom, 10)
+    }
   }
 
   private var line: some View {
@@ -320,7 +339,13 @@ struct LazySearchAnswerRow: View {
         .minimumScaleFactor(0.5)
         .foregroundColor(.primary)
         .layoutPriority(1)
-      if highlighted {
+      if copyKeys {
+        HStack(spacing: 8) {
+          Text(actionText).foregroundColor(.secondary).fontWeight(.medium)
+          BarKeys(tokens: ["command", "c"], emphasized: highlighted)
+        }
+        .padding(.leading, 15)
+      } else if highlighted {
         // "Copy ›" in grey, as every highlighted row says what Enter does.
         HStack(spacing: 4) {
           Text(actionText).foregroundColor(.secondary).fontWeight(.medium)
@@ -336,6 +361,8 @@ struct LazySearchAnswerRow: View {
     .accessibilityLabel(option.spoken ?? "\(option.title), \(option.subtitle ?? "")")
     .accessibilityAddTraits(.isButton)
     .accessibilityHint(option.action.verb)
+    // VoiceOver's press copies it, as a click does (the click is a gesture, not a button).
+    .accessibilityAction { choose() }
   }
 }
 
@@ -343,8 +370,54 @@ extension LazySearchAnswerRow: Equatable {
   nonisolated static func == (lhs: LazySearchAnswerRow, rhs: LazySearchAnswerRow) -> Bool {
     MainActor.assumeIsolated {
       lhs.option == rhs.option && lhs.highlighted == rhs.highlighted && lhs.actionText == rhs.actionText
+        && lhs.copyKeys == rhs.copyKeys && lhs.creditRoom == rhs.creditRoom
         && lhs.wantsAccent == rhs.wantsAccent && lhs.creditOpen == rhs.creditOpen
     }
+  }
+}
+
+/// Lazy Search's answer over the bar: the answer row on its own glass, the bar's width, where the tour's line shows.
+/// Out of the list, so ⏎ and the arrows stay with the top rows; a click on it, or ⌘C in the field with nothing
+/// selected, copies it and the bar closes (`LazySearchModel.copyAnswerAboveBar`).
+struct LazySearchAnswerAboveBar: View {
+  @Environment(\.colorScheme) private var colorScheme
+  /// The room over the bar in its window (`CommandModalLayer`): an open credit scrolls rather than leaving it.
+  @Environment(\.lazySearchRoomAboveBar) private var roomAboveBar
+  let model: LazySearchModel
+  let option: LazySearchOption
+  var wantsAccent = false
+  @State private var hovering = false
+
+  /// The answer's line (52 pt and 4 above and below) and the 8 pt gap to the bar, and 8 pt from the window's edge.
+  private static let lineRoom: CGFloat = 60 + 8 + 8
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+    LazySearchAnswerRow(option: option, highlighted: hovering, actionText: "Copy", wantsAccent: wantsAccent,
+                        creditOpen: model.openCredit == option.id, toggleCredit: { model.toggleCredit(option) },
+                        choose: { _ = model.copyAnswerAboveBar() }, copyKeys: true,
+                        creditRoom: roomAboveBar.isFinite ? max(24, roomAboveBar - Self.lineRoom) : nil)
+      .padding(.vertical, 4)
+      // The bar's own glass and, in light mode, its near-opaque fill under it, so it reads as one of its rows; its own
+      // shadow, as the bar draws its own (`GlassPanelShadow`).
+      .background(PanelGlass(rimInset: 1, reportsFrame: false))
+      .background(colorScheme == .light ? Color(white: 0.957).opacity(0.94) : Color.clear)
+      .clipShape(shape)
+      .panelOverlay(showOverlay: true, cornerRadius: 14)
+      .background {
+        if LiquidGlass.isAvailable { GlassPanelShadow(shape: RoundedRectangle(cornerRadius: 13, style: .continuous)).padding(1) }
+      }
+      // Pointer action: highlights the answer as a row is (a click copies it: `LazySearchAnswerRow.choose`)
+      .onHover { hovering = $0 }
+      .e2eFrame("lazySearch.answerAboveBar")
+      // Out of the list, the arrows never reach it: VoiceOver says it once it settles, and how to copy it.
+      .task(id: option.title) {
+        try? await Task.sleep(nanoseconds: 700_000_000)
+        guard !Task.isCancelled, NSWorkspace.shared.isVoiceOverEnabled else { return }
+        NSAccessibility.post(element: NSApp.keyWindow ?? NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: "\(option.spoken ?? option.title). Command C copies it.",
+                                        .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+      }
   }
 }
 

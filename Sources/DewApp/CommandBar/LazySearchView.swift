@@ -35,6 +35,8 @@ struct LazySearchView: View {
   @Environment(\.lazySearchDrawsOwnShadow) private var ownShadowWanted
   /// Set by `LazySearchSideTipModifier` only while a contextual tip (Site Search / Hindsight) is eligible to show.
   @Environment(\.lazySearchTipTargetOptionID) private var tipTargetOptionID
+  /// The place over the bar is the tour's line's (`CommandModalLayer`): no answer shows there meanwhile.
+  @Environment(\.lazySearchAboveBarTaken) private var aboveBarTaken
   private var drawsOwnShadow: Bool { ownShadowWanted && LiquidGlass.isAvailable }
 
   static let maxContentHeight: CGFloat = 450
@@ -106,6 +108,15 @@ struct LazySearchView: View {
     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     .panelOverlay(showOverlay: true, cornerRadius: 14)
     .e2eFrame("lazySearch.card")
+    // An answer worked out on the Mac, over the bar (not in its layout: the bar stays where it is), 8 pt above it, as
+    // tall as it is (its credit can open). Not while the tour's line has that place.
+    .overlay(alignment: .top) {
+      if isShown, !aboveBarTaken, let answer = model.answerAboveBar {
+        LazySearchAnswerAboveBar(model: model, option: answer, wantsAccent: theme.isMagic)
+          .alignmentGuide(.top) { $0[.bottom] + 8 }
+          .id(sessionID)
+      }
+    }
     // Behind the bar, outside it only: nothing shimmers in the bar itself.
     .background {
       if let ripple {
@@ -339,6 +350,8 @@ struct LazySearchView: View {
           onSuggestionChange: { model.setAutocompleteSuggestion($0) },
           cancel: { model.env.modals.clickOut(keyboardShortcut: true) },
           onCommandDelete: { model.removeHighlightedHistory() },
+          // (Only the answer shown: none while the tour's line has its place.)
+          onCopyWhenNothingSelected: aboveBarTaken ? nil : { model.copyAnswerAboveBar() },
           onTab: { model.handleTab(backward: $0) },
           textRevision: model.textRevision,
           disabled: model.disabled,
@@ -791,6 +804,11 @@ extension EnvironmentValues {
   /// Option ID whose rendered row frame `LazySearchView` measures for `LazySearchSideTipModifier`. Nil when no
   /// contextual tip applies, keeping normal typing and scrolling free of extra geometry reads.
   @Entry var lazySearchTipTargetOptionID: String? = nil
+  /// Something else shows over the command bar (the tour's line): its answer doesn't (`LazySearchAnswerAboveBar`).
+  @Entry var lazySearchAboveBarTaken = false
+  /// The room over the command bar in its window, to its top (`CommandModalLayer`): an answer's open credit scrolls
+  /// within it (`LazySearchAnswerAboveBar`).
+  @Entry var lazySearchRoomAboveBar: CGFloat = .infinity
 }
 
 enum LazySearchTipGeometry {
