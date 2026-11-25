@@ -351,6 +351,12 @@ final class TwinLazySearch: NSView {
     r.add(model.highlightedIndex)
     r.add(model.searchText)
     r.add(model.textRevision)
+    // The field's inline completions and whether it completes (LazySearchView's field reads both, so a change re-renders
+    // it): the engine's suggestions arrive after the text, often with no row changing. Unread here, the field kept the
+    // last ones and took the next text's for new arrivals, and reset the model to what it still showed (the bar's text
+    // went back to the earlier text: dew-agent's Lazy Search "while Dew Agent works").
+    r.add(model.autoCompleteSuggestions)
+    r.add(model.isGoToHighlighted)
     r.add(model.activeModifiers)
     r.add(model.lockedModifiers)
     r.add(model.pressedModifiers)
