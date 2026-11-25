@@ -434,6 +434,9 @@ final class TwinPeek: NSView {
   private var finding = false
   private var held = false
   private var heldObservation: TwinObservation?
+  /// Saved logins and addresses under the Peek's focused field (`PeekModalContainer`'s overlay): its page is a page of
+  /// its own there (`PasswordsSystem+Popups`).
+  private var suggestions: TwinPageSuggestions?
 
   static let slitWidthShare: CGFloat = 0.94
   static let slitHeight: CGFloat = 2
@@ -485,6 +488,13 @@ final class TwinPeek: NSView {
     findClip.layer?.masksToBounds = true
     findClip.layer?.cornerCurve = .continuous
     addSubview(findClip, positioned: .above, relativeTo: page)
+    // Over the page, under the find bar. Its page id comes as it's shown (`TabRuntime.presentPeek` →
+    // `AppEffects.presentPopup`), before its card.
+    if let id = app.passwords?.popupPageID(of: handle) {
+      let overlay = TwinPageSuggestions(app: app, tabID: id)
+      addSubview(overlay, positioned: .below, relativeTo: findClip)
+      suggestions = overlay
+    }
     if let find {
       findObservation = TwinObservation(value: { [weak find] in find?.isFinding == true }, changed: { [weak self, weak find] _ in
         guard let self else { return }
@@ -557,6 +567,7 @@ final class TwinPeek: NSView {
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     page.frame = card
     page.layer?.cornerRadius = cornerRadius
+    suggestions?.frame = card
     if held {
       handle.setVisible(true)
       page.show(handle.view, frame: CGRect(origin: .zero, size: card.size))
@@ -1090,6 +1101,9 @@ final class TwinPopupStack: NSView {
     /// The frame colour as last read (`show`, run from the layer's layout, reads this copy).
     private var groundColor: NSColor
     private var paletteObservation: TwinObservation?
+    /// Saved logins and addresses under the pop-up's focused field (`PopupModalContainer`'s overlay): its page is a page
+    /// of its own there (`PasswordsSystem+Popups`). Not on a card waiting behind another.
+    private var suggestions: TwinPageSuggestions?
 
     init(app: AppState, presenter: ModalPresenter, handle: any BrowserHandle) {
       self.app = app
@@ -1116,6 +1130,12 @@ final class TwinPopupStack: NSView {
       dim.backgroundColor = NSColor.black.withAlphaComponent(0.22).cgColor
       dim.zPosition = 6
       layer?.addSublayer(dim)
+      // Its page id comes as it's shown (`AppEffects.presentPopup`), before its card.
+      if let id = app.passwords?.popupPageID(of: handle) {
+        let overlay = TwinPageSuggestions(app: app, tabID: id)
+        addSubview(overlay, positioned: .above, relativeTo: page)
+        suggestions = overlay
+      }
       setAccessibilityIdentifier("popup.card")
     }
 
@@ -1146,6 +1166,8 @@ final class TwinPopupStack: NSView {
       dim.cornerRadius = cornerRadius
       TwinLayerMotion.set(dim, "opacity", to: behind ? 1 : 0, animation: AnimationPolicy.app(.easeInOut(duration: 0.2)))
       if behind { setAccessibilityIdentifier("popup.waiting") }
+      suggestions?.frame = bounds
+      suggestions?.isHidden = behind
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {

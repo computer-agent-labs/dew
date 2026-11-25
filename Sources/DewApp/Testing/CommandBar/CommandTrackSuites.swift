@@ -506,6 +506,171 @@ final class CommandTrackSuites: E2ESuiteProvider {
         ctx.expect(filled.truthy, "the pick fills the mini-window's form")
       }
 
+      // A site's sign-in pop-up (`window.open` straight at the site's own login page): its page gets Dew's scripts (the
+      // helper sets up the document Blink puts in the pop-up's first window), it's a page of its own for saved logins
+      // (`PasswordsSystem+Popups`), and its login's "Save password?" asks over the page that opened it once it closes.
+      s.test("passwords: a site's sign-in pop-up lists the saved logins under its field, a pick fills it, and its sign-in asks to save over the page",
+             timeout: 90, requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let (system, passwords) = try await builtInPasswords(ctx)
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let url = try ctx.fixture("/passwords/popup-site.html")
+        let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID).flatMap { app.library.tab(withID: $0) }, "the site's page")
+        try await ctx.waitUntil("the site displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        try await ctx.waitForJS(browser, "window.__ready === true", timeout: 15)
+        let host = try ctx.unwrap(url.host(), "fixture host")
+        try passwords.controller.store.save(host: host, username: "e2e-popup", password: "e2e-popup-pass", label: "")
+        passwords.controller.storeDidChange()
+        ctx.onCleanup {
+          try? passwords.controller.store.delete(host: host, username: "e2e-popup")
+          passwords.controller.storeDidChange()
+        }
+
+        _ = try await ctx.js(browser, "(document.getElementById('signin').click(), 1)", userGesture: true)
+        try await ctx.waitUntil("the sign-in pop-up", timeout: 10) { app.runtime.popupHandle(for: tab) != nil }
+        let popup = try ctx.unwrap(app.runtime.popupHandle(for: tab), "pop-up")
+        try await ctx.waitForJS(popup, "window.__ready === true && !!document.getElementById('p')", timeout: 15)
+        let page = try ctx.unwrap(passwords.popupPageID(of: popup), "the pop-up's page id")
+
+        try await ctx.step("the pop-up's page has Dew's password script, and its login form reaches Dew") {
+          ctx.expectEqual(try await ctx.js(popup, "typeof window.__dewPasswords").string, "object", "the password script runs in the pop-up")
+          try await ctx.waitUntil("the pop-up's login form reported", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(page) }
+          ctx.expect(!passwords.controller.tabsWithLoginFields.contains(tab.id), "as the pop-up's, not the page's that opened it")
+        }
+
+        try await ctx.step("a click in its password field lists the saved login under it, over the pop-up") {
+          // Drawn in its card first, for the capture.
+          _ = await ctx.poll(timeout: 5) { !popup.state.awaitsFirstDraw && !popup.state.isLoading }
+          await ctx.sleep(0.8)
+          _ = try await ctx.js(popup, "(function(){ var p = document.getElementById('p'); p.focus(); p.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); return true; })()")
+          try await ctx.waitUntil("suggestions up in the pop-up", timeout: 5) { passwords.controller.suggestions[page]?.visible == true }
+          ctx.expectEqual(passwords.controller.suggestions[page]?.credentials.map(\.username), ["e2e-popup"], "the site's saved login")
+          await ctx.sleep(0.6)
+          ctx.capture(w, "popup-login-list")
+        }
+
+        try await ctx.step("a pick fills the pop-up's form") {
+          passwords.controller.selectRow(tabID: page, index: 0)
+          let filled = try await ctx.waitForJS(popup,
+            "document.getElementById('u').value === 'e2e-popup' && document.getElementById('p').value === 'e2e-popup-pass'", timeout: 10)
+          ctx.expect(filled.truthy, "the pick fills the pop-up's username and password")
+          await ctx.sleep(0.3)
+          ctx.capture(w, "popup-login-filled")
+        }
+
+        try await ctx.step("a sign-in with a new password: the pop-up closes, and \"Save password?\" asks over the page") {
+          _ = try await ctx.js(popup, """
+            (function () { document.getElementById('p').value = 'e2e-popup-new'; document.getElementById('login').requestSubmit(); return true; })()
+            """)
+          try await ctx.waitUntil("the pop-up closed itself", timeout: 10) { app.runtime.popupHandle(for: tab) == nil }
+          ctx.expectEqual(try await ctx.js(browser, "window.__result.signedInAs || ''").string, "e2e-popup", "the site got the sign-in")
+          try await ctx.waitUntil("\"Save password?\" asks", timeout: 10) {
+            if case .savePassword(host, "e2e-popup", "e2e-popup-new", true)? = system.env.modals.modal { return true } else { return false }
+          }
+          ctx.expect(passwords.popupPageID(of: popup) == nil, "the pop-up's page is gone")
+          ctx.expect(passwords.pendingSave(tabID: tab.id) != nil, "the save is the opener's to answer")
+          await ctx.sleep(0.4)
+          ctx.capture(w, "popup-save-prompt")
+          system.env.modals.dismiss()
+          passwords.dismissSave(host: host, username: "e2e-popup")  // Not now
+        }
+
+        // A pop-up that stays ("You're signed in") and is closed by the person with Done (`TabRuntime.closePopup`, which
+        // tells no host): its save is asked over the page all the same, and nothing of it is left.
+        try await ctx.step("a pop-up that stays after its sign-in, closed with Done: \"Save password?\" asks over the page") {
+          _ = try await ctx.js(browser, "(document.getElementById('signin-stay').click(), 1)", userGesture: true)
+          try await ctx.waitUntil("the second pop-up", timeout: 10) { app.runtime.popupHandle(for: tab) != nil }
+          let stay = try ctx.unwrap(app.runtime.popupHandle(for: tab), "pop-up")
+          try await ctx.waitForJS(stay, "window.__ready === true && !!document.getElementById('p')", timeout: 15)
+          let stayPage = try ctx.unwrap(passwords.popupPageID(of: stay), "its page id")
+          try await ctx.waitUntil("its login form reported", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(stayPage) }
+          _ = try await ctx.js(stay, """
+            (function () { document.getElementById('u').value = 'e2e-popup-2'; document.getElementById('p').value = 'e2e-popup-2-pass';
+              document.getElementById('login').requestSubmit(); return true; })()
+            """)
+          try await ctx.waitForJS(stay, "document.querySelector('h1').textContent === \"You're signed in\"", timeout: 5)
+          try await ctx.waitUntil("its save pending", timeout: 5) { passwords.controller.pendingSaves[stayPage] != nil }
+          ctx.expect(app.runtime.popupHandle(for: tab) != nil, "the pop-up stays open")
+          // Done, as the card's button does.
+          app.runtime.closePopup(stay)
+          app.modals.dismissPopup(browserID: stay.id)
+          try await ctx.waitUntil("\"Save password?\" asks", timeout: 10) {
+            if case .savePassword(host, "e2e-popup-2", "e2e-popup-2-pass", false)? = system.env.modals.modal { return true } else { return false }
+          }
+          ctx.expect(passwords.popupPageID(of: stay) == nil, "the pop-up's page is gone")
+          ctx.expect(passwords.controller.pendingSaves[stayPage] == nil && passwords.controller.suggestions[stayPage] == nil
+                       && !passwords.controller.tabsWithLoginFields.contains(stayPage), "nothing left under its page id")
+          system.env.modals.dismiss()
+          passwords.dismissSave(host: host, username: "e2e-popup-2")
+        }
+      }
+
+      // A login page in Peek (a locked page's target=_blank link): its page is a page of its own for saved logins, as a
+      // pop-up's is, and the list under its field shows over the Peek. (It went to Dew while drawn nowhere: the page held
+      // ↑ ↓ ⏎ for a list nobody saw.)
+      s.test("passwords: a login page in Peek lists the saved logins under its field, over the Peek, and ↓ moves through them",
+             timeout: 60, requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let (_, passwords) = try await builtInPasswords(ctx)
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let url = try ctx.fixture("/passwords/popup-site.html")
+        let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID).flatMap { app.library.tab(withID: $0) }, "the site's page")
+        try await ctx.waitUntil("the site displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        try await ctx.waitForJS(browser, "window.__ready === true", timeout: 15)
+        let host = try ctx.unwrap(url.host(), "fixture host")
+        try passwords.controller.store.save(host: host, username: "e2e-peek", password: "e2e-peek-pass", label: "")
+        passwords.controller.storeDidChange()
+        let lockedOn = app.preferences.peekLockedPageLinks
+        app.preferences.peekLockedPageLinks = true
+        tab.locked = true
+        tab.lockedURL = tab.url
+        @MainActor func peek() -> (any BrowserHandle)? {
+          guard case .popup(let handle, _)? = app.modals.current, app.runtime.isPeek(handle) else { return nil }
+          return handle
+        }
+        ctx.onCleanup {
+          if let p = peek() { app.runtime.closePeek(p); app.modals.dismissPopup(browserID: p.id) }
+          tab.locked = false
+          app.preferences.peekLockedPageLinks = lockedOn
+          try? passwords.controller.store.delete(host: host, username: "e2e-peek")
+          passwords.controller.storeDidChange()
+        }
+
+        _ = try await ctx.js(browser, "(document.getElementById('peek-login').click(), 1)", userGesture: true)
+        try await ctx.waitUntil("Peek shows", timeout: 10) { peek() != nil }
+        let p = try ctx.unwrap(peek(), "peek")
+        try await ctx.waitForJS(p, "window.__ready === true && !!document.getElementById('p')", timeout: 15)
+        let page = try ctx.unwrap(passwords.popupPageID(of: p), "the Peek's page id")
+        _ = await ctx.poll(timeout: 5) { !p.state.awaitsFirstDraw && !p.state.isLoading }
+        // Shown to the engine: the Peek's page is hidden while it slides in, and a click then goes nowhere.
+        try await ctx.waitForJS(p, "document.visibilityState === 'visible'", timeout: 5)
+        await ctx.sleep(0.3)
+        // The person's click in the password field (trusted mouse events, as DevTools sends them): what puts the focus
+        // there, and what the page's field watcher waits for before it loads the password script.
+        let at = try await ctx.js(p, "(function(){ var r = document.getElementById('p').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()")
+        let x = try ctx.unwrap(at["x"].double, "the field's place"), y = try ctx.unwrap(at["y"].double, "the field's place")
+        for type in ["mousePressed", "mouseReleased"] {
+          _ = try await p.devToolsMethod("Input.dispatchMouseEvent", params: ["type": type, "x": x, "y": y, "button": "left", "clickCount": 1])
+        }
+        try await ctx.waitUntil("suggestions up in the Peek", timeout: 5) { passwords.controller.suggestions[page]?.visible == true }
+        ctx.expectEqual(passwords.controller.suggestions[page]?.credentials.map(\.username), ["e2e-peek"], "the site's saved login")
+        try await ctx.waitUntil("the list drawn over the Peek", timeout: 3) { E2EViewFrames.frame("passwords.suggestions", in: w) != nil }
+
+        // The person's ↓ (a trusted key, as DevTools sends it): the highlight moves, on the list they see.
+        for type in ["rawKeyDown", "keyUp"] {
+          _ = try await p.devToolsMethod("Input.dispatchKeyEvent", params: ["type": type, "modifiers": 0, "key": "ArrowDown", "code": "ArrowDown",
+                                                                            "windowsVirtualKeyCode": 40, "nativeVirtualKeyCode": 40])
+        }
+        try await ctx.waitUntil("↓ moved the highlight", timeout: 5) { passwords.controller.suggestions[page]?.selectedIndex == 1 }
+        ctx.expect(E2EViewFrames.frame("passwords.suggestions", in: w) != nil, "the list is still on screen")
+        await ctx.sleep(0.4)
+        ctx.capture(w, "peek-login-list")
+      }
+
       /// Dew Keychain as the default password manager for a save-prompt test (the state restore puts the profile's back).
       @MainActor func builtInPasswords(_ ctx: E2EContext) async throws -> (CommandSystem, PasswordsSystem) {
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")

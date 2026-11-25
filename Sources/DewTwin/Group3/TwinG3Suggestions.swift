@@ -82,10 +82,15 @@ final class TwinSuggestionsOverlay: NSView {
     }
   }
 
+  static let passwordsProbeID = "passwords.suggestions"
+
   private func sync(motion: Animation? = nil) {
     shown = model()
     guard let model = shown else {
-      if let list { Self.fadeOut(list, motion: motion) }
+      if let list {
+        if case .passwords = source { UIAnchors.unregister(list, id: Self.passwordsProbeID) }
+        Self.fadeOut(list, motion: motion)
+      }
       list = nil
       cardShadow.isHidden = true
       elevation.show(nil, in: bounds)
@@ -97,6 +102,8 @@ final class TwinSuggestionsOverlay: NSView {
       let tabID = tabID
       switch source {
       case .passwords(let system):
+        // Under `--e2e`, today's `.e2eFrame("passwords.suggestions")` on the logins' list.
+        if UIAnchors.underE2E { UIAnchors.register(view, id: Self.passwordsProbeID) }
         view.choose = { [weak system] index in system?.controller.selectRow(tabID: tabID, index: index) }
         view.hover = { [weak system] index in system?.controller.highlight(tabID: tabID, index: index) }
         view.keepAlive = { [weak system] in system?.controller.cancelHide(tabID) }

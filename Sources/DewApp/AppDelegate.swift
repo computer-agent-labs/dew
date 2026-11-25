@@ -1577,7 +1577,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     importer?.savePasswords = { [weak passwords] logins in
       await passwords?.importRows(logins.map { PasswordCSV.Row(host: $0.host, username: $0.username, password: $0.password) }) ?? 0
     }
-    passwords.browserForTab = { [weak app] id in app?.findTab(id).flatMap { app?.runtime.browser(for: $0) } }
+    passwords.browserForTab = { [weak app, weak passwords] id in
+      app?.findTab(id).flatMap { app?.runtime.browser(for: $0) } ?? passwords?.popup(forPage: id)
+    }
+    // A page's pop-up (a site's "Sign in" window): its logins and addresses as a page's of its own (`PasswordsSystem+Popups`).
+    app.runtime.onPopupScriptMessage = { [weak passwords] name, body, origin, isMainFrame, popup, openerTabID in
+      passwords?.handlePopupScriptMessage(name: name, body: body, origin: origin, isMainFrame: isMainFrame, popup: popup, openerTabID: openerTabID)
+    }
+    app.runtime.onPopupDocumentLoadStarted = { [weak passwords] popup in passwords?.popupDidNavigate(popup) }
+    app.runtime.onPopupGone = { [weak passwords] popup in passwords?.popupGone(popup) }
+    passwords.pageOfBrowser = { [weak app] browser in app?.runtime.tab(for: browser)?.id }
     let engine = app.engine
     passwords.onUserScriptsChanged = { [weak passwords] in engine.setUserScripts(PageScripts.all + (passwords?.userScripts ?? [])) }
     engine.setUserScripts(PageScripts.all + passwords.userScripts)

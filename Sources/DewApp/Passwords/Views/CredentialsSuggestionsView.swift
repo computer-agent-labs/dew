@@ -24,6 +24,7 @@ struct CredentialsSuggestionsOverlay: View {
         let left = min(max(pageRect.minX * scale, 0), max(geometry.size.width - 300, 0))
         let bottom = min(pageRect.maxY * scale, geometry.size.height - 40)
         CredentialsListView(system: system, tabID: tabID, suggestion: suggestion)
+          .e2eFrame("passwords.suggestions")
           .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
           .position(x: left + 150, y: bottom + min(listHeight, 300) / 2 + 2)
       }

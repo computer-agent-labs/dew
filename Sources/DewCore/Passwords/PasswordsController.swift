@@ -374,6 +374,21 @@ public final class PasswordsController {
     declined[tabID] = nil
   }
 
+  /// A page that goes with its save unanswered, handing it to `successor`: a site's sign-in pop-up that closes once its
+  /// login is submitted, whose save the page that opened it asks about. Logins declined in it stay declined there; a
+  /// save `successor` has pending already is kept. Returns the save `successor` now has from it.
+  @discardableResult
+  public func tabDidClose(_ tabID: UUID, handingSaveTo successor: UUID) -> PendingSave? {
+    let pending = pendingSaves[tabID]
+    let wasPrompted = promptedSave?.tabID == tabID
+    if let declinedHere = declined[tabID] { declined[successor, default: []].formUnion(declinedHere) }
+    tabDidClose(tabID)
+    guard let pending, pendingSaves[successor] == nil else { return nil }
+    pendingSaves[successor] = pending
+    if wasPrompted { promptedSave = (successor, pending.host, pending.username) }
+    return pending
+  }
+
   static func originString(_ url: URL) -> String? {
     guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http", let host = url.host?.lowercased() else { return nil }
     let defaultPort = scheme == "https" ? 443 : 80

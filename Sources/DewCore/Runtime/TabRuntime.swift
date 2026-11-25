@@ -130,6 +130,15 @@ public final class TabRuntime {
   public var onFavicon: (@MainActor (BrowserTab, URL, NSImage) -> Void)?
   /// `window.dew.postMessage(name, body)` from an injected page script (body is untrusted page input).
   public var onScriptMessage: (@MainActor (_ name: String, _ body: String, _ origin: URL?, _ isMainFrame: Bool, _ tabID: UUID) -> Void)?
+  /// The same from a pop-up's page (no tab of its own: a site's "Sign in" window): the pop-up, and the page that opened it.
+  public var onPopupScriptMessage: (@MainActor (_ name: String, _ body: String, _ origin: URL?, _ isMainFrame: Bool,
+                                                _ popup: any BrowserHandle, _ openerTabID: UUID) -> Void)?
+  /// A pop-up's page started loading a new document (main frame), as `onDocumentLoadStarted` for a tab's.
+  public var onPopupDocumentLoadStarted: (@MainActor (_ popup: any BrowserHandle) -> Void)?
+  /// A pop-up or Peek is no longer one, every way it goes: closed by its page, the person or Dew (`closePopup`, which
+  /// tells no host), or its browser made a page's (`adoptPopup`, a sign-in Peek moved into its page). Called as its entry
+  /// goes, before the caller dismisses its card; the browser may be a tab's by the next turn.
+  public var onPopupGone: (@MainActor (_ popup: any BrowserHandle) -> Void)?
   /// A tab's page started loading a new document (main frame).
   public var onDocumentLoadStarted: (@MainActor (UUID) -> Void)?
   /// A tab's first real document started loading (`startedFirstLoad` flipped false -> true), used to dismiss the
@@ -188,7 +197,15 @@ public final class TabRuntime {
   private var activeDownloads: [Int: any DownloadItem] = [:]
   /// Popup browsers (modal) keyed by browser id → source tab id.
   private var popups: [BrowserID: UUID] = [:]
-  private var popupHandles: [BrowserID: any BrowserHandle] = [:]
+  private var popupHandles: [BrowserID: any BrowserHandle] = [:] {
+    didSet {
+      guard let onPopupGone else { return }
+      // A pop-up or Peek that's no longer one, however it went (a Peek's handle moving to its browser's id stays one).
+      for (id, handle) in oldValue where popupHandles[id] == nil && !popupHandles.values.contains(where: { $0 === handle }) {
+        onPopupGone(handle)
+      }
+    }
+  }
   /// Extensions' popup windows shown as popups (`unparented`): their cards take the size they ask for.
   private var unparentedPopups: Set<BrowserID> = []
   /// The popups that are Peeks (`opensInPeek`): a link shown over its page instead of in a page of its own.
@@ -3855,7 +3872,10 @@ public final class TabRuntime {
       if let posted = runtime?.pendingPosts.removeValue(forKey: id) {
         if posted { runtime?.postedPopups.insert(id) } else { runtime?.postedPopups.remove(id) }
       }
-      guard let runtime, let tab = runtime.tab(for: browser) else { return }
+      guard let runtime, let tab = runtime.tab(for: browser) else {
+        if let runtime, runtime.popupSource(of: browser) != nil { runtime.onPopupDocumentLoadStarted?(browser) }
+        return
+      }
       tab.liveState.documentGeneration &+= 1
       // Drop the pre-paint title-bar cover as soon as a real main document commits instead of waiting up to ~100 ms
       // for Chromium's throttled `OnLoadingProgressChange` (`progress > 0.1`) or `OnLoadEnd`. Skip `about:blank` and
@@ -3902,7 +3922,14 @@ public final class TabRuntime {
     func browserDidRequestClose(_ browser: any BrowserHandle) { runtime?.requestClose(browser) }
     func browserDidClose(_ browser: any BrowserHandle) { runtime?.didClose(browser) }
     func browser(_ browser: any BrowserHandle, didReceiveScriptMessage name: String, body: String, origin: URL?, isMainFrame: Bool) {
-      guard let runtime, let tab = runtime.tab(for: browser) else { return }
+      guard let runtime else { return }
+      guard let tab = runtime.tab(for: browser) else {
+        // A pop-up's page: its passwords and addresses (the engines' own media watchers are a tab's only).
+        if name != ProtectedPlaybackReport.messageName, let source = runtime.popupSource(of: browser) {
+          runtime.onPopupScriptMessage?(name, body, origin, isMainFrame, browser, source.id)
+        }
+        return
+      }
       // The engines' own media watchers (never a page's: both engines drop a page's message of that name).
       if name == ProtectedPlaybackReport.messageName {
         runtime.webKitRouting.playbackReport(body, origin: origin, isMainFrame: isMainFrame, browser: browser, tab: tab)

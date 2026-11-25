@@ -584,6 +584,17 @@ struct PopupModalContainer: View {
       PopupBrowserView(handle: handle, presenter: presenter, size: size, cornerRadius: radius)
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: WindowCorners.style))
+        // Saved logins and addresses under the pop-up's focused field (its page's coordinates, top-left), as over a
+        // pane's page (`PaneCard.pageOverlays`): the pop-up is a page of its own there (`PasswordsSystem+Popups`).
+        .overlay(alignment: .topLeading) {
+          if !isBehind, let passwords = app.passwords, let page = passwords.popupPageID(of: handle) {
+            ZStack(alignment: .topLeading) {
+              passwords.suggestionsOverlay(tabID: page)
+              if let autofill = passwords.autofill { autofill.suggestionsOverlay(tabID: page) }
+            }
+            .frame(width: size.width, height: size.height)
+          }
+        }
         .overlay {
           if isBehind {
             RoundedRectangle(cornerRadius: radius, style: WindowCorners.style)
@@ -658,6 +669,15 @@ struct PeekModalContainer: View {
         PeekBrowserView(handle: handle, presenter: presenter, size: card.size, cornerRadius: radius,
                         opens: AnimationPolicy.app.enabled)
           .frame(width: card.width, height: card.height)
+        // Saved logins and addresses under the Peek's focused field, as over a pop-up's page (`PopupModalContainer`):
+        // its page is a page of its own there (`PasswordsSystem+Popups`).
+        if let passwords = app.passwords, let page = passwords.popupPageID(of: handle) {
+          ZStack(alignment: .topLeading) {
+            passwords.suggestionsOverlay(tabID: page)
+            if let autofill = passwords.autofill { autofill.suggestionsOverlay(tabID: page) }
+          }
+          .frame(width: card.width, height: card.height)
+        }
         Color.clear
           .frame(width: eye.width, height: eye.height)
           .panelOverlay(showOverlay: true, cornerRadius: radius)

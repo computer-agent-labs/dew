@@ -25,8 +25,9 @@ struct ViewCredentialsModalView: View {
           switch action {
           case .copy:
             system.copyPassword(credential)
-          case .fillPrimary, .fillSecondary:
-            let tabID = action == .fillPrimary ? system.context.primaryTabID : system.context.secondaryTabID
+          case .fillPrimary, .fillSecondary, .fillPopup:
+            let tabID = action == .fillPopup ? system.credentialsFillPage
+              : action == .fillPrimary ? system.context.primaryTabID : system.context.secondaryTabID
             guard let tabID else { return }
             system.fill(credential, tabID: tabID)
           }

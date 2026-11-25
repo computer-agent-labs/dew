@@ -723,6 +723,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) {
+    // A page of its own for saved logins and addresses (`PasswordsSystem+Popups`), before its card draws its list.
+    app.passwords?.popupPageID(for: popup, openerTabID: source.id)
     // A worker's page's popup becomes a page of the job's, behind, not a card over the person's page.
     if AppExtras.appChat?.adoptJobPopup(popup, from: source, in: app) == true { return }
     modals(for: source).present(.popup(popup, sourceTabID: source.id), for: source.id)
