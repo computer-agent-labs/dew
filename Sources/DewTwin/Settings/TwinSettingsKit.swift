@@ -660,6 +660,16 @@ final class TwinSettingsRowView: NSView {
     return control.intrinsicContentSize
   }
 
+  /// What today's `Spacer(minLength: 8)` between the words and the control keeps besides the gap `layout()` leaves: the
+  /// spacer's 8 pt and the stack's spacing on its far side. `SettingsRow` (`HStack(spacing: 12)`): 12 + 8 + 12 = 32 pt
+  /// from the words to the control, 20 pt from the row's edge with none (an `EmptyView` takes no spacing); a link row
+  /// (`HStack(spacing: 8)`): 8 + 8 + 8 = 24 pt to its value or chevron. The twin had kept 12 (8 for a link), so a long
+  /// subtitle wrapped a word or two later than today's (Account's Delete account, "with it" on its first line).
+  private var spacerGap: CGFloat {
+    if case .link = row.control { return 16 }
+    return 20
+  }
+
   /// The control's slot: a picker keeps its 180 pt (`SettingsPicker`'s frame) whatever its title's width.
   private var slotWidth: CGFloat {
     if control is NSPopUpButton { return row.controlWidth ?? 180 }
@@ -681,9 +691,28 @@ final class TwinSettingsRowView: NSView {
     return top - 2 + strip.height(width: width - 28 - row.indent) + 10
   }
 
+  /// Where the words' room ends in a row `width` wide, before `spacerGap`: what `layout()` leaves of the row once its
+  /// chevron and value (a link), its control and a button's value are placed, so the height is measured at the width the
+  /// words are laid out at.
+  private func textEnd(width: CGFloat) -> CGFloat {
+    var end = width - 14
+    if case .link = row.control {
+      if let image = TwinSymbols.image("chevron.right", pointSize: 11, weight: .semibold, color: .secondaryLabelColor,
+                                       appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
+        end -= image.size.width + 8
+      }
+      if !value.isHidden { end -= value.intrinsicContentSize.width - 4 + 8 }
+    }
+    if let control {
+      end = (control is NSPopUpButton ? end - slotWidth : end - controlSize.width) - 12
+      if case .button = row.control, value.superview === self { end -= value.intrinsicContentSize.width - 4 + 12 }
+    }
+    return end
+  }
+
   /// The row's own part (its text and control), above a strip.
   private func topHeight(width: CGFloat) -> CGFloat {
-    let textWidth = max(0, width - 28 - row.indent - slotWidth - 12)
+    let textWidth = max(0, textEnd(width: width) - 14 - row.indent - spacerGap)
     var h = ceil(title.intrinsicContentSize.height)
     if !subtitle.isHidden { h += 3 + ceil(subtitle.sizeThatFits(NSSize(width: textWidth + 4, height: .greatestFiniteMagnitude)).height) }
     // A picker taller than the text sets the row's height (`settingsRowPadding`: 10 pt above and below the HStack).
@@ -735,7 +764,7 @@ final class TwinSettingsRowView: NSView {
     if !row.warning { subtitle.textColor = TwinSettings.secondaryText }
     let ts = title.intrinsicContentSize
     let lead = 14 + row.indent
-    let textWidth = max(0, end - lead)
+    let textWidth = max(0, end - lead - spacerGap)
     let ss = subtitle.isHidden ? .zero : subtitle.sizeThatFits(NSSize(width: textWidth + 4, height: .greatestFiniteMagnitude))
     let block = ts.height + (subtitle.isHidden ? 0 : 3 + ss.height)
     let top = snapCentre((rowHeight - block) / 2)
