@@ -275,6 +275,34 @@ class LintTests(unittest.TestCase):
         self.assertEqual(self.findings("DewApp/Testing/Suites/A.swift", ok, raw=True), [])
         self.assertEqual(self.findings("DewApp/Sidebar/B.swift", "import AppKit\n", raw=True), [])
 
+    # 12. The right panel opens and closes outside an animated transaction.
+    def test_a_panel_toggle_in_an_animated_block_fails(self):
+        text = (
+            "withAppAnimation(.fastSnap) { rightPanel.toggleShowing() }\n"
+            "withAnimation {\n"
+            "  if wide { app.rightPanel.showing = false }\n"
+            "}\n"
+            "withAnimationWrapper(policy, .snappy) { app.toggleSplitScreen() }\n"
+        )
+        self.assertEqual(self.findings("DewApp/A.swift", text), [
+            (1, "withAppAnimation(.fastSnap) { rightPanel.toggleShowing() }"), (2, "withAnimation {"),
+            (5, "withAnimationWrapper(policy, .snappy) { app.toggleSplitScreen() }"),
+        ])
+
+    def test_a_panel_toggle_outside_one_or_a_read_in_one_is_fine(self):
+        text = (
+            "rightPanel.toggleShowing()\n"
+            "withAppAnimation(.fastSnap) { layout.showLeftPanel = true }\n"
+            "withAnimation { if app.rightPanel.showing == false { x = 1 } }\n"
+            "withAnimation { y = 2 }  // rightPanel.toggleShowing()\n"
+            "withAnimation {\n"
+            "  y = 3\n"
+            "}\n"
+            "rightPanel.showing = false\n"
+        )
+        self.assertEqual(self.findings("DewApp/A.swift", text), [])
+        self.assertEqual(self.findings("DewApp/Testing/Suites/T.swift", "withAnimation { rightPanel.showing = false }\n"), [])
+
     def test_reading_too_little_fails(self):
         for i in range(3):
             self.write(f"Sources/DewApp/F{i}.swift", "// Pointer action: none — plumbing\n")

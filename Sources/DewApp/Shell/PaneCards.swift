@@ -225,6 +225,8 @@ struct SidePaneCard: View {
   var peekShown: Bool? = nil
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  /// The side card's slide (in its host, `SideCardHost`): while it closes, the card draws what it showed as the close began.
+  @Environment(SideCardMotion.self) private var motion: SideCardMotion?
 
   /// `DEW_PANEL_VIEWS_REATTACH=1`: a closed cheat sheet's card leaves the window, as before (its kept sheet's hosting view
   /// taken out of the window, put back at the next opening).
@@ -270,14 +272,28 @@ struct SidePaneCard: View {
     return CardLevitationShadow.Card(rect: card, cornerRadius: cornerRadius)
   }
 
+  /// What the card draws. While it closes (the panel's state closed, or its slide out under way, and not opened again),
+  /// what it last drew open, whatever has changed underneath: a docked popup's close makes the panel Extensions for
+  /// next time, but the card slides out as the popup, its page in it, never an empty box or the manager. Gone past the
+  /// edge it isn't drawn, and the next opening shows what's there then; opened again mid-slide, what's there now. The
+  /// kept cheat sheet, parked, draws what's there.
+  private var drawn: SideCardDrawn {
+    let now = SideCardDrawn(showsPage: PaneToolbarTint.sideShowsPage(app), type: app.rightPanel.sideViewType)
+    guard let motion, !parked else { return now }
+    if motion.present, motion.leaving || !app.rightPanel.isShowingOrOpening, let held = motion.drawn { return held }
+    motion.drawn = now
+    return now
+  }
+
   @ViewBuilder
   private var sideContent: some View {
-    if PaneToolbarTint.sideShowsPage(app) {
+    let drawn = drawn
+    if drawn.showsPage {
       PaneCard(pane: .side, card: card, band: band, content: content, cornerRadius: cornerRadius, neighbour: neighbour,
                peekShown: peekShown)
     } else {
       ZStack {
-        switch app.rightPanel.sideViewType {
+        switch drawn.type {
         case .downloadManager: DownloadsSideView()
         case .extensions: ExtensionsSideSlot(showsPopup: false)
         case .modal(.extensionPopup): ExtensionsSideSlot(showsPopup: true)

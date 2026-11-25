@@ -63,6 +63,12 @@
 11. Every harness file (Sources/DewApp/Testing, Sources/DewTwin/Testing) sees the app through
    `#if DEW_HARNESS_BUNDLE` / `@testable import Dew` / `#endif`, above its other imports: Debug compiles the harness
    as a module of its own (project.yml's DewHarness), and ReleaseE2E into the app, where the import can't be.
+12. The right panel opens and closes outside an animated transaction. No write that opens or closes it
+   (`rightPanel.showing =`, `.toggleShowing()`, `.toggleSideView(`, `.showExtensionSidePanel(`,
+   `.hideExtensionSidePanel(`, `toggleSplitScreen()`) sits in a `withAppAnimation`, `withAnimation` or
+   `withAnimationWrapper` block: on macOS 26 a hosting view in the window that watches the panel's state made SwiftUI
+   flush the root's waiting update inside the change, and the root missed it (⌘→ every half second left the window
+   open). The root's own animation for the panel's width moves it. Tests are skipped.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -361,6 +367,49 @@ def harness_depth(rel):
     return []
 
 
+# 12. The right panel opens and closes outside an animated transaction.
+ANIMATED_BLOCK = re.compile(r"\bwith(AppAnimation|Animation|AnimationWrapper)\s*[({]")
+PANEL_WRITE = re.compile(r"rightPanel\s*\.\s*(showing\s*=(?!=)|toggleShowing\(|toggleSideView\(|showExtensionSidePanel\(|"
+                         r"hideExtensionSidePanel\()|\btoggleSplitScreen\(\)")
+
+
+def animated_panel_writes(rel, lines):
+    """A write that opens or closes the right panel inside an animated transaction's block."""
+    if SKIPPED.search("/" + rel):
+        return []
+    found = []
+    for i, line in enumerate(lines):
+        code = code_of(line)
+        start = ANIMATED_BLOCK.search(code)
+        if not start:
+            continue
+        brace = code.find("{", start.end() - 1)
+        if brace < 0:
+            continue
+        # The block: from its `{` to the matching `}`, over as many lines as it takes (code only, no comments).
+        depth, j, text = 0, i, code[brace:]
+        block = []
+        while True:
+            for c in text:
+                if c == "{":
+                    depth += 1
+                elif c == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                block.append(c)
+            if depth == 0 or j + 1 >= len(lines):
+                break
+            j += 1
+            block.append("\n")
+            text = code_of(lines[j])
+        if PANEL_WRITE.search("".join(block)):
+            found.append((rel, i + 1, line.strip(WHITESPACES), "the right panel opened or closed in an animated transaction: "
+                          "write it outside one (the root's width animation moves it); in one, on macOS 26, a hosting view "
+                          "watching the panel made SwiftUI flush the root mid-change and the window missed it"))
+    return found
+
+
 def load_known(root):
     """Counter of (path, code line) from scripts/lint-known.txt: `<path from Sources>: <code, trimmed>`; # starts a
     comment. Each entry covers one finding: a second identical line in the same file needs its own entry."""
@@ -392,6 +441,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
         findings += harness_depth(rel)
         findings += harness_local_types(rel, lines)
         findings += harness_import(rel, lines)
+        findings += animated_panel_writes(rel, lines)
         n, found = pointer_actions(rel, lines)
         marks += n
         findings += found

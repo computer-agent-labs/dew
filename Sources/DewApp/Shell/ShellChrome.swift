@@ -169,7 +169,8 @@ struct SplitHandleView: View {
       }
       // Pointer action: split-resize
       .simultaneousGesture(TapGesture(count: 2).onEnded {
-        withAppAnimation(.fastSnap) { app.rightPanel.toggleShowing() }
+        // Not in an animated transaction, as ⌘→ (`AppState.toggleSplitScreen`): the root's width animation moves it.
+        app.rightPanel.toggleShowing()
         app.refreshDisplayedTabs()
       })
       .animationWrapper(.interactiveSpring(), value: hovering)

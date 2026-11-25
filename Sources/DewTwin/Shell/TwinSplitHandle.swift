@@ -116,7 +116,9 @@ final class TwinSplitHandle: NSView {
   override func mouseDown(with event: NSEvent) {
     // Pointer action: split-resize
     if event.clickCount == 2 {
-      withAppAnimation(.fastSnap) { app.rightPanel.toggleShowing() }
+      // Not in an animated transaction, as ⌘→ (`AppState.toggleSplitScreen`): the root's width animation moves it
+      // (`TwinRootView.implicitMotion`).
+      app.rightPanel.toggleShowing()
       app.refreshDisplayedTabs()
       return
     }

@@ -295,7 +295,11 @@ extension UISuites {
     // ⌘→ over and over: a close pressed soon after the side card has landed slides it out, and the next open
     // brings it back. Each round: open, wait for the main card at its open place and the side card landed, wait 35 to
     // 160 ms, close, and check the main card gets back to its closed place and the side card past the window's edge.
-    s.test("right panel: cmd-right over and over, every close soon after the side card lands slides it out", timeout: 90,
+    // Then a person's rhythm: ⌘→ every 400 to 600 ms (some 80 to 150 ms, reversing a slide), 20 times with each
+    // kind of view the side card draws (`AppState.toggleSplitScreen`), and the cheat sheet's C and Ask Dew's own open and
+    // close the same way.
+    s.test("right panel: cmd-right over and over, every close soon after the side card lands slides it out, and every press every half second with each kind of side view (C and Ask Dew's own too)",
+           timeout: 300,
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -329,7 +333,9 @@ extension UISuites {
       for (round, delay) in [0.035, 0.05, 0.07, 0.09, 0.11, 0.13, 0.16, 0.04, 0.06, 0.08, 0.1, 0.12].enumerated() {
         app.toggleSplitScreen()
         var last = edge(), still = 0
-        let opened = await poll(1.5) {
+        // The launch's first open also makes the side view and its first frames: a busy host took it past 1.5 s twice
+        // (an open; the closes below keep their 1.5 s).
+        let opened = await poll(round == 0 ? 6 : 1.5) {
           let now = edge()
           still = abs(now - last) < 0.25 && now < closedPlace - 50 ? still + 1 : 0
           last = now
@@ -352,10 +358,78 @@ extension UISuites {
       ctx.expect(missed.isEmpty, "⌘→ over and over: every close soon after the side card lands slides it out, every open brings it back",
                  missed.joined(separator: "; "))
       guard missed.isEmpty else { return }
+      // Every half second, with each kind of view the side card draws, some presses reversing a slide mid-way: each press
+      // flips the panel's state, and by the next one the cards have left where they were (sliding toward the new state, or
+      // there). Before the fix, on macOS 26, a close left the window open (the state closed, the main
+      // card at its open place, the side card landed) with the cheat sheet and Ask Dew, whose views read the panel's
+      // state from the side card's host: 13 to 19 presses of their 40 with ⌘→; with the cheat sheet's own key (C) 18 of
+      // 40, with Ask Dew's own open and close 16 of 40. macOS 27 lost none. A docked extension popup's close also
+      // rewrites the kind (to Extensions), so it's set again before each open. The side page goes last: with one in the
+      // workspace, every open shows it.
+      let sideTab = try ctx.unwrap(app.library.workspaces.flatMap(\.tabs).first { $0.id.uuidString == t["s"] }, "side page")
+      // The 80 to 150 ms ones come while the slide (`.fastSnap`, about 200 ms) is under way: the next press reverses it.
+      let intervals = [0.42, 0.5, 0.08, 0.58, 0.45, 0.12, 0.55, 0.4, 0.15, 0.6, 0.48, 0.1, 0.52, 0.44, 0.56, 0.09, 0.46, 0.54, 0.13, 0.43]
+      var lost: [String] = [], presses = 0
+      /// Presses `toggle` (given whether it opens) at the intervals, then closes the panel.
+      @MainActor func rhythm(_ label: String, _ toggle: @MainActor (Bool) -> Void) async {
+        for (press, interval) in intervals.enumerated() {
+          let opening = !app.rightPanel.isShowingOrOpening, from = edge()
+          toggle(opening)
+          presses += 1
+          let flipped = app.rightPanel.isShowingOrOpening == opening
+          await ctx.sleep(interval)
+          let phase = sideHost.phase
+          // The side card on its way to the new state or there: its host moves only when the root has drawn the change (a
+          // missed close leaves it landed). At rest, the main card where that state puts it. Moving, the main card may
+          // not have started yet (a first showing of a heavy side view, a busy host, a reversal before the slide began).
+          let toward = opening ? phase == .entering || phase == .shown : phase == .leaving || phase == .hidden
+          let restAgrees = phase == .shown ? edge() < closedPlace - 50 : phase == .hidden ? abs(edge() - closedPlace) < 1 : true
+          let followed = toward && restAgrees
+          if !flipped || !followed {
+            lost.append(String(format: "%@ press %d (%@, %.0f ms): state %@, side card %@, main card's edge %.0f (was %.0f)",
+                               label, press, opening ? "open" : "close", interval * 1000, flipped ? "changed" : "unchanged",
+                               "\(phase)", edge(), from))
+          }
+        }
+        if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
+        _ = await poll(1.5) { sideHost.phase == .hidden && abs(edge() - closedPlace) < 1 }
+      }
+      let kinds: [SideViewType] = [.home, .extensions, .modal(.extensionPopup(extensionID: "e2e-docked-popup")),
+                                   .cheatSheet, .downloadManager, .assistant, .sideWebView]
+      for kind in kinds {
+        if kind == .sideWebView {
+          app.actions.toggleTabInSideView(sideTab)
+          _ = await poll(3) { sideHost.phase == .shown }
+        } else {
+          app.rightPanel.sideViewType = kind
+        }
+        await ctx.sleep(0.3)
+        await rhythm("⌘→ \(kind.rawValue)") { opening in
+          if opening, kind != .sideWebView { app.rightPanel.sideViewType = kind }
+          app.toggleSplitScreen()
+        }
+        // Back out of the side view, the red page staying the main one (a person's toggle would show this one there).
+        if kind == .sideWebView {
+          app.actions.toggleTabInSideView(sideTab, userInitiated: false)
+          app.currentWorkspace?.liveState.focusedOn = .primary
+        }
+      }
+      // The cheat sheet's own key (C: `toggleSideView`) and Ask Dew's own open and close, the same way.
+      await rhythm("C") { _ in app.toggleSideView(.cheatSheet) }
+      // (Ask Dew where the build has it: `E2EDew.showAskDew`.)
+      if let askDew = E2EDew.showAskDew {
+        await rhythm("Ask Dew") { opening in askDew(app, opening) }
+      }
+      app.rightPanel.sideViewType = .home
+      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
+      _ = await poll(1.5) { sideHost.phase == .hidden }
+      ctx.log("every half second: \(lost.count) of \(presses) presses left the window as it was")
+      ctx.expect(lost.isEmpty, "⌘→, C and Ask Dew every half second, with each kind of side view: every press moves the window",
+                 lost.joined(separator: "; "))
+      guard lost.isEmpty else { return }
       // The card rests at the panel's open width: a divider drag (which sets the width, `ShellChrome`) moves it with the
       // main card, and a window resized while it's closed opens it at the new place. Read on a side page's view (where
       // the card lays it out; the slide is on its layer).
-      let sideTab = try ctx.unwrap(app.library.workspaces.flatMap(\.tabs).first { $0.id.uuidString == t["s"] }, "side page")
       @MainActor func sidePage() -> NSRect? {
         app.runtime.browser(for: sideTab)?.view.window === w ? app.runtime.browser(for: sideTab).map { $0.view.convert($0.view.bounds, to: nil) } : nil
       }
@@ -389,6 +463,69 @@ extension UISuites {
       ctx.expect(reopened.map { abs($0.minX - edge() - gap) < 1 && $0.maxX <= content.bounds.width } ?? false,
                  "opened after the window was resized closed, the side card rests at its new place",
                  "side page at \(reopened.map { "\($0.minX)…\($0.maxX)" } ?? "-") in \(content.bounds.width), main card's edge \(edge()), gap \(gap)")
+    }
+    // Closing, the card keeps what it showed as the close began. ⌘→ over a docked extension popup makes the panel
+    // Extensions for next time; the card slides out as
+    // the popup, its page in its box, at every pass of the slide (it was an empty box, then the manager). A test of its
+    // own: the probe extension needs the real engine, which the rhythm above doesn't.
+    s.test("right panel: cmd-right over a docked extension popup, the card slides out as the popup, its page in it",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let sideViewWas = app.rightPanel.sideViewType
+      defer {
+        if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
+        app.rightPanel.sideViewType = sideViewWas
+      }
+      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen(); await ctx.sleep(1.0) }
+      let t = try await ctx.workspace(d, "Docked popup", tree: [("m", [])], urls: [try ctx.fixture("/extension/page.html")])
+      try await ctx.clickRow(d, w, t["m"])
+      try await ctx.waitUntil("main page displayed", timeout: 10) { ctx.isDisplayed(d, w, t["m"]) }
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let sideHost = try ctx.unwrap(RightPanelFrames.sideCardHost(in: content), "the side card's host")
+      @MainActor func poll(_ seconds: Double, _ done: () -> Bool) async -> Bool {
+        let end = ProcessInfo.processInfo.systemUptime + seconds
+        while !done() {
+          if ProcessInfo.processInfo.systemUptime > end { return false }
+          await ctx.sleep(0.004)
+        }
+        return true
+      }
+      let extensions = try ctx.unwrap(app.extensions, "extensions")
+      let probe = try await ctx.probeExtension()
+      try await ctx.waitUntil("Dew lists the probe", timeout: 10) { extensions.model.info(probe.id) != nil }
+      var popupChanged: [String] = []
+      for round in 1...3 {
+        extensions.togglePopup(probe.id)
+        try await ctx.waitUntil("the probe's popup open (round \(round))", timeout: 10) { extensions.popup?.handle != nil }
+        extensions.movePopup(to: .side)
+        let page = try ctx.unwrap(extensions.popup?.handle?.view, "the popup's page")
+        let docked = await poll(8) {
+          extensions.sidePopupExtensionID == probe.id && sideHost.phase == .shown && page.window === w
+            && E2EViewFrames.frame("extension.side.page", in: w) != nil
+        }
+        guard docked else { ctx.expect(false, "the probe's popup docks (round \(round))", "\(sideHost.phase)"); break }
+        await ctx.sleep(0.4)
+        app.toggleSplitScreen()  // what ⌘→ runs
+        var passes = 0, leavingPasses = 0
+        while sideHost.phase != .hidden, passes < 500 {
+          if sideHost.phase == .leaving {
+            leavingPasses += 1
+            if page.window !== w || E2EViewFrames.frame("extension.side.page", in: w) == nil {
+              popupChanged.append(String(format: "round %d: %@ at pass %d of the slide", round,
+                                         page.window === w ? "the popup's box gone" : "its page out of the window", leavingPasses))
+              break
+            }
+          }
+          passes += 1
+          await ctx.sleep(0.004)
+        }
+        if extensions.popup != nil { extensions.closePopup() }
+        _ = await poll(1.5) { sideHost.phase == .hidden }
+        await ctx.sleep(0.3)
+      }
+      ctx.expect(popupChanged.isEmpty, "⌘→ over a docked popup: the card slides out as the popup, its page in it",
+                 popupChanged.joined(separator: "; "))
     }
     // ⌘← and focus mode over and over (the same hazard as ⌘→: the root, laid out inside the change, missed it). Each
     // round toggles, waits for the cards to settle, waits 35 to 160 ms, toggles back and checks the cards get back
