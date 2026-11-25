@@ -554,7 +554,7 @@ struct LazySearchView: View {
     case "Agents": return "Agent"
     case "Tags": return "Tag"
     case "Folders": return "Folder"
-    case "Applets": return "Applet"
+    case "Pinned pages": return "Pinned page"
     case "With this page": return "Dew Agent"
     case "Settings": return "Setting"
     case "Your reports": return "Report"

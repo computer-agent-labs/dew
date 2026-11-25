@@ -92,8 +92,8 @@ final class SetupPreviewSpecTests: XCTestCase {
     spec.items = [.newPage, .folder(icon: "✈️", name: "Lisbon trip", pages: [.page(icon: .dew, title: "Stays")]),
                   .page(icon: .dew, title: "The Verge")]
     XCTAssertEqual(spec.lockLineIndex, 0)
-    XCTAssertFalse(spec.locksAboveLine, "nothing locked: Drop here to lock")
-    XCTAssertEqual(spec.lockLineRoom, SetupPreviewSpec.lockDropHeight + line)
+    XCTAssertFalse(spec.locksAboveLine, "nothing locked")
+    XCTAssertEqual(spec.lockLineRoom, line)
     spec.items = [.newPage]
     XCTAssertNil(spec.lockLineIndex, "nothing to be under a line")
   }

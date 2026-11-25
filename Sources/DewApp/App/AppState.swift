@@ -1131,6 +1131,12 @@ final class SidebarUIState {
   /// How many times a page has landed in each closed folder or divider row: the trigger of its bounce and glow.
   var dropInLandings: [UUID: Int] = [:]
   var hoveringCleanUp = false
+  /// Pointer is hovering the empty space above the workspace's hairline divider (reveals "Drop here to lock").
+  var hoveringLockDropArea = false
+  /// Pointer is specifically over the revealed "Drop here to lock" pill (drives its trailing tooltip without fighting Tidy/Clear).
+  var hoveringLockDropTooltip = false
+  /// Measured width of Tidy + Clear buttons on the hairline row (used to keep them outside the reveal trigger).
+  @ObservationIgnored var actionsButtonsWidth: CGFloat = 0
   var tabDrag: TabDragSession?
   var workspaceDrag: WorkspaceDragSession?
   /// An applet tile being dragged to another place.

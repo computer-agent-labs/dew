@@ -150,8 +150,8 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertEqual(Array(rows.prefix(5)), ["header.main", "lockDrop", "actions", "create.main", "empty.main"],
                    "the same rows, and Main's drop area stands for the empty Main")
     a.displayInSideView = true
-    XCTAssertEqual(SidebarRowsBuilder.rows(for: ws, drag: nil).prefix(3).map(\.debugID),
-                   ["lockDrop", "actions", "create.main"],
+    XCTAssertEqual(SidebarRowsBuilder.rows(for: ws, drag: nil).prefix(2).map(\.debugID),
+                   ["actions", "create.main"],
                    "an empty Main without a drag: the button alone under the hairline (no label without Main pages)")
   }
 
@@ -181,9 +181,10 @@ final class TabDragRulesTests: XCTestCase {
   func testRowsWithoutDrag() {
     let a = tab("a"); tab("a1", parent: a); let b = tab("b"); b.displayInSideView = true
     let rows = SidebarRowsBuilder.rows(for: ws, drag: nil).map(\.debugID)
-    // ("Drop here to lock" stays above the hairline until a page is locked: 2026-11-18.)
-    XCTAssertEqual(Array(rows.prefix(4)), ["header.main", "lockDrop", "actions", "create.main"])
+    XCTAssertEqual(Array(rows.prefix(3)), ["header.main", "actions", "create.main"])
     XCTAssertEqual(Array(rows.suffix(3)), ["header.side", "create.side", "tab.\(b.id).side"])
+    let revealed = SidebarRowsBuilder.rows(for: ws, drag: nil, revealLockDropArea: true).map(\.debugID)
+    XCTAssertEqual(Array(revealed.prefix(4)), ["header.main", "lockDrop", "actions", "create.main"])
     a.collapseChildren = true
     let collapsed = SidebarRowsBuilder.rows(for: ws, drag: nil).compactMap(\.tab).map(\.title)
     XCTAssertEqual(collapsed, ["a", "b"])

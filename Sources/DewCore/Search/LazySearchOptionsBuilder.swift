@@ -142,7 +142,7 @@ struct LazySearchOptionsBuilder {
     do {
       // Named groups, ordered by their best row.
       let groups: [(Scored.Kind, String, Int)] = [
-        (.applet, "Applets", 3), (.goTo, "Pages", 1), (.page, "Pages", 4), (.agent, "Agents", 3), (.command, "Commands", 3),
+        (.applet, "Pinned pages", 3), (.goTo, "Pages", 1), (.page, "Pages", 4), (.agent, "Agents", 3), (.command, "Commands", 3),
         (.workspace, "Workspaces", 2), (.folder, "Folders", 3),
       ]
       var byTitle: [String: (best: Int, rows: [LazySearchOption])] = [:]
@@ -1002,7 +1002,7 @@ struct LazySearchOptionsBuilder {
 
   private func appletOption(_ applet: TabSummary) -> LazySearchOption {
     LazySearchOption(
-      id: "Applets|applet:\(applet.id.uuidString)", action: .applet(applet.id), title: applet.rowTitle, subtitle: "– Applet",
+      id: "Pinned pages|applet:\(applet.id.uuidString)", action: .applet(applet.id), title: applet.rowTitle, subtitle: "– Pinned page",
       icon: Self.pageIcon(favicon: applet.faviconURL, page: applet.url, isPrivate: applet.isPrivate), url: applet.url)
   }
 

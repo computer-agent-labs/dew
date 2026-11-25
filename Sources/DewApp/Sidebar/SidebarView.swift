@@ -126,6 +126,8 @@ struct SidebarContainer: View {
       // What a removed sidebar used to end: a page's rename field, the clean-up hover.
       app.sidebar.renamingTabID = nil
       app.sidebar.hoveringCleanUp = false
+      app.sidebar.hoveringLockDropArea = false
+      app.sidebar.hoveringLockDropTooltip = false
     }
     .task(id: shown) {
       guard !shown else { parked = false; return }

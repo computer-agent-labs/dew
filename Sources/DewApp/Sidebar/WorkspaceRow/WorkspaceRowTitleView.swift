@@ -4,9 +4,10 @@ import SwiftUI
 
 /// The workspace's title with the workspace row on (`WorkspaceRowController`), laid out as a page row
 /// (2026-11-10): the workspace's icon where a page's favicon is, then its name, then the pinned extensions and a ⋯.
-/// - The **icon and name** (and the room after them) are the workspaces button: resting on them drops the row, a click
-///   pins it (a click again closes it). The icon "bubbles up" with the sidebar's emboss as the pointer comes on, and the
-///   row's drop falls from it. A dot on it when another workspace has something unread (the column showed it on its tile).
+/// - The **icon and name** (and the room after them) are the workspaces button: hovering swaps the workspace icon
+///   in-place with a downward chevron without auto-opening the row (so nothing shifts horizontally); clicking opens and
+///   pins the row and switches the chevron back to the workspace icon (a click again closes it). A dot on the icon when
+///   another workspace has something unread (the column showed it on its tile).
 /// - The **⋯**, shown while the title is hovered, opens the workspace's settings popover (rename, icon, the rest, its
 ///   extensions). The pinned extensions keep their place before it and don't open the row.
 struct WorkspaceRowTitleView: View {
@@ -62,6 +63,10 @@ struct WorkspaceRowTitleView: View {
     app.library.visibleWorkspaces.contains { $0 !== workspace && $0.showBadge }
   }
 
+  /// Hovering the closed workspace title swaps the workspace icon in-place with a downward chevron; once clicked open
+  /// (`row.isVisible`), it switches back to the workspace icon.
+  private var showsChevron: Bool { titleHovered && !row.isVisible && !app.sidebar.isDragging && editing == nil }
+
   /// The ⋯ shows while the title is hovered or its settings are open; the extensions move over for it
   /// (not an empty place kept for it).
   /// Never on Agents (Dew's own: its name, icon and profile aren't the person's to change, `editWorkspace` refuses them).
@@ -70,7 +75,7 @@ struct WorkspaceRowTitleView: View {
   private var tourPointsAtSettings: Bool { app.hints?.tourShowsWorkspaceMenu(inWindow: app.window?.windowNumber) == true }
 
   var body: some View {
-    HStack(spacing: 0) {
+    HStack(alignment: .center, spacing: 0) {
       switcherButton
       ExtensionsTitleRowCluster(workspace: workspace, rowWidth: width, rowHovered: titleHovered || editing != nil,
                                 overflowMenu: false, inlineLimit: inlineExtensions)
@@ -80,6 +85,7 @@ struct WorkspaceRowTitleView: View {
       }
     }
     .animationWrapper(.easeInOut(duration: 0.12), value: settingsShown)
+    .animationWrapper(.easeInOut(duration: 0.12), value: showsChevron)
     .padding(.horizontal, Metrics.tabPadding)
     .frame(height: Metrics.tabPillHeight)
     // One hover for the whole title (two hovers, name and icon, didn't look polished).
@@ -125,14 +131,16 @@ struct WorkspaceRowTitleView: View {
     return Button {
       row.iconClicked()
     } label: {
-      HStack(spacing: Self.nameGap) {
-        icon(raised: raised, open: open)
+      HStack(alignment: .center, spacing: 0) {
+        icon(raised: raised, open: open, showsChevron: showsChevron)
+          .padding(.trailing, Self.nameGap)
         if workspace.isPrivate && workspace.icon != Workspace.incognitoIcon {
           // A private workspace with an icon of its own still says so.
           DewImage.symbol(.incognito)
             .font(.system(size: 14))
             .foregroundColor(Color.primary.opacity(0.8))
-            .padding(.trailing, -3)
+            .frame(height: Metrics.tabPillHeight, alignment: .center)
+            .padding(.trailing, Self.nameGap - 3)
             .accessibilityLabel("Incognito")
         }
         Text(workspace.displayTitle)
@@ -141,6 +149,8 @@ struct WorkspaceRowTitleView: View {
           .foregroundColor(Color.primary.opacity(0.9))
           .lineLimit(1)
           .truncationMode(.tail)
+          .frame(height: Metrics.tabPillHeight, alignment: .center)
+          .e2eFrame("workspaceRow.titleText")
           .background {
             Text(workspace.displayTitle).font(.system(size: 15, weight: .semibold)).kerning(0.1).fixedSize().hidden()
               .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { nameWidth = $0 }
@@ -164,24 +174,36 @@ struct WorkspaceRowTitleView: View {
     .uiAnchor("workspaceRow.toggle")
   }
 
-  /// In a page row's favicon column: the workspace's icon, its circle centred on the glyph.
-  private func icon(raised: Bool, open: Bool) -> some View {
-    SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 14), size: Metrics.workspaceTitleIconSize,
-                    ignoreSizeForIcons: true, imageCornerRadius: 4, maxGlyphWidth: Metrics.workspaceTitleIconSize + 6)
-      .frame(height: Metrics.workspaceTitleIconSize)
-      // The icon "bubbles up": a circle centred on the glyph itself, with room round it (the circle
-      // sat tight and off-centre), the row's own material and the sidebar's emboss; the row drips from it.
-      .background {
-        WorkspaceTitleBubble(controller: row, raised: raised && !app.sidebar.isDragging, reduceMotion: reduceMotion)
-          .frame(width: Self.bubble, height: Self.bubble)
+  /// In a page row's favicon column: the workspace's icon (or downward chevron on hover while closed), its circle centred on the glyph.
+  private func icon(raised: Bool, open: Bool, showsChevron: Bool) -> some View {
+    ZStack {
+      SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 14), size: Metrics.workspaceTitleIconSize,
+                      ignoreSizeForIcons: true, imageCornerRadius: 4, maxGlyphWidth: Metrics.workspaceTitleIconSize + 6)
+        .opacity(showsChevron ? 0 : 1)
+        .scaleEffect(showsChevron ? 0.8 : 1)
+      if showsChevron {
+        Image(systemName: "chevron.down")
+          .font(.system(size: 12, weight: .semibold))
+          .foregroundColor(Color.primary.opacity(0.75))
+          .e2eFrame("workspaceRow.chevron")
+          .transition(.opacity.combined(with: .scale(scale: 0.8)))
       }
-      .overlay(alignment: .topTrailing) {
-        if othersUnread && !open {
-          Circle().fill(palette.accent).frame(width: 5, height: 5).offset(x: 4, y: -3)
-            .allowsHitTesting(false)
-        }
+    }
+    .frame(height: Metrics.workspaceTitleIconSize)
+    // The icon "bubbles up": a circle centred on the glyph itself, with room round it (the circle
+    // sat tight and off-centre), the row's own material and the sidebar's emboss; the row drips from it.
+    .background {
+      WorkspaceTitleBubble(controller: row, raised: raised && !app.sidebar.isDragging, reduceMotion: reduceMotion)
+        .frame(width: Self.bubble, height: Self.bubble)
+    }
+    .overlay(alignment: .topTrailing) {
+      if othersUnread && !open {
+        Circle().fill(palette.accent).frame(width: 5, height: 5).offset(x: 4, y: -3)
+          .allowsHitTesting(false)
       }
-      .frame(width: Metrics.leftIconWidth)
+    }
+    .frame(width: Metrics.leftIconWidth, height: Metrics.tabPillHeight, alignment: .center)
+    .e2eFrame("workspaceRow.icon")
   }
 
   // MARK: ⋯: the workspace's settings

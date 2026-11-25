@@ -647,20 +647,29 @@ final class DragController {
   /// (`StickySectionHeader`).
   private func tabListHit(_ point: CGPoint) -> ListHit? {
     guard let window, let tabList, let content = window.contentView else { return nil }
+    // Check Main's stuck "Drop here to lock" / hairline BEFORE edge-scroll clamping and shifted scroll-view bounds,
+    // because `container.main.scroll` shifts down while the stuck drop box is expanded.
+    let rawWindowPoint = NSPoint(x: point.x, y: content.bounds.height - point.y)
+    if let mainTable = tabList.table, let stuckRow = tabList.stuckLabelHit(at: rawWindowPoint, in: mainTable) {
+      let localX = mainTable.convert(rawWindowPoint, from: nil).x - mainTable.bounds.minX
+      return ListHit(row: stuckRow, fractionY: 0.5, localX: localX, width: mainTable.bounds.width)
+    }
     // Past the list's edge in a scroll zone, or on the Side section's label: on the rows there (`dragHitY`).
     let windowPoint = NSPoint(x: point.x, y: content.bounds.height - tabList.dragHitY(point.y, zone: edgeScroll.currentZone))
     for table in tabList.tables {
       guard let scroll = table.enclosingScrollView, !scroll.isHidden else { continue }
       var local = table.convert(windowPoint, from: nil)
-      let inScroll = scroll.convert(windowPoint, from: nil)
-      // Over the rows, not the room the scroll view leaves beside them for a selected page's shadow.
-      guard scroll.bounds.contains(inScroll), local.x >= table.bounds.minX, local.x < table.bounds.maxX else { continue }
+      // Route against the stationary part frame (not the shifted scroll frame) so Main's lock-drop shift never steals Side.
+      guard tabList.containsPart(of: table, at: windowPoint), local.x >= table.bounds.minX, local.x < table.bounds.maxX else { continue }
       // A section's label stuck on the part's top edge is the top of its section too: the top edge of the first row
       // wholly under it (the rows under the label are hidden, and the one it cuts would put the slot half under it).
       var underHeader = false
       // (The title stuck alone over locked pages too: the slot shows right above the locked page under it, and a release
       // there locks the page. Taken as the title in its place, New Page far down the list, the list jumped to it.)
       if let labelBottom = tabList.stuckLabelBottom(in: table), local.y < labelBottom {
+        if let stuckRow = tabList.stuckLabelHit(at: windowPoint, in: table) {
+          return ListHit(row: stuckRow, fractionY: 0.5, localX: local.x - table.bounds.minX, width: table.bounds.width)
+        }
         let cut = table.row(at: NSPoint(x: local.x, y: labelBottom + 0.5))
         let whole = cut >= 0 && table.rect(ofRow: cut).minY < labelBottom - 0.5 && cut + 1 < table.numberOfRows ? cut + 1 : cut
         local.y = whole >= 0 ? table.rect(ofRow: whole).minY + 0.5 : labelBottom + 0.5

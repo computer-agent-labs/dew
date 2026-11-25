@@ -47,6 +47,9 @@ struct WorkspaceActionsRow: View {
           }
           .fixedSize()
           .layoutPriority(1)
+          .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if abs(app.sidebar.actionsButtonsWidth - width) > 0.5 { app.sidebar.actionsButtonsWidth = width }
+          }
         }
         .padding(.leading, Metrics.tabContentInset - 7)
         .padding(.trailing, Metrics.tabContentInset - 10)
@@ -67,7 +70,7 @@ struct WorkspaceActionsRow: View {
 /// The lock a line starts with while pages are above it: they're locked. As big and as dark as the broom and Clear on
 /// the line, in a favicon's box so it lines up with the pages' icons; pointed at, it says what it means.
 struct LockLineMark: View {
-  static let tip = "Pages above this line are locked. Clear leaves them."
+  static let tip = "Pages above this line are locked. Done and Clear leave them."
   var ink = Color.primary.opacity(0.65)
   /// Main's line, which the workspace row's panel can cover (the Side section's never is).
   var coverable = true

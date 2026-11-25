@@ -857,30 +857,11 @@ final class TwinPreviewWindow: NSView {
   /// The Locked section's line (`lockLine`, as `WorkspaceActionsRow`): the lock it starts with while pages are above it
   /// (11 pt medium, the text at 65 %, in a favicon's width 7 pt in), the hairline (the text at 14 %, 0.5 pt), Tidy's broom
   /// (15 pt in a 26 pt box) and Clear (12 pt medium, 7 pt either side) at its end, 4 apart, in a 22 pt row with 6 pt above
-  /// and below; with nothing locked yet, "Drop here to lock" over it (`LockDropAreaView`: the lock, 11 pt semibold, and the
-  /// words, 13 pt medium, 6 apart, in the accent, centred in a dashed 1.5 pt outline at 75 % (5 on, 4 off), 5 pt above and
-  /// below, in its 50 pt).
+  /// and below (at rest with nothing locked yet, zero gap above the hairline — "Drop here to lock" reveals on hover).
   private func lockLine(_ g: CALayer, width: CGFloat, _ d: TwinPreviewDraw, _ t: TwinPreviewTheme) {
     let room = SetupPreviewSpec.lockLineRoomAround
-    var y: CGFloat = 0
-    if !spec.locksAboveLine {
-      let h = SetupPreviewSpec.lockDropHeight
-      let zone = CGRect(x: 0, y: 5, width: width, height: h - 10)
-      let outline = d.shape("drop.outline", in: g, frame: zone,
-                            path: TwinShapes.continuous(CGRect(origin: .zero, size: zone.size).insetBy(dx: 0.75, dy: 0.75),
-                                                        radius: Metrics.tabRowCornerRadius - 0.75),
-                            fill: nil, stroke: TwinSetupColors.accent.withAlphaComponent(0.75), lineWidth: 1.5)
-      outline.lineDashPattern = [5, 4]
-      let lock = d.symbol("lock.fill", size: 11, weight: .semibold, color: TwinSetupColors.accent)
-      let words = d.text("Drop here to lock", size: 13, weight: .medium, color: TwinSetupColors.accent, maxWidth: max(0, width - 30))
-      let total = (lock?.size.width ?? 0) + 6 + (words?.size.width ?? 0)
-      var x = (width - total) / 2
-      if let lock { d.ink("drop.lock", lock, in: g, origin: CGPoint(x: x, y: zone.midY - lock.size.height / 2)); x += lock.size.width + 6 }
-      if let words { d.ink("drop.words", words, in: g, origin: CGPoint(x: x, y: zone.midY - words.size.height / 2)) }
-      y = h
-    }
     let lineH = SetupPreviewSpec.lockLineHeight
-    let mid = y + room + lineH / 2
+    let mid = room + lineH / 2
     let ink = t.text.withAlphaComponent(t.text.alphaComponent * 0.65)
     var x = Metrics.tabContentInset - 7
     if spec.locksAboveLine {

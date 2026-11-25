@@ -873,12 +873,12 @@ final class LazySearchModelTests: XCTestCase {
     context.appletIDs = [mail.id, calendar.id]
 
     var model = makeModel(LazySearchRequest(opensInMiniWindow: true))
-    XCTAssertFalse(titles(model).contains("Applets"), "nothing typed: no applets")
+    XCTAssertFalse(titles(model).contains("Pinned pages"), "nothing typed: no pinned pages")
     model.searchText = "gmail"
-    XCTAssertEqual(rows(model, "Applets").map(\.title), ["Inbox – Gmail"])
-    XCTAssertEqual(rows(model, "Applets").first?.subtitle, "– Applet")
+    XCTAssertEqual(rows(model, "Pinned pages").map(\.title), ["Inbox – Gmail"])
+    XCTAssertEqual(rows(model, "Pinned pages").first?.subtitle, "– Pinned page")
     model.searchText = "google"
-    XCTAssertEqual(rows(model, "Applets").map(\.title), ["Inbox – Gmail", "Calendar"], "by site too")
+    XCTAssertEqual(rows(model, "Pinned pages").map(\.title), ["Inbox – Gmail", "Calendar"], "by site too")
     model.searchText = "calendar"
     model.choose(at: model.flatOptions.firstIndex { $0.action == .applet(calendar.id) }!)
     XCTAssertEqual(lastAction, "openInMiniWindow(tab: \(calendar.id))")
@@ -886,7 +886,7 @@ final class LazySearchModelTests: XCTestCase {
 
     model = makeModel()
     model.searchText = "gmail"
-    XCTAssertFalse(titles(model).contains("Applets"), "the main window's bar: \(titles(model))")
+    XCTAssertFalse(titles(model).contains("Pinned pages"), "the main window's bar: \(titles(model))")
   }
 
   func testHeldModifiersAndSecondaryAction() {

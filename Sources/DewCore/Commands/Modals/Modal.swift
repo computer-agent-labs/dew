@@ -409,7 +409,7 @@ public enum Modal: Equatable {
     case .shelfPicker: return "Pick a shelf"
     case .deleteWorkspace: return "Delete workspace"
     case .signIn: return "Sign in"
-    case .appletPicker: return "Add an applet"
+    case .appletPicker: return "Add a pinned page"
     case .report(let request): return request.kind == .idea ? "Suggest an idea" : "Report a problem"
     case .reports: return "Your reports"
     }

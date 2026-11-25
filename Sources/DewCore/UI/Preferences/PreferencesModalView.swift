@@ -531,7 +531,7 @@ struct PagesAndLinksPreferencesView: View {
         SettingsToggle("Show a link's address on hover", subtitle: "The address shows at the bottom of the page.", id: "Preview URL",
                        isOn: pref(.showLinksOnHover))
           .uiAnchor("settings.preview-links")
-        SettingsToggle("Peek links from applets", subtitle: "Links to other sites show over the applet. ⌘-click opens them as a page.",
+        SettingsToggle("Peek links from pinned pages", subtitle: "Links to other sites show over the pinned page. ⌘-click opens them as a page.",
                        isOn: pref(.peekAppletLinks))
           .uiAnchor("settings.peek-applet-links")
         SettingsToggle("Peek links from locked pages", subtitle: "Links to other sites show over the locked page. ⌘-click opens them as a page.",

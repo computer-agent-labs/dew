@@ -510,8 +510,8 @@ extension Commands {
     entries.append(ShortcutSettingsEntry(id: .zoomTextOut, title: "Zoom text out", subtitle: nil,
                                          icon: "minus.magnifyingglass", category: .webNavigation, keywords: "text font size smaller"))
     for index in 0..<BrowserLibrary.maxApplets {
-      entries.append(ShortcutSettingsEntry(id: .goToApplet(index), title: "Go to applet \(index + 1)", subtitle: nil,
-                                           icon: "square.grid.3x2", category: .pages, keywords: "applet app dock \(index + 1)"))
+      entries.append(ShortcutSettingsEntry(id: .goToApplet(index), title: "Go to pinned page \(index + 1)", subtitle: nil,
+                                           icon: "square.grid.3x2", category: .pages, keywords: "pinned page applet app dock \(index + 1)"))
     }
     entries.append(ShortcutSettingsEntry(id: .closePeek, title: "Close Peek or pop-up", subtitle: "while previewing a link or sign-in pop-up",
                                          icon: "xmark", category: .pages, keywords: "peek popup close"))

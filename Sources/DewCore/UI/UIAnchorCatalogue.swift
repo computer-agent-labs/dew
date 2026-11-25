@@ -38,7 +38,7 @@ extension UIAnchors {
     Entry("commandBar.panel", "Lazy Search's panel while it's open: its field and the results under it."),
     Entry("commandBar.field", "Lazy Search's text field, while Lazy Search is open: type a site, a page's name or a command."),
     // Sidebar
-    Entry("sidebar", "The sidebar: the workspace's pages, folders and applets."),
+    Entry("sidebar", "The sidebar: the workspace's pages, folders and pinned pages."),
     Entry("sidebar.workspaceTitle", "The workspace's name at the top of the sidebar."),
     Entry("sidebar.newWorkspace", "New workspace, under the workspaces on the sidebar's edge."),
     Entry("sidebar.allWorkspaces", "All workspaces: every workspace on one screen, to switch, search or arrange them."),
@@ -49,8 +49,8 @@ extension UIAnchors {
     Entry("tabRow.lock.<page>", "A page's lock, in its row once the pointer rests there a moment. Found on the page in front or under the pointer."),
     Entry("tabRow.done.<page>", "Mark as done (closes the page), in a page's row while the pointer is on it."),
     Entry("tabRow.options.<page>", "Page options (⋯), in a page's row while the pointer is on it."),
-    Entry("applets", "The applets at the top of the sidebar: sites pinned there, one click away."),
-    Entry("applets.add", "Add applets, at the top of the sidebar while there are none: pin a site there to keep it one click away."),
+    Entry("applets", "The pinned pages at the top of the sidebar: sites pinned there, one click away."),
+    Entry("applets.add", "Add pinned pages, at the top of the sidebar while there are none: pin a site there to keep it one click away."),
     // Workspaces
     Entry("workspaceRow.toggle", "The workspace's name above its pages (Classic sidebar off): shows the other workspaces."),
     Entry("workspaceRow.settings", "Workspace settings (⋯), beside the workspace's name on hover (Classic sidebar off)."),
@@ -110,7 +110,7 @@ extension UIAnchors {
     "always-show-top-bar": SettingPlace("Always show the top bar", .general),
     "url-in-title-bar": SettingPlace("Website name in the top bar", .general),
     "preview-links": SettingPlace("Show a link's address on hover", .pagesAndLinks),
-    "peek-applet-links": SettingPlace("Peek links from applets", .pagesAndLinks),
+    "peek-applet-links": SettingPlace("Peek links from pinned pages", .pagesAndLinks),
     "peek-locked-page-links": SettingPlace("Peek links from locked pages", .pagesAndLinks),
     "locked-pages-first": SettingPlace("Keep locked pages on top", .pagesAndLinks, shownWhen: "with Classic sidebar on"),
     "notifications": SettingPlace("Notifications from workspaces", .websiteSettings(.settings)),

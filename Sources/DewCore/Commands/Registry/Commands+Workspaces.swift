@@ -128,8 +128,8 @@ extension Commands {
       // Set Up with Dew: the whole browser laid out (workspaces, folders, applets, links from other apps), checked on a
       // preview and applied once.
       CommandDefinition(.setUpWithDew, fixedRow: {
-        CommandRow(title: "Set Up with Dew…", subtitle: "organise your workspaces, folders and applets", icon: .symbol("sparkles.rectangle.stack"),
-                   category: .workspaces, keywords: "setup set up organise organize arrange layout workspaces folders applets dewAgent tidy sort import",
+        CommandRow(title: "Set Up with Dew…", subtitle: "organise your workspaces, folders and pinned pages", icon: .symbol("sparkles.rectangle.stack"),
+                   category: .workspaces, keywords: "setup set up organise organize arrange layout workspaces folders pinned pages applets dewAgent tidy sort import",
                    priority: .medium)
       }) { inv in inv.context.performAIAction(.setUp, tabID: inv.context.activeTabID) },
 
