@@ -71,8 +71,12 @@ struct ImportPasswordsView: View {
     system.commands.importer?.icon(for: .chrome) ?? .symbol(ImportBrowser.chrome.iconFallback)
   }
 
+  /// An app icon's artwork fills only about 80% of its canvas (the macOS icon grid's margin), so at the symbols' 23 pt
+  /// box Chrome's logo looked ~3 pt smaller than the Apple logo and "…": 27 pt brings it to their optical size.
+  static let chromeIconSize: CGFloat = 27
+
   private func sourceButton(_ value: Source, icon: IconSpec) -> some View {
-    IconGlyph(icon: icon, font: .system(size: 20), size: 23)
+    IconGlyph(icon: icon, font: .system(size: 20), size: value == .chrome ? Self.chromeIconSize : 23)
       .frame(width: 35, height: 35)
       .background(source == value ? theme.accent.opacity(0.3) : hovered == value ? theme.accent.opacity(0.1) : .clear)
       .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
