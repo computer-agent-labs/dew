@@ -518,10 +518,6 @@ public final class LazySearchModel {
     guard let option = selectedOption, !text.isEmpty else { return nil }
     switch option.action {
     case .workspace: return nil
-    // A question: Search's engine and Ask Dew are both offered; the field says neither (a Google "G"
-    // over a Dew Agent row).
-    case .search where !useSecondaryAction && flatOptions.contains(where: { if case .ask = $0.action { return true }; return false }):
-      return nil
     default:
       if useSecondaryAction, let secondary = option.secondaryAction { return secondaryIcon(secondary) }
       return option.icon
@@ -600,8 +596,8 @@ public final class LazySearchModel {
   /// text (suggestions) don't move the highlight off it while it's still there.
   private var tabHeldDestination: String?
 
-  /// A row's id without the group it's listed under: a page leading in the top rows at "site/" ("Best|tab:…") is the same
-  /// row once the path moves it into Pages ("Pages|tab:…"). Pages are one row per destination.
+  /// A row's id without the group it's listed under: the page to jump to in the top rows at "site/" ("Jump|tab:…") is
+  /// the same row once the path moves it into Pages ("Pages|tab:…"). Pages are one row per destination.
   private static func destination(of id: String) -> String {
     id.firstIndex(of: "|").map { String(id[id.index(after: $0)...]) } ?? id
   }
@@ -1053,7 +1049,7 @@ public final class LazySearchModel {
   /// chosen opens here, as a page of this workspace (in place with Replace), never by jumping out of it, and its visits
   /// add no history. Workspace rows still switch workspaces. The same for a private page's URL edited in a mini-window,
   /// whatever the main window shows: "here" is that page's workspace.
-  private func opensHere(_ tab: TabSummary) -> Bool {
+  func opensHere(_ tab: TabSummary) -> Bool {
     opensIntoPrivate && tab.workspaceID != destinationWorkspaceID
   }
 

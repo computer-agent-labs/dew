@@ -111,38 +111,59 @@ struct LazySearchOptionsBuilder {
       return Scored(score: score, kind: .page, option: topHitOption(page.hit, section: "Pages"))
     }
     let modeRows = modeOptions()
-    scored += modeRows.filter(\.leads)
-      .map { Scored(score: LazySearchScoring.modeKeyword, kind: .mode, option: $0.option) }
     scored = LazySearchRanking.stableSorted(scored) { $0.score > $1.score }
 
-    // The lead: up to two rows that clearly beat the rest, of different kinds, above Search.
-    var leads: [Scored] = []
-    for candidate in scored where candidate.score >= LazySearchScoring.leadThreshold && leads.count < LazySearchScoring.maxLeads {
-      if leads.contains(where: { $0.kind == candidate.kind }) { continue }
-      leads.append(candidate)
-    }
-    let leadIDs = Set(leads.map(\.option.id))
-    let rest = scored.filter { !leadIDs.contains($0.option.id) }
-
-    var sections: [LazySearchSection] = []
-    if !leads.isEmpty { sections.append(section("", leads.map { relabel($0.option, section: "Best") })) }
-    // Nobody searches a full address ("https://…", as ⌘L shows the page's): no Search row then.
+    // The top rows are the same three, in the same order, whatever the text seems to be for, so ⏎ never does what a
+    // guess picked (sending to Dew Agent what was meant to open a page):
+    // 1. the web: Go to the address typed or completed in grey, else Search;
+    // 2. after Go to, that site's page already open elsewhere, to jump to (`jumpOption`);
+    // 3. Ask Dew.
+    // A search has no page to jump to: Ask Dew is second. Everything else (pages, workspaces, commands…) comes after.
+    var top: [LazySearchOption] = []
+    // "/", "*" and "#" are a mode's key, not something to look up: their mode comes first ("/" → every command).
+    let typed = text.trimmingCharacters(in: .whitespaces)
+    let symbolMode = ["/", "*", "#"].contains(typed) ? modeRows.first(where: \.leads) : nil
+    if let symbolMode { top.append(symbolMode.option) }
+    // Nobody searches a full address ("https://…", as ⌘L shows the page's), nor asks Dew about one: Go to alone.
     let fullAddress = addressText.contains("://") && URL.isWebsite(addressText)
-    if !fullAddress {
-      var rows = searchSection().options
-      // A question or an instruction ("what does this page say about refunds", "summarize the reviews") is also offered
-      // to Dew Agent, right under Search: it reads this page and answers in the chat panel.
-      if let ask = askOption() { rows.insert(ask, at: 1) }
-      // A mode named by what's typed ("youtube", "agen", "yt"), with ⇥ on its right: how Site Search, Agents and Ask
-      // Dew Agent are found without knowing their keyword. A typed keyword of 3 letters or more leads instead (above).
-      rows += modeRows.filter { !leadIDs.contains($0.option.id) }.map(\.option)
-      sections.append(section("", rows))
+    let search = searchSection().options
+    var jump: LazySearchOption?
+    if let goTo = goToText() {
+      top.append(goToOption(goTo))
+      jump = walkthroughPages ? nil : jumpOption(to: goTo)
+      if let jump { top.append(jump) }
+    } else if let first = search.first {
+      top.append(first)
+    }
+    if model.canAskDew, !fullAddress, !URL.isLocalPath(addressText), symbolMode == nil { top.append(askDewOption()) }
+
+    var sections: [LazySearchSection] = [section("", top)]
+    // Search under Go to ("git" completing to github.com still searches "git"), an extension's own search, and the
+    // modes named by what's typed ("youtube", "agen", "yt") with ⇥ on their right: how Site Search, Agents and Ask
+    // Dew Agent are found without knowing their keyword. A keyword typed in full opens its mode with ⇥.
+    var more: [LazySearchOption] = []
+    if top.contains(where: { if case .goTo = $0.action { return true }; return false }), !fullAddress, let first = search.first {
+      more.append(first)
+    }
+    more += search.dropFirst()
+    more += modeRows.filter { $0.option.id != symbolMode?.option.id }.map(\.option)
+    if !more.isEmpty { sections.append(section("", more)) }
+    // (The page to jump to is listed once, on top.)
+    let jumpTabID: UUID? = jump.flatMap { if case .historyItem(_, let id?, _) = $0.action { return id }; return nil }
+    let rest = scored.filter { item in
+      switch item.kind {
+      case .goTo, .mode: return false
+      case .page:
+        guard let jumpTabID, case .historyItem(_, let id?, _) = item.option.action else { return true }
+        return id != jumpTabID
+      default: return true
+      }
     }
 
     do {
       // Named groups, ordered by their best row.
       let groups: [(Scored.Kind, String, Int)] = [
-        (.applet, "Pinned pages", 3), (.goTo, "Pages", 1), (.page, "Pages", 4), (.agent, "Agents", 3), (.command, "Commands", 3),
+        (.applet, "Pinned pages", 3), (.page, "Pages", 4), (.agent, "Agents", 3), (.command, "Commands", 3),
         (.workspace, "Workspaces", 2), (.folder, "Folders", 3),
       ]
       var byTitle: [String: (best: Int, rows: [LazySearchOption])] = [:]
@@ -166,9 +187,8 @@ struct LazySearchOptionsBuilder {
       }
     }
 
-    // Main's rows (merged 2026-11-13): pages you read (Hindsight), settings with Dew's Help, what the text is for,
-    // answers worked out on the Mac, your reports. A row moved up goes first, but never above a lead that's a Go-to row
-    // or an open page (main's `promotedIndex`, in this list's terms).
+    // Main's rows (merged 2026-11-13): pages you read (Hindsight), settings with Dew's Help, answers worked out on the
+    // Mac, your reports. None goes above the top rows.
     if !walkthroughPages, let read = readSection(shown: Set(sections.flatMap(\.options).compactMap(\.url))) {
       // Under the pages the text named (else under Search).
       let under = sections.lastIndex { $0.title == "Pages" } ?? sections.lastIndex { $0.title.isEmpty }
@@ -190,37 +210,12 @@ struct LazySearchOptionsBuilder {
         id: "Answer|answer", action: .copyAnswer(answer.copyText), title: answer.value, subtitle: answer.question,
         icon: .symbol(answer.symbol), style: .answer, spoken: answer.spoken, credit: answer.credit)
       row.creditLinks = answer.creditLinks
-      sections.insert(section("Answer", [row]), at: Self.promotedIndex(sections.filter { $0.title != "Dew Agent" }))
+      // Right under the top rows: in view, never what ⏎ does first.
+      sections.insert(section("Answer", [row]), at: 1)
     }
     let reports = matchingReports(LazySearchRanking.topHitTerms(text))
     if !reports.isEmpty { sections.append(section("Your reports", reports)) }
     return sections
-  }
-
-  /// Where a row moved up goes: first, but after a Go-to row and after Top
-  /// Hits that list a page that's open. An answer, Dew Agent, a setting or a command never goes above the
-  /// address typed or a page the person has open.
-  static func promotedIndex(_ sections: [LazySearchSection]) -> Int {
-    var index = 0
-    for (i, section) in sections.enumerated() {
-      // In the calm list, only its lead (the first, untitled section): a Pages group further down doesn't hold a promotion
-      // down.
-      let listsPages = section.title == "Top Hits" || (i == 0 && section.title.isEmpty)
-      let leadsGoTo = i == 0 && section.title.isEmpty && section.options.contains { if case .goTo = $0.action { return true }; return false }
-      if section.title == "Go to" || leadsGoTo || (listsPages && section.options.contains(where: isOpenPage)) {
-        index = i + 1
-      }
-    }
-    return index
-  }
-
-  /// A row of a page that's open (not one pending deletion or recently closed).
-  static func isOpenPage(_ option: LazySearchOption) -> Bool {
-    switch option.action {
-    case .historyItem(_, let tabID, let pending): return tabID != nil && !pending
-    case .tab(_, let pending): return !pending
-    default: return false
-    }
   }
 
   /// The words that ask for reports by title ("report sync", "dew sync"): without one, an everyday word like "sync" lists
@@ -515,20 +510,6 @@ struct LazySearchOptionsBuilder {
       subtitle: "– on \(site.name)", icon: icon, disabled: query.isEmpty)])
   }
 
-  // MARK: Ask Dew
-
-  /// "<question> – Ask Dew about this page", under Search, when what's typed reads as a question or an instruction for
-  /// the page. Not in private browsing or with Ask Dew off (Settings › AI), nor on a New Page (nothing to read).
-  private func askOption() -> LazySearchOption? {
-    let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    // (`canAskDew`: not for a private page, not in private browsing, Dew Agent on, nothing in the way.)
-    guard model.canAskDew, LazySearchScoring.readsAsQuestion(query) else { return nil }
-    let onPage = snapshot.frontTab(snapshot.primaryTabID).map { !$0.isNewPage } ?? false
-    return LazySearchOption(
-      id: "Search|ask", action: .ask(query: query), title: query, subtitle: onPage ? "– Ask Dew about this page" : "– Ask Dew",
-      icon: .custom("dew.sparkle.filled"), iconTint: .dewAgent)
-  }
-
   // MARK: Modes
 
   /// Modes named by what's typed: a Site Search ("yt", "youtube" → Search YouTube), Agents, Ask Dew, Commands ("/").
@@ -782,6 +763,47 @@ struct LazySearchOptionsBuilder {
     // In private browsing the typed site isn't sent to Google's favicon service.
     let icon: IconSpec = model.isPrivate ? .symbol("globe") : url.map { .favicon(page: $0, fallback: "globe") } ?? .symbol("globe")
     return LazySearchOption(id: "Go to|\(urlString)", action: .goTo(urlString), title: urlString, icon: icon, url: url)
+  }
+
+  /// The second of the top rows after Go to: that site's page already open, to jump to instead of opening it again. Not
+  /// the page in front (⏎ would leave you where you are), one closing, or a search's results on that site ("google.com"
+  /// isn't a Google search page), unless that's what's typed. A path typed or completed ("github.com/apple/") keeps its
+  /// pages; a port typed ("localhost:3000") its own. In an incognito workspace only its own pages: another workspace's
+  /// would open here as a copy, not jump. The address itself open comes first, then this workspace's, then the latest.
+  private func jumpOption(to goTo: String) -> LazySearchOption? {
+    guard let target = URL(string: goTo.contains("://") ? goTo : "https://\(goTo)"),
+          let site = AppletCatalog.normalizedHost(target.host()) else { return nil }
+    let path = target.path.lowercased()
+    let typedPath = path.count > 1 ? path : nil
+    let typedSearch = LazySearchScoring.isSearchResultsPage(target)
+    func key(_ url: URL) -> String {
+      var rest = Self.stripScheme(url.absoluteString).lowercased()
+      while rest.hasSuffix("/") { rest.removeLast() }
+      return rest
+    }
+    let exact = key(target)
+    var best: (hit: LazySearchSnapshot.TopHit, rank: (Int, Int, Date))?
+    for candidate in snapshot.tabCandidates {
+      guard let hit = snapshot.topHit(forKey: candidate.key), let tab = hit.tab,
+            tab.id != snapshot.primaryTabID, tab.id != snapshot.secondaryTabID, tab.timeDeleted == nil,
+            !tab.isPendingDeletion, !snapshot.pendingTabIDs.contains(tab.id), !model.opensHere(tab),
+            AppletCatalog.normalizedHost(hit.url.host()) == site else { continue }
+      if let port = target.port, hit.url.port != port { continue }
+      if let typedPath, !hit.url.path.lowercased().hasPrefix(typedPath) { continue }
+      if !typedSearch, LazySearchScoring.isSearchResultsPage(hit.url) { continue }
+      let rank = (key(hit.url) == exact ? 1 : 0, tab.workspaceID == snapshot.currentWorkspaceID ? 1 : 0, tab.lastAccessed ?? .distantPast)
+      if best.map({ rank > $0.rank }) ?? true { best = (hit, rank) }
+    }
+    return best.map { topHitOption($0.hit, section: "Jump") }
+  }
+
+  /// What's typed or completed without "http://", "https://" and "www.".
+  private static func stripScheme(_ string: String) -> String {
+    var rest = Substring(string)
+    for prefix in ["http://", "https://", "www."] {
+      if let range = rest.range(of: prefix, options: [.anchored, .caseInsensitive]) { rest = rest[range.upperBound...] }
+    }
+    return String(rest)
   }
 
   private func searchSection() -> LazySearchSection {
@@ -1063,6 +1085,13 @@ struct LazySearchOptionsBuilder {
       icon: dewAgent ? .custom("dew.sparkle.filled") : row.icon, iconTint: dewAgent ? .dewAgent : nil, disabled: row.disabled, keycaps: command.keycaps.isEmpty ? nil : command.keycaps,
       style: .command, newFeature: row.newFeature, shiftOption: row.shiftOption, category: row.category, priority: row.priority,
       rightText: row.rightText)
+  }
+
+  /// "Ask Dew", with the page it'd go with: ⏎ asks Dew what's typed. Always the row after the web's (and a page to
+  /// jump to), never first.
+  private func askDewOption() -> LazySearchOption {
+    LazySearchOption(id: "Dew Agent|ask", action: .askDew, title: "Ask Dew", subtitle: model.askDewSubtitle,
+                     icon: .custom("dew.sparkle.filled"), iconTint: .dewAgent)
   }
 
   /// A setting and its value now; its verb says what ⏎ does. When the text isn't what the person typed (another agent's,
