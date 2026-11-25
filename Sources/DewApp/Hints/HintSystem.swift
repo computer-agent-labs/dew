@@ -2496,8 +2496,8 @@ final class HintSystem {
                          keys: shownKeys + shownKeys2, anchor: step == .lazySearch && result != nil ? nil : anchor,
                          windowNumber: window, resumed: resumed, hidden: hidden,
                          stepIndex: stepIndex, stepCount: steps.count + parts - 1,
-                         needsAI: (step == .dewAgentSetup || step == .askDew) && !askDewOn, demo: demo,
-                         usesNextButton: usesNext, result: result)
+                         needsAI: (step == .dewAgentSetup || step == .askDew) && !askDewOn, away: away, asks: copy.anchor,
+                         demo: demo, usesNextButton: usesNext, result: result)
   }
 
   /// The tour is over (finished, skipped, or abandoned): cancel demos, close card, sweep practice pages cleanly.
@@ -2786,6 +2786,11 @@ struct TourCardModel: Equatable {
   var stepCount: Int
   /// Set Up with Dew's card with AI off: its button turns AI on.
   var needsAI = false
+  /// Hop between them's second half, gone to another workspace: the way back (VoiceOver hears it as a new card).
+  var away = false
+  /// The control the step's words ask for, before `anchor`'s stand-ins (none while it's out of sight, the column for a
+  /// tile scrolled out of it): what VoiceOver hears the card again for (the sidebar's next part, New chat or the prompt).
+  var asks: HintAnchorID?
   /// Show me did the step's first half (the hop there): its one button is Hop back.
   var demo = false
   /// Fallback step where Show me isn't applicable (e.g. Quick shown in another window): main button says "Next".

@@ -1372,6 +1372,13 @@ final class HintEngineTests: XCTestCase {
     let most = TourScript.copy(.dewAgentSetup, cohort: .imported, setup: SetupCounts(pages: 12_345, bookmarks: 7_200))
     XCTAssertLessThanOrEqual(most.body.count, TourScript.bodyLimit, most.body)
     XCTAssertLessThanOrEqual(counted.body.count, TourScript.bodyLimit)
+    // Dew Agent on a chat with something in it, where its prompts aren't: the card rings New chat and says to start one,
+    // within the limit at its longest too.
+    let newChat = TourScript.copy(.dewAgentSetup, cohort: .imported, setup: SetupCounts(pages: 214, bookmarks: 1_300), newChat: true)
+    XCTAssertEqual(newChat.anchor, .dewAgentNewChat)
+    XCTAssertEqual(newChat.body, "Dew Agent can sort your 214 pages and 1,300 bookmarks into workspaces. It reads them and your site visits. Start a new chat first.")
+    let mostNewChat = TourScript.copy(.dewAgentSetup, cohort: .imported, setup: SetupCounts(pages: 12_345, bookmarks: 7_200), newChat: true)
+    XCTAssertLessThanOrEqual(mostNewChat.body.count, TourScript.bodyLimit, mostNewChat.body)
     XCTAssertEqual(SetupCounts(pages: 0, bookmarks: 7_200).text, "your 5,000 of 7,200 bookmarks", "more than a setup reads: says so")
     XCTAssertEqual(SetupCounts(pages: 1, bookmarks: 0).text, "your 1 page")
     for row in [true, false] {

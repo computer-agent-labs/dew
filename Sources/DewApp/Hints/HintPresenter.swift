@@ -143,10 +143,12 @@ final class HintPresenter {
   /// When the card's place last changed (uptime): a while after, the ticker slows down.
   @ObservationIgnored private var lastMoved: TimeInterval = 0
   /// What VoiceOver was last told of: each hint and each tour step is said once, however often its card comes back
-  /// on screen (after Lazy Search closes, after another app was in front).
+  /// on screen (after Lazy Search closes, after another app was in front). A step is said again only when its words
+  /// ask for another control (`TourCardModel.asks`) or Hop's way back: not for a count in its words changing, or its
+  /// control going out of sight and back (Dew Agent's panel closed and opened, a tile scrolled out of the column).
   private enum Said: Equatable {
     case hint(epoch: Int, token: Int)
-    case tour(TourStep, words: String)
+    case tour(TourStep, asks: HintAnchorID?, away: Bool)
   }
   @ObservationIgnored private var said: Said?
   @ObservationIgnored private var exit: Task<Void, Never>?
@@ -358,12 +360,13 @@ final class HintPresenter {
   }
 
   /// VoiceOver hears the card: it never takes the keyboard, so nothing else would say it's there. Once per hint, and per
-  /// tour step and its words (a step's next part, Set Up with Dew's New chat and then its prompt), not each time the
-  /// card comes back on screen.
+  /// tour step and the control its words ask for (the sidebar's next part, Set Up with Dew's New chat and then its
+  /// prompt) or Hop's way back. Not each time the card comes back on screen or its control does, or a count in its
+  /// words changes (Set Up's pages).
   private func announceOnce(_ next: Content) {
     let saying: Said = switch next {
     case .hint(let model): .hint(epoch: endedEpoch, token: model.token)
-    case .tour(let model): .tour(model.step, words: next.announcement)
+    case .tour(let model): .tour(model.step, asks: model.asks, away: model.away)
     }
     guard saying != said else { return }
     said = saying

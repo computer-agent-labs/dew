@@ -725,7 +725,7 @@ public enum TourScript {
       // `newChat`: Dew Agent shows a chat with something in it, where the prompts aren't: a new chat brings them back
       // (the card guides the person to make it; Dew never makes it for them).
       let what = "\(sorts) It reads them and your site visits. "
-        + (newChat ? "Start a new chat to set up your browser." : "Pick “Set up my browser”.")
+        + (newChat ? "Start a new chat first." : "Pick “Set up my browser”.")
       return dewAgent
         ? TourCopy(subtitle: "", title: "Sort with Dew", body: what, bodyWithoutKey: what,
                    anchor: newChat ? .dewAgentNewChat : .dewAgentSetupPrompt)
