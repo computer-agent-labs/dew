@@ -257,6 +257,17 @@ struct SetupChoiceRow<Leading: View, Trailing: View>: View {
   }
 }
 
+/// A mathematically centered checkmark stroke (avoids SF Symbol `"checkmark"` baseline offset inside small discs/boxes).
+private struct SetupCheckmark: Shape {
+  func path(in rect: CGRect) -> Path {
+    var path = Path()
+    path.move(to: CGPoint(x: rect.minX + rect.width * 0.24, y: rect.minY + rect.height * 0.515))
+    path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.425, y: rect.minY + rect.height * 0.70))
+    path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.76, y: rect.minY + rect.height * 0.30))
+    return path
+  }
+}
+
 /// A single choice. On: a mandarin disc with an ink check; off: an empty ring.
 struct SetupRadio: View {
   let on: Bool
@@ -267,7 +278,8 @@ struct SetupRadio: View {
       Circle().strokeBorder(Color.primary.opacity(on ? 0 : 0.22), lineWidth: 1.5)
       if on {
         Circle().fill(SetupColors.accent)
-        Image(systemName: "checkmark").font(.system(size: size * 0.5, weight: .heavy)).foregroundStyle(SetupColors.onAccent)
+        SetupCheckmark()
+          .stroke(SetupColors.onAccent, style: StrokeStyle(lineWidth: max(1.75, size * 0.125), lineCap: .round, lineJoin: .round))
       }
     }
     .frame(width: size, height: size)
@@ -284,7 +296,8 @@ struct SetupCheckbox: View {
     ZStack {
       if on {
         shape.fill(SetupColors.accent)
-        Image(systemName: "checkmark").font(.system(size: size * 0.55, weight: .heavy)).foregroundStyle(SetupColors.onAccent)
+        SetupCheckmark()
+          .stroke(SetupColors.onAccent, style: StrokeStyle(lineWidth: max(1.65, size * 0.14), lineCap: .round, lineJoin: .round))
       } else {
         // Strong enough to hold in a dimmed row.
         shape.strokeBorder(Color.primary.opacity(0.45), lineWidth: 1.5)

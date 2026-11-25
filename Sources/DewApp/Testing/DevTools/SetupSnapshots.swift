@@ -401,71 +401,86 @@ enum SetupSnapshots {
       flow.stage = .confirm
     }
 
-    await withMagic(app) {
-      // 1. Pick browser
-      importer.dismiss()
-      importer.presentImport()
-      await until { importer.currentFlow != nil }
-      if let flow = importer.currentFlow {
-        flow.browsers = installedBrowsers
-        flow.browser = .chrome
-        flow.stage = .chooseBrowser
-        flow.scanning = false
-      }
-      await shot("migration-pick", window)
-
-      // 2. Pick your profiles (4 profiles)
-      if let flow = importer.currentFlow {
-        configureWhat(flow)
-        flow.profiles = profiles4
-        flow.stage = .profiles
-      }
-      await shot("migration-profiles-4", window)
-
-      // 3. Pick your profiles (8 profiles, scrollable)
-      if let flow = importer.currentFlow {
-        configureWhat(flow)
-        flow.profiles = profiles8
-        flow.stage = .profiles
-      }
-      await shot("migration-profiles-8", window)
-
-      // 4. What comes over
-      if let flow = importer.currentFlow {
-        configureWhat(flow)
-      }
-      await shot("migration-what", window)
-
-      // 5. Waiting for macOS Files & Folders access
-      if let flow = importer.currentFlow {
-        configureWhat(flow)
-        flow.access = .waitingForBrowserData
-      }
-      await shot("migration-waiting", window)
-
-      // 6. All moved in (summary + folders review row + green callout)
-      if let flow = importer.currentFlow {
-        configureWhat(flow)
-        var summary = BrowserImportSummary(browser: .chrome)
-        summary.workspaces = 2
-        summary.lockedPages = 3
-        summary.folders = 2
-        summary.bookmarks = 46
-        summary.passwords = 5
-        summary.cookies = 2
-        summary.historyItems = 78
-        summary.extensions = [
-          ImportedExtension(id: "ext-1", name: "1Password"),
-          ImportedExtension(id: "ext-2", name: "uBlock Origin Lite"),
-          ImportedExtension(id: "ext-3", name: "React DevTools"),
-        ]
-        summary.succeeded = Set(ImportBrowser.chrome.supportedTypes)
-        flow.summary = summary
-        flow.folderCount = 2
-        flow.stage = .finished
-      }
-      await shot("migration-done", window)
+    let oldScheme = app.preferences.colorScheme
+    defer {
+      app.preferences.colorScheme = oldScheme
+      app.updatePalette()
+      NSApp.appearance = nil
     }
+    func shotAppearance(_ name: String) async {
+      for (scheme, appearance, suffix) in [(ColorSchemeSetting.light, NSAppearance.Name.aqua, "light"),
+                                           (.dark, .darkAqua, "dark")] {
+        app.preferences.colorScheme = scheme
+        app.updatePalette()
+        NSApp.appearance = NSAppearance(named: appearance)
+        try? await Task.sleep(for: .milliseconds(900))
+        WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent("\(name)-\(suffix).png"))
+      }
+    }
+
+    // 1. Pick browser
+    importer.dismiss()
+    importer.presentImport()
+    await until { importer.currentFlow != nil }
+    if let flow = importer.currentFlow {
+      flow.browsers = installedBrowsers
+      flow.browser = .chrome
+      flow.stage = .chooseBrowser
+      flow.scanning = false
+    }
+    await shotAppearance("migration-pick")
+
+    // 2. Pick your profiles (4 profiles)
+    if let flow = importer.currentFlow {
+      configureWhat(flow)
+      flow.profiles = profiles4
+      flow.stage = .profiles
+    }
+    await shotAppearance("migration-profiles-4")
+
+    // 3. Pick your profiles (8 profiles, scrollable)
+    if let flow = importer.currentFlow {
+      configureWhat(flow)
+      flow.profiles = profiles8
+      flow.stage = .profiles
+    }
+    await shotAppearance("migration-profiles-8")
+
+    // 4. What comes over
+    if let flow = importer.currentFlow {
+      configureWhat(flow)
+    }
+    await shotAppearance("migration-what")
+
+    // 5. Waiting for macOS Files & Folders access
+    if let flow = importer.currentFlow {
+      configureWhat(flow)
+      flow.access = .waitingForBrowserData
+    }
+    await shotAppearance("migration-waiting")
+
+    // 6. All moved in (summary + folders review row + green callout)
+    if let flow = importer.currentFlow {
+      configureWhat(flow)
+      var summary = BrowserImportSummary(browser: .chrome)
+      summary.workspaces = 2
+      summary.lockedPages = 3
+      summary.folders = 2
+      summary.bookmarks = 46
+      summary.passwords = 5
+      summary.cookies = 2
+      summary.historyItems = 78
+      summary.extensions = [
+        ImportedExtension(id: "ext-1", name: "1Password"),
+        ImportedExtension(id: "ext-2", name: "uBlock Origin Lite"),
+        ImportedExtension(id: "ext-3", name: "React DevTools"),
+      ]
+      summary.succeeded = Set(ImportBrowser.chrome.supportedTypes)
+      flow.summary = summary
+      flow.folderCount = 2
+      flow.stage = .finished
+    }
+    await shotAppearance("migration-done")
   }
 
   private static func withMagic(_ app: AppState, _ body: () async -> Void) async {

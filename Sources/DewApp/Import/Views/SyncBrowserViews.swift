@@ -46,8 +46,15 @@ struct MigrateBrowserView: View {
   /// Onboarding: "Maybe later" skips the step. Nil in the modal ("Cancel" closes it).
   var onSkip: (() -> Void)?
 
+  private struct ProfileScrollMetrics: Equatable {
+    var offset: CGFloat = 0
+    var contentHeight: CGFloat = 0
+    var visibleHeight: CGFloat = 0
+  }
+
   @State private var showsAllBrowsers = false
   @State private var isBack = false
+  @State private var profileScroll = ProfileScrollMetrics()
 
   /// Rows shown before "More browsers" (matching Setup's `ImportPickColumn`).
   private static let shownBeforeMore = 3
@@ -314,27 +321,38 @@ struct MigrateBrowserView: View {
 
   private var profilesContent: some View {
     let profiles = flow.profiles
+    let scrollable = profiles.count > Self.maxVisibleProfiles
     let visibleCount = min(profiles.count, Self.maxVisibleProfiles)
     let listHeight = CGFloat(visibleCount) * Self.profileRowHeight
     let rows = LazyVStack(spacing: 0) {
       ForEach(Array(profiles.enumerated()), id: \.element.id) { index, profile in
-        profileRow(profile, last: index == profiles.count - 1)
+        profileRow(profile, scrollable: scrollable, last: index == profiles.count - 1)
       }
     }
     return Group {
-      if profiles.count > Self.maxVisibleProfiles {
+      if scrollable {
         ScrollView(.vertical) {
           rows.scrollTargetLayout()
         }
-        .scrollIndicators(.visible)
+        .scrollIndicators(.hidden)
         .scrollTargetBehavior(.viewAligned)
+        .onScrollGeometryChange(for: ProfileScrollMetrics.self) { geo in
+          ProfileScrollMetrics(offset: geo.contentOffset.y + geo.contentInsets.top,
+                               contentHeight: geo.contentSize.height,
+                               visibleHeight: geo.containerSize.height)
+        } action: { _, value in
+          profileScroll = value
+        }
         .frame(minHeight: min(listHeight, Self.profileRowHeight), maxHeight: listHeight)
+        .overlay(alignment: .trailing) {
+          profileScrollIndicator(totalRows: profiles.count, listHeight: listHeight)
+        }
         .layoutPriority(-1)
       } else {
         ScrollView(.vertical) {
           rows
         }
-        .scrollIndicators(.automatic)
+        .scrollIndicators(.hidden)
         .scrollDisabled(true)
         .frame(minHeight: min(listHeight, Self.profileRowHeight), maxHeight: listHeight)
         .layoutPriority(-1)
@@ -345,7 +363,30 @@ struct MigrateBrowserView: View {
     .e2eFrame("import.profiles")
   }
 
-  private func profileRow(_ profile: ImportProfile, last: Bool) -> some View {
+  /// Always-visible subtle capsule thumb for 6+ profiles so scrollability is clear regardless of macOS scrollbar settings.
+  private func profileScrollIndicator(totalRows: Int, listHeight: CGFloat) -> some View {
+    let trackInset: CGFloat = 6
+    let trackHeight = max(20, listHeight - trackInset * 2)
+    let contentH = max(profileScroll.contentHeight, CGFloat(totalRows) * Self.profileRowHeight)
+    let visibleH = max(profileScroll.visibleHeight, listHeight)
+    let ratio = min(1, max(0.2, visibleH / max(1, contentH)))
+    let thumbH = max(24, trackHeight * ratio)
+    let maxScroll = max(1, contentH - visibleH)
+    let progress = min(1, max(0, profileScroll.offset / maxScroll))
+    let thumbY = progress * (trackHeight - thumbH)
+    return VStack(spacing: 0) {
+      Capsule()
+        .fill(Color.primary.opacity(0.22))
+        .frame(width: 4, height: thumbH)
+        .offset(y: thumbY)
+      Spacer(minLength: 0)
+    }
+    .frame(height: trackHeight)
+    .padding(.trailing, 4)
+    .allowsHitTesting(false)
+  }
+
+  private func profileRow(_ profile: ImportProfile, scrollable: Bool, last: Bool) -> some View {
     let on = flow.isIncluded(profile)
     return Button {
       importer.toggleProfile(profile, in: flow)
@@ -364,7 +405,8 @@ struct MigrateBrowserView: View {
         SetupCheckbox(on: on, size: 15)
       }
       .opacity(on ? 1 : 0.55)
-      .padding(.horizontal, 12)
+      .padding(.leading, 12)
+      .padding(.trailing, scrollable ? 16 : 12)
       .frame(height: Self.profileRowHeight)
       .contentShape(Rectangle())
       .overlay(alignment: .bottom) {
@@ -670,14 +712,14 @@ struct MigrateBrowserView: View {
   }
 
   private func waitActions(settings: ImportPermission) -> [SetupCalloutAction] {
+    // Open System Settings is the modal's primary button below and Cancel is its secondary button, so the callout only
+    // carries the recovery check (Try again, or Quit & Reopen once macOS holds a grant back).
     [
-      SetupCalloutAction(title: "Open Settings", id: "settings", kind: .filled) { importer.openSettings(for: settings) },
       flow.mayNeedRelaunch
         ? SetupCalloutAction(title: "Quit & Reopen", id: "relaunch", kind: .tinted) { importer.relaunchToContinue(flow) }
         : SetupCalloutAction(title: "Try again", id: "retry", kind: .tinted) {
             importer.allowAccess(flow) { importer.startImport(flow) }
           },
-      SetupCalloutAction(title: "Cancel", id: "cancel", kind: .quiet) { importer.cancelImport(flow) },
     ]
   }
 
@@ -716,13 +758,23 @@ struct MigrateBrowserView: View {
         }
 
       case .confirm:
-        let hasData = flow.browser.map(importer.hasData) ?? false
-        SetupPrimaryButton(title: "Bring it over", disabled: busy || !hasData || flow.nothingSelected, id: "import.primary") {
-          importer.startImport(flow)
-        }
-        .accessibilityIdentifier("import.start")
-        SetupSecondaryButton(title: onSkip != nil ? "Maybe later" : "Cancel", id: "import.secondary") {
-          if let onSkip { onSkip() } else { importer.dismiss() }
+        if flow.access == .waitingForBrowserData || flow.access == .waitingForFullDiskAccess {
+          let permission: ImportPermission = flow.access == .waitingForFullDiskAccess ? .fullDiskAccess : .browserData
+          SetupPrimaryButton(title: "Open System Settings", id: "import.primary") {
+            importer.openSettings(for: permission)
+          }
+          SetupSecondaryButton(title: onSkip != nil ? "Maybe later" : "Cancel", id: "import.secondary") {
+            if let onSkip { onSkip() } else { importer.dismiss() }
+          }
+        } else {
+          let hasData = flow.browser.map(importer.hasData) ?? false
+          SetupPrimaryButton(title: "Bring it over", disabled: busy || !hasData || flow.nothingSelected, id: "import.primary") {
+            importer.startImport(flow)
+          }
+          .accessibilityIdentifier("import.start")
+          SetupSecondaryButton(title: onSkip != nil ? "Maybe later" : "Cancel", id: "import.secondary") {
+            if let onSkip { onSkip() } else { importer.dismiss() }
+          }
         }
 
       case .importing:
