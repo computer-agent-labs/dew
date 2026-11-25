@@ -672,14 +672,15 @@ struct LazySearchHighlight: View {
 /// it the row measured the panel's own brightness. So light fills the theme's tint at 0.92 (232 on a 223 panel; the glass
 /// caps how light it goes) and dark lifts the tint 10 levels (53 on 45, where at the panel's own it sank to 37).
 private struct LazySearchRaisedRow: View {
-  @Environment(Palette.self) private var palette
+  // Optional: Lazy Search is also drawn where no palette is set (a launch with a real profile trapped on a required one).
+  @Environment(Palette.self) private var palette: Palette?
   @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
     let dark = colorScheme == .dark
     let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
     Group {
-      if palette.glassFrame {
+      if let palette, palette.glassFrame {
         FrameGlass(fill: dark && !palette.incognito ? palette.background.lighten(by: 10, invertInDarkMode: false) : palette.background,
                    shape: shape,
                    fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : dark ? nil : 0.92)
