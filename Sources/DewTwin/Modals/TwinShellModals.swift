@@ -931,8 +931,8 @@ final class TwinPeekButtons: NSView {
 /// `PopupActionBar`, in AppKit): the page in a card rounded like the page cards, with the panel outline and the high
 /// elevation, its size the one an extension's window asked for within the window (else 548 × 548), and above it at
 /// its right the action bar (done · pop out · send to split screen, 25 × 30 pt each, hairlines between, on the panel
-/// glass, r14), sliding up 40 pt and in over 0.5 s. A pop-up waiting under another shows its top edge 24 pt above the
-/// front one, dimmed 22 %, with no bar.
+/// glass, an 8 pt squircle: main c3964acb8), sliding up 40 pt and in over 0.5 s. A pop-up waiting under another shows its
+/// top edge 24 pt above the front one, dimmed 22 %, with no bar.
 @MainActor
 final class TwinPopupStack: NSView {
   private let app: AppState
@@ -1160,6 +1160,10 @@ final class TwinPopupStack: NSView {
   /// `PopupActionBar`.
   final class ActionBar: NSView {
     static let height: CGFloat = 30
+    /// 8 pt continuous, like Lazy Search's highlighted rows and its 28 pt mode chips: off the 14 pt one-line-bar rule,
+    /// which on a 30 pt bar reads as a capsule (`PopupActionBar.cornerRadius`, main c3964acb8). Its own literal, not
+    /// `ShellGeometry.minimumCornerRadius`: the cards' floor may move without this bar.
+    static let cornerRadius: CGFloat = 8
     private let glass: TwinPanelGlass
     private let done = TwinTopBarButton(symbol: "checkmark", identifier: "popup.done")
     private let popOut = TwinTopBarButton(symbol: "pip.exit", identifier: "popup.popOut")
@@ -1172,7 +1176,8 @@ final class TwinPopupStack: NSView {
       glass = TwinPanelGlass(app: app)
       super.init(frame: .zero)
       wantsLayer = true
-      glass.cornerRadius = 14
+      // The panel glass's corners are continuous (a squircle).
+      glass.cornerRadius = Self.cornerRadius
       addSubview(glass)
       for button in [done, popOut, side] { addSubview(button) }
       for d in dividers { layer?.addSublayer(d); d.zPosition = 10 }

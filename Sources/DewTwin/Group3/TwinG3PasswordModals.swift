@@ -135,17 +135,25 @@ enum TwinCredentialLists {
   private nonisolated(unsafe) static var observationKey: UInt8 = 0
 }
 
-/// `ImportPasswordsView`: "Import your passwords into Dew!" with the export steps for Chrome, Safari (the Passwords app,
-/// which also holds SigmaOS's logins) or another file; "Select file" opens a panel, then "Importing N passwords to
-/// Dew", then "Passwords imported" and an offer to put the file in the Bin. A file it can't use says so on the button for
-/// 2 s.
+/// Today's `ImportPasswordsView` static that shared code names (UIScenarios' `importpasswords…`, main 14819df42): the
+/// tab the dialog opens on (`TwinImportPasswordsModal`).
+enum ImportPasswordsView {
+  typealias Source = TwinImportPasswordsModal.Source
+  /// DevTools only (`--ui-scenario=importpasswords…`): the tab the dialog opens on.
+  @MainActor static var scenarioSource: Source?
+}
+
+/// `ImportPasswordsView`: "Import your passwords into Dew!" with numbered export steps for Chrome (its own icon, as in
+/// the import grid), Safari & the Passwords app (the Apple logo) or another file (main 14819df42, eb289f845, 75c1fd03c,
+/// d20bfee88); "Select file" opens a panel, then "Importing N passwords to Dew", then "Passwords imported" and an offer to
+/// put the file in the Bin. A file it can't use says so on the button for 2 s.
 @MainActor
 final class TwinImportPasswordsModal: TwinG3Modal {
   enum Source: String, CaseIterable { case chrome, safari, other }
 
   private let app: AppState
   private let system: PasswordsSystem
-  private var source: Source = .safari
+  private var source: Source = ImportPasswordsView.scenarioSource ?? .safari
   private var errorMessage: String?
   private var host: TwinG3CardHost!
   private let content: Content
@@ -154,7 +162,10 @@ final class TwinImportPasswordsModal: TwinG3Modal {
   init(app: AppState, system: PasswordsSystem) {
     self.app = app
     self.system = system
-    content = Content(app: app)
+    // Chrome's own icon, as the import grid shows it (`ImportSystem.icon(for:)`: the installed app's, else Dew's copy, else
+    // the stand-in symbol).
+    let chrome = system.commands.importer?.icon(for: .chrome) ?? .symbol(ImportBrowser.chrome.iconFallback)
+    content = Content(app: app, chromeIcon: chrome, cache: system.commands.imageCache)
     super.init(frame: .zero)
     content.pick = { [weak self] source in
       guard let self else { return }
@@ -174,24 +185,91 @@ final class TwinImportPasswordsModal: TwinG3Modal {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  static func instructions(_ source: Source) -> String {
+  /// One numbered step (`ImportPasswordsView.Step`): words and the things to click (tags), in reading order. Two tags in a
+  /// row are a menu path, joined by "›"; words that start with punctuation (", then") hug the tag before them.
+  struct Step: Equatable {
+    enum Piece: Equatable {
+      case words(String)
+      case tag(String)
+    }
+
+    var pieces: [Piece]
+
+    init(_ pieces: Piece...) { self.pieces = pieces }
+  }
+
+  /// The export steps for Chrome and the Passwords app; nil for "other", which gets `otherText` instead. Chrome's follow
+  /// its help page (support.google.com/chrome/answer/13068232); the Passwords app's are the same on macOS 15 and later.
+  static func steps(_ source: Source) -> [Step]? {
+    let comeBack = Step(.words("Come back here and select the file"))
     switch source {
     case .chrome:
-      return "Open Chrome and go to **Settings > Autofill and passwords > Google Password Manager > Settings > Export passwords**.\nReturn to Dew and select the file for import."
+      return [Step(.words("In Chrome's ⋮ menu, choose"), .tag("Passwords and autofill"), .tag("Google Password Manager")),
+              Step(.words("Click"), .tag("Settings"), .words(", then"), .tag("Download file"), .words("under Export passwords")),
+              comeBack]
     case .safari:
-      return "Open the **Passwords** app and in the menu bar choose **File > Export All Passwords to File…**\nReturn to Dew and select the file for import."
+      return [Step(.words("Open the **Passwords** app")),
+              Step(.words("In the menu bar, choose"), .tag("File"), .tag("Export All Passwords to File")),
+              comeBack]
     case .other:
-      return "If you have an **existing .csv** file containing your passwords, you can select it for import."
+      return nil
     }
   }
 
-  static func note(_ source: Source) -> String? {
-    switch source {
-    case .safari: return "*Passwords saved by Dew are in the Passwords app too.*"
-    case .other: return "For all Chromium based browsers (e.g. Brave, Vivaldi, Opera, Arc, Edge), see the Chrome instructions."
-    case .chrome: return nil
+  static let otherText = "Select any .csv file of passwords. For Brave, Arc, Edge, Vivaldi or Opera, follow the Chrome steps."
+
+  /// A piece of a step as laid out (`ImportPasswordsView.StepBit`): a "›" after a tag that another tag follows.
+  enum StepBit: Equatable {
+    case piece(Step.Piece)
+    case chevron
+
+    /// Punctuation that sits right after the tag before it.
+    var hugs: Bool {
+      if case .piece(.words(let text)) = self, let first = text.first { return first.isPunctuation }
+      return false
     }
   }
+
+  /// The step's pieces in the units the flow wraps (`ImportPasswordsView.units`): each piece starts one, except that a "›"
+  /// and words starting with punctuation stay on the line of the tag before them (a line never starts with either).
+  static func units(_ step: Step) -> [[StepBit]] {
+    var units: [[StepBit]] = []
+    for (index, piece) in step.pieces.enumerated() {
+      let bit = StepBit.piece(piece)
+      if bit.hugs, !units.isEmpty { units[units.count - 1].append(bit) } else { units.append([bit]) }
+      if case .tag = piece, index + 1 < step.pieces.count, case .tag = step.pieces[index + 1] {
+        units[units.count - 1].append(.chevron)
+      }
+    }
+    return units
+  }
+
+  /// A step's line height: a menu tag's (text and 2 pt above and below).
+  static let stepLineHeight: CGFloat = 20
+
+  /// What VoiceOver reads for a step: "Step 2: In the menu bar, choose File, then Export All Passwords to File", or
+  /// "Step 2: Click Settings, then Download file under Export passwords".
+  static func spoken(_ number: Int, _ step: Step) -> String {
+    var line = "Step \(number):"
+    var previousWasTag = false
+    for piece in step.pieces {
+      switch piece {
+      case .words(let text):
+        let plain = (try? AttributedString(markdown: text)).map { String($0.characters) } ?? text
+        line += (plain.first?.isPunctuation == true ? "" : " ") + plain
+        previousWasTag = false
+      case .tag(let text):
+        line += (previousWasTag ? ", then " : " ") + text
+        previousWasTag = true
+      }
+    }
+    return line
+  }
+
+  /// An app icon's artwork fills only about 80% of its canvas (the macOS icon grid's margin), so at the symbols' 23 pt
+  /// box Chrome's logo looked ~3 pt smaller than the Apple logo and "…": 27 pt brings it to their optical size (main
+  /// eb289f845).
+  static let chromeIconSize: CGFloat = 27
 
   static func passwordCount(_ count: Int) -> String { "\(count) password\(count == 1 ? "" : "s")" }
 
@@ -278,33 +356,40 @@ final class TwinImportPasswordsModal: TwinG3Modal {
   }
 
   /// "Instructions for:" (secondary, 2 pt before) and the three sources (35 pt, r7; chosen: the accent at 30 %, hovered:
-  /// at 10 %, easing 0.1 s), 3 pt apart and centred, 8 pt down; then the steps and the note (secondary, 7 pt apart).
+  /// at 10 %, easing 0.1 s), 3 pt apart and centred, 8 pt down; then 3 pt under it the numbered steps, 9 pt apart
+  /// (`StepRow`), or for "other" its line (primary, wrapping).
   final class Content: NSView {
     private let app: AppState
     var pick: ((Source) -> Void)?
     private let lead = twinG3Label("Instructions for:", color: .secondaryLabelColor, lines: 1)
     private var buttons: [SourceButton] = []
-    private let steps = twinG3Label("")
-    private let note = twinG3Label("")
-    /// The theme's accent for the sources' plates (the port rule: their `layout()` reads no palette).
+    private var rows: [StepRow] = []
+    private let other = twinG3Label(TwinImportPasswordsModal.otherText)
+    /// The theme's colours for the sources' plates and the steps' numbers (the port rule: their `layout()` reads no palette).
+    private var colors: TwinPaletteColors
     private var paletteObservation: TwinObservation?
 
-    init(app: AppState) {
+    init(app: AppState, chromeIcon: IconSpec, cache: CommandImageCache?) {
       self.app = app
+      colors = TwinPaletteColors(app.palette)
       super.init(frame: .zero)
       addSubview(lead)
-      for (source, icon) in [(Source.chrome, ImportBrowser.chrome.iconFallback), (.safari, "key.fill"), (.other, "ellipsis")] {
-        let button = SourceButton(app: app, source: source, icon: icon, accent: app.palette.accent)
+      let sources: [(Source, IconSpec, CGFloat)] = [(.chrome, chromeIcon, TwinImportPasswordsModal.chromeIconSize), (.safari, .symbol("apple.logo"), 23),
+                                                     (.other, .symbol("ellipsis"), 23)]
+      for (source, icon, box) in sources {
+        let button = SourceButton(app: app, source: source, icon: icon, box: box, cache: cache, accent: colors.accent)
         button.tap = { [weak self] in self?.pick?(source) }
         addSubview(button)
         buttons.append(button)
       }
-      addSubview(steps)
-      addSubview(note)
-      paletteObservation = TwinObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in
+      other.isHidden = true
+      addSubview(other)
+      paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
         guard let self else { return }
-        for button in self.buttons { button.accent = self.app.palette.accent }
-      })
+        self.colors = colors
+        for button in self.buttons { button.accent = colors.accent }
+        for row in self.rows { row.colors = colors }
+      }
     }
 
     @available(*, unavailable)
@@ -314,23 +399,27 @@ final class TwinImportPasswordsModal: TwinG3Modal {
 
     func show(_ source: Source) {
       for button in buttons { button.chosen = button.source == source }
-      steps.attributedStringValue = twinG3Markdown(TwinImportPasswordsModal.instructions(source))
-      let text = TwinImportPasswordsModal.note(source)
-      note.isHidden = text == nil
-      note.attributedStringValue = twinG3Markdown(text ?? "")
+      for row in rows { row.removeFromSuperview() }
+      rows = []
+      let steps = TwinImportPasswordsModal.steps(source)
+      for (index, step) in (steps ?? []).enumerated() {
+        let row = StepRow(number: index + 1, step: step, colors: colors)
+        addSubview(row)
+        rows.append(row)
+      }
+      other.isHidden = steps != nil
       needsLayout = true
     }
 
-    private func heights(_ width: CGFloat) -> (steps: CGFloat, note: CGFloat) {
-      steps.preferredMaxLayoutWidth = width
-      note.preferredMaxLayoutWidth = width
-      return (ceil(steps.intrinsicContentSize.height), note.isHidden ? 0 : ceil(note.intrinsicContentSize.height))
+    /// The steps' (or the other line's) height at `width`.
+    private func bodyHeight(_ width: CGFloat) -> CGFloat {
+      if !other.isHidden { return ceil(other.sizeThatFits(NSSize(width: width + 4, height: .greatestFiniteMagnitude)).height) }
+      return rows.reduce(0) { $0 + $1.height(width: width) } + 9 * CGFloat(max(0, rows.count - 1))
     }
 
     override var fittingSize: NSSize {
       let width = TwinPromptCard.width - 40
-      let h = heights(width)
-      return NSSize(width: width, height: 35 + 8 + 3 + h.steps + (h.note > 0 ? 7 + h.note : 0))
+      return NSSize(width: width, height: 35 + 8 + 3 + bodyHeight(width))
     }
 
     override func layout() {
@@ -344,17 +433,211 @@ final class TwinImportPasswordsModal: TwinG3Modal {
         button.frame = CGRect(x: x, y: 0, width: 35, height: 35)
         x += 35 + 3
       }
-      let h = heights(bounds.width)
-      steps.frame = CGRect(x: -2, y: 35 + 8 + 3, width: bounds.width + 4, height: h.steps)
-      note.frame = CGRect(x: -2, y: steps.frame.maxY + 7, width: bounds.width + 4, height: h.note)
+      var y: CGFloat = 35 + 8 + 3
+      if !other.isHidden {
+        other.textColor = .labelColor
+        other.frame = CGRect(x: -2, y: y, width: bounds.width + 4, height: bodyHeight(bounds.width))
+      }
+      for row in rows {
+        let h = row.height(width: bounds.width)
+        row.frame = CGRect(x: 0, y: y, width: bounds.width, height: h)
+        y += h + 9
+      }
     }
   }
 
-  /// A source: its icon (20 pt in a 23 pt box) on its plate; its name in a tooltip and for VoiceOver.
+  /// One numbered step (`ImportPasswordsView.stepRow`): its number (11 pt bold, the panel's colour) in an 18 pt accent
+  /// circle (the Select file button's colours) on the first line, 8 pt before the step's words and tags, which wrap at the
+  /// dialog's width as units 4 pt apart (`DewAgentChipFlow(spacing: 4)`, `units`): words (13 pt, primary, **bold** as
+  /// markdown), tags (13 pt medium on the primary at 8 %, 5 pt in, 20 pt high, r5 continuous), and "›" (grey) between a
+  /// menu path's tags; 4 pt before a piece in a unit, 1 pt before punctuation that hugs its tag. The words and the tags share
+  /// a 20 pt line, so their text sits on one baseline. VoiceOver reads it as one line (`spoken`).
+  final class StepRow: NSView {
+    private enum Kind { case words, tag, chevron }
+    private struct Bit {
+      let kind: Kind
+      let label: NSTextField
+      /// The tag's plate (tags only).
+      let plate: CALayer?
+      /// Space before it in its unit: none for the first, 1 pt for hugging punctuation, else 4.
+      let lead: CGFloat
+    }
+
+    private let circle = CALayer()
+    private let digit: NSTextField
+    private var units: [[Bit]] = []
+    var colors: TwinPaletteColors { didSet { if colors != oldValue { needsLayout = true } } }
+
+    init(number: Int, step: Step, colors: TwinPaletteColors) {
+      self.colors = colors
+      digit = twinG3Label("\(number)", font: .systemFont(ofSize: 11, weight: .bold), alignment: .center, lines: 1)
+      super.init(frame: .zero)
+      wantsLayer = true
+      circle.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+      circle.cornerRadius = 9
+      layer?.addSublayer(circle)
+      digit.setAccessibilityElement(false)
+      addSubview(digit)
+      for unit in TwinImportPasswordsModal.units(step) {
+        var bits: [Bit] = []
+        for (index, bit) in unit.enumerated() {
+          let lead: CGFloat = index == 0 ? 0 : bit.hugs ? 1 : 4
+          switch bit {
+          case .piece(.words(let text)):
+            let label = twinG3Label("")
+            label.attributedStringValue = twinG3Markdown(text, color: .labelColor)
+            bits.append(Bit(kind: .words, label: label, plate: nil, lead: lead))
+          case .piece(.tag(let text)):
+            let plate = CALayer()
+            plate.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+            plate.cornerRadius = 5
+            plate.cornerCurve = .continuous
+            layer?.addSublayer(plate)
+            bits.append(Bit(kind: .tag, label: twinG3Label(text, font: .systemFont(ofSize: 13, weight: .medium), lines: 1), plate: plate,
+                            lead: lead))
+          case .chevron:
+            bits.append(Bit(kind: .chevron, label: twinG3Label("›", color: .secondaryLabelColor, lines: 1), plate: nil, lead: lead))
+          }
+        }
+        for bit in bits {
+          bit.label.setAccessibilityElement(false)
+          addSubview(bit.label)
+        }
+        units.append(bits)
+      }
+      // `.accessibilityElement(children: .ignore)` with the step read as one line.
+      setAccessibilityElement(true)
+      setAccessibilityRole(.staticText)
+      setAccessibilityLabel(TwinImportPasswordsModal.spoken(number, step))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    private static let line = TwinImportPasswordsModal.stepLineHeight
+    /// The number's column and the 8 pt after it.
+    private static let textX: CGFloat = 18 + 8
+
+    /// A bit's size, offered `width`: words at their one-line width, wrapping past it, at least a line high; a tag its text
+    /// 5 pt in each side, a line high; "›" its text.
+    private func size(_ bit: Bit, width: CGFloat) -> CGSize {
+      let natural = bit.label.sizeThatFits(NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
+      let textWidth = ceil(natural.width) - 4
+      switch bit.kind {
+      case .words:
+        let w = min(textWidth, max(1, width))
+        let h = ceil(bit.label.sizeThatFits(NSSize(width: w + 4, height: .greatestFiniteMagnitude)).height)
+        return CGSize(width: w, height: max(Self.line, h))
+      case .tag:
+        return CGSize(width: textWidth + 10, height: Self.line)
+      case .chevron:
+        return CGSize(width: textWidth, height: ceil(natural.height))
+      }
+    }
+
+    /// A unit's bits' sizes and its own (`HStack(spacing: 0)`, the bits centred on its height), offered `width`: the
+    /// words get what the unit's other bits leave.
+    private func measure(_ unit: [Bit], width: CGFloat) -> (bits: [CGSize], size: CGSize) {
+      // What the tags, "›" and every bit's lead take; the words share the rest (a unit has at most one in these steps).
+      var taken: CGFloat = 0
+      for bit in unit { taken += bit.lead + (bit.kind == .words ? 0 : size(bit, width: width).width) }
+      let wordsWidth = max(1, width - taken)
+      var sizes: [CGSize] = []
+      var w: CGFloat = 0
+      var h: CGFloat = 0
+      for bit in unit {
+        let s = size(bit, width: bit.kind == .words ? wordsWidth : width)
+        sizes.append(s)
+        w += bit.lead + s.width
+        h = max(h, s.height)
+      }
+      return (sizes, CGSize(width: w, height: h))
+    }
+
+    private func place(width: CGFloat, apply: Bool) -> CGFloat {
+      let flowWidth = max(1, width - Self.textX)
+      // `DewAgentChipFlow(spacing: 4)`: each unit at its width (the line's at most), a new line before one that won't fit,
+      // lines 4 pt apart, each as high as its highest unit.
+      var lines: [[(unit: [Bit], bits: [CGSize], size: CGSize)]] = [[]]
+      var lineWidth: CGFloat = 0
+      for unit in units {
+        let m = measure(unit, width: flowWidth)
+        let w = min(m.size.width, flowWidth)
+        if !lines[lines.count - 1].isEmpty, lineWidth + 4 + w > flowWidth {
+          lines.append([])
+          lineWidth = 0
+        }
+        lineWidth += (lines[lines.count - 1].isEmpty ? 0 : 4) + w
+        lines[lines.count - 1].append((unit, m.bits, m.size))
+      }
+      var y: CGFloat = 0
+      for (index, line) in lines.enumerated() where !line.isEmpty {
+        if index > 0 { y += 4 }
+        let lineHeight = line.map(\.size.height).max() ?? 0
+        var x = Self.textX
+        for placed in line {
+          if apply {
+            var bx = x
+            for (bit, s) in zip(placed.unit, placed.bits) {
+              bx += bit.lead
+              // Centred on the unit's height; words and tags centre their text on their 20 pt line.
+              let top = y + ((placed.size.height - s.height) / 2).rounded()
+              let textHeight = bit.kind == .chevron ? s.height
+                : ceil(bit.label.sizeThatFits(NSSize(width: (bit.kind == .tag ? s.width - 10 : s.width) + 4, height: .greatestFiniteMagnitude)).height)
+              let textTop = top + ((s.height - textHeight) / 2).rounded()
+              switch bit.kind {
+              case .words:
+                bit.label.frame = CGRect(x: bx - 2, y: textTop, width: s.width + 4, height: textHeight)
+              case .tag:
+                bit.plate?.frame = CGRect(x: bx, y: top, width: s.width, height: s.height)
+                bit.label.frame = CGRect(x: bx + 5 - 2, y: textTop, width: s.width - 10 + 4, height: textHeight)
+              case .chevron:
+                bit.label.frame = CGRect(x: bx - 2, y: top, width: s.width + 4, height: s.height)
+              }
+              bx += s.width
+            }
+          }
+          x += min(placed.size.width, flowWidth) + 4
+        }
+        y += lineHeight
+      }
+      return max(Self.line, y)
+    }
+
+    func height(width: CGFloat) -> CGFloat { place(width: width, apply: false) }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      // The number in its circle, centred on the first line.
+      circle.frame = CGRect(x: 0, y: (Self.line - 18) / 2, width: 18, height: 18)
+      circle.backgroundColor = colors.accent.cgColor(in: appearance)
+      digit.textColor = colors.background
+      let d = digit.intrinsicContentSize
+      digit.frame = CGRect(x: (18 - d.width) / 2, y: circle.frame.minY + ((18 - d.height) / 2).rounded(), width: d.width, height: d.height)
+      for unit in units {
+        for bit in unit { bit.plate?.backgroundColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance) }
+      }
+      _ = place(width: bounds.width, apply: true)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsLayout = true
+    }
+  }
+
+  /// A source: its icon (20 pt in a 23 pt box; Chrome's own icon in a 27 pt box, `chromeIconSize`) on its plate; its name
+  /// in a tooltip and for VoiceOver.
   final class SourceButton: NSView {
     let source: Source
     private let app: AppState
-    private let icon: String
+    private let icon: IconSpec
+    private let box: CGFloat
+    private weak var cache: CommandImageCache?
     private let glyph = TwinStillLayer()
     var tap: (() -> Void)?
     var chosen = false { didSet { if chosen != oldValue { needsLayout = true } } }
@@ -366,11 +649,15 @@ final class TwinImportPasswordsModal: TwinG3Modal {
     private var shownState: (chosen: Bool, hovered: Bool)?
     private var tooltip: TwinToolTip?
     private var tracking: NSTrackingArea?
+    /// An app icon still loading: drawn again once it's there (`IconGlyph` reads the cache as it renders).
+    private var imageObservation: TwinObservation?
 
-    init(app: AppState, source: Source, icon: String, accent: NSColor) {
+    init(app: AppState, source: Source, icon: IconSpec, box: CGFloat, cache: CommandImageCache?, accent: NSColor) {
       self.source = source
       self.app = app
       self.icon = icon
+      self.box = box
+      self.cache = cache
       self.accent = accent
       super.init(frame: .zero)
       wantsLayer = true
@@ -382,6 +669,9 @@ final class TwinImportPasswordsModal: TwinG3Modal {
       setAccessibilityRole(.button)
       setAccessibilityLabel(name)
       tooltip = TwinToolTip(on: self, app: app, text: { name })
+      if case .image(let url, _) = icon, let cache {
+        imageObservation = TwinObservation(value: { [weak cache] in cache?.image(for: url) }, changed: { [weak self] _ in self?.needsLayout = true })
+      }
     }
 
     @available(*, unavailable)
@@ -420,11 +710,11 @@ final class TwinImportPasswordsModal: TwinG3Modal {
       shownState = (chosen, hovered)
       TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: appearance),
                               animation: changed ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
-      if let drawn = TwinIconGlyph.draw(.symbol(icon), .init(color: nil, fontSize: 20, size: 23, height: 23), cache: nil, offline: true,
+      if let drawn = TwinIconGlyph.draw(icon, .init(color: nil, fontSize: 20, size: box, height: box), cache: cache, offline: false,
                                         appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         drawn.apply(to: glyph)
         glyph.contentsScale = window?.backingScaleFactor ?? 2
-        glyph.frame = drawn.frame.offsetBy(dx: (bounds.width - 23) / 2, dy: (bounds.height - 23) / 2)
+        glyph.frame = drawn.frame.offsetBy(dx: (bounds.width - box) / 2, dy: (bounds.height - box) / 2)
       }
     }
   }
