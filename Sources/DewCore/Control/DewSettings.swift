@@ -138,6 +138,8 @@ public enum DewSettings {
     .bool("third-party-cookies", section: "Websites", title: "Third-party cookies", .allowThirdPartyCookies),
     .bool("peek-applet-links", section: "Websites", title: "Peek links from pinned pages", .peekAppletLinks),
     .bool("peek-locked-page-links", section: "Websites", title: "Peek links from locked pages", .peekLockedPageLinks),
+    .bool("local-projects", section: "Websites", title: "Show the project behind local pages", .localProjects,
+          keywords: "localhost dev server folder project port"),
     // Pages & Links
     // Here so Dew Agent's Help can change it, not guess Set waypoints… and say it can't change the preview.
     DewSetting("link-preview", section: "Pages & Links", title: "Preview in the mini-window first",

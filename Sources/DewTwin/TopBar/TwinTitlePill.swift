@@ -27,7 +27,7 @@ import DewCore
 final class TwinTitlePill: NSView {
   private let app: AppState
   let side: Bool
-  var tab: BrowserTab? { didSet { if tab !== oldValue { favicon.tab = tab; summary?.tab = tab; observe() } } }
+  var tab: BrowserTab? { didSet { if tab !== oldValue { favicon.tab = tab; summary?.tab = tab; project.tab = tab; observe() } } }
   var ink: ToolbarInk? { didSet { if ink != oldValue { needsLayout = true } } }
 
   private let back = TwinNavButton(forward: false)
@@ -59,6 +59,9 @@ final class TwinTitlePill: NSView {
   private let pip = TwinPillIconButton(symbol: "pip.enter")
   /// The key (`.passwords`): the site's saved passwords, or Save password.
   private let passwords = TwinPillIconButton(symbol: "key.fill")
+  /// A page served from this Mac: its project's button (`.project`), first of the
+  /// situational ones, its width from its label.
+  private let project: TwinLocalProjectChip
   /// `IncognitoTag`, on a private page.
   private let incognitoTag = TwinIncognitoTag()
   /// The focus indicator's box, for its tooltip ("Currently typing" / "Currently focused").
@@ -155,6 +158,8 @@ final class TwinTitlePill: NSView {
     var hasVideo = false
     var inPictureInPicture = false
     var showsPasswords = false
+    /// The local page's project button (`LocalProjectButton`): nil without one (and always in a mini-window's pill).
+    var project: LocalProjectButton?
     var accent: NSColor = .accentMain
     var showsURL = false
     var crumb: Crumb?
@@ -182,6 +187,7 @@ final class TwinTitlePill: NSView {
     reload = TwinPillIconButton(symbol: "arrow.clockwise")
     copyLink = TwinPillIconButton(symbol: "link")
     summary = AppExtras.topBar?.summaryButton(app: app, side: side)
+    project = TwinLocalProjectChip(app: app, side: side)
     super.init(frame: .zero)
     wantsLayer = true
     titleGroup.wantsLayer = true
@@ -199,7 +205,8 @@ final class TwinTitlePill: NSView {
       guard let app else { return }
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
     }
-    for view in ([titleGroup, titleArea, back, forward, reload, copyLink, summary, translator, pip, passwords, incognitoTag, focusHost] as [NSView?]).compactMap { $0 } {
+    project.isHidden = true
+    for view in ([titleGroup, titleArea, back, forward, reload, copyLink, summary, translator, pip, passwords, project, incognitoTag, focusHost] as [NSView?]).compactMap { $0 } {
       addSubview(view)
     }
     // `app.togglePictureInPicture(of:)`: from a page's full screen it waits for the page to leave it first.
@@ -466,7 +473,8 @@ final class TwinTitlePill: NSView {
     guard let tab else { return s }
     let live = tab.liveState
     s.tabID = tab.id
-    s.title = tab.userFacingTitle ?? ""
+    // A dev template's title is drawn as its project's (`drawnTitle`; only drawn, never sent).
+    s.title = tab.drawnTitle ?? ""
     if tab.dewPage == .agentThread { s.threadAgentName = app.library.agentThread(tab: tab.id)?.agentName }
     s.url = tab.url
     s.host = tab.url?.host()
@@ -492,6 +500,7 @@ final class TwinTitlePill: NSView {
     s.hasVideo = live.hasVideo
     s.inPictureInPicture = live.isInPictureInPicture
     s.showsPasswords = app.passwords?.showsKeyButton(tabID: tab.id) == true
+    if !miniWindow { s.project = Self.projectLabel(tab: tab, app: app) }
     s.accent = side ? app.palette.accentAlt : app.palette.accent
     s.showsURL = app.preferences.showURLInTitleBar
     // `showsWorkspace, miniWindow || (leftPanelFloatingEnabled && focusModeCache != true)`: not because focus mode floated
@@ -536,7 +545,7 @@ final class TwinTitlePill: NSView {
 
   /// A built-in, one moved here from the top bar, one of the person's own, a space, or the "…" of the ones that folded.
   enum PillButton: Hashable {
-    case reload, pip, passwords, translator, copyLink
+    case reload, pip, passwords, translator, copyLink, project
     case other(ButtonLayout.BuiltIn)
     case command(CommandID)
     case space(Int)
@@ -555,12 +564,24 @@ final class TwinTitlePill: NSView {
       case .other(let b): return .builtIn(b)
       case .command(let id): return .command(id)
       case .space(let n): return .space(n)
-      case .pip, .passwords, .translator, .overflow: return nil
+      case .pip, .passwords, .translator, .project, .overflow: return nil
       }
     }
 
-    /// A space 16 pt (`ButtonSpaceSlot.pillWidth`), a button 24 (`iconWidth`).
+    /// A space 16 pt (`ButtonSpaceSlot.pillWidth`), a button 24 (`iconWidth`); the project's from its label
+    /// (`TwinTitlePill.width(of:_:)`).
     var width: CGFloat { isSpace ? 16 : 24 }
+  }
+
+  /// The project button's label on a local page (`TitleBarPill.projectLabel`), nil when it shows none.
+  static func projectLabel(tab: BrowserTab, app: AppState) -> LocalProjectButton? {
+    app.localProjects.state(for: tab.url).flatMap { LocalProjectButton.make($0.state) }
+  }
+
+  /// A button's room: the project's from its label (`TitleBarPill.situationalWidth`), the others' their own.
+  private func width(of button: PillButton, _ s: Shown) -> CGFloat {
+    if button == .project, let label = s.project { return LocalProjectButtonMetrics.width(label) }
+    return button.width
   }
 
   /// The title bar's buttons the main pill may fold, in the layout's order (`TitleBarPill.foldable`): copy link, the
@@ -595,9 +616,10 @@ final class TwinTitlePill: NSView {
     let left = CGFloat(1 + (focus ? 1 : 0) + (summary ? 1 : 0)) * iconWidth
       + (isPrivate ? TwinIncognitoTag.width + TwinIncognitoTag.leading : 0) + navigation
     let crumb = app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true && tab.workspace != nil
+    let projectWidth = projectLabel(tab: tab, app: app).map(LocalProjectButtonMetrics.width) ?? 0
     let situational = (live.hasVideo ? 1 : 0) + (app.passwords?.showsKeyButton(tabID: tab.id) == true ? 1 : 0)
       + (AppExtras.topBar?.showsTranslator(on: tab, app: app) == true ? 1 : 0)
-    let right = CGFloat(situational + (foldable(app).isEmpty ? 0 : 1)) * iconWidth
+    let right = CGFloat(situational + (foldable(app).isEmpty ? 0 : 1)) * iconWidth + projectWidth
     return left + 10 + ButtonFit.titleMinimum + (crumb ? ButtonFit.breadcrumbMinimum : 0) + right
   }
 
@@ -607,6 +629,8 @@ final class TwinTitlePill: NSView {
   /// row's pill only; spaces only between two buttons; the "…" last when some folded.
   private func rightButtons(_ fold: ButtonFold?, _ s: Shown, hovering: Bool) -> [PillButton] {
     var situational: [PillButton] = []
+    // A page served from this Mac: its project, first, next to the title.
+    if s.project != nil { situational.append(.project) }
     if s.hasVideo { situational.append(.pip) }
     if s.showsPasswords { situational.append(.passwords) }
     if s.showsTranslator { situational.append(.translator) }
@@ -649,7 +673,7 @@ final class TwinTitlePill: NSView {
     let variants = ButtonFold.variants(s.foldable)
     let fixed = leftControlsWidth(s) + 10 + ButtonFit.titleMinimum + (s.crumb != nil ? ButtonFit.breadcrumbMinimum : 0)
     for variant in variants {
-      let buttons = rightButtons(variant, s, hovering: false).reduce(0) { $0 + $1.width }
+      let buttons = rightButtons(variant, s, hovering: false).reduce(0) { $0 + self.width(of: $1, s) }
       if fixed + buttons <= width { return variant }
     }
     return variants.last
@@ -782,7 +806,7 @@ final class TwinTitlePill: NSView {
       + (s.isPrivate ? TwinIncognitoTag.width + TwinIncognitoTag.leading : 0)
     // The right-hand buttons with everything that may fold in the "…" (the main row's pill), reload while hovered.
     let least = showsOwnButtons ? ButtonFold.variants(s.foldable).last : nil
-    let right = rightButtons(least, s, hovering: hoveringPill).reduce(0) { $0 + $1.width }
+    let right = rightButtons(least, s, hovering: hoveringPill).reduce(0) { $0 + self.width(of: $1, s) }
     let crumb = s.crumb.map { TwinBreadcrumb.fixedWidth(icon: $0.icon) + 5 } ?? 0
     return controls + 5 + crumb + 15 + 4 + 5 + right
   }
@@ -901,6 +925,8 @@ final class TwinTitlePill: NSView {
     laidFold = fold
     let fixed: [PillButton: TwinPillIconButton] = [.reload: reload, .pip: pip, .passwords: passwords, .translator: translator, .copyLink: copyLink]
     let wanted = Set(buttons)
+    // The project's button: out on `.transition(.opacity)` where it was, under the layout's curve.
+    if !wanted.contains(.project), !project.isHidden { fadeProject(in: false) }
     for (key, button) in fixed {
       button.ink = ink
       button.accent = s.accent
@@ -919,10 +945,20 @@ final class TwinTitlePill: NSView {
       }
     }
     for button in buttons.reversed() {
-      right -= button.width
-      let frame = CGRect(x: right, y: 0, width: button.width, height: height)
+      let buttonWidth = self.width(of: button, s)
+      right -= buttonWidth
+      let frame = CGRect(x: right, y: 0, width: buttonWidth, height: height)
       let view: NSView
-      if let own = fixed[button] {
+      if button == .project {
+        project.ink = ink
+        project.accent = s.accent
+        project.label = s.project
+        let arriving = project.isHidden || project.frame.isEmpty
+        if arriving { TwinLayerMotion.set(project, frame: frame, animation: nil) } else { put(project, frame) }
+        if arriving { fadeProject(in: true) }
+        project.needsLayout = true
+        continue
+      } else if let own = fixed[button] {
         let arriving = !own.isShown
         own.show(true, animation: own.frame.isEmpty && !laidButtons ? nil : layoutMotion)
         if arriving { TwinLayerMotion.set(own, frame: frame, animation: nil) } else { put(own, frame) }
@@ -1108,6 +1144,25 @@ final class TwinTitlePill: NSView {
       shownHoverFill = fill
       TwinLayerMotion.replace(hoverFill, "fillColor", to: NSColor.labelColor.opacity(fill).cgColor(in: appearance),
                               animation: eases ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
+    }
+  }
+
+  /// The project's button in or out on `.transition(.opacity)`, under the layout's curve (at once without one).
+  private func fadeProject(in shown: Bool) {
+    project.wantsLayer = true
+    if shown {
+      project.isHidden = false
+      project.layer?.opacity = layoutMotion == nil || !laidButtons ? 1 : 0
+      if let layer = project.layer { TwinLayerMotion.set(layer, "opacity", to: 1, animation: laidButtons ? layoutMotion : nil) }
+    } else {
+      project.closeCard()
+      guard let layer = project.layer, let motion = layoutMotion else { project.isHidden = true; return }
+      TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
+      let shownProject = { [weak self] in self?.shown.project != nil }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+        guard let self, !shownProject() else { return }
+        self.project.isHidden = true
+      }
     }
   }
 

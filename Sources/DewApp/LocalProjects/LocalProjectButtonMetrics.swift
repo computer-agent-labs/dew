@@ -1,0 +1,69 @@
+import AppKit
+import DewCore
+
+/// The title pill's project button's measures, shared by today's `LocalProjectChip` and
+/// the AppKit app's `TwinLocalProjectChip`: its font, insets and room, so both pills fold their buttons alike.
+@MainActor
+enum LocalProjectButtonMetrics {
+  static let font = NSFont.systemFont(ofSize: 12, weight: .medium)
+  static let horizontalPadding: CGFloat = 8
+  static let dotRoom: CGFloat = 11
+  static let markRoom: CGFloat = 13
+  /// Between the mark, the words and the dot.
+  static let spacing: CGFloat = 5
+  /// Longest label before it's cut: the pill's title keeps its room.
+  static let maxWidth: CGFloat = 200
+  static let height: CGFloat = 22
+  static let cornerRadius: CGFloat = 7
+
+  /// The button's width in the pill, from its label (the pill adds up its buttons' room before laying them out).
+  static func width(_ label: LocalProjectButton) -> CGFloat {
+    let text = label.text.map { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) + spacing } ?? 0
+    return min(maxWidth, markRoom + text + horizontalPadding * 2 + (label.dot ? dotRoom : 0)) + 4
+  }
+
+  /// The mark's point size (the branch glyph a point larger than the project's `</>`).
+  static func markSize(_ mark: LocalProjectButton.Mark) -> CGFloat { mark == .branch ? 11 : 10 }
+}
+
+/// What the project's card lists besides its buttons, shared by today's `LocalProjectCard` and the AppKit app's
+/// `TwinLocalProjectCard`.
+enum LocalProjectCardContent {
+  struct Link: Equatable {
+    var title: String
+    var detail: String
+    var icon: String
+    var url: URL
+  }
+
+  /// The repository, its pull requests for the branch, and its site.
+  static func links(_ project: LocalProject) -> [Link] {
+    var out: [Link] = []
+    if let repo = project.repository {
+      let host = repo.host() ?? ""
+      let name = host == "github.com" ? "GitHub" : host == "gitlab.com" ? "GitLab" : host == "bitbucket.org" ? "Bitbucket" : host
+      out.append(Link(title: String(repo.path.dropFirst()), detail: name, icon: "book.closed", url: repo))
+    }
+    if let pulls = project.pullRequestsForBranch, let branch = project.branch {
+      out.append(Link(title: "Pull requests for \(branch)", detail: "GitHub", icon: "arrow.triangle.pull", url: pulls))
+    }
+    if let home = project.homepage {
+      out.append(Link(title: home.host() ?? home.absoluteString, detail: "Its site", icon: "globe", url: home))
+    }
+    return out
+  }
+
+  /// The page's own address with the Mac's network address for its host: its scheme, port, path and query kept.
+  static func phoneURL(_ url: URL?, host: String) -> String {
+    guard let url, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return "http://\(host)" }
+    components.host = host
+    components.fragment = nil
+    return components.string ?? "http://\(host)"
+  }
+
+  /// Privacy & Security › Files and Folders, where a guarded place refused once can be allowed.
+  static let filesAndFoldersSettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")
+
+  /// The AirPlay Receiver setting (port 5000 or 7000 taken by Control Center).
+  static let airPlaySettings = URL(string: "x-apple.systempreferences:com.apple.AirDrop-Handoff-Settings.extension")
+}

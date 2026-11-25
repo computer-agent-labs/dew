@@ -775,6 +775,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services?.pageTweaks.install()
         LaunchMarks.mark("after.pageTweaksInstalled")
       }
+      // Local pages' projects: chains the load hooks too, then looks at the local pages already loaded.
+      later.add("localProjects") { [weak services] in services?.localProjects.install() }
       // In the turn: the person's own commands' shortcuts (command tweaks), for a first key that is one; the shortcut
       // pipeline's monitor sees a key before anything could run these.
       later.inTurn("userCommands") { [weak services, weak commands] in

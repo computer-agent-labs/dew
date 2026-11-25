@@ -881,9 +881,11 @@ struct TitleBarPill: View {
   /// The bars are being customized, and this is the main row's pill.
   private var isEditing: Bool { showsOwnButtons && app.buttonEditing.isEditing }
 
-  /// Picture in Picture, passwords and translate, while they apply.
+  /// Picture in Picture, passwords, translate and the local page's project, while they apply.
   private static func situational(tab: BrowserTab, miniWindow: Bool, app: AppState) -> [TitleButton] {
     var b: [TitleButton] = []
+    // A page served from this Mac: its project, first, next to the title.
+    if !miniWindow, projectLabel(tab: tab, app: app) != nil { b.append(.project) }
     if tab.liveState.pageWidthFitFactor != nil { b.append(.widthFit) }
     if tab.liveState.hasVideo { b.append(.pip) }
     if app.passwords?.showsKeyButton(tabID: tab.id) == true { b.append(.passwords) }
@@ -892,6 +894,17 @@ struct TitleBarPill: View {
       b.append(.translator)
     }
     return b
+  }
+
+  /// The project button's label on a local page (`LocalProjectChip`), nil when it shows none.
+  static func projectLabel(tab: BrowserTab, app: AppState) -> LocalProjectButton? {
+    app.localProjects.state(for: tab.url).flatMap { LocalProjectChip.label($0.state) }
+  }
+
+  /// A situational button's room: an icon's, or the project button's label.
+  static func situationalWidth(_ button: TitleButton, tab: BrowserTab, app: AppState, iconWidth: CGFloat) -> CGFloat {
+    guard button == .project, let label = projectLabel(tab: tab, app: app) else { return iconWidth }
+    return LocalProjectChip.width(label)
   }
 
   /// The title bar's buttons the main pill may fold, in the layout's order: copy link, the person's own while they run,
@@ -920,11 +933,12 @@ struct TitleBarPill: View {
     let left = CGFloat(1 + (showsFocusIndicator(tab: tab, side: side, miniWindow: false, app: app) ? 1 : 0)) * iconWidth
       + (app.runtime.isPrivate(tab) ? IncognitoTag.width + IncognitoTag.leading : 0) + navigation
     let crumb = app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true && tab.workspace != nil
-    let right = CGFloat(situational(tab: tab, miniWindow: false, app: app).count + (foldable(app).isEmpty ? 0 : 1)) * iconWidth
+    let right = situational(tab: tab, miniWindow: false, app: app).reduce(0) { $0 + situationalWidth($1, tab: tab, app: app, iconWidth: iconWidth) }
+      + (foldable(app).isEmpty ? 0 : iconWidth)
     return left + 10 + ButtonFit.titleMinimum + (crumb ? ButtonFit.breadcrumbMinimum : 0) + right
   }
 
-  enum TitleButton: Hashable { case reload, pip, passwords, translator, copyLink, widthFit }
+  enum TitleButton: Hashable { case reload, pip, passwords, translator, copyLink, widthFit, project }
 
   /// A built-in, one moved here from the top bar, one of the person's own, a space, or the "…" of the ones that folded.
   enum PillButton: Hashable {
@@ -1054,7 +1068,11 @@ struct TitleBarPill: View {
 
   /// The right-hand buttons' room in `pill`: a space slot or an icon each.
   private func rightButtonsWidth(_ buttons: [PillButton]) -> CGFloat {
-    buttons.reduce(0) { $0 + ($1.isSpace ? ButtonSpaceSlot.pillWidth : iconWidth) }
+    buttons.reduce(0) { total, button in
+      if button.isSpace { return total + ButtonSpaceSlot.pillWidth }
+      if case .builtIn(let b) = button { return total + Self.situationalWidth(b, tab: tab, app: app, iconWidth: iconWidth) }
+      return total + iconWidth
+    }
   }
 
   /// `pill(fold)`'s ideal width, as its layout gives it: the left controls' room, the title at its ideal and the right
@@ -1098,7 +1116,7 @@ struct TitleBarPill: View {
             TabFaviconView(tab: tab, lit: true)
               .saturation(strikethrough ? 0.2 : 1)
               .animationWrapper(.easeInOut(duration: 0.2).delay(strikethrough ? 0.2 : 0), value: strikethrough)
-            if !app.preferences.showURLInTitleBar, let title = tab.userFacingTitle {
+            if !app.preferences.showURLInTitleBar, let title = tab.drawnTitle {
               // A thread's chat: "Dew Agent · " as quiet as the workspace's breadcrumb, its words read
               // first.
               let agentName = tab.dewPage == .agentThread ? app.library.agentThread(tab: tab.id)?.agentName : nil
@@ -1276,6 +1294,9 @@ struct TitleBarPill: View {
   /// person's own, a space, or the "…" listing `folded`. The ones in the layout are editable while customizing.
   @ViewBuilder private func pillButton(_ button: PillButton, folded: [ButtonLayout.Item]) -> some View {
     switch button {
+    case .builtIn(.project):
+      LocalProjectChip(tab: tab, side: side)
+        .frame(width: Self.situationalWidth(.project, tab: tab, app: app, iconWidth: iconWidth), height: 30)
     case .builtIn(let b):
       if showsOwnButtons, let item = button.item {
         iconButton(b).editableButton(item, in: .titleBar, app: app, id: "titleBar.\(item.id)")
@@ -1350,6 +1371,9 @@ struct TitleBarPill: View {
       case .copyLink:
         return ("link", DewToolTip(side ? "Copy link in side" : "Copy link", shortcut: side ? app.keycaps(.copyLinkSidePage) : app.keycaps(.copyLinkMainPage)),
                 { copyLink() })
+      case .project:
+        // Drawn as `LocalProjectChip` (`pillButton`), never as an icon.
+        return ("chevron.left.forwardslash.chevron.right", DewToolTip("This page's project"), {})
       }
     }()
     return TitleBarIconButton(icon: info.icon, accent: side ? palette.accentAlt : palette.accent,

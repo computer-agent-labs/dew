@@ -59,6 +59,8 @@ final class AppServices {
   @ObservationIgnored var hindsight: HindsightService?
   /// Automatic updates (published builds only; installed by `AppDelegate.startUpdates`).
   @ObservationIgnored var updater: AppUpdater?
+  /// "This page's project" for pages served from this Mac (`LocalProjects`).
+  @ObservationIgnored private(set) var localProjects: LocalProjects!
   /// Page tweaks in pages (`PageTweakRuntime`), installed once the app's own load hooks are set.
   @ObservationIgnored private(set) var pageTweaks: PageTweakRuntime!
   /// Suggestions: what Dew saw on this Mac, in the account's folder, never synced.
@@ -208,6 +210,7 @@ final class AppServices {
     }
     AppExtras.core?.runtimeReady(self)
     pageTweaks = PageTweakRuntime(services: self)
+    localProjects = LocalProjects(defaults: self.machineDefaults, preferences: preferences, library: library, runtime: runtime)
     suggestions = Suggestions(file: userDataDirectory.appendingPathComponent("suggestions.json"),
                               preloadedMemory: LaunchPrefetch.takeSuggestionMemory(for: userDataDirectory))
     suggestions.isOn = { [preferences] in preferences.suggestions }

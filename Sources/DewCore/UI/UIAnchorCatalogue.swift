@@ -114,6 +114,7 @@ extension UIAnchors {
     "preview-links": SettingPlace("Show a link's address on hover", .pagesAndLinks),
     "peek-applet-links": SettingPlace("Peek links from pinned pages", .pagesAndLinks),
     "peek-locked-page-links": SettingPlace("Peek links from locked pages", .pagesAndLinks),
+    "local-projects": SettingPlace("Show the project behind local pages", .pagesAndLinks),
     "locked-pages-first": SettingPlace("Keep locked pages on top", .pagesAndLinks, shownWhen: "with Classic sidebar on"),
     // The row's own title (also in Waypoints' footer), so it can't drift from it.
     "link-preview": SettingPlace(LinkPreviewMode.settingTitle, .pagesAndLinks),

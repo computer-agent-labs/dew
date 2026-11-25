@@ -211,6 +211,24 @@ final class ErrorAutoRetryTests: XCTestCase {
     XCTAssertEqual(tries.count, 3, "online again without going offline: nothing")
   }
 
+  /// A local page's server answers again (`ErrorPageView`'s port check): the try goes now, through the same retries, so the
+  /// card's own retry and the check never reload at once.
+  func testTheServerComingBackTriesAtOnceButNotOverATry() {
+    failed()
+    advance(1)
+    XCTAssertEqual(tries.count, 1, "the first gap's try")
+    XCTAssertFalse(retry.retryNow(id), "a try is out: no second one")
+    tryFails()
+    XCTAssertTrue(retry.isScheduled(id), "the next gap waits")
+    XCTAssertTrue(retry.retryNow(id))
+    XCTAssertEqual(tries.count, 2, "at once, not after the gap")
+    XCTAssertFalse(retry.isScheduled(id), "the gap's timer is gone")
+    let hidden = UUID()
+    pages[hidden] = ErrorAutoRetry.Page(error: refused, busy: false, visible: false, inMiniWindow: false)
+    retry.refresh(hidden)
+    XCTAssertFalse(retry.retryNow(hidden), "not for a page off screen")
+  }
+
   func testGoneIsForgotten() {
     failed()
     pages[id] = nil

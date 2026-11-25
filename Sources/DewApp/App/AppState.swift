@@ -44,6 +44,7 @@ final class AppState {
   var notificationMuting: WebNotificationMuting { services.notificationMuting }
   var actions: BrowserActions { services.actions }
   var runtime: TabRuntime { services.runtime }
+  var localProjects: LocalProjects { services.localProjects }
   var undoStack: UndoStack { services.undoStack }
   var downloads: DownloadsModel { services.downloads }
   var keyHandlerBox: KeyHandlerBox { services.keyHandlerBox }
@@ -1002,6 +1003,8 @@ final class AppState {
          .showUrlInTitleBar, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
          .peekLockedPageLinks, .suggestions, .automaticPageWidthFit:
       break
+    case .localProjects:
+      services.localProjects.settingChanged()
     case .playProtectedVideoWithWebKit:
       // WebKit routing reads its switch at each navigation (`WebKitRouting.isOn`); off, its pages go back to Chromium.
       runtime.webKitRouting.settingChanged()

@@ -1054,6 +1054,12 @@ enum TwinGeneralPreferences {
           TwinSettings.Row(title: "Peek links from locked pages", subtitle: "Links to other sites show over the locked page. ⌘-click opens them as a page.",
                            control: pref(.peekLockedPageLinks)),
         ]),
+        // On localhost pages, which folder serves them.
+        TwinSettings.Group(title: "Pages from this Mac", footer: nil, rows: [
+          TwinSettings.Row(title: "Show the project behind local pages",
+                           subtitle: "On localhost pages, Dew reads which folder serves them. Nothing leaves your Mac.",
+                           control: pref(.localProjects)),
+        ]),
       ]
       // Only with Classic sidebar on: off, the Locked section keeps locked pages on top (`LockedSection`).
       guard ctx.boolPreference(.classicSidebar) else { return groups }

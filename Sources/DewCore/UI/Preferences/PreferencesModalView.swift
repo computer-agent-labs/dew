@@ -657,6 +657,12 @@ struct PagesAndLinksPreferencesView: View {
                        isOn: pref(.peekLockedPageLinks))
           .uiAnchor("settings.peek-locked-page-links")
       }
+      SettingsGroup("Pages from this Mac") {
+        SettingsToggle("Show the project behind local pages",
+                       subtitle: "On localhost pages, Dew reads which folder serves them. Nothing leaves your Mac.",
+                       isOn: pref(.localProjects))
+          .uiAnchor("settings.local-projects")
+      }
       // Only with Classic sidebar on: off, the Locked section keeps locked pages on top (`LockedSection`).
       if ctx.boolPreference(.classicSidebar) {
         SettingsGroup("Pages") {
