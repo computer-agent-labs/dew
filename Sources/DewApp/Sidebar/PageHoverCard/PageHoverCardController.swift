@@ -143,21 +143,27 @@ final class PageHoverCardController {
     shownTab = tab
     pill = pendingPill
     let picture = Self.picture(of: tab, app: app)
+    // A pair's row: the two pages side by side, as they open.
+    let side = Self.pairedSide(of: tab)
+    let sidePicture = side.flatMap { Self.picture(of: $0, app: app) }
     let cornerRadius = PageHoverCardMetrics.cornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
-    let info = PageHoverCardInfo(tab: tab, app: app, picture: picture)
+    let info = PageHoverCardInfo(tab: tab, app: app, picture: picture, side: side, sidePicture: sidePicture)
     // Measured as it will be drawn, so it goes straight to its place (the view reports later changes, `resized`).
     size = measureCard(info, cornerRadius: cornerRadius)
     let image = picture.flatMap { pictures.cached($0, of: tab.id) }
+    let sideImage = side.flatMap { side in sidePicture.flatMap { pictures.cached($0, of: side.id) } }
     if moving, app.preferences.enableAnimations {
-      fadeCardContent { model.set(tab, image: image) }
+      fadeCardContent { model.set(tab, image: image, side: side, sideImage: sideImage) }
     } else {
-      model.set(tab, image: image)
+      model.set(tab, image: image, side: side, sideImage: sideImage)
     }
     if let picture, image == nil { loadPicture(picture, of: tab) }
+    if let side, let sidePicture, sideImage == nil { loadPicture(sidePicture, of: side, pairedWith: tab) }
     let window = self.window ?? makeWindow()
     window.appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
     window.tabID = tab.id
-    window.showsPicture = picture != nil
+    window.showsPicture = picture != nil || sidePicture != nil
+    window.sideTabID = side?.id
     if window.parent !== parent {
       window.parent?.removeChildWindow(window)
       window.level = parent.level
@@ -339,24 +345,36 @@ final class PageHoverCardController {
     return picture
   }
 
-  /// Starts decoding the picture just before the card shows, so it's there with the card.
-  private func prefetchPicture(of tab: BrowserTab) {
-    guard let picture = Self.picture(of: tab, app: app), pictures.cached(picture, of: tab.id) == nil else { return }
-    loadPicture(picture, of: tab)
+  /// The side page a main page's row shows beside it (`Workspace.attachedSide`): its card shows both.
+  static func pairedSide(of tab: BrowserTab) -> BrowserTab? {
+    guard !tab.displayInSideView, let workspace = tab.workspace, !workspace.isAgents else { return nil }
+    return workspace.attachedSide(of: tab)
   }
 
-  private func loadPicture(_ picture: ComebackPicture, of tab: BrowserTab) {
+  /// Starts decoding the picture just before the card shows, so it's there with the card (a pair's two).
+  private func prefetchPicture(of tab: BrowserTab) {
+    if let picture = Self.picture(of: tab, app: app), pictures.cached(picture, of: tab.id) == nil { loadPicture(picture, of: tab) }
+    if let side = Self.pairedSide(of: tab), let picture = Self.picture(of: side, app: app), pictures.cached(picture, of: side.id) == nil {
+      loadPicture(picture, of: side, pairedWith: tab)
+    }
+  }
+
+  /// Decodes `tab`'s picture for its card; `pairedWith`: the main page whose card shows `tab` beside it.
+  private func loadPicture(_ picture: ComebackPicture, of tab: BrowserTab, pairedWith main: BrowserTab? = nil) {
     let scale = parent?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
     let id = tab.id
-    Task { @MainActor [weak self] in
+    let cardID = main?.id ?? id
+    Task { @MainActor [weak self, weak tab] in
       guard let self, let image = await self.pictures.load(picture, of: id, scale: scale) else { return }
-      // Still this page's card, and still that picture.
-      guard self.shownTab?.id == id, self.model.image == nil, let tab = self.shownTab,
-            Self.picture(of: tab, app: self.app)?.takenAt == picture.takenAt else { return }
+      // Still this page's card (or its pair's), and still that picture.
+      guard self.shownTab?.id == cardID, let tab, Self.picture(of: tab, app: self.app)?.takenAt == picture.takenAt else { return }
+      let isSide = main != nil
+      guard isSide ? (self.model.side === tab && self.model.sideImage == nil) : self.model.image == nil else { return }
+      let set = { if isSide { self.model.sideImage = image } else { self.model.image = image } }
       if self.app.preferences.enableAnimations {
-        self.fadeCardContent { self.model.image = image }
+        self.fadeCardContent { set() }
       } else {
-        self.model.image = image
+        set()
       }
     }
   }
@@ -370,6 +388,8 @@ final class PageHoverCardController {
 final class PageHoverCardWindow: NSPanel {
   /// The page whose card it shows, where it is and whether it has a picture (read by the E2E tests).
   var tabID: UUID?
+  /// The side page it shows beside it, for a pair's row.
+  var sideTabID: UUID?
   var layout: PageHoverCardLayout?
   var showsPicture = false
 
@@ -398,10 +418,15 @@ final class PageHoverCardModel {
   private(set) var tab: BrowserTab?
   /// The page's picture, decoded (nil until it is, and without one).
   var image: CGImage?
+  /// A pair's side page, shown beside it, and its picture.
+  private(set) var side: BrowserTab?
+  var sideImage: CGImage?
 
-  func set(_ tab: BrowserTab?, image: CGImage?) {
+  func set(_ tab: BrowserTab?, image: CGImage?, side: BrowserTab? = nil, sideImage: CGImage? = nil) {
     self.tab = tab
     self.image = image
+    self.side = side
+    self.sideImage = sideImage
   }
 }
 
@@ -418,21 +443,34 @@ struct PageHoverCardInfo {
   var pictureHeight: CGFloat?
   /// Under the picture until it's decoded: the page's own background then.
   var pictureBackground: RGBA?
+  /// A pair's side page, beside it (`PageHoverCardController.pairedSide`): the card shows the two side by side.
+  var side: Side?
+  struct Side {
+    var title: String
+    var site: String?
+    var pictureBackground: RGBA?
+  }
+  /// A pair's pictures' height, side by side (`PageHoverCardMetrics.splitPictureHeight`), or its icons' tiles' with no
+  /// picture at all.
+  var splitPictureHeight: CGFloat?
+  /// Which of a pair's two pages have a picture: one without (an extension's page: Dew keeps pictures of web pages
+  /// only, `PageComebacks`) shows its icon in its tile.
+  var mainHasPicture = false
+  var sideHasPicture = false
 
   @MainActor
-  init(tab: BrowserTab, app: AppState, picture: ComebackPicture?) {
+  init(tab: BrowserTab, app: AppState, picture: ComebackPicture?, side: BrowserTab? = nil, sidePicture: ComebackPicture? = nil) {
     let live = tab.liveState
-    if let title = tab.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
-      self.title = title
-    } else {
-      self.title = tab.urlString.isEmpty ? tab.titleForTabRow : tab.urlString
-    }
-    if BrowserTab.isInternal(tab.url) {
-      site = "Dew"
-    } else if let host = tab.url?.host(), !host.isEmpty {
-      site = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-    } else if tab.url?.isFileURL == true {
-      site = "File on this Mac"
+    let names = Self.names(of: tab)
+    title = names.title
+    site = names.site
+    if let side {
+      let (sideTitle, sideSite) = Self.names(of: side)
+      self.side = Side(title: sideTitle, site: sideSite, pictureBackground: sidePicture?.background)
+      splitPictureHeight = PageHoverCardMetrics.splitPictureHeight(for: [picture?.pointSize, sidePicture?.pointSize].compactMap { $0 })
+        ?? PageHoverCardMetrics.splitIconTileHeight
+      mainHasPicture = picture != nil
+      sideHasPicture = sidePicture != nil
     }
     let onScreen = app.runtime.visibleTabIDs.contains(tab.id)
     when = onScreen ? nil : tab.lastAccessed.map { RelativeTime.full($0) }
@@ -440,6 +478,26 @@ struct PageHoverCardInfo {
                                   audible: live.isAudible, muted: live.isMuted, inMiniWindow: live.miniWindowID != nil)
     pictureHeight = picture.flatMap { PageHoverCardMetrics.pictureHeight(for: $0.pointSize) }
     pictureBackground = picture?.background
+  }
+
+  /// A page's own title (the row may show the name the person gave it), else its address; and its site.
+  @MainActor
+  static func names(of tab: BrowserTab) -> (title: String, site: String?) {
+    let title: String
+    if let own = tab.title?.trimmingCharacters(in: .whitespacesAndNewlines), !own.isEmpty {
+      title = own
+    } else {
+      title = tab.urlString.isEmpty ? tab.titleForTabRow : tab.urlString
+    }
+    var site: String?
+    if BrowserTab.isInternal(tab.url) {
+      site = "Dew"
+    } else if let host = tab.url?.host(), !host.isEmpty {
+      site = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    } else if tab.url?.isFileURL == true {
+      site = "File on this Mac"
+    }
+    return (title, site)
   }
 }
 

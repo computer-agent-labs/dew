@@ -279,6 +279,7 @@ final class DragController {
       if band.contains(point.y), pickUpHolds(), !edgeScroll.isScrolling, listTakesIt, let tabList, tabList.isInRowsColumn(point),
          let i = tabList.rowIndex(ofDragged: session), let row = tabList.row(at: i), let frame = tabList.rowRectInWindow(i) {
         if session.hoveredTarget != nil { session.hoveredTarget = nil }
+        session.clearAttach()
         let indent = row.isInFolder ? FolderMetrics.indent : 0
         if session.updateHorizontal(fractionX: max(0, Double((point.x - frame.minX - indent) / max(1, frame.width - indent)))) {
           performHaptic()
@@ -302,6 +303,8 @@ final class DragController {
         session.leaveTargets()
       }
     } else if listTakesIt, let hit = tabListHit(point) {
+      // Attaching only over a page's row (`attachHolds`).
+      if case .tab = hit.row.kind {} else { session.clearAttach() }
       switch hit.row.kind {
       case .emptyDropArea where groupDrag:
         session.leaveTargets()
@@ -313,6 +316,9 @@ final class DragController {
         session.leaveTargets()
       case .tab(_, let section) where groupDrag && section != .main:
         session.leaveTargets()
+      case .tab(let tab, _) where attachHolds(session, over: tab, fractionY: hit.fractionY, haptic: &haptic):
+        // A side page over the middle of a main page's row: that row lit, the list as it was.
+        break
       case .tab(let tab, _):
         // The page's own row, shown in its target's slot (the Locked section's end, which took "Drop here to lock"'s
         // place, or under a New Page button): still that target, lit.
@@ -378,6 +384,39 @@ final class DragController {
     }
     if haptic { performHaptic() }
     highlightTile(session.hoveredTarget)
+  }
+
+  /// A page held over the middle of a main page's row would attach to it (`TabDragSession.updateAttach`); anywhere else
+  /// it's no longer attaching. True while it's over such a middle (the slot stays as it was). Held but not yet attaching,
+  /// the pointer is tracked again once the hold is up, so a still pointer pairs too.
+  private func attachHolds(_ session: TabDragSession, over tab: BrowserTab, fractionY: Double, haptic: inout Bool) -> Bool {
+    // The list scrolling under the page (held on its edge): rows pass under it, none to pair with. Nor on the empty Side
+    // section's label, which stands for Main's end (`keptEmpty`): no row is under the pointer there.
+    if edgeScroll.isScrolling || session.keptEmpty != nil {
+      if session.attachTarget != nil { haptic = true }
+      session.clearAttach()
+      return false
+    }
+    let actions = app.actions
+    let held = session.updateAttach(over: tab, fractionY: fractionY) { actions.canAttach($0, to: $1) }
+    if held.changed { haptic = true }
+    if held.holding, !held.attaching { retrack(session, after: held.waitLeft) }
+    // No slot yet (it came from another target): the row's halves give it one first, then it's held there.
+    if held.holding, !held.attaching, session.draggedPosition == nil { return false }
+    return held.holding
+  }
+
+  /// Tracks the pointer again when the hold over a row's middle is up (`TabDragSession.attachDwell`): the last one asked
+  /// for runs, the ones before it do nothing.
+  private func retrack(_ session: TabDragSession, after wait: TimeInterval) {
+    attachRetrack += 1
+    let ask = attachRetrack
+    DispatchQueue.main.asyncAfter(deadline: .now() + wait + 0.01) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.attachRetrack == ask, self.app.sidebar.tabDrag === session, let last = self.lastDragPoint else { return }
+        self.track(at: last.point, outside: last.outside)
+      }
+    }
   }
 
   /// An applet tile: over the applets it moves between places; off them it's being unpinned
@@ -527,6 +566,8 @@ final class DragController {
 
   /// The pointer's last place in the drag (window, top-left) and whether it was outside the window.
   private var lastDragPoint: (point: CGPoint, outside: Bool)?
+  /// The latest track asked for when a hold over a row's middle is up (`retrack(_:after:)`).
+  private var attachRetrack = 0
   private var edgeScroll = DragEdgeScroll.Tracker()
   /// The part of the list scrolling under the page held on its edge, and how fast (`DragEdgeScroll`).
   private var edgeScrollVelocity: (part: Int, velocity: CGFloat)?
@@ -808,7 +849,8 @@ final class DragController {
             TabDropResolver.dropIntoFolder(folder, session: session, actions: actions)
           }
         case nil:
-          if session.draggedPosition != nil { TabDropResolver.dropOnList(session, actions: actions) }
+          // (A lit main page's row takes a side page even with no slot in the list: `TabDragSession.attachTarget`.)
+          if session.draggedPosition != nil || session.pairOnDrop != nil { TabDropResolver.dropOnList(session, actions: actions) }
         }
       }
     } else if let session = app.sidebar.workspaceDrag {

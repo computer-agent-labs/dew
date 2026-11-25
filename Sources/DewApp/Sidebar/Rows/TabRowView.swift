@@ -16,6 +16,8 @@ struct TabRowView: View {
   let isDragPlaceholder: Bool
   /// Lit: the page lands here (its slot); faint: its own place, kept while it has no slot.
   var isDragPlaceholderLit = true
+  /// `DEW_PAIR_HOLD_SLOT=lit`: the slot stays lit while the page is held on a row to pair (`TabListTable`), as before.
+  static let pairHoldKeepsSlotLit = ProcessInfo.processInfo.environment["DEW_PAIR_HOLD_SLOT"]?.lowercased() == "lit"
   @Environment(AppState.self) private var app
   @Environment(\.animationPolicy) private var animationPolicy
   @Environment(Palette.self) private var palette
@@ -33,6 +35,10 @@ struct TabRowView: View {
   @State private var longHoverTitle = false
   /// The pointer is on the ✓ (its own hover, only read while the row is hovered).
   @State private var hoveringDone = false
+  /// Where a pair's right half starts (`PairedSideHalf`), in the row's own space (`Self.rowSpace`): a double-click from
+  /// there on is the side page's, never this page's rename.
+  @State private var pairedSideMinX: CGFloat?
+  private static let rowSpace = "tabRow"
   @State private var hoverTask: Task<Void, Never>?
   @State private var titleHoverTask: Task<Void, Never>?
   @State private var renameText = ""
@@ -65,6 +71,38 @@ struct TabRowView: View {
   /// rename closed at once, in every workspace the row keeps a preview of.
   private var isRenaming: Bool { !preview && app.sidebar.renamingTabID == tab.id }
   private var isSelectMode: Bool { workspace?.isSelectMode ?? false }
+  /// A pair's faint outer pill shows on a plain row only: a lit, hovered or raised row's own glass and rims are its
+  /// pill, untouched. Its two tiles (`PairTile`) show on every row, over that glass.
+  private var showsPairContainer: Bool { pairedSide != nil && pill.fill == .none && !pill.isEmbossed }
+  /// The half of a lit pair row whose page is in front: its tile takes the accent. None on a row not lit.
+  private var litPairHalf: PairTile.Half? {
+    guard let side = pairedSide, pill.fill == .tint else { return nil }
+    let sideInFront = sideShown && workspace?.secondaryTab === side && workspace?.liveState.focusedOn == .secondary
+    return sideInFront ? .side : .main
+  }
+  /// The accent of `half`'s tile when it's the half in front (`litPairHalf`), its section's: the main page's or the side
+  /// page's, a bit more than the tinted row under it (pick "for now", 2026-11-25). With `pairRowTinted` off,
+  /// the row under it is neutral glass and the tile is a lit row's own tint. Incognito's neutral glass keeps its own.
+  private func pairTileAccent(_ half: PairTile.Half) -> Color? {
+    guard litPairHalf == half else { return nil }
+    let base = app.preferences.colorScheme == .magic ? palette.accent : sidebarSectionColor(half == .side ? .side : .main, palette: palette)
+    if Self.pairRowTinted { return palette.neutralSelection?.tile ?? base.opacity(PairTile.accentOpacity) }
+    return palette.neutralSelection?.page ?? base.opacity(0.25)
+  }
+  /// A lit pair row keeps its section's tint under both tiles (pick "for now", 2026-11-25).
+  /// `DEW_PAIR_ROW_LOOK=plain`: its glass is neutral instead, only the half in front tinted, for
+  /// side-by-side captures.
+  static let pairRowTinted: Bool = ProcessInfo.processInfo.environment["DEW_PAIR_ROW_LOOK"]?.lowercased() != "plain"
+  /// The pointer is over a pair row's right half (`SidebarRowHover.pairSide`): the buttons are the side page's there,
+  /// the main page's over the left half (`PairHalfActions`).
+  private var hoveringPairSide: Bool { hovered && tab.liveState.sidebarHover == .pairSide }
+  /// The side page attached to this main page, drawn in its right half (`PairedSideHalf`). Being dragged out of it, it's
+  /// gone from the row: the row draws as the main page's alone until the drop.
+  private var pairedSide: BrowserTab? {
+    guard !tab.displayInSideView, let workspace = tab.workspace, !workspace.isAgents,
+          let side = workspace.attachedSide(of: tab), !side.liveState.isDraggedInSidebar else { return nil }
+    return side
+  }
   private var isHighlighted: Bool { (tab.isPrimary && !appletOpen) || (tab.isSecondary && sideShown) }
   /// An applet is open over this (current) workspace's main page: that page shows no selection (the applet's tile does),
   /// and clicking it goes back to it.
@@ -208,7 +246,12 @@ struct TabRowView: View {
         .simultaneousGesture(DragGesture(minimumDistance: 0).updating($mouseDown) { _, down, _ in down = true })
         .onChange(of: mouseDown) { _, down in press(down) }
         // Pointer action: page-double-click
-        .simultaneousGesture(TapGesture(count: 2).onEnded { startRename() })
+        // A pair's row: on its main page's half only (`label`). Over the whole row, a click on the left half and then
+        // one on the right made a double-click, and the second click never reached the right half (E2E, 2026-11-25).
+        .simultaneousGesture(SpatialTapGesture(count: 2, coordinateSpace: .named(Self.rowSpace)).onEnded { tap in
+          if pairedSide != nil, let split = pairedSideMinX, tap.location.x >= split { return }
+          startRename()
+        }, including: pairedSide == nil ? .all : .subviews)
         .opacity(isDragPlaceholder ? 0 : 1)
         // Pointer action: page-menu
         .contextMenu { TabRowMenuContent(tab: tab) }
@@ -228,6 +271,7 @@ struct TabRowView: View {
       }
     }
     .frame(height: Metrics.tabRowPitch)
+    .coordinateSpace(.named(Self.rowSpace))
     .dewToolTipLane()
     // Its title, lock and mini-window button keep a tooltip only while the list has the row under the pointer.
     .dewToolTipRowHovered(hovered)
@@ -317,6 +361,14 @@ struct TabRowView: View {
   private var label: some View {
     ZStack(alignment: .leading) {
       background
+      if showsPairContainer {
+        // A pair reads as one thing when it isn't shown (Arc's split tab): a faint pill around its two tiles. Never on
+        // a lit or raised row: its glass and rims are the pill, as every page row's (2026-11-25).
+        RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
+          .fill(Color.primary.opacity(0.05))
+          .allowsHitTesting(false)
+      }
+      AttachDropOutline(tab: tab)
       HStack(alignment: .center, spacing: 0) {
         HStack(spacing: tabPadding) {
           iconSlot.frame(width: leftIconWidth)
@@ -352,8 +404,30 @@ struct TabRowView: View {
           .clipped()
           .padding(.vertical, -tabPadding + (isSubTab ? 0.5 : 0))
           .animationWrapper(.interpolatingSpring(duration: 0.2, bounce: 0), value: showRenameNudge)
+          // In a pair's half the title takes the room the buttons leave, up to them.
+          .applyingIf(pairedSide != nil && !isRenaming) { $0.frame(maxWidth: .infinity, alignment: .leading) }
+          if !isRenaming, pairedSide != nil {
+            // The main page's half: its own buttons at its tile's end, the title shrinking for them: right after the
+            // title's own end room, as on the right half. Inset as the right half's from its tile (that tile ends
+            // `PairTile.gap / 2` short of this half).
+            PairHalfActions(page: tab, row: tab, hovering: hovered && !hoveringPairSide, hoveringDone: $hoveringDone)
+              .padding(.leading, -tabPadding)
+              .padding(.trailing, PairTile.gap)
+          }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background {
+          if !isRenaming, pairedSide != nil {
+            PairTile(accent: pairTileAccent(.main))
+              .padding(.leading, -(tabPadding - PairTile.inset))
+              .padding(.trailing, PairTile.gap / 2)
+              .padding(.vertical, -(tabPadding - PairTile.inset))
+          }
+        }
+        // A pair's row: the double-click to rename is its main page's half's (`interactiveBody`).
+        // Pointer action: page-double-click
+        .simultaneousGesture(TapGesture(count: 2).onEnded { startRename() },
+                             including: pairedSide != nil && !preview ? .all : .subviews)
         // The nudge also needs the row's hover (`showRenameNudge`), whose end cancels this.
         .applyingIf(!preview) {
           // Pointer action: page-double-click
@@ -367,7 +441,15 @@ struct TabRowView: View {
           }
         }
         .animationWrapper(.interactiveSpring(), value: showGoBackToLockedURL && showCaretIcon && !isSelectMode && !isRenaming)
-        actions
+        if !isRenaming, let side = pairedSide {
+          PairedSideHalf(main: tab, side: side, accent: pairTileAccent(.side), hovering: hoveringPairSide)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.rowSpace)).minX } action: { pairedSideMinX = $0 }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
+        // A pair's buttons are each half's own (`PairHalfActions`).
+        if isRenaming || pairedSide == nil {
+          actions
+        }
       }
       .padding(.horizontal, tabPadding)
       .padding(.vertical, tabPadding - (isSubTab ? 0.5 : 0))
@@ -396,7 +478,9 @@ struct TabRowView: View {
     GeometryReader { proxy in
       let _ = TabRowCounters.noteBackground(tab.id)
       let fill = pill.fill
-      let color = pressed && fill == .none ? palette.frameHighlight : tabColor(for: fill, opaqueAccent: false)
+      // A lit pair row's glass is neutral under its two tiles: the half in front carries the tint (`pairTileAccent`).
+      let neutral = pressed && fill == .none || litPairHalf != nil && !Self.pairRowTinted
+      let color = neutral ? palette.frameHighlight : tabColor(for: fill, opaqueAccent: false)
       if Self.loadingSpringEveryTick {
         RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
           .fill(color)
@@ -952,6 +1036,281 @@ struct MiniWindowButton: View {
                             shortcut: tab.displayInSideView ? app.keycaps(.toggleSidePagePopOut) : app.keycaps(.toggleMainPagePopOut))],
                 side: .trailing)
     .accessibilityLabel("Back to the main window")
+  }
+}
+
+/// The dashed outline of a main page's row while a side page over its middle would attach to it
+/// (`TabDragSession.attachTarget`). Its own view, so only it redraws as the drag moves.
+private struct AttachDropOutline: View {
+  let tab: BrowserTab
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+
+  var body: some View {
+    if app.sidebar.tabDrag?.attachTarget === tab {
+      PageDropOutline(color: palette.accentAlt, isLit: true)
+        .allowsHitTesting(false)
+        .e2eFrame("tabRow.attachTarget.\(tab.id.uuidString)")
+    }
+  }
+}
+
+/// The right half of a main page's row with a side page attached (`BrowserActions.attach`): the side page's icon and
+/// title, and its own buttons while the pointer is over it (`PairHalfActions`). A click there shows the pair with the
+/// side page in front, a double-click renames the side page (its "double-click to rename" under its title, as on the
+/// main page's half), and a drag takes it out of the pair. The rest of the row is the main page's.
+struct PairedSideHalf: View {
+  let main: BrowserTab
+  let side: BrowserTab
+  /// Its tile's accent: the side page is in front on a lit row (`TabRowView.litPairHalf`).
+  let accent: Color?
+  /// The pointer is over this half (`TabRowView.hoveringPairSide`): the side page's buttons show.
+  let hovering: Bool
+  /// The pointer is on its ✓: the side page's title strikes through ("mark as done" preview).
+  @State private var hoveringDone = false
+  /// This press went 10 pt: the side page's drag out of the pair, no click, even back where it started (`PillClick`'s
+  /// rule).
+  @State private var wentFar = false
+  /// The side page's name as it's typed (`renamingTabID` is the side page's).
+  @State private var renameText = ""
+  /// The pointer rested on the title a moment: "double-click to rename" under it (`TabRowView.longHoverTitle`).
+  @State private var longHoverTitle = false
+  @State private var titleHoverTask: Task<Void, Never>?
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+
+  private var isRenaming: Bool { app.sidebar.renamingTabID == side.id }
+
+  /// The side page in front, as a click on its own row does (`TabRowView.click`): showing beside its main page, the keys
+  /// go to its pane (`syncEngineVisibility` hands the engine's focus over; `goToTab` alone left it on the main page's,
+  /// which took the pane back, E2E 2026-11-25); else it comes beside it.
+  private func bringForward() {
+    let workspace = main.workspace
+    if let workspace, workspace.primaryTab === main, workspace.secondaryTab === side,
+       app.rightPanel.sideViewType == .sideWebView, app.rightPanel.showing {
+      if workspace.liveState.focusedOn != .secondary {
+        workspace.liveState.focusedOn = .secondary
+        app.syncEngineVisibility()
+        // A side page given the keys for the first time: the engine hands them straight back to the main page's (the
+        // side page's focus in and out, then the main page's, in this same turn; E2E 2026-11-25). Once more on the next
+        // turn keeps them, as a second click did.
+        if workspace.liveState.focusedOn != .secondary {
+          DispatchQueue.main.async { [app] in
+            guard workspace.primaryTab === main, workspace.secondaryTab === side,
+                  workspace.liveState.focusedOn != .secondary else { return }
+            workspace.liveState.focusedOn = .secondary
+            app.syncEngineVisibility()
+          }
+        }
+      }
+      return
+    }
+    app.rightPanel.sideViewType = .sideWebView
+    app.actions.goToTab(side)
+  }
+
+  private func startRename() {
+    guard main.workspace?.isSelectMode != true else { return }
+    renameText = side.overriddenTitle ?? ""
+    app.sidebar.renamingTabID = side.id
+  }
+
+  private func commitRename() {
+    app.actions.renameTab(side, as: renameText.trimmingCharacters(in: .whitespaces))
+    DispatchQueue.main.async { app.sidebar.renamingTabID = nil }
+  }
+
+  private func cancelRename() {
+    renameText = side.overriddenTitle ?? ""
+    app.sidebar.renamingTabID = nil
+  }
+
+  /// Clicking away keeps what was typed, as Return does (`TabRowView.resignRename`).
+  private func resignRename() {
+    guard isRenaming else { return }
+    app.actions.endRename(side, typed: renameText.trimmingCharacters(in: .whitespaces))
+    app.sidebar.renamingTabID = nil
+  }
+
+  var body: some View {
+    let workspace = main.workspace
+    let shown = workspace?.primaryTab === main && workspace?.secondaryTab === side && app.effects.isSplitScreenOpen
+    let inFront = shown && workspace?.liveState.focusedOn == .secondary
+    let nudge = hovering && longHoverTitle && inFront && !side.locked && !isRenaming && side.overriddenTitle == nil
+    HStack(spacing: 4) {
+      HStack(spacing: Metrics.tabPadding) {
+        TabFaviconView(tab: side, size: Metrics.faviconSize)
+        if isRenaming {
+          SidebarTextField(placeholder: side.renamePlaceholder, text: $renameText,
+                           font: .systemFont(ofSize: 13), accent: NSColor(palette.accentAlt),
+                           onSubmit: commitRename, onCancel: cancelRename, onResign: resignRename, endsOnClickAway: true)
+            .frame(height: 16)
+        } else {
+          VStack(alignment: .leading, spacing: 0) {
+            Text(side.titleForTabRow)
+              .font(.system(size: 13))
+              .lineLimit(1)
+              .truncationMode(.tail)
+              .strikethrough(hoveringDone && hovering)
+              .foregroundColor(.primary.opacity(shown ? 1 : 0.7))
+            if nudge {
+              // As the main page's half (`TabRowView.showRenameNudge`): the icons sit on the line between the two.
+              Text("double-click to rename")
+                .font(.caption)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .foregroundColor(.primary.opacity(0.8))
+                .colorMultiply(palette.accentAlt)
+                .transition(.opacity)
+            }
+          }
+          .padding(.vertical, -Metrics.tabPadding)
+          .animationWrapper(.interpolatingSpring(duration: 0.2, bounce: 0), value: nudge)
+          // The room first, the spacer what's left: shared evenly, a short title was cut.
+          .layoutPriority(1)
+        }
+        Spacer(minLength: 0)
+      }
+      .frame(maxHeight: .infinity)
+      .contentShape(Rectangle())
+      // Pointer action: page-double-click
+      .onHover { inside in
+        titleHoverTask?.cancel()
+        guard inside, !app.sidebar.isDragging else { longHoverTitle = false; return }
+        titleHoverTask = Task { @MainActor in
+          do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+          longHoverTitle = true
+        }
+      }
+      // Its own click, before the row's (`PillClick`), however long the press: a nested Button lost a press held half a
+      // second to the row's gesture (E2E, 2026-11-25). Gone 10 pt, it's the side page's own drag, out of the pair.
+      // Pointer action: page-pair-side-click, page-drag-pair-out
+      .highPriorityGesture(DragGesture(minimumDistance: 0)
+        .onChanged { value in
+          guard !isRenaming, hypot(value.translation.width, value.translation.height) >= 10 else { return }
+          wentFar = true
+          app.dragController.beginTabDrag(side)
+        }
+        .onEnded { _ in
+          defer { wentFar = false }
+          if !wentFar, !isRenaming { bringForward() }
+        })
+      // Pointer action: page-double-click
+      .simultaneousGesture(TapGesture(count: 2).onEnded { startRename() })
+      .dewButtonPointer()
+      .dewToolTip([DewToolTip(side.titleForTabRow)], side: .trailing)
+      .accessibilityElement(children: .combine)
+      .accessibilityAddTraits(.isButton)
+      .accessibilityAction { bringForward() }
+      .accessibilityLabel("Side page: \(side.titleForTabRow)")
+      .accessibilityIdentifier("tabRow.pairedSide")
+      if !isRenaming {
+        PairHalfActions(page: side, row: main, hovering: hovering, hoveringDone: $hoveringDone)
+      }
+    }
+    .padding(.leading, PairTile.gap / 2 + 8)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    .background {
+      PairTile(accent: accent)
+        .padding(.leading, PairTile.gap / 2)
+        .padding(.trailing, -(Metrics.tabPadding - PairTile.inset))
+        .padding(.vertical, -(Metrics.tabPadding - PairTile.inset))
+    }
+    .e2eFrame("tabRow.pairedSide.\(main.id.uuidString)")
+  }
+}
+
+/// One half's buttons in a pair's row (the title shrinking for them): while the pointer is over that half, its page's ⋯
+/// menu and ✓, which marks that page done and so takes it out of the pair (the other page stays, on its own row). A
+/// locked page shows its lock for the ✓, as on its own row. Its sound and mini-window buttons show as on its own row.
+struct PairHalfActions: View {
+  let page: BrowserTab
+  /// The row's page (the pair's main page): the card over the row is the pair's (`PageHoverCardController`), and a button
+  /// under the pointer keeps it away (`pageRowButtonHover`).
+  let row: BrowserTab
+  let hovering: Bool
+  @Binding var hoveringDone: Bool
+  @Environment(AppState.self) private var app
+
+  var body: some View {
+    HStack(spacing: 0) {
+      if hovering {
+        Menu {
+          TabRowMenuContent(tab: page)
+        } label: {
+          Image(systemName: "ellipsis")
+        }
+        // As the row's own ⋯ (`TabRowView.actions`).
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .rotationEffect(.degrees(-90))
+        .tabActionStyle(.icon)
+        .overlay { RowMenuArea { TabRowMenuContent(tab: page) } }
+        .zIndex(2)
+        .accessibilityLabel("Page options")
+        .e2eFrame("tabRow.pairOptions.\(page.id.uuidString)")
+        if page.locked {
+          LockToggle(tab: page)
+            .zIndex(3)
+        } else {
+          Button { app.markDoneByPointer([page]); hoveringDone = false } label: { Image(systemName: "checkmark") }
+            .buttonStyle(TabBindingButtonStyle(hovering: $hoveringDone))
+            .dewToolTip([DewToolTip("Mark as done",
+                                    shortcut: page.displayInSideView ? app.keycaps(.doneSidePage) : app.keycaps(.doneMainPage))],
+                        side: .trailing)
+            // Gone under the pointer (the hover moved on): no "exited" may come.
+            .onDisappear { hoveringDone = false }
+            .zIndex(4)
+            .accessibilityLabel("Mark as done")
+            .e2eFrame("tabRow.pairDone.\(page.id.uuidString)")
+        }
+      }
+      if page.liveState.isAudible || page.liveState.isMuted {
+        Button {
+          app.runtime.browser(for: page)?.setAudioMuted(!page.liveState.isMuted)
+        } label: {
+          Image(systemName: page.liveState.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+        }
+        .buttonStyle(.tabIcon)
+        .accessibilityLabel(page.liveState.isMuted ? "Unmute page" : "Mute page")
+      }
+      if page.liveState.miniWindowID != nil {
+        MiniWindowButton(tab: page)
+      }
+    }
+    // The buttons keep their own width, the title gives way (a borderless menu's box stretched or crushed with the
+    // half); their height is the row's, as on every row, so ⋯ and ✓ sit centred on one line (fixed both ways, each took
+    // its own glyph's height).
+    .fixedSize(horizontal: true, vertical: false)
+    .pageRowButtonHover(row, app: app)
+  }
+}
+
+/// A pair's right half (`PairedSideHalf`): just its label. The whole row draws the press (`TabRowView.pressed`), the
+/// same from either half; the plain style dimmed this half alone.
+private struct PairHalfButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
+/// One half of a pair's row (after Arc's split tab, two rounded tiles side by side in one pill): a faint neutral tile
+/// inset from the pill, on every row. On a lit row the row's glass and rims stay around both, one raised (or pressed)
+/// pill, and the half in front takes the accent (2026-11-25).
+struct PairTile: View {
+  enum Half { case main, side }
+  /// From the pill's edge to a tile's.
+  static let inset: CGFloat = 3
+  /// Between the two tiles.
+  static let gap: CGFloat = 4
+  /// The accent's strength on the half in front over a tinted row (`TabRowView.pairRowTinted`): a bit more coloured.
+  static let accentOpacity: Double = 0.22
+
+  /// The half in front's accent, or nil for the faint neutral tile.
+  var accent: Color? = nil
+
+  var body: some View {
+    RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius - Self.inset, style: .continuous)
+      .fill(accent ?? Color.primary.opacity(0.06))
+      .allowsHitTesting(false)
   }
 }
 

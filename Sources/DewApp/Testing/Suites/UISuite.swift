@@ -1049,6 +1049,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: The Side section follows Main and grows with its pages up to 70 % of the window (UISidebarSideSectionTests.swift)
       addSideSectionTests(s)
+      // A side page dropped on a main page's row attaches to it (UISidebarAttachSideTests.swift)
+      addAttachSideTests(s)
 
       // MARK: A page dragged above Main's first page lands at its top (UISidebarDragOvershootTests.swift)
       addDragOvershootTests(s)

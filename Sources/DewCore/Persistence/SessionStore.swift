@@ -518,7 +518,8 @@ public final class SessionStore {
                        displayInSideView: tab.displayInSideView, locked: false, lockedURL: nil,
                        collapseChildren: tab.collapseChildren, lastAccessed: nil,
                        createdAt: undated, dewAgentReport: nil, folderId: tab.folderID?.uuidString, dividerId: tab.dividerID?.uuidString,
-                       overriddenTitleAddress: tab.overriddenTitleAddress, overriddenTitleFromVisit: tab.overriddenTitleFromVisit)
+                       overriddenTitleAddress: tab.overriddenTitleAddress, overriddenTitleFromVisit: tab.overriddenTitleFromVisit,
+                       attachedTo: tab.attachedToID?.uuidString)
     }
     return TabRecord(id: tab.id.uuidString, workspaceId: ws.id.uuidString, sortKey: tab.sortKey, parentId: tab.parent?.id.uuidString,
                      url: tab.url?.absoluteString, title: tab.title, overriddenTitle: tab.overriddenTitle,
@@ -526,7 +527,8 @@ public final class SessionStore {
                      locked: tab.locked, lockedURL: tab.lockedURL?.absoluteString, collapseChildren: tab.collapseChildren,
                      lastAccessed: tab.lastAccessed, createdAt: tab.createdAt, dewAgentReport: tab.liveState.savedReportJSON,
                      folderId: tab.folderID?.uuidString, dividerId: tab.dividerID?.uuidString,
-                     overriddenTitleAddress: tab.overriddenTitleAddress, overriddenTitleFromVisit: tab.overriddenTitleFromVisit)
+                     overriddenTitleAddress: tab.overriddenTitleAddress, overriddenTitleFromVisit: tab.overriddenTitleFromVisit,
+                     attachedTo: tab.attachedToID?.uuidString)
   }
 
   /// A site's row (nil for one with no usable host, `SiteRecord.key(for:)`).
@@ -648,6 +650,8 @@ public final class SessionStore {
       var locked: Bool
       var lockedURL: URL?
       var collapseChildren: Bool
+      /// `BrowserTab.attachedToID` (`v26-attached-side-page`).
+      var attachedTo: UUID?
       var lastAccessed: Date?
       var createdAt: Date
       var dewAgentReport: String?
@@ -779,7 +783,8 @@ public final class SessionStore {
             overriddenTitleAddress: tr.overriddenTitleAddress, overriddenTitleFromVisit: tr.overriddenTitleFromVisit,
             faviconURL: tr.faviconURL.flatMap(URL.init(string:)), displayInSideView: tr.displayInSideView,
             locked: tr.locked, lockedURL: BrowserTab.internalURL(tr.lockedURL.flatMap(URL.init(string:))),
-            collapseChildren: tr.collapseChildren, lastAccessed: tr.lastAccessed,
+            collapseChildren: tr.collapseChildren, attachedTo: tr.attachedTo.flatMap(UUID.init(uuidString:)),
+            lastAccessed: tr.lastAccessed,
             createdAt: tr.createdAt, dewAgentReport: report, membership: membership, sortKey: tr.sortKey))
         }
 
@@ -935,6 +940,7 @@ public final class SessionStore {
           if tr.locked { tab.locked = true }
           if let lockedURL = tr.lockedURL { tab.lockedURL = lockedURL }
           if tr.collapseChildren { tab.collapseChildren = true }
+          if let attachedTo = tr.attachedTo { tab.attachedToID = attachedTo }
           if let lastAccessed = tr.lastAccessed { tab.lastAccessed = lastAccessed }
           if let report = tr.dewAgentReport { Self.restoreReport(report, on: tab) }
           if let membership = tr.membership { tab.setMembership(membership) }
@@ -965,6 +971,8 @@ public final class SessionStore {
         FolderLayout.repair(ws)
         ws.primaryTab = r.primaryTabRawID.flatMap { byID[$0] }
         ws.secondaryTab = r.secondaryTabRawID.flatMap { byID[$0] }
+        // A page attached to a main page shows only beside it (`Workspace.secondaryTabs`): not beside another one.
+        if let side = ws.secondaryTab, let main = ws.attachedMain(of: side), main !== ws.primaryTab { ws.secondaryTab = nil }
         if r.archivedAt != nil { archived.append(ws) } else { active.append(ws) }
       }
     }

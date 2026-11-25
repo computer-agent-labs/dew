@@ -116,11 +116,13 @@ public final class BrowserActions {
 
   // MARK: - Active pointers
 
-  /// Sets the workspace's main-pane page.
-  public func setPrimary(_ tab: BrowserTab?, in workspace: Workspace) {
+  /// Sets the workspace's main-pane page. Its attached side page comes with it (`followPair`), unless `followsPair` is
+  /// false (an Undo putting the panes back as they were).
+  public func setPrimary(_ tab: BrowserTab?, in workspace: Workspace, followsPair: Bool = true) {
     let previous = workspace.primaryTab
     guard previous !== tab else { return }
     workspace.primaryTab = tab
+    if followsPair { followPair(from: previous, to: tab, in: workspace) }
     voluntaryChange = true
     // A blank New Page isn't a page used yet: showing it leaves a ⌥[ walk as it is (Esc, and ⌥] goes forward again).
     // Its first address settles the walk (`TabRuntime.navigate`).
@@ -135,6 +137,7 @@ public final class BrowserActions {
     guard previous !== tab else { return }
     workspace.secondaryTab = tab
     voluntaryChange = true
+    if let tab, tab.displayInSideView, workspace.attachedMain(of: tab) == nil { workspace.liveState.lastLooseSide = tab }
     if let tab { noteAccessed(tab, settlesWalk: !tab.isFreshNewPage) }
     if tab == nil { fx.showSideHome() }
     if let previous, previous.isFreshNewPage, previous.workspace === workspace { pruneFreshNewPage(previous) }
@@ -275,6 +278,10 @@ public final class BrowserActions {
       workspace.liveState.focusedOn = .primary
       setPrimary(tab, in: workspace)
     } else {
+      // An attached side page brings its main page (which brings it beside).
+      if let main = workspace.attachedMain(of: tab), workspace.primaryTab !== main, sameWorkspace {
+        setPrimary(main, in: workspace)
+      }
       workspace.liveState.focusedOn = .secondary
       fx.setSplitScreen(open: true)
       setSecondary(tab, in: workspace)

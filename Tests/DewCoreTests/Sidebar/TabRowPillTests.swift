@@ -123,6 +123,10 @@ final class TabRowPillTests: XCTestCase {
     ws.liveState.focusedOn = .secondary
     XCTAssertEqual(of(side), TabRowPill(fill: .tint, isEmbossed: true))
     XCTAssertEqual(of(main), TabRowPill(fill: .grey, isEmbossed: true))
+    // Side attached to main: one row for both, which keeps its tint with the side page in front.
+    side.attachedToID = main.id
+    XCTAssertEqual(of(main), TabRowPill(fill: .tint, isEmbossed: true))
+    side.attachedToID = nil
 
     ws.liveState.focusedOn = .primary
     library.activeApplet = Fixture.tab("https://applet.com", in: other)

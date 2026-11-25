@@ -353,6 +353,10 @@ public struct AppDatabase: Sendable {
     m.registerMigration("v25-dew-agent-run-journal", foreignKeyChecks: .immediate) { db in
       try AgentTables.createRunJournal(db)
     }
+    // A side page attached to a main page (`BrowserTab.attachedToID`): opening that main page brings it beside.
+    m.registerMigration("v26-attached-side-page", foreignKeyChecks: .immediate) { db in
+      try db.alter(table: "tab") { t in t.add(column: "attachedTo", .text) }
+    }
     return m
   }
 

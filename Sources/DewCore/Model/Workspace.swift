@@ -274,14 +274,39 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   // MARK: Sections (filters over `tabs`, keeping its order)
 
   public var primaryTabs: [BrowserTab] { tabs.filter { !$0.displayInSideView } }
-  public var secondaryTabs: [BrowserTab] { tabs.filter { $0.displayInSideView } }
+  /// The side pages as the Side section and every pick of a side page see them: loose ones. A page attached to a main
+  /// page (`attachedMain`) is that page's alone, shown in its row and beside it, never on its own or beside other
+  /// pages.
+  public var secondaryTabs: [BrowserTab] {
+    let side = tabs.filter { $0.displayInSideView }
+    guard side.contains(where: { $0.attachedToID != nil }) else { return side }
+    let mains = Set(tabs.lazy.filter { !$0.displayInSideView && !$0.liveState.pendingDeletion }.map(\.id))
+    return side.filter { tab in tab.attachedToID.map { !mains.contains($0) } ?? true }
+  }
+  /// Every side page, attached ones too.
+  public var allSideTabs: [BrowserTab] { tabs.filter { $0.displayInSideView } }
 
   public func tabList(for tab: BrowserTab) -> [BrowserTab] {
-    tab.displayInSideView ? secondaryTabs : primaryTabs
+    tab.displayInSideView ? allSideTabs : primaryTabs
   }
 
   public func section(of tab: BrowserTab) -> TabListSection {
     tab.displayInSideView ? .side : .main
+  }
+
+  // MARK: Attached side pages
+
+  /// The side page attached to main page `main` (`BrowserTab.attachedToID`), if it's still a side page here. With more
+  /// than one naming it (two Macs attached at once), the first in the list.
+  public func attachedSide(of main: BrowserTab) -> BrowserTab? {
+    guard main.workspace === self, !main.displayInSideView else { return nil }
+    return tabs.first { $0.displayInSideView && $0.attachedToID == main.id && !$0.liveState.pendingDeletion }
+  }
+
+  /// The main page side page `side` is attached to, if it's still a main page here.
+  public func attachedMain(of side: BrowserTab) -> BrowserTab? {
+    guard side.workspace === self, side.displayInSideView, let id = side.attachedToID else { return nil }
+    return tabs.first { $0.id == id && !$0.displayInSideView && !$0.liveState.pendingDeletion }
   }
 
   // MARK: Derived
@@ -396,6 +421,16 @@ public enum FocusedPane: Sendable, Hashable { case app, primary, secondary }
 public final class WorkspaceLiveState {
   public enum EditingAttribute: String, Sendable { case title, icon, settings }
   public var focusedOn: FocusedPane = .primary
+  /// The right panel before an attached pair took it (`BrowserActions.followPair`), put back when a main page without
+  /// one is shown. Not kept.
+  @ObservationIgnored public var beforePair: BeforePair?
+  public struct BeforePair {
+    public var panel: RightPanelShown?
+    public init(panel: RightPanelShown?) { self.panel = panel }
+  }
+  /// The loose side page Side showed last (`BrowserActions.setSecondary`): what it goes back to from another page's
+  /// attached one (`letGoOfAttached`). Not kept.
+  @ObservationIgnored public weak var lastLooseSide: BrowserTab?
   /// Agents only: its Archived section is open (it's folded at the bottom of the hub's sidebar until clicked). Not
   /// kept.
   public var archivedThreadsOpen = false

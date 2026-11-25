@@ -2246,6 +2246,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
     if let target, target.tab === reused { scheduleCoverRecheck() } else { uncoveredTab = target?.tab }
     app.sidebar.hover.set(target?.tab, zone: target?.zone ?? .none)
+    // A pair's row (either half): the card is the pair's, both pages side by side (`PageHoverCardBody`).
     hoverCard.hoverChanged(target.map { ($0.tab, $0.pill) }, in: window, sidebar: target != nil ? sidebarColumnInWindow : nil)
     let reusedItem = canReuseCover ? uncoveredFolderItem : nil
     let folderItem = target == nil
@@ -2482,9 +2483,11 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       var rowRect = table.rect(ofRow: index)
       rowRect.origin.y += listRow.card?.paddingTop ?? 0
       rowRect.size.height -= (listRow.card?.paddingTop ?? 0) + (listRow.card?.paddingBottom ?? 0)
+      // A main page's row with a side page attached: its right half is the side page's (`TabRowView.pairedSide`).
+      let paired = tab.workspace.map { !$0.isAgents && $0.attachedSide(of: tab) != nil } ?? false
       let zone = SidebarHoverGeometry.zone(at: local, inRow: rowRect, isSubTab: tab.isSubTab,
                                            folderIndent: listRow.isInFolder ? FolderMetrics.indent : 0,
-                                           trailingInset: listRow.isInFolder ? FolderMetrics.cardInset : 0)
+                                           trailingInset: listRow.isInFolder ? FolderMetrics.cardInset : 0, paired: paired)
       guard zone != .none, tab === uncovered || isFrontmost(table, at: point, in: window) else { return nil }
       let pill = SidebarHoverGeometry.pillRect(inRow: rowRect, isSubTab: tab.isSubTab,
                                                folderIndent: listRow.isInFolder ? FolderMetrics.indent : 0,

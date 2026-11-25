@@ -39,7 +39,14 @@ extension UISuites {
         let label = titled ? TabListDividerView.height(atTop: true) : container.main.label?.height ?? TabListDividerView.height(atTop: true)
         return NSPoint(x: x(), y: mainView().maxY - label - DragEdgeScroll.pastLabel + depth)
       }
-      @MainActor func middle() -> NSPoint { NSPoint(x: x(), y: mainView().midY + 7) }
+      /// Over the middle of Main's rows, near the top edge of the row there: a page held still on a row's middle pairs
+      /// with that row's page (`TabDragSession.attachDwell`), and these holds are moves.
+      @MainActor func middle() -> NSPoint {
+        let y = mainView().midY + 7
+        let pages = app.currentWorkspace?.tabs ?? []
+        let row = pages.lazy.compactMap { d.e2eSidebarRowFrame(tabID: $0.id.uuidString) }.first { $0.minY <= y && y <= $0.maxY }
+        return NSPoint(x: x(), y: row.map { $0.maxY - 4 } ?? y)
+      }
       @MainActor func pickUp(_ id: String) async throws -> E2EDragGesture {
         try await ctx.env.ensureForeground(w)
         let src = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: id), "row \(ctx.name(d, id)) in view")
@@ -61,6 +68,10 @@ extension UISuites {
       @MainActor func dropInTheMiddle(_ g: E2EDragGesture, _ id: String, _ ws: String) async throws {
         await g.move(to: middle(), duration: 0.3)
         await g.hover(0.2)
+        // The rows settled (a scroll's last frames moved them under the pointer): off a row's middle again, where a drop
+        // pairs the page with that row's (`TabDragSession.pairOnDrop`).
+        await g.move(to: middle(), duration: 0.05)
+        await g.hover(0.15)
         let slot = try ctx.unwrap(d.e2eDragProjection(), "projection")
         let anchor = try ctx.unwrap(slot.anchorTabID, "a slot in the middle of the list")
         await g.release()

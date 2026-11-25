@@ -376,6 +376,7 @@ public struct LiveSyncApplier {
         if let v = f["locked"]?.bool { page.locked = v }
         if let v = f["lockedUrl"] { page.lockedURL = v.url }
         if let v = f["collapsed"]?.bool { page.collapseChildren = v }
+        if let v = f["attachedTo"] { page.attachedToID = v.uuid }
         // (`snooze`, from a Mac on an earlier build, is left: the page is an ordinary one here.)
         if page.workspace !== ws {
           if let from = page.workspace { touched[ObjectIdentifier(from)] = from }
