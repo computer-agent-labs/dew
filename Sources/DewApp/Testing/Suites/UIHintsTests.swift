@@ -108,8 +108,7 @@ extension UISuites {
     @MainActor func nextGlides(_ ctx: E2EContext, _ app: AppState, _ hints: HintSystem, _ w: NSWindow) async throws {
       let from = try ctx.unwrap(hints.tourStep, "a step")
       let presenter = try ctx.unwrap(HintPresenter.lastShown, "the card's presenter")
-      let start = try ctx.unwrap(cardPanel(w)?.frame, "the result card's panel")
-      try await clickOnCard(ctx, hints, w, "tour.card.next")
+      let start = try await clickOnCard(ctx, hints, w, "tour.card.next")
       var held = false, glided = false, gone = false, movedWhileHeld = false
       // Animations off: the card fades out, and back in already at the next step's place: every frame seen while it
       // fades back in is the frame it ends at (it came back at its old place, then jumped).
@@ -161,22 +160,10 @@ extension UISuites {
 
     @MainActor func onCard(_ w: NSWindow, _ id: String) -> NSRect? { TipsE2E.onCard(w, id) }
 
-    /// Clicks a control on the shown card: a press and a release handed to the panel, as the window server hands the
-    /// pointer's. The card has come in by then (its buttons answer once it has).
-    @MainActor func clickOnCard(_ ctx: E2EContext, _ hints: HintSystem, _ w: NSWindow, _ id: String, film: E2EWindowFilm? = nil) async throws {
-      // On screen and at rest: a card on its way out, or holding and gliding to the next step, takes no clicks.
-      @MainActor func ready() -> Bool {
-        onCard(w, id) != nil && HintPresenter.lastShown?.stage == .shown && cardPanel(w)?.alphaValue == 1
-          && HintPresenter.lastShown?.holding != true && HintPresenter.lastShown?.gliding != true
-      }
-      try await wait(ctx, hints, "the card's \(id) is on screen") { ready() }
-      await ctx.sleep(0.5)
-      try await wait(ctx, hints, "the card's \(id) is still on screen") { ready() }
-      let panel = try ctx.unwrap(cardPanel(w), "the card's panel")
-      let frame = try ctx.unwrap(E2EViewFrames.frame(id, in: panel), "\(id) on the card")
-      // (A film of the tour shows where the click landed: `E2EWindowFilm`.)
-      film?.click(at: w.convertPoint(fromScreen: panel.convertPoint(toScreen: NSPoint(x: frame.midX, y: frame.midY))))
-      await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: panel)
+    @discardableResult
+    @MainActor func clickOnCard(_ ctx: E2EContext, _ hints: HintSystem, _ w: NSWindow, _ id: String,
+                               film: E2EWindowFilm? = nil) async throws -> NSRect {
+      try await TipsE2E.clickOnCard(ctx, hints, w, id, film: film)
     }
 
     /// The pointer moves over the card's panel, at a point of the panel's (handed to the card's own view, which is
