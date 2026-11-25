@@ -372,6 +372,17 @@ final class FirstLaunchIntroTests: XCTestCase {
     XCTAssertFalse(FirstLaunchIntro.isPopup(ownerIsRegularApp: true, ownerName: nil, promptOwners: owners))
   }
 
+  /// A prompt already up as the intro begins is a pop-up at its end, as one that came while it played: the intro doesn't
+  /// wait for it. Every other window there at the start stays where it is.
+  func testAPromptUpAtTheStartIsHeldAsAPopup() {
+    let owners: Set<String> = ["CoreServicesUIAgent", "SecurityAgent", "UserNotificationCenter"]
+    let windows: [(number: Int, owner: String?)] = [(11, "Finder"), (12, "SecurityAgent"), (13, nil), (14, "UserNotificationCenter"),
+                                                    (15, "Calculator")]
+    XCTAssertEqual(FirstLaunchIntro.windowsAtStart(windows, promptOwners: owners), [11, 13, 15])
+    XCTAssertEqual(FirstLaunchIntro.windowsAtStart(windows, promptOwners: []), [11, 12, 13, 14, 15])
+    XCTAssertEqual(FirstLaunchIntro.windowsAtStart([], promptOwners: owners), [])
+  }
+
   func testNotWithTheAppsAnimationsOff() {
     // As the glass intro (`GlassIntro.canPlay`): the app's Allow Animations off shows the card as it is, no fade either.
     XCTAssertEqual(FirstLaunchIntro.mode(signedOut: true, firstLaunch: true, automated: false, animationsAllowed: false, reduceMotion: false), .none)

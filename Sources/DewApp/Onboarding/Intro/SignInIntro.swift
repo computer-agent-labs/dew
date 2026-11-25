@@ -70,9 +70,11 @@ struct SignInWelcomeReady: View {
 /// none, Dew stays in front. Leaving the Space ends it (not counted as played). The card takes clicks and keys again once
 /// it's at rest.
 ///
-/// A macOS prompt already up when it would start (the first open of a downloaded app asks whether to open it) is answered
-/// first, the card out of sight meanwhile. As the screen starts to darken the other windows slide aside, so the light
-/// comes back on an empty desktop, and once the card is at rest they slide back (`IntroStage`).
+/// A macOS prompt already up when it starts (a password ask, a permission ask) doesn't hold it back (prompts are
+/// held, not waited for; it used to wait for the answer, the card out of sight, up to 30 s):
+/// it's held as one that comes while it plays, under the intro with the focus Dew's, then in front of the card. As the
+/// screen starts to darken the other windows slide aside, so the light comes back on an empty desktop, and once the card
+/// is at rest they slide back (`IntroStage`).
 @MainActor
 final class SignInIntro: NSObject {
   static let log = Logger(subsystem: "com.dewbrowser.macos", category: "intro")
@@ -147,10 +149,6 @@ final class SignInIntro: NSObject {
       return nil
     case .ripple:
       let intro = SignInIntro(app: app, window: window, store: store, capture: capture)
-      if capture == nil, IntroStage.promptShowing {
-        intro.beginAfterPrompts()
-        return intro
-      }
       guard intro.begin() else {
         fadeIn(window) { store.markPlayed() }
         return nil
@@ -178,32 +176,6 @@ final class SignInIntro: NSObject {
     self.store = store
     self.capture = capture
     super.init()
-  }
-
-  /// A macOS prompt is up: the card stays out of sight (and lets clicks through) until it's answered, then plays. If the
-  /// prompt stays up, or there's no glass, the card fades in instead, under the prompt; the intro then plays at the next
-  /// launch (without Metal, never: counted as played, as `start` does).
-  private func beginAfterPrompts() {
-    window.alphaValue = 0
-    window.ignoresMouseEvents = true
-    model.reveal = SignInCardReveal(frame: .hidden)
-    setRing()
-    app.signInIntro = model
-    seeThrough()
-    IntroStage.afterSystemPrompts { [weak self] answered in
-      guard let self, !isFinished else { return }
-      window.ignoresMouseEvents = false
-      // Shown once the intro is set up on it (the ring, its stoplights, level and shadow), not before.
-      if answered, app.requiresSignIn, begin() {
-        window.alphaValue = 1
-        return
-      }
-      isFinished = true
-      app.signInIntro = nil
-      let noMetal = answered && app.requiresSignIn
-      Self.fadeIn(window) { [store] in if noMetal { store.markPlayed() } }
-      onFinished()
-    }
   }
 
   /// The window see-through while the intro plays, as `MainWindowController` makes it: the desktop picture under the
@@ -250,7 +222,10 @@ final class SignInIntro: NSObject {
     window.hasShadow = false
     shadow = makeShadowWindow()
     window.level = Self.cardLevel
-    windowsAtStart = Set(Self.otherAppsWindows().map(\.number))
+    // A prompt up already isn't among them: it's a pop-up at the end, as one that comes while it plays.
+    windowsAtStart = FirstLaunchIntro.windowsAtStart(Self.otherAppsWindows().map { ($0.number, $0.owner) },
+                                                     promptOwners: IntroStage.heldOwners)
+    if capture == nil, IntroStage.promptShowing(owners: IntroStage.heldOwners) { holdPromptAtStart() }
     (NSApp as? DewApplication)?.interceptsEvent = { [weak self] event in self?.intercept(event) ?? false }
     observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
                                                                        object: nil, queue: .main) { [weak self] note in
@@ -400,6 +375,18 @@ final class SignInIntro: NSObject {
     logFrameTimes()
     glass?.skip()
     finished()
+  }
+
+  /// A macOS prompt is up as it begins: it stays under the intro, and Dew takes the focus from it once its window is
+  /// shown (a turn later), as it does from one that comes while it plays (`keepFocus`): Return on Get started mustn't
+  /// answer a prompt nobody sees.
+  private func holdPromptAtStart() {
+    Self.log.notice("a macOS prompt is up: held under the intro")
+    guard !AppActivation.suppressedAtLaunch else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !isFinished, window.isOnActiveSpace, IntroStage.mayActivate, !NSApp.isActive else { return }
+      AppActivation.activate(ignoringOtherApps: true)
+    }
   }
 
   /// Another app took the focus while it plays (a pop-up, such as a macOS permission ask, now under the intro): its keys

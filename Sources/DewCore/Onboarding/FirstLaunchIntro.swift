@@ -45,6 +45,13 @@ public enum FirstLaunchIntro {
     !ownerIsRegularApp || ownerName.map(promptOwners.contains) == true
   }
 
+  /// Of the other apps' `windows` on screen as the intro begins, those that aren't pop-ups at its end: all but a prompt's
+  /// (`prompts`: the owners whose windows are macOS prompts). The intro doesn't wait for a prompt already up: it's held
+  /// like one that comes while it plays, under the intro, then in front of the card.
+  public static func windowsAtStart(_ windows: [(number: Int, owner: String?)], promptOwners prompts: Set<String>) -> Set<Int> {
+    Set(windows.filter { $0.owner.map(prompts.contains) != true }.map(\.number))
+  }
+
   /// A test or tool launch (as `AppDelegate.isAutomatedRun`: an E2E run, a UI scenario, `--skip-onboarding`), or
   /// `--skip-intro`.
   public static func isAutomated(arguments: [String]) -> Bool {
