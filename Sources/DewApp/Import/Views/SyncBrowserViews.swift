@@ -18,8 +18,8 @@ struct SyncBrowserModalView: View {
       MigrateBrowserView(importer: importer, flow: flow)
     }
     .padding(.horizontal, 28)
-    .padding(.top, 22)
-    .padding(.bottom, 22)
+    .padding(.top, 20)
+    .padding(.bottom, 18)
     .background {
       if LiquidGlass.isAvailable {
         PanelGlass(cornerRadius: Self.cornerRadius, rimInset: 1)
@@ -110,7 +110,7 @@ struct MigrateBrowserView: View {
       headerRow
 
       SetupTitle(title: stageTitle, subtitle: "")
-        .padding(.top, 18)
+        .padding(.top, 14)
         .e2eFrame("import.title")
 
       Group {
@@ -125,7 +125,7 @@ struct MigrateBrowserView: View {
           allMovedInContent
         }
       }
-      .padding(.top, 16)
+      .padding(.top, 14)
       .id(stageKey)
       .transition(.asymmetric(
         insertion: .opacity.combined(with: .offset(x: isBack ? -10 : 10)),
@@ -133,7 +133,7 @@ struct MigrateBrowserView: View {
       ))
 
       footerActions
-        .padding(.top, 18)
+        .padding(.top, 14)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .animationWrapper(.easeInOut(duration: 0.22), value: stageKey)
@@ -320,7 +320,7 @@ struct MigrateBrowserView: View {
 
   // MARK: Step 2 — Pick your profiles
 
-  private static let profileRowHeight: CGFloat = 44
+  private static let profileRowHeight: CGFloat = 42
   private static let maxVisibleProfiles = 5
 
   private var profilesContent: some View {
@@ -446,13 +446,14 @@ struct MigrateBrowserView: View {
   private var allMovedInContent: some View {
     let browser = flow.browser ?? .chrome
     let rows = SetupImport.rows(flow)
-    return VStack(alignment: .leading, spacing: 12) {
-      itemsWell(rows, done: true, includeFoldersRow: flow.folderCount > 0)
+    return VStack(alignment: .leading, spacing: 10) {
+      itemsWell(rows, done: true)
+      if flow.folderCount > 0 { foldersRow }
       callout(browser: browser, done: true)
     }
   }
 
-  private func itemsWell(_ rows: [SetupImportRow], done: Bool, includeFoldersRow: Bool = false) -> some View {
+  private func itemsWell(_ rows: [SetupImportRow], done: Bool) -> some View {
     VStack(spacing: 0) {
       if !done, flow.scanning, rows.allSatisfy({ $0.count == nil }) {
         ProgressView()
@@ -460,10 +461,7 @@ struct MigrateBrowserView: View {
           .frame(maxWidth: .infinity, minHeight: 112)
       } else {
         ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-          itemRow(row, done: done, last: !includeFoldersRow && index == rows.count - 1)
-        }
-        if includeFoldersRow {
-          foldersRow
+          itemRow(row, done: done, last: index == rows.count - 1)
         }
       }
     }
@@ -529,8 +527,9 @@ struct MigrateBrowserView: View {
       }
       .foregroundStyle(.primary)
       .opacity(lit ? 1 : 0.52)
-      .padding(.horizontal, 12)
-      .frame(height: 34)
+      .padding(.leading, 12)
+      .padding(.trailing, 16)
+      .frame(height: 36)
       .contentShape(Rectangle())
       .overlay(alignment: .bottom) {
         if !last {
@@ -590,8 +589,7 @@ struct MigrateBrowserView: View {
     }
   }
 
-  /// "2 extensions from folders · Review ›": sits cleanly at the bottom of the "All moved in" well and opens
-  /// `dew://unpacked-extensions`.
+  /// "2 extensions from folders · Review ›": dedicated action row opening `dew://unpacked-extensions`.
   private var foldersRow: some View {
     let n = flow.folderCount
     return Button {
@@ -614,13 +612,15 @@ struct MigrateBrowserView: View {
           Image(systemName: "chevron.right")
             .font(.system(size: 10, weight: .bold))
         }
-        .foregroundStyle(.secondary)
+        .foregroundStyle(SetupColors.accent)
       }
-      .padding(.horizontal, 12)
-      .frame(height: 36)
+      .padding(.leading, 12)
+      .padding(.trailing, 16)
+      .frame(height: 38)
+      .background { SetupListWell() }
       .contentShape(Rectangle())
     }
-    .buttonStyle(.dewPlain)
+    .buttonStyle(SignInPressStyle())
     .e2eFrame("import.extensions.folders")
   }
 
