@@ -428,9 +428,12 @@ enum IntroLaunch {
         bright.append(whiteShare(watch.appendingPathComponent(name), floor: 232) ?? 0)
       }
     }
-    // Recorded, not judged: the mark at full brightness (0 when it drew dimmer, the window inactive under a password prompt).
+    // The mark at full brightness whoever has the keyboard: the inactive window's dim stays off while the intro plays
+    // (`AppState.showsInactiveDim`; under it the share is 0, as in 2 of 10 launches under a password prompt before).
     ctx.metric("intro.markAtFullBrightness", bright.min() ?? 0, unit: "share")
-    if let least = bright.min(), least < 0.05, !shown.isEmpty { ctx.log("the mark drew dimmer after the ring (the window inactive): full-brightness share \(least)") }
+    if !swipedAway {
+      ctx.expect((bright.min() ?? 0) > 0.04, "the mark is at full brightness after the ring, whoever has the keyboard", "full-brightness share \(bright.min() ?? 0)")
+    }
     ctx.log("the mark's place: white share before the ring \(early.map { String(format: "%.3f", $0) }), after it \(shown.map { String(format: "%.3f", $0) }); \(pictures.count) pictures")
     ctx.expect(!early.isEmpty, "pictures of the first 3.5 s were taken", "\(pictures.count) pictures, card width \(cardWidth)")
     ctx.expect(early.allSatisfy { $0 < 0.01 }, "the mark isn't on the glass before the ring", "white share \(early.max() ?? 0)")
