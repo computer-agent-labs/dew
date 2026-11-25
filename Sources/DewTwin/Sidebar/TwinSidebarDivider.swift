@@ -1,41 +1,85 @@
 import AppKit
 import DewCore
 
-/// The docked sidebar's resize divider (ShellChrome.swift's `SidebarResizeDivider`, in AppKit): an 8 pt hit area on the
-/// sidebar's trailing edge; 50 ms of hover shows a 3 pt capsule, secondary at 50 % (the accent while dragged), at 70 %
-/// (easing in over 0.2 s, out over 0.1 s); dragging resizes the sidebar live (rubber-banded past its widest), letting go
-/// keeps the width on a 0.5-damped interactive spring; a double click shows or hides the sidebar (fastSnap). The
+/// The docked sidebar's resize divider (ShellChrome.swift's `SidebarResizeDivider`, in AppKit and Core Animation): an 8 pt
+/// hit area on the sidebar's trailing edge. 50 ms of hover shows a pill under the pointer (easing in over 0.2 s, out over
+/// 0.1 s as the pointer leaves); dragging turns it accent and keeps it under the pointer. Dragging resizes the sidebar
+/// live (rubber-banded past its widest); letting go keeps the width on a 0.5-damped interactive spring, from where it was
+/// let go (the live width is cleared in the same spring); a double click shows or hides the sidebar (fastSnap). The
 /// frame-resize pointer over it (none in hidden-desktop tests).
+///
+/// The pill: 6 × 44 pt with round ends (`RoundedRectangle(cornerRadius: 3)`, continuous) and a soft shadow (black at 18 %,
+/// radius 1.5, 0.5 pt down), a little bolder than the split handle's (`TwinSplitHandle`, 4 × 40). On hover it is the
+/// background's extreme highlight in dark and black at 30 % in light; while dragging the accent, 1.1 × tall (0.99 ×
+/// otherwise), its fill, height and opacity moving on the interactive spring (`animationWrapper(_:value: dragging)`).
+/// Its right edge is on the page card's edge, the middle of the hit area, so the card covers none of it (it reaches 2 pt
+/// past the hit area onto the sidebar); its centre follows the pointer's height (`onContinuousHover`, and a local drag
+/// gesture while dragging) with no animation, clamped so the pill at its dragging height stays inside the divider.
 @MainActor
 final class TwinSidebarDivider: NSView {
   private let app: AppState
-  private let bar = TwinStillLayer()
-  private var showBar = false
+  private let pill = TwinStillLayer()
+  /// Today's `.e2eFrame("sidebar.dividerPill")` / `"sidebar.dividerPill.dragging"` on the pill while it shows: a view
+  /// the pill's size that takes no clicks.
+  private let pillProbe = PillProbe()
+  private var showPill = false
   private var dragStart: (width: CGFloat, x: CGFloat)?
+  /// The pointer's y in the hit area (top down), hovering or dragging: the pill is centred on it.
+  private var pointerY: CGFloat?
   private var hoverWork: DispatchWorkItem?
   private var tracking: NSTrackingArea?
+  /// The probe's id as last tagged (nil: untagged).
+  private var probeID: String?
   /// `PointerStylePolicy.hiddenDesktopTest`: windows kept on their own desktop (background mode or `--dev-space`; main
   /// 6f78bded3) set no pointer style.
   private static let hiddenDesktopTest = TestLaunch.keepsOwnDesktop
+
+  private static let pillWidth: CGFloat = 6
+  private static let pillHeight: CGFloat = 44
+  private static let dragScale: CGFloat = 1.1
 
   init(app: AppState) {
     self.app = app
     super.init(frame: .zero)
     wantsLayer = true
-    bar.opacity = 0
-    bar.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "opacity": NSNull(), "cornerRadius": NSNull()]
-    layer?.addSublayer(bar)
-    // The accent, kept: `place` runs in the window's layout and reads only stored state.
-    accent = app.palette.accent
-    accentWatch = TwinObservation(value: { [weak self] in self?.app.palette.accent ?? .clear }, changed: { [weak self] _ in
-      guard let self else { return }
-      self.accent = self.app.palette.accent
-      self.paint()
+    pill.bounds = CGRect(x: 0, y: 0, width: Self.pillWidth, height: Self.pillHeight)
+    // Today's `RoundedRectangle(cornerRadius: pillWidth / 2)` (its default style, continuous), as the split handle's.
+    pill.cornerRadius = Self.pillWidth / 2
+    pill.cornerCurve = .continuous
+    pill.shadowColor = NSColor.black.cgColor
+    pill.shadowOpacity = 0.18
+    pill.shadowRadius = 1.5
+    pill.shadowPath = CGPath(roundedRect: pill.bounds, cornerWidth: Self.pillWidth / 2, cornerHeight: Self.pillWidth / 2, transform: nil)
+    pill.opacity = 0
+    pill.transform = CATransform3DMakeScale(1, 0.99, 1)
+    pill.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "opacity": NSNull(),
+                    "transform": NSNull(), "shadowOffset": NSNull()]
+    layer?.addSublayer(pill)
+    addSubview(pillProbe)
+    // Today's `.e2eFrame("sidebar.divider")`: the hit area.
+    E2EViewFramesTwin.tag(self, "sidebar.divider")
+    // The fills, kept: `place` runs in the window's layout and reads only stored state.
+    readFills()
+    fillWatch = TwinObservation(value: { [weak self] () -> TwinReads in
+      var r = TwinReads()
+      r.add(self?.app.palette.accent)
+      r.add(self?.app.palette.background)
+      return r
+    }, changed: { [weak self] _ in
+      self?.readFills()
+      self?.paint(animation: nil)
     })
   }
 
-  private var accent = NSColor.clear
-  private var accentWatch: TwinObservation?
+  /// The accent (dragging) and the hover fill: today's `hoverFill`, `.dynamic(light: .black.opacity(0.3), dark:
+  /// background.highlighted(.extreme))`: in dark a step well past the sidebar's colour (light grey on any dark theme); in
+  /// light a neutral grey, as `highlighted` there darkens the theme's tint into a colour near the accent's.
+  private var fills: (accent: NSColor, hover: NSColor) = (.clear, .clear)
+  private var fillWatch: TwinObservation?
+
+  private func readFills() {
+    fills = (app.palette.accent, NSColor.dynamic(light: NSColor.black.opacity(0.3), dark: app.palette.background.highlighted(.extreme)))
+  }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -45,43 +89,114 @@ final class TwinSidebarDivider: NSView {
   /// At the sidebar's trailing edge `x`, from `top` down `height`.
   func place(x: CGFloat, top: CGFloat, height: CGFloat) {
     frame = CGRect(x: x - 4, y: top, width: 8, height: max(0, height))
-    bar.frame = CGRect(x: 2.5, y: 0, width: 3, height: bounds.height)
-    bar.cornerRadius = 1.5
-    paint()
+    TwinShadow.setOffset(down: 0.5, on: pill)
+    placePill()
+    paint(animation: nil)
   }
 
-  private func paint() {
-    let color = dragStart != nil ? accent : NSColor.secondaryLabelColor.opacity(0.5)
-    bar.backgroundColor = color.cgColor(in: effectiveAppearance)
+  /// The pill's centre: on the pointer's height (the middle without one), clamped so the pill at its dragging height stays
+  /// inside the divider; across, its right edge on the hit area's middle (`.position(x: 4 - pillWidth / 2, y:)`). Never
+  /// animated (the pointer's moves aren't in a transaction).
+  private func placePill() {
+    let height = bounds.height
+    let half = Self.pillHeight * Self.dragScale / 2
+    let y = min(max(pointerY ?? height / 2, half), max(half, height - half))
+    let center = CGPoint(x: 4 - Self.pillWidth / 2, y: y)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    pill.position = center
+    CATransaction.commit()
+    pillProbe.frame = CGRect(x: center.x - Self.pillWidth / 2, y: center.y - Self.pillHeight / 2, width: Self.pillWidth,
+                             height: Self.pillHeight)
   }
 
-  private func setBar(_ shown: Bool, animation: Animation?) {
-    showBar = shown
-    TwinLayerMotion.set(bar, "opacity", to: showBar || dragStart != nil ? 0.7 : 0, animation: AnimationPolicy.app(animation))
+  /// The pill's fill and height (dragging or not) on `animation`, and its probe's id.
+  private func paint(animation: Animation?) {
+    let dragging = dragStart != nil
+    let motion = AnimationPolicy.app(animation)
+    TwinLayerMotion.replace(pill, "backgroundColor", to: (dragging ? fills.accent : fills.hover).cgColor(in: effectiveAppearance),
+                            animation: motion)
+    TwinLayerMotion.replace(pill, "transform.scale.y", to: dragging ? Self.dragScale : 0.99, animation: motion)
+    tagProbe()
+  }
+
+  /// The pill shows (opacity 1) while hovered or dragged, on `animation`.
+  private func fade(animation: Animation?) {
+    TwinLayerMotion.set(pill, "opacity", to: showPill || dragStart != nil ? 1 : 0, animation: AnimationPolicy.app(animation))
+    tagProbe()
+  }
+
+  /// Today's probe is there while `showPill || dragging`, under the dragging id while dragging.
+  private func tagProbe() {
+    let id: String? = dragStart != nil ? "sidebar.dividerPill.dragging" : showPill ? "sidebar.dividerPill" : nil
+    guard id != probeID else { return }
+    probeID = id
+    E2EViewFramesTwin.untag(pillProbe)
+    if let id { E2EViewFramesTwin.tag(pillProbe, id) }
+  }
+
+  private func setShowPill(_ shown: Bool, animation: Animation?) {
+    showPill = shown
+    fade(animation: animation)
+  }
+
+  /// The pointer's y in the hit area, top down.
+  private func localY(_ event: NSEvent) -> CGFloat { convert(event.locationInWindow, from: nil).y }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    paint(animation: nil)
   }
 
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
     // Pointer action: sidebar-resize
-    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
-  // Pointer action: sidebar-resize
-  override func mouseEntered(with event: NSEvent) {
-    hoverWork?.cancel()
-    let work = DispatchWorkItem { [weak self] in self?.setBar(true, animation: .easeIn(duration: 0.2)) }
+  /// `onContinuousHover`'s `.active`: the pill follows the pointer, and 50 ms after the pointer came it shows (easing in
+  /// over 0.2 s).
+  private func hovered(_ event: NSEvent) {
+    pointerY = localY(event)
+    placePill()
+    guard !showPill, hoverWork == nil else { return }
+    let work = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.hoverWork = nil
+      self.setShowPill(true, animation: .easeIn(duration: 0.2))
+    }
     hoverWork = work
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: work)
   }
 
-  // Pointer action: sidebar-resize
-  override func mouseExited(with event: NSEvent) {
+  /// `onContinuousHover`'s `.ended`: the pill fades out over 0.1 s (it stays while dragging).
+  private func hoverEnded() {
     hoverWork?.cancel()
-    setBar(false, animation: .easeIn(duration: 0.1))
+    hoverWork = nil
+    setShowPill(false, animation: .easeIn(duration: 0.1))
   }
+
+  /// Hidden (the sidebar closed or floats: a double click, a release below the narrowest) with the pointer on it: no
+  /// longer hovered, as SwiftUI's view leaving takes its hover with it, so the pill doesn't show on the next docked
+  /// sidebar's edge before the pointer comes.
+  override var isHidden: Bool {
+    didSet {
+      guard isHidden, showPill || hoverWork != nil else { return }
+      hoverWork?.cancel()
+      hoverWork = nil
+      setShowPill(false, animation: nil)
+    }
+  }
+
+  // Pointer action: sidebar-resize
+  override func mouseEntered(with event: NSEvent) { hovered(event) }
+  // Pointer action: sidebar-resize
+  override func mouseMoved(with event: NSEvent) { hovered(event) }
+  // Pointer action: sidebar-resize
+  override func mouseExited(with event: NSEvent) { hoverEnded() }
 
   override func resetCursorRects() {
     super.resetCursorRects()
@@ -97,13 +212,19 @@ final class TwinSidebarDivider: NSView {
       return
     }
     dragStart = (app.layout.savedLeftPanelWidth, event.locationInWindow.x)
-    paint()
-    setBar(showBar, animation: nil)
+    // The local drag gesture's first change: the pill under the press.
+    pointerY = localY(event)
+    placePill()
+    paint(animation: .interactiveSpring())
+    fade(animation: .interactiveSpring())
   }
 
   // Pointer action: sidebar-resize
   override func mouseDragged(with event: NSEvent) {
     guard let start = dragStart else { return }
+    // While dragging the pill stays under the pointer (no hover comes during a drag).
+    pointerY = localY(event)
+    placePill()
     app.sidebar.liveResizeWidth = LayoutState.rubberBandedWidth(start.width + event.locationInWindow.x - start.x)
   }
 
@@ -111,8 +232,15 @@ final class TwinSidebarDivider: NSView {
   override func mouseUp(with event: NSEvent) {
     guard let start = dragStart else { return }
     dragStart = nil
-    paint()
-    setBar(showBar, animation: nil)
+    // Let go off the hit area (past the widest, the rubber band leaves the pointer behind): the hover has ended there,
+    // so the pill goes with the drag's end.
+    if !bounds.contains(convert(event.locationInWindow, from: nil)) {
+      hoverWork?.cancel()
+      hoverWork = nil
+      showPill = false
+    }
+    paint(animation: .interactiveSpring())
+    fade(animation: .interactiveSpring())
     let width = min(Metrics.sidebarMaxWidth, start.width + event.locationInWindow.x - start.x)
     // Both in the spring's transaction: the twin's shell takes one curve per turn (`TwinObservation`), and the live width
     // let go of is where the spring starts, as in today's.
@@ -121,4 +249,9 @@ final class TwinSidebarDivider: NSView {
       app.layout.leftPanelWidth = width
     }
   }
+}
+
+/// The pill's E2E probe holder: takes no clicks (the divider under it does).
+private final class PillProbe: NSView {
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

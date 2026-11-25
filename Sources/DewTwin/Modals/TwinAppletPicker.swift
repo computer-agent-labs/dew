@@ -14,7 +14,10 @@ final class TwinAppletPicker: NSView {
   private var text = ""
   private var highlight = 0
   private var highlightByMouse = false
-  private var restingPointer: CGPoint?
+  /// Where the pointer was when the tiles last changed under it (open, typing, keyboard scrolling): a hover only counts
+  /// once it has moved from there, so a resting pointer doesn't take the highlight from the first result
+  /// (`RestingPointer`, as the command bar's and the list modals' rows).
+  private var restingPointer = RestingPointer()
   private let visited: [AppletChoice]
   private let glass: TwinPanelGlass
   private let outline = TwinStillShapeLayer()
@@ -80,7 +83,7 @@ final class TwinAppletPicker: NSView {
     empty.textColor = .secondaryLabelColor
     content.addSubview(empty)
     setAccessibilityIdentifier("appletPicker")
-    restingPointer = NSEvent.mouseLocation
+    restingPointer.rest()
     highlight = firstPickable(sections.flatMap(\.choices))
     observation = TwinObservation(value: { [weak self] () -> TwinReads in
       var r = TwinReads()
@@ -137,7 +140,7 @@ final class TwinAppletPicker: NSView {
     return TwinNavigableField.Config(placeholder: "Search apps, or type an address", text: { [weak self] in self?.text ?? "" }, setText: { [weak self] value in
       guard let self, value != self.text else { return }
       self.text = value
-      self.restingPointer = NSEvent.mouseLocation
+      self.restingPointer.rest()
       self.highlight = self.firstPickable(self.sections.flatMap(\.choices))
       self.rebuild()
     }, fontSize: 15, insertionColor: accent, numberOfOptions: flatCount, wrapAround: false,
@@ -161,10 +164,7 @@ final class TwinAppletPicker: NSView {
   }
 
   private func hover(_ index: Int) {
-    let pointer = NSEvent.mouseLocation
-    if let resting = restingPointer, abs(pointer.x - resting.x) < 1, abs(pointer.y - resting.y) < 1 { return }
-    restingPointer = nil
-    guard highlight != index else { return }
+    guard restingPointer.pointerMoved(), highlight != index else { return }
     setHighlight(index, byMouse: true)
   }
 
@@ -172,7 +172,7 @@ final class TwinAppletPicker: NSView {
     highlight = index
     for (k, tile) in tiles.enumerated() { tile.setHighlighted(k == index) }
     guard !byMouse, tiles.indices.contains(index) else { return }
-    restingPointer = NSEvent.mouseLocation
+    restingPointer.rest()
     // Scrolled to it (0.12 s, easing out).
     let frame = tiles[index].frame
     let visible = scroll.contentView.bounds

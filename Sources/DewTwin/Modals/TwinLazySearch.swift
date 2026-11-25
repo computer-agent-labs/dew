@@ -77,9 +77,11 @@ final class TwinLazySearch: NSView {
   private var lastOpenInSide: Bool
   private var lastOpenHere: Bool
   private var lastWorkspaceID: UUID?
-  /// HighlightState: the highlight moved by the pointer (don't scroll to it), and hover held off briefly after keys.
+  /// HighlightState: the highlight moved by the pointer (don't scroll to it). A row's hover takes the highlight only once
+  /// the pointer has moved since the rows last changed under it (`model.restingPointer`, `RestingPointer`): the model
+  /// rests it as it builds the rows (`LazySearchModel.recompute`: opening, typing, late results), and the keyboard's
+  /// scroll does (`keyboardMoved`).
   private var highlightByMouse = false
-  private var blockHoverUntil = Date.distantPast
   /// A mode chip's hover grew or shrank it: the header's next layout moves on this.
   private var pendingHeaderMotion: Animation?
   /// `onChange(of: model.modeEntryCount)` and `onChange(of: model.siteSearch == nil)`.
@@ -181,7 +183,8 @@ final class TwinLazySearch: NSView {
     E2EViewFramesTwin.anchor(self, "commandBar.panel")  // today's uiAnchor commandBar.panel: field and results, as tall as they are
     E2EViewFramesTwin.anchor(field.field, "commandBar.field")  // today's uiAnchor commandBar.field
     observation = TwinObservation(value: { [weak self] in self?.readState() ?? TwinReads() }, changed: { [weak self] _ in self?.update() })
-    blockHoverBriefly()
+    // The rows under a resting pointer don't take the highlight: the model rested it as it built them
+    // (`LazySearchModel.restingPointer`).
     update()
   }
 
@@ -252,9 +255,10 @@ final class TwinLazySearch: NSView {
   /// would. The model holds the query, the highlighted row, the mode, filters and tags, the ghost completion and the
   /// modifier locks. What one opening leaves in the card itself goes here: the list's rows and their state (hover, a
   /// shake) and its scroll position, the header's chips (made again; the key chips' hover and lock start over), the Tab
-  /// bounce and halo, the highlight's mouse state (hover held off briefly, as a new list's appearing does), the
-  /// onChange trackers (from the new model: its values differ from the last one's without anything having changed),
-  /// and the field (its text and completion state from the new model; it takes the keyboard once, as a new field does).
+  /// bounce and halo, the highlight's mouse state (the new model rested the pointer as it built its rows, so rows that
+  /// come in under a resting pointer don't take the highlight: `RestingPointer`), the onChange trackers (from the new
+  /// model: its values differ from the last one's without anything having changed), and the field (its text and
+  /// completion state from the new model; it takes the keyboard once, as a new field does).
   func reopen(model: LazySearchModel, sessionID: UUID?) {
     observation?.cancel()
     observation = nil
@@ -292,7 +296,6 @@ final class TwinLazySearch: NSView {
     isHidden = false
     field.startOver(Self.fieldConfig(model, sessionID: sessionID, insertion: nil, count: model.flatOptions.count, isWarmUp: isWarmUp))
     observation = TwinObservation(value: { [weak self] in self?.readState() ?? TwinReads() }, changed: { [weak self] _ in self?.update() })
-    blockHoverBriefly()
     followMoves(window != nil)
     update()
   }
@@ -676,7 +679,8 @@ final class TwinLazySearch: NSView {
   /// pixel/shell's page-card blank (macOS 27, 2x) parks the pointer on the third row after New Page opens its bar:
   /// today's highlight (its ✕ and actions) is on that row, the twin's stayed on the first. So the card follows the app's
   /// moves too: a move onto another row than the last move's (by its option, SwiftUI's identity for the row) enters that
-  /// row as its tracking area does. Moving on a row leaves the highlight where the keys put it, as before.
+  /// row as its tracking area does. Moving on a row leaves the highlight where the keys put it, as before, except the
+  /// first move while a hover is held back (`RestingPointer`), which highlights the row it's on.
   private var moveMonitor: Any?
   /// The option of the row under the app's last move in this window, nil off the rows.
   private var movedOver: String?
@@ -707,6 +711,12 @@ final class TwinLazySearch: NSView {
         + passageRows.map { ($0.key, $0.value as NSView) } + answerRows.map { ($0.key, $0.value as NSView) }
       if let hit = all.first(where: { $0.1.superview === list && !$0.1.isHidden && $0.1.frame.contains(point) }) { over = (hit.0, hit.1) }
     }
+    // While a hover is held back (`RestingPointer`), the first move counts in the row the pointer rested on too, which
+    // sends no new enter (LazySearchView's one `.onContinuousHover` on the list, which does nothing otherwise): so the
+    // first move of a pointer resting on a row highlights that row without its leaving it, as in a macOS menu.
+    if model.restingPointer.restingAt != nil, let id = over?.id, let i = placeByID[id], places.indices.contains(i) {
+      hovered(places[i].index)
+    }
     guard over?.id != movedOver else { return }
     if let left = movedOverRow, left !== over?.row { left.mouseExited(with: event) }
     movedOver = over?.id
@@ -720,12 +730,14 @@ final class TwinLazySearch: NSView {
     if isShown { update() }
   }
 
-  /// `onChange(of: highlightedIndex)`: a key moved it, so the row past it scrolls into view and hover waits briefly.
+  /// `onChange(of: highlightedIndex)`: a key moved it, so the row past it scrolls into view, and the rows it scrolls
+  /// under the pointer don't take the highlight until the pointer moves (`RestingPointer`).
   private func keyboardMoved(from previous: Int, to index: Int, options: [LazySearchOption]) {
     guard !highlightByMouse else { highlightByMouse = false; return }
     guard !options.isEmpty else { return }
     let target = index > previous ? min(index + 1, options.count - 1) : max(index - 1, 0)
-    blockHoverBriefly()
+    // The keyboard scrolls the rows under the pointer.
+    model.restingPointer.rest()
     // By its place: the row may have no view yet (out of view, `realizeRows`); the scroll makes it.
     if let i = placeByID[options[target].id], places.indices.contains(i) { list.scrollToVisible(places[i].frame) }
   }
@@ -744,10 +756,10 @@ final class TwinLazySearch: NSView {
     return slides
   }
 
-  private func blockHoverBriefly() { blockHoverUntil = Date().addingTimeInterval(0.2) }
-
+  /// A row's hover: it takes the highlight once the pointer has moved since the rows last changed under it
+  /// (`RestingPointer`), as LazySearchView's row `.onHover` does.
   fileprivate func hovered(_ index: Int) {
-    guard Date() >= blockHoverUntil, model.highlightedIndex != index else { return }
+    guard model.restingPointer.pointerMoved(), model.highlightedIndex != index else { return }
     highlightByMouse = true
     model.highlightedIndex = index
   }
@@ -1725,8 +1737,9 @@ final class TwinLazySearch: NSView {
       if let option, option.shelfItemID != nil || option.isRemovablePage || option.isSuggestion || option.isClosablePage { owner?.rowHoverChanged() }
     }
 
-    // The highlight follows the pointer as it comes onto a row only (`onHover`'s enter), never as it moves on one: after
-    // a key moved the highlight, nudging the pointer leaves it where the keys put it.
+    // The highlight follows the pointer as it comes onto a row (`onHover`'s enter), once the pointer has moved since the
+    // rows last changed under it (`hovered`, `RestingPointer`). The first move on the row it rested on counts too (the
+    // card's `moved`); after that, moving on a row leaves the highlight where it is.
     // Pointer action: none — highlights the row
     override func mouseEntered(with event: NSEvent) { setRowHovered(true); owner?.hovered(index) }
     // Pointer action: none — highlights the row

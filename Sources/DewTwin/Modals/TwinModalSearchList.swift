@@ -78,7 +78,9 @@ final class TwinModalSearchList: NSView {
   private var text: String
   private var highlight = 0
   private var byMouse = false
-  private var blockHover = false
+  /// `HighlightState`'s pointer: a hover takes the highlight only once the pointer has moved since the rows last changed
+  /// under it (`RestingPointer`: the list appeared, the text changed, the keyboard scrolled it).
+  private var pointer = RestingPointer()
   private var taskComplete: TwinModalOption?
   /// ⌥ is held: the highlighted row says what its ⌥ choice does (`optionRightText`). Watched only while a row has one.
   private var optionHeld = false {
@@ -95,7 +97,6 @@ final class TwinModalSearchList: NSView {
   private let list = FlippedList()
   private var rows: [Row] = []
   private var hintView: HintPill?
-  private var blockTimer: DispatchWorkItem?
   /// The palette's colours as last read (layout reads this copy), and the header's icon drawn from what it
   /// shows (placed by `layout()`, its frame from the icon box's leading edge and the row's middle).
   private var colors: TwinPaletteColors
@@ -254,7 +255,8 @@ final class TwinModalSearchList: NSView {
       layer?.addSublayer(settingsDivider)
     }
     setAccessibilityIdentifier("modal.list")
-    blockHoverBriefly()
+    // Made as the list is: it appears under the pointer where it is now (`HighlightState.init`).
+    pointer.rest()
     if let forced = showSettingsOverride?(searched.first) { showSettings = forced }
     paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
       guard let self else { return }
@@ -322,6 +324,8 @@ final class TwinModalSearchList: NSView {
   private func config() -> TwinNavigableField.Config {
     TwinNavigableField.Config(placeholder: placeholder, text: { [weak self] in self?.text ?? "" }, setText: { [weak self] value in
       guard let self, value != self.text else { return }
+      // `HighlightState.resting(_:)`: the text changes the rows under the pointer; rested here, before they're drawn.
+      self.pointer.rest()
       self.text = value
       let moved = self.highlight != 0
       self.highlight = 0
@@ -355,21 +359,24 @@ final class TwinModalSearchList: NSView {
     let options = searched
     guard !options.isEmpty else { return }
     let target = index > previous ? min(index + 1, options.count - 1) : max(index - 1, 0)
-    blockHoverBriefly()
+    // The keyboard scrolls the rows under the pointer.
+    pointer.rest()
     list.scrollToVisible(rowFrame(target, width: list.bounds.width))
   }
 
-  private func blockHoverBriefly() {
-    blockHover = true
-    blockTimer?.cancel()
-    let work = DispatchWorkItem { [weak self] in self?.blockHover = false }
-    blockTimer = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+  /// A row's hover (`HighlightState.hover`): it takes the highlight once the pointer has moved since the rows last
+  /// changed under it.
+  private func hovered(_ index: Int) {
+    guard pointer.pointerMoved(), index != highlight else { return }
+    setHighlight(index, byMouse: true)
   }
 
-  private func hovered(_ index: Int) {
-    guard !blockHover, index != highlight else { return }
-    setHighlight(index, byMouse: true)
+  /// A move on a row (`ModalOptionList`'s one `.onContinuousHover` on the list): while a hover is held back, the first
+  /// move counts in the row the pointer rested on too, which sends no new enter, so that row takes the highlight without
+  /// the pointer leaving it. Once the pointer has moved, a move does nothing.
+  private func movedOnRow(_ index: Int) {
+    guard pointer.restingAt != nil else { return }
+    hovered(index)
   }
 
   private func choose(_ index: Int) {
@@ -449,6 +456,7 @@ final class TwinModalSearchList: NSView {
       let row = Row(app: app)
       let k = rows.count
       row.onHover = { [weak self] in self?.hovered(k) }
+      row.onMove = { [weak self] in self?.movedOnRow(k) }
       row.onClick = { [weak self] in self?.choose(k) }
       list.addSubview(row)
       rows.append(row)
@@ -613,6 +621,8 @@ final class TwinModalSearchList: NSView {
   /// `ModalOptionRow`: 20 pt in, 15 above and below.
   final class Row: NSView {
     var onHover: (() -> Void)?
+    /// A move on the row (its list's held-back hover, `RestingPointer`); nil for a list that doesn't need it.
+    var onMove: (() -> Void)?
     var onClick: (() -> Void)?
     private let app: AppState
     private let surface = TwinSurfaceLayer()
@@ -779,15 +789,19 @@ final class TwinModalSearchList: NSView {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
       // Pointer action: none — highlights the row
-      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
-    // The highlight follows the pointer onto a row only (`onHover`'s enter): after a key move, nudging the pointer on a row
-    // leaves the highlight where the keys put it.
+    // The highlight follows the pointer onto a row (`onHover`'s enter), once the pointer has moved since the rows last
+    // changed under it (`RestingPointer`).
     // Pointer action: none — highlights the row
     override func mouseEntered(with event: NSEvent) { onHover?() }
+    // A move on the row counts only while its list holds a hover back: the first move highlights the row the pointer
+    // rested on; after that, nudging the pointer on a row leaves the highlight where it is.
+    // Pointer action: none — highlights the row the pointer rested on, at its first move
+    override func mouseMoved(with event: NSEvent) { if let onMove { onMove() } else { super.mouseMoved(with: event) } }
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
     // Pointer action: none — a button
