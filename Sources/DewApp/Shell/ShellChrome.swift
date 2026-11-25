@@ -37,8 +37,7 @@ struct SidebarResizeDivider: View {
   var body: some View {
     let dragging = dragStartWidth != nil
     let half = Self.pillHeight * Self.dragScale / 2
-    let height = edge.height
-    let y = min(max(pointerY ?? height / 2, half), max(half, height - half))
+    let y = pillY(half: half)
     ZStack {
       RoundedRectangle(cornerRadius: Self.pillWidth / 2)
         .fill(dragging ? palette.accent : hoverFill)
@@ -57,7 +56,7 @@ struct SidebarResizeDivider: View {
     }
     .frame(width: edge.width, height: edge.height)
     .e2eFrame("sidebar.divider")
-    .contentShape(SidebarResizeHitShape(gap: gap.map { ($0.lowerBound - edge.minY)...($0.upperBound - edge.minY) }))
+    .contentShape(SidebarResizeHitShape(gap: localGap))
     .dewPointerStyle(.frameResize(position: onRight ? .leading : .trailing))
     // Pointer action: sidebar-resize
     .onContinuousHover(coordinateSpace: .local) { phase in
@@ -107,6 +106,18 @@ struct SidebarResizeDivider: View {
     })
     .offset(x: edge.minX, y: edge.minY)
   }
+
+  /// The pill's centre: on the pointer, inside the divider, and never across the split screen's handle where it waits in
+  /// the same gap (it goes to the side of it the pointer is on).
+  private func pillY(half: CGFloat) -> CGFloat {
+    let height = edge.height
+    let y = min(max(pointerY ?? height / 2, half), max(half, height - half))
+    guard let gap = localGap, y > gap.lowerBound - half, y < gap.upperBound + half else { return y }
+    return y < (gap.lowerBound + gap.upperBound) / 2 ? gap.lowerBound - half : gap.upperBound + half
+  }
+
+  /// `gap` in the divider's own y.
+  private var localGap: ClosedRange<CGFloat>? { gap.map { ($0.lowerBound - edge.minY)...($0.upperBound - edge.minY) } }
 
   /// How much a drag `dx` to the right widens the sidebar: as much on the left, as much narrower on the right.
   private func widening(_ dx: CGFloat) -> CGFloat { onRight ? -dx : dx }
