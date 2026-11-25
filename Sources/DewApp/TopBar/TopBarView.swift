@@ -131,6 +131,16 @@ struct TopBarView: View {
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+    // The window's top margin, above the cards, drags and zooms the window wherever the segments don't: a hidden top bar
+    // (auto-hide, focus mode), a Peek, above a floating sidebar's panel. The window server moves the window from none of
+    // the title-bar strip (`RootHostingView.opaqueRectForWindowMoveWhenInTitlebar`). Behind the segments, never over a card.
+    .frame(maxHeight: .infinity, alignment: .top)
+    .background(alignment: .top) {
+      if geometry.margin > 0 {
+        TopBarWindowChrome(onHover: { _ in }, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar, identifier: "topbar.dragStrip.margin")
+          .frame(height: geometry.margin)
+      }
+    }
     // How the left segment comes and goes, decided when it does: a transition is kept from when the view came, and
     // set on the segment itself it wouldn't reach it. One key each way: the arrival's modifier never sees the leaving
     // way change (an environment change in an unanimated update finished the arrival).
