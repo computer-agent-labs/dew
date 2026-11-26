@@ -210,12 +210,18 @@ final class PixelKitSuites: E2ESuiteProvider {
           layout.add(id, to: .titleBar)
         }
         k.app.preferences.buttonLayout = layout
-        k.w.setFrame(NSRect(x: frame.minX, y: frame.maxY - frame.height, width: 760, height: frame.height), display: true)
-        await ctx.sleep(0.8)
         @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: k.w) != nil }
+        // Narrower until the bar folds buttons into "…" (at 760 pt the bar's buttons still fit).
+        for width: CGFloat in [760, 640, 560] {
+          k.w.setFrame(NSRect(x: frame.minX, y: frame.maxY - frame.height, width: width, height: frame.height), display: true)
+          await ctx.sleep(0.8)
+          if shown("topbar.overflow.topBar") || shown("topbar.overflow.titleBar") { break }
+        }
+        // The window narrows on its own: the width it stopped at says whether two captures are of the same window.
+        ctx.log("overflow list: window \(Int(k.w.frame.width)) pt wide")
         let place = shown("topbar.overflow.topBar") ? "topBar" : "titleBar"
         guard let dots = E2EViewFrames.frame("topbar.overflow.\(place)", in: k.w) else {
-          ctx.log("no \"…\" in a 760 pt window")
+          ctx.log("no \"…\" in a window down to 560 pt")
           k.finish()
           return
         }
