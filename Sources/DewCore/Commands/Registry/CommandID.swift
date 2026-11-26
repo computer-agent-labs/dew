@@ -99,7 +99,7 @@ public extension CommandID {
   static let zoomTextIn: CommandID = "zoomTextIn"
   static let zoomTextOut: CommandID = "zoomTextOut"
   static let zoomReset: CommandID = "zoomReset"
-
+  static let fitPageWidth: CommandID = "fitPageWidth"
   static let newFolder: CommandID = "newFolder"
   // Documentation-only rows.
   static let openLinkAsSubpage: CommandID = "doc.openLinkAsSubpage"
@@ -299,6 +299,7 @@ public extension CommandID {
   static let sendPopupToMiniWindow: CommandID = "sendPopupToMiniWindow"
   /// Find in a Peek's page (⌘F, as Find in page; popup mapping only).
   static let findInPeek: CommandID = "findInPeek"
+  static let zoomResetInPeek: CommandID = "zoomResetInPeek"
 
   /// Commands that open the command bar: keys typed right after their shortcut are meant for its field.
   static let opensCommandBar: Set<CommandID> = [

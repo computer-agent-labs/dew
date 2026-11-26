@@ -1323,6 +1323,7 @@ static const char kHostWindowLastVisiblePageAt = 0;
   // Freed in place and no document committed since (its reload commits at the next main-frame load start, or fails):
   // what's on screen is the empty document content left there, so nothing is measured or taken from it.
   BOOL _awaitingDocument;
+  BOOL _pageWidthFitVisible;
   NSInteger _errorCode;
   NSString* _errorDescription;
   NSURL* _failedURL;
@@ -2552,6 +2553,12 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
   } else if (_ghostVisible || _parentWindow || (_ghostNSWindow && _ghostNSWindow.isVisible)) {
     [self scheduleGhostDetach];
   }
+  if (_pageWidthFitVisible != show) {
+    _pageWidthFitVisible = show;
+    if ([self.delegate respondsToSelector:@selector(browserPageWidthFitViewportChanged:)]) {
+      [self.delegate browserPageWidthFitViewportChanged:self];
+    }
+  }
 }
 
 // A page leaving the screen (another page shown, ⌘T's fresh New Page, a page into a mini-window): its ghost window is
@@ -2678,6 +2685,7 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
     }
     return;
   }
+  const bool viewportChanged = !NSEqualSizes(_lastGhostFrame.size, frameInScreen.size);
   _lastGhostFrame = frameInScreen;
   const BOOL ghostFrameAlreadyMatches = NSEqualRects(_ghostNSWindow.frame, windowFrame);
   _ghostSizedByDew = YES;
@@ -2703,6 +2711,9 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
   }
   [self scheduleContentFill];
   [self scheduleForeignLayoutRecheck];
+  if (viewportChanged && [self.delegate respondsToSelector:@selector(browserPageWidthFitViewportChanged:)]) {
+    [self.delegate browserPageWidthFitViewportChanged:self];
+  }
 }
 
 // The host view's frame, its superview's and every ancestor's each notify here (origin and size apart): an animation
@@ -4023,6 +4034,40 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     [s notify:DewStateFieldZoom];
     [s topEdgeLayoutChanged];
   }];
+}
+
+using PageWidthFitZoom = bool (*)(int, double, void (*)(int, bool));
+
+static PageWidthFitZoom PageWidthFitExport() {
+  static auto setter = reinterpret_cast<PageWidthFitZoom>(
+      dlsym(dew::FrameworkImage(), "dew_page_fit_zoom_v1"));
+  return setter;
+}
+
+static void PageWidthFitEnded(int browserID, bool manualZoom) {
+  DewBrowser* browser = [[DewEngineCore current] browserForCefIdentifier:browserID];
+  if ([browser.delegate respondsToSelector:@selector(browser:didEndPageWidthFitForManualZoom:)]) {
+    [browser.delegate browser:browser didEndPageWidthFitForManualZoom:manualZoom];
+  }
+}
+
+- (BOOL)supportsPageWidthFit { return !_internal && PageWidthFitExport() != nullptr; }
+- (BOOL)pageWidthFitVisible { return _pageWidthFitVisible; }
+- (NSSize)pageWidthFitViewport {
+  return NSMakeSize(NSWidth(_lastGhostFrame) - _insets.left - _insets.right,
+                    NSHeight(_lastGhostFrame) - _insets.top - _insets.bottom);
+}
+
+- (BOOL)setPageWidthFitFactor:(double)factor {
+  auto setter = PageWidthFitExport();
+  if (!setter || !_cefBrowser || _closed) {
+    return NO;
+  }
+  if (!setter(_cefBrowser->GetIdentifier(), log(factor) / log(1.2), PageWidthFitEnded)) {
+    return NO;
+  }
+  [self topEdgeLayoutChanged];
+  return YES;
 }
 
 - (void)refreshZoomLevel {

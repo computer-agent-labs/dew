@@ -130,6 +130,8 @@ public protocol CommandContext: AnyObject {
   /// Show the find bar for the tab (prefilled from the find pasteboard).
   func startFind(_ tabID: UUID)
   func zoom(_ tabID: UUID, _ action: ZoomAction)
+  func canFitPageWidth(_ tabID: UUID) -> Bool
+  func fitPageWidth(_ tabID: UUID)
   func setAudioMuted(_ tabID: UUID, muted: Bool)
   func togglePictureInPicture(_ tabID: UUID)
   func showDevTools(_ tabID: UUID)

@@ -205,6 +205,7 @@ public struct BrowserState: Equatable, Sendable {
   public var pageBackgroundIsDefault: Bool = false
   /// Chromium zoom level (0 == 100%, each step ≈ 20%).
   public var zoomLevel: Double = 0
+  public var pageWidthFitFactor: Double?
   public var isCrashed: Bool = false
   /// The page was freed in place (`BrowserHandle.discard`) and hasn't started loading again: no document, its history
   /// kept.
@@ -743,6 +744,11 @@ public struct PageCapabilities: Sendable, Equatable {
   func stopFinding(clearSelection: Bool)
 
   func setZoomLevel(_ level: Double)
+  var supportsPageWidthFit: Bool { get }
+  var canFitPageWidth: Bool { get }
+  func setAutomaticPageWidthFit(_ enabled: Bool)
+  func fitPageWidth()
+  func cancelPageWidthFit() -> Bool
   /// Hosted extension popups: the page lays out between these sizes and reports the size it wants in
   /// `state.preferredContentSize` (a page wider than `maximum` scrolls).
   func setAutoResize(minimum: CGSize, maximum: CGSize)

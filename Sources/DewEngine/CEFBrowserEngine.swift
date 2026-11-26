@@ -15,6 +15,7 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   }
   private var handles: [Int: CEFBrowserHandle] = [:]  // handleIdentifier -> wrapper (alive until closed)
   private var pendingUnparentedBrowsers: [(CEFBrowserHandle, OpenDisposition)] = []
+  private var resizeEndMonitor: Any?
   private var downloads: [Int: CEFDownloadItem] = [:]
   private(set) lazy var extensionsController = CEFExtensionsController(engine: self)
   var extensions: any ExtensionsController { extensionsController }
@@ -44,6 +45,7 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     if let h = handles[native.handleIdentifier] { return h }
     let h = CEFBrowserHandle(core: native, engine: self)
     handles[native.handleIdentifier] = h
+    if h.supportsPageWidthFit { observePageWidthFitResizeEnd() }
     return h
   }
 
@@ -64,6 +66,36 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   }
 
   var liveHandles: [CEFBrowserHandle] { Array(handles.values) }
+
+  private func observePageWidthFitResizeEnd() {
+    guard resizeEndMonitor == nil else { return }
+    // Pointer action: none — restart page fit's settle timer after pointer input ends.
+    resizeEndMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp, .rightMouseUp, .otherMouseUp]) { [weak self] event in
+      // Let the sidebar and split gestures finish processing this mouse-up before restarting settle.
+      DispatchQueue.main.async { self?.pageWidthFitResizeEnded() }
+      return event
+    }
+    NotificationCenter.default.addObserver(self, selector: #selector(pageWidthFitResizeNotification(_:)),
+                                           name: NSWindow.didEndLiveResizeNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(pageWidthFitResizeNotification(_:)),
+                                           name: NSApplication.didBecomeActiveNotification, object: nil)
+  }
+
+  @objc private func pageWidthFitResizeNotification(_ notification: Notification) {
+    pageWidthFitResizeEnded()
+  }
+
+  private func pageWidthFitResizeEnded() {
+    for handle in handles.values { handle.pageWidthFitResizeInputEnded() }
+  }
+
+  private func stopObservingPageWidthFitResizeEnd() {
+    guard let resizeEndMonitor else { return }
+    NSEvent.removeMonitor(resizeEndMonitor)
+    self.resizeEndMonitor = nil
+    NotificationCenter.default.removeObserver(self, name: NSWindow.didEndLiveResizeNotification, object: nil)
+    NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification, object: nil)
+  }
 
   func setUserScripts(_ scripts: [UserScript]) {
     core.setUserScripts(scripts.map { s in
@@ -307,13 +339,17 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   }
 
   func shutdown() async {
+    stopObservingPageWidthFitResizeEnd()
     await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
       core.shutdown { c.resume() }
     }
   }
 
   /// Synchronous shutdown for `applicationWillTerminate` (pumps Chromium until browsers are closed).
-  func shutdownNow() { core.shutdown() }
+  func shutdownNow() {
+    stopObservingPageWidthFitResizeEnd()
+    core.shutdown()
+  }
 
   func startMessagePump() { core.startMessagePump() }
   func pumpLaunchWork() { core.pumpLaunchWork() }

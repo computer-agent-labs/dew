@@ -58,6 +58,10 @@ NS_SWIFT_UI_ACTOR
                      origin:(nullable NSURL*)origin
                 isMainFrame:(BOOL)isMainFrame;
 @optional
+/// A committed content-view resize or a change in whether the browser is shown.
+- (void)browserPageWidthFitViewportChanged:(DewBrowser*)browser;
+/// Chromium released temporary fit at navigation or in response to another zoom.
+- (void)browser:(DewBrowser*)browser didEndPageWidthFitForManualZoom:(BOOL)manualZoom;
 /// A device chooser (Chromium patch 0018); unimplemented → cancelled.
 - (void)browser:(DewBrowser*)browser requestsDeviceChooser:(DewDeviceChooserRequest*)request;
 /// A question about files (Chromium patch 0018); unimplemented → dismissed.
@@ -217,6 +221,10 @@ NS_SWIFT_UI_ACTOR
 - (void)find:(NSString*)text forward:(BOOL)forward matchCase:(BOOL)matchCase findNext:(BOOL)findNext;
 - (void)stopFindingClearSelection:(BOOL)clearSelection;
 - (void)setZoomLevel:(double)level;
+@property(nonatomic, readonly) BOOL supportsPageWidthFit;
+@property(nonatomic, readonly) BOOL pageWidthFitVisible;
+@property(nonatomic, readonly) NSSize pageWidthFitViewport;
+- (BOOL)setPageWidthFitFactor:(double)factor;
 /// Chromium auto-resize (hosted extension popups): the page lays out between these sizes and reports the size it
 /// wants in `autoSize`. Calling it again applies new bounds.
 - (void)enableAutoResizeMin:(NSSize)min max:(NSSize)max;

@@ -70,6 +70,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertFalse(prefs.showURLInTitleBar)
     XCTAssertFalse(prefs.enableAutoHideTopBar, "Always show top bar: on")
     XCTAssertFalse(prefs.showLinksOnHover, "Preview URL: off")
+    XCTAssertTrue(prefs.automaticPageWidthFit)
     XCTAssertTrue(prefs.classicSidebar, "Classic sidebar is on by default")
     XCTAssertFalse(prefs.enableWorkspaceRow, "the workspace row comes with Classic sidebar off")
     XCTAssertFalse(prefs.allowThirdPartyCookies, "third-party cookies are off by default")
@@ -94,6 +95,7 @@ final class PreferencesParityTests: XCTestCase {
       .allowThirdPartyCookies: K.allowThirdPartyCookies, .showLinksOnHover: K.showLinksOnHover,
       .classicSidebar: K.classicSidebar,
       .enableAutomaticPageSuspension: K.enableAutomaticPageSuspension,
+      .automaticPageWidthFit: K.automaticPageWidthFit,
       .enableAutoHideTopbar: K.enableAutoHideTopBar, .enableAnimations: K.enableAnimations, .reduceHints: K.reduceHints,
       .pagePreviews: K.pagePreviews,
       .orderedLockedTabList: K.orderedLockedTabList, .showUrlInTitleBar: K.showURLInTitleBar, .prefer60FPS: K.highRefreshRate,

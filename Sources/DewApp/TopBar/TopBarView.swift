@@ -884,6 +884,7 @@ struct TitleBarPill: View {
   /// Picture in Picture, passwords and translate, while they apply.
   private static func situational(tab: BrowserTab, miniWindow: Bool, app: AppState) -> [TitleButton] {
     var b: [TitleButton] = []
+    if tab.liveState.pageWidthFitFactor != nil { b.append(.widthFit) }
     if tab.liveState.hasVideo { b.append(.pip) }
     if app.passwords?.showsKeyButton(tabID: tab.id) == true { b.append(.passwords) }
     // `.translator`: while its popover shows, while Dew Agent rewords the page, or on a page in another language.
@@ -923,7 +924,7 @@ struct TitleBarPill: View {
     return left + 10 + ButtonFit.titleMinimum + (crumb ? ButtonFit.breadcrumbMinimum : 0) + right
   }
 
-  enum TitleButton: Hashable { case reload, pip, passwords, translator, copyLink }
+  enum TitleButton: Hashable { case reload, pip, passwords, translator, copyLink, widthFit }
 
   /// A built-in, one moved here from the top bar, one of the person's own, a space, or the "…" of the ones that folded.
   enum PillButton: Hashable {
@@ -1329,6 +1330,10 @@ struct TitleBarPill: View {
         return (loading ? "xmark" : "arrow.clockwise",
                 DewToolTip(loading ? "Stop loading" : "Reload page", shortcut: app.keycaps(.reloadPage)),
                 { loading ? app.runtime.stop(tab) : app.runtime.reload(tab) })
+      case .widthFit:
+        let title = DewToolTip.pageWidthFitTitle(tab.liveState.pageWidthFitFactor ?? 1)
+        return ("arrow.left.and.right", DewToolTip(title, shortcut: app.keycaps(.zoomReset)),
+                { app.zoom(tab.id, .reset) })
       case .pip:
         return (tab.liveState.isInPictureInPicture ? "pip.exit" : "pip.enter",
                 DewToolTip("Toggle Picture-in-Picture", shortcut: side ? app.keycaps(.togglePipInSidePage) : app.keycaps(.togglePipInMainPage)),
@@ -1346,8 +1351,10 @@ struct TitleBarPill: View {
       }
     }()
     return TitleBarIconButton(icon: info.icon, accent: side ? palette.accentAlt : palette.accent,
-                              highlighted: button == .translator || (button == .pip && tab.liveState.isInPictureInPicture),
+                              highlighted: button == .translator || button == .widthFit || (button == .pip && tab.liveState.isInPictureInPicture),
                               tip: [info.tip], appKitHover: miniWindow, action: info.action)
+      .accessibilityLabel(Text(verbatim: info.tip.title), isEnabled: button == .widthFit)
+      .accessibilityHint(button == .widthFit ? info.tip.title : "")
       .frame(width: iconWidth, height: 30)
       .e2eFrame("\(miniWindow ? "miniWindow" : side ? "topbar.side" : "topbar").button.\(info.icon)")
       .transition(.opacity)
@@ -1359,6 +1366,13 @@ struct TitleBarPill: View {
     NSPasteboard.general.setString(url.absoluteString, forType: .string)
     app.commandSystem?.env.recordSuggestionSignal?(.addressChecked, tab.id)
     app.toasts.post(Toast(title: "Copied link", text: url.host() ?? url.absoluteString, icon: "link", iconColorRole: side ? .accentAlt : .accent))
+  }
+}
+
+extension DewToolTip {
+  static func pageWidthFitTitle(_ factor: Double) -> String {
+    let percent = factor.formatted(.percent.precision(.fractionLength(0...2)))
+    return "Page fitted to \(percent). Click for Actual Size."
   }
 }
 

@@ -56,6 +56,164 @@ extension UISuites {
       ctx.expect(abs(b.state.zoomLevel - cmdPlus) < 0.01, "\(other) is still at its 110 %", "level \(b.state.zoomLevel)")
     }
 
+    s.test("page width fit: temporary root zoom keeps the right edge and the other tab's actual size",
+           requires: web) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let before = app.preferences.automaticPageWidthFit
+      let autoHide = app.preferences.enableAutoHideTopBar
+      ctx.onCleanup {
+        env.modals.dismiss()
+        app.setBoolPreference(.automaticPageWidthFit, before)
+        app.setBoolPreference(.enableAutoHideTopbar, autoHide)
+      }
+      app.setBoolPreference(.automaticPageWidthFit, false)
+      app.setBoolPreference(.enableAutoHideTopbar, false)
+
+      let firstURL = try ctx.fixture("/nav/a.html")
+      let otherURL = try ctx.fixture("/nav/b.html")
+      let ids = try await ctx.workspace(d, "Page width fit", tree: [("first", []), ("other", [])], urls: [firstURL, otherURL])
+      await d.e2eSelectTab(id: ids["other"])
+      let other = try await ctx.readyBrowser(d, w, ids["other"])
+      guard other.supportsPageWidthFit else { try ctx.skip("needs the page-width-fit CEF export") }
+      let otherScale = try await ctx.js(other, "devicePixelRatio").double
+
+      await d.e2eSelectTab(id: ids["first"])
+      let page = try await ctx.readyBrowser(d, w, ids["first"])
+      let normalScale = try ctx.unwrap(try await ctx.js(page, "devicePixelRatio").double, "actual-size scale")
+      let pan = "document.scrollingElement.scrollWidth - document.scrollingElement.clientWidth"
+      try await ctx.waitUntil("the page is ready for fit", timeout: 5) { page.canFitPageWidth }
+      _ = try await ctx.js(page, """
+        (() => {
+          document.head.querySelector('link[rel=stylesheet]')?.remove();
+          document.documentElement.style.cssText = 'margin:0;padding:0;overflow-x:auto';
+          document.body.style.cssText = 'margin:0;padding:0;color:#14202a;background:#eaf1f5;font:18px system-ui';
+          document.body.innerHTML = `
+            <main style="box-sizing:border-box;padding:32px">
+              <button id="edge" style="float:right">Right edge</button>
+              <h1>Page width fit</h1>
+              <p>This document is 28 pixels wider than the pane at Actual Size.</p>
+              <div id="inner" style="width:240px;overflow:auto;background:white">
+                <div style="width:560px">A wider strip inside the page can still pan sideways →</div>
+              </div>
+              <div style="height:110vh"></div>
+            </main>`;
+          document.querySelector('main').style.paddingRight = '0';
+          return true;
+        })()
+        """)
+      let startWidth = """
+        (() => {
+          const root = document.scrollingElement, main = document.querySelector('main');
+          main.style.width = (root.clientWidth + 28) + 'px';
+          return \(pan);
+        })()
+        """
+      let baseline = try await ctx.js(page, startWidth).double
+      ctx.expectEqual(baseline, 28, "the fixture creates 28 CSS px of root pan")
+      ctx.log("fixture root width and scroll width: \(try await ctx.js(page, "[document.scrollingElement.clientWidth, document.scrollingElement.scrollWidth]"))")
+      if w.backingScaleFactor == 2 { ctx.capture(w, "page-width-fit-actual-size") }
+
+      // A site modal can hold a root scroll lock well after initial layout.
+      _ = try await ctx.js(page, "document.documentElement.style.overflowX = 'hidden'")
+      app.setBoolPreference(.automaticPageWidthFit, true)
+      env.modals.present(.accountPreferences(.websiteSettings(.settings)))
+      try await ctx.waitUntil("the fit switch is visible in Settings", timeout: 5) {
+        E2EViewFrames.frame("preferences.toggle.Fit pages that are slightly too wide", in: w) != nil
+      }
+      if w.backingScaleFactor == 2 { ctx.capture(w, "page-width-fit-setting") }
+      env.modals.dismiss()
+      await ctx.sleep(4)
+      ctx.expectEqual(page.state.pageWidthFitFactor, nil, "the page stays at Actual Size while its root is locked")
+      _ = try await ctx.js(page, "document.documentElement.style.overflowX = 'auto'")
+
+      try await ctx.waitUntil("unlocking the root lets the page fit automatically", timeout: 8) { page.state.pageWidthFitFactor != nil }
+      try await ctx.waitForJS(page, "\(pan) === 0 && devicePixelRatio < \(normalScale)")
+      let edges = try await ctx.js(page, """
+        (() => {
+          const edge = document.querySelector('#edge'), r = edge.getBoundingClientRect();
+          const inner = document.querySelector('#inner');
+          inner.scrollLeft = 40;
+          return { edgeRight: r.right, viewport: innerWidth, innerScroll: inner.scrollLeft,
+                   hit: document.elementFromPoint(r.right - 4, r.top + r.height / 2) === edge };
+        })()
+        """)
+      ctx.expect(edges["hit"].bool == true && (edges["edgeRight"].double ?? .infinity) <= (edges["viewport"].double ?? 0) + 1,
+                 "the right edge is visible and hit-testable", "\(edges)")
+      ctx.expect(abs((edges["innerScroll"].double ?? 0) - 40) < 1, "the inner scroller still pans", "\(edges)")
+      ctx.expectEqual(page.state.zoomLevel, 0, "the fit is separate from site zoom")
+      ctx.expectEqual(try await ctx.js(other, "devicePixelRatio").double, otherScale,
+                      "the same-origin tab already open kept its renderer zoom")
+      try await ctx.waitUntil("the fit appears in the title bar", timeout: 5) {
+        E2EViewFrames.frame("topbar.button.arrow.left.and.right", in: w) != nil
+      }
+      if w.backingScaleFactor == 2 { ctx.capture(w, "page-width-fit-fitted") }
+
+      // This same-origin reload would pick up a shared zoom write even if the background tab still had stale pixels.
+      let freshURL = try ctx.fixture("/nav/b.html", ["fit": "same-origin"])
+      other.load(freshURL)
+      try await ctx.waitUntil("the other tab reloaded", timeout: 10) { !other.state.isLoading && other.state.documentURL == freshURL }
+      ctx.expectEqual(try await ctx.js(other, "devicePixelRatio").double, otherScale,
+                      "a newly committed same-origin document kept Actual Size")
+
+      env.run(.zoomReset)
+      try await ctx.waitUntil("Actual Size cleared the fit", timeout: 5) { page.state.pageWidthFitFactor == nil }
+      try await ctx.waitForJS(page, "\(pan) === 28 && devicePixelRatio === \(normalScale)")
+      ctx.expectEqual(page.state.pageWidthFitFactor, nil, "Actual Size keeps automatic fit off for that document")
+      ctx.expect(page.canFitPageWidth, "Fit Page Width is still offered after Actual Size")
+      env.run(.fitPageWidth)
+      try await ctx.waitUntil("Fit Page Width fits that document again", timeout: 5) { page.state.pageWidthFitFactor != nil }
+      env.run(.zoomReset)
+      try await ctx.waitUntil("Actual Size cleared the fit again", timeout: 5) { page.state.pageWidthFitFactor == nil }
+
+      page.load(otherURL)
+      try await ctx.waitUntil("another document can fit again", timeout: 10) {
+        page.state.documentURL == otherURL && page.canFitPageWidth
+      }
+      try await ctx.waitForJS(page, "devicePixelRatio === \(normalScale)")
+      ctx.expectEqual(page.state.pageWidthFitFactor, nil, "fit from the prior document is gone")
+
+      let viewport = try ctx.unwrap(try await ctx.js(page, "document.scrollingElement.clientWidth").double, "fixture viewport")
+      let frame = w.frame
+      let shrink: CGFloat = 120
+      let breakpoint = (viewport + (viewport - Double(shrink)) / 0.95) / 2
+      ctx.onCleanup { w.setFrame(frame, display: true) }
+      _ = try await ctx.js(page, """
+        (() => {
+          document.documentElement.style.cssText = 'margin:0;overflow-x:auto';
+          document.body.style.cssText = 'margin:0';
+          document.body.innerHTML = '<div id="responsive-edge"></div>';
+          const edge = document.querySelector('#responsive-edge');
+          edge.style.cssText = 'position:absolute;left:0;top:0;height:16px;--wide:\(viewport + 70)px';
+          document.head.insertAdjacentHTML('beforeend', `
+            <style>
+              #responsive-edge { width:var(--wide) }
+              @media (max-width:\(breakpoint)px) {
+                #responsive-edge { width:\(viewport - Double(shrink) + 40)px }
+              }
+            </style>
+          `);
+          return true;
+        })()
+        """)
+      try await ctx.waitForJS(page, "\(pan) === 70 && devicePixelRatio === \(normalScale)")
+      await ctx.sleep(4)
+      ctx.expectEqual(page.state.pageWidthFitFactor, nil, "large overflow is left at Actual Size")
+      _ = try await ctx.js(page, "document.querySelector('#responsive-edge').style.setProperty('--wide', '\(viewport + 20)px')")
+      try await ctx.waitUntil("late overflow that shrinks into the fit band is fitted", timeout: 5) {
+        page.state.pageWidthFitFactor != nil
+      }
+      let wideFit = page.state.pageWidthFitFactor
+      try await ctx.waitForJS(page, "\(pan) === 0 && devicePixelRatio < \(normalScale)")
+      w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: frame.width - shrink, height: frame.height), display: true)
+      try await ctx.waitUntil("a narrower breakpoint gets its own fit", timeout: 5) {
+        guard let wideFit, let narrowFit = page.state.pageWidthFitFactor else { return false }
+        return narrowFit < wideFit
+      }
+      try await ctx.waitForJS(page, "innerWidth < \(breakpoint) && \(pan) === 0 && devicePixelRatio < \(normalScale)")
+    }
+
     // Chromium drops a site's question when its document goes: the card goes with it.
     s.test("page: a site's question goes when its page reloads; Don't allow without Remember asks again", requires: web) { ctx in
       let (d, w) = try await ctx.shell()

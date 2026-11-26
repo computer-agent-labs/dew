@@ -347,6 +347,12 @@ public final class TabRuntime {
     installLinkContextMenu()
     installImageContextMenu()
     installWebKitRoutingMenu()
+    preferences.onAutomaticPageWidthFitChange = { [weak self] in
+      guard let self else { return }
+      let enabled = self.preferences.automaticPageWidthFit
+      for browser in self.browsers.values { browser.setAutomaticPageWidthFit(enabled) }
+      for id in self.peeks { self.popupHandles[id]?.setAutomaticPageWidthFit(enabled) }
+    }
     // Chromium's pages watch protected playback only with WebKit routing on in this account: set both ways, since the
     // engine an account switch reuses keeps the last account's flag.
     engine.setProtectedPlaybackWatch(preferences.playProtectedVideoWithWebKit && engine.routing != nil)
@@ -667,6 +673,7 @@ public final class TabRuntime {
     tab.liveState.hasBrowser = true
     tab.liveState.browserGeneration &+= 1
     tab.liveState.pageEngine = handle.pageEngine
+    handle.setAutomaticPageWidthFit(preferences.automaticPageWidthFit)
     apply(handle.state, to: tab, changed: applyLoading ? .all : BrowserState.Fields.all.subtracting(.loading))
   }
 
@@ -1253,7 +1260,7 @@ public final class TabRuntime {
   /// `popup` is a Peek: a link shown over its page (a popup that closes with Undo and can be kept as a page).
   public func isPeek(_ popup: any BrowserHandle) -> Bool { peeks.contains(registeredID(of: popup)) }
 
-  /// The find in page of the Peek `popup` (nil once it isn't one).
+  /// The Peek's visible state (nil once it isn't a Peek).
   public func peekFind(for popup: any BrowserHandle) -> PeekFindState? { peekFinds[registeredID(of: popup)] }
 
   /// `id` is no longer a Peek: its find ends (a kept or sent-on page starts without the bar or its highlights).
@@ -1312,6 +1319,7 @@ public final class TabRuntime {
     peeks.insert(child.id)
     peekFinds[child.id] = PeekFindState()
     child.delegate = delegateProxy
+    child.setAutomaticPageWidthFit(preferences.automaticPageWidthFit)
     source.liveState.popupBrowserID = child.id
     if source.workspace?.isPrivate != true { Analytics.capture(.peekOpened) }
     host?.presentPopup(child, for: source)
@@ -2411,7 +2419,10 @@ public final class TabRuntime {
       if live.pageBackgroundColor != state.pageBackgroundColor { live.pageBackgroundColor = state.pageBackgroundColor }
       updateToolbar(of: tab, state: state)
     }
-    if changed.contains(.zoom), live.zoomLevel != state.zoomLevel { live.zoomLevel = state.zoomLevel }
+    if changed.contains(.zoom) {
+      if live.zoomLevel != state.zoomLevel { live.zoomLevel = state.zoomLevel }
+      if live.pageWidthFitFactor != state.pageWidthFitFactor { live.pageWidthFitFactor = state.pageWidthFitFactor }
+    }
     if changed.contains(.crash) {
       if live.isCrashed != state.isCrashed { live.isCrashed = state.isCrashed }
       // Recovered some other way (reloaded, gone to another address): nothing to reload when shown.
@@ -2709,7 +2720,9 @@ public final class TabRuntime {
       signInPageLoaded(browser)
     }
     if changed.contains(.preferredSize), unparentedPopups.contains(registeredID(of: browser)) { popupContentSizeChanged(browser) }
-    if changed.contains(.fullscreen), state.isFullscreen, peeks.contains(registeredID(of: browser)) { peekWentFullScreen(browser) }
+    let id = registeredID(of: browser)
+    if changed.contains(.zoom) { peekFinds[id]?.pageWidthFitFactor = state.pageWidthFitFactor }
+    if changed.contains(.fullscreen), state.isFullscreen, peeks.contains(id) { peekWentFullScreen(browser) }
     guard let tab = tab(for: browser) else { return }
     if changed.contains(.loading) { certificatePassLoading(tab, state) }
     apply(state, to: tab, changed: changed)
@@ -3742,6 +3755,8 @@ public final class TabRuntime {
     guard peeks.contains(id), let source = popupSource(of: browser) else { return }
     host?.popupDidClose(browser)
     forgetPeek(id, browser: browser)
+    _ = browser.cancelPageWidthFit()
+    browser.setAutomaticPageWidthFit(false)
     signInLinkPopups.insert(id)
     source.liveState.popupBrowserID = id
     host?.presentPopup(browser, for: source)

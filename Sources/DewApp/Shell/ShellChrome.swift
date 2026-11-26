@@ -660,6 +660,8 @@ struct PeekModalContainer: View {
     // Rounded like the page cards it's a sibling of (it was the old 8 pt card radius).
     let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
     let eye = opened ? card.size : CGSize(width: card.width * Self.slitWidthShare, height: Self.slitHeight)
+    let fit = app.runtime.peekFind(for: handle)?.pageWidthFitFactor
+    let extraHeight = fit == nil ? 0 : ShellGeometry.peekButtonSize.height + ShellGeometry.peekButtonSpacing
     ZStack(alignment: .topLeading) {
       ZStack {
         RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -699,10 +701,10 @@ struct PeekModalContainer: View {
       // The buttons slide in after the card, run by Core Animation (`PeekButtonColumn`): a SwiftUI slide and fade
       // re-rendered them every frame on the main thread while the Peek's page loads.
       // The handle, not its id (it changes once a Peek made after its card shows gets its browser): one entrance a Peek.
-      PeekButtonColumn(entrance: ObjectIdentifier(handle), environment: buttonEnvironment, count: buttonCount) {
-        buttons
+      PeekButtonColumn(entrance: ObjectIdentifier(handle), environment: buttonEnvironment, count: buttonCount + (fit == nil ? 0 : 1)) {
+        buttons(fit: fit)
       }
-      .frame(width: frames.buttons.width + 2 * PeekButtonColumnView.overflow, height: frames.buttons.height + 2 * PeekButtonColumnView.overflow)
+      .frame(width: frames.buttons.width + 2 * PeekButtonColumnView.overflow, height: frames.buttons.height + extraHeight + 2 * PeekButtonColumnView.overflow)
       .offset(x: frames.buttons.minX - PeekButtonColumnView.overflow, y: frames.buttons.minY - PeekButtonColumnView.overflow)
     }
     .animationWrapper(Self.openSpring, value: opened)
@@ -717,7 +719,7 @@ struct PeekModalContainer: View {
                                   sidebarShown: sidebarShown)
   }
 
-  private var buttons: some View {
+  private func buttons(fit: Double?) -> some View {
     VStack(spacing: ShellGeometry.peekButtonSpacing) {
       button(icon: "checkmark", title: "Close Peek", id: "peek.close", keys: closeKeys, action: close)
       if !inMiniWindow {
@@ -727,6 +729,12 @@ struct PeekModalContainer: View {
       }
       button(icon: "pip.exit", title: inMiniWindow ? "Pop out to a new mini-window" : "Pop out to mini-window", id: "peek.popOut",
              keys: keys(.sendPopupToMiniWindow), action: popOut)
+      if let fit {
+        let title = DewToolTip.pageWidthFitTitle(fit)
+        button(icon: "arrow.left.and.right", title: title, id: "peek.widthFit",
+               keys: app.keycaps(.zoomReset), action: { _ = handle.cancelPageWidthFit() })
+          .accessibilityHint(title)
+      }
     }
   }
 

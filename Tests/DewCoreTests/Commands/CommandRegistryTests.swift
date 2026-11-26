@@ -607,7 +607,12 @@ final class CommandRegistryTests: XCTestCase {
   /// out with no page; command-bar rows for the same three.
   func testViewMenuZoomItemsRunTheZoomCommands() {
     let view = { self.env.menuBarModel().menus.first { $0.title == "View" }! }
-    XCTAssertEqual(view().items.map(\.title), ["Actual Size", "Zoom In", "Zoom Out", "", "Enter Full Screen"])
+    XCTAssertEqual(view().items.map(\.title), ["Actual Size", "Zoom In", "Zoom Out", "Fit Page Width", "", "Enter Full Screen"])
+    XCTAssertFalse(env.isMenuCommandEnabled(.fitPageWidth))
+    context.pageWidthFitAvailable = true
+    XCTAssertTrue(env.isMenuCommandEnabled(.fitPageWidth))
+    env.performMenuCommand(.fitPageWidth, keyEvent: nil)
+    XCTAssertEqual(context.log.last, "fitPageWidth")
     let ids: [CommandID] = [.zoomReset, .zoomIn, .zoomOut]
     XCTAssertEqual(view().items.prefix(3).map(\.kind), ids.map { .command($0) })
     XCTAssertEqual(view().items.prefix(3).map(\.shortcut), [Shortcut("0", .command), Shortcut("=", .command), Shortcut("-", .command)])
@@ -619,14 +624,25 @@ final class CommandRegistryTests: XCTestCase {
     env.shortcuts.setShortcuts([Shortcut("m", [.command, .option])], for: .zoomOut)
     XCTAssertEqual(view().items[2].shortcut, Shortcut("m", [.command, .option]), "a rebind shows in the menu")
 
-    let rows = env.paletteCommands()
+    let rows = env.commandBarCommands()
+    XCTAssertEqual(rows.first { $0.id == .fitPageWidth }?.row.disabled, false)
     XCTAssertEqual(ids.map { id in rows.first { $0.id == id }?.row.title }, ["Actual size", "Zoom in", "Zoom out"])
     XCTAssertEqual(rows.first { $0.id == .zoomOut }?.shortcutStrings, ["command", "option", "m"])
 
     context.popupModalTabID = context.tabs[1].id
     for id in ids { XCTAssertFalse(env.isMenuCommandEnabled(id), "a popup's mapping has no zoom: not the page under it") }
     XCTAssertTrue(env.isMenuCommandEnabled(.printPage))
+    XCTAssertFalse(env.isMenuCommandEnabled(.fitPageWidth))
+    context.popupModalIsPeek = true
+    XCTAssertTrue(env.isMenuCommandEnabled(.fitPageWidth))
+    env.performMenuCommand(.fitPageWidth, keyEvent: nil)
+    XCTAssertEqual(context.log.last, "fitPageWidth")
+    context.popupModalIsPeek = false
     context.popupModalTabID = nil
+
+    context.secondaryTabID = context.tabs[1].id
+    context.focusedArea = .secondary
+    XCTAssertTrue(env.isMenuCommandEnabled(.fitPageWidth))
 
     // Print follows the page it prints (the active one): a mini-window's with no page in the main window.
     context.primaryTabID = nil
@@ -635,6 +651,7 @@ final class CommandRegistryTests: XCTestCase {
     context.miniWindowTabID = context.tabs[1].id
     XCTAssertTrue(env.isMenuCommandEnabled(.printPage))
     XCTAssertTrue(env.isMenuCommandEnabled(.zoomOut))
+    XCTAssertTrue(env.isMenuCommandEnabled(.fitPageWidth))
     context.miniWindowTabID = nil
     XCTAssertFalse(env.isMenuCommandEnabled(.printPage))
     for id in ids {

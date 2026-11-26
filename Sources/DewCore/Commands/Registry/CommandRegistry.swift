@@ -145,9 +145,21 @@ enum Commands {
     return (secondary ? ctx.secondaryTab : ctx.primaryTab)?.commandSubtitle
   }
 
-  /// Zoom acts on the active page; a popup or Peek's page isn't it, and the popup's own mapping has no zoom.
+  /// Zoom In and Zoom Out act on the active page; a popup or Peek's page isn't it, and the popup's own mapping has no zoom.
   static func noPageToZoom(_ env: CommandEnvironment) -> Bool {
     env.context.activeTabID == nil || env.context.popupModalTabID != nil
+  }
+
+  /// Actual Size and Fit Page Width act on the visible page, including a Peek over it (only its temporary fit
+  /// there). Sign-in popups have their own commands.
+  static func pageToZoom(_ context: any CommandContext) -> UUID? {
+    if let popup = context.popupModalTabID { return context.popupModalIsPeek ? popup : nil }
+    return context.activeTabID
+  }
+
+  static func pageToZoom(_ invocation: CommandInvocation) -> UUID? {
+    if invocation.target != nil { return invocation.tabID(.activeTab) }
+    return pageToZoom(invocation.context)
   }
 
   static func noTarget(_ env: CommandEnvironment, secondary: Bool, selectionAware: Bool = true) -> Bool {

@@ -649,6 +649,10 @@ extension Commands {
         guard inv.context.popupModalIsPeek else { return }
         inv.context.startFindInPeek()
       },
+      CommandDefinition(.zoomResetInPeek, layerBehind: true) { inv in
+        guard inv.context.popupModalIsPeek, let id = inv.context.popupModalTabID else { return }
+        inv.context.zoom(id, .reset)
+      },
     ]
     return list
   }

@@ -176,6 +176,7 @@ public extension CommandEnvironment {
         commandItem(.zoomReset, "Actual Size"),
         commandItem(.zoomIn, "Zoom In"),
         commandItem(.zoomOut, "Zoom Out"),
+        commandItem(.fitPageWidth, "Fit Page Width"),
         .separator("view.sep1"),
         .init(id: "fullScreen", title: "Enter Full Screen", kind: .command(.windowFullscreen), shortcut: shortcuts.displayShortcut(for: .windowFullscreen)),
       ]),

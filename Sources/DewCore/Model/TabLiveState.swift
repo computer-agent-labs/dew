@@ -124,6 +124,7 @@ public final class TabLiveState {
   }
   public var isFullscreen = false
   public var zoomLevel: Double = 0
+  public var pageWidthFitFactor: Double?
   public var isSecure = false
   /// First navigation committed (hides the pre-paint colour overlay).
   public var startedFirstLoad = false

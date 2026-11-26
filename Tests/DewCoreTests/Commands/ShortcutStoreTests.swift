@@ -497,7 +497,7 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertFalse(store.popupMapping[.keepPopupAsPage]?.contains(Shortcut("o", .command)) ?? true, "⌘O is Traditional's")
     XCTAssertEqual(store.popupMapping[.closePeek], [Shortcut("w", .command)], "⌘W closes a Peek")
     XCTAssertEqual(store.popupMapping[.findInPeek], store.standardMapping[.findText], "⌘F finds in a Peek, as in a page")
-    XCTAssertEqual(store.popupMapping.count, 6)
+    XCTAssertEqual(store.popupMapping[.zoomResetInPeek], store.standardMapping[.zoomReset], "Actual Size works in Peek")
   }
 
   func testTraditionalPopupMappingKeepsAPeekWithCommandO() {
@@ -524,6 +524,10 @@ final class ShortcutStoreTests: XCTestCase {
 
   func testMiniWindowMappingIsSubset() {
     let (store, _) = makeStore()
+    let fit = Shortcut("0", [.command, .option])
+    store.setShortcuts([fit], for: .fitPageWidth)
+    XCTAssertEqual(store.miniWindowMapping[.fitPageWidth], [fit])
+    XCTAssertEqual(store.popupMapping[.fitPageWidth], [fit])
     let ids = Set(store.miniWindowMapping.ids)
     XCTAssertTrue(ids.isSubset(of: DefaultShortcuts.miniWindowCommands))
     XCTAssertTrue(ids.contains(.doneMainPage))

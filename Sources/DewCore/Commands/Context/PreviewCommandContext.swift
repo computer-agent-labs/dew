@@ -224,6 +224,9 @@ public final class PreviewCommandContext: CommandContext {
   public func goBack(_ tabID: UUID) { record("goBack(\(tabID))") }
   public func goForward(_ tabID: UUID) { record("goForward(\(tabID))") }
   public func startFind(_ tabID: UUID) { record("startFind(\(tabID))") }
+  public var pageWidthFitAvailable = false
+  public func canFitPageWidth(_ tabID: UUID) -> Bool { pageWidthFitAvailable }
+  public func fitPageWidth(_ tabID: UUID) { record("fitPageWidth") }
   public func zoom(_ tabID: UUID, _ action: ZoomAction) { record("zoom(\(action))") }
   public func setAudioMuted(_ tabID: UUID, muted: Bool) {
     if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].isAudioMuted = muted }
