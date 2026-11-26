@@ -126,9 +126,10 @@ final class ButtonEditing {
   var panelItemFrames: [ButtonLayout.Item: CGRect] { panelItemProbes.compactMapValues(Self.frame) }
 
   /// Where a button let go at `point` lands: the bar under it (a little beyond its edges too), before the first button
-  /// whose middle is past the pointer; else off the bars.
+  /// whose middle is past the pointer; else off the bars. The sidebar's row first: the floating panel lies over the page's
+  /// row, whose pill starts just after the band's buttons, under the panel (a drop on the panel's row went to the title bar).
   func target(at point: CGPoint, for drag: Drag) -> Target {
-    for place in ButtonLayout.Place.allCases {
+    for place in [ButtonLayout.Place.sidebar] + ButtonLayout.Place.allCases.filter({ $0 != .sidebar }) {
       guard let bar = barArea(place), bar.insetBy(dx: -8, dy: -10).contains(point) else { continue }
       let frames = itemFrames(place).filter { $0.key != drag.item }.sorted { $0.value.minX < $1.value.minX }
       return .bar(place, before: frames.first { $0.value.midX > point.x }?.key)

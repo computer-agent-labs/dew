@@ -338,12 +338,14 @@ struct TopBarLeftSegment: View {
       // Left out when empty: it would still take the spacing before it.
       if !items.isEmpty || editing {
         if sidebarVisible { Spacer(minLength: 0) }
-        row(items, editing: editing)
-          // Offered all the room after the toggle (the spacer takes what's left), so it folds only when short of it.
-          .layoutPriority(1)
-          // On the main card's band (the sidebar hidden) it folds as it would over the sidebar shown: it never takes the
-          // page's row's room.
-          .frame(maxWidth: sidebarVisible ? nil : bandRoom, alignment: .leading)
+        // On the main card's band (the sidebar hidden) it folds as it would over the sidebar shown: it never takes the
+        // page's row's room. Only as wide as its buttons there: a `.frame(maxWidth:)` took all of
+        // that room, and the page's back button sat where the hidden sidebar would end, alone mid-bar (2026-11-26).
+        AtMostWidthLayout(width: sidebarVisible ? nil : bandRoom) {
+          row(items, editing: editing)
+        }
+        // Offered all the room after the toggle (the spacer takes what's left), so it folds only when short of it.
+        .layoutPriority(1)
       }
     }
     // The whole row takes drops while customizing (left of the first: before it).
@@ -425,6 +427,21 @@ private struct AtLeastWidthLayout: Layout {
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
     let size = subviews.first?.sizeThatFits(ProposedViewSize(width: width ?? proposal.width, height: proposal.height)) ?? .zero
     return CGSize(width: max(width ?? 0, size.width), height: size.height)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+  }
+}
+
+/// Offers its content at most `width` (what's proposed when nil) and is as wide as the content then is: unlike
+/// `.frame(maxWidth:)`, which takes all of the room up to it whatever the content needs.
+private struct AtMostWidthLayout: Layout {
+  let width: CGFloat?
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let room = width.map { min(proposal.width ?? $0, $0) } ?? proposal.width
+    return subviews.first?.sizeThatFits(ProposedViewSize(width: room, height: proposal.height)) ?? .zero
   }
 
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
