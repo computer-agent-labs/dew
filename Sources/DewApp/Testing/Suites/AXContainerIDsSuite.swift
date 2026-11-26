@@ -18,7 +18,7 @@ final class AXContainerIDSuites: E2ESuiteProvider {
              timeout: 300, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
         try await AXContainerIDsRun(ctx).pages()
       }
-      s.test("prompts: sign in, open app, files, certificate", timeout: 120, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      s.test("prompts: sign in, open app, files", timeout: 120, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
         try await AXContainerIDsRun(ctx).prompts()
       }
       s.addTests(at: "dewAgent")
