@@ -80,7 +80,7 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     layer?.addSublayer(plus)
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
-    setAccessibilityHelp("New workspace, folder, page or applet")
+    setAccessibilityHelp("New workspace, folder, page or pinned page")
     setAccessibilityIdentifier("sidebar.create")
     TwinPointer.button(self)
     observation = TwinObservation(value: { [weak self] in self?.read() ?? Shown() }, changed: { [weak self] _ in
@@ -460,7 +460,7 @@ final class SidebarCreateMenu: NSView {
       // With pages selected, a new folder takes them (`AppState.newFolder`): it says so.
       case .folder: app.currentWorkspace?.isSelectMode == true ? "New Folder with Selected Pages" : "New Folder"
       case .page: isNewChat(in: app) ? "New Chat" : "New Page"
-      case .applet: "Add Applet…"
+      case .applet: "Add Pinned Page…"
       }
     }
 

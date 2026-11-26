@@ -188,7 +188,7 @@ enum TwinTabRowMenu {
       items.append(.button("Open in mini-window", systemImage: "pip") { app.effects.openMiniWindows(for: [tab]) })
     }
     if !isSelectMode, app.actions.editsApplets(in: workspace) {
-      items.append(.button("Pin as Applet", systemImage: "square.grid.3x2", enabled: app.actions.canPinAsApplet(tab)) { app.actions.pinAsApplet(tab) })
+      items.append(.button("Pin page", systemImage: "square.grid.3x2", enabled: app.actions.canPinAsApplet(tab)) { app.actions.pinAsApplet(tab) })
     }
     // Not across the private browsing boundary (`BrowserActions.canMove`). Quick takes pages too (pages without a home yet;
     // 2026-11-16), not Shared with me or the tour's Playground; the tour's practice pages stay in the Playground.
