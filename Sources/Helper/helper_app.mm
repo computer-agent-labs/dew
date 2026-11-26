@@ -1383,15 +1383,17 @@ const char kFrameBootstrap[] = R"JS((function (flags, call) {
         watch: sub => { arm('api'); return win.__dewFields && win.__dewFields !== fs ? win.__dewFields.watch(sub) : { wake: () => {} }; }
       });
       try { def(win, '__dewFields', { value: fs, writable: false, enumerable: false, configurable: true }); } catch (e) {}
+      // `arm` evaluates the real scripts synchronously (`call(5)`), so the stand-ins hand the call on and give back its
+      // answer: Dew Agent's sign-in reads what the fill did from it (`PasswordsController.agentFill`).
       if (hasPw) {
         const ps = Object.freeze({
-          dispatch: p => { arm('dispatch'); if (win.__dewPasswords && win.__dewPasswords !== ps) win.__dewPasswords.dispatch(p); }
+          dispatch: p => { arm('dispatch'); return win.__dewPasswords && win.__dewPasswords !== ps ? win.__dewPasswords.dispatch(p) : undefined; }
         });
         try { def(win, '__dewPasswords', { value: ps, writable: false, enumerable: false, configurable: true }); } catch (e) {}
       }
       if (hasAf) {
         const af = Object.freeze({
-          dispatch: p => { arm('dispatch'); if (win.__dewAutofill && win.__dewAutofill !== af) win.__dewAutofill.dispatch(p); }
+          dispatch: p => { arm('dispatch'); return win.__dewAutofill && win.__dewAutofill !== af ? win.__dewAutofill.dispatch(p) : undefined; }
         });
         try { def(win, '__dewAutofill', { value: af, writable: false, enumerable: false, configurable: true }); } catch (e) {}
       }
