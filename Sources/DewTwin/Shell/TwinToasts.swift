@@ -330,9 +330,12 @@ final class TwinToasts: NSView {
       if inToastLayer {
         // Today's main-window layer (`ToastHostingView.offscreenTranslationY`): the top of what it draws (the first card,
         // or Clear all while it shows) ends `clipMargin` below the window, at least 90 pt. By the stack's own height the
-        // card started 25 pt below, 5 pt further (the toast entrance E2E: 117.9 pt against today's 113).
-        let drawnTop = clipFrame.minY + Self.clipMargin + (rowHidden ? clearRow + 5 : 0)
-        below = clipFrame.offsetBy(dx: 0, dy: max(90, bounds.height - drawnTop + Self.clipMargin))
+        // card started 25 pt below, 5 pt further (the toast entrance E2E: 117.9 pt against today's 113). Leaving, from
+        // the clip as it last rested with its cards (today's `animateSlideOut`, from the last rects), keeping its height:
+        // the empty stack's clip took the last card ~64 pt below the window.
+        let from = stackShown ? clipFrame : clip.frame
+        let drawnTop = from.minY + Self.clipMargin + (rowHidden ? clearRow + 5 : 0)
+        below = from.offsetBy(dx: 0, dy: max(90, bounds.height - drawnTop + Self.clipMargin))
       }
       let enter = AnimationPolicy.app(.spring(response: 0.5, dampingFraction: 0.55))
       if animated, let enter { moves = max(moves, enter.duration); stackMotionEnds = enter.duration }
@@ -342,6 +345,15 @@ final class TwinToasts: NSView {
       }
 #endif
       if stackShown {
+        // Back during the last one's slide-out: the hover from where the pointer is now (today's `onResumeFromExit`,
+        // `refreshHoverFromWindow`; no pointer event comes for a still pointer). After this layout pass, which the hover
+        // would ask for again.
+        if inToastLayer, !leavingWithStack.isEmpty {
+          DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window else { return }
+            self.hover(at: window.mouseLocationOutsideOfEventStream)
+          }
+        }
         for card in leavingWithStack { card.removeFromSuperview() }
         leavingWithStack = []
         clip.frame = below
