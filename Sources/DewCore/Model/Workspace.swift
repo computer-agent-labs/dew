@@ -154,6 +154,26 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
     for (offset, tab) in newTabs.enumerated() { insertIntoTabs(tab, at: index + offset) }
   }
 
+  /// Inserts an ephemeral tour practice page at `index` using `SortKey.between` without re-spacing or marking any
+  /// existing real page dirty in `changeLog` (so synced workspaces emit zero page-order mutations).
+  public func insertPracticeTab(_ tab: BrowserTab, at index: Int) {
+    if let existing = tabs.firstIndex(of: tab) { tabs.remove(at: existing) }
+    if let other = tab.workspace, other !== self { other.removePracticeTab(tab) }
+    let i = min(max(0, index), tabs.count)
+    let lower = i > 0 ? tabs[i - 1].sortKey : nil
+    let upper = i < tabs.count ? tabs[i].sortKey : nil
+    tab.sortKey = SortKey.between(lower, upper) ?? (lower.map { $0 + 0.0001 } ?? upper.map { $0 - 1.0 } ?? 1.0)
+    tabs.insert(tab, at: i)
+    tab._setWorkspace(self)
+  }
+
+  /// Removes an ephemeral tour practice page without touching `changeLog` or re-spacing real pages.
+  public func removePracticeTab(_ tab: BrowserTab) {
+    guard let index = tabs.firstIndex(of: tab) else { return }
+    tabs.remove(at: index)
+    if tab.workspace === self { tab._setWorkspace(nil) }
+  }
+
   /// Replaces the whole list without recording changes (session restore / import). Keys are taken as-is.
   public func restoreTabs(_ restored: [BrowserTab]) {
     tabs = restored

@@ -17,7 +17,9 @@ import Observation
 @Observable
 final class HintSystem {
   /// The card hint to show (style `.card`), or nil. The UI shows it beside `anchor` in `window`, then calls `cardPresented`.
-  private(set) var card: HintCardModel?
+  private(set) var card: HintCardModel? {
+    didSet { if card?.hint != .markDone { cardDoneRow = nil } }
+  }
   /// The compact hint to show in the sidebar footer strip (style `.compact`), or nil.
   private(set) var footerCard: HintCardModel?
   /// Increments whenever a contextual tip (Lazy Search side tip or Mini Window search tip) retires or resets, so the
@@ -31,6 +33,11 @@ final class HintSystem {
   /// The practice page whose row shows its ✓ without the pointer on it: the tour's Done step says "click its ✓", and
   /// the card points at this row.
   private(set) var tourDoneRow: UUID?
+  /// The active clearable page whose row shows its ✓ without hover while the `markDone` tip card points at it.
+  private(set) var cardDoneRow: UUID?
+
+  /// True when a sidebar page row should keep its ✓ Done button visible without hover.
+  func showsDoneForRow(_ id: UUID) -> Bool { tourDoneRow == id || cardDoneRow == id }
 
   // MARK: State
 
@@ -144,18 +151,26 @@ final class HintSystem {
     var resumed: Bool
     /// The window it started in: it stays there.
     weak var app: AppState?
-    /// The Playground is there, the window is on it and the step's card may show.
+    /// The user's real regular non-private workspace acting as the tour stage (nil if none available in this window).
+    var stageWorkspaceID: UUID?
+    /// The stage workspace is ready and the step's card may show.
     var prepared = false
     /// The sidebar was hidden and the tour showed it: hidden again when the tour ends.
     var showedSidebar = false
-    /// Steps this tour leaves out, decided once and kept (a window too narrow for two pages, Ask Dew off, an
-    /// incognito workspace to come back to): the dots count the same from the first card to the last.
+    /// Steps this tour leaves out, decided once and kept: the dots count the same from the first card to the last.
     var leftOut: Set<TourStep>?
-    /// "Hop between them": they went to another workspace; the step is done when they are back in the Playground
-    /// (the steps after it are there).
+    /// Workspaces step: they hopped to another workspace (Quick, Agents, or another space) and need to return.
     var hopped = false
+    /// The outward hop was done manually by the user (not Show me).
+    var hoppedByUser = false
     /// Show me hopped for them: the card there says where they are, and its one button is Hop back (`TourCopy.bodyDemo`).
     var hopDemo = false
+    /// Whether Quick held zero real pages when this hop entered it (decides if Esc returns to the stage workspace).
+    var quickWasEmptyBeforeHop = false
+    /// Quick is currently shown in another window: show the local workspace / Next fallback instead of stealing focus.
+    var quickInOtherWindow = false
+    /// Dew Agent panel was already open when `.askDew` prepared (advances without practice credit).
+    var dewAgentWasOpenAtPrepare = false
     /// The sidebar step one part at a time (`HintLook.sidebarOneAtATime`): the part its card is on.
     var sidebarPart = 0
     /// Set Up with Dew's "Go ahead": it runs, its card is down, and the finale waits for it to settle.
@@ -163,11 +178,18 @@ final class HintSystem {
     /// Set Up with Dew's step opened Dew Agent's chat, a new one, so its prompt is in the list the card points at (once:
     /// closed by the person, it stays closed).
     var dewAgentSetupOpened = false
-    /// The step was just done in sight (by the person or by Show me): its card stays where it is and says what
-    /// happened, in place of the step's instructions, until the person presses Next (`stepDone`, `tourNext`).
+    /// Show me just demonstrated the step: its card stays where it is and says what happened until the person presses
+    /// Next (`stepDone`, `tourNext`). Self-performed steps advance immediately without a result gate.
     var result: String?
+    /// Provenance carried by `result` for `tourNext()` (false for Show me / already-open panel).
+    var resultPerformed = false
   }
   @ObservationIgnored private var tour: TourRun?
+  /// Monotonic serial bumped on every step change, start, end, or test reset to cancel stale async Show me demos.
+  @ObservationIgnored private var tourRunSerial = 0
+  @ObservationIgnored private var searchDemoTask: Task<Void, Never>?
+  /// Source window for the one-shot Skip/abandon footer receipt (`tourSkipped`).
+  @ObservationIgnored private weak var skipReceiptApp: AppState?
   /// While the last card is up: Return and Esc are its "Start browsing" (its panel can't take the keyboard, so they'd
   /// reach the page). ⌘, ⌥ and ⌃ keys pass through.
   @ObservationIgnored private var finaleKeys: Any?
@@ -231,7 +253,7 @@ final class HintSystem {
     guard let reporter = services?.actions.hints else { return }
     reporter.sink = { [weak self] event in self?.reported(event) }
     reporter.onLazySearchPick = { [weak self] id in self?.lazySearchPicked(id) }
-    reporter.onPageDone = { [weak self] id in self?.practicePageDone(id) }
+    reporter.onPageDone = { [weak self] id, workspaceID in self?.practicePageDone(id, inWorkspace: workspaceID) }
     reporter.onSideOpened = { [weak self] id in self?.sideOpened(id) }
     // A `dew` command's own task, and the keys and clicks it posts (and what those set off right after): not the person.
     reporter.isAutomatedElsewhere = { [weak self] in
@@ -269,9 +291,9 @@ final class HintSystem {
     machineDefaults.removeObject(forKey: Self.restartedByUpdaterKey)
     machineDefaults.set(false, forKey: Self.cleanQuitKey)
     guard isEnabled else {
-      // Tips aren't running this launch (the ledger can't be read or is a newer Dew's, a test run): a Playground left by
-      // a tour is still Dew's to put away. It is known by its id, not by the ledger.
-      putAwayPlayground()
+      // Tips aren't running this launch (the ledger can't be read or is a newer Dew's, a test run): any practice pages
+      // or legacy Playground left by a tour are still Dew's to sweep.
+      sweepPracticePages()
       return
     }
     observe()
@@ -279,13 +301,13 @@ final class HintSystem {
   }
 
   /// A launch as the engine sees it (tests call it for "quit and opened again"): the tour picks up or gives up, data past
-  /// setup is told so once, and a Playground no tour needs any more is put away.
+  /// setup is told so once, and practice pages or a legacy Playground no tour needs any more are swept.
   func launched(ordinary: Bool) {
     guard isEnabled else { return }
     send(.launched(ordinary: ordinary))
     if setupDone, !engine.ledger.setupFinished { send(.setupFinished(cohort: .fresh, tour: false)) }
-    // A tour cut short by a quit after it ended: its Playground is still there.
-    if !engine.ledger.tour.isActive { putAwayPlayground() }
+    // A tour cut short by a quit after it ended: sweep any lingering practice pages or legacy Playground.
+    if !engine.ledger.tour.isActive { sweepPracticePages() }
   }
 
   /// The updater's Restart was asked for `stamp` (seconds since 1970; 0: never) and this launch follows it. Not one from
@@ -388,6 +410,7 @@ final class HintSystem {
     saveWork?.cancel()
     tourPoll?.cancel()
     tourPoll = nil
+    cancelSearchDemo()
     watchFinaleKeys(false)
     watchResultKeys(false)
     cardGoneWork?.cancel()
@@ -399,8 +422,8 @@ final class HintSystem {
     tourCard = nil
     lazySearchLine = nil
     tourDoneRow = nil
-    AgentPresence.shared.onQuestionAsked = nil
-    AgentPresence.shared.onQuestionAnsweredFromSearch = nil
+    cardDoneRow = nil
+    AppExtras.hints?.watchAgents(asked: nil, answeredFromSearch: nil)
     HintAnchors.onRegister = nil
     let reporter = services?.actions.hints
     reporter?.sink = nil
@@ -664,6 +687,9 @@ final class HintSystem {
       context.stats[.pagesInWorkspace] = workspace.tabs.count
       context.stats[.unlockedPagesInWorkspace] = workspace.tabs.reduce(0) { $0 + ($1.locked ? 0 : 1) }
       context.stats[.clearablePagesInWorkspace] = workspace.tabs.reduce(0) { $0 + (LockedSection.isClearTarget($1) ? 1 : 0) }
+      if let active = workspace.primaryTab, !active.displayInSideView, LockedSection.isClearTarget(active) {
+        context.flags.insert(.activePageClearable)
+      }
       // "Too many pages" is the list no longer fitting the sidebar, whatever their number; then, the most loose
       // pages one site has (a folder's worth).
       let overflows = app.dragController.tabList?.mainListOverflows == true
@@ -737,19 +763,35 @@ final class HintSystem {
         }
       }
     }
-    if let playground = services?.actions.playground, app.currentWorkspace === playground {
-      let practice = playground.primaryTabs.filter(\.isPlaygroundPractice)
-      if let page = practice.first(where: { $0 === playground.primaryTab }) ?? practice.first {
+    // Tour practice row target (Page two preferred, else first practice primary tab in the current workspace or stage)
+    // and return workspace tile target (the starting stage workspace when hopped away during `.workspaces`).
+    if let ws = app.currentWorkspace {
+      let practice = ws.primaryTabs.filter(\.isPlaygroundPractice)
+      if let page = practice.first(where: { $0.title == TourScript.practicePage })
+            ?? practice.first(where: { $0 === ws.primaryTab })
+            ?? practice.first {
         targets[.playgroundPageRow] = page.id
         targets[.practiceDoneButton] = page.id
       }
-      // The workspace the person goes back to: the one they came from, which the Playground was made right after.
+    }
+    if let doneRow = cardDoneRow {
+      targets[.practiceDoneButton] = doneRow
+    }
+    if let stage = currentStageWorkspace(for: app) {
+      if app.currentWorkspace !== stage {
+        targets[.homeWorkspaceTile] = stage.id
+      } else if let other = services?.library.visibleWorkspacesInThisWindow.first(where: { $0 !== stage && !$0.isPrivate }) {
+        targets[.homeWorkspaceTile] = other.id
+      }
+    } else if let playground = services?.actions.playground {
+      // UI scenario / legacy fallback when a Playground workspace is explicitly mounted.
       let all = services?.library.workspaces ?? []
       let before = all.firstIndex { $0 === playground }.flatMap { $0 > 0 ? all[$0 - 1] : nil }
-      if let back = home() ?? before { targets[.homeWorkspaceTile] = back.id }
-    } else if let playground = services?.actions.playground {
-      // Away from the Playground ("Hop between them", gone to another workspace): the tile to come back to is its own.
-      targets[.homeWorkspaceTile] = playground.id
+      if app.currentWorkspace === playground, let back = home() ?? before {
+        targets[.homeWorkspaceTile] = back.id
+      } else if app.currentWorkspace !== playground {
+        targets[.homeWorkspaceTile] = playground.id
+      }
     }
     HintAnchors.targets[window.windowNumber] = targets
   }
@@ -910,7 +952,18 @@ final class HintSystem {
 
   /// A hint's words with its keys as they are now (the mode, the layout, the person's own keys). Nil: its command has
   /// no key and the hint has nothing to say without one.
-  private func words(_ copy: HintCopy, command: CommandID?) -> (title: String, text: String, keys: [String])? {
+  private func words(_ copy: HintCopy, command: CommandID?, hint: HintID? = nil, app: AppState? = nil) -> (title: String, text: String, keys: [String])? {
+    let targetApp = app ?? keyApp
+    if let hint, hint == .askDew || hint == .tourSkipped {
+      let keys = command.flatMap { env?.shortcuts.keycaps(for: shownCommand($0)) } ?? []
+      let avail = askDewAvailability(in: targetApp)
+      guard let resolved = HintCatalogue.dewAgentTipCopy(for: hint, availability: avail, hasKey: !keys.isEmpty) else { return nil }
+      return (resolved.title, resolved.body, resolved.usesKey ? keys : [])
+    }
+    if hint == .workspace {
+      let row = targetApp.map(rowIsOn) ?? true
+      return (copy.title, HintCatalogue.workspaceTipBody(row: row), [])
+    }
     let keys = !copy.staticKeys.isEmpty ? copy.staticKeys : (command.flatMap { env?.shortcuts.keycaps(for: shownCommand($0)) } ?? [])
     var title = copy.title
     guard var text = copy.text(hasKey: !keys.isEmpty) else { return nil }
@@ -992,7 +1045,11 @@ final class HintSystem {
         return send(.notPresented(token: token))
       }
     }
-    guard let wording = words(definition.copy, command: effectiveCommand) else {
+    // The Skip/abandon footer receipt only presents in the source window where the tour ended.
+    if presentation.hint == .tourSkipped, let source = skipReceiptApp, app !== source {
+      return send(.notPresented(token: token))
+    }
+    guard let wording = words(definition.copy, command: effectiveCommand, hint: presentation.hint, app: app) else {
       return send(.notPresented(token: token))
     }
     // The Folder hint must point at an actual qualifying loose page in a regular workspace.
@@ -1013,7 +1070,14 @@ final class HintSystem {
       let icon = HintCatalogue.sanitizedIcon(rawIcon, fallback: definition.copy.icon)
       presentCompact(token: token, hint: presentation.hint, icon: icon, title: wording.title, text: wording.text, keys: wording.keys, in: app)
     case .card:
+      if presentation.hint == .markDone, let active = app.currentWorkspace?.primaryTab, !active.locked {
+        cardDoneRow = active.id
+        setRowTargets(for: app, window)
+      } else {
+        cardDoneRow = nil
+      }
       guard let model = cardModel(presentation.hint, command: effectiveCommand, token: token, window: window.windowNumber) else {
+        cardDoneRow = nil
         return send(.notPresented(token: token))
       }
       cardGoneWork?.cancel()
@@ -1029,8 +1093,9 @@ final class HintSystem {
   /// A catalogue hint's card with its words and keys as they are now, for a main window. Nil: the hint has no control
   /// to sit beside, or nothing to say without a key its command hasn't got. (UI scenarios build theirs here too.)
   func cardModel(_ hint: HintID, command: CommandID? = nil, token: Int, window: Int) -> HintCardModel? {
+    let targetApp = services?.windows.open.first { $0.window?.windowNumber == window } ?? keyApp
     guard let definition = HintCatalogue.definition(hint, in: engine.catalogue), let anchor = definition.anchor,
-          let wording = words(definition.copy, command: command ?? definition.command) else { return nil }
+          let wording = words(definition.copy, command: command ?? definition.command, hint: hint, app: targetApp) else { return nil }
     return HintCardModel(token: token, hint: hint, icon: HintCatalogue.sanitizedIcon(definition.copy.icon), title: wording.title,
                          body: HintText.withoutKeys(wording.text), bodyParts: HintText.parts(wording.text, keys: wording.keys),
                          keys: wording.keys, anchor: anchor, windowNumber: window, mastered: false)
@@ -1172,7 +1237,7 @@ final class HintSystem {
     }
     guard let definition = HintCatalogue.definition(hint, in: engine.catalogue), let window = app.window else { return }
     let command: CommandID? = definition.command ?? (hint == .shortcut ? .toggleExtensionsManager : hint == .dewWay ? .copyLinkMainPage : nil)
-    guard let wording = words(definition.copy, command: command) else { return }
+    guard let wording = words(definition.copy, command: command, hint: hint, app: app) else { return }
     let rawIcon = (hint == .shortcut || hint == .dewWay)
       ? (command.flatMap { commandIcon($0) } ?? definition.copy.icon)
       : definition.copy.icon
@@ -1396,19 +1461,36 @@ final class HintSystem {
   /// then the tour ends: they asked for it on the welcome card, and skipping a tour isn't
   /// saying no to that. Not in a build without Dew Agent, nor from the step itself or the last card.
   func tourSkip() {
+    cancelSearchDemo()
     if let run = tour, dewAgentSetupWanted, dewAgentAvailable, ![.dewAgentSetup, .finale].contains(run.step),
        run.leftOut?.contains(.dewAgentSetup) != true {
       tourSkipsToSetup = true
       clearPracticeToast(always: true)
+      sweepPracticePages(clearHome: false)
       return send(.tourSkipTo(.dewAgentSetup))
     }
+    skipReceiptApp = tour?.app ?? keyApp
     send(.tourSkip)
   }
 
   /// The last card's "Start browsing" (and Return or Esc while it's up).
   func tourFinish() {
+    cancelSearchDemo()
     closeTourDewAgent()
     send(.tourFinish)
+  }
+
+  /// Called by `DewAgentChatController.showPanel` when the person themselves opens the Dew Agent panel from closed.
+  func userOpenedDewAgent(in app: AppState) {
+    guard let run = tour, run.step == .askDew, run.prepared, run.result == nil, !tourSilenced,
+          run.app === app, !tourOpenedDewAgent, !run.dewAgentWasOpenAtPrepare else { return }
+    send(.tourStepDone(.askDew, performed: true))
+  }
+
+  private func cancelSearchDemo() {
+    tourRunSerial &+= 1
+    searchDemoTask?.cancel()
+    searchDemoTask = nil
   }
 
   /// When Set Up with Dew's step opened Dew Agent (uptime): the field's focus is given up for a moment after.
@@ -1429,142 +1511,165 @@ final class HintSystem {
     app.refreshDisplayedTabs()
   }
 
-  /// "Show me" on a step's card: does the step for the person, the way they would, and so moves on to the next card. It
-  /// is there from the start. What it does isn't counted as theirs (`HintReporter.automated`), so the step is said done
-  /// here.
+  /// "Show me" on a step's card: does the step for the person, the way they would, and shows the result beat (`Next`)
+  /// so a slow reader can see what happened. Never grants `practiced` credit so tips still back up watched skills.
   func tourShowMe() {
     guard let services, let tour, tour.prepared, tour.result == nil else { return }
     let actions = services.actions
-    // Every step but the last two happens in the Playground (those don't use it).
-    guard let playground = actions.playground
-            ?? ([.askDew, .dewAgentSetup, .finale].contains(tour.step) ? services.library.currentWorkspace : nil)
-    else { return }
     switch tour.step {
     case .lazySearch:
-      guard let page = playground.tabs.first(where: { $0.isPlaygroundPractice && $0.title == TourScript.practicePage })
-              ?? playground.tabs.first(where: \.isPlaygroundPractice) else { return }
+      guard let app = tour.app, let stage = currentStageWorkspace(for: app) else {
+        return send(.tourStepDone(.lazySearch, performed: false))
+      }
+      guard let page = stage.tabs.first(where: { $0.isPlaygroundPractice && $0.title == TourScript.practicePage })
+              ?? stage.tabs.first(where: \.isPlaygroundPractice) else {
+        return send(.tourStepDone(.lazySearch, performed: false))
+      }
       showLazySearch(finding: page)
     case .done:
-      let practice = playground.primaryTabs.filter(\.isPlaygroundPractice)
-      guard let page = practice.first(where: { $0 === playground.primaryTab }) ?? practice.first else { return }
-      // With its "Marked as done" toast: that's what the person would see.
-      actions.hints.automated { actions.removeTab(page, userInitiated: true) }
+      guard let app = tour.app, let stage = currentStageWorkspace(for: app) else {
+        return send(.tourStepDone(.done, performed: false))
+      }
+      let practice = stage.primaryTabs.filter(\.isPlaygroundPractice)
+      guard let page = practice.first(where: { $0.title == TourScript.practicePage })
+              ?? practice.first(where: { $0 === stage.primaryTab })
+              ?? practice.first else {
+        return send(.tourStepDone(.done, performed: false))
+      }
+      // Detach genuine subpages before removing the practice parent, keeping the "Marked as done" toast.
+      actions.removePracticeTabForShowMe(page)
       tour.app?.refreshDisplayedTabs(immediately: true)
       guard page.liveState.pendingDeletion else { return }
       notePracticeToast()
-      stepDone(.done, said: result(of: .done))
+      stepDone(.done, said: result(of: .done), performed: false)
     case .sidebar:
-      // Nothing to do here but read: its button is "Next". One part at a time, "Next" goes on to the next part first.
+      // Walks through Locked pages → Pages → Side one section at a time in the person's own workspace.
       if HintLook.sidebarOneAtATime, tour.sidebarPart + 1 < TourStep.sidebarParts(locked: LockedSection.isEnabled) {
         self.tour?.sidebarPart += 1
         refreshTour()
       } else {
-        send(.tourStepDone(.sidebar))
+        clearTourSections()
+        send(.tourStepDone(.sidebar, performed: true))
       }
     case .workspaceRow:
       guard let app = tour.app, app === keyApp, let row = app.workspaceRow, row.isOn else { return }
       row.pinOpen()
       refreshTour()
     case .split:
-      let practice = playground.primaryTabs.filter(\.isPlaygroundPractice)
-      guard let page = practice.first(where: { $0 === playground.primaryTab }) ?? practice.first else { return }
+      guard let app = tour.app, let stage = currentStageWorkspace(for: app) else {
+        return send(.tourStepDone(.split, performed: false))
+      }
+      let practice = stage.primaryTabs.filter(\.isPlaygroundPractice)
+      guard let page = practice.first(where: { $0 === stage.primaryTab }) ?? practice.first else { return }
       actions.hints.automated { actions.toggleTabInSideView(page, userInitiated: true) }
       tour.app?.refreshDisplayedTabs(immediately: true)
       guard page.displayInSideView else { return }
-      stepDone(.split, said: result(of: .split))
+      stepDone(.split, said: result(of: .split), performed: false)
     case .workspaces:
       guard let app = tour.app, app === keyApp else { return }
-      if app.currentWorkspace === playground {
-        // There…
-        actions.hints.automated {
-          if let home = home(), !services.library.isShownInOtherWindow(home) {
-            actions.goToWorkspace(home, userInitiated: false)
-          } else {
-            actions.goToPreviousWorkspace()
-          }
+      // Quick shown in another window: card button is "Next", advances without stealing another window or granting credit.
+      if tour.quickInOtherWindow && !tour.hopped {
+        return send(.tourStepDone(.workspaces, performed: false))
+      }
+      let stage = currentStageWorkspace(for: app)
+      if !tour.hopped, app.currentWorkspace === stage || stage == nil {
+        let quick = actions.ensureQuick()
+        guard !services.library.isShownInOtherWindow(quick) else {
+          return send(.tourStepDone(.workspaces, performed: false))
         }
-        guard app.currentWorkspace !== playground else { return }
+        // Show me switches cleanly into Quick without opening Lazy Search, so the away card with "Hop back" stays visible.
+        actions.hints.automated { actions.goToWorkspace(quick, userInitiated: false) }
+        guard app.currentWorkspace === quick else { return }
         self.tour?.hopped = true
+        self.tour?.hoppedByUser = false
         self.tour?.hopDemo = true
         if rowIsOn(app) { app.workspaceRow?.pinOpen() }
         refreshTour()
-        // It stays there until the person presses Hop back (no words that change before a slow
-        // reader is done; it came back by itself after 2.2 s).
       } else {
-        // …and back: Hop back, Show me's away card's one button. That press is their go-ahead, so the next card comes
-        // without a result card first.
-        let demo = tour.hopDemo
-        actions.hints.automated { actions.goToWorkspace(playground, userInitiated: false) }
+        // "Hop back": returns directly to the starting workspace and advances with `performed: false`.
+        actions.hints.automated {
+          if let stage, !services.library.isShownInOtherWindow(stage), services.library.workspaces.contains(stage),
+             stage.archivedTimestamp == nil {
+            actions.goToWorkspace(stage, userInitiated: false)
+          } else {
+            actions.goToLastAccessedWorkspace()
+          }
+        }
         app.refreshDisplayedTabs(immediately: true)
-        guard app.currentWorkspace === playground else { return }
-        if demo { return send(.tourStepDone(.workspaces)) }
-        stepDone(.workspaces, said: result(of: .workspaces))
+        send(.tourStepDone(.workspaces, performed: false))
       }
     case .askDew:
       guard let app = tour.app, app === keyApp else { return }
       // AI off: its button is "Turn on AI". AI and Ask Dew come on, and the card asks again.
       guard askDewOn else { return turnOnAI() }
-      // Opens Dew Agent's chat itself (its key explains a selection on the page instead, when there is one). What's asked
-      // there is the person's own: nothing is typed or sent for them.
       if !Self.showsDewAgent(app) {
-        actions.hints.automated { AppExtras.hints?.showAskDew(in: app, list: false) }
         tourOpenedDewAgent = true
+        actions.hints.automated { AppExtras.hints?.showAskDew(in: app, list: false) }
       }
-      refreshTour()
+      stepDone(.askDew, said: result(of: .askDew), performed: false)
     case .dewAgentSetup:
-      // (Its card has no Show me: the command's Show me is its Go ahead.)
       tourDewAgentSetupGoAhead()
     case .finale:
       tourFinish()
     }
   }
 
-  /// Show me on Lazy Search: the real box opens, "page two" is typed into it a letter at a time, its row stays
-  /// highlighted for a beat, then it opens (moment 2: it jumped to Page two and the box never
-  /// showed). At a pace that can be followed, about 3 s (it was over in 1.7 s), and typed
-  /// through the field as keys would be, so the words aren't shown selected. The card is down while the box is up, as for the person's own search; the pick is said done here (it
-  /// isn't the person's). Without the box (no command bar, or it doesn't come): the page opens as before.
+  /// Show me on Lazy Search: bound to the run serial, step, window, and exact Lazy Search modal it opened; checks
+  /// cancellation and modal ownership after each suspension and before any edit, highlight, dismiss, or navigation.
   private func showLazySearch(finding page: BrowserTab) {
     guard let services, let app = tour?.app, let env = services.commandSystem?.env, env.modals.modal == nil else { return }
+    cancelSearchDemo()
+    let serial = tourRunSerial
     let actions = services.actions
-    let openPlainly: @MainActor () -> Void = { [weak self] in
-      guard let self else { return }
-      actions.hints.automated { actions.goToTab(page, userInitiated: false) }
-      app.refreshDisplayedTabs(immediately: true)
-      self.stepDone(.lazySearch, said: self.result(of: .lazySearch))
-    }
     env.presentLazySearch()
-    Task { @MainActor [weak self] in
+    let ownedModalID = env.modals.modalID
+    searchDemoTask = Task { @MainActor [weak self] in
       let stillHere: @MainActor () -> Bool = { [weak self] in
-        self?.tour?.step == .lazySearch && self?.tour?.result == nil && self?.tour?.app === app
+        guard let self, !Task.isCancelled else { return false }
+        return self.tourRunSerial == serial && self.tour?.step == .lazySearch && self.tour?.result == nil
+          && self.tour?.app === app
       }
-      // The tour moved on (or ended) mid-way: the box it opened goes too, or it would hold every card after it back.
-      let leave: @MainActor (LazySearchModel?) -> Void = { model in
-        if let model, services.commandSystem?.currentLazySearchModel === model { env.modals.dismiss() }
+      let ownsModal: @MainActor () -> Bool = {
+        env.modals.modal != nil && env.modals.modalID == ownedModalID
       }
-      // The box comes in, and is seen before anything is typed into it.
+      let dismissOwned: @MainActor () -> Void = {
+        if ownsModal() { env.modals.dismiss() }
+      }
+      let openPlainly: @MainActor () -> Void = { [weak self] in
+        guard let self, stillHere() else { return }
+        actions.hints.automated { actions.goToTab(page, userInitiated: false) }
+        app.refreshDisplayedTabs(immediately: true)
+        self.stepDone(.lazySearch, said: self.result(of: .lazySearch), performed: false)
+      }
       try? await Task.sleep(for: Self.showMeBoxPause)
-      guard let self, stillHere() else { return leave(services.commandSystem?.currentLazySearchModel) }
-      guard let model = services.commandSystem?.currentLazySearchModel else { return openPlainly() }
-      // Typed as a person would.
+      guard let self, stillHere() else { return dismissOwned() }
+      guard ownsModal(), let model = services.commandSystem?.currentLazySearchModel else {
+        // Another modal replaced ours (or user dismissed it): never touch a replacement modal.
+        if env.modals.modal == nil { openPlainly() }
+        return
+      }
       let words = TourScript.practicePage.lowercased()
       for count in 1...words.count {
-        // Through the field's editor, as a key would (setting the text outright selects it all).
-        if let editor = CommandBarFieldRegistry.field?.currentEditor() as? NSTextView, editor.string.lowercased().hasPrefix(String(words.prefix(count - 1))) {
-          // (Over an inline completion's selected rest, as a key types over it.)
+        guard stillHere(), ownsModal(), services.commandSystem?.currentLazySearchModel === model else {
+          if !stillHere() { dismissOwned() }
+          return
+        }
+        if let editor = CommandBarFieldRegistry.field?.currentEditor() as? NSTextView,
+           editor.string.lowercased().hasPrefix(String(words.prefix(count - 1))) {
           editor.insertText(String(words.dropFirst(count - 1).prefix(1)), replacementRange: editor.selectedRange())
         } else {
           model.searchText = String(words.prefix(count))
         }
         try? await Task.sleep(for: Self.showMeLetter)
-        guard stillHere() else { return leave(model) }
-        // The box went mid-way (a click outside it, Esc): the page opens as Show me would have it.
-        guard services.commandSystem?.currentLazySearchModel === model else { return openPlainly() }
+        guard stillHere() else { return dismissOwned() }
+        guard ownsModal(), services.commandSystem?.currentLazySearchModel === model else { return }
       }
-      // Its row, once the results have it (they come within a frame or two).
       var row: Int?
       for _ in 0..<20 {
-        // An open page is a row of its own, or a Top Hit that knows its open page.
+        guard stillHere(), ownsModal(), services.commandSystem?.currentLazySearchModel === model else {
+          if !stillHere() { dismissOwned() }
+          return
+        }
         row = model.flatOptions.firstIndex {
           switch $0.action {
           case .tab(let id, _): id == page.id
@@ -1574,24 +1679,27 @@ final class HintSystem {
         }
         if row != nil { break }
         try? await Task.sleep(for: .milliseconds(50))
-        guard stillHere() else { return leave(model) }
-        guard services.commandSystem?.currentLazySearchModel === model else { return openPlainly() }
+        guard stillHere() else { return dismissOwned() }
+        guard ownsModal(), services.commandSystem?.currentLazySearchModel === model else { return }
       }
       guard let row else {
-        env.modals.dismiss()
+        dismissOwned()
         return openPlainly()
+      }
+      guard stillHere(), ownsModal(), services.commandSystem?.currentLazySearchModel === model else {
+        if !stillHere() { dismissOwned() }
+        return
       }
       model.highlightedIndex = row
       try? await Task.sleep(for: Self.showMeRowHold)
-      guard stillHere() else { return leave(model) }
-      guard services.commandSystem?.currentLazySearchModel === model else { return openPlainly() }
+      guard stillHere() else { return dismissOwned() }
+      guard ownsModal(), services.commandSystem?.currentLazySearchModel === model else { return }
       actions.hints.automated { model.choose(at: row) }
       app.refreshDisplayedTabs(immediately: true)
-      // (The box closes as a pick closes it; the card comes back saying so.)
-      if app.currentWorkspace?.primaryTab === page || actions.playground?.primaryTab === page {
-        self.stepDone(.lazySearch, said: self.result(of: .lazySearch))
+      if app.currentWorkspace?.primaryTab === page {
+        self.stepDone(.lazySearch, said: self.result(of: .lazySearch), performed: false)
       } else {
-        if env.modals.modal != nil { env.modals.dismiss() }
+        dismissOwned()
         openPlainly()
       }
     }
@@ -1621,15 +1729,18 @@ final class HintSystem {
     }
   }
 
-  /// Return and Esc finish the tour while its last card is up (`finaleKeys`).
+  /// Return and Esc finish the tour while its last card is up (`finaleKeys`), only when no input field has focus so a
+  /// question typed into Dew Agent while the finale is up is sent cleanly instead of swallowed.
   private func watchFinaleKeys(_ on: Bool) {
     if on, finaleKeys == nil {
       finaleKeys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
         nonisolated(unsafe) let e = event
         let taken = MainActor.assumeIsolated { () -> Bool in
           guard let self, self.tourCard?.step == .finale, self.tourCard?.hidden == false,
+                let app = self.tour?.app, let window = app.window, e.window === window,
                 e.modifierFlags.intersection([.command, .option, .control]).isEmpty,
-                [36, 76, 53].contains(e.keyCode) else { return false }  // Return, Enter, Esc
+                [36, 76, 53].contains(e.keyCode),  // Return, Enter, Esc
+                self.fieldHasKeyboard(app, window) == nil else { return false }
           self.tourFinish()
           return true
         }
@@ -1702,23 +1813,26 @@ final class HintSystem {
       defaults.removeObject(forKey: Self.dewAgentSetupKey)
       let out = (tour?.leftOut ?? []).union([.dewAgentSetup])
       tour?.leftOut = out
-      send(.tourStepDone(.askDew))
+      send(.tourStepDone(.askDew, performed: false))
     default:
       break
     }
   }
 
   /// Set Up with Dew's step is over (started and settled, Not now, or not to be asked): on to the last card; after
-  /// "Skip tour" brought it (`tourSkip`), the tour ends there, as skipped.
+  /// "Skip tour" brought it (`tourSkip`), the tour ends there, as skipped (starting the skip receipt's 120s chance now).
   private func dewAgentSetupAnswered() {
-    send(tourSkipsToSetup ? .tourSkip : .tourStepDone(.dewAgentSetup))
+    if tourSkipsToSetup {
+      skipReceiptApp = tour?.app ?? keyApp
+      send(.tourSkip)
+    } else {
+      send(.tourStepDone(.dewAgentSetup, performed: false))
+    }
   }
 
   /// "Skip tour" brought Set Up with Dew's card: answering it ends the tour.
   @ObservationIgnored private var tourSkipsToSetup = false
 
-  /// Ask Dew is on (Settings › AI) in a build that has Dew Agent: the chat opens, and the top bar has its button. Off,
-  /// the tour has no Dew Agent step.
   /// Dew Agent is in this build (its chat and the backend): the tour has its steps, with AI off too.
   private var dewAgentAvailable: Bool {
     guard let services else { return false }
@@ -1730,28 +1844,71 @@ final class HintSystem {
     return backend.ai.isOn(.chat)
   }
 
+  /// Unified Ask Dew availability check (matching `AppState+DewAgentChat.swift` page/workspace privacy checks and panel
+  /// open state) used across opening card, finale, `tourSkipped`, and `askDew`.
+  func askDewAvailability(in app: AppState?) -> AskDewAvailability {
+    guard dewAgentAvailable, let app else { return .unavailable }
+    if app.currentWorkspace?.isPrivate == true || app.currentWorkspace?.isAgents == true { return .unavailable }
+    if let tab = app.focusedTab ?? app.mainPaneTab, app.runtime.dewAgentIsOff(on: tab) { return .unavailable }
+    guard askDewOn else { return .aiOff }
+    return .ready(panelOpen: Self.showsDewAgent(app))
+  }
+
   /// Dew Agent's chat is open in this window's right panel.
   private static func showsDewAgent(_ app: AppState) -> Bool {
     app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
   }
 
-  /// The workspace the person was on when the tour took them to the Playground.
+  /// The stored starting workspace (for legacy Playground cleanup and resuming a mid-tour stage).
   private func home() -> Workspace? {
     guard let services, let id = defaults.string(forKey: Self.homeKey).flatMap(UUID.init(uuidString:)) else { return nil }
     return services.library.workspaces.first { $0.id == id && !$0.isPlayground && !$0.isAgents }
   }
 
+  /// Whether a candidate workspace is a valid stage in this window (regular, non-private, unarchived, not in another window).
+  private func isValidStage(_ workspace: Workspace, in app: AppState) -> Bool {
+    guard let services else { return false }
+    guard !workspace.isPrivate, !workspace.isBuiltIn, workspace.archivedTimestamp == nil,
+          services.library.workspaces.contains(workspace) else { return false }
+    return app.currentWorkspace === workspace || !services.library.isShownInOtherWindow(workspace)
+  }
+
+  /// The active stage workspace already pinned to the current tour run, if still valid in `app`.
+  private func currentStageWorkspace(for app: AppState) -> Workspace? {
+    guard let services else { return nil }
+    if let id = tour?.stageWorkspaceID,
+       let ws = services.library.workspaces.first(where: { $0.id == id }),
+       isValidStage(ws, in: app) {
+      return ws
+    }
+    if let ws = home(), isValidStage(ws, in: app) { return ws }
+    return nil
+  }
+
+  /// Resolves the user's real regular non-private workspace for staging the tour: stored/pinned stage first, then `app`'s
+  /// current workspace, then the first regular non-private workspace not shown in another window. Nil if none exists.
+  private func resolveStageWorkspace(for app: AppState) -> Workspace? {
+    guard let services else { return nil }
+    if let existing = currentStageWorkspace(for: app) { return existing }
+    if let current = app.currentWorkspace, isValidStage(current, in: app) { return current }
+    return services.library.workspaces.first { isValidStage($0, in: app) }
+  }
+
   private func beginStep(_ step: TourStep, cohort: TourCohort, resumed: Bool) {
+    cancelSearchDemo()
+    if step != .sidebar { clearTourSections() }
     tourQuickLooks = 0
     var run = TourRun(step: step, cohort: cohort, resumed: resumed)
     // It stays in the window it started in (a closed one: the window in front).
     run.app = tour?.app.flatMap { $0.isClosed ? nil : $0 } ?? keyApp
+    run.stageWorkspaceID = tour?.stageWorkspaceID ?? defaults.string(forKey: Self.homeKey).flatMap(UUID.init(uuidString:))
     run.showedSidebar = tour?.showedSidebar ?? false
     run.leftOut = tour?.leftOut
     tour = run
     tourCard = nil
     lazySearchLine = nil
     tourDoneRow = nil
+    cardDoneRow = nil
     lookForTour()
   }
 
@@ -1784,15 +1941,18 @@ final class HintSystem {
   }
 
   /// What the tour's state depends on, read so `watchQuiet` hears a change at once (the workspace left, Lazy Search
-  /// opened, the sidebar hidden).
+  /// opened, the sidebar hidden, active page or selection changed for Done key safety).
   @discardableResult
   private func tourInputs() -> [String] {
     guard let tour, let services else { return [] }
-    return ["\(services.actions.playground?.tabs.count ?? -1)", tour.app?.shownWorkspace?.id.uuidString ?? "",
-            "\(tour.app.map(Self.showsDewAgent) ?? false)", "\(askDewOn)", "\(tour.app?.workspaceRow?.isVisible ?? false)",
-            "\(tour.app?.layout.showLeftPanel ?? false)", "\(services.commandSystem?.env.modals.modal != nil)",
-            "\(tour.app?.isAnyModalShowing ?? false)", "\(tour.app?.showsThemePicker ?? false)",
-            "\(services.preferences.enableNudges)", "\(tour.app.map { AppExtras.hints?.askFieldFocused(in: $0) == true } ?? false)"]
+    let ws = tour.app?.shownWorkspace
+    return ["\(ws?.tabs.count ?? -1)", ws?.id.uuidString ?? "", ws?.primaryTab?.id.uuidString ?? "",
+            "\(ws?.liveState.selection.count ?? 0)", "\(tour.app.map(Self.showsDewAgent) ?? false)", "\(askDewOn)",
+            "\(tour.app?.workspaceRow?.isVisible ?? false)", "\(tour.app?.layout.showLeftPanel ?? false)",
+            "\(services.commandSystem?.env.modals.modal != nil)", "\(tour.app?.isAnyModalShowing ?? false)",
+            "\(tour.app?.showsThemePicker ?? false)", "\(services.preferences.enableNudges)",
+            "\(tour.app.map { AppExtras.hints?.askFieldFocused(in: $0) == true } ?? false)", "\(env?.shortcuts.revision ?? 0)",
+            env?.shortcuts.mappingMode.rawValue ?? ""]
   }
 
   /// The tour may show in its window now: setup's card is gone, the windows of the last quit are back, no modal is up.
@@ -1810,10 +1970,13 @@ final class HintSystem {
     tourWaits = false
     tourLooksSoon = false
     guard var run = tour, let services, engine.ledger.tour.isActive else { return }
+    let actions = services.actions
     if tourSilenced {
       if tourCard != nil { tourCard = nil }
       if lazySearchLine != nil { lazySearchLine = nil }
       if tourDoneRow != nil { tourDoneRow = nil }
+      clearTourSections()
+      if actions.hasAnyPracticePages || actions.playground != nil { sweepPracticePages(clearHome: false) }
       return
     }
     if run.app == nil || run.app?.isClosed == true { run.app = keyApp }
@@ -1822,7 +1985,6 @@ final class HintSystem {
       tourWaits = true
       return
     }
-    let actions = services.actions
 
     if !run.prepared {
       guard tourMayPrepare(app) else {
@@ -1830,164 +1992,169 @@ final class HintSystem {
         tourWaits = true
         return
       }
+      // First resume of a legacy active tour that still has an old Playground workspace: put it away cleanly first
+      // (preserving user pages, return workspace, and requested Dew Agent setup) before staging in the real workspace.
+      if actions.playground != nil {
+        putAwayPlayground(clearHome: false)
+      }
+      let stage = resolveStageWorkspace(for: app)
       // Which steps this tour leaves out: decided at its first card, as things are then.
       if run.leftOut == nil {
-        var out: Set<TourStep> = []
-        if !splitFits(app) { out.insert(.split) }
-        // The row that opens from the workspace's name is Classic sidebar off's. (The sidebar step is everyone's:
-        // without the Locked section it is Pages and Side.)
-        // Its row and the hop are one card now (`TourScript.copy(.workspaces, row:)`).
-        out.insert(.workspaceRow)
-        let comesBackTo = home() ?? (app.currentWorkspace.map { $0.isPlayground || $0.isAgents } == true ? nil : app.currentWorkspace)
-        // Ask Dew is everyone's, with AI off too: its card asks for AI first. Not without Dew Agent in the build.
-        if !dewAgentAvailable || comesBackTo?.isPrivate == true { out.insert(.askDew) }
-        // Set Up with Dew only when its tick was kept (with AI off too: the card asks for it).
+        var out: Set<TourStep> = [.workspaceRow, .split]
+        if stage == nil {
+          out.insert(.sidebar)
+          out.insert(.lazySearch)
+          out.insert(.done)
+        }
+        if !dewAgentAvailable || stage?.isPrivate == true { out.insert(.askDew) }
         if !dewAgentSetupWanted { out.insert(.dewAgentSetup) }
         run.leftOut = out
       }
+      if let stage {
+        run.stageWorkspaceID = stage.id
+        defaults.set(stage.id.uuidString, forKey: Self.homeKey)
+      }
       switch run.step {
-      case .lazySearch, .done, .sidebar, .split, .workspaceRow, .workspaces:
-        // Made right after the workspace they're on, which is where they go back to.
-        // (Never the Playground, nor Agents: Dew Agent's hub, where its steps can't open the panel.)
-        if let current = app.currentWorkspace, !current.isPlayground, !current.isAgents { defaults.set(current.id.uuidString, forKey: Self.homeKey) }
-        // The first step has all three pages (a tour starting again gets them back); later ones keep what the person did.
-        let playground = actions.makePlayground(after: home() ?? app.currentWorkspace, restoringPages: run.step == TourStep.first)
-        // Two pages side by side need the room (the `split` hint's own rule): in a narrow window the step is left out
-        // (and stays out once the dots have said so).
-        if run.step == .split, !splitFits(app) || run.leftOut?.contains(.split) == true {
-          run.leftOut = (run.leftOut ?? []).union([.split])
-          tour = run
-          return send(.tourStepDone(.split))
-        }
-        // The same for the step that needs Classic sidebar off (turned on meanwhile: it goes).
-        if run.step == .sidebar, run.leftOut?.contains(.sidebar) == true {
+      case .workspaceRow, .split:
+        // Dormant steps: always bypassed without granting practice credit so tips still teach them.
+        run.leftOut = (run.leftOut ?? []).union([run.step])
+        tour = run
+        return send(.tourStepDone(run.step, performed: false))
+      case .sidebar:
+        guard let stage, run.leftOut?.contains(.sidebar) != true else {
           run.leftOut = (run.leftOut ?? []).union([.sidebar])
           tour = run
-          return send(.tourStepDone(.sidebar))
+          return send(.tourStepDone(.sidebar, performed: false))
         }
-        if run.step == .workspaceRow, !rowIsOn(app) || run.leftOut?.contains(.workspaceRow) == true {
-          run.leftOut = (run.leftOut ?? []).union([.workspaceRow])
-          tour = run
-          return send(.tourStepDone(.workspaceRow))
+        if app.currentWorkspace !== stage {
+          actions.hints.automated { actions.goToWorkspace(stage, userInitiated: false) }
         }
-        if app.currentWorkspace !== playground {
-          if run.step == .workspaceRow, app.workspaceRow?.isVisible == true {
-            // Out of the Playground with the row open: they found it.
-            tour = run
-            return send(.tourStepDone(.workspaceRow))
-          }
-          actions.hints.automated {
-            // Not the page the first step asks for: it has to be found.
-            if run.step == .lazySearch, let other = playground.primaryTabs.first(where: { $0.title != TourScript.practicePage }) {
-              playground.primaryTab = other
-            }
-            actions.goToWorkspace(playground, userInitiated: false)
-          }
-          app.refreshDisplayedTabs(immediately: true)
-        }
-        // The steps point into the sidebar: shown for them, and put back as it was after.
+        stage.liveState.showsSections = true
+        app.refreshDisplayedTabs(immediately: true)
         if !app.layout.showLeftPanel {
           run.showedSidebar = true
           withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
         }
+      case .lazySearch:
+        guard let stage, run.leftOut?.contains(.lazySearch) != true else {
+          run.leftOut = (run.leftOut ?? []).union([.lazySearch])
+          tour = run
+          return send(.tourStepDone(.lazySearch, performed: false))
+        }
+        if app.currentWorkspace !== stage {
+          actions.hints.automated { actions.goToWorkspace(stage, userInitiated: false) }
+        }
+        let needsFront = stage.primaryTabs.allSatisfy(\.isPlaygroundPractice)
+        let pagesToStage = needsFront ? [PlaygroundPages.pageOne, PlaygroundPages.pageTwo] : [PlaygroundPages.pageTwo]
+        actions.stagePracticePages(in: stage, needsFrontPage: needsFront, pages: pagesToStage)
+        if stage.primaryTab?.title == TourScript.practicePage,
+           let other = stage.primaryTabs.first(where: { $0.title != TourScript.practicePage }) {
+          actions.hints.automated { stage.primaryTab = other }
+        }
+        app.refreshDisplayedTabs(immediately: true)
+        if !app.layout.showLeftPanel {
+          run.showedSidebar = true
+          withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+        }
+      case .done:
+        guard let stage, run.leftOut?.contains(.done) != true else {
+          run.leftOut = (run.leftOut ?? []).union([.done])
+          tour = run
+          return send(.tourStepDone(.done, performed: false))
+        }
+        if app.currentWorkspace !== stage {
+          actions.hints.automated { actions.goToWorkspace(stage, userInitiated: false) }
+        }
+        if !stage.tabs.contains(where: \.isPlaygroundPractice) {
+          actions.stagePracticePages(in: stage, needsFrontPage: false, pages: [PlaygroundPages.pageTwo])
+        }
+        app.refreshDisplayedTabs(immediately: true)
+        if !app.layout.showLeftPanel {
+          run.showedSidebar = true
+          withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+        }
+      case .workspaces:
+        if let stage, app.currentWorkspace !== stage {
+          actions.hints.automated { actions.goToWorkspace(stage, userInitiated: false) }
+          app.refreshDisplayedTabs(immediately: true)
+        }
+        run.quickInOtherWindow = services.library.isShownInOtherWindow(actions.ensureQuick())
+        if !app.layout.showLeftPanel {
+          run.showedSidebar = true
+          withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+        }
+        if rowIsOn(app) { app.workspaceRow?.pinOpen() }
       case .askDew:
-        // No Dew Agent in this build: on to the last card. (With AI off the card asks for it: `TourCardModel.needsAI`.)
         if !dewAgentAvailable || run.leftOut?.contains(.askDew) == true {
           run.leftOut = (run.leftOut ?? []).union([.askDew])
           tour = run
-          return send(.tourStepDone(.askDew))
+          return send(.tourStepDone(.askDew, performed: false))
         }
-        // Asked in their own workspace: a chat belongs to its workspace, and the Playground's would go with it at the
-        // end of the tour, question and answer too. So the step before it (two pages side by side) is the Playground's last.
-        // Agents too: it's Dew Agent's hub, where the panel doesn't open.
-        if app.currentWorkspace.map({ $0.isPlayground || $0.isAgents }) == true {
-          actions.hints.automated {
-            if let home = home(), !services.library.isShownInOtherWindow(home) {
-              actions.goToWorkspace(home, userInitiated: false)
-            } else {
-              actions.goToPreviousWorkspace()
-            }
-          }
+        if app.currentWorkspace.map({ $0.isPlayground || $0.isAgents || $0.isQuick }) == true, let stage {
+          actions.hints.automated { actions.goToWorkspace(stage, userInitiated: false) }
           app.refreshDisplayedTabs(immediately: true)
         }
-        // That workspace is incognito, where Dew Agent is off: the same.
         if app.currentWorkspace?.isPrivate == true {
           run.leftOut = (run.leftOut ?? []).union([.askDew])
           tour = run
-          return send(.tourStepDone(.askDew))
+          return send(.tourStepDone(.askDew, performed: false))
         }
+        run.dewAgentWasOpenAtPrepare = Self.showsDewAgent(app)
       case .dewAgentSetup:
-        // No tick kept (or answered already, before a quit): on to the last card.
+        // Sweep ephemeral practice pages before Set Up with Dew inspects or sorts the user's workspaces.
+        sweepPracticePages(clearHome: false)
         if !dewAgentSetupWanted || run.leftOut?.contains(.dewAgentSetup) == true {
           run.leftOut = (run.leftOut ?? []).union([.dewAgentSetup])
           tour = run
           return dewAgentSetupAnswered()
         }
-        // It sorts the person's own pages: asked from their own workspace, not the Playground.
-        // Agents too: it's Dew Agent's hub, where the panel doesn't open.
-        if app.currentWorkspace.map({ $0.isPlayground || $0.isAgents }) == true {
-          actions.hints.automated {
-            if let home = home(), !services.library.isShownInOtherWindow(home) {
-              actions.goToWorkspace(home, userInitiated: false)
-            } else {
-              actions.goToPreviousWorkspace()
-            }
-          }
+        if app.currentWorkspace.map({ $0.isPlayground || $0.isAgents }) == true, let stage {
+          actions.hints.automated { actions.goToWorkspace(stage, userInitiated: false) }
           app.refreshDisplayedTabs(immediately: true)
         }
       case .finale:
         break
       }
-      // "Hop between them" comes with the row open: pinned, as a click on the workspace's name pins it.
-      if run.step == .workspaces, rowIsOn(app) { app.workspaceRow?.pinOpen() }
       run.prepared = true
       tour = run
     }
 
-    // The sidebar's parts show alone, each saying what it's for, for the sidebar step only.
-    let showsSections = run.step == .sidebar
-    if let playground = actions.playground, playground.liveState.showsSections != showsSections {
-      playground.liveState.showsSections = showsSections
-    }
-    if run.step == .workspaceRow, run.result == nil, app.workspaceRow?.isVisible == true {
-      // The row is open (the pointer rested on the name, a click, ⌘ held, "Show me"): they found it. The card holds
-      // there while the tiles show, then Hop rings the one to go to.
-      return stepDone(.workspaceRow, said: result(of: .workspaceRow))
-    }
-
-    if let playground = actions.playground {
-      switch run.step {
-      case .done:
-        // None left to practise on (all marked done or taken elsewhere before this step): they come back. The step
-        // itself is done by a Done of one, said by the code that did it (`practicePageDone`), never read off the list.
-        if !playground.tabs.contains(where: \.isPlaygroundPractice) { actions.makePlayground(after: home()) }
-      case .split:
-        // Two practice pages to put side by side (taken elsewhere or marked done meanwhile: they come back). The step
-        // itself is done by a page sent to the side, said by the code that did it (`sideOpened`).
-        // And one of them in the main list: that is the row the card points at, and what "Show me" sends aside.
-        let practice = playground.tabs.filter(\.isPlaygroundPractice)
-        if practice.count < 2 || !practice.contains(where: { !$0.displayInSideView }) { actions.makePlayground(after: home()) }
-        if let aside = playground.tabs.first(where: { $0.isPlaygroundPractice && $0.displayInSideView }),
-           !playground.tabs.contains(where: { $0.isPlaygroundPractice && !$0.displayInSideView }) {
-          // All three are at the side already: one comes back (not the step: nothing of the person's doing).
-          actions.hints.automated { actions.toggleTabInSideView(aside, userInitiated: false) }
-          app.refreshDisplayedTabs(immediately: true)
-        }
-      case .workspaces, .workspaceRow, .sidebar, .lazySearch, .askDew, .dewAgentSetup, .finale:
-        // (The sidebar step is done by its "Next".)
-        // (Workspaces is done by the person's own switch, said where it happened: `workspaceSwitched`.)
-        break
+    // Step-specific live progress checks (real workspace stage).
+    switch run.step {
+    case .done where run.result == nil:
+      if let stage = currentStageWorkspace(for: app), !stage.tabs.contains(where: \.isPlaygroundPractice) {
+        actions.stagePracticePages(in: stage, needsFrontPage: false, pages: [PlaygroundPages.pageTwo])
+        app.refreshDisplayedTabs(immediately: true)
       }
+    case .workspaces where run.result == nil:
+      let quickElsewhere = services.library.isShownInOtherWindow(actions.ensureQuick())
+      if run.quickInOtherWindow != quickElsewhere {
+        run.quickInOtherWindow = quickElsewhere
+        tour = run
+      }
+      if run.hopped {
+        if let stageID = run.stageWorkspaceID, app.currentWorkspace?.id == stageID {
+          // Returned to the starting workspace (including Quick's Esc `returnFromQuick`, which sets `userInitiated: false`).
+          let performed = run.hoppedByUser && !run.hopDemo
+          return send(.tourStepDone(.workspaces, performed: performed))
+        }
+        // Starting workspace deleted, archived, or moved to another window: bypass return without practice credit.
+        if currentStageWorkspace(for: app) == nil {
+          return send(.tourStepDone(.workspaces, performed: false))
+        }
+      }
+    default:
+      break
     }
     if run.step == .askDew, run.result == nil {
-      // Dew Agent is open in the tour's window (its key, its button, "Ask Dew" in Lazy Search, "Show me"): they found
-      // where to ask. Asking is theirs to do: the step never waits for a question or an answer. Gone to an incognito
-      // workspace: the step goes. (AI off: the card asks for it.)
-      // In Agents, Dew Agent's hub is open in the middle: found too.
-      if app.currentWorkspace?.isPrivate == true || app.currentWorkspace?.isAgents == true { return send(.tourStepDone(.askDew)) }
-      // Held on Dew Agent's input for a beat before the next card (what to ask is theirs).
-      // (Returns: `stepDone` has drawn the card with its result, and this pass's `run` is from before it.)
-      if Self.showsDewAgent(app) { return stepDone(.askDew, said: result(of: .askDew)) }
+      if app.currentWorkspace?.isPrivate == true || app.currentWorkspace?.isAgents == true {
+        return send(.tourStepDone(.askDew, performed: false))
+      }
+      if Self.showsDewAgent(app) {
+        // User opening from closed already advanced immediately via `userOpenedDewAgent(in:)`; arriving here means Dew Agent
+        // was already open at prepare or opened by Show me / automation — advance via result beat without credit.
+        return stepDone(.askDew, said: result(of: .askDew), performed: false)
+      }
     }
     if run.step == .dewAgentSetup, askDewOn, !run.dewAgentSetupRunning, !run.dewAgentSetupOpened, run.prepared,
        app.currentWorkspace?.isPrivate != true, let hints = AppExtras.hints, hints.hasChat(app.services) {
@@ -2013,70 +2180,72 @@ final class HintSystem {
     updateTourCard(run, in: app)
   }
 
-  /// A step's words as they are in `app`'s window: the workspace row's, the sidebar step's part when it goes one part at
-  /// a time.
+  /// A step's words as they are in `app`'s window: workspace row vs column, Ask Dew availability, remaining practice
+  /// pages, Quick away/other-window state.
   private func tourCopy(_ step: TourStep, cohort: TourCohort, app: AppState?) -> TourCopy {
     if step == .sidebar, HintLook.sidebarOneAtATime {
       return TourScript.sidebarPart(scenarioSidebarPart ?? tour?.sidebarPart ?? 0, locked: LockedSection.isEnabled)
     }
-    // Set Up with Dew's card names what it would sort, as it is now.
     let setup = step == .dewAgentSetup ? app.map { SetupCounts(library: $0.library) } : nil
-    return TourScript.copy(step, cohort: cohort, dewAgent: askDewOn, row: app.map(rowIsOn) ?? false, setup: setup)
+    let avail = askDewAvailability(in: app ?? keyApp)
+    let hasPractice = services?.actions.hasAnyPracticePages ?? false
+    let awayInQuick = app?.currentWorkspace?.isQuick == true
+    let quickElsewhere = tour?.quickInOtherWindow ?? false
+    let otherLocal = (services?.library.visibleWorkspacesInThisWindow.count ?? 0) > 1
+    return TourScript.copy(step, cohort: cohort, dewAgent: askDewOn, row: app.map(rowIsOn) ?? false, setup: setup,
+                           dewAgentAvailability: avail, hasPracticePages: hasPractice, awayInQuick: awayInQuick,
+                           quickInOtherWindow: quickElsewhere, otherLocalWorkspace: otherLocal)
   }
 
   /// UI scenarios: the sidebar step's part their card shows.
   @ObservationIgnored var scenarioSidebarPart: Int?
 
-  /// A page was picked in Lazy Search by the person: the tour's first step, when it's a practice page.
+  /// A page was picked in Lazy Search by the person: credits the skill for any page picked in the tour window.
   private func lazySearchPicked(_ id: UUID) {
-    guard let tour, tour.step == .lazySearch, tour.prepared, !tourSilenced, let playground = services?.actions.playground,
-          let page = playground.tabs.first(where: { $0.id == id }), page.isPlaygroundPractice else { return }
-    stepDone(.lazySearch, said: result(of: .lazySearch))
+    guard let tour, tour.step == .lazySearch, tour.prepared, !tourSilenced, tour.result == nil,
+          tour.app === keyApp else { return }
+    send(.tourStepDone(.lazySearch, performed: true))
   }
 
-  /// A page went to the side by the person's own doing (`HintReporter.sideOpened`: its key, a drag, a menu; never a
-  /// script's, an agent's or the tour's own): the tour's split step, when it is a page of the Playground (a practice
-  /// page, or one the person opened there: they did what the card says), in the tour's window. A page sent to the
-  /// side in another window is another matter.
+  /// A page went to the side by the person's own doing (dormant `.split` step).
   private func sideOpened(_ id: UUID) {
-    guard let tour, tour.step == .split, tour.prepared, !tourSilenced, let playground = services?.actions.playground,
-          tour.app?.currentWorkspace === playground,
-          playground.tabs.contains(where: { $0.id == id && $0.displayInSideView }) else { return }
-    stepDone(.split, said: result(of: .split))
+    guard let tour, tour.step == .split, tour.prepared, !tourSilenced, tour.result == nil,
+          let app = tour.app, let stage = currentStageWorkspace(for: app),
+          app.currentWorkspace === stage,
+          stage.tabs.contains(where: { $0.id == id && $0.displayInSideView }) else { return }
+    send(.tourStepDone(.split, performed: true))
   }
 
-  /// The person went to another workspace themselves (`HintSignal.workspaceSwitched`: a key, a swipe, a tile; never a
-  /// switch that follows a page, a link from another app, a script's or an agent's): the tour's Workspaces step, when
-  /// its window has left the Playground.
+  /// The person went to another workspace themselves (`HintSignal.workspaceSwitched`): handles the outward hop and
+  /// manual return on `.workspaces`.
   private func workspaceSwitched() {
-    // Two things at once done, its card saying the window goes back to their workspace next: going there themselves
-    // (they just learned the keys) is its Next. Its card waits in the Playground, so nothing else would move them on
-    // (review of the result cards: the tour was left with no card there).
-    if let tour, tour.step == .split, tour.result != nil, !tourSilenced, let app = tour.app,
-       app.currentWorkspace?.isPlayground != true {
-      return send(.tourStepDone(.split))
-    }
-    guard let tour, tour.step == .workspaces, tour.prepared, !tourSilenced, let playground = services?.actions.playground,
-          let app = tour.app else { return }
-    if app.currentWorkspace !== playground {
-      // There: the card stays, and asks them back (the row with it, where the tile to click is).
-      self.tour?.hopped = true
-      self.tour?.hopDemo = false
-      if rowIsOn(app) { app.workspaceRow?.pinOpen() }
+    guard let tour, tour.step == .workspaces, tour.prepared, !tourSilenced, tour.result == nil,
+          let app = tour.app, let stageID = tour.stageWorkspaceID else { return }
+    if app.currentWorkspace?.id != stageID {
+      if !tour.hopped {
+        let quickEmpty = app.currentWorkspace.map { $0.isQuick && $0.tabs.allSatisfy(\.isFreshNewPage) && currentStageWorkspace(for: app) != nil } ?? false
+        self.tour?.hopped = true
+        self.tour?.hoppedByUser = true
+        self.tour?.hopDemo = false
+        if app.currentWorkspace?.isQuick == true {
+          self.tour?.quickWasEmptyBeforeHop = quickEmpty
+        }
+        send(.tourOutwardHop)
+      }
+      if rowIsOn(app), services?.commandSystem?.env.modals.modal == nil { app.workspaceRow?.pinOpen() }
       refreshTour()
     } else if tour.hopped {
-      // And back: the same card says so for a beat (moment 7: it vanished on the way back).
-      stepDone(.workspaces, said: result(of: .workspaces))
+      let performed = tour.hoppedByUser && !tour.hopDemo
+      send(.tourStepDone(.workspaces, performed: performed))
     }
   }
 
-  /// `step` was done, by the person or by Show me, and its result is in sight: the card stays where it is and says
-  /// `result` ("✓ Marked as done") in place of the step's instructions, with Next, until the person presses it
-  /// (`tourNext`; it held for 1.2 s, then went by itself). Said once: a second report of the same step (Dew Agent's panel
-  /// seen again, the row still open) is the same.
-  private func stepDone(_ step: TourStep, said result: String) {
+  /// Show me (or an already-open Dew Agent panel) finished `step`: hold the card with what happened and `Next` until the
+  /// person presses it (`tourNext`), carrying `performed` provenance (false for Show me / already-open).
+  private func stepDone(_ step: TourStep, said result: String, performed: Bool) {
     guard var run = tour, run.step == step, run.result == nil else { return }
     run.result = result
+    run.resultPerformed = performed
     tour = run
     refreshTour()
   }
@@ -2084,46 +2253,65 @@ final class HintSystem {
   /// Next on a step's result card: on to the next step.
   func tourNext() {
     guard let run = tour, run.result != nil else { return }
-    send(.tourStepDone(run.step))
+    send(.tourStepDone(run.step, performed: run.resultPerformed))
   }
 
-  /// A practice page's Done put its "Marked as done" toast up in the tour's window (now, or within the same turn), to
-  /// take down with the Playground.
+  /// A practice page's Done put its "Marked as done" toast up in the tour's window, to dismiss when leaving the stage or ending.
   private func notePracticeToast() { practiceToastApp = tour?.app }
 
-  /// Takes the practice page's toast down, unless its window is still in the Playground (`always`: the tour ended).
+  /// Takes the practice page's toast down when the tour ends or leaves the stage workspace.
   private func clearPracticeToast(always: Bool = false) {
     guard let app = practiceToastApp else { return }
-    if !always, app.currentWorkspace?.isPlayground == true { return }
+    if !always, let stageID = tour?.stageWorkspaceID, app.currentWorkspace?.id == stageID { return }
     for toast in app.toasts.toasts where toast.title == BrowserActions.markedAsDoneTitle { app.toasts.dismiss(id: toast.id) }
     practiceToastApp = nil
   }
 
-  /// What a step's beat says, and for the steps that move the window on (to the person's own workspace for Dew Agent),
-  /// what changes next, so the move doesn't come unannounced.
+  /// What a Show me result beat says.
   private func result(of step: TourStep) -> String {
-    let next = tourSteps(including: step).drop(while: { $0 != step }).dropFirst().first
-    let home = next == .askDew || next == .dewAgentSetup
-    return switch step {
+    switch step {
     case .lazySearch: "Found it"
     case .done: "Marked as done"
     case .workspaceRow: "There they are"
-    case .workspaces: "Back in the Playground"
-    case .split: home ? "Side by side. Next, back to your workspace" : "Side by side"
+    case .workspaces: "Back in your workspace"
+    case .split: "Side by side"
     case .askDew: "Dew Agent is open. Ask it anything"
     case .sidebar, .dewAgentSetup, .finale: ""
     }
   }
 
-  /// "Hop between them", away from the Playground: the key back to it from `app`'s workspace, ⌘↑ or ⌘↓, the nearer way
-  /// round the list they step through (`BrowserActions.goToNextWorkspace` wraps). Nil when it isn't in that list.
+  /// Single-press return shortcut from `app`'s current away workspace back to the starting stage workspace: returns
+  /// `.nextWorkspace` or `.previousWorkspace` ONLY when one press lands directly on the starting workspace.
   private func hopBackCommand(from app: AppState?) -> CommandID? {
-    guard let services, let playground = services.actions.playground, let here = app?.currentWorkspace else { return nil }
+    guard let services, let app, let stage = currentStageWorkspace(for: app), let here = app.currentWorkspace else { return nil }
     let list = services.library.visibleWorkspacesInThisWindow
-    guard let from = list.firstIndex(of: here), let to = list.firstIndex(of: playground), from != to else { return nil }
-    let down = (to - from + list.count) % list.count
-    let up = (from - to + list.count) % list.count
-    return down < up ? .nextWorkspace : .previousWorkspace
+    guard list.count > 1, let from = list.firstIndex(of: here), let to = list.firstIndex(of: stage), from != to else { return nil }
+    if (from + 1) % list.count == to { return .nextWorkspace }
+    if (from - 1 + list.count) % list.count == to { return .previousWorkspace }
+    return nil
+  }
+
+  /// Whether advertising the Done shortcut key on `.done` is guaranteed to close only clearable practice pages (no
+  /// genuine front page, no genuine subpages, no mixed selection, and not in a mini-window).
+  private func canSafelyAdvertiseDoneKey(in app: AppState, stage: Workspace) -> Bool {
+    guard !(NSApp.keyWindow is MiniWindow), app.currentWorkspace === stage else { return false }
+    let targets: [BrowserTab]
+    if !stage.liveState.selection.isEmpty {
+      targets = stage.liveState.selection
+    } else if let primary = stage.primaryTab {
+      targets = [primary]
+    } else {
+      return false
+    }
+    guard !targets.isEmpty else { return false }
+    for tab in targets {
+      guard tab.isPlaygroundPractice, !tab.displayInSideView, LockedSection.isClearTarget(tab) else { return false }
+      let genuineSubpages = TabRemovalUseCase.orderedChildren(of: tab, in: stage).contains { child in
+        !child.isPlaygroundPractice && child.displayInSideView == tab.displayInSideView && !child.locked
+      }
+      if genuineSubpages { return false }
+    }
+    return true
   }
 
   /// The workspaces are a row that opens from the workspace's name in this window (Classic sidebar off).
@@ -2132,18 +2320,14 @@ final class HintSystem {
   /// A window wide enough for two pages side by side (the `split` hint's rule).
   private func splitFits(_ app: AppState) -> Bool { (app.window?.frame.width ?? 0) >= 1000 }
 
-  /// The steps this tour runs, for its dots: split is left out of a narrow window, Dew Agent where Ask Dew is off or the
-  /// person comes back to an incognito workspace; decided at the tour's first card (`TourRun.leftOut`), so the count
-  /// doesn't change on the way. The step that's up is always counted.
+  /// The steps this tour runs, for its dots: dormant steps (`.workspaceRow`, `.split`) stay out unless
+  /// explicitly being shown (e.g. a UI scenario).
   private func tourSteps(including step: TourStep) -> [TourStep] {
     let out: Set<TourStep>
     if let decided = tour?.leftOut {
       out = decided
     } else {
-      // (A card built with no tour running: a UI scenario's.)
-      var now: Set<TourStep> = []
-      if let app = keyApp, !splitFits(app) { now.insert(.split) }
-      now.insert(.workspaceRow)
+      var now: Set<TourStep> = [.workspaceRow, .split]
       if !dewAgentAvailable { now.insert(.askDew) }
       if !dewAgentSetupWanted { now.insert(.dewAgentSetup) }
       out = now
@@ -2151,29 +2335,34 @@ final class HintSystem {
     return TourStep.allCases.filter { $0 != .finale && ($0 == step || !out.contains($0)) }
   }
 
-  /// A page was marked done by the person (`HintReporter.pageDone`: never a script's, an agent's or the tour's own
-  /// doing): finishes the tour's Done step for practice pages.
-  private func practicePageDone(_ id: UUID) {
-    guard let tour, tour.step == .done, tour.prepared, !tourSilenced, let actions = services?.actions,
-          actions.recentlyClosed.contains(where: { $0.id == id && $0.isPlaygroundPractice }) else { return }
-    notePracticeToast()
-    stepDone(.done, said: result(of: .done))
+  /// A page was marked done by the person (`HintReporter.pageDone`): credits the skill for any page marked done in the
+  /// stage workspace during `.done`.
+  private func practicePageDone(_ id: UUID, inWorkspace workspaceID: UUID) {
+    guard let tour, tour.step == .done, tour.prepared, !tourSilenced, tour.result == nil,
+          tour.stageWorkspaceID == workspaceID else { return }
+    if services?.actions.recentlyClosed.contains(where: { $0.id == id && $0.isPlaygroundPractice }) == true {
+      notePracticeToast()
+    }
+    send(.tourStepDone(.done, performed: true))
   }
 
   private func updateTourCard(_ run: TourRun, in app: AppState) {
     guard let services, let window = app.window else { return }
     let copy = tourCopy(run.step, cohort: run.cohort, app: app)
     setRowTargets(for: app, window)
-    let inPlayground = app.currentWorkspace?.isPlayground == true
+    let stage = currentStageWorkspace(for: app)
+    let onStage = stage != nil && app.currentWorkspace === stage
     // Something covers the card (a modal, Lazy Search, a sheet, another app in front): it goes. Otherwise a hidden card
     // is waiting for its step to get ready or its control to come into sight (`TourCardModel.waiting`).
     var covered = services.requiresSignIn || services.onboarding != nil || app !== keyApp
       || app.isAnyModalShowing || app.showsThemePicker || services.commandSystem?.env.modals.modal != nil || hasSheet(window)
       || (!ignoresInactive && (!NSApp.isActive || !app.isKeyWindow))
     var hidden = !run.prepared || covered
-    // The first four steps happen in the Playground; their card waits there while the person looks elsewhere.
-    // ("Hop between them" goes with them to the other workspace, to ask them back.)
-    if run.step != .finale, run.step != .askDew, run.step != .dewAgentSetup, !inPlayground, !(run.step == .workspaces && run.hopped) {
+    // `.sidebar`, `.lazySearch`, and `.done` wait on the stage workspace; `.workspaces` shows on stage and when hopped away.
+    if (run.step == .sidebar || run.step == .lazySearch || run.step == .done), !onStage {
+      covered = true
+      hidden = true
+    } else if run.step == .workspaces, !onStage, !run.hopped {
       covered = true
       hidden = true
     }
@@ -2182,26 +2371,24 @@ final class HintSystem {
       covered = true
       hidden = true
     }
-    // A step waits for the control it points at: it never scrolls or opens anything to show it. Nothing says when the
-    // control is back in sight (a list scrolled), so that is looked for.
-    // Dew Agent's button is the exception: it can be taken off the bar, and the step's key works without it, so its card
-    // shows with no line, low over the page (and moves under the button if it comes back).
     var pointsAtControl = true
     let anchor = tourAnchor(copy.anchor, in: window)
     // The Done step says "click its ✓": the practice row the card points at shows it without the pointer on it.
-    let doneRow = run.step == .done && run.prepared && inPlayground ? HintAnchors.targets[window.windowNumber]?[.playgroundPageRow] : nil
+    let doneRow = run.step == .done && run.prepared && onStage ? HintAnchors.targets[window.windowNumber]?[.playgroundPageRow] : nil
     if run.result != nil {
-      // The result's beat: the card stays where it is while what it rang changes (the row marked done leaves).
       tourQuickLooks = 0
     } else if let anchor, HintAnchors.visibleFrame(anchor, in: window) == nil {
-      if run.step == .askDew || run.step == .dewAgentSetup {
+      // On `.done`, if the practice row itself is visible we wait briefly (~50ms) for SwiftUI to render its ✓ button
+      // before showing the card; if the row is scrolled below the fold, fall back cleanly without a marker.
+      let waitingForDoneButton = run.step == .done && anchor == .practiceDoneButton && doneRow != nil
+        && HintAnchors.visibleFrame(.playgroundPageRow, in: window) != nil
+      if !waitingForDoneButton && (run.step == .askDew || run.step == .dewAgentSetup || run.step == .lazySearch || run.step == .done) {
         pointsAtControl = false
         if !hidden { tourWaits = true }
       } else {
         if !hidden {
           tourWaits = true
-          // The ✓ this step holds up on its row is there within a frame.
-          tourLooksSoon = anchor == .practiceDoneButton && doneRow != nil
+          tourLooksSoon = waitingForDoneButton
         }
         hidden = true
       }
@@ -2214,21 +2401,32 @@ final class HintSystem {
     if tourCard != model { tourCard = model }
     watchFinaleKeys(model.step == .finale && !model.hidden)
     watchResultKeys(model.result != nil && !model.hidden)
-    // While the first step has Lazy Search open the card steps aside, and Lazy Search says the step itself, over the bar.
+    // While Lazy Search is open, show the tour's pill over the 660 pt bar for `.lazySearch` OR for the `.workspaces` Quick hop.
     let lazySearchOpen: Bool = { if case .lazySearch = services.commandSystem?.env.modals.modal { true } else { false } }()
-    let line = run.step == .lazySearch && run.prepared && run.result == nil && lazySearchOpen && inPlayground ? copy.inLazySearch : nil
+    var line: String?
+    if run.prepared, run.result == nil, lazySearchOpen {
+      if run.step == .lazySearch, onStage {
+        line = copy.inLazySearch
+      } else if run.step == .workspaces, let quick = app.currentWorkspace, quick.isQuick {
+        let willReturnOnEsc = run.quickWasEmptyBeforeHop
+          && !quick.tabs.isEmpty
+          && quick.tabs.allSatisfy(\.isFreshNewPage)
+          && quick.liveState.cameFrom?.workspace?.id == run.stageWorkspaceID
+          && currentStageWorkspace(for: app) != nil
+        line = willReturnOnEsc ? TourScript.quickEmptyPill : TourScript.quickOccupiedPill
+      }
+    }
     if lazySearchLine != line { lazySearchLine = line }
     if tourDoneRow != doneRow { tourDoneRow = doneRow }
   }
 
-  /// What a step's card rings in `window`: the exact control the step asks for (the ✓ on the practice page's row, the
-  /// tile of the workspace to go back to), or what holds it where that one can't be pointed at: the row of a locked
-  /// page (it has no ✓), the workspaces' column when the tile is scrolled out of it.
+  /// What a step's card rings in `window`: the exact control the step asks for, or its fallback container when missing.
   private func tourAnchor(_ anchor: HintAnchorID?, in window: NSWindow) -> HintAnchorID? {
+    let app = services?.windows.open.first { $0.window === window }
     switch anchor {
     case .practiceDoneButton:
       let page = HintAnchors.targets[window.windowNumber]?[.practiceDoneButton]
-      let locked = services?.actions.playground?.tabs.first { $0.id == page }?.locked == true
+      let locked = app?.currentWorkspace?.tabs.first { $0.id == page }?.locked == true
       return locked ? .playgroundPageRow : anchor
     case .homeWorkspaceTile:
       return HintAnchors.visibleFrame(.homeWorkspaceTile, in: window) == nil ? .workspaceRow : anchor
@@ -2244,51 +2442,59 @@ final class HintSystem {
     let copy = tourCopy(step, cohort: cohort, app: shownApp)
     setRowTargets(inWindow: window)
     let shown = shownApp?.window
-    let anchor = pointsAtControl ? shown.flatMap { tourAnchor(copy.anchor, in: $0) } ?? copy.anchor : nil
+    let away = step == .workspaces && copy.bodyAway != nil && (tour?.hopped == true
+      || (tour == nil && shownApp?.currentWorkspace?.isQuick == true))
+    let awayInQuick = away && shownApp?.currentWorkspace?.isQuick == true
+    let rawAnchor: HintAnchorID? = away ? (awayInQuick ? .quickButton : .homeWorkspaceTile) : copy.anchor
+    let anchor = pointsAtControl ? shown.flatMap { tourAnchor(rawAnchor, in: $0) } ?? rawAnchor : nil
     // The keys are the person's own: Modern or Traditional, their layout, their remaps (`ShortcutStore.keycaps`).
     let keys = copy.command.flatMap { env?.shortcuts.keycaps(for: shownCommand($0)) } ?? []
-    var keys2 = copy.command2.flatMap { env?.shortcuts.keycaps(for: shownCommand($0)) } ?? []
-    // "Hop between them", gone to another workspace: its second half.
-    let away = step == .workspaces && copy.bodyAway != nil && shownApp?.currentWorkspace.map { !$0.isPlayground } == true
-      && services?.actions.playground != nil
-    // Its second half names the key that comes back from where they are (gone down with ⌘↓, it
-    // said ⌘↓ again for the way back), not always the one that goes down.
-    if away, let back = hopBackCommand(from: shownApp) { keys2 = env?.shortcuts.keycaps(for: shownCommand(back)) ?? [] }
-    // A sentence that names two keys needs both.
-    let hasKey = away ? !keys2.isEmpty : !keys.isEmpty && (copy.command2 == nil || !keys2.isEmpty)
+    var keys2: [String] = []
+    if away {
+      if let back = hopBackCommand(from: shownApp) {
+        keys2 = env?.shortcuts.keycaps(for: shownCommand(back)) ?? []
+      }
+    } else if let cmd2 = copy.command2 {
+      keys2 = env?.shortcuts.keycaps(for: shownCommand(cmd2)) ?? []
+    }
+    var hasKey = away ? !keys2.isEmpty : !keys.isEmpty && (copy.command2 == nil || !keys2.isEmpty)
+    if step == .done, let shownApp, let stage = currentStageWorkspace(for: shownApp) ?? shownApp.currentWorkspace {
+      if !canSafelyAdvertiseDoneKey(in: shownApp, stage: stage) { hasKey = false }
+    }
     let demo = away && hopDemo && copy.bodyDemo != nil
     let text = copy.text(hasKey: hasKey, hasControl: pointsAtControl, away: away, demo: demo)
-    // Two keys with the same modifiers side by side say them once: "⌘ ↑/↓".
     if text.contains("{keys}/{keys2}"), keys.count > 1, keys2.count == keys.count, keys.dropLast() == keys2.dropLast() {
       keys2 = Array(keys2.suffix(1))
     }
     let shownKeys = text.contains("{keys}") ? keys : []
     let shownKeys2 = text.contains("{keys2}") ? keys2 : []
-    // The dots count the steps that run, and each of the sidebar's cards (one part at a time) has its own
-    // (moment 12: three Nexts and the dot never moved).
     let steps = tourSteps(including: step)
     let parts = HintLook.sidebarOneAtATime && steps.contains(.sidebar) ? TourStep.sidebarParts(locked: LockedSection.isEnabled) : 1
     let part = min(scenarioSidebarPart ?? tour?.sidebarPart ?? 0, parts - 1)
     let position = steps.firstIndex(of: step).map { $0 + 1 } ?? 0
     let afterSidebar = steps.firstIndex(of: .sidebar).map { position > $0 + 1 } ?? false
     let stepIndex = position == 0 ? 0 : step == .sidebar ? position + part : position + (afterSidebar ? parts - 1 : 0)
+    let usesNext = step == .workspaces && !away && (tour?.quickInOtherWindow == true)
     return TourCardModel(step: step, subtitle: copy.subtitle, title: copy.title,
                          bodyParts: HintText.parts(text, keys: shownKeys, keys2: shownKeys2),
-                         // (Lazy Search's result points at nothing: it comes back under the page's words, where the eye is.)
                          keys: shownKeys + shownKeys2, anchor: step == .lazySearch && result != nil ? nil : anchor,
                          windowNumber: window, resumed: resumed, hidden: hidden,
                          stepIndex: stepIndex, stepCount: steps.count + parts - 1,
-                         needsAI: (step == .dewAgentSetup || step == .askDew) && !askDewOn, demo: demo, result: result)
+                         needsAI: (step == .dewAgentSetup || step == .askDew) && !askDewOn, demo: demo,
+                         usesNextButton: usesNext, result: result)
   }
 
-  /// The tour is over (finished, skipped, or given up after a second launch): its card goes, the sidebar is as it was,
-  /// and the Playground is put away.
+  /// The tour is over (finished, skipped, or abandoned): cancel demos, close card, sweep practice pages cleanly.
   private func endTour() {
+    cancelSearchDemo()
     watchFinaleKeys(false)
     watchResultKeys(false)
     tourPoll?.cancel()
     tourPoll = nil
     clearPracticeToast(always: true)
+    if engine.ledger.tour.status == .skipped, skipReceiptApp == nil {
+      skipReceiptApp = tour?.app ?? keyApp
+    }
     tourStartedSetup = false
     tourOpenedDewAgent = false
     tourSkipsToSetup = false
@@ -2299,21 +2505,43 @@ final class HintSystem {
     tourCard = nil
     lazySearchLine = nil
     tourDoneRow = nil
-    services?.actions.playground?.liveState.showsSections = false
-    putAwayPlayground()
+    cardDoneRow = nil
+    clearTourSections()
+    sweepPracticePages(clearHome: true)
     if let run, run.showedSidebar, let app = run.app, !app.isClosed, app.layout.showLeftPanel {
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel = false }
     }
   }
 
-  /// Puts the Playground away, silently (`BrowserActions.putAwayPlayground`): what the person opened there goes back
-  /// to the workspace they came from.
-  private func putAwayPlayground() {
+  /// Clears the temporary section drop-zone display on every workspace when leaving `.sidebar` or ending the tour.
+  private func clearTourSections() {
+    guard let services else { return }
+    var cleared = false
+    for ws in services.library.workspaces where ws.liveState.showsSections {
+      ws.liveState.showsSections = false
+      cleared = true
+    }
+    if cleared {
+      for app in services.windows.open { app.refreshDisplayedTabs(immediately: true) }
+    }
+  }
+
+  /// Sweeps all ephemeral practice pages across open & archived workspaces and cleans up any legacy Playground.
+  private func sweepPracticePages(clearHome: Bool = true) {
+    guard let services else { return }
+    let hadAny = services.actions.hasAnyPracticePages || services.actions.playground != nil
+    let cleaned = services.actions.sweepPracticePages(home: home())
+    if clearHome, cleaned { defaults.removeObject(forKey: Self.homeKey) }
+    guard hadAny else { return }
+    for app in services.windows.open { app.refreshDisplayedTabs(immediately: true) }
+  }
+
+  /// Legacy Playground cleanup kept for active-tour resumes upgrading from an older build.
+  private func putAwayPlayground(clearHome: Bool = true) {
     guard let services else { return }
     let wasThere = services.actions.playground != nil
-    // A page that couldn't be moved keeps the Playground, and with it where its pages belong.
     guard services.actions.putAwayPlayground(home: home()) else { return }
-    defaults.removeObject(forKey: Self.homeKey)
+    if clearHome { defaults.removeObject(forKey: Self.homeKey) }
     guard wasThere else { return }
     for app in services.windows.open { app.refreshDisplayedTabs(immediately: true) }
   }
@@ -2347,6 +2575,8 @@ final class HintSystem {
     cardGoneWork?.cancel()
     tourPoll?.cancel()
     tourPoll = nil
+    cancelSearchDemo()
+    skipReceiptApp = nil
     if let run = tour, run.showedSidebar, let app = run.app, !app.isClosed { app.layout.showLeftPanel = false }
     tour = nil
     tourAskedFor = false
@@ -2354,6 +2584,7 @@ final class HintSystem {
     tourCard = nil
     lazySearchLine = nil
     tourDoneRow = nil
+    cardDoneRow = nil
     rawKeyDown = nil
     commandKey = nil
     for work in timers.values { work.cancel() }
@@ -2374,7 +2605,8 @@ final class HintSystem {
     lastActivity = nil
     statOverrides = [:]
     flagOverrides = []
-    putAwayPlayground()
+    clearTourSections()
+    sweepPracticePages(clearHome: true)
     send(.launched(ordinary: true))
     send(.setupFinished(cohort: .fresh, tour: false))
   }
@@ -2403,6 +2635,13 @@ final class HintSystem {
     folderCardPage = nil
     folderCardWorkspace = nil
     if let model {
+      if model.hint == .markDone,
+         let targetApp = services?.windows.open.first(where: { $0.window?.windowNumber == model.windowNumber }),
+         let active = targetApp.currentWorkspace?.primaryTab, !active.locked {
+        cardDoneRow = active.id
+      } else {
+        cardDoneRow = nil
+      }
       stagingScenarioFolderCard = model.hint == .folder
       setRowTargets(inWindow: model.windowNumber)
       stagingScenarioFolderCard = false
@@ -2410,6 +2649,8 @@ final class HintSystem {
         folderCardPage = HintAnchors.targets[model.windowNumber]?[.folderTarget]
         folderCardWorkspace = services?.windows.open.first { $0.window?.windowNumber == model.windowNumber }?.currentWorkspace?.id
       }
+    } else {
+      cardDoneRow = nil
     }
     card = model
     if let model, model.mastered { dropMasteredCard(model.token) }
@@ -2531,6 +2772,8 @@ struct TourCardModel: Equatable {
   var needsAI = false
   /// Show me did the step's first half (the hop there): its one button is Hop back.
   var demo = false
+  /// Fallback step where Show me isn't applicable (e.g. Quick shown in another window): main button says "Next".
+  var usesNextButton = false
   /// Hidden only while its step gets ready or its control comes into sight (the row opening, the window going to
   /// another workspace), not because something covers it: the card before it holds in place meanwhile
   /// (`HintPresenter.hold`).
@@ -2541,36 +2784,61 @@ struct TourCardModel: Equatable {
 
 /// A hint's sentence and its `{keys}` placeholder, in the shapes its surfaces need.
 enum HintText {
-  /// The sentence split around its keycaps: text, keys, text. Without keys (or without the placeholder): one text.
+  /// The sentence split around its keycaps, control icons, and `**highlighted**` keywords.
   /// `{keys2}` is a second command's keycaps (`TourCopy.command2`: "press ⌘↑ and ⌘↓").
   static func parts(_ text: String, keys: [String], keys2: [String] = []) -> [HintTextPart] {
-    let hasIcon = text.contains("{more}") || text.contains("{done}")
-    guard (!keys.isEmpty && text.contains("{keys}")) || (!keys2.isEmpty && text.contains("{keys2}")) || hasIcon else {
+    let hasMarkup = text.contains("{more}") || text.contains("{done}") || text.contains("**")
+    guard (!keys.isEmpty && text.contains("{keys}")) || (!keys2.isEmpty && text.contains("{keys2}")) || hasMarkup else {
       let plain = withoutKeys(text)
       return plain.isEmpty ? [] : [.text(plain)]
     }
     var parts: [HintTextPart] = []
     var rest = text[...]
-    func words(_ words: Substring) {
-      if !words.trimmingCharacters(in: .whitespaces).isEmpty { parts.append(.text(String(words))) }
+    func emitText(_ slice: Substring) {
+      guard !slice.isEmpty else { return }
+      if slice.trimmingCharacters(in: .whitespaces).isEmpty {
+        if !parts.isEmpty { parts.append(.text(" ")) }
+        return
+      }
+      parts.append(.text(String(slice)))
     }
     let tokens: [(String, HintTextPart?)] = [("{keys2}", keys2.isEmpty ? nil : .keys(keys2)),
                                               ("{keys}", keys.isEmpty ? nil : .keys(keys)), ("{more}", .icon("more")),
                                               ("{done}", .icon("done"))]
-    while let next = tokens.compactMap({ token -> (Range<Substring.Index>, HintTextPart?)? in
-      rest.range(of: token.0).map { ($0, token.1) }
-    }).min(by: { $0.0.lowerBound < $1.0.lowerBound }) {
-      words(rest[..<next.0.lowerBound])
-      if let part = next.1 { parts.append(part) }
-      rest = rest[next.0.upperBound...]
+    while true {
+      let nextToken = tokens.compactMap { token -> (Range<Substring.Index>, HintTextPart?)? in
+        rest.range(of: token.0).map { ($0, token.1) }
+      }.min(by: { $0.0.lowerBound < $1.0.lowerBound })
+      let nextBold: (open: Range<Substring.Index>, close: Range<Substring.Index>)? = {
+        guard let open = rest.range(of: "**"),
+              let close = rest[open.upperBound...].range(of: "**") else { return nil }
+        return (open, close)
+      }()
+      let pickBold: Bool = switch (nextToken, nextBold) {
+      case (.none, .some): true
+      case (.some(let t), .some(let b)): b.open.lowerBound < t.0.lowerBound
+      default: false
+      }
+      if pickBold, let bold = nextBold {
+        emitText(rest[..<bold.open.lowerBound])
+        let inner = rest[bold.open.upperBound..<bold.close.lowerBound]
+        if !inner.isEmpty { parts.append(.emphasis(String(inner))) }
+        rest = rest[bold.close.upperBound...]
+      } else if let token = nextToken {
+        emitText(rest[..<token.0.lowerBound])
+        if let part = token.1 { parts.append(part) }
+        rest = rest[token.0.upperBound...]
+      } else {
+        break
+      }
     }
-    words(rest)
+    if !rest.trimmingCharacters(in: .whitespaces).isEmpty { parts.append(.text(String(rest))) }
     return parts
   }
 
-  /// The sentence with its placeholder cut out and the gap closed ("Press and type…").
+  /// The sentence with its placeholders and emphasis markers cut out and gaps closed ("Press and type…").
   static func withoutKeys(_ text: String) -> String {
-    var out = text.replacingOccurrences(of: "{keys2}", with: "").replacingOccurrences(of: "{keys}", with: "")
+    var out = HintCatalogue.plainText(text).replacingOccurrences(of: "{keys2}", with: "").replacingOccurrences(of: "{keys}", with: "")
       .replacingOccurrences(of: "{more}", with: "⋯").replacingOccurrences(of: "{done}", with: "✓")
     while out.contains("  ") { out = out.replacingOccurrences(of: "  ", with: " ") }
     for mark in [",", ".", ":", ";"] { out = out.replacingOccurrences(of: " \(mark)", with: mark) }
@@ -2581,9 +2849,9 @@ enum HintText {
   static func spoken(_ parts: [HintTextPart]) -> String {
     parts.map { part in
       switch part {
-      case .text(let text): return text
+      case .text(let text), .emphasis(let text): return text
       case .keys(let keys): return keys.joined(separator: " ")
-      case .icon: return "More"
+      case .icon(let name): return name == "done" ? "check mark" : "More"
       }
     }.joined().trimmingCharacters(in: .whitespaces)
   }
