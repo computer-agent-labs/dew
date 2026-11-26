@@ -1,0 +1,764 @@
+--- a/components/viz/client/frame_eviction_manager.cc
++++ b/components/viz/client/frame_eviction_manager.cc
+@@ -5,14 +5,18 @@
+ #include "components/viz/client/frame_eviction_manager.h"
+ 
+ #include <algorithm>
++#include <string>
+ 
+ #include "base/byte_size.h"
+ #include "base/check_op.h"
++#include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/location.h"
+ #include "base/memory/singleton.h"
+ #include "base/memory_coordinator/traits.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_split.h"
+ #include "base/system/sys_info.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "base/task/single_thread_task_runner.h"
+@@ -55,6 +59,44 @@
+   return std::max(baseline, memory_limit.Scale(baseline * 2));
+ }
+ 
++struct DewFrameEvictionConfig {
++  bool enabled = false;
++  size_t max_saved_frames = 4;
++  base::TimeDelta culling_delay = base::Seconds(45);
++};
++
++const DewFrameEvictionConfig& GetDewFrameEvictionConfig() {
++  static const DewFrameEvictionConfig config = []() {
++    DewFrameEvictionConfig c;
++    if (!base::CommandLine::InitializedForCurrentProcess()) {
++      return c;
++    }
++    const auto* cmd = base::CommandLine::ForCurrentProcess();
++    if (!cmd->HasSwitch("dew-evict-hidden-gpu")) {
++      return c;
++    }
++    c.enabled = true;
++    const std::string value =
++        cmd->GetSwitchValueASCII("dew-evict-hidden-gpu");
++    if (!value.empty()) {
++      auto parts = base::SplitString(value, ",", base::TRIM_WHITESPACE,
++                                     base::SPLIT_WANT_ALL);
++      size_t parsed_max = 0;
++      if (!parts.empty() && !parts[0].empty() &&
++          base::StringToSizeT(parts[0], &parsed_max)) {
++        c.max_saved_frames = std::min<size_t>(parsed_max, 64);
++      }
++      int parsed_secs = 0;
++      if (parts.size() >= 2 && !parts[1].empty() &&
++          base::StringToInt(parts[1], &parsed_secs) && parsed_secs >= 1) {
++        c.culling_delay = base::Seconds(std::min(parsed_secs, 3600));
++      }
++    }
++    return c;
++  }();
++  return config;
++}
++
+ }  // namespace
+ 
+ FrameEvictionManager::ScopedPause::ScopedPause() {
+@@ -116,8 +158,11 @@
+ void FrameEvictionManager::StartFrameCullingTimer() {
+   // Unretained: `idle_frames_culling_timer_` is a member of `this`, doesn't
+   // outlive it, and cancels the task in its destructor.
++  const auto& cfg = GetDewFrameEvictionConfig();
++  const base::TimeDelta delay =
++      cfg.enabled ? cfg.culling_delay : kPeriodicCullingDelay;
+   idle_frame_culling_timer_.Start(
+-      FROM_HERE, kPeriodicCullingDelay,
++      FROM_HERE, delay,
+       base::BindOnce(&FrameEvictionManager::CullOldUnlockedFrames,
+                      base::Unretained(this)));
+ }
+@@ -135,13 +180,15 @@
+ }
+ 
+ FrameEvictionManager::FrameEvictionManager() {
++  const auto& cfg = GetDewFrameEvictionConfig();
+   if (base::FeatureList::IsEnabled(features::kScalableFrameEviction)) {
+     memory_consumer_registration_.emplace(
+         "FrameEvictionManager", kMemoryConsumerTraits, this,
+         base::MemoryConsumerRegistration::CheckUnregister::kDisabled);
+     OnUpdateMemoryLimit();
+   } else {
+-    max_number_of_saved_frames_ = GetBaselineMaxSavedFrames();
++    max_number_of_saved_frames_ =
++        cfg.enabled ? cfg.max_saved_frames : GetBaselineMaxSavedFrames();
+   }
+ 
+   // For WebView, we may not have a default task runner.
+@@ -158,8 +205,12 @@
+     return;
+   }
+ 
++  const bool count_unlocked_only = GetDewFrameEvictionConfig().enabled;
+   while (!unlocked_frames_.empty() &&
+-         unlocked_frames_.size() + locked_frames_.size() > saved_frame_limit) {
++         (count_unlocked_only
++              ? unlocked_frames_.size() > saved_frame_limit
++              : unlocked_frames_.size() + locked_frames_.size() >
++                    saved_frame_limit)) {
+     size_t old_size = unlocked_frames_.size();
+     // Should remove self from list.
+     auto* frame = unlocked_frames_.back().first;
+@@ -183,13 +234,20 @@
+       [](const auto& a, const auto& b) { return a.second >= b.second; }));
+ 
+   // Try again later, since the timer is not cancelled.
+-  if (pause_count_)
++  const auto& cfg = GetDewFrameEvictionConfig();
++  if (pause_count_) {
++    if (cfg.enabled && !unlocked_frames_.empty()) {
++      StartFrameCullingTimer();
++    }
+     return;
++  }
+ 
++  const base::TimeDelta delay =
++      cfg.enabled ? cfg.culling_delay : kPeriodicCullingDelay;
+   auto now = clock_->NowTicks();
+   while (!unlocked_frames_.empty() &&
+          (should_cull_all ||
+-          now - unlocked_frames_.back().second >= kPeriodicCullingDelay)) {
++          now - unlocked_frames_.back().second >= delay)) {
+     size_t old_size = unlocked_frames_.size();
+     auto* frame = unlocked_frames_.back().first;
+     frame->EvictCurrentFrame();
+@@ -244,18 +302,29 @@
+ }
+ 
+ void FrameEvictionManager::OnReleaseMemory() {
+-  max_number_of_saved_frames_ = CalculateTargetMaxSavedFrames(
+-      GetBaselineMaxSavedFrames(), memory_limit());
++  const auto& cfg = GetDewFrameEvictionConfig();
++  size_t target = CalculateTargetMaxSavedFrames(GetBaselineMaxSavedFrames(),
++                                                memory_limit());
++  max_number_of_saved_frames_ =
++      cfg.enabled ? std::min(cfg.max_saved_frames, target) : target;
+   CullUnlockedFrames(max_number_of_saved_frames_);
+ }
+ 
+ void FrameEvictionManager::OnUpdateMemoryLimit() {
++  const auto& cfg = GetDewFrameEvictionConfig();
++  size_t target = CalculateTargetMaxSavedFrames(GetBaselineMaxSavedFrames(),
++                                                memory_limit());
++  if (cfg.enabled) {
++    size_t capped_target = std::min(cfg.max_saved_frames, target);
++    max_number_of_saved_frames_ =
++        std::min(cfg.max_saved_frames,
++                 std::max(unlocked_frames_.size(), capped_target));
++    return;
++  }
+   // Do not drop the effective limit below the current number of frames to
+   // avoid freeing memory during the limit update.
+   size_t current_frames = unlocked_frames_.size() + locked_frames_.size();
+-  max_number_of_saved_frames_ = std::max(
+-      current_frames, CalculateTargetMaxSavedFrames(GetBaselineMaxSavedFrames(),
+-                                                    memory_limit()));
++  max_number_of_saved_frames_ = std::max(current_frames, target);
+ }
+ 
+ }  // namespace viz
+--- a/content/browser/renderer_host/delegated_frame_host.cc
++++ b/content/browser/renderer_host/delegated_frame_host.cc
+@@ -15,6 +15,7 @@
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
+ #include "base/observer_list.h"
++#include "base/task/sequenced_task_runner.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/time/time.h"
+ #include "base/trace_event/trace_event.h"
+@@ -34,7 +35,15 @@
+ #include "third_party/angle/include/GLES2/gl2.h"
+ #include "third_party/blink/public/common/page/content_to_visible_time_request.h"
+ #include "third_party/skia/include/core/SkColor.h"
++#include "ui/compositor/compositor_export.h"
+ #include "ui/gfx/geometry/dip_util.h"
++
++#if BUILDFLAG(IS_MAC)
++namespace ui {
++COMPOSITOR_EXPORT void NotifyDewHiddenEvictionFlush(Compositor* compositor);
++COMPOSITOR_EXPORT void ClearDewHiddenEvictionFlush(Compositor* compositor);
++}  // namespace ui
++#endif
+ 
+ namespace content {
+ namespace {
+@@ -98,6 +107,11 @@
+   // Cancel any pending frame eviction and unpause it if paused.
+   SetFrameEvictionStateAndNotifyObservers(FrameEvictionState::kNotStarted);
+ 
++#if BUILDFLAG(IS_MAC)
++  if (compositor_) {
++    ui::ClearDewHiddenEvictionFlush(compositor_);
++  }
++#endif
+   frame_evictor_->SetVisible(true);
+   if (record_tab_switch_time_request && compositor_) {
+     compositor_->RequestSuccessfulPresentationTimeForNextFrame(
+@@ -557,6 +571,7 @@
+ 
+ void DelegatedFrameHost::ContinueDelegatedFrameEviction(
+     const std::vector<viz::SurfaceId>& surface_ids) {
++  const bool cleared_surface = HasPrimarySurface() || HasFallbackSurface();
+   // Reset primary surface.
+   if (HasPrimarySurface()) {
+     client_->GetDelegatedFrameHostLayer()->SetFallbackBackgroundColor(
+@@ -583,6 +598,26 @@
+     CHECK(host_frame_sink_manager_);
+     host_frame_sink_manager_->EvictSurfaces(surface_ids);
+   }
++#if BUILDFLAG(IS_MAC)
++  if (cleared_surface && !surface_ids.empty() && compositor_ &&
++      base::CommandLine::InitializedForCurrentProcess() &&
++      base::CommandLine::ForCurrentProcess()->HasSwitch(
++          "dew-evict-hidden-gpu") &&
++      base::SequencedTaskRunner::HasCurrentDefault()) {
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE,
++        base::BindOnce(
++            [](base::WeakPtr<DelegatedFrameHost> self) {
++              if (!self || !self->compositor_ ||
++                  self->frame_evictor_->visible()) {
++                return;
++              }
++              ui::NotifyDewHiddenEvictionFlush(self->compositor_);
++            },
++            GetWeakPtr()));
++  }
++#endif
++
+   client_->InvalidateLocalSurfaceIdOnEviction();
+ }
+ 
+--- a/ui/compositor/compositor.cc
++++ b/ui/compositor/compositor.cc
+@@ -9,6 +9,7 @@
+ #include <algorithm>
+ #include <memory>
+ #include <string_view>
++#include <unordered_map>
+ #include <utility>
+ #include <vector>
+ 
+@@ -17,6 +18,7 @@
+ #include "base/dcheck_is_on.h"
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
++#include "base/no_destructor.h"
+ #include "base/numerics/ranges.h"
+ #include "base/observer_list.h"
+ #include "base/power_monitor/power_monitor.h"
+@@ -286,10 +288,93 @@
+ 
+   settings.disable_frame_rate_limit =
+       command_line->HasSwitch(switches::kDisableFrameRateLimit);
++}
++
++namespace {
++
++std::unordered_map<Compositor*, base::RepeatingCallback<void(bool)>>&
++DewHiddenEvictionFlushCallbacks() {
++  static base::NoDestructor<
++      std::unordered_map<Compositor*, base::RepeatingCallback<void(bool)>>>
++      callbacks;
++  return *callbacks;
++}
++
++std::unordered_map<Compositor*, SkColor>& DewCompositorBackgroundColors() {
++  static base::NoDestructor<std::unordered_map<Compositor*, SkColor>> colors;
++  return *colors;
++}
++
++thread_local bool g_dew_bg_override = false;
++
++}  // namespace
++
++COMPOSITOR_EXPORT void SetDewHiddenEvictionFlushCallback(
++    Compositor* compositor,
++    base::RepeatingCallback<void(bool)> callback) {
++  if (!compositor) {
++    return;
++  }
++  if (callback) {
++    DewHiddenEvictionFlushCallbacks()[compositor] = std::move(callback);
++  } else {
++    DewHiddenEvictionFlushCallbacks().erase(compositor);
++  }
++}
++
++COMPOSITOR_EXPORT void NotifyDewHiddenEvictionFlush(
++    Compositor* compositor) {
++  if (!compositor) {
++    return;
++  }
++  auto& map = DewHiddenEvictionFlushCallbacks();
++  auto it = map.find(compositor);
++  if (it == map.end()) {
++    return;
++  }
++  base::RepeatingCallback<void(bool)> cb = it->second;
++  cb.Run(/*clear_only=*/false);
++}
++
++COMPOSITOR_EXPORT void ClearDewHiddenEvictionFlush(Compositor* compositor) {
++  if (!compositor) {
++    return;
++  }
++  auto& map = DewHiddenEvictionFlushCallbacks();
++  auto it = map.find(compositor);
++  if (it == map.end()) {
++    return;
++  }
++  base::RepeatingCallback<void(bool)> cb = it->second;
++  cb.Run(/*clear_only=*/true);
++}
++
++COMPOSITOR_EXPORT void SetDewCompositorFlushTransparent(
++    Compositor* compositor) {
++  if (!compositor) {
++    return;
++  }
++  g_dew_bg_override = true;
++  compositor->SetBackgroundColor(SK_ColorTRANSPARENT);
++  g_dew_bg_override = false;
++}
++
++COMPOSITOR_EXPORT void RestoreDewCompositorBackgroundColor(
++    Compositor* compositor,
++    SkColor fallback) {
++  if (!compositor) {
++    return;
++  }
++  auto it = DewCompositorBackgroundColors().find(compositor);
++  const SkColor target =
++      it != DewCompositorBackgroundColors().end() ? it->second : fallback;
++  compositor->SetBackgroundColor(target);
+ }
+ 
+ Compositor::~Compositor() {
+   TRACE_EVENT0("shutdown,viz", "Compositor::destructor");
++  DewHiddenEvictionFlushCallbacks().erase(this);
++  DewCompositorBackgroundColors().erase(this);
+   if (auto* power_monitor = base::PowerMonitor::GetInstance();
+       power_monitor->IsInitialized()) {
+     power_monitor->RemovePowerSuspendObserver(this);
+@@ -573,6 +648,9 @@
+ }
+ 
+ void Compositor::SetBackgroundColor(SkColor color) {
++  if (!g_dew_bg_override) {
++    DewCompositorBackgroundColors()[this] = color;
++  }
+   // TODO(crbug.com/40219248): Remove FromColor and make all SkColor4f.
+   host_->set_background_color(SkColor4f::FromColor(color));
+   ScheduleDraw();
+--- a/ui/views/cocoa/native_widget_mac_ns_window_host.mm
++++ b/ui/views/cocoa/native_widget_mac_ns_window_host.mm
+@@ -6,12 +6,17 @@
+ 
+ #include <algorithm>
+ #include <tuple>
++#include <unordered_map>
+ #include <utility>
+ 
+ #include "base/apple/foundation_util.h"
+ #include "base/base64.h"
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
++#include "base/memory/weak_ptr.h"
++#include "base/scoped_observation.h"
++#include "base/timer/timer.h"
+ #include "base/no_destructor.h"
+ #include "base/numerics/ranges.h"
+ #include "base/numerics/safe_conversions.h"
+@@ -37,6 +42,8 @@
+ #include "ui/base/mojom/dialog_button.mojom.h"
+ #include "ui/base/ui_base_features.h"
+ #include "ui/color/color_provider_key.h"
++#include "ui/compositor/compositor_export.h"
++#include "ui/compositor/compositor_observer.h"
+ #include "ui/compositor/layer.h"
+ #include "ui/compositor/recyclable_compositor_mac.h"
+ #include "ui/display/screen.h"
+@@ -45,6 +52,7 @@
+ #include "ui/gfx/geometry/size_conversions.h"
+ #include "ui/gfx/mac/coordinate_conversion.h"
+ #include "ui/gfx/native_ui_types.h"
++#include "ui/gfx/presentation_feedback.h"
+ #include "ui/native_theme/native_theme_mac.h"
+ #include "ui/views/bubble/bubble_dialog_delegate_view.h"
+ #include "ui/views/cocoa/immersive_mode_reveal_client.h"
+@@ -69,10 +77,117 @@
+ using remote_cocoa::mojom::NativeWidgetNSWindowInitParams;
+ using remote_cocoa::mojom::WindowVisibilityState;
+ 
++namespace ui {
++COMPOSITOR_EXPORT void SetDewHiddenEvictionFlushCallback(
++    Compositor* compositor,
++    base::RepeatingCallback<void(bool)> callback);
++COMPOSITOR_EXPORT void SetDewCompositorFlushTransparent(
++    Compositor* compositor);
++COMPOSITOR_EXPORT void RestoreDewCompositorBackgroundColor(
++    Compositor* compositor,
++    SkColor fallback);
++}  // namespace ui
++
+ namespace views {
+ 
+ namespace {
++
++class DewHiddenEvictionFlusher final : public ui::CompositorObserver {
++ public:
++  DewHiddenEvictionFlusher(ui::Compositor* compositor,
++                               base::OnceClosure on_finish,
++                               base::OnceClosure on_shutdown)
++      : compositor_(compositor),
++        on_finish_(std::move(on_finish)),
++        on_shutdown_(std::move(on_shutdown)) {
++    observation_.Observe(compositor_);
++  }
++
++  ~DewHiddenEvictionFlusher() override {
++    timeout_.Stop();
++    observation_.Reset();
++  }
++
++  base::WeakPtr<DewHiddenEvictionFlusher> GetWeakPtr() {
++    return weak_factory_.GetWeakPtr();
++  }
++
++  void BeginFlush() {
++    base::WeakPtr<DewHiddenEvictionFlusher> self =
++        weak_factory_.GetWeakPtr();
++    ui::Compositor* comp = compositor_;
++    timeout_.Start(
++        FROM_HERE, base::Milliseconds(500),
++        base::BindOnce(&DewHiddenEvictionFlusher::Finish, self));
++    comp->RequestPresentationTimeForNextFrame(
++        base::BindOnce(&DewHiddenEvictionFlusher::OnPresented, self));
++    if (self) {
++      comp->ScheduleFullRedraw();
++    }
++  }
++
++  void OnCompositingShuttingDown(ui::Compositor* compositor) override {
++    if (compositor != compositor_) {
++      return;
++    }
++    timeout_.Stop();
++    observation_.Reset();
++    compositor_ = nullptr;
++    on_finish_.Reset();
++    if (auto cb = std::move(on_shutdown_)) {
++      std::move(cb).Run();
++    }
++  }
++
++ private:
++  void OnPresented(const gfx::PresentationFeedback&) { Finish(); }
++
++  void Finish() {
++    timeout_.Stop();
++    observation_.Reset();
++    on_shutdown_.Reset();
++    if (auto cb = std::move(on_finish_)) {
++      std::move(cb).Run();
++    }
++  }
++
++  raw_ptr<ui::Compositor> compositor_;
++  base::OnceClosure on_finish_;
++  base::OnceClosure on_shutdown_;
++  base::OneShotTimer timeout_;
++  base::ScopedObservation<ui::Compositor, ui::CompositorObserver> observation_{
++      this};
++  base::WeakPtrFactory<DewHiddenEvictionFlusher> weak_factory_{this};
++};
++
++struct DewHostFlushState {
++  bool needs_flush = false;
++  bool was_visible = false;
++  bool flipped_layer = false;
++  bool flipped_compositor = false;
++  SkColor fallback_bg_color = SK_ColorWHITE;
++  base::RepeatingCallback<bool()> start_flush;
++  std::unique_ptr<DewHiddenEvictionFlusher> active_flusher;
++};
++
++std::unordered_map<NativeWidgetMacNSWindowHost*, DewHostFlushState>&
++DewHostFlushStates() {
++  static base::NoDestructor<
++      std::unordered_map<NativeWidgetMacNSWindowHost*, DewHostFlushState>>
++      states;
++  return *states;
++}
+ 
++void ClearDewHostFlushState(NativeWidgetMacNSWindowHost* host,
++                                ui::Compositor* old_compositor) {
++  if (old_compositor) {
++    ui::SetDewHiddenEvictionFlushCallback(old_compositor,
++                                              base::NullCallback());
++  }
++  DewHostFlushStates().erase(host);
++}
++
++
+ BASE_FEATURE(kAlwaysMoveWindowsToOriginalSpaces,
+              base::FEATURE_ENABLED_BY_DEFAULT);
+ 
+@@ -330,6 +446,8 @@
+ }
+ 
+ NativeWidgetMacNSWindowHost::~NativeWidgetMacNSWindowHost() {
++  ClearDewHostFlushState(this, compositor_ ? compositor_->compositor()
++                                               : nullptr);
+   DCHECK(children_.empty());
+   native_window_mapping_.reset();
+   if (application_host_) {
+@@ -673,9 +791,148 @@
+   DCHECK(context_factory);
+   compositor_ = std::make_unique<ui::RecyclableCompositorMac>(context_factory);
+   compositor_->widget()->SetNSView(this);
+-  compositor_->compositor()->SetBackgroundColor(
+-      translucent ? SK_ColorTRANSPARENT : SK_ColorWHITE);
++  ClearDewHostFlushState(this, nullptr);
++  const SkColor base_bg_color =
++      translucent ? SK_ColorTRANSPARENT : SK_ColorWHITE;
++  compositor_->compositor()->SetBackgroundColor(base_bg_color);
+   compositor_->compositor()->SetRootLayer(layer());
++  {
++    base::WeakPtr<NativeWidgetMacNSWindowHost> weak_host =
++        weak_factory_.GetWeakPtr();
++    auto start_flush = base::BindRepeating(
++        [](base::WeakPtr<NativeWidgetMacNSWindowHost> weak_host) -> bool {
++          NativeWidgetMacNSWindowHost* host = weak_host.get();
++          if (!host || !host->compositor_ || !host->layer()) {
++            return false;
++          }
++          const auto* screen = display::Screen::Get();
++          if (!screen || screen->IsHeadless()) {
++            return false;
++          }
++          // Scope eviction flush strictly to Dew's alpha-0 ghost windows so
++          // visible/minimized non-ghost windows (DevTools, PiP, dialogs) are
++          // never modified.
++          if (!host->in_process_ns_window_ ||
++              [host->in_process_ns_window_ alphaValue] != 0.0) {
++            return false;
++          }
++          auto it = DewHostFlushStates().find(host);
++          if (it == DewHostFlushStates().end() || it->second.active_flusher) {
++            return false;
++          }
++          ui::Layer* root_layer = host->layer();
++          ui::Compositor* comp = host->compositor_->compositor();
++          it->second.needs_flush = false;
++          it->second.flipped_layer = !root_layer->visible();
++          it->second.flipped_compositor = !comp->IsVisible();
++          auto finish_cb = base::BindOnce(
++              [](base::WeakPtr<NativeWidgetMacNSWindowHost> weak_host) {
++                NativeWidgetMacNSWindowHost* host = weak_host.get();
++                if (!host) {
++                  return;
++                }
++                auto it = DewHostFlushStates().find(host);
++                if (it == DewHostFlushStates().end()) {
++                  return;
++                }
++                const bool restore_comp = it->second.flipped_compositor;
++                const SkColor fallback_bg = it->second.fallback_bg_color;
++                it->second.flipped_layer = false;
++                it->second.flipped_compositor = false;
++                it->second.active_flusher.reset();
++                if (!host->compositor_) {
++                  return;
++                }
++                ui::Compositor* comp = host->compositor_->compositor();
++                ui::RestoreDewCompositorBackgroundColor(comp, fallback_bg);
++                if (!host->is_visible_ && host->video_capture_count_ == 0 &&
++                    restore_comp &&
++                    !base::FeatureList::IsEnabled(
++                        views::features::
++                            kNotifyCompositorOfWindowVisibilityOnMacOs)) {
++                  comp->SetVisible(false);
++                }
++                if (!weak_host || !host->compositor_) {
++                  return;
++                }
++                host->UpdateCompositorVisibility();
++              },
++              weak_host);
++          auto shutdown_cb = base::BindOnce(
++              [](base::WeakPtr<NativeWidgetMacNSWindowHost> weak_host,
++                 ui::Compositor* comp) {
++                ui::SetDewHiddenEvictionFlushCallback(
++                    comp, base::NullCallback());
++                if (NativeWidgetMacNSWindowHost* host = weak_host.get()) {
++                  DewHostFlushStates().erase(host);
++                }
++              },
++              weak_host, comp);
++          auto flusher = std::make_unique<DewHiddenEvictionFlusher>(
++              comp, std::move(finish_cb), std::move(shutdown_cb));
++          base::WeakPtr<DewHiddenEvictionFlusher> weak_flusher =
++              flusher->GetWeakPtr();
++          it->second.active_flusher = std::move(flusher);
++          // Use transparent background during the 1-frame empty flush without
++          // overwriting the live background color stored by Compositor.
++          ui::SetDewCompositorFlushTransparent(comp);
++          root_layer->SetVisible(true);
++          if (!weak_host || !weak_flusher || !host->compositor_) {
++            return true;
++          }
++          comp->SetVisible(true);
++          if (!weak_host || !weak_flusher || !host->compositor_) {
++            return true;
++          }
++          host->compositor_->Unsuspend();
++          if (!weak_host || !weak_flusher) {
++            return true;
++          }
++          weak_flusher->BeginFlush();
++          return true;
++        },
++        weak_host);
++
++    auto& state = DewHostFlushStates()[this];
++    state.was_visible = is_visible_;
++    state.fallback_bg_color = base_bg_color;
++    state.start_flush = start_flush;
++
++    ui::SetDewHiddenEvictionFlushCallback(
++        compositor_->compositor(),
++        base::BindRepeating(
++            [](base::WeakPtr<NativeWidgetMacNSWindowHost> weak_host,
++               bool clear_only) {
++              NativeWidgetMacNSWindowHost* host = weak_host.get();
++              if (!host) {
++                return;
++              }
++              auto it = DewHostFlushStates().find(host);
++              if (it == DewHostFlushStates().end()) {
++                return;
++              }
++              if (clear_only) {
++                it->second.needs_flush = false;
++                return;
++              }
++              if (!host->compositor_ || !host->layer()) {
++                return;
++              }
++              if (!host->in_process_ns_window_ ||
++                  [host->in_process_ns_window_ alphaValue] != 0.0) {
++                return;
++              }
++              if (host->is_visible_ || host->video_capture_count_ > 0) {
++                it->second.needs_flush = true;
++                return;
++              }
++              base::RepeatingCallback<bool()> cb = it->second.start_flush;
++              if (cb) {
++                cb.Run();
++              }
++            },
++            weak_host));
++  }
+ 
+   // The compositor is locked (prevented from producing frames) until the widget
+   // is made visible unless the window was created in headless mode in which
+@@ -721,6 +978,8 @@
+ 
+ void NativeWidgetMacNSWindowHost::DestroyCompositor() {
+   occlusion_hide_timer_.Stop();
++  ClearDewHostFlushState(this, compositor_ ? compositor_->compositor()
++                                               : nullptr);
+   if (layer()) {
+     // LayerOwner supports a change in ownership, e.g., to animate a closing
+     // window, but that won't work as expected for the root layer in
+@@ -1133,6 +1392,54 @@
+ void NativeWidgetMacNSWindowHost::UpdateCompositorVisibility() {
+   if (!compositor_) {
+     return;
++  }
++  bool canceled_flush_flipped_layer = false;
++  bool canceled_flush_flipped_comp = false;
++  {
++    auto it = DewHostFlushStates().find(this);
++    if (it != DewHostFlushStates().end()) {
++      const bool became_visible = is_visible_ && !it->second.was_visible;
++      it->second.was_visible = is_visible_;
++      if (is_visible_ || video_capture_count_ > 0) {
++        if (it->second.active_flusher) {
++          canceled_flush_flipped_layer = it->second.flipped_layer;
++          canceled_flush_flipped_comp = it->second.flipped_compositor;
++          const SkColor fallback_bg = it->second.fallback_bg_color;
++          it->second.flipped_layer = false;
++          it->second.flipped_compositor = false;
++          it->second.active_flusher.reset();
++          if (!is_visible_) {
++            it->second.needs_flush = true;
++          }
++          ui::RestoreDewCompositorBackgroundColor(
++              compositor_->compositor(), fallback_bg);
++        }
++        if (is_visible_ &&
++            (became_visible || !layer()->visible() ||
++             canceled_flush_flipped_layer)) {
++          it->second.needs_flush = false;
++        }
++      } else {
++        if (it->second.active_flusher) {
++          // Wait for the 1-frame empty eviction flush to present before
++          // re-hiding and re-suspending the compositor.
++          return;
++        }
++        const auto* screen = display::Screen::Get();
++        if (it->second.needs_flush && screen && !screen->IsHeadless() &&
++            in_process_ns_window_ && [in_process_ns_window_ alphaValue] == 0.0) {
++          base::WeakPtr<NativeWidgetMacNSWindowHost> weak_self =
++              weak_factory_.GetWeakPtr();
++          base::RepeatingCallback<bool()> cb = it->second.start_flush;
++          if (cb) {
++            const bool started = cb.Run();
++            if (!weak_self || !compositor_ || started) {
++              return;
++            }
++          }
++        }
++      }
++    }
+   }
+   const bool notify_window = base::FeatureList::IsEnabled(
+       views::features::kNotifyCompositorOfWindowVisibilityOnMacOs);
+@@ -1149,8 +1453,10 @@
+   // features are disabled. Occlusion is debounced before it gets here (see
+   // `OnWindowOcclusionChanged()`).
+   const bool layer_visible = is_visible_ || video_capture_count_ > 0;
+-  const bool was_layer_visible = layer()->visible();
+-  const bool was_compositor_visible = compositor_->compositor()->IsVisible();
++  const bool was_layer_visible =
++      layer()->visible() && !canceled_flush_flipped_layer;
++  const bool was_compositor_visible =
++      compositor_->compositor()->IsVisible() && !canceled_flush_flipped_comp;
+   layer()->SetVisible(layer_visible);
+ 
+   const bool is_headless = display::Screen::Get()->IsHeadless();
+@@ -2190,3 +2496,8 @@
+ }
+ 
+ }  // namespace views
++
++extern "C" __attribute__((visibility("default"))) int
++dew_hidden_gpu_evict_v1(void) {
++  return 1;
++}

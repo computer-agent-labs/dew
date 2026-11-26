@@ -21,12 +21,12 @@ public enum DewBackgroundMenus {
     }
   }
 
-  /// Whether a click on `view` (a window's hit test) opens a menu: a pop-up or pull-down button, a combo box, or
-  /// anything inside one.
+  /// Whether a click on `view` (a window's hit test) opens a menu: a pop-up or pull-down button, a combo box, a view
+  /// marked `opensMenu(_:)` in AppKit, or anything inside one.
   public static func opensMenu(_ view: NSView?) -> Bool {
     var view = view
     while let current = view {
-      if current is NSPopUpButton || current is NSComboBox { return true }
+      if current is NSPopUpButton || current is NSComboBox || appKitMark(current) != nil { return true }
       view = current.superview
     }
     return false
@@ -48,9 +48,10 @@ public enum DewBackgroundMenus {
     while let current = view {
       if let popUp = current as? NSPopUpButton { return DewMenuEntry.entries(of: popUp) }
       if current is NSComboBox { return nil }
+      if let mark = appKitMark(current) { return mark.items.map { DewMenuEntry.entries($0()) } }
       view = current.superview
     }
-    return markOnTop(at: point, in: window, hit: hit)?.items.map { DewMenuEntry.entries($0) }
+    return markOnTop(at: point, in: window, hit: hit)?.resolvedItems.map { DewMenuEntry.entries($0) }
   }
 
   /// The marked control at `point` when it's what a click there reaches. SwiftUI draws it inside its hosting view, so
@@ -91,6 +92,19 @@ public enum DewBackgroundMenus {
     return rect
   }
 
+  /// What `NSView.opensMenu(_:)` put on a view: how to read the items of the menu a click on it opens, or nil when they
+  /// can't be read.
+  final class AppKitMark {
+    let items: (@MainActor () -> [DewMenuItem])?
+    init(_ items: (@MainActor () -> [DewMenuItem])?) { self.items = items }
+  }
+
+  nonisolated(unsafe) static var appKitMarkKey: UInt8 = 0
+
+  static func appKitMark(_ view: NSView) -> AppKitMark? {
+    objc_getAssociatedObject(view, &appKitMarkKey) as? AppKitMark
+  }
+
   final class Weak { weak var view: NSView?; init(_ view: NSView) { self.view = view } }
   /// Controls marked `.opensMenu()` that are in a window now.
   static var markers: [Weak] = []
@@ -127,10 +141,29 @@ public enum DewBackgroundMenus {
   }
 }
 
+extension NSView {
+  /// AppKit's `.opensMenu(_:)` (an AppKit view that opens a menu drawn from `items` when clicked, such as a ⋯ button
+  /// calling `NSMenu.popUp`): with Dew in the background `dew ui click` on it, or on anything inside it, lists them and
+  /// `dew ui pick` runs one without the menu opening. The window's hit test lands on the view itself, so what's over it
+  /// takes the click as it would. `items` is read at each click, so it can follow the view's state. Pop-up buttons
+  /// need no mark.
+  @MainActor public func opensMenu(_ items: @escaping @MainActor () -> [DewMenuItem]) {
+    objc_setAssociatedObject(self, &DewBackgroundMenus.appKitMarkKey, DewBackgroundMenus.AppKitMark(items), .OBJC_ASSOCIATION_RETAIN)
+  }
+
+  /// AppKit's `.opensMenu()`: a view whose menu `dew` can't read, so a click on it with Dew in the background is refused.
+  @MainActor public func opensMenu() {
+    objc_setAssociatedObject(self, &DewBackgroundMenus.appKitMarkKey, DewBackgroundMenus.AppKitMark(nil), .OBJC_ASSOCIATION_RETAIN)
+  }
+}
+
 /// Behind a control marked `.opensMenu()`: says where it is and what its menu has, takes no clicks.
 final class MenuControlProbeView: NSView {
-  /// The menu's items, when the mark has them (`.opensMenu(_:)`).
+  /// The menu's items, when the mark has them eagerly (`.opensMenu(_:)`).
   var items: [DewMenuItem]?
+  /// Lazily builds the menu's items only when probed in the background (`.opensMenu { ... }`).
+  var itemsProvider: (@MainActor () -> [DewMenuItem])?
+  var resolvedItems: [DewMenuItem]? { items ?? itemsProvider?() }
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func viewDidMoveToWindow() {

@@ -85,8 +85,10 @@ final class PageScriptPreludeTests: XCTestCase {
 
   /// `source` stays one self-contained script (the detector, then the script) for engines that run one string each.
   func testEachScriptsSourceIsStillTheDetectorThenTheScript() {
-    XCTAssertEqual(PasswordsPageScript.source, FieldDetector.source + ";\n" + PasswordsPageScript.loginSource)
-    XCTAssertEqual(AutofillPageScript.source, FieldDetector.source + ";\n" + AutofillPageScript.script)
+    XCTAssertEqual(PasswordsPageScript.source, FieldDetector.source + ";\n" + PasswordsPageScript.userScript.source)
+    XCTAssertEqual(AutofillPageScript.source, FieldDetector.source + ";\n" + AutofillPageScript.userScript.source)
+    XCTAssertEqual(PasswordsPageScript.userScript(fieldsClick: .always).fullSource, FieldDetector.source + ";\n" + PasswordsPageScript.loginSource)
+    XCTAssertEqual(AutofillPageScript.userScript(fieldsClick: .always).fullSource, FieldDetector.source + ";\n" + AutofillPageScript.script)
     XCTAssertEqual(PasswordsPageScript.userScript.fullSource, PasswordsPageScript.source)
     XCTAssertEqual(AutofillPageScript.userScript.fullSource, AutofillPageScript.source)
     XCTAssertEqual(UserScript(name: "plain", source: "1").fullSource, "1")
@@ -103,7 +105,7 @@ final class PageScriptPreludeTests: XCTestCase {
       XCTAssertEqual(evaluations.map(\.name), names)
       XCTAssertEqual(evaluations.filter { $0.source.contains(FieldDetector.source) }.count, 1, "\(names)")
     }
-    let before = 2 * FieldDetector.source.utf8.count + PasswordsPageScript.loginSource.utf8.count + AutofillPageScript.script.utf8.count
+    let before = 2 * FieldDetector.source.utf8.count + passwords.source.utf8.count + autofill.source.utf8.count
     let after = PageScriptInjection.evaluations([passwords, autofill]).reduce(0) { $0 + $1.source.utf8.count }
     XCTAssertEqual(before - after, FieldDetector.source.utf8.count, "a frame running both parses one detector less")
   }

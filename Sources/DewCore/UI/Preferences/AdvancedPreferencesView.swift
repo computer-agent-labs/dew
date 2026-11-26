@@ -42,10 +42,11 @@ struct AdvancedPreferencesView: View {
                        }),
                        choices: HighRefreshRate.allCases.map { DewChoice($0.title, $0) })
           .uiAnchor("settings.high-refresh-rate")
+        let hardwareAV1 = YouTubeVideoCodec.cachedHardwareDecodesAV1 ?? YouTubeVideoCodec.hardwareDecodesAV1
         SettingsToggle("Hardware video on YouTube",
-                       subtitle: YouTubeVideoCodec.hardwareDecodesAV1 ? "This Mac already plays YouTube's AV1 in hardware."
+                       subtitle: hardwareAV1 ? "This Mac already plays YouTube's AV1 in hardware."
                          : "Uses less battery. Reload YouTube to apply.",
-                       disabled: YouTubeVideoCodec.hardwareDecodesAV1, isOn: pref(.preferHardwareVideoOnYouTube))
+                       disabled: hardwareAV1, isOn: pref(.preferHardwareVideoOnYouTube))
           .uiAnchor("settings.hardware-video-on-youtube")
       }
       SettingsGroup("Experimental") {

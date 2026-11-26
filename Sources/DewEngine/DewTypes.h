@@ -294,6 +294,8 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly, copy) NSString* errorDescription;
 /// A certificate error on a host that only allows secure connections (HSTS): it can't be continued past.
 @property(nonatomic, readonly) BOOL strict;
+/// A certificate error's server certificate (DER), when Chromium gave it.
+@property(nonatomic, readonly, nullable, copy) NSData* serverCertificate;
 @property(nonatomic, readonly, copy) NSString* host;
 @property(nonatomic, readonly, copy) NSArray<NSString*>* certificateSubjects;
 @property(nonatomic, readonly) DewFileChooserMode fileMode;

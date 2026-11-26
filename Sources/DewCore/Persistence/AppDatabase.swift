@@ -14,6 +14,7 @@ public struct AppDatabase: Sendable {
   public init(_ writer: any DatabaseWriter) throws {
     self.writer = writer
     try Self.migrator.migrate(writer)
+    try? writer.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA shrink_memory") }
   }
 
   /// Opens (creating if needed) the on-disk database in WAL mode.
@@ -21,8 +22,11 @@ public struct AppDatabase: Sendable {
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     var config = Configuration()
     config.label = "Dew"
+    config.maximumReaderCount = 2
     config.prepareDatabase { db in
       try db.execute(sql: "PRAGMA synchronous = NORMAL")
+      // 512 KiB page cache per connection keeps WAL readers lean in RAM.
+      try db.execute(sql: "PRAGMA cache_size = -512")
       // Deleted rows (history cleared, pages closed, incognito workspaces and pages closed) are overwritten, not just
       // unlinked: their text can't be read back from free pages of the file.
       try db.execute(sql: "PRAGMA secure_delete = ON")
@@ -365,6 +369,10 @@ public struct AppDatabase: Sendable {
     // This Mac's only, never synced.
     m.registerMigration("v25-dew-agent-run-journal", foreignKeyChecks: .immediate) { db in
       try AgentTables.createRunJournal(db)
+    }
+    // A side page attached to a main page (`BrowserTab.attachedToID`): opening that main page brings it beside.
+    m.registerMigration("v26-attached-side-page", foreignKeyChecks: .immediate) { db in
+      try db.alter(table: "tab") { t in t.add(column: "attachedTo", .text) }
     }
     return m
   }

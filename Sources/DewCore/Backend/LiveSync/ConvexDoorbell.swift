@@ -1,14 +1,29 @@
-import Combine
-import ConvexMobile
 import Foundation
 
 /// Live sync's doorbell: one Convex query (`live:doorbell {token}`) subscribed with
-/// Convex's own Swift client (`ConvexMobile`, which keeps the WebSocket, reconnects and resubscribes). Convex runs the
-/// query again, and sends the new answer, whenever the account's sync row changes: a push from another Mac rings here
-/// within the same second, and an idle Mac costs no function calls.
+/// Convex's own Swift client (`ConvexMobile`, housed in the lazily loaded `DewSync.framework` so cold launch never maps
+/// static `libconvexmobile.a` before `main()`). Convex runs the query again, and sends the new answer, whenever the
+/// account's sync row changes: a push from another Mac rings here within the same second, and an idle Mac costs no
+/// function calls.
 ///
 /// A refused token ends it (`onRefused`); another error resubscribes after a backoff (1 s to a minute). The service polls
 /// while it isn't connected.
+@MainActor
+public protocol ConvexDoorbellDriver: AnyObject {
+  func connect(deploymentURL: String, onSocketConnectedChange: @escaping @MainActor (Bool) -> Void)
+  func subscribe(
+    query: String,
+    token: String,
+    onRing: @escaping @MainActor (ConvexDoorbell.Ring) -> Void,
+    onFailure: @escaping @MainActor (ConvexDoorbell.Failure) -> Void
+  )
+  func stop()
+}
+
+public protocol ConvexDoorbellDriverFactory: AnyObject, Sendable {
+  @MainActor func makeDriver() -> any ConvexDoorbellDriver
+}
+
 @MainActor
 public final class ConvexDoorbell {
   public struct Ring: Sendable, Equatable, Decodable {
@@ -30,6 +45,12 @@ public final class ConvexDoorbell {
     }
   }
 
+  public enum Failure: Sendable, Equatable {
+    case convex(String)
+    case server(String)
+    case internalError(String)
+  }
+
   public let deployment: URL
   public let query: String
   private let token: String
@@ -39,9 +60,7 @@ public final class ConvexDoorbell {
   /// Connected and answered, or not (the service polls meanwhile).
   public var onConnectedChange: (@MainActor (Bool) -> Void)?
 
-  private var client: ConvexClient?
-  private var subscription: AnyCancellable?
-  private var socketState: AnyCancellable?
+  private var driver: (any ConvexDoorbellDriver)?
   private var retry: Task<Void, Never>?
   private var attempt = 0
   private var answered = false
@@ -50,6 +69,9 @@ public final class ConvexDoorbell {
     didSet { if oldValue != isConnected { onConnectedChange?(isConnected) } }
   }
 
+  private static var cachedFactory: (any ConvexDoorbellDriverFactory)?
+  private static var attemptedLoad = false
+
   public init(deployment: URL, query: String, token: String) {
     self.deployment = deployment
     self.query = query
@@ -57,15 +79,12 @@ public final class ConvexDoorbell {
   }
 
   public func start() {
-    guard client == nil else { return }
-    let client = ConvexClient(deploymentUrl: deployment.absoluteString)
-    self.client = client
-    socketState = client.watchWebSocketState().receive(on: DispatchQueue.main).sink { [weak self] state in
-      MainActor.assumeIsolated {
-        guard let self else { return }
-        self.socketUp = state == .connected
-        self.isConnected = self.socketUp && self.answered
-      }
+    guard driver == nil, let driver = Self.loadDriverFactory()?.makeDriver() else { return }
+    self.driver = driver
+    driver.connect(deploymentURL: deployment.absoluteString) { [weak self] connected in
+      guard let self else { return }
+      self.socketUp = connected
+      self.isConnected = self.socketUp && self.answered
     }
     subscribe()
   }
@@ -73,41 +92,35 @@ public final class ConvexDoorbell {
   public func stop() {
     retry?.cancel()
     retry = nil
-    subscription?.cancel()
-    subscription = nil
-    socketState?.cancel()
-    socketState = nil
-    client = nil
+    driver?.stop()
+    driver = nil
     answered = false
     socketUp = false
     isConnected = false
   }
 
   private func subscribe() {
-    guard let client else { return }
-    subscription = client.subscribe(to: query, with: ["token": token], yielding: Ring.self)
-      .receive(on: DispatchQueue.main)
-      .sink(receiveCompletion: { [weak self] completion in
-        MainActor.assumeIsolated {
-          guard let self, case .failure(let error) = completion else { return }
-          self.failed(error)
-        }
-      }, receiveValue: { [weak self] ring in
-        MainActor.assumeIsolated {
-          guard let self else { return }
-          self.attempt = 0
-          self.answered = true
-          self.isConnected = self.socketUp
-          self.onRing?(ring)
-        }
-      })
+    guard let driver else { return }
+    driver.subscribe(
+      query: query,
+      token: token,
+      onRing: { [weak self] ring in
+        guard let self else { return }
+        self.attempt = 0
+        self.answered = true
+        self.isConnected = self.socketUp
+        self.onRing?(ring)
+      },
+      onFailure: { [weak self] failure in
+        self?.failed(failure)
+      }
+    )
   }
 
-  private func failed(_ error: ClientError) {
+  private func failed(_ failure: Failure) {
     answered = false
     isConnected = false
-    subscription = nil
-    if Self.isRefusal(error) {
+    if Self.isRefusal(failure) {
       stop()
       onRefused?()
       return
@@ -120,13 +133,60 @@ public final class ConvexDoorbell {
     }
   }
 
+  /// Lazily loads `DewSync.framework` from `Dew.app/Contents/Frameworks` (or alongside `DewCore.framework` under xctest).
+  static func loadDriverFactory() -> (any ConvexDoorbellDriverFactory)? {
+    if let cachedFactory { return cachedFactory }
+    if attemptedLoad { return nil }
+    attemptedLoad = true
+    if let factory = instantiateFactory() {
+      cachedFactory = factory
+      return factory
+    }
+    let candidates = candidateFrameworkURLs()
+    for url in candidates {
+      guard FileManager.default.fileExists(atPath: url.path),
+            let bundle = Bundle(url: url) else { continue }
+      do {
+        try bundle.loadAndReturnError()
+      } catch {
+        NSLog("Dew: couldn't load DewSync.framework at %@: %@", url.path, String(describing: error))
+        continue
+      }
+      if let factory = instantiateFactory() {
+        cachedFactory = factory
+        return factory
+      }
+      NSLog("Dew: loaded DewSync.framework at %@ but DewSyncDoorbellFactory did not resolve (cls=%@)",
+            url.path, String(describing: NSClassFromString("DewSyncDoorbellFactory")))
+    }
+    NSLog("Dew: DewSync.framework unavailable (tried: %@)", candidates.map(\.path).joined(separator: ", "))
+    return nil
+  }
+
+  private static func instantiateFactory() -> (any ConvexDoorbellDriverFactory)? {
+    guard let cls = NSClassFromString("DewSyncDoorbellFactory") as? NSObject.Type else { return nil }
+    return cls.init() as? any ConvexDoorbellDriverFactory
+  }
+
+  private static func candidateFrameworkURLs() -> [URL] {
+    var urls: [URL] = []
+    if let frameworks = Bundle.main.privateFrameworksURL {
+      urls.append(frameworks.appendingPathComponent("DewSync.framework", isDirectory: true))
+    }
+    let sibling = Bundle(for: ConvexDoorbell.self).bundleURL
+      .deletingLastPathComponent()
+      .appendingPathComponent("DewSync.framework", isDirectory: true)
+    if !urls.contains(sibling) { urls.append(sibling) }
+    return urls
+  }
+
   /// The query's `requireSession` refused the token (`lib/errors.ts`: a 401 or 403 in the error).
-  nonisolated static func isRefusal(_ error: ClientError) -> Bool {
+  public nonisolated static func isRefusal(_ failure: Failure) -> Bool {
     let text: String
-    switch error {
-    case .ConvexError(let data): text = data
-    case .ServerError(let msg): text = msg
-    case .InternalError: return false
+    switch failure {
+    case .convex(let data): text = data
+    case .server(let msg): text = msg
+    case .internalError: return false
     }
     return text.contains("\"status\":401") || text.contains("\"status\":403") || text.contains("unauthorized")
   }

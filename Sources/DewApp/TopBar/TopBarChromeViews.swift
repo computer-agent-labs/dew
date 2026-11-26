@@ -233,6 +233,7 @@ final class TopBarHistoryButtonNSView: TopBarTrackingNSView {
 /// page up (`DragController.beginAddressDrag`) for the other pane to take; a drag from beside the title moves the window
 /// (`performDrag`, as the bar's empty space, `TopBarChromeNSView`). The window server moves the window from none of the
 /// top bar (`RootHostingView.opaqueRectForWindowMoveWhenInTitlebar`), so what a drag does is this view's to say.
+/// A mini-window's title has one too, carrying no page: a drag anywhere on it moves the window.
 final class PageAddressHandleNSView: TopBarTrackingNSView {
   var onClick: (@MainActor () -> Void)?
   /// The drag went past the slop from the title: picks the page up. Returns whether it did.
@@ -242,10 +243,22 @@ final class PageAddressHandleNSView: TopBarTrackingNSView {
   private var down: NSEvent?
   private var dragging = false
 
-  /// How far the pointer goes before a press is a drag (pt).
-  static let slop: CGFloat = 4
+  /// How far the pointer goes before a press is a drag (pt): past a click's wobble (3.6–5.7 pt measured, 2026-11-25), so
+  /// a click on the title edits the link and never carries the page or moves the window. The main window's and a
+  /// mini-window's alike.
+  static let slop: CGFloat = 6
+  /// It takes the first click into an inactive window (a mini-window's: one opened behind by a link drags at once).
+  var acceptsFirstClick = false
 
   override var mouseDownCanMoveWindow: Bool { false }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { acceptsFirstClick }
+
+  /// A click held on a Force Touch trackpad sends pressure events with the press, and they stay here. Passed on
+  /// (NSView's default), they reached the title under the handle, which took them as a press of its own: the title
+  /// stayed pressed in through a drag, and the address editor opened as the pressure let go (a mini-window dragged by
+  /// its title).
+  // Pointer action: none — a held trackpad's pressure, kept from the button under the handle
+  override func pressureChange(with event: NSEvent) {}
 
   // Pointer action: side-page-bar-drag
   override func mouseDown(with event: NSEvent) {

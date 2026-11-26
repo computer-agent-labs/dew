@@ -100,6 +100,24 @@ final class OnboardingModelTests: XCTestCase {
     XCTAssertFalse(model.isBack, "Continue after a back slides in forwards")
     model.back()
 
+    // Multi-profile browser: pick -> profiles -> what forwards and back, with `isBack` set on both back moves.
+    model.importStage = .profiles
+    XCTAssertTrue(model.canGoBack && model.showsBack)
+    XCTAssertFalse(model.isBack)
+    model.importStage = .what
+    XCTAssertFalse(model.isBack)
+    model.back(importHasProfiles: true)
+    XCTAssertEqual(model.importStage, .profiles, "back from what comes over: pick your profiles")
+    XCTAssertTrue(model.isBack, "back to profiles slides backwards")
+    model.importStage = .what
+    XCTAssertFalse(model.isBack, "Continue from profiles after back slides forwards")
+    model.back(importHasProfiles: true)
+    XCTAssertEqual(model.importStage, .profiles)
+    XCTAssertTrue(model.isBack)
+    model.back(importHasProfiles: true)
+    XCTAssertEqual(model.importStage, .pick, "back from profiles: the browsers")
+    XCTAssertTrue(model.isBack)
+
     model.importStage = .importing
     XCTAssertFalse(model.canGoBack, "not while it's bringing things over")
 

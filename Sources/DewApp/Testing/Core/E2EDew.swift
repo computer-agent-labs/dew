@@ -48,15 +48,22 @@ enum E2EDew {
   }
 
   /// Signs the app in as `email` through the app's own email sign-in: the code the mock "mailed" goes into
-  /// `DewAccount.submitCode`, like a typed one. The account exists beforehand (a returning account) unless `newAccount`:
-  /// then the sign-in makes it (the server says it's new, so setup keeps going on this Mac) and the name is given when
-  /// asked. Returns the session token. (`plan` and `limits` are ignored: Dew has no plans.)
+  /// `DewAccount.submitCode`, like a typed one. The account exists beforehand (a returning account) unless
+  /// `newAccount`: then the sign-in makes it (the server says it's new, so setup keeps going on this Mac) and the name
+  /// is given when asked. Returns the session token. (`plan` and `limits` are ignored: Dew has no plans.) `pinned` (a
+  /// returning account only) gives it a fixed user id and first sign-in instead of the mock's random UUID and now, so
+  /// what's drawn from them (the member card's mascot and Member since, Settings › Account) is the same in every run.
   @discardableResult
   static func signIn(_ ctx: E2EContext, email: String = "e2e@example.com", name: String = "E2E Tester", plan: String = "Free",
-                     limits: [String: Int]? = nil, newAccount: Bool = false, staysSignedIn: Bool = false) async throws -> String {
+                     limits: [String: Int]? = nil, newAccount: Bool = false, pinned: (userID: String, createdAtMs: Int)? = nil,
+                     staysSignedIn: Bool = false) async throws -> String {
     let backend = try backend(ctx)
     if backend.account.isSignedIn { backend.account.logOut() }
-    if !newAccount { try await mock(ctx, "POST", "/__mock/user", body: ["email": email, "name": name]) }
+    if !newAccount {
+      var body: [String: Any] = ["email": email, "name": name]
+      if let pinned { body["id"] = pinned.userID; body["createdAt"] = pinned.createdAtMs }
+      try await mock(ctx, "POST", "/__mock/user", body: body)
+    }
     await backend.account.signIn(email: email)
     try ctx.require(backend.account.signInStep == .waitingForCode(email: email), "the code was mailed", "\(backend.account.signInStep)")
     await backend.account.submitCode(try await mailedCode(ctx, email: email))

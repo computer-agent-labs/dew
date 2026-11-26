@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// Google sign-in in a window of Dew's own, when the default browser is a Dew (`GoogleSignInSession`). The browser's
+/// Google sign-in in a window of Dew's own, when the default browser is this app (`GoogleSignInSession`). The browser's
 /// way back to the sign-in's listener (`isReturn`) is caught before it loads, and handed back as the answer.
 @MainActor
 final class GoogleBrowserSignInWindow: NSObject, NSWindowDelegate, BrowserHandleDelegate {
@@ -12,6 +12,19 @@ final class GoogleBrowserSignInWindow: NSObject, NSWindowDelegate, BrowserHandle
   private var isReturn: (URL) -> Bool = { _ in false }
 
   init(engine: any BrowserEngine) { self.engine = engine }
+
+  /// The sign-in windows showing now: the keyboard's resolver finds their pages here (no browser window owns them), so ⌘Z,
+  /// ⌘C or ⌘V in one of its fields is that page's (`KeyboardFocusResolver.browserContaining`).
+  private static let open = NSHashTable<GoogleBrowserSignInWindow>.weakObjects()
+
+  /// The browser of an open sign-in window whose view holds `responder`.
+  static func browser(containing responder: NSResponder) -> (any BrowserHandle)? {
+    guard let view = responder as? NSView, let window = view.window else { return nil }
+    for signIn in open.allObjects where signIn.window === window {
+      if let browser = signIn.browser, view === browser.view || view.isDescendant(of: browser.view) { return browser }
+    }
+    return nil
+  }
 
   /// `completion`: the address `isReturn` recognised, or why the window closed without one.
   func start(url: URL, over parent: NSWindow?, isReturn: @escaping (URL) -> Bool = { _ in false },
@@ -30,6 +43,7 @@ final class GoogleBrowserSignInWindow: NSObject, NSWindowDelegate, BrowserHandle
     window.contentView!.addSubview(browser.view)
     self.window = window
     self.browser = browser
+    Self.open.add(self)
     if let parent {
       window.setFrameOrigin(NSPoint(x: parent.frame.midX - 300, y: parent.frame.midY - 350))
     } else { window.center() }
@@ -44,6 +58,7 @@ final class GoogleBrowserSignInWindow: NSObject, NSWindowDelegate, BrowserHandle
   private func finish(_ result: Result<URL, any Error>) {
     guard let completion else { return }
     self.completion = nil
+    Self.open.remove(self)
     browser?.delegate = nil
     browser?.setVisible(false)
     browser?.close(force: true)

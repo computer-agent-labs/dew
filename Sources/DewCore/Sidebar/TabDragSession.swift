@@ -74,6 +74,18 @@ public final class TabDragSession {
   /// pointer (with Main's empty area as the target, a side page put back moved the label up 40 pt, and the release
   /// found the page's own row instead).
   public var keptEmpty: TabListSection?
+  /// The main page the dragged page, held over the middle of its row, would be attached to (`BrowserActions.attach`): the
+  /// row is lit and the list keeps its slot as it was, so nothing moves under the pointer (`updateAttach`).
+  public private(set) var attachTarget: BrowserTab?
+  /// The row whose middle the page is over and since when, until it's been there `attachDwell`.
+  @ObservationIgnored private var attachCandidate: (tab: BrowserTab, since: Date)?
+  /// A side page dragged out of its pair (its row's right half, `PairedSideHalf`): it lands on its own, never as a
+  /// subpage (`updateHorizontal`), and lets go of the pair at the drop (`TabDropResolver`).
+  public var leavesPair: Bool { draggingTab.workspace?.attachedMain(of: draggingTab) != nil }
+
+  /// How long the page rests over a row's middle before the row lights as the page it would pair with: a drag passing
+  /// over the rows doesn't flash every row it crosses. Dropped there sooner, it pairs all the same (`pairOnDrop`).
+  public static let attachDwell: TimeInterval = 0.2
   /// The side panel was closed at drag start and opened in hover mode (restored at the end).
   public var openedSplitScreenForDrag = false
   /// A folder dragged by its row: its pages move together and the folder with them (`draggingTab` is its first page,
@@ -199,6 +211,43 @@ public final class TabDragSession {
     return move(to: movesGroup ? betweenFamilies(slot) : slot)
   }
 
+  /// Over row `tab`: one page, from either section, held over the middle of a main page's row (30–70 % of its height)
+  /// for `attachDwell` would attach to it (`allowed`: `BrowserActions.canAttach`). Returns whether it's over such a
+  /// middle (`holding`: the slot isn't moved meanwhile, so the row stays under the pointer; outside the band the row's
+  /// halves place it as before, `updateVertical`), whether it would attach now, and whether that changed (a haptic). Held
+  /// but not yet attaching, `waitLeft` says when it will: the caller tracks the pointer again then, as a still pointer
+  /// sends no events.
+  public func updateAttach(over tab: BrowserTab, fractionY: Double, now: Date = Date(), allowed: (BrowserTab, BrowserTab) -> Bool)
+    -> (holding: Bool, attaching: Bool, changed: Bool, waitLeft: TimeInterval) {
+    let inBand = fractionY > 0.3 && fractionY < 0.7
+    guard inBand, !movesGroup, roots.count == 1, !tab.displayInSideView, !isSelected(tab), allowed(draggingTab, tab) else {
+      attachCandidate = nil
+      let changed = attachTarget != nil
+      if changed { attachTarget = nil }
+      return (false, false, changed, 0)
+    }
+    if attachCandidate?.tab !== tab { attachCandidate = (tab, now) }
+    // Over the list's row: no longer a target elsewhere (the empty Side section's drop area it came from took the page).
+    if hoveredTarget != nil { hoveredTarget = nil }
+    let held = now.timeIntervalSince(attachCandidate?.since ?? now)
+    let ready = held >= Self.attachDwell
+    let waitLeft = ready ? 0 : Self.attachDwell - held
+    let target = ready ? tab : nil
+    guard target !== attachTarget else { return (true, ready, false, waitLeft) }
+    attachTarget = target
+    if target != nil, hoveredTarget != nil { hoveredTarget = nil }
+    return (true, ready, true, waitLeft)
+  }
+
+  /// The page a drop now pairs with: the lit row's, or the row whose middle it's over, held there or not.
+  public var pairOnDrop: BrowserTab? { attachTarget ?? attachCandidate?.tab }
+
+  /// No longer over a main page's middle.
+  public func clearAttach() {
+    attachCandidate = nil
+    if attachTarget != nil { attachTarget = nil }
+  }
+
   /// A folder or divider lands after a page's subpages, never between them (`TabDropResolver.drop`): its row shows there.
   /// Among a divider's pages it goes right after that divider, loose in the folder (one level of dividers).
   private func betweenFamilies(_ slot: DropSlot) -> DropSlot {
@@ -216,8 +265,9 @@ public final class TabDragSession {
   /// section (the page above is in another one).
   @discardableResult
   public func updateHorizontal(fractionX: Double) -> Bool {
-    // A folder or divider is never indented, nor a page into a closed folder or divider (its pages don't show).
-    var subtabAllowed = !movesGroup && !inClosedSection && !(draggedPosition.map { isSelected($0.tab) } ?? false)
+    // A folder or divider is never indented, nor a page into a closed folder or divider (its pages don't show), nor a
+    // side page pulled out of its pair: picked up on its row's right half, it would land as a subpage at once.
+    var subtabAllowed = !movesGroup && !inClosedSection && !leavesPair && !(draggedPosition.map { isSelected($0.tab) } ?? false)
     if subtabAllowed, let pos = draggedPosition, let list = pos.tab.workspace?.tabList(for: pos.tab) {
       if FolderLayout.isMain(pos.tab) {
         // Under the page above, in the slot's section and on its side of the hairline (a section's end below a page of
@@ -306,6 +356,7 @@ public final class TabDragSession {
   public func enter(_ target: SidebarDropTarget) -> Bool {
     guard hoveredTarget != target else { return false }
     hoveredTarget = target
+    clearAttach()
     if draggedPosition != nil { draggedPosition = nil }
     switch target {
     case .workspace, .newWorkspaceButton, .applets, .emptyArea, .folder: return true
@@ -428,6 +479,7 @@ public final class TabDragSession {
   /// Pointer over no target (off every target, show nothing and cancel): no slot and no target, the
   /// page shown in its place with its own indent; released there, nothing happens.
   public func leaveTargets() {
+    clearAttach()
     if hoveredTarget != nil { hoveredTarget = nil }
     if draggedPosition != nil { draggedPosition = nil }
     if draggedIsSubTab != nil { draggedIsSubTab = nil }

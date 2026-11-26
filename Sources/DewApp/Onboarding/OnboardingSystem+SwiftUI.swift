@@ -22,7 +22,7 @@ extension OnboardingSystem {
     switch model.page {
     case .importData:
       switch model.importStage {
-      case .pick:
+      case .pick, .profiles:
         break
       case .what, .importing:
         let targets = Set(importRows.filter(isOn).compactMap(\.target))

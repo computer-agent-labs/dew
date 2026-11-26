@@ -52,6 +52,8 @@ public enum LazySearchRanking {
     public let hostTokens: SearchTokens
     /// Lowercased title and site as UTF-8, for the inside-a-word match (`memmem`, not a Swift substring search per word).
     public let textUTF8: [UInt8]
+    /// Precomputed search-results-page check (`LazySearchScoring.isSearchResultsPage`) so keystroke scoring does zero URL parsing.
+    public let isSearchResultsPage: Bool
     /// Opaque payload for mapping results back (tab / history entry ids).
     public let key: String
 
@@ -63,6 +65,7 @@ public enum LazySearchRanking {
       self.titleTokens = tokens.title
       self.hostTokens = tokens.host
       self.textUTF8 = tokens.text
+      self.isSearchResultsPage = tokens.isSearchResultsPage
       self.key = key
     }
   }
@@ -72,12 +75,14 @@ public enum LazySearchRanking {
     public let title: SearchTokens
     public let host: SearchTokens
     public let text: [UInt8]
+    public let isSearchResultsPage: Bool
     public init(title: String, url: URL?) {
       let lowerTitle = title.lowercased()
       let host = url?.host?.strip(prefix: "www.").lowercased() ?? ""
       self.title = SearchTokens(lowerTitle)
       self.host = SearchTokens(host)
       self.text = Array("\(lowerTitle) \(host)".utf8)
+      self.isSearchResultsPage = url.map(LazySearchScoring.isSearchResultsPage) ?? false
     }
   }
 

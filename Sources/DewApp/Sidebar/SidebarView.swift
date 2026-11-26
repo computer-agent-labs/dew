@@ -14,8 +14,34 @@ import SwiftUI
 /// before the panel arrived. Docked and floating are one view too: locking the panel moves the same column, its list
 /// and scroll position, into the docked place. Hiding a docked column slides the column out as it is; it takes the
 /// panel's place only when next revealed, while still off screen.
+/// Only the `ShellGeometry` fields `SidebarContainer` reads: horizontal window resizes and split-panel drags leave this
+/// value equal, letting SwiftUI skip `SidebarContainer.body` and `SidebarView.body`.
+struct SidebarLayout: Equatable {
+  var shown: Bool
+  var floating: Bool
+  var floatingPanel: CGRect
+  var floatingColumn: CGRect
+  var dockedColumn: CGRect
+  var topBarMinY: CGFloat
+  var topBarMaxY: CGFloat
+  var rowTop: CGFloat
+  var cornerRadius: CGFloat
+
+  init(geometry: ShellGeometry) {
+    shown = geometry.input.sidebarVisible
+    floating = geometry.sidebarPanel != nil
+    floatingPanel = geometry.floatingSidebarPanel
+    floatingColumn = geometry.floatingSidebarColumn
+    dockedColumn = geometry.dockedSidebarColumn
+    topBarMinY = geometry.topBar.minY
+    topBarMaxY = geometry.topBar.maxY
+    rowTop = TopBarView.rowTop(geometry)
+    cornerRadius = geometry.sidebarPanelCornerRadius
+  }
+}
+
 struct SidebarContainer: View {
-  let geometry: ShellGeometry
+  let layout: SidebarLayout
   @Environment(AppState.self) private var app
 
   enum Placement { case docked, floating }
@@ -29,20 +55,20 @@ struct SidebarContainer: View {
   @State private var parked = false
 
   var body: some View {
-    let shown = geometry.input.sidebarVisible
-    let current: Placement = geometry.sidebarPanel == nil ? .docked : .floating
+    let shown = layout.shown
+    let current: Placement = layout.floating ? .floating : .docked
     let placement = shown ? current : (shownPlacement ?? current)
-    let panel: CGRect? = placement == .floating ? geometry.floatingSidebarPanel : nil
-    let column = placement == .floating ? geometry.floatingSidebarColumn : geometry.dockedSidebarColumn
+    let panel: CGRect? = placement == .floating ? layout.floatingPanel : nil
+    let column = placement == .floating ? layout.floatingColumn : layout.dockedColumn
     let frame = panel ?? column
     VStack(spacing: 0) {
       if let panel {
         // The stoplights and the toggle exactly where the top bar has them on the band under the panel, the sidebar's
         // row ("Your buttons") at the panel's end.
-        let inset = panel.minY - geometry.topBar.minY
+        let inset = panel.minY - layout.topBarMinY
         // Customizable only while shown: hidden, it stays mounted off screen, and the strip's row is the one in sight.
-        TopBarLeftSegment(width: panel.width, rowTop: TopBarView.rowTop(geometry) - inset,
-                          height: geometry.topBar.maxY - panel.minY, minX: panel.minX, floating: true, editable: shown)
+        TopBarLeftSegment(width: panel.width, rowTop: layout.rowTop - inset,
+                          height: layout.topBarMaxY - panel.minY, minX: panel.minX, floating: true, editable: shown)
           // The row's buttons glide to a new layout (a drop changes it outside `withAnimation`, `ButtonEditing.dragEnded`).
           .animationWrapper(.fastSnap, value: app.preferences.buttonLayout)
           // Locking the panel hands the header to the top bar's over the docked column, whose stoplights move to
@@ -59,10 +85,10 @@ struct SidebarContainer: View {
     .frame(width: frame.width, height: frame.height, alignment: .top)
     .uiAnchor("sidebar")
     .background {
-      if panel != nil { FloatingSidebarBackground(cornerRadius: geometry.sidebarPanelCornerRadius) }
+      if panel != nil { FloatingSidebarBackground(cornerRadius: layout.cornerRadius) }
     }
     .background {
-      if panel != nil { FloatingSidebarShadow(cornerRadius: geometry.sidebarPanelCornerRadius) }
+      if panel != nil { FloatingSidebarShadow(cornerRadius: layout.cornerRadius) }
     }
     .offset(y: frame.minY)
     .transaction(value: placement) { if !wasShown { $0.animation = nil } }
@@ -100,6 +126,8 @@ struct SidebarContainer: View {
       // What a removed sidebar used to end: a page's rename field, the clean-up hover.
       app.sidebar.renamingTabID = nil
       app.sidebar.hoveringCleanUp = false
+      app.sidebar.hoveringLockDropArea = false
+      app.sidebar.hoveringLockDropTooltip = false
     }
     .task(id: shown) {
       guard !shown else { parked = false; return }
@@ -145,25 +173,14 @@ struct SidebarView: View {
         // The player card is the window's, not a workspace's: under the column, so it stays put while the column
         // swipes between workspaces or lists a hovered one (`NowPlayingSlot`).
         VStack(spacing: 0) {
-          WorkspaceSwipeCarousel(swipe: app.workspaceRow.swipe) {
-            TabColumnView(workspace: workspace)
-          }
+          WorkspaceSwipeCarousel(swipe: app.workspaceRow.swipe, workspace: workspace)
           NowPlayingSlot()
           // The workspace row has no column to end with the All workspaces tile: it sits in the sidebar's bottom-left
           // corner instead, the "+" with its create menu in the bottom-right one (after Arc's: out of the
           // row), and the special workspaces between them (out of the row too), as one group centred in the
           // bar: they come and go, and there will be more than one.
           if row {
-            HStack(spacing: 0) {
-              AllWorkspacesButton(compact: true)
-              Spacer(minLength: 0)
-              HStack(spacing: 4) {
-                ForEach(WorkspaceRowSlots.special(app)) { SidebarBottomWorkspaceButton(workspace: $0) }
-              }
-              Spacer(minLength: 0)
-              SidebarCreateButton()
-            }
-            .padding(.top, 6)
+            WorkspaceRowBottomBar()
           }
         }
         .animationWrapper(.fastSnap, value: app.nowPlaying.cardID)
@@ -188,8 +205,6 @@ struct SidebarView: View {
       // Its own view: the row opening or closing re-renders only it, not the sidebar.
       if row { WorkspaceRowPlacement(controller: app.workspaceRow) }
     }
-    // Pointer action: none — notes the pointer is over the sidebar
-    .onHover { app.layout.hoveringLeftPanel = $0 }
     // The applets reach 1 pt above the frame (centred on the first workspace tile): the pointer on them is in the sidebar.
     .onGeometryChange(for: CGRect.self, of: { g in
       var frame = g.frame(in: .global)
@@ -261,17 +276,9 @@ struct TabColumnView: View {
       }
       // Back above the first page (2026-10-01), at a page row's size (its pill; the rows below are 40 pt with the
       // pill 2 pt down). Without applets it's centred on the first workspace tile, like the applets (36 pt to its 38).
-      Group {
-        if row {
-          WorkspaceRowTitleView(workspace: workspace)
-            .hintAnchor(.workspaceRow, when: !app.workspaceRow.isInteractive)
-        } else {
-          WorkspaceTitleView(workspace: workspace)
-        }
-      }
-        .padding(.top, showsApplets || row ? 0 : (Metrics.workspaceTileSize - Metrics.tabPillHeight) / 2)
-        .padding(.bottom, Self.showsActionsAboveList(workspace, app: app) ? Self.titleToActions
-                                                                          : Self.titleToList(of: workspace))
+      // Isolated in `TabColumnTitleBlock` so `titleToList` (which reads primary/secondary/folder/locked tab state) does
+      // not invalidate `TabColumnView`, `AppletsSectionView`, or `TabListTable.updateNSView` on every tab create/close.
+      TabColumnTitleBlock(workspace: workspace, showsApplets: showsApplets, row: row)
       if Self.showsActionsAboveList(workspace, app: app) {
         // With Classic sidebar on, as before the Locked section: Arc's hairline with Tidy's broom and Clear at its end
         // (2026-11-07), between the title and the pages, above the list.
@@ -321,6 +328,30 @@ struct TabColumnView: View {
     .hintAnchor(.sidebarParts)
     .animationWrapper(.fastSnap, value: app.readyUpdateVersion)
     .animationWrapper(.fastSnap, value: app.crashNote)
+  }
+}
+
+/// Title row plus its `titleToList` spacing, isolated from `TabColumnView.body` so creating/closing/locking pages
+/// doesn't re-evaluate `TabColumnView`, `AppletsSectionView`, or `TabListTable.updateNSView`.
+private struct TabColumnTitleBlock: View {
+  let workspace: Workspace
+  let showsApplets: Bool
+  let row: Bool
+  @Environment(AppState.self) private var app
+
+  var body: some View {
+    Group {
+      if row {
+        WorkspaceRowTitleView(workspace: workspace)
+          .hintAnchor(.workspaceRow, when: !app.workspaceRow.isInteractive)
+      } else {
+        WorkspaceTitleView(workspace: workspace)
+      }
+    }
+    .padding(.top, showsApplets || row ? 0 : (Metrics.workspaceTileSize - Metrics.tabPillHeight) / 2)
+    .padding(.bottom, TabColumnView.showsActionsAboveList(workspace, app: app)
+      ? TabColumnView.titleToActions
+      : TabColumnView.titleToList(of: workspace))
   }
 }
 
@@ -402,6 +433,7 @@ struct SidebarBottomWorkspaceButton: View {
   @State private var hovering = false
 
   var body: some View {
+    let liveFrames = app.sidebar.dropFramesLive
     Button {
       app.pickWorkspace(workspace)
     } label: {
@@ -431,7 +463,9 @@ struct SidebarBottomWorkspaceButton: View {
     .background(GeometryReader { g in
       Color.clear
         .onAppear { app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = g.frame(in: .global) }
-        .onChange(of: g.frame(in: .global)) { _, f in app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = f }
+        .onChange(of: liveFrames ? g.frame(in: .global) : nil) { _, f in
+          if let f { app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = f }
+        }
     })
     .onDisappear { app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = nil }
   }
@@ -462,15 +496,15 @@ struct AllWorkspacesButton: View {
 
   var body: some View {
     // Lit in the window the sheet is up in (the key one), not in every window's sidebar.
-    let isOpen = app.isKeyWindow && app.commandSystem?.env.modals.modal == .workspaceOverview
+    // Check modal state first so closed sheets don't subscribe this button to `app.isKeyWindow`.
+    let isOpen = app.commandSystem?.env.modals.modal == .workspaceOverview && app.isKeyWindow
     let lit = (hovering && !app.sidebar.isDragging) || isOpen
     Button {
       app.commandSystem?.env.run(.showAllWorkspaces)
     } label: {
       ZStack {
         RoundedRectangle(cornerRadius: compact ? SidebarCornerButton.radius : 10, style: .continuous)
-          .foregroundColor(palette.frameHighlight)
-          .opacity(lit ? 1 : 0)
+          .foregroundColor(lit ? palette.frameHighlight : .clear)
         // A box stuffed with pages, its lid up on the pile (2026-11-14): lit, the lid lifts and the pages hop.
         ClutterBoxGlyph(open: lit, size: compact ? 20 * SidebarCornerButton.scale : 22)
           .foregroundStyle(.secondary)
@@ -663,6 +697,13 @@ struct WorkspaceContextMenuContent: View {
       Button("Delete") { app.actions.deleteWorkspace(workspace) }.disabled(workspace.isBuiltIn)
     } else {
       Button("Archive") { app.actions.archiveWorkspace(workspace) }.disabled(workspace.isBuiltIn)
+      // Deleting outright, with Undo in its toast (as the one-off workspace's Delete above), in the danger colour. Not
+      // for a built-in one (the tour's Playground): a coloured item doesn't dim when disabled.
+      if !workspace.isBuiltIn {
+        Button(role: .destructive) { app.actions.deleteWorkspace(workspace) } label: {
+          Text("Delete").foregroundStyle(Color.mildDanger)
+        }
+      }
     }
     Divider()
     // The Workspaces sheet: every workspace with its pages (`WorkspaceOverviewModalView`).
@@ -676,21 +717,43 @@ struct SidebarDragOverlay: View {
   var body: some View { EmptyView() }
 }
 
+/// Bottom controls for workspace-row mode, isolated so `WorkspaceRowSlots.special(app)` doesn't invalidate `SidebarView`.
+private struct WorkspaceRowBottomBar: View {
+  @Environment(AppState.self) private var app
+
+  var body: some View {
+    HStack(spacing: 0) {
+      AllWorkspacesButton(compact: true)
+      Spacer(minLength: 0)
+      HStack(spacing: 4) {
+        ForEach(WorkspaceRowSlots.special(app)) { SidebarBottomWorkspaceButton(workspace: $0) }
+      }
+      Spacer(minLength: 0)
+      SidebarCreateButton()
+    }
+    .padding(.top, 6)
+  }
+}
+
 /// The workspace row at its frame under the title; only taking clicks while it's out.
+/// Reads `Palette` only while `controller.isVisible` so closed rows don't re-evaluate on Magic flips.
 private struct WorkspaceRowPlacement: View {
   let controller: WorkspaceRowController
   @Environment(Palette.self) private var palette
-  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
     let frame = controller.rowFrame
-    let dark = colorScheme == .dark
-    WorkspaceRowHost(controller: controller, colors: WorkspaceRowView.Colors(
-      surface: NSColor(palette.background), highlight: .white, dark: dark,
-      glassOpacity: palette.glassFrame ? palette.frameGlassFillOpacity(dark: dark) : nil))
+    let visible = controller.isVisible
+    let colors: WorkspaceRowView.Colors? = visible ? {
+      let dark = palette.resolvedColorScheme == .dark
+      return WorkspaceRowView.Colors(
+        surface: NSColor(palette.background), highlight: .white, dark: dark,
+        glassOpacity: palette.glassFrame ? palette.frameGlassFillOpacity(dark: dark) : nil)
+    }() : nil
+    WorkspaceRowHost(controller: controller, colors: colors)
       .frame(width: max(1, frame.width), height: max(WorkspaceRowController.rowHeight, frame.height))
       .hintAnchor(.workspaceRow, when: controller.isInteractive)
-      .allowsHitTesting(controller.isVisible)
+      .allowsHitTesting(visible)
       .accessibilityHidden(!controller.isInteractive)
       // Laid out there (not offset: an offset platform view's frame and its drawing can part).
       .padding(.leading, frame.minX)

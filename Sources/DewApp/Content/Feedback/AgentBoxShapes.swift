@@ -12,11 +12,5 @@ enum AgentCursorBox {
   static func radius(_ frame: CGRect) -> CGFloat { min(8, frame.height / 2, frame.width / 2) }
 }
 
-/// The corner brackets' arms: each arm (with its curve) is a quarter of its side, at least the curve and 4 pt and at most
-/// the curve and 12 pt, and never over 32 % of the side, so on a small button the brackets don't nearly meet and read as
-/// a broken box.
-enum AgentBrackets {
-  static func arm(side: CGFloat, radius: CGFloat) -> CGFloat {
-    min(max(side * 0.25, radius + 4), radius + 12, side * 0.32)
-  }
-}
+// The corner brackets' arms are `AgentBrackets` (DewCore/DesignSystem/AgentBrackets.swift): Settings' search marks the
+// row it jumps to with the same brackets.

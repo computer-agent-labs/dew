@@ -156,6 +156,8 @@ public final class SyncService {
   /// Earlier builds' values, under their original names, move to the current ones (once: the old keys go), and what
   /// snapshot sync kept goes.
   static func moveLegacyKeys(in defaults: UserDefaults) {
+    let sentinel = "sync.legacyKeysMoved.v1"
+    if defaults.bool(forKey: sentinel), defaults.object(forKey: Keys.legacyAutoSync) == nil { return }
     if let bits = defaults.object(forKey: Keys.legacyAutoSync) as? Int {
       if defaults.object(forKey: Keys.syncsWorkspaces) == nil { store(AutoSyncOptions(rawValue: bits).intersection([.session, .cookies]), in: defaults) }
       defaults.removeObject(forKey: Keys.legacyAutoSync)
@@ -165,6 +167,7 @@ public final class SyncService {
     for key in defaults.dictionaryRepresentation().keys where Keys.snapshotPrefixes.contains(where: key.hasPrefix) {
       defaults.removeObject(forKey: key)
     }
+    defaults.set(true, forKey: sentinel)
   }
 
   // MARK: Preferences

@@ -58,15 +58,19 @@ struct MiniWindowRootView: View {
             .frame(width: proxy.size.width, height: header)
         }
         // Behind a Peek the page and its outline close in on the Peek's spring, run by Core Animation: the page's own
-        // view by its mask (`BrowserContainerView.cutBack`), the outline by `PeekCardEdges`.
+        // view by its mask (`BrowserContainerView.cutBack`), the outline by `PeekCardEdges`. Draw the resting 1 pt
+        // outline behind the inset page so the front overlay stays hidden at rest (WindowServer overlay promotion).
+        if !fullscreen {
+          PeekCardEdges(role: .fill, color: .clear, cornerRadius: radius, inset: peekInset,
+                        borderColor: Color.primary.opacity(0.05), borderWidth: peekInset == 0 ? 1 : 0)
+            .frame(width: cardFrame.width, height: cardFrame.height)
+            .offset(x: cardFrame.minX, y: cardFrame.minY)
+        }
         BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: CGRect(origin: .zero, size: pageFrame.size),
                         cornerRadius: pageRadius, isMiniWindow: true, cutBack: peekInset,
                         browserGeneration: tab.liveState.browserGeneration)
           .frame(width: pageFrame.width, height: pageFrame.height)
           .overlay {
-            if !fullscreen {
-              PeekCardEdges(role: .outline, color: Color.primary.opacity(0.05), lineWidth: 1, cornerRadius: radius, inset: peekInset)
-            }
             // Over the engine's placeholder while its own window shows the page (as in a pane, `PaneCard`).
             if tab.liveState.inEngineFullscreenWindow {
               PoppedOutPlaceholderView(tab: tab)
@@ -76,6 +80,12 @@ struct MiniWindowRootView: View {
           }
           .withElevation(fullscreen ? .base : .low)
           .offset(x: pageFrame.minX, y: pageFrame.minY)
+        if !fullscreen {
+          PeekCardEdges(role: .outline, color: Color.primary.opacity(0.05), lineWidth: 1, cornerRadius: radius,
+                        inset: peekInset, restingHidden: peekInset == 0)
+            .frame(width: cardFrame.width, height: cardFrame.height)
+            .offset(x: cardFrame.minX, y: cardFrame.minY)
+        }
         // Saved logins and addresses under the focused field (page coordinates → the page's frame, top-left), as over a
         // pane's page (`PaneCard.pageOverlays`).
         if let passwords = app.passwords {
@@ -88,10 +98,11 @@ struct MiniWindowRootView: View {
               .offset(x: pageFrame.minX, y: pageFrame.minY)
           }
         }
-        // "Still waiting for <host>…" once a navigation has committed nothing for 20 s (SlowPageOverlay.swift). Not while
-        // the page is stuck or crashed: that card says what's wrong (its toast goes with the view, back after).
+        // "This video can't play in Dew" (WebKit routing's bar): the page's glass toast while it shows here.
         ProtectedVideoBarOverlay(tab: tab).id(tab.id)
-        if tab.liveState.trouble == nil {
+        // "Still waiting for <host>…" once a navigation has committed nothing for 20 s (`TabRuntime` owns the 20 s
+        // timer; mounted only once `currentSlowPage` is active so normal navigations pay zero SwiftUI overlay churn).
+        if tab.liveState.trouble == nil && tab.liveState.currentSlowPage != nil {
           SlowPageOverlay(tab: tab)
             .id(tab.id)
             .frame(width: pageFrame.width, height: pageFrame.height)
@@ -100,7 +111,7 @@ struct MiniWindowRootView: View {
         }
         // A Chromium page Dew can't open (blocked, `DewBlockedPages.h`): Dew's card, as in a pane, over Chromium's error
         // page and its "Your organization doesn't allow…". Other errors keep Chromium's page, which retries by itself.
-        if let error = tab.liveState.loadState.error, ErrorPageContent.showsInMiniWindow(code: error.code) {
+        if let error = tab.liveState.loadError, ErrorPageContent.showsInMiniWindow(code: error.code) {
           ErrorPageView(tab: tab, error: error)
             .id(error)
             .frame(width: pageFrame.width, height: pageFrame.height)
@@ -122,7 +133,7 @@ struct MiniWindowRootView: View {
         .frame(width: pageFrame.width, height: pageFrame.height, alignment: .top)
         .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
         .offset(x: pageFrame.minX, y: pageFrame.minY)
-        .animationWrapper(.easeInOut(duration: 0.2), value: tab.liveState.isFinding)
+        .animationWrapper(FindBarView.slide, value: tab.liveState.isFinding)
         // A question or a modal over the page covers the find bar too (not the header, whose tooltips stay).
         .dewToolTipsHidden(pageQuestionShowing || commandModalShowing)
         // Persistent container: it takes clicks only while a question shows (SwiftUI hit-tests views in their removal
@@ -230,7 +241,11 @@ struct MiniWindowRootView: View {
     // The chrome, toasts and lists follow the
     // theme like the main window (a dark theme under a light system drew dark text on the dark toast cards).
     .preferredColorScheme(palette.resolvedColorScheme)
-    .onAppear { app.refreshDisplayedTabs(immediately: true) }
+    .onAppear {
+      if !app.deferMainPaneUntilExternalLink {
+        app.refreshDisplayedTabs(immediately: true)
+      }
+    }
   }
 
   /// The popup modal (548 × 548 in the main window) fits the page card with its action bar.
@@ -252,8 +267,19 @@ extension MiniWindowController {
       .environment(app)
       .environment(app.palette)
       .sidebarAnimationPolicy(app)
-    let hosting = NSHostingView(rootView: root)
+    let hosting = MiniWindowHostingView(rootView: root)
     hosting.sizingOptions = []
     return hosting
   }
+}
+
+/// The mini-window's root, as the main window's (`RootHostingView.opaqueRectForWindowMoveWhenInTitlebar`): the window
+/// server moves the window from none of its title-bar strip. Unanswered, the strip (its top 32 pt, over the header's
+/// buttons) was the window server's to drag: a click on ⌄, back or ✓ with a normal click's small wobble moved the window a
+/// few points while the button acted. The header's empty strip (`TopBarChromeNSView`) drags the window and zooms it on a
+/// double-click itself. It answers although the window is movable by its background (the main window's answers nothing
+/// then): that covers the background, not this strip. AppKit's question is private: if a later macOS stops asking it,
+/// the strip goes back to being draggable everywhere.
+final class MiniWindowHostingView<Content: View>: NSHostingView<Content> {
+  @objc(_opaqueRectForWindowMoveWhenInTitlebar) func opaqueRectForWindowMoveWhenInTitlebar() -> NSRect { bounds }
 }

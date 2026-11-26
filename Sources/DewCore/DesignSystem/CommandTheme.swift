@@ -13,7 +13,7 @@ public struct CommandTheme {
     background = palette?.background ?? .staticBackground
     accent = palette?.accent ?? .accentMain
     accentAlt = palette?.accentAlt ?? .accentSide
-    accentHereModifier = palette?.accentHereModifier ?? Swatch.pink
+    accentHereModifier = palette?.accentHereModifier ?? Swatch.raspberry
     isMagic = palette?.setting == .magic
   }
 }

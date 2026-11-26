@@ -28,8 +28,12 @@ public enum AutofillPageScript {
   public static let messageName = "dew.autofill"
   public static let scriptName = "dew-autofill"
 
-  public static var userScript: UserScript {
-    UserScript(name: scriptName, source: script, injectionTime: .documentStart, allFrames: true, prelude: FieldDetector.prelude)
+  public static var userScript: UserScript { userScript(fieldsClick: FieldsClick.current) }
+
+  /// The script as `DEW_FIELDS_CLICK` (`FieldsClick`) builds it; `always` is `script` itself.
+  public static func userScript(fieldsClick: FieldsClick) -> UserScript {
+    UserScript(name: scriptName, source: FieldsClick.autofillSource(fieldsClick, script), injectionTime: .documentStart, allFrames: true,
+               prelude: FieldDetector.prelude)
   }
 
   /// JS the engine runs in the frames of `payload.targetOrigin` (only those) for the frame with `token`.
@@ -119,6 +123,9 @@ public enum AutofillPageScript {
   var slice = Array.prototype.slice;
   // Which kind of saved entry a detector group takes.
   var KIND_OF_GROUP = { contact: 'address', address: 'address', card: 'card' };
+  var SKIP_TYPES = { hidden: 1, submit: 1, button: 1, image: 1, reset: 1, checkbox: 1, radio: 1, file: 1, range: 1, color: 1,
+                     date: 1, 'datetime-local': 1, time: 1, week: 1 };
+  var attrOf = Element.prototype.getAttribute && Function.prototype.bind.bind(Function.prototype.call)(Element.prototype.getAttribute);
   var current = null, listShowing = false, lastPosted = null;
 
   function visible(el) {
@@ -157,11 +164,15 @@ public enum AutofillPageScript {
              cardTypes: Object.keys(sections.card || {}).filter(function (t) { return t !== 'cc-csc'; }) };
   }
   function classify(el) {
-    if (!el || el.tagName === 'SELECT' || !usable(el)) return null;
-    var f = D.field(el);
+    if (!el || el.tagName === 'SELECT') return null;
+    if (el.tagName === 'INPUT' && SKIP_TYPES[String((attrOf ? attrOf(el, 'type') : el.getAttribute('type')) || '').toLowerCase()] === 1) return null;
+    if (!usable(el)) return null;
+    var list = D.formFields(el), f = null;
+    for (var i = 0; i < list.length; i++) if (list[i].element === el) { f = list[i]; break; }
     var kind = f && f.type !== 'cc-csc' && KIND_OF_GROUP[f.group];
     if (!kind) return null;
-    return analyze(el)[kind] ? { el: el, type: f.type, kind: kind } : null;
+    var info = analyzeList(list);
+    return info[kind] ? { el: el, type: f.type, kind: kind, info: info } : null;
   }
 
   function isEmpty(el) {
@@ -173,12 +184,12 @@ public enum AutofillPageScript {
     return { x: r.left, y: r.top, width: r.width, height: r.height };
   }
   // The field types of the focused field's form section: a fill is sent the values those take, no others.
-  function sectionTypes(el, kind) {
-    var info = analyze(el), t = kind === 'card' ? info.sections.card : info.sections[info.sectionOf(el)];
+  function sectionTypes(el, kind, info) {
+    var a = info || analyze(el), t = kind === 'card' ? a.sections.card : a.sections[a.sectionOf(el)];
     return Object.keys(t || {}).filter(function (k) { return k !== 'cc-csc'; }).slice(0, 40);
   }
-  function postFocus(c) {
-    post({ type: 'focus', token: token, kind: c.kind, field: c.type, types: sectionTypes(c.el, c.kind), rect: rectOf(c.el),
+  function postFocus(c, info) {
+    post({ type: 'focus', token: token, kind: c.kind, field: c.type, types: sectionTypes(c.el, c.kind, info), rect: rectOf(c.el),
            dpr: window.devicePixelRatio || 1, empty: isEmpty(c.el) });
     if (!isTop) { try { window.parent.postMessage({ __dewAfOffset: { token: token, x: 0, y: 0 } }, '*'); } catch (e) {} }
   }
@@ -195,10 +206,12 @@ public enum AutofillPageScript {
     if (!el || el.nodeType !== 1 || !/^(INPUT|TEXTAREA)$/.test(el.tagName)) return;
     var c = classify(el);
     if (!c) return;
+    var info = c.info;
+    c = { el: c.el, type: c.type, kind: c.kind };
     watch(el);
     current = c;
     if (later) { setTimeout(function () { if (isEmpty(el)) postFocus(c); }, 0); return; }
-    if (isEmpty(el)) postFocus(c); else post({ type: 'hide', token: token });
+    if (isEmpty(el)) postFocus(c, info); else post({ type: 'hide', token: token });
   }
 
   // --- Submits: what was typed, as an address ------------------------------------------------------------------------
@@ -445,7 +458,8 @@ public enum AutofillPageScript {
     }
   }
   if (typeof D.watch === 'function') D.watch({ tick: changed });
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', announceCardFields, { once: true }); else announceCardFields();
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', announceCardFields, { once: true });
+  else if (window.__dewFieldsLateReason !== 'focusin' && window.__dewFieldsLateReason !== 'pointerdown') announceCardFields();
 
   document.addEventListener('focusin', function (e) { onFocus(e.target, false); }, true);
   // A click on a field shows the list too: it may already be focused (list dismissed with ⎋).

@@ -18,7 +18,7 @@ struct TrafficLightsView: View {
       TrafficLightButton(color: .accentComplement, icon: "multiply", label: "Close", isKey: isKey, identifier: "topbar.trafficLights.close") {
         closeWindow()
       }
-      TrafficLightButton(color: .accentMain, icon: "minus", label: "Minimize", isKey: isKey, identifier: "topbar.trafficLights.minimize") {
+      TrafficLightButton(color: Swatch.mandarin, icon: "minus", label: "Minimize", isKey: isKey, identifier: "topbar.trafficLights.minimize") {
         mainWindow?.miniaturize(nil)
       }
       TrafficLightButton(color: .accentSide, icon: "arrow.up.backward.and.arrow.down.forward", label: nil, isKey: isKey,

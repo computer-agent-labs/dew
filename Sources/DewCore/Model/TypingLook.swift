@@ -1,5 +1,5 @@
+import CoreGraphics
 import Foundation
-import SwiftUI
 
 /// How a page card shows that a field in it is being typed in: a small halo pulse under the page's card, not a
 /// typing ring flashed and held.
@@ -53,5 +53,6 @@ public struct TypingHaloLook: Equatable, Sendable {
   public static let soft = TypingHaloLook(peakOpacity: 0.55, blur: 14, spread: 0)
   public static let strong = TypingHaloLook(peakOpacity: 1, blur: 18, spread: 3)
 
-  public static func look(for tone: ColorScheme) -> TypingHaloLook { tone == .dark ? .soft : .strong }
+  /// The look on a dark theme or a light one (`look(for:)` takes the app's `ColorScheme`).
+  public static func look(dark: Bool) -> TypingHaloLook { dark ? .soft : .strong }
 }

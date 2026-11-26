@@ -181,6 +181,14 @@ final class SyncServiceTests: XCTestCase {
     XCTAssertFalse(defaults.dictionaryRepresentation().keys.contains { key in
       ["sync.lastUploadTime", "sync.lastUploadHash", "sync.outcomes", "sync.knownFingerprints", "sync.carryOver"].contains(where: key.hasPrefix)
     })
+    XCTAssertTrue(defaults.bool(forKey: "sync.legacyKeysMoved.v1"))
+    // Once migrated, a reappearing legacy autoSync key still migrates if the new key is absent.
+    defaults.removeObject(forKey: SyncService.Keys.syncsWorkspaces)
+    defaults.removeObject(forKey: SyncService.Keys.syncsCookies)
+    defaults.set(1, forKey: "autoSync")
+    SyncService.moveLegacyKeys(in: defaults)
+    XCTAssertEqual(SyncService.storedAutoSync(in: defaults), [.session])
+    XCTAssertNil(defaults.object(forKey: "autoSync"))
   }
 
   func testAutoSyncOptionsFollow1xRules() {

@@ -81,6 +81,12 @@ extension AppState {
       runtime.sitePreferenceDidChange(host: nil)
       enginePreferences.applyDefaultContentSettings()
     }
+    let needsNotificationFilter = preferences.notificationSetting != .all
+    if PageScripts.notificationFilterNeeded != needsNotificationFilter {
+      PageScripts.notificationFilterNeeded = needsNotificationFilter
+      if let passwords { passwords.onUserScriptsChanged() } else { engine.setUserScripts(PageScripts.all) }
+    }
+    updateNotificationMuting()
     for window in allWindows { window.refreshDisplayedTabs(immediately: true) }
     if summary.historyChanged { Task { await historyIndex.reload(from: history) } }
   }

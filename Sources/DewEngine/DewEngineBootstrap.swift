@@ -30,6 +30,8 @@ public struct EngineOptions: Sendable {
   /// 0038 the app's `DewEngineBootstrap.notificationCenterDelegate` then becomes the notification centre's delegate
   /// before Chromium starts, and Dew asks macOS at launch while it hasn't been asked (`SiteNotificationsAuthorization`).
   public var systemNotifications = false
+  /// Defer starting the external CEF message pump until `BrowserEngine.startMessagePump()` is called after window show.
+  public var deferMessagePumpStart = false
   public init(userDataDirectory: URL, accountProfile: String? = nil, useMockKeychain: Bool = false, inProcessGPU: Bool = false, remoteDebuggingPort: Int? = nil,
               unpackedExtensions: [URL] = [], extraSwitches: [String: String?] = [:], sandboxed: Bool = true) {
     self.userDataDirectory = userDataDirectory
@@ -79,6 +81,7 @@ public enum DewEngineBootstrap {
     settings.liveMainFrameRate = options.liveMainFrameRate
     settings.mainFrameFullRate = options.mainFrameFullRate
     if options.systemNotifications { settings.notificationCenterDelegate = notificationCenterDelegate }
+    settings.deferMessagePumpStart = options.deferMessagePumpStart
     var exitCode: Int32 = 0
     guard let core = DewEngineCore.start(with: settings, exitCode: &exitCode) else {
       lastExitCode = exitCode

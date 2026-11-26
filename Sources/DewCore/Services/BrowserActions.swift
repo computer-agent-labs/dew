@@ -74,6 +74,9 @@ public final class BrowserActions {
   @ObservationIgnored public var keepsQuickShown = false
   /// ⌥[ / ⌥] is switching pages: nothing is stamped meanwhile.
   @ObservationIgnored private var steppingLastAccessed = false
+  /// A loose side page `goToTab` asked for in another workspace: the switch leaves Side on it, as in its own workspace,
+  /// even beside a main page with a pair (`switchWorkspace`).
+  @ObservationIgnored private var sideAskedFor: BrowserTab?
   /// The page ⌥[ / ⌥] last went to, and its stamp, until another page is used.
   @ObservationIgnored private var lastAccessedCursor: (tab: UUID, stamp: Date)?
   @ObservationIgnored private var lastCreated: (tab: BrowserTab, by: BrowserTab)?
@@ -116,11 +119,13 @@ public final class BrowserActions {
 
   // MARK: - Active pointers
 
-  /// Sets the workspace's main-pane page.
-  public func setPrimary(_ tab: BrowserTab?, in workspace: Workspace) {
+  /// Sets the workspace's main-pane page. Its attached side page comes with it (`followPair`), unless `followsPair` is
+  /// false (an Undo putting the panes back as they were).
+  public func setPrimary(_ tab: BrowserTab?, in workspace: Workspace, followsPair: Bool = true) {
     let previous = workspace.primaryTab
     guard previous !== tab else { return }
     workspace.primaryTab = tab
+    if followsPair { followPair(from: previous, to: tab, in: workspace) }
     voluntaryChange = true
     // A blank New Page isn't a page used yet: showing it leaves a ⌥[ walk as it is (Esc, and ⌥] goes forward again).
     // Its first address settles the walk (`TabRuntime.navigate`).
@@ -135,6 +140,7 @@ public final class BrowserActions {
     guard previous !== tab else { return }
     workspace.secondaryTab = tab
     voluntaryChange = true
+    if let tab, tab.displayInSideView, workspace.attachedMain(of: tab) == nil { workspace.liveState.lastLooseSide = tab }
     if let tab { noteAccessed(tab, settlesWalk: !tab.isFreshNewPage) }
     if tab == nil { fx.showSideHome() }
     if let previous, previous.isFreshNewPage, previous.workspace === workspace { pruneFreshNewPage(previous) }
@@ -207,6 +213,19 @@ public final class BrowserActions {
     if !steppingLastAccessed { workspace.liveState.lastAccessed = Date() }
     if let primary = workspace.primaryTab { noteAccessed(primary, settlesWalk: !primary.isFreshNewPage) }
     if leavesPrevious, let previous { windowDidLeave(previous) }
+    // A pair shown here: its split screen isn't the next workspace's general one.
+    let leftPair = previous.map { p in p.primaryTab.flatMap { p.attachedSide(of: $0) }.map { $0 === p.secondaryTab } ?? false }
+    // The page shown there brings its pair, or Side lets go of another page's (`followPair`), as within a workspace: a
+    // page opened there from another workspace was set while the window didn't show it. Before the window shows the
+    // workspace's panes (`didSwitchWorkspace`), so an attached page never shows beside another page, even for a moment.
+    if leavesPrevious, sideAskedFor == nil || workspace.secondaryTab !== sideAskedFor {
+      followPair(from: nil, to: workspace.primaryTab, in: workspace)
+      let paired = workspace.primaryTab.flatMap { workspace.attachedSide(of: $0) } != nil
+      if leftPair == true, !paired, !workspace.isAgents, fx.isSplitScreenOpen { fx.setSplitScreen(open: false) }
+    } else if leavesPrevious, workspace.primaryTab.flatMap({ workspace.attachedSide(of: $0) }) == nil {
+      // Side kept on the page asked for: a main page with no pair keeps no panel to give back (`beforePair`).
+      workspace.liveState.beforePair = nil
+    }
     fx.didSwitchWorkspace(from: previous, to: workspace)
     if let active = workspace.activeTab { fx.didActivate(active) }
   }
@@ -268,17 +287,29 @@ public final class BrowserActions {
       if tab.displayInSideView { fx.setSplitScreen(open: true) }
       return
     }
+    let sameWorkspace = workspace === library.currentWorkspace
+    let wasTarget = tab.displayInSideView ? workspace.secondaryTab === tab : workspace.primaryTab === tab
     if !tab.displayInSideView {
-      setPrimary(tab, in: workspace)
       if tab.parent?.collapseChildren == true { tab.parent?.collapseChildren = false }
       workspace.liveState.focusedOn = .primary
+      setPrimary(tab, in: workspace)
     } else {
-      setSecondary(tab, in: workspace)
+      // An attached side page brings its main page (which brings it beside).
+      if let main = workspace.attachedMain(of: tab), workspace.primaryTab !== main {
+        setPrimary(main, in: workspace)
+      }
       workspace.liveState.focusedOn = .secondary
       fx.setSplitScreen(open: true)
+      setSecondary(tab, in: workspace)
     }
-    if library.currentWorkspace !== workspace { goToWorkspace(workspace, userInitiated: false) }
-    if workspace === library.currentWorkspace { fx.didActivate(tab) }
+    if !sameWorkspace {
+      sideAskedFor = tab.displayInSideView && workspace.attachedMain(of: tab) == nil ? tab : nil
+      goToWorkspace(workspace, userInitiated: false)
+      sideAskedFor = nil
+    } else if wasTarget {
+      // setPrimary / setSecondary already called fx.didActivate(tab) when the pane pointer changed; avoid firing twice.
+      fx.didActivate(tab)
+    }
   }
 
   /// The pages ↑ / ↓ walk, as the list shows them: a closed folder's (or divider's) pages are skipped, but the page shown.
@@ -417,6 +448,53 @@ public final class BrowserActions {
 
   public enum RemoveAction { case remove, move }
 
+  /// The page marking the shown `tab` as done would show in its pane, read without changing anything: what
+  /// `goToSubsequentTabAfterRemoving` picks once the subpages going with it have left (the next page of the list, else
+  /// the one before, staying in a subpage's family; or the page used last, after a change the person didn't make).
+  /// `TabRuntime` loads it ahead, so it isn't a blank page while it loads from nothing.
+  /// Nil for a page not shown, an unused New Page (it goes back to the page shown before it, which was just on screen),
+  /// a locked page and the Agents hub's pages (closing one archives its thread).
+  public func pageAfterClosing(_ tab: BrowserTab) -> BrowserTab? {
+    // A locked page isn't marked as done without asking (`removeTab`): nothing follows it.
+    guard let workspace = tab.workspace, !workspace.isAgents, !tab.liveState.pendingDeletion, !tab.isFreshNewPage, !tab.locked else { return nil }
+    let primary = !tab.displayInSideView
+    guard tab === (primary ? workspace.primaryTab : workspace.secondaryTab) else { return nil }
+    // The side page of a pair leaves Side to nothing (`goToSubsequentTabAfterRemoving`'s `leavesShownPair`).
+    if !primary, workspace.attachedMain(of: tab) != nil { return nil }
+    // Its unlocked subpages in its own section go with it (`removingTab`); the others only leave its family.
+    let leaving = Set(tab.childTabs.filter { $0.displayInSideView == tab.displayInSideView && !$0.locked }.map(\.id))
+    guard voluntaryChange || workspace.isQuick else {
+      return library.allTabs.filter { $0 != tab && !leaving.contains($0.id) && $0.lastAccessed != nil && !$0.liveState.pendingDeletion }
+        .max { $0.lastAccessed! < $1.lastAccessed! }
+    }
+    let list = navigationList(workspace, primary: primary).filter { !leaving.contains($0.id) && !$0.liveState.pendingDeletion }
+    guard let at = list.firstIndex(of: tab), list.count > 1 else { return nil }
+    let isLast: Bool
+    if tab.parent != nil {
+      isLast = TabRemovalSelection.removedTabIsLast(tab, in: workspace)
+    } else {
+      isLast = (primary ? workspace.primaryTabs : workspace.secondaryTabs).last { !leaving.contains($0.id) } === tab
+    }
+    var index: Int
+    if isLast {
+      // `goToPreviousTab`
+      index = (at - 1 + list.count) % list.count
+      // (A subpage's own parent opens as it goes: `removingTab`.)
+      if let parent = list[index].parent, parent !== tab.parent, parent.collapseChildren,
+         let parentIndex = list.firstIndex(of: parent) { index = parentIndex }
+    } else {
+      // `goToNextTab`, not the person's: it stays in the subpage's family (it has no subpages of its own left).
+      let maxIndex: Int
+      if let parent = tab.parent, let parentIndex = list.firstIndex(of: parent) {
+        maxIndex = parentIndex + parent.childTabs.filter { list.contains($0) }.count
+      } else {
+        maxIndex = list.count - 1
+      }
+      index = at < maxIndex ? at + 1 : max(at - 1, 0)
+    }
+    return list[index] === tab ? nil : list[index]
+  }
+
   /// Picks the successor before `tab` leaves its pane. Returns a continuation for moves.
   @discardableResult
   public func goToSubsequentTabAfterRemoving(_ tab: BrowserTab, action: RemoveAction) -> (@MainActor () -> Void)? {
@@ -440,7 +518,15 @@ public final class BrowserActions {
     let panelNow = unusedNewPage && !primary && workspace === library.currentWorkspace ? fx.rightPanelShown : nil
     var panelBefore = panelNow == splitScreen ? tab.liveState.panelBeforeNewPage : nil
     let panelTakenSince = panelNow != nil && panelNow != splitScreen
-    if unusedNewPage, let before = pageBefore(tab, in: workspace) {
+    // The side page of the pair shown leaving it: no loose side page takes its place beside the main page, and the split
+    // screen closes, as when leaving a pair (`letGoOfAttached`), or a panel the pair took goes back.
+    let leavesShownPair = !primary && tab === workspace.secondaryTab && workspace.attachedMain(of: tab) != nil
+    if leavesShownPair, action == .remove || voluntaryChange {
+      if let before = workspace.liveState.beforePair?.panel, before.showing, before.view != .sideWebView,
+         before.view != .home, workspace === library.currentWorkspace { panelBefore = before }
+      workspace.liveState.beforePair = nil
+      if workspace.liveState.focusedOn == .secondary { workspace.liveState.focusedOn = .primary }
+    } else if unusedNewPage, let before = pageBefore(tab, in: workspace) {
       if primary { setPrimary(before, in: workspace) } else { setSecondary(before, in: workspace) }
     } else if voluntaryChange || unusedNewPage || (workspace.isQuick && action == .remove) {
       // (An unused New Page with nothing to go back to stays in its list: never the page used last anywhere, which
@@ -816,6 +902,11 @@ public final class BrowserActions {
   /// A closed page of a private workspace keeps that workspace in `BrowserTab.privateWorkspaceID`: Lazy Search offers it
   /// again only in private workspaces, and it is forgotten with its workspace (`forgetClosedPages(of:)`).
   private func noteClosed(_ tabs: [BrowserTab]) {
+    for tab in tabs {
+      tab.liveState.troublePicture = nil
+      tab.liveState.comeback = nil
+      tab.liveState.toolbarAppearance = nil
+    }
     let ids = Set(tabs.map(\.id))
     recentlyClosed.removeAll { ids.contains($0.id) }
     recentlyClosed.insert(contentsOf: tabs, at: 0)
