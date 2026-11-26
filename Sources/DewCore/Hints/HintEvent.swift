@@ -112,11 +112,21 @@ public enum HintSignal: String, Codable, Sendable, CaseIterable {
   case agentWaiting
   /// Replied to a waiting agent through Lazy Search.
   case agentRepliedFromSearch
+  /// A shared page or routed external link landed in Shared with me.
+  case sharedPageArrived
+  /// The person switched to Shared with me themselves.
+  case sharedWithMeOpened
+  /// Dew Help was opened.
+  case helpOpened
+  /// Two pages were paired together into one split row (attached side page).
+  case pagesPaired
 }
 
-/// Inline text, keycap, or control-icon segment shared by hint cards, tour cards, and compact tip toasts.
+/// Inline text, highlighted keyword, keycap, or control-icon segment shared by hint cards, tour cards, and compact tip toasts.
 public enum HintTextPart: Equatable, Sendable {
   case text(String)
+  /// Highlighted keyword or action (parsed from `**…**` in catalogue copy), rendered semibold in accent ink.
+  case emphasis(String)
   case keys([String])
   /// A control's own icon in the words (`{more}`: the ⋯ button's; `{done}`: a row's ✓).
   case icon(String)
@@ -200,6 +210,10 @@ public enum HintFlag: String, Codable, Sendable {
   case previewsOn
   /// At least one agent question is currently waiting for a reply in Lazy Search.
   case agentQuestionWaiting
+  /// The active Main page row in front is a clearable target (`LockedSection.isClearTarget`).
+  case activePageClearable
+  /// Attached side pages (drag a page onto another row to pair them) are active in this build.
+  case attachedPagesEnabled
 }
 
 /// A control a hint points at. The app reports which are on screen (`HintContext.visibleAnchors`): a hint never
@@ -222,6 +236,8 @@ public enum HintAnchorID: String, Codable, Sendable, CaseIterable {
   case nowPlayingCard
   /// The Agents hub workspace tile (bottom bar or workspace rail).
   case agentsHubButton
+  /// The Shared with me workspace tile (bottom bar or workspace rail, shown when non-empty).
+  case sharedWithMeButton
   /// The "+ New chat" row inside the Agents hub sidebar.
   case agentsNewChatButton
   /// The sidebar's parts, top to bottom (applets, the workspace's name, the page list): the tour's sidebar step rings
@@ -308,8 +324,11 @@ public enum HintEvent: Sendable, Equatable {
   case setupFinished(cohort: TourCohort, tour: Bool)
   /// Help › Restart walkthrough.
   case tourRestart(cohort: TourCohort)
-  /// A step's own action happened (the app says so: it knows the Playground).
-  case tourStepDone(TourStep)
+  /// A step finished (`performed`: true only when the person did the skill themselves; false for Show me, already-open
+  /// panels, or left-out/configuration bypasses).
+  case tourStepDone(TourStep, performed: Bool)
+  /// The person completed the outward hop of `.workspaces`: resets the no-progress abandon clock.
+  case tourOutwardHop
   /// "Skip tour", the `endWalkthrough` command.
   case tourSkip
   /// "Skip tour" with Set Up with Dew's tick kept: the tour goes straight to that step's card, a later one

@@ -20,6 +20,8 @@ class AgentAsk: Identifiable {
   /// How it ended, for its thread's history: the person's answer in the button's words, or why it went without one.
   fileprivate(set) var ending: Ending?
   fileprivate var waiters: [UUID: CheckedContinuation<AgentPermissions.Outcome, Never>] = [:]
+  /// Each waiting command's run (`AgentIdentity.run`: a Dew Agent chat's id), in the order they came.
+  fileprivate var waiterRuns: [(id: UUID, run: String?)] = []
   fileprivate var withdrawal: Task<Void, Never>?
 
   struct Ending: Equatable {
@@ -33,6 +35,12 @@ class AgentAsk: Identifiable {
   }
 
   var isWaitedFor: Bool { !waiters.isEmpty }
+
+  /// The runs of the commands waiting on it, first come first, each once.
+  var waitingRuns: [String] {
+    var seen = Set<String>()
+    return waiterRuns.compactMap(\.run).filter { seen.insert($0).inserted }
+  }
 }
 
 /// One open question about a site: an agent (in one session), a site and what for.
@@ -42,6 +50,8 @@ final class AgentQuestion: AgentAsk {
   let kind: AgentGrant.Kind
   /// What the person knows it as: a workspace's name for `.workspace` (`site` is its id).
   let title: String?
+  /// Dew Agent's step it holds up (`DewAgentEngine.currentCall`), for the chat's card: its row says "You replied instead".
+  var callID: String?
 
   init(agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control, title: String? = nil, threadID: UUID? = nil) {
     self.site = site; self.kind = kind; self.title = title
@@ -109,7 +119,7 @@ final class AgentFileQuestion: AgentAsk {
 @Observable
 final class AgentPermissions {
   /// How long a command waits for the person. Under Claude Code's 2-minute default for a shell command, so the agent
-  /// hears back, with a message, before its own limit stops the tool.
+  /// hears back, with a message, before its own limit stops the tool. Not Dew Agent, which runs in Dew (`isDewAgent`).
   static var waitLimit: TimeInterval = 60
   /// A question nobody waits for any more stays this long: agents with short limits (or a person away for a minute)
   /// can still get an answer, used when the agent tries again.
@@ -188,6 +198,10 @@ final class AgentPermissions {
     }
   }
 
+  /// Dew Agent, Dew's own assistant (any chat of it): its questions are asked in its chat when that's on screen, and wait as
+  /// long as its run does. The time limits are for outside agents' tools.
+  static func isDewAgent(_ agent: AgentIdentity) -> Bool { agent.key == AgentIdentity.dewAgentKey }
+
   enum Outcome: Equatable {
     case allowed
     case denied
@@ -217,33 +231,56 @@ final class AgentPermissions {
       $0.agent.key == agent.key && $0.site == site && $0.kind == kind && $0.threadID == thread
         && ($0.agent.session == agent.session || $0.agent.sessionKind == .none && agent.sessionKind == .none)
     } ?? open(agent, site, kind, title, thread)
-    notice("waiting for the person to let \(agent.name) \(AgentQuestion.wants(kind, site, title: title)): Dew is asking them (up to \(Int(Self.waitLimit)) s)")
-    return await wait(on: question)
+    let limit = Self.isDewAgent(agent) ? "" : " (up to \(Int(Self.waitLimit)) s)"
+    notice("waiting for the person to let \(agent.name) \(AgentQuestion.wants(kind, site, title: title)): Dew is asking them\(limit)")
+    return await wait(on: question, run: agent.run)
   }
 
   /// The person answered (the question's buttons, or its notification). `everySite`: "Every site" was chosen, for a
   /// "For this session" or "Always" (ignored for the others, and where the question doesn't offer it).
   func answer(_ question: AgentQuestion, _ answer: AgentAnswer, everySite: Bool = false) {
     guard questions.contains(where: { $0 === question }) else { return }
-    let agent = question.agent
-    let everySite = everySite && question.allowsEverySite && (answer == .session || answer == .always)
+    record(answer, for: question.agent, site: question.site, kind: question.kind, title: question.title, everySite: everySite,
+           allowsEverySite: question.allowsEverySite, lasts: question.allowsLastingAnswers, waitedFor: question.isWaitedFor)
+    question.ending = AgentAsk.Ending(words: Self.answerWords(answer, question: question, everySite: everySite), byPerson: true)
+    settle(question, answer == .deny ? .denied : .allowed)
+    settleCovered()
+  }
+
+  /// Dew Agent's answer given on a files card that asked this question too (`DewAgentToolbox.ensureSite`, one card per site):
+  /// kept as the box's would be, with no command waiting yet (so "once" is for the next one).
+  func answerWithoutQuestion(_ answer: AgentAnswer, for agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control,
+                             everySite: Bool = false) {
+    let question = AgentQuestion(agent: agent, site: site, kind: kind)
+    record(answer, for: agent, site: site, kind: kind, title: nil, everySite: everySite, allowsEverySite: question.allowsEverySite,
+           lasts: question.allowsLastingAnswers, waitedFor: false)
+    // A question open about it meanwhile (another step reading that site) is answered too.
+    for open in questions where open.agent.key == agent.key && open.site == site && open.kind == kind {
+      settle(open, answer == .deny ? .denied : .allowed)
+    }
+    settleCovered()
+  }
+
+  private func record(_ answer: AgentAnswer, for agent: AgentIdentity, site: String, kind: AgentGrant.Kind, title: String?,
+                      everySite: Bool, allowsEverySite: Bool, lasts: Bool, waitedFor: Bool) {
+    let everySite = everySite && allowsEverySite && (answer == .session || answer == .always)
     func grant(_ scope: AgentGrant.Scope, allowed: Bool = true) {
-      store.record(AgentGrant(agentKey: agent.key, agentName: agent.name, site: question.site, scope: scope, allowed: allowed,
-                              kind: question.kind, everySite: everySite, title: question.title, signer: agent.signer),
+      store.record(AgentGrant(agentKey: agent.key, agentName: agent.name, site: site, scope: scope, allowed: allowed,
+                              kind: kind, everySite: everySite, title: title, signer: agent.signer),
                    session: agent.session)
     }
     // A caller with no lasting process (`AgentIdentity.SessionKind.none`) gets no answer that outlives this question.
-    let lasts = question.allowsLastingAnswers
     switch answer {
     case .always: if lasts { grant(.always) }
     case .session: if lasts { grant(.session(agent.session)) }
     case .deny: if lasts { grant(.session(agent.session), allowed: false) }
     // The commands waiting now go ahead; with none waiting, the next one does.
-    case .once: if lasts && !question.isWaitedFor { grant(.once(agent.session, until: Date().addingTimeInterval(Self.lateOnceLasts))) }
+    case .once: if lasts && !waitedFor { grant(.once(agent.session, until: Date().addingTimeInterval(Self.lateOnceLasts))) }
     }
-    question.ending = AgentAsk.Ending(words: Self.answerWords(answer, question: question, everySite: everySite), byPerson: true)
-    settle(question, answer == .deny ? .denied : .allowed)
-    // Other questions the answer now covers (the same agent asking about another site, answered with every site) go.
+  }
+
+  /// Other questions an answer now covers (the same agent asking about another site, answered with every site) go.
+  private func settleCovered() {
     for other in questions where store.access(for: other.agent, site: other.site, kind: other.kind) == .allowed {
       other.ending = AgentAsk.Ending(words: "Allowed by your earlier answer", byPerson: false)
       settle(other, .allowed)
@@ -338,6 +375,7 @@ final class AgentPermissions {
 
   private func open(_ agent: AgentIdentity, _ site: String, _ kind: AgentGrant.Kind, _ title: String?, _ thread: UUID?) -> AgentQuestion {
     let question = AgentQuestion(agent: agent, site: site, kind: kind, title: title, threadID: thread)
+    if Self.isDewAgent(agent) { question.callID = AppExtras.commandLine?.currentDewAgentCall }
     questions.append(question)
     show(question, title: "\(agent.name) wants to \(question.wants)")
     return question
@@ -358,7 +396,7 @@ final class AgentPermissions {
     questions.contains { $0.id == id } || switchQuestion?.id == id || fileQuestions.contains { $0.id == id }
   }
 
-  private func isOpen(_ ask: AgentAsk) -> Bool {
+  func isOpen(_ ask: AgentAsk) -> Bool {
     questions.contains { $0 === ask } || switchQuestion === ask || fileQuestions.contains { $0 === ask }
   }
 
@@ -366,6 +404,7 @@ final class AgentPermissions {
   private func settle(_ ask: AgentAsk, _ outcome: Outcome) {
     let waiters = ask.waiters
     ask.waiters = [:]
+    ask.waiterRuns = []
     close(ask)
     for waiter in waiters.values { waiter.resume(returning: outcome) }
   }
@@ -381,8 +420,9 @@ final class AgentPermissions {
     AgentPermissionNotification.remove(for: ask)
   }
 
-  /// Waits for the answer, up to `waitLimit`, or until the tool leaves (the command's task is cancelled).
-  private func wait(on question: AgentAsk) async -> Outcome {
+  /// Waits for the answer, up to `waitLimit`, or until the tool leaves (the command's task is cancelled). Dew Agent waits as
+  /// long as its run does: no limit (it runs in Dew; nothing outside stops it).
+  private func wait(on question: AgentAsk, run: String? = nil) async -> Outcome {
     let id = UUID()
     return await withTaskCancellationHandler {
       await withCheckedContinuation { (continuation: CheckedContinuation<Outcome, Never>) in
@@ -393,8 +433,10 @@ final class AgentPermissions {
           return scheduleWithdrawal(of: question)
         }
         question.waiters[id] = continuation
+        question.waiterRuns.append((id, run))
         question.withdrawal?.cancel()
         question.withdrawal = nil
+        guard !Self.isDewAgent(question.agent) else { return }
         Task { @MainActor [weak self, weak question] in
           try? await Task.sleep(for: .seconds(Self.waitLimit))
           if let question { self?.stopWaiting(id, on: question) }
@@ -409,6 +451,7 @@ final class AgentPermissions {
 
   private func stopWaiting(_ id: UUID, on question: AgentAsk) {
     guard let waiter = question.waiters.removeValue(forKey: id) else { return }
+    question.waiterRuns.removeAll { $0.id == id }
     waiter.resume(returning: .unanswered)
     scheduleWithdrawal(of: question)
   }
@@ -417,7 +460,8 @@ final class AgentPermissions {
   /// one command has failed, so an answer would give nothing.
   private func scheduleWithdrawal(of question: AgentAsk) {
     guard !question.isWaitedFor, isOpen(question), question.withdrawal == nil else { return }
-    if question is AgentFileQuestion { return close(question) }
+    // Dew Agent's run stopped (Stop, its chat ended): its question goes with it, at once.
+    if question is AgentFileQuestion || Self.isDewAgent(question.agent) { return close(question) }
     question.withdrawal = Task { @MainActor [weak self, weak question] in
       try? await Task.sleep(for: .seconds(Self.openWithoutWaiters))
       guard !Task.isCancelled, let question, !question.isWaitedFor else { return }

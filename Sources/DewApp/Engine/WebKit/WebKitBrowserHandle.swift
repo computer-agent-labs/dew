@@ -360,6 +360,15 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     return value as? String
   }
 
+  /// `script`, an expression, in Dew's own world (`WebKitPageScripts.world`), the main frame: the result's JSON (nil
+  /// for undefined). `--settled`'s page side (`DewWorldScripting`). The script is the function's body, not an `eval`, so
+  /// a page's Content Security Policy has nothing to refuse.
+  func evaluateInDewWorld(_ script: String) async throws -> String? {
+    let value = try await webView.callAsyncJavaScript("const v = await (\n\(script)\n); return v === undefined ? null : JSON.stringify(v);",
+                                                      arguments: [:], in: nil, contentWorld: WebKitPageScripts.world)
+    return value as? String
+  }
+
   func showDevTools() {}
   func printPage() {}
   func viewSource() {}

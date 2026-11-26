@@ -239,13 +239,16 @@ struct AgentDialogDecline: View {
 /// else the plain terminal symbol, in the label's colour: an app or program can't borrow an agent's look by its name.
 enum AgentAskIcon {
   @MainActor static func icon(for agent: AgentIdentity) -> ContentModalIcon {
+    // Dew Agent's sparkle, in its purple (`colour`), as on its marker and chat.
+    if AgentPermissions.isDewAgent(agent) { return .icon("sparkle") }
     if let asset = KnownAgent.logoAsset(for: agent), let image = NSImage(named: asset) { return .image(image) }
     // Filled, at the weight of an agent's own mark beside it.
     return .icon("apple.terminal.fill")
   }
 
   @MainActor static func colour(for agent: AgentIdentity) -> Color? {
-    KnownAgent.logoAsset(for: agent) == nil ? .secondary : nil
+    if AgentPermissions.isDewAgent(agent) { return .dewAgent }
+    return KnownAgent.logoAsset(for: agent) == nil ? .secondary : nil
   }
 }
 

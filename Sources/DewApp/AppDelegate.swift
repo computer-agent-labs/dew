@@ -2122,11 +2122,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let permissions = AgentPermissions(store: store, asks: !isTestCopy || options.passthroughSwitches["agent-permissions"] == "ask")
     // Only the real app bounces the Dock or posts a notification: a dev copy or test run's would reach someone at work.
     permissions.drawsAttention = !options.isDevOrTestLaunch
+    // The box, in the window in front: the agent's page may be behind another or in another workspace.
+    let showBox = { [weak self] (question: AgentAsk) in
+      if let modal = ModalPresenter.Modal.agent(question) { self?.appState?.activeApp.modals.present(modal) }
+    }
+    let hideBox = { [weak self] (question: AgentAsk) in
+      guard let modal = ModalPresenter.Modal.agent(question) else { return }
+      for window in self?.appState?.allWindows ?? [] { window.modals.remove(id: modal.id) }
+    }
     permissions.threadIsKept = { [weak self] id in
       self?.appState?.library.agentThread(id).map { $0.archivedAt == nil } ?? false
     }
     permissions.present = { [weak self, weak permissions] question in
-      // An outside agent's ask in its session's chat in Agents, as its other asks are; never the dialog
+      // An outside agent's ask in its session's chat in Agents, as its other asks are; never the box
       // (`threadIsKept` was checked as it opened).
       if question.threadID != nil {
         if let app = self?.appState, let permissions {
@@ -2134,13 +2142,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return
       }
-      // The window in front: the agent's page may be behind another or in another workspace.
-      if let modal = ModalPresenter.Modal.agent(question) { self?.appState?.activeApp.modals.present(modal) }
+      // Dew Agent's: in its chat while that's on screen, else the box (`DewAgentChatController.placeAccess`).
+      if let app = self?.appState, let permissions,
+         AppExtras.commandLineStart?.placeAsk(question, permissions: permissions, app: app,
+                                              showBox: { showBox(question) }, hideBox: { hideBox(question) }) == true {
+        return
+      }
+      showBox(question)
     }
     permissions.withdraw = { [weak self] question in
       if let app = self?.appState { AppExtras.commandLineStart?.threadAskClosed(question, app: app) }
-      guard let modal = ModalPresenter.Modal.agent(question) else { return }
-      for window in self?.appState?.allWindows ?? [] { window.modals.remove(id: modal.id) }
+      hideBox(question)
+      if let app = self?.appState { AppExtras.commandLineStart?.askClosed(question, app: app) }
     }
     permissions.turnOn = { [weak self] in self?.appState?.setBoolPreference(.allowCommandLineControl, true) }
     agentPermissions = permissions

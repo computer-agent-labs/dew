@@ -73,7 +73,11 @@ extension DewCommands {
     // over, never a dialog in the front window instead.
     let thread = try askThread()
     // Waiting for the person's answer: their clicks meanwhile are theirs (`AgentInput.outside`).
-    switch await AgentInput.outside({ await permissions.access(for: caller, site: site, kind: kind, thread: thread, notice: { notice($0) }) }) {
+    let outcome = await AgentInput.outside({ await permissions.access(for: caller, site: site, kind: kind, thread: thread, notice: { notice($0) }) })
+    if AgentPermissions.isDewAgent(caller), let refusal = AppExtras.commandLine?.dewAgentRefusal(outcome, wants: wants, site: site) {
+      throw refusal
+    }
+    switch outcome {
     case .allowed: return
     case .denied:
       throw Failure("""
