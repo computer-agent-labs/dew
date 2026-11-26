@@ -22,6 +22,9 @@ struct PasskeyModalView: View {
   @State private var localError: String?
   @State private var selected = 0
   @FocusState private var pinFocused: Bool
+  /// A page's card that isn't the focused pane's (split view) leaves the keyboard in the page being typed in: the field
+  /// takes it as it appears only with the keys (`modalTakesKeys`); a click into it still does.
+  @Environment(\.modalTakesKeys) private var takesKeys
 
   init(request: any PasskeyRequest, onDismiss: @escaping () -> Void) {
     self.request = request
@@ -120,7 +123,7 @@ struct PasskeyModalView: View {
         .contentSpaciousTextField(inModal: true)
         .focused($pinFocused)
         .onSubmit(submitPIN)
-        .onAppear { pinFocused = true }
+        .onAppear { if takesKeys { pinFocused = true } }
         .accessibilityIdentifier("modal.passkey.pin")
     case .newPIN:
       VStack(spacing: 5) {
@@ -134,7 +137,7 @@ struct PasskeyModalView: View {
           .onSubmit(submitPIN)
           .accessibilityIdentifier("modal.passkey.pinConfirm")
       }
-      .onAppear { pinFocused = true }
+      .onAppear { if takesKeys { pinFocused = true } }
     case .accounts(let rows), .mechanisms(let rows):
       ScrollView {
         VStack(spacing: 4) {

@@ -1042,7 +1042,8 @@ enum TwinPrompts {
         f.value = request.defaultPrompt
         field = f
         content = TwinG3Stack([f], spacing: 0)
-        DispatchQueue.main.async { f.focus() }
+        // Only on the card that takes the keys (not a split view's other pane's: `PageCardsLayerView.takesKeys`).
+        DispatchQueue.main.async { if PageCardsLayerView.takesKeys(f) { f.focus() } }
       }
       let respond = { (accept: Bool) in
         request.respond(accept: accept, text: request.kind == .prompt ? field?.value : nil)

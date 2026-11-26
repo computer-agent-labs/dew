@@ -145,7 +145,11 @@ final class TwinPasskeyModal: TwinG3Modal {
   /// A PIN step's first field takes the keys when it comes (`.onAppear { pinFocused = true }`).
   private func focusPIN() {
     guard card.content == .pinEntry || card.content == .newPIN else { return }
-    DispatchQueue.main.async { [weak self] in self?.content.pin.focus() }
+    // Only on the card that takes the keys: keys typed in the other pane's page must never become PIN attempts.
+    DispatchQueue.main.async { [weak self] in
+      guard let self, PageCardsLayerView.takesKeys(self) else { return }
+      self.content.pin.focus()
+    }
   }
 
   /// ↑ / ↓ pick an account or a way, Return takes it (plain keys only, not while a text field has the keyboard).

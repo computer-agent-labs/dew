@@ -82,7 +82,14 @@ final class TwinHTTPAuthModal: TwinG3Modal {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     // `.onAppear { usernameFocused = true }`: the keys go to the card, not the page under it.
-    if window != nil { DispatchQueue.main.async { [weak self] in self?.username.focus() } }
+    // Only a card that takes the keys (`PageCardsLayerView.takesKeys`): a split view's other pane's card leaves the
+    // keyboard in the page being typed in; a click into the field still gives it the keyboard.
+    if window != nil {
+      DispatchQueue.main.async { [weak self] in
+        guard let self, PageCardsLayerView.takesKeys(self) else { return }
+        self.username.focus()
+      }
+    }
   }
 
   override func layout() {

@@ -11,6 +11,9 @@ struct JSDialogModalView: View {
   @State private var promptText: String
   /// prompt()'s field takes the keys, not the page under the card.
   @FocusState private var fieldFocused: Bool
+  /// A page's card that isn't the focused pane's (split view) leaves the keyboard in the page being typed in: the field
+  /// takes it as it appears only with the keys (`modalTakesKeys`); a click into it still does.
+  @Environment(\.modalTakesKeys) private var takesKeys
 
   init(request: any JSDialogRequest, tabTitle: String?, onDismiss: @escaping () -> Void) {
     self.request = request
@@ -41,7 +44,7 @@ struct JSDialogModalView: View {
             .textFieldStyle(.plain)
             .contentSpaciousTextField(inModal: true)
             .focused($fieldFocused)
-            .onAppear { fieldFocused = true }
+            .onAppear { if takesKeys { fieldFocused = true } }
         }
       } else {
         ContentModalCard(title: PromptCopy.alertTitle(tabTitle: tabTitle, origin: request.origin),

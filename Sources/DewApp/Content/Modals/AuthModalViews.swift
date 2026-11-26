@@ -12,6 +12,9 @@ struct HTTPAuthModalView: View {
   @State private var password = ""
   /// The keys go to the card, not the page under it.
   @FocusState private var usernameFocused: Bool
+  /// A page's card that isn't the focused pane's (split view) leaves the keyboard in the page being typed in: the field
+  /// takes it as it appears only with the keys (`modalTakesKeys`); a click into it still does.
+  @Environment(\.modalTakesKeys) private var takesKeys
 
   private func respond(login: Bool) {
     request.respond(username: login ? username : nil, password: login ? password : nil)
@@ -33,7 +36,7 @@ struct HTTPAuthModalView: View {
       }
     }
     .modalKeyHandling(buttons)
-    .onAppear { usernameFocused = true }
+    .onAppear { if takesKeys { usernameFocused = true } }
     .accessibilityIdentifier("modal.httpAuth")
   }
 }

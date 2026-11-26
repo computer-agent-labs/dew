@@ -444,6 +444,73 @@ extension UISuites {
         app.effects.setSplitScreen(open: false)
       }
 
+      // Privacy: a card that comes up in the other pane never takes the keyboard from the page being typed in (taken as
+      // it appeared, the next keys would go into the side site's sign-in, and Return would press Log In).
+      try await ctx.step("split: the side page's sign-in box comes while the main page is typed in; the typing and Return stay the main page's") {
+        let signIn = try ctx.unwrap(fixtures.altOrigin.map { _ in fixtures.url("/auth/basic?user=split&pass=keys", alt: true) }, "the other origin")
+        let t = try await ctx.workspace(d, "Page cards split typing", tree: [("main", []), ("side", [])],
+                                        urls: [try ctx.fixture("/tab", ["n": "main"]), try ctx.fixture("/tab", ["n": "side"])])
+        try await ctx.clickRow(d, w, t["main"])
+        let main = try await ctx.readyBrowser(d, w, t["main"])
+        let sideID = try ctx.unwrap(UUID(uuidString: t["side"]), "side id")
+        let sideTab = try ctx.unwrap(app.library.tab(withID: sideID), "the side page")
+        app.actions.setSecondary(sideTab, in: try ctx.unwrap(app.currentWorkspace, "workspace"))
+        app.effects.setSplitScreen(open: true)
+        try await ctx.waitUntil("the side page shows", timeout: 8) {
+          d.e2eBrowser(tabID: t["side"]).map { $0.view.window === w && !$0.state.isLoading } ?? false
+        }
+        let side = try ctx.unwrap(d.e2eBrowser(tabID: t["side"]), "side browser")
+        _ = try await ctx.js(main, """
+          (document.body.insertAdjacentHTML('beforeend', '<input id="typed" style="font-size:20px">'), window.__enters = 0,
+           document.addEventListener('keydown', function (e) { if (e.key === 'Enter') window.__enters++ }), 1)
+          """)
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#typed", handle: main), in: w)
+        try await ctx.waitUntil("the main pane is focused", timeout: 3) { app.focusedTab?.id.uuidString == t["main"] }
+        try await ctx.waitForJS(main, "document.activeElement && document.activeElement.id === 'typed'", timeout: 3)
+        await E2EInput.type("ab", in: w)
+        try await ctx.waitForJS(main, "document.getElementById('typed').value === 'ab'", timeout: 3)
+        side.load(signIn)
+        try await ctx.waitUntil("the side page's sign-in box shows", timeout: 10) {
+          if case .httpAuth? = PageCards.existingPresenter(for: sideID)?.current { return true } else { return false }
+        }
+        // Past the card's own focus request (made a turn after it appears) and the layer's.
+        await ctx.sleep(0.6)
+        await E2EInput.type("cd", in: w)
+        await E2EInput.press(.returnKey, in: w)
+        await ctx.sleep(0.4)
+        let typed = try await ctx.js(main, "document.getElementById('typed').value").string
+        ctx.expectEqual(typed, "abcd", "the typing after the box came is still the main page's")
+        let enters = try await ctx.js(main, "window.__enters").double ?? 0
+        ctx.expect(enters > 0, "the Return reached the main page")
+        ctx.expect(app.focusedTab?.id.uuidString == t["main"], "the main pane is still the focused one")
+        if case .httpAuth? = PageCards.existingPresenter(for: sideID)?.current {} else {
+          ctx.expect(false, "the side page's sign-in box is still up, unanswered (the Return didn't press Log In)")
+        }
+        // A click on the side card itself (its title, not its field) focuses its pane and gives its field the keyboard.
+        @MainActor func username() -> NSTextField? {
+          guard let host = PageCards.host(for: sideID) else { return nil }
+          var found: [NSTextField] = []
+          func collect(_ v: NSView) {
+            if let f = v as? NSTextField, f.isEditable, !(f is NSSecureTextField) { found.append(f) }
+            v.subviews.forEach(collect)
+          }
+          collect(host)
+          return found.first
+        }
+        let card = try ctx.unwrap(UIAnchors.frame("contentModal.card", in: w), "the side page's sign-in card")
+        await E2EInput.click(at: NSPoint(x: card.midX, y: card.maxY - 24), in: w)
+        try await ctx.waitUntil("the side pane is focused", timeout: 3) { app.focusedTab?.id == sideID }
+        try await ctx.waitUntil("its username field has the keyboard", timeout: 3) {
+          guard let field = username(), let editor = w.firstResponder as? NSTextView else { return false }
+          return editor.delegate as? NSTextField === field
+        }
+        await E2EInput.type("zz", in: w)
+        try await ctx.waitUntil("the typing lands in the side page's sign-in box", timeout: 3) { username()?.stringValue == "zz" }
+        let mainValue = try await ctx.js(main, "document.getElementById('typed').value").string
+        ctx.expectEqual(mainValue, "abcd", "nothing more reached the main page")
+        app.effects.setSplitScreen(open: false)
+      }
+
       try await ctx.step("a sign-in card's typed username is still there after switching away and back") {
         let signIn = try ctx.unwrap(fixtures.altOrigin.map { _ in fixtures.url("/auth/basic?user=kept&pass=typed", alt: true) }, "the other origin")
         let t = try await ctx.workspace(d, "Page cards typed", tree: [("auth", []), ("other", [])],

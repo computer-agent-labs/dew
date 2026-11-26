@@ -162,7 +162,11 @@ final class PageCardsLayerView: NSView {
   @objc private func clicked() {
     guard let app, let tabID, let workspace = app.currentWorkspace, app.displayedSecondaryTab != nil else { return }
     let pane: FocusedPane? = app.displayedSecondaryTab?.id == tabID ? .secondary : app.displayedPrimaryTab?.id == tabID ? .primary : nil
-    if let pane, workspace.liveState.focusedOn != pane { workspace.liveState.focusedOn = pane }
+    guard let pane else { return }
+    if workspace.liveState.focusedOn != pane { workspace.liveState.focusedOn = pane }
+    // Its card takes the keys now: its first field gets the keyboard, as when the card came up in the focused pane (not
+    // when the keyboard is in the card already). Also when the pane was focused by the click before this ran.
+    focusCardField()
   }
 
   @available(*, unavailable)
