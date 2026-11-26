@@ -1069,6 +1069,10 @@ final class TwinSignInIntro: NSObject {
     model.resume = { [weak self] in self?.resume() }
     setRing()
     app.twinSignInIntro = model
+    // The card takes the hidden reveal now, before the window first shows: its scope hears of the intro through an
+    // observation, run on the run loop's next flush, and a window shown first drew the finished card for a frame
+    // (E2E intro/*: 13 of 51 AppKit launches, white share 0.93 at 0 s; today's SwiftUI card reads it as it first draws).
+    TwinUpdateCycle.shared.flush()
     seeThrough()
     setStoplights(0)
     // The window's own shadow follows its pixels (on while the type is alone on the glass, it traced faint rings around
