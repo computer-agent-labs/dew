@@ -385,15 +385,13 @@ private enum HintCardPlanner {
         plan.result = CGRect(x: inset.x, y: y, width: width, height: mainHeight)
         y += mainHeight
       } else {
-        // Both inks made now, the one drawn picked by the card's appearance (high-contrast while Increase contrast is
-        // on: `ColorMath`'s appearance), so a card left open follows the setting when its restyle redraws the words.
+        // Both inks made now, the one drawn picked by Increase contrast as the card last restyled (`HintEmphasisInk`;
+        // its panel's appearance is plain Aqua or Dark Aqua), so a card left open follows the setting when its restyle
+        // redraws the words.
+        HintEmphasisInk.increasedContrast = more
         let plainEmphasis = colour.readable(on: palette.background, minimum: Contrast.text)
         let strongEmphasis = colour.readable(on: palette.background, minimum: 7)
-        let emphasis = NSColor.dynamic { appearance in
-          let high: [NSAppearance.Name] = [.accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
-                                           .accessibilityHighContrastVibrantLight, .accessibilityHighContrastVibrantDark]
-          return high.contains(appearance.name) ? strongEmphasis : plainEmphasis
-        }
+        let emphasis = NSColor.dynamic { _ in HintEmphasisInk.increasedContrast ? strongEmphasis : plainEmphasis }
         y += body(model.bodyParts, ink: ink.body, emphasis: emphasis, size: 14, width: width, origin: CGPoint(x: inset.x, y: y), more: more, into: &plan.drawn)
       }
       plan.wordsBottom = y
@@ -962,6 +960,7 @@ final class HintCardView: NSView {
 
   /// The card's colours follow its window's light or dark (the panel's appearance).
   func restyle() {
+    HintEmphasisInk.increasedContrast = increaseContrast
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
@@ -1361,6 +1360,12 @@ private extension NSImage {
       return true
     }
   }
+}
+
+/// Increase contrast as the walkthrough card last read it (set on the main thread when it's planned and restyled), for
+/// its marked words' ink, which is picked as they're drawn (on the main thread too).
+enum HintEmphasisInk {
+  nonisolated(unsafe) static var increasedContrast = false
 }
 
 private extension NSColor {
