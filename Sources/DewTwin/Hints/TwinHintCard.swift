@@ -807,6 +807,7 @@ final class HintCardView: NSView {
     words.titleFrame = plan.title
     words.dots = plan.dots.map { ($0, content.stepText) }
     words.result = plan.result
+    words.resultText = content.resultText
     if plan.result != nil { E2EViewFramesTwin.tag(words.resultView, "tour.card.result") }
     restyle()
   }
@@ -1056,6 +1057,8 @@ private final class HintWordsView: NSView {
   var result: CGRect? { didSet { resultView.frame = result ?? .zero; resultView.isHidden = result == nil } }
   /// The step's result line, as a frame of its own (`tour.card.result`).
   let resultView = NSView()
+  /// Its words (the step's result), for VoiceOver.
+  var resultText = ""
 
   override var isFlipped: Bool { true }
 
@@ -1125,6 +1128,12 @@ private final class HintWordsView: NSView {
       heading.setAccessibilityRoleDescription("heading")
       children.append(heading)
     }
+    // The step's result line (today's `Label` with `tour.card.result`): before the dots, as today's.
+    if let rect = result, !resultText.isEmpty {
+      let line = element(rect, resultText)
+      line.setAccessibilityIdentifier("tour.card.result")
+      children.append(line)
+    }
     if let (rect, label) = dots {
       let step = element(rect, label)
       step.setAccessibilityIdentifier("tour.card.step")
@@ -1140,6 +1149,11 @@ private extension HintPresenter.Content {
     case .hint(let model): model.title
     case .tour(let model): model.title
     }
+  }
+
+  var resultText: String {
+    if case .tour(let model) = self { return model.result ?? "" }
+    return ""
   }
 
   var stepText: String {
