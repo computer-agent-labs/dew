@@ -1205,7 +1205,7 @@ final class TwinExtensionNavButton: NSView {
   private let style: Style
   private let bloated: Bool
   /// A `TwinLabel`: its natural width holds the cell's 2 pt either side (a plain label's is the bare text's on macOS 26,
-  /// which cut "Pin to left panel" to "Pin to left pa…").
+  /// which cut its title short).
   private let label = TwinLabel(labelWithString: "")
   private let glyph = TwinStillLayer()
   private let icon: String?

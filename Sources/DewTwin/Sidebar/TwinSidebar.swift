@@ -53,6 +53,8 @@ final class TwinSidebar: NSView {
   private var wasShown = true
   /// Where the column is inside this view (below a floating panel's header).
   private var columnRect = CGRect.zero
+  /// On the window's right (`ShellGeometry.Input.sidebarOnRight`): mirrored, the workspace tiles on the outer edge.
+  private var onRight = false
   /// The player card under the column, and one on its way out.
   private var nowPlaying: TwinNowPlayingCard?
   private var shownCardID: UUID?
@@ -441,6 +443,9 @@ final class TwinSidebar: NSView {
   /// edge with its shadow, keeping the placement it had on screen.
   func place(_ geometry: ShellGeometry, motion: Animation?) {
     let shown = geometry.input.sidebarVisible
+    // Its side from the geometry it's laid out with (SidebarContainer's `onRight`).
+    let onRight = geometry.input.sidebarOnRight
+    self.onRight = onRight
     let current: Placement = geometry.sidebarPanel == nil ? .docked : .floating
     let placement = shown ? current : (shownPlacement ?? current)
     // `.transaction(value: placement)`: a placement swapped while off screen doesn't animate.
@@ -454,7 +459,8 @@ final class TwinSidebar: NSView {
     let frame = panel ?? column
     placeHeader(geometry, panel: panel, motion: motion)
     panelHeader.panelShown = shown && panel != nil
-    let hiddenX = -(frame.maxX + Self.shadowReach)
+    // Hidden: past the window's edge (its own side's), its shadow too.
+    let hiddenX = onRight ? geometry.input.windowSize.width + Self.shadowReach : -(frame.maxX + Self.shadowReach)
     let x = shown ? frame.minX : hiddenX
     if placementChanged && !wasShown {
       TwinLayerMotion.set(self, frame: CGRect(x: hiddenX, y: frame.minY, width: frame.width, height: frame.height), animation: nil)
@@ -514,7 +520,7 @@ final class TwinSidebar: NSView {
     // the panel's own frame: not at their end while it morphs. Only when what's inside changes (its size, the column's
     // place in it, the placement): a slide only moves the sidebar, and laying its whole subtree out again on every shell
     // layout was most of the toggle's one commit (a symbolicated trace: place 9 of layoutShell's 15 ms).
-    let inside = InsideKey(size: frame.size, column: columnRect, placement: placement)
+    let inside = InsideKey(size: frame.size, column: columnRect, placement: placement, onRight: onRight)
     if inside != laidInside {
       laidInside = inside
       relayout(motion)
@@ -529,6 +535,7 @@ final class TwinSidebar: NSView {
     var size: CGSize
     var column: CGRect
     var placement: Placement
+    var onRight: Bool
   }
   private var laidInside: InsideKey?
 
@@ -541,14 +548,16 @@ final class TwinSidebar: NSView {
     if let panel {
       let inset = panel.minY - geometry.topBar.minY
       let height = max(0, geometry.topBar.maxY - panel.minY)
-      panelHeader.place(rowTop: TwinTopBar.rowTop(geometry) - inset, minX: panel.minX)
+      panelHeader.place(rowTop: TwinTopBar.rowTop(geometry) - inset, minX: panel.minX, mirrored: onRight,
+                        outset: geometry.input.windowSize.width - panel.maxX)
       panelHeader.frame = CGRect(x: 0, y: 0, width: panel.width, height: height)
     }
     guard shows != headerShown else { return }
     let first = headerShown == nil
     headerShown = shows
     panelHeader.isHidden = false
-    let away = shown.fullScreen ? 0 : TwinTopBar.stoplightsInset - TwinTopBar.cardStoplightsInset
+    // On the right it only fades (`.transition(.opacity)`): no stoplights to hand over.
+    let away = shown.fullScreen || onRight ? 0 : TwinTopBar.stoplightsInset - TwinTopBar.cardStoplightsInset
     let animation = first ? nil : motion
     TwinLayerMotion.set(panelHeader.layer!, "opacity", to: shows ? 1 : 0, animation: animation)
     TwinLayerMotion.replace(panelHeader.layer!, "transform.translation.x", to: shows ? 0 : away, animation: animation)
@@ -683,6 +692,15 @@ final class TwinSidebar: NSView {
 
   /// Where the column and the player card under it end: 6 pt above the workspace row's corner buttons (their 35 pt row,
   /// `SidebarCornerButton.cell`, on the column's 8 pt bottom margin), else the margin.
+  /// The page column's left edge and width in `c` (SidebarView's HStack): 8 pt in, after the workspace column (44 pt + 8)
+  /// on the left; mirrored with the sidebar on the right, the workspace column on the window's outer edge
+  /// (2026-11-24), 8 pt in from it.
+  private func pageColumn(_ c: CGRect) -> (left: CGFloat, width: CGFloat) {
+    let tiles: CGFloat = shown.rowOn ? 0 : Metrics.workspaceTilePitch + 8
+    let left = c.minX + 8 + (onRight ? 0 : tiles)
+    return (left, max(0, c.maxX - 8 - (onRight ? tiles : 0) - left))
+  }
+
   private func slotBottom(_ c: CGRect) -> CGFloat {
     showsCorners ? c.maxY - 8 - SidebarCornerButton.cell - 6 : c.maxY - 8
   }
@@ -691,9 +709,8 @@ final class TwinSidebar: NSView {
   /// no workspace row).
   private func updateCardFrame(below bottom: CGFloat) -> CGRect {
     let c = columnRect.width > 0 ? columnRect : bounds
-    let left: CGFloat = c.minX + 8 + (shown.rowOn ? 0 : Metrics.workspaceTilePitch + 8)
+    let (left, width) = pageColumn(c)
     let inset = shown.rowOn || nowPlaying != nil ? 0 : Self.cardBottomInset
-    let width = max(0, c.maxX - left - 8)
     let height = (updateCard as? TwinCrashNoteCard)?.height(for: width)
       ?? (updateCard as? TwinSidebarTipCard).map { TwinSidebarTipCard.height($0.model, width: width) } ?? TwinUpdateReadyCard.height
     return CGRect(x: left, y: bottom - inset - height, width: width, height: height)
@@ -705,8 +722,7 @@ final class TwinSidebar: NSView {
 
   private func cardFrame(_ card: TwinNowPlayingCard) -> CGRect {
     let c = columnRect.width > 0 ? columnRect : bounds
-    let left: CGFloat = c.minX + 8 + (shown.rowOn ? 0 : Metrics.workspaceTilePitch + 8)
-    let width = max(0, c.maxX - left - 8)
+    let (left, width) = pageColumn(c)
     let inset = shown.rowOn ? 0 : Self.cardBottomInset
     let h = card.height
     return CGRect(x: left, y: slotBottom(c) - inset - h, width: width, height: h)
@@ -779,14 +795,15 @@ final class TwinSidebar: NSView {
     // SidebarView: 8 pt in, 1 pt down (and `rowTopExtra` more with the workspace row on); the workspace column 44 pt + 8 (no column with the workspace row on).
     let shown = self.shown
     let row = shown.rowOn
-    let left: CGFloat = c.minX + 8 + (row ? 0 : Metrics.workspaceTilePitch + 8)
+    let (left, columnWidth) = pageColumn(c)
     workspaceColumn.isHidden = row
     // The column: WorkspaceListView's ScrollView, 3 pt wider each side than its 44 pt (`.padding(.horizontal, -3)`), from
     // 1 pt below the top to the bottom; its tiles 6 pt in (the VStack's 3 and the button's 3), so 11 pt from the
     // sidebar's left, and the first tile's top at the column's (the VStack's −3 cancels the button's 3).
-    TwinLayerMotion.set(workspaceColumn, frame: CGRect(x: c.minX + 8 - 3, y: c.minY + 1, width: Metrics.workspaceTilePitch + 6,
+    // On the right, the same 8 pt in from the column's right edge.
+    let tilesX = onRight ? c.maxX - 8 - Metrics.workspaceTilePitch - 3 : c.minX + 8 - 3
+    TwinLayerMotion.set(workspaceColumn, frame: CGRect(x: tilesX, y: c.minY + 1, width: Metrics.workspaceTilePitch + 6,
                                                        height: c.height - 1), animation: layoutMotion)
-    let columnWidth = max(0, c.maxX - left - 8)
     // (1 pt down, and `rowTopExtra` more with the workspace row on.)
     let top = c.minY + 1 + (row ? Self.rowTopExtra : 0)
     var y: CGFloat = top
@@ -870,7 +887,8 @@ final class TwinSidebar: NSView {
     // No workspace with the row on: the "+" with its 3 pt padding at the top-left, 8 pt in and at the column's top
     // (SidebarView's leading `VStack`).
     if let plus = pinnedPlus {
-      plus.frame = CGRect(x: c.minX + 8, y: top, width: Metrics.workspaceTilePitch, height: Metrics.workspaceTilePitch)
+      let x = onRight ? c.maxX - 8 - Metrics.workspaceTilePitch : c.minX + 8
+      plus.frame = CGRect(x: x, y: top, width: Metrics.workspaceTilePitch, height: Metrics.workspaceTilePitch)
     }
     // The player card under the list, 8 pt below it.
     var bottom = slotBottom(c)

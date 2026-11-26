@@ -743,7 +743,8 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
         let size = view.fittingSize
         if popover.contentSize != size { popover.contentSize = size }
       }
-      popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxX)
+      // Beside the title, on the page's side: leading with the sidebar on the right.
+      popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: app.layout.sidebarOnRight ? .minX : .maxX)
       app.layout.showingLeftPanelPopover = true
       // `popoverFill`: the theme's background at the frame's glass fill, over the popover's arrow too. Kept up with the
       // palette as SwiftUI's fill is: read once as it opened, it kept the colours from before the new page's picture had

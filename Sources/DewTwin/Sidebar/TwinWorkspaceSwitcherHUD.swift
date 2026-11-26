@@ -55,6 +55,8 @@ final class TwinWorkspaceSwitcherHUD: NSView {
     var currentID: UUID?
     var background: NSColor?
     var windowCornerRadius: CGFloat = 0
+    /// The sidebar on the right: the column at the right centre, sliding in from +50 pt (the side its tiles are on).
+    var onRight = false
   }
 
   private var state = State()
@@ -64,7 +66,8 @@ final class TwinWorkspaceSwitcherHUD: NSView {
   private func readState() -> State {
     State(rowOn: app.workspaceRow.isOn, showLeftPanel: app.layout.showLeftPanel, showNumbers: app.sidebar.showWorkspaceNumbers,
           flash: app.sidebar.flashWorkspaceSwitcher, workspaceIDs: app.drawnWorkspaces.map(\.id), currentID: app.currentWorkspace?.id,
-          background: app.palette.background, windowCornerRadius: app.layout.windowCornerRadius)
+          background: app.palette.background, windowCornerRadius: app.layout.windowCornerRadius,
+          onRight: app.layout.sidebarOnRight)
   }
 
   @available(*, unavailable)
@@ -121,7 +124,7 @@ final class TwinWorkspaceSwitcherHUD: NSView {
     // `.transition(.offset(x: -50).combined(with: .opacity))` under `.animationWrapper(.interactiveSpring(response: 0.2))`;
     // added or removed by the sidebar alone, the default opacity transition on its change's curve.
     let motion = bySidebar ? shellMotion.flatMap { AnimationPolicy.app($0) } : AnimationPolicy.app(.interactiveSpring(response: 0.2))
-    let shift: CGFloat = bySidebar ? 0 : -50
+    let shift: CGFloat = bySidebar ? 0 : state.onRight ? 50 : -50
     if visible {
       let coming = panel.isHidden
       panel.isHidden = false
@@ -167,7 +170,9 @@ final class TwinWorkspaceSwitcherHUD: NSView {
     let height = min(370, content)
     let width = size + 2 * pad
     let pixel = window?.backingScaleFactor ?? 2
-    panel.frame = CGRect(x: 8, y: ((bounds.height - height) / 2 * pixel).rounded() / pixel, width: width, height: height)
+    let x = state.onRight ? bounds.width - 8 - width : 8
+    panel.frame = CGRect(x: x, y: ((bounds.height - height) / 2 * pixel).rounded() / pixel, width: width, height: height)
+    for entry in tiles.values { entry.tip.side = state.onRight ? .leading : .trailing }
     panel.cornerRadius = ShellGeometry.cardCornerRadius(windowCornerRadius: state.windowCornerRadius)
     panel.fill = state.background?.cgColor(in: effectiveAppearance)
     panel.documentHeight = content

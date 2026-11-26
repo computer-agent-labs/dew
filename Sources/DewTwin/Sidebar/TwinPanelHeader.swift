@@ -22,6 +22,10 @@ final class TwinPanelHeader: NSView {
   /// Its row's top inside it, and the panel's left edge in the window.
   private var rowTop: CGFloat = 0
   private var minX: CGFloat = 0
+  /// The sidebar on the right: no stoplights (they stay on the top bar's left), the sidebar's buttons mirrored, the toggle
+  /// where the top bar has it at its right end (`outset`: the panel's right edge to the window's).
+  private var mirrored = false
+  private var outset: CGFloat = 0
   var layoutMotion: Animation?
   /// Fading out (the panel locked into the docked column): no clicks, no hover, not in the accessibility tree.
   ///
@@ -104,13 +108,12 @@ final class TwinPanelHeader: NSView {
       }
     }
     lazySearch.action = { [weak app] in app?.openCommandBar?(CommandBarRequest(mode: .search)) }
+    // Pointer action: sidebar-toggle-menu
+    sidebarToggle.contextMenu = { [weak app] in app.map { TwinTopBar.sidebarPositionMenu($0) } }
     toolTips = [
       TwinToolTip(on: sidebarToggle, app: app) { [weak app] in
         guard let app else { return [] }
-        let layout = app.layout
-        let title = layout.showLeftPanel
-          ? (!app.focus.focusMode && layout.leftPanelFloatingEnabled ? "Lock left panel" : "Hide left panel") : "Show left panel"
-        return [DewToolTip(title, shortcut: app.keycaps(.toggleLeftPanel))]
+        return [DewToolTip(TwinTopBar.sidebarToggleTitle(app), shortcut: app.keycaps(.toggleLeftPanel))]
       },
       TwinToolTip(on: lazySearch, app: app) { [weak app] in
         guard let app else { return [] }
@@ -168,10 +171,17 @@ final class TwinPanelHeader: NSView {
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { isHiddenWhenOut ? nil : super.hitTest(point) }
 
-  /// The header over a panel at `minX` in the window, its row `rowTop` down.
-  func place(rowTop: CGFloat, minX: CGFloat) {
+  /// The header over a panel at `minX` in the window, its row `rowTop` down; `mirrored` with the sidebar on the right,
+  /// `outset` from the panel's right edge to the window's.
+  func place(rowTop: CGFloat, minX: CGFloat, mirrored: Bool = false, outset: CGFloat = 0) {
     self.rowTop = rowTop
     self.minX = minX
+    if self.mirrored != mirrored {
+      self.mirrored = mirrored
+      sidebarToggle.symbol = mirrored ? "sidebar.right" : "sidebar.left"
+      chrome.setAccessibilityIdentifier(mirrored ? "topbar.dragStrip.sidebar" : "topbar.dragStrip.left")
+    }
+    self.outset = outset
     needsLayout = true
   }
 
@@ -183,6 +193,17 @@ final class TwinPanelHeader: NSView {
     super.layout()
     let rowHeight = Metrics.topBarRowHeight
     let fullScreen = shown.fullScreen
+    if mirrored {
+      // `.sidebarButtons(outset:)`: 8 pt in, the toggle 15 pt in from the window's right edge.
+      lights.isHidden = true
+      row.layoutMotion = layoutMotion
+      _ = TwinTopBar.placeSidebarRowMirrored(toggle: sidebarToggle, row: row, probe: rowProbe, minX: Metrics.appMargin,
+                                             maxX: bounds.width - (TwinTopBar.stoplightsInset - outset), rowTop: rowTop,
+                                             packed: false, put: put)
+      if isHiddenWhenOut { row.isHidden = true }
+      chrome.frame = bounds
+      return
+    }
     var x = (fullScreen ? TwinTopBar.stoplightsInset : TwinTopBar.cardStoplightsInset) - minX
     lights.isHidden = fullScreen
     if !fullScreen {

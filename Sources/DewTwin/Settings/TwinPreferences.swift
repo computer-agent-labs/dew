@@ -278,7 +278,7 @@ final class TwinPreferences: NSView {
   /// What the text finds among this build's tabs, grouped by tab in the tabs' order: the held row is the top one on
   /// screen, and ↓ goes down the page.
   private var searchResults: [SettingsSearchEntry] {
-    // Fit pages that are slightly too wide isn't on this app's Websites page yet (main's af103bb56 is pending here).
+    // Fit pages that are slightly too wide isn't on this app's Websites page yet (main's 6f43844d2 is pending here).
     let entries = SettingsSearch.entries(available: isAvailable).filter {
       SettingsSearch.shownNow($0, env: env) && $0.anchor != "preferences.find.page-width-fit"
     }
@@ -928,6 +928,11 @@ enum TwinGeneralPreferences {
           TwinSettings.Row(title: "Animations", subtitle: "Turn them off to make Dew feel snappier.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.enableAnimations) },
                                             set: { ctx.setBoolPreference(.enableAnimations, $0) })),
+          // Every window's, this Mac's only (`SidebarPlacement`; GeneralPreferencesView's "Sidebar position").
+          TwinSettings.Row(title: "Sidebar position", subtitle: "Which side of the window the sidebar sits on.",
+                           control: .picker(id: nil, titles: SidebarPlacement.allCases.map(\.title),
+                                            selected: { SidebarPlacement.allCases.firstIndex(of: ctx.sidebarPlacement) ?? 0 },
+                                            pick: { ctx.sidebarPlacement = SidebarPlacement.allCases[$0] })),
           TwinSettings.Row(title: "Always show the top bar", subtitle: "When off, move the pointer to the top of the window to bring it back.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { !ctx.boolPreference(.enableAutoHideTopbar) },
                                             set: { ctx.setBoolPreference(.enableAutoHideTopbar, !$0) })),

@@ -25,12 +25,13 @@ enum TwinPeekBubble {
 
   /// On the row's trailing side, level with it and slid along to stay on the screen; on its leading side with no room
   /// there (screen points, y up).
-  static func place(body: CGSize, anchor a: CGRect, screen s: CGRect, cornerRadius: CGFloat) -> Layout {
+  /// `leadingFirst`: the sidebar is on the window's right, so the page side is the leading one, tried first.
+  static func place(body: CGSize, anchor a: CGRect, screen s: CGRect, cornerRadius: CGFloat, leadingFirst: Bool = false) -> Layout {
     let margin = screenMargin, length = tipLength
     let cornerFlat = cornerRadius * 0.8
     let fitsTrailing = a.maxX + length + body.width <= s.maxX - margin
     let fitsLeading = a.minX - length - body.width >= s.minX + margin
-    let trailing = fitsTrailing || !fitsLeading
+    let trailing = leadingFirst ? !fitsLeading && fitsTrailing : fitsTrailing || !fitsLeading
     let y = max(min(a.midY - body.height / 2, s.maxY - margin - body.height), s.minY + margin)
     let offset = y + body.height - a.midY
     let fits = offset >= cornerFlat + tipHalfWidth && offset <= body.height - cornerFlat - tipHalfWidth
@@ -153,7 +154,8 @@ final class TwinFolderPeekPresenter {
     guard let window, let bubble, let anchor, let parent = anchor.window, let screen = parent.screen ?? NSScreen.main else { return }
     let size = bubble.bodySize
     let row = parent.convertToScreen(anchor.convert(anchor.bounds, to: nil)).insetBy(dx: -TwinPeekBubble.gap, dy: 0)
-    let layout = TwinPeekBubble.place(body: size, anchor: row, screen: screen.visibleFrame, cornerRadius: TwinFolderPeekList.cornerRadius)
+    let layout = TwinPeekBubble.place(body: size, anchor: row, screen: screen.visibleFrame, cornerRadius: TwinFolderPeekList.cornerRadius,
+                                      leadingFirst: shown?.app.layout.sidebarOnRight ?? false)
     bubble.layoutBubble = layout
     bubbleFrame = layout.frame
     let room = layout.frame.insetBy(dx: -TwinPeekBubble.margin, dy: -TwinPeekBubble.margin)

@@ -684,7 +684,8 @@ final class TwinIconPickerPresenter: NSObject, NSPopoverDelegate {
     popover.appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
     self.popover = popover
     shownID = id
-    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxX)
+    // Beside the row, on the page's side: leading with the sidebar on the right.
+    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: app.layout.sidebarOnRight ? .minX : .maxX)
   }
 
   private func close() {

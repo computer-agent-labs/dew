@@ -363,7 +363,12 @@ final class TwinToolTip: NSResponder {
       guard lane.window === parent, !lane.isHiddenOrHasHiddenAncestor else { return nil }
       return parent.convertToScreen(lane.convert(lane.bounds, to: nil))
     }
-    guard let layout = DewToolTipLayout.place(body: body, anchor: anchor, lane: laneRect, screen: screen, side: side) else {
+    // In a sidebar on the window's right a side asked for on a control's trailing side opens toward the page
+    // (`DewToolTipCenter.mirroredSides`, as DewToolTipWindow places today's).
+    let anchorInWindow = host.convert(host.bounds, to: nil)
+    let mirrored = DewToolTipCenter.shared.mirroredSides(parent, NSPoint(x: anchorInWindow.midX, y: anchorInWindow.midY))
+    let placedSide: DewToolTipSide = !mirrored ? side : side == .trailing ? .leading : side == .leading ? .trailing : side
+    guard let layout = DewToolTipLayout.place(body: body, anchor: anchor, lane: laneRect, screen: screen, side: placedSide) else {
       close(animated: false)
       return
     }

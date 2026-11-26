@@ -624,8 +624,12 @@ final class TwinRootView: NSView {
     let open = shown ? geo : Self.openGeometry(state, size: bounds.size)
     // Coming from past the edge (or back while sliding out): it's at its place at once and comes in by the slide, no fade.
     let bySlide = sideHost.phase == .hidden || sideHost.phase == .leaving
-    sideHost.frame = bounds
-    sideHost.place(open?.sideCard, windowWidth: bounds.width)
+    // Cut off at a docked right sidebar's edge (`ShellGeometry.cardsMaxX`): it slides out of sight under the sidebar,
+    // not across it (SideCardHost's `clipView`).
+    let slideWidth = min(geo.cardsMaxX, bounds.width)
+    sideHost.frame = CGRect(x: 0, y: 0, width: slideWidth, height: bounds.height)
+    sideHost.layer?.masksToBounds = slideWidth < bounds.width
+    sideHost.place(open?.sideCard, windowWidth: slideWidth)
     var sideShadow: TwinCardShadow.Card?
     if shown, let card = geo.sideCard, let content = geo.sideContent {
       // `if let sideCard { SidePaneCard(…) }` in the host: another side view in its place (page to side view, or back) on
@@ -741,9 +745,9 @@ final class TwinRootView: NSView {
     }
     step("sidebar") { sidebar.place(geo, motion: motion) }
     // SidebarResizeDivider: on the docked, shown sidebar's edge, below the top bar.
-    sidebarDivider.isHidden = !(geo.input.sidebarDocked && geo.input.sidebarVisible)
-    if !sidebarDivider.isHidden {
-      sidebarDivider.place(x: geo.sidebar.maxX, top: geo.topBar.maxY, height: bounds.height - geo.topBar.maxY)
+    sidebarDivider.isHidden = geo.sidebarResizeEdge == nil
+    if let edge = geo.sidebarResizeEdge {
+      sidebarDivider.place(edge: edge, gap: geo.sidebarResizeGap, onRight: geo.input.sidebarOnRight)
     }
     // "Customize Buttons": the pages' shields and the panel, centred on the main card under the top bar.
     buttonEditor.frame = bounds

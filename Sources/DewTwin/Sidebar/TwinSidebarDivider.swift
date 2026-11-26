@@ -1,8 +1,10 @@
 import AppKit
 import DewCore
 
-/// The docked sidebar's resize divider (ShellChrome.swift's `SidebarResizeDivider`, in AppKit and Core Animation): an 8 pt
-/// hit area on the sidebar's trailing edge. 50 ms of hover shows a pill under the pointer (easing in over 0.2 s, out over
+/// The docked sidebar's resize divider (ShellChrome.swift's `SidebarResizeDivider`, in AppKit and Core Animation): its hit
+/// area is `ShellGeometry.sidebarResizeEdge`, 8 pt across the sidebar's trailing edge, or with the sidebar on the right the
+/// column's own gap to the page card (dragging left widens it), less the rows it leaves to the split screen's handle
+/// (`sidebarResizeGap`). 50 ms of hover shows a pill under the pointer (easing in over 0.2 s, out over
 /// 0.1 s as the pointer leaves); dragging turns it accent and keeps it under the pointer. Dragging resizes the sidebar
 /// live (rubber-banded past its widest); letting go keeps the width on a 0.5-damped interactive spring, from where it was
 /// let go (the live width is cleared in the same spring); a double click shows or hides the sidebar (fastSnap). The
@@ -33,6 +35,11 @@ final class TwinSidebarDivider: NSView {
   /// `PointerStylePolicy.hiddenDesktopTest`: windows kept on their own desktop (background mode or `--dev-space`; main
   /// 6f78bded3) set no pointer style.
   private static let hiddenDesktopTest = TestLaunch.keepsOwnDesktop
+
+  /// The sidebar is on the right: the hit area is its leading edge, and dragging left widens it.
+  private var onRight = false
+  /// Rows it leaves to the split screen's handle, in its own y (top down), if they meet.
+  private var gap: ClosedRange<CGFloat>?
 
   private static let pillWidth: CGFloat = 6
   private static let pillHeight: CGFloat = 44
@@ -118,9 +125,15 @@ final class TwinSidebarDivider: NSView {
 
   override var isFlipped: Bool { true }
 
-  /// At the sidebar's trailing edge `x`, from `top` down `height`.
-  func place(x: CGFloat, top: CGFloat, height: CGFloat) {
-    frame = CGRect(x: x - 4, y: top, width: 8, height: max(0, height))
+  /// Over `edge` (window coordinates, top down), leaving `gap` (window y) to the split screen's handle.
+  func place(edge: CGRect, gap: ClosedRange<CGFloat>?, onRight: Bool) {
+    let localGap = gap.map { ($0.lowerBound - edge.minY)...($0.upperBound - edge.minY) }
+    // The cursor's rects follow the side and the handle's rows (split screen opening or closing).
+    let rectsChanged = self.onRight != onRight || self.gap != localGap || frame.size != edge.size
+    frame = edge
+    self.gap = localGap
+    self.onRight = onRight
+    if rectsChanged { window?.invalidateCursorRects(for: self) }
     if tracking == nil { updateTrackingAreas() }
     TwinShadow.setOffset(down: 0.5, on: pill)
     placePill()
@@ -128,13 +141,17 @@ final class TwinSidebarDivider: NSView {
   }
 
   /// The pill's centre: on the pointer's height (the middle without one), clamped so the pill at its dragging height stays
-  /// inside the divider; across, its right edge on the hit area's middle (`.position(x: 4 - pillWidth / 2, y:)`). Never
-  /// animated (the pointer's moves aren't in a transaction).
+  /// inside the divider and never across the split screen's handle where it waits in the same gap (it goes to the side
+  /// of it the pointer is on); across, its right edge on the hit area's middle (`.position(x: 4 - pillWidth / 2, y:)`),
+  /// or on the right its left edge on the card's edge. Never animated (the pointer's moves aren't in a transaction).
   private func placePill() {
     let height = bounds.height
     let half = Self.pillHeight * Self.dragScale / 2
-    let y = min(max(pointerY ?? height / 2, half), max(half, height - half))
-    let center = CGPoint(x: 4 - Self.pillWidth / 2, y: y)
+    var y = min(max(pointerY ?? height / 2, half), max(half, height - half))
+    if let gap, y > gap.lowerBound - half, y < gap.upperBound + half {
+      y = y < (gap.lowerBound + gap.upperBound) / 2 ? gap.lowerBound - half : gap.upperBound + half
+    }
+    let center = CGPoint(x: onRight ? Self.pillWidth / 2 : 4 - Self.pillWidth / 2, y: y)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     pill.position = center
@@ -202,6 +219,9 @@ final class TwinSidebarDivider: NSView {
   /// `onContinuousHover`'s `.active`: the pill follows the pointer, and 50 ms after the pointer came it shows (easing in
   /// over 0.2 s).
   private func hovered(_ event: NSEvent) {
+    // Over the split screen's handle's rows it isn't the divider's (`SidebarResizeHitShape`): no pill there.
+    let point = convert(event.locationInWindow, from: nil)
+    guard hitRects().contains(where: { $0.contains(point) }) else { return hoverEnded() }
     pointerY = localY(event)
     placePill()
     guard !showPill, hoverWork == nil else { return }
@@ -243,8 +263,25 @@ final class TwinSidebarDivider: NSView {
   override func resetCursorRects() {
     super.resetCursorRects()
     guard !Self.hiddenDesktopTest else { return }
-    addCursorRect(bounds, cursor: .frameResize(position: .right, directions: .all))
+    for rect in hitRects() { addCursorRect(rect, cursor: .frameResize(position: onRight ? .left : .right, directions: .all)) }
   }
+
+  /// The hit area less the handle's rows (`SidebarResizeHitShape`).
+  private func hitRects() -> [CGRect] {
+    guard let gap else { return [bounds] }
+    return [CGRect(x: 0, y: 0, width: bounds.width, height: max(0, gap.lowerBound)),
+            CGRect(x: 0, y: gap.upperBound, width: bounds.width, height: max(0, bounds.height - gap.upperBound))]
+      .filter { $0.height > 0 }
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let local = convert(point, from: superview)
+    guard hitRects().contains(where: { $0.contains(local) }) else { return nil }
+    return super.hitTest(point)
+  }
+
+  /// How much a drag `dx` to the right widens the sidebar: as much on the left, as much narrower on the right.
+  private func widening(_ dx: CGFloat) -> CGFloat { onRight ? -dx : dx }
 
   // Pointer action: sidebar-resize
   override func mouseDown(with event: NSEvent) {
@@ -267,7 +304,7 @@ final class TwinSidebarDivider: NSView {
     // While dragging the pill stays under the pointer (no hover comes during a drag).
     pointerY = localY(event)
     placePill()
-    scheduleLiveResizeWidth(LayoutState.rubberBandedWidth(start.width + event.locationInWindow.x - start.x))
+    scheduleLiveResizeWidth(LayoutState.rubberBandedWidth(start.width + widening(event.locationInWindow.x - start.x)))
   }
 
   // Pointer action: sidebar-resize
@@ -292,7 +329,7 @@ final class TwinSidebarDivider: NSView {
     }
     paint(animation: .interactiveSpring())
     fade(animation: .interactiveSpring())
-    let width = min(Metrics.sidebarMaxWidth, start.width + event.locationInWindow.x - start.x)
+    let width = min(Metrics.sidebarMaxWidth, start.width + widening(event.locationInWindow.x - start.x))
     // Both in the spring's transaction: the twin's shell takes one curve per turn (`TwinObservation`), and the live width
     // let go of is where the spring starts, as in today's.
     withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {

@@ -67,6 +67,17 @@ final class TwinTopBar: NSView {
   private var panelWasShown = false
   /// The left segment's width as last laid out (its controls stay put while it leaves).
   private var laidLeftWidth: CGFloat = 0
+  /// With the sidebar on the right (`TopBarLeftSegment`'s mirrored parts): the left segment is the stoplights alone, and
+  /// the sidebar's buttons (its row, then the toggle on the outer edge) head a docked right column in a segment of their
+  /// own on the frame (`topbar.dragStrip.sidebar`, coming and going with `.transition(.opacity)`), or end the right-hand
+  /// cluster (only their room, under a floating panel at opacity 0, taking no clicks).
+  private let sidebarSegment = TwinFlippedSegment()
+  private let sidebarChrome = TopBarChromeNSView()
+  private let sidebarFade = TwinOpacityTransition()
+  private enum ButtonsHome { case left, sidebar, inline }
+  private var buttonsHome = ButtonsHome.left
+  /// The right sidebar's buttons at the cluster's end, under its floating panel: drawn clear, no clicks.
+  private var inlineCovered = false
 
   /// Space between a card's edge and the controls on its band (TopBarView's).
   static let cardInset: CGFloat = 7
@@ -97,6 +108,13 @@ final class TwinTopBar: NSView {
     addSubview(marginChrome)
     addSubview(mainSegment)
     addSubview(leftSegment)
+    addSubview(sidebarSegment)
+    sidebarSegment.isHidden = true
+    sidebarSegment.wantsLayer = true
+    sidebarSegment.autoresizingMask = [.width, .height]
+    sidebarSegment.addSubview(sidebarChrome)
+    sidebarSegment.isLive = { [weak self] in self.map { $0.sidebarFade.isShown($0.sidebarSegment) } ?? false }
+    sidebarChrome.setAccessibilityIdentifier("topbar.dragStrip.sidebar")
     marginChrome.setAccessibilityIdentifier("topbar.dragStrip.margin")
     for view in [leftChrome, lights, sidebarProbe, sidebarToggle, sidebarRow] as [NSView] { leftSegment.addSubview(view) }
     for view in [mainChrome, rightChrome, mainPill, rightCluster] as [NSView] { mainSegment.addSubview(view) }
@@ -116,7 +134,7 @@ final class TwinTopBar: NSView {
       cluster.onChange = { [weak self] motion in self?.relayout(motion) }
     }
     rightCluster.tipsShowWhen = { [weak self] in self?.mainSegment.isLive ?? false }
-    sidebarRow.tipsShowWhen = { [weak self] in self?.leftSegment.isLive ?? false }
+    sidebarRow.tipsShowWhen = { [weak self] in self?.sidebarButtonsLive ?? false }
     // A card narrower than its row cuts the row off (`.frame(minWidth: 0, maxWidth: .infinity).clipped()`) rather than
     // drawing past it, over the stoplights or the right-hand buttons: each pill lays out at least its minimum wide and is
     // cut at its row's edge (`rowClip`, set in layout). Its minimum changing (reload on hover) lays the row out again.
@@ -128,11 +146,15 @@ final class TwinTopBar: NSView {
     leftChrome.setAccessibilityIdentifier("topbar.dragStrip.left")
     mainChrome.setAccessibilityIdentifier("topbar.dragStrip")
     rightChrome.setAccessibilityIdentifier("topbar.dragStrip.right")
-    leftChrome.onHover = { [weak app] inside in
-      guard let app else { return }
-      app.layout.hoveringLeftPanel = inside && app.layout.showLeftPanel
+    for chrome in [leftChrome, sidebarChrome] {
+      chrome.onHover = { [weak app] inside in
+        guard let app else { return }
+        app.layout.hoveringLeftPanel = inside && app.layout.showLeftPanel
+      }
     }
-    for chrome in [leftChrome, mainChrome, rightChrome] {
+    // Pointer action: sidebar-toggle-menu
+    sidebarToggle.contextMenu = { [weak app] in app.map { TwinTopBar.sidebarPositionMenu($0) } }
+    for chrome in [leftChrome, mainChrome, rightChrome, sidebarChrome] {
       // The right-click menu's "Customize Buttons" ("Your buttons": the bar's empty space and the sidebar's row too).
       chrome.customizeButtons = { [weak app] in app?.customizeButtons() }
       chrome.setAlwaysShowTopBar = { [weak app] on in
@@ -194,10 +216,7 @@ final class TwinTopBar: NSView {
     toolTips = [
       TwinToolTip(on: sidebarToggle, app: app) { [weak app] in
         guard let app else { return [] }
-        let layout = app.layout
-        let title = layout.showLeftPanel
-          ? (!app.focus.focusMode && layout.leftPanelFloatingEnabled ? "Lock left panel" : "Hide left panel") : "Show left panel"
-        return [DewToolTip(title, shortcut: app.keycaps(.toggleLeftPanel))]
+        return [DewToolTip(Self.sidebarToggleTitle(app), shortcut: app.keycaps(.toggleLeftPanel))]
       },
       TwinToolTip(on: lazySearch, app: app) { [weak app] in
         guard let app else { return [] }
@@ -223,7 +242,7 @@ final class TwinTopBar: NSView {
     // The left segment's three (the toggle, Lazy Search and its Ask Dew) first.
     toolTips.insert(TwinDewAgentButton.toolTip(on: sidebarDewAgent, app: app), at: Self.leftTipCount - 1)
     // The left segment's under the floating panel or leaving: the panel's header has its own.
-    for tip in toolTips.prefix(Self.leftTipCount) { tip.showWhen = { [weak self] in self?.leftSegment.isLive ?? false } }
+    for tip in toolTips.prefix(Self.leftTipCount) { tip.showWhen = { [weak self] in self?.sidebarButtonsLive ?? false } }
     // The page row's: while their row shows (not under its wipe).
     for tip in toolTips.dropFirst(Self.leftTipCount) { tip.showWhen = { [weak self] in self?.mainSegment.isLive ?? false } }
   }
@@ -248,11 +267,17 @@ final class TwinTopBar: NSView {
   /// Dew Agent, downloads and Split View; the right strip. A control's cell counts as its control (the title's text and the
   /// fig light's system button are read through their cells: they sorted last before).
   override func accessibilityChildren() -> [Any]? {
-    TwinAccessibility.ordered(super.accessibilityChildren() ?? []) { child in
+    // The right sidebar's buttons at the cluster's end under its floating panel: only their room (`.accessibilityHidden`),
+    // the panel's header has them.
+    let children = (super.accessibilityChildren() ?? []).filter { child in
+      !(inlineCovered && (TwinAccessibility.isIn(child, sidebarToggle) || TwinAccessibility.isIn(child, sidebarRow)))
+    }
+    return TwinAccessibility.ordered(children) { child in
       if TwinAccessibility.isIn(child, leftChrome) { return 1 }
       if TwinAccessibility.isIn(child, leftSegment) { return 0 }
       if TwinAccessibility.isIn(child, mainChrome) { return 3 }
       if TwinAccessibility.isIn(child, rightChrome) { return 5 }
+      if TwinAccessibility.isIn(child, sidebarSegment) { return 6 }
       if child is TwinTitlePill || TwinAccessibility.view(of: child).flatMap({ TwinTitlePill.pill(of: $0) }) != nil { return 2 }
       return 4
     }
@@ -263,7 +288,32 @@ final class TwinTopBar: NSView {
   // default for the title bar's drag margins: the window's top margin still drags with the bar gone.)
   override func hitTest(_ point: NSPoint) -> NSView? {
     let hit = super.hitTest(point)
+    if inlineCovered, let hit, hit.isDescendant(of: sidebarToggle) || hit.isDescendant(of: sidebarRow) { return nil }
     return hit === self ? nil : hit
+  }
+
+  /// The sidebar's toggle and row show and take the pointer: in the left segment, the right column's segment, or at the
+  /// cluster's end (not under a floating panel).
+  private var sidebarButtonsLive: Bool {
+    switch buttonsHome {
+    case .left: return leftSegment.isLive
+    case .sidebar: return sidebarFade.isShown(sidebarSegment)
+    case .inline: return mainSegment.isLive && !inlineCovered
+    }
+  }
+
+  /// The toggle, the row and its probe into the view that holds them for the sidebar's side.
+  private func moveSidebarButtons(to home: ButtonsHome) {
+    guard home != buttonsHome else { return }
+    buttonsHome = home
+    let holder: NSView = home == .left ? leftSegment : home == .sidebar ? sidebarSegment : mainSegment
+    for view in [sidebarProbe, sidebarToggle, sidebarRow] as [NSView] {
+      view.removeFromSuperview()
+      holder.addSubview(view)
+    }
+    inlineCovered = false
+    // Whole again wherever they go (under a floating panel at the cluster's end they were drawn clear).
+    for view in [sidebarToggle, sidebarRow] as [NSView] { TwinLayerMotion.set(view.layer!, "opacity", to: 1, animation: nil) }
   }
 
   // MARK: The title-bar strip's drag (main f3264594a)
@@ -566,7 +616,7 @@ final class TwinTopBar: NSView {
   /// Tips point at the Ask Dew in its place: the top bar's buttons', or the sidebar's row's while its segment is live
   /// (under the floating panel, the panel header's copy has the tag; both registered, Tips could point at the covered one).
   private func tagDewAgent() {
-    let live = leftSegment.isLive
+    let live = sidebarButtonsLive
     guard shown.dewAgentInSidebar != shownDewAgentInSidebar || live != taggedDewAgentLive else { return }
     shownDewAgentInSidebar = shown.dewAgentInSidebar
     taggedDewAgentLive = live
@@ -678,6 +728,51 @@ final class TwinTopBar: NSView {
     return end
   }
 
+  /// The sidebar toggle's tooltip (`TopBarLeftSegment.sidebarToggleTitle`): "left panel", or "sidebar" with it on the right.
+  static func sidebarToggleTitle(_ app: AppState) -> String {
+    let layout = app.layout
+    let name = layout.sidebarOnRight ? "sidebar" : "left panel"
+    if layout.showLeftPanel { return !app.focus.focusMode && layout.leftPanelFloatingEnabled ? "Lock \(name)" : "Hide \(name)" }
+    return "Show \(name)"
+  }
+
+  /// The sidebar toggle's right-click menu (`TopBarLeftSegment.toggle`'s `.contextMenu`): Sidebar Position, its choices,
+  /// a check on the one shown.
+  static func sidebarPositionMenu(_ app: AppState) -> NSMenu {
+    let shown = app.layout.sidebarPlacementShown
+    return TwinMenus.menu([.menu("Sidebar Position", SidebarPlacement.allCases.map { placement in
+      .button(placement.title, checked: placement == shown) { [weak app] in app?.sidebarPlacement = placement }
+    })])
+  }
+
+  /// The sidebar's buttons mirrored (TopBarLeftSegment's `.sidebarButtons` / `.inlineSidebarButtons` parts, the sidebar on
+  /// the window's right): the row, then the toggle ending at `maxX` on the outer edge. Heading a right sidebar's column or
+  /// its floating panel the row starts at `minX` (`HStack(spacing: 10) { row; Spacer(minLength: 0); toggle }`); `packed`
+  /// (the end of the right-hand cluster) it sits right before the toggle, 10 pt apart, as wide as its buttons. Returns
+  /// where the buttons start.
+  static func placeSidebarRowMirrored(toggle: TwinTopBarButton, row: TwinButtonCluster, probe: NSView, minX: CGFloat, maxX: CGFloat,
+                                      rowTop: CGFloat, packed: Bool, put: (NSView, CGRect) -> Void) -> CGFloat {
+    let rowHeight = Metrics.topBarRowHeight
+    let toggleSize = buttonSize(toggle)
+    let toggleX = maxX - toggleSize.width
+    put(toggle, CGRect(x: toggleX, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
+    var start = toggleX
+    let showsRow = !row.state.items.isEmpty || row.state.editing
+    row.showsOverflow = !packed
+    row.isHidden = !showsRow
+    if showsRow {
+      let room = packed ? .infinity : toggleX - leftRowGap - minX
+      let rowWidth = row.fit(room: max(0, room))
+      let rowX = packed ? toggleX - 10 - rowWidth : minX
+      put(row, CGRect(x: rowX, y: rowTop, width: rowWidth, height: rowHeight))
+      row.needsLayout = true
+      row.layoutSubtreeIfNeeded()
+      start = rowX
+    }
+    probe.frame = CGRect(x: start, y: rowTop, width: max(0, maxX - start), height: rowHeight)
+    return start
+  }
+
   /// The sidebar's row's room on the band (`TopBarLeftSegment.bandRoom`): what it would have over the sidebar at its saved
   /// width, after the window's buttons, the toggle and their spacing.
   static func bandRoom(savedWidth: CGFloat, fullScreen: Bool) -> CGFloat {
@@ -719,7 +814,7 @@ final class TwinTopBar: NSView {
   /// page row's buttons stay drawn under the wipe until it ends): `.onChange(of: hidden)`'s dismiss, once per change.
   /// The dismiss reads and writes the tooltips' observable state, so it runs after the layout, not in it (port rule).
   private func tipsFollowSegments() {
-    let left = leftSegment.isLive, main = mainSegment.isLive
+    let left = sidebarButtonsLive, main = mainSegment.isLive
     let leftWent = tipsLeftLive && !left, mainWent = tipsMainLive && !main
     // Ask Dew's tag follows the left segment (it registers with Tips, so after the layout too).
     if left != tipsLeftLive { DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.tagDewAgent() } } }
@@ -730,7 +825,7 @@ final class TwinTopBar: NSView {
       MainActor.assumeIsolated {
         guard let self else { return }
         // Still gone (not back within the turn).
-        if leftWent, !self.leftSegment.isLive { self.toolTips.prefix(Self.leftTipCount).forEach { $0.dismiss() } }
+        if leftWent, !self.sidebarButtonsLive { self.toolTips.prefix(Self.leftTipCount).forEach { $0.dismiss() } }
         if mainWent, !self.mainSegment.isLive { self.toolTips.dropFirst(Self.leftTipCount).forEach { $0.dismiss() } }
       }
     }
@@ -762,14 +857,31 @@ final class TwinTopBar: NSView {
 
     // Left segment. Under the floating panel, which has its own, it keeps its width (the page's row stays put) and fades
     // out: its controls would show through the panel's glass, and be found twice. Leaving, it keeps its last layout.
-    let showsLeft = geometry.showsTopBarLeftSegment
-    let covered = geometry.sidebarPanelShown
+    // The sidebar on the right: the stoplights alone (none in full screen); the floating panel doesn't cover them.
+    let onRight = geometry.input.sidebarOnRight
+    let rightColumnWidth = geometry.topBarSidebarSegmentWidth
+    let inline = onRight && rightColumnWidth == nil
+    moveSidebarButtons(to: !onRight ? .left : inline ? .inline : .sidebar)
+    sidebarToggle.symbol = onRight ? "sidebar.right" : "sidebar.left"
+    let showsLeft = geometry.showsTopBarLeftSegment && !(onRight && s.fullScreen)
+    let covered = geometry.sidebarPanelShown && !onRight
     layoutMotion = leftArriving ? nil : motion
     var rowEnd: CGFloat = 0
     // Customized only while the segment shows and the floating panel (which has its own row) doesn't cover it: the two
     // would register the same drop area.
-    sidebarRow.editable = showsLeft && !geometry.sidebarPanelShown
-    if showsLeft {
+    switch buttonsHome {
+    case .left: sidebarRow.editable = showsLeft && !geometry.sidebarPanelShown
+    case .sidebar: sidebarRow.editable = true
+    case .inline: sidebarRow.editable = geometry.showsTopBarMainSegment && !geometry.sidebarPanelShown
+    }
+    if showsLeft, onRight {
+      let x = Self.cardStoplightsInset
+      lights.isHidden = false
+      let size = lights.intrinsicContentSize
+      put(lights, CGRect(x: x, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
+      Self.look(lights, mainLook)
+      rowEnd = x + size.width + 5
+    } else if showsLeft {
       sidebarToggle.isHidden = false
       let onFrame = sidebarVisible
       var x = onFrame || s.fullScreen ? Self.stoplightsInset : Self.cardStoplightsInset
@@ -818,6 +930,21 @@ final class TwinTopBar: NSView {
     // A cut left by a wipe that outlasted the arrival that turned it back goes once nothing moves it.
     leftSegment.settle()
     mainSegment.settle()
+    // A right sidebar docked and shown: its buttons head its column on the frame, the toggle 15 pt in from the window's
+    // right edge (`.sidebarButtons(outset: 0)`).
+    sidebarSegment.frame = bounds
+    if buttonsHome == .sidebar, let width = rightColumnWidth {
+      let minX = bounds.width - width
+      put(sidebarChrome, CGRect(x: minX, y: 0, width: width, height: bounds.height))
+      sidebarToggle.isHidden = false
+      for button in [sidebarToggle, lazySearch] { button.ink = nil }
+      sidebarRow.ink = nil
+      for view in [sidebarToggle, sidebarRow, lazySearch] as [NSView] { Self.look(view, nil) }
+      sidebarRow.layoutMotion = layoutMotion
+      _ = Self.placeSidebarRowMirrored(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, minX: minX + Metrics.appMargin,
+                                       maxX: bounds.width - Self.stoplightsInset, rowTop: rowTop, packed: false, put: put)
+    }
+    sidebarFade.show(sidebarSegment, geometry.showsTopBarSidebarSegment && rightColumnWidth != nil, animation: motion)
     // The page's row and the right-hand buttons: wiped from the top as they come and go (`TopBarWipe`). Leaving, they keep
     // their last layout under the wipe.
     let wipe = TwinTopBarSegment.wipeRange(fullScreen: s.fullScreen, edgeToEdge: geometry.input.edgeToEdge)
@@ -857,19 +984,42 @@ final class TwinTopBar: NSView {
     // what the page's row leaves at its least (`TopBarRowLayout`: the pill's least, the card's inset and the 30 pt before
     // the buttons), or in split screen the side card's row less the side page's pill's least and the 30 pt between.
     let splitRow = geometry.sideCard != nil && !geometry.input.rightPanelOverlay
+    // Where the cluster ends: 15 pt from the window's right edge; before a docked right column's segment, the card's inset
+    // from its edge; with a right sidebar's buttons at its end, 10 pt before them.
+    var end = rightColumnWidth.map { bounds.width - $0 - Self.cardInset } ?? bounds.width - 15
+    inlineCovered = false
+    if buttonsHome == .inline {
+      sidebarToggle.isHidden = !showsMain
+      inlineCovered = geometry.sidebarPanelShown
+      for button in [sidebarToggle, lazySearch] { button.ink = rightInk }
+      sidebarRow.ink = rightInk
+      for view in [sidebarToggle, sidebarRow, lazySearch] as [NSView] { Self.look(view, rightLook) }
+      sidebarRow.layoutMotion = layoutMotion
+      if showsMain {
+        let start = Self.placeSidebarRowMirrored(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, minX: 0, maxX: end,
+                                                 rowTop: rowTop, packed: true, put: put)
+        end = start - 10
+      } else {
+        sidebarRow.isHidden = true
+      }
+      // Under the panel only their room (`.opacity(covered ? 0 : 1)`), on the change's curve.
+      for view in [sidebarToggle, sidebarRow] as [NSView] {
+        TwinLayerMotion.set(view.layer!, "opacity", to: inlineCovered ? 0 : 1, animation: layoutMotion)
+      }
+    }
     let room: CGFloat
     if splitRow {
-      let sideWidth = max(0, geometry.input.windowSize.width - geometry.mainCard.maxX)
-      room = sideWidth - ShellGeometry.handleColumn - Self.cardInset - 15 - 30 - (s.splitShowsSide ? Self.sidePillReserve : 0)
+      let sideWidth = max(0, end - (geometry.mainCard.maxX - geometry.topBar.minX))
+      room = sideWidth - ShellGeometry.handleColumn - Self.cardInset - 30 - (s.splitShowsSide ? Self.sidePillReserve : 0)
     } else {
       let start = showsLeft ? leftWidth : 0
       let minimum = mainPill.tab == nil ? 0 : (sidebarVisible ? Self.cardInset : 0) + 30 + s.mainPillMinimum
-      room = bounds.width - 15 - start - minimum
+      room = end - start - minimum
     }
     rightCluster.layoutMotion = layoutMotion
     let clusterWidth = rightCluster.fit(room: max(0, room))
     rightCluster.isHidden = !showsMain
-    var right = bounds.width - 15 - clusterWidth
+    var right = end - clusterWidth
     if showsMain {
       let nextFrame = CGRect(x: right, y: rowTop, width: clusterWidth, height: rowHeight)
       let sizeChanged = abs(rightCluster.frame.width - nextFrame.width) > 0.5 || abs(rightCluster.frame.height - nextFrame.height) > 0.5
@@ -879,7 +1029,7 @@ final class TwinTopBar: NSView {
         rightCluster.layoutSubtreeIfNeeded()
       }
     } else {
-      right = bounds.width - 15
+      right = end
     }
     for button in [splitScreen, dewAgent, focusMode, downloads] { button.changeMotion = nil }
     dewAgent.pulsing = rewording
@@ -891,7 +1041,9 @@ final class TwinTopBar: NSView {
     // (`sideRowWidth`); the buttons' (`topbar.dragStrip.right`) from there to the window's edge.
     let rightStart = min(bounds.width, max(leftWidth, split ? geometry.mainCard.maxX - geometry.topBar.minX : right))
     put(mainChrome, CGRect(x: leftWidth, y: 0, width: max(0, rightStart - leftWidth), height: bounds.height))
-    put(rightChrome, CGRect(x: rightStart, y: 0, width: max(0, bounds.width - rightStart), height: bounds.height))
+    // To a docked right column's own segment, else the window's edge.
+    let chromeEnd = rightColumnWidth.map { bounds.width - $0 } ?? bounds.width
+    put(rightChrome, CGRect(x: rightStart, y: 0, width: max(0, chromeEnd - rightStart), height: bounds.height))
     // The side row: from the handle's column (and 7 pt) past the main card's edge to 30 pt before the right-hand buttons;
     // the side page's pill, or an extension's side panel's title, or nothing over another side view. Their pages and
     // the title are set outside layout (`updateRows`).
@@ -1270,4 +1422,20 @@ enum TwinDewAgentButton {
     button.ink = ink
     if pulse { button.pulsing = rewording }
   }
+}
+
+/// The right sidebar's buttons' segment in the top bar: framed to the whole bar, it takes no click of its own (only its
+/// chrome and buttons do, as `TwinTopBarSegment`), and none, nor accessibility, while it fades out (`isLive`).
+final class TwinFlippedSegment: NSView {
+  override var isFlipped: Bool { true }
+  /// Shown and not on its way out.
+  var isLive: () -> Bool = { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard isLive() else { return nil }
+    let hit = super.hitTest(point)
+    return hit === self ? nil : hit
+  }
+
+  override func accessibilityChildren() -> [Any]? { isLive() ? super.accessibilityChildren() : [] }
 }
