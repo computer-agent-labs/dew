@@ -137,7 +137,8 @@ final class TwinErrorPage: NSView {
   private func perform() {
     guard let action = content?.action else { return }
     switch action {
-    case .reload: app.runtime.reload(tab)
+    // Try Again loads the address that failed, not the page left under the card (main dd973f9a7).
+    case .reload: app.runtime.tryAgain(tab)
     case .forceReload: app.runtime.continuePastCertificate(tab, url: error.failedURL ?? tab.url)
     case .editURL: app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id)))
     case .goBack: app.runtime.goBack(tab)
