@@ -103,11 +103,11 @@ enum PixelSymbolsNames {
     square.and.arrow.down.on.square.fill square.and.arrow.up square.and.arrow.up.fill square.and.pencil square.dashed
     square.fill square.grid.2x2 square.grid.2x2.fill square.grid.3x2 square.grid.3x2.fill square.grid.3x3.fill
     square.on.circle.fill square.on.square square.split.2x1 square.stack square.stack.3d.up square.stack.3d.up.fill
-    stairs star star.fill stethoscope stop stop.circle stop.circle.fill storefront suitcase sum sun.and.horizon.fill
-    sun.horizon.fill sun.max sun.max.fill swift t.circle t.circle.fill t.square.fill table tablecells tag tag.fill
-    takeoutbag.and.cup.and.straw.fill target terminal terminal.fill text.alignleft text.bubble text.cursor
-    text.magnifyingglass text.page text.viewfinder textbox textformat thermometer.medium ticket ticket.fill timer
-    tornado tortoise.fill touchid translate trash trash.circle.fill trash.fill tray tray.and.arrow.down
+    stairs star star.fill stethoscope stop stop.circle stop.circle.fill stop.fill storefront suitcase sum
+    sun.and.horizon.fill sun.horizon.fill sun.max sun.max.fill swift t.circle t.circle.fill t.square.fill table
+    tablecells tag tag.fill takeoutbag.and.cup.and.straw.fill target terminal terminal.fill text.alignleft text.bubble
+    text.cursor text.magnifyingglass text.page text.viewfinder textbox textformat thermometer.medium ticket ticket.fill
+    timer tornado tortoise.fill touchid translate trash trash.circle.fill trash.fill tray tray.and.arrow.down
     tray.and.arrow.down.fill tray.and.arrow.up tray.and.arrow.up.fill tray.fill tray.full tray.full.fill tree triangle
     triangle.fill trophy.fill tshirt.fill tv tv.fill u.circle u.circle.fill u.square.fill v.circle v.circle.fill
     v.square.fill video video.badge.plus video.circle.fill video.fill viewfinder w.circle w.circle.fill w.square.fill
