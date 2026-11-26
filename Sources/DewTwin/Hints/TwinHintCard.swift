@@ -386,9 +386,8 @@ private enum HintCardPlanner {
         y += mainHeight
       } else {
         // Both inks made now, the one drawn picked by Increase contrast as the card last restyled (`HintEmphasisInk`;
-        // its panel's appearance is plain Aqua or Dark Aqua), so a card left open follows the setting when its restyle
-        // redraws the words.
-        HintEmphasisInk.increasedContrast = more
+        // its panel's appearance is plain Aqua or Dark Aqua; the card's restyle in init runs before its first draw), so
+        // a card left open follows the setting when its restyle redraws the words.
         let plainEmphasis = colour.readable(on: palette.background, minimum: Contrast.text)
         let strongEmphasis = colour.readable(on: palette.background, minimum: 7)
         let emphasis = NSColor.dynamic { _ in HintEmphasisInk.increasedContrast ? strongEmphasis : plainEmphasis }
