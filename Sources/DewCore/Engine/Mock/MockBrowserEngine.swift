@@ -254,7 +254,10 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   /// DevTools protocol answers by method (callers that read a page's DevTools, the cookie port's check); a method
   /// without one throws as an engine without DevTools.
   public var devToolsAnswers: [String: String] = [:]
+  /// A controlled reply to the cookie port's DevTools read.
+  public var getAllCookiesReply: (@MainActor () async throws -> String)?
   public func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String {
+    if method == "Network.getAllCookies", let getAllCookiesReply { return try await getAllCookiesReply() }
     guard let answer = devToolsAnswers[method] else { throw DevToolsUnavailable() }
     return answer
   }
@@ -582,9 +585,12 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     userAgentOverride = userAgent
     completion()
   }
+  /// A controlled reply to the engine switch's draw check.
+  public var engineSwitchDrawReply: (@MainActor () async throws -> String?)?
   public func evaluateJavaScript(_ script: String) async throws -> String? { try await evaluateJavaScript(script, userGesture: false) }
   public func evaluateJavaScript(_ script: String, userGesture: Bool) async throws -> String? {
     evaluatedScripts.append(script)
+    if script == TabRuntime.drawnAfterContent, let engineSwitchDrawReply { return try await engineSwitchDrawReply() }
     if scriptBusyMainThread > 0 {
       let busyUntil = Date().addingTimeInterval(scriptBusyMainThread)
       while Date() < busyUntil {}   // the main thread kept busy: nothing else runs on it meanwhile

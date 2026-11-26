@@ -172,6 +172,78 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expect(after < 2.5, "released by the new page's draw, before the 3 s backstop", String(format: "%.2f s", after))
       }
 
+      // Hidden (another tab shown, or the window minimized), the new WebKit page can't draw, and the page it left stays.
+      // Its paint check waits meanwhile (its 1.5 s timer held back too), so shown again, it draws and the page it left goes
+      // at once: never a wait for the 3 s backstop, taking no input. A check that gave up while hidden would bring it back.
+      s.test("an engine switch in a hidden tab: shown again before the 3 s backstop, the old page goes as soon as the new one drew", timeout: 90, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        let tree = try await ctx.workspace(d, "WebKit routing", tree: [("page", []), ("other", [])],
+                                           urls: [f.url("/drm/plain.html", [:], alt: true), f.url("/drm/plain.html", ["n": "other"], alt: true)])
+        let (pageID, otherID) = (tree["page"], tree["other"])
+        try await ctx.clickRow(d, w, pageID)
+        let c = try await ctx.readyBrowser(d, w, pageID, fixtureReady: false, timeout: 30)
+        let tab = try ctx.unwrap(UUID(uuidString: pageID).flatMap { app.library.tab(withID: $0) }, "page tab")
+        ctx.expectEqual(c.pageEngine, .chromium, "unlisted: Chromium")
+        try await ctx.clickRow(d, w, otherID)
+        _ = try await ctx.readyBrowser(d, w, otherID, fixtureReady: false, timeout: 30)
+        try await ctx.waitUntil("the first page is hidden", timeout: 5) { !app.runtime.visibleTabIDs.contains(tab.id) }
+        let listed = try ctx.fixture("/drm/plain.html", ["n": "hidden-switch"])
+        let triggeredAt = Date()  // no later than the switch, so its backstop is no earlier than 3 s after this
+        _ = try await c.evaluateJavaScript("setTimeout(() => { location.href = \(Self.quoted(listed.absoluteString)); }, 0); 1")
+        try await ctx.waitUntil("the listed address loads in a WebKit page", timeout: 15) { app.runtime.browser(for: tab)?.pageEngine == .webkit }
+        let page = try ctx.unwrap(app.runtime.browser(for: tab) as? WebKitBrowserHandle, "the WebKit page")
+        try await Task.sleep(for: .seconds(1.2))  // hidden a while (a hidden Chromium page's timer may have held the switch up to 1 s)
+        let checks = page.paintChecks.map { "drew \($0.drew) in \($0.ms) ms" }
+        ctx.log("hidden \(String(format: "%.2f", Date().timeIntervalSince(triggeredAt))) s: paint checks \(checks), awaits first draw \(page.state.awaitsFirstDraw), committed \(page.state.documentURL != nil)")
+        ctx.expect(c.view.superview != nil, "hidden, the new page didn't draw: the old page stays meanwhile")
+        let shownAt = Date()
+        let release = Self.watchRelease(of: c.view, page)
+        try await ctx.clickRow(d, w, pageID)
+        let seen = await release.value
+        let (released, drewAtRelease) = (seen != nil, seen?.drew == true)
+        let after = (seen?.at ?? Date()).timeIntervalSince(shownAt), sinceSwitch = shownAt.timeIntervalSince(triggeredAt)
+        ctx.log("shown \(String(format: "%.2f", sinceSwitch)) s after the switch; old page went \(String(format: "%.2f", after)) s later")
+        ctx.metric("webkit_routing.hidden_switch_release_after_show_s", after, unit: "s")
+        ctx.expect(released, "the cover went")
+        ctx.expect(drewAtRelease, "it went because the new page's paint check saw it draw")
+        ctx.expect(sinceSwitch < 2.7, "shown before the backstop (else this run proves nothing)", String(format: "%.2f s", sinceSwitch))
+        ctx.expect(after < 1.0, "the old page went soon after it showed", String(format: "%.2f s", after))
+        ctx.expect(sinceSwitch + after < 3.0, "released by the new page's draw once shown, not the 3 s backstop",
+                   String(format: "%.2f s after the switch", sinceSwitch + after))
+      }
+
+      s.test("an engine switch in a minimized window: back before the 3 s backstop, the old page goes as soon as the new one drew", timeout: 90, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let (tab, c) = try await Self.open(ctx, app, d, w, "/drm/plain.html", alt: true)
+        ctx.expectEqual(c.pageEngine, .chromium, "unlisted: Chromium")
+        ctx.onCleanup { if w.isMiniaturized { w.deminiaturize(nil) } }
+        w.miniaturize(nil)
+        try await ctx.waitUntil("the window is minimized", timeout: 5) { w.isMiniaturized }
+        let listed = try ctx.fixture("/drm/plain.html", ["n": "minimized-switch"])
+        let triggeredAt = Date()  // no later than the switch, so its backstop is no earlier than 3 s after this
+        _ = try await c.evaluateJavaScript("setTimeout(() => { location.href = \(Self.quoted(listed.absoluteString)); }, 0); 1")
+        try await ctx.waitUntil("the listed address loads in a WebKit page", timeout: 15) { app.runtime.browser(for: tab)?.pageEngine == .webkit }
+        let page = try ctx.unwrap(app.runtime.browser(for: tab) as? WebKitBrowserHandle, "the WebKit page")
+        try await Task.sleep(for: .seconds(1.2))  // hidden a while (a hidden Chromium page's timer may have held the switch up to 1 s)
+        let checks = page.paintChecks.map { "drew \($0.drew) in \($0.ms) ms" }
+        ctx.log("minimized \(String(format: "%.2f", Date().timeIntervalSince(triggeredAt))) s: paint checks \(checks), awaits first draw \(page.state.awaitsFirstDraw), committed \(page.state.documentURL != nil)")
+        ctx.expect(c.view.superview != nil, "minimized, the new page didn't draw: the old page stays meanwhile")
+        let shownAt = Date()
+        let release = Self.watchRelease(of: c.view, page)
+        w.deminiaturize(nil)
+        let seen = await release.value
+        let (released, drewAtRelease) = (seen != nil, seen?.drew == true)
+        let after = (seen?.at ?? Date()).timeIntervalSince(shownAt), sinceSwitch = shownAt.timeIntervalSince(triggeredAt)
+        ctx.log("back \(String(format: "%.2f", sinceSwitch)) s after the switch; old page went \(String(format: "%.2f", after)) s later")
+        ctx.expect(released, "the cover went")
+        ctx.expect(drewAtRelease, "it went because the new page's paint check saw it draw")
+        ctx.expect(sinceSwitch < 2.7, "back before the backstop (else this run proves nothing)", String(format: "%.2f s", sinceSwitch))
+        ctx.expect(after < 1.2, "the old page went soon after the window came back (its animation included)", String(format: "%.2f s", after))
+        ctx.expect(sinceSwitch + after < 3.0, "released by the new page's draw once back, not the 3 s backstop",
+                   String(format: "%.2f s after the switch", sinceSwitch + after))
+      }
+
       // A page that paints no background shows the engine's base there (white); one that paints
       // its own covers the whole canvas. A switch mustn't make the new page with the old page's colour as that base:
       // after a dark page, Hacker News-like pages would have gray sides in that tab and in every page opened from it.
@@ -2131,6 +2203,19 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
   @MainActor static func shownPopup(_ app: AppState) -> (any BrowserHandle)? {
     if case .popup(let handle, _)? = app.modals.current { return handle }
     return nil
+  }
+
+  /// From before the step that shows a hidden switch: the moment the page it left goes off screen, and whether the new
+  /// WebKit page's paint check had seen it draw by then (it goes for that draw, never ahead of it). Nil: still there after 8 s.
+  @MainActor static func watchRelease(of old: NSView, _ page: WebKitBrowserHandle) -> Task<(drew: Bool, at: Date)?, Never> {
+    Task { @MainActor in
+      let deadline = Date().addingTimeInterval(8)
+      while Date() < deadline {
+        if old.superview == nil { return (page.paintChecks.contains { $0.drew }, Date()) }
+        try? await Task.sleep(for: .milliseconds(5))
+      }
+      return nil
+    }
   }
 
   /// `s` as a JavaScript string literal.

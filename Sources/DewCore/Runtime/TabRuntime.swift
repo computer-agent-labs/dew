@@ -2124,6 +2124,13 @@ public final class TabRuntime {
   /// until the WebKit page's cookie port no longer reads Chromium through it (`WebKitRouting.willLoad`'s `sourceDone`).
   private var unshownBrowsers: [UUID: any BrowserHandle] = [:]
   static let engineSwitchCoverLimit: Duration = .seconds(3)
+  /// Tests may fire a cover's backstop without waiting for the clock.
+  var scheduleEngineSwitchCoverDeadline: @MainActor (@escaping @MainActor () -> Void) -> Void = { expire in
+    Task { @MainActor in
+      try? await Task.sleep(for: TabRuntime.engineSwitchCoverLimit)
+      expire()
+    }
+  }
   /// Per tab, the one Back entry an engine switch leaves (one cross-engine Back entry): the page
   /// it left (its address and engine), or, for the same page loaded again in the other engine, the one before it. Back
   /// asks routing for its engine then (`WebKitRouting.backEngine`).
@@ -2208,8 +2215,7 @@ public final class TabRuntime {
     applySiteZoom(to: handle, url: url, isPrivate: isPrivate(tab))
     log.info("engine switch: \(old.pageEngine.rawValue, privacy: .public) → \(pageEngine.rawValue, privacy: .public)")
     let generation = tab.liveState.browserGeneration
-    Task { @MainActor [weak self, weak tab] in
-      try? await Task.sleep(for: Self.engineSwitchCoverLimit)
+    scheduleEngineSwitchCoverDeadline { [weak self, weak tab] in
       guard let self, let tab, tab.liveState.browserGeneration == generation else { return }
       self.finishEngineSwitch(of: tab)
     }

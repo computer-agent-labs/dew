@@ -52,9 +52,14 @@ final class WebKitRoutingTests: XCTestCase {
   }
 
   private func openTab(_ url: String) async -> BrowserTab {
+    let tab = openTabImmediately(url)
+    await settle()
+    return tab
+  }
+
+  private func openTabImmediately(_ url: String) -> BrowserTab {
     let tab = actions.createTab(in: ws, url: URL(string: url)!, switchToTab: true)!
     runtime.ensureBrowser(for: tab)
-    await settle()
     return tab
   }
 
@@ -958,7 +963,7 @@ final class WebKitRoutingTests: XCTestCase {
   /// Back (or another switch) before the new page drew: the page on screen stays on screen, over the next page; the one
   /// that never showed goes (a Chromium one only once the WebKit page's cookie port is done with it).
   func testAnEngineSwitchUndoneBeforeItDrewKeepsThePageOnScreen() async throws {
-    let tab = await openTab("https://example.com/")
+    let tab = openTabImmediately("https://example.com/")
     let old = page(tab)
     runtime.switchEngine(tab, to: .webkit, url: URL(string: "https://pending.test/a")!)  // never commits
     let undrawn = page(tab)
@@ -971,9 +976,155 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertTrue(undrawn.isClosed, "and closed (a WebKit page: no cookie port reads through it)")
     XCTAssertFalse(old.isClosed)
     next.simulateNavigation(to: URL(string: "https://example.com/")!, userGesture: true, isRedirect: false)
-    await settle()
+    await drainMainQueue()
     XCTAssertNil(cover.superview, "the next page drew: the cover went")
     XCTAssertTrue(old.isClosed)
+
+    // The reverse direction has two paths, depending on whether the destination needs a cookie port.
+    let netflixCookie = cookie(".netflix.com", "NetflixId")
+    _ = await chromium.importCookies([netflixCookie], profile: .shared)
+    for (label, address, needsPort) in [
+      ("unlisted", "https://example.com/unlisted", false),
+      ("Netflix", "https://www.netflix.com/watch/1", true),
+    ] {
+      let destination = URL(string: address)!
+      let tab = openShownWebKitTab()
+      let shown = page(tab)
+      runtime.switchEngine(tab, to: .chromium, url: URL(string: "https://pending.test/chromium")!)
+      let source = page(tab)
+      let port = SwitchReply<String>()
+      defer { port.cancel() }
+      source.getAllCookiesReply = { try await port.wait() }
+
+      var loadedWithCookie = false
+      runtime.onDocumentLoaded = { [webKit] id in
+        guard id == tab.id else { return }
+        loadedWithCookie = webKit?.cookieStores[.shared]?[netflixCookie.key]?.value == netflixCookie.value
+      }
+      defer { runtime.onDocumentLoaded = nil }
+      runtime.switchEngine(tab, to: .webkit, url: destination)
+      let next = page(tab)
+      if needsPort {
+        await drainMainQueue()
+        XCTAssertTrue(port.isWaiting, label)
+        XCTAssertNil(source.view.superview, label)
+        XCTAssertFalse(source.isClosed, "\(label): detached Chromium still serves DevTools")
+        XCTAssertTrue(shown.view.isDescendant(of: next.view), label)
+        XCTAssertTrue(next.loadedURLs.isEmpty, "\(label): load waits for cookies")
+        try port.reply(.success(devToolsCookies))
+        await drainMainQueue()  // the port resumes and imports cookies
+        await drainMainQueue()  // its waiter loads the destination and releases the source
+        XCTAssertTrue(loadedWithCookie, "\(label): the destination loaded with the cookies the open source gave")
+      } else {
+        XCTAssertTrue(source.isClosed, "\(label): closes synchronously when no port is needed")
+        await drainMainQueue()
+        XCTAssertFalse(port.isWaiting, label)
+      }
+      XCTAssertEqual(next.loadedURLs, [destination], label)
+      XCTAssertTrue(source.isClosed, label)
+    }
+  }
+
+  private func openShownWebKitTab() -> BrowserTab {
+    let tab = openTabImmediately("https://example.com/")
+    runtime.switchEngine(tab, to: .webkit, url: URL(string: "https://example.com/shown")!)
+    runtime.setVisibleTabs([tab])
+    return tab
+  }
+
+  @MainActor
+  private final class SwitchReply<Value: Sendable> {
+    private var pending: CheckedContinuation<Value, any Error>?
+    private var cancelled = false
+    var isWaiting: Bool { pending != nil }
+
+    func wait() async throws -> Value {
+      guard !cancelled else { throw CancellationError() }
+      return try await withCheckedThrowingContinuation { pending = $0 }
+    }
+
+    func reply(_ result: Result<Value, any Error>) throws {
+      let request = try XCTUnwrap(pending, "the mock reached the held reply")
+      pending = nil
+      request.resume(with: result)
+    }
+
+    func cancel() {
+      cancelled = true
+      pending?.resume(throwing: CancellationError())
+      pending = nil
+    }
+  }
+
+  private enum DrawReplyCase: String, CaseIterable {
+    case nilReply = "nil reply"
+    case failedReply = "thrown reply"
+    case otherDocument = "stale reply after another document"
+    case otherPage = "stale reply after a switch to pending WebKit"
+  }
+
+  func testAnEngineSwitchKeepsTheCoverUntilItDrawsOrTheDeadlineFires() async throws {
+    for row in DrawReplyCase.allCases {
+      let label = row.rawValue
+      let tab = openShownWebKitTab()
+      let shown = page(tab)
+      var deadlines: [@MainActor () -> Void] = []
+      let schedule = runtime.scheduleEngineSwitchCoverDeadline
+      runtime.scheduleEngineSwitchCoverDeadline = { deadlines.append($0) }
+      defer { runtime.scheduleEngineSwitchCoverDeadline = schedule }
+
+      runtime.switchEngine(tab, to: .chromium, url: URL(string: "https://pending.test/chromium")!)
+      let chromium = page(tab)
+      let cover = try XCTUnwrap(chromium.view.subviews.first { $0 is EngineSwitchCover }, label)
+      let draw = SwitchReply<String?>()
+      let laterDraw = SwitchReply<String?>()
+      let port = SwitchReply<String>()
+      defer { draw.cancel(); laterDraw.cancel(); port.cancel() }
+      chromium.engineSwitchDrawReply = { try await draw.wait() }
+      chromium.simulateNavigation(to: URL(string: "https://example.com/a")!, userGesture: true, isRedirect: false)
+      await drainMainQueue()
+      XCTAssertTrue(draw.isWaiting, label)
+
+      switch row {
+      case .nilReply:
+        try draw.reply(.success(nil))
+      case .failedReply:
+        try draw.reply(.failure(CancellationError()))
+      case .otherDocument:
+        chromium.engineSwitchDrawReply = { try await laterDraw.wait() }
+        chromium.simulateNavigation(to: URL(string: "https://example.com/b")!, userGesture: true, isRedirect: false)
+        await drainMainQueue()
+        XCTAssertTrue(laterDraw.isWaiting, label)
+        try draw.reply(.success("1"))
+      case .otherPage:
+        chromium.getAllCookiesReply = { try await port.wait() }
+        runtime.switchEngine(tab, to: .webkit, url: URL(string: "https://www.netflix.com/watch/1")!)
+        await drainMainQueue()
+        XCTAssertTrue(port.isWaiting, label)
+        XCTAssertFalse(chromium.isClosed, label)
+        try draw.reply(.success("1"))
+      }
+
+      await drainMainQueue()  // the draw probe has consumed its reply
+      let destination = page(tab)
+      XCTAssertTrue(cover.superview === destination.view, label)
+      XCTAssertFalse(shown.isClosed, label)
+      if row == .otherPage {
+        XCTAssertEqual(deadlines.count, 2, label)
+        try XCTUnwrap(deadlines.first)()
+        XCTAssertTrue(cover.superview === destination.view, "the prior switch's deadline leaves the current cover")
+        XCTAssertFalse(shown.isClosed, "the prior switch's deadline leaves the shown page open")
+      }
+      try XCTUnwrap(deadlines.last)()
+      XCTAssertNil(cover.superview, "\(label): the current deadline removes the cover")
+      XCTAssertTrue(shown.isClosed, "\(label): the current deadline closes the shown page")
+
+      if row == .otherPage {
+        try port.reply(.failure(DevToolsUnavailable()))
+        await drainMainQueue()
+        await drainMainQueue()
+      }
+    }
   }
 
   private final class PopupHost: TabRuntimeHost {
