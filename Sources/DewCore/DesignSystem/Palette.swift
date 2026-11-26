@@ -160,10 +160,11 @@ public final class Palette {
   public var frameHighlight: Color { glassFrame ? Self.glassHighlight : background.highlighted(.low) }
 
   /// The selected page's pill and the selected workspace tile, on the frame: their accent tint (nil), or plain glass:
-  /// in incognito the neutral white of the Ink glass look (`InkGlass.selection` / `tileSelection`); in Magic with
-  /// nothing on screen lending a colour (no page accent, no wallpaper accent; on the Agents hub's frosted pictures, not
-  /// the last page's either), the same glass tinted with what the sidebar shows (`MagicGlass`), never a fallback
-  /// accent.
+  /// in incognito the neutral white of the Ink glass look (`InkGlass.selection` / `tileSelection`); where the theme has
+  /// no accent of its own to give (Magic with no page, last page or wallpaper accent; a Personal theme whose colour is
+  /// grey), the same glass tinted with what the sidebar shows (`MagicGlass`), never a fallback accent, which would be
+  /// a random colour. The Agents hub's rows follow page rows: the accent Magic shows there, the last page's, tints
+  /// them as it tints the hub's buttons.
   public var neutralSelection: (page: Color, tile: Color)? {
     if incognito { return (InkGlass.selection, InkGlass.tileSelection) }
     return plainGlassSelection ? (MagicGlass.selection(on: background), MagicGlass.tileSelection(on: background)) : nil
@@ -183,7 +184,8 @@ public final class Palette {
   public private(set) var accentAlt: Color = .accentSide
   /// Raspberry, or the accent in magic mode.
   public private(set) var accentComplement: Color = .accentComplement
-  /// Magic with nothing on screen lending a colour: the selection is plain glass (`neutralSelection`).
+  /// No accent of the theme's own (Magic with nothing lending one, Personal's grey): the selection is plain glass
+  /// (`neutralSelection`).
   public private(set) var plainGlassSelection = false
   /// Accent for "here" modifiers (pink fallback).
   public private(set) var accentHereModifier: Color = Swatch.pink
@@ -332,16 +334,13 @@ public final class Palette {
       pageAccent = nil
     }
     let accentSource = pageAccent ?? activeWallpaper?.accent
-    // The selection's own source: as the accent's, but over frosted pictures alone (the Agents hub) not the page shown
-    // before, which isn't on screen (Magic keeps its accent for buttons and Send). None: plain glass.
-    var shownPageAccent = pageAccentColor ?? (frostedOnly && showsWallpaper ? nil : lastPageAccentColor)
-    if !includeFaviconColor, shownPageAccent?.isBasicallyMonochrome == true {
-      shownPageAccent = nil
-    }
-    let selectionIsPlain = (shownPageAccent ?? activeWallpaper?.accent) == nil
 
     // Non-magic outputs don't depend on the page, so page changes don't republish them; nor do incognito's.
     let isMagic = setting == .magic && !incognito
+    // The selection is plain glass where the accent would be a fallback: Magic with no accent source, Personal's grey.
+    // Everywhere else rows take the accent, the hub's as a page's (70).
+    let isCustom = setting == .custom && !incognito
+    let selectionIsPlain = isMagic ? accentSource == nil : isCustom && !customTheme.hasOwnAccent
     // Magic's outputs read the Mac's appearance only through the page colour (in `pageColor`, from `updatePageState` and
     // `wallpaperFrame`) and for a wallpaper's neutral title colour when no page colour sets the window's appearance
     // (`titleBar` below). Elsewhere a light ↔ dark change gives the same outputs: they aren't written again.
@@ -355,8 +354,8 @@ public final class Palette {
     }
     let inputs = Inputs(incognito: incognito, setting: setting, systemIsDark: readsSystem && systemIsDark, pageColor: isMagic ? effectivePageColor : nil,
                         titleSource: isMagic ? titleSource : nil, accentSource: isMagic ? accentSource : nil,
-                        plainGlassSelection: isMagic && selectionIsPlain,
-                        customTheme: setting == .custom && !incognito ? customTheme : nil)
+                        plainGlassSelection: selectionIsPlain,
+                        customTheme: isCustom ? customTheme : nil)
     guard inputs != lastInputs else { return }
     lastInputs = inputs
 
@@ -521,12 +520,12 @@ public final class Palette {
   }
 }
 
-/// Magic's selection where nothing on screen lends a colour (`Palette.neutralSelection`): the same glass, tinted with
-/// what the sidebar shows, never an accent the screen doesn't show. A dark window's glass is 85 % its background
-/// colour, so there the selection is that colour a step lighter and a little richer, see-through (indigo on the
-/// lavender sky's night). A light window's glass is 65 % of it and the desktop shows through the rest, so the colour
-/// taken from the background turns amber on a warm picture over a cool desktop: there it's a light
-/// neutral veil the glass's own tint carries through (a black 16 % read as a grey film).
+/// The selection where the theme has no accent to give (`Palette.neutralSelection`: Magic with nothing lending one, a
+/// grey Personal theme): the same glass, tinted with what the sidebar shows, never an accent the screen doesn't show. A
+/// dark window's glass is 85 % its background colour, so there the selection is that colour a step lighter and a little
+/// richer, see-through (indigo on the lavender sky's night). A light window's glass is 65 % of it and the desktop shows
+/// through the rest, so the colour taken from the background turns amber on a warm picture over a cool desktop: there it's a light neutral veil the glass's own tint carries through (a black 16 % read as a
+/// grey film).
 public enum MagicGlass {
   /// Light windows: how much black deepens the glass under the pill and the tile.
   static let lightPill = 0.12, lightTile = 0.12

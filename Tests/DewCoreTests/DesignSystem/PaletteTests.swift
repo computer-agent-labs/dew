@@ -209,9 +209,10 @@ final class PaletteTests: XCTestCase {
     assertHex(dark.background.rgba(for: Appearances.dark), night.hex)   // dark, frosted and plain: the raw average
   }
 
-  /// Magic with nothing on screen lending a colour selects in plain glass: no per-picture or fallback accent on the
-  /// pill and tile, on the hub's frosted pictures whatever page came before; a page's accent still tints them; the
-  /// accent itself (buttons, Send) stays the brand's; the secondary accent falls back to fig, as Light and Dark.
+  /// Magic with nothing on screen lending a colour selects in plain glass, glass tinted by the background, never a
+  /// random colour: no per-picture or fallback accent on the pill and tile; the accent itself (buttons, Send) stays the
+  /// brand's; the secondary accent falls back to fig, as Light and Dark. Once a page lends one, rows take it, the Agents
+  /// hub's as a page's rows do, the last page's accent there as on its buttons.
   func testMagicWithNothingLendingAColourSelectsInPlainGlass() {
     let look = NewPageBackdrop.lavenderSky.light
     let palette = Palette(setting: .magic, systemIsDark: false)
@@ -220,20 +221,32 @@ final class PaletteTests: XCTestCase {
     XCTAssertEqual(palette.accentAlt, .accentSide, "no accent source: fig itself, not mandarin re-hued")
     palette.apply(wallpaper: look.wallpaperColors)
     palette.backdropAppeared(frosted: true)
-    XCTAssertNotNil(palette.neutralSelection, "the hub's frosted picture: plain glass")
-    // A page lends an accent: its tint, not glass; on the hub (frosted alone) the page shown before isn't on screen.
-    // (A page with no colours of its own, as the hub's pages: Magic keeps the last page's accent.)
+    XCTAssertNotNil(palette.neutralSelection, "the hub's frosted picture, no page before it: plain glass")
+    // A page lends an accent; then a page with no colours of its own, as the hub's pages: Magic keeps the last page's
+    // accent, and the hub's rows take it as a page's rows do.
     palette.apply(page: PageColors(themeColor: RGBA(hex: "1E88E5")))
     palette.apply(page: PageColors())
-    XCTAssertNotNil(palette.neutralSelection, "frosted alone: the last page's accent doesn't tint the hub's selection")
-    palette.backdropAppeared(frosted: false)
-    XCTAssertNil(palette.neutralSelection, "a plain background beside it: the last page's accent, as before")
-    palette.backdropDisappeared(frosted: false)
+    XCTAssertNil(palette.neutralSelection, "the hub after a page: the last page's accent, as page rows")
     palette.backdropDisappeared(frosted: true)
     XCTAssertNil(palette.neutralSelection, "a page's workspace: its accent")
     // Off Magic: the section colours as before.
     palette.setting = .light
-    XCTAssertNil(palette.neutralSelection, "only in Magic")
+    XCTAssertNil(palette.neutralSelection, "Light: Dew's own accent")
+  }
+
+  /// Personal with a grey colour has no accent of its own: its selection is plain glass, as Magic's with nothing to
+  /// follow, not Dew's mandarin; buttons keep mandarin. A colourful one tints rows with its accent.
+  func testPersonalGreySelectsInPlainGlass() {
+    let palette = Palette(setting: .custom)
+    palette.customTheme = CustomTheme(dots: [.init(hue: 40, chroma: 0)])
+    XCTAssertFalse(palette.customTheme.hasOwnAccent)
+    XCTAssertNotNil(palette.neutralSelection, "grey Personal: plain glass")
+    XCTAssertEqual(palette.accent, .accentMain, "buttons keep Dew's mandarin")
+    palette.customTheme = CustomTheme(dots: [.init(hue: 200, chroma: 0.8)])
+    XCTAssertNil(palette.neutralSelection, "a colourful Personal: its accent")
+    palette.customTheme = CustomTheme(dots: [.init(hue: 40, chroma: 0)])
+    palette.incognito = true
+    XCTAssertEqual(palette.neutralSelection?.page, InkGlass.selection, "incognito wins: Ink glass")
   }
 
   /// With no website to follow, Magic follows the Mac: a wallpaper whose average disagrees with the Mac's appearance
