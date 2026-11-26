@@ -160,12 +160,13 @@ final class ShadowWiringTests: E2ESuiteProvider {
           return
         }
         // Each side's last column beside the card against the same column well under the card (y up). A shadow only
-        // darkens, and the frosted backdrop's own colour drifts a level or two down the window, so only darker counts.
+        // darkens, so only darker counts; the frosted backdrop's own colour drifts up to about 2 levels down the window
+        // (1.5 lighter and 1.8 darker seen with the fade), where the cut shadow was 5.2 darker on a test Mac.
         let ys = stride(from: card.minY + 20, through: card.maxY - 20, by: 6).map { $0 }
         for (name, x) in [("left", CGFloat(1.5)), ("right", side - 1.5)] {
           let beside = pixels.meanLevel(xs: [x], ys: ys)
           let under = pixels.meanLevel(xs: [x], ys: [card.minY - 70, card.minY - 76, card.minY - 82])
-          ctx.expect(beside >= 0 && under >= 0 && under - beside <= 1.5, "no shadow left at the window's \(name) side",
+          ctx.expect(beside >= 0 && under >= 0 && under - beside <= 3, "no shadow left at the window's \(name) side",
                      String(format: "beside the card %.2f, under it %.2f (levels)", beside, under))
         }
       }
