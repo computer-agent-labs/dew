@@ -3,15 +3,16 @@ import DewCore
 
 /// The find-in-page bar (Content/Feedback/FindBarView.swift's `FindBarView`, in AppKit) over the top of a page, under its
 /// band: at its right, the count (10 pt light, secondary, 20 pt before the field), the rounded field (up to 200 pt),
-/// previous and next (25 × 30, a hairline between, greyed when there's nothing to step to) and Done (60 pt, the content
+/// previous and next (25 × 30, a hairline between; always there, greyed until there's a match to step to: main
+/// 1b0f1de59, so the field keeps its place when the search answers) and Done (60 pt, the content
 /// button's cancel in a bar: on the band's colour a step lighter in Magic, else the background's; it presses in and
 /// bounces back), 10 pt in; on the frame's glass in the bar's colour (the band's in
 /// Magic, else the title bar's). Typing searches 0.2 s later from the top (the Find pasteboard gets the query, not from
 /// a private page); Return steps forward (⇧Return back), Esc or Done ends the search.
 ///
-/// In a mini-window and over a Peek it sits on the frame's colour, and slides in from the top and back (their hosts move
-/// it, 0.2 s easing in and out, as today's `.transition(.move(edge: .top))` under `.easeInOut(duration: 0.2)`). Over a
-/// page in a pane it comes and goes at once: today's transition there runs under no animation.
+/// In a mini-window and over a Peek it sits on the frame's colour. It slides in from the top and back everywhere (its
+/// hosts move it, `FindBarView.slide`: 0.2 s easing in and out, as today's `.transition(.move(edge: .top))`); over a page
+/// in a pane only as it opens or closes (`FindBarView.setShown`, main a9153621f), clipped below the band.
 @MainActor
 final class TwinFindBar: NSView, NSTextFieldDelegate {
   private let app: AppState
@@ -31,17 +32,18 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   private var pendingFind: DispatchWorkItem?
   private var observation: TwinObservation?
   private var lastFocusRequests: Int
+  /// Done or Esc: the bar is going, its field has let the keys go and doesn't take them again (today's `closing`).
+  private var closing = false
   private var tips: [TwinToolTip] = []
   /// Its tooltips are hidden while this holds (`dewToolTipsHidden`: a mini-window's question or command modal over the
   /// page); read under observation by each tip.
   var tipsHiddenWhen: (() -> Bool)? { didSet { for tip in tips { tip.hiddenWhen = tipsHiddenWhen } } }
-  /// Its height with the arrows (a result shown), the tallest it gets.
+  /// Its height (the 30 pt arrows' row).
   static let height: CGFloat = 50
-  /// Today's bar is as tall as its row: 10 pt above and below the tallest of the field, Done and, while there's a
-  /// result, the 30 pt arrows (measured: 47 pt open and empty, 50 with a result; the twin was 50 always).
+  /// Today's bar is as tall as its row: 10 pt above and below the tallest of the field, Done and the 30 pt arrows, which
+  /// are always there since main 1b0f1de59 (50 pt; it was 47 open and empty).
   var height: CGFloat {
-    let arrows: CGFloat = shown.query.isEmpty || shown.result == nil ? 0 : 30
-    return 20 + max(arrows, field.intrinsicContentSize.height, done.fittingSize.height).rounded(.up)
+    20 + max(30, field.intrinsicContentSize.height, done.fittingSize.height).rounded(.up)
   }
   /// Told when `height` changes (a result came or went): its host lays it out again.
   var onHeightChange: (() -> Void)?
@@ -100,6 +102,8 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     done.action = { [weak self] in self?.finish() }
     done.setAccessibilityIdentifier("findBar.done")
     E2EViewFramesTwin.tag(done, "findBar.done.\(tab?.id.uuidString ?? "peek")")
+    // The field's frame for the one-movement E2E (today's `findBar.field.<tab>`, main 1b0f1de59).
+    E2EViewFramesTwin.tag(field, "findBar.field.\(tab?.id.uuidString ?? "peek")")
     // The › button's frame for the stepping E2E (today's `findBar.next.<tab>`).
     E2EViewFramesTwin.tag(next, "findBar.next.\(tab?.id.uuidString ?? "peek")")
     for view in [count, field, previous, next, done] as [NSView] { addSubview(view) }
@@ -163,6 +167,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     guard window != nil else { pendingFind?.cancel(); return }
+    closing = false
     // Another page's bar in the place this one's was: today's same view, given the page (no `onAppear`).
     if tab != nil, let pane = superview, Self.replacedIn === pane {
       Self.replacedIn = nil
@@ -170,7 +175,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     }
     // `onAppear`: the field takes the keys; opened with a query, its matches at once.
     DispatchQueue.main.async { [weak self] in
-      guard let self, let window = self.window else { return }
+      guard let self, let window = self.window, !self.closing else { return }
       window.makeFirstResponder(self.field)
       if self.hasQuery, self.find.findResult == nil { self.findNow(writesPasteboard: false) }
     }
@@ -186,7 +191,8 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     // ⌘F with the bar open: back to the field.
     if find.findFocusRequests != lastFocusRequests {
       lastFocusRequests = find.findFocusRequests
-      window?.makeFirstResponder(field)
+      // Not while it's going: the field taking the keys back would bring its glow over the band.
+      if !closing { window?.makeFirstResponder(field) }
     }
     if field.stringValue != find.findQuery, field.currentEditor() == nil { field.stringValue = find.findQuery }
     needsLayout = true
@@ -221,30 +227,25 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     x -= 60
     // Today's row is a first-baseline HStack (centred by its 10 pt padding), not centred piece by piece: against its
     // pixels, Done sits 1 pt, the field 1 pt and the count 2 pt below their centred places.
-    let arrowRow = !shown.query.isEmpty && shown.result != nil
+    // The arrows are always in the row (main 1b0f1de59).
+    let arrowRow = true
     let scale = window?.backingScaleFactor ?? 2
     done.frame = CGRect(x: x, y: TwinPixel.round((bounds.height - doneHeight) / 2, scale: scale) + (arrowRow ? 1 : 0), width: 60, height: doneHeight)
     x -= 5
-    // Previous and next, while there's a result.
-    let result = shown.query.isEmpty ? nil : shown.result
-    previous.isHidden = result == nil
-    next.isHidden = result == nil
-    divider.isHidden = result == nil
-    if let result {
-      let canStep = FindInPageCopy.canStep(result)
-      previous.isEnabled = canStep
-      next.isEnabled = canStep
-      // Each arrow is today's `TopBarButtonStyle` round a 25 pt label: 5 pt of padding each side, 35 pt wide.
-      x -= 35
-      next.frame = CGRect(x: x, y: (bounds.height - 30) / 2, width: 35, height: 30)
-      x -= 1
-      divider.frame = CGRect(x: x, y: (bounds.height - 30) / 2 + 5, width: 1, height: 20)
-      // Today's `Divider().opacity(0.5)`: the separator colour in the bar's appearance at half its own alpha.
-      divider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
-      x -= 35
-      previous.frame = CGRect(x: x, y: (bounds.height - 30) / 2, width: 35, height: 30)
-      x -= 5
-    }
+    // Previous and next, always there, off until there's a match to step to (`FindBarView.canStep`).
+    let canStep = !shown.query.isEmpty && FindInPageCopy.canStep(shown.result)
+    previous.isEnabled = canStep
+    next.isEnabled = canStep
+    // Each arrow is today's `TopBarButtonStyle` round a 25 pt label: 5 pt of padding each side, 35 pt wide.
+    x -= 35
+    next.frame = CGRect(x: x, y: (bounds.height - 30) / 2, width: 35, height: 30)
+    x -= 1
+    divider.frame = CGRect(x: x, y: (bounds.height - 30) / 2 + 5, width: 1, height: 20)
+    // Today's `Divider().opacity(0.5)`: the separator colour in the bar's appearance at half its own alpha.
+    divider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
+    x -= 35
+    previous.frame = CGRect(x: x, y: (bounds.height - 30) / 2, width: 35, height: 30)
+    x -= 5
     // The field, then the count.
     let fieldHeight = field.intrinsicContentSize.height
     let fieldWidth = min(200, max(0, x - 10))
@@ -292,14 +293,19 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     browser?.find(find.findQuery, forward: forward, matchCase: false, findNext: true)
   }
 
-  /// Done, Esc: the search ends with the bar, its count goes.
+  /// Done, Esc: the search ends with the bar, its count goes. The field lets the keys go first and the bar slides out a
+  /// turn later (`FindBarView.done`, main a9153621f): the field's focus glow is AppKit's, drawn outside the bar's clip, and
+  /// sliding out with it went up over the band or a mini-window's header.
   private func finish() {
     pendingFind?.cancel()
     pendingFind = nil
     browser?.stopFinding(clearSelection: true)
     find.findResult = nil
     find.findOpensBackward = false
-    find.isFinding = false
+    closing = true
+    if let window, field.currentEditor() != nil { window.makeFirstResponder(nil) }
+    let find = find
+    DispatchQueue.main.async { FindBarView.setShown(false, for: find) }
   }
 
   private func scheduleFind() {

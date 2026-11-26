@@ -531,8 +531,8 @@ final class TwinPeek: NSView {
 
   private func updateFind(animated: Bool) {
     guard let find else { return }
-    let motion = animated ? AnimationPolicy.app(.easeInOut(duration: 0.2)) : nil
-    // As tall as its row (`TwinFindBar.height`'s instance value: 47 pt open and empty, 50 with a result).
+    let motion = animated ? AnimationPolicy.app(FindBarView.slide) : nil
+    // As tall as its row (`TwinFindBar.height`'s instance value).
     func frames(_ height: CGFloat) -> (shown: CGRect, above: CGRect) {
       let shown = CGRect(x: 0, y: 0, width: findClip.bounds.width, height: height)
       return (shown, shown.offsetBy(dx: 0, dy: -height))

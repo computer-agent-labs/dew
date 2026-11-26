@@ -361,7 +361,7 @@ final class TwinMiniWindowRoot: NSView {
   /// The find bar slides in from under the header (0.2 s, easing in and out) and back.
   private func updateFindBar(fullscreen: Bool) {
     let shows = tab.liveState.isFinding && !fullscreen
-    let motion = AnimationPolicy.app(.easeInOut(duration: 0.2))
+    let motion = AnimationPolicy.app(FindBarView.slide)
     if shows, findBar == nil {
       let bar = TwinFindBar(app: app, tab: tab, inMiniWindow: true)
       // MiniWindowContentView's `.dewToolTipsHidden(pageQuestionShowing || commandModalShowing)`.
