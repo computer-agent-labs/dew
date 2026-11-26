@@ -1222,7 +1222,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       field.placeholderString = "The page's own title"
       field.stringValue = draft
       field.delegate = self
-      field.setAccessibilityIdentifier("shelves.rowName.\(page.id)")
+      TwinAccessibility.setIdentifier("shelves.rowName.\(page.id)", on: field)
       addSubview(field)
       self.field = field
       title.isHidden = true

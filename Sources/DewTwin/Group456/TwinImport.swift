@@ -1854,7 +1854,7 @@ final class TwinImportFolderGuideView: NSView {
     edge.zPosition = 10
     layer?.addSublayer(fill)
     layer?.addSublayer(edge)
-    label.setAccessibilityIdentifier("importFolderGuide.line")
+    TwinAccessibility.setIdentifier("importFolderGuide.line", on: label)
     addSubview(label)
     if let dots { addSubview(dots) }
     makeArrow()

@@ -72,9 +72,9 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     addSubview(welcomeReady)
     E2EViewFramesTwin.tag(self, "signin.welcomeWindow")
     for field in [email, code, name] { field.field.delegate = self }
-    email.field.setAccessibilityIdentifier("signin.email")
-    code.field.setAccessibilityIdentifier("signin.code")
-    name.field.setAccessibilityIdentifier("signin.name")
+    TwinAccessibility.setIdentifier("signin.email", on: email.field)
+    TwinAccessibility.setIdentifier("signin.code", on: code.field)
+    TwinAccessibility.setIdentifier("signin.name", on: name.field)
     // The wells' E2E frames (`SignInFieldRow`'s `fieldID`, on the well round the field).
     E2EViewFramesTwin.tag(email, "signin.email")
     E2EViewFramesTwin.tag(code, "signin.code")
@@ -1435,7 +1435,7 @@ final class TwinSignInFooter: NSView {
     link.attributedStringValue = NSAttributedString(string: "Privacy Policy", attributes: [
       .font: NSFont.systemFont(ofSize: 11), .underlineStyle: NSUnderlineStyle.single.rawValue,
     ])
-    link.setAccessibilityIdentifier("signin.privacyPolicy")
+    TwinAccessibility.setIdentifier("signin.privacyPolicy", on: link)
     E2EViewFramesTwin.tag(link, "signin.privacyPolicy")
     addSubview(link)
     TwinPointer.button(link)

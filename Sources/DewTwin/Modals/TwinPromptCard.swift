@@ -1029,7 +1029,7 @@ final class TwinConfirmationItems: NSView {
     if let moreLabel {
       moreLabel.font = .systemFont(ofSize: 13)
       moreLabel.textColor = .tertiaryLabelColor
-      moreLabel.setAccessibilityIdentifier("modal.confirmation.more")
+      TwinAccessibility.setIdentifier("modal.confirmation.more", on: moreLabel)
       addSubview(moreLabel)
     }
   }
@@ -1108,7 +1108,6 @@ enum TwinActionColors {
     case .cancelAction, .surpriseDanger: fill = background.highlighted(.low)
     case .touchIdAction: fill = .labelColor
     case .mildDanger: fill = .mildDanger
-    @unknown default: fill = NSColor(srgbRed: 0x44 / 255, green: 0x19 / 255, blue: 0x49 / 255, alpha: 1)
     }
     let hovered: NSColor
     switch role {
@@ -1116,14 +1115,12 @@ enum TwinActionColors {
     case .cancelAction: hovered = background.highlighted(.mild)
     case .touchIdAction: hovered = NSColor.labelColor.opacity(0.8)
     case .mildDanger, .surpriseDanger: hovered = NSColor.mildDanger.opacity(0.8)
-    @unknown default: hovered = NSColor(srgbRed: 0x44 / 255, green: 0x19 / 255, blue: 0x49 / 255, alpha: 1).opacity(0.8)
     }
     let ink: NSColor
     switch role {
     case .mainAction, .secondaryAction, .mildDanger: ink = background
     case .cancelAction, .surpriseDanger: ink = NSColor.secondaryLabelColor.opacity(0.7)
     case .touchIdAction: ink = .staticBackground
-    @unknown default: ink = .white
     }
     return (fill, hovered, ink, role == .surpriseDanger ? background : ink)
   }

@@ -714,7 +714,7 @@ final class TwinAgentMarkerLabel: NSView {
       label.lineBreakMode = .byClipping
       addSubview(label)
     }
-    pausedText.setAccessibilityIdentifier("agent.marker.paused")
+    TwinAccessibility.setIdentifier("agent.marker.paused", on: pausedText)
     for d in dividers {
       d.actions = ["bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(d)
@@ -898,7 +898,7 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
       replyFill.layer?.cornerCurve = .continuous
       addSubview(replyFill)
       reply.delegate = self
-      reply.setAccessibilityIdentifier("agent.question.reply")
+      TwinAccessibility.setIdentifier("agent.question.reply", on: reply)
       E2EViewFramesTwin.tag(reply, "agent.question.reply")
       addSubview(reply)
     }

@@ -151,7 +151,7 @@ final class TwinLazySearch: NSView {
     removePicked.hoverMotion = .fastSnap
     cancelPicks.tip(app: app, "Unpick all", shortcut: ["esc"], side: .above)
     removeResults.tip(app: app, "Remove every page this search finds from history")
-    pickCount.setAccessibilityIdentifier("lazySearch.historyPickCount")
+    TwinAccessibility.setIdentifier("lazySearch.historyPickCount", on: pickCount)
     removePicked.setAccessibilityIdentifier("lazySearch.historyRemovePicked")
     cancelPicks.setAccessibilityIdentifier("lazySearch.historyCancelPicks")
     removeResults.setAccessibilityIdentifier("lazySearch.historyRemoveResults")

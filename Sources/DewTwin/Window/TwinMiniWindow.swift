@@ -1221,7 +1221,7 @@ final class TwinMiniWindowTip: NSView {
       .withSymbolConfiguration(.init(pointSize: 10, weight: .bold))
     close.target = self
     close.action = #selector(tapClose)
-    close.setAccessibilityIdentifier("miniWindow.tip.dismiss")
+    TwinAccessibility.setIdentifier("miniWindow.tip.dismiss", on: close)
     // `.dewPlain`: the pointing hand.
     TwinPointer.button(close) { [weak self] in self?.close.isEnabled ?? false }
     for view in [titleLabel, textLabel, siteLabel, keysLabel, close] as [NSView] { addSubview(view) }

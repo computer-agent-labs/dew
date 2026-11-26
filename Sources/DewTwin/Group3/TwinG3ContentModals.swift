@@ -377,7 +377,7 @@ final class TwinDeviceChooserModal: TwinG3Modal {
       again.isBordered = false
       again.font = .systemFont(ofSize: 13)
       again.contentTintColor = .linkColor
-      again.setAccessibilityIdentifier("modal.deviceChooser.rescan")
+      TwinAccessibility.setIdentifier("modal.deviceChooser.rescan", on: again)
       TwinG3Action.attach(again) { [weak self] in self?.rescan?() }
       // `.link` with `dewButtonPointer`: the pointing hand.
       TwinPointer.button(again) { [weak self] in self?.again.isEnabled ?? false }

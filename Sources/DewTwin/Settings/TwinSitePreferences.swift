@@ -626,7 +626,7 @@ final class TwinSitePreferencesView: NSView {
     if editor.isPrivate {
       section("Tweaks")
       let label = textLabel("Tweaks are off in incognito", color: .secondaryLabelColor)
-      label.setAccessibilityIdentifier("sitePreferences.tweaks.incognito")
+      TwinAccessibility.setIdentifier("sitePreferences.tweaks.incognito", on: label)
       E2EViewFramesTwin.tag(label, "sitePreferences.tweaks.incognito")
       items.append(.text(label))
       shownTweaks = []
@@ -643,7 +643,7 @@ final class TwinSitePreferencesView: NSView {
       var note: NSTextField?
       if let text = TweaksSettingsText.troubleNote(library, tweak) {
         let label = textLabel(text, size: 11, color: .secondaryLabelColor)
-        label.setAccessibilityIdentifier("sitePreferences.tweak.stopped.\(tweak.id.uuidString)")
+        TwinAccessibility.setIdentifier("sitePreferences.tweak.stopped.\(tweak.id.uuidString)", on: label)
         note = label
       }
       let toggle = NSSwitch()
@@ -657,7 +657,7 @@ final class TwinSitePreferencesView: NSView {
       toggle.action = #selector(TwinSettingsRowView.ActionTarget.run)
       objc_setAssociatedObject(toggle, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
       toggle.setAccessibilityLabel(tweak.recipe.name)
-      toggle.setAccessibilityIdentifier("sitePreferences.tweak.\(id.uuidString)")
+      TwinAccessibility.setIdentifier("sitePreferences.tweak.\(id.uuidString)", on: toggle)
       E2EViewFramesTwin.tag(toggle, "sitePreferences.tweak.\(id.uuidString)")
       addSubview(toggle)
       items.append(.tweak(emoji: emoji, name: name, note: note, toggle: toggle, id: id))

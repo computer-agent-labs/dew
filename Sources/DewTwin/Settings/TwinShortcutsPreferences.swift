@@ -394,7 +394,7 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
 
   /// `.accessibilityIdentifier(id)` and `.e2eFrame(id)` on today's field: the id on the text field, the frame the field's.
   func identify(_ id: String) {
-    field.setAccessibilityIdentifier(id)
+    TwinAccessibility.setIdentifier(id, on: field)
     E2EViewFramesTwin.tag(self, id)
   }
 
@@ -1158,7 +1158,7 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
       label.font = .systemFont(ofSize: NSFont.systemFontSize)
       addSubview(label)
       refusal.font = .systemFont(ofSize: 11)
-      refusal.setAccessibilityIdentifier("preferences.shortcuts.refused")
+      TwinAccessibility.setIdentifier("preferences.shortcuts.refused", on: refusal)
       addSubview(refusal)
       layer?.addSublayer(refusalIcon)
       flags = Self.held(env)

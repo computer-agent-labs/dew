@@ -195,8 +195,8 @@ final class TwinPasskeyModal: TwinG3Modal {
       pin = TwinG3Field(app: app, placeholder: "PIN", secure: true)
       confirmation = TwinG3Field(app: app, placeholder: "Confirm PIN", secure: true)
       super.init(frame: .zero)
-      pin.field.setAccessibilityIdentifier("modal.passkey.pin")
-      confirmation.field.setAccessibilityIdentifier("modal.passkey.pinConfirm")
+      TwinAccessibility.setIdentifier("modal.passkey.pin", on: pin.field)
+      TwinAccessibility.setIdentifier("modal.passkey.pinConfirm", on: confirmation.field)
       // Tab goes between the new PIN and its confirmation.
       pin.field.nextKeyView = confirmation.field
       confirmation.field.nextKeyView = pin.field

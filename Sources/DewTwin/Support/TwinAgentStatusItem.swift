@@ -226,7 +226,7 @@ final class TwinAgentsPanelRow: NSView {
     b.bezelStyle = .push
     b.controlSize = .small
     b.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
-    b.setAccessibilityIdentifier(id)
+    TwinAccessibility.setIdentifier(id, on: b)
     return b
   }
 
