@@ -567,7 +567,13 @@ final class TwinPromptCard: NSView {
     /// `ModalButton.icon`'s frame before the title (`IconGlyph(font: 12, size: 15).frame(width: 20, height: 15)`).
     var iconWidth: CGFloat { spec.icon == nil ? 0 : 20 }
     /// Off (`.disabled`): the arrow instead of the pointing hand; how it looks and clicks then is its owner's.
-    var isEnabled = true { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
+    var isEnabled = true {
+      didSet {
+        guard isEnabled != oldValue else { return }
+        TwinPointer.refresh(self)
+        setAccessibilityEnabled(isEnabled)  // VoiceOver says it's dimmed, as today's `.disabled`
+      }
+    }
     /// A `.disabled(_:)` look (`StandardButtonStyle.disabledOpacity`, 0.5): SwiftUI's `.opacity` on the button's views
     /// fades each part on its own, the fill (a layer at that opacity) and the title, glyph and key caps each over it; the button's own `alphaValue` faded them as one picture (the editor's Reset).
     var partsOpacity: CGFloat = 1 { didSet { if partsOpacity != oldValue { needsLayout = true } } }
@@ -810,7 +816,7 @@ final class TwinPromptCard: NSView {
 
     /// VoiceOver's press (AXPress) runs its action, as a click does; not while it's off (`.disabled`).
     override func accessibilityPerformPress() -> Bool {
-      guard isEnabled else { return false }
+      guard isEnabled, window != nil, TwinAccessibility.isDrawn(self) else { return false }
       spec.action()
       return true
     }

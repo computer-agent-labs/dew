@@ -698,7 +698,9 @@ final class TwinBasicButton: NSView {
 
   /// VoiceOver's press (AXPress) runs its action, as a click does; not while it's off (Dew Agent's Send / Stop).
   override func accessibilityPerformPress() -> Bool {
-    guard isEnabled, let action else { return false }
+    // Only while it shows: a cached element of a hover-only button that hid, or of a card fading out, presses nothing
+    //.
+    guard isEnabled, let action, window != nil, TwinAccessibility.isDrawn(self) else { return false }
     action()
     return true
   }

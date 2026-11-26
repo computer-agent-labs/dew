@@ -263,7 +263,9 @@ final class TwinHTMLFullscreenRoot: NSView {
     } else {
       if host.superview == nil { addSubview(host) }
       host.frame = bounds
-      // What the page's view and the card are called of their own, read here, out of any accessibility request.
+      // What the page's view and the card are called of their own, read here, out of any accessibility request; the host
+      // laid out first, so the page view it shows is in it to be read (AppKit lays out top-down).
+      host.layoutSubtreeIfNeeded()
       handed.keep(host)
       handed.keep(trouble)
     }
