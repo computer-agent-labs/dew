@@ -14,8 +14,8 @@ final class AXContainerIDSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("axids", explicitOnly: true) { s in
       s.summary = "The elements that carry a container's accessibility id, per state (no checks): today's app vs the twin"
-      s.test("pages: new page, title bar, error card, raccoon offer, trouble, slow page, popped out",
-             timeout: 240, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      s.test("pages: new page, title bar, error card, raccoon offer, trouble, slow page, popped out, HTML fullscreen",
+             timeout: 300, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
         try await AXContainerIDsRun(ctx).pages()
       }
       s.test("prompts: sign in, open app, files, certificate", timeout: 120, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
@@ -24,6 +24,9 @@ final class AXContainerIDSuites: E2ESuiteProvider {
       s.addTests(at: "dewAgent")
       s.test("mini-window: its tip", timeout: 120, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
         try await AXContainerIDsRun(ctx).miniWindowTip()
+      }
+      s.test("reports: a report's thread, its icon and the crash report's paperclip", timeout: 120, requires: [.shellDriver, .foreground]) { ctx in
+        try await AXContainerIDsRun(ctx).reportThread()
       }
     }]
   }
@@ -42,7 +45,7 @@ final class AXContainerIDsRun {
     try await ctx.env.ensureForeground(w)
     let t = try await ctx.workspace(d, "AX ids", tree: [("a", []), ("b", [])], urls: [try ctx.fixture("/nav/a.html"), try ctx.fixture("/nav/b.html")])
     try await ctx.clickRow(d, w, t["a"])
-    _ = try await ctx.readyBrowser(d, w, t["a"])
+    let browser = try await ctx.readyBrowser(d, w, t["a"])
     let tab = try ctx.unwrap(UUID(uuidString: t["a"]).flatMap(app.findTab), "page a")
     try await ctx.waitUntil("page a titled", timeout: 10) { tab.title == "Nav A" }
     await settle()
@@ -155,6 +158,23 @@ final class AXContainerIDsRun {
       live.miniWindowID = nil
     }
 
+    // The page in its full-screen window, and back: the page's view takes `htmlFullscreen` there, and its own id back
+    // after (the twin's kept it in its pane). Loads the fullscreen fixture over page a.
+    await state("html fullscreen") {
+      ctx.onCleanup { if browser.state.isFullscreen { browser.exitFullscreen() } }
+      ctx.log("PAGE VIEW before: id=\(Self.ids(of: browser.view))")
+      let fw = try await ctx.enterHTMLFullscreen(d, w, t["a"], browser)
+      await settle()
+      dump("html fullscreen", ids: [("htmlFullscreen", nil)], in: fw)
+      ctx.log("PAGE VIEW in full screen: id=\(Self.ids(of: browser.view))")
+      browser.exitFullscreen()
+      try await ctx.waitUntil("its window closes", timeout: 8) { !browser.state.isFullscreen && d.e2eHTMLFullscreenWindow(tabID: t["a"]) == nil }
+      try await ctx.waitUntil("the page back in the browser window", timeout: 5) { browser.view.window === w }
+      await settle()
+      dump("html fullscreen, after", ids: [("htmlFullscreen", nil)], in: w)
+      ctx.log("PAGE VIEW after: id=\(Self.ids(of: browser.view))")
+    }
+
     await state("new page") {
       let empty = await d.e2eCreateWorkspace(title: "AX ids empty \(Int.random(in: 100...999))")
       ctx.onCleanup { await d.e2eDeleteWorkspace(id: empty) }
@@ -208,7 +228,40 @@ final class AXContainerIDsRun {
     dump("mini-window tip", ids: [("miniWindow.tip", "miniWindow.tip.\(id)")], in: mini)
   }
 
+  /// A report with a crash report sent, its thread open (Help's Your reports): the dialog's icon and the paperclip.
+  func reportThread() async throws {
+    let (_, w) = try await ctx.shell()
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+    try await ctx.env.ensureForeground(w)
+    let backend = try E2EDew.backend(ctx)
+    try await E2EDew.resetMock(ctx)
+    try await E2EDew.signIn(ctx, email: "axids@example.com", name: "AX ids")
+    ctx.onCleanup { env.modals.dismiss() }
+    let crash = DewReportAttachment(kind: .crash, name: "Dew-2026-11-26-101010.ips", text: "{\"app_name\":\"Dew\"}")
+    let sent = try await backend.reports.send(DewReportSubmission(kind: .problem, text: "Pages go blank after my Mac wakes from sleep.",
+                                                                  app: .init(version: "0.0.40 (43)", build: 43), mac: ReportDetails.current().mac,
+                                                                  attachments: [crash]))
+    await backend.reports.refresh()
+    env.modals.present(.reports(code: sent.code))
+    try await ctx.waitUntil("the thread", timeout: 8) { AXIDElement.walk().contains { $0.words.contains(sent.code) } }
+    await settle()
+    dump("report thread", ids: [("report.thread", nil)], in: w)
+  }
+
   // MARK: Reading
+
+  /// A view's id and, below it, the ids of the views in it that are elements (the page's view: which one takes a
+  /// container's id is the engine's).
+  static func ids(of view: NSView) -> String {
+    func inner(_ view: NSView, _ depth: Int) -> [String] {
+      guard depth < 4 else { return [] }
+      return view.subviews.flatMap { sub -> [String] in
+        (sub.isAccessibilityElement() ? ["\(type(of: sub))=\(sub.accessibilityIdentifier())"] : []) + inner(sub, depth + 1)
+      }
+    }
+    return ([view.accessibilityIdentifier()] + inner(view, 0)).joined(separator: " ")
+  }
 
   func settle() async { await ctx.sleep(1.0) }
 
@@ -246,9 +299,11 @@ private struct AXIDElement {
   var words: String
   var frame: CGRect
   var children: Int
+  /// A button that takes VoiceOver's press (AXPress); nil for other roles.
+  var presses: Bool?
 
   var brief: String {
-    "\(subrole.map { "\(role)/\($0)" } ?? role) \"\(words)\"\(children > 0 ? " [\(children)]" : "")"
+    "\(subrole.map { "\(role)/\($0)" } ?? role) \"\(words)\"\(children > 0 ? " [\(children)]" : "")\(presses.map { $0 ? " +press" : " -press" } ?? "")"
   }
 
   /// Every element of this app's windows (not the menu bar, not a page's own tree).
@@ -271,8 +326,14 @@ private struct AXIDElement {
       let children = (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? []
       let words = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap { attr(e, $0) as? String }.filter { !$0.isEmpty }
       if depth > 0 {
+        var presses: Bool?
+        if role == kAXButtonRole as String {
+          var names: CFArray?
+          presses = AXUIElementCopyActionNames(e, &names) == .success && ((names as? [String]) ?? []).contains(kAXPressAction as String)
+        }
         out.append(AXIDElement(role: role, subrole: attr(e, kAXSubroleAttribute) as? String, id: attr(e, kAXIdentifierAttribute) as? String,
-                               words: String(words.joined(separator: " | ").prefix(60)), frame: frame(e), children: children.count))
+                               words: String(words.joined(separator: " | ").prefix(60)), frame: frame(e), children: children.count,
+                               presses: presses))
       }
       guard role != "AXWebArea" else { return }
       for child in children { visit(child, depth + 1) }

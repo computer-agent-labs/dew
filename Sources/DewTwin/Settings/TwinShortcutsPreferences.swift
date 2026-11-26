@@ -695,6 +695,13 @@ final class TwinBasicButton: NSView {
     refresh()
     if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
   }
+
+  /// VoiceOver's press (AXPress) runs its action, as a click does; not while it's off (Dew Agent's Send / Stop).
+  override func accessibilityPerformPress() -> Bool {
+    guard isEnabled, let action else { return false }
+    action()
+    return true
+  }
 }
 
 /// One command (`ShortcutRemapRow`): 44 pt, its keys side by side at the end, each in a box; hovered or while it records,

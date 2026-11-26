@@ -1774,6 +1774,21 @@ final class TwinReportThread: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
+
+    /// The paperclip (a layer) to VoiceOver, made once: today's `Image(systemName: "paperclip")` is an image of its own,
+    /// before the text (and carries the thread's `report.thread`, handed by the dialog).
+    private var clipElement: NSAccessibilityElement?
+
+    override func accessibilityChildren() -> [Any]? {
+      var children = TwinAccessibility.unignored(super.accessibilityChildren() ?? [])
+      if !clip.frame.isEmpty,
+         let element = TwinAccessibility.iconElement(.symbol("paperclip"), parent: self, frame: clip.frame, reuse: clipElement, namesUnnamed: true) {
+        clipElement = element
+        children.insert(element, at: 0)
+      }
+      return children
+    }
+
     func height(for width: CGFloat, available: CGFloat) -> CGFloat { 16 }
     override func layout() {
       super.layout()

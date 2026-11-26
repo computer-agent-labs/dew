@@ -219,9 +219,18 @@ final class TwinHTMLFullscreenRoot: NSView {
 
   /// Today's `htmlFullscreen` sits on the window's SwiftUI root, which isn't an element: the page's view and the stuck or
   /// crashed page's card carry it, the card over its own `content.pageTrouble` (an AppKit view SwiftUI hosts reads a
-  /// container's id too: the raccoon game's web view, axids 26 Nov).
+  /// container's id too: the raccoon game's web view, axids 26 Nov). The page's view is the tab's own and goes back to its
+  /// pane after: it gets its own id back as it leaves (`handed`).
   override func accessibilityChildren() -> [Any]? {
-    TwinAccessibility.identified(accessibilityIdentifier(), super.accessibilityChildren() ?? [])
+    handed.identified(accessibilityIdentifier(), super.accessibilityChildren() ?? [], in: self)
+  }
+
+  /// The ids `htmlFullscreen` went over, put back as the page leaves (the page kept it in its pane).
+  private let handed = TwinAccessibility.HandedIDs()
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil { handed.restore() }
   }
 
   override var isFlipped: Bool { true }
@@ -250,6 +259,7 @@ final class TwinHTMLFullscreenRoot: NSView {
     host.isHidden = isEnding
     if isEnding {
       if host.superview != nil { host.removeFromSuperview() }
+      handed.restore()
     } else {
       if host.superview == nil { addSubview(host) }
       host.frame = bounds

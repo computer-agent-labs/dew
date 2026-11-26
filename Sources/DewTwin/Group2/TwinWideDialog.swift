@@ -135,9 +135,21 @@ final class TwinWideDialog: NSView {
   /// today's does that; the others keep their elements' own ids.
   var handsIdentifier = false
 
+  /// The icon (a layer) to VoiceOver, made once.
+  private var iconElement: NSAccessibilityElement?
+
   override func accessibilityChildren() -> [Any]? {
     let children = super.accessibilityChildren() ?? []
-    return handsIdentifier ? TwinAccessibility.identified(accessibilityIdentifier(), children) : children
+    guard handsIdentifier else { return children }
+    // Today's dialog first reads its icon (`IconGlyph`'s `Image(systemName:)`, named as the symbol or by its name), as
+    // the prompt card's (`TwinPromptCard`).
+    var elements = TwinAccessibility.unignored(children)
+    if let iconSpec, !icon.frame.isEmpty,
+       let element = TwinAccessibility.iconElement(iconSpec, parent: self, frame: icon.frame, reuse: iconElement, namesUnnamed: true) {
+      iconElement = element
+      elements.insert(element, at: 0)
+    }
+    return TwinAccessibility.identified(accessibilityIdentifier(), elements)
   }
 
   override var isFlipped: Bool { true }

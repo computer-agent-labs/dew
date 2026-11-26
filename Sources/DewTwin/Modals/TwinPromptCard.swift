@@ -807,6 +807,13 @@ final class TwinPromptCard: NSView {
       setPressed(false)
       if bounds.contains(convert(event.locationInWindow, from: nil)) { spec.action() }
     }
+
+    /// VoiceOver's press (AXPress) runs its action, as a click does; not while it's off (`.disabled`).
+    override func accessibilityPerformPress() -> Bool {
+      guard isEnabled else { return false }
+      spec.action()
+      return true
+    }
   }
 }
 
