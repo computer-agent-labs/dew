@@ -210,7 +210,26 @@ extension UISuites {
         try await ctx.waitUntil("\(look): Settings closed again", timeout: 5) { commands.env.modals.modal == nil }
       }
     }
+
+    // The create menu on macOS 27: its fill cut upside down, the tip at the top and the body a tip's
+    // length low, over the glass's right way up (two outlines). The AppKit app laid the cut out by its layers' flips up to
+    // the window, before the window had them all, and stayed so once its retries ran out on a busy Mac.
+    s.test("popover glass: a bubble's content is cut its own way up before its window has its layers") { ctx in
+      guard let cut = PopoverGlassProbe.shortChainCut() else { try ctx.skip("SwiftUI cuts the content itself") }
+      ctx.expect(cut.tipAtBottom, "the bubble above its anchor has its tip at the bottom")
+      ctx.expect(cut.bodyTop, "the cut covers the body's top")
+      ctx.expect(!cut.besideTipAtBottom, "the cut leaves the room beside the bottom tip out")
+    }
   }
+}
+
+/// A bubble's content cut, read before any window has its layers (`PopoverGlassProbe.shortChainCut`).
+struct PopoverShortChainCut {
+  let tipAtBottom: Bool
+  /// Just inside the body's top edge, a quarter of the way along.
+  let bodyTop: Bool
+  /// Half a tip's length above the bottom edge, a quarter of the way along: beside the tip, outside the bubble.
+  let besideTipAtBottom: Bool
 }
 
 /// The stand-in spot's popover: which one shows.

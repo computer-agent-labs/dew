@@ -22,6 +22,27 @@ extension PopoverGlassProbe {
   static func standInSpot(state: PopoverGlassStandIn, host: String, commands: CommandSystem, app: AppState) -> NSView {
     PopoverGlassStandInSpot(state: state, host: host, commands: commands, app: app)
   }
+
+  /// A bubble with its tip at the bottom (the create menu's, above its "+"), its content's cut laid out while no window
+  /// holds its layers (as it opens, before the window takes them in): what the cut covers just inside the body's top
+  /// and just above the bottom edge beside the tip, in the bubble's top-down points.
+  static func shortChainCut() -> PopoverShortChainCut? {
+    let body = CGSize(width: 300, height: 200)
+    let layout = DewPopoverLayout.place(body: body, anchor: CGRect(x: 400, y: 100, width: 20, height: 20),
+                                        screen: CGRect(x: 0, y: 0, width: 1000, height: 800), preferred: .top,
+                                        cornerRadius: DewPopover.cornerRadius)
+    let shape = PopoverBubbleShape(side: layout.side, tip: layout.tip, cornerRadius: DewPopover.cornerRadius,
+                                   style: DewPopoverLayout.tipStyle)
+    let view = DewPopoverFrameView(frame: CGRect(origin: .zero, size: layout.frame.size))
+    view.setContent(NSView())
+    view.apply(layout, shape: shape, body: body, dark: false)
+    view.layoutSubtreeIfNeeded()
+    guard let cut = view.contentCut else { return nil }
+    let size = layout.frame.size, t = DewPopoverLayout.tipStyle.length
+    return PopoverShortChainCut(tipAtBottom: layout.side == .bottom,
+                                bodyTop: cut.contains(CGPoint(x: size.width / 4, y: 3)),
+                                besideTipAtBottom: cut.contains(CGPoint(x: size.width / 4, y: size.height - t / 2)))
+  }
 }
 
 /// A spot that shows one of three popovers (`PopoverGlassStandInView`'s, in AppKit): the shelves' icon picker below it,

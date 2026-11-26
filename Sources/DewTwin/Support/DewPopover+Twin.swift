@@ -809,6 +809,8 @@ final class DewPopoverFrameView: NSView {
     guard let view else { return }
     view.autoresizingMask = []
     clip.addSubview(view)
+    // Shown again: its cut is checked again while the window takes its layers in (`layout`).
+    chainRetries = 10
     needsLayout = true
   }
 
@@ -926,17 +928,24 @@ final class DewPopoverFrameView: NSView {
     veil.frame = bounds
     veil.path = bubblePath
     mask.frame = clip.bounds
-    mask.path = MaxGlassOutline.mask(bubblePath, in: bounds, for: clip.layer ?? mask)
     // Until the window's layer tree takes the clip's layer in, `liesTopDown` counts a short chain and the cut comes out
-    // upside down (measured: the first layouts, even just after the panel is ordered in, see the clip's layer
-    // with no superlayer; the whole chain only about 0.2 s later, when some later layout ran). The "…" list's fill showed
-    // its tip at the bottom until then, and a capture as it opened caught it so. Laid out again on the next turn while
-    // the chain stops short of the window.
-    if let clipLayer = clip.layer, !Self.reachesWindow(clipLayer), chainRetries > 0 {
-      chainRetries -= 1
-      DispatchQueue.main.async { [weak self] in
-        MainActor.assumeIsolated { self?.needsLayout = true }
+    // upside down (measured: the first layouts, even just after the panel is ordered in, see the clip's
+    // layer with no superlayer; the whole chain only about 0.2 s later, when some later layout ran). The "…" list's
+    // fill showed its tip at the bottom until then. The retries below ran out on a busy Mac before the chain was whole,
+    // and the cut stayed upside down for as long as it showed (the create menu on macOS 27, 26 Nov: its fill's tip at
+    // the top, the glass's at the bottom, two outlines). So a short chain takes the way a whole one gives the clip (a
+    // flipped view: top-down, the path as it is), and only a whole chain is counted; laid out again on the next turns
+    // while it stops short.
+    if let clipLayer = clip.layer, !Self.reachesWindow(clipLayer) {
+      mask.path = bubblePath
+      if chainRetries > 0 {
+        chainRetries -= 1
+        DispatchQueue.main.async { [weak self] in
+          MainActor.assumeIsolated { self?.needsLayout = true }
+        }
       }
+    } else {
+      mask.path = MaxGlassOutline.mask(bubblePath, in: bounds, for: clip.layer ?? mask)
     }
     light.frame = drawn
     edge.frame = drawn
@@ -964,6 +973,9 @@ final class DewPopoverFrameView: NSView {
     while let above = top.superlayer { top = above }
     return !(top.delegate is NSView)
   }
+
+  /// The content's cut as laid out, in the clip's layer (E2E: `PopoverGlassProbe.shortChainCut`).
+  var contentCut: CGPath? { mask.path }
 
   /// Whether `point` (in the window) is on the bubble.
   func bubbleContains(_ point: NSPoint) -> Bool {
