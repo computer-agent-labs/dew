@@ -65,14 +65,20 @@ enum TwinSymbolOutlines {
           let url = Bundle.main.url(forResource: tableName, withExtension: "txt") else { return }
     warmed = true
     let box = PreloadBox()
-    let work = DispatchWorkItem(qos: .userInitiated) {
-      if let text = try? String(contentsOf: url, encoding: .utf8) {
-        box.result = Self.index(text)
-      }
-    }
+    let work = preload(url, into: box)
     preloadBox = box
     preloadWork = work
     DispatchQueue.global(qos: .userInitiated).async(execute: work)
+  }
+
+  /// The off-main read: made outside the main actor, so its closure isn't main-actor isolated (a main-actor closure on
+  /// a global queue traps in Swift's isolation check at launch, 26 Nov).
+  nonisolated private static func preload(_ url: URL, into box: PreloadBox) -> DispatchWorkItem {
+    DispatchWorkItem(qos: .userInitiated) {
+      if let text = try? String(contentsOf: url, encoding: .utf8) {
+        box.result = index(text)
+      }
+    }
   }
 
   /// "name\tweight" → the rest of its line: the bundle's table, read the first time a symbol is drawn.
