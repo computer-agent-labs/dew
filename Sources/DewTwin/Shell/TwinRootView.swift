@@ -1223,12 +1223,10 @@ final class TwinRootView: NSView {
     followIntroForWallpaper()
   }
 
-  /// Today's window has no least size: its root `NSHostingView` (`sizingOptions = []`) sets the window's
-  /// `contentMinSize` to 0 × 0 once it's in the window, over the controller's `Metrics.windowMinSize` (700 × 400), so
-  /// today's window goes narrower than 700 pt (a person's drag too, and the pixel suite's 640 pt top bar). The twin's
-  /// root keeps no such floor either (an experiment: a hosting view as the content
-  /// 640, a plain view 700). Today's look by default; `DEW_TWIN_WINDOW_MIN=1` keeps the 700 × 400 the controller asks for.
-  /// Today's bug, not fixed here.
+  /// Today's root `NSHostingView` (`sizingOptions = []`) sets the window's `contentMinSize` to 0 × 0 once it's in the
+  /// window; since main 864112559 `MainWindow` floors any content minimum at `Metrics.windowMinSize` (600 × 380), so
+  /// today's window stops there. The twin's window is a `MainWindow` too: the 0 × 0 written here is floored the same way.
+  /// `DEW_TWIN_WINDOW_MIN=1` skips the write (the controller's own minimum, the same floor).
   static let keepsWindowMinimum = ProcessInfo.processInfo.environment["DEW_TWIN_WINDOW_MIN"] == "1"
 
   private func copyTodaysMinimumSize() {
