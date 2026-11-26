@@ -5,13 +5,17 @@ applies every `*.patch` here, in name order, to the tree `../cef-chromium-build-
 releases are built only with an official engine that holds exactly this list.
 
 Patches may stack: a later patch may edit lines an earlier one added (0044 and 0047 sit on 0022's, pending 0050 on
-0009's). The "already applied" check in `build-codec-cef.sh` and `scripts/engine-source-state.py` therefore reverses the
-whole list together, newest first, on a temp copy of the files the patches touch, and those files must then be exactly
-as they were before Dew's patches (their HEAD, plus CEF's own patches), so a patch applied twice or a change outside the
-list is caught. Dew's official engine builds use the same check. A patch only has to
-apply in name order after the ones before it. Before 2026-11-26 each patch had to reverse on its own with the rest applied, which is why
-some notes below say a patch keeps out of another's hunks. `pending/` holds patches that are on main but not in
-the release engine yet.
+0009's). So whether a patch is "already applied" isn't asked patch by patch. `scripts/engine-source-state.py` takes the
+files the patches touch as they were before Dew's patches (their HEAD, plus CEF's own patches), replays the list on a
+temp copy one patch at a time, in name order, and finds the step the tree's files equal: all of them is applied, an
+earlier step means the rest still have to go on (`build-codec-cef.sh` applies them), and no step at all is a patch
+applied twice or a change outside the list. Nothing is reversed, so an identical block elsewhere in a file can't
+mislead it. Dew's official engine builds use the same replay. A patch only has to
+apply in name order after the ones before it. Not supported, and refused by name: git copy patches, and a patch that
+turns a directory into a file or back. Before 2026-11-26 each patch had to reverse on its own with the rest applied,
+which is why some notes below say a patch keeps out of another's hunks.
+
+`pending/` holds patches that are on main but not in the release engine yet.
 
 The 156 set (CEF 156.0.15, branch 8078, the release engine until this move) is in `8078/`, as it was on main
 before the move: `scripts/build-codec-cef.sh --branch 8078` still builds it, so going back is a revert, not a refit
