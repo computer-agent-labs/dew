@@ -529,9 +529,10 @@ public final class Palette {
 /// neutral veil the glass's own tint carries through (a black 16 % read as a grey film).
 public enum MagicGlass {
   /// Light windows: how much black deepens the glass under the pill and the tile.
-  static let lightPill = 0.10, lightTile = 0.11
-  /// Dark windows: HSLuv lightness step up, saturation added, and how much of it covers.
-  static let darkPillStep = 14.0, darkTileStep = 16.0, darkRicher = 15.0, darkPillOpacity = 0.6, darkTileOpacity = 0.65
+  static let lightPill = 0.12, lightTile = 0.12
+  /// Dark windows: HSLuv lightness step up, saturation added, and how much of it covers (contrast with the sidebar about
+  /// 1.4, a regular workspace's selection's).
+  static let darkPillStep = 22.0, darkTileStep = 24.0, darkRicher = 15.0, darkPillOpacity = 0.7, darkTileOpacity = 0.72
 
   /// The selected page's pill over `background`.
   public static func selection(on background: Color) -> Color {
