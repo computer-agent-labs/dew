@@ -111,7 +111,7 @@ enum PixelSymbolsNames {
     triangle.fill trophy.fill tshirt.fill tv tv.fill u.circle u.circle.fill u.square.fill v.circle v.circle.fill
     v.square.fill video video.badge.plus video.circle.fill video.fill viewfinder w.circle w.circle.fill w.square.fill
     wake wallet.pass.fill wand.and.rays wand.and.stars wand.and.stars.inverse waveform wrench.and.screwdriver.fill
-    x.circle x.circle.fill x.square.fill xmark xmark.circle.fill xmark.square.fill y.circle y.circle.fill y.square.fill
-    z.circle z.circle.fill z.square.fill zzz
+    x.circle x.circle.fill x.square.fill xmark xmark.circle.fill xmark.rectangle xmark.square.fill y.circle
+    y.circle.fill y.square.fill z.circle z.circle.fill z.square.fill zzz
     """.split(whereSeparator: \.isWhitespace).map(String.init)
 }
