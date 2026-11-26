@@ -92,6 +92,8 @@ final class TwinPageCard: NSView {
   /// PaneContent's find bar's `ZStack(alignment: .top)…clipped().padding(.top, topInset)` (main a9153621f): the page
   /// below the band, so the bar never shows over the band while it slides. There only while the bar is (or slides out).
   private var findClip: TwinFindBarClip?
+  /// A closed bar's clip while its bar slides up under the band; gone at once when another bar comes or the page changes.
+  private var leavingFindClip: TwinFindBarClip?
   /// The animation the change being shown came with (the card's observation), for the find bar's slide.
   private var changeMotion: Animation?
   /// "Still waiting for <host>…" over a page that hasn't committed for 20 s (not while it's stuck or crashed).
@@ -616,6 +618,7 @@ final class TwinPageCard: NSView {
       (poppedOut, cut, peekMotion), (engineFullscreenCard, cut, peekMotion), (errorPage?.view, cut, peekMotion),
       (incognitoPage, inside.insetBy(dx: peekInset, dy: peekInset), peekMotion),
       (findClip, Self.findClipFrame(inside, band: bandHeight), motion),
+      (leavingFindClip, Self.findClipFrame(inside, band: bandHeight), motion),
       (findBar, CGRect(x: 0, y: 0, width: inside.width, height: findBar?.height ?? TwinFindBar.height), motion),
       (comeback, contentInClip, motion), (slowPage, contentInClip, motion), (trouble, contentInClip, motion),
       (explain, contentInClip, motion), (magicPreview, contentInClip, motion), (linkPreview, contentInClip, motion),
@@ -765,11 +768,15 @@ final class TwinPageCard: NSView {
   /// (0.2 s, `FindBarView.slide`) as it opens or closes on the page shown (`FindBarView.setShown`, main a9153621f); another
   /// page's bar, or none, comes at once (today's pane keeps one bar view across its pages).
   private func showFindBar(_ tab: BrowserTab, samePage: Bool) {
-    let slide = samePage ? AnimationPolicy.app(changeMotion) : nil
+    // `changeMotion` already went through the app's policy (`withAppAnimation` in `FindBarView.setShown`).
+    let slide = samePage ? changeMotion : nil
     let clipFrame = Self.findClipFrame(bounds, band: bandHeight)
+    // Another page: a bar still sliding out goes at once (today's pane swaps its bar view without animation).
+    if !samePage { dropLeavingFindBar() }
     if page.isFinding {
       if findBar == nil || findBar.map({ $0.tab !== tab }) == true {
         dropFindBar(slide: nil)
+        dropLeavingFindBar()
         let clip = TwinFindBarClip()
         clip.frame = clipFrame
         addSubview(clip, positioned: .below, relativeTo: cover)
@@ -796,18 +803,28 @@ final class TwinPageCard: NSView {
 
   /// Takes the find bar away: sliding up under the band (its clip goes once it has), or at once.
   private func dropFindBar(slide: Animation?) {
-    guard let bar = findBar, let clip = findClip else {
-      findBar?.removeFromSuperview()
-      findBar = nil
-      findClip?.removeFromSuperview()
-      findClip = nil
-      return
-    }
+    let bar = findBar, clip = findClip
     findBar = nil
     findClip = nil
-    guard let slide else { clip.removeFromSuperview(); return }
+    guard let slide, let bar, let clip else {
+      // The bar leaves its clip first: its `viewWillMove` marks this card as the place another page's bar may take over
+      // (`TwinFindBar.replacedIn`: the keys stay in the page).
+      bar?.removeFromSuperview()
+      clip?.removeFromSuperview()
+      return
+    }
+    dropLeavingFindBar()
+    leavingFindClip = clip
     TwinLayerMotion.set(bar, frame: bar.frame.offsetBy(dx: 0, dy: -bar.frame.height), animation: slide)
-    DispatchQueue.main.asyncAfter(deadline: .now() + slide.duration + 0.05) { [weak clip] in clip?.removeFromSuperview() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + slide.duration + 0.05) { [weak self, weak clip] in
+      guard let self, let clip, self.leavingFindClip === clip else { return }
+      self.dropLeavingFindBar()
+    }
+  }
+
+  private func dropLeavingFindBar() {
+    leavingFindClip?.removeFromSuperview()
+    leavingFindClip = nil
   }
 
   /// PaneContent's slow-page overlay (`.id(tab.id)`: a new one per page), over the page and under the find bar.
@@ -1209,6 +1226,7 @@ final class TwinPageCard: NSView {
       showNewPage(live || page.dewPage != .findTheRaccoon, dewPage: live || page.dewPage != nil)
       showDewPage(page.dewPage)
       dropFindBar(slide: nil)
+      dropLeavingFindBar()
       slowPage?.removeFromSuperview()
       slowPage = nil
       showProtectedVideoBar(nil)

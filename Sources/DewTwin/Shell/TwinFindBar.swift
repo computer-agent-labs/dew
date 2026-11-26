@@ -117,8 +117,6 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     E2EViewFramesTwin.tag(self, "findBar")
     observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in self?.update() })
     shown = readShown()
-    // No slide: today's `.transition(.move(edge: .top))` runs under no animation (⌘F sets isFinding outside one), so the
-    // bar comes and goes at once there too.
   }
 
   @available(*, unavailable)
@@ -154,10 +152,16 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   /// (switching between two pages with their bars open leaves them in the page). Cleared at the turn's end.
   private static weak var replacedIn: NSView?
 
+  /// The view that holds a bar's place: its clip's host (each opening has its own clip), else its superview.
+  private static func pane(of superview: NSView?) -> NSView? {
+    superview is TwinFindBarClip ? superview?.superview : superview
+  }
+
   override func viewWillMove(toSuperview newSuperview: NSView?) {
     // Only a pane still on screen: one being freed takes its subviews off in its dealloc, and a weak reference to it then
     // aborts the app (objc_initWeak on a deallocating object; crashed the twin's ui run at be6e8bc21).
-    if newSuperview == nil, tab != nil, let pane = superview, pane.window != nil {
+    // The pane is the page card (or mini-window) round the bar's clip.
+    if newSuperview == nil, tab != nil, let pane = Self.pane(of: superview), pane.window != nil {
       Self.replacedIn = pane
       DispatchQueue.main.async { [weak pane] in if Self.replacedIn === pane { Self.replacedIn = nil } }
     }
@@ -169,7 +173,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     guard window != nil else { pendingFind?.cancel(); return }
     closing = false
     // Another page's bar in the place this one's was: today's same view, given the page (no `onAppear`).
-    if tab != nil, let pane = superview, Self.replacedIn === pane {
+    if tab != nil, let pane = Self.pane(of: superview), Self.replacedIn === pane {
       Self.replacedIn = nil
       return
     }
@@ -228,9 +232,8 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     // Today's row is a first-baseline HStack (centred by its 10 pt padding), not centred piece by piece: against its
     // pixels, Done sits 1 pt, the field 1 pt and the count 2 pt below their centred places.
     // The arrows are always in the row (main 1b0f1de59).
-    let arrowRow = true
     let scale = window?.backingScaleFactor ?? 2
-    done.frame = CGRect(x: x, y: TwinPixel.round((bounds.height - doneHeight) / 2, scale: scale) + (arrowRow ? 1 : 0), width: 60, height: doneHeight)
+    done.frame = CGRect(x: x, y: TwinPixel.round((bounds.height - doneHeight) / 2, scale: scale) + 1, width: 60, height: doneHeight)
     x -= 5
     // Previous and next, always there, off until there's a match to step to (`FindBarView.canStep`).
     let canStep = !shown.query.isEmpty && FindInPageCopy.canStep(shown.result)
@@ -250,11 +253,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     let fieldHeight = field.intrinsicContentSize.height
     let fieldWidth = min(200, max(0, x - 10))
     x -= fieldWidth
-    // With no result the bar is 47 pt and the field's centred place a half pixel at 1x: today's (an NSViewRepresentable
-    // SwiftUI places) takes the pixel above it there, where SwiftUI's views take the one below (at 1x: the empty
-    // bar's field a pixel low, its ring and placeholder; with a result both agree).
-    let fieldY = arrowRow ? TwinPixel.round((bounds.height - fieldHeight) / 2, scale: scale) + 1
-      : (((bounds.height - fieldHeight) / 2 * scale) - 0.5).rounded(.up) / scale
+    let fieldY = TwinPixel.round((bounds.height - fieldHeight) / 2, scale: scale) + 1
     field.frame = CGRect(x: x, y: fieldY, width: fieldWidth, height: fieldHeight)
     if !shown.query.isEmpty, let label = FindInPageCopy.matchLabel(for: shown.result) {
       count.isHidden = false

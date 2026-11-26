@@ -62,6 +62,9 @@ final class TwinMiniWindowRoot: NSView {
   private var searchTipFade: DispatchWorkItem?
   /// ⌘F: over the top of the page, as in a pane.
   private var findBar: TwinFindBar?
+  /// The find bar's clip: the page's rounded frame (today's `.clipShape` on the page), so the bar never shows over the
+  /// header as it slides (main a9153621f's test films the strip above it).
+  private let findClip = TwinFindBarClip()
   /// "Open subpage?" or the page's question, over a 10 % scrim on the page.
   private let questionLayer = QuestionLayer()
   private var question: NSView?
@@ -369,9 +372,9 @@ final class TwinMiniWindowRoot: NSView {
         guard let self else { return false }
         return self.pageQuestionShowing || self.commandModalShowing
       }
-      addSubview(bar, positioned: .above, relativeTo: host)
+      findClip.addSubview(bar)
       findBar = bar
-      bar.frame = CGRect(x: host.frame.minX, y: host.frame.minY - bar.height, width: host.frame.width, height: bar.height)
+      bar.frame = findFrame.offsetBy(dx: 0, dy: -bar.height)
       TwinLayerMotion.set(bar, frame: findFrame, animation: motion)
     } else if !shows, let bar = findBar {
       findBar = nil
@@ -380,8 +383,9 @@ final class TwinMiniWindowRoot: NSView {
     }
   }
 
+  /// The bar's place in its clip (the page's frame).
   private var findFrame: CGRect {
-    CGRect(x: host.frame.minX, y: host.frame.minY, width: host.frame.width, height: findBar?.height ?? TwinFindBar.height)
+    CGRect(x: 0, y: 0, width: host.frame.width, height: findBar?.height ?? TwinFindBar.height)
   }
 
   /// What the page asks (open another app, JS dialogs, permissions, sign-in pop-ups…) shows here, where the page is; it
@@ -536,6 +540,10 @@ final class TwinMiniWindowRoot: NSView {
     outline.frame = card
     outline.cornerRadius = radius
     outline.borderColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    if findClip.superview == nil { addSubview(findClip, positioned: .above, relativeTo: host) }
+    findClip.frame = page
+    findClip.layer?.cornerRadius = max(0, radius - inset)
+    findClip.layer?.cornerCurve = .continuous
     if let bar = findBar { TwinLayerMotion.set(bar, frame: findFrame, animation: nil) }
     // The toasts over the card, at its bottom centre.
     toasts.place(size: card.size, origin: card.origin)
