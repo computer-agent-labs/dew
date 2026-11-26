@@ -399,6 +399,9 @@ class TwinSetupButton: TwinSetupBox {
   override func mouseUp(with event: NSEvent) {
     let inside = bounds.contains(convert(event.locationInWindow, from: nil))
     setPressed(false)
+    // A button on its way out (hidden for hits, or fading: `TwinSetupTransition.remove`) takes no release: a press held
+    // over Stop import as the import ends would act on the finished sheet, and today's removed Button can't.
+    guard allowsHits, !TwinSetupKeyboardLoop.isLeaving(self) else { return }
     // Only a click's own count: Return and VoiceOver's press come as no click (`SetupPress.isRepeatClick`).
     // Pointer action: none — reads the press's click count; the buttons it guards carry their own actions
     if isEnabledButton, inside, !(guardsRepeatClick && event.clickCount > 1) { action() }

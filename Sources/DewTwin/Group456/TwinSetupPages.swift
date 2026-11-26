@@ -620,6 +620,7 @@ private final class TwinImportProfilesColumn: TwinSetupPageColumn, TwinSetupKeyb
         system.toggleProfile(profile)
       }
       E2EViewFramesTwin.tag(item, "setup.importProfile.\(row.name)")
+      item.focusKey = "setup.importProfile#\(row.id)"  // by id: two profiles can share a name
       return item
     }
     let view = TwinSetupImportProfiles(items: items)
