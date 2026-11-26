@@ -21,10 +21,10 @@ replayed one patch at a time, and the tree's files must equal the result after t
 an earlier one: only that many are in the tree, an ERROR. Equal to none: a patch applied twice or a change outside the
 listed patches, a WARNING, or an ERROR with --official. A patch that doesn't replay is a broken patch set, an ERROR.
 --patches-only runs just this check and records nothing; --applied-count prints how many of the listed patches the tree
-holds (build-codec-cef.sh applies the rest). Not supported, so refused by name: git copy patches, and a patch that turns
-a directory into a file or back. A changed or untracked
-file that no listed patch and no CEF patch (cef/patch/patch.cfg) touches is a WARNING, or an ERROR with --official: a
-release engine must be fully accounted for. That part is file-level on purpose; the record has every line.
+holds (build-codec-cef.sh applies the rest; exit 1 when they match no point, 2 for a broken or unsupported set). Not
+supported, so refused by name: git copy patches, and a patch that turns a directory into a file or back. A changed or
+untracked file that no listed patch and no CEF patch (cef/patch/patch.cfg) touches is a WARNING, or an ERROR with
+--official: a release engine must be fully accounted for. That part is file-level on purpose; the record has every line.
 Exit 1 on an error."""
 import ast
 import concurrent.futures
@@ -99,19 +99,28 @@ def files_in_patch(text):
     return names
 
 
-def patch_paths(src, patch, strip="-p1"):
-    """Every path a patch touches, both sides of a rename or copy, by git's own parser (`git apply --numstat -z` names a
-    rename's new side forward and its old side in reverse), so binary, mode-only, empty-file and quoted-path changes
-    count too. Raises ValueError for a path that is absolute or holds a `..` part: nothing outside the tree is read."""
-    if re.search(r"^copy (from|to) ", Path(patch).read_text(errors="surrogateescape"), re.M):
-        raise ValueError(f"{Path(patch).name}: git copy patches aren't supported (write the copy as a new file)")
-    names = set()
+def numstat(src, patch, strip):
+    """(every path a patch touches, git's --summary lines), by git's own parser: `git apply --numstat -z` names a
+    rename's new side forward and its old side in reverse, so both sides count, and so do binary, mode-only, empty-file
+    and quoted-path changes. Only the diffs count: a commit message line such as "copy from x" isn't read."""
+    names, summary = set(), ""
     for direction in ([], ["--reverse"]):
-        result = git(src, "apply", *direction, "--numstat", "-z", strip, str(Path(patch).resolve()), check=False)
+        result = git(src, "apply", *direction, "--numstat", "-z", "--summary", strip, str(Path(patch).resolve()),
+                     check=False)
         if result.returncode != 0:
             raise ValueError(f"{Path(patch).name}: git can't read it: {result.stderr.decode(errors='replace').strip()}")
-        names |= {record.split("\t", 2)[2] for record in result.stdout.decode(errors="surrogateescape").split("\0")
-                  if record}
+        *records, tail = result.stdout.decode(errors="surrogateescape").split("\0")   # the summary follows the records
+        names |= {record.split("\t", 2)[2] for record in records}
+        summary = summary if direction else tail
+    return names, summary
+
+
+def patch_paths(src, patch, strip="-p1"):
+    """Every path a listed patch touches (`numstat`). Raises ValueError for a copy (git's summary says " copy a => b")
+    and for a path that is absolute or holds a `..` part: nothing outside the tree is read."""
+    names, summary = numstat(src, patch, strip)
+    if any(line.startswith(" copy ") for line in summary.splitlines()):
+        raise ValueError(f"{Path(patch).name}: git copy patches aren't supported (write the copy as a new file)")
     outside = sorted(name for name in names if name.startswith("/") or ".." in Path(name).parts)
     if outside:
         raise ValueError(f"{Path(patch).name} names a path outside the tree: {outside[0]}")
@@ -151,8 +160,10 @@ def write_file(path, state):
 
 def pristine(src, names, work):
     """What each file was before Dew's patches: its repository's HEAD, then CEF's own patches that touch it (patch.cfg
-    order, skipping an entry whose `condition` variable isn't set, applied the way CEF's patcher does: `git apply -p0
-    --ignore-whitespace` in the entry's folder), on copies in `work`. {name: (mode, bytes) or None}. Raises ValueError
+    order, skipping an entry whose `condition` variable isn't in the environment, set but empty counting as set, as
+    cef/tools/patcher.py does; applied the way CEF's patcher does: `git apply -p0 --ignore-whitespace` in the entry's
+    folder), on copies in `work`. Which files a CEF patch touches comes from git's parser (`numstat`), never its text, so
+    a quoted path ("caf\\303\\251.cc") and a mode-only change count. {name: (mode, bytes) or None}. Raises ValueError
     when a CEF patch won't go onto HEAD's copy, or for a directory where a patch has a file."""
     state = {}
     for name in names:
@@ -169,13 +180,13 @@ def pristine(src, names, work):
     config = (src / "cef/patch/patch.cfg").read_text() if (src / "cef/patch/patch.cfg").is_file() else "[]"
     entries = ast.literal_eval(config[config.index("["):config.rindex("]") + 1])
     for i, entry in enumerate(entries):
-        if entry.get("condition") and not os.environ.get(entry["condition"]):
+        if "condition" in entry and entry["condition"] not in os.environ:
             continue
         prefix = entry["path"].rstrip("/") + "/" if entry.get("path") else ""
         cef_patch = src / "cef/patch/patches" / f"{entry['name']}.patch"
-        text = cef_patch.read_text(errors="surrogateescape")
-        maybe = [n for n in names if n.startswith(prefix) and n[len(prefix):] in text]   # cheap first cut
-        mine = sorted(n for n in maybe if n[len(prefix):] in patch_paths(src, cef_patch, "-p0")) if maybe else []
+        maybe = [n for n in names if n.startswith(prefix)]
+        touched = numstat(src, cef_patch, "-p0")[0] if maybe else set()
+        mine = sorted(n for n in maybe if n[len(prefix):] in touched)
         if not mine:
             continue
         folder = work / f"cef-{i}"
@@ -197,22 +208,19 @@ def digest(state):
     return None if state is None else hashlib.sha256(state[0].encode() + b"\0" + state[1]).hexdigest()
 
 
-def applied_prefix(src, patches):
-    """(k, None) when the files the listed patches touch hold exactly the first k of them, in list order (k ==
-    len(patches): all of them), or (None, why) when they match no such point: a patch applied twice or a change outside
-    the listed patches. Found by replaying the list, one patch at a time, on a temp copy of those files as they were
-    before Dew's patches (`pristine`), and comparing the tree's files with each step; nothing is reversed, so stacked
-    patches and identical blocks elsewhere in a file can't mislead it. Raises ValueError for a broken patch set (a patch
-    that doesn't replay) or an unsupported form. The copy is a git repository of its own (git apply in a subfolder of
-    another one skips paths), so the tree is never written; it has none of the tree's .gitattributes, which matters only
-    for eol/text attributes on a touched file (none today)."""
-    names = sorted(set().union(*(patch_paths(src, p) for p in patches)))
+def replay(src, patches, also=()):
+    """(names, steps, end): the listed patches replayed one at a time on a temp copy of the files they (and ALSO) touch
+    as those were before Dew's patches (`pristine`). steps[k] is {name: digest} after the first k; end is {name: (mode,
+    bytes) or None} after all of them. Raises ValueError for a broken patch set (a patch that doesn't replay) or an
+    unsupported form. The copy is a git repository of its own (git apply in a subfolder of another one skips paths), so
+    the tree is never written; it has none of the tree's .gitattributes, which matters only for eol/text attributes on
+    a touched file (none today)."""
+    names = sorted(set(also).union(*(patch_paths(src, p) for p in patches)))
     folders = sorted(name for name in names if any(other.startswith(name + "/") for other in names) or
                      (src / name).is_dir() and not (src / name).is_symlink())
     if folders:
         raise ValueError(f"{folders[0]} is a directory and a file in the listed patches: a patch that turns a directory "
                          "into a file (or back) isn't supported")
-    live = {name: digest(read_file(src / name)) for name in names}
     with tempfile.TemporaryDirectory(prefix="engine-patch-stack.") as work:
         work = Path(work)
         copy = work / "tree"
@@ -228,6 +236,18 @@ def applied_prefix(src, patches):
                                  f"the {k} listed before it: a broken patch set "
                                  f"({result.stderr.decode(errors='replace').strip()})")
             steps.append({name: digest(read_file(copy / name)) for name in names})
+        end = {name: read_file(copy / name) for name in names}
+    return names, steps, end
+
+
+def applied_prefix(src, patches):
+    """(k, None) when the files the listed patches touch hold exactly the first k of them, in list order (k ==
+    len(patches): all of them), or (None, why) when they match no such point: a patch applied twice or a change outside
+    the listed patches. Found by replaying the list (`replay`) and comparing the tree's files with each step; nothing is
+    reversed, so stacked patches and identical blocks elsewhere in a file can't mislead it. Raises ValueError for a
+    broken patch set (a patch that doesn't replay) or an unsupported form."""
+    names, steps, _ = replay(src, patches)
+    live = {name: digest(read_file(src / name)) for name in names}
     for k in range(len(patches), -1, -1):
         if steps[k] == live:
             return k, None
@@ -274,8 +294,9 @@ def main():
     if count:
         try:
             k, why = applied_prefix(src, patches)
-        except ValueError as error:
-            k, why = None, str(error)
+        except ValueError as error:   # a broken or unsupported set: 2, so build-codec-cef.sh says which
+            print(f"ERROR: {error}", file=sys.stderr)
+            sys.exit(2)
         if k is None:
             sys.exit(f"ERROR: {why}")
         print(k)

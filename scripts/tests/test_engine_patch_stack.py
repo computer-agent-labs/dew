@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("engine_source_state", SCRIPTS / "engine-source-state.py")
@@ -21,6 +22,7 @@ spec.loader.exec_module(ess)
 
 LOOP = "cef/libcef/browser/browser_message_loop.cc"
 OTHER = "chrome/browser/other.cc"
+CAFE = "chrome/browser/café.cc"
 FAKE_TOOLS = {"tools/update_pgo_profiles.py": "import sys\nsys.exit(42)\n", "cef/tools/gn_args.py": ""}
 
 
@@ -54,20 +56,25 @@ class PatchStackTest(unittest.TestCase):
     def base(self, files, cef_patches=()):
         """Commits FILES ({path: text or bytes}) as HEAD, with patch.cfg listing CEF_PATCHES ((name, diff text[,
         condition variable])). CEF's patches go on uncommitted, as CEF's checkout does (skipping one whose condition
-        variable isn't set; committed meanwhile, while Dew's patches are made on them)."""
+        variable isn't in the environment; committed meanwhile, while Dew's patches are made on them)."""
         cfg = "".join(f"{{'name': '{c[0]}'" + (f", 'condition': '{c[2]}'" if len(c) > 2 else "") + "}," for c in cef_patches)
         self.write({"cef/patch/patch.cfg": f"patches = [{cfg}]\n",
                     **{f"cef/patch/patches/{c[0]}.patch": c[1] for c in cef_patches}, **FAKE_TOOLS, **files})
         git(self.src.parent, "init", "-q", self.src.name)
         git(self.src, "add", "-A")
         git(self.src, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
-        self.cef = [self.src / f"cef/patch/patches/{c[0]}.patch" for c in cef_patches if len(c) < 3]
+        self.cef = [self.src / f"cef/patch/patches/{c[0]}.patch" for c in cef_patches if len(c) < 3 or c[2] in os.environ]
         self.over_base = 0
         if self.cef:
             self.tree()
             git(self.src, "add", "-A")
             git(self.src, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "cef")
             self.over_base = 1
+
+    def environ(self, values):
+        patcher = mock.patch.dict(os.environ, values)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def write(self, files):
         for name, data in files.items():
@@ -255,6 +262,15 @@ class PatchStackTest(unittest.TestCase):
         self.assertIn("copy from a.cc", copy.read_text())
         with self.assertRaisesRegex(ValueError, "0001-copy.patch: git copy patches aren't supported"):
             self.check([copy])
+        edit = self.patch_from("0003-mail", {"a.cc": "".join(lines("a", 20))}, {"a.cc": "".join(lines("a", 20)) + "z\n"})
+        mail = self.patch_dir / "0003-mail.patch"   # git format-patch: a message line may read like a header
+        mail.write_text("From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001\nFrom: t <t@t>\n"
+                        "Subject: [PATCH] mail\n\ncopy from the old pump\nrename from its first name\n---\n a.cc | 1 +\n\n"
+                        + edit.read_text() + "-- \n2.43.0\n")
+        self.assertEqual(self.check([mail]), (0, None))
+        self.tree(mail)
+        self.assertEqual(self.check([mail]), (1, None))
+        self.tree()
         folder = self.patch_from("0002-folder", {"d/x.cc": "x\n"}, {"d/x.cc": None, "d": "now a file\n"})
         with self.assertRaisesRegex(ValueError, "d is a directory and a file in the listed patches: a patch that turns "
                                                 "a directory into a file \\(or back\\) isn't supported"):
@@ -273,21 +289,38 @@ class PatchStackTest(unittest.TestCase):
         scratch = self.tmp / "scratch"   # CEF's patches, -p0 as CEF writes them
         (scratch / Path(OTHER).parent).mkdir(parents=True)
         (scratch / OTHER).write_text("".join(other))
+        cafe, quoted = lines("cafe", 30), '"chrome/browser/caf\\303\\251.cc"'   # git quotes a non-ASCII path
+        cef_cafe = cafe[:20] + ["cef: set but empty\n"] + cafe[20:]
+        (scratch / CAFE).write_text("".join(cafe))
         git(scratch.parent, "init", "-q", scratch.name)
         git(scratch, "add", "-A")
         (scratch / OTHER).write_text("".join(cef_other))
-        cef = git(scratch, "diff", "--no-prefix")
+        (scratch / CAFE).write_text("".join(cef_cafe))
+        cef, cef_empty = git(scratch, "diff", "--no-prefix", "--", OTHER), git(scratch, "diff", "--no-prefix", "--", CAFE)
+        self.assertIn(quoted, cef_empty)
         cef_mode = f"diff --git {OTHER} {OTHER}\nold mode 100644\nnew mode 100755\n"   # a mode-only CEF patch
-        self.base({OTHER: "".join(other)}, cef_patches=[("chrome_other", cef), ("chrome_other_mode", cef_mode),
-                                                         ("not_here", cef.replace("its own", "a conditional"),
-                                                          "PATCH_TEST_OTHER_UNSET")])   # skipped, as CEF's patcher skips it
+        cafe_mode = f"diff --git {quoted} {quoted}\nold mode 100644\nnew mode 100755\n"   # the same, on a quoted path
+        self.environ({"PATCH_TEST_SET_EMPTY": ""})   # CEF's patcher applies an entry whose variable is set, even to ""
+        self.base({OTHER: "".join(other), CAFE: "".join(cafe)},
+                  cef_patches=[("chrome_other", cef), ("chrome_other_mode", cef_mode), ("chrome_cafe_mode", cafe_mode),
+                               ("set_but_empty", cef_empty, "PATCH_TEST_SET_EMPTY"),
+                               ("not_here", cef.replace("its own", "a conditional"),
+                                "PATCH_TEST_OTHER_UNSET")])   # skipped, as CEF's patcher skips it
         self.assertEqual((self.src / OTHER).read_text(), "".join(cef_other))
         self.assertTrue(os.access(self.src / OTHER, os.X_OK))
+        self.assertTrue(os.access(self.src / CAFE, os.X_OK))
         with_c = cef_other[:3] + ["c: dew's line\n"] + cef_other[3:]
-        self.patches = [self.make_patch("0001-c", {OTHER: "".join(with_c)})]
+        self.patches = [self.make_patch("0001-c", {OTHER: "".join(with_c), CAFE: "dew's line\n" + "".join(cef_cafe)})]
         self.reset_to_base()
         self.tree(*self.patches)
         self.assertEqual(self.check(), (1, None))
+        (self.src / CAFE).chmod(0o644)   # CEF's mode change on the quoted path missing
+        self.assertIn(f"{CAFE} matches no point", self.check()[1])
+        self.tree(*self.patches)
+        self.write({CAFE: "dew's line\n" + "".join(cafe)})   # the set-but-empty entry's change missing
+        (self.src / CAFE).chmod(0o755)
+        self.assertIn(f"{CAFE} matches no point", self.check()[1])
+        self.tree(*self.patches)
         self.write({OTHER: "".join(other[:3] + ["c: dew's line\n"] + other[3:])})   # CEF's change missing
         self.assertIn(f"{OTHER} matches no point", self.check()[1])
         self.tree(*self.patches)
@@ -365,6 +398,15 @@ class PatchStackTest(unittest.TestCase):
         self.assertEqual(run.returncode, 3, run.stdout + run.stderr)
         self.assertIn("WARNING: the tree's patched files aren't at any point", run.stderr)
         self.assertIn("patch does not apply: ", run.stderr)
+        (self.patch_dir / "0004-broken.patch").write_text(   # its context is nowhere: the list doesn't replay
+            f"diff --git a/{OTHER} b/{OTHER}\n--- a/{OTHER}\n+++ b/{OTHER}\n@@ -1,2 +1,2 @@\n not\n-there\n+here\n")
+        self.tree(*self.patches)
+        self.assertEqual(self.source_state("--applied-count", patches=sorted(self.patch_dir.glob("*.patch"))).returncode, 2)
+        for official in (False, True):
+            run = self.build(official)
+            self.assertEqual(run.returncode, 3, run.stdout + run.stderr)
+            self.assertIn("the patch list doesn't replay, or has a form the check refuses", run.stderr)
+            self.assertNotIn("aren't at any point", run.stderr)
 
     @unittest.skipUnless(shutil.which("zsh"), "needs zsh")
     def test_build_script_never_puts_a_twin_block_patch_on_twice(self):

@@ -10,10 +10,11 @@ files the patches touch as they were before Dew's patches (their HEAD, plus CEF'
 temp copy one patch at a time, in name order, and finds the step the tree's files equal: all of them is applied, an
 earlier step means the rest still have to go on (`build-codec-cef.sh` applies them), and no step at all is a patch
 applied twice or a change outside the list. Nothing is reversed, so an identical block elsewhere in a file can't
-mislead it. Dew's official engine builds use the same replay. A patch only has to
-apply in name order after the ones before it. Not supported, and refused by name: git copy patches, and a patch that
-turns a directory into a file or back. Before 2026-11-26 each patch had to reverse on its own with the rest applied,
-which is why some notes below say a patch keeps out of another's hunks.
+mislead it. Dew's official engine builds use the same replay, in a fresh tree and in an incremental one
+when the list changes: that one is moved to the new list's replay, never by reversing a patch. A patch only
+has to apply in name order after the ones before it. Not supported, and refused by name: git copy patches, and a patch
+that turns a directory into a file or back. Before 2026-11-26 each patch had to reverse on its own with the rest
+applied, which is why some notes below say a patch keeps out of another's hunks.
 
 `pending/` holds patches that are on main but not in the release engine yet.
 
