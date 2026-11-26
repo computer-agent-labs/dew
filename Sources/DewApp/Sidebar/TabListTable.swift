@@ -2213,7 +2213,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
           let clip = table.enclosingScrollView?.contentView else { return nil }
     let part = table === sideTable ? container.side : container.main
     let rect = table.rect(ofRow: row)
-    let visible = clip.documentVisibleRect
+    var visible = clip.documentVisibleRect
+    // The last `scrollShift` points lie under the part's bottom edge while "Drop here to lock" pushes the list down.
+    visible.size.height = min(visible.height, max(0, clip.bounds.height - part.scrollShift))
     // Under its section's label stuck on the part's top edge, a row is out of view: it goes right under the label.
     let labelRoom = stuckRoom(over: row, in: table)
     guard !visible.contains(rect) || rect.minY < visible.minY + labelRoom - 0.5 else { return nil }
