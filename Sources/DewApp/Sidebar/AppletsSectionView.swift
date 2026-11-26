@@ -163,7 +163,7 @@ private struct AppletTile: View {
     // Magic with nothing lending a colour: the open one plain glass, as a page's pill (`Palette.neutralSelection`), the
     // hovered one hover's glass.
     let plain = palette.plainGlassSelection
-    let fill = !plain ? tint.opacity(lit) : active ? MagicGlass.tileSelection(on: palette.background) : lit > 0 ? palette.frameHighlight : .clear
+    let fill = !plain ? tint.opacity(lit) : active ? palette.neutralSelection?.tile ?? .clear : lit > 0 ? palette.frameHighlight : .clear
     Button { app.actions.goToApplet(tab) } label: {
       TabFaviconView(tab: tab, size: 18, cornerRadius: 3.8)
         .frame(maxWidth: .infinity)

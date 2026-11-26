@@ -167,7 +167,8 @@ public final class Palette {
   /// them as it tints the hub's buttons.
   public var neutralSelection: (page: Color, tile: Color)? {
     if incognito { return (InkGlass.selection, InkGlass.tileSelection) }
-    return plainGlassSelection ? (MagicGlass.selection(on: background), MagicGlass.tileSelection(on: background)) : nil
+    let richer = setting != .custom
+    return plainGlassSelection ? (MagicGlass.selection(on: background, richer: richer), MagicGlass.tileSelection(on: background, richer: richer)) : nil
   }
 
   private static let glassHighlight = Color.dynamic(light: Color.black.opacity(0.08), dark: Color.white.opacity(0.1))
@@ -534,15 +535,16 @@ public enum MagicGlass {
   static let darkPillStep = 22.0, darkTileStep = 24.0, darkRicher = 15.0, darkPillOpacity = 0.7, darkTileOpacity = 0.72
 
   /// The selected page's pill over `background`.
-  public static func selection(on background: Color) -> Color {
+  /// `richer` false on a grey frame (a grey Personal theme, 71): saturating grey only brings out a stray hue (mauve).
+  public static func selection(on background: Color, richer: Bool = true) -> Color {
     .dynamic(light: Color.black.opacity(lightPill),
-             dark: background.darken(by: darkPillStep).saturate(by: darkRicher).opacity(darkPillOpacity))
+             dark: background.darken(by: darkPillStep).saturate(by: richer ? darkRicher : 0).opacity(darkPillOpacity))
   }
 
   /// The selected workspace tile (and the open applet) over `background`: a touch deeper than the pill.
-  public static func tileSelection(on background: Color) -> Color {
+  public static func tileSelection(on background: Color, richer: Bool = true) -> Color {
     .dynamic(light: Color.black.opacity(lightTile),
-             dark: background.darken(by: darkTileStep).saturate(by: darkRicher).opacity(darkTileOpacity))
+             dark: background.darken(by: darkTileStep).saturate(by: richer ? darkRicher : 0).opacity(darkTileOpacity))
   }
 }
 
