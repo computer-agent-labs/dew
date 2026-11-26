@@ -284,7 +284,7 @@ extension UISuites {
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       let permissions = try ctx.unwrap(delegate.agentPermissions, "agent permissions")
       let store = permissions.store
-      let (_, scratch) = try await dewTool(ctx, delegate)
+      let (dewArgs, scratch) = try await dewTool(ctx, delegate)
       let tool = DewInstaller.tool(inApp: Bundle.main.bundleURL)
       let key = UISuites.ownAppKey()
       let asked = permissions.asks, attention = permissions.drawsAttention, limit = AgentPermissions.waitLimit
@@ -352,7 +352,10 @@ extension UISuites {
       ctx.expect(app.library.agentThread(threadID)?.needsYou == true, "the thread needs the person")
       ctx.expectEqual(app.library.agentThread(threadID)?.pendingRequest?.id, first.id, "its waiting request is the ask")
       ctx.expect(E2EViewFrames.frame("agentPermission.scope", in: w) != nil, "the dialog's every-site choice is there")
-      ctx.expectEqual(await shell.run(["dialog", "accept"]).status, 1, "dew dialog accept can't answer it")
+      // Another process's `dew` while the read waits: it can't click the card (the chat is hidden from agents, and no
+      // `dew ui` acts while an ask is open).
+      ctx.expectEqual(await dewArgs(["ui", "click", "20,20"]).status, 1, "dew ui can't click while it's open")
+      ctx.expect(permissions.questions.first === first, "the same ask is still open")
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "dew-ask-in-chat")
 
       // 2. Don't allow: the command is refused; the history says so as the person's answer; the ✋ goes.

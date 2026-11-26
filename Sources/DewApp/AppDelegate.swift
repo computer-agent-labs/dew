@@ -2122,8 +2122,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let permissions = AgentPermissions(store: store, asks: !isTestCopy || options.passthroughSwitches["agent-permissions"] == "ask")
     // Only the real app bounces the Dock or posts a notification: a dev copy or test run's would reach someone at work.
     permissions.drawsAttention = !options.isDevOrTestLaunch
+    permissions.threadIsKept = { [weak self] id in
+      self?.appState?.library.agentThread(id).map { $0.archivedAt == nil } ?? false
+    }
     permissions.present = { [weak self, weak permissions] question in
-      // An outside agent's ask in its session's chat in Agents, as its other asks are.
+      // An outside agent's ask in its session's chat in Agents, as its other asks are; never the dialog
+      // (`threadIsKept` was checked as it opened).
       if question.threadID != nil {
         if let app = self?.appState, let permissions {
           AppExtras.commandLineStart?.openThreadAsk(question, permissions: permissions, app: app)

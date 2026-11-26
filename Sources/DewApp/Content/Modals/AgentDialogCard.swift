@@ -45,6 +45,31 @@ struct AgentDialogCard<Extra: View>: View {
   private var main: ContentModalButton? { buttons.first { $0.role == .mainAction } }
   private var decline: ContentModalButton? { buttons.first { $0.role == .cancelAction } }
 
+  /// The way out, where it applies, and the main choice, on the trailing edge.
+  private var buttonRow: some View {
+    HStack(spacing: 0) {
+      Spacer(minLength: 0)
+      // The safe choice as tall as the main one: neither reads as the lesser.
+      HStack(spacing: 10) {
+        if let decline { AgentDialogDecline(button: decline) }
+        extra()
+        answersMain
+      }
+      .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+
+  /// The way out and the main choice, without where it applies.
+  @ViewBuilder private var answers: some View {
+    if let decline { AgentDialogDecline(button: decline) }
+    answersMain
+  }
+
+  /// Never narrower than the way out beside it.
+  @ViewBuilder private var answersMain: some View {
+    if let main { ContentModalActionButton(button: main, minWidth: 88).fixedSize(horizontal: true, vertical: false) }
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -111,16 +136,20 @@ struct AgentDialogCard<Extra: View>: View {
           .e2eFrame("agentDialog.footnote")
       }
 
-      HStack(spacing: 0) {
-        Spacer(minLength: 0)
-        // The safe choice as tall as the main one: neither reads as the lesser.
-        HStack(spacing: 10) {
-          if let decline { AgentDialogDecline(button: decline) }
-          extra()
-          // Never narrower than the way out beside it.
-          if let main { ContentModalActionButton(button: main, minWidth: 88).fixedSize(horizontal: true, vertical: false) }
+      Group {
+        if inline {
+          // A narrow chat (a page beside it): where it applies on a line of its own above the two answers.
+          ViewThatFits(in: .horizontal) {
+            buttonRow
+            VStack(alignment: .trailing, spacing: 8) {
+              extra()
+              HStack(spacing: 10) { answers }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+          }
+        } else {
+          buttonRow
         }
-        .fixedSize(horizontal: false, vertical: true)
       }
       .padding(.top, inline ? 14 : 22)
     }

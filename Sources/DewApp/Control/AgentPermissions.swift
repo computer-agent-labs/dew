@@ -127,6 +127,9 @@ final class AgentPermissions {
   @ObservationIgnored var withdraw: (AgentAsk) -> Void = { _ in }
   /// Turns on Settings › AI "Allow agents" (the person allowed it from the question).
   @ObservationIgnored var turnOn: () -> Void = {}
+  /// Whether a thread is there to ask in, kept and not archived (`AgentThreadAsks.thread`): an ask for one that has gone
+  /// is over before it opens, never a dialog in the front window instead.
+  @ObservationIgnored var threadIsKept: (UUID) -> Bool = { _ in true }
   /// Whether to bounce the Dock and post a notification when Dew is in the background: the real app only, never a dev copy
   /// or a test run (`AppDelegate.startCommandLineControl`).
   @ObservationIgnored var drawsAttention = true
@@ -206,6 +209,7 @@ final class AgentPermissions {
     }
     // Commands about the same agent, session and site share a question. Callers with no lasting process are one caller
     // per site to the person: a looping agent whose shell is gone doesn't stack card after card.
+    if let thread, !threadIsKept(thread) { return .closed }
     // Asked in a thread's chat: that chat's alone (one process can work in two).
     let question = questions.first {
       $0.agent.key == agent.key && $0.site == site && $0.kind == kind && $0.threadID == thread
@@ -308,6 +312,7 @@ final class AgentPermissions {
   /// asks on its own; a Dew that doesn't ask (`asks` off: dev copies, test runs) lets them go, as it does page access.
   func askToGiveFiles(_ files: [String], to site: String?, for agent: AgentIdentity, thread: UUID? = nil) async -> Outcome {
     guard asks else { return .allowed }
+    if let thread, !threadIsKept(thread) { return .closed }
     let question = AgentFileQuestion(agent: agent, site: site, files: files, threadID: thread)
     fileQuestions.append(question)
     show(question, title: question.title)
