@@ -385,7 +385,15 @@ private enum HintCardPlanner {
         plan.result = CGRect(x: inset.x, y: y, width: width, height: mainHeight)
         y += mainHeight
       } else {
-        let emphasis = colour.readable(on: palette.background, minimum: more ? 7 : Contrast.text)
+        // Both inks made now, the one drawn picked by the card's appearance (high-contrast while Increase contrast is
+        // on: `ColorMath`'s appearance), so a card left open follows the setting when its restyle redraws the words.
+        let plainEmphasis = colour.readable(on: palette.background, minimum: Contrast.text)
+        let strongEmphasis = colour.readable(on: palette.background, minimum: 7)
+        let emphasis = NSColor.dynamic { appearance in
+          let high: [NSAppearance.Name] = [.accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
+                                           .accessibilityHighContrastVibrantLight, .accessibilityHighContrastVibrantDark]
+          return high.contains(appearance.name) ? strongEmphasis : plainEmphasis
+        }
         y += body(model.bodyParts, ink: ink.body, emphasis: emphasis, size: 14, width: width, origin: CGPoint(x: inset.x, y: y), more: more, into: &plan.drawn)
       }
       plan.wordsBottom = y
