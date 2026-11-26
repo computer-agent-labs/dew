@@ -92,20 +92,10 @@ enum TwinAccessibility {
     return elements
   }
 
-  /// The accessibility id of a view, a cell or an element the twin made ("" when unset or none of those).
-  static func identifier(of object: AnyObject) -> String {
-    switch object {
-    case let view as NSView: view.accessibilityIdentifier()
-    case let cell as NSCell: cell.accessibilityIdentifier()
-    case let element as NSAccessibilityElement: element.accessibilityIdentifier() ?? ""
-    default: ""
-    }
-  }
-
-  /// `identifier` on a view, a cell or an element the twin made, written only where it differs: a container is asked for
-  /// its children often, and each write is a change to post.
+  /// `identifier` on a view, a cell or an element the twin made. Written whatever it was: reading an element's id while
+  /// the accessibility server gathers a container's children failed the whole window's children (AXChildren -25205: the
+  /// twin's main window read 14 elements for 56; axids, 26 Nov, when it was written only where it differed).
   static func write(_ identifier: String, on object: AnyObject) {
-    guard Self.identifier(of: object) != identifier else { return }
     switch object {
     case let view as NSView: view.setAccessibilityIdentifier(identifier)
     case let cell as NSCell: cell.setAccessibilityIdentifier(identifier)
@@ -116,42 +106,62 @@ enum TwinAccessibility {
 
   /// The ids `identified` wrote over on a container's elements, put back as each leaves it (`restore`): for a container
   /// whose elements are someone else's for a while (the HTML fullscreen window's page view, back in its pane after).
+  /// Their own ids are read by `keep`, outside an accessibility request (see `write`); one never read goes back unset.
   @MainActor
   final class HandedIDs {
-    private struct Original {
+    private struct Kept {
       weak var object: AnyObject?
-      /// Its id, and its control's or cell's (`identified` writes both).
       var id: String
-      weak var partner: AnyObject?
-      var partnerID: String
     }
 
-    private var originals: [Original] = []
+    /// Ids as `keep` last read them, and the elements handed the container's with what each goes back to.
+    private var known: [ObjectIdentifier: Kept] = [:]
+    private var handed: [ObjectIdentifier: Kept] = [:]
 
-    /// `identified(identifier, children)` for `container`, keeping each element's own id the first time it's handed one;
-    /// those that are no longer in `container` get theirs back.
+    /// Reads the ids of `view` and everything in it (and their cells) as they are now: call from layout, never from
+    /// `accessibilityChildren()`. One already handed the container's id keeps what was read before.
+    func keep(_ view: NSView) {
+      func note(_ object: AnyObject, _ id: String) {
+        let key = ObjectIdentifier(object)
+        guard handed[key]?.object !== object else { return }
+        known[key] = Kept(object: object, id: id)
+      }
+      func visit(_ view: NSView) {
+        note(view, view.accessibilityIdentifier())
+        if let cell = (view as? NSControl)?.cell { note(cell, cell.accessibilityIdentifier()) }
+        view.subviews.forEach(visit)
+      }
+      visit(view)
+      known = known.filter { $0.value.object != nil }
+    }
+
+    /// `identified(identifier, children)` for `container`, remembering what each element goes back to; those no longer
+    /// in `container` get theirs back first. Reads no element's id.
     func identified(_ identifier: String, _ children: [Any], in container: NSView) -> [Any] {
       restore { !TwinAccessibility.isIn($0, container) }
       guard !identifier.isEmpty else { return children }
       let elements = TwinAccessibility.unignored(children)
+      func note(_ object: AnyObject) {
+        let key = ObjectIdentifier(object)
+        guard handed[key]?.object !== object else { return }
+        let own = known[key].flatMap { $0.object === object ? $0.id : nil } ?? ""
+        handed[key] = Kept(object: object, id: own)
+      }
       for element in elements {
         let object = element as AnyObject
-        guard !originals.contains(where: { $0.object === object }) else { continue }
-        let partner: AnyObject? = (object as? NSControl)?.cell ?? (object as? NSCell)?.controlView
-        originals.append(Original(object: object, id: TwinAccessibility.identifier(of: object), partner: partner,
-                                  partnerID: partner.map { TwinAccessibility.identifier(of: $0) } ?? ""))
+        note(object)
+        if let cell = (object as? NSControl)?.cell { note(cell) } else if let control = (object as? NSCell)?.controlView { note(control) }
       }
       return TwinAccessibility.identified(identifier, elements)
     }
 
-    /// Each kept element `leaving` says has left (every one by default) gets its own id back.
+    /// Each handed element `leaving` says has left (every one by default) gets its own id back.
     func restore(where leaving: (AnyObject) -> Bool = { _ in true }) {
-      originals.removeAll { original in
-        guard let object = original.object else { return true }
-        guard leaving(object) else { return false }
-        TwinAccessibility.write(original.id, on: object)
-        if let partner = original.partner { TwinAccessibility.write(original.partnerID, on: partner) }
-        return true
+      for (key, kept) in handed {
+        guard let object = kept.object else { handed[key] = nil; continue }
+        guard leaving(object) else { continue }
+        TwinAccessibility.write(kept.id, on: object)
+        handed[key] = nil
       }
     }
   }

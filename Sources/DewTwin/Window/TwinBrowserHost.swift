@@ -263,6 +263,9 @@ final class TwinHTMLFullscreenRoot: NSView {
     } else {
       if host.superview == nil { addSubview(host) }
       host.frame = bounds
+      // What the page's view and the card are called of their own, read here, out of any accessibility request.
+      handed.keep(host)
+      handed.keep(trouble)
     }
     // `if !state.isEnding { … PageTroubleOverlay }`.
     if isEnding {
