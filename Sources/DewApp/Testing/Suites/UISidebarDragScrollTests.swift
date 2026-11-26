@@ -21,8 +21,11 @@ extension UISuites {
 
       @MainActor func mainOrder(_ ws: String) -> [String] { ctx.order(d, ws).filter { ctx.tab(d, $0)?.area == .main } }
       @MainActor func offset() -> CGFloat { clip.bounds.minY }
-      /// Main's rows in view, in window coordinates (y up).
-      @MainActor func mainView() -> NSRect { container.convert(container.main.scroll.frame, to: nil) }
+      /// Main's rows in view, in window coordinates (y up): where its scroll view is at rest, not where the stuck "Drop
+      /// here to lock" pushes it down while a page is dragged (`Part.scrollShift`).
+      @MainActor func mainView() -> NSRect {
+        container.convert(container.main.scroll.frame.offsetBy(dx: 0, dy: -container.main.scrollShift), to: nil)
+      }
       /// The empty Side section's drop area while dragging, in window coordinates.
       @MainActor func dropArea() -> NSRect? {
         let last = sideTable.numberOfRows - 1
@@ -269,7 +272,9 @@ extension UISuites {
       let container = try ctx.unwrap(list.container, "list container")
 
       @MainActor func order(_ ws: String, _ area: E2ETabSnapshot.Area) -> [String] { ctx.order(d, ws).filter { ctx.tab(d, $0)?.area == area } }
-      @MainActor func inView(_ part: TabListContainerView.Part) -> NSRect { container.convert(part.scroll.frame, to: nil) }
+      @MainActor func inView(_ part: TabListContainerView.Part) -> NSRect {
+        container.convert(part.scroll.frame.offsetBy(dx: 0, dy: -part.scrollShift), to: nil)
+      }
 
       // The labels' spacing: a short workspace, two main pages and two side pages, nothing dragged.
       let short = try await ctx.workspace(d, "Spacing", tree: [("m1", []), ("m2", []), ("s1", []), ("s2", [])])
@@ -379,7 +384,9 @@ extension UISuites {
       let container = try ctx.unwrap(list.container, "list container")
 
       @MainActor func order(_ ws: String, _ area: E2ETabSnapshot.Area) -> [String] { ctx.order(d, ws).filter { ctx.tab(d, $0)?.area == area } }
-      @MainActor func inView(_ part: TabListContainerView.Part) -> NSRect { container.convert(part.scroll.frame, to: nil) }
+      @MainActor func inView(_ part: TabListContainerView.Part) -> NSRect {
+        container.convert(part.scroll.frame.offsetBy(dx: 0, dy: -part.scrollShift), to: nil)
+      }
       @MainActor func offsets() -> (main: CGFloat, side: CGFloat) {
         (container.main.scroll.contentView.bounds.minY, container.side.scroll.contentView.bounds.minY)
       }
