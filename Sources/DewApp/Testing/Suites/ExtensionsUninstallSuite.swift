@@ -106,7 +106,7 @@ final class ExtensionsUninstallSuites: E2ESuiteProvider {
           let info = try ctx.unwrap(model.info(id), "\(label): installed")
           ctx.expectEqual(extensions.currentPasswordManager, id, "\(label): the default password manager")
           ctx.expectEqual(model.scope(of: id, in: ws), .global, "\(label): active everywhere")
-          ctx.expect(model.isPinned(id, in: ws), "\(label): pinned to the title row")
+          ctx.expect(model.isPinned(id, in: ws), "\(label): pinned to the top bar")
           ctx.expect(extensions.icon(id) != nil, "\(label): its own icon (not the puzzle piece)", "iconPNG=\(info.iconPNG?.count ?? 0) B")
           ctx.expect(info.hasPopup && info.isEnabled, "\(label): enabled, with its popup", describe(ws))
           // Back on the workspace's page (the store page took the front), then a click on the icon the title row shows (the
@@ -120,16 +120,10 @@ final class ExtensionsUninstallSuites: E2ESuiteProvider {
           ctx.log("\(label): clicking: \(titleRow())")
           ctx.capture(w, "\(label)-title-row")
           if ctx.canUseRealInput(w) {
-            // The ⋯ comes in while the title is hovered and the pinned icons move over for it (2026-11-10): the
-            // pointer goes onto the icon first, then the click goes where the icon is once the ⋯ is in (clicked where it
-            // was before the hover, it lands on the ⋯).
-            let before = try ctx.unwrap(E2EViewFrames.frame(pinnedID, in: w) ?? E2EViewFrames.frame(ghostID, in: w), "title-row icon frame")
+            // The pointer onto the icon in the title pill first, then the click.
+            let before = try ctx.unwrap(E2EViewFrames.frame(pinnedID, in: w) ?? E2EViewFrames.frame(ghostID, in: w), "title-pill icon frame")
             await E2EInput.hover(to: NSPoint(x: before.midX, y: before.midY), in: w)
-            for _ in 0..<50 {
-              if let more = E2EViewFrames.frame("workspaceTitle.more", in: w),
-                 let icon = E2EViewFrames.frame(pinnedID, in: w) ?? E2EViewFrames.frame(ghostID, in: w), icon.maxX <= more.minX + 1 { break }
-              await ctx.sleep(0.02)
-            }
+            await ctx.sleep(0.1)
             let icon = try ctx.unwrap(E2EViewFrames.frame(pinnedID, in: w) ?? E2EViewFrames.frame(ghostID, in: w), "title-row icon frame")
             await E2EInput.click(at: NSPoint(x: icon.midX, y: icon.midY), in: w)
           } else {

@@ -23,11 +23,11 @@ private func twinLockFade(_ layers: [CALayer?]) {
 }
 
 /// The lock a line starts with while pages are above it (`LockLineMark`): lock.fill, 11 pt medium, primary at 65 %, centred
-/// in a favicon's box the line's 22 pt high; pointed at, "Pages above this line are locked. Clear leaves them." at its
+/// in a favicon's box the line's 22 pt high; pointed at, "Pages above this line are locked. Done and Clear leave them." at its
 /// trailing side (not while Main's line is under the workspace row's panel).
 @MainActor
 final class TwinLockLineMark: NSView {
-  static let tip = "Pages above this line are locked. Clear leaves them."
+  static let tip = "Pages above this line are locked. Done and Clear leave them."
   private let glyph = TwinStillLayer()
   private let coverable: Bool
   private var lockTip: TwinToolTip?
@@ -352,10 +352,23 @@ final class TwinSideLockLine: NSView {
 /// the accent a mild step lighter, in the dashed outline lit while a page is over it (`.lockedSection`); 5 pt above and
 /// below it in its row (`TabListRowMetrics.lockDropAreaHeight`). In a swipe's preview (`preview`, `\.sidebarPreview`,
 /// main 93f692df5): never lit, no Tips anchor (a neighbouring preview shows mid-swipe) and its own test id.
+///
+/// Shown while a page is dragged, and (main 472ce392a) while the pointer rests between the workspace's title and the
+/// hairline with nothing locked yet (`TabListController.lockDropAreaHoverTarget`): with the pointer on it, a trailing
+/// tooltip says what locking does (`LockDropAreaCell`'s `showsTooltip`: the list's `hoveringLockDropTooltip`, no drag,
+/// not the tour's sidebar step, the line not under the workspace row's panel). The list hears that hover, not the
+/// view: the tooltip follows it (`externalHover`) and starts as a freshly revealed area comes in under the pointer
+/// (`showOnAppear`), waiting its lane's full delay (`.dewToolTipLane()`).
 @MainActor
 final class TwinLockDropArea: NSView {
+  static let tip = "Locked pages stay open above this line. Done and Clear leave them."
   private let app: AppState
   private let preview: Bool
+  /// The list's workspace (`LockDropAreaCell(workspace:)`); nil: the window's current one.
+  weak var workspace: Workspace? {
+    didSet { if workspace !== oldValue { watchTip() } }
+  }
+  private var lockTip: TwinToolTip?
   private let outline = TwinDropOutline()
   private let glyph = TwinStillLayer()
   private let label = TwinLabel(labelWithString: "Drop here to lock")
@@ -388,6 +401,39 @@ final class TwinLockDropArea: NSView {
       self.shown = Shown(self.app, preview: self.preview)
       self.needsLayout = true
     })
+    // A preview's never shows (`showsTooltip` false: no rows, no external hover).
+    if !preview {
+      TwinToolTipLane.mark(self)
+      let tip = TwinToolTip(on: self, app: app, side: .trailing) { [weak self] in
+        self?.showsTooltip == true ? [DewToolTip(Self.tip)] : []
+      }
+      tip.showOnAppear = true
+      lockTip = tip
+      watchTip()
+    }
+  }
+
+  /// `LockDropAreaCell`'s `hovered`: the list has the pointer on the revealed area, no page is dragged, the tour isn't
+  /// on the sidebar's sections and the workspace row's panel doesn't cover the line.
+  private var showsTooltip: Bool {
+    let showsSections = (workspace ?? app.currentWorkspace)?.liveState.showsSections == true
+    return app.sidebar.tabDrag == nil && !showsSections && app.sidebar.hoveringLockDropTooltip && !app.workspaceRow.coversActionsRow
+  }
+
+  /// The tooltip's hover is the list's (`externalHover: showsTooltip`), observed again with the workspace it reads.
+  private func watchTip() {
+    lockTip?.externalHover = { [weak self] in self?.showsTooltip }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    appeared()
+  }
+
+  /// Given a row (a new one, or a reused view given this one) or come into a window: a hover the list already has on it
+  /// starts the tooltip's wait (`showOnAppear`).
+  func appeared() {
+    if window != nil { lockTip?.appeared() }
   }
 
   /// Whether a page is over it and the accent, kept from their observation: `layout()` reads only these. A preview's is

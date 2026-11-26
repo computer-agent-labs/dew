@@ -43,13 +43,13 @@ public struct ButtonLayout: Hashable, Sendable {
     case sidebarToggle
     case lazySearch
 
-    /// Where it is by default (and goes back to when put back). The sidebar's row: the sidebar button and Lazy Search,
-    /// nothing else.
+    /// Where it is by default (and goes back to when put back). The sidebar's row: the sidebar button, Ask Dew and Lazy
+    /// Search (Dew Agent just left of Lazy Search).
     public var defaultPlace: Place {
       switch self {
-      case .focusMode, .dewAgent, .downloads, .splitScreen: return .topBar
+      case .focusMode, .downloads, .splitScreen: return .topBar
       case .backForward, .reload, .copyLink: return .titleBar
-      case .sidebarToggle, .lazySearch: return .sidebar
+      case .sidebarToggle, .dewAgent, .lazySearch: return .sidebar
       }
     }
 
@@ -211,8 +211,8 @@ public struct ButtonLayout: Hashable, Sendable {
   /// Lists a newer build stores that this one doesn't know: kept as they are.
   public private(set) var otherLists: [String: [String]] = [:]
 
-  /// Today's fixed buttons: focus mode, Dew Agent, downloads, side page; back / forward, reload, copy link; the sidebar
-  /// button and Lazy Search.
+  /// The default buttons: focus mode, downloads, side page; back / forward, reload, copy link; the sidebar button, Ask
+  /// Dew Agent and Lazy Search.
   public static let standard = ButtonLayout(topBar: defaults(.topBar), titleBar: defaults(.titleBar), sidebar: defaults(.sidebar), removed: [])
 
   private static func defaults(_ place: Place) -> [Item] { BuiltIn.allCases.filter { $0.defaultPlace == place }.map(Item.builtIn) }

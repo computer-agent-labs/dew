@@ -188,8 +188,8 @@ struct WorkspaceCreateButtonView: View {
 
 /// Workspace title section (`TabList/WorkspaceTitle/WorkspaceTitleView.swift`): above the first page,
 /// below the applets, at a page row's size (2026-10-01; it was in the sidebar footer from 09-29): a page's 36 pt
-/// pill, as wide as theirs, the title where their favicons start, the workspace's pinned extensions at its
-/// right end; Tidy and Clear are on the row under it (`WorkspaceActionsRow`). The title + icon is one
+/// pill, as wide as theirs, the title where their favicons start (the workspace's pinned extensions are in the top
+/// bar's title pill since 2026-11-26); Tidy and Clear are on the row under it (`WorkspaceActionsRow`). The title + icon is one
 /// button → Workspace Settings popover, where the name and icon are edited. ⌥W / "Rename" open the
 /// popover on the name, "Change Icon" on the icon picker. The pill lights while the row is hovered or the popover is open,
 /// in the frame's hover chip (`Palette.frameHighlight`, like the workspace tiles).
@@ -200,28 +200,15 @@ struct WorkspaceTitleView: View {
   @Environment(\.sidebarShown) private var sidebarShown
   @State private var hovering = false
   @State private var pressed = false
-  @State private var width: CGFloat = 250
   /// A click on the title while the popover is open closes it (the popover's own outside-click close comes first).
   @State private var closedAt: Date?
-  /// The title's whole width, unshortened (hat, name and icon): the pinned icons give way to it.
-  @State private var titleWidth: CGFloat = 0
   @State private var moreHovered = false
 
   private var editing: WorkspaceLiveState.EditingAttribute? { workspace.liveState.editingAttribute }
 
-  /// The ⋯ shows while the title is hovered or its settings are open; the extensions move over for it
-  /// (with the workspace row on or off).
+  /// The ⋯ shows while the title is hovered or its settings are open (with the workspace row on or off).
   /// Never on Agents: its settings are Dew's (`editWorkspace` refuses them), so neither the ⋯ nor a click opens them.
   private var moreShown: Bool { (hovering || editing != nil) && !workspace.isAgents }
-
-  /// The pinned icons that fit beside the whole title, at most three: as the sidebar narrows they go one at a time
-  /// (3, 2, 1) before the name shortens (2026-11-10). The ⋯'s room counts though it only shows on hover.
-  private var inlineExtensions: Int {
-    let used = Metrics.tabContentInset - 1 + titleWidth + 4 + Metrics.tabPadding + Metrics.leftIconWidth
-      + (app.extensions?.titleExtraIconWidth(in: workspace.id) ?? 0)
-    let fit = Int(((width - used) / 29).rounded(.down))
-    return app.extensions?.titleInlineLimit(fit: fit, in: workspace.id) ?? 0
-  }
 
   private func toggleSettings() {
     guard !workspace.isAgents else { return }
@@ -264,17 +251,6 @@ struct WorkspaceTitleView: View {
               .frame(height: Metrics.workspaceTitleIconSize)
           }
         }
-        .background {
-          // The whole title, unshortened, measured: the pinned icons give way to it.
-          HStack(spacing: 5) {
-            if workspace.isPrivate { Color.clear.frame(width: 14, height: 1) }
-            Text(workspace.displayTitle).font(.system(size: 15, weight: .semibold)).kerning(0.1)
-            if !(workspace.isPrivate && workspace.icon == Workspace.incognitoIcon) { Color.clear.frame(width: 18, height: 1) }
-          }
-          .fixedSize()
-          .hidden()
-          .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { titleWidth = $0 }
-        }
         // The first letter on the page favicons' edge (2026-10-01): the text's 1 pt side bearing short of
         // `tabContentInset`.
         .padding(.leading, Metrics.tabContentInset - 1)
@@ -288,9 +264,6 @@ struct WorkspaceTitleView: View {
       .accessibilityIdentifier("workspaceTitle.settings")
       // It toggles the settings, as the ⋯ does: a click on either that cancels a new workspace goes through.
       .background(NewWorkspaceClickCancel.SettingsToggleArea())
-      // ≤ 3 pinned icons, as many as fit beside the whole title; the rest are in the settings' extensions (no ⋮ menu).
-      ExtensionsTitleRowCluster(workspace: workspace, rowWidth: width, rowHovered: hovering || editing != nil,
-                                overflowMenu: false, inlineLimit: inlineExtensions)
       if moreShown {
         // The workspace's settings, as the title's click (the ⋯ is how the workspace row's title
         // edits; here both do). A page row's ⋯, its whole box the button.
@@ -317,7 +290,6 @@ struct WorkspaceTitleView: View {
     // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .animationWrapper(.interactiveSpring(), value: hovering)
-    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
     // Beside the title, arrow pointing at its pill. In the footer it opened above
     // (`.top`): beside the window's bottom edge AppKit pushed it up and the arrow slid into its rounded corner.
     // Only on screen: asked for while the sidebar is hidden (a workspace created from the command bar), it opens once the
