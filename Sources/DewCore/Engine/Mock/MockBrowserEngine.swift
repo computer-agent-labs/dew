@@ -674,10 +674,21 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   /// `window.close()` from the page.
   public func simulateWindowClose() { delegate?.browserDidRequestClose(self) }
   /// The main-frame load of `url` failed with `code` (a certificate warning's deny, `ERR_CERT_*`).
-  public func simulateLoadError(code: Int, url: URL) {
+  /// `stillLoading`: the error comes while the failed load still loads, as Chromium's does (it commits its error page,
+  /// then stops loading).
+  public func simulateLoadError(code: Int, url: URL, stillLoading: Bool = false) {
     state.lastError = LoadError(code: code, description: MockPage.errorName(code), failedURL: url)
     state.loadFailureCount += 1
-    state.isLoading = false
+    state.isLoading = stillLoading
+    notify([.loading, .content])
+  }
+  /// A main-frame navigation to `url` began and nothing has committed yet: the last load's error goes, as WebKit's
+  /// `didStartProvisionalNavigation` clears it (a certificate warning's page then stays under it until a page commits).
+  public func simulateNavigationStart(to url: URL) {
+    state.lastError = nil
+    state.isLoading = true
+    state.navigationPendingSince = Date()
+    state.pendingNavigationURL = url
     notify([.loading, .content])
   }
   /// A one-page app's route (`history.pushState`): the address changes, no navigation, no new page.

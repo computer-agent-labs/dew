@@ -544,6 +544,9 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         }
         ctx.log("the card's menu as shown: \(menu.titles) (picture \(menu.saved ? "kept" : "not taken"))")
         ctx.expectEqual(menu.titles, ["Open in Chromium"], "the card's right-click menu")
+        // An agent gets the card, never the page WebKit still holds under it (/drm/plain.html): its buttons as commands,
+        // Open in Chromium the person's; scripts refused.
+        await Self.agentsGetTheErrorCard(ctx, tab, hidden: "DRM plain", openInChromium: true)
         // The button: the failed address, not the page WebKit still holds (/drm/plain.html: the failed load never
         // committed), loads in Chromium, now that the server's back.
         let up = await f.setComeback(up: true)
@@ -2324,4 +2327,31 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
   @MainActor static func captureBoth(_ ctx: E2EContext, _ app: AppState, _ w: NSWindow, _ name: String) async {
     await UISuites.captureLightAndDark(ctx, app, w, "webkit-routing-" + name)
   }
+
+  /// An agent on a page showing Dew's error card: `dew text` is the card (its title, its buttons as
+  /// commands, `openInChromium`: that one the person's) and never the page `hidden` under it (a WebKit page's site from
+  /// before the failed load, Chromium's own error page); `dew js` is refused. Nothing is asked of the person.
+  @MainActor static func agentsGetTheErrorCard(_ ctx: E2EContext, _ tab: BrowserTab, hidden: String, openInChromium: Bool) async {
+    guard let delegate = NSApp.delegate as? AppDelegate,
+          let (dew, _) = try? await UISuites().dewTool(ctx, delegate, json: false) else {
+      ctx.expect(false, "agents: the dew tool")
+      return
+    }
+    let page = tab.id.uuidString
+    let text = await dew(["text", "--tab", page])
+    ctx.log("agents on the error card: dew text: exit \(text.status), \(text.stdout) \(text.stderr)")
+    ctx.expect(text.status == 0 && text.stdout.hasPrefix("error page: ") && text.stdout.contains("ways out:"),
+               "agents: dew text is Dew's error card", text.stdout + text.stderr)
+    ctx.expect(!text.stdout.contains(hidden) && !text.stdout.contains("This site can"), "agents: not the page under it", text.stdout)
+    if openInChromium {
+      ctx.expect(text.stdout.contains("- Open in Chromium: only the person can, in Dew"), "agents: Open in Chromium is the person's", text.stdout)
+    }
+    let script = await dew(["js", "--tab", page, "document.title"])
+    ctx.log("agents on the error card: dew js: exit \(script.status), \(script.stdout) \(script.stderr)")
+    ctx.expect(script.status != 0 && script.stderr.contains("Dew's error card"), "agents: dew js is refused",
+               "exit \(script.status): \(script.stdout) \(script.stderr)")
+    ctx.expect(!script.stdout.contains(hidden), "agents: and never ran in the page under it", script.stdout)
+    ctx.expect((NSApp.delegate as? AppDelegate)?.agentPermissions?.hasOpenQuestion != true, "agents: nothing asked of the person")
+  }
+
 }

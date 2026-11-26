@@ -120,6 +120,14 @@ final class LocalProjects {
     return memory.project(for: address)
   }
 
+  /// A refused local page's card, as `ErrorPageView` draws it in place of Dew's usual one (its server isn't running):
+  /// its title and text, and the project's command and folder; nil for any other failure, or with the switch off.
+  func refusedCard(_ error: LoadError, pageURL: URL?) -> LocalProjectCopy.Refused? {
+    let url = error.failedURL ?? pageURL
+    guard error.code == ErrorPageContent.NetError.connectionRefused, isOn, let address = LocalAddress(url) else { return nil }
+    return LocalProjectCopy.refused(address, remembered: remembered(for: url))
+  }
+
   // MARK: Looking
 
   private func documentLoaded(_ id: UUID) {

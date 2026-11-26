@@ -324,6 +324,71 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertNil(runtime.popupCertificateWarning(for: p), "a page has no pop-up warning: its error card is the warning")
   }
 
+  /// What agents meet on a page, Peek or pop-up with Dew's error card or a certificate warning (`errorCard(shownBy:)`):
+  /// the card while its error shows (a retry keeps it), none for ERR_ABORTED (which has no card), and, once a navigation
+  /// away from it begins, the card still (`leaving`) until the next page commits: a WebKit page's site from before the
+  /// card is still under it until then. Going back over it (WebKit drops the card, nothing loads) ends it at once.
+  func testAgentsMeetAnErrorCardAndNotThePageUnderItUntilTheNextPageCommits() async throws {
+    let tab = await openTab("https://example.org/a")
+    let p = page(tab)
+    let site = URL(string: "https://self-signed.example.com/")!
+    XCTAssertNil(runtime.errorCard(shownBy: p), "an ordinary page")
+    p.simulateLoadError(code: -3, url: URL(string: "https://example.org/b")!)
+    XCTAssertNil(runtime.errorCard(shownBy: p), "ERR_ABORTED: no card, the page is left alone")
+
+    // Dew's error card for a host that doesn't resolve: the same as a warning, its own kind.
+    let nowhere = URL(string: "https://nowhere.example.com/")!
+    p.simulateLoadError(code: -105, url: nowhere)
+    let card = try XCTUnwrap(runtime.errorCard(shownBy: p), "Dew's error card")
+    XCTAssertFalse(card.isCertificate)
+    XCTAssertFalse(card.loading)
+    p.simulateLoading(true)  // its Try Again, or its own retry (`retryFailedLoad` keeps the error)
+    XCTAssertEqual(runtime.errorCard(shownBy: p)?.loading, true, "trying again: waited for")
+    p.simulateLoadError(code: -105, url: nowhere)
+    p.simulateNavigationStart(to: URL(string: "https://example.net/")!)
+    XCTAssertEqual(runtime.errorCard(shownBy: p)?.leaving, true, "left, nothing committed yet")
+    XCTAssertEqual(runtime.errorCard(shownBy: p)?.url, nowhere)
+    p.load(URL(string: "https://example.net/")!)
+    XCTAssertNil(runtime.errorCard(shownBy: p), "the next page committed")
+
+    p.simulateLoadError(code: -202, url: site)
+    XCTAssertEqual(runtime.errorCard(shownBy: p), AgentErrorCard(error: p.state.lastError!))
+    XCTAssertEqual(runtime.errorCard(on: tab)?.leaving, false, "by its page too")
+    p.simulateLoading(true)  // a reload or Continue anyway of it: the error stays while it tries
+    XCTAssertEqual(runtime.errorCard(shownBy: p)?.leaving, false, "a retry of it: still the warning")
+    XCTAssertEqual(runtime.errorCard(shownBy: p)?.loading, true, "and loading again: its answer is under way")
+    p.simulateLoadError(code: -202, url: site)
+    // Chromium reports the error while the failed load still commits its error page: a new warning, not loading again.
+    p.simulateLoadError(code: -201, url: site, stillLoading: true)
+    XCTAssertEqual(runtime.errorCard(shownBy: p)?.loading, false, "a new warning while its own load ends isn't loading again")
+    p.simulateLoading(false)
+    XCTAssertEqual(runtime.errorCard(shownBy: p)?.loading, false)
+    p.simulateLoading(true)
+    XCTAssertEqual(runtime.errorCard(shownBy: p)?.loading, true, "a load after it was shown is")
+    p.simulateLoadError(code: -202, url: site)
+
+    p.simulateNavigationStart(to: URL(string: "https://example.net/")!)
+    XCTAssertEqual(runtime.errorCard(shownBy: p)?.leaving, true, "left, nothing committed yet: what's under it isn't the page")
+    XCTAssertEqual(runtime.errorCard(shownBy: p)?.url, site)
+    p.load(URL(string: "https://example.net/")!)
+    XCTAssertNil(runtime.errorCard(shownBy: p), "the next page committed")
+
+    p.simulateLoadError(code: -202, url: site)
+    p.simulateNavigationStart(to: site)
+    p.stopLoading()
+    XCTAssertNil(runtime.errorCard(shownBy: p), "Back over it (no load): the page under it is shown again")
+
+    // A pop-up's (a Peek's alike) is its own.
+    let host = PopupHost()
+    runtime.host = host
+    p.simulateWindowOpen(url: site, disposition: .newPopup, features: PopupFeatures(width: 400, height: 500, isPopup: true))
+    await drainMainQueue()
+    let popup = try XCTUnwrap(host.shown.last as? MockBrowserHandle)
+    popup.simulateLoadError(code: -201, url: site)
+    XCTAssertEqual(runtime.errorCard(shownBy: popup)?.error.code, -201, "the pop-up's")
+    XCTAssertNil(runtime.errorCard(shownBy: p), "not its page's")
+  }
+
   /// The pass Continue anyway gives is for the one load it starts: a navigation to another host, or a retry that fails
   /// another way (offline, no such host) with no certificate question, takes it away.
   func testContinueAnywaysPassGoesWithANavigationElsewhereOrARetryThatFailsAnotherWay() async throws {

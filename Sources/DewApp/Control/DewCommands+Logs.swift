@@ -23,6 +23,7 @@ extension DewCommands {
     let since = try sinceOption(args)
     let format = try fileFormat(args, allowsHAR: false)
     if args.has("stop") { return stopWatching(summary, console: true) }
+    try refuseLogsUnderErrorCard(summary)
     // A page's messages and requests are its site's content.
     let shown = try await requireAgentAccess(to: summary)
     let logs = try await watch(summary, console: true, network: false)
@@ -58,6 +59,7 @@ extension DewCommands {
       return Int(n)
     } ?? 64 * 1024
     if args.has("stop") { return stopWatching(summary, console: false) }
+    try refuseLogsUnderErrorCard(summary)
     if args.has("bodies"), args.has("follow") { throw Failure("--bodies can't go with --follow: ask for them afterwards", code: 2) }
     let shown = try await requireAgentAccess(to: summary)
     let logs = try await watch(summary, console: false, network: true)
@@ -158,7 +160,8 @@ extension DewCommands {
     if let question = pageDialog(of: summary) {
       throw Failure("the page is waiting on its dialog, so it can't be watched yet: \(question) (dew dialog accept or dismiss answers it)")
     }
-    let browser = try await browser(summary)
+    // Under Dew's error card (not a certificate warning) its logs are still the page's (`AgentErrorCard.refusesLogs`).
+    let browser = try await browser(summary, underErrorCard: errorCard(on: summary).map { !$0.refusesLogs } ?? false)
     if let logs = pageLogs[summary.id], logs.browser !== browser {
       // The page was loaded again from nothing (unloaded to save memory, its process gone): a new DevTools session.
       logs.stop()
@@ -187,6 +190,12 @@ extension DewCommands {
   func stopWatchingPages() {
     for logs in pageLogs.values { logs.stop() }
     pageLogs = [:]
+  }
+
+  /// `dew console` and `dew network` under a card: refused under a certificate warning (or one being left); under Dew's
+  /// other cards they go on (`AgentErrorCard.refusesLogs`).
+  func refuseLogsUnderErrorCard(_ summary: TabSummary) throws {
+    if let card = errorCard(on: summary), card.refusesLogs { throw Failure(card.refusal) }
   }
 
   func reloadUnderWatch(_ summary: TabSummary) async throws {
