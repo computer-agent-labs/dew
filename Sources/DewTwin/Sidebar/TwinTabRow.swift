@@ -1469,6 +1469,12 @@ final class TwinTabRow: NSView {
 
   // MARK: Layout
 
+  /// Another screen's scale: the emboss and the key's bottom are drawn again for it.
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsLayout = true
+  }
+
   // Launch tally: the row joining the window (its layers, the pointer's and tooltips' tracking).
   override func viewDidMoveToWindow() {
     let launchTally = TwinLaunchTally.begin()
@@ -1709,9 +1715,12 @@ final class TwinTabRow: NSView {
     let fillColor = (neutralFill ? shown.frameHighlight : shown.tabColor(opaque: false)).cgColor(in: appearance)
     if fill.backgroundColor != fillColor { fill.backgroundColor = fillColor }
     let embossed = shown.pill.isEmbossed && !pressed
+    // One scale for both (the emboss's own falls back to the layer's without a window: a row drawn for a still).
+    let edgeScale = window?.backingScaleFactor ?? layer?.contentsScale ?? 2
     keyEdge.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: embossed,
-                   scale: window?.backingScaleFactor ?? 2)
-    emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: embossed)
+                   scale: edgeScale)
+    emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: embossed,
+                  scale: edgeScale)
     // Dragged: never shown as a page in the list, its place a dashed outline (`PageDropOutline`), lit in its slot.
     let dragged = shown.dragged
     let lit = shown.dragLit

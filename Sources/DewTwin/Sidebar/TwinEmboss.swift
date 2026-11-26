@@ -365,11 +365,14 @@ final class TwinKeyEdge {
     if side.isHidden == on { side.isHidden = !on }
     if foot.isHidden == footOn { foot.isHidden = !footOn }
     guard on else { return }
-    let frame = rect.insetBy(dx: -Self.margin, dy: -Self.margin)
+    // Sized from the picture (whole pixels), as the emboss's light: a fractional width isn't stretched by part of a pixel.
+    func frame(of image: CGImage) -> CGRect {
+      CGRect(x: rect.minX - Self.margin, y: rect.minY - Self.margin, width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+    }
     if let image = Self.image(.side, size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale) {
       if side.contents as AnyObject? !== image { side.contents = image }
       if side.contentsScale != scale { side.contentsScale = scale }
-      side.frame = frame
+      side.frame = frame(of: image)
     } else {
       side.contents = nil
     }
@@ -377,7 +380,7 @@ final class TwinKeyEdge {
     if let image = Self.image(.foot, size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale) {
       if foot.contents as AnyObject? !== image { foot.contents = image }
       if foot.contentsScale != scale { foot.contentsScale = scale }
-      foot.frame = frame
+      foot.frame = frame(of: image)
     } else {
       foot.contents = nil
     }
