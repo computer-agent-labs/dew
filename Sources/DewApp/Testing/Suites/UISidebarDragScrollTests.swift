@@ -89,6 +89,28 @@ extension UISuites {
       try await ctx.waitUntil("every page has a row", timeout: 3) {
         long.order.allSatisfy { UUID(uuidString: $0).flatMap(list.rowIndex(ofTab:)) != nil }
       }
+      // 0. The list at its top, a page picked up low: the lift takes Main's title off its top edge, and "Drop here to lock"
+      //    sticks there then, pushing the pages down. The rows still show as far higher as the drop area's room.
+      clip.scroll(to: NSPoint(x: clip.bounds.minX, y: 0))
+      container.main.scroll.reflectScrolledClipView(clip)
+      try await ctx.waitUntil("the list at its top", timeout: 2) { offset() < 0.01 }
+      await ctx.sleep(0.2)
+      let topOrder = mainOrder(long.ws), topView = mainView()
+      let lowRows = topOrder.filter { id in
+        d.e2eSidebarRowFrame(tabID: id).map { $0.minY >= topView.minY && $0.midY - topView.minY < topView.height * DragStartShift.bottomFraction } ?? false
+      }
+      let lowPicked = try ctx.unwrap(lowRows.first, "a page in the bottom quarter")
+      let lowAbove = try ctx.unwrap(topOrder.firstIndex(of: lowPicked).flatMap { topOrder[safe: $0 - 1] }, "the page above it")
+      let lowBefore = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: lowAbove), "the row above it")
+      let lowDrag = try await pickUp(lowPicked)
+      let lowRoom = topView.height - mainView().height
+      let lowAfter = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: lowAbove), "the row above it, while dragging")
+      ctx.log("picked up low at the top: push \(container.main.scrollShift) pt; drop area's room \(lowRoom) pt; row \(lowBefore.minY) → \(lowAfter.minY)")
+      ctx.expect(container.main.scrollShift > 0, "the lift stuck Drop here to lock on Main's top edge", "\(container.main.scrollShift) pt")
+      ctx.expect(abs(lowAfter.minY - (lowBefore.minY + lowRoom)) < 1, "lifted past the title, the row is as far higher as the drop area's room",
+                 "\(lowAfter.minY - lowBefore.minY) pt")
+      try await dropInTheMiddle(lowDrag, lowPicked, long.ws)
+
       // The list at its end: the last page is the active one.
       let last = try ctx.unwrap(mainOrder(long.ws).last, "last page")
       try await ctx.clickRow(d, w, last)

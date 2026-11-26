@@ -143,16 +143,22 @@ final class TabListContainerView: NSView {
       // The pages it pushes under the part's bottom edge can scroll back up into view: as much room under the list's
       // end (a page picked up low stays above the Side section, `DragStartShift`). Gone again, the list back within it.
       didSet {
+        pushClamp = 0
         guard scroll.contentInsets.bottom != scrollShift else { return }
         scroll.contentInsets.bottom = scrollShift
         guard scrollShift < oldValue else { return }
         let clip = scroll.contentView
         let within = clip.constrainBoundsRect(clip.bounds).origin
         guard abs(within.y - clip.bounds.minY) > 0.01 else { return }
+        pushClamp = clip.bounds.minY - within.y
         clip.scroll(to: within)
         scroll.reflectScrolledClipView(clip)
       }
     }
+    /// How far the last change of `scrollShift` put the list back within its range: its pages moved down that much.
+    fileprivate var pushClamp: CGFloat = 0
+    /// `scrollShift` as drawn now, with its glide (`setLabel`).
+    var shownScrollShift: CGFloat { scrollShift + TabListContainerView.slideOffset(of: scroll.layer, key: "dew.lockDrop.scroll") }
     fileprivate(set) var pin: Pin?
     /// The section label stuck on the part's top edge (`top` negative while the next one pushes it out).
     fileprivate(set) var label: Pin?
@@ -330,7 +336,8 @@ final class TabListContainerView: NSView {
       let topMask = max(0, max(0, new.top + new.height) - newShift)
       Self.fade(part.scroll, with: part.pagesFade, below: topMask, above: max(0, scrollHeight - newShift), clearTail: newShift > 0.5)
       if let scrollLayer = part.scroll.layer {
-        Self.lockDropGlide(scrollLayer, from: oldShift - newShift, key: "dew.lockDrop.scroll")
+        // Less what putting the list back within its range moved the pages already (scrolled into the room under its end).
+        Self.lockDropGlide(scrollLayer, from: oldShift - newShift - part.pushClamp, key: "dew.lockDrop.scroll")
       }
       CATransaction.commit()
       return
@@ -976,7 +983,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let dragStarted = dragging && !builtDuringDrag
     let pickedUp = dragStarted ? pickedUpRow() : nil
     let dropTops = dragJustEnded && animated && app.preferences.enableAnimations ? mainRowTops() : nil
-    let shiftBefore = container?.main.scrollShift ?? 0
+    let shiftBefore = container?.main.scrollShift ?? 0, shownBefore = container?.main.shownScrollShift ?? 0
     builtDuringDrag = dragging
     if dragJustEnded { dropPassAfterRelease = CACurrentMediaTime() - app.dragController.releaseTime }
     let update: RowUpdate = !animated ? (switchingSidebars ? .keep : .reload) : dragJustEnded ? .snap : .animated
@@ -988,10 +995,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     updatePinnedRow()
     if animate, let pinnedRowTops { container?.slidePinnedRows(from: pinnedRowTops, smoothLockDrop: lockDropOnly) }
     // "Drop here to lock" stuck on Main's top edge came in with the drag, or went with it, and moved Main's pages
-    // (`TabListContainerView.setLabel`).
-    let shiftMoved = (container?.main.scrollShift ?? 0) - shiftBefore
-    if let pickedUp { shiftForDragStart(pickedUp, shiftMoved: shiftMoved, animated: animate) }
-    if let dropTops { slideMainRows(from: dropTops, shiftMoved: shiftMoved) }
+    // (`TabListContainerView.setLabel`): from where they were drawn, mid-glide too.
+    if let pickedUp { shiftForDragStart(pickedUp, shiftBefore: shiftBefore, shownBefore: shownBefore, animated: animate) }
+    if let dropTops { slideMainRows(from: dropTops, shiftMoved: (container?.main.scrollShift ?? 0) - shownBefore) }
     // Rows came, went or moved, maybe under a still pointer.
     scheduleHoverReconcile()
     // The drag's rows came in (the Side section's drop area, the lift) under the pointer: the drag tracks
@@ -1811,16 +1817,22 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// A page picked up in the bottom quarter of Main's rows: Main scrolls so every row shows as far above where it was as
   /// the drag's Side section took from Main's part (its drop area on the list's bottom edge), and the rows slide up
   /// there (`DragStartShift`).
-  /// `shiftMoved`: how far the stuck "Drop here to lock" coming in pushed Main's pages down meanwhile, as one coming in
-  /// above the row in the list.
-  private func shiftForDragStart(_ picked: PickedUpRow, shiftMoved: CGFloat, animated: Bool) {
+  /// `shiftBefore`, `shownBefore`: Main's push by the stuck "Drop here to lock" before the pass, as set and as drawn. Its
+  /// coming in pushes Main's pages down, as one coming in above the row in the list.
+  private func shiftForDragStart(_ picked: PickedUpRow, shiftBefore: CGFloat, shownBefore: CGFloat, animated: Bool) {
     guard let container, let table, let i = rowIndex(ofTab: picked.tabID), i < sideStart else { return }
     let scroll = container.main.scroll
+    let pushed = container.main.scrollShift - shiftBefore
     guard let shift = DragStartShift.scroll(rowMidY: picked.midY, partHeight: picked.viewHeight,
-                                            rowShift: table.rect(ofRow: i).minY - picked.top + shiftMoved,
+                                            rowShift: table.rect(ofRow: i).minY - picked.top + pushed,
                                             partShrink: picked.viewHeight - scroll.frame.height),
-          let moved = scrollPart(scroll, of: table, by: shift) else { return }
+          var moved = scrollPart(scroll, of: table, by: shift) else { return }
+    // The lift can take Main's title off its top edge: "Drop here to lock" sticks there then and pushes the pages down
+    // too (`listScrolled`), as far again.
+    let pushedByLift = container.main.scrollShift - shiftBefore - pushed
+    if pushedByLift > 0.5 { moved += scrollPart(scroll, of: table, by: pushedByLift) ?? 0 }
     guard animated else { return }
+    let shiftMoved = container.main.scrollShift - shownBefore
     // Each row in view now starts where it was drawn: the slide the row change gave it (same start, same timing), plus
     // the scroll, less the push (the rows take it in their slide, so they go straight up). Rows that just came into view
     // come up from under the Side section.
@@ -2205,7 +2217,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // Under its section's label stuck on the part's top edge, a row is out of view: it goes right under the label.
     let labelRoom = stuckRoom(over: row, in: table)
     guard !visible.contains(rect) || rect.minY < visible.minY + labelRoom - 0.5 else { return nil }
-    var y = rect.minY < visible.minY + labelRoom ? rect.minY - labelRoom : rect.maxY - (part.frame.height - pinnedRowHeight(under: i))
+    var y = rect.minY < visible.minY + labelRoom
+      ? rect.minY - labelRoom : rect.maxY - (part.frame.height - part.scrollShift - pinnedRowHeight(under: i))
     // The first page under a section's anchored unit, with no locked page above its line (only its label): the list
     // goes to its top, the label in view too.
     if rect.minY < visible.minY + labelRoom, let anchor = anchors(in: table).first,
