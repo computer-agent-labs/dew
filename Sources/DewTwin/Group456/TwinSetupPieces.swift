@@ -707,7 +707,8 @@ final class TwinSetupStepHeader: TwinSetupBox {
   private var dots: [CALayer] = []
   private var dotColors: [CGColor?] = []
 
-  init(step: Int, count: Int, canGoBack: Bool = true, showsBack: Bool = true, back: @escaping () -> Void) {
+  /// `idPrefix`: the probes' names, `<prefix>.back` and `<prefix>.steps` ("import" on the import sheet).
+  init(step: Int, count: Int, canGoBack: Bool = true, showsBack: Bool = true, idPrefix: String = "setup", back: @escaping () -> Void) {
     self.step = step
     self.count = count
     self.canGoBack = canGoBack
@@ -718,8 +719,8 @@ final class TwinSetupStepHeader: TwinSetupBox {
     backButton.isHidden = !showsBack
     addSubview(backButton)
     addSubview(dotsView)
-    E2EViewFramesTwin.tag(backButton, "setup.back")
-    E2EViewFramesTwin.tag(dotsView, "setup.steps")
+    E2EViewFramesTwin.tag(backButton, "\(idPrefix).back")
+    E2EViewFramesTwin.tag(dotsView, "\(idPrefix).steps")
     place(animation: nil)
   }
 
@@ -1089,12 +1090,15 @@ final class TwinSetupSecondaryButton: TwinSetupButton {
   let id: String
   private let label: NSTextField
 
-  init(title: String, id: String = "setup.secondary", action: @escaping () -> Void) {
+  /// `disabled`: `.disabled(…)`, the quiet style's off look (40 %), no clicks ("Stopping…" while an import stops).
+  init(title: String, id: String = "setup.secondary", disabled: Bool = false, action: @escaping () -> Void) {
     self.title = title
     self.id = id
     label = TwinSetupText.line(title, font: .systemFont(ofSize: 13, weight: .medium), color: .secondaryLabelColor)
     super.init(press: .quiet, action: action)
     guardsRepeatClick = true
+    isEnabledButton = !disabled
+    setAccessibilityEnabled(!disabled)
     addSubview(label)
     setAccessibilityLabel(title)
     E2EViewFramesTwin.tag(self, id)
@@ -1422,6 +1426,15 @@ final class TwinSetupChoiceRow: TwinSetupBox {
   private let card: TwinSetupSelectableCard
   private let titleLabel: NSTextField
   private let detailLabel: NSTextField?
+  /// The plain line, changed in place (a browser's late count).
+  var detail: String? {
+    get { detailLabel?.stringValue }
+    set {
+      guard let detailLabel, let newValue, newValue != detailLabel.stringValue else { return }
+      detailLabel.stringValue = newValue
+      needsLayout = true
+    }
+  }
   /// Picked: its card raised with the ring (a change redraws the card in place).
   var selected: Bool {
     get { card.selected }
@@ -1469,15 +1482,37 @@ final class TwinSetupChoiceRow: TwinSetupBox {
   }
 }
 
-/// A single choice (SetupPieces.swift's `SetupRadio`). On: a mandarin disc with a heavy check (half its size) in the colour
-/// on the accent; off: an empty ring, primary at 22 %, 1.5 pt.
+/// The check drawn as a stroke (SetupPieces.swift's `SetupCheckmark`, main db8853614/2394a53b6): three points in its box,
+/// so it sits in the middle of a small disc or box (the SF Symbol's baseline sat it low).
+enum TwinSetupCheckmark {
+  static func path(in rect: CGRect) -> CGPath {
+    let path = CGMutablePath()
+    path.move(to: CGPoint(x: rect.minX + rect.width * 0.24, y: rect.minY + rect.height * 0.50))
+    path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.425, y: rect.minY + rect.height * 0.685))
+    path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.76, y: rect.minY + rect.height * 0.285))
+    return path
+  }
+
+  /// `.stroke(onAccent, style: StrokeStyle(lineWidth:, lineCap: .round, lineJoin: .round))` on a quiet shape layer.
+  static func apply(to layer: CAShapeLayer, rect: CGRect, lineWidth: CGFloat, appearance: NSAppearance) {
+    layer.path = path(in: rect)
+    layer.fillColor = nil
+    layer.strokeColor = TwinSetupColors.onAccent.cgColor(in: appearance)
+    layer.lineWidth = lineWidth
+    layer.lineCap = .round
+    layer.lineJoin = .round
+  }
+}
+
+/// A single choice (SetupPieces.swift's `SetupRadio`). On: a mandarin disc with the drawn check (`TwinSetupCheckmark`, at
+/// least 1.75 pt, 12.5 % of its size) in the colour on the accent; off: an empty ring, primary at 22 %, 1.5 pt.
 @MainActor
 final class TwinSetupRadio: TwinSetupDecor {
   var on: Bool { didSet { if on != oldValue { needsLayout = true } } }
   let size: CGFloat
   private let ring = TwinSetupLayers.quiet(TwinStillShapeLayer())
   private let disc = TwinSetupLayers.quiet(TwinStillShapeLayer())
-  private let check = TwinSetupLayers.quiet(TwinStillLayer())
+  private let check = TwinSetupLayers.quiet(TwinStillShapeLayer())
 
   init(on: Bool, size: CGFloat = 18) {
     self.on = on
@@ -1505,22 +1540,20 @@ final class TwinSetupRadio: TwinSetupDecor {
     disc.fillColor = TwinSetupColors.accent.cgColor(in: appearance)
     disc.isHidden = !on
     check.isHidden = !on
-    if on, let g = TwinSymbols.image("checkmark", pointSize: size * 0.5, weight: .heavy, color: TwinSetupColors.onAccent, appearance: appearance, scale: scale) {
-      g.apply(to: check)
-      check.frame = CGRect(x: box.midX - g.size.width / 2, y: box.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
-    }
+    check.frame = bounds
+    if on { TwinSetupCheckmark.apply(to: check, rect: box, lineWidth: max(1.75, size * 0.125), appearance: appearance) }
   }
 }
 
 /// A multiple-choice tick (SetupPieces.swift's `SetupCheckbox`): a rounded square (r 28 % of its size), so it never reads as
-/// the rows' symbol discs. On: mandarin with a heavy check (55 % of its size); off: a 1.5 pt line, primary at 45 %
-/// (strong enough to hold in a dimmed row).
+/// the rows' symbol discs. On: mandarin with the drawn check (`TwinSetupCheckmark`, at least 1.65 pt, 14 % of its size);
+/// off: a 1.5 pt line, primary at 45 % (strong enough to hold in a dimmed row).
 @MainActor
 final class TwinSetupCheckbox: TwinSetupDecor {
   var on: Bool { didSet { if on != oldValue { needsLayout = true } } }
   let size: CGFloat
   private let box = TwinSetupLayers.quiet(TwinStillShapeLayer())
-  private let check = TwinSetupLayers.quiet(TwinStillLayer())
+  private let check = TwinSetupLayers.quiet(TwinStillShapeLayer())
 
   init(on: Bool, size: CGFloat = 14) {
     self.on = on
@@ -1551,10 +1584,8 @@ final class TwinSetupCheckbox: TwinSetupDecor {
       box.strokeColor = NSColor.labelColor.opacity(0.45).cgColor(in: appearance)
     }
     check.isHidden = !on
-    if on, let g = TwinSymbols.image("checkmark", pointSize: size * 0.55, weight: .heavy, color: TwinSetupColors.onAccent, appearance: appearance, scale: scale) {
-      g.apply(to: check)
-      check.frame = CGRect(x: rect.midX - g.size.width / 2, y: rect.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
-    }
+    check.frame = bounds
+    if on { TwinSetupCheckmark.apply(to: check, rect: rect, lineWidth: max(1.65, size * 0.14), appearance: appearance) }
   }
 }
 
@@ -1672,8 +1703,8 @@ struct TwinSetupCalloutAction: Identifiable {
 }
 
 /// A callout's action (`SetupPromptCallout.button`): a link (12 pt semibold, the accent), or, in a wait's one row, a
-/// small button 24 pt high, r7: `filled` (the accent, its ink on it), `tinted` (the accent at 16 %, the accent's ink),
-/// `quiet` (12 pt medium, secondary, no fill). One press per click (`guardsRepeatClick`).
+/// small button 24 pt high, r7: `filled` (the accent, its ink on it), `tinted` (primary at 8 %, 12 % in dark, in the
+/// primary ink; main 2394a53b6), `quiet` (12 pt medium, secondary, no fill). One press per click (`guardsRepeatClick`).
 @MainActor
 final class TwinSetupCalloutButton: TwinSetupButton {
   let kind: TwinSetupCalloutAction.Kind
@@ -1707,16 +1738,17 @@ final class TwinSetupCalloutButton: TwinSetupButton {
     super.layout()
     let appearance = effectiveAppearance
     switch kind {
-    // A link reads in the app's accent (deeper on light, readable), not the card's brand mandarin.
+    // A link reads in the app's accent (deeper on light, readable), not the card's brand mandarin; a tinted action's
+    // words are the primary label on its grey fill (today's `SetupCallout`: `Color.accentMain`, `Color.primary`).
     case .link: label.textColor = .accentMain
-    case .tinted: label.textColor = TwinSetupColors.accent
+    case .tinted: label.textColor = .labelColor
     case .filled: label.textColor = TwinSetupColors.onAccent
     case .quiet: label.textColor = .secondaryLabelColor
     }
     // The layer's own background in Core Animation's continuous corner (TwinShapes.fill); none for a link or quiet one.
     TwinShapes.fill(fill, bounds, radius: 7)
     fill.backgroundColor = kind == .filled ? TwinSetupColors.accent.cgColor(in: appearance)
-      : kind == .tinted ? TwinSetupColors.accent.opacity(0.16).cgColor(in: appearance) : nil
+      : kind == .tinted ? NSColor.labelColor.opacity(isDark ? 0.12 : 0.08).cgColor(in: appearance) : nil
     let s = TwinSetupText.size(label)
     TwinSetupText.place(label, x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
   }

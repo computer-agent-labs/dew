@@ -496,8 +496,8 @@ final class TwinModalLayer: NSView {
       return
     }
     let dimensions = ModalLayout.dimensions(for: modal)
-    // The import panel is offered what's left under its top, as today's layer pads the panel down from the window's top
-    // (its title row gives way first when the grid doesn't fit: `TwinImportChooser.headerHeight`).
+    // The import sheet is offered what's left under its top: its height is the same on every step, less in a short window
+    // (today's layer passes it `min(568, window − top − 24)`, main d9b2829ed).
     (content as? TwinSyncBrowserModalView)?.offeredHeight = bounds.height - ModalLayout.topOffset(for: modal, windowHeight: bounds.height)
       - (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
     // A dialog card is its own width (`ModalDialogView`'s frame), centred.
@@ -550,15 +550,11 @@ final class TwinModalLayer: NSView {
         // and a card off the grid leaves its clip views to align their content themselves, which AppKit skips now and
         // then after the card's height changes (⌘K's card after Space's): the list and the field half a point low.
         ?? CGRect(x: ((bounds.width - width) / 2).rounded(), y: pixelAligned(top + boxed), width: width, height: height)
-    // The import panel's height eases with its stage (SyncBrowserModalView's `animationWrapper(.easeInOut(duration: 0.2),
-    // value: stage)`); the window resizing or a new modal places it at once.
-    let stageMotion: Animation? = content is TwinSyncBrowserModalView && placedContent === content && content.frame.width == frame.width
-      && content.frame.minY == frame.minY && content.frame.height != frame.height ? AnimationPolicy.app(.easeInOut(duration: 0.2)) : nil
     // Lazy Search's card follows History's edits on their motion (`TwinLazySearch.heightMotion`), only in place.
     let searchMotion: Animation? = (content as? TwinLazySearch).flatMap { search in
       placedContent === content && content.frame.width == frame.width && content.frame.minY == frame.minY ? search.heightMotion : nil
     }
-    let placeMotion = stageMotion ?? searchMotion
+    let placeMotion = searchMotion
     placedContent = content
     TwinLayerMotion.set(content, frame: frame, animation: placeMotion)
     placeTourLine(over: content is TwinLazySearch && shown ? frame : nil)
