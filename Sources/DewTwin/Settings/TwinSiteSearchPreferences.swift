@@ -777,7 +777,7 @@ final class TwinSiteSearchPreferences: NSView {
       field.cell?.wraps = false
       field.delegate = self
       field.setAccessibilityLabel(label)
-      field.setAccessibilityIdentifier(id)
+      TwinAccessibility.setIdentifier(id, on: field)
       addSubview(field)
       E2EViewFramesTwin.tag(self, id)
     }

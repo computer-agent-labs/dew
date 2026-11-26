@@ -684,8 +684,10 @@ final class SidebarCreateMenu: NSView {
 
     override var isFlipped: Bool { true }
 
+    /// A `TwinLabel`: its natural width keeps the cell's 2 pt inset either side, which the row's layout counts on. A plain
+    /// field measures the bare text from macOS 27, so every name and shortcut lost its last letters to "…".
     private static func label(_ text: String, font: NSFont, color: NSColor) -> NSTextField {
-      let label = NSTextField(labelWithString: text)
+      let label = TwinLabel(labelWithString: text)
       label.font = font
       label.textColor = color
       label.lineBreakMode = .byTruncatingTail

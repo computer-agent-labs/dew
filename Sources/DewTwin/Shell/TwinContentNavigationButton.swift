@@ -79,6 +79,9 @@ final class TwinContentNavigationButton: NSView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  /// A button to VoiceOver, named by its words: its title isn't a text of its own (today's `Button`).
+  override func accessibilityChildren() -> [Any]? { TwinAccessibility.withoutTexts(super.accessibilityChildren() ?? []) }
+
   override var isFlipped: Bool { true }
 
   private var padding: CGFloat { bloated ? 10 : inModal ? 6 : 8 }

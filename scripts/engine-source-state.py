@@ -3,6 +3,8 @@
 Read-only on the tree.
 
 Usage: scripts/engine-source-state.py <chromium src> [--official] [--record OUT] <patch>...
+       scripts/engine-source-state.py <chromium src> --patches-only [--official] <patch>...
+       scripts/engine-source-state.py <chromium src> --applied-count <patch>...
 
 Record (--record OUT, written as SOURCE-STATE.diff into every dist): the HEAD of chromium/src and of every git
 repository nested under it (gclient's own list, .gclient_entries, plus cef; a directory walk when that file is
@@ -12,16 +14,27 @@ git config says. One `git status` per repository finds its HEAD and changes; rep
 SHA-256 goes in the dist's manifest, so the manifest describes what was compiled, listed patches or not. (Git-ignored
 files aren't in it; official builds also record every file the build compiled, scripts/engine-source-inputs.py.)
 
-Check: every listed patch must be present (`git apply --check --reverse`), or it fails. A changed or untracked file
-that no listed patch and no CEF patch (cef/patch/patch.cfg) touches is a WARNING, or an ERROR with --official: a
-release engine must be fully accounted for. The check is file-level on purpose; the record has every line.
+Check (`applied_prefix`): the files the listed patches touch must hold exactly the list, in list order. Patches may stack
+(a later one edits lines an earlier one added), so nothing is reversed: on a temp copy of those files as they were before
+Dew's patches (their repository's HEAD, plus CEF's own patches where they touch them, applied as CEF does), the list is
+replayed one patch at a time, and the tree's files must equal the result after the last one. Equal to the result after
+an earlier one: only that many are in the tree, an ERROR. Equal to none: a patch applied twice or a change outside the
+listed patches, a WARNING, or an ERROR with --official. A patch that doesn't replay is a broken patch set, an ERROR.
+--patches-only runs just this check and records nothing; --applied-count prints how many of the listed patches the tree
+holds (build-codec-cef.sh applies the rest). Not supported, so refused by name: git copy patches, and a patch that turns
+a directory into a file or back. A changed or untracked
+file that no listed patch and no CEF patch (cef/patch/patch.cfg) touches is a WARNING, or an ERROR with --official: a
+release engine must be fully accounted for. That part is file-level on purpose; the record has every line.
 Exit 1 on an error."""
 import ast
 import concurrent.futures
 import hashlib
+import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 DIFF = ["-c", "diff.mnemonicPrefix=false", "-c", "diff.noprefix=false", "-c", "core.quotePath=false"]
@@ -86,19 +99,197 @@ def files_in_patch(text):
     return names
 
 
+def patch_paths(src, patch, strip="-p1"):
+    """Every path a patch touches, both sides of a rename or copy, by git's own parser (`git apply --numstat -z` names a
+    rename's new side forward and its old side in reverse), so binary, mode-only, empty-file and quoted-path changes
+    count too. Raises ValueError for a path that is absolute or holds a `..` part: nothing outside the tree is read."""
+    if re.search(r"^copy (from|to) ", Path(patch).read_text(errors="surrogateescape"), re.M):
+        raise ValueError(f"{Path(patch).name}: git copy patches aren't supported (write the copy as a new file)")
+    names = set()
+    for direction in ([], ["--reverse"]):
+        result = git(src, "apply", *direction, "--numstat", "-z", strip, str(Path(patch).resolve()), check=False)
+        if result.returncode != 0:
+            raise ValueError(f"{Path(patch).name}: git can't read it: {result.stderr.decode(errors='replace').strip()}")
+        names |= {record.split("\t", 2)[2] for record in result.stdout.decode(errors="surrogateescape").split("\0")
+                  if record}
+    outside = sorted(name for name in names if name.startswith("/") or ".." in Path(name).parts)
+    if outside:
+        raise ValueError(f"{Path(patch).name} names a path outside the tree: {outside[0]}")
+    return names
+
+
+def repository_of(src, name):
+    """(the git repository holding src/name, name relative to it): chromium/src or a nested one, such as cef."""
+    folder = (src / name).parent
+    while folder != src and not (folder / ".git").exists():
+        folder = folder.parent
+    return folder, str((src / name).relative_to(folder))
+
+
+def read_file(path):
+    """(mode, bytes) of a file on disk as git would store it, or None when there's none."""
+    if os.path.islink(path):
+        return "120000", os.fsencode(os.readlink(path))
+    if not path.is_file():
+        return None
+    return ("100755" if os.access(path, os.X_OK) else "100644"), path.read_bytes()
+
+
+def write_file(path, state):
+    if os.path.lexists(path):
+        path.unlink()
+    if state is None:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode, data = state
+    if mode == "120000":
+        os.symlink(os.fsdecode(data), path)
+    else:
+        path.write_bytes(data)
+        path.chmod(0o755 if mode == "100755" else 0o644)
+
+
+def pristine(src, names, work):
+    """What each file was before Dew's patches: its repository's HEAD, then CEF's own patches that touch it (patch.cfg
+    order, skipping an entry whose `condition` variable isn't set, applied the way CEF's patcher does: `git apply -p0
+    --ignore-whitespace` in the entry's folder), on copies in `work`. {name: (mode, bytes) or None}. Raises ValueError
+    when a CEF patch won't go onto HEAD's copy, or for a directory where a patch has a file."""
+    state = {}
+    for name in names:
+        repo, relative = repository_of(src, name)
+        entry = git(repo, "ls-tree", "-z", "HEAD", "--", relative).stdout.decode(errors="surrogateescape")
+        if entry:
+            mode, kind, sha = entry.split("\t", 1)[0].split()
+            if kind != "blob":
+                raise ValueError(f"{name} is a directory at HEAD and a file in a listed patch: a patch that turns a "
+                                 "directory into a file (or back) isn't supported")
+            state[name] = (mode, git(repo, "cat-file", "blob", sha).stdout)
+        else:
+            state[name] = None
+    config = (src / "cef/patch/patch.cfg").read_text() if (src / "cef/patch/patch.cfg").is_file() else "[]"
+    entries = ast.literal_eval(config[config.index("["):config.rindex("]") + 1])
+    for i, entry in enumerate(entries):
+        if entry.get("condition") and not os.environ.get(entry["condition"]):
+            continue
+        prefix = entry["path"].rstrip("/") + "/" if entry.get("path") else ""
+        cef_patch = src / "cef/patch/patches" / f"{entry['name']}.patch"
+        text = cef_patch.read_text(errors="surrogateescape")
+        maybe = [n for n in names if n.startswith(prefix) and n[len(prefix):] in text]   # cheap first cut
+        mine = sorted(n for n in maybe if n[len(prefix):] in patch_paths(src, cef_patch, "-p0")) if maybe else []
+        if not mine:
+            continue
+        folder = work / f"cef-{i}"
+        folder.mkdir()
+        git(folder, "init", "-q")
+        for name in mine:
+            write_file(folder / name[len(prefix):], state[name])
+        include = ["--include=" + re.sub(r"([][*?\\])", r"\\\1", n[len(prefix):]) for n in mine]   # literal, not a glob
+        result = git(folder, "apply", "-p0", "--ignore-whitespace", *include, str(cef_patch), check=False)
+        if result.returncode != 0:
+            raise ValueError(f"CEF's {entry['name']}.patch doesn't go onto HEAD's {', '.join(mine)}, so their state "
+                             f"before Dew's patches is unknown: {result.stderr.decode(errors='replace').strip()}")
+        for name in mine:
+            state[name] = read_file(folder / name[len(prefix):])
+    return state
+
+
+def digest(state):
+    return None if state is None else hashlib.sha256(state[0].encode() + b"\0" + state[1]).hexdigest()
+
+
+def applied_prefix(src, patches):
+    """(k, None) when the files the listed patches touch hold exactly the first k of them, in list order (k ==
+    len(patches): all of them), or (None, why) when they match no such point: a patch applied twice or a change outside
+    the listed patches. Found by replaying the list, one patch at a time, on a temp copy of those files as they were
+    before Dew's patches (`pristine`), and comparing the tree's files with each step; nothing is reversed, so stacked
+    patches and identical blocks elsewhere in a file can't mislead it. Raises ValueError for a broken patch set (a patch
+    that doesn't replay) or an unsupported form. The copy is a git repository of its own (git apply in a subfolder of
+    another one skips paths), so the tree is never written; it has none of the tree's .gitattributes, which matters only
+    for eol/text attributes on a touched file (none today)."""
+    names = sorted(set().union(*(patch_paths(src, p) for p in patches)))
+    folders = sorted(name for name in names if any(other.startswith(name + "/") for other in names) or
+                     (src / name).is_dir() and not (src / name).is_symlink())
+    if folders:
+        raise ValueError(f"{folders[0]} is a directory and a file in the listed patches: a patch that turns a directory "
+                         "into a file (or back) isn't supported")
+    live = {name: digest(read_file(src / name)) for name in names}
+    with tempfile.TemporaryDirectory(prefix="engine-patch-stack.") as work:
+        work = Path(work)
+        copy = work / "tree"
+        copy.mkdir()
+        git(copy, "init", "-q")
+        for name, state in pristine(src, names, work).items():
+            write_file(copy / name, state)
+        steps = [{name: digest(read_file(copy / name)) for name in names}]
+        for k, patch in enumerate(patches):
+            result = git(copy, "apply", "-p1", str(Path(patch).resolve()), check=False)
+            if result.returncode != 0:
+                raise ValueError(f"{Path(patch).name} doesn't apply to the files as they were before Dew's patches plus "
+                                 f"the {k} listed before it: a broken patch set "
+                                 f"({result.stderr.decode(errors='replace').strip()})")
+            steps.append({name: digest(read_file(copy / name)) for name in names})
+    for k in range(len(patches), -1, -1):
+        if steps[k] == live:
+            return k, None
+    for name in names:
+        if all(step[name] != live[name] for step in steps):
+            return None, (f"{name} matches no point of the listed patches (before them, or after any of them in order): "
+                          "a patch applied twice or a change outside the listed patches")
+    mixed = sorted(name for name in names if live[name] != steps[-1][name])
+    return None, (f"the patched files are at different points of the list ({', '.join(mixed[:4])} not at its end): a "
+                  "patch missing in the middle, or a change outside the listed patches")
+
+
 def main():
     args = sys.argv[1:]
     if not args:
         sys.exit(__doc__)
-    src, official, record, patches = Path(args.pop(0)), False, None, []
+    src, official, record, patches_only, count, patches = Path(args.pop(0)), False, None, False, False, []
     while args:
         arg = args.pop(0)
         if arg == "--official":
             official = True
+        elif arg == "--patches-only":
+            patches_only = True
+        elif arg == "--applied-count":
+            count = True
         elif arg == "--record":
             record = Path(args.pop(0))
         else:
             patches.append(Path(arg))
+
+    def check_patches():
+        try:
+            k, why = applied_prefix(src, patches)
+        except ValueError as error:
+            return [str(error)]
+        if k is None:
+            if official:
+                return [why]
+            print(f"WARNING: {why}", file=sys.stderr)
+        elif k < len(patches):
+            return [f"only the first {k} listed patches are in the tree: {patches[k].name} and the ones after it aren't"]
+        return []
+
+    if count:
+        try:
+            k, why = applied_prefix(src, patches)
+        except ValueError as error:
+            k, why = None, str(error)
+        if k is None:
+            sys.exit(f"ERROR: {why}")
+        print(k)
+        return
+
+    if patches_only:
+        problems = check_patches()
+        for problem in problems:
+            print(f"ERROR: {problem}", file=sys.stderr)
+        if problems:
+            sys.exit(1)
+        print(f"the tree's patched files hold exactly the {len(patches)} listed patches "
+              "(replayed in order on the files as they were before them)")
+        return
 
     repos = repositories(src)
     nested = {r for r in repos if r != "."}
@@ -120,13 +311,13 @@ def main():
         record.write_bytes(text)
     print(f"source state {hashlib.sha256(text).hexdigest()} ({len(repos)} repositories, {len(changed)} changed files)")
 
-    errors = []
-    for patch in patches:
-        if git(src, "apply", "--check", "--reverse", "-p1", str(patch.resolve()), check=False).returncode != 0:
-            errors.append(f"{patch.name} is not (fully) applied in the tree")
+    errors = check_patches()
     covered = set()
     for patch in patches:
-        covered |= files_in_patch(patch.read_text(errors="surrogateescape"))
+        try:
+            covered |= patch_paths(src, patch)
+        except ValueError:
+            pass   # check_patches reported it
     config = (src / "cef/patch/patch.cfg").read_text()
     for entry in ast.literal_eval(config[config.index("["):config.rindex("]") + 1]):
         prefix = entry["path"].rstrip("/") + "/" if entry.get("path") else ""

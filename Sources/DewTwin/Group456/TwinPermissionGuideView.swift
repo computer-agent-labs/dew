@@ -529,7 +529,7 @@ final class TwinGuideLine: NSView, TwinGuidePiece {
     self.spacing = spacing
     super.init(frame: .zero)
     if let icon { addSubview(icon) }
-    label.setAccessibilityIdentifier("permissionGuide.line")
+    TwinAccessibility.setIdentifier("permissionGuide.line", on: label)
     addSubview(label)
     if let dots { addSubview(dots) }
   }

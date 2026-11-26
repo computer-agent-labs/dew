@@ -163,7 +163,7 @@ final class TwinSettingsListPage: NSView {
     notice.stringValue = content.notice?.text ?? ""
     notice.isHidden = content.notice == nil
     if let id = content.notice?.id {
-      notice.setAccessibilityIdentifier(id)
+      TwinAccessibility.setIdentifier(id, on: notice)
       E2EViewFramesTwin.tag(notice, id)
     }
     menuButton.model = content.menu
@@ -932,7 +932,7 @@ final class TwinTweakRow: NSView, TwinListRow, TwinAccentedRow, NSPopoverDelegat
     objc_setAssociatedObject(toggleSwitch, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
     let id = "tweak.\(tweak.id.uuidString)"
     toggleSwitch.setAccessibilityLabel(tweak.recipe.name)
-    toggleSwitch.setAccessibilityIdentifier("preferences.toggle.\(id)")
+    TwinAccessibility.setIdentifier("preferences.toggle.\(id)", on: toggleSwitch)
     E2EViewFramesTwin.tag(toggleSwitch, "preferences.toggle.\(id)")
     addSubview(toggleSwitch)
     // The name's button and the versions': the pointing hand; the switch keeps the arrow.

@@ -1310,6 +1310,51 @@ extension DewAccountSuites {
       ctx.log("profiles-8-scrolled: barEnd=\(NSStringFromRect(barEnd))")
       ctx.expect(barEnd.minY < barTop.minY - 50, "scroll bar moves to bottom of track",
                  "top=\(NSStringFromRect(barTop)) end=\(NSStringFromRect(barEnd))")
+
+      // With keyboard navigation on (System Settings › Keyboard), Tab walks Back, the rows in their order (scrolled out
+      // of view or not) and Continue, round again; a row it reaches shows whole once the list settles.
+      guard NSApp.isFullKeyboardAccessEnabled else {
+        ctx.log("keyboard navigation is off on this Mac: the Tab walk isn't checked")
+        return
+      }
+      @MainActor func focusedLabel() -> String? {
+        if let view = w.firstResponder as? NSView, view.isAccessibilityElement(), let label = view.accessibilityLabel(), !label.isEmpty { return label }
+        let focused = NSApp.perform(NSSelectorFromString("accessibilityFocusedUIElement"))?.takeUnretainedValue()
+        return (focused as? NSAccessibilityProtocol)?.accessibilityLabel()
+      }
+      let expected = ["Back"] + eightProfiles.map(\.name) + ["Continue"]
+      var walked: [String] = []
+      for _ in 0..<(expected.count + 2) {
+        await E2EInput.press(.tab, in: w)
+        await ctx.sleep(0.35)
+        let label = focusedLabel() ?? "none"
+        walked.append(label)
+        if let profile = eightProfiles.first(where: { label.contains($0.name) }) {
+          let shown = E2EViewFrames.visibleFrame("setup.importProfile.\(profile.name)", in: w)
+          ctx.expect((shown?.height ?? 0) >= 43, "Tab on \(profile.name): the row shows whole", shown.map(NSStringFromRect) ?? "not shown")
+        }
+      }
+      ctx.log("Tab walk: \(walked)")
+      // Today's SwiftUI focus isn't the window's first responder nor the app's focused accessibility element (every read
+      // is "none" there): the walk can only be read where the stops are views.
+      // In the AppKit app the stops are views, so a walk read as none is a broken Tab there, not an unreadable focus.
+      let appKit = NSClassFromString("Dew.TwinSidebar") != nil
+      guard appKit || walked.contains(where: { $0 != "none" }) else {
+        ctx.log("the focus can't be read in this app: the Tab walk isn't checked")
+        return
+      }
+      let start = try ctx.unwrap(walked.firstIndex { $0.contains("Back") }, "Tab reaches Back")
+      let round = (0..<expected.count).map { walked[(start + $0) % walked.count] }
+      ctx.expect(walked.count >= start + expected.count && zip(round, expected).allSatisfy { $0.contains($1) },
+                 "Tab: Back, the rows in their order, then Continue", "\(walked)")
+      ctx.expect(walked.count > start + expected.count && walked[start + expected.count].contains("Back"),
+                 "Tab from Continue goes round to Back", "\(walked)")
+      // Shift-Tab goes back one, round from Back to Continue.
+      let last = try ctx.unwrap(walked.last.flatMap { label in expected.firstIndex { label.contains($0) } }, "the walk ends on a stop")
+      await E2EInput.press(.tab, modifiers: .shift, in: w)
+      await ctx.sleep(0.35)
+      let previous = expected[(last + expected.count - 1) % expected.count]
+      ctx.expect(focusedLabel()?.contains(previous) == true, "Shift-Tab from \(expected[last]) goes to \(previous)", focusedLabel() ?? "none")
     }
   }
 }
