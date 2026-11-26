@@ -69,8 +69,11 @@ extension DewCommands {
     // lost its task-locals) isn't let through on that account.
     guard let caller = Self.caller else { throw Failure("Dew doesn't know who is asking, so it can't let this \(kind == .tools ? "use tools from" : "read or control") \(site)") }
     let notice = Self.notice ?? { _ in }
+    // A hub session's ask goes to its chat in Agents; one whose chat was archived or deleted meanwhile is
+    // over, never a dialog in the front window instead.
+    let thread = try askThread()
     // Waiting for the person's answer: their clicks meanwhile are theirs (`AgentInput.outside`).
-    switch await AgentInput.outside({ await permissions.access(for: caller, site: site, kind: kind, notice: { notice($0) }) }) {
+    switch await AgentInput.outside({ await permissions.access(for: caller, site: site, kind: kind, thread: thread, notice: { notice($0) }) }) {
     case .allowed: return
     case .denied:
       throw Failure("""
@@ -88,6 +91,12 @@ extension DewCommands {
         open in Dew for \(Int(AgentPermissions.openWithoutWaiters / 60)) minutes: ask them to answer it, then try again
         """, code: Self.unansweredCode)
     }
+  }
+
+  /// Where the caller's ask goes: its hub session's chat while that's kept and not archived (`sessionThread`), nil for
+  /// the front window's dialog (no session, or a session of a workspace). A hub session whose chat is gone is refused.
+  func askThread() throws -> UUID? {
+    try AppExtras.commandLine?.askThread(self)
   }
 
   /// Answering a question a page asked (its alert, its request for the camera) acts on that page's site.

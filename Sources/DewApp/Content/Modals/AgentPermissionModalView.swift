@@ -17,6 +17,8 @@ struct AgentPermissionModalView: View {
   enum Length: Hashable { case once, session, always }
 
   let question: AgentQuestion
+  /// In its thread's chat (`AgentDialogCard.inline`): clicks only.
+  var inline = false
   /// The answer, and whether "Every site" was chosen.
   let answer: (AgentAnswer, Bool) -> Void
   @State private var everySite = false
@@ -67,7 +69,7 @@ struct AgentPermissionModalView: View {
                                more: more, moreLabel: "More ways to allow", morePersonOnly: more.isEmpty ? nil : Self.onlyYou) {
               answer(Self.answer(main), wide)
             },
-            ContentModalButton(title: "Don't allow", role: .cancelAction) { answer(.deny, false) }]
+            ContentModalButton(title: "Don't allow", role: .cancelAction, shortcutEnabled: !inline) { answer(.deny, false) }]
   }
 
   /// Where it applies: this site or every site, beside the main answer; only where every site can be chosen.
@@ -161,7 +163,7 @@ struct AgentPermissionModalView: View {
                     // contradicted itself).
                     title: Self.title(question, everySite: wide), notice: Self.signerText(question.agent),
                     text: Self.allowsText(question, everySite: wide),
-                    buttons: buttons, footnote: Self.durationText(question)) {
+                    buttons: buttons, footnote: Self.durationText(question), inline: inline) {
       scope
     }
     .accessibilityIdentifier("modal.agentPermission")

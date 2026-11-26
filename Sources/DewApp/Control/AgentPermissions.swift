@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import Observation
 import UserNotifications
 
 /// The person's answer to "Claude Code wants to control github.com".
@@ -13,10 +14,23 @@ enum AgentAnswer: String, CaseIterable {
 class AgentAsk: Identifiable {
   let id = UUID()
   let agent: AgentIdentity
+  /// The asking session's thread in Agents: the ask is drawn in its chat there, not in the front window. Nil: the front
+  /// window's dialog.
+  let threadID: UUID?
+  /// How it ended, for its thread's history: the person's answer in the button's words, or why it went without one.
+  fileprivate(set) var ending: Ending?
   fileprivate var waiters: [UUID: CheckedContinuation<AgentPermissions.Outcome, Never>] = [:]
   fileprivate var withdrawal: Task<Void, Never>?
 
-  init(agent: AgentIdentity) { self.agent = agent }
+  struct Ending: Equatable {
+    let words: String
+    let byPerson: Bool
+  }
+
+  init(agent: AgentIdentity, threadID: UUID? = nil) {
+    self.agent = agent
+    self.threadID = threadID
+  }
 
   var isWaitedFor: Bool { !waiters.isEmpty }
 }
@@ -29,9 +43,9 @@ final class AgentQuestion: AgentAsk {
   /// What the person knows it as: a workspace's name for `.workspace` (`site` is its id).
   let title: String?
 
-  init(agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control, title: String? = nil) {
+  init(agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control, title: String? = nil, threadID: UUID? = nil) {
     self.site = site; self.kind = kind; self.title = title
-    super.init(agent: agent)
+    super.init(agent: agent, threadID: threadID)
   }
 
   /// "control github.com", "use tools from shop.example", "fully control “fix login”": the question's and the refusals' words.
@@ -71,9 +85,9 @@ final class AgentFileQuestion: AgentAsk {
   /// As the client named them: full paths.
   let files: [String]
 
-  init(agent: AgentIdentity, site: String?, files: [String]) {
+  init(agent: AgentIdentity, site: String?, files: [String], threadID: UUID? = nil) {
     self.site = site; self.files = files
-    super.init(agent: agent)
+    super.init(agent: agent, threadID: threadID)
   }
 
   /// "a file to example.com", "3 files to this page": the card's and the refusals' words.
@@ -82,6 +96,9 @@ final class AgentFileQuestion: AgentAsk {
   }
 
   var title: String { "\(AgentPermissionModalView.asker(agent)) wants to send \(site ?? "this page") \(files.count == 1 ? "a file" : "these files")" }
+
+  /// "Send 1 file", "Send 3 files": the main button, and the person's answer in its thread's history.
+  static func sendTitle(_ count: Int) -> String { count == 1 ? "Send 1 file" : "Send \(count) files" }
 }
 
 /// Per-agent, per-site permission for `dew`. Commands that read
@@ -89,6 +106,7 @@ final class AgentFileQuestion: AgentAsk {
 /// Dew asks the person in the main window (`AgentPermissionModalView`), with a notification and a Dock bounce when Dew is
 /// in the background, and the command waits up to `waitLimit` for the answer.
 @MainActor
+@Observable
 final class AgentPermissions {
   /// How long a command waits for the person. Under Claude Code's 2-minute default for a shell command, so the agent
   /// hears back, with a message, before its own limit stops the tool.
@@ -99,18 +117,19 @@ final class AgentPermissions {
   /// "Allow once" given after the agent stopped waiting: for its next command, within this.
   static let lateOnceLasts: TimeInterval = 600
 
-  let store: AgentGrantStore
+  @ObservationIgnored let store: AgentGrantStore
   /// Off in dev copies and test runs (`AppDelegate.startCommandLineControl`), so the suites' `dew` runs aren't asked about;
   /// `--agent-permissions=ask` turns it on there, and the permission E2E sets it for its tests. Always on in the real app.
-  var asks: Bool
-  /// Shows a question (the main window's question layer) and takes it away.
-  var present: (AgentAsk) -> Void = { _ in }
-  var withdraw: (AgentAsk) -> Void = { _ in }
+  @ObservationIgnored var asks: Bool
+  /// Shows a question (the main window's question layer, or its thread's chat in Agents: `AgentAsk.threadID`) and takes
+  /// it away (its `ending` set by then, for the thread's history).
+  @ObservationIgnored var present: (AgentAsk) -> Void = { _ in }
+  @ObservationIgnored var withdraw: (AgentAsk) -> Void = { _ in }
   /// Turns on Settings › AI "Allow agents" (the person allowed it from the question).
-  var turnOn: () -> Void = {}
+  @ObservationIgnored var turnOn: () -> Void = {}
   /// Whether to bounce the Dock and post a notification when Dew is in the background: the real app only, never a dev copy
   /// or a test run (`AppDelegate.startCommandLineControl`).
-  var drawsAttention = true
+  @ObservationIgnored var drawsAttention = true
 
   private(set) var questions: [AgentQuestion] = []
   /// "Let Claude Code use Dew?", while it's open.
@@ -118,7 +137,7 @@ final class AgentPermissions {
   /// "Codex wants to send example.com a file", one per command waiting.
   private(set) var fileQuestions: [AgentFileQuestion] = []
   /// What a command gets while the switch is off, and the quiet after a Not now.
-  private(set) var gate = AgentSwitchGate()
+  @ObservationIgnored private(set) var gate = AgentSwitchGate()
 
   init(store: AgentGrantStore, asks: Bool) {
     self.store = store
@@ -126,6 +145,43 @@ final class AgentPermissions {
   }
 
   var hasOpenQuestion: Bool { !questions.isEmpty || switchQuestion != nil || !fileQuestions.isEmpty }
+
+  /// The asks open in a thread's chat, oldest first.
+  func openAsks(in thread: UUID) -> [AgentAsk] {
+    ((questions as [AgentAsk]) + fileQuestions).filter { $0.threadID == thread }
+  }
+
+  /// One open ask of a thread's, by its id (its `.prompt` row's request).
+  func openAsk(id: UUID?, in thread: UUID) -> AgentAsk? {
+    guard let id else { return nil }
+    return openAsks(in: thread).first { $0.id == id }
+  }
+
+  /// What a thread's history and Needs you call an ask: what it wants, never which site or files (the history syncs;
+  /// the live card shows the rest).
+  static func historyTitle(_ ask: AgentAsk) -> String {
+    let who = AgentPermissionModalView.asker(ask.agent)
+    if let file = ask as? AgentFileQuestion { return "\(who) wants to send \(file.files.count == 1 ? "a file" : "\(file.files.count) files")" }
+    guard let question = ask as? AgentQuestion else { return "\(who) wants to use Dew" }
+    switch question.kind {
+    case .control: return "\(who) wants to control a site"
+    case .tools: return "\(who) wants to use a site's tools"
+    case .workspace: return "\(who) wants to fully control this chat's pages"
+    }
+  }
+
+  /// The account's data closes: every ask in a chat goes with it, unanswered (`AppDelegate.closeAccountData`).
+  func accountClosing() {
+    threadsEnded(Set(((questions as [AgentAsk]) + fileQuestions).compactMap(\.threadID)))
+  }
+
+  /// The thread's asks go, unanswered (`DewCommands.threadsLeft`: archived or deleted): their commands are refused.
+  func threadsEnded(_ ids: Set<UUID>) {
+    for ask in (questions as [AgentAsk]) + fileQuestions where ask.threadID.map(ids.contains) == true {
+      ask.ending = AgentAsk.Ending(words: "Closed", byPerson: false)
+      settle(ask, .closed)
+    }
+  }
 
   enum Outcome: Equatable {
     case allowed
@@ -138,7 +194,7 @@ final class AgentPermissions {
   /// Whether `agent` may read and act on `site` (or use its tools): what the person said before, or asks now and waits.
   /// `notice` tells the tool what it's waiting for.
   func access(for agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control, title: String? = nil,
-              notice: (String) -> Void) async -> Outcome {
+              thread: UUID? = nil, notice: (String) -> Void) async -> Outcome {
     guard asks else { return .allowed }
     switch store.access(for: agent, site: site, kind: kind) {
     case .allowed: return .allowed
@@ -150,10 +206,11 @@ final class AgentPermissions {
     }
     // Commands about the same agent, session and site share a question. Callers with no lasting process are one caller
     // per site to the person: a looping agent whose shell is gone doesn't stack card after card.
+    // Asked in a thread's chat: that chat's alone (one process can work in two).
     let question = questions.first {
-      $0.agent.key == agent.key && $0.site == site && $0.kind == kind
+      $0.agent.key == agent.key && $0.site == site && $0.kind == kind && $0.threadID == thread
         && ($0.agent.session == agent.session || $0.agent.sessionKind == .none && agent.sessionKind == .none)
-    } ?? open(agent, site, kind, title)
+    } ?? open(agent, site, kind, title, thread)
     notice("waiting for the person to let \(agent.name) \(AgentQuestion.wants(kind, site, title: title)): Dew is asking them (up to \(Int(Self.waitLimit)) s)")
     return await wait(on: question)
   }
@@ -178,9 +235,11 @@ final class AgentPermissions {
     // The commands waiting now go ahead; with none waiting, the next one does.
     case .once: if lasts && !question.isWaitedFor { grant(.once(agent.session, until: Date().addingTimeInterval(Self.lateOnceLasts))) }
     }
+    question.ending = AgentAsk.Ending(words: Self.answerWords(answer, question: question, everySite: everySite), byPerson: true)
     settle(question, answer == .deny ? .denied : .allowed)
     // Other questions the answer now covers (the same agent asking about another site, answered with every site) go.
     for other in questions where store.access(for: other.agent, site: other.site, kind: other.kind) == .allowed {
+      other.ending = AgentAsk.Ending(words: "Allowed by your earlier answer", byPerson: false)
       settle(other, .allowed)
     }
   }
@@ -189,7 +248,18 @@ final class AgentPermissions {
   /// next one asks again.
   func dismissed(_ question: AgentQuestion) {
     guard questions.contains(where: { $0 === question }) else { return }
+    question.ending = AgentAsk.Ending(words: "Closed", byPerson: false)
     settle(question, .closed)
+  }
+
+  /// An answer in the words of the button the person pressed (the thread's history).
+  static func answerWords(_ answer: AgentAnswer, question: AgentQuestion, everySite: Bool) -> String {
+    switch answer {
+    case .deny: return "Don't allow"
+    case .once: return AgentPermissionModalView.allowTitle(.once, everySite: false)
+    case .session: return AgentPermissionModalView.allowTitle(.session, everySite: everySite)
+    case .always: return AgentPermissionModalView.allowTitle(.always, everySite: everySite)
+    }
   }
 
   // MARK: Letting agents use Dew
@@ -236,9 +306,9 @@ final class AgentPermissions {
 
   /// Asks the person whether `agent` may give a page these files, for one command, and waits (`waitLimit`). Each command
   /// asks on its own; a Dew that doesn't ask (`asks` off: dev copies, test runs) lets them go, as it does page access.
-  func askToGiveFiles(_ files: [String], to site: String?, for agent: AgentIdentity) async -> Outcome {
+  func askToGiveFiles(_ files: [String], to site: String?, for agent: AgentIdentity, thread: UUID? = nil) async -> Outcome {
     guard asks else { return .allowed }
-    let question = AgentFileQuestion(agent: agent, site: site, files: files)
+    let question = AgentFileQuestion(agent: agent, site: site, files: files, threadID: thread)
     fileQuestions.append(question)
     show(question, title: question.title)
     return await wait(on: question)
@@ -246,31 +316,39 @@ final class AgentPermissions {
 
   func answer(_ question: AgentFileQuestion, allow: Bool) {
     guard fileQuestions.contains(where: { $0 === question }) else { return }
+    question.ending = AgentAsk.Ending(words: allow ? AgentFileQuestion.sendTitle(question.files.count) : "Don't allow", byPerson: true)
     settle(question, allow ? .allowed : .denied)
   }
 
   /// Closed without an answer (a click beside it, signing out): nothing is given.
   func dismissed(_ question: AgentFileQuestion) {
     guard fileQuestions.contains(where: { $0 === question }) else { return }
+    question.ending = AgentAsk.Ending(words: "Closed", byPerson: false)
     settle(question, .closed)
   }
 
   // MARK: Questions and their waiters
 
-  private func open(_ agent: AgentIdentity, _ site: String, _ kind: AgentGrant.Kind, _ title: String?) -> AgentQuestion {
-    let question = AgentQuestion(agent: agent, site: site, kind: kind, title: title)
+  private func open(_ agent: AgentIdentity, _ site: String, _ kind: AgentGrant.Kind, _ title: String?, _ thread: UUID?) -> AgentQuestion {
+    let question = AgentQuestion(agent: agent, site: site, kind: kind, title: title, threadID: thread)
     questions.append(question)
     show(question, title: "\(agent.name) wants to \(question.wants)")
     return question
   }
 
-  /// Shows a question, with a Dock bounce and a notification when Dew is in the background.
+  /// Shows a question, with a Dock bounce and a notification when Dew is in the background. One in a thread's chat
+  /// gets its notification from `present` (`AgentThreadAsks`): also while Dew is in front with the chat out of sight.
   private func show(_ ask: AgentAsk, title: String) {
     present(ask)
     if drawsAttention && !NSApp.isActive {
       NSApp.requestUserAttention(.informationalRequest)
-      AgentPermissionNotification.post(for: ask, title: title)
+      if ask.threadID == nil { AgentPermissionNotification.post(for: ask, title: title) }
     }
+  }
+
+  /// Whether an ask with this id is still open.
+  func isOpen(id: UUID) -> Bool {
+    questions.contains { $0.id == id } || switchQuestion?.id == id || fileQuestions.contains { $0.id == id }
   }
 
   private func isOpen(_ ask: AgentAsk) -> Bool {
@@ -286,6 +364,8 @@ final class AgentPermissions {
   }
 
   private func close(_ ask: AgentAsk) {
+    // Gone with no answer and nothing that closed it: its while ran out (`scheduleWithdrawal`).
+    if ask.ending == nil { ask.ending = AgentAsk.Ending(words: "No answer", byPerson: false) }
     ask.withdrawal?.cancel()
     questions.removeAll { $0 === ask }
     fileQuestions.removeAll { $0 === ask }
@@ -346,17 +426,29 @@ final class AgentPermissions {
 enum AgentPermissionNotification {
   static func identifier(_ question: AgentAsk) -> String { "dew.agent-permission.\(question.id.uuidString)" }
 
-  @MainActor static func post(for question: AgentAsk, title: String) {
+  /// `thread`: the ask is in that chat in Agents (`AgentThreadAsks`), and the click opens it there
+  /// (`AgentNotifications.outsideThreadKey`), as an outside agent's other asks do.
+  @MainActor static func post(for question: AgentAsk, title: String, thread: UUID? = nil) {
     guard Bundle.main.bundleIdentifier != nil else { return }
     let id = identifier(question)
+    let askID = question.id
     let center = UNUserNotificationCenter.current()
+    if thread != nil { AgentNotifications.shared.install() }
+    let threadText = thread?.uuidString
     center.getNotificationSettings { settings in
       guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
       let content = UNMutableNotificationContent()
       content.title = title
       content.body = "Open Dew to allow or deny it. It's waiting for you."
-      content.userInfo = ["dewAgentPermission": true]
-      center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+      content.userInfo = threadText.map { [AgentNotifications.outsideThreadKey: $0] } ?? ["dewAgentPermission": true]
+      center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { _ in
+        // Answered while macOS was asked: nothing stays up for it.
+        Task { @MainActor in
+          guard (NSApp.delegate as? AppDelegate)?.agentPermissions?.isOpen(id: askID) != true else { return }
+          UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])
+          UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
+        }
+      }
     }
   }
 

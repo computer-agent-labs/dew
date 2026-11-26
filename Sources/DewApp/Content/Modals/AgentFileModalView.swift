@@ -6,6 +6,8 @@ import SwiftUI
 /// Return: the question comes up on its own, maybe while the person is typing. Esc is Don't allow.
 struct AgentFileModalView: View {
   let question: AgentFileQuestion
+  /// In its thread's chat (`AgentDialogCard.inline`): clicks only.
+  var inline = false
   let answer: (_ allow: Bool) -> Void
 
   /// The most files named; the rest are counted.
@@ -36,14 +38,13 @@ struct AgentFileModalView: View {
 
   private var buttons: [ContentModalButton] {
     // The button says what it does.
-    [ContentModalButton(title: question.files.count == 1 ? "Send 1 file" : "Send \(question.files.count) files", role: .mainAction,
-                        shortcutEnabled: false) { answer(true) },
-     ContentModalButton(title: "Don't allow", role: .cancelAction) { answer(false) }]
+    [ContentModalButton(title: AgentFileQuestion.sendTitle(question.files.count), role: .mainAction, shortcutEnabled: false) { answer(true) },
+     ContentModalButton(title: "Don't allow", role: .cancelAction, shortcutEnabled: !inline) { answer(false) }]
   }
 
   var body: some View {
     AgentDialogCard(icon: AgentAskIcon.icon(for: question.agent), iconColor: AgentAskIcon.colour(for: question.agent),
-                    title: question.title, list: Self.listed(question), buttons: buttons)
+                    title: question.title, list: Self.listed(question), buttons: buttons, inline: inline)
       .accessibilityIdentifier("modal.agentFiles")
   }
 }

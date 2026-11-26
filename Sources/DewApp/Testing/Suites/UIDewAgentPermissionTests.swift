@@ -274,6 +274,118 @@ extension UISuites {
       ctx.expectEqual(await fileRead.value, DewCommands.notAllowedCode, "asked again, and refused")
     }
 
+    s.test("dew cli: a hub session's asks come up in its chat in Agents, with the dialog's answers, never over the person's page",
+           timeout: 180, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      // An outside agent's ask to control a site goes to its own chat, as its other asks do; its history keeps how it
+      // ended; archiving the chat takes it back.
+      let (_, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let permissions = try ctx.unwrap(delegate.agentPermissions, "agent permissions")
+      let store = permissions.store
+      let (_, scratch) = try await dewTool(ctx, delegate)
+      let tool = DewInstaller.tool(inApp: Bundle.main.bundleURL)
+      let key = UISuites.ownAppKey()
+      let asked = permissions.asks, attention = permissions.drawsAttention, limit = AgentPermissions.waitLimit
+      permissions.asks = true
+      permissions.drawsAttention = false
+      AgentPermissions.waitLimit = 20
+      var shell = try DewShell(tool: tool, profile: delegate.options.resolvedUserDataDirectory.path, folder: scratch)
+      ctx.onCleanup {
+        shell.end()
+        permissions.asks = asked
+        permissions.drawsAttention = attention
+        AgentPermissions.waitLimit = limit
+        for question in permissions.questions { permissions.dismissed(question) }
+        store.removeAll(agentKey: key)
+        env.modals.dismiss()
+      }
+      store.removeAll(agentKey: key)
+
+      let started = await shell.run(["session", "start", "E2E asks in chat", "--no-window"])
+      try ctx.require(started.status == 0, "dew session start", started.stderr)
+      let short = try ctx.unwrap((started.json as? [String: Any])?["short"] as? String, "the session")
+      let threadID = try ctx.unwrap(((started.json as? [String: Any])?["thread"] as? String).flatMap(UUID.init(uuidString:)), "its thread")
+      ctx.onCleanup {
+        _ = await shell.run(["session", "end", short])
+        app.actions.deleteAgentThread(threadID)
+      }
+      let page = try ctx.fixture("/nav/a.html")
+      let opened = await shell.run(["open", page.absoluteString, "--session", short, "--wait", "--timeout", "15"])
+      try ctx.require(opened.status == 0, "dew open --session", opened.stderr)
+      let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "the session's page")
+      ctx.expect(!permissions.hasOpenQuestion, "opening a page asks nothing")
+      // The person is looking at its chat in Agents.
+      ctx.expect(app.actions.openAgentThreadChat(threadID), "its chat opens")
+
+      struct Ran: Sendable { var status: Int32; var stderr: String }
+      @MainActor func read() -> Task<Ran, Never> {
+        let current = shell
+        return Task { @MainActor in
+          let result = await current.run(["js", "document.title", "--tab", id, "--session", short])
+          return Ran(status: result.status, stderr: result.stderr)
+        }
+      }
+      @MainActor func asking(_ what: String) async throws -> AgentQuestion {
+        try await ctx.waitUntil("Dew asks in the chat (\(what))", timeout: 10) {
+          permissions.questions.first?.threadID == threadID && E2EViewFrames.frame("agents.outside.dewAsk", in: w) != nil
+            && E2EViewFrames.frame("promptModal.button.Don't allow", in: w) != nil
+        }
+        return try ctx.unwrap(permissions.questions.first, "the open question")
+      }
+      @MainActor func ending(_ question: AgentQuestion) -> AgentThreadEvent? {
+        let events: [AgentThreadEvent] = app.library.agentThreadEvents(threadID)
+        return events.last { (event: AgentThreadEvent) -> Bool in event.kind == .answer && event.requestID == question.id }
+      }
+
+      // 1. Asked in the chat, not over the person's page: no dialog anywhere; the thread needs the person; its row says
+      // what it wants without the site (the history syncs); `dew` can't answer it.
+      var running = read()
+      let first = try await asking("the first read")
+      ctx.expect(app.allWindows.allSatisfy { window in !window.modals.stack.contains { $0.id == ModalPresenter.Modal.agentPermission(first).id } },
+                 "no dialog in any window")
+      let events: [AgentThreadEvent] = app.library.agentThreadEvents(threadID)
+      let row: AgentThreadEvent? = events.last { (event: AgentThreadEvent) -> Bool in event.kind == .prompt && event.requestID == first.id }
+      let wanted: String = AgentPermissionModalView.asker(first.agent) + " wants to control a site"
+      ctx.expectEqual(row?.text, wanted, "its row, without the site")
+      ctx.expect(app.library.agentThread(threadID)?.needsYou == true, "the thread needs the person")
+      ctx.expectEqual(app.library.agentThread(threadID)?.pendingRequest?.id, first.id, "its waiting request is the ask")
+      ctx.expect(E2EViewFrames.frame("agentPermission.scope", in: w) != nil, "the dialog's every-site choice is there")
+      ctx.expectEqual(await shell.run(["dialog", "accept"]).status, 1, "dew dialog accept can't answer it")
+      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "dew-ask-in-chat")
+
+      // 2. Don't allow: the command is refused; the history says so as the person's answer; the ✋ goes.
+      try await AgentDialogE2E.answer(ctx, "Don't allow", in: w)
+      var result = await running.value
+      ctx.expectEqual(result.status, DewCommands.notAllowedCode, "Don't allow: exit 7")
+      ctx.expectEqual(ending(first)?.text, "Don't allow", "the answer under its row")
+      ctx.expectEqual(ending(first)?.author, .person, "as the person's")
+      ctx.expect(app.library.agentThread(threadID)?.needsYou == false, "the thread doesn't need the person any more")
+      store.removeAll(agentKey: key)
+
+      // 3. Allow this session: the command goes on, and the next read isn't asked.
+      running = read()
+      let second = try await asking("after Don't allow was removed")
+      try await AgentDialogE2E.answer(ctx, "Allow this session", in: w)
+      result = await running.value
+      ctx.expect(result.status == 0, "allowed: the read goes on", result.stderr)
+      ctx.expectEqual(ending(second)?.text, "Allow this session", "its answer in the button's words")
+      ctx.expectEqual(await read().value.status, 0, "the next read isn't asked")
+      ctx.expect(!permissions.hasOpenQuestion, "nothing asked the second time")
+      store.removeAll(agentKey: key)
+
+      // 4. The chat archived while it asks: the command is refused, its row says it closed, and nothing comes up
+      // in the front window instead.
+      running = read()
+      let third = try await asking("before the archive")
+      app.actions.archiveAgentThreads([threadID])
+      result = await running.value
+      ctx.expectEqual(result.status, DewCommands.notAllowedCode, "archived: exit 7")
+      ctx.expectEqual(ending(third)?.text, "Closed", "its row says it closed")
+      ctx.expect(!permissions.hasOpenQuestion && env.modals.modal == nil, "no question left, no dialog instead")
+    }
+
     s.test("dew cli: a site's tools are asked about on their own, apart from controlling it",
            timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
       let (d, w) = try await ctx.shell()

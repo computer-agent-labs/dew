@@ -2122,11 +2122,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let permissions = AgentPermissions(store: store, asks: !isTestCopy || options.passthroughSwitches["agent-permissions"] == "ask")
     // Only the real app bounces the Dock or posts a notification: a dev copy or test run's would reach someone at work.
     permissions.drawsAttention = !options.isDevOrTestLaunch
-    permissions.present = { [weak self] question in
+    permissions.present = { [weak self, weak permissions] question in
+      // An outside agent's ask in its session's chat in Agents, as its other asks are.
+      if question.threadID != nil {
+        if let app = self?.appState, let permissions {
+          AppExtras.commandLineStart?.openThreadAsk(question, permissions: permissions, app: app)
+        }
+        return
+      }
       // The window in front: the agent's page may be behind another or in another workspace.
       if let modal = ModalPresenter.Modal.agent(question) { self?.appState?.activeApp.modals.present(modal) }
     }
     permissions.withdraw = { [weak self] question in
+      if let app = self?.appState { AppExtras.commandLineStart?.threadAskClosed(question, app: app) }
       guard let modal = ModalPresenter.Modal.agent(question) else { return }
       for window in self?.appState?.allWindows ?? [] { window.modals.remove(id: modal.id) }
     }

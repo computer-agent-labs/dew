@@ -26,6 +26,10 @@ struct AgentDialogCard<Extra: View>: View {
   let buttons: [ContentModalButton]
   /// How long a "session" lasts, where that needs saying.
   var footnote: String?
+  /// In a chat's column (an outside agent's ask in its chat in Agents): the chat's card surface and leading
+  /// edge, as wide as the column, its title and text at the chat cards' sizes; clicks only, no Return or Esc (a chat can
+  /// hold several, and the person may be typing).
+  var inline = false
   /// In the button row, between the way out and the main choice: where the answer applies.
   @ViewBuilder var extra: () -> Extra
 
@@ -56,7 +60,7 @@ struct AgentDialogCard<Extra: View>: View {
           .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 4 }
           .accessibilityHidden(true)
         Text(verbatim: title)
-          .font(.system(size: Self.titleSize, weight: .semibold))
+          .font(.system(size: inline ? AgentAskCard.inlineTitleSize : Self.titleSize, weight: .semibold))
           .fixedSize(horizontal: false, vertical: true)
           .accessibilityAddTraits(.isHeader)
           .e2eFrame("contentModal.title")
@@ -70,7 +74,7 @@ struct AgentDialogCard<Extra: View>: View {
       }
       if let text {
         Text(LocalizedStringKey(text))
-          .font(.system(size: Self.textSize))
+          .font(.system(size: inline ? AgentAskCard.inlineTextSize : Self.textSize))
           .foregroundStyle(.primary.opacity(0.85))
           .lineSpacing(3)
           .fixedSize(horizontal: false, vertical: true)
@@ -118,28 +122,49 @@ struct AgentDialogCard<Extra: View>: View {
         }
         .fixedSize(horizontal: false, vertical: true)
       }
-      .padding(.top, 22)
+      .padding(.top, inline ? 14 : 22)
     }
-    .padding(Self.inset)
-    .frame(width: Self.width, alignment: .leading)
-    // A solid card that follows the theme (the update card's, 2026-11-17): a busy page never shows through what
-    // asks for access to it. Raised with the page rows' downward shadow.
-    .background {
-      let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-      // In dark, a step above the app's darkest grey, so it isn't a black slab beside the sidebar.
-      shape.fill(palette.background).overlay(shape.fill(Color.white.opacity(colorScheme == .dark ? 0.05 : 0)))
+    .modifier(AgentDialogChrome(inline: inline, buttons: buttons))
+  }
+}
+
+/// `AgentDialogCard`'s surface: the dialog's raised solid card with its keys, or a chat's card (`inline`).
+private struct AgentDialogChrome: ViewModifier {
+  let inline: Bool
+  let buttons: [ContentModalButton]
+  @Environment(Palette.self) private var palette
+  @Environment(\.colorScheme) private var colorScheme
+
+  func body(content: Content) -> some View {
+    if inline {
+      // The chat's other asks' surface and inside (`AgentAskCard`'s inline card).
+      content
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { AgentInlineCardSurface() }
+    } else {
+      content
+        .padding(AgentDialogCard<EmptyView>.inset)
+        .frame(width: AgentDialogCard<EmptyView>.width, alignment: .leading)
+        // A solid card that follows the theme (the update card's, 2026-11-17): a busy page never shows through what
+        // asks for access to it. Raised with the page rows' downward shadow.
+        .background {
+          let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+          // In dark, a step above the app's darkest grey, so it isn't a black slab beside the sidebar.
+          shape.fill(palette.background).overlay(shape.fill(Color.white.opacity(colorScheme == .dark ? 0.05 : 0)))
+        }
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 1))
+        .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
+        .modalKeyHandling(buttons)
     }
-    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 1))
-    .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
-    .modalKeyHandling(buttons)
   }
 }
 
 extension AgentDialogCard where Extra == EmptyView {
   init(icon: ContentModalIcon, iconColor: Color? = nil, title: String, notice: String? = nil, text: String? = nil,
-       list: AgentDialogList? = nil, buttons: [ContentModalButton], footnote: String? = nil) {
+       list: AgentDialogList? = nil, buttons: [ContentModalButton], footnote: String? = nil, inline: Bool = false) {
     self.init(icon: icon, iconColor: iconColor, title: title, notice: notice, text: text, list: list, buttons: buttons,
-              footnote: footnote) { EmptyView() }
+              footnote: footnote, inline: inline) { EmptyView() }
   }
 }
 
