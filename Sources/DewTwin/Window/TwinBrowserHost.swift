@@ -364,7 +364,12 @@ final class TwinQuickSearchPanelView: NSView {
     let inset = QuickSearchPanel.cornerInset
     bar.frame = CGRect(x: bounds.width - inset - width, y: inset, width: width, height: height)
     barShadow.isHidden = false
-    barShadow.show([TwinCardShadow.Card(rect: bar.frame.insetBy(dx: 1, dy: 1), cornerRadius: 13, coverRadius: 13)], animation: nil)
+    // At the screen's corner: its shadow fades out within the room the panel leaves on the right (the corner inset) and
+    // below (`shadowRoom`, less on a short screen); above it there is none (QuickSearchPanelView's `shadowRoom`).
+    // Below: only once the panel has its size (today's nil until both heights are known).
+    let below = bounds.height > 0 ? max(0, bounds.height - inset - height) : nil
+    barShadow.show([TwinCardShadow.Card(rect: bar.frame.insetBy(dx: 1, dy: 1), cornerRadius: 13, coverRadius: 13)],
+                   fade: TwinShadowFade(bottom: below, trailing: inset), animation: nil)
     let size = CGSize(width: width, height: height)
     if reported != size {
       reported = size

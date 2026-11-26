@@ -27,7 +27,8 @@ enum TwinShadowSlices {
   /// Each slice's size and packed alpha, read the first time a card's shadow is drawn.
   private static let entries: [Key: (width: Int, height: Int, packed: Substring)] = {
     guard let tableName, let url = Bundle.main.url(forResource: tableName, withExtension: "txt"),
-          let text = try? String(contentsOf: url, encoding: .utf8) else { return [:] }
+          let text = try? String(contentsOf: url, encoding: .utf8),
+          text.split(separator: "\n").contains("# layers: lift") else { return [:] }
     var out: [Key: (width: Int, height: Int, packed: Substring)] = [:]
     for line in text.split(separator: "\n") where !line.hasPrefix("#") {
       let f = line.split(separator: "\t")
@@ -37,10 +38,11 @@ enum TwinShadowSlices {
     return out
   }()
 
-  /// The cards' levitation layers (`CardLevitationShadow.lift`, `.contact`), light and dark: a request for other layers isn't
-  /// today's slice.
-  private static let light: [(alpha: Double, blur: CGFloat, y: CGFloat)] = [(0.07, 6, 3), (0.04, 1.5, 0.5)]
-  private static let darkLayers: [(alpha: Double, blur: CGFloat, y: CGFloat)] = [(0.22, 6, 3), (0.14, 1.5, 0.5)]
+  /// The cards' levitation layer (`CardLevitationShadow.lift`; no contact line since 2026-11-25, design rule G2), light and
+  /// dark: a request for other layers isn't today's slice. A table made before (lift and contact) says so in its header
+  /// (no `# layers: lift` line) and isn't read.
+  private static let light: [(alpha: Double, blur: CGFloat, y: CGFloat)] = [(0.07, 6, 3)]
+  private static let darkLayers: [(alpha: Double, blur: CGFloat, y: CGFloat)] = [(0.22, 6, 3)]
 
   /// Today's slice for this request, if it is one (the levitation layers on `CardLevitationShadow.slice`'s canvas: the
   /// card `2 × (radius + 21) + 2` square, padded by the reach of 21) and the table carries it; else nil.

@@ -91,6 +91,8 @@ final class TwinLazySearch: NSView {
   fileprivate var ownShadow: TwinCardShadow?
   fileprivate var ownShadowWanted = false
   fileprivate var ownShadowScale: CGFloat = 1
+  /// The room its own shadow fades within at the window's sides (`placeOwnShadow`'s `fade`).
+  fileprivate var ownShadowFade = TwinShadowFade.none
   private var halo: CALayer?
   private var haloID = 0
 
@@ -2591,8 +2593,9 @@ extension TwinLazySearch {
   /// The card's glass shadow round its own frame (`GlassPanelShadow(shape: PressedCardShadowShape)` in the card's
   /// background): a view beside the card, under it and outside its press, framed on the glass (the card less its 1 pt
   /// rim inset; `lazySearch.shadow`); r 13, its edge shrunk round its centre as the press shrinks the card, its blur, corner
-  /// and inset unchanged. Placed by the modal layer where it placed its own shadow, on the same motion.
-  func placeOwnShadow(animation: Animation?) {
+  /// and inset unchanged. Placed by the modal layer where it placed its own shadow, on the same motion. `fade`: the room
+  /// the window leaves at its sides (`panelShadowRoom`), on the unpressed frame, as `PressedGlassPanelShadow`'s.
+  func placeOwnShadow(animation: Animation?, fade: TwinShadowFade = .none) {
     guard ownShadowWanted, isShown, let superview, frame.width > 0, frame.height > 0 else {
       removeOwnShadow()
       return
@@ -2607,6 +2610,7 @@ extension TwinLazySearch {
     let glass = frame.insetBy(dx: 1, dy: 1)
     // The shadow's frame at once (only its shape moves on `animation`: History's edits change the height, not the top).
     if shadow.frame != glass { shadow.frame = glass }
+    ownShadowFade = fade
     showOwnShadow(animation: animation)
   }
 
@@ -2616,7 +2620,8 @@ extension TwinLazySearch {
     guard let shadow = ownShadow else { return }
     let rect = shadow.bounds
     let dx = (rect.width + 2) * (1 - ownShadowScale) / 2, dy = (rect.height + 2) * (1 - ownShadowScale) / 2
-    shadow.show([TwinCardShadow.Card(rect: rect.insetBy(dx: dx, dy: dy), cornerRadius: 13, coverRadius: 13)], animation: animation, gated: gated)
+    shadow.show([TwinCardShadow.Card(rect: rect.insetBy(dx: dx, dy: dy), cornerRadius: 13, coverRadius: 13)], fade: ownShadowFade,
+                fadeFrame: rect, animation: animation, gated: gated)
   }
 
   /// The card's own shadow goes (the card closed, left the layer, or the modal layer draws it).
