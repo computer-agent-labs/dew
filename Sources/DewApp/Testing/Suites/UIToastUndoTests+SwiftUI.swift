@@ -13,4 +13,13 @@ extension UISuites {
     guard let content = window.contentView, let host = ToastHostingView.find(in: content.superview ?? content) else { return false }
     return host.isExiting
   }
+
+  /// How far the card `toast.<id>` is drawn from where it rests, in points: the toast layer's slide
+  /// (`ToastHostingView`'s `transform.translation.y`, its presentation); nil before the card is laid out.
+  @MainActor
+  static func toastCardOffset(in window: NSWindow, id: String) -> CGFloat? {
+    guard E2EViewFrames.frame("toast.\(id)", in: window) != nil, let content = window.contentView,
+          let host = ToastHostingView.find(in: content.superview ?? content), let layer = host.layer else { return nil }
+    return abs((layer.presentation() ?? layer).transform.m42)
+  }
 }

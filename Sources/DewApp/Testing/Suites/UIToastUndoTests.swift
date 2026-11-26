@@ -162,6 +162,34 @@ extension UISuites {
       await E2EInput.hover(to: away, in: w)
     }
 
+    // The card comes up as today's: from just below the window on the 0.55-damped spring, settling at the same time after
+    // it starts (measured: the AppKit card changed ~33 ms sooner but was still ~32–43 ms later).
+    // Its offset from where it rests, every ~4 ms from `removeTab` (`toastCardOffset`: what's drawn, the layers'
+    // presentation, against the card's frame).
+    s.test("toast entrance: the Mark as done card comes up from just below the window and settles as today's",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try await ctx.env.ensureForeground(w)
+      let t = try await ctx.workspace(d, "Toast entrance", tree: [("a", []), ("b", []), ("c", [])])
+      await d.e2eSelectTab(id: t["c"])
+      let content = try ctx.unwrap(w.contentView, "content view")
+      await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: w)   // away from the stack
+      for name in ["a", "b"] {
+        try await Self.clearToasts(ctx, app, w)
+        await ctx.sleep(0.5)
+        let page = try ctx.unwrap(UUID(uuidString: t[name]).flatMap(app.findTab), "page \(name)")
+        let entrance = try await Self.toastEntrance(ctx, app, w, removing: page)
+        let card = try ctx.unwrap(E2EViewFrames.frame("toast.undo.\(BrowserActions.markedAsDoneTitle)", in: w), "the card at rest")
+        let detail = String(format: "travel %.1f pt (card top %.1f pt up), moves %.3f s, still %.3f s after removeTab: %.3f s of motion; %@",
+                            entrance.travel, card.maxY, entrance.moved, entrance.still, entrance.still - entrance.moved, entrance.curve)
+        ctx.log("toast entrance \(name): \(detail)")
+        // The card's top starts 20 pt below the window (`ToastHostingView.offscreenTranslationY`: clipMargin).
+        ctx.expect(abs(entrance.travel - (card.maxY + 20)) <= 1.5, "\(name): the card comes up from 20 pt below the window", detail)
+        ctx.expect(entrance.still - entrance.moved <= Self.toastEntranceMotion + 0.03, "\(name): it settles as soon after it starts as today's", detail)
+      }
+    }
+
     // ⇧⌘T's command (Traditional): the page marked as done last comes back though another page was moved since, and
     // the move stays for Undo to take back. Runs the commands, so it needs no key window.
     s.test("undo: Reopen closed page brings back the page marked done, and leaves what was done since",
@@ -263,6 +291,42 @@ extension UISuites {
                         life.hovers.isEmpty ? "none" : life.hovers.joined(separator: ", "))
     ctx.expect(abs(life.gone - goes) <= 0.3, "\(label): the toast goes \(goes) s after it came", detail)
     ctx.expect(life.card >= life.gone && life.card - life.gone <= 1.5, "\(label): its card slides away right after", detail)
+  }
+
+  /// How long today's card moves, from its first move to still (±0.5 pt), in seconds: its slide-in spring
+  /// (`ToastHostingView.makeSpring`, response 0.5 s × `Motion` and damping 0.55) to within half a point of 113 pt.
+  static var toastEntranceMotion: Double {
+    // ζω₀ = 4π·0.55 / (2·response); the offset is within 0.5 pt once 113·e^(−ζω₀·t) < 0.5 (the envelope).
+    let response = Motion.response(0.5)
+    return Foundation.log(113 / 0.5) / (2 * .pi * 0.55 / response)
+  }
+
+  /// One Mark as done card's entrance: its offset from where it rests (the largest seen: where it started), when it
+  /// first moved toward it and when it was last more than 0.5 pt off it (seconds after `removeTab`), and the offset every
+  /// 50 ms (`curve`).
+  @MainActor static func toastEntrance(_ ctx: E2EContext, _ app: AppState, _ w: NSWindow, removing page: BrowserTab) async throws
+    -> (travel: CGFloat, moved: Double, still: Double, curve: String) {
+    let id = "undo.\(BrowserActions.markedAsDoneTitle)"
+    let t0 = e2eNowNs()
+    func since() -> Double { Double(e2eNowNs() - t0) / 1e9 }
+    app.actions.removeTab(page)
+    var samples: [(t: Double, offset: CGFloat)] = []
+    while since() < 2.0 {
+      if let offset = toastCardOffset(in: w, id: id) { samples.append((since(), offset)) }
+      await ctx.sleep(0.004)
+    }
+    let travel = samples.map(\.offset).max() ?? 0
+    let start = samples.firstIndex { $0.offset == travel } ?? 0
+    let moved = samples[start...].first { $0.offset < travel - 0.5 }?.t ?? .infinity
+    let last = samples.lastIndex { $0.offset > 0.5 }
+    let still = last.map { $0 + 1 < samples.count ? samples[$0 + 1].t : .infinity } ?? .infinity
+    var curve: [String] = []
+    var next = 0.0
+    for sample in samples where sample.t >= next {
+      curve.append(String(format: "%.0f:%.1f", sample.t * 1000, sample.offset))
+      next = (sample.t / 0.05).rounded(.down) * 0.05 + 0.05
+    }
+    return (travel, moved, still, curve.joined(separator: " "))
   }
 
   /// The toast's Undo button as an assistive app has it (id `content.toastStack`, role AXButton, its words with "Undo").

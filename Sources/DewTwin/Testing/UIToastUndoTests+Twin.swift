@@ -14,4 +14,15 @@ extension UISuites {
     func hasCard(_ view: NSView) -> Bool { view is TwinToasts.Card || view.subviews.contains(where: hasCard) }
     return hasCard(host.stack)
   }
+
+  /// How far the card `toast.<id>` is drawn from where it rests, in points: the stack's clip sliding up (its layer's
+  /// presentation position against its model's; the card that comes with the stack rides it); nil before it's made.
+  @MainActor
+  static func toastCardOffset(in window: NSWindow, id: String) -> CGFloat? {
+    guard E2EViewFrames.frame("toast.\(id)", in: window) != nil, let content = window.contentView,
+          let host = ToastHostingView.find(in: content.superview ?? content) else { return nil }
+    func card(_ view: NSView) -> TwinToasts.Card? { (view as? TwinToasts.Card) ?? view.subviews.lazy.compactMap(card).first }
+    guard let clip = card(host.stack)?.superview?.layer else { return nil }
+    return abs((clip.presentation() ?? clip).position.y - clip.position.y)
+  }
 }
