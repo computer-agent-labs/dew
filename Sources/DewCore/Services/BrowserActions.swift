@@ -212,14 +212,15 @@ public final class BrowserActions {
     if leavesPrevious, let previous { windowDidLeave(previous) }
     // A pair shown here: its split screen isn't the next workspace's general one.
     let leftPair = previous.map { p in p.primaryTab.flatMap { p.attachedSide(of: $0) }.map { $0 === p.secondaryTab } ?? false }
-    fx.didSwitchWorkspace(from: previous, to: workspace)
     // The page shown there brings its pair, or Side lets go of another page's (`followPair`), as within a workspace: a
-    // page opened there from another workspace was set while the window didn't show it.
+    // page opened there from another workspace was set while the window didn't show it. Before the window shows the
+    // workspace's panes (`didSwitchWorkspace`), so an attached page never shows beside another page, even for a moment.
     if leavesPrevious {
       followPair(from: nil, to: workspace.primaryTab, in: workspace)
       let paired = workspace.primaryTab.flatMap { workspace.attachedSide(of: $0) } != nil
       if leftPair == true, !paired, !workspace.isAgents, fx.isSplitScreenOpen { fx.setSplitScreen(open: false) }
     }
+    fx.didSwitchWorkspace(from: previous, to: workspace)
     if let active = workspace.activeTab { fx.didActivate(active) }
   }
 
@@ -297,6 +298,8 @@ public final class BrowserActions {
     }
     if !sameWorkspace {
       goToWorkspace(workspace, userInitiated: false)
+      // A side page asked for: its split screen open, also when leaving a pair closed the one shown before.
+      if tab.displayInSideView, !fx.isSplitScreenOpen { fx.setSplitScreen(open: true) }
     } else if wasTarget {
       // setPrimary / setSecondary already called fx.didActivate(tab) when the pane pointer changed; avoid firing twice.
       fx.didActivate(tab)
@@ -465,19 +468,19 @@ public final class BrowserActions {
     // The side page of the pair shown leaving it: no loose side page takes its place beside the main page, and the split
     // screen closes, as when leaving a pair (`letGoOfAttached`), or a panel the pair took goes back.
     let leavesShownPair = !primary && tab === workspace.secondaryTab && workspace.attachedMain(of: tab) != nil
-    if unusedNewPage, let before = pageBefore(tab, in: workspace) {
+    if leavesShownPair, action == .remove || voluntaryChange {
+      if let before = workspace.liveState.beforePair?.panel, before.showing, before.view != .sideWebView,
+         before.view != .home, workspace === library.currentWorkspace { panelBefore = before }
+      workspace.liveState.beforePair = nil
+      if workspace.liveState.focusedOn == .secondary { workspace.liveState.focusedOn = .primary }
+    } else if unusedNewPage, let before = pageBefore(tab, in: workspace) {
       if primary { setPrimary(before, in: workspace) } else { setSecondary(before, in: workspace) }
     } else if voluntaryChange || unusedNewPage || (workspace.isQuick && action == .remove) {
       // (An unused New Page with nothing to go back to stays in its list: never the page used last anywhere, which
       // can be another workspace's.) A page closed in Quick: its pane goes to Quick's next page however the window came to
       // Quick (a ⌥[ walk), never to a page used last elsewhere; with none left, Quick closes back where the window came
       // from (`leaveEmptiedQuick`). A page moved out of it is still followed.
-      if leavesShownPair {
-        if let before = workspace.liveState.beforePair?.panel, before.showing, before.view != .sideWebView,
-           before.view != .home, workspace === library.currentWorkspace { panelBefore = before }
-        workspace.liveState.beforePair = nil
-        if workspace.liveState.focusedOn == .secondary { workspace.liveState.focusedOn = .primary }
-      } else if TabRemovalSelection.removedTabIsLast(tab, in: workspace) {
+      if TabRemovalSelection.removedTabIsLast(tab, in: workspace) {
         goToPreviousTab(in: workspace, primary: primary, userInitiated: false)
       } else {
         goToNextTab(in: workspace, primary: primary, userInitiated: false)

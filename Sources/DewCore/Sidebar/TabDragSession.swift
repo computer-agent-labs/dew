@@ -81,7 +81,7 @@ public final class TabDragSession {
   @ObservationIgnored private var attachCandidate: (tab: BrowserTab, since: Date)?
   /// A side page dragged out of its pair (its row's right half, `PairedSideHalf`): it lands on its own, never as a
   /// subpage (`updateHorizontal`), and lets go of the pair at the drop (`TabDropResolver`).
-  public var leavesPair: Bool { draggingTab.attachedToID != nil }
+  public var leavesPair: Bool { draggingTab.workspace?.attachedMain(of: draggingTab) != nil }
 
   /// How long the page rests over a row's middle before the row lights as the page it would pair with: a drag passing
   /// over the rows doesn't flash every row it crosses. Dropped there sooner, it pairs all the same (`pairOnDrop`).

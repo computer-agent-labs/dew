@@ -11,9 +11,11 @@ extension BrowserActions {
   /// `page` from either section (no need to move it to Side first), one page alone
   /// (no subpages, not a subpage) and not a main page with a side page of its own.
   public func canAttach(_ page: BrowserTab, to main: BrowserTab) -> Bool {
-    // (Not an unused New Page: the page it joins taking its pane would prune it on the way.)
+    // (Not an unused New Page: the page it joins taking its pane would prune it on the way, and one with a pair would go
+    // with the next page shown.)
     guard let workspace = page.workspace, main.workspace === workspace, !workspace.isAgents, page !== main,
-          !page.isApplet, !main.isApplet, !main.displayInSideView, !page.isFreshNewPage else { return false }
+          !page.isApplet, !main.isApplet, !main.displayInSideView, !page.isFreshNewPage, !main.isFreshNewPage
+    else { return false }
     let single = page.parent == nil && !page.childTabs.contains { !$0.liveState.pendingDeletion }
     let hasOwnSide = !page.displayInSideView && workspace.attachedSide(of: page) != nil
     return single && !hasOwnSide && !page.liveState.pendingDeletion && !main.liveState.pendingDeletion
@@ -25,24 +27,26 @@ extension BrowserActions {
   /// split screen it showed in. One Undo.
   @discardableResult
   public func attach(_ page: BrowserTab, to main: BrowserTab) -> Bool {
-    guard canAttach(page, to: main), let workspace = page.workspace,
-          !(page.displayInSideView && page.attachedToID == main.id) else { return false }
+    guard canAttach(page, to: main), let workspace = page.workspace, workspace.attachedSide(of: main) !== page else { return false }
     let current = workspace === library.currentWorkspace
     let panel = current ? fx.rightPanelShown : nil
     let wasShown = workspace.primaryTab === page
-    let shownSide = workspace.secondaryTab, focus = workspace.liveState.focusedOn
     // The loose side page to go back to: not `page`, which Side shows on its way there (`setSecondary`).
     let looseBefore = workspace.liveState.lastLooseSide.flatMap { $0 === page ? nil : $0 }
     undoablePairing(in: workspace, title: "Paired") {
       // Its main page first, so the page going to Side isn't the page shown (`mainLetsGo` would pick another).
       if wasShown { setPrimary(main, in: workspace, followsPair: false) }
       if !page.displayInSideView {
-        toggleTabInSideView(page, userInitiated: false)
-        // A main page that wasn't shown goes to Side without showing there: Side and the split screen stay as they were.
-        if !wasShown {
-          setSecondary(shownSide, in: workspace)
-          workspace.liveState.focusedOn = focus
-          if let panel { fx.restoreRightPanel(panel) }
+        if wasShown {
+          toggleTabInSideView(page, userInitiated: false)
+        } else {
+          // A main page that isn't shown goes to Side without showing there (no pane, no use stamped, no split screen
+          // of its own): Side and the split screen stay as they are, an unused New Page there too.
+          page.liveState.sideTrip = nil
+          page.displayInSideView = true
+          page.collapseChildren = false
+          reorderForLockedList(page)
+          FolderLayout.normalize(workspace)
         }
       }
       workspace.liveState.lastLooseSide = looseBefore

@@ -263,6 +263,7 @@ final class PageMoveSnapshot {
       page.tab.displayInSideView = page.side
     }
     pages.restore(keepingAdditions: true)
+    let pairsBack = attached.contains { $0.tab.workspace === workspace && $0.tab.attachedToID != $0.to }
     for (tab, to) in attached where tab.workspace === workspace && tab.attachedToID != to { tab.attachedToID = to }
     for (tab, folded) in collapsed where tab.workspace === workspace && tab.collapseChildren != folded {
       tab.collapseChildren = folded
@@ -294,8 +295,9 @@ final class PageMoveSnapshot {
     if secondaryLost, workspace.secondaryTab == nil { actions.fx.showSideHome() }
     if focusBack { workspace.liveState.focusedOn = before.focusedOn }
     if panelBack, let panel = before.panel { actions.fx.restoreRightPanel(panel) }
-    // A side page put back beside a main page it isn't paired with (another page picked since): it lets go of it, as
-    // leaving a pair does.
+    // The pairs as they were: the main page shown brings its side page back (`followPair`), and a side page put back
+    // beside a main page it isn't paired with (another page picked since) lets go of it, as leaving a pair does.
+    if pairsBack { actions.followPair(from: nil, to: workspace.primaryTab, in: workspace) }
     actions.letGoOfAttached(in: workspace, panel: nil)
   }
 }
