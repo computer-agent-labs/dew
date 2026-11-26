@@ -584,14 +584,20 @@ extension UISuites {
       let toggle = try await frame("topbar.sidebarToggle", "the sidebar button"), search = try await frame("topbar.lazySearch", "Lazy Search")
       ctx.expect(search.minX > toggle.maxX + 40, "Lazy Search at the row's end", "\(toggle.maxX) → \(search.minX)")
 
-      // Hidden, the page's pill (its back button first) follows Lazy Search on the band; it took the hidden sidebar's
-      // room before, back alone mid-bar (2026-11-26).
+      // Hidden, the page's pill follows Lazy Search on the band, its back button first (the Summarize button off for now),
+      // never alone mid-bar where the hidden sidebar would end.
+      let browser = try await ctx.readyBrowser(d, w, try ctx.unwrap(ids["a"], "tab id"))
+      try await ctx.loadFixture(browser, "/nav/b.html")
+      try await ctx.waitUntil("the page has back", timeout: 5) { shown("topbar.back") }
       app.layout.showLeftPanel = false
       try await ctx.waitUntil("the row on the band", timeout: 3) { app.layout.leftPanelWidth == 0 && shown("topbar.lazySearch") }
       await ctx.sleep(0.5)
       let bandSearch = try await frame("topbar.lazySearch", "Lazy Search on the band")
       let bandPill = try ctx.unwrap(E2EViewFrames.frame("topbar.titleBar", in: w), "the page's pill")
-      ctx.expect(bandPill.minX - bandSearch.maxX < 20, "the page's pill follows Lazy Search on the band", "\(bandSearch.maxX) → \(bandPill.minX)")
+      let bandBack = try await frame("topbar.back", "back on the band")
+      ctx.expect((0..<20).contains(bandPill.minX - bandSearch.maxX), "the page's pill follows Lazy Search on the band", "\(bandSearch.maxX) → \(bandPill.minX)")
+      ctx.expect(bandBack.minX - bandPill.minX < 4, "back leads the pill", "pill \(bandPill.minX), back \(bandBack.minX)")
+      ctx.expect(!shown("topbar.summarize"), "no Summarize button (off for now)")
       ctx.capture(w, "buttons-sidebar-band-default")
       // Docked again (hidden, it would come back as the floating panel).
       app.layout.leftPanelFloatingEnabled = false
@@ -670,7 +676,9 @@ extension UISuites {
       ctx.expect(bandTitle.width >= ButtonFit.titleMinimum - 1, "the page's title keeps its room beside the band's row", "\(bandTitle.width) pt")
       ctx.capture(w, "buttons-sidebar-band")
 
-      // Floating and shown: the panel's own row is the one customized (the strip's under it isn't), once.
+      // Floating and shown: the panel's own row is the one customized (the strip's under it isn't), once. Dew's buttons
+      // again, so the band's row is Lazy Search alone and the page's pill starts under the panel's row.
+      app.preferences.buttonLayout = .standard
       app.layout.leftPanelFloatingEnabled = true
       app.layout.leftPanelWidth = 300
       app.layout.showLeftPanel = true
@@ -685,7 +693,10 @@ extension UISuites {
       YourButtonsLayout.expectSame(floatingRest, in: w, ctx, "the floating panel's row and the bars")
       // The page's pill starts under the panel (after the band's buttons): a drop on the panel's row goes to the row.
       let panelSearch = try ctx.unwrap(app.buttonEditing.itemFrames(.sidebar)[.builtIn(.lazySearch)], "Lazy Search in the panel's row")
-      let panelDrop = app.buttonEditing.target(at: CGPoint(x: panelSearch.minX + 3, y: panelSearch.midY),
+      let panelPoint = CGPoint(x: panelSearch.minX + 3, y: panelSearch.midY)
+      ctx.expect(app.buttonEditing.barFrames[.titleBar]?.insetBy(dx: -8, dy: -10).contains(panelPoint) == true,
+                 "the title bar's drop area runs under the panel's row there", "\(String(describing: app.buttonEditing.barFrames[.titleBar]))")
+      let panelDrop = app.buttonEditing.target(at: panelPoint,
                                                for: .init(item: .builtIn(.focusMode), source: .topBar, location: .zero))
       ctx.expect(panelDrop == .bar(.sidebar, before: .builtIn(.lazySearch)), "a drop on the panel's row lands in it, not in the title bar under it",
                  "\(panelDrop)")

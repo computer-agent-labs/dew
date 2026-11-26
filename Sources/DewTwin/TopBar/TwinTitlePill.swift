@@ -123,6 +123,8 @@ final class TwinTitlePill: NSView {
   enum HoverZone { case left, center, right }
 
   static let iconWidth: CGFloat = 24
+  /// The Summarize button is off for now (`TitleBarPill.summaryButtonShown`): back and forward take its place.
+  static let summaryButtonShown = false
 
   /// Everything the pill lays out from, read in its observation and compared as a whole: a page writing the same title,
   /// address or loading phase again while it runs (a load's progress) lays nothing out.
@@ -481,9 +483,9 @@ final class TwinTitlePill: NSView {
       }
     }
     s.isPrivate = app.runtime.isPrivate(tab)
-    // TitleBarPill's `showsSummaryButton`: not in a mini-window, not on a private page (its incognito tag's place); a
-    // report, or a page with summaries on.
-    s.showsSummary = !miniWindow && !s.isPrivate
+    // TitleBarPill's `showsSummaryButton`: off for now (`TitleBarPill.summaryButtonShown`, 2026-11-26); else not in
+    // a mini-window, not on a private page (its incognito tag's place); a report, or a page with summaries on.
+    s.showsSummary = Self.summaryButtonShown && !miniWindow && !s.isPrivate
       && (live.pageReport != nil || (!tab.isNativePage && app.backend?.ai.isOn(.summaries) != false))
     // Translate's button: the page is in another language than the Mac's (`TopBarExtras.showsTranslator`).
     s.showsTranslator = !miniWindow && AppExtras.topBar?.showsTranslator(on: tab, app: app) == true
@@ -589,7 +591,7 @@ final class TwinTitlePill: NSView {
       focus = app.splitScreenShowsSideTab || (live.isEditableFocused && app.showsTypingIndicator)
     }
     let isPrivate = app.runtime.isPrivate(tab)
-    let summary = !isPrivate && (live.pageReport != nil || (!tab.isNativePage && app.backend?.ai.isOn(.summaries) != false))
+    let summary = summaryButtonShown && !isPrivate && (live.pageReport != nil || (!tab.isNativePage && app.backend?.ai.isOn(.summaries) != false))
     let left = CGFloat(1 + (focus ? 1 : 0) + (summary ? 1 : 0)) * iconWidth
       + (isPrivate ? TwinIncognitoTag.width + TwinIncognitoTag.leading : 0) + navigation
     let crumb = app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true && tab.workspace != nil
