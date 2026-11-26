@@ -437,6 +437,113 @@ class TwinSetupButton: TwinSetupBox {
       layer.transform = PeekSpring.transform(scale: CGSize(width: s, height: s), of: layer, size: bounds.size)
     }
   }
+
+  // MARK: Keyboard (today's SwiftUI Button with keyboard navigation on)
+
+  /// A keyboard stop while keyboard navigation is on (`FullKeyboardAccess`, AppKit's `isFullKeyboardAccessEnabled`), as
+  /// today's SwiftUI `Button` is: Tab reaches it (`TwinSetupKeyboardLoop` walks the stops of the column or sheet that
+  /// holds them), it wears AppKit's focus ring round its bounds (a `ButtonStyle` button's ring has square corners),
+  /// it's brought into view in a scrolling list, and Space presses it; Return stays the main action's. Not while it takes
+  /// no clicks, is hidden or fades out with its column, and never for a click (an AppKit button's click leaves the focus
+  /// where it was).
+  var keyboardStop = false
+
+  override var acceptsFirstResponder: Bool {
+    guard keyboardStop, FullKeyboardAccess.shared.isOn, isEnabledButton, allowsHits, window != nil, !isHiddenOrHasHiddenAncestor,
+          !TwinSetupKeyboardLoop.isLeaving(self) else { return false }
+    switch NSApp.currentEvent?.type {
+    case .leftMouseDown?, .rightMouseDown?, .otherMouseDown?: return false
+    default: return true
+    }
+  }
+  override var canBecomeKeyView: Bool { acceptsFirstResponder }
+  override var focusRingMaskBounds: NSRect { bounds }
+  override func drawFocusRingMask() { NSBezierPath(rect: bounds).fill() }
+
+  override func becomeFirstResponder() -> Bool {
+    guard super.becomeFirstResponder() else { return false }
+    // A row Tab reached under a list's edge scrolls into view (SwiftUI's ScrollView follows the focus).
+    scrollToVisible(bounds)
+    return true
+  }
+
+  override func keyDown(with event: NSEvent) {
+    guard keyboardStop, !event.isARepeat, event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+          event.charactersIgnoringModifiers == " " else { return super.keyDown(with: event) }
+    if isEnabledButton { action() }
+  }
+}
+
+/// Tab and Shift-Tab through a column's or the import sheet's keyboard stops (`TwinSetupButton.keyboardStop`), in reading
+/// order (top to bottom, then left to right), round from the last to the first, as SwiftUI's focus moves through today's
+/// buttons. The views are built after the window first showed, so AppKit's own key view loop (worked out once, at the
+/// first display, unless the window recalculates it) never holds them; the window's own loop is left as it is.
+/// `start()` as the container joins a window, `stop()` as it leaves; nothing happens while it has no stop (keyboard
+/// navigation off, a column without stops) or fades out.
+@MainActor
+final class TwinSetupKeyboardLoop {
+  private weak var container: NSView?
+  private var monitor: Any?
+
+  init(_ container: NSView) {
+    self.container = container
+  }
+
+  /// Inside a column that's fading out (`TwinSetupLeavable`).
+  static func isLeaving(_ view: NSView) -> Bool {
+    var current: NSView? = view
+    while let v = current {
+      if let leavable = v as? TwinSetupLeavable, leavable.isLeaving { return true }
+      current = v.superview
+    }
+    return false
+  }
+
+  func start() {
+    stop()
+    monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard let self, event.keyCode == 48, event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+            self.move(back: event.modifierFlags.contains(.shift), in: event.window) else { return event }
+      return nil
+    }
+  }
+
+  func stop() {
+    if let monitor { NSEvent.removeMonitor(monitor) }
+    monitor = nil
+  }
+
+  /// The stops, in reading order.
+  func stops() -> [TwinSetupButton] {
+    guard let container, container.window != nil, !container.isHiddenOrHasHiddenAncestor, !Self.isLeaving(container) else { return [] }
+    var found: [TwinSetupButton] = []
+    func collect(_ view: NSView) {
+      if let button = view as? TwinSetupButton, button.canBecomeKeyView { found.append(button) }
+      for child in view.subviews where !child.isHidden { collect(child) }
+    }
+    collect(container)
+    let places = found.map { ($0, $0.convert($0.bounds, to: nil)) }
+    // Window coordinates run up: the top first, then the left.
+    return places.sorted { a, b in
+      abs(a.1.maxY - b.1.maxY) > 0.5 ? a.1.maxY > b.1.maxY : a.1.minX < b.1.minX
+    }.map(\.0)
+  }
+
+  /// Tab's move: the stop after (before) the one with the focus, or the first (last) when none of them has it.
+  private func move(back: Bool, in window: NSWindow?) -> Bool {
+    guard let container, let window, container.window === window else { return false }
+    let all = stops()
+    guard !all.isEmpty else { return false }
+    let focused = window.firstResponder as? NSView
+    let next: TwinSetupButton
+    if let focused, let k = all.firstIndex(where: { $0 === focused }) {
+      next = all[(k + (back ? all.count - 1 : 1)) % all.count]
+    } else {
+      next = back ? all[all.count - 1] : all[0]
+    }
+    window.makeFirstResponder(next)
+    return true
+  }
 }
 
 /// A button whose label is one view, filling it (SwiftUI's `Button { … } label: { row }`).
@@ -1748,6 +1855,148 @@ final class TwinSetupIconCluster: TwinSetupDecor {
       holder.view.frame = CGRect(x: origin.x + holder.center.x - icon / 2, y: origin.y + holder.center.y - icon / 2, width: icon, height: icon)
       if let layer = holder.view.layer {
         layer.transform = TwinSetupLayers.rotation(holder.angle, of: layer, size: holder.view.bounds.size)
+      }
+    }
+  }
+}
+
+/// A setup list's scroll view with no scroller: `onScroll` runs whenever its clip view's bounds change (a scroll, a settle,
+/// a key view brought into view), from the clip view itself (`reflectScrolledClipView`), so nothing outlives it.
+@MainActor
+class TwinSetupScrollView: NSScrollView {
+  var onScroll: (() -> Void)?
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    drawsBackground = false
+    hasVerticalScroller = false
+    hasHorizontalScroller = false
+    borderType = .noBorder
+    horizontalScrollElasticity = .none
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func reflectScrolledClipView(_ clipView: NSClipView) {
+    super.reflectScrolledClipView(clipView)
+    onScroll?()
+  }
+}
+
+/// A scroll view with no scroller that settles on a row's top once a scroll ends: SwiftUI's
+/// `.scrollTargetBehavior(.viewAligned(limitBehavior: .never))` on rows `rowHeight` tall, the end of the list a target too
+/// (a window that isn't a whole number of rows still shows its last row whole). A bounce only when the content is taller
+/// (`.scrollBounceBehavior(.basedOnSize)`). The end of a scroll: a trackpad's fingers lifting with no momentum after them,
+/// or its momentum ending; a mouse wheel (no phases) once no notch came for a moment. Fingers resting on the trackpad
+/// never settle it, and any new scroll stops a settle where it is.
+@MainActor
+final class TwinSetupSnappingScrollView: TwinSetupScrollView {
+  private let rowHeight: CGFloat
+  /// The settle waiting to start: a mouse wheel's pause, or a trackpad's fingers lifting while momentum may still follow.
+  private var pendingSettle: DispatchWorkItem?
+  /// A settle on its way (its bounds animating), by number: a stopped one's completion leaves a newer one alone.
+  private var settling = false
+  private var settleNumber = 0
+
+  init(rowHeight: CGFloat) {
+    self.rowHeight = rowHeight
+    super.init(frame: .zero)
+    verticalScrollElasticity = .allowed
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  // Pointer action: none — the list scrolls as any list, then settles on a row
+  override func scrollWheel(with event: NSEvent) {
+    pendingSettle?.cancel()
+    pendingSettle = nil
+    stopSettle()
+    let before = contentView.bounds.minY
+    super.scrollWheel(with: event)
+    // A scroll AppKit's own scrolling left where it was (the E2E's sent trackpad scrolls, which SwiftUI's list takes): the
+    // list takes its delta itself, within its ends. Not a gesture's first event, which AppKit takes without moving.
+    if contentView.bounds.minY == before, event.scrollingDeltaY != 0, event.phase != .began {
+      let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * verticalLineScroll
+      let y = min(maxY, max(0, before - delta))
+      if y != before {
+        contentView.scroll(to: CGPoint(x: contentView.bounds.minX, y: y))
+        reflectScrolledClipView(contentView)
+      }
+    }
+    if event.momentumPhase == .ended {
+      snap()
+    } else if event.phase == .ended || event.phase == .cancelled {
+      // The fingers lifted: momentum, if it comes, starts on the next frame or so (its first event cancels this).
+      later(0.05)
+    } else if event.phase.isEmpty && event.momentumPhase.isEmpty {
+      // A mouse wheel: no end comes, so the end is a moment with no notch.
+      later(0.12)
+    }
+  }
+
+  private var maxY: CGFloat { max(0, (documentView?.frame.height ?? 0) - contentView.bounds.height) }
+
+  private func later(_ delay: TimeInterval) {
+    let work = DispatchWorkItem { [weak self] in
+      MainActor.assumeIsolated {
+        self?.pendingSettle = nil
+        self?.snap()
+      }
+    }
+    pendingSettle = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+  }
+
+  /// A new scroll during a settle: the list stays where the settle had it (an animator's zero-length change ends its
+  /// animation there).
+  private func stopSettle() {
+    guard settling else { return }
+    settling = false
+    let clip = contentView
+    let here = clip.bounds.origin
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 0
+      clip.animator().setBoundsOrigin(here)
+    }
+    clip.setBoundsOrigin(here)
+    reflectScrolledClipView(clip)
+  }
+
+  /// The row top or the end nearest to where it is.
+  static func target(y: CGFloat, maxY: CGFloat, rowHeight: CGFloat) -> CGFloat {
+    let row = max(0, (y / rowHeight).rounded() * rowHeight)
+    return abs(maxY - y) < abs(row - y) ? maxY : min(maxY, row)
+  }
+
+  private func snap() {
+    let clip = contentView
+    let y = clip.bounds.minY
+    let maxY = maxY
+    // Past an end, the bounce brings it back to that end.
+    guard y >= 0, y <= maxY else { return }
+    let target = Self.target(y: y, maxY: maxY, rowHeight: rowHeight)
+    guard abs(target - y) > 0.5 else { return }
+    let point = CGPoint(x: clip.bounds.minX, y: target)
+    guard AnimationPolicy.app.enabled else {
+      clip.scroll(to: point)
+      reflectScrolledClipView(clip)
+      return
+    }
+    settling = true
+    settleNumber += 1
+    let number = settleNumber
+    NSAnimationContext.runAnimationGroup { context in
+      // The scroll's own settle (the system's scrolling, not the app's `Motion`).
+      context.duration = 0.2
+      context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+      clip.animator().setBoundsOrigin(point)
+    } completionHandler: { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.settleNumber == number else { return }
+        self.settling = false
+        self.reflectScrolledClipView(self.contentView)
       }
     }
   }
