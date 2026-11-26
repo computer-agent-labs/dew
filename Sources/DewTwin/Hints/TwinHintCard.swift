@@ -1109,14 +1109,23 @@ private final class HintWordsView: NSView {
     }
   }
 
+  /// Its elements, kept: an element made afresh on each request and held by no one is freed before an assistive app reads
+  /// it (`AXUIElement` calls on it fail), so the heading, the step dots (`tour.card.step`) and the result line never
+  /// reached VoiceOver (a run found the tour card, none of its words). One per part, updated on each request.
+  private var axElements: [String: TwinViewRectElement] = [:]
+
   // One heading to VoiceOver, however its lines are set; the words as one text; the dots as "Step 2 of 5".
   override func isAccessibilityElement() -> Bool { false }
   override func accessibilityChildren() -> [Any]? {
-    func element(_ rect: CGRect, _ label: String) -> TwinViewRectElement {
-      let element = TwinViewRectElement()
-      element.setAccessibilityRole(.staticText)
+    func element(_ part: String, _ rect: CGRect, _ label: String) -> TwinViewRectElement {
+      let element = axElements[part] ?? {
+        let made = TwinViewRectElement()
+        made.setAccessibilityRole(.staticText)
+        made.setAccessibilityParent(self)
+        axElements[part] = made
+        return made
+      }()
       element.setAccessibilityLabel(label)
-      element.setAccessibilityParent(self)
       element.setAccessibilityFrameInParentSpace(rect)
       element.rectInParent = rect
       return element
@@ -1124,18 +1133,18 @@ private final class HintWordsView: NSView {
     var children: [Any] = []
     // (The strip's words view has no title of its own: its title is a label beside it.)
     if !title.isEmpty {
-      let heading = element(titleFrame, title)
+      let heading = element("heading", titleFrame, title)
       heading.setAccessibilityRoleDescription("heading")
       children.append(heading)
     }
     // The step's result line (today's `Label` with `tour.card.result`): before the dots, as today's.
     if let rect = result, !resultText.isEmpty {
-      let line = element(rect, resultText)
+      let line = element("result", rect, resultText)
       line.setAccessibilityIdentifier("tour.card.result")
       children.append(line)
     }
     if let (rect, label) = dots {
-      let step = element(rect, label)
+      let step = element("step", rect, label)
       step.setAccessibilityIdentifier("tour.card.step")
       children.append(step)
     }
