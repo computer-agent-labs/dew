@@ -22,7 +22,7 @@ struct FolderCardSlice: View {
     let dark = colorScheme == .dark
     let open: CGFloat = -8
     shape
-      .fill(palette.frameHighlight.opacity(edges.tinted ? 0.6 : 0))
+      .fill(edges.tinted ? palette.frameHighlight.opacity(0.6) : .clear)
       .overlay {
         if edges.tinted {
           shape.stroke(Color.black.opacity(dark ? 0.55 : 0.13), lineWidth: 3)

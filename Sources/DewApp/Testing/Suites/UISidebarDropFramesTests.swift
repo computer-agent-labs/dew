@@ -162,6 +162,7 @@ extension UISuites {
       let picked = try ctx.unwrap(pickable[safeIndex: pickable.count / 2], "a whole tile in sight to pick up")
       let pickedFrame = try ctx.unwrap(tileFrame(picked), "the tile to pick up")
       let order = app.library.workspaces.map(\.id)
+      let shownBefore = app.currentWorkspace?.id
       let tg = await E2EDragGesture.begin(at: NSPoint(x: pickedFrame.midX, y: pickedFrame.midY), in: w)
       // One event 12 pt down, past the tile's 10 pt drag distance and still on it.
       await tg.move(to: NSPoint(x: pickedFrame.midX, y: pickedFrame.midY - 12), duration: 0.001)
@@ -173,6 +174,10 @@ extension UISuites {
       await tg.release()
       try await ctx.waitUntil("the tile drag ended", timeout: 3) { app.sidebar.workspaceDrag == nil }
       ctx.expectEqual(app.library.workspaces.map(\.id), order, "the workspaces' order is unchanged")
+      // Let go on its own tile, the drag is the press: no click there, so no switch to the picked workspace (the twin's
+      // release went to it).
+      await ctx.sleep(0.2)
+      ctx.expectEqual(app.currentWorkspace?.id, shownBefore, "the open workspace is unchanged after the tile is put back")
     }
   }
 }

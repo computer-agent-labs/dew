@@ -57,7 +57,7 @@ struct AIColumn: View {
         SetupSettingRow(id: "setup.basics.ai", title: "AI features", toggle: on,
                         action: { system.setAI(!on) }) {
           Image(systemName: "slider.horizontal.3").font(.system(size: 17, weight: .medium))
-            .foregroundStyle(on ? SetupColors.grape : .secondary)
+            .foregroundStyle(on ? SetupColors.fig : .secondary)
         }
         SetupSectionLabel(text: "What it does").padding(.top, 20)
         VStack(alignment: .leading, spacing: 8) {
@@ -199,7 +199,7 @@ private struct SetupPasswordsRow: View {
                     chevron: true, action: { open.toggle() }) {
       // The rows' one icon style: an outline symbol whose colour follows the setting.
       Image(systemName: current == ExtensionDefaults.off ? "key.slash" : "key").font(.system(size: 17, weight: .medium))
-        .foregroundStyle(current == ExtensionDefaults.off ? Color.secondary : SetupColors.accent)
+        .foregroundStyle(current == ExtensionDefaults.off ? Color.secondary : Color.accentMain)
     }
     .dewPopover(isPresented: $open, arrowEdge: .bottom) {
       SetupGlassMenu(id: "setup.passwordsMenu", choices: choices(provider, current: current)) { pick in
@@ -402,7 +402,7 @@ struct SetupGlassMenu: View {
         }
         Spacer(minLength: 8)
         if choice.selected {
-          Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(SetupColors.accent)
+          Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Color.accentMain)
         }
       }
       .padding(.horizontal, 9)

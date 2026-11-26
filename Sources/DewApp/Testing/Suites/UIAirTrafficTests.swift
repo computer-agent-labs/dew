@@ -277,6 +277,105 @@ extension UISuites {
       delegate.open(back)
       _ = try await site.preview(d, back, in: rulesWS)
     }
+
+    s.test("air traffic: Waypoints' footer: Other links open in names Shared with me, not Agents; its mini-window row picks Never, which Pages & Links shows and links follow",
+           timeout: 60, requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let site = AirTraffic(ctx: ctx, app: app)
+      _ = try ctx.unwrap(app.library.workspaces.first(where: \.isAgents), "the Agents workspace (Dew's own, listed before Shared with me)")
+      let openIn = app.library.defaultPagePreference.openInWorkspace
+      ctx.onCleanup { app.library.defaultPagePreference.openInWorkspace = openIn }
+      app.library.defaultPagePreference.openInWorkspace = .sharedWithMe
+      DefaultBrowser.statusOverride = .dew
+      ctx.onCleanup { DefaultBrowser.statusOverride = nil }
+      env.modals.present(.accountPreferences(.pagesAndLinks))
+      ctx.onCleanup { env.modals.dismiss() }
+      try await site.openWaypoints(w)
+
+      let fallback = try await site.popUp("preferences.picker.Preferred workspace", in: w, "Other links open in")
+      ctx.expect(fallback.titleOfSelectedItem?.hasPrefix("Shared with me") == true, "links that match no waypoint: Shared with me, not Agents",
+                 fallback.titleOfSelectedItem)
+      let preview = try await site.popUp("preferences.picker.waypoints.previewMode", in: w, "the sheet's mini-window row")
+      ctx.expectEqual(preview.titleOfSelectedItem, LinkPreviewMode.always.title, "every link previews, as set")
+      _ = ctx.capture(w, "waypoints-footer")
+      try site.pick(LinkPreviewMode.never.title, in: preview)
+      try await ctx.waitUntil("Never is the setting", timeout: 3) { app.library.linkPreviewMode == .never }
+      try await ctx.waitUntil("the sheet's row shows Never", timeout: 3) { preview.titleOfSelectedItem == LinkPreviewMode.never.title }
+      await ctx.sleep(0.3)
+      _ = ctx.capture(w, "waypoints-footer-never")
+      await E2EInput.press(.escape, in: w)
+      try await ctx.waitUntil("Esc closed the sheet, not Settings", timeout: 3) {
+        E2EViewFrames.frame("preferences.sheet", in: w) == nil && env.modals.modal == .accountPreferences(.pagesAndLinks)
+      }
+      let page = try await site.popUp("preferences.picker.Preview links in the mini-window first", in: w, "Pages & Links' mini-window row")
+      try await ctx.waitUntil("Pages & Links shows Never too", timeout: 3) { page.titleOfSelectedItem == LinkPreviewMode.never.title }
+      let link = try site.url("/nav/a.html", "never")
+      ctx.expect(OpenInWorkspaceUseCase.externalLinkPlan(for: link, in: app.library).closePopOut, "a link from another app skips the mini-window")
+    }
+
+    s.test("air traffic: a new waypoint can't go to Agents; one saved before still shows Agents in its row",
+           timeout: 60, requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let site = AirTraffic(ctx: ctx, app: app)
+      let agents = try ctx.unwrap(app.library.workspaces.first(where: \.isAgents), "the Agents workspace")
+      let agentsTitle = IconText.titleWithIcon(try ctx.unwrap(env.context.workspaces.first { $0.id == agents.id }, "Agents' summary"))
+      // Links reach Dew, so the sheet isn't greyed out and its fields take typing.
+      DefaultBrowser.statusOverride = .dew
+      ctx.onCleanup { DefaultBrowser.statusOverride = nil }
+      // A rule from before: its row keeps Agents so it says where its links go.
+      app.library.saveLinkRule(LinkRule(text: AirTraffic.site, workspaceID: agents.id))
+      env.modals.present(.accountPreferences(.pagesAndLinks))
+      ctx.onCleanup { env.modals.dismiss() }
+      try await site.openWaypoints(w)
+
+      let new = try await site.popUp("preferences.linkRules.new.workspace", in: w, "the new waypoint's workspace menu")
+      let offered = site.titles(of: new)
+      ctx.expect(!offered.contains(agentsTitle), "a new waypoint isn't offered Agents", "\(offered)")
+      ctx.expect(offered.contains { $0.hasPrefix("Shared with me") }, "Shared with me still is", "\(offered)")
+      let old = try await site.popUp("preferences.linkRules.workspace.\(AirTraffic.site)", in: w, "the saved rule's workspace menu")
+      ctx.expectEqual(old.titleOfSelectedItem, agentsTitle, "the rule from before shows Agents")
+      _ = ctx.capture(w, "waypoints-no-agents")
+      // Moved off Agents while new text is typed in it: both stick (the row made again keeps neither the old place nor text).
+      let ruleField = try await ctx.visibleControl("preferences.linkRules.text.\(AirTraffic.site)", in: w, "the rule's field")
+      await E2EInput.click(at: NSPoint(x: ruleField.midX, y: ruleField.midY), in: w)
+      try await ctx.waitUntil("typing goes to the field", timeout: 2) { w.firstResponder is NSTextView }
+      await E2EInput.press("a", modifiers: .command, in: w)
+      await E2EInput.type("\(AirTraffic.site)/moved", in: w)
+      let shared = try ctx.unwrap(site.titles(of: old).first { $0.hasPrefix("Shared with me") }, "Shared with me in the rule's menu")
+      try site.pick(shared, in: old)
+      try await ctx.waitUntil("the rule went to Shared with me", timeout: 3) {
+        app.library.linkRules.contains { $0.text.hasPrefix(AirTraffic.site) && $0.workspaceID == Workspace.sharedWithMeWorkspaceId }
+      }
+      await E2EInput.press(.escape, in: w)
+      try await ctx.waitUntil("its typed text was kept, still in Shared with me", timeout: 3) {
+        app.library.linkRules.contains { $0.text == "\(AirTraffic.site)/moved" && $0.workspaceID == Workspace.sharedWithMeWorkspaceId }
+      }
+      ctx.expect(!app.library.linkRules.contains { $0.text.hasPrefix(AirTraffic.site) && $0.workspaceID == agents.id }, "nothing went back to Agents",
+                 "\(app.library.linkRules.map { "\($0.text) → \($0.workspaceID)" })")
+    }
+
+    s.test("air traffic: a link's mini-window: Remember on, Agents still takes the page but saves no waypoint",
+           timeout: 60, requires: shell) { ctx in
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let site = AirTraffic(ctx: ctx, app: app)
+      let agents = try ctx.unwrap(app.library.workspaces.first(where: \.isAgents), "the Agents workspace")
+      if let front = app.currentWorkspace { ctx.onCleanup { [app] in app.actions.goToWorkspace(front) } }
+      let url = try site.url("/nav/a.html", "agents")
+      delegate.open(url)
+      let page = try await site.preview(d, url, in: app.actions.ensureSharedWithMe())
+      app.effects.openInWorkspace(page, agents, remember: true)
+      try await ctx.waitUntil("the page went to Agents", timeout: 5) { page.workspace === agents }
+      ctx.expect(!app.library.linkRules.contains { $0.text == AirTraffic.site }, "no waypoint to Agents was saved",
+                 "\(app.library.linkRules.map(\.text))")
+    }
   }
 }
 
@@ -294,6 +393,56 @@ private struct AirTraffic {
     let button = try await ctx.visibleControl("preferences.button.linkRules.manage", in: w, "Waypoints' Set waypoints button")
     await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
     try await ctx.waitUntil("Waypoints' sheet is up", timeout: 3) { E2EViewFrames.frame("preferences.sheet", in: w) != nil }
+  }
+
+  /// A Settings picker (an `NSPopUpButton`) at its marked frame.
+  func popUp(_ id: String, in w: NSWindow, _ what: String) async throws -> NSPopUpButton {
+    let frame = try await ctx.visibleControl(id, in: w, what)
+    let point = NSPoint(x: frame.midX, y: frame.midY)
+    // The pop-up the tag is on: its frame is the tagged one, so Pages & Links' pop-up under the sheet, at that point
+    // too, is never taken for the sheet's.
+    func gap(_ popUp: NSPopUpButton) -> CGFloat {
+      let f = popUp.convert(popUp.bounds, to: nil)
+      return abs(f.minX - frame.minX) + abs(f.minY - frame.minY) + abs(f.width - frame.width) + abs(f.height - frame.height)
+    }
+    func find(_ view: NSView) -> NSPopUpButton? {
+      var best: NSPopUpButton?
+      func walk(_ v: NSView) {
+        if let p = v as? NSPopUpButton, !p.isHiddenOrHasHiddenAncestor, p.convert(p.bounds, to: nil).contains(point),
+           best.map({ gap(p) < gap($0) }) ?? true { best = p }
+        v.subviews.forEach(walk)
+      }
+      walk(view)
+      return best.flatMap { gap($0) < 4 ? $0 : nil }
+    }
+    // From the tagged view (the pop-up itself) up to the nearest ancestor holding it.
+    var near = E2EViewFrames.tagged(id, in: w)?.view
+    while let view = near {
+      if let found = find(view) { return found }
+      near = view.superview
+    }
+    var popUps: [String] = []
+    func list(_ view: NSView) {
+      if let p = view as? NSPopUpButton { popUps.append("\(type(of: p)) \(p.convert(p.bounds, to: nil)) \(p.titleOfSelectedItem ?? "-")") }
+      view.subviews.forEach(list)
+    }
+    if let root = w.contentView?.superview ?? w.contentView { list(root) }
+    throw E2EFailure(description: "\(what): no pop-up button at \(point) (tagged \(frame)); pop-ups in the window: \(popUps)")
+  }
+
+  /// Picks `title` as a person would: the menu filled as it opens (it holds the chosen item until then), then the item.
+  func pick(_ title: String, in popUp: NSPopUpButton) throws {
+    _ = titles(of: popUp)
+    let index = popUp.indexOfItem(withTitle: title)
+    guard index >= 0 else { throw E2EFailure(description: "no \(title) in \(popUp.itemTitles)") }
+    popUp.selectItem(at: index)
+    _ = popUp.sendAction(popUp.action, to: popUp.target)
+  }
+
+  /// What the menu offers once it opens (it holds only the chosen item until then).
+  func titles(of popUp: NSPopUpButton) -> [String] {
+    if let menu = popUp.menu { menu.delegate?.menuNeedsUpdate?(menu) }
+    return popUp.itemTitles
   }
 
   init(ctx: E2EContext, app: AppState) {

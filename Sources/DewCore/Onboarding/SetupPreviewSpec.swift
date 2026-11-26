@@ -153,16 +153,14 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   public var dashedEmpty = false
   /// The sidebar with the workspace row (Classic sidebar off, as a new account's app is): no workspace column, the
   /// workspace's icon and name as its title, All workspaces and "+" in the sidebar's foot, and the Locked section as
-  /// the list has it: its pages without a lock, then its line (`WorkspaceActionsRow`), or "Drop here to lock" over the
-  /// line while nothing is locked. The sign-in's too.
+  /// the list has it: its pages without a lock, then its line (`WorkspaceActionsRow`). The sign-in's too.
   public var workspaceRow = false
   /// The workspace column's room in the sidebar (its tiles' pitch and the 8 pt after it), which the row gives the pages.
   public static let workspaceColumnRoom: CGFloat = 52
   /// The Locked section's line in the list (`WorkspaceActionsRow.height`) and the room above and below it
-  /// (`WorkspaceActionsRow.roomBelow`), and "Drop here to lock"'s row (`LockDropAreaView.height`).
+  /// (`WorkspaceActionsRow.roomBelow`).
   public static let lockLineHeight: CGFloat = 22
   public static let lockLineRoomAround: CGFloat = 6
-  public static let lockDropHeight: CGFloat = 50
 
   /// With the workspace row: where the Locked section's line goes in `items` (right before New Page, under the locked
   /// pages), when there's anything else to be under it.
@@ -172,14 +170,13 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     return index
   }
 
-  /// Whether pages are locked above the line (else "Drop here to lock" stands over it).
+  /// Whether pages are locked above the line.
   public var locksAboveLine: Bool { (lockLineIndex ?? 0) > 0 }
 
-  /// The room the line takes in the list, with "Drop here to lock" over it while nothing is locked.
+  /// The room the line takes in the list (at rest, "Drop here to lock" is revealed only on hover or drag).
   public var lockLineRoom: CGFloat {
     guard lockLineIndex != nil else { return 0 }
-    let line = Self.lockLineHeight + 2 * Self.lockLineRoomAround
-    return locksAboveLine ? line : Self.lockDropHeight + line
+    return Self.lockLineHeight + 2 * Self.lockLineRoomAround
   }
 
   /// What the line moves a marked part down by: a folder under it, its room; the rest are above it or not in the list.

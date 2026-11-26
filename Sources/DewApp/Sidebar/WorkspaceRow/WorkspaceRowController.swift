@@ -11,12 +11,10 @@ let workspaceRowLog = Logger(subsystem: "com.dewbrowser.macos", category: "works
 /// title's icon and spreading into the row (`WorkspaceRowView`, Core Animation). One per window.
 ///
 /// When it opens (`WorkspaceRowState` keeps the reasons; any one keeps it open):
-/// - **Hover** on the title's workspaces button (its icon and name): the icon is raised after 60 ms (its emboss says
-///   "workspaces are here"), and the row drops 120 ms after that, the same beat from either side. It stays while the
-///   pointer is on the title, the 4 pt gap or the row, and goes 250 ms after it leaves them. The title's ⋯ edits the
-///   workspace; it never opens the row.
-/// - **The workspaces button clicked**: pinned open until a click elsewhere, Esc, a workspace picked, or the button again.
-///   Pinned, ← → move a ring over the tiles and Return goes there (the page keeps its keys otherwise).
+/// - **The workspaces button clicked** (its chevron, icon or name): pinned open until a click elsewhere, Esc, a
+///   workspace picked, or the button again. Hovering the title only shows a downward chevron to the left of the icon
+///   without auto-opening the row. Pinned, ← → move a ring over the tiles and Return goes there (the page keeps its
+///   keys otherwise).
 /// - **⌘ held alone** (`CommandHoldMonitor`'s 0.8 s): a hidden sidebar slides in first (`EdgeRevealController` lease), the
 ///   row drops once it has landed, and the numbers show once the row is open (never in mid-air). ⌘1… switch with it out;
 ///   any other ⌘ key or a ⌘-click ends the hold.
@@ -126,20 +124,14 @@ final class WorkspaceRowController {
 
   // MARK: Timers
 
-  @ObservationIgnored private var bubbleTask: Task<Void, Never>?
-  @ObservationIgnored private var identityDwell: Task<Void, Never>?
-  @ObservationIgnored private var iconDwell: Task<Void, Never>?
-  @ObservationIgnored private var hoverExit: Task<Void, Never>?
   @ObservationIgnored private var dragDwell: Task<Void, Never>?
   @ObservationIgnored private var dragExit: Task<Void, Never>?
   @ObservationIgnored private var feedbackExpiry: Task<Void, Never>?
   @ObservationIgnored private var feedbackGeneration = 0
-  @ObservationIgnored private var dwellOrigin: CGPoint?
   /// A page drag's last place (sidebar coordinates), for its timers.
   @ObservationIgnored private var lastDragPoint: CGPoint?
-  @ObservationIgnored private var pointerInIdentity = false
-  @ObservationIgnored private var pointerInIcon = false
-  @ObservationIgnored private var pointerInUnion = false
+  /// UI scenarios: forces the icon's embossed circle up without opening the row (`debugRaiseBubble`).
+  @ObservationIgnored private var debugBubble = false
   /// An open waiting for the sidebar to land, the row's view, or its first layout.
   @ObservationIgnored private var pendingOpen: UInt64?
   var pendingOpenWaiting: Bool { pendingOpen != nil }
@@ -164,11 +156,12 @@ final class WorkspaceRowController {
   @ObservationIgnored private var openMenus = 0
   @ObservationIgnored private var observing = false
   @ObservationIgnored private var lastCurrentID: UUID?
+  @ObservationIgnored private var lastRegularWorkspaceCount = -1
 
   init(app: AppState) { self.app = app }
 
   func install() {
-    // Pointer action: workspace-row-hover, workspace-swipe
+    // Pointer action: workspace-swipe
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .mouseExited, .leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp, .scrollWheel,
                                                           .keyDown]) { [weak self] event in
       nonisolated(unsafe) let e = event
@@ -256,11 +249,9 @@ final class WorkspaceRowController {
   /// Everything goes at once: the window stopped being the active one, the setting went off, the window closed. The
   /// editor, modal and rename states are read again from the app, so the row starts from what's really on screen.
   func resetAll() {
-    for t in [bubbleTask, identityDwell, iconDwell, hoverExit, dragDwell, dragExit, feedbackExpiry] { t?.cancel() }
-    bubbleTask = nil; identityDwell = nil; iconDwell = nil; hoverExit = nil; dragDwell = nil; dragExit = nil
-    feedbackExpiry = nil
-    dwellOrigin = nil
-    pointerInIdentity = false; pointerInIcon = false; pointerInUnion = false
+    for t in [dragDwell, dragExit, feedbackExpiry] { t?.cancel() }
+    dragDwell = nil; dragExit = nil; feedbackExpiry = nil
+    debugBubble = false
     pointerPressed = false
     openMenus = 0
     recognizer.reset()
@@ -277,6 +268,7 @@ final class WorkspaceRowController {
     if hoveredTile != nil { hoveredTile = nil }
     uncovered = nil
     let wasVisible = state.isVisible
+    lastRegularWorkspaceCount = -1
     state.reset()
     sampleSuppressions()
     if wasVisible { view?.snapHidden() }
@@ -300,6 +292,7 @@ final class WorkspaceRowController {
       _ = app.layout.sidebarVisible
       _ = app.currentWorkspace?.id
       _ = app.preferences.enableWorkspaceRow
+      _ = WorkspaceRowSlots.regular(app).count
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in
         guard let self else { return }
@@ -315,14 +308,11 @@ final class WorkspaceRowController {
     sampleSuppressions()
     if state.suppressions != before {
       if !state.suppressions.subtracting([.unavailable]).isSubset(of: before) {
-        // Suppressed now: a pending rest, lift, page-drag dwell or ⌘ hold doesn't fire afterwards; a swipe ends.
+        // Suppressed now: a pending page-drag dwell or ⌘ hold doesn't fire afterwards; a swipe ends.
         app.commandHold.blockCommandUntilRelease()
-        cancelDwells()
-        bubbleTask?.cancel(); bubbleTask = nil
         if swipeSession != nil || swipe.isActive { abandonSwipe() }
         app.releasePresentation(fade: false)
         dragDwell?.cancel(); dragDwell = nil
-        if pointerInIdentity { state.blockHover() }
       }
       apply()
     }
@@ -331,6 +321,11 @@ final class WorkspaceRowController {
       keyboardFocus = nil
       // A switch with the row out (⌘2, a swipe): the new workspace's tile comes into view.
       if state.isVisible { view?.revealCurrent() }
+    }
+    let regularCount = WorkspaceRowSlots.regular(app).count
+    if regularCount != lastRegularWorkspaceCount {
+      lastRegularWorkspaceCount = regularCount
+      if !titleFrame.isEmpty { refreshRowFrame() }
     }
   }
 
@@ -539,114 +534,12 @@ final class WorkspaceRowController {
   }
 
   private func pointerMoved(to p: CGPoint) {
-    updateHoveredTile(at: p)
-    // No hover from titles passing under a still pointer during a swipe.
-    guard !swipe.isActive, swipeSession == nil else { return }
-    let inIdentity = identityFrame.contains(p)
-    let inIcon = iconFrame.contains(p)
-    let inUnion = union.contains(p)
-    if !inIdentity, state.hoverBlockedUntilExit { state.rearmHover() }
-    // Leaving the title, gap and row: the hover goes after 250 ms (unless the pointer comes back).
-    if inUnion != pointerInUnion {
-      pointerInUnion = inUnion
-      if inUnion {
-        hoverExit?.cancel(); hoverExit = nil
-      } else {
-        hoverExit = after(.milliseconds(200)) { [weak self] in
-          guard let self else { return }
-          self.hoverExit = nil
-          // Read again: only a pointer really outside ends the hover.
-          if let p = self.livePointer(), self.union.contains(p) {
-            self.pointerInUnion = true
-            return
-          }
-          self.state.pointerLeft()
-          self.apply()
-        }
-      }
-    }
-    if inIdentity != pointerInIdentity {
-      pointerInIdentity = inIdentity
-      if inIdentity {
-        defer { updatePointerPoll() }
-        dwellOrigin = p
-        bubbleTask?.cancel()
-        bubbleTask = after(.milliseconds(60)) { [weak self] in
-          guard let self else { return }
-          self.bubbleTask = nil
-          guard self.swipeSession == nil, !self.swipe.isActive, self.state.suppressions.isEmpty,
-                let p = self.livePointer(), self.identityFrame.contains(p) else { return }
-          self.publish(bubble: true)
-        }
-        armIdentityDwell()
-      } else {
-        bubbleTask?.cancel(); bubbleTask = nil
-        identityDwell?.cancel(); identityDwell = nil
-        dwellOrigin = nil
-        publish()
-      }
-    } else if inIdentity, let origin = dwellOrigin, hypot(p.x - origin.x, p.y - origin.y) > 4 {
-      // Moving across the name: not resting yet.
-      dwellOrigin = p
-      armIdentityDwell()
-    }
-    if inIcon != pointerInIcon {
-      pointerInIcon = inIcon
-      iconDwell?.cancel(); iconDwell = nil
-      if inIcon {
-        // The drop comes 120 ms after the icon is up, from either side (it felt different from the
-        // right, where the pointer meets the icon first and its 60 ms rise ran into the drop, than from over the name).
-        iconDwell = after(.milliseconds(bubbleRaised ? 120 : 180)) { [weak self] in
-          self?.iconDwell = nil
-          self?.hoverQualified()
-        }
-      }
-    }
-  }
-
-  private func armIdentityDwell() {
-    identityDwell?.cancel()
-    identityDwell = after(.milliseconds(450)) { [weak self] in
-      self?.identityDwell = nil
-      self?.hoverQualified()
-    }
-  }
-
-  private func cancelDwells() {
-    identityDwell?.cancel(); identityDwell = nil
-    iconDwell?.cancel(); iconDwell = nil
-  }
-
-  // Pointer action: workspace-row-hover
-  private func hoverQualified() {
-    cancelDwells()
-    // Read now, not from cached flags (a late timer, a pointer that moved without an event).
-    sampleSuppressions()
-    let fresh = livePointer()
-    pointerInIdentity = fresh.map { identityFrame.contains($0) } ?? false
-    guard isOn, view?.window?.isKeyWindow == true, swipeSession == nil, !swipe.isActive, NSEvent.pressedMouseButtons == 0,
-          pointerInIdentity, !app.sidebar.isDragging, state.suppressions.isEmpty else {
-      workspaceRowLog.debug("hover not taken: identity=\(self.pointerInIdentity, privacy: .public) dragging=\(self.app.sidebar.isDragging, privacy: .public) suppressions=\(String(describing: self.state.suppressions), privacy: .public)")
-      return
-    }
-    guard state.add(.hover) else {
-      workspaceRowLog.debug("hover blocked until the pointer leaves the name and icon")
-      return
-    }
-    apply()
+    if state.isVisible || hoveredTile != nil { updateHoveredTile(at: p) }
   }
 
   private func pressed(at p: CGPoint) {
-    // A press anywhere cancels a pending drop: it's a click, not a rest.
-    cancelDwells()
-    if nameFrame.contains(p) {
-      // The name edits (its button opens the settings, which then keeps the row closed): no hover from this rest, nor
-      // until the pointer has left the title.
-      state.blockHover()
-      apply()
-      return
-    }
-    // The icon toggles the row (its button), the row's own tiles act: a press elsewhere closes it.
+    if nameFrame.contains(p) { return }
+    // The icon/title button toggles the row, the row's own tiles act: a press elsewhere closes it.
     guard state.isVisible, !iconFrame.contains(p), !rowFrame.contains(p) else { return }
     dismiss()
   }
@@ -702,9 +595,9 @@ final class WorkspaceRowController {
 
   // MARK: Clicks
 
-  /// The title's icon: opens and pins the row (an open one by hover too), or, pinned, closes it.
+  /// The title's chevron / icon / name: opens and pins the row, or, pinned, closes it.
+  // Pointer action: workspace-row-open
   func iconClicked() {
-    cancelDwells()
     if state.has(.pinned) {
       state.dismiss(keepCommand: true)
       keyboardFocus = nil
@@ -722,7 +615,6 @@ final class WorkspaceRowController {
   /// Workspaces steps: "Show me", and the card that comes with the row open).
   func pinOpen() {
     guard isOn, !state.has(.pinned) else { return }
-    cancelDwells()
     state.add(.pinned)
     apply()
   }
@@ -750,16 +642,10 @@ final class WorkspaceRowController {
     apply()
   }
 
-  /// ⌘ let go (`released`), or the hold ended otherwise (another key, a ⌘-click, the window or setting changing: no
-  /// hover is taken over then).
+  /// ⌘ let go (`released`), or the hold ended otherwise.
   func commandHoldEnded(released: Bool = true) {
     guard state.has(.command) || state.commandBlockedUntilRelease else { return }
     state.commandReleased()
-    // Let go with the pointer on the row: it stays as a hover does.
-    if released, state.isVisible, let p = livePointer(), union.contains(p) {
-      pointerInUnion = true
-      state.add(.hover)
-    }
     apply()
   }
 
@@ -847,17 +733,9 @@ final class WorkspaceRowController {
     dragDwell?.cancel(); dragDwell = nil
     dragExit?.cancel(); dragExit = nil
     lastDragPoint = nil
-    hoverExit?.cancel(); hoverExit = nil
     guard state.has(.pageDrag) || state.has(.workspaceDrag) else { publish(); return }
     state.remove(.pageDrag)
     state.remove(.workspaceDrag)
-    // A tile dropped on its new place, or a page on a workspace: done with the row, unless the pointer still rests on it.
-    if let p = livePointer(), union.contains(p) {
-      pointerInUnion = true
-    } else {
-      pointerInUnion = false
-      state.pointerLeft()
-    }
     apply()
   }
 
@@ -866,9 +744,7 @@ final class WorkspaceRowController {
   private func menuBegan() {
     guard isOn, view?.window?.isKeyWindow == true else { return }
     openMenus += 1
-    if state.add(.menu) {
-      hoverExit?.cancel(); hoverExit = nil
-    }
+    state.add(.menu)
     apply()
   }
 
@@ -876,13 +752,7 @@ final class WorkspaceRowController {
     guard openMenus > 0 else { return }
     openMenus -= 1
     guard openMenus == 0 else { return }
-    let had = state.has(.menu)
     state.remove(.menu)
-    // Where the pointer is now decides (the menu ate the moves).
-    if had, let p = livePointer() {
-      pointerInUnion = union.contains(p)
-      if !pointerInUnion { state.pointerLeft() }
-    }
     apply()
   }
 
@@ -958,8 +828,6 @@ final class WorkspaceRowController {
     let previous = index > 0 ? list[index - 1] : nil
     let next = index + 1 < list.count ? list[index + 1] : nil
     guard previous != nil || next != nil else { return }
-    cancelDwells()
-    bubbleTask?.cancel(); bubbleTask = nil
     view?.finishListSlide()
     swipe.begin(previous: previous, next: next)
     let session = UUID()
@@ -1030,7 +898,6 @@ final class WorkspaceRowController {
     let list = app.library.visibleWorkspacesInThisWindow
     if swipe.isActive { supersedeSwipe() }
     guard let current = app.currentWorkspace, let index = list.firstIndex(of: current) else { return nil }
-    cancelDwells()
     view?.finishListSlide()
     let previous = index > 0 ? list[index - 1] : nil, next = index + 1 < list.count ? list[index + 1] : nil
     swipe.begin(previous: previous, next: next)
@@ -1197,13 +1064,6 @@ final class WorkspaceRowController {
       deferredTitle = nil
       acceptTitle(title: title, identity: identity, name: name, icon: icon)
     }
-    // A fresh start for the hover: its timers were cancelled for the swipe, and a pointer still on the icon must arm
-    // them again (they never re-armed, the hover looked dead).
-    bubbleTask?.cancel(); bubbleTask = nil
-    cancelDwells()
-    dwellOrigin = nil
-    pointerInIdentity = false
-    pointerInIcon = false
     view?.needsLayout = true
     startPendingOpen()
     if let p = livePointer() { pointerMoved(to: p) }
@@ -1299,10 +1159,16 @@ final class WorkspaceRowController {
   /// and the title laid out (so the drop knows where to fall from).
   func startPendingOpen() {
     guard let generation = pendingOpen, generation == state.generation, state.phase == .opening else { return }
-    guard let view, view.window != nil, !view.bounds.isEmpty, app.layout.sidebarVisible, !app.edgeReveal.isSettling,
+    refreshRowFrame()
+    let expectedWidth = max(1, rowFrame.width)
+    let expectedHeight = max(Self.rowHeight, rowFrame.height)
+    guard let view, view.window != nil, !view.bounds.isEmpty,
+          abs(view.bounds.width - expectedWidth) < 1, abs(view.bounds.height - expectedHeight) < 1,
+          app.layout.sidebarVisible, !app.edgeReveal.isSettling,
           !rowFrame.isEmpty, !iconFrame.isEmpty else { return }
     pendingOpen = nil
     guard !swipe.isActive else { pendingOpen = generation; return }
+    if !isVisible { isVisible = true }
     view.animateOpen(generation: generation)
   }
 
@@ -1324,7 +1190,7 @@ final class WorkspaceRowController {
   @ObservationIgnored private var pointerPoll: Timer?
 
   private func updatePointerPoll() {
-    let want = isOn && (state.isVisible || pointerInIdentity || hoverExit != nil)
+    let want = isOn && state.isVisible
     if want, pointerPoll == nil {
       let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
         MainActor.assumeIsolated {
@@ -1334,9 +1200,10 @@ final class WorkspaceRowController {
             self.updateHoveredTile(at: self.app.sidebar.isDragging ? nil : self.livePointer())
             return
           }
-          // A ⌘ hold whose key-up never arrived (another app took it): it ends now. (Not for E2E's posted keys: the
-          // keyboard's real state never has their ⌘.)
-          if !Self.postedInput, self.state.has(.command), !NSEvent.modifierFlags.contains(.command) { self.app.commandHold.endHolds() }
+          // A workspace-modifier hold whose key-up never arrived (another app took it): it ends now. (Not for E2E's
+          // posted keys: the keyboard's real state never has their modifier.)
+          let holdDown = self.app.commandHold.workspaceHoldModifier.map { NSEvent.modifierFlags.contains($0) } ?? false
+          if !Self.postedInput, self.state.has(.command), !holdDown { self.app.commandHold.endHolds() }
           if let p = self.livePointer() { self.pointerMoved(to: p) }
           self.updatePointerPoll()
         }
@@ -1353,7 +1220,7 @@ final class WorkspaceRowController {
   private func publish(bubble: Bool? = nil) {
     updatePointerPoll()
     let visible = state.isVisible
-    let raised = (bubble ?? bubbleRaised && pointerInIdentity) || visible
+    let raised = (bubble ?? debugBubble) || visible
     if bubbleRaised != raised { bubbleRaised = raised }
     if isVisible != visible { isVisible = visible }
     if isInteractive != state.isInteractive { isInteractive = state.isInteractive }
@@ -1384,9 +1251,9 @@ final class WorkspaceRowController {
 
   // MARK: Helpers
 
-  /// UI scenarios: the icon lifted as if hovered.
+  /// UI scenarios: the icon lifted as if opening.
   func debugRaiseBubble() {
-    pointerInIdentity = true
+    debugBubble = true
     publish(bubble: true)
   }
 

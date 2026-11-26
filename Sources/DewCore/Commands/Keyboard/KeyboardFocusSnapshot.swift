@@ -22,15 +22,27 @@ public struct KeyboardFocusSnapshot: Sendable, Equatable {
     case window
     /// A native text field. `isCommandBar` for the Lazy Search field (with its emptiness).
     case textField(isCommandBar: Bool, isEmpty: Bool)
+    /// The find bar's field (a page's, a mini-window's or a Peek's): typed in like a field of that page, not like Dew's
+    /// own fields. Chrome's reserved shortcuts run before it, and a ⌘ key it leaves alone runs Dew's shortcut as one a
+    /// page's field passed on (`KeyEventPipeline.handleFindFieldKeyDown`), as in Chrome's find bar.
+    case findField
     /// A DevTools (inspector) view: no shortcuts at all.
     case devTools
     /// An extension popup hosted in the side panel.
     case extensionPopup
+
+    /// One of Dew's native text fields, the find bar's included (its typing has an undo manager).
+    public var isNativeField: Bool {
+      switch self {
+      case .textField, .findField: return true
+      case .webContent, .window, .devTools, .extensionPopup: return false
+      }
+    }
   }
 
   public var window: Window
   public var responder: Responder
-  /// The responding web view has an editable element focused.
+  /// The responding web view has an editable element focused (always, for the find bar's field).
   public var editableFocused: Bool
 
   public init(window: Window = .main, responder: Responder = .window, editableFocused: Bool = false) {

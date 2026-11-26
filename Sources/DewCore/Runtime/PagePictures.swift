@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 
 /// A picture the engine took of a shown page (`PagePictureCapturing`): a JPEG at the screen's pixels.
@@ -72,30 +73,147 @@ public struct ComebackPicture: Equatable, Sendable {
   }
 }
 
-/// The pages' last pictures, kept compressed in memory (a JPEG each, a few hundred kB) within `budget`: the least
-/// recently shown page's picture goes first. Never a private page's; a page's goes when it's closed. The one owner of the
-/// pictures' bytes: a freed page's comeback reads them from here, and goes when its picture does (`onRemove`).
+/// The pages' last pictures, kept compressed (a JPEG each, a few hundred kB) within `budget`: the least
+/// recently shown page's picture goes first. Never a private page's; a page's goes when it's closed. Entries beyond
+/// `ramBudget` spill transparently to a private per-instance temp folder so idle background tabs hold minimal dirty RAM
+/// in the browser process while still serving instant comebacks. The one owner of the pictures' bytes: a freed page's
+/// comeback reads them from here, and goes when its picture does (`onRemove`).
 @MainActor
 public final class PagePictures {
-  /// Bytes all pictures may take together.
-  public var budget: Int { didSet { trim() } }
+  private struct Stored {
+    var picture: ComebackPicture
+    var bytes: Int
+    var generation: UInt64
+    var spilledFile: URL?
+    var spilling = false
+  }
+
+  private final class SpillFolder: @unchecked Sendable {
+    private static let prefix = "dew-page-pictures-"
+    private let lock = NSLock()
+    private var directory: URL?
+    private var closed = false
+
+    func url(for id: UUID, generation: UInt64) -> URL? {
+      lock.lock()
+      defer { lock.unlock() }
+      if closed { return nil }
+      if let directory {
+        return directory.appendingPathComponent("\(id.uuidString)-\(generation).jpg")
+      }
+      let pid = ProcessInfo.processInfo.processIdentifier
+      let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("\(Self.prefix)\(pid)-\(UUID().uuidString)", isDirectory: true)
+      do {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        directory = dir
+        return dir.appendingPathComponent("\(id.uuidString)-\(generation).jpg")
+      } catch {
+        return nil
+      }
+    }
+
+    var isClosed: Bool {
+      lock.lock()
+      defer { lock.unlock() }
+      return closed
+    }
+
+    func cleanUp() {
+      lock.lock()
+      closed = true
+      let dir = directory
+      directory = nil
+      lock.unlock()
+      if let dir {
+        try? FileManager.default.removeItem(at: dir)
+      }
+    }
+
+    static func removeStaleFolders() {
+      let fm = FileManager.default
+      let tmp = fm.temporaryDirectory
+      guard let items = try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: [.contentModificationDateKey],
+                                                    options: .skipsHiddenFiles) else { return }
+      let myPID = ProcessInfo.processInfo.processIdentifier
+      let now = Date()
+      for item in items {
+        let name = item.lastPathComponent
+        guard name.hasPrefix(prefix) else { continue }
+        let suffix = name.dropFirst(prefix.count)
+        if let dash = suffix.firstIndex(of: "-"), let pid = Int32(suffix[..<dash]), pid > 0 {
+          if pid == myPID { continue }
+          if kill(pid, 0) != 0 && errno == ESRCH {
+            try? fm.removeItem(at: item)
+          }
+        } else if let mtime = (try? item.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                  now.timeIntervalSince(mtime) > 60 {
+          try? fm.removeItem(at: item)
+        }
+      }
+    }
+
+    deinit {
+      cleanUp()
+    }
+  }
+
+  /// Bytes all pictures may take together (RAM + disk spill).
+  public var budget: Int { didSet { trim(); spillExcessToDisk() } }
+  /// Dirty RAM cap for hot JPEGs before spilling older entries to disk.
+  private let ramBudget: Int
   public private(set) var totalBytes = 0
-  private var pictures: [UUID: ComebackPicture] = [:]
+  private var residentBytes = 0
+  private var nextGeneration: UInt64 = 0
+  private var pictures: [UUID: Stored] = [:]
   /// Least recently shown first.
   private var order: [UUID] = []
+  private let spillFolder = SpillFolder()
+  private let spillQueue = DispatchQueue(label: "com.dewbrowser.page-pictures.spill", qos: .utility)
 
   /// A picture went (the budget, `remove`), not replaced by a newer one of the same page.
   var onRemove: ((UUID) -> Void)?
 
-  public init(budget: Int = 40 << 20) {
+  public init(budget: Int = 16 << 20, ramBudget: Int = 2 << 20) {
     self.budget = budget
+    self.ramBudget = max(0, ramBudget)
   }
 
   public var count: Int { pictures.count }
   /// The pages with a picture, least recently shown first.
   public var ids: [UUID] { order }
 
-  public func picture(for id: UUID) -> ComebackPicture? { pictures[id] }
+  /// Fast metadata-only existence check that never touches disk for spilled entries.
+  public func hasPicture(for id: UUID) -> Bool {
+    pictures[id] != nil
+  }
+
+  /// Removes this instance's temporary spill folder (called on clean termination).
+  public func cleanUpSpillFolder() {
+    spillFolder.cleanUp()
+  }
+
+  /// Cleans up spill folders left behind by terminated/crashed previous processes.
+  public nonisolated static func removeStaleSpillFolders() {
+    DispatchQueue.global(qos: .background).async {
+      SpillFolder.removeStaleFolders()
+    }
+  }
+
+  public func picture(for id: UUID) -> ComebackPicture? {
+    guard let stored = pictures[id] else { return nil }
+    if let file = stored.spilledFile {
+      guard let jpeg = try? Data(contentsOf: file) else {
+        remove(id)
+        return nil
+      }
+      var copy = stored.picture
+      copy.jpeg = jpeg
+      return copy
+    }
+    return stored.picture
+  }
 
   /// `picture` is `id`'s page's latest: it replaces the one before and counts as just shown. A private page's is never
   /// kept (and any earlier one goes); one larger than the whole budget isn't either.
@@ -105,15 +223,19 @@ public final class PagePictures {
       return
     }
     drop(id)
-    pictures[id] = picture
+    nextGeneration &+= 1
+    let size = picture.bytes
+    pictures[id] = Stored(picture: picture, bytes: size, generation: nextGeneration, spilledFile: nil)
     order.append(id)
-    totalBytes += picture.bytes
+    totalBytes += size
+    residentBytes += size
     trim(keeping: id)
+    spillExcessToDisk(keeping: id)
   }
 
   /// `id`'s page changed after its picture was taken and was hidden before the next one.
   public func markStale(_ id: UUID) {
-    pictures[id]?.isStale = true
+    pictures[id]?.picture.isStale = true
   }
 
   /// `id`'s page was shown: its picture goes last.
@@ -132,6 +254,11 @@ public final class PagePictures {
   private func drop(_ id: UUID) -> Bool {
     guard let old = pictures.removeValue(forKey: id) else { return false }
     totalBytes -= old.bytes
+    if let file = old.spilledFile {
+      spillQueue.async { try? FileManager.default.removeItem(at: file) }
+    } else {
+      residentBytes -= old.bytes
+    }
     order.removeAll { $0 == id }
     return true
   }
@@ -147,5 +274,75 @@ public final class PagePictures {
       if id == kept { index += 1; continue }
       remove(id)
     }
+  }
+
+  private func spillExcessToDisk(keeping kept: UUID? = nil) {
+    let cap = min(budget, ramBudget)
+    guard residentBytes > cap else { return }
+    var projectedResident = residentBytes
+    for id in order {
+      if projectedResident <= cap { break }
+      if id == kept { continue }
+      guard var stored = pictures[id], stored.spilledFile == nil, !stored.picture.jpeg.isEmpty else { continue }
+      if stored.spilling {
+        projectedResident -= stored.bytes
+        continue
+      }
+      stored.spilling = true
+      pictures[id] = stored
+      projectedResident -= stored.bytes
+      let jpeg = stored.picture.jpeg
+      let gen = stored.generation
+      let folder = spillFolder
+      spillQueue.async { [weak self] in
+        guard let file = folder.url(for: id, generation: gen) else {
+          DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+              if var cur = self?.pictures[id], cur.generation == gen {
+                cur.spilling = false
+                self?.pictures[id] = cur
+              }
+            }
+          }
+          return
+        }
+        let wrote = (try? jpeg.write(to: file)) != nil
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated {
+            guard let self else {
+              if wrote { try? FileManager.default.removeItem(at: file) }
+              return
+            }
+            guard var cur = self.pictures[id], cur.generation == gen else {
+              if wrote { self.spillQueue.async { try? FileManager.default.removeItem(at: file) } }
+              return
+            }
+            cur.spilling = false
+            if wrote, !self.spillFolder.isClosed {
+              self.residentBytes -= cur.bytes
+              cur.picture.jpeg = Data()
+              cur.spilledFile = file
+            } else if wrote {
+              self.spillQueue.async { try? FileManager.default.removeItem(at: file) }
+            }
+            self.pictures[id] = cur
+          }
+        }
+      }
+    }
+  }
+
+  /// Waits for all queued async disk spills (and their main-actor completions) to finish (unit tests).
+  func waitForPendingSpillsForTesting() async {
+    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+      spillQueue.async {
+        DispatchQueue.main.async { cont.resume() }
+      }
+    }
+  }
+
+  /// Returns the spilled file URL for `id`, if spilled (unit tests).
+  func spilledFileForTesting(for id: UUID) -> URL? {
+    pictures[id]?.spilledFile
   }
 }

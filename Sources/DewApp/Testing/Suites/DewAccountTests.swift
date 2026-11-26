@@ -33,7 +33,7 @@ final class DewAccountSuites: E2ESuiteProvider {
       s.summary = "Dew account: sign-in (emailed code and link, Apple, Google), check-in, Account tab, log out, SigmaOS import — mock server"
 
       // The server's start page, its stand-in for Google, the way back caught before it loads, and the code exchanged
-      // by the server: "Continue with Google" when the default browser is a Dew.
+      // by the server: "Continue with Google" when the default browser is this app.
       s.test("Google in Dew's window: the server's start, Google's page and the way back sign in", requires: [.realEngine, .fixtures]) { ctx in
         try await E2EDew.resetMock(ctx)
         let backend = try E2EDew.backend(ctx)

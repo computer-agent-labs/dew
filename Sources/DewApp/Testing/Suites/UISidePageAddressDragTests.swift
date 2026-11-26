@@ -300,6 +300,64 @@ extension UISuites {
       ctx.checkTree(d, "after the address drags")
       await ctx.checkPersisted(d, "after the address drags")
     }
+
+    // A person's click wobbles 3.6–5.7 pt between press and let-go (measured, 2026-11-25): on either title it edits the
+    // link, as a still click does, and neither carries the page nor moves the window (the main window's titles drag from
+    // 6 pt, as a mini-window's).
+    s.test("page address: a click with a 3 pt wobble on the main or the side title edits its link, carries nothing and leaves the window where it is",
+           timeout: 90, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let panel = app.rightPanel
+      let (wasType, wasShowing) = (panel.sideViewType, panel.showing)
+      let ids = try await ctx.workspace(d, "Address wobble", tree: [("main", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == ids.ws }, "workspace")
+      await d.e2eSelectWorkspace(id: ids.ws)
+      let mainPage = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: try ctx.unwrap(ids["main"], "main id")), "uuid")), "main page")
+      _ = try await ctx.readyBrowser(d, w, mainPage.id.uuidString)
+      let sidePage = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
+                                                          displayInSideView: true), "side page")
+      let home = w.frame
+      let open = app.openCommandBar
+      var asked: [UUID] = []
+      var downs = 0
+      let monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { e in downs += 1; return e }
+      ctx.onCleanup {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        app.openCommandBar = open
+        w.setFrame(home, display: true)
+        workspace.liveState.focusedOn = .primary
+        if panel.isShowingOrOpening { app.toggleSplitScreen() }
+        panel.sideViewType = wasType
+        if wasShowing { panel.showing = true }
+      }
+      app.openCommandBar = { request in if case .editURL(let id) = request.mode { asked.append(id) } }
+      if !panel.isShowingOrOpening { app.toggleSplitScreen() }
+      if panel.sideViewType != .sideWebView { panel.sideViewType = .sideWebView; app.refreshDisplayedTabs() }
+      try await ctx.waitUntil("the split screen shows both titles", timeout: 5) {
+        app.splitScreenShowsSideTab && workspace.primaryTab === mainPage && workspace.secondaryTab === sidePage
+          && E2EViewFrames.frame("topbar.title.\(mainPage.id.uuidString)", in: w) != nil
+          && E2EViewFrames.frame("topbar.title.\(sidePage.id.uuidString)", in: w) != nil
+      }
+      try await ctx.env.ensureForeground(w)
+      await ctx.sleep(0.5)
+      for page in [mainPage, sidePage] {
+        let which = page === sidePage ? "side" : "main"
+        let title = try ctx.unwrap(E2EViewFrames.frame("topbar.title.\(page.id.uuidString)", in: w), "the \(which) title")
+        let before = downs
+        let carried = await RealMouse.click(NSPoint(x: title.midX, y: title.midY), in: w, wobble: 3) { app.sidebar.tabDrag != nil }
+        if downs == before { try ctx.envBlocked("no real mouse event reached the app (no permission to post events here)") }
+        let edited = await ctx.poll(timeout: 3) { asked.contains(page.id) }
+        ctx.log("a 3 pt-wobble click on the \(which) title: edits its link \(edited), carried \(carried), window \(home) → \(w.frame)")
+        ctx.expect(edited, "a click with a 3 pt wobble on the \(which) title edits its link")
+        ctx.expect(!carried, "it carries nothing (the \(which) page)")
+        ctx.expect(w.frame == home, "the window stays (the \(which) title)", "\(home) → \(w.frame)")
+        ctx.expect(page.displayInSideView == (page === sidePage), "the \(which) page stays where it was")
+        w.setFrame(home, display: true)
+        // Apart in time, so the window server doesn't count two title-bar clicks as its double-click (which zooms).
+        await ctx.sleep(0.9)
+      }
+    }
   }
 }
 
@@ -352,5 +410,24 @@ extension UISuites {
     try? await Task.sleep(nanoseconds: 70_000_000)
     post(.leftMouseUp, at)
     try? await Task.sleep(nanoseconds: 400_000_000)
+  }
+
+  /// A click whose pointer wobbles `wobble` pt right and down (window space) in four steps before it lets go there, as a
+  /// person's does. Returns whether `during` held at any step before the let-go.
+  static func click(_ p: NSPoint, in window: NSWindow, wobble: CGFloat, during: @MainActor () -> Bool) async -> Bool {
+    let at = screen(p, in: window)
+    await move(to: at)
+    press(.leftMouseDown, at)
+    try? await Task.sleep(nanoseconds: 60_000_000)
+    var seen = false
+    for step in 1...4 {
+      let d = wobble * CGFloat(step) / 4
+      post(.leftMouseDragged, CGPoint(x: at.x + d, y: at.y + d))
+      try? await Task.sleep(nanoseconds: 20_000_000)
+      seen = seen || during()
+    }
+    post(.leftMouseUp, CGPoint(x: at.x + wobble, y: at.y + wobble))
+    try? await Task.sleep(nanoseconds: 400_000_000)
+    return seen
   }
 }

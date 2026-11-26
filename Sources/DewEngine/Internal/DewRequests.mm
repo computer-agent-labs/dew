@@ -81,6 +81,128 @@ bool MainFrameFullRateExported() {
   return exported;
 }
 
+bool HiddenGpuEvictExported() {
+  static const bool exported = [] {
+    void* handle = FrameworkHandle();
+    return handle && dlsym(handle, "dew_hidden_gpu_evict_v1") != nullptr;
+  }();
+  return exported;
+}
+
+bool ParkHiddenCompositorExported() {
+  static const bool exported = [] {
+    void* handle = FrameworkHandle();
+    return handle && dlsym(handle, "dew_park_hidden_compositor_v1") != nullptr;
+  }();
+  return exported;
+}
+
+void ReclaimBrowserMemoryIfSupported() {
+  using ReclaimFn = void (*)(void);
+  static const ReclaimFn fn = []() -> ReclaimFn {
+    void* handle = FrameworkHandle();
+    return handle ? reinterpret_cast<ReclaimFn>(dlsym(handle, "dew_reclaim_browser_memory_v1")) : nullptr;
+  }();
+  if (fn) {
+    fn();
+  }
+}
+
+bool BlockHiddenAutoplayExported() {
+  static const bool exported = [] {
+    void* handle = FrameworkHandle();
+    return handle && dlsym(handle, "dew_block_hidden_autoplay_v1") != nullptr;
+  }();
+  return exported;
+}
+
+using PumpScheduleUsSetterFn = int (*)(void (*)(int64_t));
+
+static PumpScheduleUsSetterFn PumpScheduleUsSetter() {
+  static const PumpScheduleUsSetterFn fn = []() -> PumpScheduleUsSetterFn {
+    void* handle = FrameworkHandle();
+    return handle ? reinterpret_cast<PumpScheduleUsSetterFn>(dlsym(handle, "dew_set_pump_schedule_us_v1")) : nullptr;
+  }();
+  return fn;
+}
+
+bool PumpScheduleUsExported() {
+  return PumpScheduleUsSetter() != nullptr;
+}
+
+bool InstallPumpScheduleUs(void (*_Nullable fn)(int64_t delay_us)) {
+  PumpScheduleUsSetterFn setter = PumpScheduleUsSetter();
+  return setter && setter(fn) == 1;
+}
+
+bool NativeMediaHookExported() {
+  static const bool exported = [] {
+    void* handle = FrameworkHandle();
+    return handle && dlsym(handle, "dew_capture_media_hook_v1") != nullptr;
+  }();
+  return exported;
+}
+
+using ReleaseGlobalRequestContextFn = bool (*)();
+
+static ReleaseGlobalRequestContextFn ReleaseGlobalRequestContextSymbol() {
+  static const ReleaseGlobalRequestContextFn fn = []() -> ReleaseGlobalRequestContextFn {
+    void* handle = FrameworkHandle();
+    return handle ? reinterpret_cast<ReleaseGlobalRequestContextFn>(
+                        dlsym(handle, "dew_release_global_request_context_v1"))
+                  : nullptr;
+  }();
+  return fn;
+}
+
+bool ReleaseGlobalRequestContextSupported() {
+  return ReleaseGlobalRequestContextSymbol() != nullptr;
+}
+
+bool ReleaseGlobalRequestContext() {
+  auto fn = ReleaseGlobalRequestContextSymbol();
+  return fn && fn();
+}
+
+bool NativePasskeyGateExported() {
+  static const bool exported = [] {
+    void* handle = FrameworkHandle();
+    return handle && dlsym(handle, "dew_native_passkey_gate_v1") != nullptr;
+  }();
+  return exported;
+}
+
+using CopySurfaceRegionFn = bool (*)(int, int, int, int, int, int, int, int, void*, SurfaceCopyCallback);
+
+static CopySurfaceRegionFn CopySurfaceRegionSymbol() {
+  static const CopySurfaceRegionFn fn = []() -> CopySurfaceRegionFn {
+    void* handle = FrameworkHandle();
+    return handle ? reinterpret_cast<CopySurfaceRegionFn>(dlsym(handle, "dew_copy_surface_region_v1")) : nullptr;
+  }();
+  return fn;
+}
+
+bool CopySurfaceRegionSupported() {
+  return CopySurfaceRegionSymbol() != nullptr;
+}
+
+bool CopySurfaceRegion(int browserID,
+                       int srcX,
+                       int srcY,
+                       int srcW,
+                       int srcH,
+                       int outW,
+                       int outH,
+                       int timeoutMs,
+                       void* ctx,
+                       SurfaceCopyCallback callback) {
+  auto fn = CopySurfaceRegionSymbol();
+  if (!fn) {
+    return false;
+  }
+  return fn(browserID, srcX, srcY, srcW, srcH, outW, outH, timeoutMs, ctx, callback);
+}
+
 // Chromium patch 0033: Chrome's "Allow this time" (dew::AllowOnceSupported).
 struct AllowOnceExports {
   int (*prompt)(uint64_t promptID) = nullptr;
@@ -156,9 +278,26 @@ bool NativeFormSignalV2Exported() {
   return exported;
 }
 
+bool NativeFormSignalV3Exported() {
+  static const bool exported = [] {
+    void* handle = FrameworkHandle();
+    return handle && dlsym(handle, "dew_native_form_signal_v3") != nullptr;
+  }();
+  return exported;
+}
+
 const char* NativeFormSignalFilter() {
   const char* v = getenv("DEW_ENGINE_FORM_SIGNAL");
-  return NativeFormSignalV2Exported() && !(v && strcmp(v, "v1") == 0) ? "v2" : "v1";
+  if (v && strcmp(v, "v1") == 0) {
+    return "v1";
+  }
+  if (v && strcmp(v, "v2") == 0) {
+    return NativeFormSignalV2Exported() ? "v2" : "v1";
+  }
+  if (NativeFormSignalV3Exported()) {
+    return "v3";
+  }
+  return NativeFormSignalV2Exported() ? "v2" : "v1";
 }
 
 NSString* const kOffTheRecordFolderPrefix = @"OffTheRecord-";
@@ -577,12 +716,14 @@ static const DewPermissionKinds kAllowOnceKinds = DewPermissionGeolocation | Dew
                                    code:(NSInteger)code
                             description:(NSString*)description
                                  strict:(BOOL)strict
+                      serverCertificate:(NSData*)serverCertificate
                                callback:(CefRefPtr<CefCallback>)callback {
   DewPromptRequest* r = [[DewPromptRequest alloc] initWithKind:DewPromptKindCertificateError];
   r->_url = url;
   r->_errorCode = code;
   r->_errorDescription = [description copy] ?: @"";
   r->_strict = strict;
+  r->_serverCertificate = [serverCertificate copy];
   r->_certificate = callback;
   return r;
 }

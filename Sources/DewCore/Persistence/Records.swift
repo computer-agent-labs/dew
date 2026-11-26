@@ -90,6 +90,8 @@ public struct TabRecord: Codable, Sendable, Equatable, FetchableRecord, Persista
   public var overriddenTitleAddress: String? = nil
   /// `BrowserTab.overriddenTitleFromVisit` (`v17-tab-title-from-visit`).
   public var overriddenTitleFromVisit: Bool = false
+  /// `BrowserTab.attachedToID` (`v26-attached-side-page`).
+  public var attachedTo: String? = nil
 }
 
 /// A profile (`BrowserProfile`), Personal's included, in order (`sortKey`).
@@ -240,7 +242,7 @@ public enum SettingKey {
 }
 
 /// The setting `SettingKey.retiredAgentThreads` holds.
-struct RetiredAgentThreadsSetting: Codable {
+struct RetiredAgentThreadsSetting: Codable, Sendable {
   /// By id, when (seconds).
   var at: [String: Double]
   /// Those taken back because their source turned private.

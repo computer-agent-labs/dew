@@ -133,6 +133,16 @@ final class PageComebackTests: XCTestCase {
     comebacks.check()
     await settle()
     XCTAssertEqual(mock(page).pictureCaptures, 1, "shown again unchanged: its picture stands")
+    // Subframe load cycles on the already-loaded document: no new picture.
+    mock(page).simulateLoading(true)
+    clock += comebacks.timing.minInterval + 1
+    comebacks.check()
+    await settle()
+    mock(page).simulateLoading(false)
+    clock += comebacks.timing.minInterval + 1
+    comebacks.check()
+    await settle()
+    XCTAssertEqual(mock(page).pictureCaptures, 1, "subframe load cycles after main load don't trigger recaptures")
 
     // A scroll over it: once the person has been quiet a second, another.
     comebacks.scrolledOver(page.id)
@@ -822,6 +832,41 @@ final class PageComebackTests: XCTestCase {
     runtime.setVisibleTabs([openTab("https://b.test/")])
     XCTAssertTrue(runtime.discard(page))
     XCTAssertNil(page.liveState.comeback)
+  }
+
+  func testPicturesSpillOlderEntriesToDiskBeyondRamBudgetAndReadBackCleanly() async {
+    let pictures = PagePictures(budget: 4000, ramBudget: 1500)
+    let a = UUID(), b = UUID(), c = UUID()
+    let dataA = Data(repeating: 0xAA, count: 1000)
+    let dataB = Data(repeating: 0xBB, count: 1000)
+    let dataC = Data(repeating: 0xCC, count: 1000)
+    pictures.store(ComebackPicture(jpeg: dataA, pixelSize: CGSize(width: 10, height: 10),
+                                   pointSize: CGSize(width: 5, height: 5), url: URL(string: "https://a.test/")!, atTop: true),
+                   for: a, isPrivate: false)
+    pictures.store(ComebackPicture(jpeg: dataB, pixelSize: CGSize(width: 10, height: 10),
+                                   pointSize: CGSize(width: 5, height: 5), url: URL(string: "https://b.test/")!, atTop: true),
+                   for: b, isPrivate: false)
+    pictures.store(ComebackPicture(jpeg: dataC, pixelSize: CGSize(width: 10, height: 10),
+                                   pointSize: CGSize(width: 5, height: 5), url: URL(string: "https://c.test/")!, atTop: true),
+                   for: c, isPrivate: false)
+    await pictures.waitForPendingSpillsForTesting()
+    XCTAssertNotNil(pictures.spilledFileForTesting(for: a))
+    XCTAssertTrue(pictures.hasPicture(for: a))
+    XCTAssertEqual(pictures.totalBytes, 3000)
+    XCTAssertEqual(pictures.count, 3)
+    XCTAssertEqual(pictures.picture(for: a)?.jpeg, dataA)
+    XCTAssertEqual(pictures.picture(for: b)?.jpeg, dataB)
+    XCTAssertEqual(pictures.picture(for: c)?.jpeg, dataC)
+    pictures.markStale(a)
+    XCTAssertEqual(pictures.picture(for: a)?.isStale, true)
+    // Simulate OS purging the spilled temp file: reading reclaims totalBytes and notifies removal.
+    if let spilledA = pictures.spilledFileForTesting(for: a) {
+      try? FileManager.default.removeItem(at: spilledA)
+    }
+    XCTAssertNil(pictures.picture(for: a))
+    XCTAssertFalse(pictures.hasPicture(for: a))
+    XCTAssertEqual(pictures.totalBytes, 2000)
+    pictures.cleanUpSpillFolder()
   }
 }
 

@@ -70,6 +70,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertFalse(prefs.showURLInTitleBar)
     XCTAssertFalse(prefs.enableAutoHideTopBar, "Always show top bar: on")
     XCTAssertFalse(prefs.showLinksOnHover, "Preview URL: off")
+    XCTAssertTrue(prefs.automaticPageWidthFit)
     XCTAssertTrue(prefs.classicSidebar, "Classic sidebar is on by default")
     XCTAssertFalse(prefs.enableWorkspaceRow, "the workspace row comes with Classic sidebar off")
     XCTAssertFalse(prefs.allowThirdPartyCookies, "third-party cookies are off by default")
@@ -80,6 +81,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.playProtectedVideoWithWebKit, "WebKit routing is on by default")
     XCTAssertTrue(prefs.peekAppletLinks, "Peek is on by default")
     XCTAssertTrue(prefs.peekLockedPageLinks)
+    XCTAssertTrue(prefs.localProjects, "local pages' projects are on until turned off")
     XCTAssertFalse(prefs.allowCommandLineControl, "the dew command line tool is off until turned on")
     XCTAssertTrue(prefs.suggestions, "suggestions are on until turned off")
     XCTAssertTrue(prefs.shareUsageStats, "usage stats are on until turned off")
@@ -94,13 +96,14 @@ final class PreferencesParityTests: XCTestCase {
       .allowThirdPartyCookies: K.allowThirdPartyCookies, .showLinksOnHover: K.showLinksOnHover,
       .classicSidebar: K.classicSidebar,
       .enableAutomaticPageSuspension: K.enableAutomaticPageSuspension,
+      .automaticPageWidthFit: K.automaticPageWidthFit,
       .enableAutoHideTopbar: K.enableAutoHideTopBar, .enableAnimations: K.enableAnimations, .reduceHints: K.reduceHints,
       .pagePreviews: K.pagePreviews,
       .orderedLockedTabList: K.orderedLockedTabList, .showUrlInTitleBar: K.showURLInTitleBar, .prefer60FPS: K.highRefreshRate,
       .enableNudges: K.enableNudges, .onlyColorLoadedTabIcons: K.onlyColorLoadedTabIcons,
       .glassBackground: K.glassBackground, .preferHardwareVideoOnYouTube: K.preferHardwareVideoOnYouTube,
       .playProtectedVideoWithWebKit: K.playProtectedVideoWithWebKit,
-      .peekAppletLinks: K.peekAppletLinks, .peekLockedPageLinks: K.peekLockedPageLinks,
+      .peekAppletLinks: K.peekAppletLinks, .peekLockedPageLinks: K.peekLockedPageLinks, .localProjects: K.localProjects,
       .allowCommandLineControl: K.allowCommandLineControl, .suggestions: K.suggestions, .shareUsageStats: K.shareUsageStats,
     ]
     XCTAssertEqual(Set(keys.keys), Set(AppPreference.allCases), "every AppPreference has a key")

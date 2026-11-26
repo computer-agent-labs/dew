@@ -48,9 +48,10 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
       window.MutationObserver.prototype = Native.prototype;
       // Observers asked for attribute changes in a whole subtree (`__attrSubtree`): patch 0026's K1 must not be one.
       var observe = Native.prototype.observe;
-      window.__attrSubtree = 0;
+      window.__attrSubtree = 0; window.__observedCheckboxes = 0;
       Native.prototype.observe = function (target, options) {
         if (options && options.subtree && (options.attributes || options.attributeFilter)) window.__attrSubtree++;
+        if (target && target.tagName === 'INPUT' && target.type === 'checkbox') window.__observedCheckboxes++;
         return observe.apply(this, arguments);
       };
     })();
@@ -793,6 +794,29 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     XCTAssertEqual(recorder.last("fields")?["hasPassword"] as? Bool, true)
     let after = try await js("window.__attrSubtree") as? Int
     XCTAssertEqual(after, 0, "still none")
+  }
+
+  /// K1's per-input type watch skips non-text controls (checkboxes, buttons) while still catching `hidden -> password`
+  /// flips.
+  func testTheNativePathsTypeWatchSkipsCheckboxesAndCoversHiddenFlips() async throws {
+    try await load("""
+      <form id="f" action="javascript:void(0)">
+        <input id="cb" type="checkbox">
+        <input id="u" name="username" \(Self.field)>
+        <input id="h" type="hidden" name="secret" \(Self.field)>
+      </form>
+      """, native: true)
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertNil(recorder.last("fields"))
+    let observedCheckboxes = try await js("window.__observedCheckboxes") as? Int
+    XCTAssertEqual(observedCheckboxes, 0, "K1 type watch skips non-text checkbox inputs")
+    try await js("window.__moCalls0 = window.__moCalls; document.getElementById('cb').setAttribute('type', 'radio'); 0")
+    try await Task.sleep(for: .milliseconds(50))
+    let cbCalls = try await js("window.__moCalls - window.__moCalls0") as? Int
+    XCTAssertEqual(cbCalls, 0, "mutating a skipped checkbox's type fires no K1 observer callback")
+    try await js("var h = document.getElementById('h'); h.type = 'password'; 0")
+    try await until(timeout: 1) { self.recorder.last("fields") != nil }
+    XCTAssertEqual(recorder.last("fields")?["hasPassword"] as? Bool, true)
   }
 
   /// A form moved into a same-origin sub-frame is that frame's to watch: K1's record of the boxes it observes is the

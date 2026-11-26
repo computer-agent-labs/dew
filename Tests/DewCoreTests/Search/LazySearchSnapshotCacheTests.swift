@@ -332,4 +332,165 @@ final class LazySearchSnapshotCacheTests: XCTestCase {
     let ws = context.workspaces[0].id
     XCTAssertEqual(context.tabs(inWorkspace: ws).map(\.id), context.tabs.filter { $0.workspaceID == ws }.map(\.id))
   }
+
+  func testHistoryCandidatesCacheIgnoresUnlinkedPendingTabsAndUpdatesForLinkedTabs() {
+    let linkedTab = UUID()
+    let unlinkedA = UUID()
+    let unlinkedB = UUID()
+    let history = [
+      HistoryEntry(id: UUID(), url: URL(string: "https://open.example.com")!, lastVisitTitle: "Open", visitScore: 10, linkedTabIDs: [linkedTab]),
+      HistoryEntry(id: UUID(), url: URL(string: "https://closed.example.com")!, lastVisitTitle: "Closed", visitScore: 5, linkedTabIDs: []),
+    ]
+    let cache = LazySearchIndexCache()
+    cache.update(history)
+    let first = cache.historyCandidates(history, pendingTabIDs: [unlinkedA])
+    let second = cache.historyCandidates(history, pendingTabIDs: [unlinkedB])
+    XCTAssertEqual(first.pages.map(\.key), ["h1"], "open linked tab excluded")
+    XCTAssertEqual(second.pages.map(\.key), ["h1"], "changing only unlinked pending tabs keeps the same candidates")
+    let afterClosingLinked = cache.historyCandidates(history, pendingTabIDs: [unlinkedB, linkedTab])
+    XCTAssertEqual(afterClosingLinked.pages.map(\.key), ["h0", "h1"], "closing a linked tab restores its history candidate")
+  }
+
+  func testOpenTabByKeyStaysLazyAndUsesTabURLWhenLinkedHistoryDiffers() throws {
+    let ws = context.workspaces[0]
+    let historyURL = try XCTUnwrap(URL(string: "https://example.com/old-redirect"))
+    let tabURL = try XCTUnwrap(URL(string: "https://example.com/current-page"))
+    let entry = HistoryEntry(id: UUID(), url: historyURL, lastVisitTitle: "Old", visitScore: 10)
+    let tab = TabSummary(workspaceID: ws.id, title: "Current", url: tabURL, historyEntryID: entry.id)
+    context.history = [entry]
+    context.tabs = [tab]
+    let library = BrowserLibrary()
+    context.shelfLibrary = library
+    library.saveToUnsorted(url: tabURL, title: "Saved", at: Date())
+
+    // Warm tabTokens cache first (where tab candidate URL is `entry.url`, different from `tab.url`).
+    let first = LazySearchSnapshot.capture(env)
+    XCTAssertEqual(first.openTabByKey[ShelfItem.addressKey(tabURL)], tab.id)
+    XCTAssertNil(first.openTabByKey[ShelfItem.addressKey(historyURL)], "openTabByKey keys by tab.url, not a differing history entry URL")
+
+    // Second capture with tabIndexesLater: reading openTabByKey must not force tabIndexes and must still key by tab.url.
+    let later = LazySearchSnapshot.capture(env, tabIndexesLater: true)
+    XCTAssertFalse(later.tabIndexesMade)
+    XCTAssertEqual(later.openTabByKey[ShelfItem.addressKey(tabURL)], tab.id)
+    XCTAssertNil(later.openTabByKey[ShelfItem.addressKey(historyURL)])
+    XCTAssertFalse(later.tabIndexesMade, "reading openTabByKey must not eagerly build tabIndexes")
+    _ = later.tabCandidates
+    XCTAssertTrue(later.tabIndexesMade)
+  }
+
+  func testHistoryPositionsMatchesRelativeAndAbsoluteURLs() throws {
+    let base = try XCTUnwrap(URL(string: "https://example.com/docs/"))
+    let relative = try XCTUnwrap(URL(string: "guide", relativeTo: base))
+    let absolute = try XCTUnwrap(URL(string: "https://example.com/docs/guide"))
+    let entry = HistoryEntry(id: UUID(), url: relative, lastVisitTitle: "Guide", visitScore: 10)
+    let tab = TabSummary(workspaceID: context.workspaces[0].id, title: "", url: absolute)
+    context.history = [entry]
+    context.tabs = [tab]
+    let snap = LazySearchSnapshot.capture(env)
+    XCTAssertEqual(snap.tabEntryIndex, [0], "relative and absolute URLs with the same absoluteString resolve to the same history entry")
+  }
+
+  func testDomainSetAndSortedHistoryCachesTrackHourAndArrayChanges() {
+    let cache = LazySearchIndexCache()
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    let unsorted = [entry(0, score: 1, host: "low.example.com"), entry(1, score: 50, host: "high.example.com")]
+    let sorted = cache.sortedByScore(unsorted)
+    XCTAssertEqual(sorted.map(\.visitScore), [50, 1])
+    XCTAssertEqual(cache.sortedByScore(sorted).map(\.id), sorted.map(\.id))
+
+    let first = cache.rankedDomainsWithSet(sorted, now: now)
+    let sameHour = cache.rankedDomainsWithSet(sorted, now: now.addingTimeInterval(60))
+    XCTAssertEqual(sameHour.domains, first.domains)
+    XCTAssertEqual(sameHour.domainSet, Set(first.domains))
+    let nextHour = cache.rankedDomainsWithSet(sorted, now: now.addingTimeInterval(7200))
+    XCTAssertEqual(nextHour.domainSet, Set(nextHour.domains))
+  }
+
+  func testUnsortedPrewarmedHistoryStillSortsWhenCapturedWithIndexedHistoryOnly() async {
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    let low = entry(0, score: 1, host: "low.example.com")
+    let high = entry(1, score: 50, host: "high.example.com")
+    let unsorted = [low, high]
+    await env.lazySearchCache.prewarmIndexes(history: unsorted, pendingTabIDs: [], now: now)
+    XCTAssertFalse(env.lazySearchCache.isSorted(unsorted), "prewarm must not mark unsorted history as sorted")
+
+    context.history = [low, high, entry(2, score: 2, host: "newest.example.com")]
+    let snapshot = LazySearchSnapshot.capture(env, indexedHistoryOnly: true)
+    XCTAssertTrue(snapshot.historyBehind)
+    XCTAssertEqual(snapshot.history.map(\.visitScore), [50, 1],
+                   "indexedHistoryOnly capture must defensively sort unsorted prewarmed history")
+  }
+
+  func testReportSummariesCacheReflectsChanges() {
+    let cache = LazySearchIndexCache()
+    let app = DewReport.App(version: "0.0.1", build: 1)
+    let mac = DewReport.Mac(model: "Mac", macOS: "26.0")
+    let r1 = DewReport(code: "DEW-AAAA", kind: .problem, title: "Sync stall", text: "", status: .received, createdAt: 100, updatedAt: 100, app: app, mac: mac)
+    let r2 = DewReport(code: "DEW-BBBB", kind: .idea, title: "Fast tabs", text: "", status: .fixed, createdAt: 200, updatedAt: 200, app: app, mac: mac)
+    let a = [r1]
+    XCTAssertEqual(cache.reportSummaries(a).map(\.code), ["DEW-AAAA"])
+    XCTAssertEqual(cache.reportSummaries(a).map(\.code), ["DEW-AAAA"])
+    let b = [r1, r2]
+    XCTAssertEqual(cache.reportSummaries(b).map(\.code), ["DEW-AAAA", "DEW-BBBB"])
+  }
+
+  func testVisitedAppIDsAndSiteSearchCachesMatchUncachedAndTrackChanges() async {
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    env.now = { now }
+    let ws = context.workspaces[0]
+    let history = [
+      HistoryEntry(url: URL(string: "https://app.slack.com/client/T1/C1")!, lastVisitTitle: "Slack", visitScore: 100, lastVisit: now),
+      HistoryEntry(url: URL(string: "https://acme.example.com/search?q=roadmap")!, lastVisitTitle: "Roadmap | Acme", visitScore: 80, lastVisit: now),
+      HistoryEntry(url: URL(string: "https://acme.example.com/search?q=launch")!, lastVisitTitle: "Launch | Acme", visitScore: 70, lastVisit: now),
+    ]
+    context.history = history
+    context.tabs = [
+      // Place default path first for both path-branching hosts (`docs.google.com` and `icloud.com`) so non-default
+      // path-based apps (`google sheets`, `google slides`, `apple notes`) would be missed if hosts were deduplicated.
+      TabSummary(workspaceID: ws.id, title: "Doc", url: URL(string: "https://docs.google.com/document/d/2")!),
+      TabSummary(workspaceID: ws.id, title: "Sheet", url: URL(string: "https://docs.google.com/spreadsheets/d/1")!),
+      TabSummary(workspaceID: ws.id, title: "Deck", url: URL(string: "https://docs.google.com/presentation/d/3")!),
+      TabSummary(workspaceID: ws.id, title: "Mail", url: URL(string: "https://www.icloud.com/mail")!),
+      TabSummary(workspaceID: ws.id, title: "Notes", url: URL(string: "https://www.icloud.com/notes/1")!),
+      TabSummary(workspaceID: ws.id, title: "Repo 1", url: URL(string: "https://github.com/a/b")!),
+      TabSummary(workspaceID: ws.id, title: "Repo 2", url: URL(string: "https://www.github.com/c/d")!),
+    ]
+    await LazySearchSnapshot.prewarm(env)
+
+    let m1 = LazySearchModel(env: env)
+    XCTAssertNotNil(m1.snapshot.siteIndex, "prewarmed snapshot must hit cached siteIndex")
+    let expectedDomainApps = Set(m1.snapshot.domains.compactMap { AppScopes.app(forHost: $0)?.id })
+    XCTAssertEqual(m1.snapshot.domainAppIDs, expectedDomainApps)
+    XCTAssertTrue(m1.snapshot.domainAppIDs?.contains("slack") == true)
+    XCTAssertTrue(m1.visitedAppIDs.contains("slack"))
+    XCTAssertTrue(m1.visitedAppIDs.contains("google docs"))
+    XCTAssertTrue(m1.visitedAppIDs.contains("google sheets"))
+    XCTAssertTrue(m1.visitedAppIDs.contains("google slides"))
+    XCTAssertTrue(m1.visitedAppIDs.contains("icloud mail"))
+    XCTAssertTrue(m1.visitedAppIDs.contains("apple notes"))
+    XCTAssertTrue(m1.visitedAppIDs.contains("github"))
+    XCTAssertTrue(m1.learnedSiteSearches.contains { $0.keyword == "acme" })
+
+    // Second presentation hits cross-presentation cache and reflects custom shortcut changes.
+    let m2 = LazySearchModel(env: env)
+    XCTAssertNotNil(m2.snapshot.siteIndex, "second presentation must share prewarmed siteIndex")
+    XCTAssertEqual(m2.learnedSiteSearches.map(\.keyword), m1.learnedSiteSearches.map(\.keyword))
+    XCTAssertEqual(m2.modeSiteSearches.map(\.site.keyword), m1.modeSiteSearches.map(\.site.keyword))
+
+    env.settings.settings.siteSearchShortcuts["acme"] = "https://custom.example.com/?q=[searchTerms]"
+    XCTAssertFalse(m2.learnedSiteSearches.contains { $0.keyword == "acme" },
+                   "custom shortcut overrides learned keyword even when cache is warm")
+    XCTAssertTrue(m2.modeSiteSearches.contains { $0.site.keyword == "acme" && $0.site.category == nil })
+
+    // An externally supplied custom `snapshot.siteIndex` must neither read nor poison the shared cache.
+    var customSnap = LazySearchSnapshot(history: [], now: now)
+    customSnap.siteIndex = SiteSearch.SiteIndex(history: [
+      HistoryEntry(url: URL(string: "https://widgets.example.org/search?q=alpha")!, lastVisitTitle: "Alpha | Widgets", visitScore: 90, lastVisit: now),
+      HistoryEntry(url: URL(string: "https://widgets.example.org/search?q=beta")!, lastVisitTitle: "Beta | Widgets", visitScore: 80, lastVisit: now),
+    ])
+    let customModel = LazySearchModel(env: env, snapshot: customSnap)
+    XCTAssertTrue(customModel.learnedSiteSearches.contains { $0.keyword == "widgets" })
+    let emptyModel = LazySearchModel(env: env, snapshot: LazySearchSnapshot(history: [], now: now))
+    XCTAssertFalse(emptyModel.learnedSiteSearches.contains { $0.keyword == "widgets" })
+  }
 }

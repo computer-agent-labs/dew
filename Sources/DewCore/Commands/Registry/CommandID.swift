@@ -63,6 +63,7 @@ public extension CommandID {
   // MARK: Customization
   static let lockMainPage: CommandID = "lockMainPage"
   static let unlockMainPage: CommandID = "unlockMainPage"
+  static let toggleLockPage: CommandID = "toggleLockPage"
   static let lockSidePage: CommandID = "lockSidePage"
   static let unlockSidePage: CommandID = "unlockSidePage"
   static let editButtons: CommandID = "editButtons"
@@ -98,7 +99,7 @@ public extension CommandID {
   static let zoomTextIn: CommandID = "zoomTextIn"
   static let zoomTextOut: CommandID = "zoomTextOut"
   static let zoomReset: CommandID = "zoomReset"
-
+  static let fitPageWidth: CommandID = "fitPageWidth"
   static let newFolder: CommandID = "newFolder"
   // Documentation-only rows.
   static let openLinkAsSubpage: CommandID = "doc.openLinkAsSubpage"
@@ -150,6 +151,8 @@ public extension CommandID {
   static let goToFirstPage: CommandID = "goToFirstPage"
   /// Typo preserved (`goToLastPage` command).
   static let goToLastPage: CommandID = "goToLasttPage"
+  /// Classic ⌘1–⌘9: page 1–8 and the last page (index 8) in the active pane.
+  static func goToPage(_ index: Int) -> CommandID { CommandID("goToPage\(index)") }
 
   // MARK: Split screen / mini-window
   static let toggleLeftPanel: CommandID = "toggleLeftPanel"
@@ -201,6 +204,7 @@ public extension CommandID {
   static let mutePages: CommandID = "mutePages"
   static let windowFullscreen: CommandID = "windowFullscreen"
   static let newWindow: CommandID = "newWindow"
+  static let newPrivateWindow: CommandID = "newPrivateWindow"
   /// ⌥⌘N while another app is in front: Lazy Search floating over it, what's picked in a mini-window.
   static let searchFromAnyApp: CommandID = "searchFromAnyApp"
   static let closeWindow: CommandID = "closeWindow"
@@ -295,6 +299,7 @@ public extension CommandID {
   static let sendPopupToMiniWindow: CommandID = "sendPopupToMiniWindow"
   /// Find in a Peek's page (⌘F, as Find in page; popup mapping only).
   static let findInPeek: CommandID = "findInPeek"
+  static let zoomResetInPeek: CommandID = "zoomResetInPeek"
 
   /// Commands that open the command bar: keys typed right after their shortcut are meant for its field.
   static let opensCommandBar: Set<CommandID> = [

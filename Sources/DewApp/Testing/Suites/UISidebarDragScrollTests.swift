@@ -21,8 +21,11 @@ extension UISuites {
 
       @MainActor func mainOrder(_ ws: String) -> [String] { ctx.order(d, ws).filter { ctx.tab(d, $0)?.area == .main } }
       @MainActor func offset() -> CGFloat { clip.bounds.minY }
-      /// Main's rows in view, in window coordinates (y up).
-      @MainActor func mainView() -> NSRect { container.convert(container.main.scroll.frame, to: nil) }
+      /// Main's rows in view, in window coordinates (y up): where its scroll view is at rest, not where the stuck "Drop
+      /// here to lock" pushes it down while a page is dragged (`Part.scrollShift`).
+      @MainActor func mainView() -> NSRect {
+        container.convert(container.main.scroll.frame.offsetBy(dx: 0, dy: -container.main.scrollShift), to: nil)
+      }
       /// The empty Side section's drop area while dragging, in window coordinates.
       @MainActor func dropArea() -> NSRect? {
         let last = sideTable.numberOfRows - 1
@@ -39,7 +42,14 @@ extension UISuites {
         let label = titled ? TabListDividerView.height(atTop: true) : container.main.label?.height ?? TabListDividerView.height(atTop: true)
         return NSPoint(x: x(), y: mainView().maxY - label - DragEdgeScroll.pastLabel + depth)
       }
-      @MainActor func middle() -> NSPoint { NSPoint(x: x(), y: mainView().midY + 7) }
+      /// Over the middle of Main's rows, near the top edge of the row there: a page held still on a row's middle pairs
+      /// with that row's page (`TabDragSession.attachDwell`), and these holds are moves.
+      @MainActor func middle() -> NSPoint {
+        let y = mainView().midY + 7
+        let pages = app.currentWorkspace?.tabs ?? []
+        let row = pages.lazy.compactMap { d.e2eSidebarRowFrame(tabID: $0.id.uuidString) }.first { $0.minY <= y && y <= $0.maxY }
+        return NSPoint(x: x(), y: row.map { $0.maxY - 4 } ?? y)
+      }
       @MainActor func pickUp(_ id: String) async throws -> E2EDragGesture {
         try await ctx.env.ensureForeground(w)
         let src = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: id), "row \(ctx.name(d, id)) in view")
@@ -61,6 +71,10 @@ extension UISuites {
       @MainActor func dropInTheMiddle(_ g: E2EDragGesture, _ id: String, _ ws: String) async throws {
         await g.move(to: middle(), duration: 0.3)
         await g.hover(0.2)
+        // The rows settled (a scroll's last frames moved them under the pointer): off a row's middle again, where a drop
+        // pairs the page with that row's (`TabDragSession.pairOnDrop`).
+        await g.move(to: middle(), duration: 0.05)
+        await g.hover(0.15)
         let slot = try ctx.unwrap(d.e2eDragProjection(), "projection")
         let anchor = try ctx.unwrap(slot.anchorTabID, "a slot in the middle of the list")
         await g.release()
@@ -75,6 +89,28 @@ extension UISuites {
       try await ctx.waitUntil("every page has a row", timeout: 3) {
         long.order.allSatisfy { UUID(uuidString: $0).flatMap(list.rowIndex(ofTab:)) != nil }
       }
+      // 0. The list at its top, a page picked up low: the lift takes Main's title off its top edge, and "Drop here to lock"
+      //    sticks there then, pushing the pages down. The rows still show as far higher as the drop area's room.
+      clip.scroll(to: NSPoint(x: clip.bounds.minX, y: 0))
+      container.main.scroll.reflectScrolledClipView(clip)
+      try await ctx.waitUntil("the list at its top", timeout: 2) { offset() < 0.01 }
+      await ctx.sleep(0.2)
+      let topOrder = mainOrder(long.ws), topView = mainView()
+      let lowRows = topOrder.filter { id in
+        d.e2eSidebarRowFrame(tabID: id).map { $0.minY >= topView.minY && $0.midY - topView.minY < topView.height * DragStartShift.bottomFraction } ?? false
+      }
+      let lowPicked = try ctx.unwrap(lowRows.first, "a page in the bottom quarter")
+      let lowAbove = try ctx.unwrap(topOrder.firstIndex(of: lowPicked).flatMap { topOrder[safe: $0 - 1] }, "the page above it")
+      let lowBefore = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: lowAbove), "the row above it")
+      let lowDrag = try await pickUp(lowPicked)
+      let lowRoom = topView.height - mainView().height
+      let lowAfter = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: lowAbove), "the row above it, while dragging")
+      ctx.log("picked up low at the top: push \(container.main.scrollShift) pt; drop area's room \(lowRoom) pt; row \(lowBefore.minY) → \(lowAfter.minY)")
+      ctx.expect(container.main.scrollShift > 0, "the lift stuck Drop here to lock on Main's top edge", "\(container.main.scrollShift) pt")
+      ctx.expect(abs(lowAfter.minY - (lowBefore.minY + lowRoom)) < 1, "lifted past the title, the row is as far higher as the drop area's room",
+                 "\(lowAfter.minY - lowBefore.minY) pt")
+      try await dropInTheMiddle(lowDrag, lowPicked, long.ws)
+
       // The list at its end: the last page is the active one.
       let last = try ctx.unwrap(mainOrder(long.ws).last, "last page")
       try await ctx.clickRow(d, w, last)
@@ -258,7 +294,9 @@ extension UISuites {
       let container = try ctx.unwrap(list.container, "list container")
 
       @MainActor func order(_ ws: String, _ area: E2ETabSnapshot.Area) -> [String] { ctx.order(d, ws).filter { ctx.tab(d, $0)?.area == area } }
-      @MainActor func inView(_ part: TabListContainerView.Part) -> NSRect { container.convert(part.scroll.frame, to: nil) }
+      @MainActor func inView(_ part: TabListContainerView.Part) -> NSRect {
+        container.convert(part.scroll.frame.offsetBy(dx: 0, dy: -part.scrollShift), to: nil)
+      }
 
       // The labels' spacing: a short workspace, two main pages and two side pages, nothing dragged.
       let short = try await ctx.workspace(d, "Spacing", tree: [("m1", []), ("m2", []), ("s1", []), ("s2", [])])
@@ -368,7 +406,9 @@ extension UISuites {
       let container = try ctx.unwrap(list.container, "list container")
 
       @MainActor func order(_ ws: String, _ area: E2ETabSnapshot.Area) -> [String] { ctx.order(d, ws).filter { ctx.tab(d, $0)?.area == area } }
-      @MainActor func inView(_ part: TabListContainerView.Part) -> NSRect { container.convert(part.scroll.frame, to: nil) }
+      @MainActor func inView(_ part: TabListContainerView.Part) -> NSRect {
+        container.convert(part.scroll.frame.offsetBy(dx: 0, dy: -part.scrollShift), to: nil)
+      }
       @MainActor func offsets() -> (main: CGFloat, side: CGFloat) {
         (container.main.scroll.contentView.bounds.minY, container.side.scroll.contentView.bounds.minY)
       }

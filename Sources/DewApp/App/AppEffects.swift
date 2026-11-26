@@ -17,7 +17,6 @@ final class ModalPresenter {
     case mediaCapture(any MediaCaptureRequest, tabTitle: String?, isPrivate: Bool)
     case httpAuth(any HTTPAuthRequest)
     case externalProtocol(any ExternalProtocolRequest)
-    case certificate(any CertificateErrorRequest)
     /// A site's device chooser (WebUSB, WebHID, Web Serial, Web Bluetooth).
     case deviceChooser(any DeviceChooserRequest)
     /// A site's question about files on the Mac (File System Access).
@@ -70,7 +69,6 @@ final class ModalPresenter {
       case .mediaCapture(let r, _, _): return "media.\(ObjectIdentifier(r).hashValue)"
       case .httpAuth(let r): return "auth.\(ObjectIdentifier(r).hashValue)"
       case .externalProtocol(let r): return "ext.\(ObjectIdentifier(r).hashValue)"
-      case .certificate(let r): return "cert.\(ObjectIdentifier(r).hashValue)"
       case .deviceChooser(let r): return "device.\(ObjectIdentifier(r).hashValue)"
       case .fileAccess(let r): return "files.\(ObjectIdentifier(r).hashValue)"
       case .passkey(let r): return "passkey.\(ObjectIdentifier(r).hashValue)"
@@ -87,7 +85,11 @@ final class ModalPresenter {
   /// follow it between the main window and its mini-window (`take(for:)`).
   @ObservationIgnored private var askers: [String: UUID] = [:]
 
+  /// Called when a modal is presented so deferred overlay layers can mount on demand.
+  @ObservationIgnored var onPresent: (@MainActor () -> Void)?
+
   func present(_ modal: Modal, for tabID: UUID? = nil) {
+    onPresent?()
     stack.removeAll { $0.id == modal.id }
     stack.append(modal)
     askers = askers.filter { id, _ in stack.contains { $0.id == id } }
@@ -129,7 +131,7 @@ final class ModalPresenter {
 
   /// A site's permission or camera / microphone question, asked by a page with no popup of its up (a popup's questions
   /// are its opener's: they stay with the popup): the sidebar stays usable under it (`ModalLayer`) and it goes with its
-  /// page (`dismissQuestions(of:)`). Other questions (a dialog, a login, a certificate) keep the whole window.
+  /// page (`dismissQuestions(of:)`). Other questions (a dialog, a login) keep the whole window.
   func isPageQuestion(_ modal: Modal) -> Bool {
     switch modal {
     case .permission, .mediaCapture, .deviceChooser, .fileAccess, .passkey: break
@@ -191,7 +193,6 @@ final class ModalPresenter {
     case .mediaCapture(let r, _, _): r.respond(allowed: [], remember: false)
     case .httpAuth(let r): r.respond(username: nil, password: nil)
     case .externalProtocol(let r): r.respond(open: false, remember: false)
-    case .certificate(let r): r.respond(proceed: false)
     case .deviceChooser(let r): r.dismiss()
     case .fileAccess(let r): r.respond(.dismiss)
     case .passkey(let r): r.perform(.cancel)
@@ -525,6 +526,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     let windows = app.services.windows!
     if windows.active?.isClosed != false { windows.showActiveWindow() }
     let target = tab.workspace.flatMap(windows.window(showing:)) ?? app.activeApp
+    target.deferMainPaneUntilExternalLink = false
+    app.deferMainPaneUntilExternalLink = false
     miniWindows.close(tabID: tab.id, handingPromptsTo: target.modals)
     app.actions.goToTab(tab)
     windows.showActiveWindow()
@@ -540,20 +543,35 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
     let target = plan.targetWorkspace ?? app.actions.ensureSharedWithMe()
     let tab: BrowserTab
-    // Not one popped out from the sidebar: its mini-window isn't a link's.
-    let alreadyOpen = target.openPage(at: url).flatMap { miniWindows.isOpen($0) && !miniWindows.isExternal($0) ? nil : $0 }
-    if let alreadyOpen {
-      tab = alreadyOpen
-      // Another "#…" of the open page: it scrolls there.
-      if url.fragment != nil, alreadyOpen.url != url { app.runtime.navigate(alreadyOpen, to: url) }
+    // Check first for a tab pre-created before `MainWindowController` during cold launch (matched by original URL so
+    // immediate redirects or rule-driven workspace moves still adopt the exact pre-created tab with zero duplication).
+    let precreated = app.library.allTabs.first { $0.liveState.launchLinkOriginalURL == url }
+    let alreadyOpen: BrowserTab?
+    if let precreated {
+      let wasAlreadyOpen = precreated.liveState.launchLinkAlreadyOpen
+      precreated.liveState.launchLinkOriginalURL = nil
+      precreated.liveState.launchLinkAlreadyOpen = false
+      tab = precreated
+      alreadyOpen = wasAlreadyOpen ? precreated : nil
     } else {
-      guard let made = app.actions.createTab(in: target, url: url, switchToTab: false, placement: .sectionTop) else { return }
-      tab = made
-      // A redirect before its first load re-applies the rules (`externalLinkDidRedirect`).
-      tab.liveState.openingFromExternalLink = true
-      tab.liveState.cameFromOtherApp = true
+      // Not one popped out from the sidebar: its mini-window isn't a link's.
+      let existing = target.openPage(at: url).flatMap { miniWindows.isOpen($0) && !miniWindows.isExternal($0) ? nil : $0 }
+      alreadyOpen = existing
+      if let existing {
+        tab = existing
+        // Another "#…" of the open page: it scrolls there.
+        if url.fragment != nil, existing.url != url { app.runtime.navigate(existing, to: url) }
+      } else {
+        guard let made = app.actions.createTab(in: target, url: url, switchToTab: false, placement: .sectionTop) else { return }
+        tab = made
+        // A redirect before its first load re-applies the rules (`externalLinkDidRedirect`).
+        tab.liveState.openingFromExternalLink = true
+        tab.liveState.cameFromOtherApp = true
+      }
     }
     if plan.closePopOut {
+      // Opening in the main window: lift any cold-launch external-link main-pane hold immediately so this tab shows.
+      app.deferMainPaneUntilExternalLink = false
       if miniWindows.isOpen(tab) {
         returnFromMiniWindow(tab)
       } else {
@@ -584,6 +602,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// "Keep in" list open (Remember included).
   private func presentOpenedToast(for tab: BrowserTab, alreadyOpen: Bool = false) {
     guard let ws = tab.workspace else { return }
+    app.ensureOverlayLayer?(.toast)
     present(toast: ActionToast(title: "Opened in \(ws.titleWithIcon())", icon: "arrow.up.forward.app", primary: !tab.displayInSideView,
                                actionTitle: "Change", action: { [weak self, weak tab] in
       guard let self, let tab, tab.workspace != nil, !tab.liveState.pendingDeletion else { return }
@@ -652,8 +671,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// the page moves there and returns to the main window. A page that was already open stays where it was: a copy goes
   /// there and shows instead.
   func openInWorkspace(_ tab: BrowserTab, _ workspace: Workspace, remember: Bool) {
-    // Not for a private page: rules are saved, and its site stays private.
-    if remember, tab.workspace?.isPrivate != true, let site = LinkRule.siteText(for: tab.url) {
+    // Not for a private page: rules are saved, and its site stays private. Never to Agents, the agents' hub
+    // (not a waypoint's place; its row says "Go", not "Save and Go").
+    if remember, tab.workspace?.isPrivate != true, !workspace.isAgents, let site = LinkRule.siteText(for: tab.url) {
       app.library.saveLinkRule(LinkRule(text: site, workspaceID: workspace.id))
       app.actions.hints.signal(.linkRuleSaved)
     }
@@ -701,6 +721,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) {
+    // A page of its own for saved logins and addresses (`PasswordsSystem+Popups`), before its card draws its list.
+    app.passwords?.popupPageID(for: popup, openerTabID: source.id)
     // A worker's page's popup becomes a page of the job's, behind, not a card over the person's page.
     if AppExtras.appChat?.adoptJobPopup(popup, from: source, in: app) == true { return }
     modals(for: source).present(.popup(popup, sourceTabID: source.id), for: source.id)
@@ -859,10 +881,6 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   func pageQuestionsEnded(of tab: BrowserTab) {
     app.modals.dismissQuestions(of: [tab.id])
     miniWindows.modals(for: tab.id)?.dismissQuestions(of: [tab.id])
-  }
-  func present(certificateError: any CertificateErrorRequest, for tab: BrowserTab?) {
-    if let tab, turnedDownForJob(tab, "untrusted certificate") { certificateError.respond(proceed: false); return }
-    modals(for: tab).present(.certificate(certificateError), for: tab?.id)
   }
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) {
     if let tab, turnedDownForJob(tab, "link to open another app") { externalProtocol.respond(open: false, remember: false); return }

@@ -79,4 +79,11 @@ public enum TweaksSettingsText {
     let when = current ? "now" : savedAt.formatted(.dateTime.day().month(.abbreviated))
     return (["Version \(version)", when] + [by].compactMap { $0 }).joined(separator: " · ")
   }
+
+  /// A row's subtitle as the page shows it: its workspace's name, its trouble on this Mac and what its check refuses
+  /// (none when it passes).
+  public static func rowSubtitle(_ library: BrowserLibrary, _ tweak: Tweak) -> String {
+    subtitle(tweak, workspaceTitle: tweak.recipe.scope.workspaceID.flatMap(library.workspace(withID:))?.displayTitle, trouble: troubleNote(library, tweak),
+             problems: library.passesCheck(tweak) ? [] : TweakCheck.check(tweak.recipe).problems)
+  }
 }

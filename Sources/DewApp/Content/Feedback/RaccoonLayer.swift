@@ -1,7 +1,6 @@
 import AppKit
 import DewCore
 import ImageIO
-import SwiftUI
 import WebKit
 
 /// Find the Raccoon outside its page, an experiment: the raccoons grab tabs from the sidebar and steal them, in colours
@@ -27,14 +26,14 @@ import WebKit
 /// raccoon runs (the rows still turn to trash).
 @MainActor
 final class RaccoonLayerView: NSView {
-  /// Puts the layer right above `content` (the window's root hosting view), on its frame.
-  static func install(above content: NSView, app: AppState) -> RaccoonLayerView? {
+  /// Puts the layer right above `anchor` (or `content`, the window's root hosting view), on `content`'s frame.
+  static func install(above content: NSView, relativeTo anchor: NSView? = nil, app: AppState) -> RaccoonLayerView? {
     guard let frameView = content.superview else { return nil }
     let view = RaccoonLayerView(frame: content.frame)
     view.app = app
     view.wantsLayer = true
     view.autoresizingMask = [.width, .height]
-    frameView.addSubview(view, positioned: .above, relativeTo: content)
+    frameView.addSubview(view, positioned: .above, relativeTo: anchor ?? content)
     app.raccoonLayer = view
     return view
   }

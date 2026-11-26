@@ -7,6 +7,115 @@ import DewCore
 /// the Peek. Edit › Find… finds in the key mini-window's page too.
 extension UISuites {
   func addFindBarElsewhereTests(_ s: E2ESuite) {
+    // The bug this guards: as a mini-window's bar slid out, its field's focus glow drifted up and to the right and
+    // showed over the header, where the bar itself was already hidden. The glow is AppKit's, drawn outside the bar's clip.
+    // The strip just above the bar (a pane's band, a mini-window's header) is filmed while the bar slides in and out, its
+    // field holding the keys, and every frame is held against the one before ⌘F: nothing of the bar or its field's glow
+    // may show there. A focus glow only draws in the key window, so the app is in front.
+    s.test("find bar: sliding in and out, its field's focus glow stays with it, never over the band or a mini-window's header",
+           timeout: 60, requires: [.shellDriver, .foreground, .fixtures, .realEngine, .captures]) { ctx in
+      if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let words = try ctx.fixture("/find/words.html")
+      let t = try await ctx.workspace(d, "Find glow", tree: [("pane", []), ("mini", [])], urls: [words, words])
+      let (paneID, miniID) = (t["pane"], t["mini"])
+      @MainActor func tab(_ id: String) throws -> BrowserTab {
+        try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "tab \(id)")
+      }
+      let paneTab = try tab(paneID), miniTab = try tab(miniID)
+      ctx.onCleanup {
+        for tab in [paneTab, miniTab] { tab.liveState.isFinding = false; tab.liveState.findQuery = "" }
+        app.effects.miniWindows.close(tabID: miniTab.id)
+      }
+
+      func pixels(_ image: CGImage) -> [UInt8]? {
+        var data = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: &data, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return data
+      }
+
+      /// Films the bar's place and the `above` points over it in `window` while `action` runs and the slide ends; returns
+      /// the most pixels of the strip above the bar that any frame changed (by more than 48 in a channel) from the frame
+      /// before the action.
+      @MainActor func film(_ what: String, in window: NSWindow, bar: NSRect, above: CGFloat, _ action: () async -> Void) async throws -> Int {
+        let rect = NSRect(x: bar.minX, y: bar.minY, width: bar.width, height: bar.height + above)
+        let sampler = try ctx.unwrap(E2EScreenSampler(window: window, rect: rect, keepsImages: true), "\(what): sampler")
+        try await ctx.firstCapture(sampler, settle: 0.2)
+        let t0 = ProcessInfo.processInfo.systemUptime
+        await action()
+        await ctx.sleep(0.7)
+        let samples = sampler.stop().filter { $0.image != nil }
+        let reference = try ctx.unwrap(samples.first?.image, "\(what): a frame before")
+        let base = try ctx.unwrap(pixels(reference), "\(what): the frame before's pixels")
+        let scale = CGFloat(reference.width) / rect.width
+        let rows = min(reference.height, Int(above * scale))
+        var worst = 0, kept = 0
+        var lines: [String] = []
+        var previous: [UInt8]?
+        for sample in samples {
+          guard let image = sample.image, image.width == reference.width, image.height == reference.height, let px = pixels(image) else { continue }
+          var changed = 0
+          for i in 0..<(rows * image.width) {
+            let o = i * 4
+            if max(abs(Int(px[o]) - Int(base[o])), abs(Int(px[o + 1]) - Int(base[o + 1])), abs(Int(px[o + 2]) - Int(base[o + 2]))) > 48 { changed += 1 }
+          }
+          worst = max(worst, changed)
+          let ms = (sample.time - t0) * 1000
+          lines.append(String(format: "%6.1fms %d px changed above the bar", ms, changed))
+          // The frames that differ from the one before, for review.
+          if px != previous, kept < 24, let png = E2ECapture.pngData(image) {
+            kept += 1
+            ctx.attach(png, name: String(format: "%@-%02d-%.0fms%@.png", what, kept, ms, changed > 0 ? "-above" : ""))
+          }
+          previous = px
+        }
+        ctx.attach(Data(lines.joined(separator: "\n").utf8), name: "\(what)-frames.txt", allowedWhenPrivate: true)
+        ctx.log("\(what): \(samples.count) frames, at most \(worst) px changed above the bar")
+        return worst
+      }
+
+      /// ⌘F (Edit › Find…, for the key window's page) on words on the page, then Esc from its field, each filmed.
+      @MainActor func check(_ place: String, in window: NSWindow, tab: BrowserTab, above: CGFloat) async throws {
+        tab.liveState.findQuery = "lantern"
+        delegate.findInPage(nil)
+        try await ctx.waitUntil("\(place): the bar is in", timeout: 3) { E2EViewFrames.frame("findBar", in: window) != nil }
+        await ctx.sleep(0.5)
+        let bar = try ctx.unwrap(E2EViewFrames.frame("findBar", in: window), "\(place): the bar's frame")
+        await E2EInput.press(.escape, in: window)
+        try await ctx.waitUntil("\(place): closed", timeout: 3) { !tab.liveState.isFinding }
+        await ctx.sleep(0.5)
+        let opening = try await film("\(place)-in", in: window, bar: bar, above: above) { delegate.findInPage(nil) }
+        try await ctx.waitUntil("\(place): its field has the keys", timeout: 3) { (window.firstResponder as? NSTextView)?.isFieldEditor == true }
+        await ctx.sleep(0.3)
+        let closing = try await film("\(place)-out", in: window, bar: bar, above: above) { await E2EInput.press(.escape, in: window) }
+        ctx.expect(!tab.liveState.isFinding, "\(place): Esc closed the bar")
+        ctx.expect(opening <= 12, "\(place): nothing shows over the bar's top as it slides in", "\(opening) px")
+        ctx.expect(closing <= 12, "\(place): nothing shows over the bar's top as it slides out (the field's glow)", "\(closing) px")
+      }
+
+      // A page in a pane: the band over the bar.
+      try await ctx.env.ensureForeground(w)
+      try await ctx.clickRow(d, w, paneID)
+      _ = try await ctx.readyBrowser(d, w, paneID)
+      try await check("pane", in: w, tab: paneTab, above: 24)
+
+      // A mini-window: its header over the bar.
+      try await ctx.clickRow(d, w, miniID)
+      let miniBrowser = try await ctx.readyBrowser(d, w, miniID)
+      await d.e2eOpenMiniWindow(tabID: miniID)
+      try await ctx.waitUntil("mini-window open", timeout: 3) { d.e2eMiniWindow(tabID: miniID) != nil }
+      let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: miniID), "mini-window")
+      try await ctx.env.ensureForeground(mini)
+      try await ctx.waitUntil("its page is in the mini-window", timeout: 3) { miniBrowser.view.window === mini }
+      await ctx.sleep(0.5)
+      try await check("mini-window", in: mini, tab: miniTab, above: 16)
+    }
+
     s.test("find bar: ⌘F in a mini-window and in a Peek finds on that page; Esc closes the bar, then the Peek",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()

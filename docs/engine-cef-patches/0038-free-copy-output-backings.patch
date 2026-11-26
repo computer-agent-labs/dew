@@ -1,0 +1,387 @@
+--- a/components/viz/service/display/skia_renderer.cc
++++ b/components/viz/service/display/skia_renderer.cc
+@@ -8,7 +8,10 @@
+ #include <array>
+ #include <limits>
+ #include <optional>
++#include <mutex>
+ #include <string>
++#include <unordered_map>
++#include <unordered_set>
+ #include <utility>
+ #include <variant>
+ 
+@@ -1144,7 +1144,104 @@ SkiaRenderer::SkiaRenderer(const RendererSettings* settings,
+   }
+ }
+ 
++#if BUILDFLAG(IS_APPLE)
++namespace {
++
++struct DewCopyCleanupState {
++  std::unordered_set<uint64_t> copied_non_root_passes;
++  std::unordered_set<uint64_t> copied_overlay_passes;
++  bool destroy_root_buffer_queue = false;
++};
++
++std::mutex& DewCopyCleanupLock() {
++  static auto* lock = new std::mutex();
++  return *lock;
++}
++
++std::unordered_map<const SkiaRenderer*, DewCopyCleanupState>&
++DewCopyCleanupMap() {
++  static auto* map =
++      new std::unordered_map<const SkiaRenderer*, DewCopyCleanupState>();
++  return *map;
++}
++
++void DewRecordCopiedPass(const SkiaRenderer* renderer,
++                             uint64_t pass_id,
++                             bool track_non_root_backing,
++                             bool track_root_buffer_queue) {
++  std::lock_guard<std::mutex> guard(DewCopyCleanupLock());
++  auto& state = DewCopyCleanupMap()[renderer];
++  if (track_non_root_backing) {
++    state.copied_non_root_passes.insert(pass_id);
++    state.copied_overlay_passes.insert(pass_id);
++  }
++  if (track_root_buffer_queue) {
++    state.destroy_root_buffer_queue = true;
++  }
++}
++
++std::unordered_set<uint64_t> DewTakeCopiedNonRootPasses(
++    const SkiaRenderer* renderer) {
++  std::lock_guard<std::mutex> guard(DewCopyCleanupLock());
++  auto it = DewCopyCleanupMap().find(renderer);
++  if (it == DewCopyCleanupMap().end() ||
++      it->second.copied_non_root_passes.empty()) {
++    return {};
++  }
++  std::unordered_set<uint64_t> out;
++  out.swap(it->second.copied_non_root_passes);
++  return out;
++}
++
++bool DewConsumeDestroyRootBufferQueue(const SkiaRenderer* renderer) {
++  std::lock_guard<std::mutex> guard(DewCopyCleanupLock());
++  auto it = DewCopyCleanupMap().find(renderer);
++  if (it == DewCopyCleanupMap().end() ||
++      !it->second.destroy_root_buffer_queue) {
++    return false;
++  }
++  it->second.destroy_root_buffer_queue = false;
++  return true;
++}
++
++bool DewHasCopiedOverlayPass(const SkiaRenderer* renderer,
++                                 uint64_t pass_id) {
++  std::lock_guard<std::mutex> guard(DewCopyCleanupLock());
++  auto it = DewCopyCleanupMap().find(renderer);
++  return it != DewCopyCleanupMap().end() &&
++         it->second.copied_overlay_passes.count(pass_id) > 0;
++}
++
++void DewPruneCopiedOverlayPasses(
++    const SkiaRenderer* renderer,
++    const std::unordered_set<uint64_t>& live_ids) {
++  std::lock_guard<std::mutex> guard(DewCopyCleanupLock());
++  auto it = DewCopyCleanupMap().find(renderer);
++  if (it == DewCopyCleanupMap().end()) {
++    return;
++  }
++  auto& ids = it->second.copied_overlay_passes;
++  for (auto id_it = ids.begin(); id_it != ids.end();) {
++    if (live_ids.count(*id_it) == 0) {
++      id_it = ids.erase(id_it);
++    } else {
++      ++id_it;
++    }
++  }
++}
++
++void DewEraseRendererCleanupState(const SkiaRenderer* renderer) {
++  std::lock_guard<std::mutex> guard(DewCopyCleanupLock());
++  DewCopyCleanupMap().erase(renderer);
++}
++
++}  // namespace
++#endif  // BUILDFLAG(IS_APPLE)
++
+ SkiaRenderer::~SkiaRenderer() {
++#if BUILDFLAG(IS_APPLE)
++  DewEraseRendererCleanupState(this);
++#endif
+   // Unregistering without having registered a provider is allowed.
+   base::trace_event::MemoryDumpManager::GetInstance()->UnregisterDumpProvider(
+       this);
+@@ -1279,6 +1279,35 @@ void SkiaRenderer::SwapBuffers(SwapFrameData swap_frame_data) {
+   available_render_pass_overlay_backings_.clear();
+ #endif  // BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_OZONE) || BUILDFLAG(IS_WIN)
+ 
++#if BUILDFLAG(IS_APPLE)
++  {
++    auto copied_passes = DewTakeCopiedNonRootPasses(this);
++    if (!copied_passes.empty()) {
++      std::vector<AggregatedRenderPassId> passes_to_delete;
++      for (uint64_t raw_id : copied_passes) {
++        AggregatedRenderPassId pass_id(raw_id);
++        auto it = render_pass_backings_.find(pass_id);
++        if (it != render_pass_backings_.end() && !it->second.is_root &&
++            !it->second.buffer_queue && !it->second.is_scanout) {
++          skia_output_surface_->DestroySharedImage(it->second.mailbox);
++          render_pass_backings_.erase(it);
++          passes_to_delete.push_back(pass_id);
++        }
++      }
++      if (!passes_to_delete.empty()) {
++        skia_output_surface_->RemoveRenderPassResource(
++            std::move(passes_to_delete));
++        FlushOutputSurface();
++      }
++    }
++    std::unordered_set<uint64_t> live_overlay_ids;
++    for (const auto& overlay : in_flight_render_pass_overlay_backings_) {
++      live_overlay_ids.insert(overlay.render_pass_id.value());
++    }
++    DewPruneCopiedOverlayPasses(this, live_overlay_ids);
++  }
++#endif  // BUILDFLAG(IS_APPLE)
++
+ #if BUILDFLAG(ENABLE_VULKAN) && BUILDFLAG(IS_CHROMEOS) && \
+     BUILDFLAG(USE_V4L2_CODEC)
+   if (protected_buffer_queue_) {
+@@ -1309,6 +1309,35 @@ void SkiaRenderer::SwapBuffersSkipped() {
+   swap_buffer_rect_ = gfx::Rect();
+ 
+   FlushOutputSurface();
++
++#if BUILDFLAG(IS_APPLE)
++  {
++    auto copied_passes = DewTakeCopiedNonRootPasses(this);
++    if (!copied_passes.empty()) {
++      std::vector<AggregatedRenderPassId> passes_to_delete;
++      for (uint64_t raw_id : copied_passes) {
++        AggregatedRenderPassId pass_id(raw_id);
++        auto it = render_pass_backings_.find(pass_id);
++        if (it != render_pass_backings_.end() && !it->second.is_root &&
++            !it->second.buffer_queue && !it->second.is_scanout) {
++          skia_output_surface_->DestroySharedImage(it->second.mailbox);
++          render_pass_backings_.erase(it);
++          passes_to_delete.push_back(pass_id);
++        }
++      }
++      if (!passes_to_delete.empty()) {
++        skia_output_surface_->RemoveRenderPassResource(
++            std::move(passes_to_delete));
++        FlushOutputSurface();
++      }
++    }
++    std::unordered_set<uint64_t> live_overlay_ids;
++    for (const auto& overlay : in_flight_render_pass_overlay_backings_) {
++      live_overlay_ids.insert(overlay.render_pass_id.value());
++    }
++    DewPruneCopiedOverlayPasses(this, live_overlay_ids);
++  }
++#endif  // BUILDFLAG(IS_APPLE)
+ }
+ 
+ void SkiaRenderer::SwapBuffersComplete(
+@@ -1431,6 +1431,31 @@ void SkiaRenderer::DidReceiveReleasedOverlays(
+     }
+     awaiting_release_overlay_locks_.erase(iter);
+   }
++
++  if (!available_render_pass_overlay_backings_.empty()) {
++    bool destroyed_any = false;
++    for (auto it = available_render_pass_overlay_backings_.begin();
++         it != available_render_pass_overlay_backings_.end();) {
++      if (DewHasCopiedOverlayPass(this, it->render_pass_id.value())) {
++        skia_output_surface_->DestroySharedImage(
++            it->render_pass_backing.mailbox);
++        it = available_render_pass_overlay_backings_.erase(it);
++        destroyed_any = true;
++      } else {
++        ++it;
++      }
++    }
++    if (destroyed_any) {
++      std::unordered_set<uint64_t> live_overlay_ids;
++      for (const auto& overlay : in_flight_render_pass_overlay_backings_) {
++        live_overlay_ids.insert(overlay.render_pass_id.value());
++      }
++      DewPruneCopiedOverlayPasses(this, live_overlay_ids);
++      if (lock_set_for_external_use_.empty()) {
++        FlushOutputSurface();
++      }
++    }
++  }
+ #else
+   // Only macOS has the requirement of polling the OS compositor to check if the
+   // overlay images have been released.
+@@ -3032,7 +3032,11 @@ void SkiaRenderer::ScheduleOverlays() {
+ #if BUILDFLAG(IS_WIN)
+       queue->DestroyBuffers();
+ #elif BUILDFLAG(IS_APPLE)
+-      queue->SetBuffersPurgeable();
++      if (DewConsumeDestroyRootBufferQueue(this)) {
++        queue->DestroyBuffers();
++      } else {
++        queue->SetBuffersPurgeable();
++      }
+ #endif
+     }
+   }
+@@ -3474,6 +3474,20 @@ void SkiaRenderer::CopyDrawnRenderPass(
+   auto it = render_pass_backings_.find(render_pass_id);
+   if (it != render_pass_backings_.end()) {
+     mailbox = it->second.mailbox;
++#if BUILDFLAG(IS_APPLE)
++    if (!render_pass->video_capture_enabled) {
++      const bool track_non_root = !it->second.is_root &&
++                                  !it->second.buffer_queue &&
++                                  !it->second.is_scanout &&
++                                  !render_pass->cache_render_pass;
++      DewRecordCopiedPass(this, render_pass_id.value(), track_non_root,
++                              root_buffer_queue_ != nullptr);
++    }
++#endif
++#if BUILDFLAG(IS_APPLE)
++  } else if (root_buffer_queue_ && !render_pass->video_capture_enabled) {
++    DewRecordCopiedPass(this, render_pass_id.value(), false, true);
++#endif
+   }
+ 
+   skia_output_surface_->CopyOutput(geometry, RenderPassColorSpace(render_pass),
+@@ -3495,11 +3495,34 @@ void SkiaRenderer::DidChangeHasBackBuffers() {
+         root_buffer_queue_->DestroyBuffers();
+       }
+ 
+-      for (auto& pair : render_pass_backings_) {
+-        if (pair.second.buffer_queue) {
+-          pair.second.buffer_queue->DestroyBuffers();
++      std::vector<AggregatedRenderPassId> passes_to_delete;
++      for (auto it = render_pass_backings_.begin();
++           it != render_pass_backings_.end();) {
++        if (it->second.buffer_queue) {
++          it->second.buffer_queue->DestroyBuffers();
++          ++it;
++#if BUILDFLAG(IS_APPLE)
++        } else if (!it->second.is_root && !it->second.is_scanout) {
++          passes_to_delete.push_back(it->first);
++          skia_output_surface_->DestroySharedImage(it->second.mailbox);
++          it = render_pass_backings_.erase(it);
++#endif
++        } else {
++          ++it;
+         }
+       }
++      if (!passes_to_delete.empty()) {
++        skia_output_surface_->RemoveRenderPassResource(
++            std::move(passes_to_delete));
++      }
++#if BUILDFLAG(IS_APPLE)
++      for (auto& overlay : available_render_pass_overlay_backings_) {
++        skia_output_surface_->DestroySharedImage(
++            overlay.render_pass_backing.mailbox);
++      }
++      available_render_pass_overlay_backings_.clear();
++      DewEraseRendererCleanupState(this);
++#endif
+ 
+       // The call below also unlocks resources, make sure that there is nothing
+       // to unlock.
+--- a/components/viz/service/display/display.cc
++++ b/components/viz/service/display/display.cc
+@@ -11,8 +11,10 @@
+ #include <deque>
+ #include <limits>
+ #include <memory>
++#include <mutex>
+ #include <optional>
+ #include <string>
++#include <unordered_set>
+ #include <utility>
+ #include <variant>
+ 
+@@ -327,8 +327,42 @@ Display::Display(
+   if (scheduler_)
+     scheduler_->SetClient(this);
+ }
+ 
++#if BUILDFLAG(IS_MAC)
++namespace {
++
++std::mutex& DewPostCopyRedelegateLock() {
++  static auto* lock = new std::mutex();
++  return *lock;
++}
++
++std::unordered_set<const Display*>& DewPostCopyRedelegateDisplays() {
++  static auto* displays = new std::unordered_set<const Display*>();
++  return *displays;
++}
++
++void DewMarkPostCopyRedelegate(const Display* display) {
++  std::lock_guard<std::mutex> guard(DewPostCopyRedelegateLock());
++  DewPostCopyRedelegateDisplays().insert(display);
++}
++
++bool DewConsumePostCopyRedelegate(const Display* display) {
++  std::lock_guard<std::mutex> guard(DewPostCopyRedelegateLock());
++  return DewPostCopyRedelegateDisplays().erase(display) > 0;
++}
++
++void DewErasePostCopyRedelegate(const Display* display) {
++  std::lock_guard<std::mutex> guard(DewPostCopyRedelegateLock());
++  DewPostCopyRedelegateDisplays().erase(display);
++}
++
++}  // namespace
++#endif  // BUILDFLAG(IS_MAC)
++
+ Display::~Display() {
++#if BUILDFLAG(IS_MAC)
++  DewErasePostCopyRedelegate(this);
++#endif
+ #if DCHECK_IS_ON()
+   allow_schedule_gpu_task_during_destruction_.reset(
+       new gpu::ScopedAllowScheduleGpuTask);
+@@ -1145,6 +1145,21 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
+ 
+     RecordFrameTypes(has_interactive_frame, has_animated_frame);
+ 
++#if BUILDFLAG(IS_MAC)
++    if (have_copy_requests && current_surface_id_.is_valid()) {
++      bool has_video_capture = false;
++      for (const auto& pass : frame.render_pass_list) {
++        if (pass->video_capture_enabled) {
++          has_video_capture = true;
++          break;
++        }
++      }
++      if (!has_video_capture) {
++        DewMarkPostCopyRedelegate(this);
++      }
++    }
++#endif
++
+     renderer_->SwapBuffers(std::move(swap_frame_data));
+   } else {
+     TRACE_EVENT_INSTANT("viz", "Swap skipped.");
+@@ -1236,6 +1236,14 @@ void Display::DidReceiveSwapBuffersAck(gpu::SwapBuffersCompleteParams params,
+   if (scheduler_) {
+     scheduler_->DidReceiveSwapBuffersAck();
+   }
++#if BUILDFLAG(IS_MAC)
++  if (pending_swaps_ == 0 && DewConsumePostCopyRedelegate(this) &&
++      visibility_ == mojom::DisplayVisibility::kVisible &&
++      current_surface_id_.is_valid()) {
++    aggregator_->SetFullDamageForSurface(current_surface_id_);
++    damage_tracker_->SetRootSurfaceDamaged();
++  }
++#endif
+ 
+   // It's possible to receive multiple calls to DidReceiveSwapBuffersAck()
+   // before DidReceivePresentationFeedback(). Ensure that we're matching

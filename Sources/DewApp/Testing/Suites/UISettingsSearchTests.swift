@@ -1,0 +1,117 @@
+import AppKit
+import DewCore
+
+/// Settings' search: Settings opened plain has the focus in the title row's field,
+/// so typing shows the settings that match as a page in place of the tab's; Enter on the first jumps to
+/// its tab (or the one it's on) and marks its row with Dew's brackets; Esc clears the text first, then closes Settings. Stills of each
+/// state, light and dark.
+extension UISuites {
+  func addSettingsSearchTests(_ s: E2ESuite) {
+    s.test("settings search: open plain, type, Enter marks the row; Esc clears, then closes; stills light and dark",
+           timeout: 240, requires: [.shellDriver, .foreground, .captures]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let savedScheme = app.colorScheme
+      let savedAfter = SettingsJump.after
+      // The mark stays until the stills are taken: its hold never ends here.
+      SettingsJump.after = { _, _ in }
+      ctx.onCleanup {
+        SettingsJump.after = savedAfter
+        SettingsJump.clear()
+        env.modals.dismiss()
+        app.colorScheme = savedScheme
+      }
+      @MainActor func mark() -> NSView? {
+        func find(_ v: NSView) -> NSView? {
+          if v.identifier?.rawValue == "settings.search.mark" { return v }
+          for sub in v.subviews { if let found = find(sub) { return found } }
+          return nil
+        }
+        return w.contentView.flatMap { find($0.superview ?? $0) }
+      }
+      @MainActor func openPlain() async throws {
+        env.modals.dismiss()
+        await ctx.sleep(0.3)
+        env.modals.present(.accountPreferences(nil))
+        try await ctx.waitUntil("Settings with its search field", timeout: 4) { E2EViewFrames.frame("preferences.search", in: w) != nil }
+        await ctx.sleep(0.5)
+      }
+      @MainActor func still(_ name: String) async {
+        await ctx.sleep(0.6)
+        w.displayIfNeeded()
+        CATransaction.flush()
+        ctx.capture(w, "settings-search/\(name)")
+      }
+
+      for (look, scheme) in [("light", ColorSchemeSetting.light), ("dark", .dark)] {
+        app.colorScheme = scheme
+        await ctx.sleep(0.6)
+
+        // At rest: the field in the title row, focused (typing goes straight in).
+        try await openPlain()
+        await still("1-rest/\(look)")
+
+        // Typing "dark": Theme comes first (its words: dark mode), on the results page.
+        await E2EInput.type("dark", in: w)
+        try await ctx.waitUntil("Theme is the first result", timeout: 3) {
+          E2EViewFrames.frame("preferences.search.result.settings.theme", in: w) != nil
+        }
+        ctx.expect(E2EViewFrames.frame("preferences.search.page", in: w) != nil, "the results are a page")
+        if look == "light" {
+          ctx.expectEqual(SettingsSearch.search("dark", in: SettingsSearch.entries()).first?.anchor, "settings.theme", "Theme first")
+        }
+        // A search with live rows: switches, menus and chevrons.
+        for _ in 0..<4 { await E2EInput.press(.delete, in: w) }
+        await E2EInput.type("shortcut", in: w)
+        try await ctx.waitUntil("Shortcut style is listed", timeout: 3) {
+          E2EViewFrames.frame("preferences.search.result.settings.shortcut-mapping", in: w) != nil
+        }
+        await still("2-typing-shortcut/\(look)")
+
+        // Esc with text clears it; Settings stays.
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("the results are gone", timeout: 2) {
+          E2EViewFrames.frame("preferences.search.result.settings.shortcut-mapping", in: w) == nil
+        }
+        ctx.expect(env.modals.modal == .accountPreferences(nil), "Esc with text keeps Settings open")
+
+        // Enter on "protected video": Advanced, the row scrolled into sight and marked.
+        await E2EInput.type("protected video", in: w)
+        try await ctx.waitUntil("Play protected video with WebKit is listed", timeout: 3) {
+          E2EViewFrames.frame("preferences.search.result.settings.play-protected-video-with-webkit", in: w) != nil
+        }
+        await E2EInput.press(.returnKey, in: w)
+        try await ctx.waitUntil("Advanced is shown", timeout: 3) { env.modals.shownPreferencesCategory == .advanced }
+        try await ctx.waitUntil("the row is marked", timeout: 3) { mark() != nil }
+        if let row = E2EViewFrames.visibleFrame("settings.play-protected-video-with-webkit", in: w), let m = mark() {
+          let markFrame = m.convert(m.bounds, to: nil)
+          ctx.expect(abs(markFrame.midY - row.midY) < 2 && abs(markFrame.height - row.height) < 2, "the brackets sit on the row",
+                     "mark \(markFrame) row \(row)")
+        } else {
+          ctx.expect(false, "Play protected video with WebKit is in sight after the jump")
+        }
+        await still("3-jump-protected-video/\(look)")
+        SettingsJump.clear()
+
+        // Enter on a row of the tab that's open (General's Theme): the row under the results is marked at once, and
+        // the search's own clearing doesn't take the mark away.
+        try await openPlain()
+        await E2EInput.type("theme", in: w)
+        try await ctx.waitUntil("Theme is listed", timeout: 3) {
+          E2EViewFrames.frame("preferences.search.result.settings.theme", in: w) != nil
+        }
+        await E2EInput.press(.returnKey, in: w)
+        try await ctx.waitUntil("Theme is marked on General", timeout: 3) { mark() != nil }
+        await ctx.sleep(0.3)
+        ctx.expect(mark() != nil, "the mark stays after the jump")
+        ctx.expect(env.modals.shownPreferencesCategory == .general, "still General")
+        SettingsJump.clear()
+
+        // Esc with an empty field closes Settings.
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("Settings closes", timeout: 3) { env.modals.modal == nil }
+      }
+    }
+  }
+}

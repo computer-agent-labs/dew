@@ -29,7 +29,7 @@ final class MaxGlassClearGlassListTests: XCTestCase {
     Place(file: "DewApp/Sidebar/Rows/Embossed.swift", anchor: "EmbossedCardBackground"):
       (1, "the sidebar's cards (update, crash note, now playing): laid in the column, they push the list up; in a mini-window "
         + "there's no picture, so live"),
-    Place(file: "DewApp/Sidebar/WorkspaceRow/WorkspaceRowTitleView.swift", anchor: "WorkspaceTitleBubbleView"):
+    Place(file: "DewApp/Sidebar/WorkspaceRow/WorkspaceRowTitleView.swift", anchor: "WorkspaceTitleBubbleArtwork"):
       (1, "the workspace title's circle, round its own icon in the title row"),
     Place(file: "DewApp/Updates/UpdateReadyCard.swift", anchor: "EmbossedGlassCircle"): (1, "the update card's arrow, on the card"),
   ]

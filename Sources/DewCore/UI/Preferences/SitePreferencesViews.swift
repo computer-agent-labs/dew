@@ -45,6 +45,12 @@ struct WebsitePreferencesView: View {
     let ctx = env.context
     return SettingsPage(id: "websites") {
       SettingsGroup("Across all websites") {
+        SettingsToggle("Fit pages that are slightly too wide", id: "Fit pages that are slightly too wide",
+                       isOn: Binding(get: { _ = revision; return ctx.boolPreference(.automaticPageWidthFit) }, set: { value in
+                         ctx.setBoolPreference(.automaticPageWidthFit, value)
+                         revision += 1
+                       }))
+        .settingsSearchAnchor(title: "Fit pages that are slightly too wide")
         if let provider = defaultsProvider {
           // Didn't install (offline, the store or Chrome said no): the pick stays, and the row says so, with Try again.
           let current = provider.currentAdBlocker

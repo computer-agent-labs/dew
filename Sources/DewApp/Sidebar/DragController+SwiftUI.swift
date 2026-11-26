@@ -99,7 +99,7 @@ struct TabDragSourceModifier: ViewModifier {
   let tab: BrowserTab
   @Environment(AppState.self) private var app
   func body(content: Content) -> some View {
-    // Pointer action: page-drag, page-drag-to-workspace, page-drag-lock, page-drag-split, page-drag-applets, page-drag-new-workspace, page-drag-out
+    // Pointer action: page-drag, page-drag-pair, page-drag-to-workspace, page-drag-lock, page-drag-split, page-drag-applets, page-drag-new-workspace, page-drag-out
     content.gesture(DragGesture(minimumDistance: 10).onChanged { _ in
       app.dragController.beginTabDrag(tab)
     })

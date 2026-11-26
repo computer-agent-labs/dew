@@ -1,6 +1,9 @@
 import AppKit
 import ObjectiveC
-import SwiftUI
+import os
+
+// Its SwiftUI half (`e2eAppearsActive()`) is E2EScreenshotsAppearActive+SwiftUI.swift: kept apart so the AppKit twin
+// compiles the switch, whose AppKit answers its views read as they are.
 
 /// `--e2e-screenshots-appear-active` (run-e2e.sh `--screenshots-appear-active`): a screenshot run in background mode draws
 /// Dew as it looks in front. In background mode Dew is never the active app, so AppKit and SwiftUI draw the inactive look
@@ -154,20 +157,4 @@ enum E2EScreenshotsAppearActive {
       method_setImplementation(method, imp_implementationWithBlock(replacement))
     }
   }
-}
-
-/// SwiftUI's `controlActiveState` as in front while `E2EScreenshotsAppearActive` is on; otherwise nothing.
-private struct E2EAppearsActiveModifier: ViewModifier {
-  func body(content: Content) -> some View {
-    if E2EScreenshotsAppearActive.enabled {
-      content.environment(\.controlActiveState, .key)
-    } else {
-      content
-    }
-  }
-}
-
-extension View {
-  /// `controlActiveState` is `.key` in a screenshot run that asks Dew to look as in front (`E2EScreenshotsAppearActive`).
-  func e2eAppearsActive() -> some View { modifier(E2EAppearsActiveModifier()) }
 }

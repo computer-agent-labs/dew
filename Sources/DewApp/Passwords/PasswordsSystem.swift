@@ -2,7 +2,6 @@ import AppKit
 import LocalAuthentication
 import Observation
 import DewCore
-import SwiftUI
 import UniformTypeIdentifiers
 
 /// The built-in password manager ("Dew Keychain") on top of `PasswordsController`: Touch ID / password before fills and
@@ -45,6 +44,13 @@ final class PasswordsSystem {
   @ObservationIgnored var showsSavePromptInTitleBar = false
   /// Screen backing scale (CSS px × devicePixelRatio / scale = points).
   @ObservationIgnored var backingScale: () -> CGFloat = { NSScreen.main?.backingScaleFactor ?? 2 }
+  /// The pop-ups a page opened (a site's "Sign in" window), each a page of its own here, by its page id
+  /// (`PasswordsSystem+Popups.swift`).
+  @ObservationIgnored var popupPages: [UUID: PopupPage] = [:]
+  /// The page (tab) whose browser `browser` is, if any: a pop-up's once it became a page.
+  @ObservationIgnored var pageOfBrowser: (any BrowserHandle) -> UUID? = { _ in nil }
+  /// The pop-up page "More Passwords…" was picked in: the credentials modal's `.fillPopup` fills it.
+  @ObservationIgnored var credentialsFillPage: UUID?
 
   var env: CommandEnvironment { commands.env }
   var context: any CommandContext { commands.env.context }
@@ -76,6 +82,8 @@ final class PasswordsSystem {
     }
     controller.mainFrameURL = { [weak self] tabID in
       guard let self else { return nil }
+      // A pop-up's own document, never its opener's: its logins are checked against the site it shows.
+      if let popup = self.popupPages[tabID] { return popup.popup.flatMap { $0.state.documentURL ?? $0.state.url } }
       return self.urlForTab?(tabID) ?? self.context.tab(tabID)?.url
     }
     controller.onRowAction = { [weak self] tabID, action in self?.perform(action, tabID: tabID) }
@@ -171,7 +179,8 @@ final class PasswordsSystem {
   }
 
   private func fillAction(for tabID: UUID) -> CredentialsAction {
-    context.secondaryTabID == tabID ? .fillSecondary : .fillPrimary
+    if popupPages[tabID] != nil { return .fillPopup }  // the pop-up's own page, never the one under it
+    return context.secondaryTabID == tabID ? .fillSecondary : .fillPrimary
   }
 
   // MARK: Rows / fills
@@ -181,6 +190,7 @@ final class PasswordsSystem {
     case .fill(let credential):
       fill(credential, tabID: tabID)
     case let .moreCredentials(_, typed):
+      credentialsFillPage = popupPages[tabID] != nil ? tabID : nil
       env.modals.present(.viewCredentials(host: "", username: typed.isEmpty ? nil : typed, action: fillAction(for: tabID)), keyboardShortcut: false)
     case .importPasswords:
       env.modals.present(.importView(.passwords), keyboardShortcut: false)
@@ -227,7 +237,7 @@ final class PasswordsSystem {
 
   /// Prompts right away for the page(s) of the key window: the key mini-window's (it asks there), else the main
   /// window's visible pages. Other tabs keep theirs for the key button.
-  private func pendingSaveDidChange(_ tabID: UUID, _ pending: PasswordsController.PendingSave) {
+  func pendingSaveDidChange(_ tabID: UUID, _ pending: PasswordsController.PendingSave) {
     let keyWindowTabs = context.miniWindowTabID.map { [$0] } ?? [context.primaryTabID, context.secondaryTabID].compactMap { $0 }
     guard !showsSavePromptInTitleBar, env.modals.modal == nil, keyWindowTabs.contains(tabID) else { return }
     presentSaveModal(pending, for: tabID)

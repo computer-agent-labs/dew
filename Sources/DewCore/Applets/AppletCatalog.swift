@@ -62,6 +62,14 @@ public enum AppletCatalog {
     return map
   }()
 
+  /// O(1) lookup by catalog app id (lowercased name).
+  static let appByID: [String: App] = {
+    var map: [String: App] = [:]
+    map.reserveCapacity(all.count)
+    for app in all where map[app.id] == nil { map[app.id] = app }
+    return map
+  }()
+
   public static let all: [App] = [
     // Chat & calls
     App("Slack", "https://app.slack.com/client", .chat, hosts: ["slack.com"], keywords: ["chat", "team"]),

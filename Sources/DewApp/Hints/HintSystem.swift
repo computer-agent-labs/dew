@@ -118,6 +118,8 @@ final class HintSystem {
   /// The qualifying page and workspace a shown Folder card points at.
   @ObservationIgnored private var folderCardPage: UUID?
   @ObservationIgnored private var folderCardWorkspace: UUID?
+  /// `showForScenario(card:)` is staging a Folder card: with no site repeated 3x on screen it points at the page in front.
+  @ObservationIgnored private var stagingScenarioFolderCard = false
 
   /// The compact hint on screen: a sidebar footer strip in a main window.
   private struct Compact {
@@ -727,8 +729,9 @@ final class HintSystem {
           if group.count >= 3,
              let visible = group.first(where: { HintAnchors.pageRowFrame($0.id, in: window) != nil }) {
             targets[.folderTarget] = visible.id
-          } else if HintChecks.enabled, let active = workspace.primaryTab {
-            // UI scenarios show every tip over demo data even when no site repeats 3x.
+          } else if stagingScenarioFolderCard, let active = workspace.primaryTab {
+            // UI scenarios show every tip over demo data even when no site repeats 3x. Only them: elsewhere, with no
+            // qualifying row on screen, the Folder card has nothing to point at and isn't presented.
             targets[.folderTarget] = active.id
           }
         }
@@ -2400,7 +2403,9 @@ final class HintSystem {
     folderCardPage = nil
     folderCardWorkspace = nil
     if let model {
+      stagingScenarioFolderCard = model.hint == .folder
       setRowTargets(inWindow: model.windowNumber)
+      stagingScenarioFolderCard = false
       if model.hint == .folder {
         folderCardPage = HintAnchors.targets[model.windowNumber]?[.folderTarget]
         folderCardWorkspace = services?.windows.open.first { $0.window?.windowNumber == model.windowNumber }?.currentWorkspace?.id

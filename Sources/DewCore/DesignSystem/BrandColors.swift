@@ -12,6 +12,10 @@ extension Bundle {
 /// light/dark and high-contrast variants). Each resolves per appearance.
 public enum BrandColor: String, CaseIterable, Sendable {
   case zero, base, mandarin, raspberry, fig, peachCarbon
+  /// Mandarin as the app's accent (`Color.accentMain`): in light windows a little deeper (sRGB #E76E00 against the
+  /// brand's P3 #FF9638), so text and marks in it read at 3:1 on the light glass; the brand's own in dark windows. The
+  /// brand's art (the sign-in spark, the update icon) keeps `mandarin`.
+  case mandarinAccent
   case alertRed, lightModeOnlyShadow, brandOrange, brandPurple, brandRed
 
   /// The catalog colour (dynamic). Falls back to the light/dark values if the catalog is missing.
@@ -21,12 +25,33 @@ public enum BrandColor: String, CaseIterable, Sendable {
     return NSColor(name: nil) { ColorMath.isDark($0) ? NSColor(themeRGBA: dark) : NSColor(themeRGBA: light) }
   }
 
+  /// The catalog colour's components as stored (Display-P3 ones for the P3 colours) in the light or dark appearance: for
+  /// code that needs the numbers (a CSS page, comparisons, mixing), so they're never typed out by hand.
+  public func rgba(dark: Bool) -> RGBA {
+    let stored = dark ? fallback.dark : fallback.light
+    guard let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) else { return stored }
+    var resolved: RGBA?
+    appearance.performAsCurrentDrawingAppearance { resolved = NSColor.themeRGBA(of: nsColor.cgColor) }
+    return resolved ?? stored
+  }
+
+  /// Whether the catalog stores it in Display P3 (today mandarin, raspberry and fig) rather than sRGB, read from the
+  /// colorset itself.
+  var isDisplayP3: Bool {
+    var isP3 = false
+    NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
+      isP3 = (nsColor.cgColor.colorSpace?.name as String?) == (CGColorSpace.displayP3 as String)
+    }
+    return isP3
+  }
+
   /// Asset values (components as stored; P3 ones are Display-P3 components).
   private var fallback: (light: RGBA, dark: RGBA) {
     switch self {
     case .zero: return (RGBA(r: 1, g: 0.988, b: 0.980), RGBA(r: 0.082, g: 0.090, b: 0.118))
     case .base: return (RGBA(r: 1, g: 0.996, b: 0.992), RGBA(r: 0.078, g: 0.086, b: 0.118))
     case .mandarin: return (RGBA(r: 0.969, g: 0.361, b: 0), RGBA(r: 1, g: 0.600, b: 0.341))
+    case .mandarinAccent: return (RGBA(r: 0.969, g: 0.361, b: 0), RGBA(r: 1, g: 0.600, b: 0.341))
     case .raspberry: return (RGBA(r: 1, g: 0.251, b: 0.361), RGBA(r: 1, g: 0.522, b: 0.620))
     case .fig: return (RGBA(r: 0.612, g: 0.420, b: 1), RGBA(r: 0.780, g: 0.659, b: 1))
     case .peachCarbon: return (RGBA(r: 1, g: 0.945, b: 0.902), RGBA(r: 0.286, g: 0.298, b: 0.314))
@@ -54,11 +79,12 @@ public enum DewSymbol: String, CaseIterable, Sendable {
   /// incognito workspace's tile badge and sidebar title, its top-bar tag, Lazy Search's banner and the command that makes
   /// one.
   case incognito = "dew.incognito"
-  /// Tidy's broom with its sweeping swoosh (pick, 2026-11-07: Quiver's bold broom, strokes ×1.3), on the
-  /// workspace row beside Clear. In a 24 pt box, drawn as a template.
+  /// Tidy's broom, on the workspace row beside Clear: a solid straw broom leaning right, its handle, the band across its
+  /// top and the bristles with a scalloped edge. In a 24 pt box,
+  /// drawn as a template.
   case tidyBroom = "tidy.broom"
-  /// The same broom without its swoosh, and the swoosh alone: while Tidy works the broom moves along the swoosh, which
-  /// stays put (2026-11-08). Both in the broom's own 24 pt box, so they lay over each other exactly.
+  /// The same broom, and the swoosh alone: while Tidy works the broom moves along the swoosh, which stays put. Both in
+  /// the broom's own 24 pt box, so they lay over each other exactly.
   case tidyBroomBody = "tidy.broom.body"
   case tidyBroomSwoosh = "tidy.broom.swoosh"
   /// The All workspaces box standing still (`ClutterBoxGlyph` at rest, its gaps cut out), where it can't move: the

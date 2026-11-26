@@ -1,0 +1,176 @@
+import AppKit
+import DewCore
+
+/// "This page's project", against a real server: `python3 -m http.server` run from a
+/// project folder made for the test (a `package.json`, a `.git`, a page titled as a Vite template). The title pill's
+/// project button names it, its card opens, the page reads as the project, the refused page names it once the server
+/// stops and loads by itself when it's back, and Settings' switch turns all of it off.
+extension UISuites {
+  func addLocalProjectTests(_ s: E2ESuite) {
+    s.test("local projects: a local page's project button names the folder serving it and opens its card, a dev template's title reads as the project, the refused page names it and loads by itself when the server is back, and the switch turns it off",
+           timeout: 180, requires: [.shellDriver, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let wasOn = app.preferences.localProjects
+      app.setBoolPreference(.localProjects, true)
+      ctx.onCleanup { app.setBoolPreference(.localProjects, wasOn) }
+
+      // The project: a folder with its files in the home folder (as people keep them: "~/…" on the card), outside the
+      // folders macOS guards.
+      let base = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("dew-e2e-\(UUID().uuidString.prefix(6).lowercased())")
+      let folder = base.appendingPathComponent("storefront", isDirectory: true)
+      try FileManager.default.createDirectory(at: folder.appendingPathComponent(".git"), withIntermediateDirectories: true)
+      ctx.onCleanup { try? FileManager.default.removeItem(at: base) }
+      try #"{"name": "storefront", "scripts": {"dev": "python3 -m http.server"}}"#.write(to: folder.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
+      try "ref: refs/heads/cart-drawer\n".write(to: folder.appendingPathComponent(".git/HEAD"), atomically: true, encoding: .utf8)
+      try "[remote \"origin\"]\n\turl = git@github.com:northwind/storefront.git\n".write(to: folder.appendingPathComponent(".git/config"), atomically: true, encoding: .utf8)
+      try "<!doctype html><title>Vite + React + TS</title><h1 style='font:600 32px -apple-system;margin:48px'>Northwind Coffee</h1>"
+        .write(to: folder.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+
+      // Its server, on a free port.
+      let port = try ctx.unwrap(Self.freePort(), "a free port")
+      var server: Process?
+      @MainActor func startServer() async throws {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        p.arguments = ["-m", "http.server", String(port), "--bind", "127.0.0.1"]
+        p.currentDirectoryURL = folder
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        server = p
+        try await ctx.waitUntil("the server listens on \(port)", timeout: 20, poll: 0.2) { PortProbe.isListening(port: port) }
+      }
+      @MainActor func stopServer() async throws {
+        server?.terminate()
+        server?.waitUntilExit()
+        server = nil
+        try await ctx.waitUntil("the server stopped", timeout: 10, poll: 0.2) { !PortProbe.isListening(port: port) }
+      }
+      ctx.onCleanup { server?.terminate() }
+      try await startServer()
+
+      let url = try ctx.unwrap(URL(string: "http://localhost:\(port)/"), "url")
+      let t = try await ctx.workspace(d, "Local", tree: [("page", [])], urls: [url])
+      let id = try ctx.unwrap(t["page"], "page")
+      try await ctx.clickRow(d, w, id)
+      let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "tab")
+
+      // Found: the folder, its branch, the tool and the command, and the page's name.
+      try await ctx.waitUntil("Dew finds the project serving the page", timeout: 15) { app.localProjects.found(for: tab.url) != nil }
+      let found = try ctx.unwrap(app.localProjects.found(for: tab.url), "found")
+      ctx.expect(found.project.name == "storefront", "named from package.json", found.project.name)
+      ctx.expect(found.project.folder.path == folder.resolvingSymlinksInPath().path, "the server's folder", found.project.folder.path)
+      ctx.expect(found.project.branch == "cart-drawer", "its branch, from .git/HEAD", "\(found.project.branch ?? "none")")
+      ctx.expect(found.project.repository?.absoluteString == "https://github.com/northwind/storefront", "its repository",
+                 "\(found.project.repository?.absoluteString ?? "none")")
+      ctx.expect(found.tool.contains("http.server"), "the tool serving it", found.tool)
+      ctx.expect(found.command?.contains("http.server") == true, "the command that starts it", "\(found.command ?? "none")")
+      ctx.expect(!found.allInterfaces, "bound to loopback only: no Open on your phone")
+      try await ctx.waitUntil("the template's title reads as the project", timeout: 5) { tab.drawnTitle == "storefront" }
+      ctx.expect(tab.title == "Vite + React + TS", "the page's own title is untouched", "\(tab.title ?? "")")
+      ctx.expect(tab.userFacingTitle == "Vite + React + TS" && tab.titleForTabRow == "Vite + React + TS",
+                 "what AI features read keeps the page's own title", "\(tab.titleForTabRow)")
+
+      // The project button in the title pill, and its card.
+      let chip = try await ctx.visibleControl("topbar.localProject", in: w, "project button")
+      ctx.capture(w, "local-project-page")
+      await E2EInput.click(at: NSPoint(x: chip.midX, y: chip.midY), in: w)
+      let card = try await E2EWindowHelpers.frameInAnyWindow(ctx, "localProject.card", timeout: 5)
+      ctx.expect(card.frame.width > 300, "the card opens under the button", "\(card.frame)")
+      ctx.expect(E2EViewFrames.frame("localProject.finder", in: card.window) != nil, "the card offers Finder")
+      ctx.expect(E2EViewFrames.frame("localProject.terminal", in: card.window) != nil, "the card offers a terminal")
+      await ctx.sleep(0.6)
+      ctx.capture(card.window, "local-project-card")
+      ctx.capture(w, "local-project-card-window")
+      await E2EInput.click(at: NSPoint(x: chip.midX, y: chip.midY), in: w)
+      try await ctx.waitUntil("the card closes", timeout: 3) {
+        !NSApp.windows.contains { $0.isVisible && E2EViewFrames.frame("localProject.card", in: $0) != nil }
+      }
+
+      // Remembered for the refused page.
+      let remembered = try ctx.unwrap(app.localProjects.remembered(for: url), "remembered")
+      ctx.expect(remembered.name == "storefront" && remembered.command?.contains("http.server") == true, "the port's project is remembered")
+
+      // The server stops: the page names the project, offers its terminal and command, and comes back by itself.
+      try await stopServer()
+      app.runtime.reload(tab)
+      try await ctx.waitUntil("the reload is refused", timeout: 15) {
+        tab.liveState.loadState.error?.code == ErrorPageContent.NetError.connectionRefused
+      }
+      _ = try await ctx.visibleControl("content.errorPage.openTerminal", in: w, "Open in Terminal")
+      _ = try await ctx.visibleControl("content.errorPage.copyCommand", in: w, "Copy command")
+      await ctx.sleep(0.8)
+      ctx.capture(w, "local-project-refused")
+      // The button says so, and keeps saying so after a fresh look (more than 3 s on, then a click looks again).
+      try await ctx.waitUntil("the button says the project isn't running", timeout: 3) {
+        if case .notRunning? = app.localProjects.state(for: tab.url)?.state { return true }
+        return false
+      }
+      ctx.expect(tab.drawnTitle == "storefront", "the row keeps the project's name on the refused page", "\(tab.drawnTitle ?? "")")
+      await ctx.sleep(3.5)
+      let stopped = try await ctx.visibleControl("topbar.localProject", in: w, "project button while stopped")
+      await E2EInput.click(at: NSPoint(x: stopped.midX, y: stopped.midY), in: w)
+      let stoppedCard = try await E2EWindowHelpers.frameInAnyWindow(ctx, "localProject.notRunning.terminal", timeout: 5)
+      ctx.expect(E2EViewFrames.frame("localProject.notRunning.copy", in: stoppedCard.window) != nil, "the card offers the command")
+      await ctx.sleep(1)
+      if case .notRunning? = app.localProjects.state(for: tab.url)?.state {} else {
+        ctx.expect(false, "a fresh look keeps it not running", "\(String(describing: app.localProjects.state(for: tab.url)?.state))")
+      }
+      ctx.expect(E2EViewFrames.frame("topbar.localProject", in: w) != nil, "the button stays")
+      ctx.capture(stoppedCard.window, "local-project-not-running-card")
+      await E2EInput.click(at: NSPoint(x: stopped.midX, y: stopped.midY), in: w)
+      try await ctx.waitUntil("the card closes", timeout: 3) {
+        !NSApp.windows.contains { $0.isVisible && E2EViewFrames.frame("localProject.notRunning.terminal", in: $0) != nil }
+      }
+      ctx.expect(app.localProjects.portChecks > 0, "the refused page checks its port", "\(app.localProjects.portChecks)")
+      try await startServer()
+      try await ctx.waitUntil("the page loads by itself once the port answers", timeout: 12) {
+        tab.liveState.loadState == .loaded(nil) && tab.title == "Vite + React + TS"
+      }
+      // Back within seconds of the refused look: found again, not stuck on "not running".
+      try await ctx.waitUntil("the project is found again once the page is back", timeout: 8) {
+        app.localProjects.found(for: tab.url) != nil
+      }
+      ctx.expect(E2EViewFrames.frame("topbar.localProject", in: w) != nil, "the button is back to the project's name")
+
+      // Off: no button, the page's own title, nothing kept.
+      app.setBoolPreference(.localProjects, false)
+      try await ctx.waitUntil("the button goes", timeout: 3) { E2EViewFrames.frame("topbar.localProject", in: w) == nil }
+      ctx.expect(tab.drawnTitle == "Vite + React + TS", "the page's own title again", "\(tab.drawnTitle ?? "")")
+      ctx.expect(app.localProjects.memory.projects.isEmpty, "what Dew kept is forgotten")
+
+      // Off, a stopped local page is Dew's usual page: Try Again, none of the project's wording,
+      // no port check (the page stays refused after the server is back, until the usual retries or the person).
+      try await stopServer()
+      app.runtime.reload(tab)
+      try await ctx.waitUntil("the reload is refused", timeout: 15) {
+        tab.liveState.loadState.error?.code == ErrorPageContent.NetError.connectionRefused
+      }
+      _ = try await ctx.visibleControl("content.errorPage.action", in: w, "Try Again")
+      ctx.expect(E2EViewFrames.frame("content.errorPage.openTerminal", in: w) == nil, "no Open in Terminal with the switch off")
+      ctx.expect(app.localProjects.state(for: tab.url) == nil, "no project state with the switch off")
+      let checks = app.localProjects.portChecks
+      await ctx.sleep(2.5)
+      ctx.expect(app.localProjects.portChecks == checks, "no port check with the switch off", "\(app.localProjects.portChecks - checks) made")
+      try await startServer()
+      ctx.capture(w, "local-project-refused-switch-off")
+    }
+  }
+
+  /// A TCP port nothing listens on now.
+  static func freePort() -> Int? {
+    let fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+    guard fd >= 0 else { return nil }
+    defer { close(fd) }
+    var address = sockaddr_in()
+    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let ok = withUnsafeMutablePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, length) == 0 && getsockname(fd, $0, &length) == 0 }
+    }
+    return ok ? Int(UInt16(bigEndian: address.sin_port)) : nil
+  }
+}

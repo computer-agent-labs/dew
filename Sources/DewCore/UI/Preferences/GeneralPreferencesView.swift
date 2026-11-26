@@ -90,7 +90,7 @@ struct GeneralPreferencesView: View {
       SettingsGroup("Look") {
         ThemePickerRow(selection: Binding(get: { _ = revision; return ctx.colorScheme }, set: { ctx.colorScheme = $0; revision += 1 }),
                        thumbnail: lookThumbnail, editCustom: { ctx.showThemePicker() }, locked: ctx.themeLockedByIncognito)
-        if let appIcons { AppIconPickerRow(choices: appIcons) }
+        if let appIcons { AppIconPickerRow(choices: appIcons).settingsSearchAnchor(title: "App icon") }
         SettingsToggle("Animations", subtitle: "Turn them off to make Dew feel snappier.", isOn: pref(.enableAnimations))
           .uiAnchor("settings.animations")
         SettingsToggle("Always show the top bar", subtitle: "When off, move the pointer to the top of the window to bring it back.",

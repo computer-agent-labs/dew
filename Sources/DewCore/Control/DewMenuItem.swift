@@ -41,4 +41,52 @@ public struct DewMenuItem {
   }
 
   public static var divider: DewMenuItem { DewMenuItem(title: "", kind: .divider) }
+
+  /// Builds a native `NSMenu` from `DewMenuItem`s (matching `DewMenuContent` and AppKit's `TwinMenus`), used by
+  /// on-demand menu buttons so items are constructed fresh on every click with zero work while closed.
+  @MainActor
+  public static func nsMenu(_ items: [DewMenuItem]) -> NSMenu {
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    append(items, to: menu)
+    return menu
+  }
+
+  @MainActor
+  private static func append(_ items: [DewMenuItem], to menu: NSMenu) {
+    for item in items {
+      switch item.kind {
+      case .divider:
+        menu.addItem(.separator())
+      case .section(let children):
+        if !item.title.isEmpty { menu.addItem(NSMenuItem.sectionHeader(title: item.title)) }
+        append(children, to: menu)
+      case .submenu(let children):
+        let entry = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
+        entry.image = item.image ?? item.systemImage.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+        entry.isEnabled = item.enabled
+        entry.submenu = nsMenu(children)
+        menu.addItem(entry)
+      case .action(let perform):
+        let target = DewMenuItemActionTarget(perform)
+        let entry = NSMenuItem(title: item.title, action: #selector(DewMenuItemActionTarget.run), keyEquivalent: "")
+        entry.target = target
+        entry.representedObject = target
+        entry.image = item.image ?? item.systemImage.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+        entry.state = item.checked ? .on : .off
+        entry.isEnabled = item.enabled
+        if item.role == .destructive {
+          entry.attributedTitle = NSAttributedString(string: item.title, attributes: [.foregroundColor: NSColor.systemRed])
+        }
+        menu.addItem(entry)
+      }
+    }
+  }
+}
+
+@MainActor
+private final class DewMenuItemActionTarget: NSObject {
+  let perform: @MainActor () -> Void
+  init(_ perform: @escaping @MainActor () -> Void) { self.perform = perform }
+  @objc func run() { perform() }
 }
