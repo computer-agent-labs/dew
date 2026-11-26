@@ -206,11 +206,29 @@ extension UISuites {
       await E2EInput.click(at: middle(sharedIcon), in: w)
       try await popupHangs(from: sharedIcon, shared, "B's icon")
 
-      // Four pinned in both, in the same order: after the switch the puzzle and the icons are B's.
-      for info in made.dropFirst() { for ws in [wsA, wsB] { model.setPinned(info.id, in: ws, pinned: true) } }
-      let four = model.pinnedExtensions(in: wsB).map(\.id)
-      try ctx.require(four.count == 4 && model.pinnedExtensions(in: wsA).map(\.id) == four, "the same four pinned in both",
-                      "\(four) / \(model.pinnedExtensions(in: wsA).map(\.id))")
+      // Four pinned in each: the three on everywhere (one pin list for all workspaces), then one on in that workspace only
+      // (A's Night Owl, B's Clip Notes), so each puzzle holds the third and its own. After the switch the puzzle and the
+      // icons are B's.
+      let ownA = made[3].id
+      let ownB = try await Self.madeExtension(ctx, name: "Clip Notes", symbol: "paperclip", color: .systemGreen).id
+      try await ctx.waitUntil("Dew lists Clip Notes", timeout: 10) { model.installed.contains { $0.id == ownB } }
+      model.setPinned(ownA, in: wsA, pinned: false)
+      model.setPinned(ownB, in: wsB, pinned: false)
+      model.enableInWorkspace(ownA, workspace: wsA)
+      model.enableInWorkspace(ownB, workspace: wsB)
+      ctx.onCleanup {
+        for (id, ws) in [(ownA, wsA), (ownB, wsB)] {
+          model.setPinned(id, in: ws, pinned: false)
+          model.move(id, to: .global, from: ws)
+        }
+      }
+      for info in made[1...2] { model.setPinned(info.id, in: wsB, pinned: true) }
+      model.setPinned(ownA, in: wsA, pinned: true)
+      model.setPinned(ownB, in: wsB, pinned: true)
+      let everywhere = made.prefix(3).map(\.id)
+      let fourA = model.pinnedExtensions(in: wsA).map(\.id), four = model.pinnedExtensions(in: wsB).map(\.id)
+      try ctx.require(fourA == everywhere + [ownA] && four == everywhere + [ownB], "the same three, then each its own",
+                      "A \(fourA) / B \(four)")
       try await front(a, "a")
       try await ctx.waitUntil("A's puzzle", timeout: 5) { puzzle(a.ws) != nil }
       try await front(b, "b")
@@ -227,27 +245,29 @@ extension UISuites {
         await E2EInput.hover(to: middle(bPuzzle), in: w)
         await ctx.sleep(0.2)
         await E2EInput.click(at: middle(bPuzzle), in: w)
-        try await ctx.waitUntil("B's dropdown with the 3rd and 4th", timeout: 3) {
+        try await ctx.waitUntil("B's dropdown with the 3rd and B's own", timeout: 3) {
           four.dropFirst(2).allSatisfy { windowShowing("workspaceSettings.extension.\($0)") != nil }
         }
         await ctx.sleep(0.4)
+        ctx.expect(windowShowing("workspaceSettings.extension.\(ownA)") == nil, "A's own isn't in B's dropdown")
       }
-      // The 4th from B's dropdown: its popup is B's, hanging from B's puzzle.
+      // B's own from its dropdown: its popup is B's, hanging from B's puzzle.
       try await openDropdown()
-      let (tw, tile) = try ctx.unwrap(windowShowing("workspaceSettings.extension.\(four[3])"), "the 4th's tile")
+      let (tw, tile) = try ctx.unwrap(windowShowing("workspaceSettings.extension.\(ownB)"), "B's own tile")
       await E2EInput.click(at: middle(tile), in: tw)
-      try await popupHangs(from: bPuzzle, four[3], "B's puzzle")
+      try await popupHangs(from: bPuzzle, ownB, "B's puzzle")
 
-      // Its badge unpins it in B only: B's puzzle goes and its 3rd icon comes; A keeps its puzzle.
+      // Its badge unpins it in B (a tile acting on A would unpin nothing): B's puzzle goes and its 3rd icon comes; A keeps
+      // its own pinned and its puzzle.
       try await openDropdown()
-      let (pw, badge) = try ctx.unwrap(windowShowing("workspaceSettings.extensionPin.\(four[3])"), "the 4th's pin badge")
+      let (pw, badge) = try ctx.unwrap(windowShowing("workspaceSettings.extensionPin.\(ownB)"), "B's own pin badge")
       await E2EInput.click(at: middle(badge), in: pw)
-      try await ctx.waitUntil("the badge unpins it in B", timeout: 3) { !model.isPinned(four[3], in: wsB) }
-      ctx.expect(model.isPinned(four[3], in: wsA), "still pinned in A")
+      try await ctx.waitUntil("the badge unpins it in B", timeout: 3) { !model.isPinned(ownB, in: wsB) }
+      ctx.expect(model.isPinned(ownA, in: wsA) && model.pinnedExtensions(in: wsA).map(\.id) == fourA, "A's pins as they were")
       try await ctx.waitUntil("B's puzzle goes, its 3rd icon comes", timeout: 3) { puzzle(b.ws) == nil && icon(b.ws, four[2]) != nil }
       try await front(a, "a")
       try await ctx.waitUntil("A's puzzle back, none of B's", timeout: 5) {
-        puzzle(a.ws) != nil && icon(a.ws, four[2]) == nil && icon(b.ws, four[0]) == nil
+        puzzle(a.ws) != nil && icon(a.ws, fourA[2]) == nil && icon(b.ws, fourA[0]) == nil
       }
     }
   }
