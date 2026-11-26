@@ -44,11 +44,8 @@ final class LockedSectionTests: XCTestCase {
   /// (In a drag, without what every drag brings: the labels, "Drop here to lock", the empty Side section's drop area.
   /// Without one, "Drop here to lock" only with `lockArea`: it shows while nothing is locked.)
   private func shown(drag: TabDragSession? = nil, lockArea: Bool = false) -> [String] {
-    SidebarRowsBuilder.rows(for: ws, drag: drag).filter { row in
-      guard drag != nil else {
-        if case .lockDropArea = row.kind { return lockArea }
-        return true
-      }
+    SidebarRowsBuilder.rows(for: ws, drag: drag, revealLockDropArea: lockArea).filter { row in
+      guard drag != nil else { return true }
       switch row.kind {
       case .header, .lockDropArea, .emptyDropArea(.side): return false
       default: return true
@@ -91,7 +88,8 @@ final class LockedSectionTests: XCTestCase {
     XCTAssertEqual(shown(), ["#main", "──", "+", "a", "#side", "+side", "s"])
     XCTAssertFalse(LockedSection.isShown(in: ws))
     XCTAssertEqual(LockedSection.boundaryIndex(in: ws), 0)
-    // "Drop here to lock" stays above the hairline until a page is locked (2026-11-18).
+    // "Drop here to lock" is hidden at rest (zero empty gap) and revealed on hover until a page is locked.
+    XCTAssertFalse(shown().contains("drop.lock"), "at rest: no empty lock drop row")
     XCTAssertEqual(shown(lockArea: true), ["#main", "drop.lock", "──", "+", "a", "#side", "+side", "s"])
     actions.toggleLock(named("a"))
     XCTAssertFalse(shown(lockArea: true).contains("drop.lock"), "a page locked: the section shows it instead")

@@ -488,8 +488,8 @@ private struct PickAppsColumn: View {
   var body: some View {
     // The picks not yet in the sidebar: back on this page (or after a relaunch), the ones already added aren't counted.
     let adding = system.newPickCount
-    SetupColumn(header: header, title: "Pick your apps", subtitle: "",
-                primary: SetupPrimaryButton(title: adding == 0 ? "Continue" : "Add \(adding) app\(adding == 1 ? "" : "s")") {
+    SetupColumn(header: header, title: "Pick your pinned pages", subtitle: "",
+                primary: SetupPrimaryButton(title: adding == 0 ? "Continue" : "Pin \(adding) page\(adding == 1 ? "" : "s")") {
                   Task { await system.model.next() }
                 },
                 secondary: SetupSecondaryButton(title: "Not now", id: "setup.skipApps") { system.skipApps() }) {
@@ -506,7 +506,7 @@ private struct PickAppsColumn: View {
   private var countText: String {
     let picked = system.pickedApps.count
     let places = system.appletPlaces
-    if picked == 0 { return places == 0 ? "No app slots left" : "Pick up to \(places)" }
+    if picked == 0 { return places == 0 ? "No pinned page slots left" : "Pick up to \(places)" }
     return "\(picked) of \(places) picked"
   }
 

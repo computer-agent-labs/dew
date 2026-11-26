@@ -32,7 +32,7 @@ public enum LazySearchSettings {
     "notifications": "notification notify",
     "preview-links": "preview hover link links url",
     "third-party-cookies": "cookie cookies tracking block",
-    "peek-applet-links": "peek applet",
+    "peek-applet-links": "peek pinned page applet",
     "peek-locked-page-links": "peek locked",
     "search-engine": "search engine google duckduckgo bing ecosia kagi",
     "translation-language": "translate translation language",

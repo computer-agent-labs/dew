@@ -334,8 +334,8 @@ private struct AppletSlot: View {
     // Pointer action: none — the hover look
     .onHover { hovered = $0 }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
-    .dewToolTip("Add an applet")
-    .accessibilityLabel("Add an applet")
+    .dewToolTip("Add a pinned page")
+    .accessibilityLabel("Add a pinned page")
   }
 }
 
@@ -354,7 +354,7 @@ private struct AppletAddBox: View {
     Button(action: action) {
       let plus = Image(systemName: "plus").font(.system(size: 12, weight: .regular))
       let add = HStack(spacing: 6) {
-        Text("Add applets")
+        Text("Add pinned pages")
         plus
       }
       ViewThatFits(in: .horizontal) {
@@ -382,8 +382,8 @@ private struct AppletAddBox: View {
     // Pointer action: none — the hover look
     .onHover { hovered = $0 }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
-    .dewToolTip(ownProfile ? "Pin web apps for this workspace (it has its own profile, so its own applets)"
-                           : "Pin web apps above your pages, in every workspace")
+    .dewToolTip(ownProfile ? "Pin pages for this workspace (it has its own profile, so its own pinned pages)"
+                           : "Pin pages at the top of the sidebar, one click away")
   }
 }
 
@@ -392,7 +392,7 @@ private struct AppletAddBoxPreview: View {
   var body: some View {
     let plus = Image(systemName: "plus").font(.system(size: 12, weight: .regular))
     let add = HStack(spacing: 6) {
-      Text("Add applets")
+      Text("Add pinned pages")
       plus
     }
     ViewThatFits(in: .horizontal) {

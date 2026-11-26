@@ -130,7 +130,7 @@ public enum DewSettings {
     .bool("preview-links", section: "Websites", title: "Preview URL on hover", .showLinksOnHover,
           keywords: "address status bar pointing"),
     .bool("third-party-cookies", section: "Websites", title: "Third-party cookies", .allowThirdPartyCookies),
-    .bool("peek-applet-links", section: "Websites", title: "Peek links from applets", .peekAppletLinks),
+    .bool("peek-applet-links", section: "Websites", title: "Peek links from pinned pages", .peekAppletLinks),
     .bool("peek-locked-page-links", section: "Websites", title: "Peek links from locked pages", .peekLockedPageLinks),
     // Search
     DewSetting("search-engine", section: "Search", title: "Search engine (a name, or a URL with %s)",

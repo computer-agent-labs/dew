@@ -596,7 +596,7 @@ public struct BrowserImportSummary: Sendable, Equatable {
     return [
       count(workspaces, "workspace", "workspaces"),
       count(lockedPages, "locked page", "locked pages"),
-      count(applets, "applet", "applets"),
+      count(applets, "pinned page", "pinned pages"),
       count(historyItems, "history item", "history items"),
       count(bookmarks, "bookmark", "bookmarks"),
       count(shelves, "new shelf", "new shelves"),

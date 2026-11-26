@@ -109,7 +109,7 @@ struct TabRowMenuContent: View {
       Button { app.effects.openMiniWindows(for: [tab]) } label: { Label("Open in mini-window", systemImage: "pip") }
     }
     if !isSelectMode, app.actions.editsApplets(in: workspace) {
-      Button { app.actions.pinAsApplet(tab) } label: { Label("Pin as Applet", systemImage: "square.grid.3x2") }
+      Button { app.actions.pinAsApplet(tab) } label: { Label("Pin page", systemImage: "square.grid.3x2") }
         .disabled(!app.actions.canPinAsApplet(tab))
     }
     Menu {

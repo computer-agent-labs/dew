@@ -126,6 +126,15 @@ extension TabListController {
   /// The copy of `section`'s label stuck on a part's top edge.
   func makeSectionLabelRow(_ section: TabListSection, atTop: Bool) -> RowContent {
     AnyView(TabListDividerView(section: section, atTop: atTop)
+      .accessibilityHidden(true)
+      .environment(app).environment(palette).environment(app.library).sidebarAnimationPolicy(app))
+  }
+
+  /// Solid fixed-height "Drop here to lock" copy hosted in `pinnedDrop` while Main's stuck header reveals it.
+  func makeStuckDropCopy() -> RowContent {
+    guard let workspace else { return AnyView(EmptyView()) }
+    return AnyView(LockDropAreaCell(workspace: workspace)
+      .accessibilityHidden(true)
       .environment(app).environment(palette).environment(app.library).sidebarAnimationPolicy(app))
   }
 
@@ -156,7 +165,7 @@ extension TabListController {
       if let workspace { WorkspaceActionsRow(workspace: workspace, atTop: atTop) }
     case .lockDropArea(let taken):
       // Taken: the room left by the page's row, which took its place.
-      if !taken { LockDropAreaCell() }
+      if !taken { LockDropAreaCell(workspace: workspace) }
     case .sideLockLine:
       SideLockLine()
     case .tab(let tab, let section):
@@ -276,6 +285,9 @@ extension RowHostingView {
 
   /// Shows `content` with a new identity: a copy hidden while hovered would otherwise come back hovered.
   func setFresh(_ content: RowContent) { rootView = AnyView(content.id(UUID())) }
+
+  /// Empties the host when a stuck copy or drop box is hidden.
+  func clear() { rootView = AnyView(EmptyView()) }
 }
 
 /// Reusable table cell hosting a SwiftUI row.
@@ -297,6 +309,7 @@ final class HostingCellView: NSTableCellView {
   init(identifier: NSUserInterfaceItemIdentifier) {
     super.init(frame: .zero)
     self.identifier = identifier
+    wantsLayer = true
     SidebarCellCounters.cellsMade += 1
     hosting.sizingOptions = []
     hosting.translatesAutoresizingMaskIntoConstraints = true

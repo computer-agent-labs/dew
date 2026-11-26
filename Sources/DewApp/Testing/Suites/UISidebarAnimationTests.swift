@@ -129,9 +129,8 @@ extension UISuites {
         return (list.rows[i].id, table, row, table.rect(ofRow: row))
       }
       let before = try ctx.unwrap(buttonRow(), "New Page row")
-      // Nothing locked yet: "Drop here to lock" stays above the hairline (2026-11-18).
-      ctx.expectEqual(list.rows.prefix(2).map(\.debugID), ["lockDrop", "actions"], "Drop here to lock, then the hairline")
-      ctx.expectEqual(before.row, 2, "then the New Page button")
+      ctx.expectEqual(list.rows.prefix(1).map(\.debugID), ["actions"], "the hairline first at rest (no empty lock drop row)")
+      ctx.expectEqual(before.row, 1, "then the New Page button")
 
       env.run(.newPage, keyboardShortcut: true)   // ⌘T
       try await ctx.waitUntil("Lazy Search open", timeout: 3) { c.e2eIsCommandBarOpen }

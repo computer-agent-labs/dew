@@ -165,6 +165,12 @@ final class RowHost: NSView, TwinPixelRoot {
     addSubview(view)
     content = view
   }
+
+  /// Empties the host when a stuck copy or drop box is hidden.
+  func clear() {
+    content?.removeFromSuperview()
+    content = nil
+  }
 }
 
 /// Reusable table cell holding a row's view.
@@ -189,6 +195,7 @@ final class HostingCellView: NSTableCellView, TwinPixelRoot {
     defer { TwinLaunchTally.end("cell.init", launchTally) }
     super.init(frame: .zero)
     self.identifier = identifier
+    wantsLayer = true
     SidebarCellCounters.cellsMade += 1
   }
 
@@ -272,6 +279,10 @@ extension TabListController {
 
   func makeSectionLabelRow(_ section: TabListSection, atTop: Bool) -> RowContent {
     RowContent(app: app, kind: .sectionLabel(section, atTop: atTop))
+  }
+
+  func makeStuckDropCopy() -> RowContent {
+    RowContent(app: app, kind: .lockDropArea(taken: false))
   }
 
   /// A cell's row. A row with the same identity in every workspace (a section's title, the line with Tidy and Clear, New
