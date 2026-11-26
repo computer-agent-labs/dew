@@ -39,8 +39,8 @@
    regenerated), no twin file imports SwiftUI, no open type, and every commit that changes a file the twin leaves out
    has its line in the twin's ledger (`ported in`, `n/a: <why>` or `pending`). Nothing on a main without the
    twin, or on the twin's own branch (its gate is `--check --strict`).
-9. Advice, printed and not counted: every SF Symbol the sources draw is on the twin's outline tables' name list
-   (`tools/twin-symbols/names.py --check`),
+9. Not run by `make lint` (run it by hand after adding icons, ~4 s): every SF Symbol the sources draw is on the twin's
+   outline tables' name list (`tools/twin-symbols/names.py --check`),
    so a symbol main starts drawing can't miss TwinSymbolOutlines-26/27.txt unseen (the AppKit twin would draw it as
    AppKit's bitmap, on macOS 27 a point off SwiftUI's frame; 25 such names slipped in between 19 and 26 Nov). Scanned:
    the code (not comments or multi-line strings) of every .swift under Sources/DewCore, DewShared, DewTwinCore, DewApp
@@ -397,10 +397,8 @@ def main(argv=None):
             print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]}, which is gone or fixed now: take it off the list")
     problems += drm_routes(args.root)
     problems += twin_ledger(args.root)
-    # Rule 9 advises: a source-text scan can't tell every drawn symbol from a word (it can still miss either way),
-    # and a false failure would block other PRs. Its findings print; they don't fail lint.
-    for line in twin_symbols(args.root):
-        print("advice (rule 9, not counted): " + line)
+    # Rule 9 isn't run here: a source-text scan can't tell every drawn symbol from a word (it can still err both
+    # ways), a false failure would block other PRs, and it costs ~4 s a run.
     for problem in problems:
         print(f"lint: {problem}")
     ok = not new and not problems
