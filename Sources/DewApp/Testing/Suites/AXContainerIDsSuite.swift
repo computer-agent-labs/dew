@@ -167,12 +167,20 @@ final class AXContainerIDsRun {
       await settle()
       dump("html fullscreen", ids: [("htmlFullscreen", nil)], in: fw)
       ctx.log("PAGE VIEW in full screen: id=\(Self.ids(of: browser.view))")
+      // The full-screen window's own elements, read in-process (the app-wide walk may not reach its Space): which carry
+      // the id, and what each carries once the page is back.
+      let content = try ctx.unwrap(fw.contentView, "its content")
+      let held = Self.inProcess(content).filter { $0.id == "htmlFullscreen" }
+      ctx.log("IN-PROCESS htmlFullscreen in full screen: \(held.count) — \(held.map(\.kind).joined(separator: " · "))")
       browser.exitFullscreen()
       try await ctx.waitUntil("its window closes", timeout: 8) { !browser.state.isFullscreen && d.e2eHTMLFullscreenWindow(tabID: t["a"]) == nil }
       try await ctx.waitUntil("the page back in the browser window", timeout: 5) { browser.view.window === w }
       await settle()
       dump("html fullscreen, after", ids: [("htmlFullscreen", nil)], in: w)
       ctx.log("PAGE VIEW after: id=\(Self.ids(of: browser.view))")
+      ctx.log("IN-PROCESS those after: \(held.map { "\($0.kind)=\(Self.identifier(of: $0.object))" }.joined(separator: " · "))")
+      let window = try ctx.unwrap(w.contentView, "the window's content")
+      ctx.log("IN-PROCESS htmlFullscreen in the window after: \(Self.inProcess(window).filter { $0.id == "htmlFullscreen" }.count)")
     }
 
     await state("new page") {
@@ -250,6 +258,35 @@ final class AXContainerIDsRun {
   }
 
   // MARK: Reading
+
+  /// The accessibility id of a view, a cell or an element ("" for anything else).
+  static func identifier(of object: Any) -> String {
+    switch object {
+    case let view as NSView: view.accessibilityIdentifier()
+    case let cell as NSCell: cell.accessibilityIdentifier()
+    case let element as NSAccessibilityElement: element.accessibilityIdentifier() ?? ""
+    default: ""
+    }
+  }
+
+  /// Every element under `root` as the app hands them out in-process (`accessibilityChildren()`, views and cells; an
+  /// element of its own is a leaf, so a page's web tree is left out): each with its id and type.
+  static func inProcess(_ root: NSView) -> [(object: AnyObject, id: String, kind: String)] {
+    var out: [(object: AnyObject, id: String, kind: String)] = []
+    func visit(_ child: Any, _ depth: Int) {
+      guard depth < 40, out.count < 3000 else { return }
+      out.append((child as AnyObject, identifier(of: child), "\(type(of: child))"))
+      let children: [Any]
+      switch child {
+      case let view as NSView: children = view.accessibilityChildren() ?? []
+      case let cell as NSCell: children = cell.accessibilityChildren() ?? []
+      default: children = []
+      }
+      for next in children { visit(next, depth + 1) }
+    }
+    visit(root, 0)
+    return out
+  }
 
   /// A view's id and, below it, the ids of the views in it that are elements (the page's view: which one takes a
   /// container's id is the engine's).
