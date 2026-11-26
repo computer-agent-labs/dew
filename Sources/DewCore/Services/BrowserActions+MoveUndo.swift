@@ -294,5 +294,8 @@ final class PageMoveSnapshot {
     if secondaryLost, workspace.secondaryTab == nil { actions.fx.showSideHome() }
     if focusBack { workspace.liveState.focusedOn = before.focusedOn }
     if panelBack, let panel = before.panel { actions.fx.restoreRightPanel(panel) }
+    // A side page put back beside a main page it isn't paired with (another page picked since): it lets go of it, as
+    // leaving a pair does.
+    actions.letGoOfAttached(in: workspace, panel: nil)
   }
 }

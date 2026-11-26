@@ -281,7 +281,12 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
     let side = tabs.filter { $0.displayInSideView }
     guard side.contains(where: { $0.attachedToID != nil }) else { return side }
     let mains = Set(tabs.lazy.filter { !$0.displayInSideView && !$0.liveState.pendingDeletion }.map(\.id))
-    return side.filter { tab in tab.attachedToID.map { !mains.contains($0) } ?? true }
+    // One per main page: with two naming it (two Macs attached at once), the first (`attachedSide`); the other is loose.
+    var paired = Set<UUID>()
+    return side.filter { tab in
+      guard let main = tab.attachedToID, mains.contains(main) else { return true }
+      return !tab.liveState.pendingDeletion && !paired.insert(main).inserted
+    }
   }
   /// Every side page, attached ones too.
   public var allSideTabs: [BrowserTab] { tabs.filter { $0.displayInSideView } }
@@ -303,10 +308,13 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
     return tabs.first { $0.displayInSideView && $0.attachedToID == main.id && !$0.liveState.pendingDeletion }
   }
 
-  /// The main page side page `side` is attached to, if it's still a main page here.
+  /// The main page side page `side` is attached to, if it's still a main page here and `side` its pair
+  /// (`attachedSide`).
   public func attachedMain(of side: BrowserTab) -> BrowserTab? {
-    guard side.workspace === self, side.displayInSideView, let id = side.attachedToID else { return nil }
-    return tabs.first { $0.id == id && !$0.displayInSideView && !$0.liveState.pendingDeletion }
+    guard side.workspace === self, side.displayInSideView, let id = side.attachedToID,
+          let main = tabs.first(where: { $0.id == id && !$0.displayInSideView && !$0.liveState.pendingDeletion }),
+          attachedSide(of: main) === side else { return nil }
+    return main
   }
 
   // MARK: Derived
