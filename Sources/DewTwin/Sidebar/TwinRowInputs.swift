@@ -48,7 +48,8 @@ final class TwinRowInputs {
 
   /// A page dragged in the list (`app.sidebar.tabDrag`), as its dragged row reads it.
   struct Drag: Equatable {
-    /// Over a slot (`draggedPosition`).
+    /// Over a slot (`draggedPosition`), and not held on a page's row to pair with it (`attachTarget`: the slot it would
+    /// take goes faint then, so only the row it pairs with is lit; `TabRowView.pairHoldKeepsSlotLit` keeps it lit).
     var lit = false
     var subTab: Bool?
   }
@@ -58,6 +59,29 @@ final class TwinRowInputs {
   private(set) var isDragging = false
   private(set) var drag: Drag?
   private(set) var hoveringCleanUp = false
+  /// The main page whose row a dragged page held over its middle would pair with (`TabDragSession.attachTarget`): that
+  /// row draws the lit dashed outline (`AttachDropOutline`). Rows don't read it: each reads its own flag
+  /// (`isAttachTarget`), so a held page crossing a row's middle wakes the two rows involved, not every row in view (as
+  /// today's outline is its own small view).
+  @ObservationIgnored private(set) var attachTargetID: UUID?
+  /// Each row's flag, by its page's id, made as a row first reads it and kept (a row observing a flag dropped from here
+  /// would never hear of its page's next turn).
+  @ObservationIgnored private var attachFlags: [UUID: AttachFlag] = [:]
+
+  /// One row's "a held page would pair with this one", observed by that row alone.
+  @MainActor @Observable
+  final class AttachFlag {
+    fileprivate(set) var on: Bool
+    init(_ on: Bool) { self.on = on }
+  }
+
+  /// A held page would pair with `pageID`'s row (`attachTargetID == pageID`), tracked on that page's own flag.
+  func isAttachTarget(_ pageID: UUID) -> Bool {
+    if let flag = attachFlags[pageID] { return flag.on }
+    let flag = AttachFlag(attachTargetID == pageID)
+    attachFlags[pageID] = flag
+    return flag.on
+  }
 
   @ObservationIgnored private weak var app: AppState?
   /// A source was written since the last reading.
@@ -142,10 +166,16 @@ final class TwinRowInputs {
     if isDragging != now.isDragging { isDragging = now.isDragging }
     if drag != now.drag { drag = now.drag }
     if hoveringCleanUp != now.hoveringCleanUp { hoveringCleanUp = now.hoveringCleanUp }
+    if attachTargetID != now.attachTargetID {
+      if let old = attachTargetID { attachFlags[old]?.on = false }
+      attachTargetID = now.attachTargetID
+      if let new = now.attachTargetID { attachFlags[new]?.on = true }
+    }
   }
 
   /// The sources, read as `TwinTabRow.Shown` reads them.
-  private static func sources(_ app: AppState) -> (common: Common, pane: Pane, isDragging: Bool, drag: Drag?, hoveringCleanUp: Bool) {
+  private static func sources(_ app: AppState) -> (common: Common, pane: Pane, isDragging: Bool, drag: Drag?, hoveringCleanUp: Bool,
+                                                   attachTargetID: UUID?) {
     let palette = app.palette
     var common = Common()
     common.accent = palette.accent
@@ -158,8 +188,11 @@ final class TwinRowInputs {
     common.renamingTabID = app.sidebar.renamingTabID
     common.keyboardNavigation = FullKeyboardAccess.shared.isOn
     let pane = Pane(appletOpen: app.activeApplet != nil, splitShowsSide: app.splitScreenShowsSideTab)
-    let drag = app.sidebar.tabDrag.map { Drag(lit: $0.draggedPosition != nil, subTab: $0.draggedIsSubTab) }
-    return (common, pane, app.sidebar.isDragging, drag, app.sidebar.hoveringCleanUp)
+    let session = app.sidebar.tabDrag
+    let drag = session.map {
+      Drag(lit: $0.draggedPosition != nil && ($0.attachTarget == nil || TabRowView.pairHoldKeepsSlotLit), subTab: $0.draggedIsSubTab)
+    }
+    return (common, pane, app.sidebar.isDragging, drag, app.sidebar.hoveringCleanUp, session?.attachTarget?.id)
   }
 }
 
@@ -184,8 +217,20 @@ final class TwinRowSpace {
   private(set) var focusSecondary = false
   /// Select mode's pages, by identity (`selection`; empty: not in select mode).
   private(set) var selection: Set<ObjectIdentifier> = []
+  /// Its pairs (`Workspace.attachedSide(of:)`): each main page's id with its side page's, none in Agents. A row reads
+  /// its own page's entry (`side(of:)`), so pairing or separating two pages wakes the rows once, here, and no row scans the
+  /// workspace's pages itself.
+  private(set) var pairs: [UUID: UUID] = [:]
 
   @ObservationIgnored private(set) weak var workspace: Workspace?
+  /// The side pages in `pairs`, by their main page's id.
+  @ObservationIgnored private var pairPages: [UUID: BrowserTab] = [:]
+
+  /// The side page attached to `main` (read from `pairs`, which tracks the change).
+  func side(of main: BrowserTab) -> BrowserTab? {
+    guard let id = pairs[main.id], let side = pairPages[main.id], side.id == id else { return nil }
+    return side
+  }
   /// The selected pages themselves, kept so no identity in `selection` is a new page's while it's listed.
   @ObservationIgnored private var selected: [BrowserTab] = []
   @ObservationIgnored private var stale = false
@@ -224,7 +269,7 @@ final class TwinRowSpace {
     let mine = generation
     if TwinCounts.isOn { TwinCounts.fires["TwinRowSpace.read", default: 0] += 1 }
     let now = withObservationTracking {
-      (workspace.liveState.focusedOn == .secondary, workspace.liveState.selection)
+      (workspace.liveState.focusedOn == .secondary, workspace.liveState.selection, Self.pairs(of: workspace))
     } onChange: { [weak self] in
       MainActor.assumeIsolated {
         guard let self, self.generation == mine else { return }
@@ -235,5 +280,27 @@ final class TwinRowSpace {
     let ids = Set(now.1.map { ObjectIdentifier($0) })
     if selection != ids { selection = ids }
     selected = now.1
+    pairPages = now.2
+    let pairIDs = now.2.mapValues(\.id)
+    if pairs != pairIDs { pairs = pairIDs }
+  }
+
+  /// Each main page's side page (`Workspace.attachedSide(of:)`: the first side page in the workspace's order attached to
+  /// it, not being closed), by the main page's id: none in Agents. One pass over the pages for the side pages, one for the
+  /// main pages they name.
+  static func pairs(of workspace: Workspace) -> [UUID: BrowserTab] {
+    guard !workspace.isAgents else { return [:] }
+    let tabs = workspace.tabs
+    var firstSide: [UUID: BrowserTab] = [:]
+    for tab in tabs where tab.displayInSideView {
+      guard let id = tab.attachedToID, firstSide[id] == nil, !tab.liveState.pendingDeletion else { continue }
+      firstSide[id] = tab
+    }
+    guard !firstSide.isEmpty else { return [:] }
+    var pairs: [UUID: BrowserTab] = [:]
+    for main in tabs where !main.displayInSideView {
+      if let side = firstSide[main.id] { pairs[main.id] = side }
+    }
+    return pairs
   }
 }

@@ -478,6 +478,11 @@ enum E2EViewFramesTwin {
     for probe in view.subviews where probe is Probe { probe.removeFromSuperview() }
   }
 
+  /// Takes the tag `id` off `view`, keeping its others (a row's button that is also a Help anchor).
+  static func untag(_ view: NSView, id: String) {
+    for case let probe as Probe in view.subviews where probe.id == id { probe.removeFromSuperview() }
+  }
+
   /// The run-loop turn tags are made in: it moves on once the turn that tagged ends.
   private static var currentTurn = 0
   private static var turnEnding = false

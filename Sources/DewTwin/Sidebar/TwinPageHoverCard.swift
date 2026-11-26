@@ -93,9 +93,16 @@ final class TwinPageHoverCardView: NSView {
     _ = palette.incognito
     _ = app.layout.windowCornerRadius
     _ = controller.model.image
+    _ = controller.model.sideImage
     if let tab = controller.model.tab {
-      _ = PageHoverCardInfo(tab: tab, app: app, picture: PageHoverCardController.picture(of: tab, app: app))
+      _ = Self.info(tab, side: controller.model.side, app: app)
     }
+  }
+
+  /// The card's facts (`PageHoverCardBubble`): a pair's row's card has its side page's too.
+  private static func info(_ tab: BrowserTab, side: BrowserTab?, app: AppState) -> PageHoverCardInfo {
+    PageHoverCardInfo(tab: tab, app: app, picture: PageHoverCardController.picture(of: tab, app: app), side: side,
+                      sidePicture: side.flatMap { PageHoverCardController.picture(of: $0, app: app) })
   }
 
   /// `motion`: the animation the change was made under (`fadeCardContent`'s fade), nil for none.
@@ -115,18 +122,22 @@ final class TwinPageHoverCardView: NSView {
       reported = nil
       return
     }
-    let info = PageHoverCardInfo(tab: tab, app: app, picture: PageHoverCardController.picture(of: tab, app: app))
+    let side = controller.model.side
+    let info = Self.info(tab, side: side, app: app)
     let scale = window?.backingScaleFactor ?? 2
+    let pages = side.map { (main: tab, side: $0) }
     let body: TwinPageHoverCardBody
     if let shown = shownBody, shown.tabID == tab.id {
       body = shown
-      body.show(info, image: controller.model.image, cornerRadius: radius, appearance: look, scale: scale, fade: motion)
+      body.show(info, image: controller.model.image, sideImage: controller.model.sideImage, pages: pages, app: app,
+                cornerRadius: radius, appearance: look, scale: scale, fade: motion)
     } else {
       // `.id(tab.id)`: another page's content is a new view; the last one's goes at once, this one fades in under the
       // change's animation (`insertion: .opacity`), its picture with it.
       shownBody?.removeFromSuperview()
       body = TwinPageHoverCardBody(tabID: tab.id)
-      body.show(info, image: controller.model.image, cornerRadius: radius, appearance: look, scale: scale, fade: nil)
+      body.show(info, image: controller.model.image, sideImage: controller.model.sideImage, pages: pages, app: app,
+                cornerRadius: radius, appearance: look, scale: scale, fade: nil)
       clip.addSubview(body)
       shownBody = body
       reported = nil
@@ -275,31 +286,22 @@ final class TwinPageHoverCardBody: NSView {
   /// The page it shows (`.id(tab.id)`).
   let tabID: UUID
   private(set) var height: CGFloat = 0
-  /// The picture's slot (clipped to its shape), the picture in it, and the line inside its edge.
-  private let slot = TwinStillLayer()
-  private let picture = TwinStillLayer()
-  private let edge = TwinStillShapeLayer()
+  /// The picture's slot (a pair's card: the main page's), and the side page's beside it.
+  private let tile = PictureTile()
+  private var sideTile: PictureTile?
   private let title = TwinWrapLabel(wrappingLabelWithString: "")
+  /// A pair's card: the side page's title and site under its picture (the main page's are `title` and `subtitle`).
+  private var sideTitle: TwinWrapLabel?
+  private var sideSubtitle: TwinLabel?
   private let subtitle = TwinLabel(labelWithString: "")
   private let stateIcon = TwinStillLayer()
   private let stateText = TwinLabel(labelWithString: "")
-  private var shownImage: CGImage?
 
   init(tabID: UUID) {
     self.tabID = tabID
     super.init(frame: CGRect(x: 0, y: 0, width: M.width, height: 0))
     wantsLayer = true
-    slot.masksToBounds = true
-    slot.cornerCurve = .continuous
-    slot.addSublayer(picture)
-    picture.contentsGravity = .resize
-    picture.minificationFilter = .trilinear
-    picture.magnificationFilter = .linear
-    picture.isHidden = true
-    edge.fillColor = nil
-    edge.lineWidth = 0.5
-    layer?.addSublayer(slot)
-    layer?.addSublayer(edge)
+    tile.add(to: self)
     layer?.addSublayer(stateIcon)
     title.font = .systemFont(ofSize: 13)
     title.textColor = .labelColor
@@ -327,33 +329,37 @@ final class TwinPageHoverCardBody: NSView {
   /// The card's size for `info`, as it's drawn (`PageHoverCardBody.measure`): its laid-out height, rounded up.
   static func measure(_ info: PageHoverCardInfo, cornerRadius: CGFloat) -> CGSize {
     let body = TwinPageHoverCardBody(tabID: UUID())
-    body.show(info, image: nil, cornerRadius: cornerRadius, appearance: NSAppearance(named: .aqua)!, scale: 2, fade: nil)
+    body.show(info, image: nil, sideImage: nil, pages: nil, app: nil, cornerRadius: cornerRadius,
+              appearance: NSAppearance(named: .aqua)!, scale: 2, fade: nil)
     return CGSize(width: M.width, height: body.height.rounded(.up))
   }
 
-  /// Lays out `info` (and `image` in the picture's slot once decoded); `fade`: a picture that comes now fades in on it.
-  func show(_ info: PageHoverCardInfo, image: CGImage?, cornerRadius: CGFloat, appearance: NSAppearance, scale: CGFloat, fade: Animation?) {
+  /// Lays out `info` (and `image` in the picture's slot once decoded; a pair's card, `sideImage` in the side page's);
+  /// `fade`: a picture that comes now fades in on it. `pages`: a pair's two pages, for the icon of one without a picture
+  /// (none when measuring).
+  func show(_ info: PageHoverCardInfo, image: CGImage?, sideImage: CGImage?, pages: (main: BrowserTab, side: BrowserTab)?,
+            app: AppState?, cornerRadius: CGFloat, appearance: NSAppearance, scale: CGFloat, fade: Animation?) {
+    if let side = info.side {
+      showSplit(info, side: side, image: image, sideImage: sideImage, pages: pages, app: app, cornerRadius: cornerRadius,
+                appearance: appearance, scale: scale, fade: fade)
+      return
+    }
+    sideTile?.hide()
+    sideTitle?.isHidden = true
+    sideSubtitle?.isHidden = true
+    title.font = .systemFont(ofSize: 13)
+    title.maximumNumberOfLines = M.titleLines
     let textWidth = M.width - 2 * M.textInset
+    title.preferredMaxLayoutWidth = textWidth
     var y: CGFloat
     // The picture first, then the title under it.
     if let pictureHeight = info.pictureHeight {
       let rect = CGRect(x: M.pictureInset, y: M.pictureInset, width: M.pictureWidth, height: pictureHeight)
-      let pictureRadius = M.pictureCornerRadius(cardCornerRadius: cornerRadius)
-      slot.isHidden = false
-      edge.isHidden = false
-      slot.frame = rect
-      slot.cornerRadius = pictureRadius
-      let backdrop = info.pictureBackground.map { NSColor(red: $0.r, green: $0.g, blue: $0.b, alpha: $0.a) } ?? NSColor.labelColor.opacity(0.06)
-      slot.backgroundColor = backdrop.cgColor(in: appearance)
-      edge.frame = rect
-      edge.path = TwinShapes.continuous(CGRect(origin: .zero, size: rect.size).insetBy(dx: 0.25, dy: 0.25), radius: pictureRadius - 0.25)
-      edge.strokeColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
-      show(image, in: rect.size, fade: fade)
+      tile.show(rect, picture: true, background: info.pictureBackground, image: image, page: nil, app: app,
+                radius: M.pictureCornerRadius(cardCornerRadius: cornerRadius), appearance: appearance, fade: fade)
       y = rect.maxY + M.textInset - 2
     } else {
-      slot.isHidden = true
-      edge.isHidden = true
-      show(nil, in: .zero, fade: nil)
+      tile.hide()
       y = M.textInset
     }
     // The title: up to three lines, cut at the end of the last.
@@ -399,26 +405,183 @@ final class TwinPageHoverCardBody: NSView {
     setFrameSize(CGSize(width: M.width, height: y))
   }
 
-  /// The decoded picture filling its slot from its top (`.aspectRatio(contentMode: .fill)`, `alignment: .top`): as wide
-  /// as the slot or as tall, whichever covers it, centred across. One that comes under `fade` fades in on it.
-  private func show(_ image: CGImage?, in size: CGSize, fade: Animation?) {
-    if let image, image.width > 0, image.height > 0 {
-      let iw = CGFloat(image.width), ih = CGFloat(image.height)
-      let s = max(size.width / iw, size.height / ih)
-      let w = iw * s, h = ih * s
-      picture.frame = CGRect(x: (size.width - w) / 2, y: 0, width: w, height: h)
-    }
-    guard image !== shownImage else { return }
-    let appearing = shownImage == nil && image != nil
-    shownImage = image
-    picture.contents = image
-    picture.isHidden = image == nil
-    if appearing, let fade {
-      picture.opacity = 0
-      TwinLayerMotion.set(picture, "opacity", to: 1, animation: fade, gated: false)
+  /// A pair's card (`PageHoverCardBody.split`): the two pictures side by side (one without a picture shows its icon,
+  /// 32 pt, on the card's faint tile), each page's title (12 pt, two lines) and site (11 pt, secondary, cut in the middle)
+  /// under its own, as the split screen shows them. No "when" and no state line.
+  private func showSplit(_ info: PageHoverCardInfo, side: PageHoverCardInfo.Side, image: CGImage?, sideImage: CGImage?,
+                         pages: (main: BrowserTab, side: BrowserTab)?, app: AppState?, cornerRadius: CGFloat,
+                         appearance: NSAppearance, scale: CGFloat, fade: Animation?) {
+    subtitle.isHidden = true
+    stateText.isHidden = true
+    stateIcon.isHidden = true
+    stateIcon.contents = nil
+    let radius = M.pictureCornerRadius(cardCornerRadius: cornerRadius)
+    var y = M.textInset
+    let right = sideTile ?? {
+      let made = PictureTile()
+      made.add(to: self)
+      sideTile = made
+      return made
+    }()
+    if let height = info.splitPictureHeight {
+      let w = M.splitPictureWidth
+      tile.show(CGRect(x: M.pictureInset, y: M.pictureInset, width: w, height: height), picture: info.mainHasPicture || pages == nil,
+                background: info.pictureBackground, image: image, page: pages?.main, app: app, radius: radius,
+                appearance: appearance, fade: fade)
+      right.show(CGRect(x: M.pictureInset + w + M.splitGap, y: M.pictureInset, width: w, height: height),
+                 picture: info.sideHasPicture || pages == nil, background: side.pictureBackground, image: sideImage,
+                 page: pages?.side, app: app, radius: radius, appearance: appearance, fade: fade)
+      y = M.pictureInset + height + M.textInset - 2
     } else {
-      TwinLayerMotion.stop(picture, "opacity")
-      picture.opacity = 1
+      tile.hide()
+      right.hide()
+    }
+    // Two columns, `M.splitGap + 2 × (textInset − pictureInset)` apart: each under its picture.
+    let spacing = M.splitGap + 2 * (M.textInset - M.pictureInset)
+    let column = (M.width - 2 * M.textInset - spacing) / 2
+    let sideTitle = self.sideTitle ?? {
+      let label = TwinWrapLabel(wrappingLabelWithString: "")
+      label.isSelectable = false
+      label.lineBreakMode = .byWordWrapping
+      label.cell?.truncatesLastVisibleLine = true
+      label.textColor = .labelColor
+      addSubview(label)
+      self.sideTitle = label
+      return label
+    }()
+    let sideSubtitle = self.sideSubtitle ?? {
+      let label = TwinLabel(labelWithString: "")
+      label.font = .systemFont(ofSize: 11)
+      label.textColor = .secondaryLabelColor
+      label.maximumNumberOfLines = 1
+      label.lineBreakMode = .byTruncatingMiddle
+      addSubview(label)
+      self.sideSubtitle = label
+      return label
+    }()
+    var bottom = y
+    for (x, label, site, text, siteText) in [(M.textInset, title, subtitle, info.title, info.site),
+                                             (M.textInset + column + spacing, sideTitle, sideSubtitle as TwinLabel, side.title, side.site)] {
+      label.isHidden = false
+      label.font = .systemFont(ofSize: 12)
+      label.maximumNumberOfLines = 2
+      label.preferredMaxLayoutWidth = column
+      label.stringValue = text
+      let th = ceil(label.sizeThatFits(NSSize(width: column + 4, height: .greatestFiniteMagnitude)).height)
+      label.frame = CGRect(x: x - 2, y: y, width: column + 4, height: th)
+      var columnBottom = y + th
+      if let siteText {
+        site.isHidden = false
+        site.attributedStringValue = NSAttributedString(string: siteText, attributes: [
+          .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
+        ])
+        site.lineBreakMode = .byTruncatingMiddle
+        let sh = ceil(site.intrinsicContentSize.height)
+        site.frame = CGRect(x: x - 2, y: columnBottom + 2, width: column + 4, height: sh)
+        columnBottom += 2 + sh
+      } else {
+        site.isHidden = true
+      }
+      bottom = max(bottom, columnBottom)
+    }
+    height = bottom + M.textInset
+    setFrameSize(CGSize(width: M.width, height: height))
+  }
+
+  /// One picture's slot (`PageHoverCardBody.picture` / `.tile`): clipped to its shape, the page's background (else
+  /// primary 6 %) until its picture is decoded, the picture filling it from its top left once it is, a 0.5 pt primary
+  /// 10 % line inside its edge; in a pair's card, a page without a picture shows its icon, large, on the faint tile.
+  @MainActor
+  private final class PictureTile {
+    let slot = TwinStillLayer()
+    let picture = TwinStillLayer()
+    let edge = TwinStillShapeLayer()
+    private var icon: TwinFavicon?
+    private weak var host: NSView?
+    private var shownImage: CGImage?
+
+    init() {
+      slot.masksToBounds = true
+      slot.cornerCurve = .continuous
+      slot.addSublayer(picture)
+      picture.contentsGravity = .resize
+      picture.minificationFilter = .trilinear
+      picture.magnificationFilter = .linear
+      picture.isHidden = true
+      edge.fillColor = nil
+      edge.lineWidth = 0.5
+    }
+
+    func add(to view: NSView) {
+      host = view
+      view.layer?.addSublayer(slot)
+      view.layer?.addSublayer(edge)
+    }
+
+    func hide() {
+      slot.isHidden = true
+      edge.isHidden = true
+      icon?.isHidden = true
+      show(nil, in: .zero, fade: nil)
+    }
+
+    /// In `rect`: the picture (`picture`) or, without one, `page`'s icon.
+    func show(_ rect: CGRect, picture showsPicture: Bool, background: RGBA?, image: CGImage?, page: BrowserTab?, app: AppState?,
+              radius: CGFloat, appearance: NSAppearance, fade: Animation?) {
+      slot.isHidden = false
+      edge.isHidden = false
+      slot.frame = rect
+      slot.cornerRadius = radius
+      let backdrop = showsPicture
+        ? background.map { NSColor(red: $0.r, green: $0.g, blue: $0.b, alpha: $0.a) } ?? NSColor.labelColor.opacity(0.06)
+        : NSColor.labelColor.opacity(0.06)
+      slot.backgroundColor = backdrop.cgColor(in: appearance)
+      edge.frame = rect
+      edge.path = TwinShapes.continuous(CGRect(origin: .zero, size: rect.size).insetBy(dx: 0.25, dy: 0.25), radius: radius - 0.25)
+      edge.strokeColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
+      if showsPicture {
+        icon?.isHidden = true
+        show(image, in: rect.size, fade: fade)
+      } else {
+        show(nil, in: .zero, fade: nil)
+        if let page, let app, let host {
+          let favicon = icon ?? {
+            let made = TwinFavicon(app: app)
+            made.size = M.splitIconSize
+            made.cornerRadius = 7
+            host.addSubview(made)
+            icon = made
+            return made
+          }()
+          favicon.isHidden = false
+          favicon.show(page, feed: nil)
+          favicon.frame = CGRect(x: rect.midX - M.splitIconSize / 2, y: rect.midY - M.splitIconSize / 2,
+                                 width: M.splitIconSize, height: M.splitIconSize)
+        }
+      }
+    }
+
+    /// The decoded picture filling its slot from its top left (`.aspectRatio(contentMode: .fill)`, `alignment:
+    /// .topLeading`): as wide as the slot or as tall, whichever covers it; half a pair's card shows a page's left side,
+    /// where its text starts. One that comes under `fade` fades in on it.
+    private func show(_ image: CGImage?, in size: CGSize, fade: Animation?) {
+      if let image, image.width > 0, image.height > 0 {
+        let iw = CGFloat(image.width), ih = CGFloat(image.height)
+        let s = max(size.width / iw, size.height / ih)
+        picture.frame = CGRect(x: 0, y: 0, width: iw * s, height: ih * s)
+      }
+      guard image !== shownImage else { return }
+      let appearing = shownImage == nil && image != nil
+      shownImage = image
+      picture.contents = image
+      picture.isHidden = image == nil
+      if appearing, let fade {
+        picture.opacity = 0
+        TwinLayerMotion.set(picture, "opacity", to: 1, animation: fade, gated: false)
+      } else {
+        TwinLayerMotion.stop(picture, "opacity")
+        picture.opacity = 1
+      }
     }
   }
 

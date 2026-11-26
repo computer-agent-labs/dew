@@ -148,6 +148,16 @@ final class TwinTabRow: NSView {
   private var faviconChangedUnseen = false
   /// Takes the title's hover filter off once it has eased back to zero.
   private var titleFilterOff: DispatchWorkItem?
+  // MARK: A pair's row (`TwinTabRowPair.swift`), each made the first time a pair shows
+  /// The faint outer pill on a plain row, and the two halves' tiles.
+  private var pairPill: TwinStillLayer?
+  private var mainTile: TwinStillLayer?
+  private var sideTile: TwinStillLayer?
+  /// The side page's half (`PairedSideHalf`).
+  private var pairHalf: TwinPairSideHalf?
+  /// The lit dashed outline while a held page would pair with this one (`AttachDropOutline`), and its E2E frame.
+  private var attachOutline: TwinStillShapeLayer?
+  private var attachProbe: TwinClickThroughView?
 
   /// `DEW_ROW_CONTROLS_EAGER=1`: a row makes every control it may show (the hover's five, the slot's three, the grip's
   /// place, "(N pages)", Save and the rename nudge) with their pointers and tooltips as it's made, hidden until they show,
@@ -582,7 +592,14 @@ final class TwinTabRow: NSView {
 
   /// ✓ shows on a hovered row, unlocked and not being renamed; and, without the pointer, on the practice page the tour's
   /// Done step points at ("click its ✓": `HintSystem.tourDoneRow`).
-  private var showsDone: Bool { (hovered || shown.tourDone) && !shown.locked && !shown.renaming }
+  private var showsDone: Bool {
+    // A pair's row: on its main page's half only (`PairHalfActions`).
+    if pairHalves { return hovered && !(shown.pair?.hoveringSide ?? false) && !shown.locked }
+    return (hovered || shown.tourDone) && !shown.locked && !shown.renaming
+  }
+
+  /// The row draws a pair's two halves: a side page attached, the main page not being renamed or dragged.
+  private var pairHalves: Bool { shown.pair != nil && !shown.renaming && !shown.dragged }
 
   /// The lock shows on a row hovered a moment (to lock it), and on a locked one: always where nothing else says it's
   /// locked (a page not yet in its place), but above a line (the Locked section, the Side section's
@@ -617,19 +634,39 @@ final class TwinTabRow: NSView {
 
   /// The actions at the pill's end (each a 25 pt box: ⋯, the lock and ✓ sliding in 10 pt and fading on an interactive
   /// spring, the speaker and the mini-window button growing in, `scale(_:in:animation:)`). Returns the room they take.
-  private func layoutActions(pillRect: CGRect) -> CGFloat {
+  private func layoutActions(pillRect: CGRect, end: CGFloat) -> CGFloat {
     let shown = self.shown
     let renaming = shown.renaming
     let long = isLongHovered && hovered
-    let wanted: [(Action, Bool)] = [
+    // A pair's row: the main page's half's own (`PairHalfActions`), while the pointer is over that half, at once.
+    let pair = pairHalves
+    let mine = hovered && !(shown.pair?.hoveringSide ?? false)
+    let wanted: [(Action, Bool)] = pair ? [
+      (.more, mine),
+      (.lock, mine && shown.locked),
+      (.done, showsDone),
+      (.audio, shown.audible || shown.muted),
+      (.mini, shown.inMiniWindow),
+    ] : [
       (.more, long && !renaming),
       (.lock, showsLock && !renaming),
       (.done, showsDone),
       (.audio, (shown.audible || shown.muted) && !renaming),
       (.mini, shown.inMiniWindow && !renaming),
     ]
-    let width = CGFloat(wanted.filter(\.1).count) * Metrics.leftIconWidth
-    var x = pillRect.maxX - Metrics.tabPadding - width
+    // A pair's buttons are their glyphs' own width (`PairHalfActions`' `fixedSize`); the row's are 25 pt each.
+    func boxWidth(_ kind: Action) -> CGFloat {
+      guard pair else { return Metrics.leftIconWidth }
+      switch kind {
+      case .more: return Self.pairButtonWidth("ellipsis")
+      case .lock: return Self.pairButtonWidth("lock.fill")
+      case .done: return Self.pairButtonWidth("checkmark")
+      case .audio: return Self.pairButtonWidth(shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+      case .mini: return Self.pairButtonWidth("pip")
+      }
+    }
+    let width = wanted.filter(\.1).reduce(0) { $0 + boxWidth($1.0) }
+    var x = end - width
     let motion = AnimationPolicy.app(.interactiveSpring())
     // The actions' `.animationWrapper(.interactiveSpring(), value: showsLock)`: an action's transition runs only when it
     // changes with the lock coming or going; on its own (✓ on the hover's start, ✓ gone after a short hover, a rename,
@@ -641,9 +678,9 @@ final class TwinTabRow: NSView {
     let lockChanged = !firstLayout && laidOutShowsLock != lockShows
     laidOutShowsLock = lockShows
     // An action that shows is made now if it isn't yet; one never shown isn't made, and has nothing to lay out.
-    let items: [(TwinTabActionButton, Bool)] = wanted.compactMap { kind, shows in
-      if shows { return (makeAction(kind, gone: !firstLayout), true) }
-      return action(kind).map { ($0, false) }
+    let items: [(TwinTabActionButton, Bool, CGFloat)] = wanted.compactMap { kind, shows in
+      if shows { return (makeAction(kind, gone: !firstLayout), true, boxWidth(kind)) }
+      return action(kind).map { ($0, false, boxWidth(kind)) }
     }
     lockButton?.isOn = shown.locked
     // The tour's Done step rings this ✓ itself (`.hintAnchor(.practiceDoneButton, of: tab.id)`).
@@ -654,12 +691,12 @@ final class TwinTabRow: NSView {
     audioButton?.setAccessibilityLabel(shown.muted ? "Unmute page" : "Mute page")
     miniButton?.shownSymbol = miniHovered ? "pip.exit" : "pip"
     lockButton?.setAccessibilityLabel(shown.locked ? "Unlock page" : "Lock page")
-    for (button, shown) in items {
+    for (button, shown, w) in items {
       let id = ObjectIdentifier(button)
       let was = shownActions[id]
       if shown {
-        button.frame = CGRect(x: x, y: pillRect.minY + Metrics.tabPadding, width: Metrics.leftIconWidth, height: pillRect.height - 2 * Metrics.tabPadding)
-        x += Metrics.leftIconWidth
+        button.frame = CGRect(x: x, y: pillRect.minY + Metrics.tabPadding, width: w, height: pillRect.height - 2 * Metrics.tabPadding)
+        x += w
       }
       button.isEnabled = shown
       if was != shown {
@@ -667,7 +704,7 @@ final class TwinTabRow: NSView {
         actionHides[id]?.cancel()
         actionHides[id] = nil
         button.isHidden = false
-        let animation = was == nil || !lockChanged ? nil : motion
+        let animation = was == nil || !lockChanged || pair ? nil : motion
         if button === audioButton || button === miniButton {
           scale(button, in: shown, animation: animation)
         } else {
@@ -685,6 +722,11 @@ final class TwinTabRow: NSView {
           DispatchQueue.main.asyncAfter(deadline: .now() + (AnimationPolicy.app(animation)?.duration ?? 0), execute: hide)
         }
       }
+    }
+    // A pair's half: `e2eFrame("tabRow.pairOptions.<page>")` and `("tabRow.pairDone.<page>")` while they show.
+    for (button, id) in [(moreButton, "tabRow.pairOptions.\(tab.id.uuidString)"), (doneButton, "tabRow.pairDone.\(tab.id.uuidString)")] {
+      guard let button else { continue }
+      if pair, shownActions[ObjectIdentifier(button)] == true { E2EViewFramesTwin.tag(button, id) } else { E2EViewFramesTwin.untag(button, id: id) }
     }
     // The lock at half on a row that isn't active (`LockToggle`'s opacity), easing 0.1 s.
     let lockOpacity: CGFloat = shown.activeInList || hovered ? 1 : 0.5
@@ -748,6 +790,22 @@ final class TwinTabRow: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  /// A press on the pair's right half presses the whole row (one pill, `TwinPairSideHalf`).
+  func pairPress(_ down: Bool) { press(down) }
+
+  /// The half the last click ended on (a pair's row; a plain row's clicks are all its main half's).
+  private var lastClickHalf: TwinPairShown.Half?
+
+  /// A click ended on `half`. True when it may finish a double-click there: a single click, or a second (third…) whose
+  /// click before it ended on the same half. AppKit's `clickCount` runs across views, so a click on one half and a quick
+  /// one on the other read as a double-click; today's two `TapGesture(count: 2)`s each need both taps on their own half.
+  func pairClickEnded(on half: TwinPairShown.Half, clickCount: Int) -> Bool {
+    defer { lastClickHalf = half }
+    return clickCount < 2 || lastClickHalf == half
+  }
+  /// A button of the pair's right half under the pointer keeps the pair's card away (`pageRowButtonHover(row)`).
+  func pairButtonHovered(_ on: Bool) { pageButtonHovered(on) }
 
   /// A recycled cell hands the row another page.
   private func pageButtonHovered(_ on: Bool) {
@@ -859,8 +917,14 @@ final class TwinTabRow: NSView {
   /// `.uiAnchor("tabRow.<action>.<id>", when: isActiveRow || hovered)` on ⋯, the lock and Done: only on the row in front
   /// or under the pointer, in every build. A row neither in front nor hovered that carries none (every other row, on
   /// init and on reuse) makes no ids: there's nothing to place or take off.
+  /// The hover's actions carry their anchors on the row in front or under the pointer; a pair's halves carry their own
+  /// (`PairHalfActions`), not these.
+  private static func anchorsActions(_ shown: Shown) -> Bool {
+    (shown.activeInList || shown.hovered) && (shown.pair == nil || shown.renaming || shown.dragged)
+  }
+
   private func anchorActions() {
-    let shows = shown.activeInList || shown.hovered
+    let shows = Self.anchorsActions(shown)
     guard shows || actionsAnchored else { return }
     // Only the ones made: one not made yet isn't drawn, as a hidden one carries no frame; it's anchored as it's
     // made on this row (`makeAction`).
@@ -1106,6 +1170,13 @@ final class TwinTabRow: NSView {
     var isThread = false
     var threadOnCard = false
     var archivedThread = false
+    /// The side page attached to this main page (`Workspace.attachedSide`), drawn in the row's right half
+    /// (`TwinPairSideHalf`): nil without one, in Agents, for a side page's row, and while that page is dragged out of it
+    /// (the row draws as the main page's alone until the drop).
+    var pair: TwinPairShown?
+    /// A page held over this main page's row's middle would pair with it (`TabDragSession.attachTarget`): the lit dashed
+    /// outline (`AttachDropOutline`).
+    var attachTarget = false
 
     /// `tabColor(opaqueAccent: false)` / `(opaqueAccent: true)`: Incognito's pill is neutral white (Ink glass), the
     /// sub-page indicator keeps the accent; hovered, two thirds of the tint (Incognito's stays grey).
@@ -1159,7 +1230,10 @@ final class TwinTabRow: NSView {
         let applet = inCurrent && !preview && row.windowAppletOpen
         let isPrimary = tab.isPrimary, isSecondary = tab.isSecondary
         let active = TwinTabRow.activeInList(tab, isPrimary: isPrimary, isSecondary: isSecondary, appletOpen: applet, space: space)
-        pill = TabRowPill(isActive: active, isPrimary: isPrimary, isSecondary: isSecondary, inCurrentWorkspace: inCurrent,
+        // `TabRowPill(tab:…)`'s pair rule: a main page with a side page attached is one row for both, active while either
+        // is, so the side page in front keeps the row's pill as it is (never the other pane's grey).
+        let pillActive = active || (isPrimary && TwinTabRow.pairSideHasKeys(tab, space: space))
+        pill = TabRowPill(isActive: pillActive, isPrimary: isPrimary, isSecondary: isSecondary, inCurrentWorkspace: inCurrent,
                           appletOpen: applet,
                           sideShown: preview ? tab.workspace?.secondaryTab != nil : row.windowSplitShowsSide, hovered: hovered,
                           isDragPlaceholder: dragged)
@@ -1190,7 +1264,9 @@ final class TwinTabRow: NSView {
         dragLit = drag?.lit == true
         slotSubTab = dragLit ? drag?.subTab : nil
       } else {
-        dragLit = dragged && app.sidebar.tabDrag?.draggedPosition != nil
+        // The slot goes faint while the page is held on a row to pair with it, as `TwinRowInputs.Drag.lit`.
+        let session = dragged ? app.sidebar.tabDrag : nil
+        dragLit = session.map { $0.draggedPosition != nil && ($0.attachTarget == nil || TabRowView.pairHoldKeepsSlotLit) } ?? false
         slotSubTab = dragLit ? app.sidebar.tabDrag?.draggedIsSubTab : nil
       }
       // The page's title, address, favicon and load as the list's feed took them (`TwinTabRow.feed`; observed there, not
@@ -1266,6 +1342,10 @@ final class TwinTabRow: NSView {
         faviconActive = true
       }
       pillPressTracking = TabRowView.pillPressTracking || (common?.keyboardNavigation ?? FullKeyboardAccess.shared.isOn)
+      attachTarget = inputs.map { $0.isAttachTarget(tab.id) } ?? (app.sidebar.tabDrag?.attachTarget === tab)
+      pair = TwinPairShown(tab: tab, app: app, drawOnly: row.drawOnly, pill: pill, hovered: hovered, space: space,
+                           renamingTabID: common.map(\.renamingTabID),
+                           splitShowsSide: { preview ? workspace?.secondaryTab != nil : row.windowSplitShowsSide })
     }
   }
 
@@ -1280,6 +1360,14 @@ final class TwinTabRow: NSView {
     let focusSecondary = space?.focusSecondary ?? (tab.workspace?.liveState.focusedOn == .secondary)
     if focusSecondary { return isSecondary }
     return !appletOpen && isPrimary
+  }
+
+  /// The pane with the keyboard is the side one and its page is the one attached to `tab` (a main page in its pane):
+  /// `TabRowPill(tab:…)`'s pair rule, reading the pane's page only for a main page in its pane.
+  private static func pairSideHasKeys(_ tab: BrowserTab, space: TwinRowSpace?) -> Bool {
+    guard let workspace = tab.workspace, !tab.displayInSideView, !workspace.isAgents,
+          space?.focusSecondary ?? (workspace.liveState.focusedOn == .secondary) else { return false }
+    return workspace.secondaryTab.map { $0.attachedToID == tab.id && !$0.liveState.pendingDeletion } == true
   }
 
   /// Readings of what a row shows made in an observation (a write woke it, or its observation started), by row view,
@@ -1320,7 +1408,7 @@ final class TwinTabRow: NSView {
       // The icon's fade is decided as its look changes, as today's (`TabRowIcon`'s body runs then): a page freed while
       // Dew is unseen takes its new look at once even when the row is laid out only once Dew shows again.
       if shown.faviconActive != oldValue.faviconActive { faviconChangedUnseen = !UnseenRowFade.plays }
-      if (shown.activeInList || shown.hovered) != (oldValue.activeInList || oldValue.hovered) { anchorActions() }
+      if Self.anchorsActions(shown) != Self.anchorsActions(oldValue) { anchorActions() }
       guard shown.hovered != oldValue.hovered else { return }
       for tip in slotTips + actionTips + [titleTip, backAfterTip].compactMap({ $0 }) { tip.rowHoveredChanged() }
     }
@@ -1385,6 +1473,7 @@ final class TwinTabRow: NSView {
     guard drawOnly, live != previewLive else { return }
     previewLive = live
     favicon.observes = live
+    pairHalf?.setPreviewLive(live)
     if live {
       if window != nil { resumeObserving(asIs: true) }
     } else {
@@ -1415,6 +1504,7 @@ final class TwinTabRow: NSView {
   /// button (no pointer, no hover area; `TwinTabActionButton.drawOnly`).
   private static func ownsNoAreas(_ view: NSView) -> Bool {
     if let button = view as? TwinTabActionButton { return button.drawOnly }
+    if let half = view as? TwinPairSideHalf { return half.drawOnly }
     return view is TwinFavicon || view is TwinLabel || view is TwinClickThroughView
   }
 
@@ -1599,7 +1689,9 @@ final class TwinTabRow: NSView {
     if lastPill != pillRect, window?.firstResponder === self { noteFocusRingMaskChanged() }  // the ring follows the pill
     lastPill = pillRect
     let shown = self.shown
-    let fillColor = (pressed && shown.pill.fill == .none ? shown.frameHighlight : shown.tabColor(opaque: false)).cgColor(in: appearance)
+    // A lit pair row's glass is neutral under its two tiles with `DEW_PAIR_ROW_LOOK=plain` (the half in front tinted).
+    let neutralFill = pressed && shown.pill.fill == .none || (pairHalves && shown.pair?.litHalf != nil && !TabRowView.pairRowTinted)
+    let fillColor = (neutralFill ? shown.frameHighlight : shown.tabColor(opaque: false)).cgColor(in: appearance)
     if fill.backgroundColor != fillColor { fill.backgroundColor = fillColor }
     emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: shown.pill.isEmbossed && !pressed)
     // Dragged: never shown as a page in the list, its place a dashed outline (`PageDropOutline`), lit in its slot.
@@ -1615,6 +1707,8 @@ final class TwinTabRow: NSView {
       dropOutline.fillColor = color.opacity(lit ? 0.12 : 0).cgColor(in: appearance)
       dropOutline.strokeColor = color.opacity(lit ? 1 : 0.5).cgColor(in: appearance)
     }
+    layoutPair(pillRect: pillRect, subTab: subTab, appearance: appearance)
+    layoutAttachOutline(pillRect: pillRect, appearance: appearance)
     // Icon slot: 25 pt after 5 pt of padding; the favicon centred in it.
     let slot = CGRect(x: pillRect.minX + Metrics.tabPadding, y: pillRect.minY, width: Metrics.leftIconWidth, height: pillRect.height)
     // On whole pixels, as SwiftUI centres it (12.5 pt down goes to 13; Core Animation drew it a pixel higher).
@@ -1659,7 +1753,9 @@ final class TwinTabRow: NSView {
     layoutSubTabDots(appearance: appearance, motion: depthMotion)
     lock.isHidden = true  // the lock is the hover's button now (`LockToggle`)
     trackLongHover()
-    let lockWidth = dragged ? 0 : layoutActions(pillRect: pillRect)
+    // A pair's main page's half ends 4 pt before the pill's middle (its tile 2 pt before it).
+    let contentEnd = pairHalves ? pillRect.midX - TwinPairTile.gap : pillRect.maxX - Metrics.tabPadding
+    let lockWidth = dragged ? 0 : layoutActions(pillRect: pillRect, end: contentEnd)
     for button in madeActions where dragged { button.isHidden = true }
     // The title: 13 pt, 5 pt after the slot; dimmed to 70 % once loaded unless it's the shown page; italic for a page
     // that closes by itself or a new page.
@@ -1686,7 +1782,7 @@ final class TwinTabRow: NSView {
     // The label draws its text 2 pt in from its frame (`TwinLabel`): framed 2 pt early, its text starts at `textX` as
     // today's `Text` does (the titles had been 2 px right of today's).
     title.frame = CGRect(x: textX - 2, y: pillRect.midY - textHeight / 2,
-                         width: max(0, pillRect.maxX - Metrics.tabPadding - lockWidth - 7 - textX + 2), height: textHeight)
+                         width: max(0, contentEnd - lockWidth - 7 - textX + 2), height: textHeight)
     // An archived thread's row quieter than a live one's: you can tell where it lives.
     let threadDim: CGFloat = shown.archivedThread ? 0.6 : 1
     if title.alphaValue != threadDim { title.alphaValue = threadDim }
@@ -1724,7 +1820,7 @@ final class TwinTabRow: NSView {
     }
     updateRename(frame: CGRect(x: textX, y: pillRect.midY - 8, width: renameWidth, height: 16))
     layoutTitleShimmer(on: shown.dewAgentShimmer)
-    layoutNudge(textX: textX, pillRect: pillRect, appearance: appearance)
+    layoutNudge(textX: textX, pillRect: pillRect, end: contentEnd, appearance: appearance)
     // A page whose sub-pages are hidden: "(N pages)" after its title (12 pt, grey, 3 pt closer), as dim as the title.
     let children = shown.visibleChildren
     // Made the first time it shows.
@@ -1779,6 +1875,111 @@ final class TwinTabRow: NSView {
         }
       }
       titleBrightness = bright
+    }
+  }
+
+  /// A pair's row (`TabRowView.label` with `pairedSide`): the faint outer pill on a plain row (never on a lit, hovered or
+  /// raised one: its glass and rims are the pill), the two tiles, and the side page's half from the pill's middle.
+  private func layoutPair(pillRect: CGRect, subTab: Bool, appearance: NSAppearance) {
+    let shown = self.shown
+    guard pairHalves, let pair = shown.pair else {
+      pairPill?.isHidden = true
+      mainTile?.isHidden = true
+      sideTile?.isHidden = true
+      if let pairHalf {
+        // A side page renamed in the half lets go of the keyboard before the half hides (its field would keep the keys).
+        pairHalf.releaseRename()
+        if !pairHalf.isHidden { pairHalf.isHidden = true }
+      }
+      return
+    }
+    if pairPill == nil {
+      // Over the pill's fill and emboss, under the drag outline and the row's content: the outer pill, then the pair's
+      // outline (`AttachDropOutline`, between the two in today's ZStack), then the tiles over its fill.
+      var below: CALayer = emboss.light
+      for _ in 0..<3 {
+        let made = TwinStillLayer()
+        made.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+        made.cornerCurve = .continuous
+        layer?.insertSublayer(made, above: below)
+        below = made
+        if pairPill == nil {
+          pairPill = made
+          if let attachOutline { below = attachOutline }
+        } else if mainTile == nil { mainTile = made } else { sideTile = made }
+      }
+    }
+    guard let outer = pairPill, let left = mainTile, let right = sideTile else { return }
+    outer.isHidden = !(shown.pill.fill == .none && !shown.pill.isEmbossed)
+    outer.frame = pillRect
+    outer.cornerRadius = Metrics.tabRowCornerRadius
+    outer.backgroundColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    // Each tile 3 pt in from the pill (the content's 5 pt less 2), a sub-page's half a point less tall.
+    let vertical = TwinPairTile.inset - (subTab ? 0.5 : 0)
+    let y = pillRect.minY + vertical, height = pillRect.height - 2 * vertical
+    let radius = Metrics.tabRowCornerRadius - TwinPairTile.inset
+    left.frame = CGRect(x: pillRect.minX + TwinPairTile.inset, y: y,
+                        width: max(0, pillRect.midX - TwinPairTile.gap / 2 - pillRect.minX - TwinPairTile.inset), height: height)
+    right.frame = CGRect(x: pillRect.midX + TwinPairTile.gap / 2, y: y,
+                         width: max(0, pillRect.maxX - TwinPairTile.inset - pillRect.midX - TwinPairTile.gap / 2), height: height)
+    for (tile, half) in [(left, TwinPairShown.Half.main), (right, .side)] {
+      tile.isHidden = false
+      tile.cornerRadius = radius
+      tile.backgroundColor = Self.pairTileColor(half, pair: pair, accent: shown.accent, accentAlt: shown.accentAlt,
+                                                magic: shown.magicScheme, neutralPage: shown.neutralPage).cgColor(in: appearance)
+    }
+    // The side page's half: from the pill's middle to its content's end, the content's height.
+    let side = pair.side.page
+    let half: TwinPairSideHalf
+    if let pairHalf {
+      half = pairHalf
+      half.show(main: tab, side: side, shown: pair)
+    } else {
+      half = TwinPairSideHalf(app: app, row: self, main: tab, side: side, shown: pair, drawOnly: drawOnly,
+                              observes: !drawOnly || previewLive)
+      addSubview(half)
+      pairHalf = half
+    }
+    half.isHidden = false
+    let inset = Metrics.tabPadding - (subTab ? 0.5 : 0)
+    half.frame = CGRect(x: pillRect.midX, y: pillRect.minY + inset,
+                        width: max(0, pillRect.maxX - Metrics.tabPadding - pillRect.midX), height: pillRect.height - 2 * inset)
+    half.take(TwinPairSideHalf.Look(accentAlt: shown.accentAlt, hovering: pair.hoveringSide))
+  }
+
+  /// `AttachDropOutline`: the dashed outline of a main page's row while a page held over its middle would pair with it,
+  /// lit in the alternate accent (`PageDropOutline(color: accentAlt, isLit: true)`).
+  private func layoutAttachOutline(pillRect: CGRect, appearance: NSAppearance) {
+    let shows = shown.attachTarget
+    guard shows || attachOutline != nil else { return }
+    let outline = attachOutline ?? {
+      let outline = TwinStillShapeLayer()
+      outline.lineWidth = 2
+      outline.lineCap = .round
+      outline.lineDashPattern = [4, 6]
+      outline.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "hidden": NSNull()]
+      // Over the outer pill (or the emboss), under the tiles and the row's content: the tiles sit on its fill.
+      if let pairPill { layer?.insertSublayer(outline, above: pairPill) } else { layer?.insertSublayer(outline, above: emboss.light) }
+      attachOutline = outline
+      return outline
+    }()
+    outline.isHidden = !shows
+    let probe = attachProbe ?? {
+      let probe = TwinClickThroughView()
+      addSubview(probe)
+      attachProbe = probe
+      return probe
+    }()
+    probe.isHidden = !shows
+    if shows {
+      probe.frame = pillRect
+      E2EViewFramesTwin.tag(probe, "tabRow.attachTarget.\(tab.id.uuidString)")
+      outline.frame = bounds
+      outline.path = TwinShapes.continuous(pillRect.insetBy(dx: 1, dy: 1), radius: Metrics.tabRowCornerRadius - 1)
+      outline.fillColor = shown.accentAlt.opacity(0.12).cgColor(in: appearance)
+      outline.strokeColor = shown.accentAlt.cgColor(in: appearance)
+    } else {
+      E2EViewFramesTwin.untag(probe)
     }
   }
 
@@ -2004,7 +2205,7 @@ final class TwinTabRow: NSView {
                           save, renameField]
     var next: NSView? = hit
     while let candidate = next, candidate !== self {
-      if own.contains(where: { $0 === candidate }) { return }
+      if own.contains(where: { $0 === candidate }) || pairHalf?.ownsPointer(candidate) == true { return }
       next = candidate.superview
     }
     guard next === self else { return }
@@ -2201,10 +2402,11 @@ final class TwinTabRow: NSView {
 
   /// `showRenameNudge`: hovered past 0.3 s on the active row, unlocked, not renaming, a page without its own name. The
   /// title moves up for it (spring, 0.2 s); it fades in.
-  private func layoutNudge(textX: CGFloat, pillRect: CGRect, appearance: NSAppearance) {
+  private func layoutNudge(textX: CGFloat, pillRect: CGRect, end: CGFloat, appearance: NSAppearance) {
     let shown = self.shown
+    // A pair's row: the pointer on the main page's half.
     let shows = hovered && isLongHovered && shown.activeInList && !shown.locked && !shown.renaming
-      && shown.overriddenTitle == nil && !shown.dragged
+      && shown.overriddenTitle == nil && !shown.dragged && !(shown.pair?.hoveringSide ?? false)
     // Made the first time it shows. Never shown: the title sits in the pill's middle, as beside a hidden one.
     guard shows || self.nudge != nil else {
       title.frame.origin.y = pillRect.midY - title.frame.height / 2
@@ -2230,7 +2432,7 @@ final class TwinTabRow: NSView {
     } else {
       title.frame.origin.y = titleY
     }
-    nudge.frame = CGRect(x: textX - 2, y: titleY + th, width: min(ns.width, max(0, pillRect.maxX - Metrics.tabPadding - textX + 4)), height: ns.height)
+    nudge.frame = CGRect(x: textX - 2, y: titleY + th, width: min(ns.width, max(0, end - textX + 4)), height: ns.height)
     if !shows, nudge.layer?.opacity == 0 { nudge.isHidden = true }
     nudgeShimmer.frame = nudge.bounds
   }
@@ -2530,7 +2732,12 @@ final class TwinTabRow: NSView {
   override func mouseUp(with event: NSEvent) {
     press(false)
     defer { mouseDownPoint = nil }
-    guard mouseDownPoint != nil, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    let point = convert(event.locationInWindow, from: nil)
+    guard mouseDownPoint != nil, bounds.contains(point) else { return }
+    // A pair's row: the row's own click past the pill's middle (its edge beside the right half) is the right half's, and
+    // never renames the main page (today's row drops a double-tap past `pairedSideMinX`).
+    let half: TwinPairShown.Half = pairHalves && lastPill.map({ point.x >= $0.midX }) == true ? .side : .main
+    let bothHere = pairClickEnded(on: half, clickCount: event.clickCount) && half == .main
     // Every click of a double-click is a click, as today's Button fires on each release.
     app.clickTabRow(tab, appletOpen: appletOpen)
     // A double click renames (TabRowView's `startRename`), not in select mode, as its second click is let go, after that
@@ -2538,7 +2745,7 @@ final class TwinTabRow: NSView {
     // field came in under the pointer before the release, and a second press that moves 10 pt couldn't pick the page up
     // (today's drag starts then and the tap never ends). A third click lands on the field, or on a row already renaming.
     // Pointer action: page-double-click
-    if event.clickCount >= 2, tab.workspace?.isSelectMode != true { app.sidebar.renamingTabID = tab.id }
+    if event.clickCount >= 2, bothHere, tab.workspace?.isSelectMode != true { app.sidebar.renamingTabID = tab.id }
   }
 
 }

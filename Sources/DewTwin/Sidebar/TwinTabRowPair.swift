@@ -1,0 +1,695 @@
+import AppKit
+import DewCore
+
+// The twin's side of TabRowView.swift's pairs (`PairedSideHalf`, `PairHalfActions`, `PairTile`, `AttachDropOutline`):
+// a main page with a side page attached (`BrowserActions.attach`) shares its row with it, side by side, as Arc's split
+// tab. The row (`TwinTabRow`) draws the pill, the two tiles, the faint outer pill on a plain row and the main page's half;
+// the side page's half is `TwinPairSideHalf`, a view of the row's from the pill's middle to its end.
+//
+// Geometry (today's HStacks, worked out): the pill's content 5 pt in on both sides splits in two equal halves at the
+// pill's middle. Each half has a tile 3 pt in from the pill's edge, 2 pt short of the middle (4 pt between the two),
+// its corners the pill's less 3, primary 6 %, or on a lit row the half in front's accent (its section's, a bit more than
+// the tint under it: 22 %; Incognito's tile selection). The main page's buttons (⋯, then ✓ or a locked page's lock, the
+// speaker, the way back from a mini-window: 25 pt each) end 4 pt before the middle, and only show while the pointer is
+// over its half, at once; its title ends 7 pt before them. The side page's half: its icon 10 pt in, its title 5 pt after
+// (13 pt, primary, 70 % unless the pair is shown), then its own buttons at the pill's content end, 4 pt after the title's
+// room. Its title strikes through while its ✓ is hovered (`Text.strikethrough`, at once).
+
+/// A pair's tiles (`PairTile`).
+enum TwinPairTile {
+  /// From the pill's edge to a tile's.
+  static let inset: CGFloat = 3
+  /// Between the two tiles.
+  static let gap: CGFloat = 4
+  /// The accent's strength on the half in front over a tinted row (`TabRowView.pairRowTinted`).
+  static let accentOpacity: CGFloat = 0.22
+}
+
+/// What a pair's row shows of its side page (`TwinTabRow.Shown.pair`), read with the row's other inputs.
+struct TwinPairShown: Equatable {
+  enum Half: Equatable { case main, side }
+  var sideID: UUID
+  /// The side page (compared by identity: another page in the pair is another value).
+  var side: PageRef
+  struct PageRef: Equatable {
+    let page: BrowserTab
+    static func == (a: PageRef, b: PageRef) -> Bool { a.page === b.page }
+  }
+  var title: String
+  /// The pair is in the window's panes, the split screen open (the side page's title at full colour).
+  var shownInPanes = false
+  /// …and the side pane has the keyboard (its rename nudge).
+  var inFront = false
+  var locked = false
+  var audible = false
+  var muted = false
+  var inMiniWindow = false
+  /// The side page has a name of its own (no rename nudge).
+  var named = false
+  /// The side page is being renamed in the right half.
+  var renaming = false
+  /// The pointer is over the right half (`SidebarRowHover.pairSide`): its buttons show, the main page's don't.
+  var hoveringSide = false
+  /// The half whose page is in front on a lit row (`TabRowView.litPairHalf`): its tile takes the accent.
+  var litHalf: Half?
+  /// Incognito's tile selection (`Palette.neutralSelection.tile`), read for a lit pair only.
+  var neutralTile: NSColor?
+  /// Select mode in the workspace (no rename).
+  var selectMode = false
+
+  /// Nil without a pair (`TabRowView.pairedSide`): a side page's row, Agents, no side page attached, or that side page
+  /// dragged out of it. The pairs come from the workspace's facts (`TwinRowSpace.side(of:)`), else the workspace itself.
+  @MainActor
+  init?(tab: BrowserTab, app: AppState, drawOnly: Bool, pill: TabRowPill, hovered: Bool, space: TwinRowSpace?,
+        renamingTabID: UUID??, splitShowsSide: () -> Bool) {
+    guard !tab.displayInSideView, let workspace = tab.workspace, !workspace.isAgents else { return nil }
+    let attached = space.map { $0.side(of: tab) } ?? workspace.attachedSide(of: tab)
+    guard let side = attached, !side.liveState.isDraggedInSidebar else { return nil }
+    sideID = side.id
+    self.side = PageRef(page: side)
+    title = side.titleForTabRow
+    let mainShown = workspace.primaryTab === tab
+    let sideShown = workspace.secondaryTab === side
+    let focusSecondary = space?.focusSecondary ?? (workspace.liveState.focusedOn == .secondary)
+    shownInPanes = mainShown && sideShown && app.effects.isSplitScreenOpen
+    inFront = shownInPanes && focusSecondary
+    locked = side.locked
+    audible = side.liveState.isAudible
+    muted = side.liveState.isMuted
+    inMiniWindow = side.liveState.miniWindowID != nil
+    named = side.overriddenTitle != nil
+    let renaming: UUID? = renamingTabID ?? app.sidebar.renamingTabID
+    self.renaming = !drawOnly && renaming == side.id
+    hoveringSide = hovered && tab.liveState.sidebarHover == .pairSide
+    if pill.fill == .tint {
+      litHalf = splitShowsSide() && sideShown && focusSecondary ? .side : .main
+      neutralTile = app.palette.neutralSelection?.tile
+    }
+    selectMode = space.map { !$0.selection.isEmpty } ?? workspace.isSelectMode
+  }
+}
+
+extension TwinTabRow {
+  /// The tile colour of `half` (`PairTile` / `TabRowView.pairTileAccent`): the faint neutral tile, or the half in front's
+  /// accent on a lit row.
+  static func pairTileColor(_ half: TwinPairShown.Half, pair: TwinPairShown, accent: NSColor, accentAlt: NSColor,
+                            magic: Bool, neutralPage: NSColor?) -> NSColor {
+    guard pair.litHalf == half else { return NSColor.labelColor.opacity(0.06) }
+    let base = magic ? accent : (half == .side ? accentAlt : accent)
+    if TabRowView.pairRowTinted { return pair.neutralTile ?? base.opacity(TwinPairTile.accentOpacity) }
+    return neutralPage ?? base.opacity(0.25)
+  }
+}
+
+extension TwinTabRow {
+  /// A pair's button's width (`PairHalfActions`: `.fixedSize(horizontal: true)` over `tabActionStyle(.icon)`, whose
+  /// `.frame(maxWidth: 25)` caps it, so each button is its glyph's own width: 13 pt bold, unrotated).
+  static func pairButtonWidth(_ symbol: String) -> CGFloat {
+    if let known = pairButtonWidths[symbol] { return known }
+    let width = TwinSymbols.image(symbol, pointSize: 13, weight: .bold, color: .labelColor, appearance: NSAppearance(named: .aqua)!,
+                                  scale: 2)?.size.width ?? Metrics.leftIconWidth
+    let capped = min(Metrics.leftIconWidth, width + (pairButtonMeasured[symbol] ?? 0))
+    pairButtonWidths[symbol] = capped
+    return capped
+  }
+  private static var pairButtonWidths: [String: CGFloat] = [:]
+  /// Today's boxes against the symbol's own width, measured in both apps' captures of one pair run (the attach-side E2E's
+  /// `pair-hover-main` / `pair-hover-side`, 2x, both halves alike): ⋯ is a borderless `Menu` (an `NSPopUpButton`), wider
+  /// than its glyph; ✓'s `Image` lays out by its alignment rect, narrower than the symbol's image. With the glyph's
+  /// width alone the twin's ⋯ dots sat 1.3 pt right and its ✓ 1 pt left of today's.
+  private static let pairButtonMeasured: [String: CGFloat] = ["ellipsis": 6.5, "checkmark": -2]
+}
+
+/// The right half of a main page's row with a side page attached (TabRowView.swift's `PairedSideHalf`): the side page's
+/// icon and title, and its own buttons while the pointer is over it (`PairHalfActions`). A click shows the pair with the
+/// side page in front, a double-click renames the side page ("double-click to rename" under its title, as on the main
+/// page's half), a drag of 10 pt takes it out of the pair. A press on it presses the whole row (one pill).
+@MainActor
+final class TwinPairSideHalf: NSView, NSTextFieldDelegate {
+  private weak var row: TwinTabRow?
+  private let app: AppState
+  let drawOnly: Bool
+  private(set) var main: BrowserTab
+  private(set) var side: BrowserTab
+  private let favicon: TwinFavicon
+  private let title = TwinLabel(labelWithString: "")
+  private var nudge: TwinLabel?
+  private var nudgeShown = false
+  private var moreButton: TwinTabActionButton?
+  private var lockButton: TwinLockToggle?
+  private var doneButton: TwinTabActionButton?
+  private var audioButton: TwinTabActionButton?
+  private var miniButton: TwinTabActionButton?
+  private var tips: [TwinToolTip] = []
+  private var halfTip: TwinToolTip?
+  private var renameField: SidebarNSTextField?
+  private var renameText = ""
+  /// The pointer is on its ✓: the side page's title strikes through.
+  private var hoveringDone = false
+  /// The pointer rested on the half 0.3 s (`longHoverTitle`): the rename nudge may show.
+  private var longHover = false
+  private var longHoverWork: DispatchWorkItem?
+  private var tracking: NSTrackingArea?
+  private var mouseDownPoint: CGPoint?
+  /// This press went 10 pt: the side page's drag out of the pair, no click.
+  private var wentFar = false
+  private var shown: TwinPairShown
+  /// What the row last gave it to draw with.
+  private var look = Look()
+
+  /// The row's colours and hover as it lays the half out.
+  struct Look: Equatable {
+    var accentAlt = NSColor.clear
+    var hovering = false
+  }
+
+  /// `observes`: its favicon observes the side page (a list row's; a swipe preview's draw-only row's only while its
+  /// preview is on screen, `setPreviewLive`, as the row's own favicon).
+  init(app: AppState, row: TwinTabRow, main: BrowserTab, side: BrowserTab, shown: TwinPairShown, drawOnly: Bool, observes: Bool) {
+    self.app = app
+    self.row = row
+    self.main = main
+    self.side = side
+    self.shown = shown
+    self.drawOnly = drawOnly
+    favicon = TwinFavicon(app: app)
+    super.init(frame: .zero)
+    wantsLayer = true
+    favicon.observes = observes
+    favicon.wantsLayer = true
+    favicon.show(side, feed: nil)
+    addSubview(favicon)
+    title.lineBreakMode = .byTruncatingTail
+    title.maximumNumberOfLines = 1
+    title.font = .systemFont(ofSize: 13)
+    addSubview(title)
+    setAccessibilityElement(!drawOnly)
+    setAccessibilityRole(.button)
+    setAccessibilityIdentifier("tabRow.pairedSide")
+    tagHalf()
+    if shown.renaming { syncRename() }
+    guard !drawOnly else { return }
+    // `.dewToolTip([DewToolTip(side.titleForTabRow)], side: .trailing)`.
+    halfTip = TwinToolTip(on: self, app: app, side: .trailing) { [weak self] in
+      self.map { [DewToolTip($0.side.titleForTabRow)] } ?? []
+    }
+    halfTip?.rowHovered = { [weak self] in self?.look.hovering }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// A swipe preview's draw-only row's preview came on screen or left it (`TwinTabRow.setPreviewLive`): the side page's
+  /// favicon reads it again and observes it while on screen, as the row's own favicon.
+  func setPreviewLive(_ live: Bool) {
+    guard drawOnly else { return }
+    favicon.observes = live
+  }
+
+  /// Another pair in the row (a reused cell, or the main page paired anew).
+  func show(main: BrowserTab, side: BrowserTab, shown: TwinPairShown) {
+    if side !== self.side {
+      // The side page renamed here went (sync took it out or put another in its place): its edit ends first.
+      releaseRename()
+      favicon.show(side, feed: nil)
+    }
+    let retag = main !== self.main
+    self.main = main
+    self.side = side
+    let wasRenaming = self.shown.renaming
+    self.shown = shown
+    if retag { tagHalf() }
+    if shown.renaming != wasRenaming || shown.renaming != (renameField != nil) { syncRename() }
+    needsLayout = true
+  }
+
+  /// Hover and colours from the row's layout.
+  func take(_ look: Look) {
+    let hoverChanged = look.hovering != self.look.hovering
+    guard look != self.look else { return }
+    self.look = look
+    if hoverChanged {
+      halfTip?.rowHoveredChanged()
+      for tip in tips { tip.rowHoveredChanged() }
+      if !look.hovering {
+        hoveringDone = false
+        cancelLongHover()
+      }
+    }
+    needsLayout = true
+  }
+
+  /// `e2eFrame("tabRow.pairedSide.<main page>")`.
+  private func tagHalf() {
+    E2EViewFramesTwin.untag(self)
+    E2EViewFramesTwin.tag(self, "tabRow.pairedSide.\(main.id.uuidString)")
+  }
+
+  // MARK: Layout
+
+  override func layout() {
+    super.layout()
+    let h = bounds.height
+    let hovering = look.hovering
+    let renaming = shown.renaming
+    // The buttons (`PairHalfActions`): ⋯ and ✓ (a locked page's lock) while hovered, the speaker and the way back from a
+    // mini-window as on its own row; 25 pt each, at the half's end. None while it's renamed.
+    let wanted: [(Kind, Bool)] = [
+      (.more, hovering && !renaming),
+      (.lock, hovering && !renaming && shown.locked),
+      (.done, hovering && !renaming && !shown.locked),
+      (.audio, !renaming && (shown.audible || shown.muted)),
+      (.mini, !renaming && shown.inMiniWindow),
+    ]
+    func width(_ kind: Kind) -> CGFloat {
+      switch kind {
+      case .more: return TwinTabRow.pairButtonWidth("ellipsis")
+      case .lock: return TwinTabRow.pairButtonWidth("lock.fill")
+      case .done: return TwinTabRow.pairButtonWidth("checkmark")
+      case .audio: return TwinTabRow.pairButtonWidth(shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+      case .mini: return TwinTabRow.pairButtonWidth("pip")
+      }
+    }
+    var x = bounds.width - wanted.filter(\.1).reduce(0) { $0 + width($1.0) }
+    let actionsMinX = x
+    for (kind, shows) in wanted {
+      let button = shows ? make(kind) : existing(kind)
+      guard let button else { continue }
+      button.isHidden = !shows
+      button.isEnabled = shows
+      if shows {
+        button.frame = CGRect(x: x, y: 0, width: width(kind), height: h)
+        x += width(kind)
+      }
+      let id: String? = kind == .more ? "tabRow.pairOptions.\(side.id.uuidString)" : kind == .done ? "tabRow.pairDone.\(side.id.uuidString)" : nil
+      if let id { if shows { E2EViewFramesTwin.tag(button, id) } else { E2EViewFramesTwin.untag(button, id: id) } }
+    }
+    lockButton?.isOn = shown.locked
+    lockButton?.setAccessibilityLabel(shown.locked ? "Unlock page" : "Lock page")
+    audioButton?.shownSymbol = shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill"
+    audioButton?.setAccessibilityLabel(shown.muted ? "Unmute page" : "Mute page")
+    if !(doneButton.map { !$0.isHidden } ?? false) { hoveringDone = false }
+    // The icon 10 pt in (`.padding(.leading, PairTile.gap / 2 + 8)`), centred on whole pixels.
+    let scale = window?.backingScaleFactor ?? 2
+    let iconX: CGFloat = TwinPairTile.gap / 2 + 8
+    favicon.frame = TwinPixel.centred(CGSize(width: Metrics.faviconSize, height: Metrics.faviconSize),
+                                      on: CGPoint(x: iconX + Metrics.faviconSize / 2, y: h / 2), scale: scale)
+    let textX = iconX + Metrics.faviconSize + Metrics.tabPadding
+    // The title up to the buttons' row (`HStack(spacing: 4)`) less the spacer's 5 pt.
+    let roomEnd = (renaming ? bounds.width : actionsMinX - 4) - Metrics.tabPadding
+    title.isHidden = renaming
+    if let renameField {
+      renameField.frame = renameField.frame(forAlignmentRect: CGRect(x: textX, y: h / 2 - 8, width: max(0, roomEnd - textX), height: 16))
+    }
+    let struck = hoveringDone && hovering
+    let color = NSColor.labelColor.opacity(shown.shownInPanes ? 1 : 0.7)
+    let titleLook = TitleLook(text: shown.title, struck: struck, full: shown.shownInPanes)
+    if titleLook != shownTitleLook {
+      shownTitleLook = titleLook
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.lineBreakMode = .byTruncatingTail
+      var attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: color,
+                                                       .paragraphStyle: paragraph]
+      if struck {
+        attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+        attributes[.strikethroughColor] = color
+      }
+      title.attributedStringValue = NSAttributedString(string: shown.title, attributes: attributes)
+    }
+    let th = ceil(title.intrinsicContentSize.height)
+    let tw = min(title.intrinsicContentSize.width, max(0, roomEnd - textX + 4))
+    // The nudge: hovered a moment on a side page in front, unlocked, not renaming, without its own name.
+    let nudgeShows = hovering && longHover && shown.inFront && !shown.locked && !renaming && !shown.named
+    var titleY = h / 2 - th / 2
+    if nudgeShows || nudge != nil {
+      let nudge = self.nudge ?? makeNudge()
+      let nudgeColor = look.accentAlt.opacity(0.8)
+      if nudge.textColor != nudgeColor { nudge.textColor = nudgeColor }
+      let ns = nudge.intrinsicContentSize
+      let block = th + ns.height
+      titleY = nudgeShows ? h / 2 - block / 2 : h / 2 - th / 2
+      let motion = AnimationPolicy.app(.spring(response: 0.2, dampingFraction: 1))
+      if nudgeShows != nudgeShown {
+        TwinLayerMotion.set(title, frame: CGRect(x: textX - 2, y: titleY, width: tw, height: th), animation: motion)
+        if nudgeShows {
+          nudge.isHidden = false
+          nudge.layer?.opacity = 0
+        }
+        TwinLayerMotion.set(nudge.layer!, "opacity", to: nudgeShows ? 1 : 0, animation: AnimationPolicy.app(.easeInOut(duration: 0.2)))
+        nudgeShown = nudgeShows
+      } else {
+        title.frame = CGRect(x: textX - 2, y: titleY, width: tw, height: th)
+      }
+      nudge.frame = CGRect(x: textX - 2, y: titleY + th, width: min(ns.width, max(0, roomEnd - textX + 4)), height: ns.height)
+      if !nudgeShows, nudge.layer?.opacity == 0 { nudge.isHidden = true }
+    } else {
+      title.frame = CGRect(x: textX - 2, y: titleY, width: tw, height: th)
+    }
+  }
+
+  /// The title as last set (set again only when it changes: setting a field's words lays the window out again).
+  private struct TitleLook: Equatable {
+    var text: String
+    var struck: Bool
+    var full: Bool
+  }
+  private var shownTitleLook: TitleLook?
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    shownTitleLook = nil
+    needsLayout = true
+  }
+
+  private func makeNudge() -> TwinLabel {
+    let label = TwinLabel(labelWithString: "double-click to rename")
+    label.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .caption1).pointSize)
+    label.lineBreakMode = .byTruncatingTail
+    label.wantsLayer = true
+    label.isHidden = true
+    addSubview(label, positioned: .above, relativeTo: title)
+    nudge = label
+    return label
+  }
+
+  // MARK: Buttons (`PairHalfActions`)
+
+  private enum Kind { case more, lock, done, audio, mini }
+
+  private func existing(_ kind: Kind) -> TwinTabActionButton? {
+    switch kind {
+    case .more: return moreButton
+    case .lock: return lockButton
+    case .done: return doneButton
+    case .audio: return audioButton
+    case .mini: return miniButton
+    }
+  }
+
+  /// `kind`'s button, made the first time it shows, with its tooltip and the row's button hover.
+  private func make(_ kind: Kind) -> TwinTabActionButton {
+    if let made = existing(kind) { return made }
+    let button: TwinTabActionButton
+    var tip: (() -> [DewToolTip])?
+    switch kind {
+    case .more:
+      button = TwinTabActionButton(symbol: "ellipsis", rotation: -.pi / 2, drawOnly: drawOnly)
+      moreButton = button
+      button.setAccessibilityLabel("Page options")
+      button.opensMenuOnMouseDown = true
+      button.action = { [weak self] in
+        guard let self, let more = self.moreButton else { return }
+        TwinMenus.menu(TwinTabRowMenu.items(for: self.side, app: self.app))
+          .popUp(positioning: nil, at: CGPoint(x: 0, y: more.bounds.maxY + 2), in: more)
+      }
+      button.opensMenu { [weak self] in self.map { TwinTabRowMenu.items(for: $0.side, app: $0.app) } ?? [] }
+    case .lock:
+      let lock = TwinLockToggle(drawOnly: drawOnly)
+      button = lock
+      lockButton = lock
+      lock.action = { [weak self] in
+        guard let self else { return }
+        self.lockButton?.resetHover()
+        self.app.actions.toggleLock(self.side)
+      }
+      tip = { [weak self] in [DewToolTip(self?.side.locked == true ? "Unlock page" : "Lock page")] }
+    case .done:
+      button = TwinTabActionButton(symbol: "checkmark", drawOnly: drawOnly)
+      doneButton = button
+      button.setAccessibilityLabel("Mark as done")
+      button.action = { [weak self] in
+        guard let self else { return }
+        self.hoveringDone = false
+        self.app.markDoneByPointer([self.side])
+      }
+      button.onHover = { [weak self] on in
+        self?.hoveringDone = on
+        self?.needsLayout = true
+      }
+      tip = { [weak self] in
+        guard let self else { return [] }
+        return [DewToolTip("Mark as done", shortcut: self.side.displayInSideView ? self.app.keycaps(.doneSidePage) : self.app.keycaps(.doneMainPage))]
+      }
+    case .audio:
+      button = TwinTabActionButton(symbol: "speaker.wave.2.fill", drawOnly: drawOnly)
+      audioButton = button
+      button.action = { [weak self] in
+        guard let self else { return }
+        self.app.runtime.browser(for: self.side)?.setAudioMuted(!self.side.liveState.isMuted)
+      }
+    case .mini:
+      button = TwinTabActionButton(symbol: "pip", drawOnly: drawOnly)
+      miniButton = button
+      button.mirrored = true
+      button.setAccessibilityLabel("Back to the main window")
+      button.action = { [weak self] in if let self { self.app.effects.returnFromMiniWindow(self.side) } }
+      button.onHover = { [weak button] on in button?.shownSymbol = on ? "pip.exit" : "pip" }
+      tip = { [weak self] in
+        guard let self else { return [] }
+        return [DewToolTip("Back to the main window",
+                           shortcut: self.side.displayInSideView ? self.app.keycaps(.toggleSidePagePopOut) : self.app.keycaps(.toggleMainPagePopOut))]
+      }
+    }
+    button.isHidden = true
+    addSubview(button)
+    // `pageRowButtonHover(row)`: a button under the pointer keeps the pair's card away (its tooltip has that place).
+    let own = button.onHover
+    button.onHover = { [weak self] on in
+      own?(on)
+      self?.row?.pairButtonHovered(on)
+    }
+    if let tip, !drawOnly {
+      let toolTip = TwinToolTip(on: button, app: app, side: .trailing, rows: tip)
+      toolTip.rowHovered = { [weak self] in self?.look.hovering }
+      tips.append(toolTip)
+    }
+    return button
+  }
+
+  // MARK: Hover (the rename nudge's rest)
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    guard !drawOnly else { return }
+    if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: page-double-click
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  // Pointer action: page-double-click
+  override func mouseEntered(with event: NSEvent) {
+    cancelLongHover()
+    guard !app.sidebar.isDragging else { return }
+    let work = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.longHoverWork = nil
+      self.longHover = true
+      self.needsLayout = true
+    }
+    longHoverWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+  }
+
+  // Pointer action: page-double-click
+  override func mouseExited(with event: NSEvent) { cancelLongHover() }
+
+  private func cancelLongHover() {
+    longHoverWork?.cancel()
+    longHoverWork = nil
+    if longHover {
+      longHover = false
+      needsLayout = true
+    }
+  }
+
+  // MARK: Click, double-click, drag out
+
+  /// The side page in front, as a click on its own row does: showing beside its main page, the keys go to its pane;
+  /// else it comes beside it (`PairedSideHalf.bringForward`).
+  private func bringForward() {
+    let main = self.main, side = self.side, app = self.app
+    if let workspace = main.workspace, workspace.primaryTab === main, workspace.secondaryTab === side,
+       app.rightPanel.sideViewType == .sideWebView, app.rightPanel.showing {
+      if workspace.liveState.focusedOn != .secondary {
+        workspace.liveState.focusedOn = .secondary
+        app.syncEngineVisibility()
+        // A side page given the keys for the first time: the engine hands them straight back to the main page's in this
+        // same turn. Once more on the next turn keeps them.
+        if workspace.liveState.focusedOn != .secondary {
+          DispatchQueue.main.async {
+            guard workspace.primaryTab === main, workspace.secondaryTab === side,
+                  workspace.liveState.focusedOn != .secondary else { return }
+            workspace.liveState.focusedOn = .secondary
+            app.syncEngineVisibility()
+          }
+        }
+      }
+      return
+    }
+    app.rightPanel.sideViewType = .sideWebView
+    app.actions.goToTab(side)
+  }
+
+  /// The press that makes the window key brings nothing forward and never drags the side page out: today's half takes
+  /// its click and its drag from a `DragGesture`, which doesn't take the activating click (the row's `dragBlocked`).
+  private var activatingPress: Int?  // the activating press's event number
+  private var activating = false
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+    activatingPress = (!(window?.isKeyWindow ?? true) || !NSApp.isActive) ? event?.eventNumber : nil
+    return true
+  }
+
+  // Pointer action: page-pair-side-click, page-drag-pair-out
+  override func mouseDown(with event: NSEvent) {
+    mouseDownPoint = convert(event.locationInWindow, from: nil)
+    wentFar = false
+    activating = activatingPress != nil && activatingPress == event.eventNumber
+    activatingPress = nil
+    row?.pairPress(true)
+  }
+
+  // Pointer action: page-drag-pair-out
+  override func mouseDragged(with event: NSEvent) {
+    guard !activating, let start = mouseDownPoint, !wentFar, !shown.renaming, !app.sidebar.isDragging else { return }
+    let point = convert(event.locationInWindow, from: nil)
+    guard hypot(point.x - start.x, point.y - start.y) >= 10 else { return }
+    wentFar = true
+    row?.pairPress(false)
+    app.dragController.beginTabDrag(side)
+  }
+
+  // Pointer action: page-pair-side-click, page-double-click
+  override func mouseUp(with event: NSEvent) {
+    row?.pairPress(false)
+    defer {
+      mouseDownPoint = nil
+      wentFar = false
+    }
+    guard mouseDownPoint != nil, !wentFar, !shown.renaming else { return }
+    // AppKit counts two quick clicks as a double-click wherever they land: it's this half's only when both were on it
+    // (today's `TapGesture(count: 2)` on the half), never a click on the main page's half and then one here.
+    let bothHere = row?.pairClickEnded(on: .side, clickCount: event.clickCount) ?? true
+    guard !activating else { return }
+    bringForward()
+    // A double-click renames the side page, not in select mode.
+    // Pointer action: page-double-click
+    if event.clickCount >= 2, bothHere, !shown.selectMode {
+      renameText = side.overriddenTitle ?? ""
+      app.sidebar.renamingTabID = side.id
+    }
+  }
+
+  /// The row's menu (`.contextMenu` on the whole row is the main page's; its ⋯ here is the side page's).
+  // Pointer action: page-menu
+  override func menu(for event: NSEvent) -> NSMenu? { row?.menu(for: event) }
+
+  // MARK: Rename (the side page's, in this half)
+
+  private func syncRename() {
+    guard shown.renaming else {
+      releaseRename()
+      return
+    }
+    guard renameField == nil else { return }
+    let focusesNow = TwinRenameFocus.focusesNow(self)
+    let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 13), autoFocus: !focusesNow, accent: app.palette.accentAlt)
+    field.endsOnClickAway = true
+    field.drawsBackground = false
+    field.backgroundColor = .clear
+    field.isBezeled = false
+    field.isBordered = false
+    field.focusRingType = .none
+    field.usesSingleLineMode = true
+    field.lineBreakMode = .byTruncatingTail
+    field.cell?.isScrollable = true
+    field.cell?.wraps = false
+    field.placeholderString = side.renamePlaceholder
+    renameText = side.overriddenTitle ?? ""
+    field.stringValue = renameText
+    field.delegate = self
+    addSubview(field)
+    renameField = field
+    if focusesNow { TwinRenameFocus.focusNow(field) }
+  }
+
+  private var isRenaming: Bool { app.sidebar.renamingTabID == side.id }
+
+  /// The field takes its own pointer (the text cursor), and so do the half's buttons: the row's pointing hand stops at
+  /// them (`TwinTabRow.movedPointer`).
+  func ownsPointer(_ view: NSView) -> Bool {
+    ([renameField, moreButton, lockButton, doneButton, audioButton, miniButton] as [NSView?]).contains { $0 === view }
+  }
+
+  /// Takes the rename field away, ending its edit and letting go of the keyboard first: a field hidden or handed another
+  /// page while its editor has the keys would still take them. An edit cut short this way (the half went, or sync took the
+  /// side page out or put another in its place while it was renamed) ends as a click away does, keeping what was typed
+  /// (`controlTextDidEndEditing`), on the next turn, if that page is still the one being renamed.
+  func releaseRename() {
+    guard let field = renameField else { return }
+    renameField = nil
+    let editing = field.currentEditor() != nil
+    field.delegate = nil
+    if editing {
+      field.abortEditing()
+      if let window, window.firstResponder === field { window.makeFirstResponder(nil) }
+    }
+    field.removeFromSuperview()
+    needsLayout = true
+    guard editing else { return }
+    let page = side, typed = renameText.trimmingCharacters(in: .whitespaces), app = self.app
+    DispatchQueue.main.async {
+      guard app.sidebar.renamingTabID == page.id else { return }
+      app.actions.endRename(page, typed: typed)
+      app.sidebar.renamingTabID = nil
+    }
+  }
+
+  func controlTextDidBeginEditing(_ notification: Notification) {
+    (notification.object as? SidebarNSTextField)?.configureEditor()
+  }
+
+  func controlTextDidChange(_ notification: Notification) {
+    renameText = (notification.object as? NSTextField)?.stringValue ?? renameText
+  }
+
+  /// Clicking away keeps what was typed, as Return does (`PairedSideHalf.resignRename`).
+  func controlTextDidEndEditing(_ notification: Notification) {
+    guard isRenaming else { return }
+    app.actions.endRename(side, typed: renameText.trimmingCharacters(in: .whitespaces))
+    app.sidebar.renamingTabID = nil
+  }
+
+  func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+    switch commandSelector {
+    case #selector(NSResponder.insertNewline(_:)):
+      textView.selectedRange = NSRange(location: 0, length: (textView.string as NSString).length)
+      app.actions.renameTab(side, as: renameText.trimmingCharacters(in: .whitespaces))
+      let app = self.app
+      DispatchQueue.main.async { app.sidebar.renamingTabID = nil }
+      return true
+    case #selector(NSResponder.cancelOperation(_:)):
+      renameText = side.overriddenTitle ?? ""
+      app.sidebar.renamingTabID = nil
+      return true
+    default:
+      return false
+    }
+  }
+
+  // MARK: Accessibility (`accessibilityLabel("Side page: …")`, its press the click)
+
+  override func accessibilityLabel() -> String? { "Side page: \(side.titleForTabRow)" }
+  override func accessibilityChildren() -> [Any]? {
+    (super.accessibilityChildren() ?? []).filter { child in
+      !([title, nudge, favicon] as [NSView?]).compactMap { $0 }.contains { TwinAccessibility.stands(child, for: $0) }
+    }
+  }
+  override func accessibilityPerformPress() -> Bool {
+    bringForward()
+    return true
+  }
+}
