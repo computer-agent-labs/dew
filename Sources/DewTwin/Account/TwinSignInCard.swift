@@ -147,7 +147,8 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
   /// 03479f92e, SignInCard's `.accessibilityHidden(!reveal.isComplete)` with the button over it).
   override func accessibilityChildren() -> [Any]? {
     guard !intro.isComplete else { return super.accessibilityChildren() }
-    return [welcomeButton]
+    // Nothing before the button shows (today's is in the tree from `shown > 0.001`).
+    return welcomeButton.isHidden ? [] : [welcomeButton]
   }
 
   /// The card's parts as far in as the intro has brought them (SignInCard's `signInIntroInkShadow`, `signInIntroGlide`
