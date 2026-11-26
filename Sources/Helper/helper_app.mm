@@ -419,6 +419,18 @@ static const std::shared_ptr<const std::vector<UserScript>>& EmptyScripts() {
   return kEmpty;
 }
 
+// A document that committed into the window of its frame's initial empty document (`SetUpKeptWindowDocument`): its
+// setup runs once `document` is it, in a microtask after the commit (timers after, a few, should it not be yet).
+constexpr char kKeptWindowSetUp[] = R"JS((function (setUp) {
+  var tries = 0;
+  function go() {
+    var url = document.URL;
+    if (url !== 'about:blank' && url !== '') { setUp(); return; }
+    if (++tries < 20) setTimeout(go, 0);
+  }
+  Promise.resolve().then(go);
+}))JS";
+
 struct BrowserData {
   int version = -1;
   std::shared_ptr<const std::vector<UserScript>> scripts = EmptyScripts();
@@ -3625,6 +3637,9 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
         }
       }
     }
+    if (browser && frame) {
+      SetUpKeptWindowDocument(browser, frame);
+    }
     if (!browser || !frame || !frame->IsMain()) {
       return;
     }
@@ -3710,6 +3725,10 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (created != context_created_.end() && created->second->IsSame(context)) {
       context_created_.erase(created);
     }
+    auto blank = frame ? initial_empty_.find(frame->GetIdentifier().ToString()) : initial_empty_.end();
+    if (blank != initial_empty_.end() && blank->second.context->IsSame(context)) {
+      initial_empty_.erase(blank);
+    }
   }
 
   void OnBrowserDestroyed(CefRefPtr<CefBrowser> browser) override {
@@ -3740,9 +3759,6 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     context_created_[frame_key] = context;
     CefRefPtr<CefV8Value> global = context->GetGlobal();
     const std::string url = frame->GetURL().ToString();
-    const bool is_main = frame->IsMain();
-    const bool is_web = IsWeb(url);
-    const bool is_blank_of_web = !is_web && IsBlankFrameOfWebPage(frame);
     // For http(s):// documents OnLoadStart runs right before page scripts, after Blink installs secure-context
     // interfaces, so avoid compiling kPasskeyGate twice (and queuing retry timers) in OnContextCreated unless the
     // interfaces are already present or the document is an initial uncommitted empty/about: window.
@@ -3779,6 +3795,64 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     global->SetValue("dew", dew,
                      static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTENUM |
                                                              V8_PROPERTY_ATTRIBUTE_DONTDELETE));
+    // Made for a main frame's initial empty document (no URL yet, or about:blank): Blink keeps this window, context and
+    // all, when the frame's first navigation goes to a page of the same origin (a pop-up `window.open` sends straight to
+    // a page of the opener's site), and then makes no new context for that page. Its setup below then waits for its
+    // commit (`SetUpKeptWindowDocument`). Main frames only: an iframe's about:blank document was set up as a web page's
+    // blank frame (its observers, print hold), which a second setup would add again (an about:srcdoc kept in it).
+    if (frame->IsMain() && IsInitialEmptyURL(url)) {
+      initial_empty_[frame_key] = {context, bridge};
+    } else {
+      initial_empty_.erase(frame_key);
+    }
+    SetUpDocument(browser, frame, context, bridge);
+  }
+
+  // A document committed into a window Blink kept from its frame's initial empty document (see OnContextCreated): set up
+  // as a new context's would be, right after its commit and before its parser runs a page script (at the commit itself
+  // `document` is still the empty one: `kKeptWindowSetUp`). `window.dew` is the window's already. Once: the window's
+  // record goes at the commit, and the setup runs at most once.
+  void SetUpKeptWindowDocument(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame) {
+    auto it = initial_empty_.find(frame->GetIdentifier().ToString());
+    if (it == initial_empty_.end() || IsInitialEmptyURL(frame->GetURL().ToString())) {
+      return;
+    }
+    const InitialEmptyWindow kept = it->second;
+    initial_empty_.erase(it);
+    // The frame's context of now. A new window's context, if any, was made (and set up) for this document already.
+    CefRefPtr<CefV8Context> context = frame->GetV8Context();
+    if (!context || !context->IsValid() || !context->IsSame(kept.context) || !context->Enter()) {
+      return;
+    }
+    CefRefPtr<Bridge> bridge = kept.bridge;
+    auto done = std::make_shared<bool>(false);  // once, whatever calls it
+    // `PrintHoldNative`: the helper's handler that runs a function (not only the print hold's).
+    CefRefPtr<PrintHoldNative> setUp = new PrintHoldNative([this, browser, bridge, done](const CefV8ValueList&) -> CefRefPtr<CefV8Value> {
+      CefRefPtr<CefV8Context> current = CefV8Context::GetCurrentContext();
+      CefRefPtr<CefFrame> f = current ? current->GetFrame() : nullptr;
+      if (*done || !f) {
+        return nullptr;
+      }
+      *done = true;
+      context_created_[f->GetIdentifier().ToString()] = current;  // this document's context, as OnContextCreated notes it
+      SetUpDocument(browser, f, current, bridge);
+      return nullptr;
+    });
+    RunWithFunction(context, kKeptWindowSetUp, CefV8Value::CreateFunction("setUp", setUp));
+    context->Exit();
+  }
+
+  static bool IsInitialEmptyURL(const std::string& url) { return url.empty() || url == "about:blank"; }
+
+  // A main world's per-document part: observers, print hold, the content-loaded report, the frame's bootstrap and the
+  // user scripts, for the frame's document of now.
+  void SetUpDocument(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context,
+                     CefRefPtr<Bridge> bridge) {
+    const std::string frame_key = frame->GetIdentifier().ToString();
+    const std::string url = frame->GetURL().ToString();
+    const bool is_main = frame->IsMain();
+    const bool is_web = IsWeb(url);
+    const bool is_blank_of_web = !is_web && IsBlankFrameOfWebPage(frame);
 
     auto it = browsers_.find(browser->GetIdentifier());
     const bool late_fields = it != browsers_.end() && !kFieldsInjectStart && NativeFormSignalActive(it->second) &&
@@ -4591,6 +4665,13 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   std::map<std::string, CefRefPtr<CefV8Context>> pending_colors_;
   std::map<std::string, PendingFields> pending_fields_;
   std::map<std::string, CefRefPtr<CefV8Context>> context_created_;
+  // Per main frame, the main world made for its initial empty document, until the frame's next commit
+  // (OnContextCreated, SetUpKeptWindowDocument): its context and the bridge its `window.dew` calls.
+  struct InitialEmptyWindow {
+    CefRefPtr<CefV8Context> context;
+    CefRefPtr<Bridge> bridge;
+  };
+  std::map<std::string, InitialEmptyWindow> initial_empty_;
   std::set<std::string> eager_fields_on_context_created_;
   std::map<std::string, MainContent> content_;
   std::map<int, std::string> main_frames_;  // browser id → its main frame here

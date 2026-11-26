@@ -205,7 +205,10 @@ struct TabRowCell: View {
     // target, or another one lit) the outline of its own place, faint.
     let isDragged = tab.liveState.isDraggedInSidebar
     let drag = isDragged ? app.sidebar.tabDrag : nil
-    let inSlot = isDragged && drag?.draggedPosition != nil
+    // Held on a page's row to pair with it (`TabDragSession.attachTarget`): the slot it would have taken goes faint, as
+    // its own place does with no slot, so only the row it pairs with is lit.
+    // `DEW_PAIR_HOLD_SLOT=lit`: the slot stays lit, as before, for side-by-side captures.
+    let inSlot = isDragged && drag?.draggedPosition != nil && (drag?.attachTarget == nil || TabRowView.pairHoldKeepsSlotLit)
     let isSub = inSlot ? (drag?.draggedIsSubTab ?? tab.isSubTab) : tab.isSubTab
     // A row's indent slides when it changes depth in place (its drag slot crossing between page and sub-page, Indent,
     // Remove indent); a cell given another row (scrolling, or a move handing it another page) takes that row's depth at

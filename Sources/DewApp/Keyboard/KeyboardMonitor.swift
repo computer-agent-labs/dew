@@ -44,8 +44,9 @@ final class KeyboardFocusResolver {
       kind = .other(htmlFullscreenTabID: htmlFullscreenTabID(window))
     }
     let isMiniWindow = miniTabID != nil
-    return KeyboardFocusSnapshot(window: kind, responder: responder(in: window, isMiniWindow: isMiniWindow, isBrowserWindow: kind == .main),
-                                 editableFocused: editableFocused(in: window, isMiniWindow: isMiniWindow))
+    let responder = responder(in: window, isMiniWindow: isMiniWindow, isBrowserWindow: kind == .main)
+    return KeyboardFocusSnapshot(window: kind, responder: responder,
+                                 editableFocused: responder == .findField || editableFocused(in: window, isMiniWindow: isMiniWindow))
   }
 
   /// Editable focus of the browser holding the first responder; when no browser holds it, the focused tab's (window /
@@ -80,7 +81,9 @@ final class KeyboardFocusResolver {
     if isMiniWindow || !isBrowserWindow, browserContaining(firstResponder) != nil { return .webContent(.primary) }
     if isPopupModal(firstResponder) { return .webContent(.primary) }
     if let textView = firstResponder as? NSTextView {
-      return .textField(isCommandBar: CommandBarFieldRegistry.isCommandBarFieldEditor(textView), isEmpty: textView.string.isEmpty)
+      let isCommandBar = CommandBarFieldRegistry.isCommandBarFieldEditor(textView)
+      if !isCommandBar, FindFieldRegistry.isFindFieldEditor(textView) { return .findField }
+      return .textField(isCommandBar: isCommandBar, isEmpty: textView.string.isEmpty)
     }
     if firstResponder is NSTextField { return .textField(isCommandBar: false, isEmpty: false) }
     // The main window's focus is about its own panes; a mini-window's other views are its chrome.
@@ -361,6 +364,7 @@ final class KeyboardMonitor {
       // (`performMenuKeyEquivalent` gives the menu the digit on a page's way back).
       switch snapshot.responder {
       case .window, .textField: return menuEvent(event)
+      case .findField: return findFieldKeyDown(event, snapshot: snapshot, modalBefore: modalBefore, started: started)
       case .webContent, .devTools, .extensionPopup: return event
       }
     case .consume:
@@ -369,6 +373,21 @@ final class KeyboardMonitor {
       if let window = event.window ?? NSApp.keyWindow { closeKeyWindow(window) }
       return nil
     }
+  }
+
+  /// A key the pipeline left to the find bar's field: Dew's ⌘ shortcuts the field doesn't use run, as a page's field
+  /// passes them on (`KeyEventPipeline.handleFindFieldKeyDown`: ⌘W, ⌘T, ⌘L). The rest goes on to AppKit as for any field:
+  /// the Edit and Find menus (⌘A, ⌘C, ⌘V, ⌘X, ⌘Z, ⌘G), then the field. Before, AppKit had all of them, and the menus have
+  /// no ⌘W or ⌘T: the field dropped them. Dew asks before the menus, as for a key a page passes on while not typing: its
+  /// shortcut is what the key means here, whatever a menu item happens to answer.
+  private func findFieldKeyDown(_ event: NSEvent, snapshot: KeyboardFocusSnapshot, modalBefore: UUID, started: TimeInterval) -> NSEvent? {
+    let key = KeyEvent(event)
+    guard key.relevantModifiers.contains(.command) else { return menuEvent(event) }
+    let outerKey = handlingKey
+    handlingKey = event.timestamp
+    defer { handlingKey = outerKey }
+    defer { focusCommandBarIfPresented(since: modalBefore, by: event, handlerStarted: started) }
+    return pipeline.handleFindFieldKeyDown(key, snapshot: snapshot) ? nil : menuEvent(event)
   }
 
   // MARK: Opening the command bar by key

@@ -219,6 +219,9 @@ final class AppServices {
     // earlier switch of the lane): at once, as before.
     runtime.closesBrowsersAfterCommit = !SidebarDragFixes.closeUnloadsNow
     runtime.holdsClosesAfterCommit = { [weak windows = self.windows] in windows?.open.contains { $0.nextTurnRefreshPending } ?? false }
+    // E2E runs drive pages and count what's loaded and freed: a page loading ahead by itself (`loadPageAfterClosing`)
+    // would be one more. Off there unless the run asks (`DEW_E2E_LOAD_AHEAD=1`); its own spec turns it on.
+    runtime.loadsPageAfterClosing = !TestLaunch.isE2E() || ProcessInfo.processInfo.environment["DEW_E2E_LOAD_AHEAD"] == "1"
     // Watching clicks from the start: the session's first ⌘⌥-click is known by its keys too, not by those still held.
     _ = LinkClickModifiers.shared
     // Pointer action: link-command-click, link-shift-click, link-peek
@@ -771,7 +774,8 @@ final class AppServices {
       while true {
         do { try await Task.sleep(for: .seconds(60)) } catch { return }
         guard let self else { return }
-        guard self.preferences.enableAutomaticPageSuspension, self.runtime.loadedTabCount > 0 else { continue }
+        // The pass checks the preference itself: the page after the one on screen is read again either way.
+        guard self.runtime.loadedTabCount > 0 else { continue }
         self.runtime.runSuspensionPass()
       }
     }

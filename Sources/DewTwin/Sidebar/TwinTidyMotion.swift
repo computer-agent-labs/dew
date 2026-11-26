@@ -173,8 +173,8 @@ final class TwinTidyWave {
   var isRunning: Bool { startedAt != nil }
 }
 
-/// The broom sweeping over its still swoosh (`TidyBroomButton.sweeping`): the body's bristles' tip (14.78, 21.89 in the
-/// 24 pt drawing) runs 85 % of the way up the swoosh's curve and back, the broom leaning up to 17° about it.
+/// The broom sweeping over its still swoosh (`TidyBroomButton.sweeping`): the right-hand bristles' tip (14.99, 22.68 in
+/// the 24 pt drawing) runs 85 % of the way up the swoosh's curve and back, the broom leaning up to 17° about it.
 @MainActor
 final class TwinTidyBroom {
   let layer = TwinStillLayer()
@@ -190,7 +190,7 @@ final class TwinTidyBroom {
   }
 
   private static func swooshPoint(_ u: Double) -> CGPoint {
-    let p: [(x: Double, y: Double)] = [(19.5, 18.85), (18.936, 20.368), (17.487, 21.469), (15.87, 21.781)]
+    let p: [(x: Double, y: Double)] = [(21.61, 19.79), (21.05, 21.31), (19.6, 22.41), (17.98, 22.72)]
     let v = 1 - u
     let k = [v * v * v, 3 * v * v * u, 3 * v * u * u, u * u * u]
     return CGPoint(x: zip(k, p).reduce(0) { $0 + $1.0 * $1.1.x }, y: zip(k, p).reduce(0) { $0 + $1.0 * $1.1.y })
@@ -202,7 +202,7 @@ final class TwinTidyBroom {
     swoosh.frame = box
     if let image = DewImage.nsImage(named: DewSymbol.tidyBroomSwoosh.rawValue) { swoosh.contents = ink(image) }
     // The body turns about the bristles' tip.
-    let anchor = CGPoint(x: 14.78 / 24, y: 21.89 / 24)
+    let anchor = CGPoint(x: 14.99 / 24, y: 22.68 / 24)
     // The row's layers are flipped (y down), as the drawing is.
     body.anchorPoint = anchor
     body.bounds = box

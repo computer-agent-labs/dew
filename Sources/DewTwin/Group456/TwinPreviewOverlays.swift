@@ -120,7 +120,7 @@ final class TwinPreviewLazySearch: NSView {
     case .icon(let icon):
       TwinPreviewFavicon.draw("\(key).icon", icon, size: 18, in: g, origin: CGPoint(x: 14, y: middle - 9), d: d)
     case .symbol(let name):
-      d.ink("\(key).symbol", d.symbol(name, size: 16, color: TwinPreviewTheme.grape), in: g, center: CGPoint(x: 14 + 9, y: middle))
+      d.ink("\(key).symbol", d.symbol(name, size: 16, color: TwinPreviewTheme.fig), in: g, center: CGPoint(x: 14 + 9, y: middle))
     }
     let hint = d.text(row.hint, size: 14, color: t.text.withAlphaComponent(t.text.alphaComponent * 0.6))
     if let hint { d.ink("\(key).hint", hint, in: g, origin: CGPoint(x: frame.width - 14 - hint.size.width, y: middle - hint.size.height / 2)) }

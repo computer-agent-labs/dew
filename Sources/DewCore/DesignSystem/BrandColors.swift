@@ -12,6 +12,10 @@ extension Bundle {
 /// light/dark and high-contrast variants). Each resolves per appearance.
 public enum BrandColor: String, CaseIterable, Sendable {
   case zero, base, mandarin, raspberry, fig, peachCarbon
+  /// Mandarin as the app's accent (`Color.accentMain`): in light windows a little deeper (sRGB #E76E00 against the
+  /// brand's P3 #FF9638), so text and marks in it read at 3:1 on the light glass; the brand's own in dark windows. The
+  /// brand's art (the sign-in spark, the update icon) keeps `mandarin`.
+  case mandarinAccent
   case alertRed, lightModeOnlyShadow, brandOrange, brandPurple, brandRed
 
   /// The catalog colour (dynamic). Falls back to the light/dark values if the catalog is missing.
@@ -47,6 +51,7 @@ public enum BrandColor: String, CaseIterable, Sendable {
     case .zero: return (RGBA(r: 1, g: 0.988, b: 0.980), RGBA(r: 0.082, g: 0.090, b: 0.118))
     case .base: return (RGBA(r: 1, g: 0.996, b: 0.992), RGBA(r: 0.078, g: 0.086, b: 0.118))
     case .mandarin: return (RGBA(r: 0.969, g: 0.361, b: 0), RGBA(r: 1, g: 0.600, b: 0.341))
+    case .mandarinAccent: return (RGBA(r: 0.969, g: 0.361, b: 0), RGBA(r: 1, g: 0.600, b: 0.341))
     case .raspberry: return (RGBA(r: 1, g: 0.251, b: 0.361), RGBA(r: 1, g: 0.522, b: 0.620))
     case .fig: return (RGBA(r: 0.612, g: 0.420, b: 1), RGBA(r: 0.780, g: 0.659, b: 1))
     case .peachCarbon: return (RGBA(r: 1, g: 0.945, b: 0.902), RGBA(r: 0.286, g: 0.298, b: 0.314))

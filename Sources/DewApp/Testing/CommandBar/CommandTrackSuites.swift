@@ -506,6 +506,171 @@ final class CommandTrackSuites: E2ESuiteProvider {
         ctx.expect(filled.truthy, "the pick fills the mini-window's form")
       }
 
+      // A site's sign-in pop-up (`window.open` straight at the site's own login page): its page gets Dew's scripts (the
+      // helper sets up the document Blink puts in the pop-up's first window), it's a page of its own for saved logins
+      // (`PasswordsSystem+Popups`), and its login's "Save password?" asks over the page that opened it once it closes.
+      s.test("passwords: a site's sign-in pop-up lists the saved logins under its field, a pick fills it, and its sign-in asks to save over the page",
+             timeout: 90, requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let (system, passwords) = try await builtInPasswords(ctx)
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let url = try ctx.fixture("/passwords/popup-site.html")
+        let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID).flatMap { app.library.tab(withID: $0) }, "the site's page")
+        try await ctx.waitUntil("the site displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        try await ctx.waitForJS(browser, "window.__ready === true", timeout: 15)
+        let host = try ctx.unwrap(url.host(), "fixture host")
+        try passwords.controller.store.save(host: host, username: "e2e-popup", password: "e2e-popup-pass", label: "")
+        passwords.controller.storeDidChange()
+        ctx.onCleanup {
+          try? passwords.controller.store.delete(host: host, username: "e2e-popup")
+          passwords.controller.storeDidChange()
+        }
+
+        _ = try await ctx.js(browser, "(document.getElementById('signin').click(), 1)", userGesture: true)
+        try await ctx.waitUntil("the sign-in pop-up", timeout: 10) { app.runtime.popupHandle(for: tab) != nil }
+        let popup = try ctx.unwrap(app.runtime.popupHandle(for: tab), "pop-up")
+        try await ctx.waitForJS(popup, "window.__ready === true && !!document.getElementById('p')", timeout: 15)
+        let page = try ctx.unwrap(passwords.popupPageID(of: popup), "the pop-up's page id")
+
+        try await ctx.step("the pop-up's page has Dew's password script, and its login form reaches Dew") {
+          ctx.expectEqual(try await ctx.js(popup, "typeof window.__dewPasswords").string, "object", "the password script runs in the pop-up")
+          try await ctx.waitUntil("the pop-up's login form reported", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(page) }
+          ctx.expect(!passwords.controller.tabsWithLoginFields.contains(tab.id), "as the pop-up's, not the page's that opened it")
+        }
+
+        try await ctx.step("a click in its password field lists the saved login under it, over the pop-up") {
+          // Drawn in its card first, for the capture.
+          _ = await ctx.poll(timeout: 5) { !popup.state.awaitsFirstDraw && !popup.state.isLoading }
+          await ctx.sleep(0.8)
+          _ = try await ctx.js(popup, "(function(){ var p = document.getElementById('p'); p.focus(); p.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); return true; })()")
+          try await ctx.waitUntil("suggestions up in the pop-up", timeout: 5) { passwords.controller.suggestions[page]?.visible == true }
+          ctx.expectEqual(passwords.controller.suggestions[page]?.credentials.map(\.username), ["e2e-popup"], "the site's saved login")
+          await ctx.sleep(0.6)
+          ctx.capture(w, "popup-login-list")
+        }
+
+        try await ctx.step("a pick fills the pop-up's form") {
+          passwords.controller.selectRow(tabID: page, index: 0)
+          let filled = try await ctx.waitForJS(popup,
+            "document.getElementById('u').value === 'e2e-popup' && document.getElementById('p').value === 'e2e-popup-pass'", timeout: 10)
+          ctx.expect(filled.truthy, "the pick fills the pop-up's username and password")
+          await ctx.sleep(0.3)
+          ctx.capture(w, "popup-login-filled")
+        }
+
+        try await ctx.step("a sign-in with a new password: the pop-up closes, and \"Save password?\" asks over the page") {
+          _ = try await ctx.js(popup, """
+            (function () { document.getElementById('p').value = 'e2e-popup-new'; document.getElementById('login').requestSubmit(); return true; })()
+            """)
+          try await ctx.waitUntil("the pop-up closed itself", timeout: 10) { app.runtime.popupHandle(for: tab) == nil }
+          ctx.expectEqual(try await ctx.js(browser, "window.__result.signedInAs || ''").string, "e2e-popup", "the site got the sign-in")
+          try await ctx.waitUntil("\"Save password?\" asks", timeout: 10) {
+            if case .savePassword(host, "e2e-popup", "e2e-popup-new", true)? = system.env.modals.modal { return true } else { return false }
+          }
+          ctx.expect(passwords.popupPageID(of: popup) == nil, "the pop-up's page is gone")
+          ctx.expect(passwords.pendingSave(tabID: tab.id) != nil, "the save is the opener's to answer")
+          await ctx.sleep(0.4)
+          ctx.capture(w, "popup-save-prompt")
+          system.env.modals.dismiss()
+          passwords.dismissSave(host: host, username: "e2e-popup")  // Not now
+        }
+
+        // A pop-up that stays ("You're signed in") and is closed by the person with Done (`TabRuntime.closePopup`, which
+        // tells no host): its save is asked over the page all the same, and nothing of it is left.
+        try await ctx.step("a pop-up that stays after its sign-in, closed with Done: \"Save password?\" asks over the page") {
+          _ = try await ctx.js(browser, "(document.getElementById('signin-stay').click(), 1)", userGesture: true)
+          try await ctx.waitUntil("the second pop-up", timeout: 10) { app.runtime.popupHandle(for: tab) != nil }
+          let stay = try ctx.unwrap(app.runtime.popupHandle(for: tab), "pop-up")
+          try await ctx.waitForJS(stay, "window.__ready === true && !!document.getElementById('p')", timeout: 15)
+          let stayPage = try ctx.unwrap(passwords.popupPageID(of: stay), "its page id")
+          try await ctx.waitUntil("its login form reported", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(stayPage) }
+          _ = try await ctx.js(stay, """
+            (function () { document.getElementById('u').value = 'e2e-popup-2'; document.getElementById('p').value = 'e2e-popup-2-pass';
+              document.getElementById('login').requestSubmit(); return true; })()
+            """)
+          try await ctx.waitForJS(stay, "document.querySelector('h1').textContent === \"You're signed in\"", timeout: 5)
+          try await ctx.waitUntil("its save pending", timeout: 5) { passwords.controller.pendingSaves[stayPage] != nil }
+          ctx.expect(app.runtime.popupHandle(for: tab) != nil, "the pop-up stays open")
+          // Done, as the card's button does.
+          app.runtime.closePopup(stay)
+          app.modals.dismissPopup(browserID: stay.id)
+          try await ctx.waitUntil("\"Save password?\" asks", timeout: 10) {
+            if case .savePassword(host, "e2e-popup-2", "e2e-popup-2-pass", false)? = system.env.modals.modal { return true } else { return false }
+          }
+          ctx.expect(passwords.popupPageID(of: stay) == nil, "the pop-up's page is gone")
+          ctx.expect(passwords.controller.pendingSaves[stayPage] == nil && passwords.controller.suggestions[stayPage] == nil
+                       && !passwords.controller.tabsWithLoginFields.contains(stayPage), "nothing left under its page id")
+          system.env.modals.dismiss()
+          passwords.dismissSave(host: host, username: "e2e-popup-2")
+        }
+      }
+
+      // A login page in Peek (a locked page's target=_blank link): its page is a page of its own for saved logins, as a
+      // pop-up's is, and the list under its field shows over the Peek. (It went to Dew while drawn nowhere: the page held
+      // ↑ ↓ ⏎ for a list nobody saw.)
+      s.test("passwords: a login page in Peek lists the saved logins under its field, over the Peek, and ↓ moves through them",
+             timeout: 60, requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let (_, passwords) = try await builtInPasswords(ctx)
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let url = try ctx.fixture("/passwords/popup-site.html")
+        let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID).flatMap { app.library.tab(withID: $0) }, "the site's page")
+        try await ctx.waitUntil("the site displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        try await ctx.waitForJS(browser, "window.__ready === true", timeout: 15)
+        let host = try ctx.unwrap(url.host(), "fixture host")
+        try passwords.controller.store.save(host: host, username: "e2e-peek", password: "e2e-peek-pass", label: "")
+        passwords.controller.storeDidChange()
+        let lockedOn = app.preferences.peekLockedPageLinks
+        app.preferences.peekLockedPageLinks = true
+        tab.locked = true
+        tab.lockedURL = tab.url
+        @MainActor func peek() -> (any BrowserHandle)? {
+          guard case .popup(let handle, _)? = app.modals.current, app.runtime.isPeek(handle) else { return nil }
+          return handle
+        }
+        ctx.onCleanup {
+          if let p = peek() { app.runtime.closePeek(p); app.modals.dismissPopup(browserID: p.id) }
+          tab.locked = false
+          app.preferences.peekLockedPageLinks = lockedOn
+          try? passwords.controller.store.delete(host: host, username: "e2e-peek")
+          passwords.controller.storeDidChange()
+        }
+
+        _ = try await ctx.js(browser, "(document.getElementById('peek-login').click(), 1)", userGesture: true)
+        try await ctx.waitUntil("Peek shows", timeout: 10) { peek() != nil }
+        let p = try ctx.unwrap(peek(), "peek")
+        try await ctx.waitForJS(p, "window.__ready === true && !!document.getElementById('p')", timeout: 15)
+        let page = try ctx.unwrap(passwords.popupPageID(of: p), "the Peek's page id")
+        _ = await ctx.poll(timeout: 5) { !p.state.awaitsFirstDraw && !p.state.isLoading }
+        // Shown to the engine: the Peek's page is hidden while it slides in, and a click then goes nowhere.
+        try await ctx.waitForJS(p, "document.visibilityState === 'visible'", timeout: 5)
+        await ctx.sleep(0.3)
+        // The person's click in the password field (trusted mouse events, as DevTools sends them): what puts the focus
+        // there, and what the page's field watcher waits for before it loads the password script.
+        let at = try await ctx.js(p, "(function(){ var r = document.getElementById('p').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()")
+        let x = try ctx.unwrap(at["x"].double, "the field's place"), y = try ctx.unwrap(at["y"].double, "the field's place")
+        for type in ["mousePressed", "mouseReleased"] {
+          _ = try await p.devToolsMethod("Input.dispatchMouseEvent", params: ["type": type, "x": x, "y": y, "button": "left", "clickCount": 1])
+        }
+        try await ctx.waitUntil("suggestions up in the Peek", timeout: 5) { passwords.controller.suggestions[page]?.visible == true }
+        ctx.expectEqual(passwords.controller.suggestions[page]?.credentials.map(\.username), ["e2e-peek"], "the site's saved login")
+        try await ctx.waitUntil("the list drawn over the Peek", timeout: 3) { E2EViewFrames.frame("passwords.suggestions", in: w) != nil }
+
+        // The person's ↓ (a trusted key, as DevTools sends it): the highlight moves, on the list they see.
+        for type in ["rawKeyDown", "keyUp"] {
+          _ = try await p.devToolsMethod("Input.dispatchKeyEvent", params: ["type": type, "modifiers": 0, "key": "ArrowDown", "code": "ArrowDown",
+                                                                            "windowsVirtualKeyCode": 40, "nativeVirtualKeyCode": 40])
+        }
+        try await ctx.waitUntil("↓ moved the highlight", timeout: 5) { passwords.controller.suggestions[page]?.selectedIndex == 1 }
+        ctx.expect(E2EViewFrames.frame("passwords.suggestions", in: w) != nil, "the list is still on screen")
+        await ctx.sleep(0.4)
+        ctx.capture(w, "peek-login-list")
+      }
+
       /// Dew Keychain as the default password manager for a save-prompt test (the state restore puts the profile's back).
       @MainActor func builtInPasswords(_ ctx: E2EContext) async throws -> (CommandSystem, PasswordsSystem) {
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
@@ -1127,24 +1292,163 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.capture(w, "extensions-popover")
         }
 
-        try await ctx.step("Send to side docks the same page in the right panel; its button sends it back to its icon") {
+        /// The popup's page on screen in the frame tagged `id`: in this window, not hidden, with a size, its centre inside
+        /// that frame. A page left in the right panel's departing view shows the popover as an empty gray card.
+        @MainActor func pageShown(_ handle: any BrowserHandle, in id: String) -> Bool {
+          let view = handle.view
+          guard view.window === w, !view.isHiddenOrHasHiddenAncestor, view.bounds.width > 1, view.bounds.height > 1,
+                let frame = E2EViewFrames.frame(id, in: w) else { return false }
+          let rect = view.convert(view.bounds, to: nil)
+          return frame.contains(NSPoint(x: rect.midX, y: rect.midY))
+        }
+        @MainActor func pageWhere(_ handle: any BrowserHandle) -> String {
+          let view = handle.view
+          return "window \(view.window === w), hidden \(view.isHiddenOrHasHiddenAncestor), in window \(view.convert(view.bounds, to: nil)), "
+            + "popover \(String(describing: E2EViewFrames.frame("extension.popover", in: w))), "
+            + "side \(String(describing: E2EViewFrames.frame("extension.side.page", in: w)))"
+        }
+        /// Waits (bounded) for the page in the frame tagged `id`, saying where it is if it never gets there.
+        @MainActor func waitForPage(_ handle: any BrowserHandle, in id: String, _ description: String) async throws {
+          do {
+            try await ctx.waitUntil(description, timeout: 3) { pageShown(handle, in: id) }
+          } catch {
+            ctx.log("the popup's page: \(pageWhere(handle))")
+            throw error
+          }
+        }
+
+        /// A picture of the page in `window`'s side card: a Chromium compositor context hosted in its layers
+        /// (`CALayerHost`). With the page in the popover, that's its mirror.
+        @MainActor func mirrorShown(in window: NSWindow) -> Bool {
+          guard let content = window.contentView, let sideHost = RightPanelFrames.sideCardHost(in: content), sideHost.window === window,
+                let layer = sideHost.layer, let hostClass = NSClassFromString("CALayerHost") else { return false }
+          func hosts(_ layer: CALayer) -> Bool {
+            !layer.isHidden && (layer.isKind(of: hostClass) || (layer.sublayers ?? []).contains(where: hosts))
+          }
+          return hosts(layer)
+        }
+        @MainActor func showsPopupView(_ state: AppState) -> Bool {
+          if case .modal(.extensionPopup) = state.rightPanel.sideViewType { true } else { false }
+        }
+
+        try await ctx.step("Send to side docks the same page in the right panel; its button sends it back to its icon, its page showing") {
           let handle = try ctx.unwrap(extensions.popup?.handle, "popup browser")
           _ = try await ctx.js(handle, "(document.getElementById('q').value = 'kept', true)")
-          try await clickInPopover("extension.popover.sendToSide") { extensions.movePopup(to: .side) }
-          try await ctx.waitUntil("popup docked in the right panel", timeout: 5) { extensions.sidePopupExtensionID == probe.id && app.rightPanel.showing }
-          ctx.expect(extensions.popup?.handle === handle, "the same page moved (not reopened)")
-          let docked = try await ctx.js(handle, "document.getElementById('q').value")
-          ctx.expectEqual(docked.string, "kept", "what was typed stays")
-          await ctx.sleep(0.4)
-          ctx.capture(w, "extensions-popup-docked")
-          try await ctx.waitUntil("the side view's button laid out", timeout: 5) { E2EViewFrames.frame("extension.side.backToIcon", in: w) != nil }
-          try await click("extension.side.backToIcon") { extensions.movePopup(to: .anchored) }
-          try await ctx.waitUntil("back under its icon, the panel closed", timeout: 5) { popoverHangsFromIcon() && !app.rightPanel.showing }
-          ctx.expect(extensions.popup?.handle === handle, "still the same page")
+          let sideHost = try ctx.unwrap(w.contentView.flatMap { RightPanelFrames.sideCardHost(in: $0) }, "the side card's host")
+          // Docked and back again a few times: the page goes with the popup each time and stays there once the right
+          // panel's slide is over (never an empty gray card).
+          for round in 1...3 {
+            try await ctx.waitUntil("Send to side laid out (round \(round))", timeout: 5) {
+              E2EViewFrames.frame("extension.popover.sendToSide", in: w) != nil
+            }
+            try await clickInPopover("extension.popover.sendToSide") { extensions.movePopup(to: .side) }
+            try await ctx.waitUntil("popup docked in the right panel (round \(round))", timeout: 5) {
+              extensions.sidePopupExtensionID == probe.id && app.rightPanel.showing
+            }
+            ctx.expect(extensions.popup?.handle === handle, "the same page moved, not reopened (round \(round))")
+            await ctx.sleep(0.6)
+            try await waitForPage(handle, in: "extension.side.page", "its page shows in the right panel (round \(round))")
+            if round == 1 {
+              let docked = try await ctx.js(handle, "document.getElementById('q').value")
+              ctx.expectEqual(docked.string, "kept", "what was typed stays")
+              ctx.capture(w, "extensions-popup-docked")
+            }
+            try await ctx.waitUntil("the side view's button laid out (round \(round))", timeout: 5) {
+              E2EViewFrames.frame("extension.side.backToIcon", in: w) != nil
+            }
+            // Round 1, at every run-loop activity while the right panel slides shut: its side view is still the popup's,
+            // with a mirror of its page (a picture of the page as it goes, not the manager and Home
+            // flipping in); the live page is already in the popover. Round 3: with animations off nothing slides, so
+            // nothing is mirrored and the side view goes at once.
+            final class Slide { var leaving = 0, mirrored = 0 }
+            let slide = Slide()
+            let observer = round == 1 ? CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.allActivities.rawValue, true, 0) { _, _ in
+              MainActor.assumeIsolated {
+                guard sideHost.phase == .leaving else { return }
+                slide.leaving += 1
+                if mirrorShown(in: w) && showsPopupView(app) { slide.mirrored += 1 }
+              }
+            } : nil
+            if let observer { CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes) }
+            do {
+              let animationsWere = AnimationPolicy.app
+              if round == 3 { AnimationPolicy.app = .disabled }
+              defer { AnimationPolicy.app = animationsWere }
+              try await click("extension.side.backToIcon") { extensions.movePopup(to: .anchored) }
+              if round == 3 {
+                // Within the click's run-loop turn: the AppKit app's views follow it later in that turn (TwinObservation);
+                // when the harness clicks by calling the action, the check runs before that turn ends.
+                try await ctx.waitUntil("animations off: nothing slides or is mirrored, the side view goes at once", timeout: 0.1) {
+                  sideHost.phase != .leaving && !mirrorShown(in: w) && app.rightPanel.sideViewType == .home
+                }
+              }
+            }
+            try await ctx.waitUntil("the side view's gone back from the popup's, no mirror left (round \(round))", timeout: 3) {
+              !mirrorShown(in: w) && app.rightPanel.sideViewType == .home
+            }
+            if let observer {
+              CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
+              ctx.expect(slide.leaving > 0, "the right panel slid shut", "\(slide.leaving) activities")
+              ctx.expect(slide.mirrored == slide.leaving, "the popup's side view with its page mirrored all the way out",
+                         "\(slide.mirrored) of \(slide.leaving) activities")
+            }
+            try await ctx.waitUntil("back under its icon, the panel closed (round \(round))", timeout: 5) {
+              popoverHangsFromIcon() && !app.rightPanel.showing
+            }
+            ctx.expect(extensions.popup?.handle === handle, "still the same page (round \(round))")
+            await ctx.sleep(0.6)
+            ctx.capture(w, "extensions-popover-back-to-icon-\(round)")
+            try await waitForPage(handle, in: "extension.popover", "its page shows in the popover again (round \(round))")
+          }
           let back = try await ctx.js(handle, "document.getElementById('q').value")
           ctx.expectEqual(back.string, "kept", "what was typed still stays")
           try await clickPinnedIcon()
           try await ctx.waitUntil("a second click on the icon closes the popover", timeout: 5) { extensions.popup == nil }
+        }
+
+        try await ctx.step("in a second window: docked there and back to its icon, that window's side view goes back once its own panel has slid shut") {
+          let windows = try ctx.unwrap(app.services.windows, "windows")
+          model.move(probe.id, to: .global, from: workspace)   // active in the second window's workspace too
+          let second = try ctx.unwrap(windows.openNewWindow(presentsSearch: false), "a second browser window")
+          @MainActor func putBack() async {
+            if extensions.popup != nil { extensions.closePopup() }
+            if second.window?.isVisible == true { second.window?.close() }
+            windows.activate(app)
+            model.move(probe.id, to: .workspace(workspace), from: workspace)
+            await model.syncChromeEnabledState(for: workspace)
+          }
+          ctx.onCleanup { await putBack() }
+          try await ctx.waitUntil("the second window is the active one", timeout: 5) { windows.active === second && second.window?.isVisible == true }
+          let w2 = try ctx.unwrap(second.window, "the second window")
+          let workspace2 = try ctx.unwrap(second.currentWorkspace?.id, "the second window's workspace")
+          await model.syncChromeEnabledState(for: workspace2)
+          let page2 = await d.e2eCreateTab(url: try ctx.fixture("/extension/page.html"), workspaceID: workspace2.uuidString, parentID: nil, select: true)
+          try await ctx.waitUntil("a page shows in the second window", timeout: 10) {
+            second.focusedTab?.id.uuidString == page2 && second.focusedTab.flatMap { app.runtime.browser(for: $0) }?.view.window === w2
+          }
+          try await ctx.waitUntil("probe enabled for it", timeout: 10) {
+            await extensions.controller.refresh()
+            return extensions.controller.installed.first { $0.id == probe.id }?.isEnabled == true
+          }
+          extensions.togglePopup(probe.id, placement: .side)
+          try await ctx.waitUntil("docked in the second window's right panel", timeout: 10) {
+            extensions.sidePopupExtensionID == probe.id && second.rightPanel.showing && showsPopupView(second)
+          }
+          let sideHost2 = try ctx.unwrap(w2.contentView.flatMap { RightPanelFrames.sideCardHost(in: $0) }, "its side card's host")
+          await ctx.sleep(0.6)
+          let firstSideView = app.rightPanel.sideViewType
+          extensions.movePopup(to: .anchored)
+          try await ctx.waitUntil("its panel slid shut", timeout: 3) { sideHost2.phase == .hidden }
+          // At its slide's end, not the 1 s fallback: the end-of-slide is the second window's own.
+          try await ctx.waitUntil("the second window's side view back to Home with its slide, no mirror left", timeout: 0.2) {
+            second.rightPanel.sideViewType == .home && !mirrorShown(in: w2)
+          }
+          ctx.expectEqual(app.rightPanel.sideViewType, firstSideView, "the first window's side view untouched")
+          // Back to the first window as it was, for the steps after.
+          await putBack()
+          try await ctx.waitUntil("the first window active again, the probe in this workspace only", timeout: 5) {
+            windows.active === app && extensions.currentWorkspaceID == workspace && model.scope(of: probe.id, in: workspace) == .workspace(workspace)
+          }
         }
 
         try await ctx.step("not pinned: opened (as P or the launcher do), its icon shows in the title row only while open") {

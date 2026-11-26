@@ -1,0 +1,459 @@
+import XCTest
+@testable import DewCore
+
+/// Pages paired with a main page (`BrowserActions.attach`): any page can join a main page as
+/// its side page; the pair shows together and the attached page beside no other page; the split screen goes back as it
+/// was (or closes, Side empty) when a page without one shows; moves, Undo and drags keep it straight.
+@MainActor
+final class AttachedSidePageTests: XCTestCase {
+  private var library: BrowserLibrary!
+  private var ws: Workspace!
+  private var actions: BrowserActions!
+  private var effects: RecordingEffects!
+
+  override func setUp() async throws {
+    library = Fixture.library()
+    ws = Fixture.workspace("W", in: library)
+    library.currentWorkspace = ws
+    effects = RecordingEffects()
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "attach-\(UUID())")!), effects: effects)
+  }
+
+  private func page(_ n: String, side: Bool = false) -> BrowserTab {
+    let tab = Fixture.tab("https://\(n).com", title: n, in: ws)
+    tab.displayInSideView = side
+    return tab
+  }
+
+  /// Docs with Notes attached, Mail with none, and Other, a side page shown before. The split screen goes with the pair;
+  /// back on Mail it's closed, even when it was open on Other before (a pair's split screen doesn't
+  /// become the general one), with Other Side's page again for when it's opened.
+  func testThePairShowsTogetherAndTheSplitScreenComesBackAsItWas() {
+    let docs = page("docs"), mail = page("mail"), notes = page("notes", side: true), other = page("other", side: true)
+    let todo = page("todo"), list = page("list", side: true)
+    actions.setPrimary(mail, in: ws)
+    actions.setSecondary(other, in: ws)
+    effects.panel = RightPanelShown(showing: false, view: .sideWebView)
+
+    XCTAssertTrue(actions.attach(notes, to: docs))
+    XCTAssertTrue(ws.secondaryTab === other, "Docs isn't shown: nothing moves yet")
+    actions.goToTab(docs)
+    XCTAssertTrue(ws.secondaryTab === notes)
+    XCTAssertEqual(effects.splitScreenOpen, true, "opened for the pair")
+    XCTAssertEqual(ws.liveState.focusedOn, .primary, "the keys stay on the main page")
+
+    actions.goToTab(mail)
+    XCTAssertTrue(ws.secondaryTab === other, "back to the side page shown before")
+    XCTAssertEqual(effects.splitScreenOpen, false, "closed again, as it was")
+
+    // Open on Other this time, and from one pair to another: back on Mail, closed, Other Side's page.
+    actions.attach(list, to: todo)
+    effects.setSplitScreen(open: true)
+    actions.goToTab(docs)
+    actions.goToTab(todo)
+    XCTAssertTrue(ws.secondaryTab === list)
+    actions.goToPreviousTab()
+    XCTAssertTrue(ws.primaryTab === mail, "↑ from Todo")
+    XCTAssertTrue(ws.secondaryTab === other)
+    XCTAssertEqual(effects.splitScreenOpen, false, "not the general split screen after a pair")
+  }
+
+  /// A page attached to a main page is that page's alone. Shown beside Docs, then attached
+  /// to it, it isn't beside Mail after, nor in Side's list or its walk: with no loose side page, Side is empty for Mail
+  /// and its split screen closed. Attached while it shows beside Mail, it leaves Mail's split screen.
+  func testAnAttachedPageShowsBesideNoOtherPage() {
+    let docs = page("docs"), mail = page("mail"), notes = page("notes"), memo = page("memo")
+    actions.setPrimary(docs, in: ws)
+    actions.toggleTabInSideView(notes)
+    XCTAssertTrue(ws.secondaryTab === notes && effects.isSplitScreenOpen)
+    XCTAssertTrue(actions.attach(notes, to: docs))
+    XCTAssertTrue(ws.secondaryTab === notes, "still beside Docs, its page")
+
+    actions.goToTab(mail)
+    XCTAssertNil(ws.secondaryTab, "not beside Mail")
+    XCTAssertFalse(effects.isSplitScreenOpen, "nothing to show beside Mail: closed")
+    XCTAssertFalse(ws.secondaryTabs.contains(notes), "nor in Side's list, which every pick of a side page reads")
+    effects.setSplitScreen(open: true)
+    XCTAssertNil(ws.secondaryTab, "opened, Side is empty for Mail")
+
+    // Memo, shown beside Mail, attached to Docs: it goes from Mail's split screen.
+    actions.toggleTabInSideView(memo)
+    XCTAssertTrue(ws.secondaryTab === memo)
+    actions.attach(memo, to: docs)
+    XCTAssertNil(ws.secondaryTab)
+    XCTAssertFalse(effects.isSplitScreenOpen)
+    actions.goToTab(docs)
+    XCTAssertTrue(ws.secondaryTab === memo, "Docs' side page now (Notes let go of it)")
+    XCTAssertTrue(ws.secondaryTabs.contains(notes), "Notes is a loose side page again")
+  }
+
+  /// A main page joins another as its side page, without going to Side first: the page shown
+  /// dropped on Docs' row goes beside Docs, which comes forward, and leaves Main's list. One Undo puts it back.
+  func testAMainPageJoinsAnotherAsItsSidePage() {
+    let docs = page("docs"), mail = page("mail")
+    actions.setPrimary(mail, in: ws)
+    effects.panel = RightPanelShown(showing: false, view: .sideWebView)
+    XCTAssertTrue(actions.canAttach(mail, to: docs))
+    XCTAssertTrue(actions.attach(mail, to: docs))
+    XCTAssertTrue(mail.displayInSideView && ws.attachedMain(of: mail) === docs)
+    XCTAssertTrue(ws.primaryTab === docs, "the page it joined comes forward")
+    XCTAssertTrue(ws.secondaryTab === mail)
+    XCTAssertTrue(effects.isSplitScreenOpen)
+    XCTAssertEqual(ws.liveState.focusedOn, .secondary, "the page you were on keeps the keys")
+    XCTAssertFalse(ws.secondaryTabs.contains(mail), "not in the Side section")
+    XCTAssertEqual(effects.undoStack.last?.title, "Paired")
+
+    effects.performUndo()
+    XCTAssertFalse(mail.displayInSideView)
+    XCTAssertNil(mail.attachedToID)
+    XCTAssertTrue(ws.primaryTab === mail, "shown as before")
+  }
+
+  /// A side page picked by hand while the pair shows stays when the main page changes; clicking an attached side page
+  /// brings its main page.
+  func testASidePagePickedSinceStaysAndAnAttachedSidePageBringsItsMainPage() {
+    let docs = page("docs"), mail = page("mail"), notes = page("notes", side: true), other = page("other", side: true)
+    actions.setPrimary(mail, in: ws)
+    actions.attach(notes, to: docs)
+    actions.goToTab(docs)
+    actions.goToTab(other)
+    actions.goToTab(mail)
+    XCTAssertTrue(ws.secondaryTab === other)
+
+    actions.goToTab(notes)
+    XCTAssertTrue(ws.primaryTab === docs)
+    XCTAssertTrue(ws.secondaryTab === notes)
+    XCTAssertEqual(ws.liveState.focusedOn, .secondary)
+  }
+
+  /// One side page per main page, one main page per side page; a page leaving Side (or a main page going there) lets go,
+  /// and the move's Undo puts the pair back. Separate and attach have their own Undo.
+  func testAPairStaysOneToOneAndMovesAndUndoKeepItStraight() throws {
+    let docs = page("docs"), mail = page("mail"), notes = page("notes", side: true), other = page("other", side: true)
+    actions.attach(notes, to: docs)
+    actions.attach(other, to: docs)
+    XCTAssertTrue(ws.attachedSide(of: docs) === other)
+    XCTAssertNil(notes.attachedToID, "Docs had Notes: it lets go")
+    actions.attach(other, to: mail)
+    XCTAssertNil(ws.attachedSide(of: docs))
+    XCTAssertTrue(ws.attachedMain(of: other) === mail)
+
+    actions.undoableDrop(in: ws) { actions.toggleTabInSideView(other) }
+    XCTAssertNil(other.attachedToID, "in Main: no longer attached")
+    effects.performUndo()
+    XCTAssertTrue(ws.attachedMain(of: other) === mail, "the move's Undo puts it back")
+
+    actions.undoableDrop(in: ws) { actions.toggleTabInSideView(mail) }
+    XCTAssertNil(other.attachedToID, "its main page went to Side")
+    effects.performUndo()
+    XCTAssertTrue(ws.attachedSide(of: mail) === other)
+
+    XCTAssertTrue(actions.detach(other))
+    XCTAssertNil(ws.attachedSide(of: mail))
+    XCTAssertFalse(other.displayInSideView, "Separate: a main page of its own")
+    let order = ws.primaryTabs
+    XCTAssertEqual(order.firstIndex(of: other), order.firstIndex(of: mail).map { $0 + 1 }, "right under Mail")
+    effects.performUndo()
+    XCTAssertTrue(ws.attachedSide(of: mail) === other)
+    actions.attach(other, to: mail)
+    XCTAssertFalse(actions.canAttach(mail, to: docs), "a main page with a side page of its own stays as it is")
+    let parent = page("parent", side: true)
+    let child = Fixture.tab("https://child.com", title: "child", in: ws, parent: parent)
+    child.displayInSideView = true
+    XCTAssertFalse(actions.canAttach(parent, to: docs), "a page with subpages stays in its list")
+    XCTAssertFalse(actions.canAttach(child, to: docs), "so does a subpage")
+    let fresh = actions.createTab(in: ws, url: BrowserTab.newPageURL)!
+    XCTAssertFalse(actions.canAttach(fresh, to: docs), "nor an unused New Page, which Docs taking its pane would prune")
+    XCTAssertFalse(actions.canAttach(page("solo"), to: fresh), "nor joins one, which the next page shown prunes")
+  }
+
+  /// A side page dragged out of its pair (its row's right half) lands on its own where the drop puts it, never as a
+  /// subpage; one Undo pairs them again.
+  func testASidePageDraggedOutOfItsPairLetsGoOfIt() {
+    let docs = page("docs"), mail = page("mail"), notes = page("notes", side: true)
+    actions.attach(notes, to: docs)
+    let s = TabDragSession(draggingTab: notes)
+    XCTAssertTrue(s.leavesPair)
+    s.draggedPosition = DropSlot(tab: mail, above: false)
+    _ = s.updateHorizontal(fractionX: 0.9)
+    XCTAssertNotEqual(s.draggedIsSubTab, true, "on its own, not Mail's subpage")
+    XCTAssertNotEqual(TabDropResolver.dropOnList(s, actions: actions), .cancelled)
+    XCTAssertNil(notes.attachedToID)
+    XCTAssertFalse(notes.displayInSideView, "in Main, under Mail")
+    XCTAssertNil(notes.parent)
+    effects.performUndo()
+    XCTAssertTrue(ws.attachedSide(of: docs) === notes, "one Undo pairs them again")
+  }
+
+  /// A pair in a workspace the window doesn't show follows as within one: a page opened there from another workspace
+  /// brings its pair, opening the split screen, or Side lets go of another page's; its side page brings its main page.
+  func testAPairFollowsAPageOpenedFromAnotherWorkspace() {
+    let docs = page("docs"), mail = page("mail"), notes = page("notes", side: true)
+    let away = Fixture.tab("https://away.com", title: "away", in: Fixture.workspace("Away", in: library))
+    actions.attach(notes, to: docs)
+    actions.goToTab(docs)
+    actions.goToTab(away)
+    XCTAssertFalse(effects.isSplitScreenOpen, "Away has no side page")
+
+    actions.goToTab(mail)
+    XCTAssertTrue(library.currentWorkspace === ws && ws.primaryTab === mail)
+    XCTAssertNil(ws.secondaryTab, "Notes isn't beside Mail")
+    XCTAssertFalse(effects.isSplitScreenOpen)
+
+    actions.goToTab(away)
+    actions.goToTab(docs)
+    XCTAssertTrue(ws.secondaryTab === notes, "Docs brings Notes")
+    XCTAssertTrue(effects.isSplitScreenOpen)
+
+    actions.goToTab(mail)
+    actions.goToTab(away)
+    actions.goToTab(notes)
+    XCTAssertTrue(ws.primaryTab === docs && ws.secondaryTab === notes, "Notes brings Docs")
+    XCTAssertTrue(effects.isSplitScreenOpen)
+    XCTAssertEqual(ws.liveState.focusedOn, .secondary)
+
+    // To a workspace showing a loose side page: the pair's split screen isn't its general one.
+    let aside = Fixture.tab("https://aside.com", title: "aside", in: away.workspace!)
+    aside.displayInSideView = true
+    away.workspace!.secondaryTab = aside
+    actions.goToTab(away)
+    XCTAssertTrue(away.workspace!.secondaryTab === aside, "Aside stays Away's side page")
+    XCTAssertFalse(effects.isSplitScreenOpen)
+
+    // Aside itself, asked for from the pair: shown, its split screen open.
+    actions.goToTab(docs)
+    actions.goToTab(aside)
+    XCTAssertTrue(library.currentWorkspace === away.workspace && away.workspace!.secondaryTab === aside)
+    XCTAssertTrue(effects.isSplitScreenOpen)
+
+    // Asked for where the page shown has a pair: Aside, as it would be from its own workspace, not that pair's page.
+    let memo = Fixture.tab("https://memo.com", title: "memo", in: away.workspace!)
+    memo.displayInSideView = true
+    actions.attach(memo, to: away)
+    XCTAssertTrue(away.workspace!.secondaryTab === memo)
+    actions.goToTab(docs)
+    let memoUsed = memo.lastAccessed
+    actions.goToTab(aside)
+    XCTAssertTrue(away.workspace!.secondaryTab === aside)
+    XCTAssertEqual(away.workspace!.liveState.focusedOn, .secondary)
+    XCTAssertTrue(effects.isSplitScreenOpen)
+    XCTAssertEqual(memo.lastAccessed, memoUsed, "Memo never showed on the way")
+
+    // An unused New Page in Side there, asked for the same way: shown, not pruned by the pair on the way. (Made once the
+    // window has left Away, which prunes the unused New Pages of a workspace it leaves.)
+    actions.goToTab(docs)
+    let blank = Fixture.tab(BrowserTab.newPageURL.absoluteString, in: away.workspace!)
+    blank.displayInSideView = true
+    actions.goToTab(blank)
+    XCTAssertTrue(away.workspace!.secondaryTab === blank && away.workspace!.tabs.contains(blank))
+
+    // Away's main page unpaired since, a panel noted for a pair there: asked for the same way, it's forgotten.
+    actions.detach(memo)
+    away.workspace!.liveState.beforePair = .init(panel: RightPanelShown(showing: true, view: .assistant))
+    actions.goToTab(docs)
+    actions.goToTab(aside)
+    XCTAssertTrue(away.workspace!.secondaryTab === aside)
+    XCTAssertNil(away.workspace!.liveState.beforePair)
+  }
+
+  /// The pair's side page closed while it shows: its split screen closes with it, and no loose side page goes beside the
+  /// main page, which has no pair now.
+  func testClosingAShownPairsSidePageClosesItsSplitScreen() {
+    let docs = page("docs"), notes = page("notes", side: true)
+    _ = page("other", side: true)
+    actions.attach(notes, to: docs)
+    actions.goToTab(docs)
+    XCTAssertTrue(ws.secondaryTab === notes && effects.isSplitScreenOpen)
+    XCTAssertTrue(actions.removeTab(notes))
+    XCTAssertTrue(ws.primaryTab === docs)
+    XCTAssertNil(ws.secondaryTab, "Other isn't put beside Docs")
+    XCTAssertFalse(effects.isSplitScreenOpen)
+    XCTAssertEqual(ws.liveState.focusedOn, .primary)
+
+    // The pair opened from another workspace (not the person's own pick in this one): the same, never a jump back there.
+    let memo = page("memo", side: true)
+    actions.attach(memo, to: docs)
+    let away = Fixture.tab("https://away.com", title: "away", in: Fixture.workspace("Away", in: library))
+    actions.goToTab(away)
+    actions.goToTab(docs)
+    XCTAssertTrue(ws.secondaryTab === memo)
+    XCTAssertTrue(actions.removeTab(memo))
+    XCTAssertTrue(library.currentWorkspace === ws && ws.primaryTab === docs)
+    XCTAssertNil(ws.secondaryTab)
+    XCTAssertFalse(effects.isSplitScreenOpen)
+  }
+
+  /// A main page that isn't shown paired with another that isn't either (a drag from Main): Side keeps the page it
+  /// showed and the split screen stays open.
+  func testPairingPagesNotShownLeavesTheSplitScreenAsItWas() {
+    let docs = page("docs"), mail = page("mail"), memo = page("memo"), other = page("other", side: true)
+    actions.setPrimary(mail, in: ws)
+    actions.goToTab(other)
+    XCTAssertTrue(ws.secondaryTab === other && effects.isSplitScreenOpen)
+    XCTAssertTrue(actions.attach(memo, to: docs))
+    XCTAssertTrue(ws.primaryTab === mail)
+    XCTAssertTrue(ws.secondaryTab === other, "Other stays beside Mail")
+    XCTAssertTrue(effects.isSplitScreenOpen)
+    XCTAssertNil(memo.lastAccessed, "never shown: not the page used last")
+    actions.goToTab(docs)
+    XCTAssertTrue(ws.secondaryTab === memo)
+
+    // Side showing an unused New Page: it stays, not pruned on the way.
+    let fresh = Fixture.tab(BrowserTab.newPageURL.absoluteString, in: ws)
+    fresh.displayInSideView = true
+    actions.goToTab(mail)
+    actions.setSecondary(fresh, in: ws)
+    XCTAssertTrue(actions.attach(page("todo"), to: page("list")))
+    XCTAssertTrue(ws.secondaryTab === fresh && ws.tabs.contains(fresh))
+  }
+
+  /// Undo of a Separate after another page was opened puts the pair back, not its side page beside that page.
+  func testUndoingASeparateNeverPutsTheSidePageBesideAnotherPage() {
+    let docs = page("docs"), mail = page("mail"), notes = page("notes", side: true)
+    actions.attach(notes, to: docs)
+    actions.goToTab(docs)
+    XCTAssertTrue(actions.detach(notes))
+    actions.goToTab(mail)
+    effects.performUndo()
+    XCTAssertTrue(ws.attachedSide(of: docs) === notes, "paired again")
+    XCTAssertTrue(ws.primaryTab === mail)
+    XCTAssertFalse(ws.secondaryTab === notes, "not beside Mail")
+    XCTAssertFalse(effects.isSplitScreenOpen)
+
+    // Separated while not shown, Docs opened since: Undo pairs them, and Notes comes beside Docs.
+    XCTAssertTrue(actions.detach(notes))
+    actions.goToTab(docs)
+    XCTAssertNil(ws.secondaryTab)
+    effects.performUndo()
+    XCTAssertTrue(ws.secondaryTab === notes)
+    XCTAssertTrue(effects.isSplitScreenOpen)
+
+    // The pair's split screen closed by hand, Memo paired with Docs instead (it opens), Undo: Notes back, still closed.
+    effects.setSplitScreen(open: false)
+    let memo = page("memo", side: true)
+    XCTAssertTrue(actions.attach(memo, to: docs))
+    XCTAssertTrue(effects.isSplitScreenOpen)
+    effects.performUndo()
+    XCTAssertTrue(ws.attachedSide(of: docs) === notes)
+    XCTAssertTrue(ws.secondaryTab === notes)
+    XCTAssertFalse(effects.isSplitScreenOpen)
+
+    // Separated while not shown, Docs opened and Side opened empty by hand since: Undo puts Notes back in Side.
+    actions.goToTab(mail)
+    XCTAssertTrue(actions.detach(notes))
+    actions.goToTab(docs)
+    effects.setSplitScreen(open: true)
+    XCTAssertNil(ws.secondaryTab)
+    effects.performUndo()
+    XCTAssertTrue(ws.secondaryTab === notes)
+    XCTAssertTrue(effects.isSplitScreenOpen)
+
+    // Paired with the split screen open, closed by hand after, Undo: Notes back in Side, the split screen still closed.
+    effects.setSplitScreen(open: true)
+    XCTAssertTrue(actions.attach(memo, to: docs))
+    effects.setSplitScreen(open: false)
+    effects.performUndo()
+    XCTAssertTrue(ws.secondaryTab === notes)
+    XCTAssertFalse(effects.isSplitScreenOpen)
+  }
+
+  /// A pair that took Dew Agent's panel, undone: the panel comes back and the pair keeps no panel to give back later.
+  func testUndoingAPairForgetsThePanelItTook() {
+    let docs = page("docs"), notes = page("notes", side: true)
+    actions.setPrimary(docs, in: ws)
+    effects.panel = RightPanelShown(showing: true, view: .assistant)
+    XCTAssertTrue(actions.attach(notes, to: docs))
+    XCTAssertTrue(effects.isSplitScreenOpen)
+    effects.performUndo()
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .assistant))
+    XCTAssertNil(ws.liveState.beforePair)
+  }
+
+  /// Separated, a page goes right under its partner as a drop there would: in its folder.
+  func testASeparatedPageGoesIntoItsPartnersFolder() {
+    let docs = page("docs"), notes = page("notes", side: true)
+    let folder = PageFolder(name: "Work", icon: "📁")
+    ws.insertFolder(folder)
+    docs.setMembership(FolderMembership(folderID: folder.id, dividerID: nil))
+    FolderLayout.normalize(ws)
+    actions.attach(notes, to: docs)
+    XCTAssertTrue(actions.detach(notes))
+    XCTAssertEqual(notes.membership?.folderID, folder.id)
+  }
+
+  /// Two Macs attached two pages to one main page at once: the first is its pair, the other stays a loose side page in
+  /// Side, never hidden from both.
+  func testTwoPagesNamingOneMainPageLeaveOneLoose() {
+    let docs = page("docs"), notes = page("notes", side: true), memo = page("memo", side: true)
+    notes.attachedToID = docs.id
+    memo.attachedToID = docs.id
+    XCTAssertTrue(ws.attachedSide(of: docs) === notes)
+    XCTAssertTrue(ws.attachedMain(of: notes) === docs)
+    XCTAssertNil(ws.attachedMain(of: memo), "Memo isn't Docs' pair")
+    XCTAssertEqual(ws.secondaryTabs, [memo], "Memo stays in Side")
+    XCTAssertFalse(TabDragSession(draggingTab: memo).leavesPair, "dragged as a loose side page")
+    XCTAssertTrue(actions.attach(memo, to: docs), "and paired with Docs by hand")
+    XCTAssertTrue(ws.attachedSide(of: docs) === memo)
+    XCTAssertEqual(ws.secondaryTabs, [notes])
+  }
+
+  /// An attached side page shows in its main page's row, not in the Side section; separated, it's a main page under
+  /// its partner.
+  func testAnAttachedSidePageLeavesTheSideSection() {
+    let docs = page("docs"), notes = page("notes", side: true), other = page("other", side: true)
+    func sideRows() -> [String] {
+      SidebarRowsBuilder.rows(for: ws, drag: nil).compactMap {
+        if case .tab(let tab, .side) = $0.kind { return tab.title } else { return nil }
+      }
+    }
+    XCTAssertEqual(sideRows(), ["notes", "other"])
+    actions.attach(notes, to: docs)
+    XCTAssertEqual(sideRows(), ["other"])
+    actions.detach(notes)
+    XCTAssertEqual(sideRows(), ["other"])
+    let mainRows = SidebarRowsBuilder.rows(for: ws, drag: nil).compactMap {
+      if case .tab(let tab, .main) = $0.kind { return tab.title } else { return nil }
+    }
+    XCTAssertEqual(mainRows, ["docs", "notes"])
+  }
+
+  /// A page held over the middle of a main page's row for `attachDwell` attaches to it at the drop, from either
+  /// section; passing over a row's middle, over its top or bottom, or with several pages, it moves as before.
+  func testAPageHeldOverTheMiddleOfAMainPagesRowAttachesToIt() {
+    let docs = page("docs"), mail = page("mail"), notes = page("notes", side: true)
+    let allowed: (BrowserTab, BrowserTab) -> Bool = { self.actions.canAttach($0, to: $1) }
+    let t0 = Date()
+    let s = TabDragSession(draggingTab: notes)
+    XCTAssertEqual(s.updateAttach(over: docs, fractionY: 0.2, now: t0, allowed: allowed).holding, false)
+    let slot = s.draggedPosition
+    s.hoveredTarget = .emptyArea(.side)
+    let held = s.updateAttach(over: docs, fractionY: 0.5, now: t0, allowed: allowed)
+    XCTAssertTrue(held.holding && !held.attaching, "over the middle: held, not pairing yet")
+    XCTAssertNil(s.hoveredTarget, "over the list's row, the Side drop area it came from no longer takes it")
+    XCTAssertNil(s.attachTarget, "a drag passing over lights nothing")
+    XCTAssertTrue(s.pairOnDrop === docs, "dropped there at once, it pairs all the same (2026-11-25)")
+    let over = s.updateAttach(over: docs, fractionY: 0.55, now: t0 + TabDragSession.attachDwell + 0.01, allowed: allowed)
+    XCTAssertTrue(over.attaching && over.changed)
+    XCTAssertEqual(s.draggedPosition, slot, "the list doesn't move under the pointer")
+    XCTAssertFalse(s.updateAttach(over: docs, fractionY: 0.6, now: t0 + 1, allowed: allowed).changed, "still the same row")
+    XCTAssertEqual(TabDropResolver.dropOnList(s, actions: actions), .attached)
+    XCTAssertTrue(ws.attachedMain(of: notes) === docs)
+    XCTAssertTrue(notes.displayInSideView, "it stays a side page")
+
+    // A main page too: it becomes Docs' side page (Notes lets go).
+    let m = TabDragSession(draggingTab: mail)
+    _ = m.updateAttach(over: docs, fractionY: 0.5, now: t0, allowed: allowed)
+    _ = m.updateAttach(over: docs, fractionY: 0.5, now: t0 + TabDragSession.attachDwell + 0.01, allowed: allowed)
+    XCTAssertTrue(m.attachTarget === docs)
+    XCTAssertEqual(TabDropResolver.dropOnList(m, actions: actions), .attached)
+    XCTAssertTrue(mail.displayInSideView && ws.attachedMain(of: mail) === docs)
+    XCTAssertNil(notes.attachedToID)
+
+    let other = page("other")
+    ws.liveState.selection = [notes, other]
+    let several = TabDragSession(draggingTab: notes)
+    _ = several.updateAttach(over: docs, fractionY: 0.5, now: t0, allowed: allowed)
+    XCTAssertFalse(several.updateAttach(over: docs, fractionY: 0.5, now: t0 + 1, allowed: allowed).attaching, "not several pages")
+    XCTAssertNil(several.pairOnDrop)
+  }
+}

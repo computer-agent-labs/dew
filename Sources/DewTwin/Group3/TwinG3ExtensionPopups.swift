@@ -294,6 +294,7 @@ final class TwinExtensionBrowserBox: NSView {
 
   /// Shows `handle`'s view (another page this box showed goes); the page gets the keyboard when `focus`.
   func show(_ handle: any BrowserHandle, focus: Bool) {
+    ExtensionPageMirror.removeMirrors(from: layer)  // the page back after sliding shut with its mirror
     let view = handle.view
     guard view.superview !== self else { shown = view; self.handle = handle; return }
     if let old = shown, old !== view, old.superview === self { old.removeFromSuperview() }
@@ -744,7 +745,8 @@ final class TwinExtensionPopupCard: TwinG3Modal {
 
 /// `ExtensionSidePopupView`: the popup docked in the right panel: "‹ Back" (to the manager), the name and its icon
 /// (title 2, bold, centred), "Back to its icon"; 10 pt above and below; then the page at min(panel, its size), at the
-/// top, r8. 15 × 20 pt in; the panel colour behind it before macOS 26.
+/// top, r8. 15 × 20 pt in; the panel colour behind it before macOS 26. Gone back to its icon while the panel slides
+/// shut (`ExtensionsSystem.leavingSide`): as it was, the page left in the popover and its mirror under the box, no clicks.
 @MainActor
 final class TwinExtensionSidePopup: NSView {
   private let app: AppState
@@ -764,6 +766,8 @@ final class TwinExtensionSidePopup: NSView {
     var extensionID: String?
     var contentSize: CGSize?
     var handleID: BrowserID?
+    /// Docked (not sliding shut after going back to its icon).
+    var live = true
     var name = ""
     var background: NSColor = .staticBackground
     var accent: NSColor = .accentMain
@@ -783,6 +787,7 @@ final class TwinExtensionSidePopup: NSView {
     toIcon.setTip(app, "Back to its icon")
     toIcon.action = { [weak system] in system?.movePopup(to: .anchored) }
     E2EViewFramesTwin.tag(toIcon, "extension.side.backToIcon")
+    E2EViewFramesTwin.tag(box, "extension.side.page")
     box.cornerRadius = 8
     for view in [back, name, icon, toIcon, box] as [NSView] { addSubview(view) }
     observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in self?.sync() })
@@ -791,7 +796,9 @@ final class TwinExtensionSidePopup: NSView {
 
   private func readShown() -> Shown {
     let session = self.session
-    return Shown(extensionID: session?.extensionID, contentSize: session?.contentSize, handleID: session?.handle?.id,
+    let leaving = session.flatMap { $0.placement == .side ? nil : system.leavingSide }
+    return Shown(extensionID: session?.extensionID, contentSize: leaving?.contentSize ?? session?.contentSize,
+                 handleID: session?.handle?.id, live: leaving == nil,
                  name: session.flatMap { system.model.info($0.extensionID)?.name } ?? "", background: app.palette.background,
                  accent: app.palette.accent)
   }
@@ -801,10 +808,16 @@ final class TwinExtensionSidePopup: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// The docked popup, or the one that has just gone back to its icon while the panel slides shut.
   private var session: ExtensionsSystem.PopupSession? {
-    guard let session = system.popup, session.placement == .side, session.handle != nil else { return nil }
+    guard let session = system.popup, session.handle != nil,
+          session.placement == .side || system.leavingSide?.extensionID == session.extensionID else { return nil }
     return session
   }
+
+  /// No clicks while it slides shut.
+  override func hitTest(_ point: NSPoint) -> NSView? { live ? super.hitTest(point) : nil }
+  private var live = true
 
   private func sync() {
     let now = readShown()
@@ -821,7 +834,9 @@ final class TwinExtensionSidePopup: NSView {
     for view in subviews { view.isHidden = false }
     name.stringValue = now.name
     icon.id = session.extensionID
-    box.show(handle, focus: true)
+    live = now.live
+    // Sliding shut: the page is in the popover now, its mirror under where it was (`ExtensionPageMirror.showUnderPage`).
+    if now.live { box.show(handle, focus: true) }
     needsLayout = true
   }
 

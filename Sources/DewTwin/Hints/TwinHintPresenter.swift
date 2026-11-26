@@ -460,9 +460,10 @@ final class HintPresenter {
     guard animates else {
       // The old card stays as it is while it fades out; the next one is put in at its own place, and fades in there.
       syncMoving(animated: false)
-      // motion: Reduce Motion: one crossfade, out at the old place and in at the new
+      // Reduce Motion or animations off: one crossfade, out at the old place and in at the new (as designed: Motion's
+      // factor is 1 here; main d1b2b45ec).
       NSAnimationContext.runAnimationGroup({ context in
-        context.duration = 0.12
+        context.duration = Motion.duration(0.12)
         panel.animator().alphaValue = 0
       }, completionHandler: { [weak self] in
         MainActor.assumeIsolated {
@@ -473,9 +474,9 @@ final class HintPresenter {
           panel.setFrame(self.panelFrame(card: target.card, in: window), display: false)
           self.layoutCard(fadesWords: false)
           panel.displayIfNeeded()
-          // motion: the same crossfade, in
+          // The same crossfade, in.
           NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.12
+            context.duration = Motion.duration(0.12)
             panel.animator().alphaValue = 1
           }, completionHandler: { MainActor.assumeIsolated { landed() } })
         }
@@ -491,8 +492,8 @@ final class HintPresenter {
     layoutCard(fadesWords: true)
     syncMoving(animated: false)
     panel.displayIfNeeded()
-    // motion: the tour's card glides to the next step (one place for the eye)
     NSAnimationContext.runAnimationGroup({ context in
+      // motion: the tour's card glides to the next step (one place for the eye)
       context.duration = time
       context.timingFunction = CAMediaTimingFunction(controlPoints: 0.42, 0, 0.58, 1)
       context.allowsImplicitAnimation = true

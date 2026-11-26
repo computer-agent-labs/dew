@@ -36,6 +36,18 @@ final class ExtensionsSystem {
   /// Extensions' side panels in the right panel (`chrome.sidePanel`).
   let sidePanels = ExtensionSidePanels()
   private(set) var popup: PopupSession?
+  /// The docked popup that just left the right panel (back to its icon, or to the centre) while the panel slides shut:
+  /// the side view keeps showing it, its page as a mirror (`ExtensionPageMirror`), until the slide is over
+  /// (`endLeavingSide`). Nil when nothing slides (animations off).
+  private(set) var leavingSide: LeavingSidePopup?
+  struct LeavingSidePopup {
+    let extensionID: String
+    let contentSize: CGSize
+    let mirror: ExtensionPageMirror?
+    /// The window whose right panel it left (`holdSide(in:)`): only that panel's slide ends it.
+    fileprivate(set) weak var window: AnyObject?
+    fileprivate let id = UUID()
+  }
   /// The current workspace's title-row extension icons in window coordinates (top-left origin), for the anchored popup.
   private(set) var iconFrames: [String: CGRect] = [:]
   /// Pending Web Store install shown in the Dew prompt.
@@ -96,8 +108,12 @@ final class ExtensionsSystem {
   @ObservationIgnored var isKeyWindowMiniWindow: () -> Bool = { false }
   /// The active window asks the person something (a page's question, a prompt): an extension's own popup waits.
   @ObservationIgnored var isQuestionShowing: () -> Bool = { false }
-  /// Show/hide the right panel on the docked popup. `nil` → the shell can't dock popups: they open centered.
+  /// Show/hide the right panel on the docked popup. `nil` → the shell can't dock popups: they open centered. Hiding it
+  /// while `leavingSide` is set leaves the side view as it is (the popup's) for the slide; `endLeavingSide` puts it back.
   @ObservationIgnored var setSidePopupVisible: ((Bool) -> Void)?
+  /// The right panel's side view goes back from the popup's once the slide out is over (`endLeavingSide`), in the
+  /// window it left (nil: the shell's own choice).
+  @ObservationIgnored var sideLeft: (_ window: AnyObject?) -> Void = { _ in }
   /// Show the left panel (floating) before the "New extension!" popover when it's hidden.
   @ObservationIgnored var revealLeftPanel: () -> Void = {}
   /// Keep the sidebar on screen (shown if hidden) while a popup hangs from its icon there.
@@ -463,7 +479,9 @@ final class ExtensionsSystem {
   private func enter(_ placement: Placement, extensionID: String) {
     switch placement {
     case .anchored: holdSidebarOpen(true)
-    case .side: setSidePopupVisible?(true)
+    case .side:
+      leavingSide = nil
+      setSidePopupVisible?(true)
     case .center: env.modals.present(.extensionPopup(extensionID: extensionID))
     }
   }
@@ -509,6 +527,19 @@ final class ExtensionsSystem {
     if placement == .side && setSidePopupVisible == nil { return }
     let previous = session.placement
     session.placement = placement
+    if previous == .side, AnimationPolicy.app.enabled, let handle = session.handle {
+      // The right panel slides shut: the side view shows the page as it was there while the page moves on at once.
+      let mirror = ExtensionPageMirror(of: handle.view)
+      let leaving = LeavingSidePopup(extensionID: session.extensionID, contentSize: session.contentSize, mirror: mirror)
+      leavingSide = leaving
+      // Shown where the page is now, under it: there the moment the page leaves, before the side card draws again.
+      mirror?.showUnderPage(handle.view)
+      // Should no slide start or end (nothing to follow), the side view goes back all the same.
+      Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .seconds(Motion.duration(Self.leavingSideTimeout)))
+        if self?.leavingSide?.id == leaving.id { self?.endLeavingSide() }
+      }
+    }
     popup = session
     switch previous {
     case .anchored: holdSidebarOpen(false)
@@ -518,6 +549,21 @@ final class ExtensionsSystem {
     if let handle = session.handle { applyPopupSizeLimits(to: handle, placement: placement) }
     enter(placement, extensionID: session.extensionID)
   }
+
+  /// The shell kept the popup's side view for the slide in `window`'s right panel (`setSidePopupVisible(false)`).
+  func holdSide(in window: AnyObject) { leavingSide?.window = window }
+
+  /// The right panel's slide out after the popup left it is over (gone past the edge, opened again, or never started):
+  /// the side view goes back from the popup's, the mirror goes with it. `window`: the window whose panel's slide ended
+  /// (another window's ends nothing here); nil: whatever happened.
+  func endLeavingSide(from window: AnyObject? = nil) {
+    guard let leaving = leavingSide, window == nil || leaving.window == nil || leaving.window === window else { return }
+    leavingSide = nil
+    sideLeft(leaving.window)
+  }
+
+  /// Longest the side view keeps the popup that left it, in designed seconds (the slide's own wait is 0.6 s).
+  static let leavingSideTimeout: Double = 1
 
   /// - Parameter refocusPage: give the page back the keyboard (closed with its button or Esc, not by a click elsewhere).
   func closePopup(returnToManager: Bool = false, refocusPage: Bool = false) {

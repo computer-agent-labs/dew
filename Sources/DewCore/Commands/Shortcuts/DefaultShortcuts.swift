@@ -544,13 +544,15 @@ public enum DefaultShortcuts {
     yieldingLast(mode == .modern ? modern : traditional)
   }
 
-  /// Popup modal: 4 commands borrowing other commands' shortcuts. Peek's own editable keys (`closePeek`,
+  /// Popup modal: commands borrowing other commands' shortcuts. Peek's own editable keys (`closePeek`,
   /// `keepPopupAsPage`) live directly in `standardMapping` (`popupOnlyOrder`).
   public static let popupBorrowing: [(CommandID, CommandID)] = [
     (.closePopup, .doneMainPage),
     (.sendPopupToSideView, .sendToSideView),
     (.sendPopupToMiniWindow, .toggleMainPagePopOut),
     (.findInPeek, .findText),
+    (.zoomResetInPeek, .zoomReset),
+    (.fitPageWidth, .fitPageWidth),
   ]
 
   /// Peek-only commands whose shortcuts live in `popupMapping` (editable in Settings › Shortcuts, never matched in the
@@ -570,7 +572,7 @@ public enum DefaultShortcuts {
   /// (⌘W done, ⌘[ / ⌘] back / forward act on the active page, the mini-window's).
   public static let miniWindowCommands: Set<CommandID> = [
     .doneMainPage, .toggleMainPagePopOut, .toggleSidePagePopOut, .reloadPage, .findText, .copyLinkMainPage, .favoriteExtensionsLauncher, .openPasswordManager,
-    .savePage, .printPage, .goForward, .goBack, .forceReloadPage, .zoomIn, .zoomOut, .zoomTextIn, .zoomTextOut, .zoomReset,
+    .savePage, .printPage, .goForward, .goBack, .forceReloadPage, .zoomIn, .zoomOut, .zoomTextIn, .zoomTextOut, .zoomReset, .fitPageWidth,
     .goBackToMainLockedUrl, .mutePages, .accountPreferences,
     .doneActivePage, .goBackInActive, .goForwardInActive,
     // A new browser window (or private window) from a mini-window too.

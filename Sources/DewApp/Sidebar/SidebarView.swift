@@ -699,6 +699,13 @@ struct WorkspaceContextMenuContent: View {
       Button("Delete") { app.actions.deleteWorkspace(workspace) }.disabled(workspace.isBuiltIn)
     } else {
       Button("Archive") { app.actions.archiveWorkspace(workspace) }.disabled(workspace.isBuiltIn)
+      // Deleting outright, with Undo in its toast (as the one-off workspace's Delete above), in the danger colour. Not
+      // for a built-in one (the tour's Playground): a coloured item doesn't dim when disabled.
+      if !workspace.isBuiltIn {
+        Button(role: .destructive) { app.actions.deleteWorkspace(workspace) } label: {
+          Text("Delete").foregroundStyle(Color.mildDanger)
+        }
+      }
     }
     Divider()
     // The Workspaces sheet: every workspace with its pages (`WorkspaceOverviewModalView`).

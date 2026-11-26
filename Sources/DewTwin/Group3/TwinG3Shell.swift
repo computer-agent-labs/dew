@@ -85,8 +85,9 @@ final class TwinPageSuggestions: NSView {
   }
 }
 
-/// `ExtensionsSideSlot`: the manager, or the docked popup while one is docked (`showsPopup`); without extensions, the
-/// puzzle piece (large title, secondary) over "Extensions" (headline), centred.
+/// `ExtensionsSideSlot`: the manager, or the docked popup while one is docked (`showsPopup`) or has just gone back to
+/// its icon while the panel slides shut (`ExtensionsSystem.leavingSide`); without extensions, the puzzle piece (large
+/// title, secondary) over "Extensions" (headline), centred.
 @MainActor
 final class TwinExtensionsSideSlot: NSView {
   private let app: AppState
@@ -99,7 +100,10 @@ final class TwinExtensionsSideSlot: NSView {
     self.app = app
     self.showsPopup = showsPopup
     super.init(frame: .zero)
-    observation = TwinObservation(read: { [weak self] in _ = self?.app.extensions?.sidePopupExtensionID }, changed: { [weak self] _ in self?.sync() })
+    observation = TwinObservation(read: { [weak self] in
+      _ = self?.app.extensions?.sidePopupExtensionID
+      _ = self?.app.extensions?.leavingSide?.extensionID
+    }, changed: { [weak self] _ in self?.sync() })
     sync()
   }
 
@@ -117,7 +121,7 @@ final class TwinExtensionsSideSlot: NSView {
       }
       return
     }
-    let popup = showsPopup && extensions.sidePopupExtensionID != nil
+    let popup = showsPopup && (extensions.sidePopupExtensionID != nil || extensions.leavingSide != nil)
     guard popup != shownPopup else { return }
     shownPopup = popup
     shown?.removeFromSuperview()

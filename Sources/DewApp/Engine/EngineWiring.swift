@@ -69,8 +69,9 @@ enum EngineWiring {
     // Chromium's own DNS client sends its queries straight to the network's DNS server. When that server is on the local
     // network (a home router, often by its IPv6 address), macOS counts every query as local-network access and shows
     // "Allow Dew to find devices on the local network?" at launch, taking the keyboard from whatever app is in
-    // front, once per build identity. Dev copies and test runs resolve through macOS instead, like other apps.
-    if options.isDevOrTestLaunch {
+    // front, once per build identity. Dev copies and test runs resolve through macOS instead, like other apps;
+    // `--chromium-dns` keeps Chromium's client, for watching that ask (E2E `intro/census`).
+    if options.isDevOrTestLaunch, options.passthroughSwitches["chromium-dns"] == nil {
       let passed = switches["disable-features"].flatMap { $0 }.map { [$0] } ?? []
       switches["disable-features"] = .some((passed + ["AsyncDns"]).joined(separator: ","))
     }

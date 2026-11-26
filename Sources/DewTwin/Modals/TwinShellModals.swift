@@ -428,12 +428,17 @@ final class TwinPeek: NSView {
   }
   private var findBar: TwinFindBar?
   private var findObservation: TwinObservation?
+  /// A certificate error: the warning over the Peek's page, as over a page in a pane.
+  private var certificateWarning: TwinPopupCertificateWarning?
   /// The page's find state, whether it's finding, and whether the presenter still holds the Peek's page, as last read
   /// (`place`, run from the layer's layout, reads these copies).
   private let find: PeekFindState?
   private var finding = false
   private var held = false
   private var heldObservation: TwinObservation?
+  /// Saved logins and addresses under the Peek's focused field (`PeekModalContainer`'s overlay): its page is a page of
+  /// its own there (`PasswordsSystem+Popups`).
+  private var suggestions: TwinPageSuggestions?
 
   static let slitWidthShare: CGFloat = 0.94
   static let slitHeight: CGFloat = 2
@@ -485,6 +490,14 @@ final class TwinPeek: NSView {
     findClip.layer?.masksToBounds = true
     findClip.layer?.cornerCurve = .continuous
     addSubview(findClip, positioned: .above, relativeTo: page)
+    // Over the page, under the find bar. Its page id comes as it's shown (`TabRuntime.presentPeek` →
+    // `AppEffects.presentPopup`), before its card.
+    if let id = app.passwords?.popupPageID(of: handle) {
+      let overlay = TwinPageSuggestions(app: app, tabID: id)
+      addSubview(overlay, positioned: .below, relativeTo: findClip)
+      suggestions = overlay
+    }
+    certificateWarning = TwinPopupCertificateWarning(app: app, handle: handle, host: self, page: page)
     if let find {
       findObservation = TwinObservation(value: { [weak find] in find?.isFinding == true }, changed: { [weak self, weak find] _ in
         guard let self else { return }
@@ -521,8 +534,8 @@ final class TwinPeek: NSView {
 
   private func updateFind(animated: Bool) {
     guard let find else { return }
-    let motion = animated ? AnimationPolicy.app(.easeInOut(duration: 0.2)) : nil
-    // As tall as its row (`TwinFindBar.height`'s instance value: 47 pt open and empty, 50 with a result).
+    let motion = animated ? AnimationPolicy.app(FindBarView.slide) : nil
+    // As tall as its row (`TwinFindBar.height`'s instance value).
     func frames(_ height: CGFloat) -> (shown: CGRect, above: CGRect) {
       let shown = CGRect(x: 0, y: 0, width: findClip.bounds.width, height: height)
       return (shown, shown.offsetBy(dx: 0, dy: -height))
@@ -557,10 +570,12 @@ final class TwinPeek: NSView {
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     page.frame = card
     page.layer?.cornerRadius = cornerRadius
+    suggestions?.frame = card
     if held {
       handle.setVisible(true)
       page.show(handle.view, frame: CGRect(origin: .zero, size: card.size))
     }
+    certificateWarning?.place(card, cornerRadius: cornerRadius)
     let slit = CGRect(x: card.midX - card.width * Self.slitWidthShare / 2, y: card.midY - Self.slitHeight / 2,
                       width: card.width * Self.slitWidthShare, height: Self.slitHeight)
     let open = AnimationPolicy.app(.spring(response: PeekSpring.response, dampingFraction: PeekSpring.dampingFraction))
@@ -1090,6 +1105,11 @@ final class TwinPopupStack: NSView {
     /// The frame colour as last read (`show`, run from the layer's layout, reads this copy).
     private var groundColor: NSColor
     private var paletteObservation: TwinObservation?
+    /// Saved logins and addresses under the pop-up's focused field (`PopupModalContainer`'s overlay): its page is a page
+    /// of its own there (`PasswordsSystem+Popups`). Not on a card waiting behind another.
+    private var suggestions: TwinPageSuggestions?
+    /// A certificate error: the warning over the pop-up's page, as over a page in a pane.
+    private var certificateWarning: TwinPopupCertificateWarning?
 
     init(app: AppState, presenter: ModalPresenter, handle: any BrowserHandle) {
       self.app = app
@@ -1116,6 +1136,13 @@ final class TwinPopupStack: NSView {
       dim.backgroundColor = NSColor.black.withAlphaComponent(0.22).cgColor
       dim.zPosition = 6
       layer?.addSublayer(dim)
+      // Its page id comes as it's shown (`AppEffects.presentPopup`), before its card.
+      if let id = app.passwords?.popupPageID(of: handle) {
+        let overlay = TwinPageSuggestions(app: app, tabID: id)
+        addSubview(overlay, positioned: .above, relativeTo: page)
+        suggestions = overlay
+      }
+      certificateWarning = TwinPopupCertificateWarning(app: app, handle: handle, host: self, page: page)
       setAccessibilityIdentifier("popup.card")
     }
 
@@ -1135,6 +1162,7 @@ final class TwinPopupStack: NSView {
         handle.setVisible(true)
         page.show(handle.view, frame: CGRect(origin: .zero, size: bounds.size))
       }
+      certificateWarning?.place(bounds, cornerRadius: cornerRadius)
       ground.frame = bounds
       ground.cornerRadius = cornerRadius
       ground.backgroundColor = groundColor.cgColor(in: appearance)
@@ -1146,6 +1174,8 @@ final class TwinPopupStack: NSView {
       dim.cornerRadius = cornerRadius
       TwinLayerMotion.set(dim, "opacity", to: behind ? 1 : 0, animation: AnimationPolicy.app(.easeInOut(duration: 0.2)))
       if behind { setAccessibilityIdentifier("popup.waiting") }
+      suggestions?.frame = bounds
+      suggestions?.isHidden = behind
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {

@@ -287,6 +287,9 @@ public enum LiveSyncRecords {
       "locked": .bool(tab.locked),
       "lockedUrl": LiveValue(urlString(tab.lockedURL)),
       "collapsed": .bool(tab.collapseChildren),
+      // The main page this side page is attached to (`BrowserTab.attachedToID`). A Mac on an earlier build leaves it as
+      // it is and sends the page back without it, which keeps it (fields merge one by one).
+      "attachedTo": LiveValue(tab.attachedToID),
       // Snooze is gone: kept under its name for Macs on earlier builds, always empty, so a page this Mac
       // sends is awake there too, and the server's copy loses an old date as its page changes.
       "snooze": .null,

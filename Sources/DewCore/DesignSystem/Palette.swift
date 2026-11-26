@@ -184,6 +184,7 @@ public final class Palette {
   @ObservationIgnored private var lastPageAccentColor: RGBA?
   @ObservationIgnored private var lastInputs: Inputs?
   @ObservationIgnored private var suppressRecompute = false
+  @ObservationIgnored private var magicAccentMemo: (source: RGBA, color: Color)?
   /// The colourful target saturation, fixed at creation.
   @ObservationIgnored public let colorfulTargetSaturation: Double
 
@@ -357,7 +358,14 @@ public final class Palette {
     }
 
     // accent / accentHereModifier: (page accent ?? wallpaper accent)?.monoChromeSafe ?? fallback
-    let magicAccent: Color? = accentSource.map(Self.monoChromeSafeColor)
+    // The same page accent gives the same colour (a deepened one is a new dynamic colour each time it's made, and an
+    // accent that changes re-renders what reads it).
+    let magicAccent: Color? = accentSource.map { source in
+      if let memo = magicAccentMemo, memo.source == source { return memo.color }
+      let color = Self.monoChromeSafeColor(source)
+      magicAccentMemo = (source, color)
+      return color
+    }
     accent = magicAccent ?? .accentMain
     accentHereModifier = magicAccent ?? Swatch.raspberry
     accentComplement = accent
@@ -425,8 +433,8 @@ public final class Palette {
     frameGrain = theme.grainOpacity
     frameGlassBoost = 0.04 * theme.intensity
     if let lightAccent = theme.accent(dark: false), let darkAccent = theme.accent(dark: true) {
-      accent = color { $0 ? darkAccent : lightAccent }
-      accentAlt = color { ($0 ? darkAccent : lightAccent).withHue(273.2) }
+      accent = color { $0 ? darkAccent : Self.readableOnLight(lightAccent) }
+      accentAlt = color { ($0 ? darkAccent : Self.readableOnLight(lightAccent)).withHue(273.2) }
     } else {
       accent = .accentMain
       accentAlt = .accentSide
@@ -450,6 +458,7 @@ public final class Palette {
   }
 
   private static let staticTitleBar = Color.staticBackground.highlighted(.low)
+  /// The accent re-hued: fig's stand-in reads as the accent does.
   private static let mandarinAlt = Color.accentMain.withHue(273.2)
   private static let staticBackgroundHexes: Set<String> = [BrandColor.zero.rgba(dark: false).hex, BrandColor.zero.rgba(dark: true).hex]
 
@@ -459,12 +468,28 @@ public final class Palette {
   }
 
   private static func monoChromeSafeColor(_ color: RGBA) -> Color {
-    guard color.isBasicallyMonochrome else { return Color(rgba: color) }
-    return .dynamic(light: color.monoChromeSafe(isDark: false), dark: color.monoChromeSafe(isDark: true))
+    guard color.isBasicallyMonochrome else {
+      let light = readableOnLight(color)
+      return light == color ? Color(rgba: color) : .dynamic(light: light, dark: color)
+    }
+    return .dynamic(light: readableOnLight(color.monoChromeSafe(isDark: false)), dark: color.monoChromeSafe(isDark: true))
   }
 
+  /// A light window's accent, deep enough to read at 3:1 on its light glass (the bar's, #FCFBFB): its HSLuv lightness
+  /// lowered the least, hue and saturation kept. Mandarin's is `BrandColor.mandarinAccent`; this does the same for
+  /// Magic's page accents and a Custom theme's, so every accent reads alike. Dark windows keep theirs.
+  public nonisolated static func readableOnLight(_ color: RGBA) -> RGBA {
+    // (Opaque: a translucent page colour could reach it by no lightness, and would stay faint.)
+    let opaque = RGBA(r: color.r, g: color.g, b: color.b)
+    return opaque.adjustedForContrast(over: [lightGlass], minimum: Contrast.icon) ?? opaque
+  }
+
+  /// The light glass an accent is read on (the command bar's, measured 2026-11-26).
+  nonisolated static let lightGlass = RGBA(r: 0.988, g: 0.984, b: 0.984)
+
   private static func accentAlt(for source: RGBA) -> Color {
-    let light = source.monoChromeSafe(isDark: false)
+    // The accent's light shade re-hued, so it reads as the accent does.
+    let light = readableOnLight(source.monoChromeSafe(isDark: false))
     let dark = source.monoChromeSafe(isDark: true)
     let lightAlt = light.isBasicallyMonochrome ? nil : light.withHue(273.2)
     let darkAlt = dark.isBasicallyMonochrome ? nil : dark.withHue(273.2)

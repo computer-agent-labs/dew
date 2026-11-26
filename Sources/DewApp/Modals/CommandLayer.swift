@@ -123,13 +123,13 @@ struct WindowDimInCommandLayer: View {
 
   var body: some View {
     ZStack {
-      if !app.isKeyWindow {
+      if app.showsInactiveDim {
         Color(white: 0.37).opacity(0.12)
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .allowsHitTesting(false)
-    .animationWrapper(.easeInOut(duration: 0.2), value: app.isKeyWindow)
+    .animationWrapper(.easeInOut(duration: 0.2), value: app.showsInactiveDim)
   }
 }
 

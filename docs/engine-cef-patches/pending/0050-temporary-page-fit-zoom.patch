@@ -1,0 +1,178 @@
+diff --git a/cef/libcef/browser/browser_host_base.cc b/cef/libcef/browser/browser_host_base.cc
+index 8df8ff4..0a7feef 100644
+--- a/cef/libcef/browser/browser_host_base.cc
++++ b/cef/libcef/browser/browser_host_base.cc
+@@ -1838,2 +1838,20 @@ dew_page_load_if_necessary(int browser_id) {
+   return true;
+ }
++
++namespace zoom {
++bool SetDewPageFit(content::WebContents* contents,
++                   double level,
++                   int browser_id,
++                   void (*ended)(int, bool));
++}  // namespace zoom
++
++// UI thread only. A zero level releases the fit without writing site zoom.
++extern "C" __attribute__((visibility("default"))) bool
++dew_page_fit_zoom_v1(int browser_id,
++                        double level,
++                        void (*ended)(int, bool)) {
++  if (auto* contents = DewPageContents(browser_id)) {
++    return zoom::SetDewPageFit(contents, level, browser_id, ended);
++  }
++  return false;
++}
+diff --git a/components/zoom/zoom_controller.cc b/components/zoom/zoom_controller.cc
+index 354b232..dc3f8bd 100644
+--- a/components/zoom/zoom_controller.cc
++++ b/components/zoom/zoom_controller.cc
+@@ -31,4 +31,92 @@ using content::BrowserThread;
+ namespace zoom {
+
++namespace {
++
++const char kDewPageFitKey[] = "dew-page-fit-zoom";
++
++struct DewPageFit : public base::SupportsUserData::Data {
++  DewPageFit(content::GlobalRenderFrameHostId frame,
++             int browser_id,
++             void (*ended)(int, bool))
++      : frame(frame), browser_id(browser_id), ended(ended) {}
++
++  const content::GlobalRenderFrameHostId frame;
++  const int browser_id;
++  void (*const ended)(int, bool);
++};
++
++DewPageFit* GetDewPageFit(const content::WebContents* contents) {
++  return static_cast<DewPageFit*>(contents->GetUserData(kDewPageFitKey));
++}
++
++void ClearDewPageFit(content::WebContents* contents,
++                     bool notify,
++                     bool manual_zoom) {
++  auto* fit = GetDewPageFit(contents);
++  if (!fit)
++    return;
++
++  const auto frame = fit->frame;
++  const int browser_id = fit->browser_id;
++  const auto ended = fit->ended;
++  contents->RemoveUserData(kDewPageFitKey);
++  if (auto* rfh = content::RenderFrameHost::FromID(frame)) {
++    content::HostZoomMap::Get(rfh->GetSiteInstance())
++        ->ClearTemporaryZoomLevel(frame);
++  }
++  if (notify && ended)
++    ended(browser_id, manual_zoom);
++}
++
++double DewSiteZoom(content::HostZoomMap* map,
++                   content::GlobalRenderFrameHostId frame) {
++  const GURL url = content::HostZoomMap::GetURLForRenderFrameHost(frame);
++  return map->GetZoomLevelForHostAndScheme(url.GetScheme(),
++                                            net::GetHostOrSpecFromURL(url));
++}
++
++}  // namespace
++
++// Dew owns only the temporary level it installed on this document's main
++// frame. In particular, changing ZoomController mode back to DEFAULT can
++// write an origin level, so leave the mode alone.
++bool SetDewPageFit(content::WebContents* contents,
++                   double level,
++                   int browser_id,
++                   void (*ended)(int, bool)) {
++  DCHECK_CURRENTLY_ON(BrowserThread::UI);
++  if (level == 0) {
++    ClearDewPageFit(contents, false, false);
++    return true;
++  }
++
++  auto* rfh = contents->GetPrimaryMainFrame();
++  auto* controller = ZoomController::FromWebContents(contents);
++  const double factor = blink::ZoomLevelToZoomFactor(level);
++  if (!(factor >= 0.95 - 1e-9 && factor < 1) ||
++      !rfh->IsRenderFrameLive() || rfh != rfh->GetOutermostMainFrame() ||
++      !rfh->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() || !controller ||
++      controller->zoom_mode() != ZoomController::ZOOM_MODE_DEFAULT ||
++      !controller->PageScaleFactorIsOne()) {
++    return false;
++  }
++
++  const auto frame = rfh->GetGlobalId();
++  auto* map = content::HostZoomMap::Get(rfh->GetSiteInstance());
++  const auto* fit = GetDewPageFit(contents);
++  if (!blink::ZoomValuesEqual(DewSiteZoom(map, frame), 0) ||
++      (fit && fit->frame != frame) ||
++      (!fit && map->UsesTemporaryZoomLevel(frame))) {
++    return false;
++  }
++
++  if (!fit) {
++    contents->SetUserData(kDewPageFitKey,
++                          std::make_unique<DewPageFit>(frame, browser_id, ended));
++  }
++  map->SetTemporaryZoomLevel(frame, level);
++  return true;
++}
++
+ double ZoomController::GetZoomLevelForWebContents(
+     content::WebContents* web_contents) {
+@@ -185,4 +273,10 @@ void ZoomController::RemoveObserver(ZoomObserver* observer) {
+ double ZoomController::GetZoomLevel() const {
+   DCHECK_CURRENTLY_ON(BrowserThread::UI);
++  // Fit changes the rendered layout only. Chrome's zoom commands and
++  // extensions still see the underlying user level.
++  if (const auto* fit = GetDewPageFit(web_contents());
++      fit && fit->frame == GetRenderFrameHost()->GetGlobalId()) {
++    return DewSiteZoom(host_zoom_map_, fit->frame);
++  }
+   auto result = zoom_mode_ == ZOOM_MODE_MANUAL
+                     ? zoom_level_
+@@ -217,4 +311,7 @@ bool ZoomController::SetZoomLevelByClient(
+   }
+
++  if (rfh == web_contents()->GetPrimaryMainFrame())
++    ClearDewPageFit(web_contents(), true, true);
++
+   // Store client data so the |client| can be attributed when the zoom
+   // change completes. We expect that by the time this function returns that
+@@ -298,4 +395,6 @@ void ZoomController::SetZoomModeInternal(ZoomMode new_mode) {
+
+   auto* rfh = GetRenderFrameHost();
++  if (rfh == web_contents()->GetPrimaryMainFrame())
++    ClearDewPageFit(web_contents(), true, true);
+   auto rfh_id = rfh->GetGlobalId();
+   content::HostZoomMap* zoom_map =
+@@ -447,6 +546,9 @@ void ZoomController::DidFinishNavigation(
+     content::HostZoomMap::SendErrorPageZoomLevelRefresh(web_contents());
+
+-  if (!navigation_handle->IsSameDocument())
++  if (!navigation_handle->IsSameDocument()) {
++    if (navigation_handle->IsInPrimaryMainFrame())
++      ClearDewPageFit(web_contents(), true, false);
+     ResetZoomModeOnNavigationIfNeeded(navigation_handle->GetURL());
++  }
+
+   // If the main frame's content has changed, the new page may have a different
+@@ -504,4 +606,6 @@ void ZoomController::FrameDeleted(content::FrameTreeNodeId ftn_id) {
+ void ZoomController::OnPageScaleFactorChanged(float page_scale_factor) {
+   const bool is_one = page_scale_factor == 1.f;
++  if (!is_one && GetRenderFrameHost() == web_contents()->GetPrimaryMainFrame())
++    ClearDewPageFit(web_contents(), true, true);
+   if (is_one != last_page_scale_factor_was_one_) {
+     // We send a no-op zoom change to inform observers that PageScaleFactorIsOne
+@@ -515,4 +619,11 @@ void ZoomController::OnZoomLevelChanged(
+     const content::HostZoomMap::ZoomLevelChange& change) {
+   DCHECK_CURRENTLY_ON(BrowserThread::UI);
++  if (change.mode != content::HostZoomMap::ZOOM_CHANGED_TEMPORARY_ZOOM) {
++    if (const auto* fit = GetDewPageFit(web_contents());
++        fit && fit->frame == GetRenderFrameHost()->GetGlobalId() &&
++        !blink::ZoomValuesEqual(DewSiteZoom(host_zoom_map_, fit->frame), 0)) {
++      ClearDewPageFit(web_contents(), true, true);
++    }
++  }
+   UpdateState(change.host);
+ }

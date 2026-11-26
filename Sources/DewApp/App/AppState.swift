@@ -203,6 +203,10 @@ final class AppState {
   var missionControlBlur = false
   /// The sign-in card's first-launch intro, while it plays (`SignInIntro`): nil, the card shows as it is.
   var signInIntro: SignInIntroModel?
+  /// The inactive window's dim shows (`WindowDimInCommandLayer`, the root's): the window isn't key, and the first-launch
+  /// intro isn't playing. A macOS prompt taking the keyboard mid-intro would otherwise dim the card's whole frame, its
+  /// glass and mark with it (seen on a test Mac: 2 of 10 launches under a password prompt); the dim comes in at its end.
+  var showsInactiveDim: Bool { !isKeyWindow && signInIntro == nil }
   /// Snapshots and tests: a fixed picture under the Liquid Glass frame instead of the real desktop (`StandInDesktopView`).
   var showsStandInDesktop = false
   /// Snapshots and tests: the main window's frame solid on macOS 26 too, as in full screen (and on macOS 15, where focus
@@ -610,6 +614,9 @@ final class AppState {
     sideCardSlidingOut = out
     // Its page is let go on the next turn (not the close's 100 ms debounce: the slide is over).
     if gone { refreshDisplayedTabs(nextTurn: true) }
+    // Over (gone past the edge, or opened again on its way): an extension popup that left this window's panel lets its
+    // side view go back now.
+    if !out { extensions?.endLeavingSide(from: self) }
   }
   /// When the first side-pane refresh after a hover mode was asked for (system uptime).
   @ObservationIgnored private var sideHoverEndedAt: TimeInterval = -1
@@ -992,7 +999,7 @@ final class AppState {
       hints?.settingsChanged()
     case .showLinksOnHover, .enableAutomaticPageSuspension, .pagePreviews,
          .showUrlInTitleBar, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
-         .peekLockedPageLinks, .suggestions:
+         .peekLockedPageLinks, .suggestions, .automaticPageWidthFit:
       break
     case .playProtectedVideoWithWebKit:
       // WebKit routing reads its switch at each navigation (`WebKitRouting.isOn`); off, its pages go back to Chromium.

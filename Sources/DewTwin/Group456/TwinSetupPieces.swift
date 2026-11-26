@@ -10,16 +10,16 @@ import QuartzCore
 /// The setup's colours beyond the card's (`SetupColors`, as NSColor): the accent and what sits on it, the glass fills'
 /// ink and paper.
 enum TwinSetupColors {
-  /// `SignInCardColors.grape`.
-  static let grape = NSColor(srgbRed: 0.56, green: 0.42, blue: 1, alpha: 1)
+  /// The AI symbols: the spark's fig (`SignInCardColors.fig`), its light value in both appearances.
+  static let fig = BrandColor.fig.nsColor(dark: false)
   /// A badge's, a radio's, a check's, a switch's and the current step's fill; the picked card's ring (the design system's
   /// mandarin, `TwinSignInCard.accent`).
   static let accent = BrandColor.mandarin.nsColor
   /// A badge's symbol, a radio's and a check's tick (`TwinSignInCard.onAccent`).
   static let onAccent = NSColor.staticBackground
   /// The card's static backgrounds (`Palette`), for glass filled like the frame.
-  static let paper = NSColor(srgbRed: 1, green: 252 / 255, blue: 250 / 255, alpha: 1)
-  static let ink = NSColor(srgbRed: 21 / 255, green: 23 / 255, blue: 30 / 255, alpha: 1)
+  static let paper = BrandColor.zero.nsColor(dark: false)
+  static let ink = BrandColor.zero.nsColor(dark: true)
 }
 
 /// The setup's sizes (`SetupMetrics`).
@@ -1483,7 +1483,9 @@ final class TwinSetupCalloutButton: TwinSetupButton {
     super.layout()
     let appearance = effectiveAppearance
     switch kind {
-    case .link, .tinted: label.textColor = TwinSetupColors.accent
+    // A link reads in the app's accent (deeper on light, readable), not the card's brand mandarin.
+    case .link: label.textColor = .accentMain
+    case .tinted: label.textColor = TwinSetupColors.accent
     case .filled: label.textColor = TwinSetupColors.onAccent
     case .quiet: label.textColor = .secondaryLabelColor
     }
@@ -1613,7 +1615,7 @@ final class TwinSetupTextButton: TwinSetupButton {
   private let label: NSTextField
 
   init(title: String, action: @escaping () -> Void) {
-    label = TwinSetupText.line(title, font: .systemFont(ofSize: 12, weight: .semibold), color: TwinSetupColors.accent)
+    label = TwinSetupText.line(title, font: .systemFont(ofSize: 12, weight: .semibold), color: .accentMain)
     super.init(press: .plain, action: action)
     addSubview(label)
     setAccessibilityLabel(title)
@@ -1626,7 +1628,7 @@ final class TwinSetupTextButton: TwinSetupButton {
 
   override func layout() {
     super.layout()
-    label.textColor = TwinSetupColors.accent
+    label.textColor = .accentMain
     TwinSetupText.place(label, x: 0, y: 0, width: bounds.width, height: bounds.height)
   }
 }

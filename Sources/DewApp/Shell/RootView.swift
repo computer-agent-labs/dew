@@ -104,7 +104,7 @@ struct RootView: View {
         // (`WindowDimInCommandLayer`).
         if AppState.commandLayerInRoot {
           if whole {
-            if !app.isKeyWindow {
+            if app.showsInactiveDim {
               Color(white: 0.37).opacity(0.12).allowsHitTesting(false)
             }
           } else {
@@ -357,7 +357,7 @@ private struct KeyWindowDim: View {
 
   var body: some View {
     ZStack {
-      if !app.isKeyWindow {
+      if app.showsInactiveDim {
         Color(white: 0.37).opacity(0.12)
       }
     }

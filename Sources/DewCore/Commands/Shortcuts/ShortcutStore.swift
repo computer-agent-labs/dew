@@ -256,7 +256,7 @@ public final class ShortcutStore {
       .map(\.id)
   }
 
-  /// Popup-modal mapping: 4 borrowed commands + Peek's own editable keys (`popupOnlyOrder`).
+  /// Popup-modal mapping: borrowed commands and Peek's own editable keys (`popupOnlyOrder`).
   public var popupMapping: ShortcutMapping {
     var mapping = ShortcutMapping()
     for (popupCommand, source) in DefaultShortcuts.popupBorrowing {

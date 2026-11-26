@@ -113,6 +113,8 @@ extension UIAnchors {
     "peek-applet-links": SettingPlace("Peek links from pinned pages", .pagesAndLinks),
     "peek-locked-page-links": SettingPlace("Peek links from locked pages", .pagesAndLinks),
     "locked-pages-first": SettingPlace("Keep locked pages on top", .pagesAndLinks, shownWhen: "with Classic sidebar on"),
+    // The row's own title (also in Waypoints' footer), so it can't drift from it.
+    "link-preview": SettingPlace(LinkPreviewMode.settingTitle, .pagesAndLinks),
     "notifications": SettingPlace("Notifications from workspaces", .websiteSettings(.settings)),
     "third-party-cookies": SettingPlace("Third-party cookies", .websiteSettings(.settings)),
     "shortcut-mapping": SettingPlace("Shortcut style", .shortcuts),
@@ -141,6 +143,17 @@ extension UIAnchors {
     return SettingPlace(feature.title, .dewAgent, shownWhen: "with AI on")
   }
 
+  /// Where the person changes `setting`, as Dew Agent tells them: "Settings › Pages & Links › Preview in the mini-window
+  /// first", and when the row shows ("with Classic sidebar on"). `DewSetting`'s section is `dew settings`' grouping,
+  /// which isn't always the window's (Preview URL on hover is Websites there, Pages & Links on screen). A setting with
+  /// no control says where it's changed instead.
+  public static func whereToChange(_ setting: DewSetting) -> String {
+    if let elsewhere = settingsWithoutAnchor[setting.key] { return elsewhere }
+    guard let place = place(for: setting) else { return "Settings › \(setting.section)" }
+    let path = place.category.map { "Settings › \($0.name) › \(place.label)" } ?? "\(place.label), in the Shortcuts cheat sheet"
+    return path + (place.shownWhen.map { " (\($0))" } ?? "")
+  }
+
   /// Each of `DewSettings.all` that has a control: where it's changed, as `settings.<key>`.
   public static var settingAnchors: [Entry] {
     DewSettings.all.compactMap { setting in
@@ -149,11 +162,12 @@ extension UIAnchors {
     }
   }
 
-  /// Settings with no control of their own to point at, and where they're changed instead.
+  /// Settings with no control of their own to point at, and where they're changed instead, in the person's words:
+  /// Dew Agent says it as it is (`whereToChange`), so no ids, keys or tools.
   public static let settingsWithoutAnchor: [String: String] = [
-    "reduce-hints": "No switch in Settings (Tips and shortcut hints is tips); `dew settings` and Dew Agent change it.",
-    "glass-background": "No switch in Settings; `dew settings` and Dew Agent change it.",
-    "theme-colors": "The Personal theme's colours, in the theme picker that Personal opens (settings.theme).",
+    "reduce-hints": "nowhere in the Settings window (Settings › General › Tips and shortcut hints is another switch)",
+    "glass-background": "nowhere in the Settings window",
+    "theme-colors": "Settings › General › Theme › Personal, in the picker Personal opens",
   ]
 
   public static var catalogue: [Entry] { shellAnchors + settingAnchors }

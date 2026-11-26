@@ -411,7 +411,8 @@ struct SetupPromptCallout: View {
       Button(action.title) { if !SetupPress.isRepeatClick { action.run() } }
         .buttonStyle(.dewPlain)
         .font(.system(size: 12, weight: .semibold))
-        .foregroundStyle(SetupColors.accent)
+        // A link reads in the app's accent (deeper on light, readable), not the card's brand mandarin.
+        .foregroundStyle(Color.accentMain)
         .e2eFrame("setup.callout.\(action.id)")
     case .filled, .tinted:
       let filled = action.kind == .filled

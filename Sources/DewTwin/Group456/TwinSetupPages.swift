@@ -1685,7 +1685,7 @@ private final class TwinWelcomeColumn: TwinSetupBox, TwinSetupLeavable {
 }
 
 /// "you’re in, <name>" on two lines, 40 pt under what's above it (its frame keeps the 40 pt, as the padded view's), with
-/// the sign-in's three strokes (`SignInSpark` at 50: grape, raspberry and mandarin capsules) at its top right.
+/// the sign-in's three strokes (`SignInSpark` at 50: fig, raspberry and mandarin capsules) at its top right.
 @MainActor
 private final class TwinSetupWelcomeTitle: TwinSetupDecor {
   private let label = TwinLabel(labelWithString: "")
@@ -1701,9 +1701,10 @@ private final class TwinSetupWelcomeTitle: TwinSetupDecor {
     label.lineBreakMode = .byTruncatingTail
     label.cell?.truncatesLastVisibleLine = true
     addSubview(label)
-    for color in [TwinSetupColors.grape, NSColor(srgbRed: 1, green: 0.3, blue: 0.439, alpha: 1), NSColor(srgbRed: 1, green: 0.588, blue: 0.22, alpha: 1)] {
+    for color in [TwinSetupColors.fig, BrandColor.raspberry.nsColor(dark: false), BrandColor.mandarin.nsColor(dark: false)] {
       let stroke = TwinSetupLayers.quiet(TwinStillShapeLayer())
-      stroke.fillColor = color.cgColor
+      // Display P3: blended unclamped, as SwiftUI's layers are (`NSColor.composable`).
+      stroke.fillColor = NSColor.composable(color.cgColor)
       layer?.addSublayer(stroke)
       strokes.append(stroke)
     }

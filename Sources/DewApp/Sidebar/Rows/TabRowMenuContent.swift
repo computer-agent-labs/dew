@@ -103,6 +103,7 @@ struct TabRowMenuContent: View {
       Label(tab.displayInSideView ? "Shift to Main area" : "Shift to Side page",
             systemImage: tab.displayInSideView ? "rectangle.lefthalf.inset.fill" : "rectangle.righthalf.inset.fill")
     }
+    if !isSelectMode { AttachSideMenuItems(tab: tab) }
     if tab.liveState.miniWindowID != nil {
       Button { app.effects.returnFromMiniWindow(tab) } label: { Label("Return to main window", systemImage: "pip.exit") }
     } else {
@@ -187,5 +188,46 @@ struct TabRowMenuContent: View {
   private func markDone() {
     app.markDoneByPointer(roots, showLockWarning: !isSelectMode)
     if isSelectMode, let ws = workspace { app.actions.clearSelection(in: ws) }
+  }
+}
+
+/// Split with and Separate for pages paired with main pages (`BrowserActions.attach`): a page joins the main page shown
+/// (from either section), the main page shown takes the side page shown; a pair's row separates them. Not in Agents.
+struct AttachSideMenuItems: View {
+  let tab: BrowserTab
+  @Environment(AppState.self) private var app
+
+  var body: some View {
+    if let workspace = tab.workspace, !workspace.isAgents {
+      if tab.displayInSideView {
+        if let main = workspace.attachedMain(of: tab) {
+          Button { app.actions.detach(tab) } label: {
+            Label("Separate from \(Self.short(main.titleForTabRow))", systemImage: "xmark.rectangle")
+          }
+        } else if let main = workspace.primaryTab, app.actions.canAttach(tab, to: main) {
+          Button { app.actions.attach(tab, to: main) } label: {
+            Label("Split with \(Self.short(main.titleForTabRow))", systemImage: "rectangle.split.2x1")
+          }
+        }
+      } else if let side = workspace.attachedSide(of: tab) {
+        Button { app.actions.detach(side) } label: {
+          Label("Separate \(Self.short(side.titleForTabRow))", systemImage: "xmark.rectangle")
+        }
+      } else if let main = workspace.primaryTab, main !== tab, app.actions.canAttach(tab, to: main) {
+        // A main page not shown joins the one shown, as its side page.
+        Button { app.actions.attach(tab, to: main) } label: {
+          Label("Split with \(Self.short(main.titleForTabRow))", systemImage: "rectangle.split.2x1")
+        }
+      } else if workspace.primaryTab === tab, let side = workspace.secondaryTab, app.actions.canAttach(side, to: tab) {
+        Button { app.actions.attach(side, to: tab) } label: {
+          Label("Split with \(Self.short(side.titleForTabRow))", systemImage: "rectangle.split.2x1")
+        }
+      }
+    }
+  }
+
+  /// A page's name short enough for a menu item.
+  static func short(_ title: String) -> String {
+    title.count > 28 ? String(title.prefix(27)) + "…" : title
   }
 }

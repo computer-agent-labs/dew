@@ -130,7 +130,11 @@ public enum DeleteWorkspaceSelection: Equatable, Sendable {
   case multiple(workspacesCount: Int)
 }
 
-public enum CredentialsAction: String, Sendable { case copy = "Copy", fillPrimary = "Fill main page", fillSecondary = "Fill secondary page" }
+public enum CredentialsAction: String, Sendable {
+  case copy = "Copy", fillPrimary = "Fill main page", fillSecondary = "Fill secondary page"
+  /// The pop-up whose list it came from (a site's sign-in window, `PasswordsSystem.credentialsFillPage`).
+  case fillPopup = "Fill pop-up"
+}
 public enum ImportKind: Equatable, Sendable { case passwords }
 public enum MigrationImportType: String, Sendable { case bookmarks, cookies, history, extensions, session, passwords }
 

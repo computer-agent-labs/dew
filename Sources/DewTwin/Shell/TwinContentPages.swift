@@ -16,20 +16,32 @@ import DewCore
 /// has the same item: the page's own menu can't open over the card. The buttons are one set, every one as wide as the
 /// widest (today's `.fixedSize` stack of buttons that fill it), each title centred in it.
 ///
-/// A certificate error's "Continue anyway" lets the host's certificate through on the next load
-/// (`TabRuntime.continuePastCertificate`); on a host that only allows secure connections (HSTS,
-/// `certificateErrorHasNoWayPast`) the card has Go Back (or Edit Link) and the line saying why instead.
+/// A certificate error is the warning (Chrome's committed interstitials): Go back (Edit Link with nowhere to go) and,
+/// under it, a quiet "Continue anyway" (`ErrorPageContent.proceed`, cancel on the frame's background) that lets the
+/// host's certificate through on the next load (`TabRuntime.continuePastCertificate`); on a host that only allows secure
+/// connections (HSTS, `certificateErrorHasNoWayPast`) it has Go back only and the line saying why. Its buttons follow
+/// the page's history as today's do (`canGoBack` is read again when it changes: Chromium says it after the error).
+///
+/// Over a Peek's or pop-up's page (`popup`, today's `PopupCertificateWarningView`) it acts on that page: Go back goes back
+/// in it or, with nowhere to go, closes it (`TabRuntime.leaveCertificateWarning`), so it always says Go back; the card
+/// offers neither the game nor Chromium there.
 @MainActor
 final class TwinErrorPage: NSView {
   private let app: AppState
   let tab: BrowserTab
-  private let error: LoadError
+  let error: LoadError
+  /// The Peek or pop-up whose warning it is, over that page; nil for the page's own card.
+  private let popup: (any BrowserHandle)?
   private let seed = UInt64.random(in: .min ... .max)
   private let column = TwinSettingsPage.Flipped()  // top-down, as the layout below places it
   private let emoji = TwinLabel(labelWithString: "")
   private let title = TwinWrapLabel(wrappingLabelWithString: "")
   private let text = TwinWrapLabel(wrappingLabelWithString: "")
-  private let button: TwinContentNavigationButton
+  private var button: TwinContentNavigationButton
+  /// A certificate warning's quiet "Continue anyway" (`ErrorPageContent.proceed`), while the content has one.
+  private var proceed: TwinContentNavigationButton?
+  /// What the content depends on that can change while the card is up: whether the page has history to go back to.
+  private var historyObservation: TwinObservation?
   /// "🦝 Play Find the Raccoon", while the card offers the game (`offersGame`).
   private var play: TwinContentNavigationButton?
   /// "Open in Chromium", while the card offers it (`offersChromium`).
@@ -45,14 +57,15 @@ final class TwinErrorPage: NSView {
   private var observation: TwinObservation?
   var topInset: CGFloat = 0 { didSet { if topInset != oldValue { needsLayout = true } } }
 
-  init(app: AppState, tab: BrowserTab, error: LoadError) {
+  /// `popup`: the warning of that Peek's or pop-up's page (`tab` is the page it's over). It shows at once there, without
+  /// the spring in: over a Peek its spring was seen to stop at its first frames (a known difference from today's).
+  init(app: AppState, tab: BrowserTab, error: LoadError, popup: (any BrowserHandle)? = nil) {
     self.app = app
     self.tab = tab
     self.error = error
-    let url = error.failedURL ?? tab.url
-    content = ErrorPageContent.make(code: error.code, url: url, canGoBack: app.runtime.canGoBack(tab), seed: seed,
-                                    noWayPast: app.runtime.certificateErrorHasNoWayPast(tab, url: url))
-    button = TwinContentNavigationButton(app: app, title: content?.action.rawValue ?? "", style: tab.displayInSideView ? .mainAlt : .main)
+    self.popup = popup
+    content = Self.content(app: app, tab: tab, error: error, popup: popup, seed: seed)
+    button = TwinContentNavigationButton(app: app, title: content?.action.rawValue ?? "", style: Self.mainStyle(tab: tab, popup: popup))
     background = app.palette.background
     super.init(frame: .zero)
     wantsLayer = true
@@ -61,16 +74,17 @@ final class TwinErrorPage: NSView {
       self.background = self.app.palette.background
       // The quiet button is on the frame's background (`.cancelOn(palette.background)`).
       self.play?.style = .cancelOn(self.background)
+      self.proceed?.style = .cancelOn(self.background)
       self.chromium?.style = .cancelOn(self.background)
       self.needsLayout = true
     })
-    offersChromium = Self.chromiumOffered(app: app, tab: tab)
+    offersChromium = popup == nil && Self.chromiumOffered(app: app, tab: tab)
     chromiumObservation = TwinObservation(value: { [weak app, weak tab] () -> Bool in
       guard let app, let tab else { return false }
       return TwinErrorPage.chromiumOffered(app: app, tab: tab)
     }, changed: { [weak self] _ in
       guard let self else { return }
-      self.offersChromium = Self.chromiumOffered(app: self.app, tab: self.tab)
+      self.offersChromium = self.popup == nil && Self.chromiumOffered(app: self.app, tab: self.tab)
       self.needsLayout = true
     })
     column.wantsLayer = true
@@ -82,10 +96,16 @@ final class TwinErrorPage: NSView {
     text.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .title3).pointSize, weight: .light)
     text.alignment = .center
     for view in [emoji, title, text, button] as [NSView] { column.addSubview(view) }
-    button.action = { [weak self] in self?.perform() }
-    E2EViewFramesTwin.tag(button, "content.errorPage.action")
+    wireButton()
+    showProceed()
+    if popup == nil {
+      historyObservation = TwinObservation(value: { [weak app, weak tab] () -> Bool in
+        guard let app, let tab else { return false }
+        return app.runtime.canGoBack(tab)
+      }, changed: { [weak self] _ in self?.contentChanged() })
+    }
     setAccessibilityIdentifier("content.errorPage")
-    E2EViewFramesTwin.tag(self, "content.errorPage.\(tab.id.uuidString)")
+    if popup == nil { E2EViewFramesTwin.tag(self, "content.errorPage.\(tab.id.uuidString)") }
     addSubview(cardArea, positioned: .below, relativeTo: column)
     E2EViewFramesTwin.tag(cardArea, "content.errorPage")
   }
@@ -101,6 +121,7 @@ final class TwinErrorPage: NSView {
     super.viewDidMoveToWindow()
     guard window != nil, !appeared else { return }
     appeared = true
+    guard popup == nil else { return }
     layoutSubtreeIfNeeded()
     guard let layer = column.layer, let motion = AnimationPolicy.app(.spring) else { return }
     // Scaled about its middle from 1 %, faded in.
@@ -118,6 +139,61 @@ final class TwinErrorPage: NSView {
 
   static let openInChromium = "Open in Chromium"
 
+  /// What the card says, as today's `ErrorPageView` (or, over a Peek or pop-up, `PopupCertificateWarningView`) makes it.
+  private static func content(app: AppState, tab: BrowserTab, error: LoadError, popup: (any BrowserHandle)?,
+                              seed: UInt64) -> ErrorPageContent? {
+    if let popup {
+      return ErrorPageContent.make(code: error.code, url: error.failedURL, canGoBack: true, seed: seed,
+                                   noWayPast: app.runtime.certificateErrorHasNoWayPast(popup, url: error.failedURL))
+    }
+    let url = error.failedURL ?? tab.url
+    return ErrorPageContent.make(code: error.code, url: url, canGoBack: app.runtime.canGoBack(tab), seed: seed,
+                                 noWayPast: app.runtime.certificateErrorHasNoWayPast(tab, url: url))
+  }
+
+  /// The side view's accent for its page's card; a Peek's or pop-up's warning keeps the main one, as today's.
+  private static func mainStyle(tab: BrowserTab, popup: (any BrowserHandle)?) -> TwinContentNavigationButton.Style {
+    popup == nil && tab.displayInSideView ? .mainAlt : .main
+  }
+
+  /// The page's history changed under the card (Go back or Edit Link): its content again, and its buttons with it.
+  private func contentChanged() {
+    let next = Self.content(app: app, tab: tab, error: error, popup: popup, seed: seed)
+    guard next != content else { return }
+    let mainChanged = next?.action != content?.action
+    content = next
+    if mainChanged {
+      button.removeFromSuperview()
+      button = TwinContentNavigationButton(app: app, title: content?.action.rawValue ?? "", style: Self.mainStyle(tab: tab, popup: popup))
+      column.addSubview(button)
+      wireButton()
+    }
+    showProceed()
+    needsLayout = true
+  }
+
+  private func wireButton() {
+    let action = content?.action
+    button.action = { [weak self] in if let action { self?.perform(action) } }
+    E2EViewFramesTwin.tag(button, "content.errorPage.action")
+  }
+
+  /// A certificate warning's quiet "Continue anyway" under the main button while the content has one.
+  private func showProceed() {
+    if let action = content?.proceed {
+      guard proceed == nil else { return }
+      let view = TwinContentNavigationButton(app: app, title: action.rawValue, style: .cancelOn(background))
+      view.action = { [weak self] in self?.perform(action) }
+      view.setAccessibilityIdentifier("content.errorPage.proceed")
+      E2EViewFramesTwin.tag(view, "content.errorPage.proceed")
+      column.addSubview(view)
+      proceed = view
+    } else if let view = proceed {
+      view.removeFromSuperview()
+      proceed = nil
+    }
+  }
+
   /// A WebKit page's card offers Chromium (`WebKitRouting.offersChromium`). The tab's engine is read first, so the card
   /// follows a switch.
   private static func chromiumOffered(app: AppState, tab: BrowserTab) -> Bool {
@@ -134,13 +210,18 @@ final class TwinErrorPage: NSView {
     return TwinMenus.menu([.button(Self.openInChromium) { [weak self] in self?.openInChromium() }])
   }
 
-  private func perform() {
-    guard let action = content?.action else { return }
+  private func perform(_ action: ErrorPageContent.Action) {
+    if let popup {
+      // A Peek's or pop-up's warning: on that page.
+      if action == .continueAnyway { app.runtime.continuePastCertificate(popup, url: error.failedURL) } else { app.runtime.leaveCertificateWarning(popup) }
+      return
+    }
     switch action {
-    case .reload: app.runtime.reload(tab)
-    case .forceReload: app.runtime.continuePastCertificate(tab, url: error.failedURL ?? tab.url)
+    // Try Again loads the address that failed, not the page left under the card (main dd973f9a7).
+    case .reload: app.runtime.tryAgain(tab)
+    case .continueAnyway: app.runtime.continuePastCertificate(tab, url: error.failedURL ?? tab.url)
     case .editURL: app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id)))
-    case .goBack: app.runtime.goBack(tab)
+    case .goBack, .backToSafety: app.runtime.goBack(tab)
     }
   }
 
@@ -151,8 +232,9 @@ final class TwinErrorPage: NSView {
     // Today's card is the area under the band (`.padding(.top, topInset)` outside it): its size decides the game's offer.
     let card = CGRect(x: 0, y: topInset, width: bounds.width, height: max(0, bounds.height - topInset))
     cardArea.frame = card
-    let offersGame = RaccoonGame.offered(code: error.code) && RaccoonGame.fits(card.size)
-    let compact = offersGame && (card.height < 420 || card.width < 360)
+    let offersGame = popup == nil && RaccoonGame.offered(code: error.code) && RaccoonGame.fits(card.size)
+    // A Peek's or pop-up's warning is always compact, as today's (`PopupCertificateWarningView`).
+    let compact = popup != nil || offersGame && (card.height < 420 || card.width < 360)
     showPlay(offersGame)
     showChromium(offersChromium)
     guard let content else { column.isHidden = true; return }
@@ -181,11 +263,13 @@ final class TwinErrorPage: NSView {
     let th = ceil(title.sizeThatFits(NSSize(width: titleWidth, height: .greatestFiniteMagnitude)).height)
     let xh = ceil(text.sizeThatFits(NSSize(width: textWidth, height: .greatestFiniteMagnitude)).height)
     let bs = button.fittingSize
+    let qs = proceed?.fittingSize ?? .zero
     let ps = play?.fittingSize ?? .zero
     let cs = chromium?.fittingSize ?? .zero
     // One set: every button as wide as the widest.
-    let buttonWidth = max(bs.width, ps.width, cs.width)
-    let buttons = bs.height + (play != nil ? buttonGap + ps.height : 0) + (chromium != nil ? buttonGap + cs.height : 0)
+    let buttonWidth = max(bs.width, qs.width, ps.width, cs.width)
+    let buttons = bs.height + (proceed != nil ? buttonGap + qs.height : 0) + (play != nil ? buttonGap + ps.height : 0)
+      + (chromium != nil ? buttonGap + cs.height : 0)
     let total = iconBox + outer + th + inner + xh + outer + buttonsTop + buttons
     column.frame = CGRect(x: area.minX, y: area.minY + max(0, (area.height - total) / 2), width: area.width, height: total)
     var y: CGFloat = 0
@@ -199,6 +283,10 @@ final class TwinErrorPage: NSView {
     let buttonX = (area.width - buttonWidth) / 2
     button.frame = CGRect(x: buttonX, y: y, width: buttonWidth, height: bs.height)
     y += bs.height + buttonGap
+    if let proceed {
+      proceed.frame = CGRect(x: buttonX, y: y, width: buttonWidth, height: qs.height)
+      y += qs.height + buttonGap
+    }
     if let play {
       play.frame = CGRect(x: buttonX, y: y, width: buttonWidth, height: ps.height)
       y += ps.height + buttonGap
@@ -233,6 +321,54 @@ final class TwinErrorPage: NSView {
       view.removeFromSuperview()
       chromium = nil
     }
+  }
+}
+
+/// A Peek's or pop-up's certificate warning over its page (ShellChrome.swift's `PopupCertificateWarningView` over
+/// `PeekBrowserView` / `PopupBrowserView`, in AppKit): a `TwinErrorPage` for that page while
+/// `TabRuntime.popupCertificateWarning(for:)` has an error, made and taken away as that changes (never in a layout pass),
+/// right above the page (under a Peek's find bar), where its host places the page.
+@MainActor
+final class TwinPopupCertificateWarning {
+  private let app: AppState
+  private let handle: any BrowserHandle
+  private weak var host: NSView?
+  private weak var page: NSView?
+  private var view: TwinErrorPage?
+  private var observation: TwinObservation?
+  private var frame = CGRect.zero
+  private var cornerRadius: CGFloat = 0
+
+  init(app: AppState, handle: any BrowserHandle, host: NSView, page: NSView) {
+    self.app = app
+    self.handle = handle
+    self.host = host
+    self.page = page
+    observation = TwinObservation(value: { [weak app] in app?.runtime.popupCertificateWarning(for: handle)?.error },
+                                  changed: { [weak self] _ in self?.update() })
+    update()
+  }
+
+  private func update() {
+    let error = app.runtime.popupCertificateWarning(for: handle)?.error
+    guard error != view?.error else { return }
+    view?.removeFromSuperview()
+    view = nil
+    guard let error, let host, let page, let tab = app.runtime.popupSource(of: handle) else { return }
+    let card = TwinErrorPage(app: app, tab: tab, error: error, popup: handle)
+    card.layer?.cornerCurve = .continuous
+    card.layer?.masksToBounds = true
+    view = card
+    place(frame, cornerRadius: cornerRadius)  // its size before it's shown, so it's laid out at that size
+    host.addSubview(card, positioned: .above, relativeTo: page)
+  }
+
+  /// Where the host puts the page, in the host's coordinates.
+  func place(_ frame: CGRect, cornerRadius: CGFloat) {
+    self.frame = frame
+    self.cornerRadius = cornerRadius
+    view?.frame = frame
+    view?.layer?.cornerRadius = cornerRadius
   }
 }
 

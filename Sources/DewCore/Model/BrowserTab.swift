@@ -89,7 +89,19 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
     return overriddenTitle
   }
   public var faviconURL: URL? { didSet { if oldValue != faviconURL { touch() } } }
-  public var displayInSideView: Bool = false { didSet { if oldValue != displayInSideView { touch() } } }
+  public var displayInSideView: Bool = false {
+    didSet {
+      guard oldValue != displayInSideView else { return }
+      // Out of Side, a page is no longer attached; into Side, a main page no longer has one attached
+      // (`attachedToID`). A move's Undo puts both back (`PageMoveSnapshot`).
+      if !displayInSideView {
+        attachedToID = nil
+      } else if let workspace {
+        for side in workspace.tabs where side !== self && side.attachedToID == id { side.attachedToID = nil }
+      }
+      touch()
+    }
+  }
   public var locked: Bool = false {
     didSet {
       guard oldValue != locked else { return }
@@ -106,6 +118,11 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
     }
   }
   public var collapseChildren: Bool = false { didSet { if oldValue != collapseChildren { touch() } } }
+  /// A side page attached to a main page: that main
+  /// page's id. Opening the main page brings this page beside it (`BrowserActions.followPair`). Only a side page carries
+  /// it; a main page has at most one attached (`Workspace.attachedSide(of:)`). An id that names no main page of its
+  /// workspace any more (closed, moved to Side, another workspace) is no pair: read through `Workspace`.
+  public var attachedToID: UUID? { didSet { if oldValue != attachedToID { touch() } } }
   public var lastAccessed: Date? { didSet { if oldValue != lastAccessed { touch() } } }
   public var createdAt: Date
 

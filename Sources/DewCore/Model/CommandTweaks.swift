@@ -24,7 +24,7 @@ public enum CommandTweakStep: Equatable, Sendable {
   /// archives, shares, changes a setting, signs in or out, imports or calls Dew Agent by itself. Most change only the window
   /// as it is now; two last: a new folder, and pinning the page as an applet (both undone by hand, as when pressed).
   public static let runnable: Set<CommandID> = [
-    .newPage, .newPageInSide, .reloadPage, .goBack, .goForward, .zoomIn, .zoomOut, .zoomReset, .lockMainPage, .unlockMainPage,
+    .newPage, .newPageInSide, .reloadPage, .goBack, .goForward, .zoomIn, .zoomOut, .zoomReset, .fitPageWidth, .lockMainPage, .unlockMainPage,
     .toggleLeftPanel, .toggleRightPanel, .focusMode, .sendToSideView, .sendToMainView, .previousWorkspace, .nextWorkspace,
     .goToFirstPage, .goToLastPage, .previousPage, .nextPage, .mutePages, .toggleMainPagePopOut, .togglePipInMainPage,
     .findText, .toggleDownloadsManager, .toggleCheatSheet, .newFolder, .pinPageAsApplet,

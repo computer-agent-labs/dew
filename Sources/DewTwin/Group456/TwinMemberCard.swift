@@ -415,7 +415,7 @@ extension MemberCard {
   static let pictureMargin: CGFloat = 8
   /// The ink of the name and the Dew mark: light (the setup's ink) and dark.
   static func ink(dark: Bool) -> NSColor {
-    dark ? NSColor(srgbRed: 244 / 255, green: 242 / 255, blue: 239 / 255, alpha: 1) : NSColor(srgbRed: 21 / 255, green: 23 / 255, blue: 30 / 255, alpha: 1)
+    dark ? NSColor(srgbRed: 244 / 255, green: 242 / 255, blue: 239 / 255, alpha: 1) : BrandColor.zero.nsColor(dark: true)
   }
 
   static func sinceText(_ date: Date) -> String { date.formatted(.dateTime.month(.abbreviated).year()).uppercased() }

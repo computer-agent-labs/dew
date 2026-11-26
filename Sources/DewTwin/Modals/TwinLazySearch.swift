@@ -416,7 +416,7 @@ final class TwinLazySearch: NSView {
   /// `layout()` and the rows' `show` read only this.
   private struct Shown {
     var colors = TwinPaletteColors()
-    var hereTint: NSColor = Swatch.pink
+    var hereTint: NSColor = Swatch.raspberry
     var headerIcon: Drawn?
     /// What the header's icon is, for VoiceOver (an image before the field: today's `magnifyingglass`, "Search").
     var headerIconSpec: IconSpec?
@@ -514,7 +514,7 @@ final class TwinLazySearch: NSView {
   private func takeShown() {
     var s = Shown()
     s.colors = TwinPaletteColors(palette)
-    s.hereTint = palette?.accentHereModifier ?? Swatch.pink
+    s.hereTint = palette?.accentHereModifier ?? Swatch.raspberry
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     // A mode's chip carries its icon: the field keeps the plain magnifier then.
@@ -610,7 +610,7 @@ final class TwinLazySearch: NSView {
   /// LazySearchView's `highlightColor(for:)`: the caret's colour, and "From pages you read" rows' highlight.
   private func highlightColor(for option: LazySearchOption?) -> NSColor {
     let theme = (accent: palette?.accent ?? .accentMain, accentAlt: palette?.accentAlt ?? .accentSide,
-                 here: palette?.accentHereModifier ?? Swatch.pink, isMagic: palette?.setting == .magic)
+                 here: palette?.accentHereModifier ?? Swatch.raspberry, isMagic: palette?.setting == .magic)
     let active = model.activeModifiers
     if active.contains(.side) { return theme.accentAlt }
     if active.contains(.here) { return theme.here }

@@ -71,7 +71,10 @@ extension TabRowPill {
     let applet = primary && current && (appletOpen() ?? (tab.workspace?.library?.activeApplet != nil))
     let active: Bool
     if tab.workspace?.liveState.focusedOn == .secondary {
-      active = secondary
+      // A main page with a side page attached is one row for both (`Workspace.attachedSide`): active while either is,
+      // so the side page in front keeps the row's pill as it is, never the other pane's grey.
+      active = secondary || primary && !tab.displayInSideView && tab.workspace?.isAgents == false
+        && tab.workspace?.secondaryTab.map { $0.attachedToID == tab.id && !$0.liveState.pendingDeletion } == true
     } else {
       active = !applet && primary
     }

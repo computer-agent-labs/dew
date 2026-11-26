@@ -1049,6 +1049,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: The Side section follows Main and grows with its pages up to 70 % of the window (UISidebarSideSectionTests.swift)
       addSideSectionTests(s)
+      // A side page dropped on a main page's row attaches to it (UISidebarAttachSideTests.swift)
+      addAttachSideTests(s)
 
       // MARK: A page dragged above Main's first page lands at its top (UISidebarDragOvershootTests.swift)
       addDragOvershootTests(s)
@@ -1373,6 +1375,8 @@ final class UISuites: E2ESuiteProvider {
       addClosedWindowMemoryTests(s)
       // MARK: Memory pressure frees hidden pages, iframe-heavy ones first (UIMemoryPressureTests.swift)
       addMemoryPressureTests(s)
+      // MARK: Marking a page as done shows the next one loaded (UIPageAfterClosingTests.swift)
+      addPageAfterClosingTests(s)
       // MARK: A freed page's row greys without its fade's frames while Dew is unseen and not in front (UIUnseenRowFadeTests.swift)
       addUnseenRowFadeTests(s)
       // MARK: A page's dialog and a crashed page's reload (UIStabilityTests.swift)

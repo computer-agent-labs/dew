@@ -583,7 +583,7 @@ extension UISuites {
 
     // A first load's certificate warning is Dew's error card, not a page: an agent pressing its Continue anyway lets the
     // site's certificate through, so `dew ui click` in that window asks for the failing site first, as `dew dialog
-    // accept` on a certificate card does (`requireAgentAccessToCertificateWarnings`).
+    // accept` on the warning does (`requireAgentAccessToCertificateWarnings`).
     s.test("dew cli: a click in a window showing a first load's certificate warning asks for the failing site first; allowed once, Continue anyway opens it",
            timeout: 150, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
       let (d, w) = try await ctx.shell()
@@ -618,10 +618,25 @@ extension UISuites {
       guard let code = tab.liveState.loadState.error?.code, ErrorPageContent.NetError.certErrors.contains(code) else {
         try ctx.envBlocked("self-signed.badssl.com unreachable: \(tab.liveState.loadState.error?.description ?? "?")")
       }
+      // `dew dialog accept` (its Continue anyway) asks for the failing site first: turned down, refused, the warning stays.
+      let accepting = Task { @MainActor () -> (status: Int32, stderr: String) in
+        let result = await shell.run(["dialog", "accept", "--tab", tab.id.uuidString])
+        return (result.status, result.stderr)
+      }
+      try await ctx.waitUntil("dew dialog accept: Dew asks about the failing site", timeout: 10) {
+        permissions.hasOpenQuestion && E2EViewFrames.frame("promptModal.button.Don't allow", in: w) != nil
+      }
+      ctx.expectEqual(permissions.questions.first?.site, site, "dew dialog accept: about the failing site")
+      try await AgentDialogE2E.answer(ctx, "Don't allow", in: w)
+      let refused = await accepting.value
+      ctx.expect(refused.status != 0, "turned down: dew dialog accept is refused", "exit \(refused.status): \(refused.stderr)")
+      ctx.expect(tab.liveState.loadState.error != nil, "and the warning stays")
+      store.removeAll(agentKey: key)
+      try await ctx.waitUntil("its question gone", timeout: 5) { !permissions.hasOpenQuestion }
       // The card scales in (its spring): its button's frame once it has its size.
-      try await ctx.waitUntil("its Continue anyway", timeout: 5) { (E2EViewFrames.frame("content.errorPage.action", in: w)?.width ?? 0) > 40 }
+      try await ctx.waitUntil("its Continue anyway", timeout: 5) { (E2EViewFrames.frame("content.errorPage.proceed", in: w)?.width ?? 0) > 40 }
       await ctx.sleep(0.5)
-      let button = try ctx.unwrap(E2EViewFrames.frame("content.errorPage.action", in: w), "Continue anyway")
+      let button = try ctx.unwrap(E2EViewFrames.frame("content.errorPage.proceed", in: w), "Continue anyway")
       let point = "\(Int(button.midX)),\(Int(w.frame.height - button.midY))"
       struct Ran: Sendable { var status: Int32; var stderr: String; var stdout: String }
       let running = Task { @MainActor in

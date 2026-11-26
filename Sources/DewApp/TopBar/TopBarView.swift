@@ -338,12 +338,14 @@ struct TopBarLeftSegment: View {
       // Left out when empty: it would still take the spacing before it.
       if !items.isEmpty || editing {
         if sidebarVisible { Spacer(minLength: 0) }
-        row(items, editing: editing)
-          // Offered all the room after the toggle (the spacer takes what's left), so it folds only when short of it.
-          .layoutPriority(1)
-          // On the main card's band (the sidebar hidden) it folds as it would over the sidebar shown: it never takes the
-          // page's row's room.
-          .frame(maxWidth: sidebarVisible ? nil : bandRoom, alignment: .leading)
+        // On the main card's band (the sidebar hidden) it folds as it would over the sidebar shown: it never takes the
+        // page's row's room. Only as wide as its buttons there: a `.frame(maxWidth:)` took all of
+        // that room, and the page's back button sat where the hidden sidebar would end, alone mid-bar (2026-11-26).
+        AtMostWidthLayout(width: sidebarVisible ? nil : bandRoom) {
+          row(items, editing: editing)
+        }
+        // Offered all the room after the toggle (the spacer takes what's left), so it folds only when short of it.
+        .layoutPriority(1)
       }
     }
     // The whole row takes drops while customizing (left of the first: before it).
@@ -425,6 +427,21 @@ private struct AtLeastWidthLayout: Layout {
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
     let size = subviews.first?.sizeThatFits(ProposedViewSize(width: width ?? proposal.width, height: proposal.height)) ?? .zero
     return CGSize(width: max(width ?? 0, size.width), height: size.height)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+  }
+}
+
+/// Offers its content at most `width` (what's proposed when nil) and is as wide as the content then is: unlike
+/// `.frame(maxWidth:)`, which takes all of the room up to it whatever the content needs.
+private struct AtMostWidthLayout: Layout {
+  let width: CGFloat?
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let room = width.map { min(proposal.width ?? $0, $0) } ?? proposal.width
+    return subviews.first?.sizeThatFits(ProposedViewSize(width: room, height: proposal.height)) ?? .zero
   }
 
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -822,7 +839,7 @@ struct TitleBarPill: View {
   @State private var showingOverflow = false
 
   /// The right-hand buttons ("Your buttons", `Preferences.buttonLayout`): the title bar's in the person's order, with
-  /// `fold`'s out (the rest in a "…" at the end). Reload only while hovered (never while customizing: its chip is in the
+  /// `fold`'s out (the rest in a "…" at the end). Reload only while the pill or its title is hovered (never while customizing: its chip is in the
   /// editor's Shown when needed), and the ones that only show when they apply (Picture in Picture, passwords, translate)
   /// just before Copy link, or last without it. The person's own buttons and the top bar's built-ins moved here are on
   /// the main row's pill only: a command acts on the main window's page, not the side page's or a mini-window's.
@@ -832,7 +849,7 @@ struct TitleBarPill: View {
     var b: [PillButton] = []
     for item in app.preferences.buttonLayout.titleBar where shown?.contains(item) != false || item == .builtIn(.reload) {
       switch item {
-      case .builtIn(.reload): if hovered ?? hoveringButtons, !isEditing { b.append(.builtIn(.reload)) }
+      case .builtIn(.reload): if hovered ?? (hoveringButtons || hoveringTitle != nil), !isEditing { b.append(.builtIn(.reload)) }
       case .builtIn(.copyLink):
         b += situational
         situational = []
@@ -867,6 +884,7 @@ struct TitleBarPill: View {
   /// Picture in Picture, passwords and translate, while they apply.
   private static func situational(tab: BrowserTab, miniWindow: Bool, app: AppState) -> [TitleButton] {
     var b: [TitleButton] = []
+    if tab.liveState.pageWidthFitFactor != nil { b.append(.widthFit) }
     if tab.liveState.hasVideo { b.append(.pip) }
     if app.passwords?.showsKeyButton(tabID: tab.id) == true { b.append(.passwords) }
     // `.translator`: while its popover shows, while Dew Agent rewords the page, or on a page in another language.
@@ -906,7 +924,7 @@ struct TitleBarPill: View {
     return left + 10 + ButtonFit.titleMinimum + (crumb ? ButtonFit.breadcrumbMinimum : 0) + right
   }
 
-  enum TitleButton: Hashable { case reload, pip, passwords, translator, copyLink }
+  enum TitleButton: Hashable { case reload, pip, passwords, translator, copyLink, widthFit }
 
   /// A built-in, one moved here from the top bar, one of the person's own, a space, or the "…" of the ones that folded.
   enum PillButton: Hashable {
@@ -976,6 +994,10 @@ struct TitleBarPill: View {
                 // (crossing one on the way to a button flashed it).
                 showWhen: hoveringTitle == .center)
     .animationWrapper(app.preferences.showURLInTitleBar ? .slowSmooth : .fastSnap, value: hoveringTitle)
+    // Reload comes and goes on the same curve. The title's hover is its AppKit handle's (`PageAddressHandle`) and the
+    // pill's is SwiftUI's, so the two change in separate updates: keyed on the title's alone, reload came in one step
+    // whenever the pill's hover landed first.
+    .animationWrapper(app.preferences.showURLInTitleBar ? .slowSmooth : .fastSnap, value: hoveringButtons)
     // Pointer action: top-bar-menu
     .contextMenu {
       Button("Copy link" + (side ? " (side)" : "")) { copyLink() }
@@ -1174,9 +1196,7 @@ struct TitleBarPill: View {
                       onDrag: { miniWindow ? false : app.dragController.beginAddressDrag(tab, from: edges.title) },
                       onPress: { pressingTitle = $0 },
                       // A link's mini-window opened behind drags by its title at once.
-                      acceptsFirstClick: miniWindow,
-                      // A mini-window's title drags from past a click's wobble, so a click never moves it.
-                      slop: miniWindow ? 6 : PageAddressHandleNSView.slop)
+                      acceptsFirstClick: miniWindow)
   }
 
   /// The left title-bar button `.summary` (Dew Agent "Summarize"); New Pages only while they have a report. Never on an
@@ -1312,6 +1332,10 @@ struct TitleBarPill: View {
         return (loading ? "xmark" : "arrow.clockwise",
                 DewToolTip(loading ? "Stop loading" : "Reload page", shortcut: app.keycaps(.reloadPage)),
                 { loading ? app.runtime.stop(tab) : app.runtime.reload(tab) })
+      case .widthFit:
+        let title = DewToolTip.pageWidthFitTitle(tab.liveState.pageWidthFitFactor ?? 1)
+        return ("arrow.left.and.right", DewToolTip(title, shortcut: app.keycaps(.zoomReset)),
+                { app.zoom(tab.id, .reset) })
       case .pip:
         return (tab.liveState.isInPictureInPicture ? "pip.exit" : "pip.enter",
                 DewToolTip("Toggle Picture-in-Picture", shortcut: side ? app.keycaps(.togglePipInSidePage) : app.keycaps(.togglePipInMainPage)),
@@ -1329,8 +1353,10 @@ struct TitleBarPill: View {
       }
     }()
     return TitleBarIconButton(icon: info.icon, accent: side ? palette.accentAlt : palette.accent,
-                              highlighted: button == .translator || (button == .pip && tab.liveState.isInPictureInPicture),
+                              highlighted: button == .translator || button == .widthFit || (button == .pip && tab.liveState.isInPictureInPicture),
                               tip: [info.tip], appKitHover: miniWindow, action: info.action)
+      .accessibilityLabel(Text(verbatim: info.tip.title), isEnabled: button == .widthFit)
+      .accessibilityHint(button == .widthFit ? info.tip.title : "")
       .frame(width: iconWidth, height: 30)
       .e2eFrame("\(miniWindow ? "miniWindow" : side ? "topbar.side" : "topbar").button.\(info.icon)")
       .transition(.opacity)
@@ -1342,6 +1368,13 @@ struct TitleBarPill: View {
     NSPasteboard.general.setString(url.absoluteString, forType: .string)
     app.commandSystem?.env.recordSuggestionSignal?(.addressChecked, tab.id)
     app.toasts.post(Toast(title: "Copied link", text: url.host() ?? url.absoluteString, icon: "link", iconColorRole: side ? .accentAlt : .accent))
+  }
+}
+
+extension DewToolTip {
+  static func pageWidthFitTitle(_ factor: Double) -> String {
+    let percent = factor.formatted(.percent.precision(.fractionLength(0...2)))
+    return "Page fitted to \(percent). Click for Actual Size."
   }
 }
 

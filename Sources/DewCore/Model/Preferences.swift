@@ -40,6 +40,13 @@ public final class Preferences {
   public var pagePreviews: Bool { didSet { defaults.set(pagePreviews, forKey: Keys.pagePreviews) } }
   /// "Preview URL": hovering a link shows its address (default off).
   public var showLinksOnHover: Bool { didSet { defaults.set(showLinksOnHover, forKey: Keys.showLinksOnHover) } }
+  public var automaticPageWidthFit: Bool {
+    didSet {
+      defaults.set(automaticPageWidthFit, forKey: Keys.automaticPageWidthFit)
+      if oldValue != automaticPageWidthFit { onAutomaticPageWidthFitChange?() }
+    }
+  }
+  @ObservationIgnored public var onAutomaticPageWidthFitChange: (() -> Void)?
   /// "File download location": the folder downloads are saved to, or `nil` for "Ask me first". The default is the
   /// user's Downloads folder; "Ask me first" is stored as an empty path.
   public var downloadsFolder: URL? { didSet { defaults.set(downloadsFolder?.path ?? "", forKey: Keys.downloadsFolder) } }
@@ -178,6 +185,7 @@ public final class Preferences {
     reduceHints = defaults.object(forKey: Keys.reduceHints) as? Bool ?? false
     pagePreviews = defaults.object(forKey: Keys.pagePreviews) as? Bool ?? true
     showLinksOnHover = defaults.object(forKey: Keys.showLinksOnHover) as? Bool ?? false
+    automaticPageWidthFit = defaults.object(forKey: Keys.automaticPageWidthFit) as? Bool ?? true
     downloadsFolder = Self.storedDownloadsFolder(defaults)
     classicSidebar = defaults.object(forKey: Keys.classicSidebar) as? Bool ?? Self.classicSidebarDefault
     allowThirdPartyCookies = defaults.object(forKey: Keys.allowThirdPartyCookies) as? Bool ?? false
@@ -227,6 +235,7 @@ public final class Preferences {
     switch key {
     case .allowThirdPartyCookies: return allowThirdPartyCookies
     case .showLinksOnHover: return showLinksOnHover
+    case .automaticPageWidthFit: return automaticPageWidthFit
     case .classicSidebar: return classicSidebar
     case .enableAutomaticPageSuspension: return enableAutomaticPageSuspension
     case .enableAutoHideTopbar: return enableAutoHideTopBar
@@ -253,6 +262,7 @@ public final class Preferences {
     switch key {
     case .allowThirdPartyCookies: allowThirdPartyCookies = value
     case .showLinksOnHover: showLinksOnHover = value
+    case .automaticPageWidthFit: automaticPageWidthFit = value
     case .classicSidebar: classicSidebar = value
     case .enableAutomaticPageSuspension: enableAutomaticPageSuspension = value
     case .enableAutoHideTopbar: enableAutoHideTopBar = value
@@ -328,6 +338,7 @@ public final class Preferences {
     public static let reduceHints = "reduceHints"
     public static let pagePreviews = "pagePreviews"
     public static let showLinksOnHover = "showLinksOnHover"
+    public static let automaticPageWidthFit = "automaticPageWidthFit"
     public static let downloadsFolder = "downloadsFolder"
     public static let classicSidebar = "classicSidebar"
     /// The "Workspace row" switch's, before it became Classic sidebar (stored the other way round).

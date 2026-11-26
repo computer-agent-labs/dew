@@ -511,11 +511,9 @@ struct PagesAndLinksPreferencesView: View {
                                            : "Links from other apps skip these settings. Set it in General.",
                           id: "externalLinks.setDefault") { navigate(.general) }
         }
-        SettingsPicker("Preview in the mini-window first", subtitle: "A link that skips it opens in its workspace, with a toast to move it.",
-                       id: "Preview links in the mini-window first",
-                       selection: Binding(get: { ctx.linkPreviewMode }, set: { ctx.linkPreviewMode = $0 }),
-                       choices: LinkPreviewMode.allCases.map { DewChoice($0.title, $0) })
-        .settingsUnavailable(!routes)
+        LinkPreviewModePicker(env: env, id: "Preview links in the mini-window first")
+          .settingsUnavailable(!routes)
+          .uiAnchor("settings.link-preview")
         // Variant B (2026-11-16): the button opens the rules in a sheet over Settings.
         // The row isn't greyed while Dew doesn't get the links, so its rules can still be seen, greyed.
         LinkRulesRow(env: env, buttonTitle: "Set waypoints…") {
@@ -580,9 +578,12 @@ struct PagesAndLinksPreferencesView: View {
           .settingsUnavailable(!routes)
       }
     } footer: {
-      LinkRulesFallback(env: env, editor: editor)
-        .settingsCard()
-        .settingsUnavailable(!routes)
+      // The mini-window row too, over where the other links go (looked for it here).
+      SettingsGroup {
+        LinkPreviewModePicker(env: env, id: "waypoints.previewMode")
+        LinkRulesFallback(env: env, editor: editor)
+      }
+      .settingsUnavailable(!routes)
     }
   }
 

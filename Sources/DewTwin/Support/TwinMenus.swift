@@ -36,7 +36,8 @@ enum TwinMenus {
         entry.state = item.checked ? .on : .off
         entry.isEnabled = item.enabled
         if item.role == .destructive {
-          entry.attributedTitle = NSAttributedString(string: item.title, attributes: [.foregroundColor: NSColor.systemRed])
+          // Dew's danger colour (`Color.mildDanger`, raspberry), as today's app draws the workspace menu's Delete.
+          entry.attributedTitle = NSAttributedString(string: item.title, attributes: [.foregroundColor: BrandColor.raspberry.nsColor])
         }
         menu.addItem(entry)
       }
@@ -241,8 +242,9 @@ enum TwinTabRowMenu {
 }
 
 /// A workspace's tile and title menu (Sidebar/SidebarView.swift's `WorkspaceContextMenuContent`): its name greyed as a
-/// heading, Rename, Change Icon, More Settings…, then Clean up and Delete (an incognito workspace that closes once empty)
-/// or Archive, then Show All Workspaces (the Workspaces sheet). Quick's: its name, Organize…, Clear, Show All Workspaces.
+/// heading, Rename, Change Icon, More Settings…, then Clean up, then Archive and Delete (Delete alone for an incognito
+/// workspace that closes once empty), then Show All Workspaces (the Workspaces sheet). Quick's: its name, Organize…,
+/// Clear, Show All Workspaces.
 @MainActor
 enum TwinWorkspaceMenu {
   static func items(for workspace: Workspace, app: AppState) -> [DewMenuItem] {
@@ -268,7 +270,7 @@ enum TwinWorkspaceMenu {
         .button("Show All Workspaces") { app.commandSystem?.env.run(.showAllWorkspaces) },
       ]
     }
-    return [
+    var items: [DewMenuItem] = [
       .button("Settings for \(workspace.titleWithIcon())", enabled: false) {},
       .divider,
       .button("Rename") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .title },
@@ -277,13 +279,23 @@ enum TwinWorkspaceMenu {
       .divider,
       // Something Clean up would close: not a locked or Locked-section page (`LockedSection.isClearTarget`).
       .button("Clean up", enabled: workspace.tabs.contains(where: LockedSection.isClearTarget)) { app.actions.confirmClearWorkspace(workspace) },
-      workspace.closesWhenEmpty
-        ? .button("Delete", enabled: !workspace.isBuiltIn) { app.actions.deleteWorkspace(workspace) }
-        : .button("Archive", enabled: !workspace.isBuiltIn) { app.actions.archiveWorkspace(workspace) },
+    ]
+    if workspace.closesWhenEmpty {
+      items.append(.button("Delete", enabled: !workspace.isBuiltIn) { app.actions.deleteWorkspace(workspace) })
+    } else {
+      items.append(.button("Archive", enabled: !workspace.isBuiltIn) { app.actions.archiveWorkspace(workspace) })
+      // Under Archive: deleting outright, with Undo in its toast, in the danger colour (a destructive item). Not for a
+      // built-in one (the tour's Playground): a coloured item doesn't dim when disabled.
+      if !workspace.isBuiltIn {
+        items.append(.button("Delete", role: .destructive) { app.actions.deleteWorkspace(workspace) })
+      }
+    }
+    items += [
       .divider,
       // The Workspaces sheet: every workspace with its pages (`WorkspaceOverviewModalView`).
       .button("Show All Workspaces") { app.commandSystem?.env.run(.showAllWorkspaces) },
     ]
+    return items
   }
 }
 

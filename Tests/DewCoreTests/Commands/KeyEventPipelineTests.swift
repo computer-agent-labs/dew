@@ -1489,6 +1489,46 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertFalse(context.log.contains("newPage(side:false)"))
   }
 
+  /// The find bar's field is typed in like a page's field, not like Dew's own fields (above): Chrome's reserved keys run
+  /// before it and a ⌘ key it leaves alone runs Dew's shortcut, as in Chrome's find bar, under both
+  /// mappings (Traditional's are Classic v1's). Typing, the keys it moves and deletes with (⌘←, ⌘⌫) and the Edit menu's stay the field's.
+  func testTheFindFieldRunsCommandShortcutsAsAPageFieldDoes() {
+    let findField = KeyboardFocusSnapshot(window: .main, responder: .findField)
+    /// As `KeyboardMonitor` has it: the pipeline first, then (the menus declining) the field's pass.
+    func typed(_ key: KeyEvent) -> Bool {
+      pipeline.handleKeyDown(key, snapshot: findField) != .passThrough || pipeline.handleFindFieldKeyDown(key, snapshot: findField)
+    }
+    for mode in [ShortcutMappingMode.modern, .traditional] {
+      env.setMappingMode(mode)
+      let primary = context.primaryTabID
+      XCTAssertTrue(typed(down("w", .command)), "⌘W (\(mode))")
+      XCTAssertEqual(closedTabs(), 1, "⌘W is done with the page (\(mode))")
+      context.primaryTabID = primary
+      context.clearLog()
+      XCTAssertTrue(typed(down("t", .command)), "⌘T (\(mode))")
+      XCTAssertTrue(context.log.contains("newPage(side:false)"), "⌘T opens a page (\(mode))")
+      XCTAssertTrue(typed(down("l", .command)), "⌘L (\(mode))")
+      XCTAssertEqual(env.lastExecutedCommandID, .editActivePageLink, "\(mode)")
+      env.modals.dismiss()
+
+      context.clearLog()
+      for key in [down("w"), down("d"), down("w", .shift), down("w", .option)] {
+        XCTAssertFalse(typed(key), "\(key.characters ?? "") is typed (\(mode))")
+      }
+      let commandLeft = arrowDown(KeyCode.leftArrow, .command)
+      XCTAssertFalse(typed(commandLeft), "⌘← moves to the field's start (\(mode))")
+      XCTAssertFalse(typed(event(.keyDown, keyCode: 51, characters: "\u{7F}", flags: .command)), "⌘⌫ deletes in the field (\(mode))")
+      for character: Character in ["z", "a", "c", "v", "x"] {
+        XCTAssertFalse(typed(down(character, .command)), "⌘\(character) is the Edit menu's, for the field (\(mode))")
+      }
+      XCTAssertEqual(env.lastExecutedCommandID, .editActivePageLink, "nothing ran since ⌘L (\(mode))")
+      XCTAssertEqual(closedTabs(), 0, "\(mode)")
+      // ⇧⌘W closes the window, as from a page's field (Classic v1's Traditional runs it before the field, reserved).
+      XCTAssertTrue(typed(down("w", [.command, .shift])), "⇧⌘W (\(mode))")
+      XCTAssertTrue(context.log.contains("closeWindow"), "⇧⌘W closes the window (\(mode))")
+    }
+  }
+
   /// Chrome's other next / previous page keys: ⌘⌥→ / ⌘⌥← and ⌃PgDn / ⌃PgUp, Traditional only.
   func testChromesOtherNextAndPreviousPageKeys() {
     let keys: [(event: () -> KeyEvent, next: Bool)] = [
@@ -1827,7 +1867,7 @@ final class KeyEventPipelineTests: XCTestCase {
     context.popupModalTabID = UUID()
     context.popupModalIsPeek = true
     context.peekIsFinding = true
-    let findField = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: false, isEmpty: false))
+    let findField = KeyboardFocusSnapshot(window: .main, responder: .findField)
     func esc() -> KeyEvent { event(.keyDown, keyCode: KeyCode.escape, characters: "\u{1B}") }
     XCTAssertEqual(pipeline.handleKeyDown(esc(), snapshot: findField), .passThrough)
     XCTAssertFalse(context.log.contains("handlePopup(close)"))

@@ -42,8 +42,11 @@ struct PageHoverCardBubble: View {
       DewToolTipBackground(cornerRadius: radius)
       ZStack(alignment: .topLeading) {
         if let tab = model.tab {
-          PageHoverCardBody(info: PageHoverCardInfo(tab: tab, app: app, picture: PageHoverCardController.picture(of: tab, app: app)),
-                            image: model.image, cornerRadius: radius)
+          PageHoverCardBody(info: PageHoverCardInfo(tab: tab, app: app, picture: PageHoverCardController.picture(of: tab, app: app),
+                                                    side: model.side,
+                                                    sidePicture: model.side.flatMap { PageHoverCardController.picture(of: $0, app: app) }),
+                            image: model.image, sideImage: model.sideImage, pages: model.side.map { (tab, $0) },
+                            cornerRadius: radius)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { resized($0) }
             .id(tab.id)
             // The next row's content comes in as the card moves over; the last row's goes at once.
@@ -66,15 +69,83 @@ struct PageHoverCardBubble: View {
 struct PageHoverCardBody: View {
   let info: PageHoverCardInfo
   let image: CGImage?
+  var sideImage: CGImage? = nil
+  /// A pair's two pages, for the icon of one without a picture.
+  var pages: (main: BrowserTab, side: BrowserTab)? = nil
   let cornerRadius: CGFloat
 
   private typealias M = PageHoverCardMetrics
 
   var body: some View {
+    if let side = info.side { split(side) } else { single }
+  }
+
+  /// A pair's card: the two pictures side by side, each page's title and site under its own, as the split screen shows
+  /// them (2026-11-25).
+  private func split(_ side: PageHoverCardInfo.Side) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      if let height = info.splitPictureHeight {
+        HStack(spacing: M.splitGap) {
+          tile(height: height, image: image, background: info.pictureBackground, hasPicture: info.mainHasPicture,
+               page: pages?.main)
+          tile(height: height, image: sideImage, background: side.pictureBackground, hasPicture: info.sideHasPicture,
+               page: pages?.side)
+        }
+        .padding([.horizontal, .top], M.pictureInset)
+      }
+      HStack(alignment: .top, spacing: M.splitGap + 2 * (M.textInset - M.pictureInset)) {
+        names(info.title, info.site)
+        names(side.title, side.site)
+      }
+      .padding(.horizontal, M.textInset)
+      .padding(.top, info.splitPictureHeight == nil ? M.textInset : M.textInset - 2)
+      .padding(.bottom, M.textInset)
+    }
+    .frame(width: M.width, alignment: .leading)
+    .fixedSize(horizontal: false, vertical: true)
+  }
+
+  /// Half a pair's card: the page's picture, or with none its icon, large, on the card's faint tile.
+  @ViewBuilder
+  private func tile(height: CGFloat, image: CGImage?, background: RGBA?, hasPicture: Bool, page: BrowserTab?) -> some View {
+    if hasPicture || page == nil {
+      picture(height: height, width: M.splitPictureWidth, image: image, background: background)
+    } else if let page {
+      let shape = RoundedRectangle(cornerRadius: M.pictureCornerRadius(cardCornerRadius: cornerRadius), style: .continuous)
+      ZStack {
+        shape.fill(Color.primary.opacity(0.06))
+        TabFaviconView(tab: page, size: M.splitIconSize, cornerRadius: 7)
+      }
+      .frame(width: M.splitPictureWidth, height: height)
+      .overlay(shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
+    }
+  }
+
+  /// One page's title (two lines) and site, in a pair's card.
+  private func names(_ title: String, _ site: String?) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text(verbatim: title)
+        .font(.system(size: 12))
+        .foregroundStyle(Color.primary)
+        .lineLimit(2)
+        .truncationMode(.tail)
+        .fixedSize(horizontal: false, vertical: true)
+      if let site {
+        Text(verbatim: site)
+          .font(.system(size: 11))
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+          .truncationMode(.middle)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .topLeading)
+  }
+
+  private var single: some View {
     // The picture first, then the title under it.
     VStack(alignment: .leading, spacing: 0) {
       if let height = info.pictureHeight {
-        picture(height: height)
+        picture(height: height, width: M.pictureWidth, image: image, background: info.pictureBackground)
           .padding([.horizontal, .top], M.pictureInset)
       }
       VStack(alignment: .leading, spacing: 2) {
@@ -123,20 +194,21 @@ struct PageHoverCardBody: View {
     }
   }
 
-  private func picture(height: CGFloat) -> some View {
+  private func picture(height: CGFloat, width: CGFloat, image: CGImage?, background: RGBA?) -> some View {
     let shape = RoundedRectangle(cornerRadius: M.pictureCornerRadius(cardCornerRadius: cornerRadius), style: .continuous)
     return ZStack(alignment: .top) {
-      Rectangle().fill(info.pictureBackground.map { Color(rgba: $0) } ?? Color.primary.opacity(0.06))
+      Rectangle().fill(background.map { Color(rgba: $0) } ?? Color.primary.opacity(0.06))
       if let image {
         Image(decorative: image, scale: 1)
           .resizable()
           .interpolation(.high)
           .aspectRatio(contentMode: .fill)
-          .frame(width: M.pictureWidth, height: height, alignment: .top)
+          // From the page's top-left: half a pair's card, a page's left side shows, where its text starts.
+          .frame(width: width, height: height, alignment: .topLeading)
           .transition(.opacity)
       }
     }
-    .frame(width: M.pictureWidth, height: height, alignment: .top)
+    .frame(width: width, height: height, alignment: .topLeading)
     .clipShape(shape)
     .overlay(shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
   }

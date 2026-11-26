@@ -34,6 +34,7 @@ public enum LazySearchSettings {
     "third-party-cookies": "cookie cookies tracking block",
     "peek-applet-links": "peek pinned page applet",
     "peek-locked-page-links": "peek locked",
+    "link-preview": "mini-window miniwindow preview links other apps external",
     "search-engine": "search engine google duckduckgo bing ecosia kagi",
     "translation-language": "translate translation language",
     "shortcut-mapping": "shortcut shortcuts keyboard mapping modern traditional",

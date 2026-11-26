@@ -116,7 +116,8 @@ final class TwinShortcutsPage: NSView {
       if let last = terms.last {
         guard terms.dropLast().allSatisfy({ haystack.contains($0) }), haystack.contains(where: { $0.hasPrefix(last) }) else { continue }
       }
-      if filterConflicts, !store.shortcuts(for: command.id).contains(where: conflicting.contains) { continue }
+      // Its own keys shared with another command (main 0cc1a41cf: `conflictingCommandIDs`).
+      if filterConflicts, !store.conflictingCommandIDs.contains(command.id) { continue }
       if let index = result.firstIndex(where: { $0.0 == command.row.category }) {
         result[index].1.append(command)
       } else {
@@ -133,7 +134,8 @@ final class TwinShortcutsPage: NSView {
     let conflicting = store.conflictingShortcuts
     if filterConflicts, conflicting.isEmpty { filterConflicts = false }
     let conflictingSet = Set(conflicting)
-    let paletteCommands = env.paletteCommands()
+    // Every command whose keys can be set here (main 26038e7df: Classic v1's groups too).
+    let paletteCommands = env.shortcutSettingsCommands()
     // Every command's name, to name the other side of a clash: its row may be searched or filtered away, or not exist.
     let titles = conflicting.isEmpty ? [:] : env.shortcutNames(paletteCommands)
     for part in parts { part.removeFromSuperview() }
@@ -677,7 +679,8 @@ final class TwinBasicButton: NSView {
 final class TwinShortcutRemapRow: NSView {
   private weak var page: TwinShortcutsPage?
   let command: PaletteCommand
-  private let conflicting: Set<Shortcut>
+  /// Its keys another command shares (`store.commands(sharing:with:)`, main 0cc1a41cf), read when the row is made.
+  private let sharedKeys: Set<Shortcut>
   private let warning = TwinStillLayer()
   private let title = TwinLabel(labelWithString: "")
   /// What its clashing keys are shared with ("Same keys as Close window"), under the title; nil without a clash.
@@ -706,8 +709,9 @@ final class TwinShortcutRemapRow: NSView {
   init(page: TwinShortcutsPage, command: PaletteCommand, conflicting: Set<Shortcut>, titles: [CommandID: String]) {
     self.page = page
     self.command = command
-    self.conflicting = conflicting
     clashLine = Self.clashLine(command.id, store: page.envForRows.shortcuts, conflicting: conflicting, titles: titles)
+    let keys = page.envForRows.shortcuts
+    sharedKeys = Set(keys.shortcuts(for: command.id).filter { !keys.commands(sharing: $0, with: command.id).isEmpty })
     isDefault = page.envForRows.shortcuts.isDefault(command.id)
     recording = page.envForRows.keyboard.recording.map { (id: $0.id, shortcut: $0.shortcut) }
     super.init(frame: .zero)
@@ -796,7 +800,7 @@ final class TwinShortcutRemapRow: NSView {
     env?.keyboard.recording = (command.id, shortcut)
   }
 
-  fileprivate func isConflicting(_ shortcut: Shortcut?) -> Bool { shortcut.map(conflicting.contains) ?? false }
+  fileprivate func isConflicting(_ shortcut: Shortcut?) -> Bool { shortcut.map(sharedKeys.contains) ?? false }
 
   private func setHovered(_ on: Bool) {
     guard let page, page.isHovered(command.id) != on else { return }

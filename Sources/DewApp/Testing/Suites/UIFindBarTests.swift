@@ -355,5 +355,154 @@ extension UISuites {
       ctx.expect(!fieldHasKeys(), "B's find field didn't take the keys",
                  w.firstResponder.map { String(describing: type(of: $0)) } ?? "none")
     }
+
+    // ⌘W with the find field typing (⌘W didn't work there): the field is typed in like
+    // the page's own, so Dew's ⌘ shortcuts it doesn't use still run, under both mappings (Modern's ⌘W runs as one a
+    // page's field passes on, Traditional's before the field, as Chrome's). ⌘A stays the field's. The page's bar goes
+    // with the page, and the next page's bar isn't open. Real keys into the field: the app in front.
+    s.test("find bar: ⌘W from its field is done with the page, under both mappings; ⌘A selects the field's text", timeout: 60,
+           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let words = try ctx.fixture("/find/words.html")
+      let ids = try await ctx.workspace(d, "Find then done", tree: [("a", []), ("b", []), ("c", [])], urls: [words, words, words])
+      @MainActor func tab(_ key: String) throws -> BrowserTab {
+        try ctx.unwrap(UUID(uuidString: ids[key]).flatMap { app.library.tab(withID: $0) }, "tab \(key)")
+      }
+      let a = try tab("a"), b = try tab("b"), c = try tab("c")
+      let mode = system.env.shortcuts.mappingMode
+      let pasteboard = NSPasteboard(name: .find), saved = pasteboard.string(forType: .string)
+      ctx.onCleanup {
+        system.env.setMappingMode(mode)
+        for t in [a, b, c] { t.liveState.isFinding = false; t.liveState.findQuery = "" }
+        pasteboard.clearContents()
+        if let saved { pasteboard.setString(saved, forType: .string) }
+      }
+      pasteboard.clearContents()
+      @MainActor func fieldEditor() -> NSTextView? { (w.firstResponder as? NSTextView).flatMap { $0.isFieldEditor ? $0 : nil } }
+
+      /// `page`'s bar opened with ⌘F from its page, "lantern" typed in its field, then ⌘W there.
+      @MainActor func doneFromField(_ page: BrowserTab, _ key: String, mapping: ShortcutMappingMode) async throws {
+        system.env.setMappingMode(mapping)
+        try await ctx.clickRow(d, w, try ctx.unwrap(ids[key], key))
+        let browser = try await ctx.readyBrowser(d, w, try ctx.unwrap(ids[key], key))
+        page.liveState.findQuery = ""
+        pasteboard.clearContents()  // the bar opens on its words: an empty field
+        browser.focusContent()
+        try await ctx.waitUntil("\(key): its page has the keys", timeout: 3) { system.resolver.snapshot(for: w).isWebContent }
+        await E2EInput.press("f", modifiers: .command, in: w)
+        try await ctx.waitUntil("\(key): ⌘F opened the bar, its field typing", timeout: 3) { page.liveState.isFinding && fieldEditor() != nil }
+        await ctx.sleep(0.3)
+        await E2EInput.type("lantern", in: w)
+        try await ctx.waitUntil("\(key): found", timeout: 4) { page.liveState.findResult?.isFinal == true }
+        _ = ctx.capture(w, "find-bar-cmd-w-\(mapping.rawValue)-before")
+        await E2EInput.press("w", modifiers: .command, in: w)
+        await ctx.sleep(0.6)
+        _ = ctx.capture(w, "find-bar-cmd-w-\(mapping.rawValue)-after")
+        try await ctx.waitUntil("\(mapping): ⌘W in the field was done with \(key)", timeout: 3) { page.liveState.pendingDeletion }
+        try await ctx.waitUntil("\(mapping): its bar went with it", timeout: 3) {
+          !page.liveState.isFinding && E2EViewFrames.frame("findBar.done.\(page.id.uuidString)", in: w) == nil
+        }
+        ctx.expect(E2EViewFrames.frame("findBar", in: w) == nil, "\(mapping): no find bar over the next page")
+      }
+
+      // ⌘A in the field selects its text (the Edit menu's), and leaves the page alone.
+      try await ctx.clickRow(d, w, try ctx.unwrap(ids["a"], "a"))
+      let browserA = try await ctx.readyBrowser(d, w, try ctx.unwrap(ids["a"], "a"))
+      browserA.focusContent()
+      try await ctx.waitUntil("a: its page has the keys", timeout: 3) { system.resolver.snapshot(for: w).isWebContent }
+      await E2EInput.press("f", modifiers: .command, in: w)
+      try await ctx.waitUntil("⌘F opened a's bar, its field typing", timeout: 3) { a.liveState.isFinding && fieldEditor() != nil }
+      await ctx.sleep(0.3)
+      await E2EInput.type("lantern", in: w)
+      await E2EInput.press("a", modifiers: .command, in: w)
+      try await ctx.waitUntil("⌘A selected the field's text", timeout: 2) { fieldEditor()?.selectedRange().length == 7 }
+      ctx.expect(!a.liveState.pendingDeletion && a.liveState.isFinding, "⌘A left the page and its bar alone")
+      a.liveState.isFinding = false
+
+      try await doneFromField(a, "a", mapping: .modern)
+
+      // ⌘Z in the next page's find field undoes its typing, and with none left does nothing: never Dew's undo, which
+      // would bring back the page ⌘W was done with.
+      try await ctx.clickRow(d, w, try ctx.unwrap(ids["b"], "b"))
+      let browserB = try await ctx.readyBrowser(d, w, try ctx.unwrap(ids["b"], "b"))
+      b.liveState.findQuery = ""
+      pasteboard.clearContents()
+      browserB.focusContent()
+      try await ctx.waitUntil("b: its page has the keys", timeout: 3) { system.resolver.snapshot(for: w).isWebContent }
+      await E2EInput.press("f", modifiers: .command, in: w)
+      try await ctx.waitUntil("⌘F opened b's bar, its field typing", timeout: 3) { b.liveState.isFinding && fieldEditor() != nil }
+      await ctx.sleep(0.3)
+      await E2EInput.type("lantern", in: w)
+      try await ctx.waitUntil("typed", timeout: 2) { fieldEditor()?.string == "lantern" }
+      await E2EInput.press("z", modifiers: .command, in: w)
+      try await ctx.waitUntil("⌘Z undid the field's typing", timeout: 2) { fieldEditor()?.string != "lantern" }
+      await E2EInput.press("z", modifiers: .command, in: w)
+      await E2EInput.press("z", modifiers: .command, in: w)
+      await ctx.sleep(0.5)
+      ctx.expect(b.workspace?.tabs.contains { $0 === a } != true, "⌘Z left the page ⌘W was done with closed")
+      ctx.expect(b.liveState.isFinding && fieldEditor() != nil, "b's bar and field stay")
+      b.liveState.isFinding = false
+
+      try await doneFromField(b, "b", mapping: .traditional)
+      ctx.expect(!c.liveState.pendingDeletion, "the page after them is still there")
+    }
+
+    // Split view: the side page's find field acts on the side page, as the side page's own field does. ⌘W from it is
+    // done with the side page, not the main one (the find field had no pane: Dew's commands took the main page).
+    s.test("find bar: ⌘W from a side page's find field is done with the side page", timeout: 60,
+           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let panel = app.rightPanel
+      let (wasType, wasShowing) = (panel.sideViewType, panel.showing)
+      let words = try ctx.fixture("/find/words.html")
+      let ids = try await ctx.workspace(d, "Find side page", tree: [("main", [])], urls: [words])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == ids.ws }, "workspace")
+      await d.e2eSelectWorkspace(id: ids.ws)
+      let mainID = ids["main"]
+      let main = try ctx.unwrap(UUID(uuidString: mainID).flatMap { app.library.tab(withID: $0) }, "main page")
+      _ = try await ctx.readyBrowser(d, w, mainID)
+      let side = try ctx.unwrap(app.actions.createTab(in: workspace, url: words, switchToTab: true, displayInSideView: true), "side page")
+      let mode = system.env.shortcuts.mappingMode
+      let pasteboard = NSPasteboard(name: .find), saved = pasteboard.string(forType: .string)
+      ctx.onCleanup {
+        system.env.setMappingMode(mode)
+        for t in [main, side] { t.liveState.isFinding = false; t.liveState.findQuery = "" }
+        workspace.liveState.focusedOn = .primary
+        if panel.showing { app.toggleSplitScreen() }
+        panel.sideViewType = wasType
+        if wasShowing { panel.showing = true }
+        pasteboard.clearContents()
+        if let saved { pasteboard.setString(saved, forType: .string) }
+      }
+      system.env.setMappingMode(.modern)
+      pasteboard.clearContents()
+      try await ctx.waitUntil("the split screen shows the side page", timeout: 10) {
+        panel.showing && d.e2eBrowser(tabID: side.id.uuidString)?.view.window === w
+      }
+      let sideBrowser = try ctx.unwrap(d.e2eBrowser(tabID: side.id.uuidString), "the side page's browser")
+      try await ctx.waitUntil("the side page loaded", timeout: 20) { !sideBrowser.state.isLoading && sideBrowser.state.url != nil }
+      try await ctx.waitForJS(sideBrowser, "window.__ready === true", timeout: 20)
+      sideBrowser.focusContent()
+      try await ctx.waitUntil("the side page has the keys", timeout: 3) { system.resolver.snapshot(for: w).responder == .webContent(.secondary) }
+      await E2EInput.press("f", modifiers: .command, in: w)
+      try await ctx.waitUntil("⌘F opened the side page's bar, its field typing", timeout: 3) {
+        side.liveState.isFinding && system.resolver.snapshot(for: w).responder == .findField
+      }
+      ctx.expect(!main.liveState.isFinding, "not the main page's bar")
+      await ctx.sleep(0.3)
+      await E2EInput.type("lantern", in: w)
+      try await ctx.waitUntil("found on the side page", timeout: 4) { side.liveState.findResult?.isFinal == true }
+      ctx.expectEqual(app.focusedArea, .secondary, "the find field's pane is the side page's")
+      _ = ctx.capture(w, "find-bar-side-cmd-w-before")
+      await E2EInput.press("w", modifiers: .command, in: w)
+      try await ctx.waitUntil("⌘W was done with the side page", timeout: 3) { side.liveState.pendingDeletion }
+      _ = ctx.capture(w, "find-bar-side-cmd-w-after")
+      ctx.expect(!main.liveState.pendingDeletion, "the main page is still there")
+      ctx.expect(!side.liveState.isFinding, "the side page's bar went with it")
+    }
   }
 }

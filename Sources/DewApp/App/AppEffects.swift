@@ -17,7 +17,6 @@ final class ModalPresenter {
     case mediaCapture(any MediaCaptureRequest, tabTitle: String?, isPrivate: Bool)
     case httpAuth(any HTTPAuthRequest)
     case externalProtocol(any ExternalProtocolRequest)
-    case certificate(any CertificateErrorRequest)
     /// A site's device chooser (WebUSB, WebHID, Web Serial, Web Bluetooth).
     case deviceChooser(any DeviceChooserRequest)
     /// A site's question about files on the Mac (File System Access).
@@ -70,7 +69,6 @@ final class ModalPresenter {
       case .mediaCapture(let r, _, _): return "media.\(ObjectIdentifier(r).hashValue)"
       case .httpAuth(let r): return "auth.\(ObjectIdentifier(r).hashValue)"
       case .externalProtocol(let r): return "ext.\(ObjectIdentifier(r).hashValue)"
-      case .certificate(let r): return "cert.\(ObjectIdentifier(r).hashValue)"
       case .deviceChooser(let r): return "device.\(ObjectIdentifier(r).hashValue)"
       case .fileAccess(let r): return "files.\(ObjectIdentifier(r).hashValue)"
       case .passkey(let r): return "passkey.\(ObjectIdentifier(r).hashValue)"
@@ -133,7 +131,7 @@ final class ModalPresenter {
 
   /// A site's permission or camera / microphone question, asked by a page with no popup of its up (a popup's questions
   /// are its opener's: they stay with the popup): the sidebar stays usable under it (`ModalLayer`) and it goes with its
-  /// page (`dismissQuestions(of:)`). Other questions (a dialog, a login, a certificate) keep the whole window.
+  /// page (`dismissQuestions(of:)`). Other questions (a dialog, a login) keep the whole window.
   func isPageQuestion(_ modal: Modal) -> Bool {
     switch modal {
     case .permission, .mediaCapture, .deviceChooser, .fileAccess, .passkey: break
@@ -195,7 +193,6 @@ final class ModalPresenter {
     case .mediaCapture(let r, _, _): r.respond(allowed: [], remember: false)
     case .httpAuth(let r): r.respond(username: nil, password: nil)
     case .externalProtocol(let r): r.respond(open: false, remember: false)
-    case .certificate(let r): r.respond(proceed: false)
     case .deviceChooser(let r): r.dismiss()
     case .fileAccess(let r): r.respond(.dismiss)
     case .passkey(let r): r.perform(.cancel)
@@ -674,8 +671,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// the page moves there and returns to the main window. A page that was already open stays where it was: a copy goes
   /// there and shows instead.
   func openInWorkspace(_ tab: BrowserTab, _ workspace: Workspace, remember: Bool) {
-    // Not for a private page: rules are saved, and its site stays private.
-    if remember, tab.workspace?.isPrivate != true, let site = LinkRule.siteText(for: tab.url) {
+    // Not for a private page: rules are saved, and its site stays private. Never to Agents, the agents' hub
+    // (not a waypoint's place; its row says "Go", not "Save and Go").
+    if remember, tab.workspace?.isPrivate != true, !workspace.isAgents, let site = LinkRule.siteText(for: tab.url) {
       app.library.saveLinkRule(LinkRule(text: site, workspaceID: workspace.id))
       app.actions.hints.signal(.linkRuleSaved)
     }
@@ -723,6 +721,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) {
+    // A page of its own for saved logins and addresses (`PasswordsSystem+Popups`), before its card draws its list.
+    app.passwords?.popupPageID(for: popup, openerTabID: source.id)
     // A worker's page's popup becomes a page of the job's, behind, not a card over the person's page.
     if AppExtras.appChat?.adoptJobPopup(popup, from: source, in: app) == true { return }
     modals(for: source).present(.popup(popup, sourceTabID: source.id), for: source.id)
@@ -881,10 +881,6 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   func pageQuestionsEnded(of tab: BrowserTab) {
     app.modals.dismissQuestions(of: [tab.id])
     miniWindows.modals(for: tab.id)?.dismissQuestions(of: [tab.id])
-  }
-  func present(certificateError: any CertificateErrorRequest, for tab: BrowserTab?) {
-    if let tab, turnedDownForJob(tab, "untrusted certificate") { certificateError.respond(proceed: false); return }
-    modals(for: tab).present(.certificate(certificateError), for: tab?.id)
   }
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) {
     if let tab, turnedDownForJob(tab, "link to open another app") { externalProtocol.respond(open: false, remember: false); return }

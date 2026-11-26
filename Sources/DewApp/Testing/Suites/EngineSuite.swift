@@ -1486,6 +1486,33 @@ final class EngineSuites: E2ESuiteProvider {
           ctx.expectEqual(popup.at("hook").string ?? "?", "object", "the password hook is in the popup")
         }
 
+        // `window.open` straight to a page of the opener's site (a site's "Sign in" pop-up): Blink keeps the pop-up's
+        // initial empty window, script context included, for that page, so no new context comes for it. The scripts
+        // run at its commit, so the pop-up has more than `window.dew`.
+        try await ctx.step("a same-site popup window.open sends straight to a login page: once there, before its own scripts") {
+          let popup = try await ctx.js(br.handle, """
+            (async () => {
+              const w = window.open(new URL('frame-login.html?popup=direct', location.href).href, '_blank', 'popup,width=480,height=560');
+              if (!w) return { error: 'no window' };
+              for (let i = 0; i < 100; i++) {
+                await new Promise(r => setTimeout(r, 100));
+                const d = w.document;
+                if (d && d.URL.includes('popup=direct') && d.readyState === 'complete') {
+                  await new Promise(r => setTimeout(r, 300));
+                  const r = { runs: [d.__dewStart || 0, d.__dewEnd || 0].join(' '), first: d.__firstScriptSaw, hook: typeof w.__dewPasswords };
+                  w.close();
+                  return r;
+                }
+              }
+              return { error: 'not loaded: ' + (w.document && w.document.URL) };
+            })()
+            """, userGesture: true, timeout: 15)
+          ctx.log("direct popup: \(popup.brief())")
+          ctx.expectEqual(popup.at("runs").string ?? popup.brief(), "1 1", "start/end runs on the popup's login document")
+          ctx.expectEqual(popup.at("first").int ?? -1, 1, "document-start scripts ran before the popup's first script")
+          ctx.expectEqual(popup.at("hook").string ?? "?", "object", "the password hook is in the popup")
+        }
+
         try await ctx.step("not again after same-document navigations") {
           _ = try await ctx.js(br.handle, """
             (() => { const w = \(frame).contentWindow; w.history.pushState({}, '', '?pushed'); w.location.hash = 'moved';

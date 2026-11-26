@@ -45,6 +45,13 @@ public enum FirstLaunchIntro {
     !ownerIsRegularApp || ownerName.map(promptOwners.contains) == true
   }
 
+  /// Of the other apps' `windows` on screen as the intro begins, those that aren't pop-ups at its end: all but a prompt's
+  /// (`prompts`: the owners whose windows are macOS prompts). The intro doesn't wait for a prompt already up: it's held
+  /// like one that comes while it plays, under the intro, then in front of the card.
+  public static func windowsAtStart(_ windows: [(number: Int, owner: String?)], promptOwners prompts: Set<String>) -> Set<Int> {
+    Set(windows.filter { $0.owner.map(prompts.contains) != true }.map(\.number))
+  }
+
   /// A test or tool launch (as `AppDelegate.isAutomatedRun`: an E2E run, a UI scenario, `--skip-onboarding`), or
   /// `--skip-intro`.
   public static func isAutomated(arguments: [String]) -> Bool {
@@ -424,6 +431,30 @@ public struct IntroFrame: Equatable, Sendable {
   /// Before the first frame: nothing of the card shows yet.
   public static let hidden = IntroFrame(rippleTime: -.infinity, signTime: -.infinity, glass: 0, frost: 0, ink: 0, sheet: 1,
                                         showsRipple: true, isFinished: false)
+}
+
+/// How much of the name the ring wiping the glass's dew shows (`IntroTiming.nameByRing`), in the name's own points.
+public enum IntroNameMask: Equatable, Sendable {
+  /// All of it: the card at rest, the name not brought in by the ring, or the ring past all of it.
+  case open
+  /// None of it.
+  case hidden
+  /// A disc from the ring's middle, `radius` wide with a `soft` edge.
+  case ring(radius: Double, soft: Double)
+
+  /// The mask at `rippleTime`. While the intro plays, the name stays hidden until the ring can show it: the ring known
+  /// (`ring`, in card points: when it starts, how fast it grows, its soft edge) and the name measured (`reach`: its
+  /// farthest point from the ring's middle, in its own points at `scale`; nil before its first layout). Missing either,
+  /// hidden, never open: a card laid out while a macOS password prompt held the intro back showed the mark on the glass
+  /// before the drop (25 Nov).
+  public static func at(isComplete: Bool, nameByRing: Double, rippleTime: Double,
+                        ring: (start: Double, speed: Double, soft: Double)?, scale: Double, reach: Double?) -> IntroNameMask {
+    if isComplete || nameByRing <= 0 { return .open }
+    guard let ring, let reach, scale > 0 else { return .hidden }
+    let r = ring.speed * (rippleTime - ring.start) / scale, soft = ring.soft / scale
+    guard r > 0 else { return .hidden }
+    return r - soft >= reach ? .open : .ring(radius: r, soft: soft)
+  }
 }
 
 /// The card's side of the one clock: the glass intro's (seconds since its first frame on screen) gives each frame, and a

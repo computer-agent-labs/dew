@@ -44,13 +44,16 @@ struct CommandModalLayer: View {
         let ownShadow = !LazySearchView.layoutEveryKey && LiquidGlass.isAvailable
         let barTopOffset = ModalLayout.topOffset(for: bar.modal, windowHeight: windowSize.height)
           + (ModalLayout.addsTopBarHeight(bar.modal) ? topBarHeight : 0)
+        let tourLine = shown ? (system.env.context as? AppState)?.hints?.lazySearchLine : nil
         LazySearchView(model: bar.model, sessionID: bar.id, isShown: shown)
+          .environment(\.lazySearchAboveBarTaken, tourLine != nil)
+          .environment(\.lazySearchRoomAboveBar, barTopOffset)
           .barLinks(CommandModalContent.barLink(system.env))
           // The tour's first step, while it has Lazy Search open: its line sits above the bar, in the bar's own 💡 pill
           // (the tour's card steps aside meanwhile). Over the bar, not in its layout: the bar stays where it always is.
           // It comes in with the bar (the ask moving from the card to here should read as one).
           .overlay(alignment: .top) {
-            if shown, let line = (system.env.context as? AppState)?.hints?.lazySearchLine {
+            if let line = tourLine {
               ModalHintPill(title: line, showAfter: 0, fadeInDuration: 0.2)
                 .frame(height: ModalHintPill.lineHeight)
                 .e2eFrame("lazySearch.tourLine")
@@ -82,6 +85,8 @@ struct CommandModalLayer: View {
         let ownShadow = modal.isLazySearch && !LazySearchView.layoutEveryKey && LiquidGlass.isAvailable
         CommandModalContent(system: system, modal: modal, modalID: modals.modalID, windowSize: windowSize, topBarHeight: topBarHeight)
           .environment(\.lazySearchDrawsOwnShadow, ownShadow)
+          .environment(\.lazySearchRoomAboveBar, ModalLayout.topOffset(for: modal, windowHeight: windowSize.height)
+            + (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0))
           // Each presentation starts afresh: every modal's own state (`@State`, a field's text and focus) goes with it.
           .id(modals.modalID)
           .frame(width: dimensions.width.map { min($0, windowSize.width) }, height: dimensions.height)
@@ -197,7 +202,8 @@ private struct LazySearchSideTipModifier: ViewModifier {
             }
             .e2eFrame("lazySearch.sideTip")
             .offset(x: Self.cardWidth + Self.barGap, y: placement.cardY)
-          } else {
+          } else if model.answerAboveBar == nil {
+            // (Over the bar, unless the answer is there: it waits for the answer to go.)
             LazySearchSideTipCard(model: sideModel, side: nil) {
               hints.retireContextualTip(sideModel.hint, mastered: false)
             }
@@ -705,12 +711,14 @@ struct CommandModalContent: View {
     switch modal {
     case .lazySearch(let request):
       let lazyModel = system.lazySearchModel(modalID: modalID, request: request)
+      let tourLine = (env.context as? AppState)?.hints?.lazySearchLine
       LazySearchView(model: lazyModel, sessionID: modalID)
+        .environment(\.lazySearchAboveBarTaken, tourLine != nil)
         .barLinks(Self.barLink(env))
         // The tour's first step, while it has Lazy Search open: its line sits above the bar, in the bar's own 💡 pill (the
         // tour's card steps aside meanwhile). Over the bar, not in its layout: the bar stays where it always is.
         .overlay(alignment: .top) {
-          if let line = (env.context as? AppState)?.hints?.lazySearchLine {
+          if let line = tourLine {
             ModalHintPill(title: line, showAfter: 0, fadeInDuration: 0.2)
               .frame(height: ModalHintPill.lineHeight)
               .e2eFrame("lazySearch.tourLine")
@@ -891,7 +899,8 @@ struct CommandModalContent: View {
       }
 
     case .importView(let kind):
-      if case .passwords = kind {
+      switch kind {
+      case .passwords:
         if let passwords = system.passwords {
           ImportPasswordsView(system: passwords)
         } else {

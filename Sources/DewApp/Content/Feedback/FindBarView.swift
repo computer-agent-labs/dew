@@ -72,6 +72,8 @@ struct FindBarView: View {
           .textFieldStyle(.roundedBorder)
           .frame(minWidth: 0, maxWidth: 200)
           .focused($isFocused)
+          // For the keyboard: this field is typed in like the page's own (`FindFieldRegistry`).
+          .background(FindFieldProbe(tabID: tab?.id).allowsHitTesting(false))
           .onSubmit {
             guard hasQuery else { return }
             // Not searched yet (typed within the debounce, or the bar opened with a query): search now, from the top.
@@ -283,4 +285,16 @@ private final class ClickWatch {
     if let monitor { NSEvent.removeMonitor(monitor) }
     monitor = nil
   }
+}
+
+/// The probe under the find field (`FindFieldRegistry`): an AppKit view with the field's frame, naming its page.
+private struct FindFieldProbe: NSViewRepresentable {
+  let tabID: UUID?
+  func makeNSView(context: Context) -> FindFieldProbeView {
+    let view = FindFieldProbeView()
+    view.tabID = tabID
+    FindFieldRegistry.register(view)
+    return view
+  }
+  func updateNSView(_ view: FindFieldProbeView, context: Context) { view.tabID = tabID }
 }

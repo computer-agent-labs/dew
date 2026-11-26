@@ -220,7 +220,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
       let workspace = entry.workspace
       row.frame = CGRect(x: 0, y: CGFloat(k) * M.rowHeight, width: inner.width, height: M.rowHeight)
       row.show(workspace, title: entry.title, icon: entry.icon, loaded: entry.loaded, accent: listed.accent, isDefault: !listed.remember && workspace === current,
-               remember: listed.remember, highlighted: listed.filtering && k == 0) { [weak self] in
+               remember: listed.remember && !workspace.isAgents, highlighted: listed.filtering && k == 0) { [weak self] in
         guard let self else { return }
         self.go(workspace, self.session.remember)
       }

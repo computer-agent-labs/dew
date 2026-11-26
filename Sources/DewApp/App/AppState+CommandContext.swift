@@ -119,6 +119,11 @@ extension AppState: CommandContext {
   var focusedArea: FocusArea {
     if let window, window.isKeyWindow, let responder = window.firstResponder {
       if let area = webArea(containing: responder) { return area }
+      // The find bar's field: its page's area, as a page's own field has (⌘W from a side page's bar is done with it).
+      if let tabID = FindFieldRegistry.tabID(editingIn: responder) {
+        if tabID == displayedPrimaryTab?.id { return .primary }
+        if tabID == displayedSecondaryTab?.id { return .secondary }
+      }
       // The real engine moves focus into the page asynchronously: right after `setKeyboardFocus` the window is still
       // first responder, so a just-requested web area counts as focused for a moment.
       if responder === window, let pending = pendingKeyboardFocus, pending.until > Date() { return pending.area }
@@ -365,8 +370,19 @@ extension AppState: CommandContext {
     tab.liveState.findFocusRequests += 1
   }
 
+  private func zoomBrowser(_ id: UUID) -> (any BrowserHandle)? {
+    if id == popupModalTabID { return shownPeek }
+    return runtime.browser(forTabID: id)
+  }
+
+  func canFitPageWidth(_ tabID: UUID) -> Bool { zoomBrowser(tabID)?.canFitPageWidth == true }
+  func fitPageWidth(_ tabID: UUID) { zoomBrowser(tabID)?.fitPageWidth() }
+
   func zoom(_ tabID: UUID, _ action: ZoomAction) {
-    guard let tab = findTab(tabID), let browser = runtime.browser(for: tab) else { return }
+    guard let browser = zoomBrowser(tabID) else { return }
+    if action == .reset, browser.cancelPageWidthFit() { return }
+    // A Peek has only its temporary fit to undo: its zoom level is its site's, shared with that site's tabs.
+    if tabID == popupModalTabID { return }
     // Page zoom ±10 % within 50–300 % (Chromium level = log(factor) / log(1.2)); "text zoom" has no Chromium
     // equivalent and maps to page zoom.
     let factor = pow(1.2, browser.state.zoomLevel)
@@ -378,7 +394,8 @@ extension AppState: CommandContext {
     }
     browser.setZoomLevel(log(newFactor) / log(1.2))
     // ⌘+ / ⌘− on this Mac: suggestions may offer it for the person's other Macs (c2).
-    if action != .reset, let signal = SuggestionSignal.zoomed(url: tab.url) { services.record(signal, page: tab) }
+    if action != .reset, let tab = findTab(tabID) ?? runtime.anyTab(withID: tabID),
+       let signal = SuggestionSignal.zoomed(url: tab.url) { services.record(signal, page: tab) }
   }
 
   func setAudioMuted(_ tabID: UUID, muted: Bool) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.setAudioMuted(muted) }

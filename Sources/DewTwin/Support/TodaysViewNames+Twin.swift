@@ -5,11 +5,15 @@ import DewCore
 // leaves those views' files out, so it gives the names here, doing what the twin needs of them.
 
 /// Today's `FindBarView` (Content/Feedback/FindBarView.swift) in AppKit: the commands open and close a page's find bar
-/// through `setShown` (main 1b0f1de59). Today's wraps the change in its 0.2 s slide; the twin's bar (`TwinFindBar`)
-/// follows `isFinding` itself, so here it is only the write.
+/// through `setShown` (main a9153621f), under the bar's slide. A page card slides its bar only when the change comes
+/// with it (opening or closing, not another page's bar shown); a mini-window and a Peek slide on every change.
 enum FindBarView {
+  /// The bar's slide in and out, the same over a page in a pane, a mini-window's page and a Peek.
+  static let slide: Animation = .easeInOut(duration: 0.2)
+
+  /// Opens or closes `find`'s bar, sliding (as the app's animations allow).
   @MainActor static func setShown(_ shown: Bool, for find: any FindInPageState) {
-    find.isFinding = shown
+    withAppAnimation(slide) { find.isFinding = shown }
   }
 }
 

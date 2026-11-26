@@ -285,10 +285,10 @@ struct TwinPreviewTheme {
   var pageBar: NSColor { dark ? NSColor(srgbRed: 0.16, green: 0.16, blue: 0.18, alpha: 1) : NSColor(srgbRed: 0.965, green: 0.96, blue: 0.955, alpha: 1) }
 
   /// The setup's paper and ink (SetupPieces.swift's `SetupColors.paper` / `.ink`: the card's static backgrounds).
-  static let paper = NSColor(srgbRed: 1, green: 252 / 255, blue: 250 / 255, alpha: 1)
-  static let ink = NSColor(srgbRed: 21 / 255, green: 23 / 255, blue: 30 / 255, alpha: 1)
-  /// The brand's grape (`SetupColors.grape`, `SignInCardColors.grape`).
-  static let grape = NSColor(srgbRed: 0.56, green: 0.42, blue: 1, alpha: 1)
+  static let paper = BrandColor.zero.nsColor(dark: false)
+  static let ink = BrandColor.zero.nsColor(dark: true)
+  /// The brand's fig (`SetupColors.fig`, `SignInCardColors.fig`), its light value.
+  static let fig = BrandColor.fig.nsColor(dark: false)
 }
 
 /// A shadow's "down" in the preview's layers (SwiftUI's `y:`): the sign of `shadowOffset.height` that falls below a layer

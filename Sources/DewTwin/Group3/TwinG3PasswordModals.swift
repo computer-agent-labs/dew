@@ -85,8 +85,10 @@ enum TwinCredentialLists {
           switch action {
           case .copy:
             system.copyPassword(credential)
-          case .fillPrimary, .fillSecondary:
-            let tabID = action == .fillPrimary ? system.context.primaryTabID : system.context.secondaryTabID
+          case .fillPrimary, .fillSecondary, .fillPopup:
+            // `.fillPopup`: the pop-up whose list it came from (`PasswordsSystem.credentialsFillPage`), never the page under it.
+            let tabID = action == .fillPopup ? system.credentialsFillPage
+              : action == .fillPrimary ? system.context.primaryTabID : system.context.secondaryTabID
             guard let tabID else { return }
             system.fill(credential, tabID: tabID)
           }
@@ -111,9 +113,10 @@ enum TwinCredentialLists {
         switch action {
         case .copy:
           system.copyNumber(card)
-        case .fillPrimary, .fillSecondary:
+        case .fillPrimary, .fillSecondary, .fillPopup:
           guard let passwords = system.passwords else { return }
-          let tabID = action == .fillPrimary ? passwords.context.primaryTabID : passwords.context.secondaryTabID
+          let tabID = action == .fillPopup ? passwords.credentialsFillPage
+            : action == .fillPrimary ? passwords.context.primaryTabID : passwords.context.secondaryTabID
           guard let tabID else { return }
           system.fill(card, tabID: tabID)
         }

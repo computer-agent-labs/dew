@@ -1577,7 +1577,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     importer?.savePasswords = { [weak passwords] logins in
       await passwords?.importRows(logins.map { PasswordCSV.Row(host: $0.host, username: $0.username, password: $0.password) }) ?? 0
     }
-    passwords.browserForTab = { [weak app] id in app?.findTab(id).flatMap { app?.runtime.browser(for: $0) } }
+    passwords.browserForTab = { [weak app, weak passwords] id in
+      app?.findTab(id).flatMap { app?.runtime.browser(for: $0) } ?? passwords?.popup(forPage: id)
+    }
+    // A page's pop-up (a site's "Sign in" window): its logins and addresses as a page's of its own (`PasswordsSystem+Popups`).
+    app.runtime.onPopupScriptMessage = { [weak passwords] name, body, origin, isMainFrame, popup, openerTabID in
+      passwords?.handlePopupScriptMessage(name: name, body: body, origin: origin, isMainFrame: isMainFrame, popup: popup, openerTabID: openerTabID)
+    }
+    app.runtime.onPopupDocumentLoadStarted = { [weak passwords] popup in passwords?.popupDidNavigate(popup) }
+    app.runtime.onPopupGone = { [weak passwords] popup in passwords?.popupGone(popup) }
+    passwords.pageOfBrowser = { [weak app] browser in app?.runtime.tab(for: browser)?.id }
     let engine = app.engine
     passwords.onUserScriptsChanged = { [weak passwords] in engine.setUserScripts(PageScripts.all + (passwords?.userScripts ?? [])) }
     engine.setUserScripts(PageScripts.all + passwords.userScripts)
@@ -1669,10 +1678,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           app.rightPanel.sideViewType = .modal(.extensionPopup(extensionID: id))
           app.rightPanel.showing = true
         } else if case .modal(.extensionPopup) = app.rightPanel.sideViewType {
-          app.rightPanel.showing = false
-          app.rightPanel.sideViewType = .home
+          let popupView = app.rightPanel.sideViewType
+          app.rightPanel.showing = false  // which leaves the manager for next time (`RightPanelState.setShowing`)
+          // Leaving with a slide: the popup's side view stays (its page mirrored) until the slide is over (`sideLeft`),
+          // put back in this same change, so the manager never shows.
+          if extensions?.leavingSide == nil {
+            app.rightPanel.sideViewType = .home
+          } else {
+            app.rightPanel.sideViewType = popupView
+            extensions?.holdSide(in: app)
+          }
         }
       }
+      app.refreshDisplayedTabs()
+    }
+    extensions.sideLeft = { [weak self, weak extensions] window in
+      guard let app = window as? AppState ?? self?.appState, case .modal(.extensionPopup) = app.rightPanel.sideViewType,
+            extensions?.sidePopupExtensionID == nil else { return }
+      app.rightPanel.sideViewType = .home
       app.refreshDisplayedTabs()
     }
     // Side panels show in the active window's right panel; a window that has one gives its right panel back when it goes
