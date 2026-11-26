@@ -4,7 +4,8 @@ import DewCore
 
 /// A page's row in the sidebar's list (Sidebar/Rows/TabRowView.swift, in AppKit and Core Animation): a 36 pt pill in a
 /// 40 pt row, its fill by `TabRowPill` (the tint: the accent, at 25 % unless opaque; hovered: two thirds of that; grey: the
-/// frame's highlight), embossed while selected or hovered (`TwinEmboss`), the favicon in a 25 pt slot, then the title.
+/// frame's highlight), embossed while selected or hovered (`TwinEmboss`) with a key's bottom under the emboss
+/// (`TwinKeyEdge`, main c6be05b32; pressed, flat with it), the favicon in a 25 pt slot, then the title.
 /// A sub-page sits 30 pt in. The list works out the hover from the pointer (`TabListController.reconcileHover`, shared);
 /// the row reads it. A click goes where today's does (`AppState.clickTabRow`).
 ///
@@ -63,6 +64,8 @@ final class TwinTabRow: NSView {
   /// loading from its leading edge; no path is built or sprung per step.
   private let fill = TwinStillLayer()
   private let emboss = TwinEmboss()
+  /// A key's bottom under the emboss, as Lazy Search's highlighted row (`.keyEdge(pill.isEmbossed && !pressed)`).
+  private let keyEdge = TwinKeyEdge()
   private let favicon: TwinFavicon
   private let title = TwinLabel(labelWithString: "")
   private var observation: TwinObservation?
@@ -202,8 +205,11 @@ final class TwinTabRow: NSView {
     fill.anchorPoint = CGPoint(x: 0, y: 0.5)
     fill.cornerRadius = Metrics.tabRowCornerRadius
     fill.cornerCurve = .continuous
+    // `.keyEdge` inside `.embossed`: the emboss's shadow, the key's side, the fill, the pressed foot, the emboss's light.
     layer?.addSublayer(emboss.shadow)
+    layer?.addSublayer(keyEdge.side)
     layer?.addSublayer(fill)
+    layer?.addSublayer(keyEdge.foot)
     layer?.addSublayer(emboss.light)
     dropOutline.lineWidth = 2
     dropOutline.lineCap = .round
@@ -1702,7 +1708,10 @@ final class TwinTabRow: NSView {
     let neutralFill = pressed && shown.pill.fill == .none || (pairHalves && shown.pair?.litHalf != nil && !TabRowView.pairRowTinted)
     let fillColor = (neutralFill ? shown.frameHighlight : shown.tabColor(opaque: false)).cgColor(in: appearance)
     if fill.backgroundColor != fillColor { fill.backgroundColor = fillColor }
-    emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: shown.pill.isEmbossed && !pressed)
+    let embossed = shown.pill.isEmbossed && !pressed
+    keyEdge.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: embossed,
+                   scale: window?.backingScaleFactor ?? 2)
+    emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: embossed)
     // Dragged: never shown as a page in the list, its place a dashed outline (`PageDropOutline`), lit in its slot.
     let dragged = shown.dragged
     let lit = shown.dragLit

@@ -38,8 +38,6 @@ final class TwinLazySearch: NSView {
   /// bounce.
   private let isWarmUp: Bool
   private let clip = TwinSettingsPage.Flipped()  // top-down: its children are framed from the top
-  /// Light mode: a near-opaque fill under the glass (white 0.957 at 94 %), so the page behind doesn't show through.
-  private let lightFill = NSView()
   private let glass: TwinPanelGlass
   private let outline = TwinStillShapeLayer()
   private let headerIcon = TwinStillLayer()
@@ -117,8 +115,7 @@ final class TwinLazySearch: NSView {
     clip.layer?.masksToBounds = true
     clip.layer?.cornerCurve = .continuous
     addSubview(clip)
-    lightFill.wantsLayer = true
-    clip.addSubview(lightFill)
+    // Our glass in light mode too, no near-opaque fill under it (main b8c5493dc: "OUR GLASS DESIGN", not solid).
     glass.cornerRadius = 14
     glass.rimInset = 1
     clip.addSubview(glass)
@@ -1210,8 +1207,6 @@ final class TwinLazySearch: NSView {
     TwinLayerMotion.set(clip, frame: bounds.insetBy(dx: 1, dy: 1), animation: cardMotion)
     clip.layer?.cornerRadius = 13
     TwinLayerMotion.set(glass, frame: CGRect(x: -1, y: -1, width: size.width, height: size.height), animation: cardMotion)
-    TwinLayerMotion.set(lightFill, frame: glass.frame, animation: cardMotion)
-    lightFill.layer?.backgroundColor = ColorMath.isDark(appearance) ? NSColor.clear.cgColor : NSColor(srgbRed: 0.957, green: 0.957, blue: 0.957, alpha: 0.94).cgColor
     TwinLayerMotion.set(outline, frame: bounds, animation: cardMotion)
     TwinLayerMotion.set(outline, path: TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5), animation: cardMotion)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
@@ -1381,13 +1376,14 @@ final class TwinLazySearch: NSView {
   /// dark mode, an agent's logo with a hairline rim), the 13 pt title and subtitle, its tags and its place on Shelves (★
   /// Recipes › Baking); on its right, 16 apart: its kind (12 pt, secondary 60 %, not highlighted), the right text, the key
   /// caps; and on the highlighted row "Duplicate ⌘⏎" for an open page, Enter's verb and chevron (secondary), and under the
-  /// pointer the ✕. The highlight is one neutral pill (r8, black 7 % / white 9 % dark), 8 pt in.
+  /// pointer the ✕. The highlight is the raised glass key (`TwinLazySearchRaisedRow`), 8 pt in.
   final class Row: NSView {
 
     private weak var owner: TwinLazySearch?
     private var option: LazySearchOption?
     private var index = 0
-    private let pill = TwinStillLayer()
+    /// The highlight (`LazySearchHighlight`), made the first time the row is highlighted.
+    private var raised: TwinLazySearchRaisedRow?
     private let plate = TwinStillLayer()
     private let icon = TwinStillLayer()
     private let rim = TwinStillShapeLayer()
@@ -1428,9 +1424,6 @@ final class TwinLazySearch: NSView {
       self.owner = owner
       super.init(frame: .zero)
       wantsLayer = true
-      pill.cornerRadius = 8
-      pill.cornerCurve = .continuous
-      layer?.addSublayer(pill)
       plate.cornerRadius = 5
       plate.cornerCurve = .continuous
       plate.backgroundColor = NSColor.white.withAlphaComponent(0.85).cgColor
@@ -1476,10 +1469,9 @@ final class TwinLazySearch: NSView {
       let width = bounds.width, height = bounds.height
       let dark = ColorMath.isDark(appearance)
       let secondarySelected = highlighted && option.secondaryAction != nil && context.useSecondaryAction
-      // The highlight: one neutral pill (`LazySearchHighlight`, no modifier tint).
-      pill.isHidden = !highlighted
-      pill.frame = CGRect(x: 8, y: 0, width: width - 16, height: height)
-      pill.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.07)).cgColor
+      // The highlight: the raised glass key (`LazySearchHighlight`, no modifier tint).
+      TwinLazySearchRaisedRow.place(&raised, in: self, app: owner?.app, frame: CGRect(x: 8, y: 0, width: width - 16, height: height),
+                                    on: highlighted)
       // The glyph: the secondary action's while it's chosen.
       let glyph = secondarySelected ? option.secondaryAction.flatMap { context.secondary[$0]?.icon } ?? option.icon : option.icon
       let tint: NSColor? = switch option.iconTint {
@@ -1905,7 +1897,9 @@ final class TwinLazySearch: NSView {
     private weak var owner: TwinLazySearch?
     private var option: LazySearchOption?
     private var index = 0
-    private let surface = TwinSurfaceLayer()
+    /// The highlight (`LazySearchHighlight()`, main aedc30da4: Lazy Search's raised key, as every other row of it; the
+    /// action keeps its accent), made the first time the row is highlighted.
+    private var raised: TwinLazySearchRaisedRow?
     private let icon = TwinStillLayer()
     /// The glyph, drawn from the image cache once per revision (`DrawMemo`).
     private var iconMemo = DrawMemo<TwinIconGlyph.Drawn?>()
@@ -1916,16 +1910,11 @@ final class TwinLazySearch: NSView {
     private let action = TwinLabel(labelWithString: "")
     private let chevron = TwinStillLayer()
     private var tracking: NSTrackingArea?
-    private var surfaceKey = ""
 
     init(owner: TwinLazySearch) {
       self.owner = owner
       super.init(frame: .zero)
       wantsLayer = true
-      surface.masksToBounds = true
-      surface.cornerRadius = 6
-      surface.cornerCurve = .continuous
-      layer?.addSublayer(surface)
       for l in [icon, chevron] {
         l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "hidden": NSNull()]
         layer?.addSublayer(l)
@@ -1971,13 +1960,8 @@ final class TwinLazySearch: NSView {
       self.option = option
       self.index = index
       let width = bounds.width, height = bounds.height
-      surface.isHidden = !highlighted
-      surface.frame = CGRect(x: 8, y: 0, width: width - 16, height: height)
-      let key = "\(highlighted)|\(highlightColor.rgba(for: appearance))|\(appearance.name.rawValue)"
-      if highlighted, key != surfaceKey {
-        surfaceKey = key
-        surface.show(TwinCommandSurfaces.hovered(tint: highlightColor, appearance: appearance))
-      }
+      TwinLazySearchRaisedRow.place(&raised, in: self, app: owner?.app, frame: CGRect(x: 8, y: 0, width: width - 16, height: height),
+                                    on: highlighted)
       var x: CGFloat = 8 + 16
       let glyph = option.icon
       let boxHeight: CGFloat = glyph.isIconLike ? 17 : 20
@@ -2073,7 +2057,7 @@ extension TwinLazySearch {
   /// it answers (13 pt, secondary, cut at its tail) 12 pt on, then the answer at the end, large and bold (22 pt semibold,
   /// monospaced digits, primary), shrinking to half its size rather than being cut (a cut number reads as another value);
   /// on the highlighted row "Copy ›" (13 pt medium, secondary, a 13 pt semibold chevron in 16 pt) 27 pt after it. 12 apart,
-  /// 24 pt in each side, on the rows' neutral pill (r8, black 7 % / white 9 % dark, 8 pt in) when highlighted, round the
+  /// 24 pt in each side, on the rows' raised glass key (`TwinLazySearchRaisedRow`, 8 pt in) when highlighted, round the
   /// line and its open credit. VoiceOver hears the line as one button, `spoken` (else "answer, question"), with what Enter
   /// does as its hint; pressing it chooses the row, as a click on the line does.
   ///
@@ -2111,7 +2095,10 @@ extension TwinLazySearch {
     private var copyKeys: TwinBarKeys?
     private var option: LazySearchOption?
     private var index = 0
-    private let pill = TwinStillLayer()
+    /// What the raised key reads its palette from (the list's, or the bar's over it).
+    private let app: AppState?
+    /// The highlight (`LazySearchHighlight(tint: nil)`), made the first time the row is highlighted.
+    private var raised: TwinLazySearchRaisedRow?
     private let icon = TwinStillLayer()
     /// The glyph, drawn from the image cache once per revision (`DrawMemo`).
     private var iconMemo = DrawMemo<TwinIconGlyph.Drawn?>()
@@ -2124,14 +2111,12 @@ extension TwinLazySearch {
     private var creditOpen = false
     private var tracking: NSTrackingArea?
 
-    init(owner: TwinLazySearch?, aboveBar: AboveBar? = nil) {
+    init(owner: TwinLazySearch?, app: AppState? = nil, aboveBar: AboveBar? = nil) {
       self.owner = owner
+      self.app = app ?? owner?.app
       self.aboveBar = aboveBar
       super.init(frame: .zero)
       wantsLayer = true
-      pill.cornerRadius = 8
-      pill.cornerCurve = .continuous
-      layer?.addSublayer(pill)
       for l in [icon, chevron] {
         l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull(), "hidden": NSNull()]
         layer?.addSublayer(l)
@@ -2241,10 +2226,8 @@ extension TwinLazySearch {
       self.option = option
       self.index = index
       let width = bounds.width, height = lineHeight, top = lineY
-      let dark = ColorMath.isDark(appearance)
-      pill.isHidden = !highlighted
-      pill.frame = CGRect(x: 8, y: 0, width: width - 16, height: bounds.height)
-      pill.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.07)).cgColor
+      TwinLazySearchRaisedRow.place(&raised, in: self, app: app, frame: CGRect(x: 8, y: 0, width: width - 16, height: bounds.height),
+                                    on: highlighted)
       // The glyph (`CommandRowIcon`, no tint).
       let x: CGFloat = 8 + 16
       let glyph = option.icon
@@ -2782,14 +2765,15 @@ extension TwinLazySearch {
   /// A History (⌘Y) row (CommandBar/LazySearchHistoryViews.swift's `LazySearchHistoryRow`): 45 pt, the title, then the
   /// site (the full address, middle-cut, on the highlighted row, 24 pt after the title; 6 otherwise), the time at the end
   /// in monospaced digits, or "Open ›" (secondary) when highlighted. The highlighted row's icon is a box that picks the
-  /// page; once one is picked every icon is (☐ / ☒). Highlighted on the one neutral pill (`LazySearchHighlight`: r8, black
-  /// 7 % / white 9 % dark), picked on the accent at 14 %. Removed, it slides out to the right its own width, fading to
+  /// page; once one is picked every icon is (☐ / ☒). Highlighted on the raised glass key (`LazySearchHighlight`,
+  /// `TwinLazySearchRaisedRow`), picked on the accent at 14 %. Removed, it slides out to the right its own width, fading to
   /// 30 % (Undo brings it back).
   final class HistoryRow: NSView {
     private weak var owner: TwinLazySearch?
     private var option: LazySearchOption?
     private var index = 0
-    private let surface = TwinStillLayer()
+    /// The highlight, made the first time the row is highlighted; in `content`, so it slides out with the row.
+    private var raised: TwinLazySearchRaisedRow?
     private let picked = TwinStillLayer()
     private let content = NSView()
     private let icon = TwinStillLayer()
@@ -2818,7 +2802,10 @@ extension TwinLazySearch {
       layerUsesCoreImageFilters = true
       content.wantsLayer = true
       addSubview(content)
-      for l in [picked, surface] as [CALayer] { l.cornerRadius = 8; l.cornerCurve = .continuous; l.masksToBounds = true; content.layer?.addSublayer(l) }
+      picked.cornerRadius = 8
+      picked.cornerCurve = .continuous
+      picked.masksToBounds = true
+      content.layer?.addSublayer(picked)
       for l in [icon, chevron] { l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]; content.layer?.addSublayer(l) }
       content.addSubview(lane)
       TwinToolTipLane.mark(lane)  // the 8 pt-inset pill is its tooltips' lane, as today
@@ -2856,13 +2843,11 @@ extension TwinLazySearch {
       let picking = context.picking
       let showsBox = picking || highlighted
       let pill = CGRect(x: 8, y: 0, width: width - 16, height: height)
-      surface.frame = pill
+      TwinLazySearchRaisedRow.place(&raised, in: content, app: owner?.app, frame: pill, on: highlighted)
       picked.frame = pill
       lane.frame = pill
-      surface.isHidden = !highlighted
       picked.isHidden = highlighted || !isPicked
       picked.backgroundColor = context.accent.opacity(0.14).cgColor(in: appearance)
-      surface.backgroundColor = (ColorMath.isDark(appearance) ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.07)).cgColor
       // The icon, or the box in the favicon's 20 pt slot (the 25 pt box hangs over it).
       let slot = CGRect(x: 8 + 16, y: 0, width: 20, height: height)
       if showsBox, case .historyVisit = option.action,
