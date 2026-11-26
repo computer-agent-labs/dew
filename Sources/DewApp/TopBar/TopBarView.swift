@@ -839,7 +839,7 @@ struct TitleBarPill: View {
   @State private var showingOverflow = false
 
   /// The right-hand buttons ("Your buttons", `Preferences.buttonLayout`): the title bar's in the person's order, with
-  /// `fold`'s out (the rest in a "…" at the end). Reload only while hovered (never while customizing: its chip is in the
+  /// `fold`'s out (the rest in a "…" at the end). Reload only while the pill or its title is hovered (never while customizing: its chip is in the
   /// editor's Shown when needed), and the ones that only show when they apply (Picture in Picture, passwords, translate)
   /// just before Copy link, or last without it. The person's own buttons and the top bar's built-ins moved here are on
   /// the main row's pill only: a command acts on the main window's page, not the side page's or a mini-window's.
@@ -849,7 +849,7 @@ struct TitleBarPill: View {
     var b: [PillButton] = []
     for item in app.preferences.buttonLayout.titleBar where shown?.contains(item) != false || item == .builtIn(.reload) {
       switch item {
-      case .builtIn(.reload): if hovered ?? hoveringButtons, !isEditing { b.append(.builtIn(.reload)) }
+      case .builtIn(.reload): if hovered ?? (hoveringButtons || hoveringTitle != nil), !isEditing { b.append(.builtIn(.reload)) }
       case .builtIn(.copyLink):
         b += situational
         situational = []
@@ -994,6 +994,10 @@ struct TitleBarPill: View {
                 // (crossing one on the way to a button flashed it).
                 showWhen: hoveringTitle == .center)
     .animationWrapper(app.preferences.showURLInTitleBar ? .slowSmooth : .fastSnap, value: hoveringTitle)
+    // Reload comes and goes on the same curve. The title's hover is its AppKit handle's (`PageAddressHandle`) and the
+    // pill's is SwiftUI's, so the two change in separate updates: keyed on the title's alone, reload came in one step
+    // whenever the pill's hover landed first.
+    .animationWrapper(app.preferences.showURLInTitleBar ? .slowSmooth : .fastSnap, value: hoveringButtons)
     // Pointer action: top-bar-menu
     .contextMenu {
       Button("Copy link" + (side ? " (side)" : "")) { copyLink() }
@@ -1192,9 +1196,7 @@ struct TitleBarPill: View {
                       onDrag: { miniWindow ? false : app.dragController.beginAddressDrag(tab, from: edges.title) },
                       onPress: { pressingTitle = $0 },
                       // A link's mini-window opened behind drags by its title at once.
-                      acceptsFirstClick: miniWindow,
-                      // A mini-window's title drags from past a click's wobble, so a click never moves it.
-                      slop: miniWindow ? 6 : PageAddressHandleNSView.slop)
+                      acceptsFirstClick: miniWindow)
   }
 
   /// The left title-bar button `.summary` (Dew Agent "Summarize"); New Pages only while they have a report. Never on an
