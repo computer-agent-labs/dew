@@ -2,9 +2,11 @@ import AppKit
 import DewCore
 
 /// The Settings sheet (UI/Preferences/PreferencesModalView.swift's `PreferencesModalView`, in AppKit): the red close
-/// button and "Dew Settings" (15 pt semibold), the icon tabs across 744 pt (the glyph 19 pt medium over the name 11 pt;
-/// the accent for the chosen one on the accent at 10 %, 5 % hovered, r8), and the chosen tab's page, 784 × 470 pt, 20 pt
-/// in; 15 pt around, on the panel glass (r18) with the panel outline.
+/// button and Settings' search field (300 × 28 pt, centred; its results a page in place of the tab's,
+/// TwinSettingsSearch.swift), the
+/// icon tabs across 744 pt (the glyph 19 pt medium over the name 11 pt; the accent for the chosen one on the accent at
+/// 10 %, 5 % hovered, r8), and the chosen tab's page, 784 × 470 pt, 20 pt in; 15 pt around, on the panel glass (r18) with
+/// the panel outline.
 ///
 /// Every tab's page is built. The pages under them (Site Search under General, Website data under Websites, Agent access
 /// under AI) open as sheets over their tab (`TwinSettingsSheet`, 2026-11-17), as do Waypoints and every question a
@@ -21,7 +23,16 @@ final class TwinPreferences: NSView {
   private let glassClip = NSView()
   private let outline = TwinStillShapeLayer()
   private let close = CloseButton()
-  private let title = TwinLabel(labelWithString: "Dew Settings")
+  /// Settings' search (2026-11-26): the title row's field, in place of "Dew Settings".
+  private let search: TwinPrefSearchField
+  /// The held result, and the results page over the tab's while there's text.
+  private var held = 0
+  private var searchPage: TwinSettingsSearchPage?
+  /// Opened plain (the Dew Settings command, ⌘,), with no tab named: the field takes the focus once in the window.
+  private let openedPlain: Bool
+  private var focusedOnOpen = false
+  /// Clicks in Settings' window: one on the field's padding gives it the keys, and passes on.
+  private var clickMonitor: Any?
   private var tabs: [Tab] = []
   private var page: NSView?
   /// The tabs' accent and whether there's a tweak, read through `tabsObservation` (layout reads only what it stored).
@@ -37,6 +48,8 @@ final class TwinPreferences: NSView {
   init(env: CommandEnvironment, app: AppState, selected: PreferencesCategory?) {
     self.env = env
     self.app = app
+    openedPlain = selected == nil
+    search = TwinPrefSearchField(app: app, placeholder: "Search settings")
     let wanted = selected ?? .general
     let missing = (wanted == .tweaks && env.context.tweakLibrary?.tweaks.isEmpty != false)
     // A sub-page opens as a sheet over its tab (2026-11-17): Site Search over General, and so on.
@@ -61,8 +74,16 @@ final class TwinPreferences: NSView {
     // A cancel, as Esc is: back to the mini-window Settings was opened from (`ModalCenter.dismissCancelled`).
     close.action = { [weak env] in env?.modals.dismissCancelled() }
     addSubview(close)
-    title.font = .systemFont(ofSize: 15, weight: .semibold)
-    addSubview(title)
+    // The Shortcuts tab's search field's look, compact (primary 7 %, no focus ring), 300 × 28, r7, 9 in.
+    search.compact = true
+    search.compactHeight = Self.headerHeight
+    search.compactRadius = 7
+    search.compactInset = 9
+    search.identify("preferences.search.field")
+    E2EViewFramesTwin.anchor(search, "preferences.search")
+    search.changed = { [weak self] in self?.searchChanged() }
+    search.command = { [weak self] in self?.searchCommand($0) ?? false }
+    addSubview(search)
     setAccessibilityIdentifier("preferences")
     let initial = tabsState()
     makeTabs(accent: initial.accent)
@@ -83,8 +104,12 @@ final class TwinPreferences: NSView {
       let tab = Tab(app: app, category: category)
       tab.accent = accent
       tab.isSelected = category.isSameTab(as: selected)
-      tab.action = { [weak self] in self?.select(category) }
-      if let over = sheetLayer ?? closingLayer { addSubview(tab, positioned: .below, relativeTo: over) } else { addSubview(tab) }
+      // A tab click ends the search and drops the field's focus.
+      tab.action = { [weak self] in
+        self?.endSearch(unfocus: true)
+        self?.select(category)
+      }
+      addUnderOverlays(tab)
       tab.isHidden = sheetLayer != nil
       return tab
     }
@@ -105,9 +130,11 @@ final class TwinPreferences: NSView {
 
   override var isFlipped: Bool { true }
   override var fittingSize: NSSize {
-    let header = Self.lineHeight(title.font ?? .systemFont(ofSize: 15, weight: .semibold))
-    return NSSize(width: 784 + 30, height: 15 + Self.titleDrop + header + 12 + Self.tabsDrop + Self.tabHeight + 12 + Self.pageHeight + 15)
+    NSSize(width: 784 + 30, height: 15 + Self.headerHeight + 12 + Self.tabsDrop + Self.tabHeight + 12 + Self.pageHeight + 15)
   }
+
+  /// The title row: as tall as the search field (`SettingsSearchField.height`), the close button centred on it.
+  static let headerHeight: CGFloat = 28
 
   /// Measured against today's (captured pairs at 2×, 2026-11-13, light and dark alike): the stack from the title
   /// on sits 0.5 pt lower than the text's own sums give, the tabs' icons 1 pt lower still and their names 0.5 pt above
@@ -180,9 +207,9 @@ final class TwinPreferences: NSView {
     case .agentAccess:
       view = TwinAgentAccessPreferences.page(store: AgentGrantStore.current, app: app) { [weak self] in self?.select(.dewAgent) }
     }
-    // Under a sheet (or the blur easing off one), never over it.
-    if let over = sheetLayer ?? closingLayer { addSubview(view, positioned: .below, relativeTo: over) } else { addSubview(view) }
-    view.isHidden = sheetLayer != nil
+    // Under the search's results and a sheet (or the blur easing off one), never over them.
+    addUnderOverlays(view)
+    view.isHidden = sheetLayer != nil || searchPage != nil
     page = view
     for tab in tabs { tab.isSelected = tab.category.isSameTab(as: selected) }
     needsLayout = true
@@ -197,13 +224,12 @@ final class TwinPreferences: NSView {
     outline.frame = bounds
     outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: SettingsMetrics.sheetRadius - 0.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
-    var y: CGFloat = 15 + Self.titleDrop
-    // The header row is as tall as its text (Text 15 pt semibold), the close button centred on it (it was 22 pt: the
-    // tabs and the page sat 4 pt low).
-    let ts = title.intrinsicContentSize
-    let header = Self.lineHeight(title.font ?? .systemFont(ofSize: 15, weight: .semibold))
+    var y: CGFloat = 15
+    // The header row is as tall as the search field (28 pt, centred), the close button centred on it. (The 0.5 pt drop
+    // the 15 pt title's line gave is gone with the title: the field is whole points.)
+    let header = Self.headerHeight
     close.frame = CGRect(x: 15, y: px(y + (header - 12) / 2), width: 12, height: 12)
-    title.frame = CGRect(x: px((bounds.width - ts.width) / 2), y: y + (header - ts.height) / 2, width: ts.width, height: ts.height)
+    search.frame = CGRect(x: px((bounds.width - TwinSettingsSearchPage.fieldWidth) / 2), y: y, width: TwinSettingsSearchPage.fieldWidth, height: header)
     y += header + 12 + Self.tabsDrop
     // `HStack(spacing: 4)` of `.frame(maxWidth: .infinity)` tabs whose names don't shrink: a tab whose name is wider than
     // its share keeps the name's width, the others share what's left equally (they were all equal: "Passwords &
@@ -220,6 +246,7 @@ final class TwinPreferences: NSView {
     }
     y += tabHeight + 12
     page?.frame = CGRect(x: 15 + 20, y: y, width: 784 - 40, height: Self.pageHeight)
+    searchPage?.frame = CGRect(x: 15 + 20, y: y, width: 784 - 40, height: Self.pageHeight)
     sheetLayer?.frame = bounds
     closingLayer?.frame = bounds
     if pendingSheet != nil, window != nil, bounds.width > 0 {
@@ -230,6 +257,176 @@ final class TwinPreferences: NSView {
         self.present(sheet: sheet, animated: false)
       }
     }
+  }
+
+  /// `view` under the search's results and a sheet (or the one fading off), never over them.
+  private func addUnderOverlays(_ view: NSView) {
+    let overlays: [NSView] = [searchPage as NSView?, sheetLayer as NSView?, closingLayer as NSView?].compactMap { $0 }
+    if let lowest = subviews.first(where: { sub in overlays.contains { $0 === sub } }) {
+      addSubview(view, positioned: .below, relativeTo: lowest)
+    } else {
+      addSubview(view)
+    }
+  }
+
+  // MARK: Search (SettingsSearch+SwiftUI.swift's page, PreferencesModalView's wiring)
+
+  /// What the text finds among this build's tabs, grouped by tab in the tabs' order: the held row is the top one on
+  /// screen, and ↓ goes down the page.
+  private var searchResults: [SettingsSearchEntry] {
+    // Fit pages that are slightly too wide isn't on this app's Websites page yet (main's af103bb56 is pending here).
+    let entries = SettingsSearch.entries(available: isAvailable).filter {
+      SettingsSearch.shownNow($0, env: env) && $0.anchor != "preferences.find.page-width-fit"
+    }
+    let found = SettingsSearch.search(search.text, in: entries)
+    let order = PreferencesCategory.allCases
+    return found.enumerated().sorted { a, b in
+      let ta = order.firstIndex { a.element.tab.isSameTab(as: $0) } ?? 0, tb = order.firstIndex { b.element.tab.isSameTab(as: $0) } ?? 0
+      return ta != tb ? ta < tb : a.offset < b.offset
+    }.map(\.element)
+  }
+
+  /// The text changed: the first result held, the results shown while there's text, a jump's mark gone.
+  private func searchChanged() {
+    held = 0
+    SettingsJump.clear()
+    armSheet()
+    updateSearchPage()
+  }
+
+  /// The results page while there's text and no sheet is up, over the tab's page (kept, hidden, so ending the search
+  /// shows it as it was); no tab lit and the tabs with no match faded meanwhile.
+  private func updateSearchPage() {
+    let text = search.text
+    let shown = !text.isEmpty && sheetLayer == nil
+    let results = shown ? searchResults : []
+    if shown {
+      let resultsPage: TwinSettingsSearchPage
+      if let searchPage {
+        resultsPage = searchPage
+      } else {
+        resultsPage = TwinSettingsSearchPage(app: app, env: env)
+        resultsPage.pick = { [weak self] entry in self?.jump(to: entry) }
+        // Over the tab's page, under a sheet fading off.
+        if let over = closingLayer { addSubview(resultsPage, positioned: .below, relativeTo: over) } else { addSubview(resultsPage) }
+        searchPage = resultsPage
+      }
+      held = min(held, max(0, results.count - 1))
+      resultsPage.show(query: text, results: results, held: held)
+    } else {
+      searchPage?.removeFromSuperview()
+      searchPage = nil
+    }
+    // Under a sheet the sheet's own hiding holds.
+    if sheetLayer == nil { page?.isHidden = shown }
+    for tab in tabs {
+      tab.isSelected = !shown && tab.category.isSameTab(as: selected)
+      tab.faded = shown && !results.contains { $0.tab.isSameTab(as: tab.category) }
+    }
+    needsLayout = true
+  }
+
+  /// ↑ and ↓ move the held result, Return jumps to it (`searchKey`).
+  private func searchCommand(_ selector: Selector) -> Bool {
+    let up = selector == #selector(NSResponder.moveUp(_:))
+    let down = selector == #selector(NSResponder.moveDown(_:))
+    let enter = selector == #selector(NSResponder.insertNewline(_:))
+    guard up || down || enter else { return false }
+    // The results on screen, which ↑, ↓ and Return walk (not a fresh search, which could differ if the account changed).
+    guard let found = searchPage?.results, !found.isEmpty else { return false }
+    if up {
+      held = max(0, held - 1)
+    } else if down {
+      held = min(found.count - 1, held + 1)
+    } else {
+      jump(to: found[min(held, found.count - 1)])
+      return true
+    }
+    searchPage?.held = held
+    return true
+  }
+
+  /// Clears the search, so the tab's page shows again (Esc, a tab clicked, a jump); `unfocus`, the field lets go of the
+  /// keys too.
+  private func endSearch(unfocus: Bool) {
+    if unfocus, search.isFocused { window?.makeFirstResponder(nil) }
+    // With text, `changed` runs `searchChanged`: the results go, the Esc hook with them.
+    search.setText("")
+    held = 0
+    updateSearchPage()
+  }
+
+  /// To `entry`'s row: its tab, then (once the page has laid it out) scrolled a third down and marked with the guide's
+  /// brackets. A row only shown while another switch is on lands on that switch; a tab's own entry only opens the tab.
+  private func jump(to entry: SettingsSearchEntry) {
+    // The row, or the switch that shows it while it's hidden (`SettingsSearch.landing`): its tab is the one to open.
+    let chain = SettingsSearch.landing(entry, in: SettingsSearch.entries(available: isAvailable), env: env)
+    let tab = chain.first?.tab ?? entry.tab
+    endSearch(unfocus: true)
+    if !selected.isSameTab(as: tab) { select(tab) }
+    guard !entry.isTab else { return }
+    let colour = app.palette.accent
+    let animated = env.context.boolPreference(.enableAnimations)
+    // The new tab's page is laid out on the next turns: look for the row for up to half a second, while the person
+    // hasn't moved on (typed again, picked another tab or result).
+    let me = SettingsJump.begin()
+    func attempt(_ left: Int) {
+      guard let window, SettingsJump.isLatest(me), search.text.isEmpty, selected.isSameTab(as: tab) else { return }
+      if let found = SettingsJump.target(chain, in: window) {
+        SettingsJump.reveal(found.view, colour: colour, animated: animated)
+      } else if left > 0 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { attempt(left - 1) }
+      }
+    }
+    DispatchQueue.main.async { attempt(16) }
+  }
+
+  /// The field takes the keys (⌘F, a plain open).
+  private func focusSearch() {
+    search.focus()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+    clickMonitor = nil
+    guard window != nil else {
+      SettingsJump.clear()
+      return
+    }
+    // Pointer action: none — a click on the field's padding gives it the keys, and goes on (plumbing)
+    clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+      guard let self, event.window === self.window else { return event }
+      self.searchClick(at: self.convert(event.locationInWindow, from: nil))
+      return event
+    }
+    // Opened plain: the field has the focus, so typing searches at once (2026-11-26). Opened at a named tab, a
+    // sub-page or a scroll target it doesn't; ⌘F focuses it.
+    guard openedPlain, !focusedOnOpen, pendingSheet == nil, sheetLayer == nil, env.settingsScrollTarget == nil else { return }
+    focusedOnOpen = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.window != nil, self.sheetLayer == nil else { return }
+      self.search.focus()
+    }
+  }
+
+  /// A click in Settings' window: on the field's padding (round the text) it takes the keys too, as today's
+  /// `onTapGesture`.
+  private func searchClick(at point: NSPoint) {
+    guard sheetLayer == nil, search.frame.contains(point), !search.isFocused else { return }
+    DispatchQueue.main.async { [weak self] in self?.search.focus() }
+  }
+
+  /// ⌘F, on any tab (Shortcuts' own search stays a click away): Settings' search. Not under a sheet or while a shortcut
+  /// is being recorded.
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
+    if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "f", window != nil {
+      guard sheetLayer == nil, env.keyboard.recording == nil else { return super.performKeyEquivalent(with: event) }
+      focusSearch()
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
   }
 
   // MARK: Sheets over Settings (`SettingsSheet`)
@@ -252,7 +449,7 @@ final class TwinPreferences: NSView {
   var shownSheet: TwinSettingsSheet? { sheetLayer?.sheet ?? pendingSheet }
 
   /// Settings' own views, hidden (out of reach and of VoiceOver) under a sheet.
-  private var settingsViews: [NSView] { [close, title] + tabs + [page].compactMap { $0 } }
+  private var settingsViews: [NSView] { [close, search] + tabs + [page].compactMap { $0 } }
 
   /// A sub-page as a sheet over its tab (they were pages of their own, with a "‹ General" link back). Nil for a tab.
   private func subPageSheet(_ category: PreferencesCategory) -> TwinSettingsSheet? {
@@ -329,6 +526,7 @@ final class TwinPreferences: NSView {
       }
     }
     armSheet()
+    updateSearchPage()
     needsLayout = true
   }
 
@@ -352,16 +550,27 @@ final class TwinPreferences: NSView {
       if self?.closingLayer === closing { self?.closingLayer = nil }
     }
     armSheet()
+    updateSearchPage()
     closing.sheet.onClose?()
   }
 
   /// Esc and a click on the window's backdrop reach the sheet before Settings (`ModalCenter.childClickOut`); every
   /// `ModalCenter.present` clears the hook. `dew ui state` names the sub-page a sheet shows.
   private func armSheet() {
-    env.modals.childClickOut = sheetLayer == nil ? nil : { [weak self] keyboardShortcut in
-      guard let self, let sheet = self.sheetLayer?.sheet else { return false }
-      Self.sheetClickOut(sheet, keyboardShortcut: keyboardShortcut, close: { self.closeSheet() })
-      return true
+    if sheetLayer == nil {
+      // Esc with text in the search clears it (and shows the tab again); with none, Settings closes as before. Esc only: a
+      // click on the window's backdrop still closes Settings.
+      env.modals.childClickOut = search.text.isEmpty ? nil : { [weak self] keyboardShortcut in
+        guard keyboardShortcut, let self else { return false }
+        self.endSearch(unfocus: false)
+        return true
+      }
+    } else {
+      env.modals.childClickOut = { [weak self] keyboardShortcut in
+        guard let self, let sheet = self.sheetLayer?.sheet else { return false }
+        Self.sheetClickOut(sheet, keyboardShortcut: keyboardShortcut, close: { self.closeSheet() })
+        return true
+      }
     }
     env.modals.shownPreferencesCategory = sheetLayer?.sheet.category ?? selected
     // A sign-in link opened while the sign-in card is up asks there (BackendWiring's `handleDewURL`).
@@ -455,6 +664,8 @@ final class TwinPreferences: NSView {
     let category: PreferencesCategory
     var action: (() -> Void)?
     var isSelected = false { didSet { needsLayout = true } }
+    /// No result in this tab while the search's results show: the glyph and name at 45 %.
+    var faded = false { didSet { if faded != oldValue { needsLayout = true } } }
     /// The theme's accent, as the sheet last read it (layout reads this, not the palette).
     var accent: NSColor = .controlAccentColor { didSet { if accent != oldValue { needsLayout = true } } }
     private let app: AppState
@@ -505,6 +716,8 @@ final class TwinPreferences: NSView {
         glyph.frame = TwinTextPixels.snapped(drawn.frame.offsetBy(dx: (bounds.width - 26) / 2, dy: 7), in: self)
       }
       name.textColor = color
+      glyph.opacity = faded ? 0.45 : 1
+      name.alphaValue = faded ? 0.45 : 1
       let ns = name.intrinsicContentSize
       name.frame = CGRect(x: (bounds.width - ns.width) / 2, y: 7 + 26 + 3 - TwinPreferences.tabNameRaise, width: ns.width, height: ns.height)
     }
@@ -836,7 +1049,7 @@ enum TwinGeneralPreferences {
           TwinSettings.Row(title: "Show a link's address on hover", subtitle: "The address shows at the bottom of the page.",
                            control: .toggle(id: "Preview URL", disabled: false, disabledValue: false, get: { ctx.boolPreference(.showLinksOnHover) },
                                             set: { ctx.setBoolPreference(.showLinksOnHover, $0) })),
-          TwinSettings.Row(title: "Peek links from applets", subtitle: "Links to other sites show over the applet. ⌘-click opens them as a page.",
+          TwinSettings.Row(title: "Peek links from pinned pages", subtitle: "Links to other sites show over the pinned page. ⌘-click opens them as a page.",
                            control: pref(.peekAppletLinks)),
           TwinSettings.Row(title: "Peek links from locked pages", subtitle: "Links to other sites show over the locked page. ⌘-click opens them as a page.",
                            control: pref(.peekLockedPageLinks)),

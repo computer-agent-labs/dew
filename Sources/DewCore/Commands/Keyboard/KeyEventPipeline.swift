@@ -184,6 +184,8 @@ public final class KeyEventPipeline {
       if flags.isEmpty, env.escapeClosesTransientPanel?() == true { return consumed(event) }
       // Only from the window the modal shows in (the main window's Help stays when Esc is pressed in a mini-window).
       if let modal = env.modals.modal, !modal.isPopup, env.modals.showingInMiniWindowTabID == snapshot.miniWindowTabID {
+        // Settings' Esc clears its search first: a held Esc doesn't go on to close it.
+        if event.isARepeat, case .accountPreferences = modal { return consumed(event) }
         env.modals.clickOut(keyboardShortcut: true)
         return consumed(event)
       }

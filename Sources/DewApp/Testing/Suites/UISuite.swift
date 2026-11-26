@@ -1148,6 +1148,8 @@ final class UISuites: E2ESuiteProvider {
       addMagicPaletteTests(s)
       // MARK: The Custom theme's picker (UIThemePickerTests.swift)
       addThemePickerTests(s)
+      // MARK: Settings' search: the title row's field, its results and the jump (UISettingsSearchTests.swift)
+      addSettingsSearchTests(s)
       addDiscardTests(s)
       // MARK: A freed page comes back with its last picture (UICrashNoteComebackTests.swift)
       addComebackTests(s)
