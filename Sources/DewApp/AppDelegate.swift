@@ -2249,6 +2249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   /// External link (Dew as default browser): `AppEffects.openLinkFromOtherApp`.
   func open(_ url: URL) {
+    LaunchMarks.mark("link.received")  // the release preflight's cold link (launch 4) checks the app got it
     // A link from another app (an Apple Event, never through `sendEvent:`): the message pump keeps its 33 ms bound.
     notePumpActivity()
     // A SigmaOS `sigma://` link opens as its `dew://` page (never kept as it came).
