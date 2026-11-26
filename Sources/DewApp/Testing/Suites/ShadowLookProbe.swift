@@ -3,8 +3,9 @@ import DewCore
 
 /// Look (design rules G9, G17): the surfaces wearing the shared panel and card shadows, light and dark, one capture each,
 /// for before/after comparisons. The page card's levitation (`CardLevitationShadow`), the floating sidebar over the page
-/// (`FloatingSidebarShadow`), Lazy Search (`PressedGlassPanelShadow`), a list picker (`glassPanelShadow()`) and the
-/// sign-in card, whose app preview keeps the intro's frozen shadow. Explicit only.
+/// (`FloatingSidebarShadow`), Lazy Search (`PressedGlassPanelShadow`), a list picker and the sign-in modal
+/// (`glassPanelShadow()`), and the signed-out window's card at rest, the intro's card, whose app preview keeps the
+/// intro's frozen shadow (the same before and after). Explicit only.
 final class ShadowLookProbe: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("shadow-look", explicitOnly: true) { s in
@@ -64,11 +65,29 @@ final class ShadowLookProbe: E2ESuiteProvider {
         env.modals.dismiss()
         await ctx.sleep(0.6)
 
-        // The sign-in card: its app preview keeps the intro's shadow (unchanged before and after).
+        // The sign-in modal, a command modal on `glassPanelShadow()`.
         env.modals.present(.signIn)
-        await shoot("sign-in-card", settle: 1.6)
+        await shoot("sign-in-modal", settle: 1.6)
         env.modals.dismiss()
         await ctx.sleep(0.6)
+
+        // The signed-out window's card at rest (the intro's card, no intro playing), as the settings sweep shows it: its
+        // app preview keeps the intro's shadow, so it is the same before and after.
+        let backend = try E2EDew.backend(ctx)
+        let (gate, onboarding, frame) = (app.enforcesAccountGate, app.onboarding, w.frame)
+        ctx.onCleanup {
+          app.enforcesAccountGate = gate
+          app.onboarding = onboarding
+          backend.account.resetSignIn()
+          backend.account.logOut()
+          w.setFrame(frame, display: true)
+          app.refreshDisplayedTabs(immediately: true)
+        }
+        backend.account.logOut()
+        app.onboarding = nil
+        app.enforcesAccountGate = true
+        try await ctx.waitUntil("the signed-out card at rest", timeout: 12) { UIAnchors.frame("signin.welcomeReady", in: w) != nil }
+        await shoot("welcome-card", settle: 1.2)
       }
     }]
   }
