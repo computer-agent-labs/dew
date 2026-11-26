@@ -396,6 +396,10 @@ final class TwinSignInWelcomeButton: NSView {
   /// It takes clicks (as `hitTest`): the pointing hand then.
   private var takesClicks: Bool { !isHidden && !reveal.isComplete && reveal.frame.holding }
 
+  /// The first click presses it while it takes clicks, though the intro's key panel has the keys (a SwiftUI Button's
+  /// first click does; the intro E2E's Keychain clicks need it).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { takesClicks }
+
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
@@ -903,6 +907,8 @@ final class TwinSignInIntro: NSObject {
   private var keyPanel: TwinIntroKeyPanel?
   /// Something made the window opaque while the intro played (said once).
   private var madeOpaque = false
+  /// The welcome is waiting and a screen reader has been told (`tellWelcome`).
+  private var welcomeTold = false
   /// The card is at rest at its usual level, the prompts in sight over it: nothing takes keys for the intro any more.
   private var keyboardReleased = false
   /// When the card went back to its usual level (the other windows are back).
@@ -1170,7 +1176,27 @@ final class TwinSignInIntro: NSObject {
       }
       seeThrough()
     }
+    // Told once Get started takes a press (the button over half in, `FirstLaunchIntroClock.resume`), not as the
+    // waiting begins: a Return a second early does nothing (main 03479f92e).
+    tellWelcome(frame.holding && frame.welcome > 0.5)
     keepKeys(holding: frame.holding)
+  }
+
+  /// What a screen reader is told while the welcome waits: on the card's window, and on the key panel under a password
+  /// box (`TwinIntroKeyPanel`).
+  fileprivate static let welcomeSays = "Welcome to Dew. Press Return to get started."
+
+  /// The welcome waits for a press, or no longer does: a screen reader is told once as it begins to, and the card's
+  /// window (and the key panel, `keepKeys`) says so for as long as it waits. The sign-in's fields, still out of sight
+  /// under the intro, say nothing meanwhile (`TwinSignInCard.accessibilityChildren`). Not in a capture.
+  private func tellWelcome(_ waits: Bool) {
+    guard capture == nil, waits != welcomeTold else { return }
+    welcomeTold = waits
+    window.setAccessibilityLabel(waits ? Self.welcomeSays : nil)
+    guard waits else { return }
+    // From the window that has the keys: the key panel's under a password box.
+    NSAccessibility.post(element: keyPanel ?? window, notification: .announcementRequested,
+                         userInfo: [.announcement: Self.welcomeSays, .priority: NSAccessibilityPriorityLevel.high.rawValue])
   }
 
   // MARK: The keyboard under a password box
@@ -1238,7 +1264,7 @@ final class TwinSignInIntro: NSObject {
       if !Self.inFront, holding, !Self.panelOnly { AppActivation.activate(ignoringOtherApps: true) }
       return dropKeyPanel()
     }
-    keyPanel.saysGetStarted = holding
+    keyPanel.saysGetStarted = welcomeTold
     // Key: the intro's own key panel, up only while a password box under the intro is (`takeKeys`).
     if !keyPanel.isKeyWindow, mayRekey() { keyPanel.makeKey() }
   }
@@ -1280,7 +1306,7 @@ final class TwinSignInIntro: NSObject {
     panel.collectionBehavior = [.stationary, .ignoresCycle, .fullScreenAuxiliary]
     // The card's level (raised while the intro plays).
     panel.level = window.level
-    panel.saysGetStarted = model.reveal.frame.holding
+    panel.saysGetStarted = welcomeTold
     panel.orderFrontRegardless()
     // Key: the intro's own key panel (`takeKeys`): the keys of a macOS prompt nobody sees, not a popover's.
     panel.makeKey()
@@ -1347,6 +1373,7 @@ final class TwinSignInIntro: NSObject {
   fileprivate func finish(playedThrough: Bool = false) {
     guard !isFinished else { return }
     isFinished = true
+    tellWelcome(false)
     link?.invalidate()
     link = nil
     app.twinSignInIntro = nil
@@ -1379,7 +1406,11 @@ final class TwinSignInIntro: NSObject {
       // same. Should they come back after all, the focus is still settled then (`releaseIfReady`).
       if !desktopReturned { letGoOfKeys() }
     }
-    DispatchQueue.main.async { [window] in window.invalidateShadow() }
+    DispatchQueue.main.async { [window] in
+      window.invalidateShadow()
+      // The sign-in's buttons and field are a screen reader's from here (`TwinSignInCard`, once the card has drawn them).
+      NSAccessibility.post(element: window, notification: .layoutChanged)
+    }
     logFrameTimes()
     watch?.finished(self, playedThrough: playedThrough, frames: frames)
     glass?.skip()
@@ -1621,9 +1652,13 @@ final class TwinSignInIntro: NSObject {
     return shadow
   }
 
+  /// The window's three buttons, as far in as the card's reveal has them. While they don't show they aren't a screen
+  /// reader's either (main 03479f92e): its press isn't a click, and would close or shrink the card under the intro. On
+  /// the button's cell, which is what Accessibility reads. The title bar's own zoom button throughout.
   private func setStoplights(_ alpha: Double) {
-    for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-      window.standardWindowButton(kind)?.alphaValue = alpha
+    for button in [window.standardWindowButton(.closeButton), window.standardWindowButton(.miniaturizeButton), window.titleBarZoomButton] {
+      button?.alphaValue = alpha
+      button?.cell?.setAccessibilityElement(alpha > 0)
     }
   }
 
@@ -1767,7 +1802,7 @@ private final class TwinIntroKeyPanel: NSPanel {
   var saysGetStarted = false {
     didSet {
       guard saysGetStarted != oldValue || accessibilityLabel() == nil else { return }
-      setAccessibilityLabel(saysGetStarted ? "Welcome to Dew. Press Return to get started." : "Dew")
+      setAccessibilityLabel(saysGetStarted ? TwinSignInIntro.welcomeSays : "Dew")
     }
   }
 

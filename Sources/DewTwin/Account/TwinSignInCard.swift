@@ -141,6 +141,13 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     return hit.flatMap { $0.isDescendant(of: welcomeButton) ? $0 : nil }
   }
 
+  /// In the intro only its Get started is a screen reader's: the fields under the intro would be read out unseen (main
+  /// 03479f92e, SignInCard's `.accessibilityHidden(!reveal.isComplete)` with the button over it).
+  override func accessibilityChildren() -> [Any]? {
+    guard !intro.isComplete else { return super.accessibilityChildren() }
+    return [welcomeButton]
+  }
+
   /// The card's parts as far in as the intro has brought them (SignInCard's `signInIntroInkShadow`, `signInIntroGlide`
   /// and `signInReveal`): the logo and the welcome's line glide in, the footer comes in.
   private func applyIntro() {
