@@ -26,6 +26,8 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
   private var applePage: ApplePage?
   /// The intro's Get started, over the card, and the card-at-rest mark over everything (`SignInWelcomeReady`).
   private let welcomeButton: TwinSignInWelcomeButton
+  /// The intro's end was told to Accessibility (`applyIntro`).
+  private var toldIntroEnded = false
   private let welcomeReady: TwinSignInWelcomeReady
   /// The intro's moment (`SignInIntroScope`, while in a window); `.shown` when none plays.
   private var introScope: TwinSignInIntroScope?
@@ -151,6 +153,15 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
   /// The card's parts as far in as the intro has brought them (SignInCard's `signInIntroInkShadow`, `signInIntroGlide`
   /// and `signInReveal`): the logo and the welcome's line glide in, the footer comes in.
   private func applyIntro() {
+    // The sign-in's buttons and field are a screen reader's from the intro's end: told once the card has its finished
+    // reveal (main 03479f92e's layoutChanged, posted here so VoiceOver reads the card as it now is).
+    if intro.isComplete, !toldIntroEnded {
+      toldIntroEnded = true
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        NSAccessibility.post(element: self.window ?? self, notification: .layoutChanged)
+      }
+    }
     let rows = columnKey.hasPrefix("welcome") ? column?.subviews ?? [] : []
     let title = rows.first { $0 is TwinSignInWelcomeTitle }
     let titleFrame = title.map { TwinSignInReveal.frameInCard($0, card: self) } ?? .zero

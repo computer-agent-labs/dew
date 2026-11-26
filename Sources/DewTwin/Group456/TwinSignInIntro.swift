@@ -400,6 +400,13 @@ final class TwinSignInWelcomeButton: NSView {
   /// first click does; the intro E2E's Keychain clicks need it).
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { takesClicks }
 
+  /// VoiceOver's press is Get started's click, while it takes one (today's SwiftUI Button).
+  override func accessibilityPerformPress() -> Bool {
+    guard takesClicks else { return false }
+    model?.resume?()
+    return true
+  }
+
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
@@ -1406,11 +1413,7 @@ final class TwinSignInIntro: NSObject {
       // same. Should they come back after all, the focus is still settled then (`releaseIfReady`).
       if !desktopReturned { letGoOfKeys() }
     }
-    DispatchQueue.main.async { [window] in
-      window.invalidateShadow()
-      // The sign-in's buttons and field are a screen reader's from here (`TwinSignInCard`, once the card has drawn them).
-      NSAccessibility.post(element: window, notification: .layoutChanged)
-    }
+    DispatchQueue.main.async { [window] in window.invalidateShadow() }
     logFrameTimes()
     watch?.finished(self, playedThrough: playedThrough, frames: frames)
     glass?.skip()
