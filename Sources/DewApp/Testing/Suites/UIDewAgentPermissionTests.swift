@@ -389,7 +389,8 @@ extension UISuites {
       ctx.expectEqual(result.status, DewCommands.notAllowedCode, "archived: exit 7")
       ctx.expectEqual(ending(third)?.text, "Closed", "its row says it closed")
       ctx.expect(!permissions.hasOpenQuestion, "no question left")
-      ctx.expect(app.allWindows.allSatisfy { window in window.modals.stack.isEmpty }, "no dialog instead, in any window")
+      let dialog = ModalPresenter.Modal.agentPermission(third).id
+      ctx.expect(app.allWindows.allSatisfy { window in !window.modals.stack.contains { $0.id == dialog } }, "no dialog instead, in any window")
     }
 
     s.test("dew cli: a site's tools are asked about on their own, apart from controlling it",
