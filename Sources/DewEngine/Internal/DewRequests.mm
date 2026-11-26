@@ -583,12 +583,45 @@ static const DewPermissionKinds kAllowOnceKinds = DewPermissionGeolocation | Dew
   }
 }
 
-// Chrome counts every dismissed ask per site in PERMISSION_AUTOBLOCKER_DATA (keyed by the asking origin alone) and
-// blocks the site's asks of that kind for 7 days after the third (`PermissionRequestManager::
-// RecordActionAndGetEmbargoStatus`, when the dismissal is handled). Dew's own no to a page nobody sees is no dismissal
-// of the person's: the site's record is read before, and put back once Chrome has counted this one. Chrome handles the
-// answer at once or in a task it posts to the UI thread (an answer given inside OnShowPermissionPrompt); the put-back is
-// posted after it to the same thread, so it runs after either way.
+// Chrome counts every dismissed ask per site and kind in PERMISSION_AUTOBLOCKER_DATA (keyed by the asking origin alone,
+// never inherited into a private profile) and blocks the site's asks of that kind for 7 days at the third
+// (`PermissionRequestManager::RecordActionAndGetEmbargoStatus` → `PermissionDecisionAutoBlocker::RecordDismissAndEmbargo`,
+// which reads the record, adds one and writes it back when the dismissal is handled). Dew's own no to a page nobody sees
+// is no dismissal of the person's. Every kind's count in the site's record is first lowered by one, so Chrome's +1 never
+// reaches the third and nothing is blocked or announced; the record is then put back as it was. Chrome handles the answer
+// at once (given after OnShowPermissionPrompt returned) or in a task it posts to the UI thread (given inside it): the
+// put-back follows at once in the first case (the record already moved) and in a task posted right after Chrome's in
+// the second, so nothing runs between Chrome's count and the put-back either way.
+static CefRefPtr<CefValue> LoweredDismissCounts(CefRefPtr<CefValue> record) {
+  if (!record || record->GetType() != VTYPE_DICTIONARY) {
+    return nullptr;
+  }
+  CefRefPtr<CefDictionaryValue> copy = record->GetDictionary()->Copy(false);
+  CefDictionaryValue::KeyList kinds;
+  copy->GetKeys(kinds);
+  bool lowered = false;
+  for (const CefString& kind : kinds) {
+    if (copy->GetType(kind) != VTYPE_DICTIONARY) {
+      continue;
+    }
+    CefRefPtr<CefDictionaryValue> counts = copy->GetDictionary(kind);
+    if (counts->GetType("dismiss_count") == VTYPE_INT && counts->GetInt("dismiss_count") > 0) {
+      counts->SetInt("dismiss_count", counts->GetInt("dismiss_count") - 1);
+      lowered = true;
+    }
+  }
+  if (!lowered) {
+    return nullptr;
+  }
+  CefRefPtr<CefValue> value = CefValue::Create();
+  value->SetDictionary(copy);
+  return value;
+}
+
+static bool SameRecord(CefRefPtr<CefValue> a, CefRefPtr<CefValue> b) {
+  return (!a && !b) || (a && b && a->IsEqual(b));
+}
+
 - (void)dismissUnseen {
   if (_hasResponded || !_prompt || !_context || !_origin.absoluteString) {
     [self respondWithDecision:DewPermissionDecisionDismiss remember:NO];
@@ -596,13 +629,22 @@ static const DewPermissionKinds kAllowOnceKinds = DewPermissionGeolocation | Dew
   }
   CefRefPtr<CefRequestContext> context = _context;
   CefString site(_origin.absoluteString.UTF8String);
-  CefRefPtr<CefValue> before =
-      context->GetWebsiteSetting(site, CefString(), CEF_CONTENT_SETTING_TYPE_PERMISSION_AUTOBLOCKER_DATA);
+  const cef_content_setting_types_t type = CEF_CONTENT_SETTING_TYPE_PERMISSION_AUTOBLOCKER_DATA;
+  CefRefPtr<CefValue> before = context->GetWebsiteSetting(site, CefString(), type);
+  CefRefPtr<CefValue> lowered = LoweredDismissCounts(before);
+  if (lowered) {
+    context->SetWebsiteSetting(site, CefString(), type, lowered);
+  }
   [self respondWithDecision:DewPermissionDecisionDismiss remember:NO];
-  CefPostTask(TID_UI, new DewPermissionBlockTask(^{
-    // nullptr: the site had no record; setting none removes the one this dismissal made.
-    context->SetWebsiteSetting(site, CefString(), CEF_CONTENT_SETTING_TYPE_PERMISSION_AUTOBLOCKER_DATA, before);
-  }));
+  // nullptr: the site had no record; setting none removes the one this dismissal made.
+  void (^putBack)(void) = ^{
+    context->SetWebsiteSetting(site, CefString(), type, before);
+  };
+  if (!SameRecord(context->GetWebsiteSetting(site, CefString(), type), lowered ? lowered : before)) {
+    putBack();
+  } else {
+    CefPostTask(TID_UI, new DewPermissionBlockTask(putBack));
+  }
 }
 
 - (void)dealloc {
