@@ -519,7 +519,7 @@ final class TwinSettingsRowView: NSView {
       toggle.action = #selector(ActionTarget.run)
       objc_setAssociatedObject(toggle, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
       toggle.setAccessibilityLabel(row.title)
-      toggle.setAccessibilityIdentifier("preferences.toggle.\(id ?? row.title)")
+      TwinAccessibility.setIdentifier("preferences.toggle.\(id ?? row.title)", on: toggle)
       E2EViewFramesTwin.tag(toggle, "preferences.toggle.\(id ?? row.title)")
       control = toggle
     case let .picker(id, titles, selected, pick):
@@ -564,7 +564,7 @@ final class TwinSettingsRowView: NSView {
         value.stringValue = text
         value.font = TwinSettings.titleFont
         value.textColor = .secondaryLabelColor
-        if let id = row.buttonValueID { value.setAccessibilityIdentifier(id) }
+        if let id = row.buttonValueID { TwinAccessibility.setIdentifier(id, on: value) }
         addSubview(value)
       }
     case let .link(linkValue, id, _):

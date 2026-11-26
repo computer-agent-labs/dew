@@ -59,7 +59,7 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
     if parts == .rules {
       empty.font = TwinSettings.subtitleFont
       empty.isSelectable = false
-      empty.setAccessibilityIdentifier("preferences.linkRules.empty")
+      TwinAccessibility.setIdentifier("preferences.linkRules.empty", on: empty)
       addSubview(empty)
       let archived = Dictionary(context.archivedWorkspaces.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
       let ruleList = context.linkRules
@@ -89,7 +89,7 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
     addField.target = makeTarget { [weak self] in self?.add() }
     addField.action = #selector(Target.run)
     addField.setAccessibilityLabel("A site or a link")
-    addField.setAccessibilityIdentifier("preferences.linkRules.new.text")
+    TwinAccessibility.setIdentifier("preferences.linkRules.new.text", on: addField)
     addBox.addSubview(addPrompt)
     addBox.addSubview(addField)
     E2EViewFramesTwin.tag(addBox, "preferences.linkRules.new.text")
@@ -106,7 +106,7 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
     addButton.controlSize = .small
     addButton.target = makeTarget { [weak self] in self?.add() }
     addButton.action = #selector(Target.run)
-    addButton.setAccessibilityIdentifier("preferences.linkRules.add")
+    TwinAccessibility.setIdentifier("preferences.linkRules.add", on: addButton)
     E2EViewFramesTwin.tag(addButton, "preferences.linkRules.add")
     for view in [addMatch, addBox, addWorkspace, addButton] as [NSView] { addSubview(view) }
     updateAdd()
@@ -278,7 +278,7 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
         label.font = TwinSettings.subtitleFont
         label.textColor = TwinSettings.secondaryText
         label.isSelectable = false
-        label.setAccessibilityIdentifier("preferences.linkRules.paused.\(rule.text)")
+        TwinAccessibility.setIdentifier("preferences.linkRules.paused.\(rule.text)", on: label)
         E2EViewFramesTwin.tag(label, "preferences.linkRules.paused.\(rule.text)")
         paused = label
       } else {
@@ -307,7 +307,7 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
       field.cell?.truncatesLastVisibleLine = true
       field.stringValue = rule.text
       field.delegate = self
-      field.setAccessibilityIdentifier("preferences.linkRules.text.\(rule.text)")
+      TwinAccessibility.setIdentifier("preferences.linkRules.text.\(rule.text)", on: field)
       E2EViewFramesTwin.tag(box, "preferences.linkRules.text.\(rule.text)")
       // Found again by the rule, not its text, when the list is made again while it's typed in (TwinKeptSettingsRow):
       // the typing comes back to the rebuilt field, unsaved until its editing ends.
@@ -483,7 +483,7 @@ final class TwinAppsOpenedWithoutAskingView: NSView {
       targets.append(target)
       remove.target = target
       remove.action = #selector(TwinLinkRulesView.Target.run)
-      remove.setAccessibilityIdentifier("preferences.externalLinks.removeApp.\(id)")
+      TwinAccessibility.setIdentifier("preferences.externalLinks.removeApp.\(id)", on: remove)
       E2EViewFramesTwin.tag(remove, "preferences.externalLinks.removeApp.\(id)")
       for view in [icon, name, remove] as [NSView] { addSubview(view) }
       rows.append((icon, name, remove))
@@ -654,7 +654,7 @@ enum TwinWaypoints {
       empty.font = TwinSettings.titleFont
       empty.alignment = .center
       empty.isSelectable = false
-      empty.setAccessibilityIdentifier("preferences.linkRules.empty")
+      TwinAccessibility.setIdentifier("preferences.linkRules.empty", on: empty)
       addSubview(empty)
       addSubview(addRow)
       // Greyed (`settingsUnavailable`) while links don't reach Dew: seen, not used.

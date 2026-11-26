@@ -476,7 +476,7 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
     field.font = .systemFont(ofSize: 13)
     field.placeholderString = "Search \(item.name)…"
     field.delegate = self
-    field.setAccessibilityIdentifier("folderPeek.search")
+    TwinAccessibility.setIdentifier("folderPeek.search", on: field)
     addSubview(field)
     divider.actions = ["frame": NSNull(), "backgroundColor": NSNull()]
     layer?.addSublayer(divider)

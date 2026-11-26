@@ -5,6 +5,7 @@ import ImageIO
 import Metal
 import Observation
 import QuartzCore
+import Security
 import UniformTypeIdentifiers
 import os
 
@@ -219,22 +220,26 @@ enum TwinSignInReveal {
   /// The name in where the ring wiping the glass's dew has passed (`IntroTiming.nameByRing`): a disc from the card's
   /// middle as wide as the ring, soft-edged as its wipe, in the name's own space (drawn at `center`, `scale` times its
   /// size). None at rest (the line is never masked: a mask would cut it where its one row reaches past its frame).
+  /// Hidden while the intro plays until the ring and the name's place are both known (`IntroNameMask`, main's a78496b4f).
   private static func ringMask(on layer: CALayer, reveal: TwinSignInCardReveal, model: TwinSignInIntroModel?, frame: CGRect, center: CGPoint,
                                scale: CGFloat) {
     let room = maskRoom
-    guard !reveal.isComplete, IntroTiming.current.nameByRing > 0, frame.width > 0, let ring = model?.ring else {
-      layer.mask = nil
-      return
-    }
     let card = Metrics.signInWindowSize
-    let r = CGFloat(ring.speed * (reveal.frame.rippleTime - ring.start)) / scale, soft = CGFloat(ring.soft) / scale
     // The card's middle in the name's space.
     let c = CGPoint(x: frame.width / 2 + (card.width / 2 - center.x) / scale, y: frame.height / 2 + (card.height / 2 - center.y) / scale)
     let far = [CGPoint(x: 0, y: 0), CGPoint(x: frame.width, y: 0), CGPoint(x: 0, y: frame.height), CGPoint(x: frame.width, y: frame.height)]
       .map { hypot($0.x - c.x, $0.y - c.y) }.max() ?? 0
-    if r - soft >= far + room {
+    let r: CGFloat, soft: CGFloat
+    switch IntroNameMask.at(isComplete: reveal.isComplete, nameByRing: IntroTiming.current.nameByRing,
+                            rippleTime: reveal.frame.rippleTime, ring: model?.ring, scale: Double(scale),
+                            reach: frame.width > 0 ? Double(far + room) : nil) {
+    case .open:
       layer.mask = nil
       return
+    case .hidden:
+      (r, soft) = (0, 0)
+    case let .ring(radius, edge):
+      (r, soft) = (CGFloat(radius), CGFloat(edge))
     }
     let mask = (layer.mask as? CAGradientLayer) ?? {
       let gradient = TwinStillGradientLayer()
@@ -390,6 +395,17 @@ final class TwinSignInWelcomeButton: NSView {
 
   /// It takes clicks (as `hitTest`): the pointing hand then.
   private var takesClicks: Bool { !isHidden && !reveal.isComplete && reveal.frame.holding }
+
+  /// The first click presses it while it takes clicks, though the intro's key panel has the keys (a SwiftUI Button's
+  /// first click does; the intro E2E's Keychain clicks need it).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { takesClicks }
+
+  /// VoiceOver's press is Get started's click, while it takes one (today's SwiftUI Button).
+  override func accessibilityPerformPress() -> Bool {
+    guard takesClicks else { return false }
+    model?.resume?()
+    return true
+  }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -847,23 +863,28 @@ final class TwinSignInIntroShadow: NSView {
 /// follow through `TwinSignInIntroScope`), and once the glass is gone the card's display link runs on from the same start.
 ///
 /// Once per profile, signed out, never under automation, in a dev copy or in a background launch
-/// (`FirstLaunchIntro.isHeldBack`, `--intro` to play it there); as the glass intro, not with animations off; Reduce Motion
-/// fades the card in instead (`--intro-reduce-motion` forces that, to check it). It counts as played only once it has
-/// played to the end and the sign-in card is at rest: quit before then, it plays again at the next launch. Clicks and keys
-/// go nowhere while it plays, and it stays above everything: another app's pop-up (a macOS permission ask, say) waits
-/// under it while Dew keeps the focus, then comes in front of the card with the focus once it's done. Only pop-ups move:
-/// with none, Dew stays in front. Leaving the Space ends it (not counted as played). The card takes clicks and keys again
-/// once it's at rest.
+/// (`FirstLaunchIntro.isHeldBack`, `--intro` to play it there); as the glass intro, not with animations off; Reduce Motion fades
+/// the card in instead (`--intro-reduce-motion` forces that, to check it). It counts as played only once it has played to
+/// the end and the sign-in card is at rest: quit before then, it plays again at the next launch. Clicks and keys go
+/// nowhere while it plays, and it stays above everything: another app's pop-up (a macOS permission ask, say) waits under
+/// it while Dew keeps the focus, then comes in front of the card with the focus once it's done. Only pop-ups move: with
+/// none, Dew stays in front. Leaving the Space ends it (not counted as played). The card takes clicks and keys again once
+/// it's at rest.
 ///
-/// A macOS prompt already up when it would start (the first open of a downloaded app asks whether to open it) is answered
-/// first, the card out of sight meanwhile. As the screen starts to darken the other windows slide aside, so the light
-/// comes back on an empty desktop, and once the card is at rest they slide back (`IntroStage`).
+/// A macOS prompt already up when it starts (a password ask, a permission ask) doesn't hold it back (prompts are
+/// held, not waited for; it used to wait for the answer, the card out of sight, up to 30 s):
+/// it's held as one that comes while it plays, under the intro with the focus Dew's, then in front of the card. As the
+/// screen starts to darken the other windows slide aside, so the light comes back on an empty desktop, and once the card
+/// is at rest they slide back (`IntroStage`).
 @MainActor
 final class TwinSignInIntro: NSObject {
   static let log = Logger(subsystem: "com.dewbrowser.macos", category: "intro")
-  /// The card over its shadow over the glass (whose window is at `.screenSaver`), for the intro only.
-  private static let shadowLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
-  private static let cardLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)
+  /// The card over its shadow over the glass, for the intro only. The glass is a level above `.screenSaver`: macOS's
+  /// password prompts (SecurityAgent's) are at `.screenSaver` itself (seen on macOS 27, 2026-11-25), so at that level one
+  /// that came while it played landed over the glass; its alerts and dialogs are far below (level 8).
+  private static let glassLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+  private static let shadowLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)
+  private static let cardLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 3)
   /// The room around the card for its shadow.
   private static let shadowRoom: CGFloat = 48
 
@@ -888,14 +909,37 @@ final class TwinSignInIntro: NSObject {
   /// it played.
   private var windowsAtStart: Set<Int> = []
   private var focusTakeBacks = 0
+  /// The keyboard under a password box (`takeKeys`, `keepKeys`): the panel that has the keys, how many went up, and how
+  /// often one was made the key window again, with the last time.
+  private var keyPanel: TwinIntroKeyPanel?
+  /// Something made the window opaque while the intro played (said once).
+  private var madeOpaque = false
+  /// The welcome is waiting and a screen reader has been told (`tellWelcome`).
+  private var welcomeTold = false
+  /// The card is at rest at its usual level, the prompts in sight over it: nothing takes keys for the intro any more.
+  private var keyboardReleased = false
+  /// When the card went back to its usual level (the other windows are back).
+  private var cardLoweredAt: CFTimeInterval?
+  private var panelsUp = 0
+  /// When the box was last seen up, and last looked for.
+  private var boxSeenAt: CFTimeInterval = 0
+  private var lastBoxLook: CFTimeInterval = 0
+  private var rekeys = 0
+  private var lastRekey: CFTimeInterval = 0
+  /// `--intro-keyboard=panel`: Dew never asks to be the active app while the intro plays, so under a box the keys come by
+  /// the key panel alone (a developer switch: macOS refuses the asks only now and then, E2E `intro`).
+  private static let panelOnly = ProcessInfo.processInfo.arguments.contains("--intro-keyboard=panel")
   /// While the focus goes to a pop-up's app at the end: that app's activation can bring its other windows over the card.
   private var popupActivationObserver: NSObjectProtocol?
   private var frames = 0
   private var intervals: [Double] = []
+  private var longestFrame: (seconds: Double, clock: Double) = (0, 0)
   private var lastFrameAt: CFTimeInterval = 0
   /// Frame-stepped stills or a frame sequence (`--intro-frames=<dir>`), instead of playing in real time.
   private let capture: TwinSignInIntroCapture?
   private var captureStarted = false
+  /// A live run watched from outside (`--intro-watch=<dir>`, a developer switch: `TwinSignInIntroWatch`).
+  private let watch: TwinSignInIntroWatch?
   private(set) var isFinished = false
   private var desktopReturned = false
   /// Called once the card is at rest and the glass gone.
@@ -925,11 +969,8 @@ final class TwinSignInIntro: NSObject {
       fadeIn(window) { store.markPlayed() }
       return nil
     case .ripple:
-      let intro = TwinSignInIntro(app: app, window: window, store: store, capture: capture)
-      if capture == nil, IntroStage.promptShowing {
-        intro.beginAfterPrompts()
-        return intro
-      }
+      let intro = TwinSignInIntro(app: app, window: window, store: store, capture: capture,
+                                  watch: capture == nil ? TwinSignInIntroWatch(arguments: arguments) : nil)
       guard intro.begin() else {
         fadeIn(window) { store.markPlayed() }
         return nil
@@ -982,50 +1023,40 @@ final class TwinSignInIntro: NSObject {
     }
   }
 
-  private init(app: AppState, window: NSWindow, store: FirstLaunchIntroStore, capture: TwinSignInIntroCapture?) {
+  private init(app: AppState, window: NSWindow, store: FirstLaunchIntroStore, capture: TwinSignInIntroCapture?,
+               watch: TwinSignInIntroWatch?) {
     self.app = app
     self.window = window
     self.store = store
     self.capture = capture
+    self.watch = watch
     super.init()
   }
 
-  /// A macOS prompt is up: the card stays out of sight (and lets clicks through) until it's answered, then plays. If the
-  /// prompt stays up, or there's no glass, the card fades in instead, under the prompt; the intro then plays at the next
-  /// launch (without Metal, never: counted as played, as `start` does).
-  private func beginAfterPrompts() {
-    window.alphaValue = 0
-    window.ignoresMouseEvents = true
-    model.reveal = TwinSignInCardReveal(frame: .hidden)
-    app.twinSignInIntro = model
-    seeThrough()
-    IntroStage.afterSystemPrompts { [weak self] answered in
-      guard let self, !isFinished else { return }
-      window.ignoresMouseEvents = false
-      if answered, app.requiresSignIn {
-        window.alphaValue = 1
-        if begin() { return }
-      }
-      isFinished = true
-      app.twinSignInIntro = nil
-      let noMetal = answered && app.requiresSignIn
-      Self.fadeIn(window) { [store] in if noMetal { store.markPlayed() } }
-      onFinished()
-    }
-  }
-
-  /// The window see-through while the intro plays (today's `SignInIntro.seeThrough`, main's c4961f13d): the desktop picture
-  /// under the frame (`TwinRootView`) is left out until the intro ends, but laid before the intro began it made the window
+  /// The window see-through while the intro plays, as `MainWindowController` makes it: the desktop picture under the
+  /// frame (`RootView`) is left out until the intro ends, but if it was laid before the intro began it made the window
   /// opaque, which would hide the glass's light behind the card. At the end the picture comes back and makes it opaque.
   private func seeThrough() {
     window.isOpaque = false
     window.backgroundColor = .clear
   }
 
+  /// The ring wiping the glass's dew, in the card's points (its speed and edge are in screen heights), for the name's mask
+  /// (`IntroNameMask`): set before the card first lays out under the intro. A look without a ring (a shader exported
+  /// with no wipe) gets one that has passed everything from the glass's first frame, so the name isn't left hidden.
+  private func setRing() {
+    guard let ring = GlassIntro.Look.signIn.ring else {
+      model.ring = (0, .infinity, 0)
+      return
+    }
+    guard let height = (window.screen ?? NSScreen.main)?.frame.height else { return }
+    model.ring = (ring.start, ring.speed * height, ring.soft * height)
+  }
+
   /// The card hidden from its first frame and raised over the glass, which lines up with it (the window is the card by
   /// now: `MainWindowController` sized and placed it) and plays. False without the glass (no Metal).
   private func begin() -> Bool {
-    guard let glass = GlassIntro(over: window, look: .signIn, reveal: {},
+    guard let glass = GlassIntro(over: window, look: .signIn, level: Self.glassLevel, reveal: {},
                                  done: { [weak self] in self?.glassDone() }) else { return false }
     self.glass = glass
     if capture == nil {
@@ -1036,10 +1067,12 @@ final class TwinSignInIntro: NSObject {
     }
     model.reveal = TwinSignInCardReveal(frame: .hidden)
     model.resume = { [weak self] in self?.resume() }
-    if let ring = GlassIntro.Look.signIn.ring, let height = (window.screen ?? NSScreen.main)?.frame.height {
-      model.ring = (ring.start, ring.speed * height, ring.soft * height)
-    }
+    setRing()
     app.twinSignInIntro = model
+    // The card takes the hidden reveal now, before the window first shows: its scope hears of the intro through an
+    // observation, run on the run loop's next flush, and a window shown first drew the finished card for a frame
+    // (E2E intro/*: 13 of 51 AppKit launches, white share 0.93 at 0 s; today's SwiftUI card reads it as it first draws).
+    TwinUpdateCycle.shared.flush()
     seeThrough()
     setStoplights(0)
     // The window's own shadow follows its pixels (on while the type is alone on the glass, it traced faint rings around
@@ -1048,7 +1081,10 @@ final class TwinSignInIntro: NSObject {
     window.hasShadow = false
     shadow = makeShadowWindow()
     window.level = Self.cardLevel
-    windowsAtStart = Set(Self.otherAppsWindows().map(\.number))
+    // A prompt up already isn't among them: it's a pop-up at the end, as one that comes while it plays.
+    windowsAtStart = FirstLaunchIntro.windowsAtStart(Self.otherAppsWindows().map { ($0.number, $0.owner) },
+                                                     promptOwners: IntroStage.heldOwners)
+    if capture == nil, IntroStage.promptShowing(owners: IntroStage.heldOwners) { holdPromptAtStart() }
     (NSApp as? DewApplication)?.interceptsEvent = { [weak self] event in self?.intercept(event) ?? false }
     observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
                                                                        object: nil, queue: .main) { [weak self] note in
@@ -1080,6 +1116,7 @@ final class TwinSignInIntro: NSObject {
       noteFrame(at: now)
     }
     lastClock = t
+    watch?.frame(self, clock: t)
     let frame = clock.frame(rippleTime: t)
     if !frame.isFinished { lastRippleTime = frame.rippleTime }
     show(frame)
@@ -1089,6 +1126,7 @@ final class TwinSignInIntro: NSObject {
   /// Get started (its button, or Return): the welcome plays on to the sign-in, from now on the glass's clock.
   func resume(at time: CFTimeInterval? = nil) {
     guard !isFinished, clock.resume(at: time ?? lastClock) else { return }
+    watch?.resumed(clock: lastClock)
     Self.log.notice("get started at \(String(format: "%.2f", self.lastClock), privacy: .public) s")
   }
 
@@ -1109,12 +1147,22 @@ final class TwinSignInIntro: NSObject {
     guard let origin else { return }
     let now = CACurrentMediaTime()
     noteFrame(at: now)
+    watch?.frame(self, clock: now - origin)
     show(clock.frame(rippleTime: now - origin))
   }
 
   private func noteFrame(at now: CFTimeInterval) {
-    if lastFrameAt > 0 { intervals.append(now - lastFrameAt) }
+    if lastFrameAt > 0 {
+      intervals.append(now - lastFrameAt)
+      if now - lastFrameAt > longestFrame.seconds { longestFrame = (now - lastFrameAt, now - (origin ?? now)) }
+    }
     lastFrameAt = now
+  }
+
+  /// The frames' pace, for the watch: the longest wait for a frame and the clock's second it ended at, and how many came
+  /// late (over a frame and a half at 60 a second).
+  fileprivate var framePace: [String: Any] {
+    ["longestFrame": longestFrame.seconds, "longestFrameAt": longestFrame.clock, "lateFrames": intervals.filter { $0 > 1.5 / 60 }.count]
   }
 
   /// `frame` on the card.
@@ -1128,6 +1176,172 @@ final class TwinSignInIntro: NSObject {
       setStoplights(IntroTiming.current.stoplights(at: frame.signTime))
     }
     frames += 1
+    // The window stays see-through for as long as the intro plays, whatever lays itself under the frame meanwhile:
+    // looked at on each frame (a flag's read). Later the desktop picture's view put the window's solid colour
+    // back after `seeThrough`, and the card was a white box through the whole intro (2026-11-26).
+    if window.isOpaque {
+      if !madeOpaque {
+        madeOpaque = true
+        Self.log.error("the intro's window was made opaque while it plays: see-through again")
+        watch?.event("the window was made opaque: see-through again")
+      }
+      seeThrough()
+    }
+    // Told once Get started takes a press (the button over half in, `FirstLaunchIntroClock.resume`), not as the
+    // waiting begins: a Return a second early does nothing (main 03479f92e).
+    tellWelcome(frame.holding && frame.welcome > 0.5)
+    keepKeys(holding: frame.holding)
+  }
+
+  /// What a screen reader is told while the welcome waits: on the card's window, and on the key panel under a password
+  /// box (`TwinIntroKeyPanel`).
+  fileprivate static let welcomeSays = "Welcome to Dew. Press Return to get started."
+
+  /// The welcome waits for a press, or no longer does: a screen reader is told once as it begins to, and the card's
+  /// window (and the key panel, `keepKeys`) says so for as long as it waits. The sign-in's fields, still out of sight
+  /// under the intro, say nothing meanwhile (`TwinSignInCard.accessibilityChildren`). Not in a capture.
+  private func tellWelcome(_ waits: Bool) {
+    guard capture == nil, waits != welcomeTold else { return }
+    welcomeTold = waits
+    window.setAccessibilityLabel(waits ? Self.welcomeSays : nil)
+    guard waits else { return }
+    // From the window that has the keys: the key panel's under a password box.
+    NSAccessibility.post(element: keyPanel ?? window, notification: .announcementRequested,
+                         userInfo: [.announcement: Self.welcomeSays, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+  }
+
+  // MARK: The keyboard under a password box
+
+  /// A password or Keychain box (SecurityAgent) under the intro has the keyboard: it takes it as it comes, and kept it
+  /// from Dew's asks to be the active app in about one launch in five (the active app's to give since macOS 14; E2E
+  /// `intro`, 2026-11-25). Its keys would go to a box nobody sees, so a panel takes them at once, without Dew being the
+  /// active app (`TwinIntroKeyPanel`), and they go where the intro's own go: nowhere, but for Get started's. Only from
+  /// a password box: a permission alert gives the focus back when Dew asks (`keepFocus`), and an app the person went to
+  /// keeps its keys.
+  ///
+  /// The panel then keeps the keys for as long as the box is up, till the card is at rest with the box in sight over
+  /// it (`releaseIfReady`), Dew in front or not. It is never handed to the card under a box: a panel that goes gives
+  /// the keys back to whoever it took them from, so the card read as Dew's key window, Dew the active app, while the
+  /// prompt under the intro had the keys again and a Space on Get started was lost (with the panel also taking an
+  /// alert's keys: 4 of 53 launches with an alert at 1 s). At rest that giving back is what's wanted: the box has the
+  /// keyboard.
+  private func takeKeys(from app: NSRunningApplication?) {
+    // Till the card is at rest, not only till the intro's last frame: the card stays over a box while the other
+    // windows slide back. Not more than ten panels a launch, so nothing is fought over.
+    guard let app, !keyboardReleased, capture == nil, keyPanel == nil, panelsUp < 10, !AppActivation.suppressedAtLaunch,
+          IntroStage.mayActivate, window.isOnActiveSpace, !NSApp.isHidden, !Self.inFront, Self.isPasswordBox(app) else { return }
+    panelsUp += 1
+    rekeys = 0
+    boxSeenAt = CACurrentMediaTime()
+    Self.log.notice("a password box under the intro has the keyboard: a key panel takes the keys")
+    watch?.event("key panel up; in front: \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
+    keyPanel = makeKeyPanel()
+  }
+
+  /// `app` is macOS's that shows password and Keychain boxes, by its name (it is in front before its window shows:
+  /// going by the window left the keys with it, E2E `intro`, 2026-11-25).
+  private static func isPasswordBox(_ app: NSRunningApplication) -> Bool {
+    guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return false }
+    if let name = app.localizedName, IntroStage.passwordOwners.contains(name) { return true }
+    if let name = app.executableURL?.lastPathComponent, IntroStage.passwordOwners.contains(name) { return true }
+    return false
+  }
+
+  /// Each frame (a timer once the frames have ended, till the card is at rest). A box's app in front without the
+  /// panel yet (no word of its coming, or one up from the start) gets it here. The panel keeps the keys while the box
+  /// is up (made the key window again if it lost that: not more than ten times, 0.3 s apart, so nothing is fought
+  /// over), and goes when the box has (answered, or taken away), or when Dew may take nothing more (quitting, hidden,
+  /// another Space).
+  private func keepKeys(holding: Bool) {
+    guard capture == nil else { return }
+    guard !AppActivation.suppressedAtLaunch, IntroStage.mayActivate, window.isOnActiveSpace, !NSApp.isHidden else { return dropKeyPanel() }
+    guard let keyPanel else {
+      if !Self.inFront { takeKeys(from: NSWorkspace.shared.frontmostApplication) }
+      return
+    }
+    let now = CACurrentMediaTime()
+    // Is the box still up? A look at the windows three times a second (its app in front counts too: it comes before its window).
+    if now - lastBoxLook >= 0.3 {
+      lastBoxLook = now
+      if NSWorkspace.shared.frontmostApplication.map(Self.isPasswordBox) == true
+          || IntroStage.promptShowing(owners: IntroStage.passwordOwners) { boxSeenAt = now }
+    }
+    if now - boxSeenAt > 0.7 {
+      // The box is gone: nothing is left to give the keys back to, and with Dew in front they are the card's.
+      watch?.event("the password box is gone")
+      // Key: the card, Dew's regular window, with Dew the app in front, taking over from the intro's key panel.
+      if Self.inFront, !window.isKeyWindow { window.makeKey() }
+      // Dew behind with the welcome waiting: macOS picks who comes forward now, and Return is for Get started.
+      if !Self.inFront, holding, !Self.panelOnly { AppActivation.activate(ignoringOtherApps: true) }
+      return dropKeyPanel()
+    }
+    keyPanel.saysGetStarted = welcomeTold
+    // Key: the intro's own key panel, up only while a password box under the intro is (`takeKeys`).
+    if !keyPanel.isKeyWindow, mayRekey() { keyPanel.makeKey() }
+  }
+
+  private func mayRekey() -> Bool {
+    let now = CACurrentMediaTime()
+    guard now - lastRekey >= 0.3 else { return false }
+    guard rekeys < 10 else {
+      if rekeys == 10 {
+        rekeys += 1
+        Self.log.notice("the intro's key window was taken ten times: left as it is")
+        watch?.event("re-key cap reached; " + keyWindowNote)
+      }
+      return false
+    }
+    rekeys += 1
+    lastRekey = now
+    return true
+  }
+
+  /// Dew is the app in front, by LaunchServices (`PanelKeyboard.systemFront`'s measure): false while the key panel has
+  /// the keys under another app, where `NSApp.isActive` reads true, and true as soon as Dew comes forward, where
+  /// `NSWorkspace.frontmostApplication` is about 30 ms late.
+  private static var inFront: Bool { NSRunningApplication.current.isActive }
+
+  /// Takes the keys while another app is the active one: a non-activating panel may be the key window then. A point of
+  /// nothing over the card; its keys reach `intercept` as the card's do.
+  private func makeKeyPanel() -> TwinIntroKeyPanel {
+    let panel = TwinIntroKeyPanel(contentRect: NSRect(x: window.frame.midX, y: window.frame.midY, width: 1, height: 1),
+                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = false
+    panel.ignoresMouseEvents = true
+    panel.isReleasedWhenClosed = false
+    panel.animationBehavior = .none
+    panel.hidesOnDeactivate = false
+    panel.becomesKeyOnlyIfNeeded = false
+    panel.collectionBehavior = [.stationary, .ignoresCycle, .fullScreenAuxiliary]
+    // The card's level (raised while the intro plays).
+    panel.level = window.level
+    panel.saysGetStarted = welcomeTold
+    panel.orderFrontRegardless()
+    // Key: the intro's own key panel (`takeKeys`): the keys of a macOS prompt nobody sees, not a popover's.
+    panel.makeKey()
+    return panel
+  }
+
+  private func dropKeyPanel() {
+    guard let keyPanel else { return }
+    watch?.event("key panel down")
+    keyPanel.orderOut(nil)
+    self.keyPanel = nil
+  }
+
+  /// Which of Dew's windows is the key one, and whether the card may be, for the watch.
+  fileprivate var keyWindowNote: String {
+    let key = NSApp.keyWindow.map { "\(type(of: $0)) level \($0.level.rawValue)" } ?? "none"
+    return "key window: \(key); the card: can be key \(window.canBecomeKey), visible \(window.isVisible), main \(window.isMainWindow), "
+      + "sheet \(window.attachedSheet != nil), modal \(NSApp.modalWindow != nil), Dew active \(NSApp.isActive)/\(Self.inFront)"
+  }
+
+  /// Who has the keyboard, for the watch: Dew in front with the card the key window, or the key panel the key window.
+  fileprivate var keyboardState: [String: Any] {
+    ["active": Self.inFront, "cardKey": window.isKeyWindow, "panelKey": keyPanel?.isKeyWindow ?? false,
+     "panelUp": keyPanel != nil, "holding": model.reveal.frame.holding]
   }
 
   fileprivate var clockForCapture: FirstLaunchIntroClock { clock }
@@ -1139,6 +1353,7 @@ final class TwinSignInIntro: NSObject {
   private func intercept(_ event: NSEvent) -> Bool {
     guard !isFinished, capture == nil, FirstLaunchIntro.isPress(event.type) else { return false }
     if event.type == .keyDown, event.modifierFlags.contains(.command) { return false }
+    if event.type == .keyDown { watch?.key() }
     // Waiting at the welcome: Get started takes its click (nothing else on the card takes one yet: not its hidden
     // stoplights, nor a drag of its title bar off the glass), and Return, Enter or Space press it.
     if model.reveal.frame.holding {
@@ -1169,6 +1384,7 @@ final class TwinSignInIntro: NSObject {
   fileprivate func finish(playedThrough: Bool = false) {
     guard !isFinished else { return }
     isFinished = true
+    tellWelcome(false)
     link?.invalidate()
     link = nil
     app.twinSignInIntro = nil
@@ -1177,50 +1393,187 @@ final class TwinSignInIntro: NSObject {
     shadow?.orderOut(nil)
     shadow = nil
     (NSApp as? DewApplication)?.interceptsEvent = nil
-    for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
-    observers = []
     // Played to the end, the sign-in card now at rest: only then is it the profile's one intro.
     if playedThrough { store.markPlayed() }
     // Ordering a normal-level card while Show Desktop is still on can itself exit Show Desktop, racing its flip
     // back. Its exit also restores the previous app's focus/order. Lower and focus the card only after the return.
     IntroStage.slideBack { [self] in
       window.level = .normal
-      if window.isVisible, window.isOnActiveSpace, !AppActivation.suppressed, IntroStage.mayActivate {
-        AppActivation.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+      cardLoweredAt = CACurrentMediaTime()
+      releaseIfReady()
+    }
+    // No frame comes from here on, and the card stays over a prompt while the other windows slide back: till it's at
+    // rest the keys are looked after on a timer (a prompt that comes then, or takes the key window back from the panel).
+    Task { @MainActor [self] in
+      // Longer than the windows can take to come back (a flip not answered for 15 s, 2 s for the desktop, the settle).
+      let until = CACurrentMediaTime() + 25
+      while !desktopReturned, CACurrentMediaTime() < until {
+        try? await Task.sleep(for: .milliseconds(50))
+        guard !desktopReturned else { return }
+        keepKeys(holding: false)
+        releaseIfReady()
       }
-      bringPopupsForward()
-      desktopReturned = true
-      Self.log.notice("intro handoff: desktop=\(IntroStage.showDesktopOn) key=\(self.window.isKeyWindow) active=\(NSApp.isActive)")
-      finished()
+      // The windows never came back (a quit drops the wait for them): the panel and the watch for prompts go all the
+      // same. Should they come back after all, the focus is still settled then (`releaseIfReady`).
+      if !desktopReturned { letGoOfKeys() }
     }
     DispatchQueue.main.async { [window] in window.invalidateShadow() }
     logFrameTimes()
+    watch?.finished(self, playedThrough: playedThrough, frames: frames)
     glass?.skip()
     finished()
   }
 
+  /// The card is at rest at its usual level, and nothing of the intro covers a prompt any more (a glass still fading
+  /// over the screen, when the intro was cut short, does: a second at most): the prompts are in sight over the card,
+  /// the intro lets go of the keys, and the focus is settled, once.
+  private func releaseIfReady() {
+    guard let cardLoweredAt, !desktopReturned else { return }
+    guard glass == nil || CACurrentMediaTime() - cardLoweredAt >= 1 else { return }
+    watch?.atRest(keyboardState)
+    // Dew in front with the panel the key window (a box is up): the card takes over, so Dew keeps the keyboard should
+    // the hand-over to the box not take.
+    // Key: the card, Dew's regular window, with Dew the app in front, taking over from the intro's key panel.
+    if Self.inFront, keyPanel?.isKeyWindow == true { window.makeKey() }
+    letGoOfKeys()
+    // Not from a password box that's up: it has the keyboard from here (`followHeldPrompt`).
+    let passwordBox = IntroStage.frontPrompt(owners: IntroStage.passwordOwners) != nil
+    let takesFocus = window.isVisible && window.isOnActiveSpace && !AppActivation.suppressed && IntroStage.mayActivate && !passwordBox
+    if takesFocus {
+      AppActivation.activate(ignoringOtherApps: true)
+      window.makeKeyAndOrderFront(nil)
+    }
+    // One app gets the focus: the password box's, else the front pop-up's, else Dew.
+    let popups = bringPopupsForward(activating: !passwordBox)
+    Self.followHeldPrompt(window, overTheWindows: !popups, watch: watch)
+    desktopReturned = true
+    Self.log.notice("intro handoff: desktop=\(IntroStage.showDesktopOn) key=\(self.window.isKeyWindow) active=\(NSApp.isActive)")
+    finished()
+  }
+
+  /// The intro takes no more keys: its panel goes, and it no longer hears of other apps coming forward.
+  private func letGoOfKeys() {
+    keyboardReleased = true
+    for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+    observers = []
+    dropKeyPanel()
+  }
+
+  /// A macOS prompt is up as it begins: it stays under the intro. A password box that has the keyboard gets the key
+  /// panel (`takeKeys`), and Dew asks to be the active app, once its window is shown (a turn later), as with a prompt
+  /// that comes while it plays (`keepFocus`): Return on Get started mustn't answer a prompt nobody sees.
+  private func holdPromptAtStart() {
+    Self.log.notice("a macOS prompt is up: held under the intro")
+    guard !AppActivation.suppressedAtLaunch else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !isFinished, window.isOnActiveSpace, IntroStage.mayActivate, !Self.inFront else { return }
+      takeKeys(from: NSWorkspace.shared.frontmostApplication)
+      if !Self.panelOnly { AppActivation.activate(ignoringOtherApps: true) }
+    }
+  }
+
   /// Another app took the focus while it plays (a pop-up, such as a macOS permission ask, now under the intro): its keys
-  /// would answer the pop-up unseen, so Dew takes the focus back (keys go nowhere again) until the intro is done. A turn
-  /// later and only on the card's Space, so a Space change that came with it ends the intro instead of being pulled back;
-  /// not more than a few times, so an app that grabs it back each time doesn't fight it.
+  /// would answer the pop-up unseen. A password box's go to the key panel at once (`takeKeys`), since it may not give
+  /// the focus back. And Dew asks for the focus back (keys go nowhere again) until the intro is done: a turn later,
+  /// only if that app is still the one in front, and only on the card's Space, so a Space change that came with it
+  /// ends the intro instead of being pulled back; not more than a few times, so an app that grabs it back each time
+  /// doesn't fight it.
   private func keepFocus(from other: NSRunningApplication?) {
-    guard !isFinished, capture == nil, !AppActivation.suppressedAtLaunch, let other,
+    guard !keyboardReleased, capture == nil, !AppActivation.suppressedAtLaunch, let other,
           other.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+    let pid = other.processIdentifier
+    // An app the person went to keeps its keys; an alert coming over a box that's up doesn't end the panel's work.
+    if Self.isPasswordBox(other) { takeKeys(from: other) } else if other.activationPolicy == .regular { dropKeyPanel() }
+    // Once the intro has finished (the windows sliding back), not from a regular app: the other windows' return brings
+    // the app that was in front before forward, and the focus is settled at the card's rest. A pop-up that comes then
+    // (an alert under the card, still raised) is asked as before.
+    guard !Self.panelOnly, !isFinished || other.activationPolicy != .regular else { return }
     let name = other.bundleIdentifier ?? "another app"
     DispatchQueue.main.async { [weak self] in
-      guard let self, !isFinished, window.isOnActiveSpace, IntroStage.mayActivate, focusTakeBacks < 3 else { return }
+      guard let self, !keyboardReleased, window.isOnActiveSpace, IntroStage.mayActivate, !NSApp.isHidden, focusTakeBacks < 3,
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
       focusTakeBacks += 1
       Self.log.notice("\(name, privacy: .public) took the focus during the intro: taking it back")
+      watch?.event("\(name) took the focus: taking it back (\(focusTakeBacks))")
       AppActivation.activate(ignoringOtherApps: true)
     }
   }
 
+  /// A macOS prompt is still up at the end: the card comes in front of the other apps' windows all the same, the prompt
+  /// over it (`overTheWindows`: unless pop-ups came, which the card is under already), and a password box has the
+  /// keyboard (once the animation is done, the pop-ups come back and the password field
+  /// gets the focus back). It is typed into, so Dew, if it is the app in front (it had the keyboard for the
+  /// welcome), hands it over. A prompt with only buttons (Gatekeeper's check, a permission alert) gets nothing it didn't
+  /// have: a Return meant for Dew mustn't answer it. If the hand-over doesn't take, Dew keeps the keyboard and the box,
+  /// in sight, takes a click. The card takes the focus once the prompts are answered, if a prompt's app had the keyboard
+  /// till then (within 2 minutes; not from an app the person went to meanwhile, nor if they are in Dew already, or the
+  /// card left the Space). Seen on macOS 27 (E2E `intro`, 2026-11-25): the card ended behind another app's window, with no focus after
+  /// the answer.
+  private static func followHeldPrompt(_ window: NSWindow, overTheWindows: Bool, watch: TwinSignInIntroWatch?) {
+    guard !AppActivation.suppressedAtLaunch, IntroStage.mayActivate, window.isVisible, window.isOnActiveSpace,
+          let prompt = IntroStage.frontPrompt(owners: IntroStage.heldOwners) else { return }
+    if overTheWindows { window.orderFrontRegardless() }
+    var handingTo: NSRunningApplication?
+    if inFront {
+      guard let box = IntroStage.frontPrompt(owners: IntroStage.passwordOwners),
+            let owner = NSRunningApplication(processIdentifier: box.pid), !owner.isTerminated,
+            owner.activationPolicy != .prohibited else { return }
+      log.notice("the intro is done: the keyboard goes to the password box (\(box.owner, privacy: .public))")
+      NSApp.yieldActivation(to: owner)
+      if owner.activate(from: .current, options: []) {
+        watch?.event("end: the keyboard goes to \(box.owner)")
+        handingTo = owner
+      } else {
+        watch?.event("end: the hand-over to \(box.owner) was refused")
+      }
+    } else {
+      log.notice("a macOS prompt is up at the intro's end with Dew behind: the card takes the focus once it's answered")
+      watch?.event("end: Dew is behind, \(prompt.owner) up")
+    }
+    let handed = handingTo
+    // A prompt's app has the keyboard (or is being handed it): only then is the focus the card's to take when the
+    // prompts go. With the person in Dew or in another app it isn't; a click on the prompt later makes it so again.
+    let hadKeyboard = handed != nil || promptHasKeyboard(IntroStage.prompts(owners: IntroStage.heldOwners))
+    Task { @MainActor in
+      var promptHadKeyboard = hadKeyboard
+      if let handed {
+        // The hand-over takes a moment; if macOS doesn't make it, Dew keeps the keyboard and the box takes a click.
+        let until = CACurrentMediaTime() + 1.5
+        while !handed.isActive, CACurrentMediaTime() < until { try? await Task.sleep(for: .milliseconds(50)) }
+        if !handed.isActive {
+          watch?.event("end: the hand-over didn't take")
+          promptHadKeyboard = Self.promptHasKeyboard(IntroStage.prompts(owners: IntroStage.heldOwners))
+        }
+      }
+      let until = CACurrentMediaTime() + 120
+      while CACurrentMediaTime() < until {
+        try? await Task.sleep(for: .milliseconds(100))
+        guard IntroStage.mayActivate, window.isVisible, window.isOnActiveSpace else { return }
+        let prompts = IntroStage.prompts(owners: IntroStage.heldOwners)
+        if prompts.isEmpty {
+          guard promptHadKeyboard, !Self.inFront else { return }
+          AppActivation.activate(ignoringOtherApps: true)
+          window.makeKeyAndOrderFront(nil)
+          log.notice("the macOS prompt is answered: the card has the focus")
+          return
+        }
+        promptHadKeyboard = Self.promptHasKeyboard(prompts)
+      }
+    }
+  }
+
+  /// The app in front is one of `prompts`' (and so not Dew).
+  private static func promptHasKeyboard(_ prompts: [(pid: pid_t, owner: String)]) -> Bool {
+    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    return !inFront && prompts.contains { $0.pid == front }
+  }
+
   /// Done: pop-ups other apps put up while it played (a macOS permission ask, say), under the card till now, come in front
   /// of it, and the front one's app gets the focus. Only they move: with no pop-up the card stays in front of every
-  /// window, and an app that merely had the focus for a moment doesn't come over it with its windows.
-  private func bringPopupsForward() {
-    guard window.isOnActiveSpace, !NSApp.isHidden, IntroStage.mayActivate else { return }
+  /// window, and an app that merely had the focus for a moment doesn't come over it with its windows. `activating`: the
+  /// front one's app gets the focus (not when a password box does). Whether any came.
+  private func bringPopupsForward(activating: Bool) -> Bool {
+    guard window.isOnActiveSpace, !NSApp.isHidden, IntroStage.mayActivate else { return false }
     // Prompts only (`FirstLaunchIntro.isPopup`): an ordinary app's window that came meanwhile doesn't take the focus.
     let popups = Self.otherAppsWindows().filter { window in
       guard !windowsAtStart.contains(window.number) else { return false }
@@ -1231,12 +1584,12 @@ final class TwinSignInIntro: NSObject {
       // Back at its usual level, the card lands under windows it was over while it played (the app that was in front when
       // Dew opened, say): it stays in front of them.
       if !AppActivation.suppressedAtLaunch { window.orderFront(nil) }
-      return
+      return false
     }
     Self.log.notice("\(popups.count) pop-up(s) came during the intro (\(Set(popups.compactMap(\.owner)).sorted().joined(separator: ", "), privacy: .public)): in front of the card")
     window.order(.below, relativeTo: lowest.number)
-    guard !AppActivation.suppressedAtLaunch, let owner = NSRunningApplication(processIdentifier: front.pid), !owner.isTerminated,
-          owner.activationPolicy != .prohibited else { return }
+    guard activating, !AppActivation.suppressedAtLaunch, let owner = NSRunningApplication(processIdentifier: front.pid),
+          !owner.isTerminated, owner.activationPolicy != .prohibited else { return true }
     // Its activation brings its main window forward too, over the card: the card goes back under the pop-ups once it's in.
     // These hold the intro (its owner lets go of it once it's done) till the observer goes, 2 s at most.
     popupActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -1252,6 +1605,7 @@ final class TwinSignInIntro: NSObject {
     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.endPopupActivation() }
     NSApp.yieldActivation(to: owner)
     owner.activate(from: .current, options: [])
+    return true
   }
 
   private func endPopupActivation() {
@@ -1305,9 +1659,13 @@ final class TwinSignInIntro: NSObject {
     return shadow
   }
 
+  /// The window's three buttons, as far in as the card's reveal has them. While they don't show they aren't a screen
+  /// reader's either (main 03479f92e): its press isn't a click, and would close or shrink the card under the intro. On
+  /// the button's cell, which is what Accessibility reads. The title bar's own zoom button throughout.
   private func setStoplights(_ alpha: Double) {
-    for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-      window.standardWindowButton(kind)?.alphaValue = alpha
+    for button in [window.standardWindowButton(.closeButton), window.standardWindowButton(.miniaturizeButton), window.titleBarZoomButton] {
+      button?.alphaValue = alpha
+      button?.cell?.setAccessibilityElement(alpha > 0)
     }
   }
 
@@ -1321,13 +1679,13 @@ final class TwinSignInIntro: NSObject {
   }
 }
 
-/// Frame-stepped captures of the intro for checking it against the mock's renders (SignInIntro.swift's
-/// `SignInIntroCapture`, `--intro-frames=<dir>`, a developer switch; never with automation's switches, which turn the
-/// intro off): the clock set to each time of `--intro-frame-times` (ripple seconds, a list "6.5,8.3" for PNG stills, or
-/// "from:to:fps" for a JPEG sequence), the card and what's under it captured as the mock did (the app's own windows: no
-/// screen recording), then `--intro-frames-quit` quits. `--intro-frames-desktop=<image>`: a picture in a window under the
-/// ripple standing in for the desktop, which the capture can't see (as the mock's backdrop). `--intro-resume-at=<t>`: Get
-/// started pressed at ripple second `t` (else the welcome waits through every later frame).
+/// Frame-stepped captures of the intro for checking it against the mock's renders (`--intro-frames=<dir>`, a developer
+/// switch; never with automation's switches, which turn the intro off): the clock set to each time of
+/// `--intro-frame-times` (ripple seconds, a list "6.5,8.3" for PNG stills, or "from:to:fps" for a JPEG sequence), the
+/// card and what's under it captured as the mock did (the app's own windows: no screen recording), then
+/// `--intro-frames-quit` quits. `--intro-frames-desktop=<image>`: a picture in a window under the ripple standing in for
+/// the desktop, which the capture can't see (as the mock's backdrop). `--intro-resume-at=<t>`: Get started pressed at
+/// ripple second `t` (else the welcome waits through every later frame).
 @MainActor
 final class TwinSignInIntroCapture {
   let directory: URL
@@ -1403,16 +1761,251 @@ final class TwinSignInIntroCapture {
     return unsafeBitCast(symbol, to: CreateImage.self)
   }()
 
-  /// The card and the windows under it (the ripple's), 90 points around it.
-  private func save(_ window: NSWindow, to url: URL) {
-    guard let create = Self.createImage, let primary = NSScreen.screens.first else { return }
-    let frame = window.frame.insetBy(dx: -90, dy: -90)
+  /// `window` and Dew's windows under it (the ripple's), `margin` points around it: no other app's (no screen recording).
+  static func image(around window: NSWindow, margin: CGFloat = 90) -> CGImage? {
+    guard let create = createImage, let primary = NSScreen.screens.first else { return nil }
+    let frame = window.frame.insetBy(dx: -margin, dy: -margin)
     let rect = CGRect(x: frame.minX, y: primary.frame.height - frame.maxY, width: frame.width, height: frame.height)
     let belowAndIncluding: UInt32 = (1 << 2) | (1 << 3), bestResolution: UInt32 = 1 << 3
-    guard let image = create(rect, belowAndIncluding, UInt32(window.windowNumber), bestResolution)?.takeRetainedValue(),
+    return create(rect, belowAndIncluding, UInt32(window.windowNumber), bestResolution)?.takeRetainedValue()
+  }
+
+  /// The 120-point square at the middle of `window`, the window alone with nothing under it: where the intro's mark
+  /// first shows.
+  static func middleImage(of window: NSWindow) -> CGImage? {
+    guard let create = createImage, let primary = NSScreen.screens.first else { return nil }
+    let frame = window.frame
+    let rect = CGRect(x: frame.midX - 60, y: primary.frame.height - frame.midY - 60, width: 120, height: 120)
+    let includingWindow: UInt32 = 1 << 3, bestResolution: UInt32 = 1 << 3
+    return create(rect, includingWindow, UInt32(window.windowNumber), bestResolution)?.takeRetainedValue()
+  }
+
+  /// The whole of `window`'s screen as it shows, at one pixel a point: every window on it where macOS lets this app see
+  /// them (Screen Recording), else Dew's own over the desktop picture.
+  static func screenImage(of window: NSWindow) -> CGImage? {
+    guard let create = createImage, let primary = NSScreen.screens.first, let frame = (window.screen ?? NSScreen.main)?.frame
+    else { return nil }
+    let rect = CGRect(x: frame.minX, y: primary.frame.height - frame.maxY, width: frame.width, height: frame.height)
+    let onScreenOnly: UInt32 = 1 << 0, nominalResolution: UInt32 = 1 << 4
+    return create(rect, onScreenOnly, 0, nominalResolution)?.takeRetainedValue()
+  }
+
+  /// The card and the windows under it (the ripple's), 90 points around it.
+  private func save(_ window: NSWindow, to url: URL) {
+    guard let image = Self.image(around: window),
           let destination = CGImageDestinationCreateWithURL(url as CFURL, (sequence ? UTType.jpeg : UTType.png).identifier as CFString, 1, nil)
     else { return }
     CGImageDestinationAddImage(destination, image, sequence ? [kCGImageDestinationLossyCompressionQuality: 0.94] as CFDictionary : nil)
+    CGImageDestinationFinalize(destination)
+  }
+}
+
+/// The intro's keys while a macOS prompt's app is the active one (`TwinSignInIntro.takeKeys`): a non-activating panel may be
+/// the key window under another app. It isn't one of Dew's keyboard-taking panels (`PanelKeyboard`: popovers, Quick
+/// Search, the folder peek, which take the keyboard as the person opens them): nothing shows, and it's up only while a
+/// prompt nobody sees would get the keys.
+private final class TwinIntroKeyPanel: NSPanel {
+  /// The welcome waits: VoiceOver, which follows the key window, has Get started to say here.
+  var saysGetStarted = false {
+    didSet {
+      guard saysGetStarted != oldValue || accessibilityLabel() == nil else { return }
+      setAccessibilityLabel(saysGetStarted ? TwinSignInIntro.welcomeSays : "Dew")
+    }
+  }
+
+  override var canBecomeKey: Bool { true }
+  override var canBecomeMain: Bool { false }
+  // Its keys reach the intro before any window (`DewApplication.interceptsEvent`); once the intro has finished, till
+  // the card is at rest, they go nowhere, without a beep.
+  override func keyDown(with event: NSEvent) {}
+  override func keyUp(with event: NSEvent) {}
+}
+
+/// A live run of the intro watched from outside, for the E2E suite `intro` (`--intro-watch=<dir>`, a developer switch,
+/// with `--intro` on a dev copy): the intro plays in real time as at any first launch, and the folder gets
+/// - `started.json` at the glass's first frame (this process's id, its windows' numbers),
+/// - at each quarter second of the intro's clock (NNNN: hundredths of a second), `m<NNNN>.png`: the middle of the card,
+///   the card alone (where the mark first shows), and `s<NNNN>.jpg`: the whole screen as it shows, at a pixel a point
+///   (other apps' windows only where macOS lets this app see them),
+/// - `done.json` when it ends (played to the end or cut short, its frames), and `srest.jpg` 3 s later, the card at rest.
+/// `--intro-watch-press=<t>`: Get started pressed at second `t` of the clock (else the welcome waits for a real press).
+/// `--intro-watch-quit`: Dew quits 4 s after the end.
+/// `--intro-watch-keychain=<service>@<t>`: at second `t` of the clock this app reads that service's generic-password
+/// item from a background thread, as the engine reads its "Safe Storage" key: when the item is another app's, macOS
+/// asks for the Keychain password on Dew's behalf (the suite's keychain launches). `keychain.json` once it answers.
+/// `resumed.json` when Get started takes (its press, a key, or the switch above); `keyboard.json` each quarter second:
+/// who has the keyboard (Dew in front, the card or the key panel the key window, the welcome waiting), the keys the
+/// intro took, and the longest stretch from the welcome on with the keys nobody's of Dew's; `events.txt`: what the
+/// intro did about the focus, a line each.
+@MainActor
+final class TwinSignInIntroWatch {
+  let directory: URL
+  let pressAt: Double?
+  let quits: Bool
+  /// `--intro-watch-no-pictures`: no pictures (a copy under a new bundle id has no Screen Recording grant, and taking
+  /// the screen's picture would make macOS ask for one).
+  let pictures: Bool
+  let keychainAsk: (service: String, at: Double)?
+  private var keychainAsked = false
+  private var clock = 0.0
+  /// When the clock was at 0, by the wall's.
+  private var clockStart: Double?
+  private var events: [String] = []
+  private var keys = 0
+  private var welcomeCame = false
+  private var keysWith = ""
+  private var gapStart: Double?
+  private var maxGap = 0.0
+  private var restKeyboard: [String: Any]?
+  private var lastQuarter = -1
+  private var done = false
+
+  init?(arguments: [String]) {
+    func value(_ name: String) -> String? {
+      arguments.first { $0.hasPrefix("--\(name)=") }.map { String($0.dropFirst(name.count + 3)) }
+    }
+    guard let dir = value("intro-watch"), !dir.isEmpty else { return nil }
+    directory = URL(fileURLWithPath: (dir as NSString).expandingTildeInPath, isDirectory: true)
+    pressAt = value("intro-watch-press").flatMap(Double.init)
+    quits = arguments.contains("--intro-watch-quit")
+    pictures = !arguments.contains("--intro-watch-no-pictures")
+    keychainAsk = value("intro-watch-keychain").flatMap { ask -> (service: String, at: Double)? in
+      guard let mark = ask.lastIndex(of: "@"), mark > ask.startIndex, let time = Double(ask[ask.index(after: mark)...]) else { return nil }
+      return (service: String(ask[..<mark]), at: time)
+    }
+    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  }
+
+  /// A frame at `clock`: the first one is the start; each quarter second, the picture once this frame is on screen.
+  func frame(_ intro: TwinSignInIntro, clock: Double) {
+    guard !done, clock >= 0 else { return }
+    if lastQuarter < 0 {
+      let frame = intro.cardWindow.frame
+      write("started.json", ["pid": Int(ProcessInfo.processInfo.processIdentifier), "card": intro.cardWindow.windowNumber,
+                             "at": Date().timeIntervalSince1970, "width": Double(frame.width), "height": Double(frame.height)])
+    }
+    self.clock = clock
+    clockStart = Date().timeIntervalSince1970 - clock
+    noteKeyboard(intro.keyboardState, clock: clock)
+    // Pressed again each frame for a while: it takes only once the button is in (`FirstLaunchIntroClock.resume`).
+    if let pressAt, clock >= pressAt, clock < pressAt + 3 { intro.resume() }
+    if let keychainAsk, !keychainAsked, clock >= keychainAsk.at {
+      keychainAsked = true
+      Self.readKeychain(service: keychainAsk.service, into: directory)
+    }
+    let quarter = Int(clock / 0.25)
+    guard quarter > lastQuarter else { return }
+    lastQuarter = quarter
+    var keyboard = intro.keyboardState
+    keyboard["clock"] = clock
+    keyboard["keys"] = keys
+    keyboard["maxGap"] = maxGap
+    write("keyboard.json", keyboard)
+    let name = String(format: "%04d.jpg", quarter * 25)
+    guard pictures else { return }
+    DispatchQueue.main.async { [self] in
+      save(TwinSignInIntroCapture.middleImage(of: intro.cardWindow), "m" + name.replacingOccurrences(of: ".jpg", with: ".png"))
+      save(TwinSignInIntroCapture.screenImage(of: intro.cardWindow), "s" + name)
+    }
+  }
+
+  /// Get started took, at `clock`.
+  func resumed(clock: Double) {
+    write("resumed.json", ["clock": clock, "at": Date().timeIntervalSince1970])
+    event("Get started took")
+  }
+
+  /// A key the intro took (not a ⌘ shortcut).
+  func key() { keys += 1 }
+
+  /// Each frame from the welcome's wait on: who has the keys (a line in `events.txt` when that changes), and the longest
+  /// stretch with neither the card (Dew in front) nor the key panel the key window.
+  private func noteKeyboard(_ state: [String: Any], clock: Double) {
+    if state["holding"] as? Bool == true { welcomeCame = true }
+    guard welcomeCame else { return }
+    let card = state["active"] as? Bool == true && state["cardKey"] as? Bool == true
+    let who = card ? "the card" : state["panelKey"] as? Bool == true ? "the key panel" : "nobody of Dew's"
+    if who != keysWith {
+      keysWith = who
+      event("keys: \(who)")
+    }
+    if who == "nobody of Dew's" {
+      gapStart = gapStart ?? clock
+      maxGap = max(maxGap, clock - (gapStart ?? clock))
+    } else {
+      // A wait for a frame between the loss and this one counts too.
+      if let gapStart { maxGap = max(maxGap, clock - gapStart) }
+      gapStart = nil
+    }
+  }
+
+  /// The card is at rest (the other windows are back): who had the keys just before the intro let go of them.
+  func atRest(_ state: [String: Any]) {
+    restKeyboard = state
+    event("at rest; keys till now: \(keysWith.isEmpty ? "the card" : keysWith)")
+  }
+
+  /// A line in `events.txt`, at the clock's last frame.
+  func event(_ text: String) {
+    // The clock's second now (a frame's stamp would hide a wait for one).
+    events.append(String(format: "%.2f ", clockStart.map { Date().timeIntervalSince1970 - $0 } ?? clock) + text)
+    try? Data(events.joined(separator: "\n").utf8).write(to: directory.appendingPathComponent("events.txt"), options: .atomic)
+  }
+
+  func finished(_ intro: TwinSignInIntro, playedThrough: Bool, frames: Int) {
+    guard !done else { return }
+    done = true
+    var report: [String: Any] = ["playedThrough": playedThrough, "frames": frames, "lastQuarter": lastQuarter,
+                                 "at": Date().timeIntervalSince1970, "keys": keys, "maxKeyboardGap": maxGap]
+    report.merge(intro.framePace) { old, _ in old }
+    write("done.json", report)
+    Task { @MainActor [self] in
+      // From the card's rest (the other windows back, a few seconds on a slow day), not from the last frame.
+      let until = Date().addingTimeInterval(10)
+      while restKeyboard == nil, Date() < until { try? await Task.sleep(for: .milliseconds(100)) }
+      try? await Task.sleep(for: .seconds(restKeyboard == nil ? 0 : 3))
+      if pictures { save(TwinSignInIntroCapture.screenImage(of: intro.cardWindow), "srest.jpg") }
+      var rest: [String: Any] = ["level": intro.cardWindow.level.rawValue, "visible": intro.cardWindow.isVisible,
+                                 "frame": NSStringFromRect(intro.cardWindow.frame),
+                                 "key": intro.cardWindow.isKeyWindow, "active": NSApp.isActive, "at": Date().timeIntervalSince1970,
+                                 "panelUp": intro.keyboardState["panelUp"] as? Bool ?? false, "atRestSeen": restKeyboard != nil]
+      // Just before the intro let go of the keys (nil: the card wasn't at rest yet).
+      if let restKeyboard {
+        rest["panelKeyAtRest"] = restKeyboard["panelKey"]
+        rest["cardKeyAtRest"] = restKeyboard["cardKey"]
+        rest["inFrontAtRest"] = restKeyboard["active"]
+      }
+      write("rest.json", rest)
+      event("3 s after the card's rest; " + intro.keyWindowNote)
+      try? await Task.sleep(for: .seconds(1))
+      if quits { NSApp.terminate(nil) }
+    }
+  }
+
+  private func write(_ name: String, _ object: [String: Any]) {
+    guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return }
+    try? data.write(to: directory.appendingPathComponent(name), options: .atomic)
+  }
+
+  /// Off the main thread: the read waits for the person's answer (or for this app's end).
+  nonisolated private static func readKeychain(service: String, into directory: URL) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      let asked = Date().timeIntervalSince1970
+      let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                  kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+      var result: CFTypeRef?
+      let status = SecItemCopyMatching(query as CFDictionary, &result)
+      let answer: [String: Any] = ["status": Int(status), "asked": asked, "answered": Date().timeIntervalSince1970]
+      guard let data = try? JSONSerialization.data(withJSONObject: answer, options: [.sortedKeys]) else { return }
+      try? data.write(to: directory.appendingPathComponent("keychain.json"), options: .atomic)
+    }
+  }
+
+  private func save(_ image: CGImage?, _ name: String) {
+    let url = directory.appendingPathComponent(name)
+    let type = name.hasSuffix(".png") ? UTType.png : UTType.jpeg
+    guard let image, let destination = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil) else { return }
+    CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
     CGImageDestinationFinalize(destination)
   }
 }
