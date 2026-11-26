@@ -50,7 +50,11 @@ extension UISuites {
       app.toasts.clearAll()
       try await ctx.waitUntil("no toast has the id before", timeout: 3) { Self.axToastStack().isEmpty }
       app.actions.removeTab(page)
-      // Read while it shows (it goes by itself 2.5 s after it came).
+      // Held while it's read (it would go by itself 1.5 s after it came; reading the tree takes a while).
+      try await ctx.waitUntil("the toast", timeout: 3) { app.toasts.toasts.contains { $0.title == BrowserActions.markedAsDoneTitle } }
+      let held = app.toasts.toasts.filter { $0.title == BrowserActions.markedAsDoneTitle }.map(\.id)
+      for id in held { app.toasts.update(id: id) { $0.sticky = true } }
+      ctx.onCleanup { for id in held { app.toasts.dismiss(id: id) } }
       // All three in one read (a part-built tree doesn't count).
       try await ctx.waitUntil("an assistive app finds the toast", timeout: 2) {
         Self.axToastStack().map(\.role).sorted() == ["AXButton", "AXImage", "AXStaticText"]
