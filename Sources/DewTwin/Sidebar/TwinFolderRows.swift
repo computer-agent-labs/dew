@@ -1253,9 +1253,17 @@ class TwinTabActionButton: NSView {
     keyboardFocusable && isEnabled && NSApp.isFullKeyboardAccessEnabled && !TwinSidebar.isParked(self)
   }
   override var canBecomeKeyView: Bool { acceptsFirstResponder && TwinAccessibility.isDrawn(self) }
-  override var focusRingMaskBounds: NSRect { bounds }
+  /// Taken off the focus ring's bottom (the player card's ✕, whose ring must end above the row under it).
+  var focusRingBottomInset: CGFloat = 0
+  private var focusRingRect: NSRect {
+    var rect = bounds
+    rect.size.height -= focusRingBottomInset
+    if !isFlipped { rect.origin.y += focusRingBottomInset }
+    return rect
+  }
+  override var focusRingMaskBounds: NSRect { focusRingRect }
   override func drawFocusRingMask() {
-    NSBezierPath(roundedRect: bounds, xRadius: Metrics.tabActionCornerRadius, yRadius: Metrics.tabActionCornerRadius).fill()
+    NSBezierPath(roundedRect: focusRingRect, xRadius: Metrics.tabActionCornerRadius, yRadius: Metrics.tabActionCornerRadius).fill()
   }
 
   override func becomeFirstResponder() -> Bool {
