@@ -1,0 +1,16 @@
+<!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="script-src 'nonce-dew-e2e'">
+<title>DRM CSP</title></head>
+<body style="background:#123456;color:#fff;font:16px system-ui"><h1>A page on the DRM list with a strict policy (E2E)</h1>
+<p id="log"></p>
+<!-- Its own script only (no 'unsafe-eval'), as the DRM sites send: its DOM changes for 2 s from the start, one request
+     ends about 0.8 s in, and the title says whether eval is refused here, which `dew --settled` must not need. -->
+<script nonce="dew-e2e">
+  let blocked = false;
+  try { (0, eval)('1'); } catch (e) { blocked = true; }
+  const log = document.getElementById('log');
+  const tick = setInterval(() => log.insertAdjacentHTML('beforeend', '<i>.</i>'), 50);
+  // A request that ends while a wait watches: counted as it finishes (resource timing).
+  setTimeout(() => fetch('/api/delay?ms=500').catch(() => {}), 300);
+  setTimeout(() => { clearInterval(tick); document.title = blocked ? 'DRM CSP: eval refused, done' : 'DRM CSP: eval allowed, done'; }, 2000);
+</script></body></html>

@@ -36,14 +36,101 @@ extension BrowserActions {
     }
   }
 
-  /// Puts the Playground away, silently: the practice pages still in it go (no Undo, no toast, not in Recent Pages);
-  /// anything else the person opened there moves to `home` (the workspace they came from; else the first of their own),
-  /// a folder they made with its pages; then the workspace goes. A window showing it goes to `home` first. Only practice
-  /// pages are ever removed: a page of the person's that can't be moved (the Playground was made incognito by an older
-  /// build, and a page doesn't cross that boundary) stays, and the Playground with it. Safe to call again (a quit
-  /// half-way): what's left is finished. Returns whether the Playground is gone.
+  /// Stages ephemeral tour practice pages (`pages`) at the top of the Pages section in `workspace` (the user's own
+  /// regular non-private workspace), using `Workspace.insertPracticeTab` so no existing real page's `sortKey` or
+  /// LiveSync record is touched. `needsFrontPage`: when true and `workspace` has no active page (`.fresh`), shows the
+  /// first staged page (`Page one`) in front so `Page two` still has to be found in Lazy Search. On `.imported`
+  /// (`needsFrontPage == false`), the user's active page stays untouched.
+  @discardableResult
+  public func stagePracticePages(in workspace: Workspace, needsFrontPage: Bool,
+                                 pages: [PlaygroundPages.Page]) -> [BrowserTab] {
+    hints.automated {
+      let baseIndex = LockedSection.isEnabled ? LockedSection.boundaryIndex(in: workspace) : 0
+      var insertOffset = 0
+      var staged: [BrowserTab] = []
+      for page in pages {
+        let url = PlaygroundPages.url(for: page)
+        if let existing = workspace.tabs.first(where: { $0.isPlaygroundPractice && $0.url == url }) {
+          staged.append(existing)
+          continue
+        }
+        let tab = BrowserTab(url: url, title: page.title)
+        workspace.insertPracticeTab(tab, at: min(baseIndex + insertOffset, workspace.tabs.count))
+        insertOffset += 1
+        staged.append(tab)
+      }
+      if needsFrontPage, workspace.primaryTab == nil || workspace.primaryTab?.workspace !== workspace {
+        workspace.primaryTab = staged.first ?? workspace.primaryTabs.first
+      }
+      return staged
+    }
+  }
+
+  /// Removes a single practice tab during `Show me`, detaching any genuine subpages first so they are never closed.
+  @discardableResult
+  public func removePracticeTabForShowMe(_ tab: BrowserTab) -> Bool {
+    guard tab.isPlaygroundPractice, let workspace = tab.workspace else { return false }
+    return hints.automated {
+      for child in TabRemovalUseCase.orderedChildren(of: tab, in: workspace) where !child.isPlaygroundPractice {
+        child.parent = nil
+      }
+      return removeTab(tab, userInitiated: true)
+    }
+  }
+
+  /// Sweeps every ephemeral tour practice page from all open and archived workspaces, detaching genuine subpages first,
+  /// repairing `primaryTab`/`secondaryTab`, invalidating practice-only close Undos/reopens, clearing Recent Pages, and
+  /// cleaning up any legacy Playground workspace left by an older build. Never modifies genuine pages or pages the user
+  /// navigated to a real URL.
+  @discardableResult
+  public func sweepPracticePages(home: Workspace? = nil) -> Bool {
+    practiceSweepGeneration += 1
+    let hadLegacyPlayground = playground != nil
+    let swept = hints.automated { () -> Bool in
+      var removedAny = false
+      let allWorkspaces = library.workspaces + library.archivedWorkspaces.filter { !library.workspaces.contains($0) }
+      for workspace in allWorkspaces where !workspace.isPlayground {
+        let practice = workspace.tabs.filter(\.isPlaygroundPractice)
+        guard !practice.isEmpty else { continue }
+        removedAny = true
+        for tab in practice {
+          for child in TabRemovalUseCase.orderedChildren(of: tab, in: workspace) where !child.isPlaygroundPractice {
+            child.parent = nil
+          }
+          tab.liveState.pendingDeletion = true
+          workspace.selectionRemove(tab)
+          workspace.removePracticeTab(tab)
+          fx.unload(tab)
+        }
+        if let primary = workspace.primaryTab, !workspace.tabs.contains(where: { $0 === primary }) {
+          workspace.primaryTab = workspace.primaryTabs.first
+        }
+        if let secondary = workspace.secondaryTab, !workspace.tabs.contains(where: { $0 === secondary }) {
+          workspace.secondaryTab = workspace.secondaryTabs.first
+          if workspace.secondaryTab == nil, workspace === library.currentWorkspace {
+            let asksDew = fx.rightPanelShown.map { $0.showing && $0.view == .assistant } == true
+            if !asksDew { fx.setSplitScreen(open: false) }
+          }
+        }
+      }
+      forgetPracticePages()
+      return removedAny
+    }
+    let legacyGone = putAwayPlayground(home: home)
+    return legacyGone || (!hadLegacyPlayground && swept)
+  }
+
+  /// Whether any workspace (open or archived) still holds a tour practice page.
+  public var hasAnyPracticePages: Bool {
+    library.workspaces.contains { $0.tabs.contains(where: \.isPlaygroundPractice) }
+      || library.archivedWorkspaces.contains { $0.tabs.contains(where: \.isPlaygroundPractice) }
+  }
+
+  /// Puts the Playground away, silently (`BrowserActions.putAwayPlayground`): what the person opened there goes back
+  /// to the workspace they came from. Legacy cleanup kept for profiles upgraded mid-tour from an earlier build.
   @discardableResult
   public func putAwayPlayground(home: Workspace? = nil) -> Bool {
+    practiceSweepGeneration += 1
     guard let playground else {
       forgetPracticePages()
       return true
