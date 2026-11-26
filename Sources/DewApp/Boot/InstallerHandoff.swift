@@ -1,0 +1,419 @@
+import AppKit
+import DewCore
+import DiskArbitration
+
+/// Dew opened from its installer: the mounted disk image (from its window, the Finder sidebar, Spotlight) or a copy macOS
+/// runs from App Translocation. Sparkle can't update that copy, and it
+/// opens the same data as the Dew in Applications. `InstallerLaunch.decide` says what happens:
+/// - the same build in Applications: it opens, with this launch's links and files, and this copy quits. No prompt.
+/// - a newer build there: "A newer Dew is in Applications", Open Newer Dew or Use This One.
+/// - an older build, or none: "Move Dew to Applications?" once per build. Move copies this copy there (replacing the
+///   older one), clears its quarantine and opens it; the disk image is ejected by the copy in Applications.
+///
+/// `checkBeforeStart` runs first thing in `main`, before the CEF read-ahead, the profile lock, `NewerEngineGuard` or
+/// anything that opens the data folder, so a copy that hands off never touches it. The launch's own Apple Event (the
+/// files or link it was opened with) is caught while the check runs: an alert shown before `NSApp.run()` would otherwise
+/// swallow it. A copy that stays gets those back as launch URLs.
+///
+/// Only someone's own Dew, as `NewerEngineGuard` (`EngineDataMarker.guardApplies`): unattended runs and dev copies skip
+/// it. `--installer-check=DIR` turns it on in a dev copy with DIR standing in for Applications (never the real one), and
+/// `--installer-check-as-image` makes the copy count as the disk image's, to try it by hand.
+@MainActor
+enum InstallerHandoff {
+  /// `--installer-check=DIR`: on in a dev copy or test run, with DIR as the only Applications folder.
+  static let forceSwitch = "installer-check"
+  /// With `--installer-check`: this copy counts as running from the disk image wherever it is.
+  static let asImageSwitch = "installer-check-as-image"
+  /// The build whose move offer was turned down (`InstallerLaunch.decide`'s `declinedMoveBuild`).
+  static let declinedMoveKey = "DewInstallerMoveDeclinedBuild"
+
+  private struct Setup {
+    /// Where Dew installs, in the order the decision prefers them.
+    var applicationsFolders: [URL]
+    var forcedAsImage: Bool
+    var forced: Bool
+  }
+
+  private static func setup(_ options: LaunchOptions) -> Setup? {
+    if let forced = options.passthroughSwitches[forceSwitch] {
+      guard let folder = forced, !folder.isEmpty else {
+        NSLog("Dew: --%@ needs a folder standing in for Applications (--%@=DIR): ignored", forceSwitch, forceSwitch)
+        return nil
+      }
+      let url = URL(fileURLWithPath: (folder as NSString).expandingTildeInPath, isDirectory: true)
+      return Setup(applicationsFolders: [url], forcedAsImage: options.passthroughSwitches[asImageSwitch] != nil,
+                   forced: true)
+    }
+    let automated = options.e2eSuite != nil || options.engineHarness || options.e2eOutput != nil
+      || AppDelegate.isAutomatedRun
+    guard EngineDataMarker.guardApplies(productionIdentity: LaunchOptions.isProductionIdentity, automated: automated,
+                                        forced: false) else { return nil }
+    let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true)
+    return Setup(applicationsFolders: [URL(fileURLWithPath: "/Applications", isDirectory: true), home],
+                 forcedAsImage: false, forced: false)
+  }
+
+  // MARK: The launch from the installer
+
+  /// Before anything else in `main`: returns when this copy starts here (with any files or link its launch was opened
+  /// with added to `options.launchURLs`); exits when it handed off or moved.
+  static func checkBeforeStart(_ options: inout LaunchOptions) {
+    guard let setup = setup(options), let bundleID = Bundle.main.bundleIdentifier else { return }
+    let app = Bundle.main.bundleURL
+    let readOnly = setup.forcedAsImage
+      || ((try? app.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly) ?? false)
+    guard InstallerLaunch.isInstallerCopy(appPath: app.path, onReadOnlyVolume: readOnly) else { return }
+
+    let installed = installedCopies(in: setup.applicationsFolders, bundleID: bundleID, name: app.lastPathComponent)
+    let build = AppVersion.build()
+    let outcome = InstallerLaunch.decide(
+      appPath: app.path, onReadOnlyVolume: readOnly, bundleID: bundleID, build: build, installed: installed,
+      moveDestination: moveDestination(setup, name: app.lastPathComponent)?.path,
+      declinedMoveBuild: UserDefaults.standard.object(forKey: declinedMoveKey) as? Int)
+    NSLog("Dew: opened from the installer (%@, build %ld): %@", app.path, build ?? -1, String(describing: outcome))
+    guard outcome != .runHere else { return }
+
+    _ = DewApplication.shared  // Dew's own NSApplication, before anything (an alert, the event pump) makes AppKit's
+    let events = LaunchEvents()
+    // A copy that stays opens what its launch was opened with.
+    defer { events.pump(); options.launchURLs += events.finish() }
+    switch outcome {
+    case .runHere:
+      return
+    case let .handOff(path, running):
+      events.pump()
+      open(URL(fileURLWithPath: path), running: running, urls: options.launchURLs + events.urls)
+    case let .askNewer(path):
+      guard askOpenNewer() else { return }
+      events.pump()
+      open(URL(fileURLWithPath: path), running: false, urls: options.launchURLs + events.urls)
+    case let .offerMove(path, replacing):
+      guard offerMove(replacing: replacing, translocated: !readOnly) else {
+        if let build { UserDefaults.standard.set(build, forKey: declinedMoveKey) }
+        return
+      }
+      let destination = URL(fileURLWithPath: path)
+      do {
+        try moveShowingProgress(to: destination, replacing: replacing)
+      } catch {
+        NSLog("Dew: couldn't move to %@: %@", path, String(describing: error))
+        moveFailed(error)
+        return
+      }
+      events.pump()
+      open(destination, running: false, urls: options.launchURLs + events.urls)
+    }
+  }
+
+  /// Opens the copy at `target` (brings it forward when it's `running`) with `urls` and quits. Returns only when macOS
+  /// couldn't open it: this copy then starts here.
+  private static func open(_ target: URL, running: Bool, urls: [URL]) {
+    if running, let open = runningCopy(at: target) {
+      NSApp.yieldActivation(to: open)
+      if !TestLaunch.isBackground { open.activate(from: .current, options: [.activateAllWindows]) }
+      if urls.isEmpty { exit(0) }
+    }
+    let configuration = NSWorkspace.OpenConfiguration()
+    configuration.activates = !TestLaunch.isBackground
+    // Not open: a new instance at that path, so macOS can't take this copy (the same bundle id) for it. Open: the links
+    // go to that copy, which LaunchServices knows by its path.
+    configuration.createsNewApplicationInstance = !running
+    let done = Completion()
+    if urls.isEmpty {
+      NSWorkspace.shared.openApplication(at: target, configuration: configuration) { _, error in done.finish(error) }
+    } else {
+      NSWorkspace.shared.open(urls, withApplicationAt: target, configuration: configuration) { _, error in
+        done.finish(error)
+      }
+    }
+    guard let error = done.wait(seconds: 20) else { exit(0) }
+    NSLog("Dew: couldn't open %@: %@; starting here", target.path, String(describing: error))
+  }
+
+  // MARK: Prompts
+
+  private static func prepareForAlert() -> NSAlert {
+    NSApp.setActivationPolicy(.regular)
+    if !TestLaunch.isBackground { NSApp.activate(ignoringOtherApps: true) }
+    return NSAlert()
+  }
+
+  /// True: open the newer copy.
+  private static func askOpenNewer() -> Bool {
+    let alert = prepareForAlert()
+    alert.messageText = "A newer Dew is in Applications"
+    alert.informativeText = "Open it, or keep using this one."
+    alert.addButton(withTitle: "Open Newer Dew")
+    alert.addButton(withTitle: "Use This One")
+    return alert.runModal() == .alertFirstButtonReturn
+  }
+
+  /// True: move.
+  private static func offerMove(replacing: Bool, translocated: Bool) -> Bool {
+    let alert = prepareForAlert()
+    alert.messageText = "Move Dew to Applications?"
+    alert.informativeText = (translocated ? "Dew can't update itself from here." : "Dew can't update itself from the disk image.")
+      + (replacing ? " It replaces the older Dew there." : "")
+    alert.addButton(withTitle: "Move to Applications")
+    alert.addButton(withTitle: "Not Now")
+    return alert.runModal() == .alertFirstButtonReturn
+  }
+
+  private static func moveFailed(_ error: Error) {
+    let alert = prepareForAlert()
+    alert.alertStyle = .warning
+    alert.messageText = "Dew couldn't move to Applications"
+    alert.informativeText = "\(error.localizedDescription) Dew opens from here this time."
+    alert.addButton(withTitle: "OK")
+    alert.runModal()
+  }
+
+  // MARK: The move
+
+  private static func moveShowingProgress(to destination: URL, replacing: Bool) throws {
+    if replacing, runningCopy(at: destination) != nil {
+      throw CocoaError(.fileWriteNoPermission, userInfo: [
+        NSLocalizedDescriptionKey: "The Dew in Applications is open. Quit it, then open this one again.",
+      ])
+    }
+    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 78), styleMask: [.titled],
+                        backing: .buffered, defer: false)
+    panel.title = "Dew"
+    let label = NSTextField(labelWithString: "Moving Dew to Applications…")
+    let bar = NSProgressIndicator()
+    bar.isIndeterminate = true
+    bar.style = .bar
+    bar.startAnimation(nil)
+    let stack = NSStackView(views: [label, bar])
+    stack.orientation = .vertical
+    stack.alignment = .leading
+    stack.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 16, right: 20)
+    bar.widthAnchor.constraint(equalToConstant: 260).isActive = true
+    panel.contentView = stack
+    panel.center()
+    panel.makeKeyAndOrderFront(nil)
+    defer { panel.close() }
+    let source = Bundle.main.bundleURL
+    let done = Completion()
+    DispatchQueue.global(qos: .userInitiated).async {
+      do { try copyApp(from: source, to: destination, replacing: replacing); done.finish(nil) } catch { done.finish(error) }
+    }
+    if let error = done.wait(seconds: 600) { throw error }
+  }
+
+  /// Copies the app beside `destination` first, then swaps it in, so a copy that stops halfway never leaves a broken Dew
+  /// in Applications: the older one goes to the Trash only once the new one is whole, and comes back if the swap fails.
+  nonisolated private static func copyApp(from source: URL, to destination: URL, replacing: Bool) throws {
+    let files = FileManager.default
+    let folder = destination.deletingLastPathComponent()
+    try files.createDirectory(at: folder, withIntermediateDirectories: true)
+    let staging = folder.appendingPathComponent(".\(destination.lastPathComponent).\(getpid()).moving")
+    try? files.removeItem(at: staging)
+    do {
+      try files.copyItem(at: source, to: staging)
+      clearQuarantine(staging)
+      var trashed: NSURL?
+      if replacing, files.fileExists(atPath: destination.path) {
+        try files.trashItem(at: destination, resultingItemURL: &trashed)
+      }
+      do {
+        try files.moveItem(at: staging, to: destination)
+      } catch {
+        if let trashed = trashed as URL? { try? files.moveItem(at: trashed, to: destination) }
+        throw error
+      }
+    } catch {
+      try? files.removeItem(at: staging)
+      throw error
+    }
+  }
+
+  /// The copy came from a download: without its quarantine, macOS doesn't ask about it again when it opens from
+  /// Applications (this copy already passed that check).
+  nonisolated private static func clearQuarantine(_ app: URL) {
+    let name = "com.apple.quarantine"
+    removexattr(app.path, name, XATTR_NOFOLLOW)
+    let items = FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil)
+    while let item = items?.nextObject() as? URL { removexattr(item.path, name, XATTR_NOFOLLOW) }
+  }
+
+  // MARK: What's installed
+
+  /// The apps at `<folder>/<this app's name>` and the copies LaunchServices knows with this bundle id, in those folders
+  /// (folder by folder, in order).
+  private static func installedCopies(in folders: [URL], bundleID: String, name: String) -> [InstallerLaunch.Copy] {
+    let registered = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleID)
+    var seen = Set<String>()
+    var copies: [InstallerLaunch.Copy] = []
+    for folder in folders {
+      let folderPath = folder.standardizedFileURL.path
+      let candidates = [folder.appendingPathComponent(name, isDirectory: true)]
+        + registered.filter { $0.deletingLastPathComponent().standardizedFileURL.path == folderPath }
+      for url in candidates {
+        let path = url.standardizedFileURL.path
+        guard !seen.contains(path), FileManager.default.fileExists(atPath: path) else { continue }
+        seen.insert(path)
+        // Read fresh: `Bundle(url:)` caches by path, and a copy there may have been replaced since.
+        let info = NSDictionary(contentsOf: url.appendingPathComponent("Contents/Info.plist")) as? [String: Any]
+        copies.append(InstallerLaunch.Copy(path: path, bundleID: info?["CFBundleIdentifier"] as? String,
+                                           build: AppVersion.build(info: info), running: runningCopy(at: url) != nil))
+      }
+    }
+    return copies
+  }
+
+  /// Where a move puts this copy when no older one is installed: `/Applications` when Dew can write there, else
+  /// `~/Applications`.
+  private static func moveDestination(_ setup: Setup, name: String) -> URL? {
+    let files = FileManager.default
+    for folder in setup.applicationsFolders {
+      var isFolder: ObjCBool = false
+      let exists = files.fileExists(atPath: folder.path, isDirectory: &isFolder)
+      if exists ? (isFolder.boolValue && files.isWritableFile(atPath: folder.path)) : folder.path.hasPrefix(NSHomeDirectory()) {
+        return folder.appendingPathComponent(name, isDirectory: true)
+      }
+    }
+    return nil
+  }
+
+  private static func runningCopy(at app: URL) -> NSRunningApplication? {
+    let path = app.resolvingSymlinksInPath().standardizedFileURL.path
+    return NSWorkspace.shared.runningApplications.first {
+      $0.processIdentifier != getpid() && $0.bundleURL?.resolvingSymlinksInPath().standardizedFileURL.path == path
+    }
+  }
+
+  // MARK: Ejecting the installer
+
+  /// A Dew running from Applications ejects Dew's installer images nothing runs from (`InstallerLaunch.ejectable`): after
+  /// a handoff or a move (the copy on the image quits right after it opens this one), or a drag to Applications with
+  /// the image still mounted. Off the launch's path: a few seconds in, and once more later while a Dew from the image
+  /// is still quitting.
+  static func ejectInstallerImagesLater(_ options: LaunchOptions) {
+    guard let setup = setup(options), let bundleID = Bundle.main.bundleIdentifier else { return }
+    let folder = Bundle.main.bundleURL.deletingLastPathComponent().standardizedFileURL.path
+    guard setup.applicationsFolders.contains(where: { $0.standardizedFileURL.path == folder }) else { return }
+    scheduleEject(bundleID: bundleID, after: 3, retries: 1)
+  }
+
+  private static func scheduleEject(bundleID: String, after delay: TimeInterval, retries: Int) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+      let running = NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.standardizedFileURL.path }
+      DispatchQueue.global(qos: .utility).async {
+        let volumes = mountedVolumes()
+        let installers = InstallerLaunch.ejectable(volumes: volumes, bundleID: bundleID, runningAppPaths: [])
+        let free = InstallerLaunch.ejectable(volumes: volumes, bundleID: bundleID, runningAppPaths: running)
+        for path in free {
+          do {
+            try NSWorkspace.shared.unmountAndEjectDevice(at: URL(fileURLWithPath: path, isDirectory: true))
+            NSLog("Dew: ejected the installer at %@", path)
+          } catch {
+            NSLog("Dew: couldn't eject the installer at %@: %@", path, String(describing: error))
+          }
+        }
+        if installers.count > free.count, retries > 0 {
+          DispatchQueue.main.async { scheduleEject(bundleID: bundleID, after: 12, retries: retries - 1) }
+        }
+      }
+    }
+  }
+
+  /// The read-only volumes under /Volumes, with whether each is a disk image and the apps at its top level. Writable
+  /// volumes and network shares are never listed into.
+  nonisolated private static func mountedVolumes() -> [InstallerLaunch.Volume] {
+    let files = FileManager.default
+    let urls = files.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeIsReadOnlyKey], options: [.skipHiddenVolumes])
+    let session = DASessionCreate(kCFAllocatorDefault)
+    return (urls ?? []).compactMap { url in
+      guard url.path.hasPrefix("/Volumes/"),
+            (try? url.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly) == true else { return nil }
+      var diskImage = false
+      if let session, let disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, url as CFURL),
+         let description = DADiskCopyDescription(disk) as? [String: Any] {
+        diskImage = (description[kDADiskDescriptionDeviceModelKey as String] as? String) == "Disk Image"
+      }
+      guard diskImage else { return InstallerLaunch.Volume(path: url.path, readOnly: true, diskImage: false, appBundleIDs: []) }
+      let apps = ((try? files.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? [])
+        .filter { $0.pathExtension == "app" }
+        .compactMap { (NSDictionary(contentsOf: $0.appendingPathComponent("Contents/Info.plist"))?["CFBundleIdentifier"]) as? String }
+      return InstallerLaunch.Volume(path: url.path, readOnly: true, diskImage: true, appBundleIDs: apps)
+    }
+  }
+}
+
+/// A file, link or launch of this copy (the Apple Event macOS sends at launch: open application, open documents or get
+/// URL), caught while the installer check runs. Before `NSApp.run()` AppKit has no handler for it yet, so a modal alert
+/// would swallow it; `finish` removes these handlers and AppKit's own take over again.
+@MainActor
+private final class LaunchEvents: NSObject {
+  private(set) var urls: [URL] = []
+  private var received = false
+  private let started = Date()
+  private static let events: [(AEEventClass, AEEventID)] = [
+    (AEEventClass(kCoreEventClass), AEEventID(kAEOpenApplication)),
+    (AEEventClass(kCoreEventClass), AEEventID(kAEOpenDocuments)),
+    (AEEventClass(kInternetEventClass), AEEventID(kAEGetURL)),
+  ]
+
+  override init() {
+    super.init()
+    for (eventClass, eventID) in Self.events {
+      NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handle(_:withReply:)),
+                                                   forEventClass: eventClass, andEventID: eventID)
+    }
+  }
+
+  @objc private func handle(_ event: NSAppleEventDescriptor, withReply reply: NSAppleEventDescriptor) {
+    received = true
+    guard let object = event.paramDescriptor(forKeyword: keyDirectObject) else { return }
+    if event.eventID == AEEventID(kAEGetURL) {
+      if let string = object.stringValue, let url = URL(string: string) { urls.append(url) }
+    } else if event.eventID == AEEventID(kAEOpenDocuments) {
+      let count = object.numberOfItems
+      let items = count == 0 ? [object] : (1...count).compactMap { object.atIndex($0) }
+      urls += items.compactMap(\.fileURLValue)
+    }
+  }
+
+  /// Turns the event loop until the launch's own event has come (about 20 ms after the start), at most a second from
+  /// the start.
+  func pump() {
+    let deadline = started.addingTimeInterval(1)
+    while !received, Date() < deadline {
+      if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.02), inMode: .default,
+                                     dequeue: true) {
+        NSApp.sendEvent(event)
+      }
+    }
+  }
+
+  /// Removes the handlers and returns what came.
+  func finish() -> [URL] {
+    for (eventClass, eventID) in Self.events {
+      NSAppleEventManager.shared().removeEventHandler(forEventClass: eventClass, andEventID: eventID)
+    }
+    defer { urls = [] }
+    return urls
+  }
+}
+
+/// A completion from another queue, waited for on the main thread with its run loop turning (an alert's or a panel's
+/// drawing, LaunchServices' answers).
+private final class Completion: @unchecked Sendable {
+  private let lock = NSLock()
+  private var done = false
+  private var error: Error?
+
+  func finish(_ error: Error?) {
+    lock.withLock { self.error = error; done = true }
+  }
+
+  /// Nil when it finished without an error; the error, or a timeout.
+  @MainActor func wait(seconds: TimeInterval) -> Error? {
+    let deadline = Date().addingTimeInterval(seconds)
+    while !lock.withLock({ done }), Date() < deadline {
+      RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+    }
+    return lock.withLock { done ? error : CocoaError(.userCancelled) }
+  }
+}
