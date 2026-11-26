@@ -220,7 +220,7 @@ struct LocalProjectCard: View {
     if found.allInterfaces, let ip = ProjectApps.networkAddress() {
       let phoneURL = Self.phoneURL(tab.url, host: ip)
       Divider().padding(.top, 10)
-      Button { withAnimation(.easeOut(duration: 0.15)) { showsQR.toggle() } } label: {
+      Button { withAppAnimation(.easeOut(duration: 0.2)) { showsQR.toggle() } } label: {
         HStack(spacing: 8) {
           Image(systemName: "qrcode").frame(width: 16)
           Text("Open on your phone").font(.system(size: 12))

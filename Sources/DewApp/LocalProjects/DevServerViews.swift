@@ -22,7 +22,7 @@ struct DevServerStartButton<Label: View>: View {
           .transition(.opacity)
       }
     }
-    .animation(.easeOut(duration: 0.15), value: asking)
+    .animationWrapper(.easeOut(duration: 0.2), value: asking)
   }
 
   private func run() {
