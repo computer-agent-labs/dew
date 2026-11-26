@@ -34,8 +34,9 @@ public struct NewPageBackdrop: Equatable, Sendable {
     public let art: String?
     /// The accent the selected page's pill and workspace tile take over this look's frosted page (the Agents hub,
     /// `Palette.frostedSelection`), set by hand so the pill lands in the picture's family: the lavender sky's on the
-    /// lavender a workspace showing a page has (#C8C4F6 light, #3E3C7E dark); the warm pictures' a warm one. Every look
-    /// in the set names one, so the hub never borrows the last page's. Nil: the accent.
+    /// lavender a workspace showing a page has (about #C4C6F8 light over the hub's glass, #3E3C7E dark); the warm
+    /// pictures' a warm one. Every look in the set names one, so the hub never borrows the last page's. Nil: the
+    /// accent.
     public let selection: RGBA?
     /// The box's average colour: a gradient's on a 32 × 20 grid over a 16:10 box, `roundedToHPLuv` like a wallpaper's;
     /// a picture's is its own, unrounded (`BackdropArt.average`). Worked out once, as the top bar reads it on every
@@ -151,7 +152,7 @@ public struct NewPageBackdrop: Equatable, Sendable {
 
   public static let lavenderSky = NewPageBackdrop(
     name: "Lavender to sky",
-    light: Look(.linear(degrees: 160), [("E5DEF8", 0), ("D8E7F1", 1)], art: "backdrop-D1-clouds-light", selection: "9582F0"),
+    light: Look(.linear(degrees: 160), [("E5DEF8", 0), ("D8E7F1", 1)], art: "backdrop-D1-clouds-light", selection: "A88BF6"),
     dark: Look(.linear(degrees: 160), [("2B2546", 0), ("1A2A3D", 1)], art: "backdrop-D1-clouds-dark", selection: "9B82FF"))
 
   public static let butterApricot = NewPageBackdrop(
