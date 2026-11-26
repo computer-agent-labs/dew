@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// Dew's agents pages (`dew://agents`, `dew://agents/live`) and the coding agents' threads in the Agents hub
 /// (`dew://agent-thread/…`: their transcripts, permission cards and Stop) are the person's:
@@ -11,7 +10,7 @@ import SwiftUI
 /// (`text`, `html`, `js`, `screenshot --page`…) and opening the pages. A `dew` from an agent and one from the person at
 /// a terminal look the same, so this holds for every `dew` call; the person sees and uses them in Dew as ever.
 ///
-/// Where they are on screen comes from a probe view behind each (`hiddenFromAgents()`), read when a command asks.
+/// Where they are on screen comes from a probe view behind each (`HiddenFromAgentsProbe`), read when a command asks.
 @MainActor
 enum HiddenFromAgents {
   static let placeholder = "Hidden from agents"
@@ -31,11 +30,11 @@ enum HiddenFromAgents {
   private final class Weak { weak var view: NSView?; init(_ view: NSView) { self.view = view } }
   private static var probes: [Weak] = []
 
-  fileprivate static func register(_ view: NSView) {
+  static func register(_ view: NSView) {
     probes = probes.filter { $0.view != nil && $0.view !== view } + [Weak(view)]
   }
 
-  fileprivate static func unregister(_ view: NSView) {
+  static func unregister(_ view: NSView) {
     probes = probes.filter { $0.view != nil && $0.view !== view }
   }
 
@@ -106,22 +105,11 @@ enum HiddenFromAgents {
   }
 }
 
-private final class HiddenFromAgentsProbe: NSView {
+/// The probe behind a hidden page: where it is on screen (registered while it's in a window).
+final class HiddenFromAgentsProbe: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     if window != nil { HiddenFromAgents.register(self) } else { HiddenFromAgents.unregister(self) }
-  }
-}
-
-private struct HiddenFromAgentsMark: NSViewRepresentable {
-  func makeNSView(context: Context) -> HiddenFromAgentsProbe { HiddenFromAgentsProbe() }
-  func updateNSView(_ view: HiddenFromAgentsProbe, context: Context) {}
-}
-
-extension View {
-  /// Marks this view as one `dew` can't see or drive (`HiddenFromAgents`).
-  func hiddenFromAgents() -> some View {
-    background(HiddenFromAgentsMark().allowsHitTesting(false))
   }
 }
