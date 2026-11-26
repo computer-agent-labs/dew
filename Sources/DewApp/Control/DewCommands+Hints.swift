@@ -86,7 +86,8 @@ extension DewCommands {
         guard let step = arguments.first.flatMap(TourStep.init(rawValue:)) else {
           throw Failure("dew hints fire tour-step: lazySearch, done, split, workspaces, askDew, dewAgentSetup or finale", code: 2)
         }
-        hints.send(.tourStepDone(step))
+        let performed = !arguments.dropFirst().contains("demo")
+        hints.send(.tourStepDone(step, performed: performed))
       case "command": hints.send(.command(try command(), via: via))
       case "shortcut-chance": hints.send(.shortcutChance(try command(), classic: arguments.contains("classic")))
       case "page":

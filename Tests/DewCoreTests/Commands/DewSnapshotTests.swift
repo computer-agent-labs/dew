@@ -329,6 +329,13 @@ final class DewSnapshotTests: XCTestCase {
     var rules = DewSettle.Rules()
     rules.domWindow = 0.25
     XCTAssertTrue(DewSettle.Report(settled: false, waited: 1, pending: [.dom(5)], rules: rules).text.contains("last 250 ms"), "says the rules in effect")
+    XCTAssertNil(settled.data["unseen"], "a Chromium page's report is as it was")
+    // A WebKit page: no Network events or layout shifts, said in the text and the data, and no "nothing happened".
+    let webKit = DewSettle.Report(settled: true, waited: 0.62, engine: .webkit)
+    XCTAssertEqual(webKit.text, "settled after 0.6 s: no DOM changes, and a frame drawn; on a WebKit page, requests still running and layout shifts aren't seen")
+    XCTAssertEqual(webKit.data["unseen"] as? [String], ["requests still running", "layout shifts"])
+    XCTAssertTrue(DewSettle.Report(settled: false, waited: 10, pending: [.dom(9)], engine: .webkit).text.hasSuffix("on a WebKit page, requests still running and layout shifts aren't seen"),
+                  "and when it hadn't settled")
   }
 
   func testSnapshotAndSettledOptions() throws {

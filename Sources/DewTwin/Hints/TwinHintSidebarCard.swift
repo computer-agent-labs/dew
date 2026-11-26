@@ -90,16 +90,44 @@ final class TwinLazySearchSideTip: NSView {
   private(set) var side: HintCardSide?
   private(set) var tipY: CGFloat
   private let palette: Palette
-  private let shadowLayer = CAShapeLayer()
+  private let shadowView = HintLayerView()
+  private let shadowLayer = TwinStillLayer()
+  private let glassClip = HintLayerView()
+  private let glassMask = CAShapeLayer()
+  private let glass = MaxGlassView()
+  private let veilView = HintLayerView()
+  private let veil = CAShapeLayer()
+  private let surfaceView = HintLayerView()
   private let surface = TwinStillLayer()
+  private let edgeView = HintLayerView()
+  private let edge = CAShapeLayer()
+  private let edgeClip = CAShapeLayer()
   private let strip: HintStripView
   private let beak = NSView()
+  private var increaseContrast = false
+  private var reduceTransparency = false
+  private var displayFlags: TwinObservation?
+  private var paletteWatch: TwinObservation?
+
+  private struct PaletteInputs: Equatable {
+    var background: NSColor
+    var accent: NSColor
+    var glassFrame: Bool
+    var incognito: Bool
+  }
 
   static let stripWidth: CGFloat = 244
   /// 244 inside, 22 of padding, the tip's 7.
   static let sideWidth: CGFloat = stripWidth + 22 + HintCardMetrics.tipLength
 
   override var isFlipped: Bool { true }
+
+  private var usesGlass: Bool {
+    if #available(macOS 26, *) {
+      return palette.glassFrame && !reduceTransparency && !MaxGlass.drawsFlat
+    }
+    return false
+  }
 
   init(app: AppState, model: HintCardModel, side: HintCardSide?, tipY: CGFloat, gotIt: @escaping () -> Void) {
     self.model = model
@@ -110,19 +138,43 @@ final class TwinLazySearchSideTip: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     layer?.masksToBounds = false
-    shadowLayer.shadowColor = NSColor.black.cgColor
-    shadowLayer.shadowOpacity = 0.18
-    shadowLayer.shadowRadius = 14
-    layer?.addSublayer(shadowLayer)
-    TwinShadow.setOffset(down: 6, on: shadowLayer)
-    layer?.addSublayer(surface)
-    addSubview(strip)
-    addSubview(beak)
+    let still: [String: CAAction] = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull(),
+                                     "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+    for shapeLayer in [glassMask, veil, edge, edgeClip] { shapeLayer.actions = still }
+    shadowView.layer?.addSublayer(shadowLayer)
+    glass.outline = .rect(radius: 0, continuous: false)
+    glassClip.layer?.mask = glassMask
+    glassClip.addSubview(glass)
+    veil.fillColor = nil
+    veilView.layer?.addSublayer(veil)
+    surfaceView.layer?.addSublayer(surface)
+    edge.fillColor = nil
+    edge.mask = edgeClip
+    edgeView.layer?.addSublayer(edge)
+    for view in [shadowView, glassClip, veilView, surfaceView, edgeView, strip, beak] as [NSView] { addSubview(view) }
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
     setAccessibilityLabel("Tip: \(model.title)")
     setAccessibilityIdentifier("lazySearch.sideTip")
     E2EViewFramesTwin.tag(self, "lazySearch.sideTip")
+    let flags = MaxGlassDisplay.shared
+    increaseContrast = flags.increaseContrast
+    reduceTransparency = flags.reduceTransparency
+    displayFlags = TwinObservation(value: { [flags.increaseContrast, flags.reduceTransparency] }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.increaseContrast = flags.increaseContrast
+      self.reduceTransparency = flags.reduceTransparency
+      self.restyle()
+    })
+    let observedPalette = app.palette
+    paletteWatch = TwinObservation(value: {
+      PaletteInputs(background: observedPalette.background, accent: observedPalette.accent,
+                    glassFrame: observedPalette.glassFrame, incognito: observedPalette.incognito)
+    }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.restyle()
+      self.strip.restyle()
+    })
     sync()
   }
 
@@ -163,23 +215,71 @@ final class TwinLazySearchSideTip: NSView {
     restyle()
   }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil { restyle() }
+  }
+
   private func restyle() {
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
     let size = self.size
+    let cardRect = CGRect(origin: .zero, size: size)
     let shape = HintCardShape(side: side, tip: side == nil ? nil : .centered(tipY))
-    // The hint card's fill (`HintCardSurface`): warm paper, a warm charcoal in dark mode.
-    let fill = dark ? CGColor(srgbRed: 47 / 255, green: 45 / 255, blue: 46 / 255, alpha: 1) : palette.background.cgColor(in: appearance)
-    if let image = HintArt.surface(size: size, shape: shape, fill: fill, dark: dark, scale: scale) {
+    let outlinePath = shape.path(in: cardRect)
+    let liveGlass = usesGlass
+    let alpha: Double = liveGlass
+      ? (palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark))
+      : 1.0
+    let fill = palette.background.opacity(alpha).cgColor(in: appearance)
+    let lightHairline: CGColor? = (!liveGlass && !dark) ? NSColor.labelColor.opacity(0.3).cgColor(in: appearance) : nil
+    let contrastLook = liveGlass && MaxGlassRimView.drawsNow
+      ? MaxGlassContrastLook.make(increase: increaseContrast, dark: dark, reduceTransparency: reduceTransparency)
+      : nil
+    let shadowReach = HintCardShadowMetrics.reach
+    let shadowCanvas = CGSize(width: size.width + 2 * shadowReach, height: size.height + 2 * shadowReach)
+    let shadowOutline = shape.path(in: CGRect(origin: CGPoint(x: shadowReach, y: shadowReach), size: size))
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    shadowView.frame = cardRect
+    if let shadowImage = HintArt.outsideShadow(shadowOutline, canvas: shadowCanvas, alpha: 0.18,
+                                               offset: CGSize(width: 0, height: 6), sigma: 14, scale: scale) {
+      shadowLayer.contents = shadowImage
+      shadowLayer.contentsScale = scale
+    }
+    shadowLayer.frame = CGRect(x: -shadowReach, y: -shadowReach, width: shadowCanvas.width, height: shadowCanvas.height)
+    glassClip.isHidden = !liveGlass
+    if liveGlass {
+      glassClip.frame = cardRect
+      glassMask.frame = cardRect
+      glassMask.path = outlinePath
+      glass.frame = cardRect
+      glass.dark = dark
+    }
+    veilView.frame = cardRect
+    veil.frame = cardRect
+    veil.path = outlinePath
+    veil.fillColor = contrastLook?.veil
+    veil.isHidden = contrastLook?.veil == nil
+    surfaceView.frame = cardRect
+    if let image = HintArt.surface(size: size, shape: shape, fill: fill, dark: dark, scale: scale, lightHairline: lightHairline) {
       surface.contents = image
       surface.contentsScale = scale
     }
     let reach = HintArt.surfaceReach
     surface.frame = CGRect(x: -reach, y: -reach, width: size.width + 2 * reach, height: size.height + 2 * reach)
-    shadowLayer.frame = CGRect(origin: .zero, size: size)
-    shadowLayer.path = shape.path(in: CGRect(origin: .zero, size: size))
-    shadowLayer.fillColor = fill
+    edgeView.frame = cardRect
+    edge.frame = cardRect
+    edgeClip.frame = cardRect
+    edge.path = outlinePath
+    edgeClip.path = outlinePath
+    edge.isHidden = contrastLook == nil
+    if let contrastLook {
+      edge.strokeColor = contrastLook.edge
+      edge.lineWidth = contrastLook.edgeWidth * 2
+    }
+    CATransaction.commit()
     needsLayout = true
   }
 

@@ -50,7 +50,7 @@ final class PlaygroundTests: XCTestCase {
     XCTAssertTrue(playground.isPlayground)
     XCTAssertFalse(playground.isSpecial, "among the person's workspaces, not pinned after them")
     XCTAssertEqual(playground.icon, "🛝")
-    XCTAssertEqual(playground.tabs.map(\.title), ["Page one", "Page two", "Page three"])
+    XCTAssertEqual(playground.tabs.map(\.title), ["Page one", "Page two"])
     XCTAssertTrue(playground.tabs.allSatisfy(\.isPlaygroundPractice))
     XCTAssertEqual(playground.primaryTab?.title, "Page one")
     XCTAssertTrue(rig.library.currentWorkspace === rig.home, "making it goes nowhere: the tour does")
@@ -63,14 +63,14 @@ final class PlaygroundTests: XCTestCase {
     let rig = Rig()
     let first = rig.actions.makePlayground(after: rig.home)
     rig.actions.removeTab(first.tabs[1], userInitiated: true)
-    XCTAssertEqual(first.tabs.count, 2)
+    XCTAssertEqual(first.tabs.count, 1)
     // A tour under way asks for the Playground again at each step: the page marked done stays done.
     XCTAssertTrue(rig.actions.makePlayground(after: rig.home, restoringPages: false) === first)
-    XCTAssertEqual(first.tabs.count, 2)
+    XCTAssertEqual(first.tabs.count, 1)
     let again = rig.actions.makePlayground(after: rig.home)
     XCTAssertTrue(again === first)
     XCTAssertEqual(rig.library.workspaces.filter(\.isPlayground).count, 1)
-    XCTAssertEqual(again.tabs.map(\.title), ["Page one", "Page two", "Page three"], "a restarted tour has all three again")
+    XCTAssertEqual(again.tabs.map(\.title), ["Page one", "Page two"], "a restarted tour has both pages again")
   }
 
   func testPracticePagesAreOfflinePagesWithNothingToTypeInto() throws {
@@ -121,7 +121,7 @@ final class PlaygroundTests: XCTestCase {
     plan.deletes.insert(LiveRecordKey(LiveSyncRecords.page, page.id.uuidString))
     _ = LiveSyncApplier(sources: LiveSyncSources(library: rig.library)).apply(plan)
     XCTAssertEqual(playground.title, "Playground")
-    XCTAssertEqual(playground.tabs.map(\.title), ["Page one", "Page two", "Page three"], "nothing added, nothing removed")
+    XCTAssertEqual(playground.tabs.map(\.title), ["Page one", "Page two"], "nothing added, nothing removed")
 
     var gone = LiveApplyPlan()
     gone.deletes.insert(LiveRecordKey(LiveSyncRecords.workspace, id))
@@ -224,7 +224,7 @@ final class PlaygroundTests: XCTestCase {
     let playground = rig.actions.makePlayground(after: rig.home)
     let practice = playground.tabs[0]
     XCTAssertFalse(rig.actions.canMove(practice, to: rig.home), "no move, drop or copy into another workspace")
-    XCTAssertTrue(rig.actions.canMove(practice, to: playground))
+    XCTAssertFalse(rig.actions.canMove(practice, to: playground), "practice pages reject every move target")
     rig.actions.moveTab(practice, to: rig.home)
     XCTAssertTrue(practice.workspace === playground, "a move is refused")
     XCTAssertNil(rig.actions.duplicateTab(practice, in: rig.home), "and so is a copy elsewhere")
@@ -306,20 +306,119 @@ final class PlaygroundTests: XCTestCase {
     let rig = Rig()
     let playground = rig.actions.makePlayground(after: rig.home)
     var done: [UUID] = []
-    rig.actions.hints.onPageDone = { done.append($0) }
+    rig.actions.hints.onPageDone = { id, _ in done.append(id) }
     let mine = Fixture.tab("https://example.com/mine", title: "Mine", in: playground)
     rig.actions.moveTab(mine, to: rig.home)
     XCTAssertTrue(done.isEmpty, "a move isn't a Done")
-    let automated = playground.tabs[2]
+    let automated = playground.tabs[0]
     rig.actions.hints.automated { rig.actions.removeTab(automated, userInitiated: true) }
     XCTAssertTrue(done.isEmpty, "a script's Done isn't the person's")
-    let practice = playground.tabs[1]
+    let practice = playground.tabs[0]
     rig.actions.removeTab(practice, userInitiated: true)
     XCTAssertEqual(done, [practice.id])
-    let locked = playground.tabs[0]
+    let locked = Fixture.tab("https://example.com/locked", title: "Locked", in: playground)
     locked.locked = true
     rig.actions.removeTab(locked, userInitiated: true)
     XCTAssertEqual(done, [practice.id], "a locked page only asks: nothing was done")
+  }
+
+  // MARK: Real-workspace practice staging & zero-leak contracts
+
+  func testStagedPracticePagesInRealWorkspaceNeverSyncOrMutateSortKeys() {
+    let rig = Rig()
+    let tabB = Fixture.tab("https://example.com/b", title: "B", in: rig.home)
+    let beforeRecords = LiveSyncRecords.all(LiveSyncSources(library: rig.library))
+    let beforeSortKeys = rig.home.tabs.map { ($0.id, $0.sortKey) }
+
+    let staged = rig.actions.stagePracticePages(in: rig.home, needsFrontPage: false, pages: [PlaygroundPages.pageTwo])
+    XCTAssertEqual(staged.count, 1)
+    XCTAssertNil(LiveSyncRecords.pageRecord(staged[0], in: rig.library), "practice page in synced Home produces zero sync record")
+    XCTAssertEqual(LiveSyncRecords.all(LiveSyncSources(library: rig.library)), beforeRecords, "adding practice page leaves every real sync record identical")
+    let afterSortKeys = rig.home.tabs.filter { !$0.isPlaygroundPractice }.map { ($0.id, $0.sortKey) }
+    XCTAssertTrue(afterSortKeys.elementsEqual(beforeSortKeys) { $0 == $1 }, "real pages keep exact IDs and sort keys")
+
+    XCTAssertTrue(rig.actions.sweepPracticePages(home: rig.home))
+    XCTAssertFalse(rig.actions.hasAnyPracticePages)
+    XCTAssertEqual(LiveSyncRecords.all(LiveSyncSources(library: rig.library)), beforeRecords, "sweeping practice page leaves every real sync record identical")
+    XCTAssertEqual(rig.home.tabs.map(\.id), beforeSortKeys.map(\.0))
+    _ = tabB
+  }
+
+  func testSweepPracticePagesDetachesSubpagesInvalidatesPracticeUndoAndPreservesMixedClose() {
+    let rig = Rig()
+    let staged = rig.actions.stagePracticePages(in: rig.home, needsFrontPage: false, pages: [PlaygroundPages.pageOne, PlaygroundPages.pageTwo])
+    let p1 = staged[0], p2 = staged[1]
+    // 1. Show me detaches genuine subpages before removing their practice parent.
+    let keptSub = Fixture.tab("https://example.com/sub1", title: "Sub1", in: rig.home, parent: p1)
+    XCTAssertTrue(rig.actions.removePracticeTabForShowMe(p1))
+    XCTAssertNil(keptSub.parent, "Show me detached genuine subpage")
+    XCTAssertTrue(rig.home.tabs.contains(keptSub))
+
+    // 2. Practice-only close Undo does nothing after sweep; mixed close restores genuine subpage only.
+    let mixedSub = Fixture.tab("https://example.com/sub2", title: "Sub2", in: rig.home, parent: p2)
+    rig.actions.removeTab(p2, userInitiated: true)
+    XCTAssertFalse(rig.home.tabs.contains(p2))
+    XCTAssertFalse(rig.home.tabs.contains(mixedSub))
+
+    // Also stage a practice page in an archived workspace to verify sweep covers archived spaces.
+    let archived = Fixture.workspace("Old", in: rig.library)
+    rig.actions.stagePracticePages(in: archived, needsFrontPage: true, pages: [PlaygroundPages.pageTwo])
+    rig.actions.archiveWorkspace(archived)
+
+    XCTAssertTrue(rig.actions.sweepPracticePages(home: rig.home))
+    XCTAssertFalse(rig.actions.hasAnyPracticePages, "swept across open and archived workspaces")
+    XCTAssertFalse(rig.actions.recentlyClosed.contains(where: \.isPlaygroundPractice))
+
+    // Running every Undo registered during the tour resurrects zero practice pages, yet restores mixedSub!
+    for step in rig.effects.undos { step.undo() }
+    XCTAssertFalse(rig.home.tabs.contains(where: \.isPlaygroundPractice), "practice pages never resurrect on Undo")
+    XCTAssertTrue(rig.home.tabs.contains(mixedSub), "mixed close still restores genuine subpage")
+    XCTAssertNil(mixedSub.parent, "restored genuine subpage detached from swept practice parent")
+  }
+
+  func testSessionBackupStripsStagedPracticeRowsAndPreservesLookalikeURLs() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("practice-backup-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let database = try AppDatabase.open(at: directory.appendingPathComponent("Dew.sqlite"))
+    let library = BrowserLibrary()
+    let store = SessionStore(database: database, library: library)
+    store.startAutosave()
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "practice-backup-\(UUID().uuidString)")!))
+    let home = Fixture.workspace("Home", in: library)
+    Fixture.tab("https://example.com/real", title: "Real", in: home)
+    // Look-alike URL that would match an unescaped SQL LIKE against `%3C!--dew-playground--%3E`!
+    Fixture.tab("data:text/html;charset=utf-8,XX3C!--dew-playground--XX3E", title: "Lookalike", in: home)
+    actions.stagePracticePages(in: home, needsFrontPage: false, pages: [PlaygroundPages.pageTwo])
+    // Touch the practice tab explicitly so it lands in SQLite, proving SessionBackup strips it without touching Lookalike.
+    if let practice = home.tabs.first(where: \.isPlaygroundPractice) { library.changeLog.touch(practice) }
+    await store.waitForWrites()
+
+    let url = try await SessionBackup.copy(database, to: directory.appendingPathComponent("Backups"), now: Date())
+    let backup = try DatabaseQueue(path: url.path)
+    let pages = try await backup.read { db in try String.fetchAll(db, sql: "SELECT title FROM tab ORDER BY title") }
+    XCTAssertEqual(pages, ["Lookalike", "Real"], "literal prefix strips practice page only and keeps lookalike URL")
+    try backup.close()
+    database.close()
+  }
+
+  func testSetupScopeAndSetupCountsIgnorePracticePages() {
+    let rig = Rig()
+    rig.actions.stagePracticePages(in: rig.home, needsFrontPage: false, pages: [PlaygroundPages.pageOne, PlaygroundPages.pageTwo])
+    XCTAssertEqual(SetupScope.movablePages(in: rig.home).map(\.title), ["A"])
+    XCTAssertEqual(SetupCounts(library: rig.library).pages, 1)
+  }
+
+  func testSharedWithMeArrivalAndUserSwitchSignals() {
+    let rig = Rig()
+    let shared = rig.actions.ensureSharedWithMe()
+    rig.actions.createTab(in: shared, url: URL(string: "https://example.com/shared")!)
+    XCTAssertTrue(rig.events.contains(.signal(.sharedPageArrived)))
+    rig.actions.goToWorkspace(shared, userInitiated: false)
+    XCTAssertFalse(rig.events.contains(.signal(.sharedWithMeOpened)), "non-user switch does not retire sharedWithMe tip")
+    rig.actions.goToWorkspace(rig.home, userInitiated: false)
+    rig.actions.goToWorkspace(shared, userInitiated: true)
+    XCTAssertTrue(rig.events.contains(.signal(.sharedWithMeOpened)), "user switch emits sharedWithMeOpened")
   }
 
   // MARK: Never incognito, and never a page of the person's deleted

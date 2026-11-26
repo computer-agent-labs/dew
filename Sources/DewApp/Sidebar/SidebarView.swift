@@ -459,6 +459,7 @@ struct SidebarBottomWorkspaceButton: View {
     .accessibilityAddTraits(workspace === app.currentWorkspace ? [.isButton, .isSelected] : .isButton)
     .hintAnchor(.quickButton, when: workspace.isQuick)
     .hintAnchor(.agentsHubButton, when: workspace.isAgents)
+    .hintAnchor(.sharedWithMeButton, when: workspace.isSharedWithMe)
     .e2eFrame("sidebar.bottomWorkspace.\(workspace.id.uuidString)")
     .background(GeometryReader { g in
       Color.clear
@@ -570,6 +571,7 @@ struct WorkspaceTileButton: View {
     .hintAnchor(.homeWorkspaceTile, of: workspace.id)
     .hintAnchor(.quickButton, when: workspace.isQuick)
     .hintAnchor(.agentsHubButton, when: workspace.isAgents)
+    .hintAnchor(.sharedWithMeButton, when: workspace.isSharedWithMe)
     // Inside the padding: the tip sits by the tile.
     .dewToolTip([tooltip], side: .trailing)
     // E2E: the tile as it is now, outside a drag too (`SidebarUIState.e2eDropFrames`), without the press's bounce.

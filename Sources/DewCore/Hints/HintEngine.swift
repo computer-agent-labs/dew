@@ -49,6 +49,8 @@ public struct HintPacing: Sendable, Equatable {
   /// Back and forth between two pages this many times in `flipWindow`.
   public var flips = 4
   public var flipWindow: TimeInterval = 120
+  /// Foreground active use without step progress before an ignored tour auto-abandons as skipped.
+  public var tourAbandonAfter: TimeInterval = 3 * 60
   /// The crucial hints show after enough use even when their moment never came (`HintDefinition.byUse`).
   public var safetyNets = true
 
@@ -64,13 +66,20 @@ public struct HintEngine: Sendable {
   private let calendar: Calendar
 
   // Not kept between launches:
-  private struct Chance: Sendable { var openedAt: Date; var command: CommandID?; var fromNet: Bool = false }
+  private struct Chance: Sendable {
+    var openedAt: Date
+    var command: CommandID?
+    var fromNet: Bool = false
+    var bypassesQuiet: Bool = false
+  }
   private struct Pending: Sendable { var token: Int; var hint: HintID; var command: CommandID?; var dueAt: Date }
   private struct Showing: Sendable {
     var token: Int; var hint: HintID; var command: CommandID?
     var presentedAt: Date?
     /// The pacing as it was before this card showed (put back when it turns out nobody saw it).
     var impressionsBefore: [Date]; var lastImpressionActiveBefore: Double?
+    /// Whether presenting `tourSkipped` incremented `ask-dew`'s `shows` from 0 to 1 (reverted on early unseen withdrawal).
+    var bumpedAskDewShows: Bool = false
   }
   private var chances: [HintID: Chance] = [:]
   private var netCooldowns: [HintID: Date] = [:]
@@ -78,6 +87,10 @@ public struct HintEngine: Sendable {
   private var showing: Showing?
   private var recentPages: [(page: Int, at: Date)] = []
   private var nextToken = 1
+  /// Single-event deferrals retained across an active tour or `quietAfterTour` so early confusion or Shared-with-me
+  /// arrivals aren't lost to the 120s chance expiry.
+  private var pendingLookedLost = false
+  private var pendingSharedArrival = false
 
   public init(catalogue: [HintDefinition] = HintCatalogue.all, ledger: HintLedger = HintLedger(), pacing: HintPacing = HintPacing(),
               calendar: Calendar = .current) {
@@ -159,20 +172,29 @@ public struct HintEngine: Sendable {
     case .tourRestart(let cohort):
       ledger.setupFinished = true
       startTour(cohort: cohort, now: now, effects: &effects)
-    case .tourStepDone(let step):
+    case .tourStepDone(let step, let performed):
       guard ledger.tour.isActive, ledger.tour.step == step, let next = step.next else { break }
+      if performed, !ledger.tour.practiced.contains(step) {
+        ledger.tour.practiced.append(step)
+      }
       ledger.tour.step = next
       ledger.tour.launchesWithoutProgress = 0
+      ledger.tour.progressActive = 0
       effects.append(.tour(.show(next, cohort: ledger.tour.cohort ?? .fresh, resumed: false)))
+    case .tourOutwardHop:
+      if ledger.tour.isActive, ledger.tour.step == .workspaces {
+        ledger.tour.progressActive = 0
+      }
     case .tourSkip:
-      if ledger.tour.isActive { endTour(completed: false, effects: &effects) }
+      if ledger.tour.isActive { endTour(completed: false, queueReceipt: true, now: now, effects: &effects) }
     case .tourSkipTo(let step):
       guard ledger.tour.isActive, let at = ledger.tour.step, let from = TourStep.allCases.firstIndex(of: at),
             let to = TourStep.allCases.firstIndex(of: step), to > from else { break }
       ledger.tour.step = step
+      ledger.tour.progressActive = 0
       effects.append(.tour(.show(step, cohort: ledger.tour.cohort ?? .fresh, resumed: false)))
     case .tourFinish:
-      if ledger.tour.isActive { endTour(completed: true, effects: &effects) }
+      if ledger.tour.isActive { endTour(completed: true, queueReceipt: false, now: now, effects: &effects) }
     case .reset:
       reset(now: now, effects: &effects)
     case .outsideTeaching:
@@ -181,11 +203,15 @@ public struct HintEngine: Sendable {
       ledger.lastImpressionActive = ledger.activeSeconds
     }
 
+    // Evaluated after `switch event` so a user action completing a step or hopping on the deadline event wins over timeout.
+    checkTourAbandon(context: context, now: now, effects: &effects)
+
     for (id, chance) in chances where now.timeIntervalSince(chance.openedAt) > pacing.chanceLifetime {
       chances[id] = nil
       if chance.fromNet { netCooldowns[id] = now.addingTimeInterval(300) }
     }
-    openSafetyNets(context: context, now: now)
+    flushDeferredChances(context: context, now: now, effects: &effects)
+    openSafetyNets(context: context, now: now, effects: &effects)
     arbitrate(context: context, now: now, effects: &effects)
     if ledger.withoutClock != before { effects.append(.save) }
     return effects
@@ -196,8 +222,8 @@ public struct HintEngine: Sendable {
   /// Events that are the person doing something (the rest are the app talking to the engine).
   private static func isActivity(_ event: HintEvent) -> Bool {
     switch event {
-    case .launched, .activity, .signal, .pageSwitched, .command, .shortcutChance, .tourStepDone, .tourSkip, .tourSkipTo, .tourFinish, .tourRestart,
-         .setupFinished:
+    case .launched, .activity, .signal, .pageSwitched, .command, .shortcutChance, .tourStepDone, .tourOutwardHop,
+         .tourSkip, .tourSkipTo, .tourFinish, .tourRestart, .setupFinished:
       return true
     case .ended(_, let ending, _):
       return ending == .gotIt || ending == .later
@@ -206,16 +232,31 @@ public struct HintEngine: Sendable {
     }
   }
 
+  private func tourAbandonPaused(context: HintContext) -> Bool {
+    guard let step = ledger.tour.step else { return true }
+    if step == .dewAgentSetup || step == .finale { return true }
+    if step == .askDew, !context.flags.contains(.askDewOn) { return true }
+    return false
+  }
+
   private mutating func tick(_ event: HintEvent, context: HintContext, now: Date, effects: inout [HintEffect]) {
     guard Self.isActivity(event) else { return }
     var ordinaryLaunch: Bool?
     if case .launched(let ordinary) = event { ordinaryLaunch = ordinary }
     var newSession = ordinaryLaunch != nil || ledger.lastEventAt == nil || ledger.sessionStartedAt == nil
+    var activeDelta: TimeInterval = 0
     if let last = ledger.lastEventAt {
       let delta = now.timeIntervalSince(last)
       if delta >= pacing.sessionGap { newSession = true }
       // A clock set back gives a negative gap: no time counted, and nothing else is hurt (pacing runs on active time).
-      else if delta > 0, delta <= pacing.idleLimit, !newSession { ledger.activeSeconds += delta }
+      else if delta > 0, delta <= pacing.idleLimit, !newSession {
+        ledger.activeSeconds += delta
+        activeDelta = delta
+      }
+    }
+    if activeDelta > 0, ledger.tour.isActive, context.tipsOn, !context.busy.contains(.inactive),
+       !tourAbandonPaused(context: context) {
+      ledger.tour.progressActive = (ledger.tour.progressActive ?? 0) + activeDelta
     }
     ledger.lastEventAt = now
     if newSession {
@@ -231,7 +272,14 @@ public struct HintEngine: Sendable {
     }
     // With Tips off the tour is silent (the app shows none of it): a launch then is no chance it was given, and it keeps
     // its step for when Tips come back on.
-    if let ordinaryLaunch { launched(ordinary: ordinaryLaunch && context.tipsOn, effects: &effects) }
+    if let ordinaryLaunch { launched(ordinary: ordinaryLaunch && context.tipsOn, now: now, effects: &effects) }
+  }
+
+  private mutating func checkTourAbandon(context: HintContext, now: Date, effects: inout [HintEffect]) {
+    guard ledger.tour.isActive, context.tipsOn, !context.busy.contains(.inactive),
+          !tourAbandonPaused(context: context),
+          (ledger.tour.progressActive ?? 0) >= pacing.tourAbandonAfter else { return }
+    endTour(completed: false, queueReceipt: true, now: now, effects: &effects)
   }
 
   private func dayKey(_ date: Date) -> String {
@@ -242,13 +290,14 @@ public struct HintEngine: Sendable {
   // MARK: - The tour
 
   /// Dew opened with the tour unfinished: it comes back where it was, once. A second launch of the person's own without
-  /// a step done ends it (the updater's restart or a launch after a crash never counts against it).
-  private mutating func launched(ordinary: Bool, effects: inout [HintEffect]) {
+  /// a step done ends it silently (the updater's restart or a launch after a crash never counts against it).
+  private mutating func launched(ordinary: Bool, now: Date, effects: inout [HintEffect]) {
     guard ledger.tour.isActive, let step = ledger.tour.step else { return }
     if ordinary { ledger.tour.launchesWithoutProgress += 1 }
     if ledger.tour.launchesWithoutProgress >= 2 {
-      endTour(completed: false, effects: &effects)
+      endTour(completed: false, queueReceipt: false, now: now, effects: &effects)
     } else {
+      ledger.tour.progressActive = 0
       effects.append(.tour(.show(step, cohort: ledger.tour.cohort ?? .fresh, resumed: true)))
     }
   }
@@ -257,15 +306,18 @@ public struct HintEngine: Sendable {
     takeDown(mastered: false, now: now, effects: &effects)
     pending = nil
     chances = [:]
+    // Allow the skip receipt once for this tour run if the person explicitly skips again after Restart walkthrough.
+    ledger.records[HintID.tourSkipped.rawValue] = nil
     ledger.tour.status = .active
     ledger.tour.step = .first
     ledger.tour.cohort = cohort
     ledger.tour.launchesWithoutProgress = 0
+    ledger.tour.progressActive = 0
     ledger.stats.toursStarted += 1
     effects.append(.tour(.show(.first, cohort: cohort, resumed: false)))
   }
 
-  private mutating func endTour(completed: Bool, effects: inout [HintEffect]) {
+  private mutating func endTour(completed: Bool, queueReceipt: Bool, now: Date, effects: inout [HintEffect]) {
     if completed {
       ledger.stats.toursCompleted += 1
     } else if let step = ledger.tour.step {
@@ -274,7 +326,12 @@ public struct HintEngine: Sendable {
     ledger.tour.status = completed ? .completed : .skipped
     ledger.tour.step = nil
     ledger.tour.launchesWithoutProgress = 0
+    ledger.tour.progressActive = nil
     ledger.tourEndedActive = ledger.activeSeconds
+    if queueReceipt, let def = HintCatalogue.definition(.tourSkipped, in: catalogue),
+       ledger.records[HintID.tourSkipped.rawValue]?.retired == nil {
+      chances[.tourSkipped] = Chance(openedAt: now, command: def.command, fromNet: false, bypassesQuiet: true)
+    }
     effects.append(.tour(.end(completed: completed)))
   }
 
@@ -319,10 +376,37 @@ public struct HintEngine: Sendable {
     }
   }
 
+  private var inQuietAfterTour: Bool {
+    guard let ended = ledger.tourEndedActive else { return false }
+    return ledger.activeSeconds - ended < pacing.quietAfterTour
+  }
+
   private mutating func record(_ signal: HintSignal, context: HintContext, now: Date, effects: inout [HintEffect]) {
-    // The tour's practice counts for nothing. A question put to Dew Agent during it is no practice, though: the last
-    // step and the last card invite a real one. (It is only counted: no hint is set off or retired by it today.)
-    guard !ledger.tour.isActive || signal == .dewAgentAsked else { return }
+    // Mastery signals always drop pending deferrals, even while a tour is active (e.g. `.dewAgentAsked` during the tour).
+    if signal == .dewAgentAsked || signal == .helpOpened { pendingLookedLost = false }
+    if signal == .sharedWithMeOpened { pendingSharedArrival = false }
+
+    if ledger.tour.isActive {
+      // Retain at most one confusion or Shared-with-me arrival across the tour so it surfaces after quiet.
+      if signal == .lookedLost {
+        if let def = HintCatalogue.definition(.askDew, in: catalogue),
+           ledger.records[def.id.rawValue]?.retired == nil,
+           !retireIfMastered(def, now: now, effects: &effects) {
+          pendingLookedLost = true
+        }
+        return
+      }
+      if signal == .sharedPageArrived {
+        if let def = HintCatalogue.definition(.sharedWithMe, in: catalogue),
+           ledger.records[def.id.rawValue]?.retired == nil,
+           !retireIfMastered(def, now: now, effects: &effects) {
+          pendingSharedArrival = true
+        }
+        return
+      }
+      // The tour's practice counts for nothing. A real question put to Dew Agent or Help opened during it still counts.
+      guard signal == .dewAgentAsked || signal == .helpOpened else { return }
+    }
     let key = signal.rawValue
     ledger.totals[key, default: 0] += 1
     ledger.sessionCounts[key, default: 0] += 1
@@ -332,12 +416,58 @@ public struct HintEngine: Sendable {
     if times.count > 50 { times.removeFirst(times.count - 50) }
     ledger.recent[key] = times
 
+    // If a confusion event or Shared-with-me arrival happens during `quietAfterTour`, defer one chance until quiet ends
+    // so it doesn't silently expire after 120s while quiet holds tips back.
+    if !ledger.tour.isActive, inQuietAfterTour {
+      if signal == .lookedLost, let def = HintCatalogue.definition(.askDew, in: catalogue),
+         ledger.records[def.id.rawValue]?.retired == nil,
+         !retireIfMastered(def, now: now, effects: &effects) {
+        pendingLookedLost = true
+      }
+      if signal == .sharedPageArrived, let def = HintCatalogue.definition(.sharedWithMe, in: catalogue),
+         ledger.records[def.id.rawValue]?.retired == nil,
+         !retireIfMastered(def, now: now, effects: &effects) {
+        pendingSharedArrival = true
+      }
+    }
+
     for definition in catalogue {
       guard ledger.records[definition.id.rawValue]?.retired == nil else { continue }
       // Did what it teaches: retired, shown or not.
       if definition.mastery.contains(signal), retireIfMastered(definition, now: now, effects: &effects) { continue }
       // What it's about just happened: a chance to teach it.
-      if definition.on.contains(signal) { openChance(definition, context: context, now: now) }
+      if definition.on.contains(signal) { openChance(definition, context: context, now: now, effects: &effects) }
+    }
+  }
+
+  /// Opens deferred `.lookedLost` / `.sharedPageArrived` chances once the tour and `quietAfterTour` have finished.
+  private mutating func flushDeferredChances(context: HintContext, now: Date, effects: inout [HintEffect]) {
+    guard !ledger.tour.isActive, ledger.setupFinished, context.tipsOn, !inQuietAfterTour else { return }
+    if pendingLookedLost {
+      pendingLookedLost = false
+      if let def = HintCatalogue.definition(.askDew, in: catalogue) {
+        let record = ledger.records[def.id.rawValue] ?? HintRecord()
+        if record.retired == nil, !retireIfMastered(def, now: now, effects: &effects),
+           (record.notBefore ?? .distantPast) <= now,
+           chances[def.id] == nil, showing?.hint != def.id, pending?.hint != def.id {
+          chances[def.id] = Chance(openedAt: now, command: nil)
+        }
+      }
+    }
+    if pendingSharedArrival {
+      if let def = HintCatalogue.definition(.sharedWithMe, in: catalogue) {
+        let record = ledger.records[def.id.rawValue] ?? HintRecord()
+        if record.retired != nil || retireIfMastered(def, now: now, effects: &effects) {
+          pendingSharedArrival = false
+        } else if context.visibleAnchors.contains(.sharedWithMeButton),
+                  (record.notBefore ?? .distantPast) <= now,
+                  chances[def.id] == nil, showing?.hint != def.id, pending?.hint != def.id {
+          pendingSharedArrival = false
+          chances[def.id] = Chance(openedAt: now, command: nil)
+        }
+      } else {
+        pendingSharedArrival = false
+      }
     }
   }
 
@@ -349,7 +479,7 @@ public struct HintEngine: Sendable {
       if !counted { ledger.totals[Self.commandKey(id), default: 0] += 1; counted = true }
       guard ledger.records[definition.id.rawValue]?.retired == nil else { continue }
       if definition.masteryCommands.contains(id), retireIfMastered(definition, now: now, effects: &effects) { continue }
-      if definition.onCommands.contains(id) { openChance(definition, context: context, now: now) }
+      if definition.onCommands.contains(id) { openChance(definition, context: context, now: now, effects: &effects) }
     }
   }
 
@@ -357,6 +487,7 @@ public struct HintEngine: Sendable {
 
   /// Retires a hint whose skill was just used often enough (its signals and commands, added up). True when it did.
   private mutating func retireIfMastered(_ definition: HintDefinition, now: Date, effects: inout [HintEffect]) -> Bool {
+    guard !definition.mastery.isEmpty || !definition.masteryCommands.isEmpty else { return false }
     let done = definition.mastery.reduce(0) { $0 + (ledger.totals[$1.rawValue] ?? 0) }
       + definition.masteryCommands.reduce(0) { $0 + (ledger.totals[Self.commandKey($1)] ?? 0) }
     guard done >= definition.masteryCount else { return false }
@@ -370,8 +501,11 @@ public struct HintEngine: Sendable {
   }
 
   /// A chance to teach a hint, if it has none yet and its rule holds right now.
-  private mutating func openChance(_ definition: HintDefinition, context: HintContext, now: Date) {
+  private mutating func openChance(_ definition: HintDefinition, context: HintContext, now: Date, effects: inout [HintEffect]) {
     let record = ledger.records[definition.id.rawValue] ?? HintRecord()
+    guard record.retired == nil else { return }
+    // Precheck saved totals so existing accounts or skippers who already perform a skill retire it silently.
+    if retireIfMastered(definition, now: now, effects: &effects) { return }
     guard chances[definition.id] == nil, showing?.hint != definition.id, pending?.hint != definition.id,
           tourAllows(definition), (record.notBefore ?? .distantPast) <= now,
           holds(definition.trigger, context: context, now: now)
@@ -379,15 +513,17 @@ public struct HintEngine: Sendable {
     chances[definition.id] = Chance(openedAt: now, command: nil)
   }
 
-  /// A hint that repeats a tour step is for someone who didn't take the tour to its end.
+  /// A hint that backs up a tour step stays eligible whenever the person has not performed that step themselves
+  /// (skipped, left out, or watched via Show me), regardless of whether the tour completed.
   private func tourAllows(_ definition: HintDefinition) -> Bool {
-    !definition.repeatsTour || ledger.tour.status != .completed
+    guard let step = definition.repeatsStep else { return true }
+    return !ledger.tour.practiced.contains(step)
   }
 
   /// The crucial hints don't depend on their moment coming: the ones needed to know how to use Dew all show within the
   /// first few hours. After this much use since the tour, one that was never shown gets its chance at the next calm
   /// moment.
-  private mutating func openSafetyNets(context: HintContext, now: Date) {
+  private mutating func openSafetyNets(context: HintContext, now: Date, effects: inout [HintEffect]) {
     guard pacing.safetyNets, ledger.setupFinished, !ledger.tour.isActive, let since = ledger.tourEndedActive else { return }
     let used = ledger.activeSeconds - since
     for definition in catalogue {
@@ -395,7 +531,9 @@ public struct HintEngine: Sendable {
             pending?.hint != definition.id, (netCooldowns[definition.id] ?? .distantPast) <= now
       else { continue }
       let record = ledger.records[definition.id.rawValue] ?? HintRecord()
-      guard record.retired == nil, record.shows == 0, (record.notBefore ?? .distantPast) <= now, tourAllows(definition),
+      guard record.retired == nil else { continue }
+      if retireIfMastered(definition, now: now, effects: &effects) { continue }
+      guard record.shows == 0, (record.notBefore ?? .distantPast) <= now, tourAllows(definition),
             holds(definition.netNeeds, context: context, now: now)
       else { continue }
       chances[definition.id] = Chance(openedAt: now, command: nil, fromNet: true)
@@ -505,11 +643,21 @@ public struct HintEngine: Sendable {
   private mutating func presented(_ token: Int, now: Date) {
     guard var card = showing, card.token == token, card.presentedAt == nil else { return }
     card.presentedAt = now
-    showing = card
     var record = storedRecord(card.hint, card.command)
     record.shows += 1
     record.lastShown = now
     setRecord(record, card.hint, card.command)
+    // Presenting the Skip/abandon receipt uses up `ask-dew`'s 15-minute net (needs `shows == 0`), leaving `lastShown`
+    // nil so later mastery isn't miscounted as `masteredAfterShown`. `.lookedLost` still triggers `ask-dew`.
+    if card.hint == .tourSkipped {
+      var askRecord = ledger.records[HintID.askDew.rawValue] ?? HintRecord()
+      if askRecord.shows == 0 {
+        askRecord.shows = 1
+        ledger.records[HintID.askDew.rawValue] = askRecord
+        card.bumpedAskDewShows = true
+      }
+    }
+    showing = card
     ledger.impressions.append(now)
     ledger.impressions.removeAll { now.timeIntervalSince($0) > 7 * 86_400 }
     ledger.lastImpressionActive = ledger.activeSeconds
@@ -528,20 +676,28 @@ public struct HintEngine: Sendable {
       ledger.unreadStreak = visibleFor < pacing.readTime ? ledger.unreadStreak + 1 : 0
       ledger.stats.count(card.hint.rawValue, "gotIt")
     case .later:
-      record.laters += 1
-      if record.laters > pacing.laterDelays.count {
-        retire(&record, .later, hint: card.hint, now: now)
+      if card.hint == .tourSkipped {
+        retire(&record, .gotIt, hint: card.hint, now: now)
       } else {
-        record.notBefore = now.addingTimeInterval(pacing.laterDelays[record.laters - 1])
+        record.laters += 1
+        if record.laters > pacing.laterDelays.count {
+          retire(&record, .later, hint: card.hint, now: now)
+        } else {
+          record.notBefore = now.addingTimeInterval(pacing.laterDelays[record.laters - 1])
+        }
       }
       ledger.unreadStreak = 0
       ledger.stats.count(card.hint.rawValue, "later")
     case .timedOut:
-      record.unreads += 1
-      if record.unreads >= pacing.unreadsToRetire {
+      if card.hint == .tourSkipped {
         retire(&record, .unread, hint: card.hint, now: now)
       } else {
-        record.notBefore = now.addingTimeInterval(pacing.unreadDelay)
+        record.unreads += 1
+        if record.unreads >= pacing.unreadsToRetire {
+          retire(&record, .unread, hint: card.hint, now: now)
+        } else {
+          record.notBefore = now.addingTimeInterval(pacing.unreadDelay)
+        }
       }
       ledger.unreadStreak += 1
       ledger.stats.count(card.hint.rawValue, "unread")
@@ -588,6 +744,10 @@ public struct HintEngine: Sendable {
     record.notBefore = now.addingTimeInterval(pacing.withdrawnDelay)
     ledger.impressions = card.impressionsBefore
     ledger.lastImpressionActive = card.lastImpressionActiveBefore
+    if card.bumpedAskDewShows, var askRecord = ledger.records[HintID.askDew.rawValue], askRecord.shows == 1, askRecord.lastShown == nil {
+      askRecord.shows = 0
+      ledger.records[HintID.askDew.rawValue] = askRecord
+    }
   }
 
   private mutating func reset(now: Date, effects: inout [HintEffect]) {
@@ -596,12 +756,15 @@ public struct HintEngine: Sendable {
     chances = [:]
     netCooldowns = [:]
     recentPages = []
+    pendingLookedLost = false
+    pendingSharedArrival = false
     ledger.records = [:]
     ledger.shortcuts = [:]
     ledger.totals = [:]
     ledger.recent = [:]
     ledger.sessionCounts = [:]
     ledger.keyCommands = []
+    ledger.tour.practiced = []
     ledger.backoff = 0
     ledger.unreadStreak = 0
     // `impressions` and `lastImpressionActive` stay: starting over never makes a hint pop up at once.
@@ -622,11 +785,13 @@ public struct HintEngine: Sendable {
     context.tipsOn && ledger.setupFinished && !ledger.tour.isActive
   }
 
-  private func paceAllows(_ context: HintContext, now: Date) -> Bool {
+  private func paceAllows(_ context: HintContext, now: Date, bypassesQuiet: Bool = false) -> Bool {
     let gap = pacing.gaps[min(max(ledger.backoff, 0), pacing.gaps.count - 1)]
     if let last = ledger.lastImpressionActive, ledger.activeSeconds - last < gap { return false }
-    if let ended = ledger.tourEndedActive, ledger.activeSeconds - ended < pacing.quietAfterTour { return false }
-    if let started = ledger.sessionStartedAt, now.timeIntervalSince(started) < pacing.quietAfterLaunch { return false }
+    if !bypassesQuiet {
+      if let ended = ledger.tourEndedActive, ledger.activeSeconds - ended < pacing.quietAfterTour { return false }
+      if let started = ledger.sessionStartedAt, now.timeIntervalSince(started) < pacing.quietAfterLaunch { return false }
+    }
     let today = ledger.impressions.filter { now.timeIntervalSince($0) < 86_400 }.count
     return today < (context.reduceHints ? pacing.perDayReduced : pacing.perDay)
   }
@@ -647,6 +812,7 @@ public struct HintEngine: Sendable {
   private func bestChance(context: HintContext, now: Date) -> (HintDefinition, Chance)? {
     let candidates = chances.compactMap { id, chance -> (HintDefinition, Chance)? in
       guard let definition = HintCatalogue.definition(id, in: catalogue),
+            paceAllows(context, now: now, bypassesQuiet: chance.bypassesQuiet),
             mayShow(definition, chance: chance, context: context, now: now)
       else { return nil }
       return (definition, chance)
@@ -680,7 +846,7 @@ public struct HintEngine: Sendable {
     if let waiting = pending {
       guard let chance = chances[waiting.hint], let definition = HintCatalogue.definition(waiting.hint, in: catalogue),
             mayShow(definition, chance: chance, context: context, now: now), showing == nil,
-            chance.command == waiting.command, paceAllows(context, now: now)
+            chance.command == waiting.command, paceAllows(context, now: now, bypassesQuiet: chance.bypassesQuiet)
       else {
         pending = nil
         if let waitingChance = chances[waiting.hint], let def = HintCatalogue.definition(waiting.hint, in: catalogue),
@@ -715,12 +881,13 @@ public struct HintEngine: Sendable {
     }
 
     // 3. Nothing up, nothing waiting: the best chance, if it's time for one.
-    guard showing == nil, !chances.isEmpty, paceAllows(context, now: now) else { return }
+    guard showing == nil, !chances.isEmpty else { return }
     guard let (definition, chance) = bestChance(context: context, now: now) else {
-      // Only retry on a timer if some open chance's anchor is actually visible (waiting on a busy moment);
+      // Only retry on a timer if some pace-eligible open chance's anchor is actually visible (waiting on a busy moment);
       // hidden anchors wait silently for `.contextChanged` instead of polling every 5 s while idle.
-      let anyAnchorVisible = chances.keys.contains { id in
-        guard let def = catalogue.first(where: { $0.id == id }) else { return false }
+      let anyAnchorVisible = chances.contains { id, chance in
+        guard paceAllows(context, now: now, bypassesQuiet: chance.bypassesQuiet),
+              let def = catalogue.first(where: { $0.id == id }) else { return false }
         return def.anchor.map { context.visibleAnchors.contains($0) } ?? true
       }
       if anyAnchorVisible { effects.append(.wake(after: pacing.retry)) }
