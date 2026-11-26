@@ -121,8 +121,9 @@ final class HintPresenter {
   /// When the card's place last changed (uptime): a while after, the ticker slows down.
   private var lastMoved: TimeInterval = 0
   /// What VoiceOver was last told of: each hint and each tour step is said once, however often its card comes back.
-  /// A step is said again only when its words ask for another control (`TourCardModel.asks`) or Hop's way back: not
-  /// for a count in its words changing, or its control going out of sight and back.
+  /// A step is said again only when its words ask for another control (`TourCardModel.asks`: the closed sidebar's
+  /// button and then the step's own control too) or Hop's way back: not for a count in its words changing, or its
+  /// control going out of sight and back.
   private enum Said: Equatable {
     case hint(epoch: Int, token: Int)
     case tour(TourStep, asks: HintAnchorID?, away: Bool, rowOpen: Bool)
@@ -588,7 +589,7 @@ final class HintPresenter {
       fallthrough
     case .line:
       return HintCardLayout.apart(body: body, anchor: frame, radius: Self.cornerRadius(of: id), bounds: bounds, page: page,
-                                  prefers: id == .dewAgentButton || (id == .homeWorkspaceTile && Self.rowIsOn(in: window)) ? .vertical : .trailing,
+                                  prefers: id == .dewAgentButton || id == .sidebarToggle || (id == .homeWorkspaceTile && Self.rowIsOn(in: window)) ? .vertical : .trailing,
                                   line: HintLook.connector(tour: content.isTour) == .line,
                                   enter: content.isTour ? m.tourTitleLine : m.titleLine,
                                   meet: id == .workspaceRow ? Self.clearHeight(beside: frame, in: window)
@@ -628,7 +629,7 @@ final class HintPresenter {
     case .workspaceRow: workspaceRow ? WorkspaceGridPlan.slotHeight : Metrics.workspaceTilePitch
     case .homeWorkspaceTile: workspaceRow ? WorkspaceRowSlots.cell : Metrics.workspaceTileSize
     case .practiceDoneButton: Metrics.leftIconWidth
-    case .lazySearchButton, .dewAgentButton, .focusModeButton: Metrics.topBarButtonHeight
+    case .lazySearchButton, .dewAgentButton, .focusModeButton, .sidebarToggle: Metrics.topBarButtonHeight
     case .dewAgentSetupPrompt: 27
     // (Dew Agent's New chat, in its panel's header.)
     case .dewAgentNewChat: 20
@@ -653,7 +654,7 @@ final class HintPresenter {
   /// The control's own corner radius: its ring is concentric with it.
   private static func cornerRadius(of id: HintAnchorID) -> CGFloat {
     switch id {
-    case .lazySearchButton, .dewAgentButton, .focusModeButton: Metrics.topBarButtonCornerRadius
+    case .lazySearchButton, .dewAgentButton, .focusModeButton, .sidebarToggle: Metrics.topBarButtonCornerRadius
     case .tidyBroom, .clearButton: 7
     case .activePageRow, .playgroundPageRow, .folderTarget, .agentsNewChatButton, .workspaceRow, .homeWorkspaceTile:
       Metrics.tabRowCornerRadius
@@ -687,7 +688,8 @@ final class HintPresenter {
       finish: { [weak self] in self?.app?.hints?.tourFinish() },
       goAhead: { [weak self] in self?.app?.hints?.tourDewAgentSetupGoAhead() },
       notNow: { [weak self] in self?.app?.hints?.tourDewAgentSetupNotNow() },
-      next: { [weak self] in self?.app?.hints?.tourNext() })
+      next: { [weak self] in self?.app?.hints?.tourNext() },
+      openSidebar: { [weak self] in self?.app?.hints?.tourOpenSidebar() })
     let card = HintCardView(content: content, side: placement.side, tip: placement.tip, palette: app.palette, actions: actions)
     card.setStage(stage, animated: false)
     // (On its way to the next step, or waiting to go: its buttons faded, as the card before had them.)

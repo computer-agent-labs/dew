@@ -106,6 +106,8 @@ final class TwinTopBar: NSView {
     // Tips point at Lazy Search's, Dew Agent's and Focus mode's buttons (TopBarView's `.hintAnchor(.lazySearchButton)`,
     // `.dewAgentButton`, `.focusModeButton`).
     HintAnchors.tag(lazySearch, .lazySearchButton)
+    // (The tour asks for a closed sidebar back here: `TourScript.openSidebar`.)
+    HintAnchors.tag(sidebarToggle, .sidebarToggle)
     // Ask Dew's: the one in its place, the sidebar's row's only while it's live (`tagDewAgent`).
     tagDewAgent()
     HintAnchors.tag(focusMode, .focusModeButton)

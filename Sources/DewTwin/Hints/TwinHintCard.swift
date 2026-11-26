@@ -410,6 +410,10 @@ private enum HintCardPlanner {
           // The person moves on when they've read it: no timer (Return too: `HintSystem.watchResultKeys`).
           plan.quiet = (skipTour, row)
           plan.main = (HintCardAction(title: "Next", id: "tour.card.next", perform: actions.next), row, false)
+        } else if model.needsSidebar {
+          // The sidebar closed during a step in it: the way on is to open it again (Skip tour stays).
+          plan.quiet = (skipTour, row)
+          plan.main = (HintCardAction(title: "Open sidebar", id: "tour.card.openSidebar", perform: actions.openSidebar), row, false)
         } else if model.step == .dewAgentSetup {
           // Theirs to answer: no Show me, and no Skip tour (Not now is the way past it); with AI off, "Turn on AI" first.
           plan.quiet = (notNow, row)
@@ -458,6 +462,8 @@ struct HintCardActions {
   var notNow: () -> Void = {}
   /// A step's result card: on to the next step (`HintSystem.tourNext`).
   var next: () -> Void = {}
+  /// A step in the sidebar with the sidebar closed: opens it (`HintSystem.tourOpenSidebar`).
+  var openSidebar: () -> Void = {}
 }
 
 // MARK: - The glass key
