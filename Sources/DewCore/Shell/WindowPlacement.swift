@@ -26,4 +26,16 @@ public enum WindowPlacement {
     }
     return best?.frame
   }
+
+  /// Whether `MainWindowController.restoreFrame`'s `alreadySized` branch should still apply `expected` to `current`.
+  /// Freshly created windows (`earlyShown == nil`) correct any difference from `expected`. Adopted early splash windows
+  /// (`earlyShown != nil`) only do so while untouched (`!earlyAdjusted && current == earlyShown`), preserving any move
+  /// or resize — including a move away and back — made after the early window appeared.
+  public static func shouldApplyExpectedFrame(current: CGRect, expected: CGRect, earlyShown: CGRect?,
+                                              earlyAdjusted: Bool = false) -> Bool {
+    guard current != expected else { return false }
+    if earlyAdjusted { return false }
+    if let earlyShown { return current == earlyShown }
+    return true
+  }
 }

@@ -214,7 +214,11 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     // The Custom tab has no ScrollView, so there the VStack is the overlay's 280 pt, centred, whatever the scroll bars.
     let side = 12 + (sections && (tab == 2 || fitsWithoutScroller(tabHeight: tabHeight)) ? Self.legacyScrollerWidth / 2 : 0)
     e2eArea.frame = CGRect(x: side, y: y, width: max(0, bounds.width - 2 * side), height: max(0, bounds.height - y))
-    let tabsWidth = bounds.width - 2 * side - (hasDefault ? defaultButton.intrinsicContentSize.width + 16 : 0)
+    // "Default" is `Button("Default").padding(.horizontal, 8)`: its words' own width and 8 pt either side. The borderless
+    // button's intrinsic width has its bezel's room on top, 4 pt here, so the tabs came out 2 pt narrower each and "Icons"
+    // and "Default" sat 2-3 pt left of today's.
+    let defaultWidth = hasDefault ? defaultButton.attributedTitle.size().width : 0
+    let tabsWidth = bounds.width - 2 * side - (hasDefault ? defaultWidth + 16 : 0)
     let tabWidth = tabsWidth / CGFloat(tabButtons.count)
     for (i, button) in tabButtons.enumerated() {
       button.frame = CGRect(x: side + CGFloat(i) * tabWidth, y: y, width: tabWidth, height: tabHeight)
@@ -227,8 +231,11 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     }
     laidOutTab = tab
     if hasDefault {
+      // The button centres its words: its frame reaches past them by half its bezel's room on each side.
       let ds = defaultButton.intrinsicContentSize
-      defaultButton.frame = CGRect(x: bounds.width - 12 - 8 - ds.width, y: y + (tabHeight - ds.height) / 2, width: ds.width, height: ds.height)
+      let wordsEnd = bounds.width - side - 8
+      defaultButton.frame = CGRect(x: wordsEnd - defaultWidth - (ds.width - defaultWidth) / 2, y: y + (tabHeight - ds.height) / 2,
+                                   width: ds.width, height: ds.height)
     }
     y += tabHeight + 8
     let showsGrid = tab < 2
@@ -434,8 +441,9 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
       let wide = contentWidth > columnsWidth
       let inset = wide ? (contentWidth - columnsWidth) / 2 + columnShift : 0
       // Today's LazyVGrid: each row as tall as its 35 pt cells, 1 pt apart (36 pt), not the 33 pt column's 34 (measured
-      // 19 Nov: the rows drifted 2 px up each). The workspace editor's only (`wide`): the shelves' picker keeps its own.
-      let pitch = wide ? Self.cell + Self.spacing : Self.column + Self.spacing
+      // 19 Nov: the rows drifted 2 px up each). The folders', dividers' and shelves' picker (`FolderIconPicker`) is the same
+      // grid: at 34 it showed an eighth row against today's seven, the last one into the card's bottom edge.
+      let pitch = Self.cell + Self.spacing
       for section in sections {
         if let title = section.title {
           headers.append((CGRect(x: wide ? 0 : 1, y: y + 3, width: wide ? contentWidth : columnsWidth, height: 16), title))

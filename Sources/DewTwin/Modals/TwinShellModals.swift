@@ -436,6 +436,10 @@ final class TwinPeek: NSView {
   private var finding = false
   private var held = false
   private var heldObservation: TwinObservation?
+  /// The page's temporary width fit, as last read (`PeekModalContainer`'s `fit`): a fifth button under the column while
+  /// it's on, and the column a button taller.
+  private var fit: Double?
+  private var fitObservation: TwinObservation?
   /// Saved logins and addresses under the Peek's focused field (`PeekModalContainer`'s overlay): its page is a page of
   /// its own there (`PasswordsSystem+Popups`).
   private var suggestions: TwinPageSuggestions?
@@ -453,6 +457,7 @@ final class TwinPeek: NSView {
     find = app.runtime.peekFind(for: handle)
     finding = find?.isFinding == true
     held = presenter.holds(handle)
+    fit = find?.pageWidthFitFactor
     super.init(frame: .zero)
     paletteObservation = TwinObservation(value: { [weak app] in app?.palette.background }, changed: { [weak self] _ in
       guard let self else { return }
@@ -486,6 +491,16 @@ final class TwinPeek: NSView {
     buttons.keep = { [weak self] in self?.keep() }
     buttons.sendToSide = { [weak self] in self?.sendToSide() }
     buttons.popOut = { [weak self] in self?.popOut() }
+    buttons.widthFit = { [weak self] in _ = self?.handle.cancelPageWidthFit() }
+    buttons.fit = fit
+    if let find {
+      fitObservation = TwinObservation(value: { [weak find] in find?.pageWidthFitFactor }, changed: { [weak self, weak find] _ in
+        guard let self else { return }
+        self.fit = find?.pageWidthFitFactor
+        self.buttons.fit = self.fit
+        self.askLayout()
+      })
+    }
     findClip.wantsLayer = true
     findClip.layer?.masksToBounds = true
     findClip.layer?.cornerCurve = .continuous
@@ -604,7 +619,9 @@ final class TwinPeek: NSView {
     }
     TwinLayerMotion.set(outline, path: TwinShapes.continuous(card.insetBy(dx: 0.5, dy: 0.5), radius: cornerRadius - 0.5), animation: open)
     let overflow = TwinPeekButtons.overflow
-    buttons.frame = frames.buttons.insetBy(dx: -overflow, dy: -overflow)
+    var column = frames.buttons
+    if fit != nil { column.size.height += ShellGeometry.peekButtonSize.height + ShellGeometry.peekButtonSpacing }
+    buttons.frame = column.insetBy(dx: -overflow, dy: -overflow)
     buttons.place()
   }
 
@@ -676,6 +693,10 @@ final class TwinPeekButtons: NSView {
   var keep: (() -> Void)?
   var sendToSide: (() -> Void)?
   var popOut: (() -> Void)?
+  /// The width fit's button: Actual Size for the Peek's page (its temporary fit undone).
+  var widthFit: (() -> Void)?
+  /// The Peek's page's temporary width fit (nil: none, no fifth button).
+  var fit: Double? { didSet { if fit != oldValue { takeSpecs() } } }
 
   init(app: AppState) {
     self.app = app
@@ -708,6 +729,8 @@ final class TwinPeekButtons: NSView {
     var label: String
     var id: String
     var keys: [String]
+    /// Its accessibility hint (the width fit's: its words).
+    var hint: String?
   }
   private var specs: [Spec] = []
   private var specObservation: TwinObservation?
@@ -726,6 +749,11 @@ final class TwinPeekButtons: NSView {
     }
     specs.append(Spec(symbol: "pip.exit", label: inMiniWindow ? "Pop out to a new mini-window" : "Pop out to mini-window", id: "peek.popOut",
                       keys: keys(.sendPopupToMiniWindow)))
+    // The page fitted to the Peek's width: Actual Size undoes it (its key is Actual Size's, not the pop-up mapping's).
+    if let fit {
+      let title = DewToolTip.pageWidthFitTitle(fit)
+      specs.append(Spec(symbol: "arrow.left.and.right", label: title, id: "peek.widthFit", keys: app.keycaps(.zoomReset), hint: title))
+    }
     return specs
   }
 
@@ -735,18 +763,32 @@ final class TwinPeekButtons: NSView {
       specObservation = TwinObservation(value: { [weak self] in self?.readSpecs() ?? [] }, changed: { [weak self] _ in self?.takeSpecs() })
     }
     guard next != specs else { return }
+    // The same buttons (only words or keys changed, as the fit's amount): updated in place, so a hover or a tooltip on
+    // the column stays; the tooltips read `specs` when they show.
+    let same = next.map(\.id) == specs.map(\.id)
     specs = next
+    if same {
+      for (button, spec) in zip(buttons, next) {
+        button.setAccessibilityLabel(spec.label)
+        button.setAccessibilityHelp(spec.hint)
+      }
+      return
+    }
     buttons.forEach { $0.removeFromSuperview() }
     buttons = next.map { spec in
       let button = Button(app: app, symbol: spec.symbol, action: { [weak self] in self?.perform(spec.id) })
       button.setAccessibilityLabel(spec.label)
       button.setAccessibilityIdentifier(spec.id)
+      if let hint = spec.hint { button.setAccessibilityHelp(hint) }
       E2EViewFramesTwin.tag(button, spec.id)
       addSubview(button)
       return button
     }
     toolTips = zip(buttons, next).map { button, spec in
-      TwinToolTip(on: button, app: app, side: .leading, layer: .modal) { [DewToolTip(spec.label, shortcut: spec.keys)] }
+      let id = spec.id
+      return TwinToolTip(on: button, app: app, side: .leading, layer: .modal) { [weak self] in
+        (self?.specs.first { $0.id == id }).map { [DewToolTip($0.label, shortcut: $0.keys)] } ?? []
+      }
     }
     needsLayout = true
     place()
@@ -757,6 +799,7 @@ final class TwinPeekButtons: NSView {
     case "peek.close": close?()
     case "peek.keep": keep?()
     case "peek.sendToSide": sendToSide?()
+    case "peek.widthFit": widthFit?()
     default: popOut?()
     }
   }
@@ -855,6 +898,12 @@ final class TwinPeekButtons: NSView {
 
     /// Out of the accessibility tree while not drawn (hidden, or faded to nothing), as today's buttons leave it.
     override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
+
+    /// VoiceOver's press does the click's action, as today's Buttons.
+    override func accessibilityPerformPress() -> Bool {
+      action()
+      return true
+    }
 
     private func takeColors() {
       fillColor = app.palette.background

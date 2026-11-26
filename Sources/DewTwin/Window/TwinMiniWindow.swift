@@ -1221,7 +1221,7 @@ final class TwinMiniWindowTip: NSView {
       .withSymbolConfiguration(.init(pointSize: 10, weight: .bold))
     close.target = self
     close.action = #selector(tapClose)
-    close.setAccessibilityIdentifier("miniWindow.tip.dismiss")
+    TwinAccessibility.setIdentifier("miniWindow.tip.dismiss", on: close)
     // `.dewPlain`: the pointing hand.
     TwinPointer.button(close) { [weak self] in self?.close.isEnabled ?? false }
     for view in [titleLabel, textLabel, siteLabel, keysLabel, close] as [NSView] { addSubview(view) }
@@ -1259,6 +1259,12 @@ final class TwinMiniWindowTip: NSView {
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  /// Today's `the mini-window's tip` sets `miniWindow.tip` on a container that isn't an element: each element in it carries the id
+  /// (`TwinAccessibility.identified`).
+  override func accessibilityChildren() -> [Any]? {
+    TwinAccessibility.identified(accessibilityIdentifier(), super.accessibilityChildren() ?? [])
+  }
 
   override var isFlipped: Bool { true }
 

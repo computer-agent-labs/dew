@@ -402,7 +402,11 @@ enum E2EViewFramesTwin {
   ///
   /// An id Help's guides may point at (`UIAnchors.catalogue`) is a `.uiAnchor` in today's app (UIAnchorCatalogueTests
   /// checks the two sets are the same): tagged under one, the view is tagged in every build, as `anchor` does.
+  ///
+  /// A setup button keeps the id in every build as its `focusKey`: a list made again gives the focus to the new view with
+  /// the same id.
   static func tag(_ view: NSView, _ id: String, fileID: StaticString = #fileID, line: UInt = #line) {
+    (view as? TwinSetupButton)?.focusKey = id
     guard isAnchor(id) ? UIAnchors.enabled : UIAnchors.underE2E else { return }
     place(view, id, site: "\(fileID):\(line)")
   }

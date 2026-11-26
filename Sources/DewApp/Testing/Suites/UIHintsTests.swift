@@ -74,6 +74,16 @@ extension UISuites {
       // (The step's words fade out over 0.25 s as the result's come in.)
       await ctx.sleep(0.4)
       ctx.expect(onCard(w, "tour.card.showMe") == nil && onCard(w, "tour.card.result") != nil, "its result in place of its instructions, no Show me")
+      // VoiceOver reads the result line by its id, `tour.card.result` (the card once drew it with no element). Only
+      // where an assistive app reads the card at all (a shown desktop): there, the card itself is found by its id.
+      let cardInTree = UISuites.axHasIdentifier("tour.card")
+      ctx.log("\(step.rawValue): the card in the accessibility tree: \(cardInTree), its result line reads \(UISuites.axWords("tour.card.result"))")
+      if cardInTree {
+        // This step's own words (an earlier step's line left in the tree doesn't count).
+        let result = hints.tourCard?.result ?? ""
+        ctx.expect(!result.isEmpty && UISuites.axWords("tour.card.result").contains { $0.contains(result) },
+                   "an assistive app finds the \(step.rawValue) card's result line", "\(UISuites.axWords("tour.card.result"))")
+      }
       if holds {
         await ctx.sleep(2.5)
         ctx.expect(hints.tourCard?.step == step && hints.tourCard?.result != nil && onCard(w, "tour.card.next") != nil,

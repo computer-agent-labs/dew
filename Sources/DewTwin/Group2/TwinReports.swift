@@ -99,8 +99,8 @@ final class TwinReportSheet: NSView {
     cancel = TwinPromptCard.ActionButton(app: app, spec: TwinPromptCard.Button(title: "Cancel", role: .cancelAction, testID: "report.cancel") { [weak env] in
       env?.modals.dismiss()
     })
-    tooMuchLabel.setAccessibilityIdentifier("report.tooMuch")
-    errorLabel.setAccessibilityIdentifier("report.error")
+    TwinAccessibility.setIdentifier("report.tooMuch", on: tooMuchLabel)
+    TwinAccessibility.setIdentifier("report.error", on: errorLabel)
     for view in [editor, sent, tooMuchLabel, errorLabel, signInNote, send!, signIn!, cancel!] as [NSView] { body.addSubview(view) }
     sent.sheet = self
     load()
@@ -839,6 +839,20 @@ final class TwinReportSheet: NSView {
 
     override var isFlipped: Bool { true }
 
+    /// The icon (a layer) to VoiceOver, made once.
+    private var iconElement: NSAccessibilityElement?
+
+    /// Today's row to VoiceOver: its `Image(systemName:)` (an image named as the symbol) and its text. An id set on the row
+    /// (`report.slowFailed`, today's on the `HStack`) goes to both, as SwiftUI hands a container's id to the elements in it.
+    override func accessibilityChildren() -> [Any]? {
+      var children = TwinAccessibility.unignored(super.accessibilityChildren() ?? [])
+      if !icon.frame.isEmpty, let element = TwinAccessibility.iconElement(.symbol(name), parent: self, frame: icon.frame, reuse: iconElement) {
+        iconElement = element
+        children.insert(element, at: 0)
+      }
+      return TwinAccessibility.identified(accessibilityIdentifier(), children)
+    }
+
     func height(for width: CGFloat, available: CGFloat) -> CGFloat {
       guard wraps else { return Self.line }
       label.preferredMaxLayoutWidth = width - 22
@@ -874,7 +888,7 @@ final class TwinReportSheet: NSView {
       box.cell?.wraps = lines > 1
       box.cell?.lineBreakMode = lines > 1 ? .byWordWrapping : .byTruncatingTail
       (box.cell as? NSButtonCell)?.usesSingleLineMode = lines == 1
-      box.setAccessibilityIdentifier(id)
+      TwinAccessibility.setIdentifier(id, on: box)
       E2EViewFramesTwin.tag(box, id)
       addSubview(box)
     }
@@ -1257,7 +1271,7 @@ final class TwinReports: NSView {
     } else {
       let label = TwinWrappingLabel(loading ? "Looking…" : "Nothing sent yet. Report a problem or suggest an idea, and it shows here.",
                                     font: .systemFont(ofSize: 13), color: .secondaryLabelColor)
-      label.setAccessibilityIdentifier("reports.empty")
+      TwinAccessibility.setIdentifier("reports.empty", on: label)
       content.message = label
     }
     let env = self.env
@@ -1480,6 +1494,7 @@ final class TwinReportThread: NSView {
     dialog = TwinWideDialog(app: app, title: report?.title ?? code,
                             iconSpec: .symbol(report?.kind == .idea ? "lightbulb.fill" : "exclamationmark.bubble.fill"),
                             content: content, identifier: "report.thread")
+    dialog.handsIdentifier = true
     addSubview(dialog)
     content.build(report: report, messages: thread?.messages ?? [], error: error, sending: sending)
     content.field.stringValue = reply
@@ -1558,7 +1573,7 @@ final class TwinReportThread: NSView {
       field.cell?.isScrollable = false
       field.maximumNumberOfLines = 4
       field.delegate = self
-      field.setAccessibilityIdentifier("report.thread.reply")
+      TwinAccessibility.setIdentifier("report.thread.reply", on: field)
     }
 
     @available(*, unavailable)
@@ -1612,7 +1627,7 @@ final class TwinReportThread: NSView {
       if let report {
         let build = AppVersion.build()
         let status = TwinWrappingLabel("\(report.code) · \(report.statusTitle(currentBuild: build))", font: .systemFont(ofSize: 13, weight: .semibold))
-        status.setAccessibilityIdentifier("report.thread.status")
+        TwinAccessibility.setIdentifier("report.thread.status", on: status)
         let statusDetail = TwinWrappingLabel(report.statusDetail(currentBuild: build), font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
         let head = Pair(top: status, bottom: statusDetail, spacing: 2)
         parts.append(head)
@@ -1643,7 +1658,7 @@ final class TwinReportThread: NSView {
       }
       if let error {
         let label = TwinWrappingLabel(error, font: .systemFont(ofSize: 12), color: .mildDanger)
-        label.setAccessibilityIdentifier("report.thread.error")
+        TwinAccessibility.setIdentifier("report.thread.error", on: label)
         parts.append(label)
       }
       let back = TwinPromptCard.ActionButton(app: app, spec: .init(title: "‹ Your reports", role: .secondaryAction, testID: "report.thread.back",
@@ -1759,6 +1774,21 @@ final class TwinReportThread: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
+
+    /// The paperclip (a layer) to VoiceOver, made once: today's `Image(systemName: "paperclip")` is an image of its own,
+    /// before the text (and carries the thread's `report.thread`, handed by the dialog).
+    private var clipElement: NSAccessibilityElement?
+
+    override func accessibilityChildren() -> [Any]? {
+      var children = TwinAccessibility.unignored(super.accessibilityChildren() ?? [])
+      if !clip.frame.isEmpty,
+         let element = TwinAccessibility.iconElement(.symbol("paperclip"), parent: self, frame: clip.frame, reuse: clipElement, namesUnnamed: true) {
+        clipElement = element
+        children.insert(element, at: 0)
+      }
+      return children
+    }
+
     func height(for width: CGFloat, available: CGFloat) -> CGFloat { 16 }
     override func layout() {
       super.layout()
