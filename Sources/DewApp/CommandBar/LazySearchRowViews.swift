@@ -222,7 +222,8 @@ struct LazySearchPassageRow: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.horizontal, 16)
     .background {
-      if highlighted { HoveredSurface(tint: highlightColor).smoothCornerRadius(ModalOptionRow.highlightRadius) }
+      // The highlighted row is Lazy Search's raised key, as every other row of it; the action keeps its accent.
+      if highlighted { LazySearchHighlight() }
     }
     .padding(.horizontal, 8)
     .contentShape(Rectangle())
@@ -382,7 +383,6 @@ extension LazySearchAnswerRow: Equatable {
 /// Out of the list, so ⏎ and the arrows stay with the top rows; a click on it, or ⌘C in the field with nothing
 /// selected, copies it and the bar closes (`LazySearchModel.copyAnswerAboveBar`).
 struct LazySearchAnswerAboveBar: View {
-  @Environment(\.colorScheme) private var colorScheme
   /// The room over the bar in its window (`CommandModalLayer`): an open credit scrolls rather than leaving it.
   @Environment(\.lazySearchRoomAboveBar) private var roomAboveBar
   let model: LazySearchModel
@@ -408,10 +408,9 @@ struct LazySearchAnswerAboveBar: View {
       .padding(.vertical, 2)
       // Its keys' right edge on the bar's chips' (4.5 pt further right).
       .padding(.trailing, 4)
-      // The bar's own glass and, in light mode, its near-opaque fill under it, so it reads as one of its rows; its own
+      // The bar's own glass (no solid fill under it in light, as the bar), so it reads as one of its rows; its own
       // shadow, as the bar draws its own (`GlassPanelShadow`).
       .background(PanelGlass(rimInset: 1, reportsFrame: false))
-      .background(colorScheme == .light ? Color(white: 0.957).opacity(0.94) : Color.clear)
       .clipShape(shape)
       .panelOverlay(showOverlay: true, cornerRadius: 14)
       .background {
@@ -680,7 +679,8 @@ private struct LazySearchRaisedRow: View {
     let dark = colorScheme == .dark
     let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
     Group {
-      if let palette, palette.glassFrame {
+      // The panel's own rule (`PanelGlass`): live glass from macOS 26, also in full screen, where the frame turns solid.
+      if let palette, LiquidGlass.isAvailable {
         FrameGlass(fill: dark && !palette.incognito ? palette.background.lighten(by: 10, invertInDarkMode: false) : palette.background,
                    shape: shape,
                    fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : dark ? nil : 0.92)
