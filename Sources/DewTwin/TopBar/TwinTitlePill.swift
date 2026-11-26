@@ -376,7 +376,11 @@ final class TwinTitlePill: NSView {
     if rowFade.leaving { return nil }
     // Cut off by its row: nothing there takes the pointer.
     if let clip = rowClip, let superview, !clip.contains(convert(point, from: superview)) { return nil }
-    return super.hitTest(point)
+    let hit = super.hitTest(point)
+    // A mini-window's title (its favicon and words) takes its press as the pill: the pill's first click and its drag
+    // are the window's (`acceptsFirstMouse`, `mouseDragged`), not the label's. The workspace breadcrumb keeps its own.
+    if miniWindow, let hit, hit !== self, hit.isDescendant(of: titleGroup), !hit.isDescendant(of: breadcrumb) { return self }
+    return hit
   }
   /// In today's order (`TitleBarPill`'s declaration): the workspace breadcrumb, the favicon and the title, then back,
   /// forward, Summarize, the Incognito tag, the title's "Edit address" and the right-hand buttons.
@@ -1288,25 +1292,48 @@ final class TwinTitlePill: NSView {
   }
   /// The press began on the title.
   private var pressBegan = false
+  /// A mini-window's press on the title, for the window's drag (`mouseDragged`).
+  private var titleDown: NSEvent?
+  /// How far (pt) a mini-window's title press moves before it drags the window: past a click's 3–4 pt wobble (today's
+  /// `PageAddressHandle` slop in a mini-window).
+  static let miniWindowDragSlop: CGFloat = 6
 
-  // Pointer action: none — a button
+  /// A mini-window's title takes the first click, so a link's mini-window opened behind drags by its title at once
+  /// (today's `PageAddressHandle(acceptsFirstClick:)`); the main window's pill doesn't.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { miniWindow }
+
+  // Pointer action: top-bar-drag
   override func mouseDown(with event: NSEvent) {
     // Only the title takes a click (its zone); the rest of the pill around the controls does nothing.
     pressBegan = zones.center.contains(convert(event.locationInWindow, from: nil))
     pressingTitle = pressBegan
+    titleDown = pressBegan && miniWindow ? event : nil
   }
 
-  // Pointer action: none — a button
+  // Pointer action: top-bar-drag
   override func mouseDragged(with event: NSEvent) {
     guard pressBegan else { return }
+    // A mini-window's title, moved past a click's wobble: the window server drags the window from that mouse-down (as
+    // the header's empty strip, `TopBarChromeNSView`), and the let-go edits nothing (today's `PageAddressHandleNSView`).
+    if let down = titleDown, let window {
+      let at = event.locationInWindow, from = down.locationInWindow
+      if hypot(at.x - from.x, at.y - from.y) >= Self.miniWindowDragSlop {
+        titleDown = nil
+        pressBegan = false
+        pressingTitle = false
+        if !window.styleMask.contains(.fullScreen) { window.performDrag(with: down) }
+        return
+      }
+    }
     // Dragged off the title it no longer looks held (a release there doesn't edit).
     pressingTitle = zones.center.contains(convert(event.locationInWindow, from: nil))
   }
 
-  // Pointer action: none — a button
+  // Pointer action: top-bar-drag
   override func mouseUp(with event: NSEvent) {
     let began = pressBegan
     pressBegan = false
+    titleDown = nil
     pressingTitle = false
     guard began, zones.center.contains(convert(event.locationInWindow, from: nil)) else { return }
     editAddress()
@@ -1318,6 +1345,7 @@ final class TwinTitlePill: NSView {
     if window == nil {
       pressBegan = false
       pressingTitle = false
+      titleDown = nil
     }
   }
 
