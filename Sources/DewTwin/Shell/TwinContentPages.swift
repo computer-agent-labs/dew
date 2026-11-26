@@ -142,6 +142,12 @@ final class TwinErrorPage: NSView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  /// Today's `ErrorPageView` sets `content.errorPage` on a container that isn't an element: each element in it carries the id
+  /// (`TwinAccessibility.identified`).
+  override func accessibilityChildren() -> [Any]? {
+    TwinAccessibility.identified(accessibilityIdentifier(), super.accessibilityChildren() ?? [])
+  }
+
   override var isFlipped: Bool { true }
 
   private var appeared = false
@@ -509,6 +515,12 @@ final class TwinIncognitoNewPage: NSView {
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  /// Today's `IncognitoNewPageView` sets `content.incognitoNewPage` on a container that isn't an element: each element in it carries the id
+  /// (`TwinAccessibility.identified`).
+  override func accessibilityChildren() -> [Any]? {
+    TwinAccessibility.identified(accessibilityIdentifier(), super.accessibilityChildren() ?? [])
+  }
 
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }

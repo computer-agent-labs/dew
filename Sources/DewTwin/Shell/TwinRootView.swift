@@ -1072,11 +1072,12 @@ final class TwinRootView: NSView {
     // else in the root re-runs on a key change: the shell's state doesn't read it, so no root layout either.
     // `AppState.rootAnimationsWhole` (`DEW_ROOT_ANIMATIONS_WHOLE=1`, or `DEW_TOASTS_IN_ROOT=1` and the switches below
     // it): the old whole-root way, where a key change re-rendered the root: the root reads its state again and lays
-    // the shell out once more, as RootView's body did.
-    keyDim.layer?.opacity = app.isKeyWindow ? 0 : 1
-    observations.append(TwinObservation(value: { app.isKeyWindow }, changed: { [weak self] _ in
+    // the shell out once more, as RootView's body did. Off while the first-launch intro plays (`showsInactiveDim`,
+    // main's 9e2f5f734: a macOS prompt taking the keyboard mid-intro dimmed the card's glass and mark); in at its end.
+    keyDim.layer?.opacity = app.showsInactiveDim ? 1 : 0
+    observations.append(TwinObservation(value: { app.showsInactiveDim }, changed: { [weak self] _ in
       guard let self else { return }
-      TwinLayerMotion.set(self.keyDim.layer!, "opacity", to: app.isKeyWindow ? 0 : 1,
+      TwinLayerMotion.set(self.keyDim.layer!, "opacity", to: app.showsInactiveDim ? 1 : 0,
                           animation: AnimationPolicy.app(.easeInOut(duration: 0.2)))
       self.keyDim.noteChange()
       if AppState.rootAnimationsWhole {

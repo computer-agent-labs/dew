@@ -358,7 +358,7 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
     search.font = .systemFont(ofSize: NSFont.systemFontSize)
     search.delegate = self
     search.focusChanged = { [weak app] focused in app?.buttonEditing.searchHasKeyboard = focused }
-    search.setAccessibilityIdentifier("buttonEditor.search")
+    TwinAccessibility.setIdentifier("buttonEditor.search", on: search)
     E2EViewFramesTwin.tag(search, "buttonEditor.search")
     space.action = { [weak app] in
       guard let app else { return }

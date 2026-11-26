@@ -53,6 +53,12 @@ final class TwinPageTroubleOverlay: NSView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  /// Today's `PageTroubleCover` sets `content.pageTrouble` on a container that isn't an element: each element in it carries the id
+  /// (`TwinAccessibility.identified`).
+  override func accessibilityChildren() -> [Any]? {
+    TwinAccessibility.identified(accessibilityIdentifier(), super.accessibilityChildren() ?? [])
+  }
+
   override var isFlipped: Bool { true }
 
   /// A page that works never has anything of this in its way, even while the cover fades out.

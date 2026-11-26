@@ -168,7 +168,7 @@ final class TwinProfilesPage: NSView, NSTextFieldDelegate {
     field.placeholderString = "Profile name"
     field.stringValue = profile.name
     field.delegate = self
-    field.setAccessibilityIdentifier("preferences.profiles.name")
+    TwinAccessibility.setIdentifier("preferences.profiles.name", on: field)
     nameField = field
     DispatchQueue.main.async { [weak field] in field?.window?.makeFirstResponder(field) }
     return field

@@ -239,7 +239,14 @@ final class TwinRaccoonGamePage: NSView, TwinDewPageView {
   let identity: Identity
   /// The page area under the band: the game's place (`content.raccoonGame`), or the offer's.
   private let board = Flipped()
-  private final class Flipped: NSView { override var isFlipped: Bool { true } }
+  /// Its id (`content.raccoonGame`, in Main) goes to the element in it, as today's container hands it out: today's
+  /// game's web view, an AppKit view, reads it (axids, 26 Nov: AXGroup "Find the Raccoon").
+  private final class Flipped: NSView {
+    override var isFlipped: Bool { true }
+    override func accessibilityChildren() -> [Any]? {
+      TwinAccessibility.identified(accessibilityIdentifier(), super.accessibilityChildren() ?? [])
+    }
+  }
   private var offer: TwinRaccoonOffer?
   private var game: TwinRaccoonGameWebView?
   /// The pages whose names this page's game uses for its tabs: dealt once, so the game's tabs and Dew's rows agree.
@@ -319,6 +326,8 @@ final class TwinRaccoonGamePage: NSView, TwinDewPageView {
   private func show() {
     guard window != nil else { return }
     if shown.side {
+      // The offer has its own id (`content.raccoonGame.offer`); the game's is only Main's.
+      board.setAccessibilityIdentifier(nil)
       let view = offer ?? {
         let view = TwinRaccoonOffer(app: app)
         board.addSubview(view)
@@ -449,6 +458,12 @@ final class TwinRaccoonOffer: NSView {
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  /// Today's `RaccoonGamePage's offer` sets `content.raccoonGame.offer` on a container that isn't an element: each element in it carries the id
+  /// (`TwinAccessibility.identified`).
+  override func accessibilityChildren() -> [Any]? {
+    TwinAccessibility.identified(accessibilityIdentifier(), super.accessibilityChildren() ?? [])
+  }
 
   override var isFlipped: Bool { true }
 

@@ -62,6 +62,9 @@ final class TwinTitlePill: NSView {
   /// A page served from this Mac: its project's button (`.project`), first of the
   /// situational ones, its width from its label.
   private let project: TwinLocalProjectChip
+  /// The page fitted to its pane's width (`.widthFit`, after a local page's project): in the accent; a click is Actual
+  /// Size (`app.zoom(_, .reset)`), which undoes the fit.
+  private let widthFit = TwinPillIconButton(symbol: "arrow.left.and.right")
   /// `IncognitoTag`, on a private page.
   private let incognitoTag = TwinIncognitoTag()
   /// The focus indicator's box, for its tooltip ("Currently typing" / "Currently focused").
@@ -160,6 +163,8 @@ final class TwinTitlePill: NSView {
     var showsPasswords = false
     /// The local page's project button (`LocalProjectButton`): nil without one (and always in a mini-window's pill).
     var project: LocalProjectButton?
+    /// The page's temporary width fit (`TabLiveState.pageWidthFitFactor`), nil at its own zoom.
+    var pageWidthFitFactor: Double?
     var accent: NSColor = .accentMain
     var showsURL = false
     var crumb: Crumb?
@@ -209,12 +214,19 @@ final class TwinTitlePill: NSView {
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
     }
     project.isHidden = true
-    for view in ([titleGroup, titleArea, back, forward, reload, copyLink, summary, translator, pip, passwords, project, incognitoTag, focusHost] as [NSView?]).compactMap { $0 } {
+    for view in ([titleGroup, titleArea, back, forward, reload, copyLink, summary, translator, widthFit, pip, passwords, project, incognitoTag,
+                  focusHost] as [NSView?]).compactMap({ $0 }) {
       addSubview(view)
     }
     // `app.togglePictureInPicture(of:)`: from a page's full screen it waits for the page to leave it first.
     pip.action = { [weak self] in if let self, let tab = self.tab { self.app.togglePictureInPicture(of: tab) } }
     passwords.action = { [weak self] in if let self, let tab = self.tab { self.app.passwords?.keyButtonAction(tabID: tab.id) } }
+    widthFit.highlighted = true
+    // Only while the page is still fitted: a fit that ended under a held press leaves the site's own zoom alone, as
+    // today's button leaves with the fit.
+    widthFit.action = { [weak self] in
+      if let self, let tab = self.tab, tab.liveState.pageWidthFitFactor != nil { self.app.zoom(tab.id, .reset) }
+    }
     focusIndicator.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(focusIndicator)
     back.action = { [weak self] in if let self, let tab = self.tab { self.app.runtime.goBack(tab) } }
@@ -395,13 +407,16 @@ final class TwinTitlePill: NSView {
     return hit
   }
   /// In today's order (`TitleBarPill`'s declaration): the workspace breadcrumb, the favicon and the title, then back,
-  /// forward, Summarize, the Incognito tag, the title's "Edit address" and the right-hand buttons.
+  /// forward, Summarize, the Incognito tag, the title's "Edit address" and the right-hand buttons. Each carries
+  /// `topbar.titleBar` over its own id: today's sets it on the whole pill, a container that isn't an element (axids, 26
+  /// Nov: the favicon, the title, Edit address and Link all read `topbar.titleBar`).
   override func accessibilityChildren() -> [Any]? {
     guard !rowFade.leaving else { return [] }
     let order = ([breadcrumb, favicon, title, back, forward, summary, incognitoTag, titleArea] as [NSView?]).compactMap { $0 }
-    return TwinAccessibility.ordered(super.accessibilityChildren() ?? []) { child in
+    let children = TwinAccessibility.ordered(super.accessibilityChildren() ?? []) { child in
       order.firstIndex { TwinAccessibility.isIn(child, $0) } ?? order.count
     }
+    return TwinAccessibility.identified(accessibilityIdentifier(), children)
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -505,6 +520,7 @@ final class TwinTitlePill: NSView {
     s.inPictureInPicture = live.isInPictureInPicture
     s.showsPasswords = app.passwords?.showsKeyButton(tabID: tab.id) == true
     if !miniWindow { s.project = Self.projectLabel(tab: tab, app: app) }
+    s.pageWidthFitFactor = live.pageWidthFitFactor
     s.accent = side ? app.palette.accentAlt : app.palette.accent
     s.showsURL = app.preferences.showURLInTitleBar
     // `showsWorkspace, miniWindow || (leftPanelFloatingEnabled && focusModeCache != true)`: not because focus mode floated
@@ -549,7 +565,7 @@ final class TwinTitlePill: NSView {
 
   /// A built-in, one moved here from the top bar, one of the person's own, a space, or the "…" of the ones that folded.
   enum PillButton: Hashable {
-    case reload, pip, passwords, translator, copyLink, project
+    case reload, pip, passwords, translator, copyLink, widthFit, project
     case other(ButtonLayout.BuiltIn)
     case command(CommandID)
     case space(Int)
@@ -568,7 +584,7 @@ final class TwinTitlePill: NSView {
       case .other(let b): return .builtIn(b)
       case .command(let id): return .command(id)
       case .space(let n): return .space(n)
-      case .pip, .passwords, .translator, .project, .overflow: return nil
+      case .pip, .passwords, .translator, .widthFit, .project, .overflow: return nil
       }
     }
 
@@ -621,20 +637,21 @@ final class TwinTitlePill: NSView {
       + (isPrivate ? TwinIncognitoTag.width + TwinIncognitoTag.leading : 0) + navigation
     let crumb = app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true && tab.workspace != nil
     let projectWidth = projectLabel(tab: tab, app: app).map(LocalProjectButtonMetrics.width) ?? 0
-    let situational = (live.hasVideo ? 1 : 0) + (app.passwords?.showsKeyButton(tabID: tab.id) == true ? 1 : 0)
+    let situational = (live.pageWidthFitFactor != nil ? 1 : 0) + (live.hasVideo ? 1 : 0) + (app.passwords?.showsKeyButton(tabID: tab.id) == true ? 1 : 0)
       + (AppExtras.topBar?.showsTranslator(on: tab, app: app) == true ? 1 : 0)
     let right = CGFloat(situational + (foldable(app).isEmpty ? 0 : 1)) * iconWidth + projectWidth
     return left + 10 + ButtonFit.titleMinimum + (crumb ? ButtonFit.breadcrumbMinimum : 0) + right
   }
 
   /// The right-hand buttons with `fold`'s out (`TitleBarPill.rightButtons`): the title bar's in the person's order,
-  /// reload only while the pointer is on the pill (never while customizing), Picture in Picture, passwords and translate
-  /// while they apply just before copy link (or last without it); the person's own and the moved built-ins on the main
-  /// row's pill only; spaces only between two buttons; the "…" last when some folded.
+  /// reload only while the pointer is on the pill (never while customizing), the width fit, Picture in Picture, passwords
+  /// and translate while they apply just before copy link (or last without it); the person's own and the moved built-ins
+  /// on the main row's pill only; spaces only between two buttons; the "…" last when some folded.
   private func rightButtons(_ fold: ButtonFold?, _ s: Shown, hovering: Bool) -> [PillButton] {
     var situational: [PillButton] = []
     // A page served from this Mac: its project, first, next to the title.
     if s.project != nil { situational.append(.project) }
+    if s.pageWidthFitFactor != nil { situational.append(.widthFit) }
     if s.hasVideo { situational.append(.pip) }
     if s.showsPasswords { situational.append(.passwords) }
     if s.showsTranslator { situational.append(.translator) }
@@ -689,6 +706,15 @@ final class TwinTitlePill: NSView {
     reload.symbol = shownLoading ? "xmark" : "arrow.clockwise"
     pip.symbol = shown.inPictureInPicture ? "pip.exit" : "pip.enter"
     pip.highlighted = shown.inPictureInPicture
+    // Named by its tooltip's words, and hinted with them (today's `.accessibilityLabel(…, isEnabled: button == .widthFit)`
+    // and `.accessibilityHint`).
+    if let factor = shown.pageWidthFitFactor {
+      let title = DewToolTip.pageWidthFitTitle(factor)
+      if widthFit.accessibilityLabel() != title {
+        widthFit.setAccessibilityLabel(title)
+        widthFit.setAccessibilityHelp(title)
+      }
+    }
     retag()
     closeSitePopoverIfMoved()
     // The translator's popover hangs from its button while it shows (TitleBarPill's `dewAgentTranslatorPopover`): laid out
@@ -726,6 +752,7 @@ final class TwinTitlePill: NSView {
       (translator, ["\(prefix).button.character.bubble.fill", "topbar.translator"]),
       (pip, ["\(prefix).button.\(pip.symbol)"]),
       (passwords, ["\(prefix).button.key.fill"]),
+      (widthFit, ["\(prefix).button.arrow.left.and.right"]),
       (self, [miniWindow ? "miniWindow.titleBar.\(id)" : side ? "topbar.side.titleBar" : "topbar.titleBar"]),
       (titleGroup, id.isEmpty ? [] : ["\(miniWindow ? "miniWindow" : "topbar").title.\(id)"]),
       // The title's room ("Your buttons": it keeps `ButtonFit.titleMinimum` before buttons fold).
@@ -766,6 +793,10 @@ final class TwinTitlePill: NSView {
       TwinToolTip(on: passwords, app: app) { [weak self] in
         guard let self, let tab = self.tab else { return [] }
         return [DewToolTip(self.app.passwords?.pendingSave(tabID: tab.id) != nil ? "Save password" : "Passwords")]
+      },
+      TwinToolTip(on: widthFit, app: app) { [weak self] in
+        guard let self, let tab = self.tab else { return [] }
+        return [DewToolTip(DewToolTip.pageWidthFitTitle(tab.liveState.pageWidthFitFactor ?? 1), shortcut: self.app.keycaps(.zoomReset))]
       },
       TwinToolTip(on: copyLink, app: app) { [weak app] in
         guard let app else { return [] }
@@ -918,7 +949,8 @@ final class TwinTitlePill: NSView {
     // Right: reload while the pointer is on the pill, then the translator, then copy link; 5 pt at the end.
     var right = bounds.width - 5
     zones.right = CGRect(x: right, y: 0, width: 5, height: height)
-    // From the right: copy link, the translator, the key, Picture in Picture, reload (`rightButtons`' order, reversed).
+    // From the right: copy link, the translator, the key, Picture in Picture, the width fit, reload (`rightButtons`' order,
+    // reversed).
     // Each comes and goes on `.transition(.opacity)`, under the layout's curve (at once without one); one coming in is at
     // its place at once, the others move over for it.
     // The buttons in the layout's order ("Your buttons", `rightButtons`), the main row's pill folding what has no room
@@ -927,7 +959,8 @@ final class TwinTitlePill: NSView {
     let fold = chosenFold(s, width: bounds.width)
     let buttons = rightButtons(fold, s, hovering: hoveringPill)
     laidFold = fold
-    let fixed: [PillButton: TwinPillIconButton] = [.reload: reload, .pip: pip, .passwords: passwords, .translator: translator, .copyLink: copyLink]
+    let fixed: [PillButton: TwinPillIconButton] = [.reload: reload, .pip: pip, .passwords: passwords, .translator: translator, .copyLink: copyLink,
+                                                   .widthFit: widthFit]
     let wanted = Set(buttons)
     // The project's button: out on `.transition(.opacity)` where it was, under the layout's curve.
     if !wanted.contains(.project), !project.isHidden { fadeProject(in: false) }
@@ -2384,5 +2417,14 @@ final class TwinIncognitoTag: NSView {
     // The label's 2 pt inset before its word (NSTextField's cell) taken back; on whole pixels, a half going up (above).
     label.frame = TwinPixelSnap.snap(CGRect(x: start + Self.symbolWidth + 5 - 2, y: Self.upward((bounds.height - ls.height) / 2, scale: scale),
                                             width: ls.width, height: ls.height), in: self)
+  }
+}
+
+extension DewToolTip {
+  /// The width fit's words (TopBarView.swift's `DewToolTip.pageWidthFitTitle`): its tooltip, its name and hint, in the
+  /// title bar and on Peek's button.
+  static func pageWidthFitTitle(_ factor: Double) -> String {
+    let percent = factor.formatted(.percent.precision(.fractionLength(0...2)))
+    return "Page fitted to \(percent). Click for Actual Size."
   }
 }
