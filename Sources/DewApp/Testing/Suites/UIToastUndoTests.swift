@@ -195,6 +195,11 @@ extension UISuites {
         // Today's stack casts its shadows as it moves (`.shadow`s of what it draws); none appear only once it rests.
         ctx.expect(entrance.moving > 0 && entrance.shadowless == 0, "\(name): its shadows come up with it", detail)
       }
+      // As it found them: the glass frame and no toast (the next test, the toast layer's, reads its card's place right
+      // after posting, and found this test's last card still up, on the frame it switched back to).
+      app.forcesSolidFrame = false
+      try await Self.clearToasts(ctx, app, w)
+      await ctx.sleep(0.8)
     }
 
     // ⇧⌘T's command (Traditional): the page marked as done last comes back though another page was moved since, and
