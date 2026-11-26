@@ -190,4 +190,32 @@ final class ShortcutHintTests: XCTestCase {
     // ⇧⌘T reopens a page: New page in the side has no shortcut.
     XCTAssertEqual(store.keycaps(for: .newPageInSide), [])
   }
+
+  /// Every walkthrough step and contextual tip command resolves to the right keycaps in both Modern and Traditional
+  /// modes (including the Classic v1 shortcuts and Tidy's Undo key).
+  func testWalkthroughAndTipCommandsFollowModernAndTraditionalModes() {
+    let modern = makeStore(.modern)
+    let traditional = makeStore(.traditional)
+    let expected: [(CommandID, modern: [String], traditional: [String])] = [
+      (.doneMainPage, ["d"], ["command", "w"]),
+      (.goToQuick, ["q"], ["control", "q"]),
+      (.toggleAssistant, ["a"], ["command", "option", "a"]),
+      (.sendToSideView, ["shift", "arrow.right"], ["shift", "control", "arrow.right"]),
+      (.undoLastAction, ["z"], ["command", "z"]),
+      (.focusMode, ["f"], ["shift", "command", "f"]),
+      (.showShelves, ["option", "b"], ["shift", "command", "b"]),
+      (.toggleCheatSheet, ["c"], ["command", "/"]),
+      (.previousWorkspace, ["command", "arrow.up"], ["command", "control", "arrow.up"]),
+      (.nextWorkspace, ["command", "arrow.down"], ["command", "control", "arrow.down"]),
+      (.showAllWorkspaces, ["shift", "command", "a"], ["shift", "command", "a"]),
+      (.toggleMainPagePopOut, ["option", "o"], ["option", "o"]),
+    ]
+    for (command, mod, trad) in expected {
+      XCTAssertEqual(modern.keycaps(for: command), mod, "modern \(command)")
+      XCTAssertEqual(traditional.keycaps(for: command), trad, "traditional \(command)")
+    }
+    // Lazy Search shows Space in Modern and ⌘T (via `.newPage`) in Traditional.
+    XCTAssertEqual(modern.keycaps(for: .lazySearch), ["space"])
+    XCTAssertEqual(traditional.keycaps(for: .newPage), ["command", "t"])
+  }
 }

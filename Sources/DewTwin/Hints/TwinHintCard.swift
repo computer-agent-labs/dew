@@ -6,9 +6,10 @@ import DewCore
 // and ✓ on one row, the words under it), the same interior as the sidebar's footer strip, the mini-window's and the card
 // beside a Lazy Search row; the tour's is the large one (step dots, a 22 pt title, "Skip tour" and "Show me"); both are
 // this file's pieces, laid out with today's stacks' spacings and drawn in one pass:
-// - The surface is a toast's with the cards' last design round: the frame's own colour, solid ("the card's fill
-//   solid, so nothing behind it can be read"; a warm charcoal in dark mode, with a white hairline), with the rows' emboss
-//   on its outline, tip included. Today's glass under that fill shows nothing through it, so the twin lays the fill alone.
+// - The surface is a toast's: Dew's Liquid Glass (`MaxGlassView` cut to `HintCardShape`) tinted with
+//   `palette.background` (65 % light / 85 % dark / Ink glass in incognito) and the rows' emboss on its outline, tip
+//   included. No rim. In full screen, with Reduce Transparency, or where our glass can't draw, the fill is solid
+//   `palette.background` (plus a 0.5 pt inner hairline in light mode; dark already has the emboss's white hairline).
 // - The title is the setup's face (the brand font bold), the words the system's, with Lazy Search's clear glass keys in the
 //   sentence (`HintGlassKey`), the caps of one shortcut never parted (`HintBodyText`'s runs and `HintFlow`).
 // - The tour's last row is the setup's pair: the quiet action as words at the left, the main one a small flat button at
@@ -38,11 +39,15 @@ struct HintInk {
                    discInk: colour.readable(on: palette.background, minimum: increasedContrast ? 7 : 3))
   }
 
-  /// Ink on a part filled with the accent or a tour step's colour: the frame's colour, as on the setup's main action;
-  /// with Increase Contrast its lightness moves until it reads at 7:1 on `fill` (the fill is never reshaded).
+  /// Ink on a part filled with the accent or a tour step's colour ("Got it!", "Start browsing", the glyph, the ✓):
+  /// `NSColor.staticBackground` in Magic mode (outside incognito, where `palette.background` tints with the wallpaper
+  /// or page colour and turned button labels purple), and `palette.background` everywhere else (Light, Dark, Auto,
+  /// Custom themes, and incognito). With Increase Contrast its lightness moves until it reads at 7:1 on `fill` (the
+  /// fill is never reshaded).
   @MainActor
   static func onAccentFill(_ palette: Palette, on fill: NSColor? = nil, increasedContrast: Bool = false) -> NSColor {
-    increasedContrast ? palette.background.readable(on: fill ?? palette.accent, minimum: 7) : palette.background
+    let base: NSColor = palette.setting == .magic && !palette.incognito ? .staticBackground : palette.background
+    return increasedContrast ? base.readable(on: fill ?? palette.accent, minimum: 7) : base
   }
 }
 
@@ -147,7 +152,7 @@ private enum HintCardPlanner {
     }
     for part in parts {
       switch part {
-      case .text(let text):
+      case .text(let text), .emphasis(let text):
         guard !text.isEmpty else { continue }
         if text.hasPrefix(" ") { joins = false }
         for word in text.split(separator: " ", omittingEmptySubsequences: true).map(String.init) {
@@ -613,6 +618,7 @@ enum HintArt {
     var shape: String
     var dark: Bool
     var fill: [CGFloat]
+    var hairline: [CGFloat]
     var scale: CGFloat
   }
   private static var surfaces: [SurfaceKey: CGImage] = [:]
@@ -620,10 +626,12 @@ enum HintArt {
   static let surfaceReach: CGFloat = 8
 
   /// The card's surface (`HintCardSurface` with `HintEmboss`): the fill in the card's shape, the quiet shadow outside it
-  /// (down and a little right), and the thin light just inside its top edge and right side, the tip left unlit. Drawn
-  /// `surfaceReach` past the card all round.
-  static func surface(size: CGSize, shape: HintCardShape, fill: CGColor, dark: Bool, scale: CGFloat) -> CGImage? {
-    let key = SurfaceKey(width: size.width, height: size.height, shape: "\(shape)", dark: dark, fill: fill.components ?? [], scale: scale)
+  /// (down and a little right), an optional light-mode solid hairline (`lightHairline`), and the thin light just inside
+  /// its top edge and right side, the tip left unlit. Drawn `surfaceReach` past the card all round.
+  static func surface(size: CGSize, shape: HintCardShape, fill: CGColor, dark: Bool, scale: CGFloat,
+                      lightHairline: CGColor? = nil) -> CGImage? {
+    let key = SurfaceKey(width: size.width, height: size.height, shape: "\(shape)", dark: dark,
+                         fill: fill.components ?? [], hairline: lightHairline?.components ?? [], scale: scale)
     if let cached = surfaces[key] { return cached }
     let reach = surfaceReach
     let canvas = CGSize(width: size.width + 2 * reach, height: size.height + 2 * reach)
@@ -652,6 +660,16 @@ enum HintArt {
       context.addPath(outline)
       context.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.16))
       context.setLineWidth(1.5)
+      context.strokePath()
+      context.restoreGState()
+    } else if let lightHairline {
+      // 0.5 pt inner hairline in light solid fallback (inner half of a 1 pt stroke clipped to the outline).
+      context.saveGState()
+      context.addPath(outline)
+      context.clip()
+      context.addPath(outline)
+      context.setStrokeColor(lightHairline)
+      context.setLineWidth(1)
       context.strokePath()
       context.restoreGState()
     }
@@ -732,12 +750,40 @@ enum HintCardShadowMetrics {
   static let reach: CGFloat = 48
 }
 
+/// Non-hit-testing flipped host for decorative card layers (contrast veil, embossed surface, contrast edge, outside shadow).
+@MainActor
+final class HintLayerView: NSView {
+  override var isFlipped: Bool { true }
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    layer?.masksToBounds = false
+  }
+  @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func isAccessibilityElement() -> Bool { false }
+  override func accessibilityChildren() -> [Any]? { [] }
+}
+
+/// Foreground content host so `HintCardView` fades words and controls in over an already-whole glass surface on entrance.
+@MainActor
+private final class HintForegroundView: NSView {
+  override var isFlipped: Bool { true }
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    layer?.masksToBounds = false
+  }
+  @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+  override func isAccessibilityElement() -> Bool { false }
+}
+
 // MARK: - The card
 
-/// A Tips card: its surface, its words and its buttons, at its own size, and its entrance and exit (`HintStageEffect`):
-/// it starts 4 % larger at its tip's point and settles to size as its fill and words come in; leaving, it fades a touch
-/// smaller; mastered, the ✓ takes the buttons' place, then the card shrinks back to its control. With Reduce Motion or
-/// animations off, nothing moves: fades only.
+/// A Tips card: its glass surface, its words and its buttons, at its own size, and its entrance and exit
+/// (`HintStageEffect`): it starts 4 % larger at its tip's point and settles to size as its words come in over the
+/// already-whole glass; leaving, it fades a touch smaller; mastered, the ✓ takes the buttons' place, then the card
+/// shrinks back to its control. With Reduce Motion or animations off, nothing moves: fades only.
 @MainActor
 final class HintCardView: NSView {
   let content: HintPresenter.Content
@@ -745,7 +791,17 @@ final class HintCardView: NSView {
   let tip: HintCardTip?
   private let palette: Palette
   private let actions: HintCardActions
+  private let glassClip = HintLayerView()
+  private let glassMask = CAShapeLayer()
+  private let glass = MaxGlassView()
+  private let veilView = HintLayerView()
+  private let veil = CAShapeLayer()
+  private let surfaceView = HintLayerView()
   private let surface = TwinStillLayer()
+  private let edgeView = HintLayerView()
+  private let edge = CAShapeLayer()
+  private let edgeClip = CAShapeLayer()
+  private let foreground = HintForegroundView()
   private let words = HintWordsView()
   private var quiet: HintQuietButton?
   private var main: HintMainButton?
@@ -754,10 +810,20 @@ final class HintCardView: NSView {
   private var strip: HintStripView?
   private var plan = HintCardPlan()
   private(set) var stage: HintStage = .hidden
+  private var increaseContrast = false
+  private var reduceTransparency = false
+  private var displayFlags: TwinObservation?
   /// Where the card is tied to its control, in its unit square.
   var home = CGPoint(x: 0.5, y: 0.5)
 
   override var isFlipped: Bool { true }
+
+  private var usesGlass: Bool {
+    if #available(macOS 26, *) {
+      return palette.glassFrame && !reduceTransparency && !MaxGlass.drawsFlat
+    }
+    return false
+  }
 
   init(content: HintPresenter.Content, side: HintCardSide?, tip: HintCardTip?, palette: Palette, actions: HintCardActions) {
     self.content = content
@@ -768,29 +834,41 @@ final class HintCardView: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     layer?.masksToBounds = false
-    layer?.addSublayer(surface)
-    addSubview(words)
+    let still: [String: CAAction] = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull(),
+                                     "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+    for shapeLayer in [glassMask, veil, edge, edgeClip] { shapeLayer.actions = still }
+    glass.outline = .rect(radius: 0, continuous: false)
+    glassClip.layer?.mask = glassMask
+    glassClip.addSubview(glass)
+    veil.fillColor = nil
+    veilView.layer?.addSublayer(veil)
+    surfaceView.layer?.addSublayer(surface)
+    edge.fillColor = nil
+    edge.mask = edgeClip
+    edgeView.layer?.addSublayer(edge)
+    for view in [glassClip, veilView, surfaceView, edgeView, foreground] as [NSView] { addSubview(view) }
+    foreground.addSubview(words)
     check.isHidden = true
     plan = HintCardPlanner.plan(content, palette: palette, side: side, celebrating: false, actions: actions)
     words.drawn = plan.drawn
     if let (action, row) = plan.quiet {
       let button = HintQuietButton(action: action)
       button.frame = CGRect(x: row.minX - 8, y: row.minY, width: button.fittingWidth, height: row.height)
-      addSubview(button)
+      foreground.addSubview(button)
       quiet = button
     }
     if let (action, row, wide) = plan.main {
       let button = HintMainButton(action: action, wide: wide)
       let w = wide ? row.width : button.fittingWidth
       button.frame = CGRect(x: row.maxX - w, y: row.minY, width: w, height: row.height)
-      addSubview(button)
+      foreground.addSubview(button)
       main = button
     }
-    layer?.addSublayer(check)
+    foreground.layer?.addSublayer(check)
     if let frame = plan.strip, case .hint(let model) = content {
       let view = HintStripView(model: model, palette: palette, gotIt: actions.gotIt)
       view.frame = frame
-      addSubview(view)
+      foreground.addSubview(view)
       strip = view
     }
     setAccessibilityElement(true)
@@ -809,6 +887,15 @@ final class HintCardView: NSView {
     words.result = plan.result
     words.resultText = content.resultText
     if plan.result != nil { E2EViewFramesTwin.tag(words.resultView, "tour.card.result") }
+    let flags = MaxGlassDisplay.shared
+    increaseContrast = flags.increaseContrast
+    reduceTransparency = flags.reduceTransparency
+    displayFlags = TwinObservation(value: { [flags.increaseContrast, flags.reduceTransparency] }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.increaseContrast = flags.increaseContrast
+      self.reduceTransparency = flags.reduceTransparency
+      self.restyle()
+    })
     restyle()
   }
 
@@ -844,15 +931,52 @@ final class HintCardView: NSView {
     let dark = ColorMath.isDark(appearance)
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
     let reach = HintArt.surfaceReach
-    // The fill, solid: warm paper in light mode, a warm-neutral charcoal in dark mode (`HintCardSurface`'s `cardFill`:
-    // as dark tip toasts and setup cards, not the sidebar's cool navy), so the words read crisply over busy pages.
-    let fill = dark ? CGColor(srgbRed: 47 / 255, green: 45 / 255, blue: 46 / 255, alpha: 1) : palette.background.cgColor(in: appearance)
-    if let image = HintArt.surface(size: plan.size, shape: HintCardShape(side: side, tip: tip), fill: fill, dark: dark, scale: scale) {
+    let shape = HintCardShape(side: side, tip: tip)
+    let cardRect = CGRect(origin: .zero, size: plan.size)
+    let outlinePath = shape.path(in: cardRect)
+    let liveGlass = usesGlass
+    let alpha: Double = liveGlass
+      ? (palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark))
+      : 1.0
+    let fill = palette.background.opacity(alpha).cgColor(in: appearance)
+    let lightHairline: CGColor? = (!liveGlass && !dark) ? NSColor.labelColor.opacity(0.3).cgColor(in: appearance) : nil
+    let contrastLook = liveGlass && MaxGlassRimView.drawsNow
+      ? MaxGlassContrastLook.make(increase: increaseContrast, dark: dark, reduceTransparency: reduceTransparency)
+      : nil
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    glassClip.isHidden = !liveGlass
+    if liveGlass {
+      glassClip.frame = cardRect
+      glassMask.frame = cardRect
+      glassMask.path = outlinePath
+      glass.frame = cardRect
+      glass.dark = dark
+    }
+    veilView.frame = cardRect
+    veil.frame = cardRect
+    veil.path = outlinePath
+    veil.fillColor = contrastLook?.veil
+    veil.isHidden = contrastLook?.veil == nil
+    surfaceView.frame = cardRect
+    if let image = HintArt.surface(size: plan.size, shape: shape, fill: fill, dark: dark, scale: scale, lightHairline: lightHairline) {
       surface.contents = image
       surface.contentsScale = scale
     }
     surface.frame = CGRect(x: -reach, y: -reach, width: plan.size.width + 2 * reach, height: plan.size.height + 2 * reach)
-    words.frame = bounds
+    edgeView.frame = cardRect
+    edge.frame = cardRect
+    edgeClip.frame = cardRect
+    edge.path = outlinePath
+    edgeClip.path = outlinePath
+    edge.isHidden = contrastLook == nil
+    if let contrastLook {
+      edge.strokeColor = contrastLook.edge
+      edge.lineWidth = contrastLook.edgeWidth * 2
+    }
+    CATransaction.commit()
+    foreground.frame = cardRect
+    words.frame = cardRect
     words.needsDisplay = true
     quiet?.restyle(palette: palette)
     main?.restyle(palette: palette, colour: content.colour(palette))
@@ -861,7 +985,9 @@ final class HintCardView: NSView {
 
   override func layout() {
     super.layout()
-    words.frame = bounds
+    let cardRect = CGRect(origin: .zero, size: plan.size)
+    foreground.frame = cardRect
+    words.frame = cardRect
   }
 
   /// A click anywhere on the card lands on it: only its buttons act.
@@ -869,12 +995,14 @@ final class HintCardView: NSView {
 
   // MARK: Stage
 
-  /// The card's entrance or exit to `stage`, on `animation` (`HintStageEffect.animation(to:)`; nil: at once). Fill and
-  /// words come in faster than the card settles (`HintAppears`), so it reads as whole before it has stopped moving.
+  /// The card's entrance or exit to `stage`, on `animation` (`HintStageEffect.animation(to:)`; nil: at once). Under
+  /// live glass, glass and tint appear whole on frame 0 while only the foreground words and controls fade in over
+  /// `HintStageMotion.appearTime` (0.14 s), so sharp page text never bleeds through a fading glass layer; exits fade
+  /// and shrink the whole card together.
   func setStage(_ next: HintStage, animated: Bool) {
     let before = stage
     stage = next
-    guard let layer else { return }
+    guard let layer, let fgLayer = foreground.layer else { return }
     let moves = animated && AnimationPolicy.app.enabled && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     var scale: CGFloat = 1
     if moves || !animated {
@@ -888,10 +1016,22 @@ final class HintCardView: NSView {
     let gone = next == .leaving || next == .home
     let opacity: CGFloat = next == .hidden || gone ? 0 : 1
     let curve = animated ? HintStageMotion.animation(to: next) : nil
-    // In: the fill and the words over 0.14 s (`HintAppears`, through the policy); out: on the stage's own curve.
-    let fade: Animation? = animated ? (next == .shown && before == .hidden ? AnimationPolicy.app(.easeOut(duration: HintStageMotion.appearTime)) : curve) : nil
-    // motion: the tip cards' timing is tuned by hand (card, then circle, then arrow), and paced by the tour's own waits
-    TwinLayerMotion.set(layer, "opacity", to: opacity, animation: fade, gated: false)
+    let entering = next == .shown && before == .hidden
+    let appearFade: Animation? = animated ? AnimationPolicy.app(.easeOut(duration: HintStageMotion.appearTime)) : nil
+    if next == .hidden {
+      TwinLayerMotion.set(layer, "opacity", to: 0, animation: nil, gated: false)
+      TwinLayerMotion.set(fgLayer, "opacity", to: usesGlass ? 0 : 1, animation: nil, gated: false)
+    } else if entering && usesGlass {
+      // Live glass + tint appear whole on frame 0; only foreground words and controls fade in over 0.14 s.
+      TwinLayerMotion.set(layer, "opacity", to: 1, animation: nil, gated: false)
+      // motion: the tip cards' timing is tuned by hand (card, then circle, then arrow), and paced by the tour's own waits
+      TwinLayerMotion.set(fgLayer, "opacity", to: 1, animation: appearFade, gated: false)
+    } else {
+      TwinLayerMotion.set(fgLayer, "opacity", to: 1, animation: nil, gated: false)
+      let fade: Animation? = animated ? (entering ? appearFade : curve) : nil
+      // motion: the tip cards' timing is tuned by hand (card, then circle, then arrow), and paced by the tour's own waits
+      TwinLayerMotion.set(layer, "opacity", to: opacity, animation: fade, gated: false)
+    }
     let about = next == .leaving ? CGPoint(x: 0.5, y: 0.5) : home
     // motion: the tip cards' timing is tuned by hand (card, then circle, then arrow), and paced by the tour's own waits
     TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: Self.scale(scale, about: about, of: self)), animation: curve, gated: false)
@@ -943,7 +1083,7 @@ final class HintCardView: NSView {
     previous.title = ""
     let clip = HintWordsClip(frame: CGRect(x: 0, y: 0, width: plan.size.width, height: plan.wordsBottom))
     clip.addSubview(previous)
-    addSubview(clip, positioned: .above, relativeTo: words)
+    foreground.addSubview(clip, positioned: .above, relativeTo: words)
     // The step's words crossfade (`HintPresenter.wordsAnimation`, a raw `withAnimation`: animations off too).
     let fade = Animation.easeInOut(duration: 0.25)
     if let layer = words.layer {

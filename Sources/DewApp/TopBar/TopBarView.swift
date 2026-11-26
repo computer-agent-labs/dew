@@ -337,15 +337,22 @@ struct TopBarLeftSegment: View {
       .uiAnchor("topbar.sidebarToggle")
       // Left out when empty: it would still take the spacing before it.
       if !items.isEmpty || editing {
-        if sidebarVisible { Spacer(minLength: 0) }
-        // On the main card's band (the sidebar hidden) it folds as it would over the sidebar shown: it never takes the
-        // page's row's room. Only as wide as its buttons there: a `.frame(maxWidth:)` took all of
-        // that room, and the page's back button sat where the hidden sidebar would end, alone mid-bar (2026-11-26).
-        AtMostWidthLayout(width: sidebarVisible ? nil : bandRoom) {
-          row(items, editing: editing)
+        // The spacer and the row as one: one gap after the toggle, not one either side of a spacer with nothing to
+        // take (the narrowest sidebar's row is Ask Dew and Lazy Search, whole, in what's left).
+        HStack(spacing: 0) {
+          if sidebarVisible { Spacer(minLength: 0) }
+          // On the main card's band (the sidebar hidden) it folds as it would over the sidebar shown: it never takes the
+          // page's row's room. Only as wide as its buttons there: a `.frame(maxWidth:)` took all of
+          // that room, and the page's back button sat where the hidden sidebar would end, alone mid-bar (2026-11-26).
+          AtMostWidthLayout(width: sidebarVisible ? nil : bandRoom) {
+            row(items, editing: editing)
+          }
+          // Offered all the room after the toggle (the spacer takes what's left), so it folds only when short of it.
+          .layoutPriority(1)
         }
-        // Offered all the room after the toggle (the spacer takes what's left), so it folds only when short of it.
-        .layoutPriority(1)
+        // Over the sidebar the spacer is in here: as the toggle's, so the toggle keeps its whole width before the spacer
+        // takes any. On the band (no spacer) the row goes before the toggle, as it did.
+        .layoutPriority(sidebarVisible ? 0 : 1)
       }
     }
     // The whole row takes drops while customizing (left of the first: before it).

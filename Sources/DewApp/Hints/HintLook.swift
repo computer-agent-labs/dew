@@ -13,7 +13,6 @@ import Foundation
 //                                      ring.
 //   -hintEntrance settle|rise|fade     a pop, softened (a little larger, settling) / up from just
 //                                      below / a fade
-//   -hintGlassEdge clip|plain          the glass cut back so its own lit edge doesn't show (the default) / as it comes
 //   -hintTargetCue tint|none           the hint card's control lit with the rows' 25 % tint / as it is
 //   -hintRoute corners|curve           the tour's line with two rounded corners (kept: no clear winner) / as
 // one                                      smooth curve
@@ -73,7 +72,6 @@ enum HintLook {
   enum TitleFace: String { case display, rounded }
   enum Connector: String { case pointer, line, ring }
   enum Entrance: String, CaseIterable { case settle, rise, fade }
-  enum GlassEdge: String { case clip, plain }
   enum TargetCue: String { case none, tint }
   enum Route: String { case corners, curve }
   enum Glyph: String { case disc, none, finale, bare }
@@ -91,7 +89,6 @@ enum HintLook {
   static let connector: Connector? = argument("-hintConnector").flatMap(Connector.init)
   /// Settable: the `hintentrance` scenario records each entrance in one run.
   @MainActor static var entrance: Entrance = argument("-hintEntrance").flatMap(Entrance.init) ?? .settle
-  static let glassEdge: GlassEdge = argument("-hintGlassEdge").flatMap(GlassEdge.init) ?? .clip
   static let targetCue: TargetCue = argument("-hintTargetCue").flatMap(TargetCue.init) ?? .tint
   static let live = argument("-hintLive", flag: true) != nil
   static let route: Route = argument("-hintRoute").flatMap(Route.init) ?? .corners
