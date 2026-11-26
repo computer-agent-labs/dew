@@ -820,6 +820,7 @@ void DewEndAllChromeExtensionPrompts(void);
 - (instancetype)initPromptWithOrigin:(NSURL* _Nullable)origin
                                kinds:(DewPermissionKinds)kinds
                             promptId:(uint64_t)promptId
+                             context:(CefRefPtr<CefRequestContext>)context
                             callback:(CefRefPtr<CefPermissionPromptCallback>)callback;
 @property(nonatomic, readonly) uint64_t promptId;
 - (void)dismissFromEngine;

@@ -485,10 +485,24 @@ const ExtensionActionExports& ExtensionAction() {
 
 // MARK: - Permission prompts (geolocation, notifications, clipboard, ...)
 
+namespace {
+// A block run as a CEF task (`CefPostTask`).
+class DewPermissionBlockTask final : public CefTask {
+ public:
+  explicit DewPermissionBlockTask(void (^run)(void)) : run_([run copy]) {}
+  void Execute() override { run_(); }
+
+ private:
+  void (^run_)(void);
+  IMPLEMENT_REFCOUNTING(DewPermissionBlockTask);
+};
+}  // namespace
+
 @implementation DewPermissionRequest {
   CefRefPtr<CefMediaAccessCallback> _media;
   uint32_t _requested;
   CefRefPtr<CefPermissionPromptCallback> _prompt;
+  CefRefPtr<CefRequestContext> _context;
 }
 
 - (instancetype)initMediaWithOrigin:(NSURL*)origin
@@ -508,11 +522,13 @@ const ExtensionActionExports& ExtensionAction() {
 - (instancetype)initPromptWithOrigin:(NSURL*)origin
                                kinds:(DewPermissionKinds)kinds
                             promptId:(uint64_t)promptId
+                             context:(CefRefPtr<CefRequestContext>)context
                             callback:(CefRefPtr<CefPermissionPromptCallback>)callback {
   if ((self = [super init])) {
     _origin = origin;
     _kinds = kinds;
     _promptId = promptId;
+    _context = context;
     _prompt = callback;
   }
   return self;
@@ -565,6 +581,28 @@ static const DewPermissionKinds kAllowOnceKinds = DewPermissionGeolocation | Dew
     _prompt->Continue(CEF_PERMISSION_RESULT_DISMISS);
     _prompt = nullptr;
   }
+}
+
+// Chrome counts every dismissed ask per site in PERMISSION_AUTOBLOCKER_DATA (keyed by the asking origin alone) and
+// blocks the site's asks of that kind for 7 days after the third (`PermissionRequestManager::
+// RecordActionAndGetEmbargoStatus`, when the dismissal is handled). Dew's own no to a page nobody sees is no dismissal
+// of the person's: the site's record is read before, and put back once Chrome has counted this one. Chrome handles the
+// answer at once or in a task it posts to the UI thread (an answer given inside OnShowPermissionPrompt); the put-back is
+// posted after it to the same thread, so it runs after either way.
+- (void)dismissUnseen {
+  if (_hasResponded || !_prompt || !_context || !_origin.absoluteString) {
+    [self respondWithDecision:DewPermissionDecisionDismiss remember:NO];
+    return;
+  }
+  CefRefPtr<CefRequestContext> context = _context;
+  CefString site(_origin.absoluteString.UTF8String);
+  CefRefPtr<CefValue> before =
+      context->GetWebsiteSetting(site, CefString(), CEF_CONTENT_SETTING_TYPE_PERMISSION_AUTOBLOCKER_DATA);
+  [self respondWithDecision:DewPermissionDecisionDismiss remember:NO];
+  CefPostTask(TID_UI, new DewPermissionBlockTask(^{
+    // nullptr: the site had no record; setting none removes the one this dismissal made.
+    context->SetWebsiteSetting(site, CefString(), CEF_CONTENT_SETTING_TYPE_PERMISSION_AUTOBLOCKER_DATA, before);
+  }));
 }
 
 - (void)dealloc {

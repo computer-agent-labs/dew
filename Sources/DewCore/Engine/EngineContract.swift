@@ -347,10 +347,16 @@ public enum PermissionDecision: Sendable { case allow, deny, dismiss }
   /// a kind of it once (notifications, clipboard) or the engine can't, and an Allow is kept for the site.
   var canAllowOnce: Bool { get }
   func respond(_ decision: PermissionDecision, remember: Bool)
+  /// Dew's own no to a question nobody saw (a page no window shows): `respond(.dismiss, remember: false)`, except that
+  /// it never adds to the site's count of turned-down asks (Chromium blocks a site's asks of a kind for 7 days after
+  /// three), so the site still asks the person later.
+  func dismissUnseen()
 }
 
 public extension PermissionRequest {
   var canAllowOnce: Bool { false }
+  /// No count to keep apart (WebKit, mocks): a plain dismissal.
+  func dismissUnseen() { respond(.dismiss, remember: false) }
 }
 
 public struct FindResult: Sendable, Equatable {

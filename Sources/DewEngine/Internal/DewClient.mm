@@ -930,6 +930,7 @@ bool Client::OnShowPermissionPrompt(CefRefPtr<CefBrowser> browser,
   DewPermissionRequest* req = [[DewPermissionRequest alloc] initPromptWithOrigin:ToURL(requesting_origin)
                                                                          kinds:KindsFromPromptTypes(requested_permissions)
                                                                       promptId:prompt_id
+                                                                       context:browser->GetHost()->GetRequestContext()
                                                                       callback:callback];
   [b onPermissionRequest:req];
   return true;

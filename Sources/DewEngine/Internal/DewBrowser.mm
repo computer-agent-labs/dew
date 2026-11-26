@@ -6996,7 +6996,7 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
 - (void)onPermissionRequest:(DewPermissionRequest*)request {
   id<DewBrowserDelegate> d = self.delegate;
   if (!d) {
-    [request respondWithDecision:DewPermissionDecisionDeny remember:NO];
+    [request dismissUnseen];
     return;
   }
   [_pendingPermissions addObject:request];

@@ -70,7 +70,7 @@ public extension TabRuntimeHost {
   func pageInFocusedMiniWindow() -> BrowserTab? { nil }
   func pageInFocusedWindow() -> BrowserTab? { nil }
   func present(jsDialog: any JSDialogRequest, for tab: BrowserTab?) -> Bool { false }
-  func present(permission: any PermissionRequest, for tab: BrowserTab?) { permission.respond(.deny, remember: false) }
+  func present(permission: any PermissionRequest, for tab: BrowserTab?) { permission.dismissUnseen() }
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?) { mediaCapture.respond(allowed: [], remember: false) }
   func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?) { httpAuth.respond(username: nil, password: nil) }
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?) { fileChooser.respond(urls: nil) }
@@ -4089,7 +4089,7 @@ public final class TabRuntime {
       runtime.onScriptMessage?(name, body, origin, isMainFrame, tab.id)
     }
     func browser(_ browser: any BrowserHandle, requestsPermission request: any PermissionRequest) {
-      if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(permission: request, for: runtime?.askingTab(for: browser)) } else { request.respond(.deny, remember: false) }
+      if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(permission: request, for: runtime?.askingTab(for: browser)) } else { request.dismissUnseen() }
     }
     func browser(_ browser: any BrowserHandle, requestsMediaCapture request: any MediaCaptureRequest) {
       if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(mediaCapture: request, for: runtime?.askingTab(for: browser)) } else { request.respond(allowed: [], remember: false) }

@@ -13,7 +13,7 @@ public extension BrowserHandleDelegate {
   func browser(_ browser: any BrowserHandle, decidePolicyFor request: NavigationRequest) -> NavigationPolicy { .allow }
   func browserDidRequestClose(_ browser: any BrowserHandle) {}
   func browserDidClose(_ browser: any BrowserHandle) {}
-  func browser(_ browser: any BrowserHandle, requestsPermission request: any PermissionRequest) { request.respond(.deny, remember: false) }
+  func browser(_ browser: any BrowserHandle, requestsPermission request: any PermissionRequest) { request.dismissUnseen() }
   func browser(_ browser: any BrowserHandle, requestsMediaCapture request: any MediaCaptureRequest) { request.respond(allowed: [], remember: false) }
   func browser(_ browser: any BrowserHandle, answersMediaCaptureFromSiteSettings request: any MediaCaptureRequest) -> Bool { false }
   func browser(_ browser: any BrowserHandle, requestsHTTPAuth request: any HTTPAuthRequest) { request.respond(username: nil, password: nil) }

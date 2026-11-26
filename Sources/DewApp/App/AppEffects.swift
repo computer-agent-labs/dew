@@ -854,7 +854,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     // A job's worker's page, behind: its site's asks (location, notifications) are turned down without a word, as Dew Agent
     // never allows them; nothing pops up over the person's page.
     if let tab, turnedDownForJob(tab, "ask for " + permission.kinds.map(\.rawValue).sorted().joined(separator: " and ")) {
-      permission.respond(.dismiss, remember: false)
+      permission.dismissUnseen()
       return
     }
     modals(for: tab).present(.permission(WatchedPermissionRequest(permission), tabTitle: tab?.titleForTabRow), for: tab?.id)

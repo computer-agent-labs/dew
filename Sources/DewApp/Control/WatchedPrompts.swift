@@ -49,6 +49,12 @@ final class WatchedPermissionRequest: PermissionRequest, WatchedPrompt {
     answer.answered(decision == .allow ? .allowed : decision == .deny ? .denied : .closed)
   }
 
+  func dismissUnseen() {
+    guard outcome == nil else { return }
+    base.dismissUnseen()
+    answer.answered(.closed)
+  }
+
   func whenAnswered(_ handler: @escaping @MainActor (DewPermissionPrompts.Outcome) -> Void) { answer.whenAnswered(handler) }
 }
 
