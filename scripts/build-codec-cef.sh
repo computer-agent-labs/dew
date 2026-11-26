@@ -95,14 +95,15 @@ for p in "$PATCH_DIR"/*.patch(N); do
   PATCHES+=("${${p:t}%.patch}")
 done
 # Stacked patches can't each be reversed alone, so the whole list is: together, newest first, on a temp copy of the
-# files the patches touch (engine-source-state.py --patches-only). Only that failing means a patch doesn't apply.
+# files the patches touch, which must then be as they were before Dew's patches (engine-source-state.py
+# --patches-only). Only that failing means a patch doesn't apply.
+MODE=(); (( OFFICIAL )) && MODE=(--official)
 if (( ${#STACKED} )); then
-  python3 "$ROOT/scripts/engine-source-state.py" "$SRC" --patches-only "$PATCH_DIR"/*.patch(N) ||
-    { echo "patch does not apply: ${STACKED[1]} (nor does the whole list reverse together)" >&2; exit 3; }
+  python3 "$ROOT/scripts/engine-source-state.py" "$SRC" --patches-only "${MODE[@]}" "$PATCH_DIR"/*.patch(N) ||
+    { echo "patch does not apply: the listed patches don't reverse together to the tree's base (see above)" >&2; exit 3; }
 fi
 STATE="$(mktemp -d "${TMPDIR:-/tmp}/engine-source-state.XXXXXX")"
 trap 'rm -rf "$STATE"' EXIT
-MODE=(); (( OFFICIAL )) && MODE=(--official)
 source_state() {   # $1: record file
   python3 "$ROOT/scripts/engine-source-state.py" "$SRC" "${MODE[@]}" --record "$1" "$PATCH_DIR"/*.patch(N)
 }

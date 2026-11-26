@@ -6,8 +6,10 @@ releases are built only with an official engine that holds exactly this list.
 
 Patches may stack: a later patch may edit lines an earlier one added (0044 and 0047 sit on 0022's, pending 0050 on
 0009's). The "already applied" check in `build-codec-cef.sh` and `scripts/engine-source-state.py` therefore reverses the
-whole list together, newest first, on a temp copy of the files the patches touch; a patch only has to apply in name order
-after the ones before it. Before 2026-11-26 each patch had to reverse on its own with the rest applied, which is why
+whole list together, newest first, on a temp copy of the files the patches touch, and those files must then be exactly
+as they were before Dew's patches (their HEAD, plus CEF's own patches), so a patch applied twice or a change outside the
+list is caught. Dew's official engine builds use the same check. A patch only has to
+apply in name order after the ones before it. Before 2026-11-26 each patch had to reverse on its own with the rest applied, which is why
 some notes below say a patch keeps out of another's hunks. `pending/` holds patches that are on main but not in
 the release engine yet.
 

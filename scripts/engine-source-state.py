@@ -3,7 +3,7 @@
 Read-only on the tree.
 
 Usage: scripts/engine-source-state.py <chromium src> [--official] [--record OUT] <patch>...
-       scripts/engine-source-state.py <chromium src> --patches-only <patch>...
+       scripts/engine-source-state.py <chromium src> --patches-only [--official] <patch>...
 
 Record (--record OUT, written as SOURCE-STATE.diff into every dist): the HEAD of chromium/src and of every git
 repository nested under it (gclient's own list, .gclient_entries, plus cef; a directory walk when that file is
@@ -13,16 +13,19 @@ git config says. One `git status` per repository finds its HEAD and changes; rep
 SHA-256 goes in the dist's manifest, so the manifest describes what was compiled, listed patches or not. (Git-ignored
 files aren't in it; official builds also record every file the build compiled, scripts/engine-source-inputs.py.)
 
-Check: every listed patch must be present, or it fails. Patches may stack (a later one edits lines an earlier one
-added), so they can't each be reversed alone: the whole list is reversed together, newest first, on a temp copy of the
-files the patches touch (`not_applied`). --patches-only runs just that check (build-codec-cef.sh's "already applied"
-test for stacked patches) and records nothing. A changed or untracked file
-that no listed patch and no CEF patch (cef/patch/patch.cfg) touches is a WARNING, or an ERROR with --official: a
-release engine must be fully accounted for. The check is file-level on purpose; the record has every line.
+Check (`check_stack`): every listed patch must be present, or it fails. Patches may stack (a later one edits lines an
+earlier one added), so they can't each be reversed alone: the whole list is reversed together, newest first, on a temp
+copy of the files the patches touch. Each of those files must then be exactly as it was before Dew's patches: its
+repository's HEAD, plus CEF's own patches where they touch it (applied as CEF does). A difference means a patch applied
+twice or a change outside the listed patches: a WARNING, or an ERROR with --official. --patches-only runs just this
+check (build-codec-cef.sh's "already applied" test for stacked patches) and records nothing. A changed or untracked
+file that no listed patch and no CEF patch (cef/patch/patch.cfg) touches is a WARNING, or an ERROR with --official: a
+release engine must be fully accounted for. That part is file-level on purpose; the record has every line.
 Exit 1 on an error."""
 import ast
 import concurrent.futures
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -92,22 +95,125 @@ def files_in_patch(text):
     return names
 
 
-def not_applied(src, patches):
-    """The first patch, newest first, that doesn't come off when the listed patches are reversed together in reverse
-    list order, or None: every patch is in the tree, as the list stacks them. Works on a temp copy of only the files the
-    patches touch, in its own git repository (git apply in a subfolder of another one skips paths), so the tree is never
-    written."""
-    with tempfile.TemporaryDirectory(prefix="engine-patch-stack.") as tmp:
-        tmp = Path(tmp)
-        git(tmp, "init", "-q")
-        for name in set().union(*(files_in_patch(p.read_text(errors="surrogateescape")) for p in patches)):
-            if (src / name).is_file() or (src / name).is_symlink():
-                (tmp / name).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src / name, tmp / name, follow_symlinks=False)
+def patch_paths(src, patch, strip="-p1"):
+    """Every path a patch touches, both sides of a rename or copy, by git's own parser (`git apply --numstat -z` names a
+    rename's new side forward and its old side in reverse), so binary, mode-only, empty-file and quoted-path changes
+    count too. Raises ValueError for a path that is absolute or holds a `..` part: nothing outside the tree is read."""
+    names = set()
+    for direction in ([], ["--reverse"]):
+        result = git(src, "apply", *direction, "--numstat", "-z", strip, str(Path(patch).resolve()), check=False)
+        if result.returncode != 0:
+            raise ValueError(f"{Path(patch).name}: git can't read it: {result.stderr.decode(errors='replace').strip()}")
+        names |= {record.split("\t", 2)[2] for record in result.stdout.decode(errors="surrogateescape").split("\0")
+                  if record}
+    outside = sorted(name for name in names if name.startswith("/") or ".." in Path(name).parts)
+    if outside:
+        raise ValueError(f"{Path(patch).name} names a path outside the tree: {outside[0]}")
+    return names
+
+
+def repository_of(src, name):
+    """(the git repository holding src/name, name relative to it): chromium/src or a nested one, such as cef."""
+    folder = (src / name).parent
+    while folder != src and not (folder / ".git").exists():
+        folder = folder.parent
+    return folder, str((src / name).relative_to(folder))
+
+
+def read_file(path):
+    """(mode, bytes) of a file on disk as git would store it, or None when there's none."""
+    if os.path.islink(path):
+        return "120000", os.fsencode(os.readlink(path))
+    if not path.is_file():
+        return None
+    return ("100755" if os.access(path, os.X_OK) else "100644"), path.read_bytes()
+
+
+def write_file(path, state):
+    if os.path.lexists(path):
+        path.unlink()
+    if state is None:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode, data = state
+    if mode == "120000":
+        os.symlink(os.fsdecode(data), path)
+    else:
+        path.write_bytes(data)
+        path.chmod(0o755 if mode == "100755" else 0o644)
+
+
+def pristine(src, names, work):
+    """What each file was before Dew's patches: its repository's HEAD, then CEF's own patches that touch it (patch.cfg
+    order, applied the way CEF's patcher does: `git apply -p0 --ignore-whitespace` in the entry's folder), on copies in
+    `work`. {name: (mode, bytes) or None}. Raises ValueError when a CEF patch won't go onto HEAD's copy."""
+    state = {}
+    for name in names:
+        repo, relative = repository_of(src, name)
+        entry = git(repo, "ls-tree", "-z", "HEAD", "--", relative).stdout.decode(errors="surrogateescape")
+        if entry:
+            mode, _, sha = entry.split("\t", 1)[0].split()
+            state[name] = (mode, git(repo, "cat-file", "blob", sha).stdout)
+        else:
+            state[name] = None
+    config = (src / "cef/patch/patch.cfg").read_text() if (src / "cef/patch/patch.cfg").is_file() else "[]"
+    entries = ast.literal_eval(config[config.index("["):config.rindex("]") + 1])
+    for i, entry in enumerate(entries):
+        prefix = entry["path"].rstrip("/") + "/" if entry.get("path") else ""
+        cef_patch = src / "cef/patch/patches" / f"{entry['name']}.patch"
+        mine = sorted(n for n in names if n.startswith(prefix) and
+                      n[len(prefix):] in files_in_patch(cef_patch.read_text(errors="surrogateescape")))
+        if not mine:
+            continue
+        folder = work / f"cef-{i}"
+        folder.mkdir()
+        git(folder, "init", "-q")
+        for name in mine:
+            write_file(folder / name[len(prefix):], state[name])
+        result = git(folder, "apply", "-p0", "--ignore-whitespace", *(f"--include={n[len(prefix):]}" for n in mine),
+                     str(cef_patch), check=False)
+        if result.returncode != 0:
+            raise ValueError(f"CEF's {entry['name']}.patch doesn't go onto HEAD's {', '.join(mine)}, so their state "
+                             f"before Dew's patches is unknown: {result.stderr.decode(errors='replace').strip()}")
+        for name in mine:
+            state[name] = read_file(folder / name[len(prefix):])
+    return state
+
+
+def check_stack(src, patches):
+    """(missing, differing) for the listed patches in the tree. missing: why the list doesn't come off when every
+    patch is reversed together in reverse list order (a patch missing, half applied or out of order), or None.
+    differing: the files that, once it does, aren't as they were before Dew's patches (`pristine`), or that the list put
+    back on those doesn't give: a patch applied twice or a change outside the listed patches. Works on a temp copy of only the files the patches touch, in its own git
+    repository (git apply in a subfolder of another one skips paths), so the tree is never written. The copy has none of
+    the tree's .gitattributes, which matters only for eol/text attributes on a touched file (none today)."""
+    try:
+        names = set().union(*(patch_paths(src, p) for p in patches))
+    except ValueError as error:
+        return str(error), []
+    with tempfile.TemporaryDirectory(prefix="engine-patch-stack.") as work:
+        work = Path(work)
+        copy = work / "tree"
+        copy.mkdir()
+        git(copy, "init", "-q")
+        for name in names:
+            write_file(copy / name, read_file(src / name))
         for patch in reversed(patches):
-            if git(tmp, "apply", "--reverse", "-p1", str(patch.resolve()), check=False).returncode != 0:
-                return patch
-    return None
+            if git(copy, "apply", "--reverse", "-p1", str(Path(patch).resolve()), check=False).returncode != 0:
+                return (f"{Path(patch).name} is not (fully) applied in the tree (reversing the listed patches together, "
+                        "newest first, stopped there)"), []
+        try:
+            before = pristine(src, names, work)
+        except ValueError as error:
+            return str(error), []
+        differing = {name for name in names if read_file(copy / name) != before[name]}
+        # git apply doesn't check a file's old mode, so a mode change missing from the tree comes off "cleanly": the
+        # list put back on the files as they were before must also give the tree's files.
+        for name in names:
+            write_file(copy / name, before[name])
+        if all(git(copy, "apply", "-p1", str(Path(p).resolve()), check=False).returncode == 0 for p in patches):
+            differing |= {name for name in names if read_file(copy / name) != read_file(src / name)}
+        return None, sorted(differing)
 
 
 def main():
@@ -126,12 +232,26 @@ def main():
         else:
             patches.append(Path(arg))
 
+    def check_patches():
+        missing, differing = check_stack(src, patches)
+        problems = [missing] if missing else []
+        warnings = [f"{name} isn't as it was before Dew's patches (its HEAD plus CEF's patches) once the listed patches "
+                    "come off: a patch applied twice or a change outside the listed patches" for name in differing]
+        if official:
+            problems += warnings
+        else:
+            for warning in warnings:
+                print(f"WARNING: {warning}", file=sys.stderr)
+        return problems
+
     if patches_only:
-        missing = not_applied(src, patches)
-        if missing:
-            sys.exit(f"ERROR: {missing.name} is not (fully) applied in the tree (reversing the listed patches together, "
-                     "newest first, stopped there)")
-        print(f"all {len(patches)} listed patches are applied (reversed together, newest first, on a copy)")
+        problems = check_patches()
+        for problem in problems:
+            print(f"ERROR: {problem}", file=sys.stderr)
+        if problems:
+            sys.exit(1)
+        print(f"all {len(patches)} listed patches are applied, and nothing else in their files "
+              "(reversed together, newest first, on a copy)")
         return
 
     repos = repositories(src)
@@ -154,14 +274,13 @@ def main():
         record.write_bytes(text)
     print(f"source state {hashlib.sha256(text).hexdigest()} ({len(repos)} repositories, {len(changed)} changed files)")
 
-    errors = []
-    missing = not_applied(src, patches)
-    if missing:
-        errors.append(f"{missing.name} is not (fully) applied in the tree (reversing the listed patches together, newest "
-                      "first, stopped there)")
+    errors = check_patches()
     covered = set()
     for patch in patches:
-        covered |= files_in_patch(patch.read_text(errors="surrogateescape"))
+        try:
+            covered |= patch_paths(src, patch)
+        except ValueError:
+            pass   # check_patches reported it
     config = (src / "cef/patch/patch.cfg").read_text()
     for entry in ast.literal_eval(config[config.index("["):config.rindex("]") + 1]):
         prefix = entry["path"].rstrip("/") + "/" if entry.get("path") else ""
