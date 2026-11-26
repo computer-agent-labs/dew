@@ -75,6 +75,75 @@ extension UISuites {
       try await ctx.waitUntil("none of its elements once it goes", timeout: 3) { Self.axToastStack().isEmpty }
     }
 
+    // How long the Mark as done toast stays (measured: ~5.4 s up in the AppKit app, ~3.0 s
+    // in today's). It goes `ToastCenter.dismissDelay` (2.5 s) after it came, then its card slides down; hovering the stack
+    // pauses that, and leaving it starts the 2.5 s again. Each: from `removeTab` to the toast gone from `app.toasts` and to
+    // its card gone from the screen (`toastCardDrawn`), within 0.3 s of today's.
+    s.test("toast life: with the pointer away the Mark as done toast goes 2.5 s after it came and its card slides away",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try await ctx.env.ensureForeground(w)
+      let t = try await ctx.workspace(d, "Toast life away", tree: [("a", []), ("b", [])])
+      await d.e2eSelectTab(id: t["a"])
+      let content = try ctx.unwrap(w.contentView, "content view")
+      await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: w)   // away from the stack
+      try await Self.clearToasts(ctx, app, w)
+      let page = try ctx.unwrap(UUID(uuidString: t["a"]).flatMap(app.findTab), "page a")
+      let life = try await Self.toastLife(ctx, app, w, removing: page)
+      Self.expectToastLife(ctx, life, goes: Self.toastDelay, "pointer away")
+    }
+
+    // A pointer resting where the stack comes up hasn't hovered it: nothing moved, so today's stack gets no hover (its
+    // layer hears only the pointer's moves) and the toast goes as with the pointer away. Foreground: the real pointer
+    // stays put while the stack comes up under it (a background run's pointer only moves).
+    s.test("toast life: with the pointer resting where the stack comes up the toast still goes 2.5 s after it came",
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try await ctx.env.ensureForeground(w)
+      let t = try await ctx.workspace(d, "Toast life resting", tree: [("a", []), ("b", []), ("c", [])])
+      await d.e2eSelectTab(id: t["c"])
+      let content = try ctx.unwrap(w.contentView, "content view")
+      await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: w)   // away from the stack
+      try await Self.clearToasts(ctx, app, w)
+      // Where the card comes to rest: a first toast's Undo pill, read at rest, then cleared.
+      let first = try ctx.unwrap(UUID(uuidString: t["a"]).flatMap(app.findTab), "page a")
+      app.actions.removeTab(first)
+      try await ctx.waitUntil("the first toast's Undo shows", timeout: 3) { E2EViewFrames.frame("toast.action", in: w) != nil }
+      await ctx.sleep(1.2)   // its slide-in settles
+      let pill = try ctx.unwrap(E2EViewFrames.frame("toast.action", in: w), "the Undo pill at rest")
+      try ctx.require(!app.toasts.isHovered, "the first toast isn't hovered")
+      try await Self.clearToasts(ctx, app, w)
+      // The pointer rests on that spot while no stack is up; the next toast's card comes up under it.
+      await E2EInput.hover(to: NSPoint(x: pill.midX, y: pill.midY), in: w)
+      await ctx.sleep(0.3)
+      let page = try ctx.unwrap(UUID(uuidString: t["b"]).flatMap(app.findTab), "page b")
+      let life = try await Self.toastLife(ctx, app, w, removing: page)
+      // Off the stack again for the tests after (a move there would hover it).
+      await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: w)
+      Self.expectToastLife(ctx, life, goes: Self.toastDelay, "pointer resting where it comes up")
+    }
+
+    // Hovering pauses it; leaving starts the full 2.5 s again: it goes 2.5 s after the pointer left.
+    s.test("toast life: hovered then left the Mark as done toast goes 2.5 s after the pointer leaves",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try await ctx.env.ensureForeground(w)
+      let t = try await ctx.workspace(d, "Toast life hover", tree: [("a", []), ("b", [])])
+      await d.e2eSelectTab(id: t["a"])
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let away = NSPoint(x: content.bounds.midX, y: content.bounds.midY)
+      await E2EInput.hover(to: away, in: w)
+      try await Self.clearToasts(ctx, app, w)
+      let page = try ctx.unwrap(UUID(uuidString: t["a"]).flatMap(app.findTab), "page a")
+      let (enter, leave) = (0.8, 1.8)
+      let life = try await Self.toastLife(ctx, app, w, removing: page, hover: (enter, leave, away))
+      ctx.expect(life.hovers.first?.hasPrefix("hover") == true, "the stack took the hover", life.hovers.joined(separator: ", "))
+      Self.expectToastLife(ctx, life, goes: leave + Self.toastDelay, "hovered \(enter) s, left at \(leave) s")
+    }
+
     // ⇧⌘T's command (Traditional): the page marked as done last comes back though another page was moved since, and
     // the move stays for Undo to take back. Runs the commands, so it needs no key window.
     s.test("undo: Reopen closed page brings back the page marked done, and leaves what was done since",
@@ -106,6 +175,72 @@ extension UISuites {
       env.run(.undoLastAction, keyboardShortcut: true)
       try await ctx.waitUntil("Undo takes the move back", timeout: 3) { b.workspace === home }
     }
+  }
+
+  /// `ToastCenter.dismissDelay` in seconds (the Mark as done toast has no ✕).
+  static let toastDelay = Double(ToastCenter.dismissDelay.components.seconds) + Double(ToastCenter.dismissDelay.components.attoseconds) / 1e18
+
+  /// One toast's life: when it went from `app.toasts` and when its card went from the screen, seconds after `removeTab`;
+  /// the stack's hover changes on the way ("hover 0.81", "unhover 1.82").
+  struct ToastLife {
+    var gone: Double
+    var card: Double
+    var hovers: [String]
+  }
+
+  /// No toast and no card on screen (the workspace's own setup marks its seed page as done, with its toast).
+  @MainActor static func clearToasts(_ ctx: E2EContext, _ app: AppState, _ w: NSWindow) async throws {
+    app.toasts.clearAll()
+    try await ctx.waitUntil("no toast card on screen", timeout: 5) { !toastCardDrawn(in: w, app: app) }
+    await ctx.sleep(0.2)
+  }
+
+  /// Marks `page` as done and follows its toast every ~10 ms until its card is gone (12 s at most); with `hover`, the
+  /// pointer goes onto its Undo pill at `enter` and to `away` at `leave` (seconds after `removeTab`).
+  @MainActor static func toastLife(_ ctx: E2EContext, _ app: AppState, _ w: NSWindow, removing page: BrowserTab,
+                                   hover: (enter: Double, leave: Double, away: NSPoint)? = nil) async throws -> ToastLife {
+    let id = "undo.\(BrowserActions.markedAsDoneTitle)"
+    let t0 = e2eNowNs()
+    func since() -> Double { Double(e2eNowNs() - t0) / 1e9 }
+    app.actions.removeTab(page)
+    try ctx.require(app.toasts.toasts.contains { $0.id == id }, "the Marked as done toast is up")
+    var gone: Double?, card: Double?
+    var hovered = app.toasts.isHovered
+    var hovers: [String] = hovered ? ["hover 0.00"] : []
+    var entered = false, left = false
+    while since() < 12 {
+      let now = since()
+      if let hover, !entered, now >= hover.enter {
+        entered = true
+        if let pill = E2EViewFrames.frame("toast.action", in: w) { await E2EInput.hover(to: NSPoint(x: pill.midX, y: pill.midY), in: w) }
+        continue
+      }
+      if let hover, !left, now >= hover.leave {
+        left = true
+        await E2EInput.hover(to: hover.away, in: w)
+        continue
+      }
+      if app.toasts.isHovered != hovered {
+        hovered.toggle()
+        hovers.append(String(format: "%@ %.2f", hovered ? "hover" : "unhover", now))
+      }
+      if gone == nil, !app.toasts.toasts.contains(where: { $0.id == id }) { gone = now }
+      // A beat after it went: the layer starts its slide-out on its next update.
+      if let gone, now > gone + 0.1, !toastCardDrawn(in: w, app: app) { card = now; break }
+      await ctx.sleep(0.01)
+    }
+    let life = ToastLife(gone: gone ?? .infinity, card: card ?? .infinity, hovers: hovers)
+    ctx.log(String(format: "toast life: gone %.2f s, card gone %.2f s after removeTab; hover: %@", life.gone, life.card,
+                   hovers.isEmpty ? "none" : hovers.joined(separator: ", ")))
+    return life
+  }
+
+  /// The toast goes `goes` s after `removeTab` (±0.3 s), and its card slides down within 1.5 s of that.
+  @MainActor static func expectToastLife(_ ctx: E2EContext, _ life: ToastLife, goes: Double, _ label: String) {
+    let detail = String(format: "gone %.2f s, card %.2f s (expected %.2f ± 0.3); hover: %@", life.gone, life.card, goes,
+                        life.hovers.isEmpty ? "none" : life.hovers.joined(separator: ", "))
+    ctx.expect(abs(life.gone - goes) <= 0.3, "\(label): the toast goes \(goes) s after it came", detail)
+    ctx.expect(life.card >= life.gone && life.card - life.gone <= 1.5, "\(label): its card slides away right after", detail)
   }
 
   /// The toast's Undo button as an assistive app has it (id `content.toastStack`, role AXButton, its words with "Undo").
