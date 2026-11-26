@@ -34,6 +34,9 @@ final class TwinModalLayer: NSView {
   /// The line as its observation last read it (`layout()` reads this, not the hints).
   private var wantedTourLine: String?
   private var tourLineObservation: TwinObservation?
+  /// Lazy Search's answer over the bar (LazySearchView's `LazySearchAnswerAboveBar` overlay): for the bar shown now, its
+  /// model and opening; not while the tour's line has that place.
+  private var answerAboveBar: TwinLazySearchAnswerAboveBar?
   /// The contextual tip beside a Lazy Search row (CommandModalLayer's `LazySearchSideTipModifier`): what its observation
   /// last read (the tip and the option it's about), the bar and model it reads them from, the card and the row's spot.
   private struct SideTipWanted: Equatable {
@@ -236,6 +239,37 @@ final class TwinModalLayer: NSView {
     tourLine.frame = CGRect(x: bar.minX, y: bar.minY - 40 - 6, width: bar.width, height: 40)
   }
 
+  /// Lazy Search's answer over its bar (LazySearchView's `.overlay(alignment: .top)`, hung from the card's top edge): the
+  /// bar's width, 8 pt over it, as tall as it is, its bottom fixed (its credit opens upward). Only for the bar shown now
+  /// (`isShown`), while it has an answer, and not while the tour's line is over the bar (`lazySearchAboveBarTaken`). Made
+  /// afresh for each opening (today's `.id(sessionID)`); `top` is the room over the bar (`lazySearchRoomAboveBar`).
+  private func placeAnswerAboveBar(over bar: CGRect?, top: CGFloat) {
+    let search = content as? TwinLazySearch
+    guard let bar, let search, search.isShown, wantedTourLine == nil else {
+      answerAboveBar?.stop()
+      answerAboveBar?.removeFromSuperview()
+      answerAboveBar = nil
+      return
+    }
+    let view: TwinLazySearchAnswerAboveBar
+    if let shownView = answerAboveBar, shownView.model === search.model, shownView.sessionID == contentKey?.id {
+      view = shownView
+    } else {
+      answerAboveBar?.stop()
+      answerAboveBar?.removeFromSuperview()
+      view = TwinLazySearchAnswerAboveBar(app: app, system: system, model: search.model, sessionID: contentKey?.id)
+      view.changed = { [weak self] in self?.needsLayout = true }
+      addSubview(view, positioned: .above, relativeTo: search)
+      answerAboveBar = view
+    }
+    view.roomAboveBar = top
+    let height = view.prepare(width: bar.width)
+    view.isHidden = height <= 0
+    guard height > 0 else { return }
+    view.frame = CGRect(x: bar.minX, y: bar.minY - 8 - height, width: bar.width, height: height)
+    view.needsLayout = true
+  }
+
   /// `y` on the window's pixel grid (SwiftUI rounds a view's origin to its display's pixels).
   private func pixelAligned(_ y: CGFloat) -> CGFloat {
     let scale = window?.backingScaleFactor ?? 2
@@ -431,6 +465,12 @@ final class TwinModalLayer: NSView {
         side = (cardY, min(max(ideal, Self.sideTipDefaultY), Self.sideTipMaxY))
       }
     }
+    // Over the bar, unless the answer is there: it waits for the answer to go (`model.answerAboveBar == nil`; the answer's
+    // view lays this layer out again as it comes and goes).
+    if side == nil, answerAboveBar?.hasAnswer == true, answerAboveBar?.model === bar.model {
+      removeSideTip()
+      return
+    }
     let card: TwinLazySearchSideTip
     if let shownTip = sideTip, shownTip.model == wanted.model {
       shownTip.set(side: side == nil ? nil : .leading, tipY: side?.tipY ?? Self.sideTipDefaultY)
@@ -490,14 +530,15 @@ final class TwinModalLayer: NSView {
     recentPages?.frame = bounds
     guard let content, let modal = shownModal, !(content is TwinEmptyModal) else {
       placeTourLine(over: nil)
+      placeAnswerAboveBar(over: nil, top: 0)
       sideTipBarFrame = nil
       removeSideTip()
       panelShadow.isHidden = true
       return
     }
     let dimensions = ModalLayout.dimensions(for: modal)
-    // The import panel is offered what's left under its top, as today's layer pads the panel down from the window's top
-    // (its title row gives way first when the grid doesn't fit: `TwinImportChooser.headerHeight`).
+    // The import sheet is offered what's left under its top: its height is the same on every step, less in a short window
+    // (today's layer passes it `min(568, window − top − 24)`, main d9b2829ed).
     (content as? TwinSyncBrowserModalView)?.offeredHeight = bounds.height - ModalLayout.topOffset(for: modal, windowHeight: bounds.height)
       - (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
     // A dialog card is its own width (`ModalDialogView`'s frame), centred.
@@ -532,9 +573,10 @@ final class TwinModalLayer: NSView {
       height = dimensions.height ?? content.fittingSize.height
     }
     if content is TwinSpinner {
-      // The whole window, frosted.
+      // The whole window, frosted; no answer left over the bar it took the place of.
       content.frame = bounds
       panelShadow.isHidden = true
+      placeAnswerAboveBar(over: nil, top: 0)
       return
     }
     let top = ModalLayout.topOffset(for: modal, windowHeight: bounds.height) + (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
@@ -550,18 +592,15 @@ final class TwinModalLayer: NSView {
         // and a card off the grid leaves its clip views to align their content themselves, which AppKit skips now and
         // then after the card's height changes (⌘K's card after Space's): the list and the field half a point low.
         ?? CGRect(x: ((bounds.width - width) / 2).rounded(), y: pixelAligned(top + boxed), width: width, height: height)
-    // The import panel's height eases with its stage (SyncBrowserModalView's `animationWrapper(.easeInOut(duration: 0.2),
-    // value: stage)`); the window resizing or a new modal places it at once.
-    let stageMotion: Animation? = content is TwinSyncBrowserModalView && placedContent === content && content.frame.width == frame.width
-      && content.frame.minY == frame.minY && content.frame.height != frame.height ? AnimationPolicy.app(.easeInOut(duration: 0.2)) : nil
     // Lazy Search's card follows History's edits on their motion (`TwinLazySearch.heightMotion`), only in place.
     let searchMotion: Animation? = (content as? TwinLazySearch).flatMap { search in
       placedContent === content && content.frame.width == frame.width && content.frame.minY == frame.minY ? search.heightMotion : nil
     }
-    let placeMotion = stageMotion ?? searchMotion
+    let placeMotion = searchMotion
     placedContent = content
     TwinLayerMotion.set(content, frame: frame, animation: placeMotion)
     placeTourLine(over: content is TwinLazySearch && shown ? frame : nil)
+    placeAnswerAboveBar(over: content is TwinLazySearch && shown ? frame : nil, top: top)
     // The side tip beside the bar's row, or over the bar (`.lazySearchSideTip(…)`, only while the bar shows).
     watchSideTip()
     sideTipBarFrame = content is TwinLazySearch ? frame : nil

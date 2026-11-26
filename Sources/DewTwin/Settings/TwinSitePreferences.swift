@@ -1,8 +1,8 @@
 import AppKit
 import DewCore
 
-/// Settings › Websites (`WebsitePreferencesView`, in AppKit): what applies everywhere (the ad blocker, notifications,
-/// third-party cookies), then each website's own settings beside the list of sites, and "Website data ›".
+/// Settings › Websites (`WebsitePreferencesView`, in AppKit): what applies everywhere (fitting pages a little too wide,
+/// the ad blocker, notifications, third-party cookies), then each website's own settings beside the list of sites, and "Website data ›".
 @MainActor
 enum TwinWebsitePreferences {
   /// The workspace-notification choices as Settings words (`WebsitePreferencesView.workspacesTitle`).
@@ -21,7 +21,13 @@ enum TwinWebsitePreferences {
     // The list keeps its selection while the page is built again.
     let list = sites.map { TwinSitePreferencesList(sites: $0, env: env, app: app, initialSelection: .defaultRow, showsTitle: false) }
     return TwinSettingsPage(app: app, id: "websites") {
-      var across: [TwinSettings.Row] = []
+      // First: the temporary width fit of pages a little too wide for their pane (`automaticPageWidthFit`).
+      var across: [TwinSettings.Row] = [
+        TwinSettings.Row(title: "Fit pages that are slightly too wide", subtitle: nil,
+                         control: .toggle(id: "Fit pages that are slightly too wide", disabled: false, disabledValue: false,
+                                          get: { ctx.boolPreference(.automaticPageWidthFit) },
+                                          set: { ctx.setBoolPreference(.automaticPageWidthFit, $0) })),
+      ]
       if let provider {
         let choices = provider.adBlockerChoices
         // Didn't install (offline, the store or Chrome said no): the pick stays, and the row says so, with Try again
@@ -620,7 +626,7 @@ final class TwinSitePreferencesView: NSView {
     if editor.isPrivate {
       section("Tweaks")
       let label = textLabel("Tweaks are off in incognito", color: .secondaryLabelColor)
-      label.setAccessibilityIdentifier("sitePreferences.tweaks.incognito")
+      TwinAccessibility.setIdentifier("sitePreferences.tweaks.incognito", on: label)
       E2EViewFramesTwin.tag(label, "sitePreferences.tweaks.incognito")
       items.append(.text(label))
       shownTweaks = []
@@ -637,7 +643,7 @@ final class TwinSitePreferencesView: NSView {
       var note: NSTextField?
       if let text = TweaksSettingsText.troubleNote(library, tweak) {
         let label = textLabel(text, size: 11, color: .secondaryLabelColor)
-        label.setAccessibilityIdentifier("sitePreferences.tweak.stopped.\(tweak.id.uuidString)")
+        TwinAccessibility.setIdentifier("sitePreferences.tweak.stopped.\(tweak.id.uuidString)", on: label)
         note = label
       }
       let toggle = NSSwitch()
@@ -651,7 +657,7 @@ final class TwinSitePreferencesView: NSView {
       toggle.action = #selector(TwinSettingsRowView.ActionTarget.run)
       objc_setAssociatedObject(toggle, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
       toggle.setAccessibilityLabel(tweak.recipe.name)
-      toggle.setAccessibilityIdentifier("sitePreferences.tweak.\(id.uuidString)")
+      TwinAccessibility.setIdentifier("sitePreferences.tweak.\(id.uuidString)", on: toggle)
       E2EViewFramesTwin.tag(toggle, "sitePreferences.tweak.\(id.uuidString)")
       addSubview(toggle)
       items.append(.tweak(emoji: emoji, name: name, note: note, toggle: toggle, id: id))
@@ -748,6 +754,13 @@ final class TwinSitePreferencesView: NSView {
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  /// In the title pill's popover, today's `.accessibilityIdentifier("topbar.sitePreferences")` sits on the popover's
+  /// content, which isn't an element: each element in it carries the id (`TwinAccessibility.identified`). In Settings it
+  /// has none and its elements keep their own.
+  override func accessibilityChildren() -> [Any]? {
+    TwinAccessibility.identified(accessibilityIdentifier(), super.accessibilityChildren() ?? [])
+  }
 
   override var isFlipped: Bool { true }
 

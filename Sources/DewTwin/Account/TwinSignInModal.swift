@@ -89,16 +89,16 @@ final class TwinSignInModal: TwinG3Modal {
     layer?.addSublayer(outline)
     E2EViewFramesTwin.tag(self, "signin.modal")
 
-    email.field.setAccessibilityIdentifier("signin.email")
+    TwinAccessibility.setIdentifier("signin.email", on: email.field)
     E2EViewFramesTwin.tag(email, "signin.email")
     email.onSubmit = { [weak self] in self?.continueWithEmail() }
     email.onEdit = { [weak self] in self?.updateEnabled() }
     // `codeField`'s `.e2eFrame` is inside its `contentSpaciousTextField`: the field itself, not its plate.
-    code.field.setAccessibilityIdentifier("signin.code")
+    TwinAccessibility.setIdentifier("signin.code", on: code.field)
     E2EViewFramesTwin.tag(code.field, "signin.code")
     code.onSubmit = { [weak self] in self?.submitCode() }
     code.onEdit = { [weak self] in self?.codeEdited() }
-    name.field.setAccessibilityIdentifier("signin.name")
+    TwinAccessibility.setIdentifier("signin.name", on: name.field)
     E2EViewFramesTwin.tag(name, "signin.name")
     name.onSubmit = { [weak self] in self?.submitName() }
     name.onEdit = { [weak self] in self?.updateEnabled() }
