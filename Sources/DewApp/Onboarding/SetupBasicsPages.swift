@@ -402,7 +402,7 @@ struct SetupGlassMenu: View {
         }
         Spacer(minLength: 8)
         if choice.selected {
-          Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(SetupColors.accent)
+          Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Color.accentMain)
         }
       }
       .padding(.horizontal, 9)

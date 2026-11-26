@@ -1485,7 +1485,7 @@ final class TwinSetupCalloutButton: TwinSetupButton {
     switch kind {
     // A link reads in the app's accent (deeper on light, readable), not the card's brand mandarin.
     case .link: label.textColor = .accentMain
-    case .tinted: label.textColor = .labelColor   // (as the SwiftUI callout's: primary on its grey fill)
+    case .tinted: label.textColor = TwinSetupColors.accent
     case .filled: label.textColor = TwinSetupColors.onAccent
     case .quiet: label.textColor = .secondaryLabelColor
     }
