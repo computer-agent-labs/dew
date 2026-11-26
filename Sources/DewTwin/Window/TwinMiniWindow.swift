@@ -540,7 +540,8 @@ final class TwinMiniWindowRoot: NSView {
     outline.frame = card
     outline.cornerRadius = radius
     outline.borderColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
-    if findClip.superview == nil { addSubview(findClip, positioned: .above, relativeTo: host) }
+    // Over the page's trouble, slow-page and error cards, under its questions and modals (today's MiniWindowRootView order).
+    if findClip.superview == nil { addSubview(findClip, positioned: .below, relativeTo: questionLayer) }
     findClip.frame = page
     findClip.layer?.cornerRadius = max(0, radius - inset)
     findClip.layer?.cornerCurve = .continuous
