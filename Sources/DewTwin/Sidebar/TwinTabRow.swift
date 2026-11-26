@@ -591,8 +591,8 @@ final class TwinTabRow: NSView {
     needsLayout = true
   }
 
-  /// ✓ shows on a hovered row, unlocked and not being renamed; and, without the pointer, on the practice page the tour's
-  /// Done step points at ("click its ✓": `HintSystem.tourDoneRow`).
+  /// ✓ shows on a hovered row, unlocked and not being renamed; and, without the pointer, on the page row the tour's
+  /// Done step or the Mark pages done tip points at (`HintSystem.showsDoneForRow`).
   private var showsDone: Bool {
     // A pair's row: on its main page's half only (`PairHalfActions`).
     if pairHalves { return hovered && !(shown.pair?.hoveringSide ?? false) && !shown.locked }
@@ -1135,7 +1135,7 @@ final class TwinTabRow: NSView {
     /// `TabRowIcon.showActive`.
     var faviconActive = true
     var renaming = false
-    /// The tour's Done step points at this page's ✓ (`HintSystem.tourDoneRow`).
+    /// The tour's Done step or the Mark pages done tip points at this page's ✓ (`HintSystem.showsDoneForRow`).
     var tourDone = false
     var selectMode = false
     var selected = false
@@ -1286,7 +1286,7 @@ final class TwinTabRow: NSView {
       // Only the list's own row renames its page (TabRowView's `!preview`): a swipe preview's copy (the current
       // workspace's own, parked hidden behind the real column) would take the keys from the row's field as it opened.
       renaming = !row.drawOnly && (common.map(\.renamingTabID) ?? app.sidebar.renamingTabID) == tab.id
-      tourDone = app.hints?.tourDoneRow == tab.id
+      tourDone = app.hints?.showsDoneForRow(tab.id) == true
       if let space {
         let chosen = space.selection
         selectMode = !chosen.isEmpty

@@ -533,7 +533,14 @@ final class HintPresenter {
         return kept.rounded()
       }
     }
-    let anchor = content.anchor.flatMap { id in Self.anchorFrame(id, in: window).map { (id, $0) } }
+    let anchor: (HintAnchorID, CGRect)? = {
+      // Mark pages done shows the active row's ✓ (`HintSystem.cardDoneRow`) and points right at it once it's there.
+      if case .hint(let model) = content, model.hint == .markDone,
+         let doneFrame = Self.anchorFrame(.practiceDoneButton, in: window) {
+        return (.practiceDoneButton, doneFrame)
+      }
+      return content.anchor.flatMap { id in Self.anchorFrame(id, in: window).map { (id, $0) } }
+    }()
     guard let (id, frame) = anchor else {
       if content.isFinale {
         var area = page
@@ -551,7 +558,7 @@ final class HintPresenter {
     // Top-bar and bottom-bar buttons take a card under (or over) them, its tip dead on the button; sidebar rows and
     // actions (Tidy and Clear too) a card to their right, past the sidebar's edge, so it never covers the sidebar's rows.
     let verticalAnchor = id == .dewAgentButton || id == .lazySearchButton || id == .allWorkspacesButton || id == .quickButton
-      || id == .focusModeButton || id == .sidebarCreateButton || id == .agentsHubButton
+      || id == .focusModeButton || id == .sidebarCreateButton || id == .agentsHubButton || id == .sharedWithMeButton
     let preferredSide: HintCardLayout.Preference = verticalAnchor ? .vertical : .trailing
     // Every card beside the sidebar stands the same clean gap past its edge.
     let minTrailingX: CGFloat? = inSidebar && !verticalAnchor ? page.minX + m.rowTipGap : nil
@@ -559,13 +566,6 @@ final class HintPresenter {
     let verticalTipInset: CGFloat = id == .lazySearchButton && inSidebar ? m.cornerFlat + m.tipHalfWidth : m.tipInset
     switch HintLook.connector(tour: content.isTour) {
     case .pointer:
-      // Lazy Search in the sidebar sits at its top-right corner, between "Add pinned pages +" under it and the page's reader
-      // button to its right: the card sits over the open page, clear of every sidebar control and the top bar, on Dew's
-      // thin connector (`apart` with a line) threading to the button.
-      if id == .lazySearchButton && inSidebar {
-        return HintCardLayout.apart(body: body, anchor: frame, radius: Self.cornerRadius(of: id), bounds: bounds, page: page,
-                                    prefers: .trailing, line: true, enter: m.titleLine, gap: 44, drop: 32).rounded()
-      }
       var placement = HintCardLayout.beside(body: body, anchor: frame, bounds: bounds, prefers: preferredSide, tip: true,
                                             minTrailingX: minTrailingX, verticalTipInset: verticalTipInset)
       if HintLook.targetCue == .tint, !content.isTour {
@@ -834,8 +834,8 @@ final class HintPresenter {
     guard looksNow else { return stopTicker() }
     guard window.isVisible, !window.isMiniaturized else { return startTicker(.slow) }
     guard !inFullScreenTransition, !gliding else { return }
-    // Between two steps: is the next step's control in its place yet?
-    if holding { return reconcile() }
+    // Between two steps (is the next step's control in its place yet?), or the card was taken down meanwhile:
+    if holding || wanted == nil { return reconcile() }
     refreshChrome()
     let before = placement
     replace()
