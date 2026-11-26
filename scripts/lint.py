@@ -39,11 +39,19 @@
    regenerated), no twin file imports SwiftUI, no open type, and every commit that changes a file the twin leaves out
    has its line in the twin's ledger (`ported in`, `n/a: <why>` or `pending`). Nothing on a main without the
    twin, or on the twin's own branch (its gate is `--check --strict`).
-9. Every SF Symbol the sources name is on the twin's outline tables' name list (`tools/twin-symbols/names.py --check`):
-   a name names.py finds that is an SF Symbol on macOS 26 (tools/twin-symbols/sf-symbols-26.txt.gz, CoreGlyphs' own
-   names and aliases) and isn't in PixelSymbolsNames.all was never considered for TwinSymbolOutlines-26/27.txt, so the
-   AppKit twin draws it as AppKit's bitmap (on macOS 27 a point off SwiftUI's frame). 25 such names slipped in between
-   19 and 26 Nov. A listed name the tables leave out by design passes. Checked for the checkout's own tools.
+9. Every SF Symbol the sources draw is on the twin's outline tables' name list (`tools/twin-symbols/names.py --check`),
+   so a symbol main starts drawing can't miss TwinSymbolOutlines-26/27.txt unseen (the AppKit twin would draw it as
+   AppKit's bitmap, on macOS 27 a point off SwiftUI's frame; 25 such names slipped in between 19 and 26 Nov). Scanned:
+   the code (not comments or multi-line strings) of every .swift under Sources/DewCore, DewShared, DewTwinCore, DewApp
+   and DewTwin, plus names.py's built set (`"\\(n).circle.fill"` …). An SF Symbol is a name in macOS 26's own names and
+   aliases (tools/twin-symbols/sf-symbols-26.txt.gz). Many are English words ("pause", "return", "left"), so a one-word
+   name counts only where it is drawn: the value of a symbol call site (`systemName:`, `systemSymbolName:`,
+   `systemImage:`, `symbol:`, `icon:`, `.symbol(`, `TwinSymbols.image(`, a `…Symbol(` initializer …, either ternary
+   branch), beside a dotted symbol in a list, ternary or dictionary's values, or returned from a property or function
+   named for a symbol, icon, glyph or image; a dotted name counts anywhere in code. Not seen: names put together at run
+   time beyond `"base\\(flag ? "a" : "b")"` and the built set, a one-word name passed through a plain variable, names
+   new in macOS 27. A listed name the tables leave out by design passes, and a word that isn't an icon can go on the list
+   without remaking the tables. Checked for the checkout's own tools.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
