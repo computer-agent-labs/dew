@@ -345,7 +345,13 @@ extension UISuites {
     var samples: [(t: Double, offset: CGFloat)] = []
     var shadowless = 0, moving = 0
     var slide: CGFloat?
+    var held = false
     while since() < 2.0 {
+      // Held up while it's read: it would go by itself 1.5 s after it came, inside this 2 s read.
+      if !held, let toast = app.toasts.toasts.first(where: { $0.title == BrowserActions.markedAsDoneTitle }) {
+        app.toasts.update(id: toast.id) { $0.sticky = true }
+        held = true
+      }
       // The slide up (it ends where it rests); the twin's last one stays set, its slide out until this one is.
       if let set = toastSlide(in: w), set.end == 0, set.start > 0 { slide = set.start }
       if let offset = toastCardOffset(in: w, id: id) {
