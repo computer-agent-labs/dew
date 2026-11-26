@@ -791,6 +791,8 @@ final class HintCardView: NSView {
   let tip: HintCardTip?
   private let palette: Palette
   private let actions: HintCardActions
+  private let glassClip = HintLayerView()
+  private let glassMask = CAShapeLayer()
   private let glass = MaxGlassView()
   private let veilView = HintLayerView()
   private let veil = CAShapeLayer()
@@ -811,20 +813,8 @@ final class HintCardView: NSView {
   private var increaseContrast = false
   private var reduceTransparency = false
   private var displayFlags: TwinObservation?
-  private var glassChainRetries = 0
-  private var glassMaskSyncedToWindow = false
-  private var lastGlassTopDown: Bool?
   /// Where the card is tied to its control, in its unit square.
   var home = CGPoint(x: 0.5, y: 0.5)
-
-  /// Whether `layer`'s superlayers reach the window's own root layer (`DewPopoverFrameView.reachesWindow`): before
-  /// AppKit inserts a newly mounted view's layer into the window's tree, `MaxGlassOutline.liesTopDown` counts a shorter
-  /// chain and can flip a free-path beak mask upside down.
-  static func reachesWindow(_ layer: CALayer) -> Bool {
-    var top = layer
-    while let above = top.superlayer { top = above }
-    return !(top.delegate is NSView)
-  }
 
   override var isFlipped: Bool { true }
 
@@ -846,14 +836,17 @@ final class HintCardView: NSView {
     layer?.masksToBounds = false
     let still: [String: CAAction] = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull(),
                                      "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
-    for shapeLayer in [veil, edge, edgeClip] { shapeLayer.actions = still }
+    for shapeLayer in [glassMask, veil, edge, edgeClip] { shapeLayer.actions = still }
+    glass.outline = .rect(radius: 0, continuous: false)
+    glassClip.layer?.mask = glassMask
+    glassClip.addSubview(glass)
     veil.fillColor = nil
     veilView.layer?.addSublayer(veil)
     surfaceView.layer?.addSublayer(surface)
     edge.fillColor = nil
     edge.mask = edgeClip
     edgeView.layer?.addSublayer(edge)
-    for view in [glass, veilView, surfaceView, edgeView, foreground] as [NSView] { addSubview(view) }
+    for view in [glassClip, veilView, surfaceView, edgeView, foreground] as [NSView] { addSubview(view) }
     foreground.addSubview(words)
     check.isHidden = true
     plan = HintCardPlanner.plan(content, palette: palette, side: side, celebrating: false, actions: actions)
@@ -951,18 +944,13 @@ final class HintCardView: NSView {
       : nil
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    glass.isHidden = !liveGlass
+    glassClip.isHidden = !liveGlass
     if liveGlass {
+      glassClip.frame = cardRect
+      glassMask.frame = cardRect
+      glassMask.path = outlinePath
       glass.frame = cardRect
-      glass.outline = .path { rect in shape.path(in: rect) }
       glass.dark = dark
-      glassMaskSyncedToWindow = glass.layer.map { Self.reachesWindow($0) } ?? false
-      lastGlassTopDown = glass.layer.map { MaxGlassOutline.liesTopDown($0) }
-      glassChainRetries = 10
-    } else {
-      glassMaskSyncedToWindow = false
-      lastGlassTopDown = nil
-      glassChainRetries = 0
     }
     veilView.frame = cardRect
     veil.frame = cardRect
@@ -986,7 +974,6 @@ final class HintCardView: NSView {
       edge.lineWidth = contrastLook.edgeWidth * 2
     }
     CATransaction.commit()
-    syncGlassMask()
     foreground.frame = cardRect
     words.frame = cardRect
     words.needsDisplay = true
@@ -995,33 +982,11 @@ final class HintCardView: NSView {
     strip?.restyle()
   }
 
-  /// Re-cuts `MaxGlassView`'s free-path mask once `glass.layer` joins the window's full layer tree (when `liesTopDown`
-  /// settles to its real flip parity, preventing an upside-down beak).
-  private func syncGlassMask() {
-    guard usesGlass, let glassLayer = glass.layer else { return }
-    let reached = Self.reachesWindow(glassLayer)
-    let topDown = MaxGlassOutline.liesTopDown(glassLayer)
-    if (reached && !glassMaskSyncedToWindow) || lastGlassTopDown != topDown {
-      glassMaskSyncedToWindow = reached
-      lastGlassTopDown = topDown
-      let shape = HintCardShape(side: side, tip: tip)
-      glass.outline = .path { rect in shape.path(in: rect) }
-      glass.needsLayout = true
-    }
-    if !reached, glassChainRetries > 0 {
-      glassChainRetries -= 1
-      DispatchQueue.main.async { [weak self] in
-        MainActor.assumeIsolated { self?.syncGlassMask() }
-      }
-    }
-  }
-
   override func layout() {
     super.layout()
     let cardRect = CGRect(origin: .zero, size: plan.size)
     foreground.frame = cardRect
     words.frame = cardRect
-    syncGlassMask()
   }
 
   /// A click anywhere on the card lands on it: only its buttons act.

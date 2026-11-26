@@ -92,6 +92,8 @@ final class TwinLazySearchSideTip: NSView {
   private let palette: Palette
   private let shadowView = HintLayerView()
   private let shadowLayer = TwinStillLayer()
+  private let glassClip = HintLayerView()
+  private let glassMask = CAShapeLayer()
   private let glass = MaxGlassView()
   private let veilView = HintLayerView()
   private let veil = CAShapeLayer()
@@ -106,9 +108,6 @@ final class TwinLazySearchSideTip: NSView {
   private var reduceTransparency = false
   private var displayFlags: TwinObservation?
   private var paletteWatch: TwinObservation?
-  private var glassChainRetries = 0
-  private var glassMaskSyncedToWindow = false
-  private var lastGlassTopDown: Bool?
 
   private struct PaletteInputs: Equatable {
     var background: NSColor
@@ -141,15 +140,18 @@ final class TwinLazySearchSideTip: NSView {
     layer?.masksToBounds = false
     let still: [String: CAAction] = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull(),
                                      "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
-    for shapeLayer in [veil, edge, edgeClip] { shapeLayer.actions = still }
+    for shapeLayer in [glassMask, veil, edge, edgeClip] { shapeLayer.actions = still }
     shadowView.layer?.addSublayer(shadowLayer)
+    glass.outline = .rect(radius: 0, continuous: false)
+    glassClip.layer?.mask = glassMask
+    glassClip.addSubview(glass)
     veil.fillColor = nil
     veilView.layer?.addSublayer(veil)
     surfaceView.layer?.addSublayer(surface)
     edge.fillColor = nil
     edge.mask = edgeClip
     edgeView.layer?.addSublayer(edge)
-    for view in [shadowView, glass, veilView, surfaceView, edgeView, strip, beak] as [NSView] { addSubview(view) }
+    for view in [shadowView, glassClip, veilView, surfaceView, edgeView, strip, beak] as [NSView] { addSubview(view) }
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
     setAccessibilityLabel("Tip: \(model.title)")
@@ -247,18 +249,13 @@ final class TwinLazySearchSideTip: NSView {
       shadowLayer.contentsScale = scale
     }
     shadowLayer.frame = CGRect(x: -shadowReach, y: -shadowReach, width: shadowCanvas.width, height: shadowCanvas.height)
-    glass.isHidden = !liveGlass
+    glassClip.isHidden = !liveGlass
     if liveGlass {
+      glassClip.frame = cardRect
+      glassMask.frame = cardRect
+      glassMask.path = outlinePath
       glass.frame = cardRect
-      glass.outline = .path { rect in shape.path(in: rect) }
       glass.dark = dark
-      glassMaskSyncedToWindow = glass.layer.map { HintCardView.reachesWindow($0) } ?? false
-      lastGlassTopDown = glass.layer.map { MaxGlassOutline.liesTopDown($0) }
-      glassChainRetries = 10
-    } else {
-      glassMaskSyncedToWindow = false
-      lastGlassTopDown = nil
-      glassChainRetries = 0
     }
     veilView.frame = cardRect
     veil.frame = cardRect
@@ -283,27 +280,7 @@ final class TwinLazySearchSideTip: NSView {
       edge.lineWidth = contrastLook.edgeWidth * 2
     }
     CATransaction.commit()
-    syncGlassMask()
     needsLayout = true
-  }
-
-  private func syncGlassMask() {
-    guard usesGlass, let glassLayer = glass.layer else { return }
-    let reached = HintCardView.reachesWindow(glassLayer)
-    let topDown = MaxGlassOutline.liesTopDown(glassLayer)
-    if (reached && !glassMaskSyncedToWindow) || lastGlassTopDown != topDown {
-      glassMaskSyncedToWindow = reached
-      lastGlassTopDown = topDown
-      let shape = HintCardShape(side: side, tip: side == nil ? nil : .centered(tipY))
-      glass.outline = .path { rect in shape.path(in: rect) }
-      glass.needsLayout = true
-    }
-    if !reached, glassChainRetries > 0 {
-      glassChainRetries -= 1
-      DispatchQueue.main.async { [weak self] in
-        MainActor.assumeIsolated { self?.syncGlassMask() }
-      }
-    }
   }
 
   override func layout() {
@@ -311,7 +288,6 @@ final class TwinLazySearchSideTip: NSView {
     let lead = side == .leading ? HintCardMetrics.tipLength : 0
     strip.frame = CGRect(x: lead + 11, y: 9, width: Self.stripWidth, height: max(0, bounds.height - 18))
     beak.frame = CGRect(x: 0, y: max(0, tipY - 1), width: 2, height: 2)
-    syncGlassMask()
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
