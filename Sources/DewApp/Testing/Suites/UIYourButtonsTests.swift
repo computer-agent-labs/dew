@@ -25,7 +25,7 @@ extension UISuites {
         app.preferences.buttonLayout = saved
         w.setFrame(frame, display: true)
       }
-      app.preferences.buttonLayout = .standard
+      app.preferences.buttonLayout = .dewAgentInTopBar
       @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
       @MainActor func center(_ id: String, _ what: String) async throws -> NSPoint {
         let f = try await ctx.visibleControl(id, in: w, what)
@@ -97,8 +97,10 @@ extension UISuites {
       }
       ctx.expect(!app.buttonEditing.isOverHiddenSection, "let go, the section isn't lit")
       try await click("buttonEditor.hidden.dewAgent", "Ask Dew's card")
-      try await ctx.waitUntil("a click on its card put Ask Dew back where it was", timeout: 3) {
-        layout().topBar == topAtRest && shown("topbar.dewAgent") && shown("buttonEditor.hidden.empty")
+      // Put back in its default place: the sidebar's row, before Lazy Search.
+      try await ctx.waitUntil("a click on its card put Ask Dew back in its own place", timeout: 3) {
+        layout().topBar == topAtRest.filter { $0 != .builtIn(.dewAgent) } && layout().place(of: .dewAgent) == .sidebar
+          && shown("topbar.dewAgent") && shown("buttonEditor.hidden.empty")
       }
       await ctx.sleep(0.3)
 
@@ -265,7 +267,7 @@ extension UISuites {
       // A narrow window with four of the person's own in each place (`ButtonFit`): the title keeps its least width, the
       // buttons with no room fold into a "…" at the end of their place, and its list runs them.
       let own: [CommandID] = [.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage]
-      app.preferences.buttonLayout = .standard
+      app.preferences.buttonLayout = .dewAgentInTopBar
       for id in own {
         app.preferences.buttonLayout.add(id, to: .topBar)
         app.preferences.buttonLayout.add(id, to: .titleBar)
@@ -358,7 +360,7 @@ extension UISuites {
       // An empty top bar (every built-in hidden, none added): the title bar's own still fold before
       // the title goes under its least width. At the window's least width (700 pt) four of them fit beside it, so the
       // main row is narrowed with split screen, its side panel widened step by step.
-      app.preferences.buttonLayout = .standard
+      app.preferences.buttonLayout = .dewAgentInTopBar
       for b in [ButtonLayout.BuiltIn.focusMode, .dewAgent, .downloads, .splitScreen] { app.preferences.buttonLayout.remove(.builtIn(b), from: .topBar) }
       for id in own { app.preferences.buttonLayout.add(id, to: .titleBar) }
       w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 700, height: frame.height), display: true)
@@ -407,7 +409,7 @@ extension UISuites {
         app.updatePalette()
         for t in library.tweaks where !before.contains(t.id) { library.removeTweak(id: t.id) }
       }
-      app.preferences.buttonLayout = .standard
+      app.preferences.buttonLayout = .dewAgentInTopBar
       @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
       @MainActor func click(_ id: String, _ what: String) async throws {
         let f = try await ctx.visibleControl(id, in: w, what)
@@ -492,7 +494,7 @@ extension UISuites {
         app.updatePalette()
         sidebarLayout.restore(app.layout)
       }
-      app.preferences.buttonLayout = .standard
+      app.preferences.buttonLayout = .dewAgentInTopBar
       app.layout.leftPanelFloatingEnabled = false
       app.layout.leftPanelWidth = 260
       @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
@@ -632,11 +634,11 @@ extension UISuites {
       try await ctx.waitUntil("Lazy Search leads the top bar", timeout: 3) {
         layout().topBar.first == .builtIn(.lazySearch) && layout().sidebar == [.builtIn(.sidebarToggle), .builtIn(.splitScreen)]
       }
-      // Reset: main's row again.
+      // Reset: Dew's own row, Ask Dew before Lazy Search (its default place).
       let reset = try await frame("buttonEditor.reset", "Reset to default")
       await E2EInput.click(at: NSPoint(x: reset.midX, y: reset.midY), in: w)
-      try await ctx.waitUntil("main's row again", timeout: 3) {
-        layout().isStandard && layout().sidebar == [.builtIn(.sidebarToggle), .builtIn(.lazySearch)] && shown("topbar.lazySearch")
+      try await ctx.waitUntil("Dew's own row after Reset", timeout: 3) {
+        layout().isStandard && layout().sidebar == [.builtIn(.sidebarToggle), .builtIn(.dewAgent), .builtIn(.lazySearch)] && shown("topbar.lazySearch")
       }
       app.buttonEditing.done()
       try await ctx.waitUntil("customizing ended", timeout: 3) { !app.buttonEditing.isEditing }
@@ -678,7 +680,7 @@ extension UISuites {
 
       // Floating and shown: the panel's own row is the one customized (the strip's under it isn't), once. Dew's buttons
       // again, so the band's row is Lazy Search alone and the page's pill starts under the panel's row.
-      app.preferences.buttonLayout = .standard
+      app.preferences.buttonLayout = .dewAgentInTopBar
       app.layout.leftPanelFloatingEnabled = true
       app.layout.leftPanelWidth = 300
       app.layout.showLeftPanel = true
@@ -741,7 +743,7 @@ extension UISuites {
         app.updatePalette()
         sidebarLayout.restore(app.layout)
       }
-      app.preferences.buttonLayout = .standard
+      app.preferences.buttonLayout = .dewAgentInTopBar
       app.layout.leftPanelFloatingEnabled = false
       app.layout.leftPanelWidth = 260
       @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
@@ -826,7 +828,7 @@ extension UISuites {
 
       var misses = 0
       for round in 0..<10 {
-        app.preferences.buttonLayout = .standard
+        app.preferences.buttonLayout = .dewAgentInTopBar
         await ctx.sleep(0.5)
         env.run(.editButtons)
         try await ctx.waitUntil("customizing", timeout: 3) { app.buttonEditing.isEditing && shown("buttonEditor.remove.sidebar.lazySearch") }
@@ -869,7 +871,7 @@ extension UISuites {
         w.setFrame(frame, display: true)
         sidebarLayout.restore(app.layout)
       }
-      app.preferences.buttonLayout = .standard
+      app.preferences.buttonLayout = .dewAgentInTopBar
       @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
       let ids = try await ctx.workspace(d, "Download start", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
       try await ctx.clickSettledRow(d, w, ids["a"])
@@ -992,7 +994,7 @@ extension UISuites {
         app.preferences.buttonLayout = saved
         if app.focus.focusMode { env.run(.focusMode) }
       }
-      app.preferences.buttonLayout = .standard
+      app.preferences.buttonLayout = .dewAgentInTopBar
       let ids = try await ctx.workspace(d, "Focus wipe", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
       let tab = try ctx.unwrap(UUID(uuidString: ids["a"]).flatMap { app.library.tab(withID: $0) }, "tab")
       try await ctx.clickSettledRow(d, w, ids["a"])
@@ -1070,7 +1072,7 @@ extension UISuites {
         app.preferences.buttonLayout = saved
         if app.focus.focusMode { env.run(.focusMode) }
       }
-      app.preferences.buttonLayout = .standard
+      app.preferences.buttonLayout = .dewAgentInTopBar
       @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
       let ids = try await ctx.workspace(d, "Focus buttons", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
       let tab = try ctx.unwrap(UUID(uuidString: ids["a"]).flatMap { app.library.tab(withID: $0) }, "tab")
@@ -1232,7 +1234,7 @@ extension UISuites {
       try await ctx.waitUntil("the page loaded", timeout: 10) { sweepTab.liveState.loadState == .loaded(nil) }
       await ctx.sleep(0.5)
       let own: [CommandID] = [.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage]
-      app.preferences.buttonLayout = .standard
+      app.preferences.buttonLayout = .dewAgentInTopBar
       for id in own {
         app.preferences.buttonLayout.add(id, to: .topBar)
         app.preferences.buttonLayout.add(id, to: .titleBar)
@@ -1306,13 +1308,13 @@ extension UISuites {
       }
       let ids = try await ctx.workspace(d, "Wide again", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
       try await ctx.clickSettledRow(d, w, ids["a"])
-      app.preferences.buttonLayout = .standard
+      app.preferences.buttonLayout = .dewAgentInTopBar
       app.preferences.colorScheme = .light
       app.updatePalette()
       let wide = NSRect(x: frame.minX, y: frame.maxY - frame.height, width: 1200, height: frame.height)
       w.setFrame(wide, display: true)
       await ctx.sleep(0.8)
-      var withOwn = ButtonLayout.standard
+      var withOwn = ButtonLayout.dewAgentInTopBar
       let own: [CommandID] = [.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage]
       for id in own {
         withOwn.add(id, to: .topBar)
@@ -1390,7 +1392,7 @@ extension UISuites {
           app.updatePalette()
           await ctx.sleep(0.6)
         }
-        app.preferences.buttonLayout = .standard
+        app.preferences.buttonLayout = .dewAgentInTopBar
         w.setFrame(wide, display: true)
         await expectBack("layout and width together")
       }
@@ -1475,7 +1477,7 @@ extension UISuites {
       let ownID = "topbar.own.\(lock.rawValue)"
 
       let listed = await dew("buttons")
-      ctx.expect(listed.status == 0 && listed.stdout.contains("Top bar (top): Focus mode, Ask Dew, Downloads (when needed), Side page")
+      ctx.expect(listed.status == 0 && listed.stdout.contains("Top bar (top): Focus mode, Downloads (when needed), Side page")
                  && listed.stdout.contains("Hidden: none"), "dew buttons lists each place", listed.stdout + listed.stderr)
 
       let added = await dew("buttons", "add", "Lock", "page")
@@ -1645,5 +1647,15 @@ extension E2EContext {
       sum += 0.299 * Double(pixels[i]) + 0.587 * Double(pixels[i + 1]) + 0.114 * Double(pixels[i + 2])
     }
     return sum / Double(part.width * part.height)
+  }
+}
+
+extension ButtonLayout {
+  /// Dew's own buttons with Ask Dew in the top bar's cluster, just left of Lazy Search, not in the sidebar's row:
+  /// these tests move and hide it there.
+  static var dewAgentInTopBar: ButtonLayout {
+    var layout = ButtonLayout.standard
+    layout.place(.builtIn(.dewAgent), in: .topBar, before: .builtIn(.downloads), from: .sidebar)
+    return layout
   }
 }

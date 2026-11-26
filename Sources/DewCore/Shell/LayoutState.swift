@@ -219,9 +219,17 @@ public final class LayoutState {
   /// The create menu hangs from the sidebar's bottom-right "+" (`SidebarCreateButton`).
   public var showingSidebarCreateMenu: Bool = false
 
-  /// An extension popup hangs from its icon in the sidebar: keeps a floating sidebar open, and shows a hidden one
-  /// (opened with a shortcut while the sidebar is hidden) until the popup closes.
-  public var showingExtensionPopover: Bool = false
+  /// An extension popup hangs from its icon in the top bar's title pill: keeps a floating top bar shown (opened with a
+  /// shortcut while it's hidden) until the popup closes.
+  public var showingExtensionPopover: Bool = false {
+    didSet { recalculateCurrentShowTopBar() }
+  }
+
+  /// A just-installed extension's "New extension!" popover is coming or open, under its greyed icon in the title pill:
+  /// keeps a floating top bar shown until it's answered.
+  public var showingExtensionPrompt: Bool = false {
+    didSet { recalculateCurrentShowTopBar() }
+  }
 
   /// A tab or workspace drag is in progress (keeps a floating sidebar open).
   public var isDraggingSidebarItem: Bool = false
@@ -240,7 +248,7 @@ public final class LayoutState {
   /// `true` while a tab/workspace drag or a sidebar popover is active: a hidden floating sidebar is laid
   /// out at `savedLeftPanelWidth` instead of collapsing under the drag/popover.
   public var keepsFloatingSidebarOpen: Bool {
-    isDraggingSidebarItem || showingLeftPanelPopover || showingExtensionPopover || guideHoldsSidebar || pointHoldsSidebar
+    isDraggingSidebarItem || showingLeftPanelPopover || guideHoldsSidebar || pointHoldsSidebar || updateHoldsSidebar
   }
 
   /// The sidebar is on screen: shown, or a hidden floating one held open by a drag or a popover.
@@ -369,16 +377,16 @@ public final class LayoutState {
     focusModeActive || autoHideTopBar
   }
 
-  /// Whether the top bar is visible: `!topBarFloating || showTopBar || showingTranslatorPopover || guideHoldsTopBar ||
-  /// customizingButtons || pointHoldsTopBar`.
+  /// Whether the top bar is visible: `!topBarFloating || showTopBar || showingTranslatorPopover ||
+  /// showingExtensionPopover || showingExtensionPrompt || guideHoldsTopBar || customizingButtons || pointHoldsTopBar`.
   /// Recomputed whenever an input changes. (Never written directly to force-hide the bar; set `showTopBar = false`
   /// instead.)
   public private(set) var currentShowTopBar: Bool
 
   /// Re-derives `currentShowTopBar`. Only writes (and so only notifies observers) when the value changes.
   public func recalculateCurrentShowTopBar() {
-    let newValue = !topBarFloating || showTopBar || showingTranslatorPopover || guideHoldsTopBar || customizingButtons
-      || pointHoldsTopBar
+    let newValue = !topBarFloating || showTopBar || showingTranslatorPopover || showingExtensionPopover || showingExtensionPrompt
+      || guideHoldsTopBar || customizingButtons || pointHoldsTopBar
     if currentShowTopBar != newValue {
       currentShowTopBar = newValue
     }

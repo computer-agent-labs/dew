@@ -1,8 +1,8 @@
 import AppKit
 import DewCore
 
-/// "Add an applet" (Modals/Screens/AppletPickerModalView.swift's `AppletPickerModalView`, in AppKit), 740 pt on the panel
-/// glass (r18, the outline): the title ("Add an applet", title bold, the grid glyph in the accent), how many places are
+/// "Add a pinned page" (Modals/Screens/AppletPickerModalView.swift's `AppletPickerModalView`, in AppKit), 740 pt on the panel
+/// glass (r18, the outline): the title ("Add a pinned page", title bold, the grid glyph in the accent), how many places are
 /// left, the search field (38 pt, r10, primary 3.5 % / 5 % with a 0.5 pt edge), then the user's most-visited sites and
 /// the web apps by category as tiles (six across, 84 pt, 10 apart; the favicon 28 pt over the name, 12 pt), or "Pin
 /// <address>" for a typed address. Typing filters; ↑/↓ move by row, ⇥ by tile, ⏎ or a click pins, ⎋ closes. A pinned app
@@ -22,7 +22,7 @@ final class TwinAppletPicker: NSView {
   private let glass: TwinPanelGlass
   private let outline = TwinStillShapeLayer()
   private let titleIcon = TwinStillLayer()
-  private let title = TwinLabel(labelWithString: "Add an applet")
+  private let title = TwinLabel(labelWithString: "Add a pinned page")
   private let subtitle = TwinLabel(labelWithString: "")
   private let fieldBox = TwinStillShapeLayer()
   private let glassGlyph = TwinStillLayer()
@@ -137,7 +137,7 @@ final class TwinAppletPicker: NSView {
 
   private func config() -> TwinNavigableField.Config {
     let flatCount = sections.flatMap(\.choices).count
-    return TwinNavigableField.Config(placeholder: "Search apps, or type an address", text: { [weak self] in self?.text ?? "" }, setText: { [weak self] value in
+    return TwinNavigableField.Config(placeholder: "Search sites, or type an address", text: { [weak self] in self?.text ?? "" }, setText: { [weak self] value in
       guard let self, value != self.text else { return }
       self.text = value
       self.restingPointer.rest()
@@ -226,7 +226,7 @@ final class TwinAppletPicker: NSView {
     let sections = self.sections
     shownSections = sections
     let left = env.context.appletPlacesLeft
-    subtitle.stringValue = "\(left) \(left == 1 ? "place" : "places") left. Pick an app, or type any address."
+    subtitle.stringValue = "\(left) \(left == 1 ? "place" : "places") left. Pick a site, or type any address."
     drawTitle()
     let flat = sections.flatMap(\.choices)
     for tile in tiles { tile.removeFromSuperview() }
@@ -252,7 +252,7 @@ final class TwinAppletPicker: NSView {
       }
     }
     empty.isHidden = !flat.isEmpty
-    empty.stringValue = "No app matches “\(text)”. Type a web address to pin any site."
+    empty.stringValue = "No site matches “\(text)”. Type a web address to pin any site."
     navigable?.update(config())
     needsLayout = true
   }
@@ -380,7 +380,7 @@ final class TwinAppletPicker: NSView {
       setAccessibilityLabel(choice.name)
       E2EViewFramesTwin.tag(self, "appletPicker.\(choice.id)")
       if !address {
-        tip = TwinToolTip(on: self, app: app, text: { [choice] in choice.isPinned ? "\(choice.name) is already an applet" : choice.url.host() ?? choice.name })
+        tip = TwinToolTip(on: self, app: app, text: { [choice] in choice.isPinned ? "\(choice.name) is already pinned" : choice.url.host() ?? choice.name })
       }
       // Only its URLs (Sendable) go into the closure.
       let faviconURL = self.choice.faviconURL, pageURL = self.choice.url
@@ -440,7 +440,7 @@ final class TwinAppletPicker: NSView {
         let text = NSMutableAttributedString(string: "Pin ", attributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.labelColor])
         text.append(NSAttributedString(string: choice.name, attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.labelColor]))
         name.attributedStringValue = text
-        pin.stringValue = choice.isPinned ? "Already an applet" : "Pin ↩"
+        pin.stringValue = choice.isPinned ? "Already pinned" : "Pin ↩"
         let ps = pin.intrinsicContentSize
         let pinFrame = CGRect(x: bounds.width - 14 - (ps.width - 4) - (choice.isPinned ? 0 : 12), y: (bounds.height - ps.height - 4) / 2,
                               width: ps.width - 4 + (choice.isPinned ? 0 : 12), height: ps.height + 4)

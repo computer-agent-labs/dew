@@ -120,20 +120,20 @@ final class ButtonEditTests: XCTestCase {
   }
 
   func testAddABuiltInThatsShownSaysWhereOrMovesIt() throws {
-    XCTAssertEqual(problem(.add(.builtIn(.dewAgent), in: nil, after: nil)), ButtonEditProblem("Ask Dew is already shown, in the top bar.", refused: false))
+    XCTAssertEqual(problem(.add(.builtIn(.dewAgent), in: nil, after: nil)), ButtonEditProblem("Ask Dew is already shown, in the sidebar.", refused: false))
     let moved = try apply(.add(.builtIn(.dewAgent), in: .titleBar, after: nil))
     XCTAssertEqual(moved.summary, "Moved Ask Dew to the title bar")
     XCTAssertEqual(moved.layout.titleBar.last, .builtIn(.dewAgent))
-    XCTAssertFalse(moved.layout.topBar.contains(.builtIn(.dewAgent)))
+    XCTAssertFalse(moved.layout.sidebar.contains(.builtIn(.dewAgent)))
     // After another button and no place: along its own bar.
-    let along = try apply(.add(.builtIn(.dewAgent), in: nil, after: .builtIn(.splitScreen)))
-    XCTAssertEqual(along.layout.topBar, [.builtIn(.focusMode), .builtIn(.downloads), .builtIn(.splitScreen), .builtIn(.dewAgent)])
-    XCTAssertEqual(along.summary, "Moved Ask Dew to the top bar")
+    let along = try apply(.add(.builtIn(.downloads), in: nil, after: .builtIn(.splitScreen)))
+    XCTAssertEqual(along.layout.topBar, [.builtIn(.focusMode), .builtIn(.splitScreen), .builtIn(.downloads)])
+    XCTAssertEqual(along.summary, "Moved Downloads to the top bar")
   }
 
   func testASpaceGoesBetweenTwoButtons() throws {
-    let done = try apply(.add(.space(0), in: .topBar, after: .builtIn(.dewAgent)))
-    XCTAssertEqual(done.layout.topBar, [.builtIn(.focusMode), .builtIn(.dewAgent), .space(0), .builtIn(.downloads), .builtIn(.splitScreen)])
+    let done = try apply(.add(.space(0), in: .topBar, after: .builtIn(.downloads)))
+    XCTAssertEqual(done.layout.topBar, [.builtIn(.focusMode), .builtIn(.downloads), .space(0), .builtIn(.splitScreen)])
     XCTAssertEqual(problem(.add(.space(0), in: .topBar, after: .builtIn(.splitScreen)))?.message, "A space goes between two buttons.")
     XCTAssertEqual(problem(.add(.space(0), in: .topBar, after: nil))?.message, "Say which button the space goes after.")
   }
@@ -185,7 +185,7 @@ final class ButtonEditTests: XCTestCase {
     XCTAssertFalse(into.layout.topBar.contains(.builtIn(.focusMode)))
     XCTAssertEqual(into.summary, "Moved Focus mode to the title bar")
     let along = try apply(.move(.builtIn(.splitScreen), in: .topBar, after: .builtIn(.focusMode)))
-    XCTAssertEqual(along.layout.topBar, [.builtIn(.focusMode), .builtIn(.splitScreen), .builtIn(.dewAgent), .builtIn(.downloads)])
+    XCTAssertEqual(along.layout.topBar, [.builtIn(.focusMode), .builtIn(.splitScreen), .builtIn(.downloads)])
   }
 
   func testMoveToTheEndOfItsOwnPlaceWhenItsThereAlready() {
@@ -226,6 +226,6 @@ final class ButtonEditTests: XCTestCase {
     XCTAssertEqual(entries.first { $0.item == .builtIn(.downloads) }?.state, .whenNeeded)
     XCTAssertEqual(entries.first { $0.item == .command(lock) }, .init(item: .command(lock), title: "Lock page", place: .titleBar, state: .shown))
     XCTAssertEqual(entries.last, .init(item: .builtIn(.splitScreen), title: "Side page", place: nil, state: .hidden))
-    XCTAssertEqual(entries.filter { $0.place == .sidebar }.map(\.title), ["Sidebar", "Lazy Search"])
+    XCTAssertEqual(entries.filter { $0.place == .sidebar }.map(\.title), ["Sidebar", "Ask Dew", "Lazy Search"])
   }
 }

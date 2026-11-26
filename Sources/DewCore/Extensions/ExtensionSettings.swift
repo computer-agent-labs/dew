@@ -32,12 +32,16 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
   /// Another Mac's uninstalls not done here yet (Chrome refused, the data closed, Dew quit): tried again at the next
   /// launch, and never taken back into the account meanwhile.
   public var pendingUninstalls: [String] = []
+  /// When each pin was made, by `"<workspace id or *>/<extension id>"` (`*`: pinned everywhere): a counter, so the top
+  /// bar keeps pins in the order they were made, a new one last. Pins from before it was kept have none and come first, in
+  /// their lists' order. This Mac's own: not synced.
+  public var pinStamps: [String: Int] = [:]
 
   public init() {}
 
   enum CodingKeys: String, CodingKey {
     case globalActiveIDs, globalPinnedIDs, workspaceActiveIDs, workspacePinnedIDs, defaultPasswordManager, defaultAdBlocker
-    case knownIDs, pendingDefaults, account, removedHere, pendingUninstalls
+    case knownIDs, pendingDefaults, account, removedHere, pendingUninstalls, pinStamps
   }
 
   public init(from decoder: any Decoder) throws {
@@ -53,6 +57,7 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
     account = (try? c.decodeIfPresent([String: SyncedExtension].self, forKey: .account)) ?? [:]
     removedHere = (try? c.decodeIfPresent([String].self, forKey: .removedHere)) ?? []
     pendingUninstalls = (try? c.decodeIfPresent([String].self, forKey: .pendingUninstalls)) ?? []
+    pinStamps = (try? c.decodeIfPresent([String: Int].self, forKey: .pinStamps)) ?? [:]
   }
 }
 
