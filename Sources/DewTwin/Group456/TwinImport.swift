@@ -152,8 +152,12 @@ final class TwinMigrateBrowserView: NSView, TwinSetupKeyboardScope {
   private var showsAllBrowsers = false
   private var isBack = false
   private var continueToken: UUID?
-  /// Today's sheet is SwiftUI Buttons: with keyboard navigation on, Tab moves through its rows and actions.
-  private lazy var keyboard = TwinSetupKeyboardLoop(self)
+  /// Today's sheet is SwiftUI Buttons: with keyboard navigation on, Tab moves through Back, the step's rows in their order,
+  /// then the main action and the quiet one, and stays in the sheet while none of them can be pressed ("Stopping…").
+  private lazy var keyboard = TwinSetupKeyboardLoop(self, holdsTab: true) { [weak self] in
+    guard let self else { return [] }
+    return [self.header, self.body, self.primary, self.secondary]
+  }
 
   private struct SecondarySpec: Equatable {
     var title: String
@@ -831,7 +835,8 @@ enum TwinImportBody: Equatable {
 /// A step's body, in the room between the title and the actions. Fading out after a change of step, it takes no clicks.
 @MainActor
 final class TwinImportStageView: TwinSetupBox, TwinSetupLeavable {
-  var isLeaving = false
+  /// Fading out: a focus inside it is given up.
+  var isLeaving = false { didSet { if isLeaving { TwinSetupKeyboardLoop.leaving(self) } } }
   private var state: TwinImportBody
   private let send: (TwinImportBody.Event) -> Void
   private var part: NSView
@@ -1255,7 +1260,11 @@ final class TwinImportWhatPart: TwinSetupBox {
   private let scroll = TwinSetupScrollView()
   private let stack = TwinVStack()
   private let indicator = TwinImportScrollIndicator()
-  private let rows: [TwinImportItemRow]
+  private let well: TwinImportItems
+  private var rows: [TwinImportItemRow]
+  /// The folders' row and the callout as made, kept while what they show stays the same (a focus on them stays).
+  private var foldersRow: (count: Int, view: TwinImportFoldersRow)?
+  private var calloutView: (state: TwinImportBody.Callout, view: TwinListRow)?
   private var pendingScroll: CGFloat?
 
   var scrolledTo: CGFloat { scroll.contentView.bounds.minY }
@@ -1264,14 +1273,9 @@ final class TwinImportWhatPart: TwinSetupBox {
     self.state = state
     self.send = send
     pendingScroll = scrolledTo > 0 ? scrolledTo : nil
-    rows = state.items.enumerated().map { index, item -> TwinImportItemRow in
-      let row = TwinImportItemRow(state: item, last: index == state.items.count - 1) { send(.toggleItem(item.types)) }
-      row.allowsHits = state.hits
-      E2EViewFramesTwin.tag(row, "import.item.\(item.id)")
-      return row
-    }
+    rows = state.items.enumerated().map { index, item in Self.row(item, last: index == state.items.count - 1, hits: state.hits, send: send) }
+    well = TwinImportItems(scanning: state.scanning, items: rows)
     super.init(frame: .zero)
-    let well = TwinImportItems(scanning: state.scanning, items: rows)
     E2EViewFramesTwin.tag(well, "import.items")
     stack.items = [TwinVStack.Item(view: well, spacing: 0)] + tail(state)
     scroll.documentView = stack
@@ -1283,33 +1287,65 @@ final class TwinImportWhatPart: TwinSetupBox {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  /// The same kinds in the same order (and the count's spinner gone or still there): each row takes its new state, the
-  /// folders' row and the callout are made again only when they changed. False: the part has to be made again.
+  private static func row(_ item: TwinImportBody.Item, last: Bool, hits: Bool, send: @escaping (TwinImportBody.Event) -> Void) -> TwinImportItemRow {
+    let row = TwinImportItemRow(state: item, last: last) { send(.toggleItem(item.types)) }
+    row.allowsHits = hits
+    E2EViewFramesTwin.tag(row, "import.item.\(item.id)")
+    return row
+  }
+
+  /// The count's spinner gone or still there, the same step: each kind still listed keeps its row (SwiftUI's `ForEach`
+  /// by id), taking its new state, a kind gone takes its row with it (Extensions once its installs failed) and a new one
+  /// gets one; the folders' row and the callout are made again only when they changed. False: the part has to be made
+  /// again.
   func update(_ new: TwinImportBody.What) -> Bool {
-    guard new.scanning == state.scanning, new.done == state.done, new.items.map(\.id) == state.items.map(\.id) else { return false }
+    guard new.scanning == state.scanning, new.done == state.done else { return false }
     let old = state
     state = new
-    for (row, item) in zip(rows, new.items) {
+    let byID = Dictionary(zip(old.items.map(\.id), rows), uniquingKeysWith: { first, _ in first })
+    let send = self.send
+    let next = new.items.enumerated().map { index, item -> TwinImportItemRow in
+      let last = index == new.items.count - 1
+      guard let row = byID[item.id] else { return Self.row(item, last: last, hits: new.hits, send: send) }
       row.update(item)
+      row.action = { send(.toggleItem(item.types)) }
+      row.last = last
       row.allowsHits = new.hits
+      return row
     }
-    if new.folders != old.folders || new.callout != old.callout, let well = stack.items.first {
-      stack.items = [well] + tail(new)
+    if !next.elementsEqual(rows, by: ===) {
+      rows = next
+      well.set(items: next)
+      stack.needsLayout = true
+    }
+    if new.folders != old.folders || new.callout != old.callout {
+      stack.items = [TwinVStack.Item(view: well, spacing: 0)] + tail(new)
     }
     needsLayout = true
     return true
   }
 
-  /// Under the kinds: the folders' row, then the callout (with Dew's icon to drag under it for Full Disk Access).
+  /// Under the kinds: the folders' row, then the callout (with Dew's icon to drag under it for Full Disk Access); each
+  /// one kept as it was while what it shows is the same.
   private func tail(_ state: TwinImportBody.What) -> [TwinVStack.Item] {
     var items: [TwinVStack.Item] = []
     let send = self.send
     if let folders = state.folders {
-      let row = TwinImportFoldersRow(count: folders) { send(.reviewFolders) }
-      E2EViewFramesTwin.tag(row, "import.extensions.folders")
+      let row: TwinImportFoldersRow
+      if let kept = foldersRow, kept.count == folders {
+        row = kept.view
+      } else {
+        row = TwinImportFoldersRow(count: folders) { send(.reviewFolders) }
+        E2EViewFramesTwin.tag(row, "import.extensions.folders")
+      }
+      foldersRow = (folders, row)
       items.append(.init(view: row, spacing: 10))
+    } else {
+      foldersRow = nil
     }
-    if let c = state.callout {
+    if let c = state.callout, let kept = calloutView, kept.state == c {
+      items.append(.init(view: kept.view, spacing: state.done ? 10 : 12))
+    } else if let c = state.callout {
       let callout = TwinSetupPromptCallout(icon: c.icon, title: c.title, detail: c.detail, done: c.done,
                                            actions: c.actions.map { action in
                                              TwinSetupCalloutAction(title: action.title, id: action.id, kind: action.kind) { send(.run(action.run)) }
@@ -1320,11 +1356,15 @@ final class TwinImportWhatPart: TwinSetupBox {
         group.add(callout, spacing: 0)
         group.add(TwinImportDragTile(), spacing: 8)
         if let id = c.e2e { E2EViewFramesTwin.tag(group, id) }
+        calloutView = (c, group)
         items.append(.init(view: group, spacing: spacing))
       } else {
         if let id = c.e2e { E2EViewFramesTwin.tag(callout, id) }
+        calloutView = (c, callout)
         items.append(.init(view: callout, spacing: spacing))
       }
+    } else {
+      calloutView = nil
     }
     return items
   }
@@ -1356,7 +1396,7 @@ final class TwinImportWhatPart: TwinSetupBox {
 @MainActor
 final class TwinImportItems: TwinSetupBox {
   private let well = TwinSetupListWell()
-  private let items: [TwinImportItemRow]
+  private var items: [TwinImportItemRow]
   private let spinner: NSProgressIndicator?
 
   init(scanning: Bool, items: [TwinImportItemRow]) {
@@ -1380,6 +1420,20 @@ final class TwinImportItems: TwinSetupBox {
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  /// The rows now (the ones kept stay, a gone one leaves, a new one joins); not while the spinner shows.
+  func set(items new: [TwinImportItemRow]) {
+    guard spinner == nil else { return }
+    for row in items where !new.contains(where: { $0 === row }) { row.removeFromSuperview() }
+    // A new one goes in after the row before it, so the views stay in the list's order (Tab's).
+    var previous: NSView = well
+    for row in new {
+      if row.superview !== self { addSubview(row, positioned: .above, relativeTo: previous) }
+      previous = row
+    }
+    items = new
+    needsLayout = true
+  }
 
   override func height(width: CGFloat) -> CGFloat {
     (spinner != nil ? 112 : CGFloat(items.count) * 34) + 6
@@ -1415,7 +1469,8 @@ final class TwinImportItemRow: TwinSetupButton {
   private let trailingLabel = TwinSetupText.line("", font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
   private var control: NSView?
   private let divider = TwinSetupLayers.quiet(TwinStillLayer())
-  private let last: Bool
+  /// The last row has no hairline under it.
+  var last: Bool { didSet { if last != oldValue { needsLayout = true } } }
 
   init(state: TwinImportBody.Item, last: Bool, action: @escaping () -> Void) {
     self.state = state
