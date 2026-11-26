@@ -263,7 +263,9 @@ final class PageMoveSnapshot {
       page.tab.displayInSideView = page.side
     }
     pages.restore(keepingAdditions: true)
-    let pairsBack = attached.contains { $0.tab.workspace === workspace && $0.tab.attachedToID != $0.to }
+    // The main pages whose pair the undo changes (each page's main now, and the one it goes back to).
+    let mainsBack = Set(attached.filter { $0.tab.workspace === workspace && $0.tab.attachedToID != $0.to }
+      .flatMap { [$0.tab.attachedToID, $0.to].compactMap { $0 } })
     for (tab, to) in attached where tab.workspace === workspace && tab.attachedToID != to { tab.attachedToID = to }
     for (tab, folded) in collapsed where tab.workspace === workspace && tab.collapseChildren != folded {
       tab.collapseChildren = folded
@@ -295,9 +297,12 @@ final class PageMoveSnapshot {
     if secondaryLost, workspace.secondaryTab == nil { actions.fx.showSideHome() }
     if focusBack { workspace.liveState.focusedOn = before.focusedOn }
     if panelBack, let panel = before.panel { actions.fx.restoreRightPanel(panel) }
-    // The pairs as they were: the main page shown brings its side page back (`followPair`), and a side page put back
-    // beside a main page it isn't paired with (another page picked since) lets go of it, as leaving a pair does.
-    if pairsBack { actions.followPair(from: nil, to: workspace.primaryTab, in: workspace) }
+    // The pairs as they were: the main page shown, its pair changed back, brings its side page (`followPair`), unless the
+    // undo put the right panel back as it was (a split screen closed then stays closed); and a side page put back beside
+    // a main page it isn't paired with (another page picked since) lets go of it, as leaving a pair does.
+    if let main = workspace.primaryTab, mainsBack.contains(main.id), !panelBack {
+      actions.followPair(from: nil, to: main, in: workspace)
+    }
     actions.letGoOfAttached(in: workspace, panel: nil)
   }
 }

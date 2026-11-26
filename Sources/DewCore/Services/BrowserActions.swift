@@ -298,8 +298,15 @@ public final class BrowserActions {
     }
     if !sameWorkspace {
       goToWorkspace(workspace, userInitiated: false)
-      // A side page asked for: its split screen open, also when leaving a pair closed the one shown before.
-      if tab.displayInSideView, !fx.isSplitScreenOpen { fx.setSplitScreen(open: true) }
+      // A side page asked for: shown, as in its own workspace, also beside a main page with a pair (the switch gave Side
+      // to that pair), and its split screen open, also when leaving a pair closed the one shown before.
+      if tab.displayInSideView {
+        if workspace.attachedMain(of: tab) == nil, workspace.secondaryTab !== tab {
+          setSecondary(tab, in: workspace)
+          workspace.liveState.focusedOn = .secondary
+        }
+        if !fx.isSplitScreenOpen { fx.setSplitScreen(open: true) }
+      }
     } else if wasTarget {
       // setPrimary / setSecondary already called fx.didActivate(tab) when the pane pointer changed; avoid firing twice.
       fx.didActivate(tab)

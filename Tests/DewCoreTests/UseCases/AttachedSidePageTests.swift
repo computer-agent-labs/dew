@@ -225,6 +225,17 @@ final class AttachedSidePageTests: XCTestCase {
     actions.goToTab(aside)
     XCTAssertTrue(library.currentWorkspace === away.workspace && away.workspace!.secondaryTab === aside)
     XCTAssertTrue(effects.isSplitScreenOpen)
+
+    // Asked for where the page shown has a pair: Aside, as it would be from its own workspace, not that pair's page.
+    let memo = Fixture.tab("https://memo.com", title: "memo", in: away.workspace!)
+    memo.displayInSideView = true
+    actions.attach(memo, to: away)
+    XCTAssertTrue(away.workspace!.secondaryTab === memo)
+    actions.goToTab(docs)
+    actions.goToTab(aside)
+    XCTAssertTrue(away.workspace!.secondaryTab === aside)
+    XCTAssertEqual(away.workspace!.liveState.focusedOn, .secondary)
+    XCTAssertTrue(effects.isSplitScreenOpen)
   }
 
   /// The pair's side page closed while it shows: its split screen closes with it, and no loose side page goes beside the
@@ -298,6 +309,16 @@ final class AttachedSidePageTests: XCTestCase {
     effects.performUndo()
     XCTAssertTrue(ws.secondaryTab === notes)
     XCTAssertTrue(effects.isSplitScreenOpen)
+
+    // The pair's split screen closed by hand, Memo paired with Docs instead (it opens), Undo: Notes back, still closed.
+    effects.setSplitScreen(open: false)
+    let memo = page("memo", side: true)
+    XCTAssertTrue(actions.attach(memo, to: docs))
+    XCTAssertTrue(effects.isSplitScreenOpen)
+    effects.performUndo()
+    XCTAssertTrue(ws.attachedSide(of: docs) === notes)
+    XCTAssertTrue(ws.secondaryTab === notes)
+    XCTAssertFalse(effects.isSplitScreenOpen)
   }
 
   /// Separated, a page goes right under its partner as a drop there would: in its folder.
