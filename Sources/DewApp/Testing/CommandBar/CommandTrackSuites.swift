@@ -2597,10 +2597,12 @@ extension E2EContext {
     return page
   }
 
-  /// This run uses 0026 v2's narrow mode: the engine exports dew_native_form_signal_v2 (the helper switches it on by
-  /// name), and DEW_ENGINE_FORM_SIGNAL isn't v1.
+  /// This run uses 0026 v2's narrow mode (or 0040 v3 coalesced narrow mode): the engine exports
+  /// dew_native_form_signal_v2 (the helper switches it on by name), and DEW_ENGINE_FORM_SIGNAL isn't v1.
   static func formSignalV2(_ info: [String: Any]) -> Bool {
-    info["nativeFormSignalV2"] as? Bool == true && info["formSignal"] as? String == "v2"
+    guard info["nativeFormSignalV2"] as? Bool == true,
+          let mode = info["formSignal"] as? String else { return false }
+    return mode == "v2" || mode == "v3"
   }
 }
 

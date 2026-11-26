@@ -268,17 +268,23 @@ public final class BrowserActions {
       if tab.displayInSideView { fx.setSplitScreen(open: true) }
       return
     }
+    let sameWorkspace = workspace === library.currentWorkspace
+    let wasTarget = tab.displayInSideView ? workspace.secondaryTab === tab : workspace.primaryTab === tab
     if !tab.displayInSideView {
-      setPrimary(tab, in: workspace)
       if tab.parent?.collapseChildren == true { tab.parent?.collapseChildren = false }
       workspace.liveState.focusedOn = .primary
+      setPrimary(tab, in: workspace)
     } else {
-      setSecondary(tab, in: workspace)
       workspace.liveState.focusedOn = .secondary
       fx.setSplitScreen(open: true)
+      setSecondary(tab, in: workspace)
     }
-    if library.currentWorkspace !== workspace { goToWorkspace(workspace, userInitiated: false) }
-    if workspace === library.currentWorkspace { fx.didActivate(tab) }
+    if !sameWorkspace {
+      goToWorkspace(workspace, userInitiated: false)
+    } else if wasTarget {
+      // setPrimary / setSecondary already called fx.didActivate(tab) when the pane pointer changed; avoid firing twice.
+      fx.didActivate(tab)
+    }
   }
 
   /// The pages ↑ / ↓ walk, as the list shows them: a closed folder's (or divider's) pages are skipped, but the page shown.
@@ -816,6 +822,11 @@ public final class BrowserActions {
   /// A closed page of a private workspace keeps that workspace in `BrowserTab.privateWorkspaceID`: Lazy Search offers it
   /// again only in private workspaces, and it is forgotten with its workspace (`forgetClosedPages(of:)`).
   private func noteClosed(_ tabs: [BrowserTab]) {
+    for tab in tabs {
+      tab.liveState.troublePicture = nil
+      tab.liveState.comeback = nil
+      tab.liveState.toolbarAppearance = nil
+    }
     let ids = Set(tabs.map(\.id))
     recentlyClosed.removeAll { ids.contains($0.id) }
     recentlyClosed.insert(contentsOf: tabs, at: 0)

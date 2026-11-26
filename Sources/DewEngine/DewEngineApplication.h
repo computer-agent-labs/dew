@@ -14,4 +14,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// doesn't pass through `-[DewEngineApplication sendEvent:]`: a dew command, a link from another app. Any thread.
 FOUNDATION_EXTERN void DewPumpNoteActivity(void) NS_SWIFT_NAME(notePumpActivity());
 
+/// Pure-C POSIX `F_RDADVISE` background read-ahead via `dispatch_async_f`, with zero Swift/ObjC/ARC heap activity
+/// across `dlopen(CEF)`'s PartitionAlloc malloc-zone swap.
+FOUNDATION_EXTERN void DewPrefaultFileAsync(const char* path) NS_SWIFT_NAME(prefaultFileAsync(_:));
+
 NS_ASSUME_NONNULL_END

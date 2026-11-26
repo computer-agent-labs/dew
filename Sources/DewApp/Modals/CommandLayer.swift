@@ -15,9 +15,9 @@ import SwiftUI
 /// `DEW_COMMAND_LAYER_IN_ROOT=1` keeps the layer and the dim in the root (`AppState.commandLayerInRoot`).
 @MainActor
 enum CommandLayer {
-  /// Puts the command layer right above `content` (the window's root hosting view) in its frame view, on its frame: under
-  /// the toast layer when there is one (`ToastLayer.install`, which goes first).
-  static func install(above content: NSView, app: AppState) -> CommandLayerHostingView? {
+  /// Puts the command layer right above `anchor` (or `content`, the window's root hosting view) in its frame view,
+  /// on `content`'s frame: under the toast layer when there is one (`ToastLayer.install`).
+  static func install(above content: NSView, relativeTo anchor: NSView? = nil, app: AppState) -> CommandLayerHostingView? {
     guard !AppState.commandLayerInRoot, let frameView = content.superview else { return nil }
     let host = CommandLayerHostingView(rootView: CommandLayerRoot(app: app))
     host.sizingOptions = []
@@ -29,7 +29,7 @@ enum CommandLayer {
     host.frame = content.frame
     host.autoresizingMask = [.width, .height]
     host.identifier = .dewLayerOverContent
-    frameView.addSubview(host, positioned: .above, relativeTo: content)
+    frameView.addSubview(host, positioned: .above, relativeTo: anchor ?? content)
     app.commandLayerView = host
     return host
   }
@@ -42,17 +42,15 @@ struct CommandLayerRoot: View {
   let app: AppState
 
   var body: some View {
-    GeometryReader { proxy in
-      ZStack(alignment: .topLeading) {
-        if !app.requiresSignIn, app.isActiveWindow, let commands = app.commandSystem {
-          CommandModalLayer(system: commands, windowSize: proxy.size, topBarHeight: topBarHeight(commands, size: proxy.size))
-            // Over the shell's own modals (Lazy Search opened over Peek): its tooltips show while one of those is up.
-            .dewToolTipLayer(.modal)
-        }
-        WindowDimInCommandLayer(app: app)
+    ZStack(alignment: .topLeading) {
+      if !app.requiresSignIn, app.isActiveWindow, let commands = app.commandSystem {
+        CommandLayerModalContainer(app: app, commands: commands)
+          // Over the shell's own modals (Lazy Search opened over Peek): its tooltips show while one of those is up.
+          .dewToolTipLayer(.modal)
       }
-      .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+      WindowDimInCommandLayer(app: app)
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     // The window's state, as the root gives its views: the sign-in card reads it (a link that switches accounts says the
     // downloads in progress will stop).
     .environment(app)
@@ -63,13 +61,59 @@ struct CommandLayerRoot: View {
     .e2eAppearsActive()   // screenshot runs draw the command modals as in front, as the root's views
     .ignoresSafeArea()
   }
+}
 
-  /// The top bar's bottom, as the root lays it out (modals sit below the top bar strip's laid-out height whether
-  /// or not the URL row shows). Worked out only while a modal shows: the shell's geometry inputs (the sidebar's width
-  /// as it's dragged, the window's) don't update the layer otherwise.
-  private func topBarHeight(_ commands: CommandSystem, size: CGSize) -> CGFloat {
-    guard CommandModalLayer.showsContent(commands.env.modals) else { return 0 }
-    return ShellGeometry(.shell(of: app, windowSize: size)).topBar.maxY
+/// Freezes `windowSize` passed to `CommandModalLayer` while no command modal or Recent Pages switcher is visible so
+/// live window resizes do not re-evaluate or relayout the hidden kept command bar (`KeptCommandBar`).
+private struct CommandLayerModalContainer: View {
+  let app: AppState
+  let commands: CommandSystem
+  @State private var keptSize = KeptWindowSize()
+
+  var body: some View {
+    GeometryReader { proxy in
+      let active = commands.env.recentPages.isVisible || CommandModalLayer.showsContent(commands.env.modals)
+      let size = resolvedSize(proxy.size, active: active)
+      CommandLayerModalSlice(system: commands, windowSize: size, topBarHeight: topBarHeight(active: active))
+        .equatable()
+        .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+    }
+  }
+
+  private func resolvedSize(_ live: CGSize, active: Bool) -> CGSize {
+    if active || keptSize.size == .zero {
+      keptSize.size = live
+      return live
+    }
+    return keptSize.size
+  }
+
+  /// The top bar's bottom, as the root lays it out (`ShellGeometry.topBar.maxY`): depends only on the top bar's fixed
+  /// height and full-screen menu-bar shift, so reading it never subscribes the command layer to sidebar or side-panel
+  /// geometry changes. Returns the resting height while closed so the kept command bar doesn't relayout 48 pt on open/close.
+  private func topBarHeight(active: Bool) -> CGFloat {
+    guard active, CommandModalLayer.showsContent(commands.env.modals) else { return ShellGeometry.topBarHeight }
+    let hasNotch = (app.window?.screen ?? NSScreen.main)?.safeAreaInsets.top ?? 0 > 0
+    return ShellGeometry.topBarHeight + app.layout.shiftTopBarAmount(hasNotch: hasNotch)
+  }
+}
+
+@MainActor
+private final class KeptWindowSize {
+  var size: CGSize = .zero
+}
+
+private struct CommandLayerModalSlice: View, Equatable {
+  let system: CommandSystem
+  let windowSize: CGSize
+  let topBarHeight: CGFloat
+
+  nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.system === rhs.system && lhs.windowSize == rhs.windowSize && lhs.topBarHeight == rhs.topBarHeight
+  }
+
+  var body: some View {
+    CommandModalLayer(system: system, windowSize: windowSize, topBarHeight: topBarHeight)
   }
 }
 

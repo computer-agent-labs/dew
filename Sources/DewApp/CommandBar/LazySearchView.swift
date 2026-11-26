@@ -122,7 +122,7 @@ struct LazySearchView: View {
     // Outside the press, as that shadow was: its rect follows the pressed card, its blur, radius and inset don't.
     .background {
       if drawsOwnShadow {
-        GlassPanelShadow(shape: PressedCardShadowShape(scale: modePressed ? 0.985 : 1))
+        PressedGlassPanelShadow(scale: modePressed ? 0.985 : 1, cornerRadius: 13)
           .e2eFrame("lazySearch.shadow")
           .padding(1)
       }
@@ -564,13 +564,25 @@ struct LazySearchView: View {
     }
   }
 
+  private static func sectionStartOffsets(_ sections: [LazySearchSection]) -> [Int] {
+    var offsets: [Int] = []
+    offsets.reserveCapacity(sections.count)
+    var running = 0
+    for section in sections {
+      offsets.append(running)
+      running += section.options.count
+    }
+    return offsets
+  }
+
   @ViewBuilder private func sectionViews(_ sections: [LazySearchSection]) -> some View {
     let actionText = model.activeModifiers.actionDescription(actionVerb: model.verb(for: model.selectedOption))
     let slides = historySlides()
+    let offsets = Self.sectionStartOffsets(sections)
     // A row going: the next one has the highlight from the start of its slide.
     let highlighted = model.leavingHistoryURLs.isEmpty ? model.highlightedIndex : model.highlightPastClosingRows
     ForEach(Array(sections.enumerated()), id: \.element.id) { sectionIndex, section in
-      let offset = sections[..<sectionIndex].reduce(0) { $0 + $1.options.count }
+      let offset = offsets[sectionIndex]
       if headers, !section.title.isEmpty {
         LazySearchSectionHeader(title: section.title)
           .offset(y: slides.isEmpty ? 0 : -slides[offset])
@@ -768,24 +780,6 @@ nonisolated private struct SiteSearchHaloSpread: ViewModifier, Animatable {
       .blur(radius: 6 + 18 * progress)
       // In quickly as it leaves the edge, then out.
       .opacity(peak * min(1, p * 5) * (1 - p))
-  }
-}
-
-/// Lazy Search's own glass shadow's shape (`LazySearchView.drawsOwnShadow`): r 13 on the glass less its rim inset, shrunk
-/// round its centre as `scaleEffect(scale)` shrinks the card, so a Tab's press moves the shadow's edge with the card's
-/// without scaling its corner, its 1 pt inset or its blur (as `glassPanelShadow` drew it, from the pressed card's rect).
-/// Its frame is the card's less 1 pt each side.
-private struct PressedCardShadowShape: Shape {
-  var scale: CGFloat
-  var animatableData: CGFloat {
-    get { scale }
-    set { scale = newValue }
-  }
-
-  func path(in rect: CGRect) -> Path {
-    // The card is 1 pt wider each side than `rect`; it shrinks by (1 - scale) of its own size.
-    let dx = (rect.width + 2) * (1 - scale) / 2, dy = (rect.height + 2) * (1 - scale) / 2
-    return RoundedRectangle(cornerRadius: 13, style: .continuous).path(in: rect.insetBy(dx: dx, dy: dy))
   }
 }
 

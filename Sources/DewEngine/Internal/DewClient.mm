@@ -392,6 +392,7 @@ std::string LiveBrowserSummary() {
 }
 
 void Client::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
+  DewPumpNoteFastLoadBurst();
   LaunchMark("engine.firstBrowserCreated");
   Log("OnAfterCreated id=%d kind=%d", browser->GetIdentifier(), (int)kind_);
   LiveBrowsers()[browser->GetIdentifier()] = browser;
@@ -533,8 +534,10 @@ bool Client::OnContentsBoundsChange(CefRefPtr<CefBrowser> browser, const CefRect
 // MARK: Load
 
 void Client::OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool isLoading, bool canGoBack, bool canGoForward) {
-  DewPumpNoteActivity();  // a load starts or stops: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
   if (DewBrowser* b = Resolve(browser)) {
+    if (b.isVisible) {
+      DewPumpNoteActivity();  // visible load starts or stops: keep the busy bound for 2 s (DewPumpBound.h)
+    }
     [b onLoadingState:isLoading canGoBack:canGoBack canGoForward:canGoForward];
   }
 }
@@ -620,18 +623,26 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
                             CefRefPtr<CefRequest> request,
                             bool user_gesture,
                             bool is_redirect) {
-  if (frame->IsMain()) {
-    DewPumpNoteActivity();  // a page's navigation starts: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
-  }
   DewBrowser* b = Resolve(browser);
   if (!b) {
     return false;
+  }
+  const bool main = frame->IsMain();
+  if (main && b.isVisible) {
+    DewPumpNoteActivity();  // visible main-frame navigation starts: keep the busy bound for 2 s (DewPumpBound.h)
+  }
+  if (!main && !is_redirect && b.skipsSimpleSubframePolicy) {
+    const std::string raw = request->GetURL().ToString();
+    if ((raw.size() > 7 && strncasecmp(raw.c_str(), "http://", 7) == 0) ||
+        (raw.size() > 8 && strncasecmp(raw.c_str(), "https://", 8) == 0)) {
+      // Fast path: non-redirect http(s) subframes always allow without allocating NSURL/NSString/method.
+      return false;
+    }
   }
   NSURL* url = ToURL(request->GetURL());
   if (!url) {
     return false;
   }
-  const bool main = frame->IsMain();
   const bool post = request->GetMethod().ToString() == "POST";
   // A Chromium page or DevTools' front end reached some other way than Dew's own load (an extension's tabs.update, a
   // tab Chrome made): what opens a stand-in opens that instead, and a tab Chrome made on a New Tab page opens
@@ -694,6 +705,10 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
   }
   if (main && !is_redirect) {
     [b onMainFrameNavigationStarted:url redirect:NO post:post];
+  }
+  if (main && b.isVisible) {
+    DewPumpNoteFastLoadBurst();
+    DewPumpNotePendingNavigation();
   }
   return false;
 }
@@ -1295,17 +1310,21 @@ bool Client::OnFileDialog(CefRefPtr<CefBrowser> browser,
 // setUserScripts update) receive the current list when the frame connects; the helper keeps the newest version.
 void Client::OnFrameAttached(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, bool reattached) {
   DewEngineCore* engine = [DewEngineCore current];
+  DewBrowser* b = Resolve(browser);
   if (engine && frame) {
-    [engine sendUserScriptsToFrame:frame];
-    // The High refresh rate of now (patch 0027): a renderer started before the last change has only this.
-    [engine sendMainFrameRateToFrame:frame];
+    const int scriptsVersion = engine.scriptsVersion;
+    if (!b || [b needsScriptsSyncForFrame:frame version:scriptsVersion]) {
+      [engine sendUserScriptsToFrame:frame];
+    }
+    // The High refresh rate of now (patch 0027): only needed after a live rate change (otherwise every renderer
+    // already received the launch rate via kMainFrameFullRateSwitch in OnWebKitInitialized).
+    [engine sendMainFrameRateIfChangedToFrame:frame];
     // And WebKit routing's protected playback watch of now (its EME hooks), over the page's creation-time extra_info.
     [engine sendProtectedPlaybackWatchToFrame:frame];
   }
   // And whether Dew shows the page: a renderer that came after the browser's creation (another site, a frame of its
-  // own) has only this.
-  DewBrowser* b = Resolve(browser);
-  if (b && frame) {
+  // own) has only this once visibility has changed since creation.
+  if (b && frame && [b needsShownSync]) {
     [b sendShownStateToFrame:frame];
   }
 }

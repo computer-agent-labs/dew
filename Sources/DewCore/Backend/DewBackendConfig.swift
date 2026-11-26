@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import SystemConfiguration
 
 /// Where and as whom the app talks to Dew's server. Which server a build talks to is its configuration's
 /// (`Server.bundled`, from Config/Backend.xcconfig); a build made without one has no account, sync or cloud sessions.
@@ -168,7 +169,10 @@ public struct DewBackendConfig: Sendable, Equatable {
 
   /// "<Computer Name> · <app name>".
   public static func defaultDeviceName(bundle: Bundle = .main) -> String {
-    let computer = Host.current().localizedName ?? "Mac"
+    // SCDynamicStoreCopyComputerName reads the local configd store directly, avoiding Host.current().localizedName's
+    // synchronous Bonjour/mDNS lookup on the launch critical path.
+    let computer = (SCDynamicStoreCopyComputerName(nil, nil) as String?)
+      .flatMap { let s = $0.trimmingCharacters(in: .whitespacesAndNewlines); return s.isEmpty ? nil : s } ?? "Mac"
     let app = (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Dew"
     return "\(computer) · \(app)"
   }

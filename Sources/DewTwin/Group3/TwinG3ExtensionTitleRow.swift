@@ -229,7 +229,7 @@ final class TwinExtensionIconButton: NSView {
     TwinPointer.button(self)
     tip = TwinToolTip(on: self, app: app, side: .trailing) { [weak self] in
       guard let self, let info = self.info else { return [] }
-      let action = self.interactive ? self.system.actionAppearance(info.id, in: self.workspaceID) : nil
+      let action = self.interactive ? self.system.actionAppearance(info.id, in: self.workspaceID, observe: false) : nil
       return [DewToolTip(Self.toolTip(name: info.name, title: action?.title), shortcut: self.app.keycaps(.favoriteExtensionsLauncher))]
     }
   }
@@ -640,7 +640,7 @@ final class TwinExtensionOverflowButton: NSView {
 
   private var items: [DewMenuItem] {
     var items: [DewMenuItem] = extensions.map { info in
-      let action = system.actionAppearance(info.id, in: workspaceID)
+      let action = system.actionAppearance(info.id, in: workspaceID, observe: false)
       let badge = action?.badgeText.trimmingCharacters(in: .whitespaces) ?? ""
       return .button(badge.isEmpty ? info.name : "\(info.name) (\(badge))",
                      image: (action?.icon ?? system.icon(info.id)).map { TwinG3Images.resized($0, to: 17) }) { [weak system] in system?.togglePopup(info.id) }

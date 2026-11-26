@@ -49,19 +49,73 @@ enum TwinSymbolOutlines {
     return Bundle.main.url(forResource: name, withExtension: "txt") == nil ? nil : name
   }()
 
+  private final class PreloadBox: @unchecked Sendable {
+    var result: [Substring: Substring] = [:]
+  }
+  private static var warmed = false
+  private static var preloadWork: DispatchWorkItem?
+  private static var preloadBox: PreloadBox?
+
+  /// Starts reading and indexing the active macOS major's symbol outline table off the main thread during launch so
+  /// the first symbol draw hits a warm dictionary instead of parsing 6 MB synchronously on the main thread.
+  static func warmUp() {
+    guard !warmed,
+          ProcessInfo.processInfo.environment["DEW_TWIN_SYMBOLS"] != Route.bitmap.rawValue,
+          let tableName,
+          let url = Bundle.main.url(forResource: tableName, withExtension: "txt") else { return }
+    warmed = true
+    let box = PreloadBox()
+    let work = DispatchWorkItem(qos: .userInitiated) {
+      if let text = try? String(contentsOf: url, encoding: .utf8) {
+        box.result = Self.index(text)
+      }
+    }
+    preloadBox = box
+    preloadWork = work
+    DispatchQueue.global(qos: .userInitiated).async(execute: work)
+  }
+
   /// "name\tweight" → the rest of its line: the bundle's table, read the first time a symbol is drawn.
   static var lines: [Substring: Substring] = {
+    warmed = true
+    if let work = preloadWork, let box = preloadBox {
+      work.wait()
+      preloadWork = nil
+      preloadBox = nil
+      return box.result
+    }
     guard let tableName, let url = Bundle.main.url(forResource: tableName, withExtension: "txt"),
           let text = try? String(contentsOf: url, encoding: .utf8) else { return [:] }
     return index(text)
   }()
 
-  static func index(_ text: String) -> [Substring: Substring] {
+  nonisolated static func index(_ text: String) -> [Substring: Substring] {
     var out: [Substring: Substring] = [:]
-    for line in text.split(separator: "\n") where !line.hasPrefix("#") {
-      // name \t weight \t rest
-      guard let a = line.firstIndex(of: "\t"), let b = line[line.index(after: a)...].firstIndex(of: "\t") else { continue }
-      out[line[..<b]] = line[line.index(after: b)...]
+    out.reserveCapacity(4096)
+    let utf8 = text.utf8
+    let end = utf8.endIndex
+    var pos = utf8.startIndex
+    while pos < end {
+      var lineEnd = pos
+      while lineEnd < end, utf8[lineEnd] != 0x0A { utf8.formIndex(after: &lineEnd) }
+      if pos < lineEnd, utf8[pos] != 0x23 {
+        var effectiveEnd = lineEnd
+        if effectiveEnd > pos {
+          let prev = utf8.index(before: effectiveEnd)
+          if utf8[prev] == 0x0D { effectiveEnd = prev }
+        }
+        var a = pos
+        while a < effectiveEnd, utf8[a] != 0x09 { utf8.formIndex(after: &a) }
+        if a < effectiveEnd {
+          var b = utf8.index(after: a)
+          while b < effectiveEnd, utf8[b] != 0x09 { utf8.formIndex(after: &b) }
+          if b < effectiveEnd {
+            let restStart = utf8.index(after: b)
+            out[text[pos..<b]] = text[restStart..<effectiveEnd]
+          }
+        }
+      }
+      pos = lineEnd < end ? utf8.index(after: lineEnd) : end
     }
     return out
   }

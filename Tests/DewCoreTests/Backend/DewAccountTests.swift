@@ -111,6 +111,33 @@ final class DewAccountTests: XCTestCase {
     XCTAssertFalse(a.isNewAccount)
   }
 
+  func testPreloadedTokenSkipsDuplicateStoreReadAndReloadReadsFresh() {
+    final class CountingStore: DewTokenStore, @unchecked Sendable {
+      var token: String?
+      var loads = 0
+      init(_ token: String?) { self.token = token }
+      func load() -> String? { loads += 1; return token }
+      func save(_ token: String) { self.token = token }
+      func delete() { token = nil }
+    }
+    let signedOutStore = CountingStore("dew_should_not_be_read")
+    let signedOut = DewAccount(api: DewAPIClient(config: DewTestConfig.config, transport: transport),
+                               tokenStore: signedOutStore, defaults: defaults, preloadedToken: .some(nil))
+    XCTAssertEqual(signedOutStore.loads, 0, "preloaded nil skips Keychain/store load at launch")
+    XCTAssertFalse(signedOut.isSignedIn)
+
+    signedOut.reloadStoredSession()
+    XCTAssertEqual(signedOutStore.loads, 1, "explicit reload always reads fresh from the store")
+    XCTAssertTrue(signedOut.isSignedIn)
+
+    let signedInStore = CountingStore("dew_disk")
+    let signedIn = DewAccount(api: DewAPIClient(config: DewTestConfig.config, transport: transport),
+                              tokenStore: signedInStore, defaults: defaults, preloadedToken: .some("dew_preloaded"))
+    XCTAssertEqual(signedInStore.loads, 0, "preloaded token avoids duplicate Keychain IPC")
+    XCTAssertEqual(signedIn.token, "dew_preloaded")
+    XCTAssertTrue(signedIn.isSignedIn)
+  }
+
   func testBackingOutWaitsForTheCodeBeingChecked() async {
     serve()
     let a = account()

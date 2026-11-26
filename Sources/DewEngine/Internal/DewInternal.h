@@ -44,6 +44,7 @@
 #define DEW_MSG_MAIN_FRAME_RATE "dew.hz"  // browser → frame [fullRate(bool)]: High refresh rate changed (patch 0027)
 #define DEW_MSG_SHOWN "dew.shown"           // browser → frame [shown(bool)]: Dew shows the page (`setVisible`); also at frame attach
 #define DEW_MSG_NATIVE_FORM_SIGNAL "dew.nfs"  // main frame → browser [state]: patch 0026's native path in its renderer, at each document of a page running the field scripts (diagnostics)
+#define DEW_MSG_LANG_SAMPLE "dew.langSample"  // browser → main frame [query]; frame → browser [query, text]: CDP-free visible text sample for Translator language detection
 
 /// Measures a decoded top strip (8-bit RGBA, `width` × `height`, rows top to bottom, in sRGB) for the toolbar band,
 /// leaving out `gutterLeft` / `gutterRight` device pixels (a classic scrollbar); `scale` = device pixels per point. Nil
@@ -162,6 +163,53 @@ bool OffTheRecordOfProfileSupported();
 // app calls to lift ThrottleMainFrameTo60Hz in its renderer ("High refresh rate", live). Never called in the browser
 // process: looked up to decide whether the switch is live (`DewEngineSettings.liveMainFrameRate`).
 bool MainFrameFullRateExported();
+// Chromium patch 0036 (docs/engine-cef-patches/0036-evict-hidden-window-gpu-tiles.patch) is in the loaded CEF
+// framework: it exports dew_hidden_gpu_evict_v1, enabling eviction of hidden ghost-window Viz surfaces and their
+// IOSurface tiles (`--dew-evict-hidden-gpu`).
+bool HiddenGpuEvictExported();
+// Chromium patch 0041 (docs/engine-cef-patches/0041-park-hidden-ghost-compositor-and-reclaim.patch):
+// parks idle hidden ghost-window ui::Compositor / Viz Display instances (`--dew-park-hidden-compositor`) and
+// exports synchronous PartitionAlloc/Skia/malloc-zone memory reclamation after tab-close bursts.
+bool ParkHiddenCompositorExported();
+void ReclaimBrowserMemoryIfSupported();
+bool EngineIsShuttingDown();
+// Chromium patch 0042 (docs/engine-cef-patches/0042-block-hidden-autoplay.patch): blocks hidden background
+// tabs from autoplaying media/AudioContext while leaving visible foreground autoplay untouched.
+bool BlockHiddenAutoplayExported();
+// Chromium patch 0044 (docs/engine-cef-patches/0044-external-pump-microsecond-schedule.patch): delivers external
+// message pump delays with microsecond precision directly to DewMessagePump instead of rounding/truncating to integer ms.
+bool InstallPumpScheduleUs(void (*_Nullable fn)(int64_t delay_us));
+bool PumpScheduleUsExported();
+// Chromium patch 0045 (docs/engine-cef-patches/0045-native-media-play-signal.patch): renderer helper registers a hidden
+// v8::Private callback so Blink notifies Dew of shadow-root/detached HTMLMediaElement plays without wrapping attachShadow.
+bool NativeMediaHookExported();
+// Chromium patch 0048 (docs/engine-cef-patches/0048-single-profile-global-release.patch): allows releasing CEF's initial
+// global RequestContext on an account switch so Dew can boot directly into the active account's profile directory without
+// initializing an unused Default profile.
+bool ReleaseGlobalRequestContextSupported();
+bool ReleaseGlobalRequestContext();
+// Chromium patch 0049 (docs/engine-cef-patches/0049-native-blink-passkey-gate.patch): enforces Dew's passkey gate
+// natively in Blink instead of evaluating JS Proxy/getter traps in every frame's main world.
+bool NativePasskeyGateExported();
+// Chromium patch 0037 (docs/engine-cef-patches/0037-native-top-strip-copy.patch) is in the loaded CEF
+// framework: it exports dew_copy_surface_region_v1, copying a DIP sub-rectangle (or GPU-downscaled thumbnail)
+// directly from RenderWidgetHostView::CopyFromSurface without full-viewport PNG/base64/CDP readback.
+using SurfaceCopyCallback = void (*)(void* ctx,
+                                     const uint8_t* rgba,
+                                     int width,
+                                     int height,
+                                     int surfacePixelWidth);
+bool CopySurfaceRegionSupported();
+bool CopySurfaceRegion(int browserID,
+                       int srcX,
+                       int srcY,
+                       int srcW,
+                       int srcH,
+                       int outW,
+                       int outH,
+                       int timeoutMs,
+                       void* ctx,
+                       SurfaceCopyCallback callback);
 // Chromium patch 0026 (docs/engine-cef-patches/pending/0026-COVERAGE.md) is in the loaded CEF framework: it exports
 // dew_native_form_signal_v1, which the renderer-side app (Sources/Helper) calls to have Blink's form signal wake the
 // field detector's watch. Looked up here only to report it (`debugInfo`); never called in the browser process.
@@ -170,6 +218,8 @@ bool NativeFormSignalExported();
 // narrow mode the renderers switch on by name unless DEW_ENGINE_FORM_SIGNAL=v1. Looked up only to report it (the
 // engine log, `debugInfo`).
 bool NativeFormSignalV2Exported();
+// 0040 (0026 v3): coalesced narrow signal + skipping Chrome's own AutofillAgent dynamic extraction when Dew owns autofill.
+bool NativeFormSignalV3Exported();
 // The 0026 filter this run's renderers are asked for: "v2" (narrow) on an engine with v2 unless DEW_ENGINE_FORM_SIGNAL=v1,
 // else "v1". What a renderer took is in its own report (`dew.nfs`); the off-switches (DEW_ENGINE_NO_NATIVE_FORM_SIGNAL,
 // no 0026) are reported on their own.
@@ -220,12 +270,17 @@ std::string LogFileForm(const std::string& path, bool offTheRecord, bool fullPat
 std::string MediaSiteURL(NSURL* _Nullable url);
 
 // External message pump integrated with the main CFRunLoop (common modes).
-void PumpInstall();                   // before CefInitialize
+void PumpInstall(bool has_patch_0022 = false);  // before CefInitialize
 void PumpSetRunning(bool running);    // true after CefInitialize, false before CefShutdown
 void PumpScheduleWork(int64_t delay_ms);  // any thread
 void PumpDrain(double seconds);       // run CEF work for up to |seconds| (shutdown)
 // PumpDrain that stops as soon as |done| (checked after each turn and run-loop pass) is true; returns whether it was.
 bool PumpDrainUntil(double seconds, bool (^_Nullable done)(void));
+// Main thread (cold launch): run bounded pump slices (without spinning CFRunLoop) until |done| returns true or |max_ms| elapses.
+bool PumpUntil(double max_ms, bool (^done)(void));
+// Main thread (cold launch): run up to 2 pump slices capped at |max_ms| ms so newly created browsers dispatch
+// renderer spawn and initial navigation before main-window SwiftUI setup blocks the main thread.
+void PumpLaunchKick(double max_ms);
 // Main thread, once the quit starts: from then on each pump turn notes whether it ended inside its slice (before, turns
 // note nothing, so browsing does no extra work).
 void PumpWatchQuit();
@@ -383,11 +438,14 @@ void DewForgetProfileExtensionStates(void);
 /// profiles): its shared profile's folder, else the root; nil with account data while none is open (a switch).
 - (nullable NSString*)accountFilesPath;
 - (CefRefPtr<CefDictionaryValue>)makeExtraInfo;
+@property(nonatomic, readonly) int scriptsVersion;
 - (void)sendUserScriptsToFrame:(CefRefPtr<CefFrame>)frame;
 // "High refresh rate" (patch 0027): the rate of now to a frame's renderer, while the switch is live.
 - (void)sendMainFrameRateToFrame:(CefRefPtr<CefFrame>)frame;
 // WebKit routing's protected playback watch of now to a frame's renderer (once it was ever on).
 - (void)sendProtectedPlaybackWatchToFrame:(CefRefPtr<CefFrame>)frame;
+/// Only sends if the rate has changed since launch (every renderer starts with the launch rate on its command line).
+- (void)sendMainFrameRateIfChangedToFrame:(CefRefPtr<CefFrame>)frame;
 /// Chrome's post-install New Tab (bubble anchor) opened within `seconds` is closed instead of adopted.
 - (void)registerBrowser:(DewBrowser*)browser;
 - (void)unregisterBrowser:(DewBrowser*)browser;
@@ -408,6 +466,9 @@ void DewForgetProfileExtensionStates(void);
                     profileID:(nullable NSString*)profileID
                    completion:(void (^)(BOOL cookiesCleared))completion;
 - (void)extensionsStarted;
+/// Starts the hidden chrome://extensions management page and change observer on demand (e.g. when a Web Store install
+/// is approved while the management page was deferred for an extension-less profile).
+- (void)ensureExtensionsManagementObserver;
 @property(nonatomic) BOOL allowChromeCommands;
 /// Runs `block` once the profile's request context is initialized (immediately for the shared profile).
 - (void)whenProfileReady:(DewProfileKind)kind profileID:(nullable NSString*)profileID run:(void (^)(void))block;
@@ -499,6 +560,7 @@ NSInteger DewUnintendedGhostKeyCount(void);
 void DewSetForeignLayoutBurstLimit(NSInteger limit);
 NSInteger DewGhostWindowCount(void);
 BOOL DewIsGhostWindow(NSWindow* window);
+BOOL DewAnyHostWindowHoldingGhostMoves(void);
 
 // MARK: - Browser internals
 
@@ -517,6 +579,11 @@ extern BOOL DewInternalBrowsersUseAlloy;
                       internal:(BOOL)internal;
 /// Creates the Chromium browser (BrowserView + ghost CefWindow) navigating to `url`.
 - (void)createWithURL:(nullable NSURL*)url extraInfo:(CefRefPtr<CefDictionaryValue>)extraInfo;
+/// Holds a creation closure to invoke on the first `loadURL:` (cleared on `close:`).
+- (void)setDeferredCreate:(nullable void (^)(void))create;
+/// Seeds the initial ghost window size (points) before `_hostView` is attached to a pane.
+- (void)setInitialSize:(NSSize)size;
+- (void)setEmptySpare:(BOOL)emptySpare;
 /// Adopts a popup BrowserView created by Chromium (keeps window.opener).
 - (void)adoptPopupBrowserView:(CefRefPtr<CefBrowserView>)browserView;
 /// Adopts a browser that Chromium created in its own window (e.g. chrome.tabs.create).
@@ -590,6 +657,10 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)onProcessMessage:(const std::string&)name args:(CefRefPtr<CefListValue>)args frame:(CefRefPtr<CefFrame>)frame;
 /// Tells `frame` (each frame when nil) whether Dew shows the page, for the renderer's print hold.
 - (void)sendShownStateToFrame:(CefRefPtr<CefFrame>)frame;
+@property(nonatomic) int scriptsVersionAtCreate;
+- (void)noteScriptsSyncedToFrame:(CefRefPtr<CefFrame>)frame version:(int)version;
+- (BOOL)needsScriptsSyncForFrame:(CefRefPtr<CefFrame>)frame version:(int)version;
+- (BOOL)needsShownSync;
 - (DewOpenDecision)onBeforePopupURL:(NSURL* _Nullable)url
                        disposition:(DewDisposition)disposition
                           features:(DewPopupFeatures*)features

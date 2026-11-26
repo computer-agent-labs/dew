@@ -78,14 +78,27 @@ public struct BrowserConfig: Sendable {
   /// Which engine makes the page (`RoutingEngine`): Chromium, or a WebKit page (WebKit routing). Engines that aren't a
   /// `RoutingEngine` make every page themselves.
   public var engine: PageEngine
+  /// Hold off creating the Chromium browser until the caller invokes `load(_:)` (after wiring `delegate`), so the first
+  /// navigation goes straight to the target URL without an intermediate `about:blank` load or pre-delegate callbacks.
+  public var deferCreationUntilLoad: Bool
+  /// Preferred initial viewport size (points) for the new browser before its view is attached to a pane, avoiding an
+  /// immediate 1280x800 -> pane-size resize and relayout on attach. `.zero` lets the engine pick its default.
+  public var initialSize: CGSize
+  /// When true and `initialURL == nil`, create the browser with an empty URL (`chrome://ignore/` in CEF) so zero
+  /// initial `about:blank` navigation commits and the first `load(_:)` becomes history entry #0 (`canGoBack == false`).
+  public var emptySpare: Bool
   public init(initialURL: URL?, profile: ProfileKind = .shared, backgroundColor: RGBA = RGBA(r: 1, g: 1, b: 1), startsHidden: Bool = false,
-              createsAfterCommit: Bool = false, engine: PageEngine = .chromium) {
+              createsAfterCommit: Bool = false, engine: PageEngine = .chromium, deferCreationUntilLoad: Bool = false,
+              initialSize: CGSize = .zero, emptySpare: Bool = false) {
     self.initialURL = initialURL
     self.profile = profile
     self.backgroundColor = backgroundColor
     self.startsHidden = startsHidden
     self.createsAfterCommit = createsAfterCommit
     self.engine = engine
+    self.deferCreationUntilLoad = deferCreationUntilLoad
+    self.initialSize = initialSize
+    self.emptySpare = emptySpare
   }
 }
 
@@ -749,6 +762,9 @@ public struct PageCapabilities: Sendable, Equatable {
   func evaluateJavaScript(_ script: String) async throws -> String?
   /// Same, optionally with transient user activation (required by e.g. requestPictureInPicture, fullscreen, clipboard).
   func evaluateJavaScript(_ script: String, userGesture: Bool) async throws -> String?
+  /// Reads up to 4000 characters of visible page text for Translator language detection without attaching a DevTools
+  /// session / V8 Inspector. Default implementation falls back to `evaluateJavaScript(PageTextScript.pageText)`.
+  func sampleLanguageText() async -> String?
 
   /// Runs `script` in the page's main world of each frame whose URL `match` accepts (cross-site frames too), sent to
   /// each such frame alone: the main frame's scripts never see what goes to another frame. Fire and forget; how many
@@ -800,6 +816,15 @@ public struct PageCapabilities: Sendable, Equatable {
 
   /// Closes the page (runs beforeunload unless `force`). Delegate gets `browserDidClose` afterwards.
   func close(force: Bool)
+}
+
+public extension BrowserHandle {
+  func sampleLanguageText() async -> String? {
+    guard let json = try? await evaluateJavaScript(PageTextScript.pageText),
+          let data = json.data(using: .utf8),
+          let decoded = try? JSONDecoder().decode(String.self, from: data) else { return nil }
+    return decoded
+  }
 }
 
 /// A page's DevTools session for a client outside Dew (`BrowserHandle.openDevToolsSession`).
@@ -884,6 +909,13 @@ public struct PageCapabilities: Sendable, Equatable {
   /// Message posted by Dew-injected page scripts: `window.dew.postMessage(name, body)`.
   /// Main-world messages are spoofable by pages — treat `body` as untrusted input.
   func browser(_ browser: any BrowserHandle, didReceiveScriptMessage name: String, body: String, origin: URL?, isMainFrame: Bool)
+  /// When false, the engine may skip bridging simple non-redirect http(s) subframe requests to `decidePolicyFor`.
+  /// Defaults to true so test probes and external delegates observe every subframe navigation.
+  var wantsSubframeNavigationPolicy: Bool { get }
+}
+
+public extension BrowserHandleDelegate {
+  var wantsSubframeNavigationPolicy: Bool { true }
 }
 
 public enum OpenDecision: Sendable { case allow, handled, block }
@@ -1279,4 +1311,21 @@ public enum WebsiteDataClearResult: Equatable, Sendable {
   func openProfiles(ofAccount account: String)
   /// Close all browsers, flush cookies/storage, tear down Chromium. Called on quit.
   func shutdown() async
+  /// Starts the engine's external message pump if deferred at launch (idempotent; no-op for mock engines).
+  func startMessagePump()
+  /// Runs a brief bounded turn of the engine's external message pump during cold launch so newly created browsers
+  /// dispatch renderer spawn and initial navigation before main-window setup blocks the main thread.
+  func pumpLaunchWork()
+  /// Same as `pumpLaunchWork()` with an explicit millisecond budget.
+  func pumpLaunchWork(budgetMs: Double)
+  /// Pumps Chromium's UI thread for up to `budgetMs` until the open account's async profile context has initialized
+  /// so cold-launch early browser creation executes immediately instead of queuing behind shell initialization.
+  @discardableResult func pumpUntilAccountProfileReady(budgetMs: Double) -> Bool
+}
+
+public extension BrowserEngine {
+  func startMessagePump() {}
+  func pumpLaunchWork() {}
+  func pumpLaunchWork(budgetMs: Double) { pumpLaunchWork() }
+  @discardableResult func pumpUntilAccountProfileReady(budgetMs: Double) -> Bool { true }
 }

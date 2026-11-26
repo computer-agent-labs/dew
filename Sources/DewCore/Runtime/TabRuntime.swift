@@ -56,6 +56,9 @@ public protocol TabRuntimeHost: AnyObject {
   /// The page's document that asked its questions (a site permission, the camera) is gone: another document committed
   /// (a reload, a link), or its browser closed or was freed. Its questions go, answered as a click beside them is.
   func pageQuestionsEnded(of tab: BrowserTab)
+  /// An engine-driven activation or foreground foreign tab (`Target.activateTarget`, `window.focus()`, `Target.createTarget`)
+  /// already hopped off the engine callback; flush displayed tabs now instead of waiting another turn or hitting burst debounce.
+  func flushDisplayedTabsImmediately()
 }
 
 public extension TabRuntimeHost {
@@ -85,6 +88,7 @@ public extension TabRuntimeHost {
   func externalLinkDidRedirect(_ tab: BrowserTab) {}
   func miniWindowPageDidNavigate(_ tab: BrowserTab, clicked: URL) {}
   func pageQuestionsEnded(of tab: BrowserTab) {}
+  func flushDisplayedTabsImmediately() {}
 }
 
 /// Binds model tabs to engine browsers: lazy creation, visibility/activation, state mirroring
@@ -99,7 +103,11 @@ public final class TabRuntime {
   public weak var host: (any TabRuntimeHost)?
   /// Set once the app's quit starts: a page Chromium brings forward as it closes it (Picture in Picture's "back to
   /// tab", `window.focus`) no longer goes to that page, so the current workspace stays the one at the quit.
-  public var quitting = false
+  public var quitting = false {
+    didSet {
+      if quitting { discardSpareBrowser() }
+    }
+  }
   /// Called before every main-frame navigation with the navigating page's tab (nil for browsers without one); returning
   /// true cancels it (the app handled the URL, e.g. a Dew sign-in link).
   public var navigationInterceptor: (@MainActor (URL, UUID?) -> Bool)?
@@ -124,11 +132,23 @@ public final class TabRuntime {
   public var onScriptMessage: (@MainActor (_ name: String, _ body: String, _ origin: URL?, _ isMainFrame: Bool, _ tabID: UUID) -> Void)?
   /// A tab's page started loading a new document (main frame).
   public var onDocumentLoadStarted: (@MainActor (UUID) -> Void)?
+  /// A tab's first real document started loading (`startedFirstLoad` flipped false -> true), used to dismiss the
+  /// AppKit pre-first-load cover synchronously without waiting for a SwiftUI pass.
+  public var onFirstLoadStarted: (@MainActor (UUID) -> Void)?
   /// A tab's browser went away (unloaded, closed by the page or the engine), or its page was freed in place
   /// (`discard`): what belonged to its document is gone.
   public var onBrowserGone: (@MainActor (UUID) -> Void)?
+  /// A tab's browser actually closed/unloaded: drops caches keyed by `BrowserID` (e.g. extension action cache).
+  public var onBrowserIDGone: (@MainActor (BrowserID) -> Void)?
   /// A tab's page finished loading its document (main frame, no error).
   public var onDocumentLoaded: (@MainActor (UUID) -> Void)?
+  /// Active pane viewport size (points) used to seed new browsers before their view is attached, avoiding a post-attach
+  /// 1280x800 -> pane resize round-trip.
+  public var preferredBrowserSize: (@MainActor (BrowserTab) -> CGSize)?
+  /// Called right after a newly created/adopted browser is registered in `TabRuntime` and BEFORE `setVisible(true)`
+  /// and `load(url)` run, so visible panes can attach `browser.view` into their window before `CreateBrowserView`
+  /// builds the ghost window at `(0, 0)`.
+  public var onBrowserBeforeLoad: (@MainActor (BrowserTab, any BrowserHandle) -> Void)?
 
   /// The pages with a media session now (each window's player card lists them).
   public let mediaSessionPages = MediaSessionPages()
@@ -140,6 +160,14 @@ public final class TabRuntime {
 
   private var browsers: [UUID: any BrowserHandle] = [:]
   private var tabIDByBrowser: [BrowserID: UUID] = [:]
+  /// Demand-armed 1-entry spare hidden browser created while Lazy Search is open for a new non-private page and
+  /// closed shortly after dismissal if unused (0 MB idle RAM).
+  private var spareBrowser: (profile: ProfileKind, handle: any BrowserHandle)?
+  nonisolated(unsafe) private var spareArmTask: Task<Void, Never>?
+  nonisolated(unsafe) private var spareArmObserver: CFRunLoopObserver?
+  private var spareArmGeneration = 0
+  nonisolated(unsafe) private var spareDisarmTask: Task<Void, Never>?
+  private static let spareTabDisabled = ProcessInfo.processInfo.environment["DEW_NO_SPARE_TAB"] == "1"
   /// Conservative protection: once an editable element was focused, a URL-only reload cannot safely restore its
   /// contents. Keep the browser for its lifetime; blur is not evidence that edits were saved.
   private var editableTabs: Set<UUID> = []
@@ -205,6 +233,9 @@ public final class TabRuntime {
   public var hasAppToOpen: @MainActor (URL) -> Bool = { NSWorkspace.shared.urlForApplication(toOpen: $0) != nil }
   /// Tabs whose browser is currently shown somewhere (main pane, side pane, mini-windows).
   public private(set) var visibleTabIDs: Set<UUID> = []
+  /// Chained hook notified whenever the visible tabs set updates (used e.g. by DewAgentRewriteController to defer
+  /// page-language detection until a background tab is actually shown).
+  public var onVisibleTabsChanged: (@MainActor ([BrowserTab]) -> Void)?
   /// Shown pages' last pictures, and a freed page's comeback with its own (`PageComebacks`).
   public private(set) lazy var comebacks = PageComebacks(runtime: self)
   private var lastRecordedURL: [UUID: (url: URL, documentGeneration: Int)] = [:]
@@ -227,9 +258,35 @@ public final class TabRuntime {
     /// Normalized previous-route titles (`normalizedTitle(_:for:)`) that must not be accepted as this route's title.
     var ignoredTitles: Set<String>
   }
+  /// The last `(documentGeneration, url)` for which document-loaded side effects (`offerKeptName`, `recordHistory`,
+  /// `refreshSiteAccent`, `onDocumentLoaded`) ran for each tab, so subframe loads on the same document don't repeat them.
+  private var lastDocumentLoaded: [UUID: (gen: Int, url: URL?)] = [:]
+  /// Delay before surfacing script-driven editable focus (no recent person input) to visual typing indicators.
+  public static let scriptFocusDisplayDelay: Duration = .milliseconds(150)
+  /// `DEW_TYPING_DISPLAY_EAGER=1` (read once): surface every editable focus to visual indicators immediately.
+  private static let eagerTypingDisplay = ProcessInfo.processInfo.environment["DEW_TYPING_DISPLAY_EAGER"] == "1"
+  /// Whether the user interacted recently enough that an editable focus should surface immediately (tests may inject).
+  public var isRecentPersonInput: @MainActor () -> Bool = {
+    ProcessInfo.processInfo.systemUptime - PageComebacks.lastInputAt < 1.0
+  }
+  /// Schedules the deferred display update for a script-driven focus (tests may inject a controlled trigger).
+  var scheduleEditableFocusDisplay: @MainActor (@escaping @MainActor () -> Void) -> Task<Void, Never> = { fire in
+    let delay = TabRuntime.scriptFocusDisplayDelay
+    return Task { @MainActor in
+      try? await Task.sleep(for: delay)
+      guard !Task.isCancelled else { return }
+      fire()
+    }
+  }
+  private var editableFocusDisplayTasks: [UUID: Task<Void, Never>] = [:]
+  /// Pending 20 s slow-page timers per tab (`SlowPage.threshold`), owned here so `SlowPageOverlay` never mounts/unmounts
+  /// on normal (< 20 s) navigations.
+  private var slowPageTasks: [UUID: (since: Date, task: Task<Void, Never>)] = [:]
   /// The page (`ShelfItem.addressKey`, fragment aside) each tab last arrived on, which `offerKeptName` has offered its kept
   /// name for: once per arrival, so a reload or a frame's load doesn't give back a name the person cleared there.
   private var keptNamePage: [UUID: String] = [:]
+  /// Fast-path URL cache matching `keptNamePage` to avoid `URLComponents` allocation on repeated loads of the same URL.
+  private var keptNameURL: [UUID: URL] = [:]
   /// Same-site navigation: the band keeps the previous page's look until the next page's top has been sampled, for at most
   /// `toolbarHoldDuration` (its background, reported first, would otherwise flash the band on every link of a site whose
   /// header differs from its background, e.g. white under Slack's dark header).
@@ -276,6 +333,14 @@ public final class TabRuntime {
     // Chromium's pages watch protected playback only with WebKit routing on in this account: set both ways, since the
     // engine an account switch reuses keeps the last account's flag.
     engine.setProtectedPlaybackWatch(preferences.playProtectedVideoWithWebKit && engine.routing != nil)
+  }
+
+  deinit {
+    spareArmTask?.cancel()
+    spareDisarmTask?.cancel()
+    if let observer = spareArmObserver {
+      CFRunLoopObserverInvalidate(observer)
+    }
   }
 
   // MARK: Lookup
@@ -403,7 +468,8 @@ public final class TabRuntime {
 
   /// Returns the tab's browser, creating it (and loading the tab URL) if needed. New Pages have no browser.
   @discardableResult
-  public func ensureBrowser(for tab: BrowserTab, startsHidden: Bool = false) -> (any BrowserHandle)? {
+  public func ensureBrowser(for tab: BrowserTab, startsHidden: Bool = false,
+                            beforeLoad: (@MainActor (any BrowserHandle) -> Void)? = nil) -> (any BrowserHandle)? {
     // A pane can still reference the page during its display debounce after Done. It must not reload that page.
     guard !tab.liveState.pendingDeletion else { return nil }
     // A page of a deleted workspace (kept only for Undo) neither: a pane still showing it while the window moves on would
@@ -420,20 +486,45 @@ public final class TabRuntime {
     if tab.workspace?.browsingBlocked(forPage: tab.id) == true { return nil }
     // WebKit routing (off: Chromium, nothing asked): a page on the DRM list opens in a WebKit page.
     let pageEngine = webKitRouting.isOn ? webKitRouting.initialEngine(for: tab, url: url) : .chromium
-    let config = BrowserConfig(initialURL: nil, profile: expectedProfile(for: tab), backgroundColor: RGBA(r: 1, g: 1, b: 1),
-                               startsHidden: startsHidden, engine: pageEngine)
-    let handle = engine.createBrowser(config)
+    let profile = expectedProfile(for: tab)
+    let customUA = pageEngine == .webkit ? nil : userAgent(for: url, isPrivate: isPrivate(tab))
+    let handle: any BrowserHandle
+    var adoptedSpare = false
+    if pageEngine == .chromium, !startsHidden, !profile.isIncognito, customUA == nil,
+       let spare = takeSpareBrowser(matching: profile) {
+      handle = spare
+      adoptedSpare = true
+    } else {
+      // Defer Chromium browser creation until `handle.load(url)` below (after `attach` wires `handle.delegate`), so new
+      // tabs skip the initial `about:blank` navigation and second LoadURL while still routing `OnBeforeBrowse`, policy
+      // checks, and `browserDidStartMainDocument` through the delegate. MockBrowserEngine, WebKit, incognito (needs content
+      // settings applied before first request), and custom-UA tabs (needs DevTools Emulation override first) stay eager.
+      let deferCreationUntilLoad = pageEngine == .chromium && !(engine.underlying is MockBrowserEngine) && !profile.isIncognito && customUA == nil
+      let config = BrowserConfig(initialURL: nil, profile: profile, backgroundColor: RGBA(r: 1, g: 1, b: 1),
+                                 startsHidden: startsHidden, engine: pageEngine,
+                                 deferCreationUntilLoad: deferCreationUntilLoad,
+                                 initialSize: preferredBrowserSize?(tab) ?? .zero)
+      handle = engine.createBrowser(config)
+    }
     // A private page's own off-the-record profile starts with the site settings changed on private pages, before it loads.
     if handle.profile.isIncognito {
       for row in library.privatePagePreferences { applyContentSettings(of: row, pageURL: url, to: handle.profile) }
     }
-    attach(handle, to: tab)
+    attach(handle, to: tab, applyLoading: false)
+    if let beforeLoad {
+      beforeLoad(handle)
+    } else if !startsHidden {
+      onBrowserBeforeLoad?(tab, handle)
+    }
+    if adoptedSpare, !startsHidden {
+      handle.setVisible(true)
+    }
     tab.liveState.loadState = .loading(0)
-    applySiteZoom(to: handle, url: url, isPrivate: isPrivate(tab))
+    applySiteZoom(to: handle, url: url, isPrivate: isPrivate(tab), arriving: true)
     if pageEngine == .webkit {
       // A WebKit page's user agent is Safari's shape, whatever "Load page as" says; the sign-in carry-over first.
       webKitRouting.willLoad(handle, in: tab, url: url)
-    } else if let userAgent = userAgent(for: url, isPrivate: isPrivate(tab)) {
+    } else if let userAgent = customUA {
       // "Load page as": the first request already carries the site's user agent.
       appliedUserAgents[tab.id] = userAgent
       handle.setUserAgentOverride(userAgent) { [weak handle] in handle?.load(url) }
@@ -444,8 +535,109 @@ public final class TabRuntime {
     return handle
   }
 
+  /// True when a healthy warm spare browser is already armed for `tab`'s profile.
+  public func hasWarmSpare(for tab: BrowserTab) -> Bool {
+    guard let url = tab.url, !tab.isNewPage, !tab.isNativePage, !isPrivate(tab),
+          userAgent(for: url, isPrivate: false) == nil,
+          let spare = spareBrowser, !spare.handle.state.isCrashed else { return false }
+    return spare.profile == expectedProfile(for: tab)
+  }
+
+  private func cancelPendingSpareArm() {
+    spareArmGeneration &+= 1
+    spareArmTask?.cancel()
+    spareArmTask = nil
+    if let observer = spareArmObserver {
+      CFRunLoopObserverInvalidate(observer)
+      spareArmObserver = nil
+    }
+  }
+
+  private func createArmedSpare(for profile: ProfileKind, preferredSize: CGSize) {
+    guard !quitting, spareBrowser == nil else { return }
+    let config = BrowserConfig(initialURL: nil, profile: profile, backgroundColor: RGBA(r: 1, g: 1, b: 1),
+                               startsHidden: true, deferCreationUntilLoad: false, initialSize: preferredSize,
+                               emptySpare: true)
+    let handle = engine.createBrowser(config)
+    handle.delegate = delegateProxy
+    spareBrowser = (profile: profile, handle: handle)
+  }
+
+  /// Arms a single hidden spare browser right after Core Animation commits Lazy Search's first frame (or after an
+  /// explicit `delay`) so submitting a new page skips synchronous `CefBrowserView::CreateBrowserView` + renderer warm-up.
+  public func armSpareBrowser(for profile: ProfileKind, preferredSize: CGSize, after delay: Duration? = nil) {
+    guard !Self.spareTabDisabled, !quitting, !profile.isIncognito, !(engine.underlying is MockBrowserEngine) else { return }
+    spareDisarmTask?.cancel()
+    spareDisarmTask = nil
+    if let existing = spareBrowser {
+      if existing.profile == profile, !existing.handle.state.isCrashed { return }
+      discardSpareBrowser()
+    }
+    cancelPendingSpareArm()
+    if let delay {
+      spareArmTask = Task { @MainActor [weak self] in
+        if delay > .zero {
+          try? await Task.sleep(for: delay)
+        }
+        guard !Task.isCancelled, let self else { return }
+        self.spareArmTask = nil
+        self.createArmedSpare(for: profile, preferredSize: preferredSize)
+      }
+      return
+    }
+    let generation = spareArmGeneration
+    guard let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 2_000_055, { [weak self] observer, _ in
+      MainActor.assumeIsolated {
+        CFRunLoopObserverInvalidate(observer)
+        guard let self, self.spareArmGeneration == generation else { return }
+        self.spareArmObserver = nil
+        self.createArmedSpare(for: profile, preferredSize: preferredSize)
+      }
+    }) else { return }
+    spareArmObserver = observer
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .defaultMode)
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+  }
+
+  /// Cancels any pending arm and discards an unconsumed spare browser after `delay` so idle RAM stays 0 MB.
+  public func disarmSpareBrowserAfterDelay(_ delay: Duration = .seconds(3)) {
+    cancelPendingSpareArm()
+    guard spareBrowser != nil else { return }
+    spareDisarmTask?.cancel()
+    spareDisarmTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: delay)
+      guard !Task.isCancelled else { return }
+      self?.discardSpareBrowser()
+    }
+  }
+
+  /// Immediately cancels and closes any armed spare browser.
+  public func discardSpareBrowser() {
+    cancelPendingSpareArm()
+    spareDisarmTask?.cancel()
+    spareDisarmTask = nil
+    if let spare = spareBrowser {
+      spareBrowser = nil
+      spare.handle.delegate = nil
+      spare.handle.close(force: true)
+    }
+  }
+
+  private func takeSpareBrowser(matching profile: ProfileKind) -> (any BrowserHandle)? {
+    cancelPendingSpareArm()
+    spareDisarmTask?.cancel()
+    spareDisarmTask = nil
+    guard let spare = spareBrowser else { return nil }
+    guard spare.profile == profile, !spare.handle.state.isCrashed else {
+      discardSpareBrowser()
+      return nil
+    }
+    spareBrowser = nil
+    return spare.handle
+  }
+
   /// Adopts an engine-created browser (popup child, unparented) for `tab`.
-  public func attach(_ handle: any BrowserHandle, to tab: BrowserTab) {
+  public func attach(_ handle: any BrowserHandle, to tab: BrowserTab, applyLoading: Bool = true) {
     lastActivatedHandle = nil
     handle.delegate = delegateProxy
     browsers[tab.id] = handle
@@ -455,7 +647,7 @@ public final class TabRuntime {
     tab.liveState.hasBrowser = true
     tab.liveState.browserGeneration &+= 1
     tab.liveState.pageEngine = handle.pageEngine
-    apply(handle.state, to: tab, changed: .all)
+    apply(handle.state, to: tab, changed: applyLoading ? .all : BrowserState.Fields.all.subtracting(.loading))
   }
 
   // MARK: Profiles
@@ -487,6 +679,7 @@ public final class TabRuntime {
   /// finds its logins again). Returns the pages moved.
   @discardableResult
   public func workspaceProfileDidChange(_ workspace: Workspace) -> [BrowserTab] {
+    discardSpareBrowser()
     // Pictures taken in the old cookie jar never show in the new one: every page's goes, loaded or not.
     comebacks.profileChanged(for: workspace.tabs)
     let moved = browsers.compactMap { id, handle -> BrowserTab? in
@@ -509,6 +702,7 @@ public final class TabRuntime {
     guard wasVisible, let handle = ensureBrowser(for: tab) else { return }
     handle.setVisible(true)
     visibleTabIDs.insert(tab.id)
+    extractFaviconAccentIfNeeded(for: tab)
   }
 
   /// Drops the tab's browser (done, suspension, archive). The tab keeps its URL (URL-only restore).
@@ -545,9 +739,17 @@ public final class TabRuntime {
     lastRealTitle[tab.id] = nil
     historyTasks[tab.id] = nil
     pendingHistoryTitle[tab.id] = nil
+    lastDocumentLoaded[tab.id] = nil
+    faviconAccentImageID[tab.id] = nil
     errorRetry.forget(tab.id)
+    if tab.liveState.pendingDeletion {
+      lastRecordedURL[tab.id] = nil
+      keptNameURL[tab.id] = nil
+      keptNamePage[tab.id] = nil
+    }
     host?.pageQuestionsEnded(of: tab)
     onBrowserGone?(tab.id)
+    onBrowserIDGone?(handle.id)
     tabIDByBrowser = tabIDByBrowser.filter { $0.value != tab.id }
     pendingTabs[tab.id] = nil
     visibleTabIDs.remove(tab.id)
@@ -568,7 +770,10 @@ public final class TabRuntime {
     live.isAudible = false
     live.hasVideo = false
     live.isInPictureInPicture = false
+    editableFocusDisplayTasks.removeValue(forKey: tab.id)?.cancel()
+    cancelSlowPageCheck(for: tab.id)
     live.isEditableFocused = false
+    live.setDisplayedEditableFocused(false)
     setMediaSession(nil, of: tab)
     live.mediaDismissed = false
     live.isFullscreen = false
@@ -675,6 +880,7 @@ public final class TabRuntime {
     typedTabs.remove(tab.id)
     hiddenSince[tab.id] = nil
     toolbarHolds[tab.id] = nil
+    lastDocumentLoaded[tab.id] = nil
     host?.pageQuestionsEnded(of: tab)
     onBrowserGone?(tab.id)
     let live = tab.liveState
@@ -685,7 +891,10 @@ public final class TabRuntime {
     live.isAudible = false
     live.hasVideo = false
     live.isInPictureInPicture = false
+    editableFocusDisplayTasks.removeValue(forKey: tab.id)?.cancel()
+    cancelSlowPageCheck(for: tab.id)
     live.isEditableFocused = false
+    live.setDisplayedEditableFocused(false)
     setMediaSession(nil, of: tab)
     live.mediaDismissed = false
     live.isFullscreen = false
@@ -737,9 +946,11 @@ public final class TabRuntime {
       if visible { hiddenSince[id] = nil } else if hiddenSince[id] == nil { hiddenSince[id] = now }
     }
     visibleTabIDs = ids
+    for tab in tabs { extractFaviconAccentIfNeeded(for: tab) }
     reloadCrashedWhileHidden(tabs)
     comebacks.visibleTabsChanged(tabs)
     errorRetry.refreshAll()  // a failed page's retries run only while it's on screen
+    onVisibleTabsChanged?(tabs)
   }
 
   /// `setVisibleTabs(_:hidingOthers: false)`: `tabs` go on screen besides those already there.
@@ -750,9 +961,12 @@ public final class TabRuntime {
       hiddenSince[tab.id] = nil
       visibleTabIDs.insert(tab.id)
     }
+    for tab in tabs { extractFaviconAccentIfNeeded(for: tab) }
     reloadCrashedWhileHidden(tabs)
-    comebacks.visibleTabsChanged(tabs + kept)
+    let visible = tabs + kept
+    comebacks.visibleTabsChanged(visible)
     errorRetry.refreshAll()
+    onVisibleTabsChanged?(visible)
   }
 
   /// A page whose renderer crashed while it was hidden reloads as it's shown (`renderProcessTerminated`), in place.
@@ -805,13 +1019,14 @@ public final class TabRuntime {
 
   // MARK: Navigation
 
-  public func navigate(_ tab: BrowserTab, to url: URL) {
+  public func navigate(_ tab: BrowserTab, to url: URL, startsHidden: Bool? = nil) {
     // A SigmaOS `sigma://` address goes to Dew's `dew://` (never kept as it came).
     let url = BrowserTab.internalURL(url) ?? url
+    let hidden = startsHidden ?? (!visibleTabIDs.isEmpty && !visibleTabIDs.contains(tab.id))
     // A javascript: address runs in the page that's there (a bookmarklet, `dew navigate javascript:…`, AppleScript's
     // set URL): it isn't where the page goes, and no navigation commits to correct it, so the page keeps its address.
     if url.scheme?.lowercased() == "javascript" {
-      (browsers[tab.id] ?? ensureBrowser(for: tab))?.load(url)
+      (browsers[tab.id] ?? ensureBrowser(for: tab, startsHidden: hidden))?.load(url)
       return
     }
     crashReloads[tab.id] = nil
@@ -826,7 +1041,7 @@ public final class TabRuntime {
     if BrowserTab.isNewPageAddress(url.absoluteString) || DewPage.page(url) != nil { unload(tab); return }
     // Blocked (an Agents thread whose sign-ins are gone): not in a browser that's still there either.
     if tab.workspace?.browsingBlocked(forPage: tab.id) == true { unload(tab); return }
-    if let b = browsers[tab.id] { b.load(url) } else { ensureBrowser(for: tab) }
+    if let b = browsers[tab.id] { b.load(url) } else { ensureBrowser(for: tab, startsHidden: hidden) }
     if let ws = tab.workspace { actions.noteNavigation(in: ws) }
   }
 
@@ -852,11 +1067,12 @@ public final class TabRuntime {
   /// A crashed page reloads as `reloadCrashed` does (in place; a crash within `crashRetryWindow` of it is a crash again);
   /// a page stuck since its last report (its card showing, or waited on), as the card's Reload does (a plain reload can't
   /// commit in the stuck renderer).
-  public func reload(_ tab: BrowserTab, ignoringCache: Bool = false) {
+  public func reload(_ tab: BrowserTab, ignoringCache: Bool = false, startsHidden: Bool? = nil) {
     if tab.liveState.trouble == .notResponding || hangSpells[tab.id] != nil { reloadUnresponsivePage(tab); return }
     if tab.liveState.isCrashed, browsers[tab.id] != nil { reloadCrashed(tab); return }
     crashReloads[tab.id] = nil
-    guard let b = browsers[tab.id] else { ensureBrowser(for: tab); return }
+    let hidden = startsHidden ?? (!visibleTabIDs.isEmpty && !visibleTabIDs.contains(tab.id))
+    guard let b = browsers[tab.id] else { ensureBrowser(for: tab, startsHidden: hidden); return }
     // A page whose browser is in another cookie jar than its workspace's (moved from a workspace
     // with other cookies) is recreated in the workspace's profile instead of reloaded.
     if !b.profile.isSameJar(as: expectedProfile(for: tab)) { recreateBrowser(for: tab); return }
@@ -1846,23 +2062,39 @@ public final class TabRuntime {
     }
     if changed.contains(.discard), live.isDiscarded != state.isDiscarded { live.isDiscarded = state.isDiscarded }
     if changed.contains(.loading), state.isDiscarded {
-      live.loadState = .notLoaded  // no document: no load ended, nothing recorded
+      if live.loadState != .notLoaded { live.loadState = .notLoaded }  // no document: no load ended, nothing recorded
     } else if changed.contains(.loading) {
       let wasLoading = live.loadState.isLoading
       if !state.isLoading, let reload = crashReloads[tab.id] { crashReloads[tab.id] = reload.afterLoad(failed: state.lastError != nil) }
       if wasLoading, !state.isLoading { endReloadingCover(of: tab, state: state) }
       if let error = state.lastError, error.code != -3 {
-        live.loadState = .loaded(error)
+        let next = TabLiveState.LoadState.loaded(error)
+        if live.loadState != next { live.loadState = next }
       } else if state.isLoading {
-        live.loadState = .loading(state.progress)
-        live.startedFirstLoad = live.startedFirstLoad || state.progress > 0.1
+        let next = TabLiveState.LoadState.loading(state.progress)
+        if live.loadState != next { live.loadState = next }
+        if !live.startedFirstLoad, state.progress > 0.1 || state.mainContentLoadedAt != nil {
+          live.startedFirstLoad = true
+          onFirstLoadStarted?(tab.id)
+        }
       } else {
-        live.loadState = .loaded(nil)
-        live.startedFirstLoad = true
-        if let url = state.url { offerKeptName(to: tab, at: url) }  // a tab's first load there (restored, opened on it)
-        recordHistory(for: tab, state: state)
-        refreshSiteAccent(for: tab)
-        onDocumentLoaded?(tab.id)
+        if live.loadState != .loaded(nil) { live.loadState = .loaded(nil) }
+        if !live.startedFirstLoad, let loadedURL = state.documentURL ?? state.url,
+           !loadedURL.absoluteString.lowercased().hasPrefix("about:blank") {
+          live.startedFirstLoad = true
+          onFirstLoadStarted?(tab.id)
+        }
+        if let url = state.url {
+          let loadedKey = (gen: live.documentGeneration, url: Optional(url))
+          let isNewDocumentLoad = lastDocumentLoaded[tab.id].map { $0.gen != loadedKey.gen || $0.url != loadedKey.url } ?? true
+          if isNewDocumentLoad {
+            lastDocumentLoaded[tab.id] = loadedKey
+            offerKeptName(to: tab, at: url)  // a tab's first load there (restored, opened on it)
+            recordHistory(for: tab, state: state)
+            refreshSiteAccent(for: tab)
+            onDocumentLoaded?(tab.id)
+          }
+        }
       }
       // A link from another app that went to another URL before its first page loaded
       // goes where that URL's "open in" rule says (deferred: the move re-hosts the page view, not inside an engine
@@ -1899,14 +2131,27 @@ public final class TabRuntime {
     }
     if changed.contains(.content) {
       if live.mainContentLoadedAt != state.mainContentLoadedAt { live.mainContentLoadedAt = state.mainContentLoadedAt }
-      if state.mainContentLoadedAt != nil { endReloadingCover(of: tab, state: state) }
-      if live.navigationPendingSince != state.navigationPendingSince { live.navigationPendingSince = state.navigationPendingSince }
+      if state.mainContentLoadedAt != nil {
+        endReloadingCover(of: tab, state: state)
+        if !live.startedFirstLoad, !state.isDiscarded,
+           (state.documentURL ?? state.url)?.absoluteString.lowercased().hasPrefix("about:blank") != true {
+          live.startedFirstLoad = true
+          onFirstLoadStarted?(tab.id)
+        }
+      }
+      if live.navigationPendingSince != state.navigationPendingSince {
+        live.navigationPendingSince = state.navigationPendingSince
+        scheduleSlowPageCheck(for: tab, pendingSince: state.navigationPendingSince)
+      }
     }
     if changed.contains(.loading) || changed.contains(.content), live.loadState.hasError || errorRetry.tracks(tab.id) {
       errorRetry.refresh(tab.id, page: errorRetryPage(tab, state: state))
     }
     if changed.contains(.favicon), let f = state.faviconURL, tab.faviconURL != f { tab.faviconURL = f }
-    if changed.contains(.audio) { live.isAudible = state.isAudible; live.isMuted = state.isMuted }
+    if changed.contains(.audio) {
+      if live.isAudible != state.isAudible { live.isAudible = state.isAudible }
+      if live.isMuted != state.isMuted { live.isMuted = state.isMuted }
+    }
     if changed.contains(.fullscreen) {
       live.isFullscreen = state.isFullscreen
       if !state.isFullscreen { live.fullscreenExitPending = false }
@@ -1918,20 +2163,23 @@ public final class TabRuntime {
       }
     }
     if changed.contains(.colors) {
-      live.themeColor = state.themeColor
-      live.pageTopColor = state.pageTopColor
-      live.pageBackgroundColor = state.pageBackgroundColor
+      if live.themeColor != state.themeColor { live.themeColor = state.themeColor }
+      if live.pageTopColor != state.pageTopColor { live.pageTopColor = state.pageTopColor }
+      if live.pageBackgroundColor != state.pageBackgroundColor { live.pageBackgroundColor = state.pageBackgroundColor }
       updateToolbar(of: tab, state: state)
     }
-    if changed.contains(.zoom) { live.zoomLevel = state.zoomLevel }
+    if changed.contains(.zoom), live.zoomLevel != state.zoomLevel { live.zoomLevel = state.zoomLevel }
     if changed.contains(.crash) {
-      live.isCrashed = state.isCrashed
+      if live.isCrashed != state.isCrashed { live.isCrashed = state.isCrashed }
       // Recovered some other way (reloaded, gone to another address): nothing to reload when shown.
       if !state.isCrashed { crashedWhileHidden.remove(tab.id); endedWhileHidden.remove(tab.id) }
       // Loading again from its crash card (Reload, Go Back, an address): the frost stays until the page is in.
       if !state.isCrashed, live.trouble?.isCrashed == true { coverWhileReloading(tab) }
     }
-    if changed.contains(.media) { live.hasVideo = state.hasVideo; live.isInPictureInPicture = state.isInPictureInPicture }
+    if changed.contains(.media) {
+      if live.hasVideo != state.hasVideo { live.hasVideo = state.hasVideo }
+      if live.isInPictureInPicture != state.isInPictureInPicture { live.isInPictureInPicture = state.isInPictureInPicture }
+    }
     if changed.contains(.mediaSession) { setMediaSession(state.mediaSession, of: tab) }
     // A video with sound began on a page in front (a muted one playing by itself is nobody's doing): the moment for
     // Tips' "this video can float". Skip fullscreen playback.
@@ -1942,10 +2190,13 @@ public final class TabRuntime {
       actions.hints.signal(.videoStarted)
     }
     if changed.contains(.focus) {
-      live.isEditableFocused = state.isEditableFocused
+      if live.isEditableFocused != state.isEditableFocused {
+        live.isEditableFocused = state.isEditableFocused
+        updateDisplayedEditableFocus(for: tab, focused: state.isEditableFocused)
+      }
       if state.isEditableFocused { editableTabs.insert(tab.id) }
     }
-    live.isSecure = state.isSecure
+    if live.isSecure != state.isSecure { live.isSecure = state.isSecure }
     // A coming-back page may be live now; a shown page's picture may be due once it settles, or held back (media).
     if live.comeback != nil || visibleTabIDs.contains(tab.id) {
       if !changed.isDisjoint(with: [.url, .content, .loading, .crash, .zoom, .audio, .media, .capture, .fullscreen]) {
@@ -2170,12 +2421,14 @@ public final class TabRuntime {
   /// given for the saved page's address, so Save page on a `#section` is as before. No name on private pages, nor on
   /// pages history leaves out, as before.
   private func offerKeptName(to tab: BrowserTab, at url: URL) {
+    guard keptNameURL[tab.id] != url else { return }
     let page = URLComponents(url: url, resolvingAgainstBaseURL: false).flatMap { parts -> URL? in
       var parts = parts
       parts.fragment = nil
       return parts.url
     } ?? url
     let key = ShelfItem.addressKey(page)
+    keptNameURL[tab.id] = url
     guard keptNamePage[tab.id] != key else { return }
     keptNamePage[tab.id] = key
     guard !isPrivate(tab), HistoryStore.shouldRecord(url),
@@ -2188,7 +2441,7 @@ public final class TabRuntime {
   /// the load; any other site clears it.
   private func refreshSiteAccent(for tab: BrowserTab) {
     guard tab.url?.host()?.contains("slack.com") == true else {
-      tab.liveState.accentOverride = nil
+      if tab.liveState.accentOverride != nil { tab.liveState.accentOverride = nil }
       return
     }
     guard let browser = browsers[tab.id] else { return }
@@ -2204,27 +2457,72 @@ public final class TabRuntime {
   // MARK: Delegate handling
 
   fileprivate func stateChanged(_ browser: any BrowserHandle, _ changed: BrowserState.Fields) {
-    if changed.contains(.url), let url = browser.state.url { signInAddressChanged(browser, url) }
-    if changed.contains(.loading), !browser.state.isLoading {
+    let state = browser.state
+    if changed.contains(.url), let url = state.url { signInAddressChanged(browser, url) }
+    if changed.contains(.loading), !state.isLoading {
       // A Peek that showed a page stays one.
-      if let url = browser.state.url, url.absoluteString != "about:blank" { openingPeeks.remove(registeredID(of: browser)) }
+      if let url = state.url, url.absoluteString != "about:blank" { openingPeeks.remove(registeredID(of: browser)) }
       signInPageLoaded(browser)
     }
     if changed.contains(.preferredSize), unparentedPopups.contains(registeredID(of: browser)) { popupContentSizeChanged(browser) }
-    if changed.contains(.fullscreen), browser.state.isFullscreen, peeks.contains(registeredID(of: browser)) { peekWentFullScreen(browser) }
+    if changed.contains(.fullscreen), state.isFullscreen, peeks.contains(registeredID(of: browser)) { peekWentFullScreen(browser) }
     guard let tab = tab(for: browser) else { return }
-    if changed.contains(.loading) { certificatePassLoading(tab, browser.state) }
-    apply(browser.state, to: tab, changed: changed)
+    if changed.contains(.loading) { certificatePassLoading(tab, state) }
+    apply(state, to: tab, changed: changed)
   }
 
-  fileprivate func faviconChanged(_ browser: any BrowserHandle, _ image: NSImage?) {
-    guard let tab = tab(for: browser) else { return }
-    tab.liveState.faviconImage = image
-    tab.liveState.faviconAccentColor = nil
-    if let image, let url = browser.state.faviconURL { onFavicon?(tab, url, image) }
-    // The favicon's key colour (low precision) feeds the Magic palette's accent: e.g. the tinted focus-mode frame
-    // on a dark page without a theme colour. It was never computed.
-    guard let cgImage = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+  private func cancelSlowPageCheck(for tabID: UUID) {
+    slowPageTasks.removeValue(forKey: tabID)?.task.cancel()
+  }
+
+  private func scheduleSlowPageCheck(for tab: BrowserTab, pendingSince since: Date?) {
+    guard let since, let due = SlowPage.dueDate(pendingSince: since) else {
+      cancelSlowPageCheck(for: tab.id)
+      return
+    }
+    if slowPageTasks[tab.id]?.since == since { return }
+    cancelSlowPageCheck(for: tab.id)
+    let tabID = tab.id
+    let task = Task { @MainActor [weak self, weak tab] in
+      while true {
+        let wait = due.timeIntervalSinceNow + 0.05
+        if wait <= 0 { break }
+        do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+      }
+      guard !Task.isCancelled, let self else { return }
+      if self.slowPageTasks[tabID]?.since == since { self.slowPageTasks[tabID] = nil }
+      guard let tab, tab.liveState.navigationPendingSince == since else { return }
+      let pendingURL = self.browsers[tabID]?.addresses.pending ?? tab.url
+      tab.liveState.showSlowPageIfDue(now: Date(), pendingURL: pendingURL)
+    }
+    slowPageTasks[tabID] = (since, task)
+  }
+
+  private func updateDisplayedEditableFocus(for tab: BrowserTab, focused: Bool) {
+    editableFocusDisplayTasks.removeValue(forKey: tab.id)?.cancel()
+    guard focused else {
+      tab.liveState.setDisplayedEditableFocused(false)
+      return
+    }
+    if Self.eagerTypingDisplay || isRecentPersonInput() {
+      tab.liveState.setDisplayedEditableFocused(true)
+      return
+    }
+    editableFocusDisplayTasks[tab.id] = scheduleEditableFocusDisplay { [weak self, weak tab] in
+      guard let self, let tab else { return }
+      self.editableFocusDisplayTasks[tab.id] = nil
+      if tab.liveState.isEditableFocused { tab.liveState.setDisplayedEditableFocused(true) }
+    }
+  }
+
+  private var faviconAccentImageID: [UUID: ObjectIdentifier] = [:]
+
+  private func extractFaviconAccentIfNeeded(for tab: BrowserTab) {
+    guard tab.liveState.faviconAccentColor == nil, let image = tab.liveState.faviconImage else { return }
+    let imageID = ObjectIdentifier(image)
+    guard faviconAccentImageID[tab.id] != imageID else { return }
+    guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+    faviconAccentImageID[tab.id] = imageID
     nonisolated(unsafe) let input = cgImage
     Task { [weak tab] in
       let accent = await Task.detached(priority: .utility) {
@@ -2232,6 +2530,19 @@ public final class TabRuntime {
       }.value
       guard let tab, tab.liveState.faviconImage === image else { return }   // a newer favicon arrived meanwhile
       tab.liveState.faviconAccentColor = accent
+    }
+  }
+
+  fileprivate func faviconChanged(_ browser: any BrowserHandle, _ image: NSImage?) {
+    guard let tab = tab(for: browser) else { return }
+    if tab.liveState.faviconImage !== image { tab.liveState.faviconImage = image }
+    faviconAccentImageID[tab.id] = nil
+    if tab.liveState.faviconAccentColor != nil { tab.liveState.faviconAccentColor = nil }
+    if let image, let url = browser.state.faviconURL { onFavicon?(tab, url, image) }
+    // The favicon's key colour feeds the Magic palette's accent (only for shown tabs): defer extraction for hidden
+    // background tabs until shown so 20-tab opens don't run 19 unused CGImage + histogram passes.
+    if visibleTabIDs.contains(tab.id) || browsers.count <= 1 {
+      extractFaviconAccentIfNeeded(for: tab)
     }
   }
 
@@ -2514,6 +2825,12 @@ public final class TabRuntime {
   }
 
   fileprivate func didClose(_ browser: any BrowserHandle) {
+    if spareBrowser?.handle === browser {
+      spareBrowser = nil
+      spareDisarmTask?.cancel()
+      spareDisarmTask = nil
+      return
+    }
     lastActivatedHandle = nil
     webKitRouting.browserClosed(browser)
     pendingSubpages[ObjectIdentifier(browser as AnyObject)] = nil
@@ -2539,6 +2856,7 @@ public final class TabRuntime {
       findTab(sourceID)?.liveState.forgetPopup(registered)
       host?.popupDidClose(browser)
     }
+    onBrowserIDGone?(browser.id)
     guard let id = tabIDByBrowser.removeValue(forKey: registered) else { return }
     if browsers[id]?.id == browser.id {
       browsers[id] = nil
@@ -2556,12 +2874,24 @@ public final class TabRuntime {
       lastRealTitle[id] = nil
       historyTasks[id] = nil
       pendingHistoryTitle[id] = nil
+      lastDocumentLoaded[id] = nil
+      faviconAccentImageID[id] = nil
       errorRetry.forget(id)
       onBrowserGone?(id)
     }
     forgetTrouble(of: id)
     mediaSessionPages.set(id, hasSession: false)
+    cancelSlowPageCheck(for: id)
     if let tab = findTab(id) {
+      if tab.liveState.pendingDeletion {
+        lastRecordedURL[id] = nil
+        keptNameURL[id] = nil
+        keptNamePage[id] = nil
+      }
+      comebacks.unloaded(tab)
+      editableFocusDisplayTasks.removeValue(forKey: tab.id)?.cancel()
+      tab.liveState.setDisplayedEditableFocused(false)
+      if tab.liveState.isEditableFocused { tab.liveState.isEditableFocused = false }
       setMediaSession(nil, of: tab)
       tab.liveState.mediaDismissed = false
       tab.liveState.mediaPausedAt = nil
@@ -2569,6 +2899,10 @@ public final class TabRuntime {
       leaveEngineFullscreenWindow(tab.liveState)
       tab.liveState.mainContentLoadedAt = nil; tab.liveState.navigationPendingSince = nil
       tab.liveState.trouble = nil; tab.liveState.troublePicture = nil
+    } else {
+      lastRecordedURL[id] = nil
+      keptNameURL[id] = nil
+      keptNamePage[id] = nil
     }
     pendingTabs[id] = nil
   }
@@ -2900,6 +3234,7 @@ public final class TabRuntime {
   fileprivate func activationRequested(_ browser: any BrowserHandle, _ reason: ActivationReason) {
     guard !quitting, let tab = tab(for: browser) else { return }
     actions.goToTab(tab, userInitiated: false)
+    host?.flushDisplayedTabsImmediately()
   }
 
   fileprivate func findResult(_ browser: any BrowserHandle, _ result: FindResult) {
@@ -2989,8 +3324,10 @@ public final class TabRuntime {
     case .shared:
       break
     }
-    if let tab = actions.createTab(in: workspace, url: url, switchToTab: disposition != .newBackgroundTab) {
+    let foreground = disposition != .newBackgroundTab
+    if let tab = actions.createTab(in: workspace, url: url, switchToTab: foreground) {
       adopt(browser, for: tab)
+      if foreground { host?.flushDisplayedTabsImmediately() }
     }
   }
 
@@ -3262,6 +3599,7 @@ public final class TabRuntime {
   @MainActor
   final class DelegateProxy: BrowserHandleDelegate, BrowserEngineDelegate {
     weak var runtime: TabRuntime?
+    var wantsSubframeNavigationPolicy: Bool { false }
 
     func browserDidUpdateState(_ browser: any BrowserHandle, changed: BrowserState.Fields) {
       runtime?.stateChanged(browser, changed)
@@ -3290,11 +3628,22 @@ public final class TabRuntime {
       }
       guard let runtime, let tab = runtime.tab(for: browser) else { return }
       tab.liveState.documentGeneration &+= 1
+      // Drop the pre-paint title-bar cover as soon as a real main document commits instead of waiting up to ~100 ms
+      // for Chromium's throttled `OnLoadingProgressChange` (`progress > 0.1`) or `OnLoadEnd`. Skip `about:blank` and
+      // `chrome-error://` so pre-commit waits (`SlowPage`) and error cards stay intact.
+      let committedURL = browser.addresses.document
+      if !tab.liveState.startedFirstLoad,
+         let committedURL,
+         committedURL.scheme?.lowercased() != "chrome-error",
+         !committedURL.absoluteString.lowercased().hasPrefix("about:blank") {
+        tab.liveState.startedFirstLoad = true
+        runtime.onFirstLoadStarted?(tab.id)
+      }
       runtime.host?.pageQuestionsEnded(of: tab)  // the last document's: Chromium dropped them (its card's Allow did nothing)
-      tab.liveState.mediaDismissed = false  // another document: its media is something else
-      if tab.liveState.mediaSession == nil { tab.liveState.mediaPausedAt = nil }  // kept for the ✕ only
+      if tab.liveState.mediaDismissed { tab.liveState.mediaDismissed = false }  // another document: its media is something else
+      if tab.liveState.mediaSession == nil, tab.liveState.mediaPausedAt != nil { tab.liveState.mediaPausedAt = nil }  // kept for the ✕ only
       runtime.holdToolbar(of: tab)
-      runtime.mainDocumentStarted(in: tab, url: browser.state.documentURL)
+      runtime.mainDocumentStarted(in: tab, url: committedURL)
       // The page an engine switch left stays on screen until the new one drew (a WebKit page: `awaitsFirstDraw`).
       if !browser.state.awaitsFirstDraw { runtime.finishEngineSwitch(of: tab) }
       if runtime.webKitRouting.isOn || browser.pageEngine == .webkit { runtime.webKitRouting.documentCommitted(tab, browser: browser) }

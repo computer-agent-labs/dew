@@ -44,19 +44,19 @@ public final class DewBackend {
   /// `defaults`: the Mac's (the sign-in, whoever it is for); `accountDefaults`: the open account's own (Dew Agent's
   /// settings), the same where the Mac's data isn't divided by account.
   public init(config: DewBackendConfig, transport: any DewHTTPTransport = URLSessionDewTransport(), tokenStore: any DewTokenStore,
-              defaults: UserDefaults, accountDefaults: UserDefaults? = nil) {
+              defaults: UserDefaults, accountDefaults: UserDefaults? = nil, preloadedToken: String?? = nil) {
     self.config = config
     self.accountDefaults = accountDefaults ?? defaults
     let dewAgentSettings = DewAgentSettings(defaults: self.accountDefaults)
     self.dewAgentSettings = dewAgentSettings
     let api = DewAPIClient(config: config, transport: transport, aiGate: dewAgentSettings.ai.gate)
     self.api = api
-    account = DewAccount(api: api, tokenStore: tokenStore, defaults: defaults)
+    account = DewAccount(api: api, tokenStore: tokenStore, defaults: defaults, preloadedToken: preloadedToken)
     let account = self.account
     reports = ReportsStore(api: api, token: { [weak account] in account?.isSignedIn == true ? account?.token : nil },
                            accountID: { [weak account] in account?.profile.map { $0.userID ?? $0.email.lowercased() } },
                            defaults: self.accountDefaults)
-    currencyRates = CurrencyRatesStore(api: api, defaults: defaults)
+    currencyRates = CurrencyRatesStore(api: api, defaults: defaults, firstLook: 180)
   }
 
   /// `start` ran (E2E: at a launch, after the window's first frame).

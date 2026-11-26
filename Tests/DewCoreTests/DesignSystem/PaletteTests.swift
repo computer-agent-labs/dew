@@ -402,4 +402,22 @@ final class PaletteTests: XCTestCase {
     XCTAssertEqual(PageColors(background: RGBA(hex: "C0392B")!).accentCandidate(), nil, "a background alone is never the accent")
     XCTAssertEqual(PageColors(background: background).pageTitleColor, background.roundedToHPLuv(), "the title bar falls back to the background")
   }
+
+  func testAtomicApplyWallpaperMatchesSequentialUpdates() {
+    let wp = WallpaperColors(average: RGBA(hex: "C0392B"), accent: RGBA(hex: "42CA7C"))
+    let sequential = Palette(setting: .magic, systemIsDark: false)
+    sequential.apply(wallpaper: wp)
+    sequential.showsWallpaper = true
+
+    let atomic = Palette(setting: .magic, systemIsDark: false)
+    atomic.apply(wallpaper: wp, showsWallpaper: true)
+
+    XCTAssertEqual(atomic.showsWallpaper, sequential.showsWallpaper)
+    for appearance in [Appearances.light, Appearances.dark] {
+      assertHex(atomic.background.rgba(for: appearance), sequential.background.rgba(for: appearance).hex, tolerance: 0)
+      assertHex(atomic.titleBar.rgba(for: appearance), sequential.titleBar.rgba(for: appearance).hex, tolerance: 0)
+      assertHex(atomic.accent.rgba(for: appearance), sequential.accent.rgba(for: appearance).hex, tolerance: 0)
+    }
+    XCTAssertEqual(atomic.preferredColorScheme, sequential.preferredColorScheme)
+  }
 }

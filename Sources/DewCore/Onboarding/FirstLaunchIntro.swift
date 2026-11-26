@@ -21,9 +21,9 @@ public enum FirstLaunchIntro {
   /// Only the first launch of a profile, signed out, never under automation, and (as the glass intro) not with the app's
   /// animations off: the ripple, or the fade with Reduce Motion (or when the ripple can't be drawn).
   public static func mode(signedOut: Bool, firstLaunch: Bool, automated: Bool, animationsAllowed: Bool = true,
-                          reduceMotion: Bool, canDrawRipple: Bool = true) -> Mode {
+                          reduceMotion: Bool, canDrawRipple: @autoclosure () -> Bool = true) -> Mode {
     guard signedOut, firstLaunch, !automated, animationsAllowed else { return .none }
-    return reduceMotion || !canDrawRipple ? .fade : .ripple
+    return reduceMotion || !canDrawRipple() ? .fade : .ripple
   }
 
   /// A press, which goes nowhere while it plays (it can't be skipped, as the glass intro can't): a click (any button) or a

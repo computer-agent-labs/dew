@@ -503,6 +503,7 @@ final class TwinToasts: NSView {
       for view in shadows { view.layer?.shadowOpacity = 0 }
       setShadowPaths { _ in [] }
       shadows.last?.isHidden = true
+      app.toasts.resetHoverIfEmpty()
       return
     }
     guard !colors.glassFrame else {
@@ -1296,6 +1297,8 @@ final class ToastHostingView: NSView {
 
   let hitArea = HitArea()
   let stack: TwinToasts
+  /// Parity stub for `MainWindowController.scheduleToastLayerTeardown` (the AppKit twin keeps its toast layer in `TwinRootView`).
+  var isExiting: Bool { false }
   /// Layout passes of the toast layer (perf harness: what the root's `SidebarCellCounters.rootLayouts` no longer counts).
   static var layouts = 0
 

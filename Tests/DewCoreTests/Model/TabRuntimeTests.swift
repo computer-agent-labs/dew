@@ -66,15 +66,61 @@ final class TabRuntimeTests: XCTestCase {
 
   func testDocumentLifecycleIgnoresGenericLoadingUpdatesButIncludesReload() {
     var documents: [UUID] = []
+    var loaded: [UUID] = []
     runtime.onDocumentLoadStarted = { documents.append($0) }
+    runtime.onDocumentLoaded = { loaded.append($0) }
     let tab = openTab("https://login.test/")
     let browser = mock(tab)
     XCTAssertEqual(documents, [tab.id])
-    // Chromium also reports loading changes for subframes. They must not clear main-page password state.
-    browser.delegate?.browserDidUpdateState(browser, changed: .loading)
+    XCTAssertEqual(loaded, [tab.id])
+    // Chromium also reports loading changes for subframes. They must not clear main-page password state
+    // (`onDocumentLoadStarted` stays at the single main-document navigation), while a subframe load ending still
+    // notifies `onDocumentLoaded` (see `testTheLoadedHooksRunOnceForEachLoadNotForEachReport`).
+    browser.simulateLoading(true)
+    browser.simulateLoading(false)
     XCTAssertEqual(documents, [tab.id])
+    let loadedBeforeReload = loaded.count
     browser.reload(ignoringCache: false)
     XCTAssertEqual(documents, [tab.id, tab.id], "a same-URL reload is a new document")
+    XCTAssertEqual(loaded.count, loadedBeforeReload + 1, "a same-URL reload fires onDocumentLoaded once it finishes")
+  }
+
+  func testDisplaysEditableFocusQuietDuringRapidScriptFlipsAndImmediateForPersonInput() {
+    let tab = openTab("https://app.test/")
+    let browser = mock(tab)
+    var recentInput = false
+    var pendingFire: (@MainActor () -> Void)?
+    var pendingTask: Task<Void, Never>?
+    runtime.isRecentPersonInput = { recentInput }
+    runtime.scheduleEditableFocusDisplay = { fire in
+      let task = Task<Void, Never> {}
+      pendingTask = task
+      pendingFire = { if !task.isCancelled { fire() } }
+      return task
+    }
+
+    // Script-driven focus followed by blur within the settle window: logical state tracks immediately, display stays quiet.
+    browser.simulateEditableFocus(true)
+    XCTAssertTrue(tab.liveState.isEditableFocused)
+    XCTAssertFalse(tab.liveState.displaysEditableFocused)
+    browser.simulateEditableFocus(false)
+    XCTAssertTrue(pendingTask?.isCancelled == true, "blurring cancels the pending script-focus display timer")
+    pendingFire?()
+    XCTAssertFalse(tab.liveState.isEditableFocused)
+    XCTAssertFalse(tab.liveState.displaysEditableFocused)
+
+    // Sustained script-driven focus surfaces once its settle window expires, and clears immediately on blur.
+    browser.simulateEditableFocus(true)
+    XCTAssertFalse(tab.liveState.displaysEditableFocused)
+    pendingFire?()
+    XCTAssertTrue(tab.liveState.displaysEditableFocused)
+    browser.simulateEditableFocus(false)
+    XCTAssertFalse(tab.liveState.displaysEditableFocused)
+
+    // Recent user input surfaces immediately without waiting.
+    recentInput = true
+    browser.simulateEditableFocus(true)
+    XCTAssertTrue(tab.liveState.displaysEditableFocused)
   }
 
   func testLazyBrowserMirrorsStateAndRecordsHistory() async throws {

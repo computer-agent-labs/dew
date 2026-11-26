@@ -27,6 +27,7 @@ final class RowShownFields {
     var faviconURL: URL?
     var faviconImage: NSImage?
     var notLoaded: Bool
+    var isLiveLoading: Bool
     var isPrivate: Bool
 
     @MainActor init(_ tab: BrowserTab) {
@@ -39,8 +40,9 @@ final class RowShownFields {
       isBlank = tab.urlString == "about:blank"
       faviconURL = tab.faviconURL
       faviconImage = tab.liveState.faviconImage
-      // The stored flag, not `loadState`: a load's progress steps don't wake the feed.
-      notLoaded = tab.liveState.loadState == .notLoaded
+      // The stored flag (`TabLiveState.updateLoadDisplay`), not `loadState`: a load's progress steps don't wake the feed.
+      notLoaded = tab.liveState.isNotLoaded
+      isLiveLoading = tab.liveState.hasBrowser && tab.liveState.isLoading
       isPrivate = tab.isPrivatePage
     }
 
@@ -75,6 +77,7 @@ final class RowShownFields {
   private(set) var faviconURL: URL?
   private(set) var faviconImage: NSImage?
   private(set) var notLoaded: Bool
+  private(set) var isLiveLoading: Bool
   private(set) var isPrivate: Bool
 
   init(_ tab: BrowserTab, _ v: Values) {
@@ -91,6 +94,7 @@ final class RowShownFields {
     faviconURL = v.faviconURL
     faviconImage = v.faviconImage
     notLoaded = v.notLoaded
+    isLiveLoading = v.isLiveLoading
     isPrivate = v.isPrivate
   }
 
@@ -110,6 +114,7 @@ final class RowShownFields {
     if faviconURL != v.faviconURL { faviconURL = v.faviconURL }
     if faviconImage !== v.faviconImage { faviconImage = v.faviconImage }
     if notLoaded != v.notLoaded { notLoaded = v.notLoaded }
+    if isLiveLoading != v.isLiveLoading { isLiveLoading = v.isLiveLoading }
     if isPrivate != v.isPrivate { isPrivate = v.isPrivate }
     return true
   }

@@ -53,6 +53,16 @@ final class TwinAgentCursorOverlay: NSView {
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil { show(read()) }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    if window != nil { show(read()) }
+  }
+
   override func removeFromSuperview() {
     observation?.cancel()
     pointer?.stop()

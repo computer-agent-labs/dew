@@ -30,6 +30,9 @@ final class MiniWindowRegistry {
   /// A UI scenario's: the first-time tip on every mini-window that is open.
   func showTipForScenario() { for controller in controllers.values { controller.state.showsTip = true } }
 
+  /// The header's height (`MiniWindowHeader`), so `preferredBrowserSize` and `MiniWindowEarlyContentView` place the
+  /// page card at the exact frame the window's full content uses.
+  static let headerHeight: CGFloat = 46
   /// Dew's window that was key last (`lastKeyMiniWindowTabID`).
   @ObservationIgnored private weak var lastKeyWindow: NSWindow?
   @ObservationIgnored private var keyObserver: NSObjectProtocol?
@@ -68,10 +71,11 @@ final class MiniWindowRegistry {
   ///   - alreadyOpen: a link from another app showing the page it found open: another workspace
   ///     picked in its ⌄ list gets a copy (`AppEffects.openInWorkspace`).
   ///   - screen: the display it opens on (⌥⌘N's bar's); nil: `screenInUse`.
-  ///   - ordersFront: false: one already open isn't ordered front here, the caller's `bringForward` does it (moving it
-  ///     from another desktop first; ordered front here, with ⌥⌘N's bar making Dew active, macOS switched there).
+  ///   - ordersFront: false: neither an existing nor a newly created mini-window is ordered front here; callers passing
+  ///     `ordersFront: false` must call `bringForward(tabID:)` immediately afterward (which moves from another desktop
+  ///     if needed and orders front once).
   func open(tab: BrowserTab, app: AppState, index: Int, external: Bool = false, alreadyOpen: Bool = false,
-            screen: NSScreen? = nil, ordersFront: Bool = true) {
+            screen: NSScreen? = nil, ordersFront: Bool = true, deferSwiftUIChrome: Bool = false) {
     guard !app.requiresSignIn else { return }
     if let existing = controllers[tab.id] {
       // The same link again while its page shows here: still the link's own page (or still the one found open). Asked
@@ -92,8 +96,19 @@ final class MiniWindowRegistry {
     // On screen as it opens (macOS tells when it's covered): no player card shows for the moment it takes.
     tab.liveState.miniWindowOnScreen = true
     let screen = screen ?? Self.screenInUse
+    let initialOrigin: NSPoint?
+    if external, let screen {
+      let size = MiniWindowSize.initial(
+        saved: app.defaults.string(forKey: Self.sizeKey).map(NSSizeFromString),
+        visible: screen.visibleFrame.size,
+        displays: NSScreen.screens.map(\.frame.size))
+      initialOrigin = freeOrigin(for: size, on: screen)
+    } else {
+      initialOrigin = nil
+    }
     let controller = MiniWindowController(id: id, tab: tab, app: app, index: index, external: external,
-                                          screen: screen) { [weak self] app in
+                                          screen: screen, initialOrigin: initialOrigin,
+                                          deferSwiftUIChrome: deferSwiftUIChrome) { [weak self] app in
       guard let self else { return }
       self.controllers[tab.id] = nil
       tab.liveState.miniWindowID = nil
@@ -101,9 +116,6 @@ final class MiniWindowRegistry {
       app.refreshDisplayedTabs(immediately: true)
     }
     controller.state.alreadyOpen = alreadyOpen
-    if external, let screen, let window = controller.window {
-      window.setFrameOrigin(freeOrigin(for: window.frame.size, on: screen))
-    }
     controllers[tab.id] = controller
     // What the page was asking in the main window comes along (a page returned with an unanswered question, then
     // popped out again).
@@ -140,7 +152,7 @@ final class MiniWindowRegistry {
       markSearchTipOffered()
       controller.state.offersSearchTip = true
     }
-    controller.showWindow(nil)
+    if ordersFront { controller.showWindow(nil) }
     // Shown already covered (opened behind the window in front), its occlusion may never change: looked at once.
     DispatchQueue.main.async { [weak controller] in controller?.noteOnScreen() }
   }
@@ -203,11 +215,13 @@ final class MiniWindowRegistry {
 
   /// M in a mini-window: its "Keep in" ⌄ list (a link from another app's; a popped-out page has none).
   func toggleWorkspaceList(tabID: UUID) {
+    controllers[tabID]?.installSwiftUIChromeIfNeeded()
     controllers[tabID]?.workspaceList?.toggle()
   }
 
   /// "Change" on a link's toast: the mini-window's "Keep in" list shows, once its ⌄ is in the window that just opened.
   func showWorkspaceList(tabID: UUID) {
+    controllers[tabID]?.installSwiftUIChromeIfNeeded()
     controllers[tabID]?.workspaceList?.showWhenReady()
   }
 
@@ -405,11 +419,17 @@ final class MiniWindowRegistry {
   }
 
   /// The question shown over the page of `tabID`'s mini-window, if it is open.
-  func prompt(for tabID: UUID) -> MiniWindowPrompt? { controllers[tabID]?.prompt }
+  func prompt(for tabID: UUID) -> MiniWindowPrompt? {
+    controllers[tabID]?.installSwiftUIChromeIfNeeded()
+    return controllers[tabID]?.prompt
+  }
 
   /// What the page of `tabID`'s mini-window asks there (open another app, JS dialogs, permissions, sign-in pop-ups…),
   /// if it is open.
-  func modals(for tabID: UUID) -> ModalPresenter? { controllers[tabID]?.modals }
+  func modals(for tabID: UUID) -> ModalPresenter? {
+    controllers[tabID]?.installSwiftUIChromeIfNeeded()
+    return controllers[tabID]?.modals
+  }
 
   /// `tabID`'s mini-window is asking something (its keyboard shortcuts stand down, like the main window's for its
   /// modals).
@@ -497,8 +517,17 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   /// window's state lives on while its mini-windows do.
   private(set) var app: AppState
 
+  /// True while the cold-launch external-link window is showing its lightweight early content before the full content.
+  private(set) var hasDeferredSwiftUIChrome = false
+  private weak var earlyContentView: MiniWindowEarlyContentView?
+
   /// - Parameter screen: the display it's centred on (`MiniWindowRegistry.screenInUse`); nil: the main one.
-  init(id: UUID, tab: BrowserTab, app: AppState, index: Int, external: Bool, screen: NSScreen?, onClose: @escaping (AppState) -> Void) {
+  /// - Parameter initialOrigin: precomputed frame origin (e.g. `freeOrigin` for external links) to place the window
+  ///   once.
+  /// - Parameter deferSwiftUIChrome: cold-launch external link optimization: mount a bare page container first so
+  ///   Chromium starts and paints without waiting for the window's content to be built, then swap in `makeRootView`.
+  init(id: UUID, tab: BrowserTab, app: AppState, index: Int, external: Bool, screen: NSScreen?,
+       initialOrigin: NSPoint? = nil, deferSwiftUIChrome: Bool = false, onClose: @escaping (AppState) -> Void) {
     self.id = id
     self.tab = tab
     self.app = app
@@ -509,6 +538,17 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
       saved: app.defaults.string(forKey: MiniWindowRegistry.sizeKey).map(NSSizeFromString),
       visible: (screen ?? NSScreen.main)?.visibleFrame.size ?? CGSize(width: CGFloat.infinity, height: .infinity),
       displays: NSScreen.screens.map(\.frame.size))
+    let resolvedOrigin: NSPoint?
+    if let initialOrigin {
+      resolvedOrigin = initialOrigin
+    } else if let screen {
+      var o = MiniWindowRegistry.centeredOrigin(for: size, on: screen)
+      o.x += CGFloat(20 * index)
+      o.y -= CGFloat(44 * index)
+      resolvedOrigin = o
+    } else {
+      resolvedOrigin = nil
+    }
     let window = MiniWindow(contentRect: NSRect(origin: .zero, size: size),
                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                             backing: .buffered, defer: false)
@@ -522,40 +562,88 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     window.tabbingMode = .disallowed
     for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window.standardWindowButton(kind)?.isHidden = true }
     // Unwrap first: `…?.handleWindowKeyEvent(event) ?? event` would turn a consumed key (nil) back into the event.
-    window.keyEventFallback = { [weak services = app.services] event in
+    super.init(window: window)
+    window.keyEventFallback = { [weak self, weak services = app.services] event in
+      self?.installSwiftUIChromeIfNeeded()
       guard let monitor = services?.commandSystem?.monitor else { return event }
       return monitor.handleWindowKeyEvent(event)
     }
-    super.init(window: window)
     window.delegate = self
     // Like the main window's: a question owns the keys until it is answered, even if Chromium refocuses the page.
     window.acceptsResponder = { [weak self] responder in
       guard let self, self.isPrompting, let view = responder as? NSView, let page = self.pageView else { return true }
       return !view.isDescendant(of: page)
     }
-    if external { workspaceList = MiniWindowWorkspaceList(tab: tab, state: state, app: app) }
-    window.contentView = makeRootView(tab: tab)
-    workspaceList?.prepareSoon()
-    // On the display in use, not the main one `center()` picks for a window not yet shown.
-    if let screen { window.setFrameOrigin(MiniWindowRegistry.centeredOrigin(for: window.frame.size, on: screen)) } else { window.center() }
-    var origin = window.frame.origin
-    origin.x += CGFloat(20 * index)
-    origin.y -= CGFloat(44 * index)
-    window.setFrameOrigin(origin)
+    if deferSwiftUIChrome {
+      hasDeferredSwiftUIChrome = true
+      let early = MiniWindowEarlyContentView(frame: NSRect(origin: .zero, size: size),
+                                             windowCornerRadius: app.layout.windowCornerRadius)
+      early.onNeedFullChrome = { [weak self] in self?.installSwiftUIChromeIfNeeded() }
+      earlyContentView = early
+      window.contentView = early
+    } else {
+      if external { workspaceList = MiniWindowWorkspaceList(tab: tab, state: state, app: app) }
+      window.contentView = makeRootView(tab: tab)
+      if let list = workspaceList {
+        DispatchQueue.main.async { [weak list] in list?.prepareSoon() }
+      }
+    }
+    if let resolvedOrigin {
+      // Place once after init: `NSWindow.init(contentRect:...)` constrains to the primary screen.
+      window.setFrameOrigin(resolvedOrigin)
+    } else {
+      window.center()
+      if index != 0 {
+        var origin = window.frame.origin
+        origin.x += CGFloat(20 * index)
+        origin.y -= CGFloat(44 * index)
+        window.setFrameOrigin(origin)
+      }
+    }
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  /// Attaches `browser` directly into the deferred bare container so Chromium paints before the full content is built.
+  func attachEarlyBrowser(_ browser: any BrowserHandle) {
+    guard hasDeferredSwiftUIChrome, let early = earlyContentView else { return }
+    early.attach(browser.view)
+    browser.setVisible(true)
+  }
+
+  /// Replaces the temporary cold-launch container with the window's full content (`makeRootView`, idempotent).
+  func installSwiftUIChromeIfNeeded() {
+    guard hasDeferredSwiftUIChrome else { return }
+    hasDeferredSwiftUIChrome = false
+    earlyContentView?.onNeedFullChrome = nil
+    earlyContentView = nil
+    guard let tab, let window, (window as? StaysClosedWindow)?.isClosed != true else { return }
+    if state.external, workspaceList == nil {
+      workspaceList = MiniWindowWorkspaceList(tab: tab, state: state, app: app)
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    let root = makeRootView(tab: tab)
+    window.contentView = root
+    root.layoutSubtreeIfNeeded()
+    CATransaction.commit()
+    if let list = workspaceList {
+      DispatchQueue.main.async { [weak list] in list?.prepareSoon() }
+    }
+    if window.isKeyWindow { focusPage() }
+  }
+
   /// The browser window it was opened from closed: `app` is another window's now (its palette, its questions when the
   /// page returns).
   func rehome(to app: AppState) {
     self.app = app
+    hasDeferredSwiftUIChrome = false
+    earlyContentView?.onNeedFullChrome = nil
+    earlyContentView = nil
     guard let tab, let window else { return }
-    if let old = workspaceList {
-      old.dispose()
-      workspaceList = MiniWindowWorkspaceList(tab: tab, state: state, app: app)
-    }
+    workspaceList?.dispose()
+    workspaceList = state.external ? MiniWindowWorkspaceList(tab: tab, state: state, app: app) : nil
     window.contentView = makeRootView(tab: tab)
     workspaceList?.prepareSoon()
   }
@@ -686,6 +774,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   private lazy var keyKeeper = ExitKeyKeeper(window: window, browserWindow: { [weak self] in self?.app.window })
 
   func windowWillEnterFullScreen(_ notification: Notification) {
+    installSwiftUIChromeIfNeeded()
     state.isFullScreen = true
     setStandardButtonsHidden(false)
   }
@@ -727,8 +816,74 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   /// The size new mini-windows take: this one's as the person sized it, not the screen's while it's in full screen (it
   /// stayed the screen's when the window closed there, and the next mini-window opened as big as the display).
   func windowDidResize(_ notification: Notification) {
+    installSwiftUIChromeIfNeeded()
     guard let window, !state.isFullScreen, !window.styleMask.contains(.fullScreen) else { return }
     app.defaults.set(NSStringFromSize(window.frame.size), forKey: MiniWindowRegistry.sizeKey)
+  }
+}
+
+/// Bare placeholder content view used briefly on cold external-link launches (`deferSwiftUIChrome: true`) so Chromium
+/// composites and paints the page at its exact final `pageFrame` before the window's full content is built.
+@MainActor
+private final class MiniWindowEarlyContentView: NSView {
+  let browserContainer: BrowserContainerView
+  var onNeedFullChrome: (@MainActor () -> Void)?
+  private let headerHeight = MiniWindowRegistry.headerHeight
+  private var headerTracking: NSTrackingArea?
+
+  init(frame: NSRect, windowCornerRadius: CGFloat) {
+    let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: windowCornerRadius)
+    let pageRadius = max(0, radius - ShellGeometry.cardOutlineInset)
+    let pageFrame = Self.pageRect(in: frame.size, header: MiniWindowRegistry.headerHeight)
+    browserContainer = BrowserContainerView(frame: pageFrame)
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.masksToBounds = true
+    layer?.cornerRadius = windowCornerRadius
+    layer?.cornerCurve = WindowCorners.layerCurve
+    layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+    browserContainer.layer?.cornerRadius = pageRadius
+    addSubview(browserContainer)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  static func pageRect(in size: CGSize, header: CGFloat) -> CGRect {
+    let card = CGRect(x: 8, y: header, width: max(0, size.width - 16), height: max(0, size.height - header - 8))
+    return card.insetWithin(dx: ShellGeometry.cardOutlineInset, dy: ShellGeometry.cardOutlineInset)
+  }
+
+  func attach(_ browserView: NSView) {
+    let pageFrame = Self.pageRect(in: bounds.size, header: headerHeight)
+    browserContainer.frame = pageFrame
+    browserContainer.show(browserView, frame: CGRect(origin: .zero, size: pageFrame.size))
+  }
+
+  override func layout() {
+    super.layout()
+    let pageFrame = Self.pageRect(in: bounds.size, header: headerHeight)
+    if browserContainer.frame != pageFrame { browserContainer.frame = pageFrame }
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let headerTracking { removeTrackingArea(headerTracking) }
+    let strip = NSRect(x: 0, y: 0, width: bounds.width, height: headerHeight)
+    // Pointer action: none — mount full mini-window chrome as soon as the pointer enters the top header strip
+    let area = NSTrackingArea(rect: strip, options: [.mouseEnteredAndExited, .activeAlways], owner: self, userInfo: nil)
+    addTrackingArea(area)
+    headerTracking = area
+  }
+
+  // Pointer action: none — mount full mini-window chrome on header hover
+  override func mouseEntered(with event: NSEvent) { onNeedFullChrome?() }
+  // Pointer action: none — mount full mini-window chrome on header click before forwarding drag/click
+  override func mouseDown(with event: NSEvent) {
+    onNeedFullChrome?()
+    super.mouseDown(with: event)
   }
 }
 

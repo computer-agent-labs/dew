@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import os
+import QuartzCore
 import DewCore
 import DewEngine
 
@@ -8,7 +9,9 @@ import DewEngine
 /// session and the browser windows, owns the menu bar and default-browser URL handling.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-  let engine: any BrowserEngine
+  private var liveEngine: (any BrowserEngine)?
+  private var pendingEngineFactory: (@MainActor (@escaping @MainActor () -> Void) -> any BrowserEngine)?
+  var engine: any BrowserEngine { liveEngine! }
   /// This launch's options; `accountDirectory` follows the account data open now (`switchAccountData`).
   var options: LaunchOptions
   var services: AppServices?
@@ -51,10 +54,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// The account folder open now (nil where the Mac's data isn't divided by account); another after a switch.
   var accountData: AccountData?
 
-  init(engine: any BrowserEngine, options: LaunchOptions, accountData: AccountData? = nil) {
-    self.engine = engine
+  private var precreatedWindow: MainWindow?
+  private var earlyWindowSavedFrame: NSRect??
+  /// Holds the cold-launch external-link gate (deferring `MainWindowController` and/or `app.start()` until the
+  /// external link finishes first load or times out). Cancelled on quit or account switch.
+  private var externalLinkGate: ExternalLinkMainPaneGate?
+  /// Holds the content-first restored-tab gate (deferring full shell `MainWindowController` construction until the
+  /// early-mounted restored tab paints its first real frame, input arrives, or the safety cap expires).
+  private var restoredTabGate: RestoredTabChromeGate?
+
+  func cancelDeferredExternalLinkGate() {
+    externalLinkGate?.cancel()
+    externalLinkGate = nil
+    restoredTabGate?.cancel()
+    restoredTabGate = nil
+    services?.windows.ensureFirstWindow = nil
+  }
+
+  init(engine: any BrowserEngine, options: LaunchOptions, accountData: AccountData? = nil, precreatedWindow: MainWindow? = nil) {
+    self.liveEngine = engine
     self.options = options
     self.accountData = accountData
+    self.precreatedWindow = precreatedWindow
+    self.pendingURLs = options.launchURLs.map { BrowserTab.internalURL($0) ?? $0 }
+  }
+
+  init(makeEngine: @escaping @MainActor (@escaping @MainActor () -> Void) -> any BrowserEngine, options: LaunchOptions,
+       accountData: AccountData? = nil, earlyWindowSavedFrame: NSRect??) {
+    self.pendingEngineFactory = makeEngine
+    self.options = options
+    self.accountData = accountData
+    self.earlyWindowSavedFrame = earlyWindowSavedFrame
+    self.pendingURLs = options.launchURLs.map { BrowserTab.internalURL($0) ?? $0 }
   }
 
   func applicationWillFinishLaunching(_ notification: Notification) {
@@ -66,6 +97,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     LaunchMarks.mark("app.didFinishLaunching")
     LaunchMarks.stepTotals("atDidFinish")
+    if let factory = pendingEngineFactory {
+      pendingEngineFactory = nil
+      let savedFrame = earlyWindowSavedFrame
+      earlyWindowSavedFrame = nil
+      let hasExternalHTTPURL = pendingURLs.contains { url in
+        let scheme = url.scheme?.lowercased()
+        return scheme == "http" || scheme == "https"
+      }
+      if let savedFrame, !hasExternalHTTPURL, !AppActivation.suppressedAtLaunch {
+        // Resolve screen placement and flush the early window right after AppKit connected to WindowServer and
+        // delivered any `kAEGetURL` Apple event, then yield one run-loop turn (~0.5 ms) so CoreAnimation commits
+        // before `dlopen(CEF)` + `CefInitialize()`.
+        let frame = MainWindowController.initialWindowFrame(saved: savedFrame)
+        let early = MainWindowController.makeEarlyWindow(frame: frame)
+        precreatedWindow = early
+        NSApp.setActivationPolicy(.regular)
+        early.orderFront(nil)
+        early.displayIfNeeded()
+        CATransaction.flush()
+        LaunchMarks.mark("window.earlyShown")
+        DispatchQueue.main.async { [weak self] in
+          guard let self, !self.isTerminating else { return }
+          MainWindowController.warmLaunchShadowSlices()
+          self.liveEngine = factory { [weak self] in
+            if let early = self?.precreatedWindow {
+              self?.precreatedWindow = nil
+              MaxGlassWallpaper.clearFirstShowDeferral(for: early)
+              early.orderOut(nil)
+              early.close()
+            }
+          }
+          self.completeDidFinishLaunching()
+        }
+        return
+      }
+      MainWindowController.warmLaunchShadowSlices()
+      liveEngine = factory({})
+    }
+    completeDidFinishLaunching()
+  }
+
+  private func prewarmLaunchWallpaper() {
+    let early = accountData.map(AccountDataWiring.accountDefaults) ?? Self.profileDefaults(options)
+    let frames = ([early.string(forKey: MainWindowController.frameKey)].compactMap { $0 }
+      + BrowserWindows.savedWindows(in: early).map(\.frame)).map(NSRectFromString).filter { !$0.isEmpty }
+    let systemIsDark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    MaxGlassWallpaper.prewarm(windowFrames: frames, looks: MaxGlassWallpaper.launchLooks(defaults: early, systemIsDark: systemIsDark))
+  }
+
+  private func completeDidFinishLaunching() {
     PowerOffQuit.install()   // after AppKit's own quit handler, which it wraps
     LaunchMarks.mark("app.powerOffInstalled")
     MaxGlass.log(MaxGlass.arm)   // the "max glass" twin's arm, for every perf result (MaxGlass.swift)
@@ -77,14 +158,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     if MaxGlass.mode == .own { installMaxGlassBackdropKey() }
     #endif
-    // The desktop picture of each screen a window will open on, glazed off the main thread before the first window: the
-    // saved frames, read as `openAccountData` will (`MainWindowController.frameKey`, `BrowserWindows.savedWindowsKey`).
-    let early = accountData.map(AccountDataWiring.accountDefaults) ?? Self.profileDefaults(options)
-    let frames = ([early.string(forKey: MainWindowController.frameKey)].compactMap { $0 }
-      + BrowserWindows.savedWindows(in: early).map(\.frame)).map(NSRectFromString).filter { !$0.isEmpty }
-    // In the look the theme will give the window (`Palette.resolvedColorScheme`), not only the Mac's.
-    let systemIsDark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-    MaxGlassWallpaper.prewarm(windowFrames: frames, looks: MaxGlassWallpaper.launchLooks(defaults: early, systemIsDark: systemIsDark))
     #if DEW_MAX_GLASS_LAB
     if MaxGlassCloseTrace.enabled {
       // Every key's timestamp, so a close's line starts at the Esc that caused it (`MaxGlassCloseTrace`).
@@ -98,20 +171,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #if DEW_MAX_GLASS_LAB
     MaxGlassCensus.startIfAsked()
     #endif
-    _ = DewFont.registerBundledFonts()
-    LaunchMarks.mark("app.fontsRegistered")
     installAnalytics()
     do {
       try openAccountData(firstLaunch: true)
     } catch {
+      if let early = precreatedWindow {
+        MaxGlassWallpaper.clearFirstShowDeferral(for: early)
+        early.orderOut(nil)
+        early.close()
+        precreatedWindow = nil
+      }
+      engine.startMessagePump()
       let alert = NSAlert()
       alert.messageText = "Dew couldn't open its database"
       alert.informativeText = String(describing: error)
       alert.runModal()
       NSApp.terminate(nil)
     }
-    let root = options.resolvedUserDataDirectory
-    Task.detached(priority: .utility) { SessionBackup.removeSnapshotSyncBackups(root: root) }
     // The private side's files in the Mac's data root (agents' chats with no project, its logs).
     AppExtras.core?.dataRootReady(options.resolvedUserDataDirectory)
     LaunchMarks.mark("app.didFinishLaunchingEnd")
@@ -121,6 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// passwords, the backend. At launch, and again after each account switch (`switchAccountData`); `firstLaunch`: what
   /// only a launch does (the intro, updates, scripted runs).
   func openAccountData(firstLaunch: Bool) throws {
+    if !firstLaunch { LaunchPrefetch.clearOnboardingState() }
     do {
       let machineDefaults = Self.profileDefaults(options)
       let defaults = accountData.map(AccountDataWiring.accountDefaults) ?? machineDefaults
@@ -130,7 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // reach the next account's profiles.
       LaunchMarks.mark("account.defaultsReady")
       let services = try AppServices(engine: accountData == nil ? engine : AccountScopedEngine(engine), userDataDirectory: options.dataDirectory, defaults: defaults,
-                                     machineDefaults: machineDefaults, accountData: accountData)
+                                     machineDefaults: machineDefaults, accountData: accountData, installUserScripts: false)
       self.services = services
       LaunchMarks.mark("services.made")
       // The first window's state, active from the start: the systems below and the first side effects act on it. It is
@@ -144,7 +221,150 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       firstApp = app
       services.windows.add(app)
       services.windows.configureWindow = { [weak self] app, controller in self?.configure(app, controller) }
-      let commands = installCommandSystem(app: app)
+      // In place before any early browser starts so an early renderer crash is always recorded.
+      noteRunCrashes(app: app, defaults: machineDefaults)
+      LaunchMarks.mark("crashes.looked")
+      // Content-first restored-tab head start: on a normal cold launch with an early window already on screen, create
+      // and mount the restored primary tab's Chromium browser BEFORE installCommandSystem / HindsightService /
+      // installBackend / services.start (~40-65 ms) so renderer posix_spawn, V8/Blink init, and disk-cache/HTTP fetch
+      // run in parallel with Swift shell subsystem wiring instead of waiting serially behind it.
+      var earlyMountedPrimaryTab: BrowserTab?
+      var earlyMountedClipView: NSView?
+      var earlyMountedBrowser: (any BrowserHandle)?
+      let earlyWantsFullScreen = defaults.bool(forKey: MainWindowController.fullScreenKey)
+      let earlyOnboardingCompleted = LaunchPrefetch.onboardingState(for: options.dataDirectory)?.completed
+        ?? OnboardingStateStore(userDataDirectory: options.dataDirectory).load().completed
+      let earlyHasSignedInProfile = machineDefaults.data(forKey: DewAccount.profileDefaultsKey) != nil
+      let earlyCanSkipGate = DevLaunch.skipsOnboarding() || (earlyOnboardingCompleted && earlyHasSignedInProfile)
+      let earlyCanPrewarmExternalLink = DevLaunch.skipsOnboarding()
+        || (earlyOnboardingCompleted && earlyHasSignedInProfile && AccountDataWiring.hasPreloadedToken)
+      var precreatedExternalTab: BrowserTab?
+      var precreatedExternalWasNew = false
+      var precreatedExternalClosePopOut = false
+      var precreatedExternalAlreadyOpen = false
+      var earlyExternalMiniWindow: NSWindow?
+      var deferAppStartForExternalLink = false
+      if firstLaunch, !LaunchAfterShow.sameTurn, !earlyWantsFullScreen, !pendingURLs.isEmpty,
+         !AppActivation.suppressedAtLaunch, !AppActivation.startedInBackground,
+         options.e2eSuite == nil, !options.engineHarness, !TestLaunch.isAutomated(),
+         earlyCanPrewarmExternalLink {
+        let earlyAPIBase = options.dewAPIBase ?? DewBackendConfig.Server.current?.api
+        let isSignInLink = { (url: URL) in earlyAPIBase.map { DewMagicLink.parse(url, apiBase: $0) != nil } ?? false }
+        let earlyHasPendingDewURL = pendingURLs.contains { url in url.scheme?.lowercased() == "dew" || isSignInLink(url) }
+        let earlyFirstExternalHTTPURL = pendingURLs.first { url in
+          let scheme = url.scheme?.lowercased()
+          return (scheme == "http" || scheme == "https") && !isSignInLink(url)
+        }
+        if !earlyHasPendingDewURL, let url = earlyFirstExternalHTTPURL {
+          // External http(s) link pre-subsystem head start: create/reuse the tab and spawn its Chromium browser at
+          // exact mini-window dimensions BEFORE installCommandSystem / HindsightService / installBackend / services.start
+          // (~40-65 ms) so renderer posix_spawn + DNS/TLS/HTTP fetch run in parallel with Swift shell subsystem wiring.
+          // Defer MiniWindowRegistry.open and orderFront until after installBackend confirms `requiresSignIn == false`
+          // so production sign-in gates never reject or flash a window.
+          services.applyInitialEnginePreferencesIfNeeded()
+          engine.setUserScripts(Self.earlyLaunchUserScripts(dataDirectory: options.dataDirectory))
+          _ = engine.pumpUntilAccountProfileReady(budgetMs: 25)
+          _ = app.actions.ensureWorkspaceExists()
+          let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
+          let target = plan.targetWorkspace ?? app.actions.ensureSharedWithMe()
+          let existing = target.openPage(at: url).flatMap {
+            app.effects.miniWindows.isOpen($0) && !app.effects.miniWindows.isExternal($0) ? nil : $0
+          }
+          let externalTab: BrowserTab?
+          if let existing {
+            existing.liveState.launchLinkOriginalURL = url
+            existing.liveState.launchLinkAlreadyOpen = true
+            precreatedExternalAlreadyOpen = true
+            externalTab = existing
+          } else if let made = app.actions.createTab(in: target, url: url, switchToTab: false, placement: .sectionTop) {
+            made.liveState.openingFromExternalLink = true
+            made.liveState.cameFromOtherApp = true
+            made.liveState.launchLinkOriginalURL = url
+            made.liveState.launchLinkAlreadyOpen = false
+            precreatedExternalWasNew = true
+            externalTab = made
+          } else {
+            externalTab = nil
+          }
+          if let externalTab {
+            precreatedExternalTab = externalTab
+            precreatedExternalClosePopOut = plan.closePopOut
+            let activeTabID = app.library.currentWorkspace?.activeTab?.id
+            deferAppStartForExternalLink = !plan.closePopOut || (externalTab.id != activeTabID)
+            if deferAppStartForExternalLink {
+              app.deferMainPaneUntilExternalLink = true
+            }
+            if !plan.closePopOut, let screen = MiniWindowRegistry.screenInUse {
+              services.earlyExternalMiniWindowSize = MiniWindowSize.initial(
+                saved: app.defaults.string(forKey: MiniWindowRegistry.sizeKey).map(NSSizeFromString),
+                visible: screen.visibleFrame.size,
+                displays: NSScreen.screens.map(\.frame.size))
+            }
+            if let existing, url.fragment != nil, existing.url != url {
+              app.runtime.navigate(existing, to: url)
+            } else {
+              app.runtime.ensureBrowser(for: externalTab)
+            }
+            LaunchMarks.mark("link.earlyHeadStart")
+          }
+        }
+      }
+      if firstLaunch, !LaunchAfterShow.sameTurn, !earlyWantsFullScreen, pendingURLs.isEmpty,
+         !AppActivation.suppressedAtLaunch, !AppActivation.startedInBackground, !MainWindowController.launchFrameOld,
+         options.e2eSuite == nil, !options.engineHarness, !TestLaunch.isAutomated(),
+         earlyCanSkipGate,
+         ProcessInfo.processInfo.environment["DEW_NO_EARLY_BROWSER_MOUNT"] != "1",
+         let early = precreatedWindow, let placeholder = early.contentView,
+         let primary = app.library.currentWorkspace?.primaryTab,
+         !primary.isNativePage, !primary.isNewPage, primary.url != nil,
+         primary.liveState.miniWindowID == nil, primary.liveState.comeback == nil, primary.liveState.trouble == nil {
+        services.earlyWindowSize = early.frame.size
+        services.applyInitialEnginePreferencesIfNeeded()
+        engine.setUserScripts(Self.earlyLaunchUserScripts(dataDirectory: options.dataDirectory))
+        _ = engine.pumpUntilAccountProfileReady(budgetMs: 25)
+        let winSize = early.frame.size
+        app.windowWidth = winSize.width
+        app.layout.windowCornerRadius = WindowCorners.radius(of: early)
+        app.layout.updateWindowWidth(winSize.width)
+        app.rightPanel.fitToWindow()
+        let geo = ShellGeometry(ShellGeometry.Input(app: app, size: placeholder.bounds.size))
+        let inset = geo.cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
+        let (clipRect, contentRect) = ShellGeometry.cardClip(card: geo.mainHole, content: geo.mainContent, inset: inset)
+        if clipRect.width >= 50, clipRect.height >= 50 {
+          let clipView = FlippedEarlyBrowserClipView(frame: clipRect)
+          clipView.wantsLayer = true
+          clipView.layer?.masksToBounds = true
+          clipView.layer?.cornerRadius = max(0, geo.cornerRadius - inset)
+          clipView.layer?.cornerCurve = WindowCorners.layerCurve
+          clipView.layer?.maskedCorners = geo.toolbarBand > 0
+            ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+            : [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+          clipView.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+          if let browser = services.runtime.ensureBrowser(for: primary, beforeLoad: { browser in
+            browser.view.frame = contentRect
+            browser.view.autoresizingMask = []
+            clipView.addSubview(browser.view)
+            placeholder.addSubview(clipView)
+          }) {
+            if browser.view.superview !== clipView {
+              browser.view.frame = contentRect
+              browser.view.autoresizingMask = []
+              clipView.addSubview(browser.view)
+              placeholder.addSubview(clipView)
+            }
+            browser.setVisible(true)
+            // Keep main-thread CEF callbacks queued until installCommandSystem / Hindsight / installBackend wire
+            // hooks; CreateBrowserView + LoadURL already started synchronously (now that accountContext is ready)
+            // and app.engine.pumpLaunchWork() flushes the UI queue right before MainWindowController.init.
+            earlyMountedPrimaryTab = primary
+            earlyMountedClipView = clipView
+            earlyMountedBrowser = browser
+            LaunchMarks.mark("page.earlyHeadStart")
+          }
+        }
+      }
+      let deferMenuInstall = firstLaunch && !LaunchAfterShow.sameTurn
+      let commands = installCommandSystem(app: app, deferMenuInstall: deferMenuInstall)
       LaunchMarks.mark("commands.made")
       // Before the backend: history's link to Hindsight's store is set before live sync can bring a clear.
       services.hindsight = HindsightService(services: services, defaults: defaults, dataDirectory: options.dataDirectory,
@@ -169,23 +389,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if firstLaunch { later.service("services.analytics") { Analytics.client?.launched() } } else { Analytics.client?.dataOpened() }
       services.start(later: later.service)
       LaunchMarks.mark("services.started")
-      app.start()
-      LaunchMarks.mark("appState.started")
-      if firstLaunch {
-        later.service("services.crashLook") { [weak self, weak app] in
-          if let self, let app { lookForPreviousRunCrashes(app: app, defaults: machineDefaults) }
-        }
+      // External http(s) link opened on cold launch: pre-create (or reuse) its tab, start its Chromium renderer, and
+      // when it previews in a mini-window, open that mini-window immediately BEFORE constructing MainWindowController
+      // so its host view is on screen and Chromium composites/paints FCP in parallel with the main window's setup.
+      let apiBase = app.backend?.config.apiBase
+      let isMagicLink: (URL) -> Bool = { url in
+        guard let apiBase else { return false }
+        return DewMagicLink.parse(url, apiBase: apiBase) != nil
       }
-      // In place: a note not acted on yet is the card under the pages, in the first picture; a page crashing from now on counts.
-      noteRunCrashes(app: app, defaults: machineDefaults)
-      LaunchMarks.mark("crashes.looked")
-      // The Mac's pick of Dew's icon: the in-app logo now (it can be in the first picture: the sign-in and setup cards), the
-      // Dock's after the first frame.
-      if firstLaunch { AppIconController.shared.start(defaults: machineDefaults) { later.service("services.dockIcon", $0) } }
-      LaunchMarks.mark("appIcon.started")
-      // "Dew is here" on Dew's windows in Mission Control (grouping off), with this account data's windows.
-      MissionControlOverlays.shared.info = { [weak services] window in services?.missionControlOverlayInfo(for: window) }
-      if firstLaunch { MissionControlOverlays.shared.start(devOrTest: options.isDevOrTestLaunch) }
       // First launch: the glass intro plays where the setup card is about to open, once: it counts once it has played to
       // the end (a relaunch later in setup, such as the import's Quit & Reopen, doesn't play it again; one cut short, by a
       // Space change say, plays then). Decided before the window's content is built. Signed out, the sign-in card's intro
@@ -195,22 +406,321 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                       background: AppActivation.suppressedAtLaunch,
                                                       arguments: ProcessInfo.processInfo.arguments)
       let playsGlassIntro = firstLaunch && !introHeldBack && app.onboarding != nil && !app.requiresSignIn && !introStore.hasPlayed && GlassIntro.canPlay
+      // Read now: the window becoming the active one again rewrites it with its own (still windowed) state, and
+      // full-screen transitions should install overlays upfront rather than mid-Space animation.
+      let wantsFullScreen = app.defaults.bool(forKey: MainWindowController.fullScreenKey)
+      let hasPendingDewURL = pendingURLs.contains { $0.scheme?.lowercased() == "dew" || isMagicLink($0) }
+      let deferMiniChrome = firstLaunch && !LaunchAfterShow.sameTurn && !playsGlassIntro && !app.showsWelcomeCard
+        && !wantsFullScreen && !hasPendingDewURL && !AppActivation.suppressedAtLaunch
+        && options.e2eSuite == nil && !options.engineHarness && !TestLaunch.isAutomated()
+      let firstExternalHTTPURL = pendingURLs.first { url in
+        let scheme = url.scheme?.lowercased()
+        return (scheme == "http" || scheme == "https") && !isMagicLink(url)
+      }
+      // Reconcile any external link whose browser was pre-spawned before installCommandSystem/installBackend: now that
+      // `app.requiresSignIn` and `app.onboarding` are authoritative, tear down cleanly if a gate applies, or open its
+      // mini-window and start pumping immediately.
+      services.earlyExternalMiniWindowSize = nil
+      if let earlyTab = precreatedExternalTab {
+        if app.requiresSignIn || app.onboarding != nil {
+          app.runtime.unload(earlyTab)
+          earlyTab.liveState.launchLinkOriginalURL = nil
+          earlyTab.liveState.launchLinkAlreadyOpen = false
+          if precreatedExternalWasNew {
+            app.actions.removeTab(earlyTab, userInitiated: false, canUndo: false)
+          }
+          precreatedExternalTab = nil
+          deferAppStartForExternalLink = false
+          app.deferMainPaneUntilExternalLink = false
+        } else {
+          app.engine.startMessagePump()
+          if !precreatedExternalClosePopOut {
+            app.updatePalette()
+            if let early = precreatedWindow {
+              app.layout.windowCornerRadius = WindowCorners.radius(of: early)
+            } else if #available(macOS 26, *) {
+              app.layout.windowCornerRadius = 16
+            } else {
+              app.layout.windowCornerRadius = 10
+            }
+            app.effects.miniWindows.open(tab: earlyTab, app: app, index: 0, external: true,
+                                         alreadyOpen: precreatedExternalAlreadyOpen, screen: MiniWindowRegistry.screenInUse,
+                                         ordersFront: false, deferSwiftUIChrome: deferMiniChrome)
+            if let miniWin = app.effects.miniWindows.window(for: earlyTab.id) {
+              if deferMiniChrome, let browser = app.runtime.browser(for: earlyTab) {
+                app.effects.miniWindows.controller(for: miniWin)?.attachEarlyBrowser(browser)
+              }
+              if let early = precreatedWindow {
+                MaxGlassWallpaper.clearFirstShowDeferral(for: early)
+                early.orderOut(nil)
+                early.close()
+                precreatedWindow = nil
+              }
+              if !AppActivation.suppressedAtLaunch {
+                miniWin.orderFront(nil)
+              }
+              miniWin.contentView?.layoutSubtreeIfNeeded()
+              miniWin.displayIfNeeded()
+              CATransaction.flush()
+              app.engine.pumpLaunchWork()
+              earlyExternalMiniWindow = miniWin
+            }
+          }
+        }
+      } else if firstLaunch, !LaunchAfterShow.sameTurn, !app.requiresSignIn, app.onboarding == nil, let url = firstExternalHTTPURL {
+        let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
+        let target = plan.targetWorkspace ?? app.actions.ensureSharedWithMe()
+        let existing = target.openPage(at: url).flatMap {
+          app.effects.miniWindows.isOpen($0) && !app.effects.miniWindows.isExternal($0) ? nil : $0
+        }
+        let externalTab: BrowserTab?
+        if let existing {
+          existing.liveState.launchLinkOriginalURL = url
+          existing.liveState.launchLinkAlreadyOpen = true
+          externalTab = existing
+        } else if let made = app.actions.createTab(in: target, url: url, switchToTab: false, placement: .sectionTop) {
+          made.liveState.openingFromExternalLink = true
+          made.liveState.cameFromOtherApp = true
+          made.liveState.launchLinkOriginalURL = url
+          made.liveState.launchLinkAlreadyOpen = false
+          externalTab = made
+        } else {
+          externalTab = nil
+        }
+        if let externalTab {
+          precreatedExternalTab = externalTab
+          let activeTabID = app.library.currentWorkspace?.activeTab?.id
+          deferAppStartForExternalLink = !plan.closePopOut || (externalTab.id != activeTabID)
+          if deferAppStartForExternalLink {
+            app.deferMainPaneUntilExternalLink = true
+          }
+          app.engine.startMessagePump()
+          if !plan.closePopOut {
+            // Seed palette (customTheme / glassFrame / incognito) and windowCornerRadius before creating
+            // MiniWindowController so its first frame renders with exact chrome and zero flash.
+            app.updatePalette()
+            if let early = precreatedWindow {
+              app.layout.windowCornerRadius = WindowCorners.radius(of: early)
+            } else if #available(macOS 26, *) {
+              app.layout.windowCornerRadius = 16
+            } else {
+              app.layout.windowCornerRadius = 10
+            }
+            // Open the mini-window BEFORE ensureBrowser/navigate so preferredBrowserSize sees exact mini-window
+            // dimensions (zero initial resize). On cold launch, defer the window's chrome until first load completes.
+            app.effects.miniWindows.open(tab: externalTab, app: app, index: 0, external: true,
+                                         alreadyOpen: existing != nil, screen: MiniWindowRegistry.screenInUse,
+                                         ordersFront: false, deferSwiftUIChrome: deferMiniChrome)
+          }
+          if let existing, url.fragment != nil, existing.url != url {
+            app.runtime.navigate(existing, to: url)
+          } else {
+            app.runtime.ensureBrowser(for: externalTab)
+          }
+          if !plan.closePopOut, let miniWin = app.effects.miniWindows.window(for: externalTab.id) {
+            if deferMiniChrome, let browser = app.runtime.browser(for: externalTab) {
+              app.effects.miniWindows.controller(for: miniWin)?.attachEarlyBrowser(browser)
+            }
+            // Discard any precreated empty main window so it never flashes behind or over the external-link mini-window.
+            if let early = precreatedWindow {
+              MaxGlassWallpaper.clearFirstShowDeferral(for: early)
+              early.orderOut(nil)
+              early.close()
+              precreatedWindow = nil
+            }
+            // Order front and run the mini-window's first layout + CA flush now that the browser exists, so
+            // Chromium un-hides the compositor and paints directly into the visible mini-window immediately.
+            if !AppActivation.suppressedAtLaunch {
+              miniWin.orderFront(nil)
+            }
+            miniWin.contentView?.layoutSubtreeIfNeeded()
+            miniWin.displayIfNeeded()
+            CATransaction.flush()
+            app.engine.pumpLaunchWork()
+            earlyExternalMiniWindow = miniWin
+          }
+        }
+      }
+      if !deferAppStartForExternalLink {
+        app.start()
+      }
+      let deferMainWindowForExternalLink = earlyExternalMiniWindow != nil
+        && firstLaunch && !LaunchAfterShow.sameTurn && !playsGlassIntro && !app.showsWelcomeCard
+        && !wantsFullScreen && !hasPendingDewURL && !AppActivation.suppressedAtLaunch
+        && options.e2eSuite == nil && !options.engineHarness && !TestLaunch.isAutomated()
+      let adoptedEarlyWindow: MainWindow?
+      if firstLaunch, !playsGlassIntro, !app.showsWelcomeCard, !deferMainWindowForExternalLink {
+        adoptedEarlyWindow = precreatedWindow
+        precreatedWindow = nil
+      } else {
+        if let early = precreatedWindow {
+          MaxGlassWallpaper.clearFirstShowDeferral(for: early)
+          early.orderOut(nil)
+          early.close()
+          precreatedWindow = nil
+        }
+        adoptedEarlyWindow = nil
+      }
+      // Reconcile any browser mounted early before installCommandSystem/installBackend: keep it if the same tab and
+      // early window still apply (avoiding a duplicate clipView + CA flush), otherwise cleanly detach it.
+      if let mountedTab = earlyMountedPrimaryTab {
+        let stillValid = adoptedEarlyWindow != nil && !app.showsWelcomeCard && !wantsFullScreen
+          && app.displayedPrimaryTab === mountedTab
+          && !mountedTab.isNativePage && !mountedTab.isNewPage
+          && mountedTab.liveState.miniWindowID == nil
+          && mountedTab.liveState.comeback == nil
+          && mountedTab.liveState.trouble == nil
+          && earlyMountedBrowser === app.runtime.browser(for: mountedTab)
+        if !stillValid {
+          earlyMountedBrowser?.setVisible(false)
+          earlyMountedClipView?.removeFromSuperview()
+          services.earlyWindowSize = nil
+          if app.showsWelcomeCard {
+            app.runtime.unload(mountedTab)
+          }
+          earlyMountedPrimaryTab = nil
+          earlyMountedClipView = nil
+          earlyMountedBrowser = nil
+        }
+      }
+      // Mount the restored tab's browser view directly into the early native window at exact ShellGeometry coordinates
+      // BEFORE MainWindowController.init (~90 ms of view construction) so Chromium un-hides its compositor and paints
+      // the restored page immediately. When `RestoredTabChromeGate` is eligible, also defer `MainWindowController`
+      // construction until the restored tab paints its first real frame (or input arrives / 450 ms cap) so the chrome's
+      // setup and wallpaper glaze never block Chromium's first paint on the main thread.
+      if earlyMountedBrowser == nil, firstLaunch, !LaunchAfterShow.sameTurn, !wantsFullScreen, !app.showsWelcomeCard, !MainWindowController.launchFrameOld,
+         ProcessInfo.processInfo.environment["DEW_NO_EARLY_BROWSER_MOUNT"] != "1",
+         let early = adoptedEarlyWindow,
+         let primary = app.displayedPrimaryTab,
+         !primary.isNativePage, !primary.isNewPage,
+         primary.liveState.miniWindowID == nil,
+         primary.liveState.comeback == nil,
+         primary.liveState.trouble == nil,
+         let browser = app.runtime.browser(for: primary),
+         let placeholder = early.contentView {
+        let winSize = early.frame.size
+        app.windowWidth = winSize.width
+        app.layout.windowCornerRadius = WindowCorners.radius(of: early)
+        app.layout.updateWindowWidth(winSize.width)
+        app.rightPanel.fitToWindow()
+        let geo = ShellGeometry(ShellGeometry.Input(app: app, size: placeholder.bounds.size))
+        let inset = geo.cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
+        let (clipRect, contentRect) = ShellGeometry.cardClip(card: geo.mainHole, content: geo.mainContent, inset: inset)
+        if clipRect.width >= 50, clipRect.height >= 50 {
+          let clipView = FlippedEarlyBrowserClipView(frame: clipRect)
+          clipView.wantsLayer = true
+          clipView.layer?.masksToBounds = true
+          clipView.layer?.cornerRadius = max(0, geo.cornerRadius - inset)
+          clipView.layer?.cornerCurve = WindowCorners.layerCurve
+          clipView.layer?.maskedCorners = geo.toolbarBand > 0
+            ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+            : [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+          clipView.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+          browser.view.frame = contentRect
+          browser.view.autoresizingMask = []
+          clipView.addSubview(browser.view)
+          placeholder.addSubview(clipView)
+          browser.setVisible(true)
+          earlyMountedPrimaryTab = primary
+          earlyMountedClipView = clipView
+          earlyMountedBrowser = browser
+        }
+      }
+      // Flush the newly created browser's NavigationRequest + renderer posix_spawn onto Chromium's IO thread right
+      // before MainWindowController.init (~90-110 ms of view construction) blocks the main thread, so renderer boot and
+      // HTTP fetch overlap with the window's setup.
+      if firstLaunch, !LaunchAfterShow.sameTurn, !app.showsWelcomeCard,
+         !(earlyExternalMiniWindow != nil && deferAppStartForExternalLink) {
+        app.engine.pumpLaunchWork()
+      }
+      LaunchMarks.mark("appState.started")
+      if firstLaunch {
+        if app.showsWelcomeCard {
+          // Welcome / sign-in / onboarding cards render bundled fonts in the first frame.
+          _ = DewFont.registerBundledFonts()
+          LaunchMarks.mark("app.fontsRegistered")
+        } else {
+          later.service("services.fonts") {
+            // Bundled display fonts (the brand font, Pixel) register lazily on first DewFont access so idle web browsing
+            // never maps unused font faces into CoreText / process memory.
+          }
+        }
+      }
+      if firstLaunch {
+        let tidyRoot = options.resolvedUserDataDirectory
+        let tidyBundle = Bundle.main.bundleURL
+        later.service("services.crashLook") { [weak self, weak app] in
+          if let self, let app { lookForPreviousRunCrashes(app: app, defaults: machineDefaults) }
+          Task.detached(priority: .background) {
+            DewInstaller.repointOldLinks(app: tidyBundle, in: DewInstaller.defaultDirectories())
+            SessionBackup.removeSnapshotSyncBackups(root: tidyRoot)
+            PagePictures.removeStaleSpillFolders()
+          }
+        }
+      }
+      // The Mac's pick of Dew's icon: the in-app logo now (it can be in the first picture: the sign-in and setup cards), the
+      // Dock's after the first frame.
+      if firstLaunch { AppIconController.shared.start(defaults: machineDefaults) { later.service("services.dockIcon", $0) } }
+      LaunchMarks.mark("appIcon.started")
+      // "Dew is here" on Dew's windows in Mission Control (grouping off), with this account data's windows.
+      MissionControlOverlays.shared.info = { [weak services] window in services?.missionControlOverlayInfo(for: window) }
+      if firstLaunch {
+        let devOrTest = options.isDevOrTestLaunch
+        later.service("services.missionControl") { MissionControlOverlays.shared.start(devOrTest: devOrTest) }
+      }
       if firstLaunch { LaunchMarks.stepTotals("atControllerStart") }   // not again at an account switch
       LaunchMarks.mark("window.controllerStart")
-      let controller = MainWindowController(app: app)
-      LaunchMarks.mark("window.controllerMade")
-      commands.install()
-      LaunchMarks.mark("commands.installed")
-      services.windows.attach(controller, to: app)
-      LaunchMarks.mark("window.attached")
+      let shouldDeferOverlays: @MainActor () -> Bool = { [weak app] in
+        guard let app else { return false }
+        let ws = app.library.currentWorkspace
+        let showsRaccoon = app.displayedPrimaryTab?.dewPage == .findTheRaccoon
+          || app.displayedSecondaryTab?.dewPage == .findTheRaccoon
+          || ws?.primaryTab?.dewPage == .findTheRaccoon
+          || ws?.secondaryTab?.dewPage == .findTheRaccoon
+        return firstLaunch && !LaunchAfterShow.sameTurn && !app.showsWelcomeCard
+          && !wantsFullScreen
+          && !hasPendingDewURL
+          && app.toasts.visibleToasts.isEmpty && app.modals.current == nil && !app.isCommandModalShowing
+          && !showsRaccoon
+      }
+      let deferChromeForRestoredTab = firstLaunch && !LaunchAfterShow.sameTurn && !playsGlassIntro
+        && !app.showsWelcomeCard && !wantsFullScreen && !hasPendingDewURL && pendingURLs.isEmpty
+        && !AppActivation.suppressedAtLaunch && !AppActivation.startedInBackground
+        && !MainWindowController.launchFrameOld
+        && options.e2eSuite == nil && !options.engineHarness && !TestLaunch.isAutomated()
+        && !deferMainWindowForExternalLink && earlyExternalMiniWindow == nil && firstExternalHTTPURL == nil
+        && ProcessInfo.processInfo.environment["DEW_NO_RESTORED_TAB_GATE"] != "1"
+        && adoptedEarlyWindow != nil && earlyMountedPrimaryTab != nil && earlyMountedClipView != nil
+      if firstLaunch, !LaunchAfterShow.sameTurn {
+        later.beforeSteps = { [weak self] in
+          self?.menuBar?.install()
+          EngineWiring.startDeferredNativeMessagingHosts()
+        }
+      } else {
+        menuBar?.install()
+        EngineWiring.startDeferredNativeMessagingHosts()
+      }
+      var commandsInstalled = false
+      let installCommandsOnce: @MainActor () -> Void = { [weak commands] in
+        guard !commandsInstalled, let commands else { return }
+        commandsInstalled = true
+        commands.install()
+        LaunchMarks.mark("commands.installed")
+      }
+      if !deferChromeForRestoredTab && !deferMainWindowForExternalLink {
+        installCommandsOnce()
+      }
       // A dev copy starts with "Search from any app" off, on with `--search-from-any-app`; Settings › Shortcuts turns it
       // on for the run. Each start, so a profile that saved it on starts off too.
       if options.isDevOrTestLaunch, QuickSearchHotKey.isEnabled { commands.env.settings.startSearchFromAnyApp(on: options.searchFromAnyApp) }
       if firstLaunch, QuickSearchHotKey.isEnabled {
-        // Kept for the app's lifetime (Carbon holds it unretained); its keys are the open data's command system's.
-        quickSearchHotKey = QuickSearchHotKey(store: { [weak self] in self?.commandSystem?.env.shortcuts },
-                                              runInApp: { [weak self] id in self?.commandSystem?.env.run(id, keyboardShortcut: true) }) { [weak self] in
-          self?.showQuickSearch(personAsked: true)
+        later.service("services.quickSearchHotKey") { [weak self] in
+          guard let self else { return }
+          // Kept for the app's lifetime (Carbon holds it unretained); its keys are the open data's command system's.
+          self.quickSearchHotKey = QuickSearchHotKey(store: { [weak self] in self?.commandSystem?.env.shortcuts },
+                                                     runInApp: { [weak self] id in self?.commandSystem?.env.run(id, keyboardShortcut: true) }) { [weak self] in
+            self?.showQuickSearch(personAsked: true)
+          }
         }
       }
       (NSApp as? DewApplication)?.quitKeyDownFallback = { [weak commands] event in
@@ -230,21 +740,236 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       (NSApp as? DewApplication)?.keyDownDispatched = { [weak commands] event in commands?.monitor.keyDownDispatched(event) }
       (NSApp as? DewApplication)?.dropsKeyEvent = { [weak commands] event in commands?.monitor.dropsChromiumRedispatch(event) ?? false }
-      // The other windows open at the last quit, behind this one (signed out or setting up: once that's done).
-      LaunchMarks.mark("windows.restoreStart")
-      services.windows.restoreSavedWindows()
-      LaunchMarks.mark("windows.restored")
-      // Tips, once the windows are there: the tour picks up where a quit left it, and hints follow what the person does.
-      // Data past setup already (older than Tips, or a test run's) is told so once: no tour for it.
-      let hints = HintSystem(services: services)
-      services.hints = hints
-      hints.start(setupDone: (!(onboarding?.needsOnboarding ?? false) && !(onboarding?.hasPendingWalkthrough ?? false)) || Self.isAutomatedRun, personOpenedDew: firstLaunch)
-      LinkClickModifiers.shared.onMouseDown = { [weak hints] event in hints?.mouseDown(event) }
+      let startHints: @MainActor () -> Void = { [weak self, weak services] in
+        guard let self, let services, services.hints == nil else { return }
+        // Tips, once the windows are there: the tour picks up where a quit left it, and hints follow what the person does.
+        // Data past setup already (older than Tips, or a test run's) is told so once: no tour for it.
+        let hints = HintSystem(services: services)
+        services.hints = hints
+        hints.start(setupDone: (!(self.onboarding?.needsOnboarding ?? false) && !(self.onboarding?.hasPendingWalkthrough ?? false)) || Self.isAutomatedRun, personOpenedDew: firstLaunch)
+        LinkClickModifiers.shared.onMouseDown = { [weak hints] event in hints?.mouseDown(event) }
+      }
+
+      let deferWindowRestore = !services.requiresSignIn && services.onboarding == nil && !playsGlassIntro
+        && !wantsFullScreen && ProcessInfo.processInfo.environment["DEW_AFTER_SHOW_SAME_TURN"] != "1"
+        && BrowserWindows.savedWindows(in: services.defaults).count > 1
+
+      // The window's own later steps (`later`, made above; not with `DEW_AFTER_SHOW_SAME_TURN=1`).
+      if firstLaunch {
+        later.add("updates") { [weak self, weak app] in
+          if let app { self?.startUpdates(app: app) }
+          LaunchMarks.mark("after.updatesStarted")
+        }
+      } else {
+        attachUpdater(to: app)
+      }
+      // The `dew` tool's socket answers for the open data's services (stopped with them at a switch). `dew` waits for it
+      // (45 s after starting Dew, `DewTarget`).
+      later.add("commandLine") { [weak self, weak services] in
+        if let services { self?.startCommandLineControl(services: services) }
+        LaunchMarks.mark("after.commandLineStarted")
+      }
+      // After the passwords' and Dew Agent' load hooks, which it chains. A page that started or finished loading before it
+      // runs gets its tweaks when it does (`PageTweakRuntime.install` catches up the pages with a browser).
+      later.add("pageTweaks") { [weak services] in
+        services?.pageTweaks.install()
+        LaunchMarks.mark("after.pageTweaksInstalled")
+      }
+      // In the turn: the person's own commands' shortcuts (command tweaks), for a first key that is one; the shortcut
+      // pipeline's monitor sees a key before anything could run these.
+      later.inTurn("userCommands") { [weak services, weak commands] in
+        if let services, let commands { UserCommands.follow(services.library, env: commands.env) }
+        LaunchMarks.mark("after.userCommandsFollowed")
+      }
+
+      if deferMainWindowForExternalLink {
+        // Cold-launch external link previewing in a mini-window: keep `MainWindowController` (~100 ms build) and
+        // deferred launch services off the main thread until the mini-window finishes first load (or 450 ms / user
+        // action needing the main window), so Chromium composites and paints the link with zero main-thread stalls.
+        later.add("resumeImports") { [weak self, weak app] in
+          guard let self, let app else { return }
+          if app.onboarding == nil { importer?.resumePendingImport() }
+          importer?.resumeExtensionInstalls()
+        }
+        later.add("permissionGuide") { [weak app] in
+          PermissionGuide.shared.noteAfterRelaunch { [weak app] in app?.showToast($0) }
+          LaunchMarks.mark("account.opened")
+        }
+        let buildAndShowMainWindow: @MainActor (Bool) -> Void = { [weak self, weak app, weak services, weak earlyExternalMiniWindow, weak precreatedExternalTab] orderBelowMiniWindow in
+          guard let self, let app, let services, !self.isTerminating, !self.isSwitchingAccountData else { return }
+          guard services.windows.controller(of: app) == nil else { return }
+          services.windows.ensureFirstWindow = nil
+          installCommandsOnce()
+          self.prewarmLaunchWallpaper()
+          let controller = MainWindowController(app: app, deferOverlays: shouldDeferOverlays(), precreatedWindow: nil)
+          LaunchMarks.mark("window.controllerMade")
+          services.windows.attach(controller, to: app)
+          LaunchMarks.mark("window.attached")
+          if deferWindowRestore {
+            services.windows.deferSavedWindowsRestore()
+          } else {
+            LaunchMarks.mark("windows.restoreStart")
+            services.windows.restoreSavedWindows()
+            LaunchMarks.mark("windows.restored")
+          }
+          startHints()
+          let sibling: NSWindow? = if orderBelowMiniWindow,
+            let mini = earlyExternalMiniWindow,
+            let tab = precreatedExternalTab,
+            app.effects.miniWindows.isOpen(tab) {
+            mini
+          } else {
+            nil
+          }
+          controller.showAndRestoreFullScreen(orderBelow: sibling, behindOtherApps: AppActivation.suppressedAtLaunch && !NSApp.isActive)
+          LaunchMarks.mark("window.fullScreenRestored")
+          if deferWindowRestore {
+            services.windows.scheduleDeferredSavedWindowsRestore()
+          }
+          later.schedule()
+        }
+        services.windows.ensureFirstWindow = { [weak self] in
+          if let gate = self?.externalLinkGate {
+            gate.resumeNow(orderBelowMiniWindow: false)
+          } else {
+            buildAndShowMainWindow(false)
+          }
+        }
+        let urls = pendingURLs
+        pendingURLs = []
+        for url in urls { open(url) }
+        precreatedExternalTab?.liveState.launchLinkOriginalURL = nil
+        precreatedExternalTab?.liveState.launchLinkAlreadyOpen = false
+        if services.windows.controller(of: app) == nil || app.deferMainPaneUntilExternalLink {
+          let externalTab = precreatedExternalTab ?? app.library.allTabs.first { $0.liveState.cameFromOtherApp }
+          let gate = ExternalLinkMainPaneGate(app: app, externalTab: externalTab, miniWindow: earlyExternalMiniWindow,
+                                              cap: 0.45, buildMainWindow: buildAndShowMainWindow) { [weak self] in
+            self?.externalLinkGate = nil
+          }
+          externalLinkGate = gate
+          gate.start()
+        } else {
+          services.windows.ensureFirstWindow = nil
+        }
+        app.engine.startMessagePump()
+        // Install macOS mainMenu and global command shortcuts right after the mini-window flushes its first frame
+        // so menu-backed and browser shortcuts (⌘C/V/X/Z/A/F/G/M/H/W) work immediately while the main window stays deferred.
+        DispatchQueue.main.async { [weak self] in
+          guard let self, !self.isTerminating, !self.isSwitchingAccountData else { return }
+          installCommandsOnce()
+          self.menuBar?.install()
+        }
+        return
+      }
+
+      if deferChromeForRestoredTab, let early = adoptedEarlyWindow, let primary = earlyMountedPrimaryTab,
+         let clipView = earlyMountedClipView {
+        // Content-first restored-tab launch: the early window already shows the restored page at exact
+        // `ShellGeometry.cardClip` coordinates. Yield to the run loop so Chromium paints the first real frame
+        // unblocked before `MainWindowController.init` builds the chrome and runs deferred launch services.
+        later.inTurn("activate") {
+          if !AppActivation.startedInBackground { AppActivation.activate() }
+          LaunchMarks.mark("after.activated")
+        }
+        later.add("scenarios") { [weak self, weak app] in
+          guard let self, let app else { return }
+#if DEW_E2E
+          if let window = self.services?.windows.controller(of: app)?.window { UIScenarios.run(app: app, window: window, options: options) }
+#endif
+          runScriptedImports(app: app)
+        }
+        later.inTurn("pendingURLs") { [weak self] in
+          guard let self else { return }
+          let urls = pendingURLs
+          pendingURLs = []
+          for url in urls { open(url) }
+        }
+        later.add("resumeImports") { [weak self, weak app] in
+          guard let self, let app else { return }
+          if app.onboarding == nil { importer?.resumePendingImport() }
+          importer?.resumeExtensionInstalls()
+        }
+        later.add("permissionGuide") { [weak app] in
+          PermissionGuide.shared.noteAfterRelaunch { [weak app] in app?.showToast($0) }
+          LaunchMarks.mark("account.opened")
+        }
+        let buildAndShowMainWindow: @MainActor (Bool) -> Void = { [weak self, weak app, weak services, weak commands] fromInput in
+          guard let self, let app, let services, !self.isTerminating, !self.isSwitchingAccountData else { return }
+          guard services.windows.controller(of: app) == nil else { return }
+          services.windows.ensureFirstWindow = nil
+          if let commands {
+            commands.install()
+            LaunchMarks.mark("commands.installed")
+          }
+          self.prewarmLaunchWallpaper()
+          let controller = MainWindowController(app: app, deferOverlays: shouldDeferOverlays(), precreatedWindow: early)
+          LaunchMarks.mark("window.controllerMade")
+          services.windows.attach(controller, to: app)
+          services.earlyWindowSize = nil
+          LaunchMarks.mark("window.attached")
+          if deferWindowRestore {
+            services.windows.deferSavedWindowsRestore()
+          } else {
+            LaunchMarks.mark("windows.restoreStart")
+            services.windows.restoreSavedWindows()
+            LaunchMarks.mark("windows.restored")
+          }
+          startHints()
+          controller.showAndRestoreFullScreen(orderBelow: nil, behindOtherApps: AppActivation.suppressedAtLaunch && !NSApp.isActive)
+          LaunchMarks.mark("window.fullScreenRestored")
+          if fromInput {
+            self.menuBar?.install()
+            controller.window?.contentView?.layoutSubtreeIfNeeded()
+          }
+          if deferWindowRestore {
+            services.windows.scheduleDeferredSavedWindowsRestore()
+          }
+          later.schedule()
+        }
+        services.windows.ensureFirstWindow = { [weak self] in
+          if let gate = self?.restoredTabGate {
+            gate.resumeNow(fromInput: true)
+          } else {
+            buildAndShowMainWindow(true)
+          }
+        }
+        if !AppActivation.startedInBackground { AppActivation.activate() }
+        // Key: regular main browser window (`MainWindow`), never a floating panel that can steal keyboard from other apps.
+        early.makeKeyAndOrderFront(nil)
+        earlyMountedBrowser?.focusContent()
+        CATransaction.flush()
+        app.engine.startMessagePump()
+        app.engine.pumpLaunchWork()
+        let gate = RestoredTabChromeGate(app: app, primaryTab: primary, earlyWindow: early, clipView: clipView,
+                                         commands: commands, cap: 0.45,
+                                         buildMainWindow: buildAndShowMainWindow) { [weak self] in
+          self?.restoredTabGate = nil
+        }
+        restoredTabGate = gate
+        gate.start()
+        return
+      }
+
+      if firstLaunch { prewarmLaunchWallpaper() }
+      let controller = MainWindowController(app: app, deferOverlays: shouldDeferOverlays(), precreatedWindow: adoptedEarlyWindow)
+      LaunchMarks.mark("window.controllerMade")
+      services.windows.attach(controller, to: app)
+      services.earlyWindowSize = nil
+      LaunchMarks.mark("window.attached")
+      // The other windows open at the last quit, behind this one: while signed out or setting up, register the
+      // observation now (O(1), opens no windows); when restoring multiple windowed windows without a glass intro,
+      // defer opening the background windows until right after Window 1's first frame commits so Window 1 paints immediately.
+      if deferWindowRestore {
+        services.windows.deferSavedWindowsRestore()
+      } else {
+        LaunchMarks.mark("windows.restoreStart")
+        services.windows.restoreSavedWindows()
+        LaunchMarks.mark("windows.restored")
+      }
+      startHints()
       // The glass shows the window as it ends; after a Space switch or a quit, where the person is, without taking the focus
       // (`IntroStage.mayActivate`). Its full screen waits for the desk to be back: entering it is a Space change, which
       // would end the desk's return.
-      // Read now: the window becoming the active one again rewrites it with its own (still windowed) state.
-      let wantsFullScreen = app.defaults.bool(forKey: MainWindowController.fullScreenKey)
       if playsGlassIntro, let window = controller.window,
          let intro = GlassIntro(over: window, reveal: { [weak controller] in
                                   guard IntroStage.mayActivate else { return controller?.window?.orderFront(nil) ?? () }
@@ -292,37 +1017,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                         heldBack: introHeldBack || !firstLaunch)
         signInIntro?.onFinished = { [weak self] in self?.signInIntro = nil }
         LaunchMarks.mark("signInIntro.decided")
-        controller.showAndRestoreFullScreen(behindOtherApps: AppActivation.suppressedAtLaunch && !NSApp.isActive)
+        controller.showAndRestoreFullScreen(orderBelow: earlyExternalMiniWindow,
+                                            behindOtherApps: AppActivation.suppressedAtLaunch && !NSApp.isActive)
         LaunchMarks.mark("window.fullScreenRestored")
       }
-      // The window's own later steps (`later`, made above; not with `DEW_AFTER_SHOW_SAME_TURN=1`).
-      if firstLaunch {
-        later.add("updates") { [weak self, weak app] in
-          if let app { self?.startUpdates(app: app) }
-          LaunchMarks.mark("after.updatesStarted")
-        }
-      } else {
-        attachUpdater(to: app)
-      }
-      // The `dew` tool's socket answers for the open data's services (stopped with them at a switch). `dew` waits for it
-      // (45 s after starting Dew, `DewTarget`).
-      later.add("commandLine") { [weak self, weak services] in
-        if let services { self?.startCommandLineControl(services: services) }
-        LaunchMarks.mark("after.commandLineStarted")
-      }
-      // After the passwords' and Dew Agent' load hooks, which it chains. A page that started or finished loading before it
-      // runs gets its tweaks when it does (`PageTweakRuntime.install` catches up the pages with a browser).
-      later.add("pageTweaks") { [weak services] in
-        services?.pageTweaks.install()
-        LaunchMarks.mark("after.pageTweaksInstalled")
-      }
-      // In the turn: the person's own commands' shortcuts (command tweaks), for a first key that is one; the shortcut
-      // pipeline's monitor sees a key before anything could run these.
-      later.inTurn("userCommands") { [weak services, weak commands] in
-        if let services, let commands { UserCommands.follow(services.library, env: commands.env) }
-        LaunchMarks.mark("after.userCommandsFollowed")
+      if deferWindowRestore {
+        services.windows.scheduleDeferredSavedWindowsRestore()
       }
       guard firstLaunch else {
+        app.engine.startMessagePump()
         later.schedule()
         for url in pendingURLs { open(url) }
         pendingURLs = []
@@ -336,7 +1039,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !AppActivation.startedInBackground { AppActivation.activate() }
         LaunchMarks.mark("after.activated")
       }
-      // Scripted runs (test and dev switches only).
+      // Scripted runs (test and dev switches only). Registered before `pendingURLs` so `DEW_AFTER_SHOW_SAME_TURN=1`
+      // preserves `UILaunchAfterShowTests`'s `oldOrder` (`scenarios` before `pendingURLs`), while normal launches run
+      // `pendingURLs` in-turn before the first commit and `scenarios` after it.
       later.add("scenarios") { [weak self, weak app, weak controller] in
         guard let self, let app else { return }
 #if DEW_E2E
@@ -345,10 +1050,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         runScriptedImports(app: app)
       }
       // In the turn: a link opened from another app during the launch is the page the first picture shows.
-      later.inTurn("pendingURLs") { [weak self] in
+      later.inTurn("pendingURLs") { [weak self, weak app, weak precreatedExternalTab] in
         guard let self else { return }
-        for url in pendingURLs { open(url) }
+        let urls = pendingURLs
         pendingURLs = []
+        for url in urls { open(url) }
+        precreatedExternalTab?.liveState.launchLinkOriginalURL = nil
+        precreatedExternalTab?.liveState.launchLinkAlreadyOpen = false
+        if deferAppStartForExternalLink, let app {
+          let externalTab = precreatedExternalTab ?? app.library.allTabs.first { $0.liveState.cameFromOtherApp }
+          let gate = ExternalLinkMainPaneGate(app: app, externalTab: externalTab, miniWindow: nil,
+                                              cap: 0.6, buildMainWindow: nil) { [weak self] in
+            self?.externalLinkGate = nil
+          }
+          self.externalLinkGate = gate
+          gate.start()
+        }
       }
       later.add("resumeImports") { [weak self, weak app] in
         guard let self, let app else { return }
@@ -359,7 +1076,310 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         PermissionGuide.shared.noteAfterRelaunch { [weak app] in app?.showToast($0) }
         LaunchMarks.mark("account.opened")
       }
+      // Safety net: ensure the deferred message pump starts even on glass-intro or hidden launches.
+      app.engine.startMessagePump()
       later.schedule()
+    }
+  }
+
+  /// Flipped container for early-mounted restored-tab views inside `adoptedEarlyWindow`.
+  private final class FlippedEarlyBrowserClipView: NSView {
+    override var isFlipped: Bool { true }
+  }
+
+  /// Restores the main window (and its saved tab) once a cold-launch external link has finished its first load (or
+  /// after a short cap / mini-window close), preventing background main-window construction and tab restore from
+  /// competing with the external link's first paint.
+  @MainActor
+  private final class ExternalLinkMainPaneGate {
+    private weak var app: AppState?
+    private weak var externalTab: BrowserTab?
+    private weak var miniWindow: NSWindow?
+    private let cap: TimeInterval
+    private var buildMainWindow: (@MainActor (Bool) -> Void)?
+    private var onComplete: (@MainActor () -> Void)?
+    private var resumed = false
+    private var fastSettleScheduled = false
+    private var keepAlive: ExternalLinkMainPaneGate?
+    private var timer: DispatchWorkItem?
+    private var settleTimer: DispatchWorkItem?
+    private var closeObserver: (any NSObjectProtocol)?
+
+    init(app: AppState, externalTab: BrowserTab?, miniWindow: NSWindow?, cap: TimeInterval,
+         buildMainWindow: (@MainActor (Bool) -> Void)?, onComplete: (@MainActor () -> Void)?) {
+      self.app = app
+      self.externalTab = externalTab
+      self.miniWindow = miniWindow
+      self.cap = cap
+      self.buildMainWindow = buildMainWindow
+      self.onComplete = onComplete
+    }
+
+    func start() {
+      guard externalTab != nil else { resumeNow(); return }
+      keepAlive = self
+      if let miniWindow {
+        closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: miniWindow, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated { self?.resumeNow(orderBelowMiniWindow: false) }
+        }
+      }
+      watch()
+      guard !resumed else { return }
+      let work = DispatchWorkItem { [weak self] in
+        MainActor.assumeIsolated { self?.resumeNow() }
+      }
+      timer = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + cap, execute: work)
+    }
+
+    func cancel() {
+      guard !resumed else { return }
+      resumed = true
+      let mini = miniWindow
+      let app = self.app
+      cleanup()
+      app?.services.windows.ensureFirstWindow = nil
+      if let mini {
+        app?.effects.miniWindows.controller(for: mini)?.installSwiftUIChromeIfNeeded()
+      }
+    }
+
+    func resumeNow(orderBelowMiniWindow: Bool = true) {
+      guard !resumed else { return }
+      resumed = true
+      let build = buildMainWindow
+      let complete = onComplete
+      cleanup()
+      if let mini = miniWindow {
+        app?.effects.miniWindows.controller(for: mini)?.installSwiftUIChromeIfNeeded()
+      }
+      build?(orderBelowMiniWindow)
+      if let app {
+        app.deferMainPaneUntilExternalLink = false
+        if !app.isClosed { app.start() }
+      }
+      complete?()
+    }
+
+    private func cleanup() {
+      timer?.cancel()
+      timer = nil
+      settleTimer?.cancel()
+      settleTimer = nil
+      if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+      closeObserver = nil
+      buildMainWindow = nil
+      onComplete = nil
+      keepAlive = nil
+    }
+
+    private func watch() {
+      guard !resumed else { return }
+      guard let app, !app.isClosed else {
+        cancel()
+        return
+      }
+      guard let externalTab else { resumeNow(); return }
+      if (externalTab.liveState.startedFirstLoad && !externalTab.liveState.isLoading) || externalTab.liveState.loadError != nil {
+        // Yield one display frame (~16 ms), matching RestoredTabChromeGate, so Chromium's GPU process commits
+        // and WindowServer presents the painted link IOSurface before chrome swaps and builds the main window.
+        guard !fastSettleScheduled else { return }
+        fastSettleScheduled = true
+        let settle = DispatchWorkItem { [weak self] in
+          MainActor.assumeIsolated { self?.resumeNow() }
+        }
+        settleTimer = settle
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.016, execute: settle)
+        return
+      }
+      withObservationTracking {
+        _ = externalTab.liveState.startedFirstLoad
+        _ = externalTab.liveState.isLoading
+        _ = externalTab.liveState.loadError
+      } onChange: { [weak self] in
+        Task { @MainActor [weak self] in self?.watch() }
+      }
+    }
+  }
+
+  /// Defers full main-window chrome (`MainWindowController` + wallpaper build) until an early-mounted restored tab
+  /// paints its first real frame, user input arrives, or a short cap elapses, so Chromium composites and presents the
+  /// restored page without main-thread contention.
+  @MainActor
+  private final class RestoredTabChromeGate {
+    private weak var app: AppState?
+    private weak var primaryTab: BrowserTab?
+    private weak var earlyWindow: MainWindow?
+    private weak var clipView: NSView?
+    private weak var commands: CommandSystem?
+    private let cap: TimeInterval
+    private var buildMainWindow: (@MainActor (Bool) -> Void)?
+    private var onComplete: (@MainActor () -> Void)?
+    private var resumed = false
+    private var fastSettleScheduled = false
+    private var dclSettleDeadline: DispatchTime?
+    private var keepAlive: RestoredTabChromeGate?
+    private var capTimer: DispatchWorkItem?
+    private var settleTimer: DispatchWorkItem?
+    private var closeObserver: (any NSObjectProtocol)?
+    private var inputMonitor: Any?
+
+    init(app: AppState, primaryTab: BrowserTab, earlyWindow: MainWindow, clipView: NSView, commands: CommandSystem,
+         cap: TimeInterval, buildMainWindow: @escaping @MainActor (Bool) -> Void, onComplete: @escaping @MainActor () -> Void) {
+      self.app = app
+      self.primaryTab = primaryTab
+      self.earlyWindow = earlyWindow
+      self.clipView = clipView
+      self.commands = commands
+      self.cap = cap
+      self.buildMainWindow = buildMainWindow
+      self.onComplete = onComplete
+    }
+
+    func start() {
+      keepAlive = self
+      if let early = earlyWindow {
+        closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: early, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated { self?.cancel(closeEarlyWindow: false) }
+        }
+      }
+      // Pointer action: none — plumbing: routes live-page input directly and wakes deferred shell chrome safely.
+      inputMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { [weak self] event in
+        nonisolated(unsafe) let e = event
+        nonisolated(unsafe) var result: NSEvent? = event
+        MainActor.assumeIsolated {
+          guard let self, !self.resumed else { return }
+          if e.type == .keyDown {
+            if e.modifierFlags.contains(.command), e.commandKeyCharacter == "q" {
+              self.cancel(closeEarlyWindow: false)
+              NSApp.terminate(nil)
+              result = nil
+              return
+            }
+            if e.modifierFlags.intersection([.command, .control]).isEmpty {
+              // Plain typing goes directly to the focused live web page without reparenting mid-event; build chrome next turn.
+              DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated { self?.resumeNow(fromInput: true) }
+              }
+              return
+            }
+            // Command/Control shortcut: build full shell + commands + menu bar first, then route through KeyboardMonitor.
+            let commands = self.commands
+            self.resumeNow(fromInput: true)
+            result = commands?.monitor.handleWindowKeyEvent(e)
+            return
+          }
+          guard let early = self.earlyWindow, e.window === early else { return }
+          if let clip = self.clipView, clip.bounds.contains(clip.convert(e.locationInWindow, from: nil)) {
+            // Click inside the live web page: deliver untouched to Chromium, then mount chrome on the next turn.
+            DispatchQueue.main.async { [weak self] in
+              MainActor.assumeIsolated { self?.resumeNow(fromInput: true) }
+            }
+            return
+          }
+          // Click on the placeholder frame outside the page: materialize chrome and swallow so unseen buttons aren't clicked.
+          self.resumeNow(fromInput: true)
+          result = nil
+        }
+        return result
+      }
+      watch()
+      guard !resumed else { return }
+      let work = DispatchWorkItem { [weak self] in
+        MainActor.assumeIsolated { self?.resumeNow(fromInput: false) }
+      }
+      capTimer = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + cap, execute: work)
+    }
+
+    func cancel(closeEarlyWindow: Bool = true) {
+      guard !resumed else { return }
+      resumed = true
+      let early = earlyWindow
+      let app = self.app
+      let complete = onComplete
+      cleanup()
+      app?.services.windows.ensureFirstWindow = nil
+      if let early {
+        MaxGlassWallpaper.clearFirstShowDeferral(for: early)
+        if closeEarlyWindow {
+          early.orderOut(nil)
+          early.close()
+        }
+      }
+      if !closeEarlyWindow, let app {
+        app.services.windows.windowWillClose(app)
+      }
+      complete?()
+    }
+
+    func resumeNow(fromInput: Bool) {
+      guard !resumed else { return }
+      resumed = true
+      let build = buildMainWindow
+      let complete = onComplete
+      cleanup()
+      build?(fromInput)
+      complete?()
+    }
+
+    private func cleanup() {
+      capTimer?.cancel()
+      capTimer = nil
+      settleTimer?.cancel()
+      settleTimer = nil
+      if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+      closeObserver = nil
+      if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
+      inputMonitor = nil
+      buildMainWindow = nil
+      onComplete = nil
+      keepAlive = nil
+    }
+
+    private func watch() {
+      guard !resumed else { return }
+      guard let app, !app.isClosed, earlyWindow != nil else {
+        cancel()
+        return
+      }
+      guard let tab = primaryTab else { resumeNow(fromInput: false); return }
+      let live = tab.liveState
+      let fullReady = (live.startedFirstLoad && !live.isLoading) || live.loadError != nil
+      if fullReady {
+        guard !fastSettleScheduled else { return }
+        fastSettleScheduled = true
+        settleTimer?.cancel()
+        // Yield at most one display frame (~16 ms), never overshooting an active DCL settle deadline.
+        let oneFrame = DispatchTime.now() + 0.016
+        let deadline = dclSettleDeadline.map { min(oneFrame, $0) } ?? oneFrame
+        let settle = DispatchWorkItem { [weak self] in
+          MainActor.assumeIsolated { self?.resumeNow(fromInput: false) }
+        }
+        settleTimer = settle
+        DispatchQueue.main.asyncAfter(deadline: deadline, execute: settle)
+        return
+      }
+      if live.startedFirstLoad && live.mainContentLoadedAt != nil && dclSettleDeadline == nil {
+        let deadline = DispatchTime.now() + 0.080
+        dclSettleDeadline = deadline
+        // DOMContentLoaded fired while subresources/styles/cold GPU shaders may still be finishing first paint:
+        // allow up to 80 ms (short-circuited to <= 16 ms above if full load finishes sooner, or instantly on user
+        // input) so MainWindowController.init (~90-110 ms) does not preempt the first painted IOSurface swap.
+        let settle = DispatchWorkItem { [weak self] in
+          MainActor.assumeIsolated { self?.resumeNow(fromInput: false) }
+        }
+        settleTimer = settle
+        DispatchQueue.main.asyncAfter(deadline: deadline, execute: settle)
+      }
+      withObservationTracking {
+        _ = live.startedFirstLoad
+        _ = live.isLoading
+        _ = live.mainContentLoadedAt
+        _ = live.loadError
+      } onChange: { [weak self] in
+        Task { @MainActor [weak self] in self?.watch() }
+      }
     }
   }
 
@@ -411,7 +1431,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   /// Command registry + keyboard pipeline + Lazy Search, wired to the active window's state.
-  private func installCommandSystem(app: AppState) -> CommandSystem {
+  private func installCommandSystem(app: AppState, deferMenuInstall: Bool = false) -> CommandSystem {
     let commands = CommandSystem(context: app, userDataDirectory: options.dataDirectory,
                                  networkSuggestions: !options.mockEngine)
     commandSystem = commands
@@ -474,7 +1494,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
     }
     let menu = MenuBarBuilder(env: env, appTarget: self)
-    menu.install()
+    if !deferMenuInstall { menu.install() }
     menuBar = menu
     installExtensionsSystem(app: app, commands: commands)
     let importer = ImportSystem(commands: commands, library: app.library, database: app.database, engine: app.engine)
@@ -513,15 +1533,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     if Self.isAutomatedRun { PermissionGuide.shared.openSettings = { PermissionGuide.shared.opened.append($0) } }
     installPasswords(app: app, commands: commands)
-    let onboarding = OnboardingSystem(commands: commands, importer: importer, userDataDirectory: options.dataDirectory)
+    let automatedRun = Self.isAutomatedRun
+    let onboarding = OnboardingSystem(commands: commands, importer: importer, userDataDirectory: options.dataDirectory,
+                                      preloadDefaultBrowser: !automatedRun)
     onboarding.attach(to: app)
     self.onboarding = onboarding
-    if onboarding.needsOnboarding && !Self.isAutomatedRun { app.onboarding = onboarding }
+    let needsOnboarding = onboarding.needsOnboarding
+    if needsOnboarding && !automatedRun { app.onboarding = onboarding }
     // A profile past setup whose ad blocker is Dew's and not in (the first launch of this build, or a try that failed),
     // or with a pick still waiting for its install: it installs behind the window, once the engine has listed its
     // extensions. Setup installs them itself.
-    if !onboarding.needsOnboarding { app.extensions?.installDefaultsAtLaunch() }
-    if !Self.isAutomatedRun { onboarding.resumeWalkthroughIfWaiting() }
+    if !needsOnboarding { app.extensions?.installDefaultsAtLaunch() }
+    if !automatedRun { onboarding.resumeWalkthroughIfWaiting() }
     commands.sitePreferences = SitePreferencesHost(
       store: LibrarySitePreferenceStore(library: app.library) { [weak app] preference in
         // Rows live in the library (each saved when it changes); re-apply zoom to the open pages the row covers.
@@ -585,6 +1608,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       passwords?.tabDidClose(id)
       app?.notificationMuting.documentChanged(id)
     }
+    app.runtime.onBrowserIDGone = { [weak app] browserID in
+      app?.extensions?.browserDidClose(browserID)
+    }
+  }
+
+  /// Initial user script list for early cold-launch browser creation, matching `installPasswords` on the first call so
+  /// `engine.setUserScripts` stays at v1 without triggering a mid-launch 105 KB broadcast.
+  private static func earlyLaunchUserScripts(dataDirectory: URL) -> [UserScript] {
+    let prefetched = LaunchPrefetch.peekExtensionSettings(for: dataDirectory)
+    let settings = prefetched.loaded
+      ? prefetched.settings
+      : JSONFileExtensionSettingsPersistence(url: dataDirectory.appendingPathComponent("extensions.json")).load()
+    let isBuiltInDefault = (settings?.defaultPasswordManager ?? ExtensionDefaults.builtIn) == ExtensionDefaults.builtIn
+    return PageScripts.all + (isBuiltInDefault ? [PasswordsPageScript.userScript, AutofillPageScript.userScript] : [])
   }
 
   /// E2E / UI-scenario / perf launches never show onboarding (`--e2e=<spec>` isn't matched by the model's own check).
@@ -839,7 +1876,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     guard let launch = Self.launchRun, let previous = launch.previous, let bundleID = Bundle.main.bundleIdentifier else { return }
     let appName = Bundle.main.executableURL?.lastPathComponent ?? "Dew"
     Task { @MainActor in
-      try? await Task.sleep(for: .seconds(10))
+      // Cleanly past the initial post-launch fresh-idle window and well before 2-min settled idle.
+      try? await Task.sleep(for: .seconds(65))
       await Self.lookAtPreviousRun(previous, in: CrashReports.directories, appName: appName, appBundleID: bundleID, app: app)
     }
   }
@@ -914,6 +1952,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     if engineShutDown { QuitMarks.mark("app.terminateNow"); return .terminateNow }
     guard !isTerminating else { return .terminateCancel }
     isTerminating = true
+    cancelDeferredExternalLinkGate()
     QuitMarks.watchQuit()
     // A first-launch intro playing: from now on it takes no focus, and the windows it slid aside come back (below).
     IntroStage.quitting = true
@@ -939,7 +1978,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     // An engine shutdown that overruns: macOS's held quit is still answered (no error) before the watchdog exits.
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.quitDeadline - 1) { PowerOffQuit.answerHeld() }
-    let engine = self.engine
+    pendingEngineFactory = nil
+    guard let engine = self.liveEngine else {
+      engineShutDown = true
+      return .terminateNow
+    }
     if let output = options.e2eOutput {
       quitKept = QuitKept(marker: output.appendingPathComponent("quit-kept.json"),
                           workspace: appState?.library.currentWorkspace?.id, active: services?.windows.active)
@@ -1084,6 +2127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     services?.commandLine?.stop()
     QuitMarks.mark("quit.commandLineStopped")
     AppExtras.core?.terminating(services)
+    services?.runtime.comebacks.pictures.cleanUpSpillFolder()
     QuitMarks.mark("quit.cropsDeleted")
     services?.hints?.stop(quitting: true)
     // Done already when the quit came through `shutDownThenTerminate`; not when something terminates Dew directly.
@@ -1101,6 +2145,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
     QuitMarks.mark("app.lastWindowClosed")
+    if !isTerminating, !isSwitchingAccountData, let gate = externalLinkGate {
+      gate.resumeNow(orderBelowMiniWindow: false)
+      if services?.windows.open.contains(where: { !$0.isClosed && services?.windows.controller(of: $0)?.window?.isVisible == true }) == true {
+        return false
+      }
+    }
     return !isSwitchingAccountData
   }
 
@@ -1154,7 +2204,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // A SigmaOS `sigma://` link opens as its `dew://` page (never kept as it came).
     let url = BrowserTab.internalURL(url) ?? url
     NotificationCenter.default.post(name: ExitKeyKeeper.windowChosen, object: nil)  // a link from another app chose a window
-    guard let app = appState, !isSwitchingAccountData else { pendingURLs.append(url); return }
+    if let gate = restoredTabGate {
+      gate.resumeNow(fromInput: true)
+    }
+    guard let app = appState, !isSwitchingAccountData else {
+      let scheme = url.scheme?.lowercased()
+      if services == nil, (scheme == "http" || scheme == "https"), let early = precreatedWindow {
+        MaxGlassWallpaper.clearFirstShowDeferral(for: early)
+        early.orderOut(nil)
+        early.close()
+        precreatedWindow = nil
+      }
+      pendingURLs.append(url)
+      return
+    }
     if handleDewURL(url) { return }
     app.effects.openLinkFromOtherApp(url)
   }

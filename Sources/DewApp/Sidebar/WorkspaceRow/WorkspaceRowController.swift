@@ -164,6 +164,7 @@ final class WorkspaceRowController {
   @ObservationIgnored private var openMenus = 0
   @ObservationIgnored private var observing = false
   @ObservationIgnored private var lastCurrentID: UUID?
+  @ObservationIgnored private var lastRegularWorkspaceCount = -1
 
   init(app: AppState) { self.app = app }
 
@@ -277,6 +278,7 @@ final class WorkspaceRowController {
     if hoveredTile != nil { hoveredTile = nil }
     uncovered = nil
     let wasVisible = state.isVisible
+    lastRegularWorkspaceCount = -1
     state.reset()
     sampleSuppressions()
     if wasVisible { view?.snapHidden() }
@@ -300,6 +302,7 @@ final class WorkspaceRowController {
       _ = app.layout.sidebarVisible
       _ = app.currentWorkspace?.id
       _ = app.preferences.enableWorkspaceRow
+      _ = WorkspaceRowSlots.regular(app).count
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in
         guard let self else { return }
@@ -331,6 +334,11 @@ final class WorkspaceRowController {
       keyboardFocus = nil
       // A switch with the row out (⌘2, a swipe): the new workspace's tile comes into view.
       if state.isVisible { view?.revealCurrent() }
+    }
+    let regularCount = WorkspaceRowSlots.regular(app).count
+    if regularCount != lastRegularWorkspaceCount {
+      lastRegularWorkspaceCount = regularCount
+      if !titleFrame.isEmpty { refreshRowFrame() }
     }
   }
 
@@ -539,7 +547,14 @@ final class WorkspaceRowController {
   }
 
   private func pointerMoved(to p: CGPoint) {
-    updateHoveredTile(at: p)
+    // Fast path when the row is hidden and the pointer isn't near the title or ending a prior hover: skip tile sampling
+    // and union/icon geometry work on every mouseMoved over the web page or lower sidebar.
+    if !state.isVisible, hoveredTile == nil, !pointerInIdentity, !pointerInUnion, !swipe.isActive, swipeSession == nil,
+       !titleFrame.insetBy(dx: 0, dy: -1).contains(p), !identityFrame.contains(p) {
+      if state.hoverBlockedUntilExit { state.rearmHover() }
+      return
+    }
+    if state.isVisible || hoveredTile != nil { updateHoveredTile(at: p) }
     // No hover from titles passing under a still pointer during a swipe.
     guard !swipe.isActive, swipeSession == nil else { return }
     let inIdentity = identityFrame.contains(p)
@@ -1299,10 +1314,16 @@ final class WorkspaceRowController {
   /// and the title laid out (so the drop knows where to fall from).
   func startPendingOpen() {
     guard let generation = pendingOpen, generation == state.generation, state.phase == .opening else { return }
-    guard let view, view.window != nil, !view.bounds.isEmpty, app.layout.sidebarVisible, !app.edgeReveal.isSettling,
+    refreshRowFrame()
+    let expectedWidth = max(1, rowFrame.width)
+    let expectedHeight = max(Self.rowHeight, rowFrame.height)
+    guard let view, view.window != nil, !view.bounds.isEmpty,
+          abs(view.bounds.width - expectedWidth) < 1, abs(view.bounds.height - expectedHeight) < 1,
+          app.layout.sidebarVisible, !app.edgeReveal.isSettling,
           !rowFrame.isEmpty, !iconFrame.isEmpty else { return }
     pendingOpen = nil
     guard !swipe.isActive else { pendingOpen = generation; return }
+    if !isVisible { isVisible = true }
     view.animateOpen(generation: generation)
   }
 

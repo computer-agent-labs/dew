@@ -92,7 +92,6 @@ final class ImportSystem {
       guard case .syncBrowserView = modal, let flow = self?.currentFlow else { return false }
       return [.checking, .waitingForBrowserData, .authorizingFolder, .waitingForFullDiskAccess].contains(flow.access)
     }
-    Task { @MainActor [weak self] in self?.loadAppIcons() }
   }
 
   /// Onboarding's page flow (inline, not a modal).
@@ -198,6 +197,7 @@ final class ImportSystem {
   @ObservationIgnored private var bundledIconKeys: [ImportBrowser: URL] = [:]
   @ObservationIgnored private var legacyIcon: IconSpec?
   @ObservationIgnored private var legacyAppInstalled = false
+  @ObservationIgnored private var appIconsLoaded = false
 
   /// Whether the SigmaOS migration row should be shown in the browser picker (real Mac: only when installed;
   /// synthetic fixture home: whenever wired).
@@ -212,6 +212,7 @@ final class ImportSystem {
   /// (`Browser icons` in the asset catalogue, from each browser's app icon) for the others. Snapshots (`usesAppIcons`
   /// off) use the copies only.
   func loadAppIcons() {
+    appIconsLoaded = true
     for browser in ImportBrowser.allCases {
       if let appURL = browser.bundleIdentifiers.lazy.compactMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }).first {
         let changed = appURLs[browser] != appURL
@@ -273,6 +274,7 @@ final class ImportSystem {
 
   /// The installed app's icon, else Dew's copy of it, else (last) its SF Symbol.
   func icon(for browser: ImportBrowser) -> IconSpec {
+    if !appIconsLoaded { loadAppIcons() }
     if usesAppIcons, let appURL = appURLs[browser] { return .image(appURL, fallback: browser.iconFallback) }
     if let key = bundledIconKeys[browser] { return .image(key, fallback: browser.iconFallback) }
     return .symbol(browser.iconFallback)

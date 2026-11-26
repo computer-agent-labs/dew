@@ -81,8 +81,15 @@ final class AgentPresence {
   /// glow and label over it (`withMarkersHidden`).
   private(set) var markersHidden = 0
   /// The empty part of each page's title row, left of its title (window points, x): where its marker label goes, on the
-  /// card's top edge (`AgentEdgeLabel`). Published by the title pill (`TitleBarPill`).
-  private(set) var titleGaps: [UUID: ClosedRange<CGFloat>] = [:]
+  /// card's top edge (`AgentEdgeLabel`). Published by the title pill (`TitleBarPill`). Stored outside `@Observable` and
+  /// signalled via `titleGapsRevision` only while an agent has marks or questions active, so window resizes never notify
+  /// Observation when no agent is present.
+  @ObservationIgnored private var storedTitleGaps: [UUID: ClosedRange<CGFloat>] = [:]
+  private var titleGapsRevision = 0
+  var titleGaps: [UUID: ClosedRange<CGFloat>] {
+    _ = titleGapsRevision
+    return storedTitleGaps
+  }
   /// Ticks the panel's "lately" filter (`listed`) when nothing else changes.
   private(set) var clock = Date()
 
@@ -257,8 +264,9 @@ final class AgentPresence {
   }
 
   func setTitleGap(_ gap: ClosedRange<CGFloat>?, for tabID: UUID) {
-    guard titleGaps[tabID] != gap else { return }
-    titleGaps[tabID] = gap
+    guard storedTitleGaps[tabID] != gap else { return }
+    storedTitleGaps[tabID] = gap
+    if !marks.isEmpty || !questions.isEmpty { titleGapsRevision &+= 1 }
   }
 
   // MARK: Stop

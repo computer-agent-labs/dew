@@ -381,10 +381,13 @@ final class OnboardingSystem {
 
   var env: CommandEnvironment { commands.env }
 
-  init(commands: CommandSystem, importer: ImportSystem?, userDataDirectory: URL) {
+  @ObservationIgnored private var cachedLaunchState: OnboardingStateStore.State?
+
+  init(commands: CommandSystem, importer: ImportSystem?, userDataDirectory: URL, preloadDefaultBrowser: Bool = true) {
     self.commands = commands
     self.importer = importer
     self.store = OnboardingStateStore(userDataDirectory: userDataDirectory)
+    self.cachedLaunchState = LaunchPrefetch.onboardingState(for: userDataDirectory)
     // A new setup shows Browse in peace's ad before the blocker pops it, as the first one did.
     PreviewAdPage.popped = false
     walkthroughMarker = userDataDirectory.appendingPathComponent("walkthrough-after-setup")
@@ -398,12 +401,19 @@ final class OnboardingSystem {
     }
     model.canLeave = { [weak self] page in await self?.canLeave(page) ?? true }
     model.onComplete = { [weak self] in self?.finish() }
-    // A build without Dew Agent has no Connect agents page.
-    model.leftOut = { [.agents] }
-    refreshDefaultBrowser()
+    // A build without Dew Agent has no AI or Connect agents page.
+    model.leftOut = { AppExtras.onboarding == nil ? [.ai, .agents] : [] }
+    if preloadDefaultBrowser, needsOnboarding { refreshDefaultBrowser() }
   }
 
-  var needsOnboarding: Bool { store.shouldPresent() }
+  var needsOnboarding: Bool {
+    if let state = cachedLaunchState {
+      let args = ProcessInfo.processInfo.arguments
+      guard !TestLaunch.has("e2e", in: args), !DevLaunch.skipsOnboarding(args) else { return false }
+      return !state.completed
+    }
+    return store.shouldPresent()
+  }
 
   /// Runs in `app`'s window: its library, and when it's done the card gives way to the browser there.
   func attach(to app: AppState) {
@@ -441,7 +451,7 @@ final class OnboardingSystem {
   /// A relaunch mid-setup (a quit, the import's Quit & Reopen): setup opens at the page it had reached, with what was
   /// decided before it (Start fresh, an import that landed); Back still reaches the browsers.
   private func resumeWhereItWas() {
-    let state = store.load()
+    let state = cachedLaunchState ?? store.load()
     guard let page = state.resumePage, !model.completed else { return }
     startedFresh = state.startedFresh ?? false
     importLanded = state.importLanded ?? false
@@ -481,6 +491,8 @@ final class OnboardingSystem {
 
   /// The page changed: what it needs.
   func pageDidAppear() {
+    cachedLaunchState = nil
+    LaunchPrefetch.clearOnboardingState()
     if !model.completed {
       // Where setup is (docs/analytics.md): a page's name, nothing picked on it.
       Analytics.capture(.setupPageShown(model.page.rawValue))
@@ -516,6 +528,8 @@ final class OnboardingSystem {
   }
 
   private func finish() {
+    cachedLaunchState = nil
+    LaunchPrefetch.clearOnboardingState()
     store.markCompleted()
     // The short setup has no Browse in peace: the pick (on by default) installs now.
     installDewAdBlocker()

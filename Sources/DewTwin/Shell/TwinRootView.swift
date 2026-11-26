@@ -173,6 +173,13 @@ final class TwinRootView: NSView {
     if AppState.peekInRoot { shellModals.asksForLayout = { [weak self] in self?.needsLayout = true } }
     observeState()
     pageSwitchCommit = TwinPageSwitchCommit(app: app, host: self)
+    // Engine-driven tab activations (CDP Target.activateTarget, chrome.tabs.update, popups) flush pending AppKit
+    // observations and layout synchronously so BrowserContainerView attaches the target tab in the same turn.
+    app.flushShellUpdates = { [weak self] in
+      guard let self, !self.layingOut, !Self.catchingUp, self.window != nil else { return }
+      TwinUpdateCycle.shared.flush()
+      self.layoutSubtreeIfNeeded()
+    }
     // What's in the shell's place, made here and on each change, never in a layout pass (a view made there starts its
     // observations inside it, and their reads join the root's).
     updateStandInDesktops()
@@ -680,7 +687,7 @@ final class TwinRootView: NSView {
     if shown || sideHost.landed { sideHost.showShadow(sideShadow, main: mainShadow, animation: shadowMotion) }
     step("mainCard") {
       mainCard.place(card: geo.mainCard, content: geo.mainContent, cornerRadius: geo.cornerRadius, band: geo.toolbarBand,
-                     peek: peek, motion: motion, neighbour: sideBySide ? geo.sideCard : nil)
+                     peek: peek, motion: motion, neighbour: sideBySide ? geo.sideCard : nil, geometryInput: geo.input)
     }
     // RootView's override dims: only in the active window with the command system, over each hole, clipped to the cards'
     // radius, on the shell's motion.

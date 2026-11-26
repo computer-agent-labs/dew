@@ -120,14 +120,20 @@ final class SignInIntro: NSObject {
   static func start(app: AppState, window: NSWindow?, userDataDirectory: URL, heldBack: Bool,
                     arguments: [String] = ProcessInfo.processInfo.arguments) -> SignInIntro? {
     guard let window else { return nil }
+    let automated = heldBack || FirstLaunchIntro.isAutomated(arguments: arguments) || AppDelegate.isAutomatedRun
+      || AppUpdater.runsTestSuite(arguments: arguments)
+    // Short-circuit before disk reads (OnboardingStateStore) and Metal device creation (MTLCreateSystemDefaultDevice).
+    guard app.requiresSignIn, !automated, AnimationPolicy.app.enabled else {
+      log.notice("first-launch intro: none")
+      return nil
+    }
     let store = FirstLaunchIntroStore(defaults: app.machineDefaults)
     let capture = SignInIntroCapture(arguments: arguments)
     let setupCompleted = OnboardingStateStore(userDataDirectory: userDataDirectory).load().completed
     let mode = FirstLaunchIntro.mode(
       signedOut: app.requiresSignIn,
       firstLaunch: capture != nil || store.isFirstLaunch(setupCompleted: setupCompleted),
-      automated: heldBack || FirstLaunchIntro.isAutomated(arguments: arguments) || AppDelegate.isAutomatedRun
-        || AppUpdater.runsTestSuite(arguments: arguments),
+      automated: automated,
       animationsAllowed: AnimationPolicy.app.enabled,
       reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || arguments.contains("--intro-reduce-motion"),
       canDrawRipple: MTLCreateSystemDefaultDevice() != nil)

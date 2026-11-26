@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import os
 import DewCore
 
 /// The extensions UX on top of the engine's `ExtensionsController`: activation/pin model, title-row
@@ -49,6 +50,8 @@ final class ExtensionsSystem {
   /// page asked; closing it would end the request).
   @ObservationIgnored private var popupUnderPrompt: String?
   @ObservationIgnored private let iconDirectory: URL
+  @ObservationIgnored private let iconIOQueue = DispatchQueue(label: "DewApp.ExtensionsSystem.iconIO", qos: .utility)
+  @ObservationIgnored private let iconWriteGeneration = OSAllocatedUnfairLock<UInt64>(initialState: 0)
   @ObservationIgnored private var icons: [String: NSImage] = [:]
   @ObservationIgnored private var popupDelegate: ExtensionPopupDelegate?
   /// The latest popup being created (an older one finishing later is dropped).
@@ -140,9 +143,13 @@ final class ExtensionsSystem {
     self.controller = controller
     self.iconDirectory = userDataDirectory.appendingPathComponent("ExtensionIcons", isDirectory: true)
     self.unpackedStore = UnpackedExtensionsStore(directory: userDataDirectory.appendingPathComponent("UnpackedExtensions", isDirectory: true))
-    self.unpackedRecord = unpackedStore.load()
-    self.model = ExtensionsModel(controller: controller,
-                                 persistence: JSONFileExtensionSettingsPersistence(url: userDataDirectory.appendingPathComponent("extensions.json")))
+    self.unpackedRecord = LaunchPrefetch.takeUnpackedRecord(for: userDataDirectory) ?? unpackedStore.load()
+    let extURL = userDataDirectory.appendingPathComponent("extensions.json")
+    let prefetchedExt = LaunchPrefetch.takeExtensionSettings(for: userDataDirectory)
+    let persistence: any ExtensionSettingsPersistence = prefetchedExt.loaded
+      ? PrefetchedExtensionSettingsPersistence(preloaded: prefetchedExt.settings, backing: JSONFileExtensionSettingsPersistence(url: extURL))
+      : JSONFileExtensionSettingsPersistence(url: extURL)
+    self.model = ExtensionsModel(controller: controller, persistence: persistence)
     commands.extensions = self
     commands.env.extensions = self
     controller.onChange = { [weak self] in self?.installedDidChange() }
@@ -184,14 +191,24 @@ final class ExtensionsSystem {
     var badgeTextColor: RGBA?
   }
 
+  /// Per-extension observation cell so an action update (e.g. a badge tick or navigation reset) invalidates only views
+  /// displaying that specific extension, and unpinned/overflow extensions trigger zero `@Observable` notifications.
+  @MainActor
+  @Observable
+  fileprivate final class ActionRevisionBucket {
+    var revision = 0
+  }
+
   /// Bumped each time the engine reports a change to an extension's action state: for one page (`browser`), or for its
-  /// default (`browser` nil), which every page without values of its own shows. A button reads it, so it draws again;
-  /// the cache below re-reads only the pages whose state changed (Chrome reports every extension at each main-frame
-  /// navigation of any page).
-  private(set) var actionRevisions: [ActionRevisionKey: Int] = [:]
+  /// default (`browser` nil), which every page without values of its own shows. Stored `@ObservationIgnored`; views
+  /// subscribe per-extension via `actionBuckets` so updating one extension never re-renders unrelated buttons or closed
+  /// overflow menus (Chrome reports every installed extension on every main-frame navigation).
+  @ObservationIgnored private(set) var actionRevisions: [ActionRevisionKey: Int] = [:]
+  @ObservationIgnored private var actionBuckets: [String: ActionRevisionBucket] = [:]
   /// Bumped when the installed list changes (an extension enabled, disabled, reloaded, updated: Chrome starts it from its
   /// manifest again without reporting a change, Dew's workspace switches included).
   private(set) var actionEpoch = 0
+  @ObservationIgnored private var actionEpochRaw = 0
   @ObservationIgnored private var actionCache: [ActionCacheKey: ActionAppearance?] = [:]
   struct ActionRevisionKey: Hashable {
     var id: String
@@ -205,28 +222,57 @@ final class ExtensionsSystem {
     var epoch: Int
   }
 
+  private func actionBucket(for id: String) -> ActionRevisionBucket {
+    if let existing = actionBuckets[id] { return existing }
+    let created = ActionRevisionBucket()
+    actionBuckets[id] = created
+    return created
+  }
+
   private func actionDidChange(_ id: String, browser: BrowserID?) {
     actionRevisions[ActionRevisionKey(id: id, browser: browser), default: 0] += 1
+    // Only notify if a visible control is actually observing this extension; unpinned/overflow extensions do zero work.
+    if let bucket = actionBuckets[id] {
+      bucket.revision &+= 1
+    }
+  }
+
+  /// Drops cached per-browser action revisions and dynamic icon bitmaps when a browser closes (prevents Back-to-1 retention).
+  func browserDidClose(_ browserID: BrowserID) {
+    if actionRevisions.keys.contains(where: { $0.browser == browserID }) {
+      actionRevisions = actionRevisions.filter { $0.key.browser != browserID }
+    }
+    if actionCache.keys.contains(where: { $0.browser == browserID }) {
+      actionCache = actionCache.filter { $0.key.browser != browserID }
+    }
   }
 
   private func actionStateMayHaveReset() {
-    actionEpoch += 1
+    actionEpochRaw += 1
+    actionEpoch = actionEpochRaw
     actionCache.removeAll()
   }
 
   /// The action state `id`'s button shows in `workspaceID`'s title row (that workspace's shown page); nil without a page,
   /// or with an engine that doesn't read it (then the button shows the extension's icon, with no badge, as before).
-  func actionAppearance(_ id: String, in workspaceID: UUID?) -> ActionAppearance? {
+  /// Pass `observe: false` from on-demand menus and tooltips so reading an unpinned extension's action state never
+  /// subscribes the caller or allocates a per-extension observation bucket.
+  func actionAppearance(_ id: String, in workspaceID: UUID?, observe: Bool = true) -> ActionAppearance? {
     // Read before anything can return: a button that found no page yet (its browser not made yet after a tab switch)
     // must still draw again at the next change (the new page's first navigation reports every extension).
-    let epoch = actionEpoch
-    let revisions = actionRevisions
+    let epoch: Int
+    if observe {
+      epoch = actionEpoch
+      _ = actionBucket(for: id).revision
+    } else {
+      epoch = actionEpochRaw
+    }
     guard controller.reportsActionChanges, let workspaceID,
           let browser = rowBrowser.map({ $0(workspaceID) }) ?? (workspaceID == currentWorkspaceID ? activeBrowser() : nil)
     else { return nil }
     let key = ActionCacheKey(id: id, browser: browser.id,
-                             pageRevision: revisions[ActionRevisionKey(id: id, browser: browser.id)] ?? 0,
-                             defaultRevision: revisions[ActionRevisionKey(id: id, browser: nil)] ?? 0, epoch: epoch)
+                             pageRevision: actionRevisions[ActionRevisionKey(id: id, browser: browser.id)] ?? 0,
+                             defaultRevision: actionRevisions[ActionRevisionKey(id: id, browser: nil)] ?? 0, epoch: epoch)
     if let cached = actionCache[key] { return cached }
     let appearance = controller.actionState(id, for: browser).map { state in
       ActionAppearance(title: state.title, icon: state.iconIsDynamic ? state.iconPNG.flatMap(NSImage.init(data:)) : nil,
@@ -260,25 +306,48 @@ final class ExtensionsSystem {
 
   /// An uninstalled extension's saved icons (its own and its install prompt's) go with it.
   func removeIconFiles(_ id: String) {
-    for name in ["\(id).png", "pending-\(id).png"] {
-      try? FileManager.default.removeItem(at: iconDirectory.appendingPathComponent(name))
+    iconWriteGeneration.withLock { $0 &+= 1 }
+    let dir = iconDirectory
+    iconIOQueue.sync {
+      for name in ["\(id).png", "pending-\(id).png"] {
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
+      }
     }
     icons[id] = nil
   }
 
   private func writeIcons() {
-    try? FileManager.default.createDirectory(at: iconDirectory, withIntermediateDirectories: true)
-    for info in model.installed {
-      guard let data = info.iconPNG else { continue }
-      try? data.write(to: iconDirectory.appendingPathComponent("\(info.id).png"), options: .atomic)
-    }
     icons = [:]
+    let gen = iconWriteGeneration.withLock {
+      $0 &+= 1
+      return $0
+    }
+    let pairs: [(String, Data)] = model.installed.compactMap { info in
+      guard let data = info.iconPNG else { return nil }
+      return (info.id, data)
+    }
+    guard !pairs.isEmpty else { return }
+    let dir = iconDirectory
+    let genBox = iconWriteGeneration
+    iconIOQueue.async {
+      let fm = FileManager.default
+      try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+      for (id, data) in pairs {
+        guard genBox.withLock({ $0 }) == gen else { return }
+        let url = dir.appendingPathComponent("\(id).png")
+        if let existing = try? Data(contentsOf: url), existing == data { continue }
+        try? data.write(to: url, options: .atomic)
+      }
+    }
   }
 
   func installedDidChange() {
     let previousNew = model.newlyInstalledID
     actionStateMayHaveReset()
     model.reloadInstalled()
+    if !actionBuckets.isEmpty {
+      actionBuckets = actionBuckets.filter { model.info($0.key) != nil }
+    }
     runDefaultsLaunchCheckIfReady()
     // Dew's own ad blocker landed after its install reported a failure: it's the blocker now.
     if defaultInstallers[UBlockOriginLite.id] != nil, model.info(UBlockOriginLite.id) != nil { installDewAdBlocker(announce: false) }
@@ -792,5 +861,36 @@ final class ExtensionPopupDelegate: BrowserHandleDelegate {
     system.context.createTab(url: url, options: TabOpenOptions())
     system.closePopup()
     return .handled
+  }
+}
+
+/// Returns a launch-prefetched `ExtensionSettings` once on initial `load()`, then delegates all subsequent reads and
+/// writes directly to `JSONFileExtensionSettingsPersistence`.
+private final class PrefetchedExtensionSettingsPersistence: ExtensionSettingsPersistence, @unchecked Sendable {
+  private let lock = NSLock()
+  private var preloaded: ExtensionSettings??
+  private let backing: JSONFileExtensionSettingsPersistence
+
+  init(preloaded: ExtensionSettings?, backing: JSONFileExtensionSettingsPersistence) {
+    self.preloaded = .some(preloaded)
+    self.backing = backing
+  }
+
+  func load() -> ExtensionSettings? {
+    lock.lock()
+    if let cached = preloaded {
+      preloaded = nil
+      lock.unlock()
+      return cached
+    }
+    lock.unlock()
+    return backing.load()
+  }
+
+  func save(_ settings: ExtensionSettings) {
+    lock.lock()
+    preloaded = nil
+    lock.unlock()
+    backing.save(settings)
   }
 }

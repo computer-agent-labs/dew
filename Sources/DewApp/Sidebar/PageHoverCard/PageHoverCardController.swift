@@ -71,6 +71,8 @@ final class PageHoverCardController {
 
   /// The list sampled its hover: `target` is the page row under the pointer and its pill (window coordinates), if any.
   func hoverChanged(_ target: (tab: BrowserTab, pill: CGRect)?, in window: NSWindow?, sidebar: CGRect?) {
+    // Fast path when no row is hovered and nothing is waiting/shown.
+    if target == nil, hoveredTab == nil, shownTab == nil, suppressedID == nil, app.sidebar.pageButtonHoverID == nil { return }
     // A row's button hover is its row's: its "exited" can be missed as the buttons go with the row's hover.
     if let id = app.sidebar.pageButtonHoverID, id != target?.tab.id { app.sidebar.pageButtonHoverID = nil }
     // Left the row whose card was taken away: the next visit has one again.
@@ -86,7 +88,7 @@ final class PageHoverCardController {
     }
     guard eligible !== hoveredTab else {
       // The same row: its card follows it if the row moved under a still pointer.
-      if let target, eligible != nil, shownTab === eligible {
+      if let target, eligible != nil, shownTab === eligible, pill != target.pill {
         pill = target.pill
         place(glide: false)
       }

@@ -28,7 +28,8 @@ final class TwinTopBar: NSView {
   private let sidebarProbe = TwinAnchorHost()
   private let mainPill: TwinTitlePill
   /// Split screen: the side page's back / forward and title pill, before the right-hand buttons over the side card.
-  private let sidePill: TwinTitlePill
+  /// Built lazily on first split screen so single-pane windows don't pay for a second 2,000-line title pill at launch.
+  private var sidePill: TwinTitlePill?
   /// An extension's side panel's title in the side row (group 3's `TwinExtensionSidePanelTitle`), by extension, with its
   /// `.transition(.opacity)`.
   private var extensionTitle: (id: String, view: NSView, fade: TwinOpacityTransition)?
@@ -82,7 +83,6 @@ final class TwinTopBar: NSView {
     downloads = TwinTopBarButton(symbol: "arrow.down.circle", identifier: "topbar.downloads")
     downloads.progressFrameID = "topbar.downloads.progress"
     mainPill = TwinTitlePill(app: app, side: false)
-    sidePill = TwinTitlePill(app: app, side: true)
     rightCluster = TwinButtonCluster(place: .topBar, app: app, home: [.focusMode: focusMode, .dewAgent: dewAgent, .downloads: downloads,
                                                                       .splitScreen: splitScreen])
     sidebarRow = TwinButtonCluster(place: .sidebar, app: app, home: [.lazySearch: lazySearch])
@@ -93,7 +93,7 @@ final class TwinTopBar: NSView {
     addSubview(leftSegment)
     marginChrome.setAccessibilityIdentifier("topbar.dragStrip.margin")
     for view in [leftChrome, lights, sidebarProbe, sidebarToggle, sidebarRow] as [NSView] { leftSegment.addSubview(view) }
-    for view in [mainChrome, rightChrome, mainPill, sidePill, rightCluster] as [NSView] { mainSegment.addSubview(view) }
+    for view in [mainChrome, rightChrome, mainPill, rightCluster] as [NSView] { mainSegment.addSubview(view) }
     E2EViewFramesTwin.tag(sidebarProbe, "topbar.sidebarRow")
     // TopBarRightButtons' `.e2eFrame("topbar.buttons")`: the right-hand cluster, exactly as wide as what it draws.
     E2EViewFramesTwin.tag(rightCluster, "topbar.buttons")
@@ -111,11 +111,7 @@ final class TwinTopBar: NSView {
     // A card narrower than its row cuts the row off (`.frame(minWidth: 0, maxWidth: .infinity).clipped()`) rather than
     // drawing past it, over the stoplights or the right-hand buttons: each pill lays out at least its minimum wide and is
     // cut at its row's edge (`rowClip`, set in layout). Its minimum changing (reload on hover) lays the row out again.
-    for pill in [mainPill, sidePill] {
-      pill.onMinimumWidthChange = { [weak self] in self?.needsLayout = true }
-    }
-    // The side row comes in with split screen (`.transition(.opacity)`).
-    sidePill.isHidden = true
+    mainPill.onMinimumWidthChange = { [weak self] in self?.needsLayout = true }
     leftSegment.isHidden = true
     mainSegment.isHidden = true
     for segment in [leftSegment, mainSegment] { segment.autoresizingMask = [.width, .height] }
@@ -537,6 +533,17 @@ final class TwinTopBar: NSView {
     resplit()
   }
 
+  /// Builds the side page's title pill on first split screen, outside layout (never during a layout pass).
+  private func ensureSidePill() -> TwinTitlePill {
+    if let sidePill { return sidePill }
+    let pill = TwinTitlePill(app: app, side: true)
+    pill.onMinimumWidthChange = { [weak self] in self?.needsLayout = true }
+    pill.isHidden = true
+    mainSegment.addSubview(pill, positioned: .above, relativeTo: mainPill)
+    sidePill = pill
+    return pill
+  }
+
   /// The rows' pages and the side row's extension title, from what it shows: set here, in the observations or init, never
   /// in layout (a pill taking a new page starts observing it).
   private func updateRows() {
@@ -546,7 +553,12 @@ final class TwinTopBar: NSView {
     let mainTab = split ? shown.mainPaneTab.tab : shown.focusedTab.tab
     if mainPill.tab !== mainTab { mainPill.tab = mainTab }
     let sideTab = split ? shown.sideTab.tab : nil
-    if sidePill.tab !== sideTab { sidePill.tab = sideTab }
+    if let sideTab {
+      let pill = ensureSidePill()
+      if pill.tab !== sideTab { pill.tab = sideTab }
+    } else if let pill = sidePill, pill.tab != nil {
+      pill.tab = nil
+    }
     // The side row: an extension's side panel's title over its side card (group 3's `TwinExtensionSidePanelTitle`).
     // One that goes fades out in the next layout; a new one fades in there (`.transition(.opacity)`).
     if split, sideTab == nil, let id = shown.extensionSidePanelID {
@@ -631,6 +643,7 @@ final class TwinTopBar: NSView {
     put(toggle, CGRect(x: x, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
     var end = x + toggleSize.width
     let showsRow = !row.state.items.isEmpty || row.state.editing
+    let wasOverflow = row.showsOverflow
     row.showsOverflow = (width ?? .infinity) >= Metrics.sidebarMinWidth
     row.isHidden = !showsRow
     if showsRow {
@@ -643,9 +656,13 @@ final class TwinTopBar: NSView {
         rowWidth = row.fit(room: bandRoom)
         rowX = end + 10
       }
-      put(row, CGRect(x: rowX, y: rowTop, width: rowWidth, height: rowHeight))
-      row.needsLayout = true
-      row.layoutSubtreeIfNeeded()
+      let nextFrame = CGRect(x: rowX, y: rowTop, width: rowWidth, height: rowHeight)
+      let sizeChanged = abs(row.frame.width - nextFrame.width) > 0.5 || abs(row.frame.height - nextFrame.height) > 0.5
+      put(row, nextFrame)
+      if sizeChanged || row.needsLayout || row.layoutMotion != nil || wasOverflow != row.showsOverflow {
+        row.needsLayout = true
+        row.layoutSubtreeIfNeeded()
+      }
       // On the band its frame is `.frame(maxWidth: bandRoom, alignment: .leading)`: it takes the band's room whatever its
       // buttons need, so the page's row starts where it would beside the sidebar at its saved width.
       end = rowX + (width == nil ? max(rowWidth, bandRoom) : rowWidth)
@@ -847,9 +864,13 @@ final class TwinTopBar: NSView {
     rightCluster.isHidden = !showsMain
     var right = bounds.width - 15 - clusterWidth
     if showsMain {
-      put(rightCluster, CGRect(x: right, y: rowTop, width: clusterWidth, height: rowHeight))
-      rightCluster.needsLayout = true
-      rightCluster.layoutSubtreeIfNeeded()
+      let nextFrame = CGRect(x: right, y: rowTop, width: clusterWidth, height: rowHeight)
+      let sizeChanged = abs(rightCluster.frame.width - nextFrame.width) > 0.5 || abs(rightCluster.frame.height - nextFrame.height) > 0.5
+      put(rightCluster, nextFrame)
+      if sizeChanged || rightCluster.needsLayout || layoutMotion != nil {
+        rightCluster.needsLayout = true
+        rightCluster.layoutSubtreeIfNeeded()
+      }
     } else {
       right = bounds.width - 15
     }
@@ -867,7 +888,7 @@ final class TwinTopBar: NSView {
     // The side row: from the handle's column (and 7 pt) past the main card's edge to 30 pt before the right-hand buttons;
     // the side page's pill, or an extension's side panel's title, or nothing over another side view. Their pages and
     // the title are set outside layout (`updateRows`).
-    let sideTab = split ? sidePill.tab : nil
+    let sideTab = split ? sidePill?.tab : nil
     // The side row's group comes and goes on `.transition(.opacity)` under the change's curve (split screen opening or
     // closing); under a Peek at once. Leaving, it fades where it was, with what it last showed.
     for leaving in leavingTitles {
@@ -877,29 +898,31 @@ final class TwinTopBar: NSView {
       }
     }
     leavingTitles.removeAll()
-    let sideArriving = showsMain && split && sideTab != nil && !sidePill.rowFade.isShown(sidePill)
-    sidePill.rowFade.show(sidePill, showsMain && split && sideTab != nil, animation: layoutMotion)
+    let sideArriving = sidePill.map { showsMain && split && sideTab != nil && !$0.rowFade.isShown($0) } ?? false
+    if let sidePill { sidePill.rowFade.show(sidePill, showsMain && split && sideTab != nil, animation: layoutMotion) }
     let titleArriving = extensionTitle.map { showsMain && split && !$0.fade.isShown($0.view) } ?? false
     if let title = extensionTitle { title.fade.show(title.view, showsMain && split, animation: layoutMotion) }
     if showsMain && split {
       let start = geometry.mainCard.maxX - geometry.topBar.minX + ShellGeometry.handleColumn + Self.cardInset
       let frame = CGRect(x: start, y: rowTop, width: max(0, right - 30 - start), height: rowHeight)
-      // The side row's group: its frame is its clip; the pill in it lays out at least its minimum wide from the leading
-      // edge (cut at the row's height: the group's frame is the row's).
-      let pillFrame = CGRect(x: start, y: rowTop, width: max(frame.width, sidePill.minimumWidth), height: rowHeight)
-      sidePill.rowClip = CGRect(x: 0, y: 0, width: frame.width, height: rowHeight)
       // Coming in, at its place at once (only its fade runs).
       if sideTab == nil, let view = extensionTitle?.view {
         Self.look(view, sideLook)
         if titleArriving { TwinLayerMotion.set(view, frame: frame, animation: nil) } else { put(view, frame) }
       }
-      sidePill.ink = sideInk
-      Self.look(sidePill, sideLook)
-      if sideArriving {
-        TwinLayerMotion.set(sidePill, frame: pillFrame, animation: nil)
-        sidePill.needsLayout = true
-      } else {
-        put(sidePill, pillFrame)
+      if let sidePill {
+        // The side row's group: its frame is its clip; the pill in it lays out at least its minimum wide from the leading
+        // edge (cut at the row's height: the group's frame is the row's).
+        let pillFrame = CGRect(x: start, y: rowTop, width: max(frame.width, sidePill.minimumWidth), height: rowHeight)
+        sidePill.rowClip = CGRect(x: 0, y: 0, width: frame.width, height: rowHeight)
+        sidePill.ink = sideInk
+        Self.look(sidePill, sideLook)
+        if sideArriving {
+          TwinLayerMotion.set(sidePill, frame: pillFrame, animation: nil)
+          sidePill.needsLayout = true
+        } else {
+          put(sidePill, pillFrame)
+        }
       }
     }
     mainPill.isHidden = !showsMain || mainPill.tab == nil

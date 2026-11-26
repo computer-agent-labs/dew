@@ -17,10 +17,15 @@ import QuartzCore
 ///
 /// Only for a page switch: the same workspace in front, a next-turn refresh due and the main pane not showing the page
 /// yet. A burst under 0.1 s apart (debounced), a swipe chain (it holds the panes), a background change (100 ms) or a
-/// workspace switch commit once, as before. `DEW_TWIN_SWITCH_COMMIT_OLD=1`: one commit at the pass's end, as before.
+/// workspace switch commit once, as before. `DEW_TWIN_SWITCH_COMMIT_EARLY=1`: opt back in to the early commit.
 @MainActor
 final class TwinPageSwitchCommit {
-  static let isOn = ProcessInfo.processInfo.environment["DEW_TWIN_SWITCH_COMMIT_OLD"] != "1"
+  /// Off by default now that `AppState.refreshDisplayedTabs(nextTurn: true)` runs `applyBeforeCommit` in the same
+  /// run-loop turn and `TwinPageCard` wires `app.attachPrimaryBrowserImmediately`: forcing an earlier synchronous
+  /// `CATransaction.flush()` before `refreshDisplayedTabs` burned the current 120 Hz vsync slot on the sidebar
+  /// highlight alone and pushed the new page onto Frame N+1 (+8.3 ms in `Tab switch -> shown`).
+  /// Opt-in diagnostic switch: `DEW_TWIN_SWITCH_COMMIT_EARLY=1`.
+  static let isOn = ProcessInfo.processInfo.environment["DEW_TWIN_SWITCH_COMMIT_EARLY"] == "1"
 
   private weak var app: AppState?
   /// The root whose window commits.

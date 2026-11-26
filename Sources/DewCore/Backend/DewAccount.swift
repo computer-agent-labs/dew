@@ -1,8 +1,7 @@
 import Foundation
 import Observation
 
-/// The Dew account: sign-in with an emailed code or link, Apple or Google; the hourly check-in; log out; and bringing a
-/// SigmaOS profile over.
+/// The Dew account: sign-in with an emailed code or link, Apple or Google; the hourly check-in; and log out.
 ///
 /// Signing in or out never deletes workspaces and pages, and each account's are its own: a session runs only on its own
 /// account's data (`accountData`; a session for another account opens in a launch of its own). The session token is
@@ -160,17 +159,17 @@ public final class DewAccount {
   /// Dew's session tokens. Anything else in the store isn't a Dew session (one an earlier build kept): signed out.
   public static let tokenPrefix = "dew_"
 
-  public init(api: DewAPIClient, tokenStore: any DewTokenStore, defaults: UserDefaults) {
+  public init(api: DewAPIClient, tokenStore: any DewTokenStore, defaults: UserDefaults, preloadedToken: String?? = nil) {
     self.api = api
     self.tokenStore = tokenStore
     self.defaults = defaults
-    loadStoredSession()
+    loadStoredSession(preloaded: preloadedToken)
   }
 
   /// The session in the token store. A token that isn't Dew's (not `dew_…`) is never sent: signed out, until a sign-in
   /// replaces it.
-  private func loadStoredSession() {
-    token = tokenStore.load().flatMap { $0.hasPrefix(Self.tokenPrefix) ? $0 : nil }
+  private func loadStoredSession(preloaded: String?? = nil) {
+    token = (preloaded ?? tokenStore.load()).flatMap { $0.hasPrefix(Self.tokenPrefix) ? $0 : nil }
     if token != nil {
       profile = defaults.data(forKey: Self.profileDefaultsKey).flatMap { try? JSONDecoder().decode(Profile.self, from: $0) }
       isSignedIn = true

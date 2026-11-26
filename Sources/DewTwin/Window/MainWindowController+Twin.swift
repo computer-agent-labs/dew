@@ -5,6 +5,16 @@ import DewCore
 // twin's shell view (`TwinRootView`), and the shell's motion goes through `TwinMotion`.
 
 extension MainWindowController {
+  /// The twin draws its own `KeyDim` inside `TwinRootView` rather than an external `CommandLayer` hosting view.
+  static let usesExternalCommandLayer = false
+
+  /// Warms the twin's card shadow slices off-main once AppKit is running (called right before `CefInitialize` so
+  /// RenderBox/Metal setup overlaps engine boot without touching `NSScreen.main` before `app.run()`).
+  static func warmLaunchShadowSlices() {
+    TwinCardShadow.warmUpSlices()
+    TwinSymbolOutlines.warmUp()
+  }
+
   /// The window's content: the whole shell (`TwinRootView`).
   static func makeRootView(app: AppState) -> NSView {
     // The cards' shadow slices start drawing off the main thread now, before the shell is built (RenderBox's first
@@ -24,17 +34,17 @@ extension MainWindowController {
 
   /// None: the twin's toast layer is in its root (`TwinRootView.toastLayer`, an AppKit view whose layout never lays out
   /// the root; today's frame-view layer is for SwiftUI's sake, see TwinRootView's toast note).
-  static func makeToastLayer(above root: NSView, app: AppState) -> ToastHostingView? { nil }
+  static func makeToastLayer(above root: NSView, relativeTo anchor: NSView? = nil, app: AppState) -> ToastHostingView? { nil }
 
   /// None: the twin's command modals and its not-key dim are in its root (`TwinModalLayer`, `TwinRootView.keyDim`), AppKit
   /// views whose layout never lays out the root; the frame-view layer is for SwiftUI's sake, as the toast layer is.
   /// The bar's layout-at-once still reaches the twin's layer: it sets `AppState.commandLayerView` itself.
-  static func makeCommandLayer(above root: NSView, app: AppState) -> NSView? { nil }
+  static func makeCommandLayer(above root: NSView, relativeTo anchor: NSView? = nil, app: AppState) -> NSView? { nil }
 
   /// None: the twin's Peek, pages' questions and pop-ups are in its root (`TwinShellModalLayer`, its
   /// `ModalLayerHostingView`), AppKit views whose layout never lays out the root; the frame-view layer is for SwiftUI's
   /// sake (a hosting view held in the root's tree shared the root's updates).
-  static func makeModalLayer(above root: NSView, app: AppState) -> NSView? { nil }
+  static func makeModalLayer(above root: NSView, relativeTo anchor: NSView? = nil, app: AppState) -> NSView? { nil }
 
   /// Runs `body` with the shell's animations off (a live resize follows the window's edge instead of a spring).
   func withoutShellAnimation(_ body: () -> Void) {

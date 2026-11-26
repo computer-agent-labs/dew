@@ -80,6 +80,8 @@ NS_SWIFT_UI_ACTOR
 /// The view to embed. Stable for the browser's lifetime.
 @property(nonatomic, readonly) NSView* hostView;
 @property(nonatomic, weak, nullable) id<DewBrowserDelegate> delegate;
+/// When YES, non-redirect http/https subframe navigations skip the delegate's `decidePolicyForURL:` bridge.
+@property(nonatomic) BOOL skipsSimpleSubframePolicy;
 /// True for helper browsers the engine uses internally (never shown to the app).
 @property(nonatomic, readonly) BOOL isInternal;
 
@@ -228,6 +230,9 @@ NS_SWIFT_UI_ACTOR
 - (void)evaluateJavaScript:(NSString*)script
                userGesture:(BOOL)userGesture
                 completion:(void (^)(NSString* _Nullable json, NSString* _Nullable error))completion;
+/// Reads up to 4000 characters of visible text from the main frame directly via renderer IPC (no DevTools session /
+/// V8 Inspector attach) for Translator page-language detection. Completion receives nil if the browser/frame is unavailable.
+- (void)sampleLanguageTextWithCompletion:(void (^)(NSString* _Nullable text))completion;
 /// Runs `script` in the main world of each of the page's frames whose URL `match` accepts (out-of-process frames too),
 /// straight from the browser process (`CefFrame::ExecuteJavaScript`): no other frame's script sees it. Fire and forget;
 /// returns how many frames it was sent to.

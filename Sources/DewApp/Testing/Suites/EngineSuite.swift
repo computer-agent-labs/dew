@@ -876,6 +876,75 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitForJS(br.handle, "window.__earlyNext === true", timeout: 5)
       }
 
+      s.test("media: autoplay audio in a closed shadow root and detached new Audio arm the observer without calling play()",
+             requires: web) { ctx in
+        // 1. Fresh document (kMediaKeeper not armed yet): closed shadow root <audio autoplay> without .play().
+        let br = try await ctx.openBrowser(try ctx.fixture("/nav/a.html"))
+        _ = try await ctx.js(br.handle, """
+          (() => {
+            const host = document.createElement('div');
+            document.body.appendChild(host);
+            const sr = host.attachShadow({ mode: 'closed' });
+            const a = document.createElement('audio');
+            a.autoplay = true;
+            a.src = '/media/tone-long.webm';
+            window.__shadowAudio = a;
+            sr.appendChild(a);
+            return true;
+          })()
+          """, userGesture: true)
+        try await ctx.waitUntil("closed shadow root autoplay audio is heard", timeout: 8) {
+          br.state.isAudible && br.state.mediaSession?.isPlaying == true
+        }
+        br.handle.mediaControl(.pause)
+        try await ctx.waitUntil("pause reaches closed shadow root autoplay audio", timeout: 5) {
+          br.state.mediaSession?.isPlaying == false
+        }
+        ctx.expectEqual(try await ctx.js(br.handle, "window.__shadowAudio.paused"), .bool(true), "shadow audio paused")
+
+        // 2. Already-armed document: a second closed shadow root created after arming is still observed.
+        _ = try await ctx.js(br.handle, """
+          (() => {
+            const host = document.createElement('div');
+            document.body.appendChild(host);
+            const sr = host.attachShadow({ mode: 'closed' });
+            const a = document.createElement('audio');
+            a.autoplay = true;
+            a.src = '/media/tone-long.webm';
+            window.__shadowAudio2 = a;
+            sr.appendChild(a);
+            return true;
+          })()
+          """, userGesture: true)
+        try await ctx.waitUntil("post-arm closed shadow root autoplay audio is heard", timeout: 8) {
+          br.state.isAudible && br.state.mediaSession?.isPlaying == true
+        }
+        br.handle.mediaControl(.pause)
+        try await ctx.waitUntil("pause reaches second shadow audio", timeout: 5) {
+          br.state.mediaSession?.isPlaying == false
+        }
+
+        // 3. Fresh document: detached `new Audio(...)` with autoplay = true (never appended, never calls .play()).
+        br.handle.load(try ctx.fixture("/nav/b.html"))
+        try await ctx.waitUntil("previous session cleared on navigation", timeout: 8) { br.state.mediaSession == nil }
+        _ = try await ctx.js(br.handle, """
+          (() => {
+            const a = new Audio('/media/tone-long.webm');
+            a.autoplay = true;
+            window.__detachedAudio = a;
+            return true;
+          })()
+          """, userGesture: true)
+        try await ctx.waitUntil("detached autoplay Audio is heard", timeout: 8) {
+          br.state.isAudible && br.state.mediaSession?.isPlaying == true
+        }
+        br.handle.mediaControl(.pause)
+        try await ctx.waitUntil("pause reaches detached autoplay Audio", timeout: 5) {
+          br.state.mediaSession?.isPlaying == false
+        }
+        ctx.expectEqual(try await ctx.js(br.handle, "window.__detachedAudio.paused"), .bool(true), "detached audio paused")
+      }
+
       // MARK: Downloads
       s.test("downloads: attachment, PDF, download attribute, blob — no dialog, delegate destination", requires: web) { ctx in
         let ep = try ctx.unwrap(ctx.suiteContext.storage["engineProbe"] as? E2EEngineProbe, "engine probe installed")

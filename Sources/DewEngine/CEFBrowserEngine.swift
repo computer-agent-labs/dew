@@ -5,8 +5,16 @@ import DewCore
 @MainActor
 final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   let core: DewEngineCore
-  weak var delegate: (any BrowserEngineDelegate)?
+  weak var delegate: (any BrowserEngineDelegate)? {
+    didSet {
+      guard delegate != nil, !pendingUnparentedBrowsers.isEmpty else { return }
+      DispatchQueue.main.async { [weak self] in
+        MainActor.assumeIsolated { self?.drainPendingUnparentedBrowsers() }
+      }
+    }
+  }
   private var handles: [Int: CEFBrowserHandle] = [:]  // handleIdentifier -> wrapper (alive until closed)
+  private var pendingUnparentedBrowsers: [(CEFBrowserHandle, OpenDisposition)] = []
   private var downloads: [Int: CEFDownloadItem] = [:]
   private(set) lazy var extensionsController = CEFExtensionsController(engine: self)
   var extensions: any ExtensionsController { extensionsController }
@@ -26,7 +34,8 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     let (kind, profileID) = Self.coreProfile(config.profile)
     let native = core.createBrowser(with: config.initialURL.map(EnginePages.engineURL), profileKind: kind, profileID: profileID,
                                 backgroundColor: config.backgroundColor.nsColor, hidden: config.startsHidden,
-                                afterCommit: config.createsAfterCommit)
+                                afterCommit: config.createsAfterCommit, deferUntilLoad: config.deferCreationUntilLoad,
+                                initialSize: config.initialSize, emptySpare: config.emptySpare)
     return handle(for: native)
   }
 
@@ -42,6 +51,16 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
 
   func handleClosed(_ h: CEFBrowserHandle) {
     handles[h.core.handleIdentifier] = nil
+    pendingUnparentedBrowsers.removeAll { $0.0 === h }
+  }
+
+  private func drainPendingUnparentedBrowsers() {
+    guard !core.isShutDown, let delegate, !pendingUnparentedBrowsers.isEmpty else { return }
+    let pending = pendingUnparentedBrowsers
+    pendingUnparentedBrowsers.removeAll()
+    for (handle, disposition) in pending where !handle.core.isClosed {
+      delegate.engine(self, didCreateUnparentedBrowser: handle, disposition: disposition)
+    }
   }
 
   var liveHandles: [CEFBrowserHandle] { Array(handles.values) }
@@ -296,6 +315,13 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   /// Synchronous shutdown for `applicationWillTerminate` (pumps Chromium until browsers are closed).
   func shutdownNow() { core.shutdown() }
 
+  func startMessagePump() { core.startMessagePump() }
+  func pumpLaunchWork() { core.pumpLaunchWork() }
+  func pumpLaunchWork(budgetMs: Double) { core.pumpLaunchWork(withBudgetMs: budgetMs) }
+  @discardableResult func pumpUntilAccountProfileReady(budgetMs: Double) -> Bool {
+    core.pumpUntilAccountProfileReady(withBudgetMs: budgetMs)
+  }
+
   /// A private page's id goes to the engine as "<parent>/<id>" when its parent is an isolated profile (the engine's
   /// `dew::OffTheRecordParentID`), so every engine call keeps taking one profile id.
   static func coreProfile(_ p: ProfileKind) -> (DewProfileKind, String?) {
@@ -352,7 +378,12 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
 
   func engine(_ engine: DewEngineCore, didCreateUnparentedBrowser browser: DewBrowser, disposition: DewDisposition) {
     let h = handle(for: browser)
-    delegate?.engine(self, didCreateUnparentedBrowser: h, disposition: CEFBrowserHandle.disposition(disposition))
+    let mapped = CEFBrowserHandle.disposition(disposition)
+    if let delegate {
+      delegate.engine(self, didCreateUnparentedBrowser: h, disposition: mapped)
+    } else if !pendingUnparentedBrowsers.contains(where: { $0.0 === h }) {
+      pendingUnparentedBrowsers.append((h, mapped))
+    }
   }
 
   func engineExtensionsDidChange(_ engine: DewEngineCore) {

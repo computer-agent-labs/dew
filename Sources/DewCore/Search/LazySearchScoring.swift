@@ -119,8 +119,7 @@ public enum LazySearchScoring {
     }
     // A past search ("pink bean bag – Google Search") isn't the site, so typing "goo" doesn't list every Google search
     // before Google itself. It still matches by the words of its title.
-    let isSearchPage = candidate.url.map(isSearchResultsPage) ?? false
-    if !isSearchPage, compact.count >= 2, let site = candidate.hostTokens.tokens.first, site.hasPrefix(compact) { return .site }
+    if !candidate.isSearchResultsPage, compact.count >= 2, let site = candidate.hostTokens.tokens.first, site.hasPrefix(compact) { return .site }
     if candidate.titleTokens.matches(terms) || candidate.hostTokens.matches(terms) {
       if let first = candidate.titleTokens.tokens.first, first.hasPrefix(terms[0]) { return .titleStart }
       return .words

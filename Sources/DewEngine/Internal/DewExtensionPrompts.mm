@@ -375,12 +375,16 @@ static void RouteChromePrompt(DewChromeExtensionPrompt* prompt) {
     [page chromeAsksInstall:prompt];
     return;
   }
+  __weak DewEngineCore* weakEngine = engine;
   DewExtensionInstallRequest* request = [[DewExtensionInstallRequest alloc] initWithID:prompt.extensionID
                                                                                 name:prompt.name
                                                                                 icon:nil
                                                                          permissions:prompt.lines
                                                                              handler:^(BOOL install) {
                                                                                [prompt answer:install];
+                                                                               if (install) {
+                                                                                 [weakEngine ensureExtensionsManagementObserver];
+                                                                               }
                                                                              }];
   request.finalConfirmation = YES;
   [engine.delegate engine:engine extensionInstallRequest:request];

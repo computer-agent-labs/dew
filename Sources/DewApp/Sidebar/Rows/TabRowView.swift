@@ -83,7 +83,7 @@ struct TabRowView: View {
   private var isActiveRow: Bool { tab.isActiveInTabList(appletOpen: appletOpen) }
   /// The list hands the hover to the row under the real pointer (`TabListController.reconcileHover`): a row holds no
   /// hover of its own, so it can't stay hovered after the pointer, or the page it showed, has gone.
-  private var hovered: Bool { tab.liveState.sidebarHover != .none && !app.sidebar.isDragging }
+  private var hovered: Bool { !preview && tab.liveState.sidebarHover != .none && !app.sidebar.isDragging }
   /// The left third of the pill: the select-box zone (the favicon turns into the grip).
   private var hoveringLeftHalf: Bool { hovered && tab.liveState.sidebarHover == .grip }
   /// The lock shows on a row hovered a moment (to lock it), and on a locked one: always where nothing else says it's
@@ -107,16 +107,23 @@ struct TabRowView: View {
   // MARK: Colours
 
   private func tabColor(opaqueAccent: Bool) -> Color {
-    let base = app.preferences.colorScheme == .magic ? palette.accent : sidebarSectionColor(section, palette: palette)
-    // Incognito's pill is neutral white (Ink glass); the sub-page indicator keeps the accent.
-    let colored = opaqueAccent ? base : palette.neutralSelection?.page ?? base.opacity(0.25)
-    let grey = palette.frameHighlight
-    switch pill.fill {
-    case .tint: return colored
-    // Two thirds of the tint; Incognito's stays grey.
-    case .hover: return palette.neutralSelection == nil ? base.opacity(0.25 * 2 / 3) : grey
-    case .grey: return grey
-    case .none: return grey.opacity(0)
+    tabColor(for: pill.fill, opaqueAccent: opaqueAccent)
+  }
+
+  private func tabColor(for fill: TabRowPill.Fill, opaqueAccent: Bool) -> Color {
+    // Check the pill's fill before reading `palette`: unhighlighted, unhovered rows (`.none`) draw `.clear` and don't
+    // need to subscribe to `palette.accent` or `palette.frameHighlight` and re-render on every Magic colour change.
+    switch fill {
+    case .none: return .clear
+    case .grey: return palette.frameHighlight
+    case .tint:
+      if !opaqueAccent, let neutral = palette.neutralSelection?.page { return neutral }
+      let base = app.preferences.colorScheme == .magic ? palette.accent : sidebarSectionColor(section, palette: palette)
+      return opaqueAccent ? base : base.opacity(0.25)
+    case .hover:
+      if palette.neutralSelection != nil { return palette.frameHighlight }
+      let base = app.preferences.colorScheme == .magic ? palette.accent : sidebarSectionColor(section, palette: palette)
+      return base.opacity(0.25 * 2 / 3)
     }
   }
 
@@ -142,6 +149,7 @@ struct TabRowView: View {
   /// (`LockedSection.isEnabled`, a plain static), and its flip may keep the rows rather than make them again. An unlocked
   /// subpage of a locked page becomes a target with nothing of its own changed, and reads the hover from there.
   private var struckByCleanUp: Bool {
+    guard !preview else { return false }
     _ = app.preferences.lockedSectionEnabled
     if Self.cleanUpHoverAllRows { return app.sidebar.hoveringCleanUp && LockedSection.isClearTarget(tab) }
     return LockedSection.isClearTarget(tab) && app.sidebar.hoveringCleanUp
@@ -169,7 +177,8 @@ struct TabRowView: View {
   private var previewBody: some View {
     HStack(spacing: 0) {
       if isSubTab {
-        SubTabIndicator(highlighted: isActiveRow, isHovered: false, color: tabColor(opaqueAccent: true))
+        SubTabIndicator(highlighted: isActiveRow, isHovered: false,
+                        color: isActiveRow ? tabColor(opaqueAccent: true) : .primary)
           .frame(width: leftIconWidth)
           .padding(.leading, tabPadding)
       }
@@ -183,8 +192,9 @@ struct TabRowView: View {
     return ZStack(alignment: .leading) {
       HStack(spacing: 0) {
         if isSubTab {
-          SubTabIndicator(highlighted: isActiveRow || (isDragPlaceholder && isDragPlaceholderLit), isHovered: hovered,
-                          color: tabColor(opaqueAccent: true))
+          let subHighlighted = isActiveRow || (isDragPlaceholder && isDragPlaceholderLit)
+          SubTabIndicator(highlighted: subHighlighted, isHovered: hovered,
+                          color: subHighlighted ? tabColor(opaqueAccent: true) : .primary)
             .frame(width: leftIconWidth)
             .padding(.leading, tabPadding)
         }
@@ -325,8 +335,9 @@ struct TabRowView: View {
                           strikethrough: previewsDone || tab.parent?.liveState.sidebarDonePreview == true
                             || struckByCleanUp,
                           // The page's card shows its whole title (`PageHoverCardController`): no tooltip as well. A page on
-                          // screen has no card, so it keeps its tooltip.
-                          revealsTitle: !showRenameNudge
+                          // screen has no card, so it keeps its tooltip. Checked only while hovered (never in a preview) so
+                          // unhovered rows don't subscribe to `visibleTabIDs` and re-render on every tab switch.
+                          revealsTitle: !preview && hovered && !showRenameNudge
                             && !(app.preferences.pagePreviews && !app.runtime.visibleTabIDs.contains(tab.id)))
             }
             if showRenameNudge {
@@ -384,7 +395,8 @@ struct TabRowView: View {
   private var background: some View {
     GeometryReader { proxy in
       let _ = TabRowCounters.noteBackground(tab.id)
-      let color = pressed && pill.fill == .none ? palette.frameHighlight : tabColor(opaqueAccent: false)
+      let fill = pill.fill
+      let color = pressed && fill == .none ? palette.frameHighlight : tabColor(for: fill, opaqueAccent: false)
       if Self.loadingSpringEveryTick {
         RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
           .fill(color)
@@ -518,7 +530,7 @@ struct TabRowView: View {
       }
     }
     .animationWrapper(.interactiveSpring(), value: showsLock)
-    .pageRowButtonHover(tab, app: app)
+    .applyingIf(!preview) { $0.pageRowButtonHover(tab, app: app) }
   }
 
   // MARK: Actions

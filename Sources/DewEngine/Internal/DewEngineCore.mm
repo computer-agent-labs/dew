@@ -1,6 +1,7 @@
 // DewEngineCore: Chromium lifecycle, command line, profiles (request contexts), downloads, shutdown.
 #import "DewInternal.h"
 #import "DewClient.h"
+#import "DewPumpActivity.h"
 #include "DewQuitMarks.h"
 #include "DewFeatureSwitches.h"
 
@@ -443,11 +444,24 @@ void RemoveDeletedProfileFolders(NSString* listDirectory, NSString* root, NSStri
   [fm removeItemAtPath:list error:nil];
 }
 
+// Cached Info.plist dictionary for the bundled CEF framework (avoid repeated XML plist parsing on launch).
+static NSDictionary* CEFInfoDictionary() {
+  static NSDictionary* cached = nil;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    NSString* frameworks = NSBundle.mainBundle.privateFrameworksPath;
+    if (frameworks.length > 0) {
+      NSString* plistPath =
+          [frameworks stringByAppendingPathComponent:@"Chromium Embedded Framework.framework/Resources/Info.plist"];
+      cached = [NSDictionary dictionaryWithContentsOfFile:plistPath];
+    }
+  });
+  return cached;
+}
+
 // Chromium patches in the CEF framework (packaging writes DewChromiumPatches into its Info.plist).
 NSArray<NSString*>* ChromiumPatches() {
-  NSString* path = [NSBundle.mainBundle.privateFrameworksPath
-      stringByAppendingPathComponent:@"Chromium Embedded Framework.framework"];
-  id v = [NSBundle bundleWithPath:path].infoDictionary[@"DewChromiumPatches"];
+  id v = CEFInfoDictionary()[@"DewChromiumPatches"];
   return [v isKindOfClass:NSArray.class] ? v : @[];
 }
 
@@ -459,6 +473,9 @@ NSArray<NSString*>* ChromiumPatches() {
 // each change. Set on the UI (main) thread; read there, the atomics only so a stray read elsewhere is defined.
 std::atomic<bool> g_mainFrameRateLive{false};
 std::atomic<bool> g_mainFrameFullRate{false};
+std::atomic<bool> g_mainFrameRateEverChanged{false};
+std::atomic<bool> g_blockHiddenAutoplay{false};
+std::atomic<bool> g_engineShuttingDown{false};
 constexpr char kMainFrameFullRateSwitch[] = "dew-main-frame-full-rate";
 
 // Patch 0038 is in this engine and the app's notification centre delegate was installed for it (set before
@@ -477,9 +494,14 @@ class App : public CefApp, public CefBrowserProcessHandler {
   // (g_mainFrameRateLive), "1" or "0". CEF calls this on the UI thread for each child process.
   void OnBeforeChildProcessLaunch(CefRefPtr<CefCommandLine> command_line) override {
     const std::string type = command_line->GetSwitchValue("type").ToString();
-    if (type == "renderer" && g_mainFrameRateLive.load(std::memory_order_relaxed)) {
-      command_line->AppendSwitchWithValue(kMainFrameFullRateSwitch,
-                                          g_mainFrameFullRate.load(std::memory_order_relaxed) ? "1" : "0");
+    if (type == "renderer") {
+      if (g_mainFrameRateLive.load(std::memory_order_relaxed)) {
+        command_line->AppendSwitchWithValue(kMainFrameFullRateSwitch,
+                                            g_mainFrameFullRate.load(std::memory_order_relaxed) ? "1" : "0");
+      }
+      if (g_blockHiddenAutoplay.load(std::memory_order_relaxed)) {
+        command_line->AppendSwitch("dew-block-hidden-autoplay");
+      }
     }
     if (!LaunchMarksOn()) {
       return;
@@ -529,14 +551,36 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // and Chromium's picture-in-picture rules for choosers stay on. The one feature covers both checks
     // (file_select_helper.cc and file_system_chooser.cc), and the cancel when a window shrinks under that size while
     // the chooser is open.
+    // AutofillAiWalletPrivatePasses: skips Chromium's synchronous LocalAuthentication XPC check on every new tab
+    // (Dew manages autofill and passwords itself). OptimizationHints, OptimizationGuideModelDownloading,
+    // SegmentationPlatform, AutofillServerCommunication: unused Google ML/autofill services Dew never hosts.
     std::string disabled = "MediaRouter,DialMediaRouteProvider,GlobalMediaControls,GlicActorUi,Glic,FedCm,"
-                           "AimEnabled,PreconnectToSearch,FileChooserMinWindowSize";
+                           "AimEnabled,PreconnectToSearch,FileChooserMinWindowSize,AutofillAiWalletPrivatePasses,"
+                           "OptimizationHints,OptimizationGuideModelDownloading,SegmentationPlatform,"
+                           "AutofillServerCommunication,LensOverlay,LensStandalone,ShoppingList,PriceInsights,"
+                           "ProductSpecifications,DiscountAutofill,HistoryEmbeddings,HistoryClusters,ReadAnything,"
+                           "ReadAnythingReadAloud,Compose,TabOrganization,TabGroupsSaveV2,"
+                           "TabGroupSyncServiceDesktopMigration,PlusAddressesEnabled,"
+                           "AutofillPredictionImprovements,SegmentationPlatformUkmEngine,"
+                           "OptimizationGuideOnDeviceModel";
     // Non-official Chromium builds (e.g. the proprietary-codec CEF build) apply the field-trial testing
     // config by default, which breaks helper launches (GPU process error 1003). Harmless on stock CEF.
     command_line->AppendSwitch("disable-field-trial-config");
     // HTTP auth goes to CefRequestHandler::GetAuthCredentials (→ app prompt) instead of Chrome's login dialog.
     command_line->AppendSwitch("disable-chrome-login-prompt");
     command_line->AppendSwitch("no-first-run");
+    // Dew hosts its own sync, default-browser UX, and app shell: skip Chromium's unused Google Sync,
+    // domain reliability, default-app preinstalls, and client-side phishing ML services at startup.
+    command_line->AppendSwitch("disable-sync");
+    command_line->AppendSwitch("disable-domain-reliability");
+    command_line->AppendSwitch("disable-default-apps");
+    command_line->AppendSwitch("disable-client-side-phishing-detection");
+    // Dew registers zero CefResourceRequestHandler / CefSchemeHandlerFactory hooks: bypass CEF's ProxyURLLoaderFactory
+    // (patch 0046) so every HTTP(S) subresource flows directly Renderer <-> NetworkService like Chrome 158 (ignored by
+    // frameworks without 0046; DEW_NO_DIRECT_LOADER=1 disables).
+    if (!getenv("DEW_NO_DIRECT_LOADER")) {
+      command_line->AppendSwitch("dew-direct-url-loader-factory");
+    }
     // Needs the Chromium patch docs/engine-cef-patches/0001-single-tab-browser-windows.patch (ignored by a stock
     // framework): every tab Chrome creates itself gets its own Browser, never a second tab in an existing one.
     command_line->AppendSwitch("single-tab-browser-windows");
@@ -568,10 +612,19 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // the page. (Chrome's print preview stays on purpose, tab-modal over the page that prints.)
     command_line->AppendSwitch("silent-debugger-extension-api");
     if (settings_.accountProfile) {
-      // Each account's profiles are made by the engine (`requestContextForKind:`). Chromium itself starts with `Default`,
-      // no one's, never the profile Local State last saw in front (`profile.last_used`, `last_active_profiles`), which
-      // would load another account's profile at launch (measured: a profile named there was made and loaded; with this
-      // switch, neither was, and `last_used` stays Default).
+      // With patch 0048 (`dew_release_global_request_context_v1`), boot Chromium's initial profile directly into the
+      // active account's directory so we never initialize an unused Default profile (saving ~20-35 MB RAM and ~25-45 ms
+      // cold launch). On account switch, `letGoOfAccountProfile` releases the global request context so Chromium unloads
+      // the initial account's profile cleanly. Without patch 0048 (or with DEW_NO_SINGLE_PROFILE_BOOT=1), keep Chromium
+      // on `Default` and load the account's profile as a separate context.
+      if (dew::ReleaseGlobalRequestContextSupported() && dew::OffTheRecordOfProfileSupported() &&
+          !getenv("DEW_NO_SINGLE_PROFILE_BOOT")) {
+        command_line->AppendSwitchWithValue("profile-directory", ToStd(settings_.accountProfile));
+      } else {
+        command_line->AppendSwitchWithValue("profile-directory", "Default");
+      }
+    } else if (!command_line->HasSwitch("profile-directory")) {
+      // Pin non-account launches to `Default` so `Local State` `profile.last_used` never loads an account profile.
       command_line->AppendSwitchWithValue("profile-directory", "Default");
     }
     if (settings_.unpackedExtensions.count) {
@@ -613,18 +666,39 @@ class App : public CefApp, public CefBrowserProcessHandler {
     for (const char* arm : {"DEW_ENGINE_NO_PAGE_SCRIPTS", "DEW_ENGINE_NO_COLOR_OBSERVER", "DEW_ENGINE_NO_EDIT_OBSERVER",
                             "DEW_ENGINE_NO_MEDIA_OBSERVER", "DEW_ENGINE_NO_FOCUS_REPORTS", "DEW_ENGINE_SKIP_SCRIPTS",
                             "DEW_ENGINE_NO_TOP_SAMPLE", "DEW_ENGINE_NO_PAGE_PICTURE", "DEW_ENGINE_NO_EXTENSION_SW_VOTER",
-                            "DEW_ENGINE_KEY_SEARCH_ON_HIDE", "DEW_ENGINE_NO_NATIVE_FORM_SIGNAL",
-                            "DEW_ENGINE_CHROMIUM_PASSKEYS"}) {
+                            "DEW_ENGINE_KEY_SEARCH_ON_HIDE", "DEW_ENGINE_NO_157_DEFAULTS", "DEW_ENGINE_NO_157_V8",
+                            "DEW_ENGINE_NO_157_FEATURES", "DEW_ENGINE_NO_NATIVE_FORM_SIGNAL",
+                            "DEW_ENGINE_CHROMIUM_PASSKEYS", "DEW_ENGINE_NO_GPU_EVICT", "DEW_ENGINE_GPU_EVICT_ARGS",
+                            "DEW_ENGINE_NO_NATIVE_TOP_COPY", "DEW_ENGINE_NO_IDLE_THROTTLE",
+                            "DEW_ENGINE_NO_158_PERF", "DEW_ENGINE_PARK_COMPOSITOR",
+                            "DEW_ENGINE_NO_PARK_COMPOSITOR", "DEW_ENGINE_PARK_COMPOSITOR_ARGS",
+                            "DEW_ENGINE_NO_BLOCK_HIDDEN_AUTOPLAY", "DEW_NO_SINGLE_PROFILE_BOOT",
+                            "DEW_PASSKEY_JS_GATE"}) {
       if (const char* v = getenv(arm)) {
         Log("engine: measurement switch %s=%s", arm, v);
       }
     }
-    // 0026 v2: which filter the renderers are asked for (the helper switches v2 on by name). Logged
-    // whenever the engine has v2, or the measurement switch DEW_ENGINE_FORM_SIGNAL is set.
-    if (dew::NativeFormSignalV2Exported() || getenv("DEW_ENGINE_FORM_SIGNAL")) {
+    // DEW_FIELDS_CLICK (FieldsClick.swift) & DEW_FIELDS_INJECT (helper_app.mm): always logged.
+    {
+      const char* v = getenv("DEW_FIELDS_CLICK");
+      const std::string value = v ? v : "";
+      const bool known = value == "always" || value == "flag" || value == "gated" || value == "absent" || value == "narrow";
+      Log("engine: measurement switch DEW_FIELDS_CLICK=%s%s", known ? value.c_str() : "narrow",
+          known ? "" : (value.empty() ? " (default)" : " (unknown value, default)"));
+    }
+    {
+      const char* v = getenv("DEW_FIELDS_INJECT");
+      const std::string value = v ? v : "";
+      const bool start = value == "start";
+      Log("engine: measurement switch DEW_FIELDS_INJECT=%s%s", start ? "start" : "late",
+          (start || value == "late") ? "" : (value.empty() ? " (default)" : " (unknown value, default)"));
+    }
+    // 0026 v2 / 0040 v3: which filter the renderers are asked for (the helper switches v2/v3 on by name).
+    if (dew::NativeFormSignalV2Exported() || dew::NativeFormSignalV3Exported() || getenv("DEW_ENGINE_FORM_SIGNAL")) {
       const char* v = getenv("DEW_ENGINE_FORM_SIGNAL");
-      Log("engine: form signal %s (DEW_ENGINE_FORM_SIGNAL=%s; engine %s dew_native_form_signal_v2)",
-          dew::NativeFormSignalFilter(), v ? v : "unset", dew::NativeFormSignalV2Exported() ? "exports" : "lacks");
+      Log("engine: form signal %s (DEW_ENGINE_FORM_SIGNAL=%s; engine v2=%d v3=%d)",
+          dew::NativeFormSignalFilter(), v ? v : "unset",
+          dew::NativeFormSignalV2Exported() ? 1 : 0, dew::NativeFormSignalV3Exported() ? 1 : 0);
     }
     std::string enabled = "ExtensionServiceWorkerVoter";
     NSDictionary<NSString*, NSString*>* env = NSProcessInfo.processInfo.environment;
@@ -639,6 +713,10 @@ class App : public CefApp, public CefBrowserProcessHandler {
     if (getenv("DEW_ENGINE_NO_EXTENSION_SW_VOTER")) {
       enabled = "";
     }
+    // V8 flags for every renderer: one --js-flags switch, its pieces joined with commas (gin splits on them). Chromium
+    // copies the browser's --js-flags to each renderer it launches (RenderProcessHostImpl's kSwitchNames). An extra
+    // switch's flags go after Dew's defaults: V8 applies them in order, so `--no-fast-api-indexof` there wins.
+    std::vector<std::string> jsFlags, extraJSFlags;
     for (NSString* key in settings_.extraSwitches) {
       NSString* value = settings_.extraSwitches[key];
       if ([key isEqualToString:@"disable-features"]) {
@@ -657,6 +735,10 @@ class App : public CefApp, public CefBrowserProcessHandler {
         blinkEnabled += (blinkEnabled.empty() ? "" : ",") + ToStd(value);
         continue;
       }
+      if ([key isEqualToString:@"js-flags"]) {
+        extraJSFlags.push_back(ToStd(value));
+        continue;
+      }
       if (value.length) {
         command_line->AppendSwitchWithValue(ToStd(key), ToStd(value));
       } else {
@@ -673,23 +755,226 @@ class App : public CefApp, public CefBrowserProcessHandler {
         enabled += std::string(enabled.empty() ? "" : ",") + "WebContentsDiscard";
       }
     }
+    auto listed = [](const std::string& list, const std::string& name) {
+      size_t start = 0;
+      while (true) {
+        const size_t comma = list.find(',', start);
+        const size_t end = comma == std::string::npos ? list.size() : comma;
+        if (dew::FeatureListEntryName(std::string_view(list).substr(start, end - start)) == name) {
+          return true;
+        }
+        if (comma == std::string::npos) {
+          return false;
+        }
+        start = comma + 1;
+      }
+    };
+    const std::string cefDisabled = command_line->GetSwitchValue("disable-features").ToString();
+    g_cef_own_disabled_features = cefDisabled;
+    const std::string cefEnabled = command_line->GetSwitchValue("enable-features").ToString();
+    auto isDisabled = [&](const std::string& name) {
+      return listed(disabled, name) || (name != "KillOnInvalidNavigationHeaders" && listed(cefDisabled, name));
+    };
+    // Chrome 157's shipped defaults.
+    // On Chromium 158+ these V8 flags and Blink/net features are already on by default; kept explicit here for
+    // compatibility with Chromium 156 engines and the DEW_ENGINE_NO_157_* A/B switches. Two steps, measured apart:
+    // DEW_ENGINE_NO_157_DEFAULTS=1 leaves both out, DEW_ENGINE_NO_157_V8=1 the V8 step, DEW_ENGINE_NO_157_FEATURES=1
+    // the feature step. A name on Dew's `disabled` list (its own or an extra switch's) stays off and is logged.
+    static const char* const k157V8Flags[] = {
+        // V8 calls a DOM list's own indexOf through the fast API (156's Blink marks NodeList [V8EnableIndexOf]).
+        "--fast-api-indexof",
+        // V8 turns a DOM iterable such as a NodeList into an array through the fast API (spread, Array.from). 157 adds
+        // a validity guard and changes prototype handling: the case to test is a page that patches
+        // NodeList.prototype[Symbol.iterator] and then spreads one.
+        "--fast-api-iterable-to-list",
+    };
+    static const char* const k157Features[] = {
+        // Blink decodes a streamed script's text itself (script_streamer.cc is the same in 156 and 157).
+        "DecodeScriptsInBlink",
+        // base's UTF-8 / UTF-16 conversions take a fast path for all-ASCII text.
+        "UtfConversionAsciiFastPath",
+        // The HTTP disk cache reads and writes zstd-compressed entries. Always both: compression without
+        // decompression writes entries the cache can't read back.
+        "HttpCacheZstdDecompression",
+        "HttpCacheZstdCompression",
+        // QUIC keeps its cached server crypto configs under memory pressure, so 0-RTT resumption keeps working.
+        "IgnoreQuicCryptoConfigMemoryPressure",
+    };
+    const bool no157 = getenv("DEW_ENGINE_NO_157_DEFAULTS") != nullptr;
+    const bool isChromium158OrNewer = cef_version_info(4) >= 158;
+    // On Chromium 158+ let Chromium's own shipped V8 and Blink/HTTP-cache defaults govern rather than forcing
+    // Chromium 156->157 workarounds (e.g. HttpCacheZstdCompression / DecodeScriptsInBlink), while still disabling
+    // speculative viewport preloading that causes post-load idle renderer wakeups.
+    if (!no157 && !isChromium158OrNewer && !getenv("DEW_ENGINE_NO_157_V8")) {
+      for (const char* flag : k157V8Flags) {
+        jsFlags.push_back(flag);
+      }
+    }
+    jsFlags.insert(jsFlags.end(), extraJSFlags.begin(), extraJSFlags.end());
+    // Disable speculative viewport preloading unless explicitly enabled via extra switches, preventing post-load
+    // hidden preload work and idle renderer wakeups regardless of Chromium 157 default kill switches.
+    for (const char* preload : {"PreloadingEagerViewportHeuristics", "PreloadingModerateViewportHeuristics"}) {
+      if (!listed(enabled, preload) && !listed(cefEnabled, preload) && !listed(disabled, preload)) {
+        disabled += std::string(disabled.empty() ? "" : ",") + preload;
+      }
+    }
+    // The zstd pair goes on or off together on all Chromium versions: either one disabled disables both, also one an
+    // extra switch turned on, so the cache never writes zstd entries without matching decompression.
+    for (const char* zstd : {"HttpCacheZstdDecompression", "HttpCacheZstdCompression"}) {
+      if ((listed(disabled, "HttpCacheZstdDecompression") || listed(disabled, "HttpCacheZstdCompression")) &&
+          !listed(disabled, zstd)) {
+        disabled += std::string(disabled.empty() ? "" : ",") + zstd;
+      }
+    }
+    if (!no157 && !isChromium158OrNewer && !getenv("DEW_ENGINE_NO_157_FEATURES")) {
+      for (const char* feature : k157Features) {
+        const std::string name = std::string(feature).substr(0, std::string(feature).find(':'));
+        if (isDisabled(name)) {
+          Log("engine: Chrome 157 default %s kept off (on Dew's disabled list)", name.c_str());
+          continue;
+        }
+        // Already on through an extra switch (maybe with its own parameters): listing it twice is a duplicate trial.
+        if (listed(enabled, name) || listed(cefEnabled, name)) {
+          continue;
+        }
+        enabled += std::string(enabled.empty() ? "" : ",") + feature;
+      }
+    }
     // Chromium patch 0027 ("High refresh rate", live): the throttle is always on, so its 60 Hz interval exists in every
     // renderer (Chromium works it out only when the display's rate changes), and each renderer lifts it while pages are at
     // full rate (g_mainFrameFullRate). Without the export, the app's launch-time choice stands (extraSwitches).
     if (settings_.liveMainFrameRate && MainFrameFullRateExported()) {
       g_mainFrameRateLive.store(true, std::memory_order_relaxed);
       g_mainFrameFullRate.store(settings_.mainFrameFullRate, std::memory_order_relaxed);
-      bool listed = false;
-      for (NSString* item in [ToNS(enabled) componentsSeparatedByString:@","]) {
-        listed = listed || [item isEqualToString:@"ThrottleMainFrameTo60Hz"];
-      }
-      if (!listed) {
+      if (!listed(enabled, "ThrottleMainFrameTo60Hz") && !listed(cefEnabled, "ThrottleMainFrameTo60Hz")) {
         enabled += std::string(enabled.empty() ? "" : ",") + "ThrottleMainFrameTo60Hz";
       }
       Log("engine: high refresh rate switches live (patch 0027): pages at %s from the start",
           settings_.mainFrameFullRate ? "the display's rate" : "60 Hz");
     } else if (settings_.liveMainFrameRate) {
       Log("engine: no dew_main_frame_full_rate_v1 (patch 0027): high refresh rate as chosen at launch");
+    }
+    // Chromium patch 0036: evict hidden single-tab ghost-window GPU tile surfaces (IOSurface) via one empty
+    // root-compositor flush on eviction, keeping 2 hidden saved frames warm (so a 2-pane split screen or 3-tab
+    // cycling stays instant on quick switches) and culling idle hidden frames to 0 after 10 s.
+    // Gated on the engine export so older engines are untouched. Kill switch: DEW_ENGINE_NO_GPU_EVICT=1.
+    if (dew::HiddenGpuEvictExported() && !getenv("DEW_ENGINE_NO_GPU_EVICT")) {
+      const char* customArgs = getenv("DEW_ENGINE_GPU_EVICT_ARGS");
+      const std::string evictArgs = (customArgs && *customArgs) ? std::string(customArgs) : std::string("2,10");
+      if (!command_line->HasSwitch("dew-evict-hidden-gpu")) {
+        command_line->AppendSwitchWithValue("dew-evict-hidden-gpu", evictArgs);
+      }
+      for (const char* feature : {"HideDelegatedFrameHostMac", "NotifyCompositorOfWindowVisibilityOnMacOs",
+                                  "VizBufferQueueDiscardOnVisibilityChange"}) {
+        if (!isDisabled(feature) && !listed(enabled, feature) && !listed(cefEnabled, feature)) {
+          enabled += std::string(enabled.empty() ? "" : ",") + feature;
+        }
+      }
+      const std::string effectiveArgs = command_line->GetSwitchValue("dew-evict-hidden-gpu").ToString();
+      Log("engine: hidden GPU frame eviction on (patch 0036, args=%s)", effectiveArgs.c_str());
+    }
+    // Upstream Chromium 158 idle throttling & background memory reclamation: shorten hidden-while-loading grace from
+    // 300 s -> 5 s so background JS timers drop to 1/min promptly, and stagger background renderer memory purges across
+    // 45-110 s (past the immediate post-load fresh-idle window and well before 2-min settled idle) to avoid a
+    // simultaneous 19-renderer GC/purge spike right after multi-tab opens. AlignWakeUps and TimerSlackMac are
+    // intentionally omitted: both are off by default in Chromium 158 and apply process-wide to foreground renderers/GPU,
+    // adding 8 ms frame jitter at 120 Hz. Kill switch: DEW_ENGINE_NO_IDLE_THROTTLE=1.
+    if (isChromium158OrNewer && !getenv("DEW_ENGINE_NO_IDLE_THROTTLE")) {
+      static const char* const k158IdleFeatures[] = {
+          "IntensiveWakeUpThrottling:grace_period_seconds/5",
+          "MemoryPurgeInBackground:memory_purge_background_min_delay/45s/memory_purge_background_max_delay/110s",
+          "ThrottleUnimportantFrameTimers",
+      };
+      for (const char* feature : k158IdleFeatures) {
+        const std::string name = std::string(feature).substr(0, std::string(feature).find(':'));
+        if (!isDisabled(name) && !listed(enabled, name) && !listed(cefEnabled, name)) {
+          enabled += std::string(enabled.empty() ? "" : ",") + feature;
+        }
+      }
+    }
+    // Upstream Chromium 158 macOS performance features left off by CEF's --disable-field-trial-config (Skia Graphite &
+    // GPU init/cache/cmd-buffer, HTTP/code-cache/network/image-decode/font/Blink/background memory-trim wins).
+    // Experimental Canary V8/Oilpan trials (V8Flag_turbolev, V8Flag_homomorphic_ic, V8MaxValidPolymorphicMapCount,
+    // V8SideStepTransitions, V8Flag_sqrt_allocation_limits, LazyParseInlineStyleSheets, UseIcu4xNormalizer,
+    // MemoryConsumerForNGShapeCache, LRUCacheMemoryConsumer) and disabling HeapVectorPromptlyFree are intentionally
+    // omitted: they regressed DOM-burst workloads (TodoMVC-JavaScript-ES5 / ES6-Webpack / Vue / TipTap) with zero
+    // 1–20 tab RAM reduction.
+    // Kill switch: DEW_ENGINE_NO_158_PERF=1.
+    if (isChromium158OrNewer && !getenv("DEW_ENGINE_NO_158_PERF")) {
+      static const char* const k158PerfFeatures[] = {
+          // V8 cache maintenance
+          "V8Flag_intl_date_time_pattern_generator_cache_eviction",
+          // GPU, Skia Graphite, compositing & display
+          // CADisplayLinkInGpu, SkipPostTaskForCallbacks, and SingleVideoFrameRateThrottling are intentionally
+          // omitted: all three are FEATURE_DISABLED_BY_DEFAULT in Chromium 158; CADisplayLinkInGpu replaces
+          // CVDisplayLinkMac with undocumented SLSGetDisplayLink + WindowServerEventPumpThread on NSRunLoop, and
+          // SkipPostTaskForCallbacks invokes DoFinishSwapBuffers/BufferPresented synchronously inside
+          // CommitPresentedFrameToCA before CATransaction flushes, dropping ~8% of 120 Hz frames on M4 Pro.
+          "SkiaGraphiteDrawListLayer",
+          "SkiaGraphiteSmallPathAtlas:min_path_size_for_msaa/32",
+          "SkiaGraphiteUsePersistentCache",
+          "GpuInitOptimization",
+          "GpuPersistentCacheMetadata:preload_count/50",
+          "IncreasedCmdBufferParseSlice",
+          "Canvas2dDeferredFlush",
+          // Blink, page loads, startup, network & text
+          "StreamlineRendererInit",
+          "PreferWarmRendererProcess",
+          "LazyBlinkTimezoneInit",
+          "LazyInitializeSpellcheckCharAttribute",
+          "DeferHistoryBackendInit",
+          "DeferSessionStorageScavengingOnStartup",
+          "PrioritizeMainFrameNavigationNetworkResponse",
+          "HttpCacheInitializeDiskCacheBackendEarly",
+          "SQLitePersistentCookieStoreEarlyInit:check_disk/true",
+          "EarlyCookieLoadOnPreconnect",
+          "CreateNetworkContextNonBlocking",
+          "SpeculativeImageDecodes",
+          "PreventDuplicateImageDecodes",
+          "PreconnectManagerDirectFastPath",
+          "AvoidEntryCreationForNoStore:AvoidEntryCreationForNoStoreCacheSize/40000",
+          "HarfBuzzZeroCopyFontTable",
+          "SkipInitialForcedScrollbar",
+          "SimdutfBase64Encode",
+          "CacheGurlSchemeIsHttpOrHttpsResult",
+          "PMLoadingPageVoterV2",
+          // Tab-close & background memory reclaim
+          "BoostClosingTabs",
+          "ANGLEPurgeableBufferPool",
+          "ANGLETrimMemoryOnIdle",
+          "OffscreenCanvasPropagateVisibility",
+          "WebGLDiscardBackBuffer",
+          "WebGLDeleteBuffersInBackground",
+      };
+      for (const char* feature : k158PerfFeatures) {
+        const std::string name = std::string(feature).substr(0, std::string(feature).find(':'));
+        if (!isDisabled(name) && !listed(enabled, name) && !listed(cefEnabled, name)) {
+          enabled += std::string(enabled.empty() ? "" : ",") + feature;
+        }
+      }
+    }
+    // Chromium patch 0041 hidden compositor parking is opt-in only (`DEW_ENGINE_PARK_COMPOSITOR=1`) until
+    // BrowserCompositorMac::SetParentUiLayer's CHECK(new_parent_ui_layer->GetCompositor()) is handled for parked hosts;
+    // Patch 0041's `dew_reclaim_browser_memory_v1` stays active independently after tab-close bursts.
+    if (dew::ParkHiddenCompositorExported() && getenv("DEW_ENGINE_PARK_COMPOSITOR") &&
+        !getenv("DEW_ENGINE_NO_PARK_COMPOSITOR")) {
+      const char* customArgs = getenv("DEW_ENGINE_PARK_COMPOSITOR_ARGS");
+      const std::string parkArgs = (customArgs && *customArgs) ? std::string(customArgs) : std::string("2,12");
+      if (!command_line->HasSwitch("dew-park-hidden-compositor")) {
+        command_line->AppendSwitchWithValue("dew-park-hidden-compositor", parkArgs);
+      }
+      Log("engine: hidden compositor parking on (patch 0041, args=%s)",
+          command_line->GetSwitchValue("dew-park-hidden-compositor").ToString().c_str());
+    }
+    // Chromium patch 0042: keep Dew's no-gesture autoplay on visible foreground tabs while blocking hidden background
+    // tabs from autoplaying media/AudioContext and exempting themselves from background throttling & E-core QoS.
+    // Gated on the engine export. Kill switch: DEW_ENGINE_NO_BLOCK_HIDDEN_AUTOPLAY=1.
+    if (dew::BlockHiddenAutoplayExported() && !getenv("DEW_ENGINE_NO_BLOCK_HIDDEN_AUTOPLAY")) {
+      g_blockHiddenAutoplay.store(true, std::memory_order_relaxed);
+      if (!command_line->HasSwitch("dew-block-hidden-autoplay")) {
+        command_line->AppendSwitch("dew-block-hidden-autoplay");
+      }
+      Log("engine: hidden autoplay blocking on (patch 0042)");
     }
     // CEF has already written --disable-features: Chromium features it turns off because they crash or break in an
     // embedder (on the 156 release engine GlicActorUi, AutofillActorMode, LensOverlay and KillOnInvalidNavigationHeaders;
@@ -698,26 +983,14 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // none of the other three today, merged the same way in case it does). KillOnInvalidNavigationHeaders stays on, as
     // it was while Dew's list replaced CEF's: CEF turns it off for CefFrame::LoadRequest with custom headers, which Dew
     // never sends, and it is Chrome's check against a renderer adding headers to a navigation.
-    const std::string cefDisabled = command_line->GetSwitchValue("disable-features").ToString();
-    g_cef_own_disabled_features = cefDisabled;
     disabled = MergeFeatureList(cefDisabled, disabled, {"KillOnInvalidNavigationHeaders"});
-    enabled = MergeFeatureList(command_line->GetSwitchValue("enable-features").ToString(), enabled);
+    enabled = MergeFeatureList(cefEnabled, enabled);
     blinkDisabled = MergeFeatureList(command_line->GetSwitchValue("disable-blink-features").ToString(), blinkDisabled);
     blinkEnabled = MergeFeatureList(command_line->GetSwitchValue("enable-blink-features").ToString(), blinkEnabled);
     Log("engine: disable-features %s (CEF's: %s)", disabled.c_str(), cefDisabled.empty() ? "none" : cefDisabled.c_str());
     {
       // Which way extension workers get priority, for diagnostics and A/B runs (a test's control arm passes
       // --disable-features=DewExtensionLease: Chromium applies disabled features over enabled ones).
-      auto listed = [](const std::string& list, const std::string& name) {
-        for (NSString* item in [ToNS(list) componentsSeparatedByString:@","]) {
-          NSString* feature = [[item componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@":<"]]
-                                  .firstObject stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-          if ([feature isEqualToString:ToNS(name)]) {
-            return true;
-          }
-        }
-        return false;
-      };
       auto on = [&](const std::string& name) { return listed(enabled, name) && !listed(disabled, name); };
       NSString* mode = on("DewExtensionLease") ? @"lease" : on("ExtensionServiceWorkerVoter") ? @"broad" : @"none";
       SetExtensionPriorityMode(mode);
@@ -734,6 +1007,18 @@ class App : public CefApp, public CefBrowserProcessHandler {
     put("disable-blink-features", blinkDisabled);
     put("enable-features", enabled);
     put("enable-blink-features", blinkEnabled);
+    std::string js;
+    for (const std::string& piece : jsFlags) {
+      if (!piece.empty()) {
+        js += (js.empty() ? "" : ",") + piece;
+      }
+    }
+    if (!js.empty()) {
+      command_line->AppendSwitchWithValue("js-flags", js);
+    }
+    Log("engine: enable-features=%s", enabled.c_str());
+    Log("engine: disable-features=%s", disabled.c_str());
+    Log("engine: js-flags=%s", js.c_str());
   }
 
   void OnContextInitialized() override {
@@ -825,6 +1110,11 @@ NSString* SafeProfileDirName(NSString* identifier) {
 }
 
 }  // namespace
+
+bool EngineIsShuttingDown() {
+  return g_engineShuttingDown.load(std::memory_order_relaxed);
+}
+
 }  // namespace dew
 
 NSString* DewProfileContextKey(DewProfileKind kind, NSString* profileID) {
@@ -956,6 +1246,7 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   CefRefPtr<CefListValue> _userScriptListCache;
   int _userScriptListCacheVersion;
   BOOL _shutDown;
+  BOOL _pumpStarted;
   id _powerStateObserver;  // NSProcessInfoPowerStateDidChangeNotification → Energy Saver (ApplyEnergySaver)
   BOOL _quitting;
   BOOL _downloadCancellationDrained;
@@ -980,6 +1271,8 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   // the one before is told apart.
   NSString* _accountProfile;  // nil with account data: none open (between the two halves of a switch)
   BOOL _accountMode;
+  BOOL _singleProfileBoot;      // patch 0048: initial account booted directly as Chromium's global profile
+  BOOL _globalProfileReleased;  // patch 0048: initial global profile was released on account switch
   CefRefPtr<CefRequestContext> _accountContext;
   NSString* _accountContextKey;
   NSInteger _accountSerial;
@@ -990,6 +1283,23 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   BOOL _switchForcedWindowClose;
   NSArray<DewExtensionInfo*>* _extensions;
   NSMutableDictionary<NSString*, DewPrefRegistrations*>* _chromiumUIWatches;  // readiness key → UI pref observers
+  NSMutableArray<DewBrowser*>* _pendingUnparentedBrowsers;
+}
+
+- (void)setDelegate:(id<DewEngineDelegate>)delegate {
+  _delegate = delegate;
+  if (!delegate || _pendingUnparentedBrowsers.count == 0) {
+    return;
+  }
+  NSArray<DewBrowser*>* pending = [_pendingUnparentedBrowsers copy];
+  [_pendingUnparentedBrowsers removeAllObjects];
+  for (DewBrowser* b in pending) {
+    if (!b.isClosed) {
+      [delegate engine:self
+          didCreateUnparentedBrowser:b
+                         disposition:b.foreignWindowIsPopup ? DewDispositionNewPopup : DewDispositionNewForegroundTab];
+    }
+  }
 }
 
 + (DewEngineCore*)current {
@@ -1053,9 +1363,18 @@ void DewActivateApp(void) {
   return dew::kEngineLogFullAddresses;
 }
 
-// Asked of the framework this process loads (`cef_version_info`), not the headers Dew was compiled against.
+// Read Chromium's major version from the bundled CEF framework's Info.plist first so NewerEngineGuard never dlopens
+// the ~230 MB framework before the early launch window is painted on screen; fall back to cef_version_info(4) if the
+// plist is unavailable (e.g. unit test hosts).
 + (NSInteger)chromiumMajorVersion {
   NSAssert(NSThread.isMainThread, @"the CEF framework loads on the main thread");
+  id raw = dew::CEFInfoDictionary()[@"CFBundleShortVersionString"];
+  if ([raw isKindOfClass:NSString.class]) {
+    const NSInteger major = [(NSString*)raw integerValue];
+    if (major > 0) {
+      return major;
+    }
+  }
   return dew::LoadLibraryOnce() ? cef_version_info(4) : 0;
 }
 
@@ -1076,6 +1395,7 @@ void DewActivateApp(void) {
   if (exitCode) {
     *exitCode = 0;
   }
+  dew::g_engineShuttingDown.store(false, std::memory_order_relaxed);
   [[NSFileManager defaultManager] createDirectoryAtURL:settings.userDataDirectory
                            withIntermediateDirectories:YES
                                             attributes:nil
@@ -1133,10 +1453,14 @@ void DewActivateApp(void) {
   cs.multi_threaded_message_loop = 0;
   cs.persist_session_cookies = 1;
   CefString(&cs.root_cache_path) = dew::ToStd(root);
+  const bool singleProfileBoot = settings.accountProfile != nil && dew::ReleaseGlobalRequestContextSupported() &&
+                                 dew::OffTheRecordOfProfileSupported() && !getenv("DEW_NO_SINGLE_PROFILE_BOOT");
+  engine->_singleProfileBoot = singleProfileBoot;
   if (settings.accountProfile) {
-    // Each account has profiles of its own (`requestContextForKind:`): Chromium's global profile is never a page's and
-    // keeps nothing on disk (it would be every account's). Private pages are off-the-record children of the account's
-    // shared profile with patch 0010, of `Default` without it.
+    if (singleProfileBoot) {
+      CefString(&cs.cache_path) = dew::ToStd([root stringByAppendingPathComponent:settings.accountProfile]);
+    }
+    // Without patch 0048, Chromium's global profile stays unbacked on disk and each account loads via CreateContext.
   } else {
     CefString(&cs.cache_path) = dew::ToStd([root stringByAppendingPathComponent:@"Default"]);
   }
@@ -1174,14 +1498,17 @@ void DewActivateApp(void) {
   dew::InstallPictureInPictureCorners();
   dew::InstallOneTimeCodeAnchorFix();
   dew::RemoveDeletedProfileFolders([engine accountFilesPath], root, settings.accountProfile);
-  dew::DropChromiumSessions(root, nil);
+  NSArray* patches = dew::ChromiumPatches();
+  // With patch 0002 active, Chromium never writes session files; skip the recursive launch directory scan.
+  if (![patches containsObject:@"0002-no-session-restore"]) {
+    dew::DropChromiumSessions(root, nil);
+  }
   dew::LaunchMark("engine.foldersTidied");
   // Chromium deletes chromium.log when it starts (chrome_main_delegate.cc InitLogging, DELETE_OLD_LOG_FILE): the last
   // run's is kept as chromium.previous.log, so the log of a run that crashed is still there after the relaunch. (A second
   // copy on the profile never gets here: main.swift, ProfileLock.)
   rename([root stringByAppendingPathComponent:@"chromium.log"].fileSystemRepresentation,
          [root stringByAppendingPathComponent:@"chromium.previous.log"].fileSystemRepresentation);
-  NSArray* patches = dew::ChromiumPatches();
   dew::Log("Chromium patches in the CEF framework: %s", patches.count ? [patches componentsJoinedByString:@", "].UTF8String
                                                                       : "none (stock CEF: a second Chrome-created tab can crash)");
   if (!dew::DownloadDangerSupported()) {
@@ -1206,7 +1533,8 @@ void DewActivateApp(void) {
       dew::Log("notifications: no patch 0038; sites' banners through NSUserNotificationCenter");
     }
   }
-  dew::PumpInstall();
+  const bool has_patch_0022 = [patches containsObject:@"0022-external-message-pump-returns-when-idle"];
+  dew::PumpInstall(has_patch_0022);
   engine->_app = new dew::App(settings);
   const double t0 = dew::NowMs();
   dew::LaunchMark("engine.cefInitializeStart");
@@ -1221,13 +1549,21 @@ void DewActivateApp(void) {
     g_engine = nil;
     return nil;
   }
-  dew::PumpSetRunning(true);
+  if (!settings.deferMessagePumpStart) {
+    engine->_pumpStarted = YES;
+    dew::PumpSetRunning(true);
+  }
   dew::InstallExtensionPopupHandler();
   dew::InstallSiteQuestionHandlers();
   dew::InstallPasskeyDialogHandler();
   // Before any page or extension can ask: with patch 0032 Chrome's extension confirmations come to Dew from the start
   // (the extension system itself warms up a moment later; nothing presses Chrome's dialogs).
   DewInstallExtensionPromptHandler(engine);
+  // Start loading the open account's Chromium profile right after CefInitialize so its async IO overlaps with
+  // AppDelegate and MainWindowController setup instead of waiting until the first tab is created.
+  if (engine->_accountProfile) {
+    (void)[engine accountContext];
+  }
   dew::Log("CefInitialize ok in %.1f ms (sandbox=%d pipe=%d)", dew::NowMs() - t0, settings.sandboxed,
           dew::BrowserPipe::Get()->IsReady());
   dew::LaunchMark("engine.coreStarted");
@@ -1290,9 +1626,26 @@ void DewActivateApp(void) {
 }
 
 /// The open account's shared profile (account data only), made when first asked for: Chrome loads it asynchronously
-/// (`whenProfileReady:`).
+/// (`whenProfileReady:`). With patch 0048 single-profile boot, binds directly to Chromium's initial global context.
 - (CefRefPtr<CefRequestContext>)accountContext {
   if (!_accountContext && _accountProfile) {
+    if (_singleProfileBoot && !_globalProfileReleased) {
+      if (CefRefPtr<CefRequestContext> globalCtx = CefRequestContext::GetGlobalContext()) {
+        _accountContext = globalCtx;
+        _accountContextKey = [NSString stringWithFormat:@"account#%ld", (long)++_accountSerial];
+        if (g_globalContextReady) {
+          if (!_initializedContextKeys) {
+            _initializedContextKeys = [NSMutableSet set];
+          }
+          [_initializedContextKeys addObject:_accountContextKey];
+        }
+        dew::LaunchMark("engine.accountContextMade");
+        dew::Log("account profile opened (single-profile global): %s", _accountProfile.UTF8String);
+        return _accountContext;
+      }
+      dew::Log("account profile single-profile boot: global context unavailable for %s, falling back to CreateContext",
+              _accountProfile.UTF8String);
+    }
     _accountContextKey = [NSString stringWithFormat:@"account#%ld", (long)++_accountSerial];
     CefRequestContextSettings rs;
     CefString(&rs.cache_path) = dew::ToStd([self sharedProfilePath]);
@@ -1313,7 +1666,7 @@ void DewActivateApp(void) {
 /// A context of a profile no longer open (another account's, let go by `switchProfilesToDirectory:`): what Chrome makes
 /// in it is never shown.
 - (BOOL)isStaleRequestContext:(CefRefPtr<CefRequestContext>)context {
-  if (!_accountProfile || !context || context->IsGlobal()) {
+  if (!_accountProfile || !context || (context->IsGlobal() && !_singleProfileBoot)) {
     return NO;
   }
   std::string path = context->GetCachePath().ToString();
@@ -1334,6 +1687,48 @@ void DewActivateApp(void) {
 
 - (BOOL)isShutDown {
   return _shutDown;
+}
+
+- (void)startMessagePump {
+  if (_shutDown || _quitting || _pumpStarted) {
+    return;
+  }
+  _pumpStarted = YES;
+  dew::PumpSetRunning(true);
+}
+
+- (void)pumpLaunchWork {
+  [self pumpLaunchWorkWithBudgetMs:10.0];
+}
+
+- (void)pumpLaunchWorkWithBudgetMs:(double)maxMs {
+  if (_shutDown || _quitting || !_pumpStarted || maxMs <= 0) {
+    return;
+  }
+  dew::PumpLaunchKick(maxMs);
+}
+
+- (BOOL)pumpUntilAccountProfileReadyWithBudgetMs:(double)maxMs {
+  if (!_accountProfile || [self noAccountOpen]) {
+    return YES;
+  }
+  if (_shutDown || _quitting) {
+    return NO;
+  }
+  (void)[self accountContext];
+  NSString* key = _accountContextKey;
+  if (!key || [_initializedContextKeys containsObject:key]) {
+    return YES;
+  }
+  if (!_pumpStarted) {
+    return NO;
+  }
+  __weak DewEngineCore* weakSelf = self;
+  dew::PumpUntil(maxMs, ^bool {
+    DewEngineCore* s = weakSelf;
+    return !s || s->_shutDown || s->_quitting || [s->_initializedContextKeys containsObject:key];
+  });
+  return !_shutDown && !_quitting && [_initializedContextKeys containsObject:key];
 }
 
 - (BOOL)canDiscardPages {
@@ -1762,10 +2157,12 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
 }
 
 - (void)forEachLoadedProfile:(void (^)(CefRefPtr<CefRequestContext> context, BOOL incognito))block {
-  if (g_globalContextReady) {
-    block(CefRequestContext::GetGlobalContext(), NO);
+  CefRefPtr<CefRequestContext> globalCtx = g_globalContextReady ? CefRequestContext::GetGlobalContext() : nullptr;
+  if (globalCtx) {
+    block(globalCtx, NO);
   }
-  if (_accountContext && [_initializedContextKeys containsObject:_accountContextKey]) {
+  if (_accountContext && [_initializedContextKeys containsObject:_accountContextKey] &&
+      (!globalCtx || !_accountContext->IsSame(globalCtx))) {
     block(_accountContext, NO);
   }
   for (const auto& it : _contexts) {
@@ -1833,7 +2230,17 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
 - (void)setThirdPartyCookiesAllowed:(BOOL)allowed {
   g_thirdPartyCookiesAllowed = @(allowed);
   dew::Log("third-party cookies: %s", allowed ? "allowed" : "blocked");
-  [self applyProfileSettingsToLoadedProfiles];
+  [self forEachLoadedProfile:^(CefRefPtr<CefRequestContext> context, BOOL) {
+    if (!context) {
+      return;
+    }
+    CefRefPtr<CefValue> value = CefValue::Create();
+    value->SetInt(allowed ? 0 : 1);
+    CefString error;
+    if (!context->SetPreference("profile.cookie_controls_mode", value, error)) {
+      dew::Log("third-party cookies: profile.cookie_controls_mode not set (%s)", error.ToString().c_str());
+    }
+  }];
 }
 
 - (void)setColorScheme:(DewColorScheme)scheme {
@@ -1842,7 +2249,11 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
     case DewColorSchemeDark: g_colorScheme = CEF_COLOR_VARIANT_DARK; break;
     default: g_colorScheme = CEF_COLOR_VARIANT_SYSTEM; break;
   }
-  [self applyProfileSettingsToLoadedProfiles];
+  [self forEachLoadedProfile:^(CefRefPtr<CefRequestContext> context, BOOL) {
+    if (context) {
+      context->SetChromeColorScheme(g_colorScheme, 0);
+    }
+  }];
 }
 
 - (void)setDefaultContentSetting:(DewContentSetting)setting value:(DewContentSettingValue)value {
@@ -1854,8 +2265,14 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   if (!g_defaultContentSettings) {
     g_defaultContentSettings = [NSMutableDictionary dictionary];
   }
-  g_defaultContentSettings[@(DewCefContentSettingType(setting))] = @(DewCefContentSettingValue(value));
-  [self applyProfileSettingsToLoadedProfiles];
+  const cef_content_setting_types_t cefType = DewCefContentSettingType(setting);
+  const cef_content_setting_values_t cefValue = DewCefContentSettingValue(value);
+  g_defaultContentSettings[@(cefType)] = @(cefValue);
+  [self forEachLoadedProfile:^(CefRefPtr<CefRequestContext> context, BOOL incognito) {
+    if (context && !incognito) {
+      context->SetContentSetting(CefString(), CefString(), cefType, cefValue);
+    }
+  }];
 }
 
 - (void)globalContextDidInitialize {
@@ -1866,8 +2283,39 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
     return;
   }
   g_globalContextReady = YES;
-  ApplyProfileSettings(CefRequestContext::GetGlobalContext(), NO);
-  [self watchChromiumUIOf:CefRequestContext::GetGlobalContext() key:@"global"];
+  CefRefPtr<CefRequestContext> globalCtx = CefRequestContext::GetGlobalContext();
+  if (_accountProfile && _singleProfileBoot && !_globalProfileReleased && globalCtx) {
+    if (!_accountContext) {
+      _accountContext = globalCtx;
+      _accountContextKey = [NSString stringWithFormat:@"account#%ld", (long)++_accountSerial];
+      dew::LaunchMark("engine.accountContextMade");
+      dew::Log("account profile opened (single-profile global): %s", _accountProfile.UTF8String);
+    }
+    if (!_initializedContextKeys) {
+      _initializedContextKeys = [NSMutableSet set];
+    }
+    if (_accountContextKey) {
+      [_initializedContextKeys addObject:_accountContextKey];
+    }
+    ApplyProfileSettings(globalCtx, NO);
+    [self watchChromiumUIOf:globalCtx key:@"global"];
+    dew::LaunchMark("engine.firstProfileInitialized");
+    if (_accountContextKey) {
+      NSArray* pending = _whenContextReady[_accountContextKey];
+      [_whenContextReady removeObjectForKey:_accountContextKey];
+      for (void (^block)(void) in pending) {
+        block();
+      }
+    }
+  } else {
+    ApplyProfileSettings(globalCtx, NO);
+    // Start loading the open account's profile as soon as Chromium's global context initializes inside CefInitialize(),
+    // overlapping its ThreadPool disk IO with the remainder of CefInitialize() and AppDelegate setup.
+    if (_accountProfile) {
+      (void)[self accountContext];
+    }
+    [self watchChromiumUIOf:globalCtx key:@"global"];
+  }
   ApplyEnergySaver();
   if (!g_energySaverRegistration) {
     if (CefRefPtr<CefPreferenceManager> prefs = CefPreferenceManager::GetGlobalPreferenceManager()) {
@@ -2028,6 +2476,60 @@ static void DewRunAfterShownCommit(NSView* view, void (^block)(void)) {
                    backgroundColor:(NSColor*)backgroundColor
                             hidden:(BOOL)hidden
                        afterCommit:(BOOL)afterCommit {
+  return [self createBrowserWithURL:url
+                        profileKind:kind
+                          profileID:profileID
+                    backgroundColor:backgroundColor
+                             hidden:hidden
+                        afterCommit:afterCommit
+                     deferUntilLoad:NO];
+}
+
+- (DewBrowser*)createBrowserWithURL:(NSURL*)url
+                       profileKind:(DewProfileKind)kind
+                         profileID:(NSString*)profileID
+                   backgroundColor:(NSColor*)backgroundColor
+                            hidden:(BOOL)hidden
+                       afterCommit:(BOOL)afterCommit
+                    deferUntilLoad:(BOOL)deferUntilLoad {
+  return [self createBrowserWithURL:url
+                        profileKind:kind
+                          profileID:profileID
+                    backgroundColor:backgroundColor
+                             hidden:hidden
+                        afterCommit:afterCommit
+                     deferUntilLoad:deferUntilLoad
+                        initialSize:NSZeroSize];
+}
+
+- (DewBrowser*)createBrowserWithURL:(NSURL*)url
+                       profileKind:(DewProfileKind)kind
+                         profileID:(NSString*)profileID
+                   backgroundColor:(NSColor*)backgroundColor
+                            hidden:(BOOL)hidden
+                       afterCommit:(BOOL)afterCommit
+                    deferUntilLoad:(BOOL)deferUntilLoad
+                       initialSize:(NSSize)initialSize {
+  return [self createBrowserWithURL:url
+                        profileKind:kind
+                          profileID:profileID
+                    backgroundColor:backgroundColor
+                             hidden:hidden
+                        afterCommit:afterCommit
+                     deferUntilLoad:deferUntilLoad
+                        initialSize:initialSize
+                         emptySpare:NO];
+}
+
+- (DewBrowser*)createBrowserWithURL:(NSURL*)url
+                       profileKind:(DewProfileKind)kind
+                         profileID:(NSString*)profileID
+                   backgroundColor:(NSColor*)backgroundColor
+                            hidden:(BOOL)hidden
+                       afterCommit:(BOOL)afterCommit
+                    deferUntilLoad:(BOOL)deferUntilLoad
+                       initialSize:(NSSize)initialSize
+                        emptySpare:(BOOL)emptySpare {
   // Quitting or switching: closed, never made, and no profile is looked up for it (a switch's would be the last
   // account's, made again).
   const BOOL refused = _quitting || _shutDown || _switching;
@@ -2041,6 +2543,12 @@ static void DewRunAfterShownCommit(NSView* view, void (^block)(void)) {
                                          backgroundColor:backgroundColor
                                                   active:!hidden
                                                 internal:NO];
+  if (initialSize.width >= 50 && initialSize.height >= 50) {
+    [browser setInitialSize:initialSize];
+  }
+  if (emptySpare) {
+    [browser setEmptySpare:YES];
+  }
   if (refused) {
     [browser close:YES];  // never created: finishes synchronously
     return browser;
@@ -2062,14 +2570,22 @@ static void DewRunAfterShownCommit(NSView* view, void (^block)(void)) {
                            CefRefPtr<CefDictionaryValue> info = [s makeExtraInfo];
                            if (info) {
                              info->SetBool("shown", browser.isVisible);  // F65: the renderer's print hold, from the first document
+                             browser.scriptsVersionAtCreate = s->_scriptsVersion;
                            }
                            [browser createWithURL:url extraInfo:info];
                          }];
   };
-  if (afterCommit) {
-    DewRunAfterShownCommit(browser.hostView, create);
+  void (^kickoff)(void) = ^{
+    if (afterCommit) {
+      DewRunAfterShownCommit(browser.hostView, create);
+    } else {
+      create();
+    }
+  };
+  if (deferUntilLoad && !url) {
+    [browser setDeferredCreate:kickoff];
   } else {
-    create();
+    kickoff();
   }
   return browser;
 }
@@ -2130,6 +2646,7 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
 }
 
 - (void)adoptUnparentedBrowser:(CefRefPtr<CefBrowser>)cefBrowser {
+  DewPumpNoteFastLoadBurst();
   if (_shutDown || _quitting) {
     cefBrowser->GetHost()->CloseBrowser(true);
     return;
@@ -2244,8 +2761,10 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
     });
     return;
   }
-  dispatch_async(dispatch_get_main_queue(), ^{
-    if (browser.isClosed) {
+  __weak DewEngineCore* weakSelf = self;
+  CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+    DewEngineCore* s = weakSelf;
+    if (!s || browser.isClosed) {
       return;
     }
     if (DewIsInternalManagementURL(DewChromeBrowserURL(browser.cefBrowser))) {
@@ -2254,8 +2773,9 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
       [browser close:YES];
       return;
     }
-    [self deliverUnparentedBrowser:browser];
+    [s deliverUnparentedBrowser:browser];
   });
+  CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 
 // The app decides where it shows by what it is (an extension's popup window or a tab), so it waits for Chrome's window:
@@ -2270,8 +2790,24 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
     if (!s || !b || b.isClosed) {
       return;
     }
-    [s.delegate engine:s didCreateUnparentedBrowser:b
-           disposition:b.foreignWindowIsPopup ? DewDispositionNewPopup : DewDispositionNewForegroundTab];
+    if (DewIsInternalManagementURL(DewChromeBrowserURL(b.cefBrowser))) {
+      dew::Log("Chrome-created browser %ld is the internal extensions page: closing it (never a user tab)",
+              (long)b.handleIdentifier);
+      [b close:YES];
+      return;
+    }
+    id<DewEngineDelegate> delegate = s.delegate;
+    if (!delegate) {
+      if (!s->_pendingUnparentedBrowsers) {
+        s->_pendingUnparentedBrowsers = [NSMutableArray array];
+      }
+      if (![s->_pendingUnparentedBrowsers containsObject:b]) {
+        [s->_pendingUnparentedBrowsers addObject:b];
+      }
+      return;
+    }
+    [delegate engine:s didCreateUnparentedBrowser:b
+         disposition:b.foreignWindowIsPopup ? DewDispositionNewPopup : DewDispositionNewForegroundTab];
   }];
 }
 
@@ -2400,11 +2936,41 @@ static void PruneQuietInstalls(NSMutableDictionary<NSString*, NSNumber*>* until,
 
 // MARK: User scripts
 
+static BOOL UserScriptsEqual(NSArray<DewUserScript*>* a, NSArray<DewUserScript*>* b) {
+  if (a.count != b.count) {
+    return NO;
+  }
+  for (NSUInteger i = 0; i < a.count; ++i) {
+    DewUserScript* x = a[i];
+    DewUserScript* y = b[i];
+    if (x.atDocumentStart != y.atDocumentStart || x.allFrames != y.allFrames ||
+        ![(x.name ?: @"") isEqualToString:(y.name ?: @"")] ||
+        ![(x.source ?: @"") isEqualToString:(y.source ?: @"")] ||
+        ![(x.preludeName ?: @"") isEqualToString:(y.preludeName ?: @"")] ||
+        ![(x.preludeSource ?: @"") isEqualToString:(y.preludeSource ?: @"")] ||
+        ![(x.matches ?: @[]) isEqualToArray:(y.matches ?: @[])]) {
+      return NO;
+    }
+  }
+  return YES;
+}
+
+- (int)scriptsVersion {
+  return _scriptsVersion;
+}
+
 - (void)setUserScripts:(NSArray<DewUserScript*>*)scripts {
+  if (_scriptsVersion > 0 && UserScriptsEqual(_userScripts, scripts)) {
+    return;
+  }
   _userScripts = [scripts copy];
   _scriptsVersion++;
+  _userScriptListCache = nullptr;
   dew::Log("engine: user scripts v%d: %s", (int)_scriptsVersion,
           [[scripts valueForKey:@"name"] componentsJoinedByString:@","].UTF8String ?: "");
+  if (_browsers.count == 0) {
+    return;
+  }
   CefRefPtr<CefListValue> list = [self userScriptList];
   for (DewBrowser* b in _browsers.allValues) {
     CefRefPtr<CefBrowser> cb = b.cefBrowser;
@@ -2422,80 +2988,14 @@ static void PruneQuietInstalls(NSMutableDictionary<NSString*, NSNumber*>* until,
       msg->GetArgumentList()->SetInt(0, _scriptsVersion);
       msg->GetArgumentList()->SetList(1, list->Copy());
       f->SendProcessMessage(PID_RENDERER, msg);
+      [b noteScriptsSyncedToFrame:f version:_scriptsVersion];
     }
   }
 }
 
-// Engine-internal scripts, injected before the app's scripts.
-// Chrome Web Store: webstorePrivate.beginInstallWithManifest3 goes to the engine first (`__dew.install`), which resumes
-// the call with a user gesture, and Chrome's own install flow runs. With engine patch 0032 Chrome then asks Dew for its
-// confirmation instead of making a dialog (DewBrowser -chromeAsksInstall:); an engine without the patch shows Chrome's
-// own dialog. A theme is declined on either (Chrome would install it without asking): its call ends as cancelled, and
-// the app says themes aren't supported.
-// A private page (off the record: Chrome refuses installs there) gets `__dewInstallResume(n, 'handled')` once the engine
-// installed the extension into the shared profile itself; its completeInstall then succeeds without Chrome, and the
-// store never reports "incognito" (it would hide "Add to Chrome").
-// Chromium 154 maps enableLauncher to InstallApproval.skip_post_install_ui. Dew owns extension management;
-// Chrome's deferred post-install bubble assumes its browser still has an active tab and can crash after closure.
-// This flag suppresses that bubble, not manifest validation or the install permission confirmation.
-static NSString* const kWebStoreInterceptScript =
-    @"(() => { let tries = 0; const install = () => { const wp = window.chrome && chrome.webstorePrivate;"
-     "if (!wp || typeof wp.beginInstallWithManifest3 !== 'function') { if (++tries < 400) setTimeout(install, 25); return; }"
-     "if (wp.beginInstallWithManifest3.__dew) return;"
-     "const orig = wp.beginInstallWithManifest3; let seq = 0; const pending = new Map(); const handled = new Set();"
-     "const put = (name, fn) => { try { wp[name] = fn; } catch (e) {} if (wp[name] !== fn) { try { Object.defineProperty(wp, name, { value: fn }); } catch (e) {} } };"
-     "Object.defineProperty(window, '__dewInstallResume', { value: (n, ok) => { const p = pending.get(n); if (!p) return false;"
-     "  pending.delete(n); const cb = p.args.find(a => typeof a === 'function');"
-     "  if (ok === 'handled') { handled.add(p.args[0] && p.args[0].id); if (cb) cb('success'); p.resolve('success'); }"
-     "  else if (ok) { try { const r = orig.apply(wp, p.args);"
-     "      if (r && typeof r.then === 'function') r.then(p.resolve, p.reject); else p.resolve(r); }"
-     "    catch (e) { p.reject(e); } }"
-     "  else if (cb) { cb('user_cancelled'); p.resolve(); } else { p.reject(new Error('User cancelled install')); }"
-     "  return true; } });"
-     "if (typeof wp.completeInstall === 'function') { const complete = wp.completeInstall;"
-     "  put('completeInstall', function (id, ...rest) { if (!handled.has(id)) return complete.apply(wp, [id, ...rest]);"
-     "    handled.delete(id); const cb = rest.find(a => typeof a === 'function'); if (cb) { cb(); return; } return Promise.resolve(); }); }"
-     "if (typeof wp.isInIncognitoMode === 'function') {"
-     "  put('isInIncognitoMode', function (...a) { const cb = a.find(x => typeof x === 'function'); if (cb) { cb(false); return; } return Promise.resolve(false); }); }"
-     "const wrapped = function (details, ...rest) { details = { ...details, enableLauncher: true }; const n = ++seq; let perms = [];"
-     "  try { const m = JSON.parse(details.manifest || '{}'); const hp = m.host_permissions || [];"
-     "    const cs = (m.content_scripts || []).flatMap(c => c.matches || []);"
-     "    perms = [...(m.permissions || []), ...hp, ...cs].filter(x => typeof x === 'string'); perms = [...new Set(perms)]; } catch (e) {}"
-     "  return new Promise((resolve, reject) => { pending.set(n, { args: [details, ...rest], resolve, reject });"
-     "    window.dew.postMessage('__dew.install', JSON.stringify({ seq: n, id: details.id, name: details.localizedName || details.id,"
-     "      icon: details.iconUrl || '', permissions: perms, manifest: details.manifest || '' })); }); };"
-     "wrapped.__dew = true; try { wp.beginInstallWithManifest3 = wrapped; } catch (e) {}"
-     "if (wp.beginInstallWithManifest3 !== wrapped) { try { Object.defineProperty(wp, 'beginInstallWithManifest3', { value: wrapped }); } catch (e) {} }"
-     "}; install(); })();";
-
-// Chrome Web Store: its install button says "Add to Chrome" / "Remove from Chrome" whatever the browser (the store
-// renders it on its server and ignores the user-agent client hints' brands: GREASE + Chromium + Brave, Opera or Edge
-// still read "Add to Chrome", measured 2026-11-03). Brave and Helium rename the label with a content script on the store;
-// Dew does the same here, on the store's main page from document start (the store paints the button long before load).
-// Any language: the word Chrome or "Google Chrome" becomes Dew in the item's own button ("Zu Chrome hinzufügen",
-// French "Ajouter à Google Chrome" with a no-break space, "从Chrome中移除"; never "ChromeOS"), as Helium does: the store
-// has some 50 languages, and a table of its labels breaks whenever Google rewords one. The item's button is the one
-// button naming Chrome in the item's header (the section holding its title, `main h1`, or the title's grandparent),
-// kept while that title is the one shown: the store keeps each item it showed in the page, hidden (`c-wiz`
-// `aria-hidden`, then `display: none` after a transition, each with its own `main`), when you move to another item
-// without a reload, so the title is the first `main h1` outside `[aria-hidden="true"]` (looked at again when a view's
-// `aria-hidden` changes), and a new one finds its own button. Every button whose whole label is the exact English
-// "Add to Chrome" / "Remove from Chrome" (Brave's labels) is renamed too, wherever it is, outside hidden views. Two candidates in the header, or no title, rename nothing else: a markup change
-// shows "… Chrome", never another button renamed. Only the button's text nodes change, so the store's own elements
-// and handlers stay.
-// The store's "Switch to Chrome?" card (top right, not modal; on every page of the store, item or not) is hidden by a
-// style rule added at document start, so it never paints. It is a Google bar callout: an `iframe[name=callout]` in a
-// wrapper `div`, the frame at ogs.google.com/widget/callout; the rule hides the wrapper, and the in-page card it used
-// to be (`header > [role=dialog][aria-labelledby=promo-header]`). The card shows again (`data-dew-keep`) if its text
-// doesn't name Chrome (the store's own name aside) or it holds a title; a callout once its text (scripts and styles
-// aside) doesn't name Chrome, the store's name aside (a title there is the callout's own heading, not store content):
-// a readable frame's as read here, a frame on another origin's as `dew-webstore-callout` (kWebStoreCalloutScript)
-// reports it from inside, which also marks the wrapper `data-dew-callout` ("chrome" / "other"). Until then (empty,
-// or no word from the frame) a callout stays hidden. The "Install Chrome" banner over
-// an item (found by its button's log id, `jslog` 276336, the same in every language, as Helium does) is hidden in
-// every view with `display: none` as it's added (the observer runs before the next paint), never removed, and only
-// while it names Chrome and holds no title; its box goes with it when it holds nothing else, so no gap is left, and
-// only while that box holds that one button and a line of text. The store's own Chrome checks are left alone.
+// Chrome Web Store scripts (`dew-webstore`, `dew-webstore-labels`, `dew-webstore-callout`) are built directly into
+// `Sources/Helper/helper_app.mm` so every browser creation avoids serializing ~7.5 KB of static JS over IPC.
+// `kWebStoreLabelScript` stays exported here for `SelfTestSuites` via `+[DewEngineCore webStoreLabelScript]`.
 static NSString* const kWebStoreLabelScript =
     @"(() => { const brand = /\\b(?:Google\\s)?Chrome\\b/; const english = /^(?:Add to|Remove from) Chrome$/;"
      "const text = el => (el.textContent || '').trim(); const nag = b => /^276336;/.test(b.getAttribute('jslog') || '');"
@@ -2544,21 +3044,6 @@ static NSString* const kWebStoreLabelScript =
   return kWebStoreLabelScript;
 }
 
-// In the store's Google bar callout frame (another origin, so the store page can't read it): tells the store page
-// whether the callout may show, `{dewCallout: true}` once its text (scripts and styles aside) doesn't name Chrome (the
-// store's name aside), `false` otherwise; once per document, then again whenever that changes. Only in a frame
-// whose parent is the store, and only to the store's origin; the store script takes it only from that frame.
-static NSString* const kWebStoreCalloutScript =
-    @"(() => { const store = 'https://chromewebstore.google.com';"
-     "if (window.top === window || !location.ancestorOrigins || location.ancestorOrigins[0] !== store) return;"
-     "const brand = /\\b(?:Google\\s)?Chrome\\b/;"
-     "const words = el => { let t = ''; const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);"
-     "  for (let n; (n = w.nextNode());) if (!n.parentElement.closest('script, style, noscript, template')) t += n.nodeValue + ' ';"
-     "  return t.replace(/Chrome Web Store/g, '').trim(); };"
-     "let told = null; const tell = () => { const root = document.body || document.documentElement; if (!root) return; const t = words(root);"
-     "  const keep = !!t && !brand.test(t); if (keep !== told) { told = keep; parent.postMessage({ dewCallout: keep }, store); } };"
-     "tell(); new MutationObserver(tell).observe(document, { childList: true, subtree: true, characterData: true }); })();";
-
 - (void)sendUserScriptsToFrame:(CefRefPtr<CefFrame>)frame {
   CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_SCRIPTS_UPDATE);
   msg->GetArgumentList()->SetInt(0, _scriptsVersion);
@@ -2577,40 +3062,6 @@ static NSString* const kWebStoreCalloutScript =
 - (CefRefPtr<CefListValue>)buildUserScriptList {
   CefRefPtr<CefListValue> list = CefListValue::Create();
   size_t i = 0;
-  {
-    CefRefPtr<CefDictionaryValue> d = CefDictionaryValue::Create();
-    d->SetString("name", "dew-webstore");
-    d->SetString("source", dew::ToStd(kWebStoreInterceptScript));
-    d->SetBool("start", true);  // before the store's own scripts; waits for the webstorePrivate binding
-    d->SetBool("allFrames", false);
-    CefRefPtr<CefListValue> matches = CefListValue::Create();
-    matches->SetString(0, "https://chromewebstore.google.com/*");
-    d->SetList("matches", matches);
-    list->SetDictionary(i++, d);
-  }
-  {
-    CefRefPtr<CefDictionaryValue> d = CefDictionaryValue::Create();
-    d->SetString("name", "dew-webstore-labels");
-    d->SetString("source", dew::ToStd(kWebStoreLabelScript));
-    d->SetBool("start", true);
-    d->SetBool("allFrames", false);
-    CefRefPtr<CefListValue> matches = CefListValue::Create();
-    matches->SetString(0, "https://chromewebstore.google.com/*");
-    d->SetList("matches", matches);
-    list->SetDictionary(i++, d);
-  }
-  {
-    CefRefPtr<CefDictionaryValue> d = CefDictionaryValue::Create();
-    d->SetString("name", "dew-webstore-callout");
-    d->SetString("source", dew::ToStd(kWebStoreCalloutScript));
-    d->SetBool("start", false);
-    d->SetBool("allFrames", true);  // the Google bar's callout frame in the store page
-    CefRefPtr<CefListValue> matches = CefListValue::Create();
-    matches->SetString(0, "https://ogs.google.com/widget/callout*");
-    matches->SetString(1, "https://ogs.google.com/u/*/widget/callout*");
-    d->SetList("matches", matches);
-    list->SetDictionary(i++, d);
-  }
   // A shared prelude's source goes once per list, with the first script naming it; the helper finds it by name.
   NSMutableDictionary<NSString*, NSString*>* preludesSent = [NSMutableDictionary dictionary];
   for (DewUserScript* s in _userScripts) {
@@ -2668,6 +3119,7 @@ static NSString* const kWebStoreCalloutScript =
   if (dew::g_mainFrameFullRate.exchange(fullRate, std::memory_order_relaxed) == (bool)fullRate) {
     return YES;
   }
+  dew::g_mainFrameRateEverChanged.store(true, std::memory_order_relaxed);
   dew::Log("engine: high refresh rate: pages at %s", fullRate ? "the display's rate" : "60 Hz");
   // Every frame of every Dew page: a renderer that holds only a page's cross-site frame gets it too (repeats are
   // harmless). Browsers Dew doesn't list here (extension popups and side panels) get it with their next frame attach.
@@ -2692,6 +3144,13 @@ static NSString* const kWebStoreCalloutScript =
   CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_MAIN_FRAME_RATE);
   msg->GetArgumentList()->SetBool(0, dew::g_mainFrameFullRate.load(std::memory_order_relaxed));
   frame->SendProcessMessage(PID_RENDERER, msg);
+}
+
+- (void)sendMainFrameRateIfChangedToFrame:(CefRefPtr<CefFrame>)frame {
+  if (!dew::g_mainFrameRateEverChanged.load(std::memory_order_relaxed)) {
+    return;
+  }
+  [self sendMainFrameRateToFrame:frame];
 }
 
 // MARK: Cookies & data
@@ -3195,7 +3654,14 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
 - (BOOL)shutdownStepQuiescent {
   const double now = dew::NowMs();
   if (!_quitting) {
+    // If the message pump was still deferred (e.g. fatal DB open error before window show), start it now so async
+    // shutdown settle round trips and browser/download teardown can drain immediately instead of hitting the 10 s cap.
+    if (!_shutDown && !_pumpStarted) {
+      _pumpStarted = YES;
+      dew::PumpSetRunning(true);
+    }
     _quitting = YES;
+    dew::g_engineShuttingDown.store(true, std::memory_order_relaxed);
     _quitStartedMs = now;
     // Chrome's extension dialogs would close with their browsers: the prompts it asked Dew instead end now.
     DewEndAllChromeExtensionPrompts();
@@ -3420,11 +3886,22 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
     flush(it.second);
   }
   const size_t let = _contexts.size() + _incognitoContexts.size() + (_accountContext ? 1 : 0);
+  const BOOL wasGlobal = (_accountContext && _accountContext->IsGlobal());
   _accountContext = nullptr;
   _accountContextKey = nil;
-  [self forgetChromiumUIWatchesExceptGlobal];
-  _contexts.clear();
+  // Drop OTR and isolated child contexts before releasing the parent global account profile.
   _incognitoContexts.clear();
+  _contexts.clear();
+  if (wasGlobal) {
+    [self forgetChromiumUIWatch:nil];
+    g_globalContextReady = NO;
+    g_chromiumUIExempt.clear();
+    _globalProfileReleased = YES;
+    const bool released = dew::ReleaseGlobalRequestContext();
+    dew::Log("released global request context for account %s: %d", _accountProfile.UTF8String, released ? 1 : 0);
+  } else {
+    [self forgetChromiumUIWatchesExceptGlobal];
+  }
   [_initializedContextKeys removeAllObjects];
   [_initializedIsolatedProfiles removeAllObjects];
   // Browsers asked for before the switch, waiting for their profile: closed above, never made.
@@ -3456,7 +3933,9 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
   // Its profiles aren't loaded (an account's profiles let go earlier in this run are kept by nothing but Chrome's
   // lazy unload, and nothing of theirs is open).
   dew::RemoveDeletedProfileFolders([self accountFilesPath], [self resolvedRoot], _accountProfile);
-  dew::DropChromiumSessions([self resolvedRoot], _accountProfile);
+  if (![dew::ChromiumPatches() containsObject:@"0002-no-session-restore"]) {
+    dew::DropChromiumSessions([self resolvedRoot], _accountProfile);
+  }
   _switching = NO;
   [self accountContext];  // the next account's profile starts loading now
   dew::Log("opened account profile %s, %.0f ms after the switch started", name.UTF8String, dew::NowMs() - _switchStartedMs);
@@ -3604,7 +4083,11 @@ class DewNetworkServiceExitWatch {
             "%.0f ms (%s) — flushing cookies, skipping CefShutdown",
             liveBrowsers, liveGhosts, (unsigned long)_browsers.count, (unsigned long)widgets, t0 - _quitStartedMs,
             dew::LiveBrowserSummary().c_str());
-    CefCookieManager::GetGlobalManager(nullptr)->FlushStore(nullptr);
+    if (!_globalProfileReleased) {
+      if (CefRefPtr<CefCookieManager> cookies = CefCookieManager::GetGlobalManager(nullptr)) {
+        cookies->FlushStore(nullptr);
+      }
+    }
     if (_accountContext) {
       if (CefRefPtr<CefCookieManager> cookies = _accountContext->GetCookieManager(nullptr)) {
         cookies->FlushStore(nullptr);
@@ -3743,10 +4226,18 @@ static NSInteger DewFileDescriptorLimit() {
     // read by the renderers, which get the app's environment).
     @"nativeFormSignal" : @(dew::NativeFormSignalExported()),
     @"nativeFormSignalOff" : @(getenv("DEW_ENGINE_NO_NATIVE_FORM_SIGNAL") != nullptr),
-    // 0026 v2: the engine has the narrow mode, and the filter this run's renderers are asked for ("v1" / "v2").
+    // 0026 v2 / 0040 v3: the engine has the narrow/coalesced mode, and the filter this run's renderers are asked for.
     @"nativeFormSignalV2" : @(dew::NativeFormSignalV2Exported()),
+    @"nativeFormSignalV3" : @(dew::NativeFormSignalV3Exported()),
     @"formSignal" : @(dew::NativeFormSignalFilter()),
     @"passkeyDialog" : @(dew::PasskeyDialogSupported()),
+    @"hiddenGpuEvict" : @(dew::HiddenGpuEvictExported()),
+    @"parkHiddenCompositor" : @(dew::ParkHiddenCompositorExported()),
+    @"blockHiddenAutoplay" : @(dew::BlockHiddenAutoplayExported()),
+    @"pumpMicrosecondSchedule" : @(dew::PumpScheduleUsExported()),
+    @"nativeMediaHook" : @(dew::NativeMediaHookExported()),
+    @"singleProfileBoot" : @(_singleProfileBoot),
+    @"nativePasskeyGate" : @(dew::NativePasskeyGateExported()),
   };
 }
 

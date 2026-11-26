@@ -9,7 +9,19 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   private weak var engine: CEFBrowserEngine?
   /// `core.topEdge` converted once per measurement (state is read on every engine notification).
   private var topEdgeCache: (source: DewTopEdge, edge: PageTopEdge?)?
-  weak var delegate: (any BrowserHandleDelegate)?
+  /// Identity-keyed `NSColor -> RGBA` caches so `usingColorSpace(.sRGB)` never reruns on unchanged colors.
+  private var themeColorCache: (source: NSColor, rgba: RGBA?)?
+  private var pageTopColorCache: (source: NSColor, rgba: RGBA?)?
+  private var underBarColorCache: (source: NSColor, rgba: RGBA?)?
+  private var sampleTopColorCache: (source: NSColor, rgba: RGBA?)?
+  private var sampleThemeColorCache: (source: NSColor, rgba: RGBA?)?
+  private var sampleBackgroundColorCache: (source: NSColor, rgba: RGBA?)?
+  private var pageBackgroundColorCache: (source: NSColor, rgba: RGBA?)?
+  weak var delegate: (any BrowserHandleDelegate)? {
+    didSet {
+      core.skipsSimpleSubframePolicy = !(delegate?.wantsSubframeNavigationPolicy ?? true)
+    }
+  }
   /// `observeDevToolsEvents`' handlers, by their token.
   private var devToolsObservers: [ObjectIdentifier: @MainActor (String, [String: Any]) -> Void] = [:]
 
@@ -41,22 +53,22 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     s.isAudible = core.isAudible
     s.isMuted = core.isMuted
     s.isFullscreen = core.isFullscreen
-    s.themeColor = core.themeColor.flatMap(Self.rgba)
-    s.pageTopColor = core.pageTopColor.flatMap(Self.rgba)
+    s.themeColor = Self.cachedRGBA(core.themeColor, cache: &themeColorCache)
+    s.pageTopColor = Self.cachedRGBA(core.pageTopColor, cache: &pageTopColorCache)
     s.pageTopEdge = topEdge
     s.topEdgeSampled = core.topEdgeSampled
     s.topEdgeIsProvisional = core.topEdgeIsProvisional
     s.documentURL = core.documentURL
     s.pageScrolledFromTop = core.pageScrolledFromTop
     s.scrollSettles = Int(core.scrollSettles)
-    s.pageUnderBar = core.underBarShowsTop ? .top : core.underBarColor.flatMap(Self.rgba).map { .color($0) }
+    s.pageUnderBar = core.underBarShowsTop ? .top : Self.cachedRGBA(core.underBarColor, cache: &underBarColorCache).map { .color($0) }
     if core.topEdgeSampleSerial > 0 {
       s.topEdgeSample = TopEdgeSample(serial: Int(core.topEdgeSampleSerial), pageURL: core.topEdgePageURL,
-                                      colors: PageColors(sampledTop: core.topEdgeSampleTopColor.flatMap(Self.rgba),
-                                                         themeColor: core.topEdgeSampleThemeColor.flatMap(Self.rgba),
-                                                         background: core.topEdgeSampleBackgroundColor.flatMap(Self.rgba)))
+                                      colors: PageColors(sampledTop: Self.cachedRGBA(core.topEdgeSampleTopColor, cache: &sampleTopColorCache),
+                                                         themeColor: Self.cachedRGBA(core.topEdgeSampleThemeColor, cache: &sampleThemeColorCache),
+                                                         background: Self.cachedRGBA(core.topEdgeSampleBackgroundColor, cache: &sampleBackgroundColorCache)))
     }
-    s.pageBackgroundColor = core.pageBackgroundColor.flatMap(Self.rgba)
+    s.pageBackgroundColor = Self.cachedRGBA(core.pageBackgroundColor, cache: &pageBackgroundColorCache)
     s.pageBackgroundIsDefault = core.pageBackgroundIsDefault
     s.zoomLevel = core.zoomLevel
     s.isCrashed = core.isCrashed
@@ -116,6 +128,14 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
                                 deviation: Double(v[o + 9]), withinTolerance: Double(v[o + 10]))
     }
     return PageTopEdge(columns: columns, leading: color(ends, 0), trailing: color(ends, 3), start: e.start, end: e.end)
+  }
+
+  private static func cachedRGBA(_ color: NSColor?, cache: inout (source: NSColor, rgba: RGBA?)?) -> RGBA? {
+    guard let color else { cache = nil; return nil }
+    if let existing = cache, existing.source === color { return existing.rgba }
+    let converted = rgba(color)
+    cache = (color, converted)
+    return converted
   }
 
   static func rgba(_ c: NSColor) -> RGBA? {
@@ -179,6 +199,19 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   @discardableResult
   func runScript(_ script: String, inFramesWhere match: @escaping (URL) -> Bool) -> Int {
     core.executeJavaScript(script, inFramesMatching: { match($0) })
+  }
+
+  func sampleLanguageText() async -> String? {
+    let sampled: String? = await withCheckedContinuation { c in
+      core.sampleLanguageText { text in c.resume(returning: text) }
+    }
+    if let sampled { return sampled }
+    // Fall back to CDP Runtime.evaluate only when renderer IPC eval could not run (e.g. site JS disabled).
+    guard !core.isClosed, !state.isDiscarded else { return nil }
+    guard let json = try? await evaluateJavaScript(PageTextScript.pageText),
+          let data = json.data(using: .utf8),
+          let decoded = try? JSONDecoder().decode(String.self, from: data) else { return nil }
+    return decoded
   }
 
   func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String {

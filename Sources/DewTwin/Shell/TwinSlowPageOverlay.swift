@@ -15,7 +15,6 @@ final class TwinSlowPageOverlay: NSView {
   private var stop: TwinPromptCard.ActionButton?
   private var message: NSView?
   private var toastFor: Date?
-  private var dueTimer: Timer?
   private var observation: TwinObservation?
   private var shownPhase: SlowPage.Phase?
 
@@ -32,28 +31,20 @@ final class TwinSlowPageOverlay: NSView {
     title.maximumNumberOfLines = 2
     // Value-compared: a write of the same (a load report rewriting the load state, a palette update with the same title
     // bar) refreshes nothing; a real change refreshes, and it fades only when the phase changed (`refresh`).
-    var pending = live.navigationPendingSince
     observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in
-      guard let self else { return }
-      if self.live.navigationPendingSince != pending {
-        pending = self.live.navigationPendingSince
-        self.scheduleDue()
-      }
-      self.refresh(animated: true)
+      self?.refresh(animated: true)
     })
-    scheduleDue()
     refresh(animated: false)
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  /// Exactly what `refresh` and `scheduleDue` read from the state, compared as a whole.
+  /// Exactly what `refresh` reads from the state, compared as a whole.
   private func readShown() -> TwinReads {
     var r = TwinReads()
     r.add(live.slowPagePhase)
     r.add(live.slowPageKeepsAreaEmpty)
-    r.add(live.navigationPendingSince)
     r.add(app.palette.titleBar)
     return r
   }
@@ -68,25 +59,10 @@ final class TwinSlowPageOverlay: NSView {
 
   /// Gone with the view: its toast too.
   override func removeFromSuperview() {
-    dueTimer?.invalidate()
-    dueTimer = nil
     observation?.cancel()
     if toastFor != nil { app.toasts.dismiss(id: toastID) }
     toastFor = nil
     super.removeFromSuperview()
-  }
-
-  /// `.task(id: navigationPendingSince)`: shows it when it's due.
-  private func scheduleDue() {
-    dueTimer?.invalidate()
-    dueTimer = nil
-    guard let when = SlowPage.dueDate(pendingSince: live.navigationPendingSince) else { return }
-    let wait = max(0, when.timeIntervalSinceNow + 0.05)
-    dueTimer = Timer.scheduledTimer(timeInterval: wait, target: self, selector: #selector(due), userInfo: nil, repeats: false)
-  }
-
-  @objc private func due() {
-    live.showSlowPageIfDue(now: Date(), pendingURL: app.runtime.browser(for: tab)?.state.pendingNavigationURL ?? tab.url)
   }
 
   private func refresh(animated: Bool) {

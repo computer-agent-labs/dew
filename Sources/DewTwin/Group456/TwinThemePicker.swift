@@ -20,17 +20,37 @@ import DewCore
 @MainActor
 final class TwinThemePickerPanel: NSView {
   private let app: AppState
-  /// Everything that comes and goes with the transition (the shadow and the panel), scaled from the window's bottom left.
-  private let stage = Flipped()
-  private let cardShadow = TwinCardShadow(style: .glassPanel)
-  /// The picker's clip and glass; its bounds are the picker's own size, its frame that scaled to fit (AppKit scales the
-  /// drawing and the hit testing with it).
-  private let panel = Flipped()
-  private let glass: TwinPanelGlass
-  private let picker: TwinThemePickerView
-  /// In an incognito workspace, in the picker's place (ThemePickerPanel's `IncognitoThemeMessage`): its window keeps its
-  /// own dark look, so nothing here could change it.
-  private let incognito = TwinThemePickerIncognitoMessage()
+  /// Built lazily on the first showing so launch pays neither the picker's HSLuv canvas/controls nor its glass and
+  /// observations while the picker is closed.
+  @MainActor
+  private final class Content {
+    let stage = Flipped()
+    let cardShadow = TwinCardShadow(style: .glassPanel)
+    let panel = Flipped()
+    let glass: TwinPanelGlass
+    let picker: TwinThemePickerView
+    let incognito = TwinThemePickerIncognitoMessage()
+
+    init(app: AppState, showsIncognito: Bool) {
+      glass = TwinPanelGlass(app: app)
+      picker = TwinThemePickerView(app: app)
+      stage.wantsLayer = true
+      stage.addSubview(cardShadow)
+      panel.wantsLayer = true
+      panel.layer?.cornerRadius = TwinThemePickerPanel.cornerRadius
+      panel.layer?.cornerCurve = .continuous
+      panel.layer?.masksToBounds = true
+      glass.cornerRadius = TwinThemePickerPanel.cornerRadius
+      glass.rimInset = 0
+      panel.addSubview(glass)
+      panel.addSubview(picker)
+      panel.addSubview(incognito)
+      picker.isHidden = showsIncognito
+      incognito.isHidden = !showsIncognito
+      stage.addSubview(panel)
+    }
+  }
+  private var content: Content?
   private var showsIncognito = false
   /// The padded panel's layout frame (today's `.e2eFrame("themePicker")`, outside the scale).
   private let e2eFrame = Probe()
@@ -45,36 +65,21 @@ final class TwinThemePickerPanel: NSView {
 
   init(app: AppState) {
     self.app = app
-    glass = TwinPanelGlass(app: app)
-    picker = TwinThemePickerView(app: app)
     super.init(frame: .zero)
     wantsLayer = true
-    stage.wantsLayer = true
-    stage.addSubview(cardShadow)
-    panel.wantsLayer = true
-    panel.layer?.cornerRadius = Self.cornerRadius
-    panel.layer?.cornerCurve = .continuous
-    panel.layer?.masksToBounds = true
-    glass.cornerRadius = Self.cornerRadius
-    glass.rimInset = 0
-    panel.addSubview(glass)
-    panel.addSubview(picker)
-    panel.addSubview(incognito)
     showsIncognito = app.showsIncognito
-    picker.isHidden = showsIncognito
-    incognito.isHidden = !showsIncognito
-    stage.addSubview(panel)
     addSubview(e2eFrame)
     E2EViewFramesTwin.tag(e2eFrame, "themePicker")
     setAccessibilityElement(false)
     shown = Self.wanted(app)
-    stage.alphaValue = shown ? 1 : 0
-    stage.isHidden = !shown
-    // In the window only while it shows: a hidden view's subviews are still laid out with the window (the picker's panel
-    // and its parts were 8.9 ms of the first layout, though the picker itself returns early).
-    if shown { addSubview(stage, positioned: .below, relativeTo: e2eFrame) }
     e2eFrame.isHidden = !shown
-    if shown { installMonitor() }
+    if shown {
+      let c = ensureContent()
+      c.stage.alphaValue = 1
+      c.stage.isHidden = false
+      addSubview(c.stage, positioned: .below, relativeTo: e2eFrame)
+      installMonitor()
+    }
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       _ = Self.wanted(self.app)
@@ -83,13 +88,22 @@ final class TwinThemePickerPanel: NSView {
       guard let self else { return }
       if self.showsIncognito != self.app.showsIncognito {
         self.showsIncognito = self.app.showsIncognito
-        self.picker.isHidden = self.showsIncognito
-        self.incognito.isHidden = !self.showsIncognito
-        self.needsLayout = true
+        if let c = self.content {
+          c.picker.isHidden = self.showsIncognito
+          c.incognito.isHidden = !self.showsIncognito
+          self.needsLayout = true
+        }
       }
       let flags = self.observation?.flags ?? []
       self.update(motion: flags.contains(.disablesAnimations) ? motion : AnimationPolicy.app(.fastSnap))
     })
+  }
+
+  private func ensureContent() -> Content {
+    if let content { return content }
+    let made = Content(app: app, showsIncognito: showsIncognito)
+    content = made
+    return made
   }
 
   @available(*, unavailable)
@@ -140,29 +154,33 @@ final class TwinThemePickerPanel: NSView {
     guard wanted != shown else { return }
     shown = wanted
     e2eFrame.isHidden = !wanted
+    let c: Content
     if wanted {
-      _ = fades.take(stage)
-      if stage.superview == nil { addSubview(stage, positioned: .below, relativeTo: e2eFrame) }
+      c = ensureContent()
+      _ = fades.take(c.stage)
+      if c.stage.superview == nil { addSubview(c.stage, positioned: .below, relativeTo: e2eFrame) }
       needsLayout = true
       layoutSubtreeIfNeeded()
-      stage.isHidden = false
-      picker.reset()
+      c.stage.isHidden = false
+      c.picker.reset()
       installMonitor()
     } else {
       removeMonitor()
+      guard let existing = content else { return }
+      c = existing
       // Put away mid-drag: its waiting step is saved (today's picker `onDisappear`).
-      picker.endDrag()
+      c.picker.endDrag()
       // Out of sight once faded (its tooltips and tracking areas go with it), unless it was asked again since.
-      let ticket = fades.take(stage)
+      let ticket = fades.take(c.stage)
       DispatchQueue.main.asyncAfter(deadline: .now() + (motion?.duration ?? 0)) { [weak self] in
-        guard let self, !self.shown, self.fades.isCurrent(ticket, for: self.stage) else { return }
-        self.stage.isHidden = true
-        self.stage.removeFromSuperview()
+        guard let self, !self.shown, let c = self.content, self.fades.isCurrent(ticket, for: c.stage) else { return }
+        c.stage.isHidden = true
+        c.stage.removeFromSuperview()
       }
     }
     layoutSubtreeIfNeeded()
     // `.scale(scale: 0.94, anchor: .bottomLeading).combined(with: .opacity)`, about the window's bottom left.
-    guard let layer = stage.layer else { return }
+    guard let layer = c.stage.layer else { return }
     let small = Self.scale(0.94, about: CGPoint(x: 0, y: bounds.height), layer: layer)
     if wanted {
       layer.opacity = 0
@@ -199,28 +217,29 @@ final class TwinThemePickerPanel: NSView {
 
   override func layout() {
     super.layout()
-    stage.frame = bounds
+    guard let c = content else { return }
+    c.stage.frame = bounds
     // Not shown: nothing of the picker is laid out (it was 14.6 ms of the window's first layout, in launch timings);
     // showing it lays it out first.
-    guard shown || !stage.isHidden else { return }
-    cardShadow.frame = bounds
-    let size = showsIncognito ? CGSize(width: TwinThemePickerView.width, height: incognito.height) : TwinThemePickerView.size
+    guard shown || !c.stage.isHidden else { return }
+    c.cardShadow.frame = bounds
+    let size = showsIncognito ? CGSize(width: TwinThemePickerView.width, height: c.incognito.height) : TwinThemePickerView.size
     // Windows go down to 400 pt, shorter than the picker: scaled down to fit, so its top stays in the window.
     let fitScale = min(1, max(0, (bounds.height - 2 * Self.inset) / size.height))
     let scaled = CGRect(x: Self.inset, y: bounds.height - Self.inset - size.height * fitScale,
                         width: size.width * fitScale, height: size.height * fitScale)
-    panel.frame = scaled
-    panel.bounds = CGRect(origin: .zero, size: size)
-    glass.frame = panel.bounds
-    picker.frame = CGRect(origin: .zero, size: TwinThemePickerView.size)
-    incognito.frame = panel.bounds
+    c.panel.frame = scaled
+    c.panel.bounds = CGRect(origin: .zero, size: size)
+    c.glass.frame = c.panel.bounds
+    c.picker.frame = CGRect(origin: .zero, size: TwinThemePickerView.size)
+    c.incognito.frame = c.panel.bounds
     e2eFrame.frame = CGRect(x: 0, y: bounds.height - size.height - 2 * Self.inset, width: size.width + 2 * Self.inset,
                             height: size.height + 2 * Self.inset)
     if LiquidGlass.isAvailable {
-      cardShadow.isHidden = false
-      cardShadow.show([TwinCardShadow.Card(rect: scaled, cornerRadius: Self.cornerRadius, coverRadius: Self.cornerRadius)], animation: nil)
+      c.cardShadow.isHidden = false
+      c.cardShadow.show([TwinCardShadow.Card(rect: scaled, cornerRadius: Self.cornerRadius, coverRadius: Self.cornerRadius)], animation: nil)
     } else {
-      cardShadow.isHidden = true
+      c.cardShadow.isHidden = true
       TwinStub.notBuilt("theme picker elevation before macOS 26 (not reachable on any Mac we run: all on macOS 27)")
     }
   }

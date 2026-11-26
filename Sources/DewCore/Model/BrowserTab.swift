@@ -60,9 +60,20 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   /// within the page (`#section`) keeps it.
   public func dropVisitNameIfLeft() {
     guard overriddenTitleFromVisit else { return }
-    if let url, let address = overriddenTitleAddress, Self.samePage(address, ShelfItem.addressKey(url)) { return }
+    if let url, let address = overriddenTitleAddress, Self.samePage(address, addressKey(for: url)) { return }
     overriddenTitle = nil
     overriddenTitleAddress = nil
+  }
+
+  /// Cached normalised `ShelfItem.addressKey(url)` for the tab's current URL so `pageName` / `summary(of:)` never
+  /// re-run `URLComponents` across 1,700+ tabs on every command bar opening.
+  @ObservationIgnored private var cachedAddressKey: (url: URL, key: String)?
+
+  private func addressKey(for url: URL) -> String {
+    if let cached = cachedAddressKey, cached.url == url { return cached.key }
+    let key = ShelfItem.addressKey(url)
+    cachedAddressKey = (url, key)
+    return key
   }
 
   /// Two `ShelfItem.addressKey`s for the same page, fragments aside.
@@ -73,7 +84,8 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   /// The name given to the page showing now (`overriddenTitleAddress`), which Save page keeps on Shelves; nil for a name
   /// left over from a page before it.
   public var pageName: String? {
-    guard let overriddenTitle, !overriddenTitle.isEmpty, let url, overriddenTitleAddress == ShelfItem.addressKey(url) else { return nil }
+    guard let overriddenTitle, !overriddenTitle.isEmpty, let overriddenTitleAddress, let url,
+          overriddenTitleAddress == addressKey(for: url) else { return nil }
     return overriddenTitle
   }
   public var faviconURL: URL? { didSet { if oldValue != faviconURL { touch() } } }
@@ -163,6 +175,16 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
     self.liveState.onReportChange = { [weak self] in self?.touch() }
   }
 
+  /// Session restore fast path: `storedURL` has already been normalised via `Self.storedURL(_:)` off the main actor.
+  init(restoring id: UUID, storedURL: URL?, title: String?, createdAt: Date) {
+    self.id = id
+    self.url = storedURL
+    self.title = title
+    self.createdAt = createdAt
+    self.liveState = TabLiveState()
+    self.liveState.onReportChange = { [weak self] in self?.touch() }
+  }
+
   // MARK: Identity
   public nonisolated static func == (lhs: BrowserTab, rhs: BrowserTab) -> Bool { lhs === rhs }
   public nonisolated func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
@@ -217,9 +239,12 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   }
 
   /// `isActiveInTabList` in the window that shows the page's workspace (more windows: each has its own open applet).
-  public func isActiveInTabList(appletOpen: Bool) -> Bool {
+  /// Checks `primaryOf`/`secondaryOf` first so inactive rows don't observe `workspace.liveState.focusedOn` or `appletOpen`
+  /// on split-screen focus or applet changes.
+  public func isActiveInTabList(appletOpen: @autoclosure () -> Bool) -> Bool {
+    if !Self.readsPaneSlotsEachTime, primaryOf == 0, secondaryOf == 0 { return false }
     if workspace?.liveState.focusedOn == .secondary { return isSecondary }
-    if appletOpen { return false }
+    if appletOpen() { return false }
     return isPrimary
   }
   public var isPrivate: Bool { workspace?.isPrivate ?? true }
@@ -236,6 +261,7 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
 
   public var canGoBackToLockedURL: Bool {
     guard locked, let lockedURL, let url else { return false }
+    if lockedURL == url { return false }
     var lockedComponents = URLComponents(url: lockedURL, resolvingAgainstBaseURL: false)
     lockedComponents?.fragment = ""
     var components = URLComponents(url: url, resolvingAgainstBaseURL: false)

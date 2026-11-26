@@ -12,9 +12,14 @@ final class TabLoadDisplayTests: XCTestCase {
     let live = TabLiveState()
     XCTAssertEqual(live.displayedLoadProgress, 0)
     XCTAssertFalse(live.displaysLoading)
+    XCTAssertNil(live.loadError)
+    XCTAssertTrue(live.isNotLoaded)
+    XCTAssertFalse(live.hasCompletedLoad)
     live.loadState = .loading(0.3)
     XCTAssertEqual(live.displayedLoadProgress, 0.3)
     XCTAssertTrue(live.displaysLoading)
+    XCTAssertFalse(live.isNotLoaded)
+    XCTAssertFalse(live.hasCompletedLoad)
     live.loadState = .loading(0.6)
     XCTAssertEqual(live.displayedLoadProgress, 0.6, "a progress step moves the fill")
     live.mainContentLoadedAt = Date()
@@ -27,10 +32,20 @@ final class TabLoadDisplayTests: XCTestCase {
     live.loadState = .loaded(nil)
     XCTAssertEqual(live.displayedLoadProgress, 1)
     XCTAssertFalse(live.displaysLoading)
+    XCTAssertNil(live.loadError)
+    XCTAssertTrue(live.hasCompletedLoad)
+    live.documentGeneration += 1
+    XCTAssertFalse(live.hasCompletedLoad, "a new document resets completion")
+    let err = LoadError(code: -105, description: "ERR_NAME_NOT_RESOLVED", failedURL: nil)
+    live.loadState = .loaded(err)
+    XCTAssertEqual(live.loadError, err)
     live.loadState = .notLoaded
     live.mainContentLoadedAt = nil
     XCTAssertEqual(live.displayedLoadProgress, 0)
     XCTAssertFalse(live.displaysLoading)
+    XCTAssertNil(live.loadError)
+    XCTAssertTrue(live.isNotLoaded)
+    XCTAssertFalse(live.hasCompletedLoad)
   }
 
   func testIframeLoadsFlippingThePhaseWriteNeitherValue() {
@@ -42,6 +57,9 @@ final class TabLoadDisplayTests: XCTestCase {
     withObservationTracking {
       _ = live.displayedLoadProgress
       _ = live.displaysLoading
+      _ = live.loadError
+      _ = live.isNotLoaded
+      _ = live.hasCompletedLoad
     } onChange: { count.value += 1 }
     var phaseWrites = 0
     for i in 0..<40 {
@@ -51,9 +69,12 @@ final class TabLoadDisplayTests: XCTestCase {
       if count.value > 0 { break }
     }
     XCTAssertEqual(phaseWrites, 40, "the phase itself flipped at each step")
-    XCTAssertEqual(count.value, 0, "the fill and Stop / Reload readers were told nothing")
+    XCTAssertEqual(count.value, 0, "the fill, Stop / Reload, error, not-loaded and completion readers were told nothing")
     XCTAssertEqual(live.displayedLoadProgress, 1)
     XCTAssertFalse(live.displaysLoading)
+    XCTAssertNil(live.loadError)
+    XCTAssertFalse(live.isNotLoaded)
+    XCTAssertTrue(live.hasCompletedLoad)
   }
 
   func testAChangeStillTellsItsReaders() {

@@ -1692,6 +1692,38 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(model.flatOptions[index].title, "GitHub")
   }
 
+  /// Pressing Enter when nothing changed since the last rebuild skips a redundant `recompute()`, while changing the
+  /// highlighted row under an active inline autocomplete suggestion still rebuilds so the Search row gets the suggestion.
+  func testChooseSkipsRedundantRecomputeWhenUnchanged() {
+    let model = makeModel()
+    model.searchText = "https://example.com"
+    let beforeChoose = model.computeCount
+    model.choose(at: 0)
+    XCTAssertEqual(model.computeCount, beforeChoose, "choose(at:) should reuse up-to-date options")
+
+    let searchModel = makeModel()
+    searchModel.searchText = "git"
+    searchModel.setAutocompleteSuggestion("github.com")
+    let searchIdx = try! XCTUnwrap(searchModel.flatOptions.firstIndex {
+      if case .search = $0.action { return true }
+      return false
+    })
+    XCTAssertNotEqual(searchIdx, searchModel.highlightedIndex, "Go to github.com should lead above the Search row")
+    searchModel.highlightedIndex = searchIdx
+    let beforeAutocompleteChoose = searchModel.computeCount
+    searchModel.choose(at: searchIdx)
+    XCTAssertEqual(searchModel.computeCount, beforeAutocompleteChoose + 1,
+                   "changing highlightedIndex with an active autocomplete suggestion must still recompute")
+
+    let sideModel = makeModel()
+    sideModel.searchText = "https://example.com"
+    sideModel.toggleLock(.side)
+    let beforeSideChoose = sideModel.computeCount
+    sideModel.choose(at: 0)
+    XCTAssertEqual(sideModel.computeCount, beforeSideChoose + 1,
+                   "changing openInSide via toggleLock(.side) must rebuild before performing")
+  }
+
   func testHistoryPicksRangeAndRemove() {
     let model = historyModel()
     XCTAssertFalse(model.isPickingHistory)

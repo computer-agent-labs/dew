@@ -203,7 +203,7 @@ public final class PageComebacks {
     var settles: Int?
   }
 
-  init(runtime: TabRuntime, budget: Int = 40 << 20) {
+  init(runtime: TabRuntime, budget: Int = 16 << 20) {
     self.runtime = runtime
     pictures = PagePictures(budget: budget)
     Self.current = self
@@ -312,7 +312,13 @@ public final class PageComebacks {
   /// `tab`'s page state changed (`TabRuntime.apply`: its address, load, main content, zoom, media, fullscreen, capture,
   /// crash): a coming-back page may be live now; a shown page may be due a picture once it settles.
   func stateChanged(_ tab: BrowserTab) {
-    if shown[tab.id] != nil { changed(tab.id) }
+    if shown[tab.id] != nil {
+      // Skip re-arming the capture timer when the page already has a picture matching its current look (e.g., subframe
+      // loading <-> loaded flips on an already-loaded document like Speedometer).
+      let unchanged = tab.liveState.comeback == nil && pages[tab.id]?.pictureKey != nil
+        && pages[tab.id]?.pictureKey == look(for: tab) && pictures.hasPicture(for: tab.id)
+      if !unchanged { changed(tab.id) }
+    }
     guard let comeback = tab.liveState.comeback, !dropIfItDoesntFit(comeback, tab), comeback.phase == .coming else { return }
     let live = tab.liveState
     // A load error, a crash, or a card of its own (`trouble`: stuck, crashed, which wins): the live page takes over.
@@ -459,7 +465,7 @@ public final class PageComebacks {
         continue
       }
       var page = pages[id, default: PageState()]
-      guard key != page.pictureKey || pictures.picture(for: id) == nil, key != page.failedKey else { continue }
+      guard key != page.pictureKey || !pictures.hasPicture(for: id), key != page.failedKey else { continue }
       if isBusy(tab, handle.state) {
         // Its media stopping, or fullscreen or capture ending, is a state change: checked again then.
         stats.heldBack += 1
@@ -532,7 +538,7 @@ public final class PageComebacks {
     let size = handle.view.bounds.size
     guard size.width >= 1, size.height >= 1 else { return nil }
     let state = handle.state
-    return Key(url: tab.url, document: live.documentGeneration, loading: live.isLoading, contentIn: live.mainContentLoadedAt != nil,
+    return Key(url: tab.url, document: live.documentGeneration, loading: live.isLoading && !live.hasCompletedLoad, contentIn: live.mainContentLoadedAt != nil,
                zoom: state.zoomLevel, scrolledFromTop: state.pageScrolledFromTop, width: Int(size.width.rounded()),
                height: Int(size.height.rounded()), scrolls: pages[tab.id]?.scrolls ?? 0)
   }

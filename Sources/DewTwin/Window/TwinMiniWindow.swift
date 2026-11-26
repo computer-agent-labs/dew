@@ -111,8 +111,9 @@ final class TwinMiniWindowRoot: NSView {
     outline.borderWidth = 1
     outline.cornerCurve = WindowCorners.layerCurve
     outline.actions = ["bounds": NSNull(), "position": NSNull(), "borderColor": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull()]
-    outline.zPosition = 5
-    layer?.addSublayer(outline)
+    // Placed behind `host` inside `groundView` (outset 1 pt around `page` onto `card`), so zero border layer sits
+    // over the browser `CALayerHost` at rest, letting WindowServer promote Chromium's IOSurface to a hardware plane.
+    groundView.layer?.addSublayer(outline)
     addSubview(questionLayer)
     if let system = app.commandSystem {
       let layer = TwinModalLayer(app: app, system: system, miniWindowTabID: tab.id)
@@ -153,6 +154,7 @@ final class TwinMiniWindowRoot: NSView {
     r.add(tab.liveState.inEngineFullscreenWindow)
     r.add(tab.liveState.isFinding)
     r.add(tab.liveState.trouble)
+    r.add(tab.liveState.currentSlowPage != nil)
     r.add(shownError)
     r.add(state.showsTip)
     r.add(state.offersSearchTip)
@@ -184,7 +186,9 @@ final class TwinMiniWindowRoot: NSView {
     super.viewDidMoveToWindow()
     applyThemeAppearance()
     if window != nil {
-      app.refreshDisplayedTabs(immediately: true)
+      if !app.deferMainPaneUntilExternalLink {
+        app.refreshDisplayedTabs(immediately: true)
+      }
       if pageQuestionShowing || commandModalShowing { controller?.questionDidChange(showing: true) }
       if protectedVideo == nil { protectedVideo = TwinProtectedVideoBar(app: app, tab: tab) }
     } else {
@@ -237,8 +241,9 @@ final class TwinMiniWindowRoot: NSView {
   }
 
   /// "Still waiting…" while the page isn't stuck or crashed (made here, never in a layout pass).
+  /// `TabRuntime` owns the 20 s timer; mounted only once `currentSlowPage` is active.
   private func updateSlowPage() {
-    if tab.liveState.trouble == nil {
+    if tab.liveState.trouble == nil && tab.liveState.currentSlowPage != nil {
       if slowPage == nil {
         let view = TwinSlowPageOverlay(app: app, tab: tab)
         view.wantsLayer = true
@@ -528,7 +533,7 @@ final class TwinMiniWindowRoot: NSView {
     ground.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: page.size), radius: max(0, radius - inset))
     // Under the card while the engine's window shows the page (today's outline is under it, in the page's overlay).
     outline.isHidden = fullscreen || engineFullscreenCard != nil
-    outline.frame = page
+    outline.frame = card
     outline.cornerRadius = radius
     outline.borderColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     if let bar = findBar { TwinLayerMotion.set(bar, frame: findFrame, animation: nil) }

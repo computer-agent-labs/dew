@@ -522,6 +522,11 @@ final class TwinButtonCluster: NSView {
   private var fitted: (fold: ButtonFold, width: CGFloat)?
   private var registeredBar = false
 
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
   /// Everything it lays out from, read in its observation and compared as a whole.
   struct State: Equatable {
     var items: [ButtonLayout.Item] = []

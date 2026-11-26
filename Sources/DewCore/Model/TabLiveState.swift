@@ -66,12 +66,27 @@ public final class TabLiveState {
   /// The top bar's reload button shows Stop (`PageLoadDisplay.showsStop`): it doesn't change at each progress step.
   /// Stored and written only when it changes, as `displayedLoadProgress`.
   public private(set) var displaysLoading = false
+  /// Stored and written only when it changes (`updateLoadDisplay`): readers that only care about a load error
+  /// (`PaneToolbarTint`, `PaneContent`, `PageHoverCardController`, `AgentPicker`) don't re-render on every iframe
+  /// loading <-> loaded flip.
+  public private(set) var loadError: LoadError?
+  /// `loadState == .notLoaded`, stored and written only when it changes (`updateLoadDisplay`): sidebar rows and
+  /// `SidebarRowFeed` don't wake on every iframe loading <-> loaded flip.
+  public private(set) var isNotLoaded = true
+  /// The current main document has completed a load (`.loaded`), stored and written only when it changes
+  /// (`updateLoadDisplay`, reset on `documentGeneration` change or `.notLoaded`): observers like
+  /// `SiteSuggestionToaster` and `PageComebacks` aren't re-triggered by subframe loads after the main document loaded.
+  public private(set) var hasCompletedLoad = false
   /// The "Still waiting for <host>…" / "Stopped loading <host>" the page shows (`SlowPage`, `slowPagePhase`); stale once
   /// a document commits.
   public var slowPage: SlowPage.Record?
   /// Bumped at every main-document commit (`browserDidStartMainDocument`, same-address reloads too; never an error
   /// page), at once: Dew Agent checks that its scripts all ran on the document it chose to read.
-  public var documentGeneration = 0
+  public var documentGeneration = 0 {
+    didSet {
+      if oldValue != documentGeneration, hasCompletedLoad { hasCompletedLoad = false }
+    }
+  }
   public var canGoBack = false
   public var canGoForward = false
   public var isAudible = false
@@ -98,6 +113,15 @@ public final class TabLiveState {
   /// Freed to save memory and coming back with its last picture (`PageComebacks`), until the live page has painted.
   public var comeback: PageComeback?
   public var isEditableFocused = false
+  /// Visual display state for editable-field indicators (top bar "Currently typing" icon and page typing halo/ring).
+  /// Updates immediately after user input or on blur; script-driven focuses without recent user input settle briefly
+  /// (`TabRuntime.scriptFocusDisplayDelay`) so rapid programmatic focus/blur cycles (e.g. TodoMVC/editor workloads)
+  /// don't churn title-bar layout and AppKit drag regions.
+  public private(set) var displaysEditableFocused = false
+
+  public func setDisplayedEditableFocused(_ value: Bool) {
+    if displaysEditableFocused != value { displaysEditableFocused = value }
+  }
   public var isFullscreen = false
   public var zoomLevel: Double = 0
   public var isSecure = false
@@ -138,6 +162,12 @@ public final class TabLiveState {
   public var openingFromExternalLink = false
   /// It opened as a link from another app, and stays so (suggestions count where the person moves such pages, c2).
   public var cameFromOtherApp = false
+  /// Original URL of a tab pre-created (or pre-warmed) before `MainWindowController` during a cold external-link
+  /// launch so Chromium spawns the renderer and begins loading in parallel with window construction; matched by
+  /// original URL (even across immediate redirects or workspace moves) and adopted in `openLinkFromOtherApp`.
+  @ObservationIgnored public var launchLinkOriginalURL: URL?
+  /// Whether the cold-launch external-link tab matched by `launchLinkOriginalURL` was already open in the workspace.
+  @ObservationIgnored public var launchLinkAlreadyOpen = false
   /// The URL changed while `openingFromExternalLink`; acted on at the load's next progress.
   public var externalLinkRedirected = false
   /// The address a click on the page in a mini-window went to: once the page gets there, that address's rule can move the
@@ -220,8 +250,9 @@ public final class TabLiveState {
 
   public init() {}
 
-  /// `displayedLoadProgress` and `displaysLoading` from the load and the page's main content, each written only when it
-  /// changes. Runs at each change of what they're made of (`loadState`, `mainContentLoadedAt`, `navigationPendingSince`).
+  /// `displayedLoadProgress`, `displaysLoading`, `loadError`, `isNotLoaded` and `hasCompletedLoad` from the load and the
+  /// page's main content, each written only when it changes. Runs at each change of what they're made of (`loadState`,
+  /// `mainContentLoadedAt`, `navigationPendingSince`).
   private func updateLoadDisplay() {
     let progress = PageLoadDisplay.progress(loadState: loadState, mainContentLoadedAt: mainContentLoadedAt,
                                             navigationPendingSince: navigationPendingSince)
@@ -229,6 +260,15 @@ public final class TabLiveState {
     let loading = PageLoadDisplay.showsStop(loadState: loadState, mainContentLoadedAt: mainContentLoadedAt,
                                             navigationPendingSince: navigationPendingSince)
     if loading != displaysLoading { displaysLoading = loading }
+    let error = loadState.error
+    if error != loadError { loadError = error }
+    let notLoaded = loadState == .notLoaded
+    if notLoaded != isNotLoaded { isNotLoaded = notLoaded }
+    if notLoaded {
+      if hasCompletedLoad { hasCompletedLoad = false }
+    } else if case .loaded = loadState {
+      if !hasCompletedLoad { hasCompletedLoad = true }
+    }
   }
 
   public var isLoading: Bool { loadState.isLoading }

@@ -51,7 +51,7 @@ public enum DewBackgroundMenus {
       if let mark = appKitMark(current) { return mark.items.map { DewMenuEntry.entries($0()) } }
       view = current.superview
     }
-    return markOnTop(at: point, in: window, hit: hit)?.items.map { DewMenuEntry.entries($0) }
+    return markOnTop(at: point, in: window, hit: hit)?.resolvedItems.map { DewMenuEntry.entries($0) }
   }
 
   /// The marked control at `point` when it's what a click there reaches. SwiftUI draws it inside its hosting view, so
@@ -159,8 +159,11 @@ extension NSView {
 
 /// Behind a control marked `.opensMenu()`: says where it is and what its menu has, takes no clicks.
 final class MenuControlProbeView: NSView {
-  /// The menu's items, when the mark has them (`.opensMenu(_:)`).
+  /// The menu's items, when the mark has them eagerly (`.opensMenu(_:)`).
   var items: [DewMenuItem]?
+  /// Lazily builds the menu's items only when probed in the background (`.opensMenu { ... }`).
+  var itemsProvider: (@MainActor () -> [DewMenuItem])?
+  var resolvedItems: [DewMenuItem]? { items ?? itemsProvider?() }
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func viewDidMoveToWindow() {

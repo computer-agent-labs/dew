@@ -22,10 +22,39 @@ import SwiftUI
 /// The right-hand buttons are on the right panel's band while it is open, and back on the main one when it closes
 /// (2026-09-29). Both places end 15 pt from the window's right edge, so the buttons keep one view and never move: opening
 /// or closing the panel only swaps the band under them, with no slide across and no fade.
+/// Only the `ShellGeometry` fields `TopBarView` reads: resizing a single-pane window leaves this value equal, letting
+/// SwiftUI skip `TopBarView.body` on every live-resize frame.
+struct TopBarLayout: Equatable {
+  var leftSegmentWidth: CGFloat?
+  var showsLeftSegment: Bool
+  var showsMainSegment: Bool
+  var sidebarPanelShown: Bool
+  var rowTop: CGFloat
+  var sideRowWidth: CGFloat?
+  var dockedColumnMaxX: CGFloat
+  var edgeToEdge: Bool
+  var margin: CGFloat
+
+  init(geometry: ShellGeometry) {
+    leftSegmentWidth = geometry.topBarLeftSegmentWidth
+    showsLeftSegment = geometry.showsTopBarLeftSegment
+    showsMainSegment = geometry.showsTopBarMainSegment
+    sidebarPanelShown = geometry.sidebarPanelShown
+    rowTop = TopBarView.rowTop(geometry)
+    if geometry.sideCard != nil, !geometry.input.rightPanelOverlay {
+      sideRowWidth = max(0, geometry.input.windowSize.width - geometry.mainCard.maxX)
+    } else {
+      sideRowWidth = nil
+    }
+    dockedColumnMaxX = geometry.dockedSidebarColumn.maxX
+    edgeToEdge = geometry.input.edgeToEdge
+    margin = geometry.margin
+  }
+}
+
 struct TopBarView: View {
-  let geometry: ShellGeometry
+  let layout: TopBarLayout
   @Environment(AppState.self) private var app
-  @Environment(Palette.self) private var palette
 
   /// Space between a card's edge and the controls on its band (the right cluster's 15 pt from the window edge, less the
   /// 8 pt margin).
@@ -41,24 +70,19 @@ struct TopBarView: View {
   @State private var segmentWays = TopBarLeftSegmentMotion.Box()
 
   var body: some View {
-    let mainTint = PaneToolbarTint.main(app, palette: palette)
-    let sidebarVisible = geometry.topBarLeftSegmentWidth != nil
+    let sidebarVisible = layout.leftSegmentWidth != nil
     // The way it arrives: this update's, from the update that brings it until it goes. The way it leaves: the last
     // update's that showed it (a removed view keeps getting its parents' environment while it leaves).
-    let ways = segmentWays.update(now: leftSegmentWay(docked: sidebarVisible), shown: geometry.showsTopBarLeftSegment)
-    let rowTop = Self.rowTop(geometry)
-    // Behind a Peek the page's row hides: its card shrinks and blurs under the Peek, which has its own buttons. The
-    // sidebar's stay. At once, not faded: each frame of a fade had AppKit work out the window's drag regions again,
-    // ~50 ms of dropped frames per Peek on a real profile.
-    let peek = ModalLayer.peekShown(app)
+    let ways = segmentWays.update(now: leftSegmentWay(docked: sidebarVisible), shown: layout.showsLeftSegment)
+    let rowTop = layout.rowTop
     HStack(spacing: 0) {
-      if geometry.showsTopBarLeftSegment {
+      if layout.showsLeftSegment {
         // Over a docked sidebar it heads the column, on the frame; without one it sits on the main card's band. Under the
         // floating panel, which has its own, it keeps only its width (so the URL row stays put): its controls would show
         // through the panel's glass, and be found twice.
-        let covered = geometry.sidebarPanelShown
-        TopBarLeftSegment(width: geometry.topBarLeftSegmentWidth, rowTop: rowTop, editable: !covered)
-          .toolbarBand(sidebarVisible ? nil : mainTint)
+        let covered = layout.sidebarPanelShown
+        TopBarLeftSegment(width: layout.leftSegmentWidth, rowTop: rowTop, editable: !covered)
+          .modifier(TopBarLeftBandModifier(onMainBand: !sidebarVisible))
           .opacity(covered ? 0 : 1)
           .allowsHitTesting(!covered)
           .accessibilityHidden(covered)
@@ -69,65 +93,13 @@ struct TopBarView: View {
                                                      identity: TopBarLeftSegmentMotion.Departure(progress: 1))))
 
       }
-      if geometry.showsTopBarMainSegment {
-        let sideWidth = sideRowWidth
-        // The page's row, then the right-hand buttons: they get what the row leaves at its least, and fold when it's
-        // short (`TopBarRowLayout`).
-        TopBarRowLayout {
-        // Split screen: the main page's row; otherwise the focused page's (the main one). With the right-hand buttons
-        // after it, it keeps its least room ("Your buttons": the title at its least, the pill's own buttons folded),
-        // worked out by the row itself from what its pill shows (`TopBarMainSegment.minimumExtra`).
-        TopBarMainSegment(tab: sideWidth == nil ? app.focusedTab : app.mainPaneTab,
-                          minimumExtra: sideWidth == nil ? (sidebarVisible ? Self.cardInset : 0) + Self.buttonsSpacing : nil)
-          .toolbarBand(mainTint)
-          // Starting at the main card's edge (a sidebar to its left), the row keeps off it like it keeps off the right one.
-          .padding(.leading, sidebarVisible ? Self.cardInset : 0)
-          .padding(.trailing, sideWidth == nil ? Self.buttonsSpacing : Self.cardInset)
-          .padding(.top, rowTop)
-          .padding(.bottom, Metrics.topBarHeight - rowTop - Metrics.topBarRowHeight)
-          .background(chrome("topbar.dragStrip"))
-          // A main card narrower than the row (a small window with a wide sidebar and split screen) cuts the row off rather
-          // than pushing the whole bar past the window's edges, stoplights and right-hand buttons with it.
-          .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-          .clipped()
-          .opacity(peek ? 0 : 1)
-          .allowsHitTesting(!peek)
-        // The right-hand buttons. In split screen they end the side card's row, after the side page's back / forward and
-        // title pill, or an extension's side panel's icon and name (nothing before them over another side view: downloads…).
-        HStack(spacing: Self.buttonsSpacing) {
-          if sideWidth != nil {
-            Group {
-              if app.splitScreenShowsSideTab, let sideTab = app.currentWorkspace?.secondaryTab {
-                TopBarNavigation(tab: sideTab, side: true, showsWorkspace: false)
-              } else if let id = app.rightPanel.extensionSidePanelID, app.rightPanel.showing, let extensions = app.extensions {
-                extensions.sidePanelTitle(id)
-              } else {
-                Color.clear
-              }
-            }
-            // A narrow panel cuts the pill off rather than pushing the buttons off their place; the side page's pill keeps
-            // its least room, and the buttons after it fold first.
-            .frame(minWidth: app.splitScreenShowsSideTab ? Self.sidePillReserve : 0, maxWidth: .infinity, alignment: .leading)
-            .clipped()
-            .transition(.opacity)
-          }
-          TopBarRightButtons()
-            .layoutPriority(1)
-        }
-        .frame(height: Metrics.topBarRowHeight)
-        .toolbarBand(sideWidth == nil ? mainTint : PaneToolbarTint.side(app, palette: palette))
-        .padding(.leading, sideWidth == nil ? 0 : ShellGeometry.handleColumn + Self.cardInset)
-        .padding(.trailing, 15)
-        .padding(.top, rowTop)
-        .padding(.bottom, Metrics.topBarHeight - rowTop - Metrics.topBarRowHeight)
-        .frame(width: sideWidth)
-        .background(chrome("topbar.dragStrip.right"))
-        .opacity(peek ? 0 : 1)
-        .allowsHitTesting(!peek)
-        }
-        // On the row as a whole, the view this `if` adds and removes: on its children the layout came and went with the
-        // default fade instead, the page running over fading icons (370d6f36e).
-        .transition(TopBarWipe.transition(fullScreen: app.isFullScreen, edgeToEdge: geometry.input.edgeToEdge))
+      if layout.showsMainSegment {
+        // Isolated in `TopBarMainSegments` so tab switches, Magic band recolours, and Peek open/close do not
+        // re-evaluate `TopBarView` or a docked `TopBarLeftSegment` (stoplights, sidebar buttons, window chrome).
+        TopBarMainSegments(sidebarVisible: sidebarVisible, rowTop: rowTop, sideRowWidth: layout.sideRowWidth)
+          // On the row as a whole, the view this `if` adds and removes: on its children the layout came and went with the
+          // default fade instead, the page running over fading icons (370d6f36e).
+          .transition(TopBarWipe.transition(fullScreen: app.isFullScreen, edgeToEdge: layout.edgeToEdge))
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -136,9 +108,9 @@ struct TopBarView: View {
     // the title-bar strip (`RootHostingView.opaqueRectForWindowMoveWhenInTitlebar`). Behind the segments, never over a card.
     .frame(maxHeight: .infinity, alignment: .top)
     .background(alignment: .top) {
-      if geometry.margin > 0 {
+      if layout.margin > 0 {
         TopBarWindowChrome(onHover: { _ in }, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar, identifier: "topbar.dragStrip.margin")
-          .frame(height: geometry.margin)
+          .frame(height: layout.margin)
       }
     }
     // How the left segment comes and goes, decided when it does: a transition is kept from when the view came, and
@@ -153,8 +125,8 @@ struct TopBarView: View {
     // "Your buttons": the bars' buttons glide to a new layout, whatever changed it (a drop changes it outside
     // `withAnimation`, `ButtonEditing.dragEnded`).
     .animationWrapper(.fastSnap, value: app.preferences.buttonLayout)
-    .onAppear { panelWasShown = geometry.sidebarPanelShown }
-    .onChange(of: geometry.sidebarPanelShown) { _, shown in panelWasShown = shown }
+    .onAppear { panelWasShown = layout.sidebarPanelShown }
+    .onChange(of: layout.sidebarPanelShown) { _, shown in panelWasShown = shown }
   }
 
   /// How the left segment comes and goes now (`TopBarLeftSegmentMotion`): heading a docked sidebar, with the sidebar's own
@@ -166,10 +138,10 @@ struct TopBarView: View {
   private func leftSegmentWay(docked: Bool) -> TopBarLeftSegmentMotion.Way {
     if docked, panelWasShown {
       return .handoff(shift: app.isFullScreen ? 0 : TopBarLeftSegment.cardStoplightsInset - TopBarLeftSegment.stoplightsInset,
-                      slide: -(geometry.dockedSidebarColumn.maxX + FloatingSidebarShadow.reach))
+                      slide: -(layout.dockedColumnMaxX + FloatingSidebarShadow.reach))
     }
-    if docked { return .slide(-(geometry.dockedSidebarColumn.maxX + FloatingSidebarShadow.reach)) }
-    return geometry.showsTopBarMainSegment ? .wipe(TopBarWipe.range(fullScreen: app.isFullScreen, edgeToEdge: geometry.input.edgeToEdge)) : .moveLeading
+    if docked { return .slide(-(layout.dockedColumnMaxX + FloatingSidebarShadow.reach)) }
+    return layout.showsMainSegment ? .wipe(TopBarWipe.range(fullScreen: app.isFullScreen, edgeToEdge: layout.edgeToEdge)) : .moveLeading
   }
 
   /// The side page's pill's least room in split screen, before the buttons after it fold.
@@ -179,11 +151,90 @@ struct TopBarView: View {
   static func rowTop(_ geometry: ShellGeometry) -> CGFloat {
     geometry.margin + (Metrics.topBarHeight - geometry.margin - Metrics.topBarRowHeight) / 2
   }
+}
 
-  /// Split screen (the main card shrunk): the side row's width, from the main card's right edge to the window's.
-  private var sideRowWidth: CGFloat? {
-    guard geometry.sideCard != nil, !geometry.input.rightPanelOverlay else { return nil }
-    return max(0, geometry.input.windowSize.width - geometry.mainCard.maxX)
+/// Applies the main card's toolbar band tint to `TopBarLeftSegment` only when it sits on the main card's band
+/// (sidebar hidden); while docked over the sidebar it reads neither `displayedPrimaryTab` nor `palette`.
+private struct TopBarLeftBandModifier: ViewModifier {
+  let onMainBand: Bool
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+
+  func body(content: Content) -> some View {
+    content.toolbarBand(onMainBand ? PaneToolbarTint.main(app, palette: palette) : nil)
+  }
+}
+
+/// The main URL row + right-hand buttons (and split-screen side row), isolated from `TopBarView` so tab switches,
+/// Magic band recolours, and Peek open/close don't re-evaluate `TopBarView` or a docked `TopBarLeftSegment`.
+private struct TopBarMainSegments: View {
+  let sidebarVisible: Bool
+  let rowTop: CGFloat
+  let sideRowWidth: CGFloat?
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+
+  var body: some View {
+    let mainTint = PaneToolbarTint.main(app, palette: palette)
+    // Behind a Peek the page's row hides: its card shrinks and blurs under the Peek, which has its own buttons. The
+    // sidebar's stay. At once, not faded: each frame of a fade had AppKit work out the window's drag regions again,
+    // ~50 ms of dropped frames per Peek on a real profile.
+    let peek = ModalLayer.peekShown(app)
+    let sideWidth = sideRowWidth
+    // The page's row, then the right-hand buttons: they get what the row leaves at its least, and fold when it's
+    // short (`TopBarRowLayout`).
+    TopBarRowLayout {
+      // Split screen: the main page's row; otherwise the focused page's (the main one). With the right-hand buttons
+      // after it, it keeps its least room ("Your buttons": the title at its least, the pill's own buttons folded),
+      // worked out by the row itself from what its pill shows (`TopBarMainSegment.minimumExtra`).
+      TopBarMainSegment(tab: sideWidth == nil ? app.focusedTab : app.mainPaneTab,
+                        minimumExtra: sideWidth == nil ? (sidebarVisible ? TopBarView.cardInset : 0) + TopBarView.buttonsSpacing : nil)
+        .toolbarBand(mainTint)
+        // Starting at the main card's edge (a sidebar to its left), the row keeps off it like it keeps off the right one.
+        .padding(.leading, sidebarVisible ? TopBarView.cardInset : 0)
+        .padding(.trailing, sideWidth == nil ? TopBarView.buttonsSpacing : TopBarView.cardInset)
+        .padding(.top, rowTop)
+        .padding(.bottom, Metrics.topBarHeight - rowTop - Metrics.topBarRowHeight)
+        .background(chrome("topbar.dragStrip"))
+        // A main card narrower than the row (a small window with a wide sidebar and split screen) cuts the row off rather
+        // than pushing the whole bar past the window's edges, stoplights and right-hand buttons with it.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .clipped()
+        .opacity(peek ? 0 : 1)
+        .allowsHitTesting(!peek)
+      // The right-hand buttons. In split screen they end the side card's row, after the side page's back / forward and
+      // title pill, or an extension's side panel's icon and name (nothing before them over another side view: downloads…).
+      HStack(spacing: TopBarView.buttonsSpacing) {
+        if sideWidth != nil {
+          Group {
+            if app.splitScreenShowsSideTab, let sideTab = app.currentWorkspace?.secondaryTab {
+              TopBarNavigation(tab: sideTab, side: true, showsWorkspace: false)
+            } else if let id = app.rightPanel.extensionSidePanelID, app.rightPanel.showing, let extensions = app.extensions {
+              extensions.sidePanelTitle(id)
+            } else {
+              Color.clear
+            }
+          }
+          // A narrow panel cuts the pill off rather than pushing the buttons off their place; the side page's pill keeps
+          // its least room, and the buttons after it fold first.
+          .frame(minWidth: app.splitScreenShowsSideTab ? TopBarView.sidePillReserve : 0, maxWidth: .infinity, alignment: .leading)
+          .clipped()
+          .transition(.opacity)
+        }
+        TopBarRightButtons()
+          .layoutPriority(1)
+      }
+      .frame(height: Metrics.topBarRowHeight)
+      .toolbarBand(sideWidth == nil ? mainTint : PaneToolbarTint.side(app, palette: palette))
+      .padding(.leading, sideWidth == nil ? 0 : ShellGeometry.handleColumn + TopBarView.cardInset)
+      .padding(.trailing, 15)
+      .padding(.top, rowTop)
+      .padding(.bottom, Metrics.topBarHeight - rowTop - Metrics.topBarRowHeight)
+      .frame(width: sideWidth)
+      .background(chrome("topbar.dragStrip.right"))
+      .opacity(peek ? 0 : 1)
+      .allowsHitTesting(!peek)
+    }
   }
 
   /// The URL row's (`topbar.dragStrip`) and the right-hand buttons' (`topbar.dragStrip.right`) window chrome.
@@ -258,9 +309,7 @@ struct TopBarLeftSegment: View {
     // Hovering the header only keeps an already shown sidebar open. It
     // never reveals a hidden floating sidebar: the left edge does that (EdgeRevealController), which also hides it
     // again; a sidebar opened from here stayed open for good.
-    .background(TopBarWindowChrome(onHover: { inside in
-      app.layout.hoveringLeftPanel = inside && app.layout.showLeftPanel
-    }, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar, setAlwaysShowTopBar: { on in
+    .background(TopBarWindowChrome(onHover: { _ in }, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar, setAlwaysShowTopBar: { on in
       app.preferences.enableAutoHideTopBar = !on
       app.layout.autoHideTopBar = !on
     }, identifier: "topbar.dragStrip.left", customizeButtons: { [app] in app.customizeButtons() }))
@@ -1155,12 +1204,12 @@ struct TitleBarPill: View {
 
   static func showsFocusIndicator(tab: BrowserTab, side: Bool, miniWindow: Bool, app: AppState) -> Bool {
     guard !miniWindow, let ws = tab.workspace, ws.liveState.focusedOn != .app, (ws.liveState.focusedOn == .secondary) == side else { return false }
-    return app.splitScreenShowsSideTab || (tab.liveState.isEditableFocused && app.showsTypingIndicator)
+    return app.splitScreenShowsSideTab || (tab.liveState.displaysEditableFocused && app.showsTypingIndicator)
   }
 
   /// "Currently typing": the page's field is being typed in, unless Traditional with single keys off hides it
   /// (`CommandSettings.showsTypingIndicator`). Split screen then keeps its pane icon.
-  private var showsTyping: Bool { tab.liveState.isEditableFocused && app.showsTypingIndicator }
+  private var showsTyping: Bool { tab.liveState.displaysEditableFocused && app.showsTypingIndicator }
 
   /// The title: a click edits the address. The pointing hand, and the title presses in while held (
   /// both windows); a mini-window's pill, its address bar, also fills while hovered (the main window's stays bare,

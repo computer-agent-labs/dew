@@ -41,7 +41,18 @@ extension AppState: CommandContext {
   /// Tabs of the open workspaces, then of archived ones (the Archived Workspaces modal reads them through
   /// `tabs(inWorkspace:)`; Lazy Search only offers tabs of visible workspaces).
   var tabs: [TabSummary] {
-    (library.allTabs + library.archivedWorkspaces.flatMap(\.tabs)).map(summary(of:))
+    var total = 0
+    for ws in library.workspaces { total += ws.tabs.count }
+    for ws in library.archivedWorkspaces { total += ws.tabs.count }
+    var out: [TabSummary] = []
+    out.reserveCapacity(total)
+    for ws in library.workspaces {
+      for tab in ws.tabs { out.append(summary(of: tab, includeHistoryEntryID: false)) }
+    }
+    for ws in library.archivedWorkspaces {
+      for tab in ws.tabs { out.append(summary(of: tab, includeHistoryEntryID: false)) }
+    }
+    return out
   }
 
   var recentlyClosedTabs: [TabSummary] {
@@ -168,13 +179,20 @@ extension AppState: CommandContext {
     let parent = options.parentID.flatMap(findTab)
     guard let tab = actions.createTab(in: ws, url: url, switchToTab: options.switchToTab, displayInSideView: options.inSide,
                                       parent: parent, placement: options.createLast ? .sectionTop : .nextToOpener) else { return nil }
-    if options.switchToTab { refreshDisplayedTabs() }
+    if options.switchToTab, ws === currentWorkspace { refreshDisplayedTabs(immediately: true) }
     return tab.id
   }
 
   func navigate(tabID: UUID, to url: URL) {
     guard let tab = findTab(tabID) else { return }
-    runtime.navigate(tab, to: url)
+    let hadBrowser = runtime.browser(for: tab) != nil
+    let isDisplayed = displayedPrimaryTab === tab || displayedSecondaryTab === tab
+    runtime.navigate(tab, to: url, startsHidden: isDisplayed ? false : nil)
+    if !hadBrowser, displayedPrimaryTab === tab, runtime.browser(for: tab) != nil,
+       !requiresSignIn, onboarding == nil, presentationHold == nil {
+      attachPrimaryBrowserImmediately?(tab)
+      runtime.activate(tab)
+    }
   }
 
   @discardableResult
@@ -561,6 +579,7 @@ extension AppState: CommandContext {
       if raided.fromTop[index] { fromTop.insert(id) }
       if have[index] { gone.insert(id) }
     }
+    ensureOverlayLayer?(.raccoon)
     raccoonLayer?.update(raid: out, fromEdge: fromEdge, fromTop: fromTop, taken: gone, indexes: indexes)
   }
 
@@ -568,6 +587,7 @@ extension AppState: CommandContext {
   /// works over the sidebar too, and its raccoons may come out for the rows (`RaccoonLayerView.begin`).
   func raccoonGameBegan(_ game: BrowserTab, pages: [UUID], sprites: RaccoonSprites?) {
     guard let web = RaccoonGameWebView.game(for: game.id) else { return }
+    ensureOverlayLayer?(.raccoon)
     raccoonLayer?.begin(game: web, pages: pages, sprites: sprites)
   }
 
@@ -765,6 +785,11 @@ extension AppState: CommandContext {
     get { preferences.notificationSetting }
     set {
       preferences.notificationSetting = newValue
+      let needsFilter = newValue != .all
+      if PageScripts.notificationFilterNeeded != needsFilter {
+        PageScripts.notificationFilterNeeded = needsFilter
+        if let passwords { passwords.onUserScriptsChanged() } else { engine.setUserScripts(PageScripts.all) }
+      }
       enginePreferences.applyDefaultContentSettings()
       updateNotificationMuting()
     }
@@ -939,7 +964,9 @@ extension AppState: CommandContext {
   /// A command modal presented from the key mini-window shows here: this window comes forward with the keyboard, so the
   /// bar takes the typing instead of the mini-window's page. Never activates Dew from another app.
   func bringWindowForwardFromMiniWindow() {
-    guard NSApp.isActive, let window, !window.isKeyWindow else { return }
+    guard NSApp.isActive else { return }
+    if window == nil { services.windows.showActiveWindow() }
+    guard let window, !window.isKeyWindow else { return }
     window.makeKeyAndOrderFront(nil)
   }
 
@@ -1228,19 +1255,29 @@ extension AppState: CommandContext {
   }
 
   private func summary(of tab: BrowserTab) -> TabSummary {
-    let entry = historyIndex.entryID(for: tab.url)
+    summary(of: tab, includeHistoryEntryID: true)
+  }
+
+  private func summary(of tab: BrowserTab, includeHistoryEntryID: Bool) -> TabSummary {
+    let entry = includeHistoryEntryID ? historyIndex.entryID(for: tab.url) : nil
+    let children = tab.childTabs
+    let childIDs = children.isEmpty ? [] : children.map(\.id)
+    let browser = runtime.browser(for: tab)
+    let isPrivate = tab.isPrivatePage || browser?.profile.isIncognito == true
     var snapshot = TabSummary(id: tab.id, workspaceID: tab.liveState.pendingDeletion ? nil : tab.workspace?.id, title: tab.title ?? "",
                       overriddenTitle: tab.overriddenTitle, url: tab.url, faviconURL: tab.faviconURL, isInSideView: tab.displayInSideView,
-                      parentID: tab.parent?.id, childIDs: tab.childTabs.map(\.id), isLocked: tab.locked, lockedURL: tab.lockedURL,
+                      parentID: tab.parent?.id, childIDs: childIDs, isLocked: tab.locked, lockedURL: tab.lockedURL,
                       canGoBackToLockedURL: tab.canGoBackToLockedURL, isPlayingAudio: tab.liveState.isAudible,
                       isAudioMuted: tab.liveState.isMuted, lastAccessed: tab.lastAccessed, isFreshNewPage: tab.isFreshNewPage,
                       isPendingDeletion: tab.liveState.pendingDeletion, timeDeleted: tab.liveState.timeDeleted,
                       isPoppedOut: tab.liveState.miniWindowID != nil,
                       historyEntryID: entry,
-                      isPrivate: runtime.isPrivate(tab), privateWorkspaceID: tab.privateWorkspaceID)
+                      isPrivate: isPrivate, privateWorkspaceID: tab.privateWorkspaceID)
     snapshot.pageName = tab.pageName
-    snapshot.isCapturingCamera = runtime.browser(for: tab)?.state.isCapturingCamera ?? false
-    snapshot.isCapturingMicrophone = runtime.browser(for: tab)?.state.isCapturingMicrophone ?? false
+    if let state = browser?.state {
+      snapshot.isCapturingCamera = state.isCapturingCamera
+      snapshot.isCapturingMicrophone = state.isCapturingMicrophone
+    }
     return snapshot
   }
 }

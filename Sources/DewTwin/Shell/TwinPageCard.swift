@@ -148,6 +148,9 @@ final class TwinPageCard: NSView {
   private var edgesObservation: TwinObservation?
   private var cornerRadius: CGFloat = 0
   private var contentInClip = CGRect.zero
+  /// Shell geometry input last applied by `TwinRootView` (`place(...)`): verified by `attachPrimaryImmediately`
+  /// before mounting a browser so a layout-changing workspace switch defers to `place()` with zero stale-frame writes.
+  private var lastPlacedGeometryInput: ShellGeometry.Input?
   /// While the card shrinks on a motion: the page's frame and container size from before it, which the page keeps
   /// (BrowserContainerView's hold: today's page stays at its larger size, clipped as the card closes in, and fits once
   /// at the end). The twin set the container's frame to its end at once, so the page took its smaller size on the first
@@ -218,6 +221,18 @@ final class TwinPageCard: NSView {
     var error: LoadError?
     var startedFirstLoad = true
     var hasTrouble = false
+    var hasComeback = false
+    var wantsSlowPage = false
+    var hasHoveredLink = false
+    var hasProtectedVideo = false
+    var hasSuggestions = false
+    /// The private side's overlays the page wants now (`ShellExtras.pageOverlays`).
+    var overlays: PageOverlayKinds = []
+    var hasExplain: Bool { overlays.contains(.explain) }
+    var hasAgentPick: Bool { overlays.contains(.agentPick) }
+    var hasAgentCursor: Bool { overlays.contains(.agentCursor) }
+    var hasAgentPoint: Bool { overlays.contains(.agentPoint) }
+    var hasAgentPage: Bool { overlays.contains(.agentPage) }
     var titleBar: NSColor?
     weak var extensions: ExtensionsSystem?
     /// The hub's middle: a setup started there over a chat with words draws its own chat here for now
@@ -268,6 +283,17 @@ final class TwinPageCard: NSView {
     }
     layer?.addSublayer(fill.layer)
     addSubview(container)
+    if pane == .main {
+      app.mainBrowserContainer = container
+      app.attachPrimaryBrowserImmediately = { [weak self] tab in
+        self?.attachPrimaryImmediately(tab)
+      }
+    } else {
+      app.sideBrowserContainer = container
+    }
+    container.onHidePreFirstLoadCover = { [weak self] tabID in
+      self?.hidePrePaintImmediately(for: tabID)
+    }
     addSubview(reportLayer)
     addSubview(band)
     addSubview(cover, positioned: .below, relativeTo: band)
@@ -444,14 +470,61 @@ final class TwinPageCard: NSView {
     p.error = live.loadState.error
     p.startedFirstLoad = live.startedFirstLoad
     p.hasTrouble = live.trouble != nil
+    p.hasComeback = live.comeback != nil
+    p.wantsSlowPage = live.currentSlowPage != nil
+    p.hasHoveredLink = live.hoveredLinkURL != nil
+    p.hasProtectedVideo = live.protectedVideoBar != nil
+    let passwords = app.passwords
+    p.hasSuggestions = passwords?.controller.suggestions[tab.id] != nil
+      || passwords?.autofill?.controller.suggestions[tab.id] != nil
+    p.overlays = AgentOverlays.kinds(tab).union(AppExtras.shell?.pageOverlays(app: app, tab: tab) ?? [])
     return p
+  }
+
+  override func removeFromSuperview() {
+    if pane == .main, app.mainBrowserContainer === container {
+      app.attachPrimaryBrowserImmediately = nil
+    }
+    super.removeFromSuperview()
+  }
+
+  /// Synchronously attaches `tab`'s browser view inside `AppState.refreshDisplayedTabs` right before
+  /// `syncEngineVisibility()`, mirroring `PaneCards.swift`'s `attachPrimaryBrowserImmediately` so Chromium receives
+  /// `WasShown` with `_hostView.window != nil` in the exact same turn and commits in Frame N.
+  private func attachPrimaryImmediately(_ tab: BrowserTab) {
+    guard pane == .main, !holdsChange(), let root = superview, window != nil,
+          !isHiddenOrHasHiddenAncestor, AppExtras.shell?.hubLiveChat(app) == nil,
+          shrinkHold == nil, !contentInClip.isEmpty, peekInset == 0,
+          let placed = lastPlacedGeometryInput,
+          placed == ShellGeometry.Input(app: app, size: root.bounds.size),
+          !tab.liveState.pendingDeletion, !tab.isNewPage, tab.dewPage == nil,
+          !tab.liveState.isDiscarded, !tab.liveState.isCrashed,
+          tab.liveState.trouble == nil, tab.liveState.comeback == nil,
+          tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow,
+          tab.liveState.loadError == nil,
+          app.runtime.browser(for: tab) != nil else { return }
+    if container.isHidden { container.isHidden = false }
+    if !tab.liveState.startedFirstLoad {
+      page.tab = tab
+      page.startedFirstLoad = false
+      page.titleBar = app.palette.titleBar
+      showPrePaint(tab)
+    }
+    attach.update(tab, runtime: app.runtime, owned: true, frame: contentInClip, containerSize: bounds.size, animated: false) { b in
+      self.lastShownFrame = self.contentInClip
+      let shown = self.app.runtime.shownView(for: tab) ?? b.view
+      SwitchCost.measure("pane.show") {
+        self.container.show(shown, frame: self.contentInClip, containerSize: self.bounds.size, animated: false)
+      }
+    }
   }
 
   /// Lays the card out (PaneCard's frame maths): `card` and `content` in the root's coordinates; `peek`, a Peek is open.
   /// Called in the root's layout pass: reads only what the card stored (port rule 1).
   /// `neighbour`: the other card in the root's coordinates while the two sit side by side (the halo is cut out over it).
   func place(card: CGRect, content: CGRect, cornerRadius: CGFloat, band: CGFloat, peek: Bool, motion: Animation?,
-             neighbour: CGRect? = nil) {
+             neighbour: CGRect? = nil, geometryInput: ShellGeometry.Input? = nil) {
+    if let geometryInput { lastPlacedGeometryInput = geometryInput }
     self.peek = peek
     let inset: CGFloat = cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
     // `ShellGeometry.cardClip`, as PaneCard: finite for any card, even one narrower than its outline (a window dragged to
@@ -490,8 +563,12 @@ final class TwinPageCard: NSView {
     let peekMotion = peekInset != self.peekInset ? AnimationPolicy.app(.spring(response: PeekSpring.response, dampingFraction: PeekSpring.dampingFraction)) : motion
     self.peekInset = peekInset
     newPage?.place(inside.insetBy(dx: peekInset, dy: peekInset), cornerRadius: contentRadius, animation: peekMotion)
+    // Update `fill`'s border outset BEFORE `fill.place` (preserving Peek/resize springs), and update `outline` AFTER
+    // `outline.place` so `sizeMotionEnds` is already armed before `restingHidden` schedules its hide delay.
+    updateFillEdge()
     fill.place(inside.insetBy(dx: peekInset, dy: peekInset), animation: peekMotion)
     outline.place(inside.insetBy(dx: peekInset, dy: peekInset), animation: peekMotion)
+    updateOutlineEdge()
     if let halo {
       // The clip's size, at the card's place (PaneTypingHalo's frame); the other card in its space.
       TwinLayerMotion.set(halo, frame: inside, animation: motion)
@@ -551,7 +628,6 @@ final class TwinPageCard: NSView {
     // Held for a fade the root didn't start (it shows the card after all): what was read is shown now (stored).
     if !leaving, held.any { settle() }
     updateBand(pageID: self.band.pageID)
-    updateEdges()
     topBeforePlace = oldTop
     applyPage(animated: motion != nil)
     topBeforePlace = nil
@@ -589,17 +665,38 @@ final class TwinPageCard: NSView {
   }
 
   private func updateEdges() {
+    updateFillEdge()
+    updateOutlineEdge()
+  }
+
+  private func updateFillEdge() {
     let appearance = effectiveAppearance
+    let restOutline = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    let typing = edgeInputs.typing && edgeInputs.accent != nil
+    let outlineActive = typing || peekInset > 0
+    let inset: CGFloat = cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
+    // Draw the resting 1 pt outline on `fill` behind `container` and hide the front `outline` layer at rest
+    // (mirroring PaneCards.swift), letting WindowServer promote Chromium's `CALayerHost` to a hardware plane.
     fill.show(PeekCardEdgesView.Look(filled: true, color: NSColor(white: 0.1, alpha: 0.03).cgColor, lineWidth: 0,
-                                     glow: NSColor.clear.cgColor, cornerRadius: cornerRadius))
-    // (Both stored, read outside layout: `place` calls this in the root's layout pass.)
+                                     glow: NSColor.clear.cgColor, cornerRadius: cornerRadius,
+                                     fillBorderColor: restOutline,
+                                     fillBorderWidth: outlineActive ? 0 : 1,
+                                     fillBorderOutset: inset))
+  }
+
+  private func updateOutlineEdge() {
+    let appearance = effectiveAppearance
+    let restOutline = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     let accent = edgeInputs.accent
     let typing = edgeInputs.typing && accent != nil
+    let outlineActive = typing || peekInset > 0
+    // (Both stored, read outside layout: `place` calls this in the root's layout pass.)
     outline.show(PeekCardEdgesView.Look(filled: false,
-                                        color: typing ? accent!.cgColor(in: appearance) : NSColor.labelColor.opacity(0.05).cgColor(in: appearance),
+                                        color: typing ? accent!.cgColor(in: appearance) : restOutline,
                                         lineWidth: typing ? 2 : 1,
                                         glow: typing ? accent!.opacity(0.12).cgColor(in: appearance) : NSColor.clear.cgColor,
-                                        cornerRadius: cornerRadius))
+                                        cornerRadius: cornerRadius),
+                 restingHidden: !outlineActive)
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -639,6 +736,13 @@ final class TwinPageCard: NSView {
     r.add(tab.liveState.pendingDeletion)
     r.add(tab.liveState.browserGeneration)
     r.add(tab.liveState.trouble == nil)
+    r.add(tab.liveState.comeback == nil)
+    r.add(tab.liveState.currentSlowPage != nil)
+    r.add(tab.liveState.hoveredLinkURL == nil)
+    r.add(tab.liveState.protectedVideoBar != nil)
+    let passwords = app.passwords
+    r.add(passwords?.controller.suggestions[tab.id] != nil || passwords?.autofill?.controller.suggestions[tab.id] != nil)
+    r.add(AgentOverlays.kinds(tab).union(AppExtras.shell?.pageOverlays(app: app, tab: tab) ?? []).rawValue)
     r.add(tab.liveState.startedFirstLoad)
     return r
   }
@@ -662,13 +766,14 @@ final class TwinPageCard: NSView {
 
   /// PaneContent's slow-page overlay (`.id(tab.id)`: a new one per page), over the page and under the find bar.
   private func showSlowPage(_ tab: BrowserTab, frame: CGRect) {
-    guard !page.hasTrouble else {
+    guard !page.hasTrouble, page.wantsSlowPage else {
       slowPage?.removeFromSuperview()
       slowPage = nil
       return
     }
     if slowPage?.tab !== tab {
       slowPage?.removeFromSuperview()
+      slowPage = nil
       let view = TwinSlowPageOverlay(app: app, tab: tab)
       let under: NSView = trouble ?? dewAgentFloor
       addSubview(view, positioned: .below, relativeTo: under)
@@ -680,44 +785,79 @@ final class TwinPageCard: NSView {
 
   /// The shown page's protected-video bar (a new one per page; nil: no live page here), its toast gone with it.
   private func showProtectedVideoBar(_ tab: BrowserTab?) {
-    guard protectedVideo?.tab !== tab else { return }
+    let active = page.hasProtectedVideo ? tab : nil
+    guard protectedVideo?.tab !== active else { return }
     protectedVideo?.end()
-    protectedVideo = tab.map { TwinProtectedVideoBar(app: app, tab: $0) }
+    protectedVideo = active.map { TwinProtectedVideoBar(app: app, tab: $0) }
   }
 
-  /// PaneContent's agent pointer (`AgentCursorOverlay`), over the page view's frame, under the band.
+  /// PaneContent's agent pointer (`AgentCursorOverlay`), pointings, suggestions and agent page banner, over the page
+  /// view's frame, under the band — lazily mounted only while active on `tab` so normal tab switches allocate zero
+  /// inactive overlay views or `TwinCardShadow`s.
   private func showAgentCursor(_ tab: BrowserTab, frame: CGRect) {
-    if agentCursor?.overlayTab !== tab {
-      agentCursor?.removeFromSuperview()
-      let view = TwinAgentCursorOverlay(app: app, tab: tab)
-      addSubview(view, positioned: .below, relativeTo: cover)
-      agentCursor = view
-    }
-    agentCursor?.frame = frame
-    if agentPoint?.overlayTab !== tab {
-      agentPoint?.removeFromSuperview()
-      let view = TwinAgentPointOverlay(app: app, tab: tab)
-      addSubview(view, positioned: .below, relativeTo: agentCursor)
-      agentPoint = view
-    }
-    agentPoint?.frame = frame
-    agentPoint?.origin = frame.origin
-    if suggestionsTab != tab.id {
-      suggestions?.removeFromSuperview()
-      suggestions = Group3Shell.pageSuggestions(app: app, tab: tab)
-      suggestionsTab = tab.id
-      if let suggestions { addSubview(suggestions, positioned: .below, relativeTo: agentPoint) }
-    }
-    suggestions?.frame = frame
     showAgentPage(tab, frame: frame)
+    let topAnchor: NSView = agentPage ?? findBar ?? cover
+    if page.hasAgentCursor {
+      if agentCursor?.overlayTab !== tab {
+        agentCursor?.removeFromSuperview()
+        let view = TwinAgentCursorOverlay(app: app, tab: tab)
+        addSubview(view, positioned: .below, relativeTo: topAnchor)
+        agentCursor = view
+      }
+      agentCursor?.frame = frame
+    } else if let view = agentCursor {
+      view.removeFromSuperview()
+      agentCursor = nil
+    }
+    if page.hasAgentPoint {
+      if agentPoint?.overlayTab !== tab {
+        agentPoint?.removeFromSuperview()
+        let view = TwinAgentPointOverlay(app: app, tab: tab)
+        addSubview(view, positioned: .below, relativeTo: agentCursor ?? topAnchor)
+        agentPoint = view
+      }
+      agentPoint?.frame = frame
+      agentPoint?.origin = frame.origin
+    } else if let view = agentPoint {
+      view.removeFromSuperview()
+      agentPoint = nil
+    }
+    if page.hasSuggestions {
+      if suggestionsTab != tab.id {
+        suggestions?.removeFromSuperview()
+        suggestions = Group3Shell.pageSuggestions(app: app, tab: tab)
+        suggestionsTab = tab.id
+        if let suggestions { addSubview(suggestions, positioned: .below, relativeTo: agentPoint ?? agentCursor ?? topAnchor) }
+      }
+      suggestions?.frame = frame
+    } else if suggestionsTab != tab.id, let view = suggestions {
+      // Keep an already-mounted overlay for the same tab so its own fade-out completes; tear down on tab switch.
+      view.removeFromSuperview()
+      suggestions = nil
+      suggestionsTab = nil
+    } else {
+      suggestions?.frame = frame
+    }
   }
 
   /// PaneContent's `AgentPageOverlay`: over the whole card, the pointer and the page, under the band.
   private func showAgentPage(_ tab: BrowserTab, frame: CGRect) {
+    if !page.hasAgentPage {
+      // Keep an already-mounted overlay for the same tab so its 0.2 s exit animation completes; tear down on tab switch.
+      if let view = agentPage, view.overlayTab !== tab {
+        view.removeFromSuperview()
+        agentPage = nil
+      }
+      agentPage?.frame = bounds
+      agentPage?.topInset = bandHeight
+      agentPage?.contentFrame = frame
+      agentPage?.place(card: cardInRoot, band: bandHeight)
+      return
+    }
     if agentPage?.overlayTab !== tab {
       agentPage?.removeFromSuperview()
       let view = TwinAgentPageOverlay(app: app, tab: tab)
-      addSubview(view, positioned: .below, relativeTo: cover)
+      addSubview(view, positioned: .below, relativeTo: findBar ?? cover)
       agentPage = view
     }
     agentPage?.frame = bounds
@@ -729,6 +869,10 @@ final class TwinPageCard: NSView {
   /// PaneContent's `AgentPickOverlay` (one per page), over the page view's frame: under the slow page, the trouble cover
   /// and Dew Agent's overlays, as today's is under the cards it lists after it.
   private func showAgentPick(_ tab: BrowserTab, frame: CGRect) {
+    guard page.hasAgentPick else {
+      hideAgentPick()
+      return
+    }
     if agentPick?.overlayTab !== tab {
       agentPick?.removeFromSuperview()
       agentPick = AppExtras.shell?.pageOverlay(.agentPick, app: app, tab: tab)
@@ -747,9 +891,15 @@ final class TwinPageCard: NSView {
   private func showComeback(_ tab: BrowserTab, frame: CGRect) {
     if comeback?.tab !== tab {
       comeback?.removeFromSuperview()
+      comeback = nil
+      guard page.hasComeback else { return }
       let view = TwinPageComebackOverlay(app: app, tab: tab)
       addSubview(view, positioned: .above, relativeTo: prePaint ?? container)
       comeback = view
+    } else if !page.hasComeback {
+      comeback?.removeFromSuperview()
+      comeback = nil
+      return
     }
     comeback?.frame = frame
   }
@@ -758,6 +908,8 @@ final class TwinPageCard: NSView {
   private func showTrouble(_ tab: BrowserTab, frame: CGRect) {
     if trouble?.tab !== tab {
       trouble?.removeFromSuperview()
+      trouble = nil
+      guard page.hasTrouble else { return }
       let view = TwinPageTroubleOverlay(app: app, tab: tab)
       addSubview(view, positioned: .below, relativeTo: dewAgentFloor)
       trouble = view
@@ -776,12 +928,17 @@ final class TwinPageCard: NSView {
       magicPreview = nil
       return
     }
-    if explain?.overlayTab !== tab {
-      explain?.removeFromSuperview()
-      explain = AppExtras.shell?.pageOverlay(.explain, app: app, tab: tab)
-      if let view = explain { addSubview(view, positioned: .below, relativeTo: reportLayer) }
+    if page.hasExplain {
+      if explain?.overlayTab !== tab {
+        explain?.removeFromSuperview()
+        explain = AppExtras.shell?.pageOverlay(.explain, app: app, tab: tab)
+        if let view = explain { addSubview(view, positioned: .below, relativeTo: reportLayer) }
+      }
+      explain?.frame = frame
+    } else if let view = explain {
+      view.removeFromSuperview()
+      explain = nil
     }
-    explain?.frame = frame
     if magicPreview == nil || magicPreview?.overlayTab !== tab {
       magicPreview?.removeFromSuperview()
       magicPreview = AppExtras.shell?.pageOverlay(.magicPreview, app: app, tab: tab)
@@ -793,7 +950,7 @@ final class TwinPageCard: NSView {
   /// PaneContent's link address pill (`PageLinkPreview`, one per page; it shows itself while a link is hovered with the
   /// setting on), over the page view's frame: under the report and Magic Previews, over the slow page and the trouble cover.
   private func showLinkPreview(_ tab: BrowserTab?) {
-    guard let tab else {
+    guard let tab, page.hasHoveredLink else {
       linkPreview?.removeFromSuperview()
       linkPreview = nil
       return
@@ -805,6 +962,17 @@ final class TwinPageCard: NSView {
       linkPreview = view
     }
     linkPreview?.frame = contentInClip
+  }
+
+  /// Dismisses the pre-paint cover synchronously on `TabRuntime.onFirstLoadStarted` without waiting for the next
+  /// `TwinObservation` flush.
+  private func hidePrePaintImmediately(for tabID: UUID) {
+    guard page.tab?.id == tabID, !holdsChange() else { return }
+    page.startedFirstLoad = true
+    if let view = prePaint {
+      view.removeFromSuperview()
+      prePaint = nil
+    }
   }
 
   /// PaneContent's cover before the first load (`if !tab.liveState.startedFirstLoad { palette.titleBar }`): the whole
@@ -1061,17 +1229,7 @@ final class TwinPageCard: NSView {
       old.view.removeFromSuperview()
       errorPage = nil
     }
-    // `pageOverlays` is over the live page only (not a popped-out one).
-    showPrePaint(away ? nil : tab)
-    showComeback(tab, frame: contentInClip)
-    showSlowPage(tab, frame: contentInClip)
-    showProtectedVideoBar(tab)
-    showTrouble(tab, frame: contentInClip)
-    showDewAgentOverlays(tab, shown: !away && page.error == nil, frame: contentInClip)
-    showLinkPreview(away ? nil : tab)
-    if !away { showAgentPick(tab, frame: contentInClip) }
-    showAgentCursor(tab, frame: contentInClip)
-    showEngineFullscreenCard(!away && page.engineFullscreenWindow ? tab : nil)
+    // Attach the browser view first (before updating overlays) so the incoming page is immediately in `container`.
     // Stored state only (this runs in layout): the deferred creation checks the tab's own.
     let owned = !page.pendingDeletion && !page.miniWindow && !page.fullscreenWindow
     // `show` runs at once, inside this call (an optional closure counts as escaping, hence the explicit self).
@@ -1098,6 +1256,17 @@ final class TwinPageCard: NSView {
         }
       }
     }
+    // `pageOverlays` is over the live page only (not a popped-out one).
+    showPrePaint(away ? nil : tab)
+    showComeback(tab, frame: contentInClip)
+    showSlowPage(tab, frame: contentInClip)
+    showProtectedVideoBar(tab)
+    showTrouble(tab, frame: contentInClip)
+    showDewAgentOverlays(tab, shown: !away && page.error == nil, frame: contentInClip)
+    showLinkPreview(away ? nil : tab)
+    if !away { showAgentPick(tab, frame: contentInClip) }
+    showAgentCursor(tab, frame: contentInClip)
+    showEngineFullscreenCard(!away && page.engineFullscreenWindow ? tab : nil)
   }
 }
 

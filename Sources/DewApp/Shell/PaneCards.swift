@@ -65,7 +65,8 @@ struct PaneCard: View {
                   agentLabelOnEdge: tab.flatMap {
                     AgentPresence.shared.marks[$0.id] == nil && AgentPresence.shared.questions[$0.id]?.isNotice != true
                       ? nil : AgentEdgeLabel.room(for: $0.id, card: card, band: band)
-                  } != nil)
+                  } != nil,
+                  isMainPane: pane == .main, isSidePane: pane == .side)
       // The band: the page's top colour, so the bar and the page are one piece, with a faint divider along its bottom.
       // Drawn over the page: a revealed floating top bar covers the page's top rather than moving it. Clicks and window
       // drags go to the top bar laid over it.
@@ -101,7 +102,7 @@ struct PaneCard: View {
   /// A field in `tab` is being typed in and its pane is the focused one; not in Traditional with single keys off
   /// (`CommandSettings.showsTypingIndicator`). Read in this order, the look's own setting and pane first.
   @MainActor static func showsTyping(_ tab: BrowserTab?, _ app: AppState) -> Bool {
-    app.showsTypingIndicator && isFocusedPane(tab) && tab?.liveState.isEditableFocused == true
+    app.showsTypingIndicator && isFocusedPane(tab) && tab?.liveState.displaysEditableFocused == true
   }
 
   @MainActor static func isFocusedPane(_ tab: BrowserTab?) -> Bool {
@@ -122,7 +123,7 @@ struct PaneTypingHalo: View {
 
   var body: some View {
     TypingHaloLayer(tabID: tab?.id, shows: app.showsTypingIndicator && PaneCard.isFocusedPane(tab),
-                    fieldFocused: tab?.liveState.isEditableFocused == true, color: palette.accent,
+                    fieldFocused: tab?.liveState.displaysEditableFocused == true, color: palette.accent,
                     look: TypingHaloLook.look(for: palette.resolvedColorScheme),
                     cornerRadius: cornerRadius, inset: inset, avoid: avoid)
   }
@@ -178,6 +179,14 @@ struct PeekCardEdges: NSViewRepresentable {
   let inset: CGFloat
   /// The main card's fill: its right edge, each time it moves, for the side card's slide (`SideCardMotion.mainCardEdge`).
   var edgeReport: SideCardMotion? = nil
+  /// Optional resting border drawn on the background `.fill` layer (visible in the 1 pt ring around the page).
+  var borderColor: Color? = nil
+  var borderWidth: CGFloat = 0
+  /// How far `.fill`'s resting border extends outside `bounds` (1 pt when the view is framed to `clip` rather than `card`).
+  var borderOutset: CGFloat = 0
+  /// When true on `.outline`, hides the front view once no typing/Peek animation is active so WindowServer can promote
+  /// Chromium's `CALayerHost` to a hardware overlay plane at 120 Hz.
+  var restingHidden: Bool = false
 
   func makeNSView(context: Context) -> PeekCardEdgesView { PeekCardEdgesView() }
 
@@ -185,8 +194,10 @@ struct PeekCardEdges: NSViewRepresentable {
     view.edgeReport = edgeReport
     let environment = context.environment
     view.show(PeekCardEdgesView.Look(filled: role == .fill, color: color.resolve(in: environment).cgColor, lineWidth: lineWidth,
-                                     glow: glow.resolve(in: environment).cgColor, cornerRadius: cornerRadius),
-              inset: inset)
+                                     glow: glow.resolve(in: environment).cgColor, cornerRadius: cornerRadius,
+                                     fillBorderColor: borderColor?.resolve(in: environment).cgColor,
+                                     fillBorderWidth: borderWidth, fillBorderOutset: borderOutset),
+              inset: inset, restingHidden: role == .outline && restingHidden)
   }
 
   func sizeThatFits(_ proposal: ProposedViewSize, nsView: PeekCardEdgesView, context: Context) -> CGSize? {
@@ -508,6 +519,10 @@ struct PaneContent: View {
   var peekInset: CGFloat = 0
   /// An agent's marker label is on the card's edge (`AgentEdgeLabels`), not over the page.
   var agentLabelOnEdge = false
+  /// The window's main pane (registers its container for immediate browser attachment on tab switches).
+  var isMainPane = false
+  /// The window's side split pane (registers its container for self-tracked pointer hover bypass).
+  var isSidePane = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   /// The page's container, for `PageTopProbe` to move the page with the animated top inset.
@@ -516,9 +531,8 @@ struct PaneContent: View {
   var body: some View {
     page
     .overlay {
-      // A swipe chain under way: the page waits under the landed page's colour (`AppState.presentationHold`).
-      PresentationCover(hold: app.presentationHold, fades: app.presentationRevealFades, fallback: palette.background)
-        .padding(.top, topInset)
+      // A swipe chain under way: isolated so `PaneContent` doesn't subscribe to `presentationHold` or `Palette` on normal pages.
+      PanePresentationCover(topInset: topInset)
     }
   }
 
@@ -558,14 +572,17 @@ struct PaneContent: View {
       } else {
         ZStack(alignment: .top) {
           BrowserHostView(tab: tab, runtime: app.runtime, contentFrame: contentFrame, cornerRadius: cornerRadius, containerSize: containerSize,
-                          cutBack: peekInset, browserGeneration: tab.liveState.browserGeneration, pageTop: pageTop)
+                          cutBack: peekInset, browserGeneration: tab.liveState.browserGeneration, pageTop: pageTop,
+                          mainPaneApp: isMainPane ? app : nil, sidePaneApp: isSidePane ? app : nil)
           // The page's top inset as SwiftUI animates it: the page moves with the band's edge on every frame.
           PageTopProbe(link: pageTop)
             .frame(width: 1, height: max(0, contentFrame.minY))
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-          // What's drawn over the page: cut back behind a Peek with it (the page's own view is, by its mask).
-          pageOverlays(tab).peekCutBack(peekInset, cornerRadius: cornerRadius)
+          // Isolated overlay tree: link hovers, find bar, slow-page and agent state changes never re-evaluate `PaneContent`
+          // or `BrowserHostView`, and `.peekCutBack` runs only when an overlay is actually drawn.
+          PanePageOverlays(tab: tab, contentFrame: contentFrame, cornerRadius: cornerRadius, topInset: topInset,
+                           peekInset: peekInset, agentLabelOnEdge: agentLabelOnEdge)
           // In the engine's own fullscreen window: the card over the engine's placeholder, as for the shell's window.
           if tab.liveState.inEngineFullscreenWindow {
             PoppedOutPlaceholderView(tab: tab)
@@ -588,9 +605,53 @@ struct PaneContent: View {
         .peekCutBack(peekInset, cornerRadius: cornerRadius)
     }
   }
+}
 
-  private func pageOverlays(_ tab: BrowserTab) -> some View {
-    ZStack(alignment: .top) {
+private struct PanePresentationCover: View {
+  let topInset: CGFloat
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+
+  var body: some View {
+    let hold = app.presentationHold
+    PresentationCover(hold: hold, fades: app.presentationRevealFades,
+                      fallback: hold != nil && hold?.cover == nil ? palette.background : .clear)
+      .padding(.top, topInset)
+  }
+}
+
+private struct PanePageOverlays: View {
+  let tab: BrowserTab
+  let contentFrame: CGRect
+  let cornerRadius: CGFloat
+  let topInset: CGFloat
+  let peekInset: CGFloat
+  let agentLabelOnEdge: Bool
+  @State private var peekClipped = false
+  @State private var lastPeekInset: CGFloat = 0
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+
+  private var needsSlowPageOverlay: Bool {
+    tab.liveState.trouble == nil && tab.liveState.currentSlowPage != nil
+  }
+
+  private var hasAnyOverlayForPeek: Bool {
+    let presence = AgentPresence.shared
+    if !tab.liveState.startedFirstLoad || tab.liveState.trouble != nil || tab.liveState.isFinding || tab.liveState.comeback != nil {
+      return true
+    }
+    if needsSlowPageOverlay || tab.liveState.protectedVideoBar != nil { return true }
+    if app.preferences.showLinksOnHover && tab.liveState.hoveredLinkURL != nil { return true }
+    if app.passwords?.controller.suggestions[tab.id]?.visible == true { return true }
+    if app.passwords?.autofill?.controller.suggestions[tab.id]?.visible == true { return true }
+    if presence.marks[tab.id] != nil || presence.questions[tab.id] != nil || presence.cursors[tab.id] != nil { return true }
+    if !presence.pointings(on: tab.id).isEmpty { return true }
+    return false
+  }
+
+  var body: some View {
+    let overlays = ZStack(alignment: .top) {
       if let passwords = app.passwords {
         // Suggestions under the focused login field (page coordinates → the page view's frame, top-left).
         passwords.suggestionsOverlay(tabID: tab.id)
@@ -609,9 +670,10 @@ struct PaneContent: View {
       // Freed to save memory and coming back: its last picture until the live page has painted. Under the cards
       // below: a slow page's or a stuck or crashed page's card always shows over it.
       PageComebackOverlay(tab: tab, contentFrame: contentFrame)
-      // "Still waiting for <host>…" once a navigation has committed nothing for 20 s (SlowPageOverlay.swift). Not while
-      // the page is stuck or crashed: that card says what's wrong (its toast goes with the view, back after).
-      if tab.liveState.trouble == nil {
+      // "Still waiting for <host>…" once a navigation has committed nothing for 20 s (SlowPageOverlay.swift). `TabRuntime`
+      // owns the 20 s timer; mounted only once `currentSlowPage` is active so normal (< 20 s) navigations pay zero overlay
+      // teardown/rebuild churn.
+      if needsSlowPageOverlay {
         SlowPageOverlay(tab: tab, topInset: topInset).id(tab.id)
       }
       // "This video can't play in Dew" (WebKit routing's bar): the page's glass toast while it shows here.
@@ -649,14 +711,34 @@ struct PaneContent: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     // Where the agent's marker and a question's banner are, for what agents point out (`AgentPointOverlay`).
     .coordinateSpace(.named(AgentPointOverlay.cardSpace))
+
+    // Short-circuit when `peekInset == 0` so idle pages avoid extra observation reads and run zero `PeekCutBack` ticks on Peek.
+    // Latch `peekClipped` once clipped so exiting overlays stay clipped until Peek closes, and snap immediately without
+    // springing inward if an overlay enters mid-Peek while `peekInset` is stationary.
+    let needsClip = peekInset > 0 && (peekClipped || hasAnyOverlayForPeek)
+    let activePeekInset = needsClip ? peekInset : 0
+    let animatePeek = peekInset > 0 ? (lastPeekInset != peekInset) : peekClipped
+    overlays
+      .peekCutBack(activePeekInset, cornerRadius: cornerRadius, animated: animatePeek)
+      .onAppear {
+        lastPeekInset = peekInset
+        if peekInset > 0 && hasAnyOverlayForPeek { peekClipped = true }
+      }
+      .onChange(of: needsClip) { _, clipped in
+        if clipped { peekClipped = true }
+      }
+      .onChange(of: peekInset) { _, newValue in
+        lastPeekInset = newValue
+        if newValue == 0 { peekClipped = false }
+      }
   }
 }
 
 private extension View {
   /// Cut back by `inset` on every side behind a Peek, its corners `cornerRadius`, closing in on the Peek's spring
   /// (`PeekCutBack`): what SwiftUI draws in a pane (the page's own view and the band are cut back by Core Animation).
-  func peekCutBack(_ inset: CGFloat, cornerRadius: CGFloat) -> some View {
-    animation(AnimationPolicy.app(PeekModalContainer.openSpring)) { content in
+  func peekCutBack(_ inset: CGFloat, cornerRadius: CGFloat, animated: Bool = true) -> some View {
+    animation(animated ? AnimationPolicy.app(PeekModalContainer.openSpring) : nil) { content in
       content.clipShape(PeekCutBack(inset: inset, cornerRadius: cornerRadius))
     }
   }
@@ -682,9 +764,46 @@ struct BrowserHostView: NSViewRepresentable {
   var browserGeneration = 0
   /// Where `PageTopProbe` finds this container (nil: the page's top is set, not animated).
   var pageTop: PageTopLink?
+  /// Non-nil for the main pane: registers this container on `AppState` for immediate browser attachment on tab switches.
+  var mainPaneApp: AppState?
+  /// Non-nil for the side pane: registers this container on `AppState` so root hover bypass knows where the live side page sits.
+  var sidePaneApp: AppState? = nil
+
+  struct LayoutSnapshot: Equatable {
+    var autoHideTopBar: Bool
+    var focusMode: Bool
+    var showLeftPanel: Bool
+    var leftPanelFloating: Bool
+    var sidebarWidth: CGFloat?
+    var rightPanelShowing: Bool
+    var rightPanelHover: Bool
+    var rightPanelWidth: CGFloat
+    var splitScreenShowsSideTab: Bool
+    var windowSize: CGSize
+
+    @MainActor init(app: AppState, windowSize: CGSize) {
+      autoHideTopBar = app.layout.autoHideTopBar
+      focusMode = app.focus.focusMode
+      showLeftPanel = app.layout.showLeftPanel
+      leftPanelFloating = app.layout.leftPanelFloatingEnabled
+      sidebarWidth = app.sidebar.liveResizeWidth
+      rightPanelShowing = app.rightPanel.showing
+      rightPanelHover = app.rightPanel.showHover
+      rightPanelWidth = app.rightPanel.width
+      splitScreenShowsSideTab = app.splitScreenShowsSideTab
+      self.windowSize = windowSize
+    }
+  }
 
   final class Coordinator {
     var updateGeneration = 0
+    weak var container: BrowserContainerView?
+    weak var registeredApp: AppState?
+    weak var registeredSideApp: AppState?
+    var contentFrame: CGRect = .zero
+    var containerSize: CGSize?
+    var layoutSnapshot: LayoutSnapshot?
+    var appliedCutBack: CGFloat = 0
   }
 
   func makeCoordinator() -> Coordinator { Coordinator() }
@@ -696,7 +815,42 @@ struct BrowserHostView: NSViewRepresentable {
   func updateNSView(_ view: BrowserContainerView, context: Context) {
     pageTop?.container = view
     view.topLink = pageTop
-    updateBrowser(in: view, coordinator: context.coordinator, animated: context.transaction.animation != nil)
+    let coordinator = context.coordinator
+    coordinator.container = view
+    coordinator.contentFrame = contentFrame
+    coordinator.containerSize = containerSize
+    if let app = mainPaneApp {
+      if app.mainBrowserContainer !== view { app.mainBrowserContainer = view }
+      if let window = view.window {
+        coordinator.layoutSnapshot = LayoutSnapshot(app: app, windowSize: window.frame.size)
+      }
+    }
+    if let app = sidePaneApp {
+      if app.sideBrowserContainer !== view { app.sideBrowserContainer = view }
+      coordinator.registeredSideApp = app
+    }
+    if let app = mainPaneApp, coordinator.registeredApp !== app {
+      coordinator.registeredApp = app
+      let runtime = self.runtime
+      app.attachPrimaryBrowserImmediately = { [weak coordinator, weak runtime, weak app] tab in
+        guard let coordinator, let app, let container = coordinator.container, let window = container.window,
+              !coordinator.contentFrame.isEmpty,
+              coordinator.appliedCutBack == 0, !ModalLayer.peekShown(app),
+              let snapshot = coordinator.layoutSnapshot,
+              snapshot == LayoutSnapshot(app: app, windowSize: window.frame.size),
+              !tab.liveState.pendingDeletion, !tab.isNewPage, tab.dewPage == nil,
+              tab.liveState.startedFirstLoad, !tab.liveState.isDiscarded, !tab.liveState.isCrashed,
+              tab.liveState.trouble == nil, tab.liveState.comeback == nil,
+              tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow,
+              tab.liveState.loadError == nil,
+              let browser = runtime?.browser(for: tab) else { return }
+        if browser.view.superview !== container { SwitchCost.count("pane.attach") }
+        SwitchCost.measure("pane.show") {
+          container.show(browser.view, frame: coordinator.contentFrame, containerSize: coordinator.containerSize, animated: false)
+        }
+      }
+    }
+    updateBrowser(in: view, coordinator: coordinator, animated: context.transaction.animation != nil)
   }
 
   /// - Parameter animated: SwiftUI animates this update (the container's frame changes over the next frames).
@@ -704,6 +858,7 @@ struct BrowserHostView: NSViewRepresentable {
     coordinator.updateGeneration &+= 1
     let generation = coordinator.updateGeneration
     view.layer?.cornerRadius = cornerRadius
+    coordinator.appliedCutBack = cutBack
     view.cutBack(by: cutBack, cornerRadius: cornerRadius)
     // Ownership: a page in its fullscreen window belongs to that window's host, a popped-out page to its mini-window's
     // host, otherwise to the main pane. The other hosts release it (never re-claim), whichever SwiftUI updates first.
@@ -744,6 +899,18 @@ struct BrowserHostView: NSViewRepresentable {
 
   static func dismantleNSView(_ view: BrowserContainerView, coordinator: Coordinator) {
     coordinator.updateGeneration &+= 1
+    if coordinator.container === view {
+      if coordinator.registeredApp?.mainBrowserContainer === view {
+        coordinator.registeredApp?.mainBrowserContainer = nil
+      }
+      if coordinator.registeredSideApp?.sideBrowserContainer === view {
+        coordinator.registeredSideApp?.sideBrowserContainer = nil
+      }
+      coordinator.registeredApp?.attachPrimaryBrowserImmediately = nil
+      coordinator.registeredApp = nil
+      coordinator.registeredSideApp = nil
+      coordinator.container = nil
+    }
     view.hideAll()
   }
 

@@ -26,6 +26,8 @@ final class ToolbarBandFillView: NSView {
   /// Over the fills, along the bottom: never stretched to the band or removed with an old look.
   private let divider = CALayer()
   private var dividerHeight: CGFloat = 1
+  private var dividerColor: CGColor?
+  private var dividerScale: CGFloat = 0
   private let cutBackMask = {
     // Its own corners are the band's, not its pane's: the pane's rounded top clips it at rest too.
     let mask = PeekCutBackMask()
@@ -69,6 +71,9 @@ final class ToolbarBandFillView: NSView {
 
   /// The divider in `color` (nil: none), one pixel at `scale`.
   func showDivider(_ color: CGColor?, scale: CGFloat) {
+    guard dividerColor != color || dividerScale != scale else { return }
+    dividerColor = color
+    dividerScale = scale
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     divider.isHidden = color == nil
@@ -108,6 +113,26 @@ final class ToolbarBandFillView: NSView {
       return
     }
     guard new != look, let host = layer else { return }
+    if let previous = look, let top, previous.tint == new.tint {
+      // Only the gradient span shifted (e.g. during live window resize): update in place without allocating or tearing
+      // down a CAGradientLayer on every resize pixel.
+      look = new
+      if !fade {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        top.removeAnimation(forKey: "fadeIn")
+        CATransaction.commit()
+        removeLayers(under: top)
+      }
+      if let appearance = new.tint.appearance, case .gradient = appearance {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        top.startPoint = CGPoint(x: new.start, y: 0.5)
+        top.endPoint = CGPoint(x: new.end, y: 0.5)
+        CATransaction.commit()
+      }
+      return
+    }
     let previous = look
     // A colour change on the same page that no one can see, its controls unchanged: no crossfade (`ToolbarBandFade`).
     // Measured against the colour shown, so small changes in a row still fade once they add up to a visible one.

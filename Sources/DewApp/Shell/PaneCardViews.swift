@@ -109,13 +109,18 @@ final class PeekCardEdgesView: NSView {
     var lineWidth: CGFloat
     var glow: CGColor
     var cornerRadius: CGFloat
+    var fillBorderColor: CGColor? = nil
+    var fillBorderWidth: CGFloat = 0
+    var fillBorderOutset: CGFloat = 0
   }
 
   private let shape = CALayer()
   private var look: Look?
   private var inset: CGFloat = 0
+  private var restingHidden = false
   /// Bumped on every change of glow: a fade's end only takes the shadow away if no later change came.
   private var glowGeneration = 0
+  private var hideGeneration = 0
   private static let keys = ["dew.peek.cutBack", "dew.peek.borderColor", "dew.peek.borderWidth", "dew.peek.shadowColor"]
   /// The typing look's own springs (not the Peek's cut-back).
   private static let lookKeys = ["dew.peek.borderColor", "dew.peek.borderWidth", "dew.peek.shadowColor"]
@@ -139,10 +144,18 @@ final class PeekCardEdgesView: NSView {
   /// Who hears where its right edge is (the main card's fill, for the side card's slide).
   weak var edgeReport: (any MainCardEdgeListener)?
 
+  private func shapeFrame(for look: Look?, inset: CGFloat) -> CGRect {
+    if let look, look.filled, look.fillBorderWidth > 0, look.fillBorderOutset > 0, inset == 0,
+       bounds.width > 0, bounds.height > 0 {
+      return bounds.insetBy(dx: -look.fillBorderOutset, dy: -look.fillBorderOutset)
+    }
+    return bounds.insetBy(dx: inset, dy: inset)
+  }
+
   override func layout() {
     super.layout()
     edgeReport?.mainCardEdge(convert(bounds, to: nil).maxX)
-    let frame = bounds.insetBy(dx: inset, dy: inset)
+    let frame = shapeFrame(for: look, inset: inset)
     guard shape.frame != frame else { return }
     // A resize while it moves: the new size at once.
     shape.removeAnimation(forKey: "dew.peek.cutBack")
@@ -162,14 +175,16 @@ final class PeekCardEdgesView: NSView {
     springAlways || ProcessInfo.processInfo.systemUptime - PageComebacks.lastInputAt < lookSpringAfterInput
   }
 
-  func show(_ new: Look, inset newInset: CGFloat) {
+  func show(_ new: Look, inset newInset: CGFloat, restingHidden newRestingHidden: Bool = false) {
     let animates = AnimationPolicy.app.enabled
+    restingHidden = newRestingHidden
     // Animations turned off while something moves: where it ends, at once.
     if !animates, shape.animationKeys()?.isEmpty == false {
       for key in Self.keys { shape.removeAnimation(forKey: key) }
       glowGeneration &+= 1
       if let look, !look.filled, look.glow.alpha == 0 { Self.withoutActions { self.shape.shadowOpacity = 0 } }
     }
+    var startedAnimationDuration: CFTimeInterval = 0
     if new != look {
       let old = look
       look = new
@@ -178,7 +193,11 @@ final class PeekCardEdgesView: NSView {
       shape.cornerRadius = new.cornerRadius
       if new.filled {
         shape.backgroundColor = new.color
+        shape.borderColor = new.fillBorderColor
+        shape.borderWidth = new.fillBorderWidth
         shape.shadowOpacity = 0
+        let frame = shapeFrame(for: new, inset: newInset)
+        if shape.frame != frame { shape.frame = frame }
       } else {
         // Each change from what shows now, on the spring, when the person caused it; at once otherwise, any spring still
         // running from an earlier change ending where the new look is.
@@ -191,10 +210,17 @@ final class PeekCardEdgesView: NSView {
         }
         if eases, let old, !old.filled {
           let shown = shape.presentation() ?? shape
-          if old.color != new.color { ease("borderColor", from: shown.borderColor, to: new.color) }
-          if old.lineWidth != new.lineWidth { ease("borderWidth", from: shown.borderWidth, to: new.lineWidth) }
+          if old.color != new.color {
+            ease("borderColor", from: shown.borderColor, to: new.color)
+            startedAnimationDuration = max(startedAnimationDuration, PeekSpring.animation("borderColor", from: nil, to: new.color).duration)
+          }
+          if old.lineWidth != new.lineWidth {
+            ease("borderWidth", from: shown.borderWidth, to: new.lineWidth)
+            startedAnimationDuration = max(startedAnimationDuration, PeekSpring.animation("borderWidth", from: nil, to: new.lineWidth).duration)
+          }
           if old.glow != new.glow {
             ease("shadowColor", from: shown.shadowColor, to: new.glow)
+            startedAnimationDuration = max(startedAnimationDuration, PeekSpring.animation("shadowColor", from: nil, to: new.glow).duration)
             glowFades = old.glow.alpha > 0
           }
         }
@@ -221,17 +247,42 @@ final class PeekCardEdgesView: NSView {
       }
       CATransaction.commit()
     }
-    guard newInset != inset else { return }
-    let from = (shape.presentation() ?? shape).bounds
-    inset = newInset
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    shape.frame = bounds.insetBy(dx: inset, dy: inset)
-    CATransaction.commit()
-    shape.removeAnimation(forKey: "dew.peek.cutBack")
-    // Never laid out yet (it just appeared): where it is, with nothing to close in from.
-    guard animates, bounds.width > 0, from.width > 0 else { return }
-    shape.add(PeekSpring.animation("bounds", from: NSValue(rect: from), to: NSValue(rect: shape.bounds)), forKey: "dew.peek.cutBack")
+    if newInset != inset {
+      let from = (shape.presentation() ?? shape).bounds
+      inset = newInset
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      shape.frame = shapeFrame(for: look, inset: inset)
+      CATransaction.commit()
+      shape.removeAnimation(forKey: "dew.peek.cutBack")
+      // Never laid out yet (it just appeared): where it is, with nothing to close in from.
+      if animates, bounds.width > 0, from.width > 0 {
+        let anim = PeekSpring.animation("bounds", from: NSValue(rect: from), to: NSValue(rect: shape.bounds))
+        shape.add(anim, forKey: "dew.peek.cutBack")
+        startedAnimationDuration = max(startedAnimationDuration, anim.duration)
+      }
+    }
+    if !new.filled {
+      if !restingHidden {
+        hideGeneration &+= 1
+        if isHidden { isHidden = false }
+      } else if startedAnimationDuration > 0 {
+        if isHidden { isHidden = false }
+        hideGeneration &+= 1
+        let generation = hideGeneration
+        let duration = startedAnimationDuration
+        Task { @MainActor [weak self] in
+          try? await Task.sleep(for: .seconds(duration))
+          guard let self, self.hideGeneration == generation, self.restingHidden else { return }
+          self.isHidden = true
+        }
+      } else if shape.animationKeys()?.isEmpty != false {
+        hideGeneration &+= 1
+        if !isHidden { isHidden = true }
+      }
+    } else if isHidden {
+      isHidden = false
+    }
   }
 
   private func ease(_ keyPath: String, from: Any?, to: Any) {
@@ -371,7 +422,19 @@ final class TypingHaloView: NSView {
 /// Clip container for browser views (layer-clipped so Chromium's compositor layers are rounded too). Holds exactly the
 /// browser being shown: other pages are removed from the container (never hidden via `isHidden` — the engine owns
 /// visibility through `setVisible`, and a view outside any window lets Chromium throttle it).
-final class BrowserContainerView: NSView {
+final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHiding {
+  /// Optional hook for AppKit-twin panes (`TwinPageCard`) to dismiss their pre-paint cover synchronously on first load.
+  var onHidePreFirstLoadCover: (@MainActor (UUID) -> Void)?
+
+  var currentPageSize: CGSize {
+    CGSize(width: max(0, bounds.width - pageInsets.left - pageInsets.right),
+           height: max(0, bounds.height - pageInsets.top - pageInsets.bottom))
+  }
+
+  func hidePreFirstLoadCover(for tabID: UUID) {
+    onHidePreFirstLoadCover?(tabID)
+  }
+
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true

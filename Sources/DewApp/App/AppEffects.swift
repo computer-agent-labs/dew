@@ -87,7 +87,11 @@ final class ModalPresenter {
   /// follow it between the main window and its mini-window (`take(for:)`).
   @ObservationIgnored private var askers: [String: UUID] = [:]
 
+  /// Called when a modal is presented so deferred overlay layers can mount on demand.
+  @ObservationIgnored var onPresent: (@MainActor () -> Void)?
+
   func present(_ modal: Modal, for tabID: UUID? = nil) {
+    onPresent?()
     stack.removeAll { $0.id == modal.id }
     stack.append(modal)
     askers = askers.filter { id, _ in stack.contains { $0.id == id } }
@@ -525,6 +529,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     let windows = app.services.windows!
     if windows.active?.isClosed != false { windows.showActiveWindow() }
     let target = tab.workspace.flatMap(windows.window(showing:)) ?? app.activeApp
+    target.deferMainPaneUntilExternalLink = false
+    app.deferMainPaneUntilExternalLink = false
     miniWindows.close(tabID: tab.id, handingPromptsTo: target.modals)
     app.actions.goToTab(tab)
     windows.showActiveWindow()
@@ -540,20 +546,35 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
     let target = plan.targetWorkspace ?? app.actions.ensureSharedWithMe()
     let tab: BrowserTab
-    // Not one popped out from the sidebar: its mini-window isn't a link's.
-    let alreadyOpen = target.openPage(at: url).flatMap { miniWindows.isOpen($0) && !miniWindows.isExternal($0) ? nil : $0 }
-    if let alreadyOpen {
-      tab = alreadyOpen
-      // Another "#…" of the open page: it scrolls there.
-      if url.fragment != nil, alreadyOpen.url != url { app.runtime.navigate(alreadyOpen, to: url) }
+    // Check first for a tab pre-created before `MainWindowController` during cold launch (matched by original URL so
+    // immediate redirects or rule-driven workspace moves still adopt the exact pre-created tab with zero duplication).
+    let precreated = app.library.allTabs.first { $0.liveState.launchLinkOriginalURL == url }
+    let alreadyOpen: BrowserTab?
+    if let precreated {
+      let wasAlreadyOpen = precreated.liveState.launchLinkAlreadyOpen
+      precreated.liveState.launchLinkOriginalURL = nil
+      precreated.liveState.launchLinkAlreadyOpen = false
+      tab = precreated
+      alreadyOpen = wasAlreadyOpen ? precreated : nil
     } else {
-      guard let made = app.actions.createTab(in: target, url: url, switchToTab: false, placement: .sectionTop) else { return }
-      tab = made
-      // A redirect before its first load re-applies the rules (`externalLinkDidRedirect`).
-      tab.liveState.openingFromExternalLink = true
-      tab.liveState.cameFromOtherApp = true
+      // Not one popped out from the sidebar: its mini-window isn't a link's.
+      let existing = target.openPage(at: url).flatMap { miniWindows.isOpen($0) && !miniWindows.isExternal($0) ? nil : $0 }
+      alreadyOpen = existing
+      if let existing {
+        tab = existing
+        // Another "#…" of the open page: it scrolls there.
+        if url.fragment != nil, existing.url != url { app.runtime.navigate(existing, to: url) }
+      } else {
+        guard let made = app.actions.createTab(in: target, url: url, switchToTab: false, placement: .sectionTop) else { return }
+        tab = made
+        // A redirect before its first load re-applies the rules (`externalLinkDidRedirect`).
+        tab.liveState.openingFromExternalLink = true
+        tab.liveState.cameFromOtherApp = true
+      }
     }
     if plan.closePopOut {
+      // Opening in the main window: lift any cold-launch external-link main-pane hold immediately so this tab shows.
+      app.deferMainPaneUntilExternalLink = false
       if miniWindows.isOpen(tab) {
         returnFromMiniWindow(tab)
       } else {
@@ -584,6 +605,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// "Keep in" list open (Remember included).
   private func presentOpenedToast(for tab: BrowserTab, alreadyOpen: Bool = false) {
     guard let ws = tab.workspace else { return }
+    app.ensureOverlayLayer?(.toast)
     present(toast: ActionToast(title: "Opened in \(ws.titleWithIcon())", icon: "arrow.up.forward.app", primary: !tab.displayInSideView,
                                actionTitle: "Change", action: { [weak self, weak tab] in
       guard let self, let tab, tab.workspace != nil, !tab.liveState.pendingDeletion else { return }

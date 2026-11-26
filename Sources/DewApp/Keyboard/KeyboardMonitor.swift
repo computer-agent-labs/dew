@@ -109,6 +109,7 @@ final class KeyboardMonitor {
   private var monitors: [Any] = []
   private var observers: [NSObjectProtocol] = []
   private var distributedObservers: [NSObjectProtocol] = []
+  private var installGeneration: UInt64 = 0
 
   init(pipeline: KeyEventPipeline, resolver: KeyboardFocusResolver, translator: SystemKeyTranslator?) {
     self.pipeline = pipeline
@@ -163,11 +164,19 @@ final class KeyboardMonitor {
       MainActor.assumeIsolated { self?.keyboardLayoutChanged() }
     })
     // The input source changed anywhere, also while another app was in front (the notification above comes only from
-    // Dew's own text input). Each key checks again too (`followKeyboardLayout`).
-    distributedObservers.append(DistributedNotificationCenter.default().addObserver(
-      forName: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil, queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated { self?.keyboardLayoutChanged() }
-    })
+    // Dew's own text input). Each key checks again too (`followKeyboardLayout`). Register asynchronously so cold launch
+    // avoids synchronous `distnoted` XPC before frame 0; guard with `installGeneration` against rapid uninstall/install.
+    installGeneration &+= 1
+    let gen = installGeneration
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.installGeneration == gen, !self.monitors.isEmpty else { return }
+        self.distributedObservers.append(DistributedNotificationCenter.default().addObserver(
+          forName: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated { self?.keyboardLayoutChanged() }
+        })
+      }
+    }
     observers.append(center.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.pipeline.env.recentPages.cancel() }
     })
@@ -184,10 +193,14 @@ final class KeyboardMonitor {
       guard let session, let modals = self?.pipeline.env.modals else { return true }
       return modals.modal?.isLazySearch == true && modals.modalID == session
     }
-    keyboardLayoutChanged()
+    // `CommandEnvironment.init` already built shortcuts for `translator.currentLayoutID`; skip a duplicate rebuild.
+    if translator?.currentLayoutID != pipeline.env.shortcuts.layoutID {
+      keyboardLayoutChanged()
+    }
   }
 
   func uninstall() {
+    installGeneration &+= 1
     pipeline.env.recentPages.cancel()
     monitors.forEach(NSEvent.removeMonitor)
     monitors = []

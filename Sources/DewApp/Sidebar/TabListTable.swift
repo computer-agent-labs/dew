@@ -484,11 +484,18 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     self.app = app
     self.palette = palette
     super.init()
-    pointer.onEvent = { [weak self] moved in self?.reconcileHover(pointerMoved: moved) }
+    pointer.onEvent = { [weak self] moved in
+      if moved, !SidebarDragFixes.hoverQueriesEachMove {
+        self?.scheduleHoverReconcile(reusingCover: true)
+      } else {
+        self?.reconcileHover(pointerMoved: moved)
+      }
+    }
     // The pointer went onto or off a row's button, which the list's own samples don't see. The same pointer move as the
     // list's own sample: it reuses that sample's answer for the row (one window-server answer per move).
     app.sidebar.onPageButtonHoverChange = { [weak self] in self?.scheduleHoverReconcile(reusingCover: true) }
-    for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification] {
+    for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification,
+                 NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
       NotificationCenter.default.addObserver(self, selector: #selector(windowChanged), name: name, object: nil)
     }
     // `dew ui`'s pointer, with Dew in the background, started or stopped counting as the hover's (`AgentHoverPointer`).
@@ -503,6 +510,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     generation += 1
     base = nil
     stopScrollAnimations()
+    clearFadeOutGhosts()
     container?.dropCopies()
     // The rows in view are made once, where the list ends up: at the active page. Scrolled there a turn later, the
     // rows where the last workspace was scrolled to were made and laid out first (and, a shorter list clamping that
@@ -621,11 +629,16 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   func stop() {
     hoverCard.tearDown()
+    clearFadeOutGhosts()
     generation += 1
     workspace = nil
     base = nil
     container = nil
     stopped = true
+    pointer.onEvent = nil
+    uncoveredTab = nil
+    uncoveredFolderItem = nil
+    NotificationCenter.default.removeObserver(self)
     dragFrames.stop()
     rowFeed?.stop()
     // Not during the update that takes the list down.
@@ -847,6 +860,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
     let state = signposter.beginInterval("applyRows")
     defer { signposter.endInterval("applyRows", state) }
+    clearFadeOutGhosts()
     if update == .keep {
       if keepRowsAcrossSwitch(from: old, oldStart: oldStart, to: newRows) {
         SidebarCellCounters.classicSwitchKeeps += 1
@@ -1142,12 +1156,59 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     /// Rows only moved (every drag move inside a part): the views stay where they are and the changed ones show their
     /// new rows.
     case moves(NSTableView, changed: IndexSet, origins: [SidebarRow.RowID: CGFloat], heightsChanged: Bool, rows: [SidebarRow])
-    /// A visible row goes away: it fades out in place (only NSTableView can keep its view around for that).
-    case fade(NSTableView, removals: IndexSet, insertions: IndexSet)
-    /// Insertions and removals nobody sees: the final layout at once, the row layers slide / fade in. `fadeIn`: kept rows
-    /// that fade in where they now are instead of sliding there.
-    case layout(NSTableView, removals: IndexSet, insertions: IndexSet, fadeIn: IndexSet, origins: [SidebarRow.RowID: CGFloat],
-                rows: [SidebarRow])
+    /// Insertions and removals: the final layout at once, with GPU fade-out ghosts for visible removed rows (`fadeOut`)
+    /// and render-server slide / fade-in for surviving and inserted rows (`animateRowLayers`). `fadeIn`: kept rows that
+    /// fade in where they now are instead of sliding there.
+    case layout(NSTableView, removals: IndexSet, insertions: IndexSet, fadeIn: IndexSet, fadeOut: IndexSet,
+                origins: [SidebarRow.RowID: CGFloat], rows: [SidebarRow])
+  }
+
+  /// Temporary render-server snapshot layers fading out removed visible rows (`makeFadeOutGhosts`).
+  private var fadeOutGhosts: [CALayer] = []
+
+  private func clearFadeOutGhosts() {
+    guard !fadeOutGhosts.isEmpty else { return }
+    for ghost in fadeOutGhosts { ghost.removeFromSuperlayer() }
+    fadeOutGhosts.removeAll()
+  }
+
+  /// Captures visible removed rows as lightweight `CALayer` ghosts before `removeRows(withAnimation: [])`, so closing a
+  /// tab fades out and slides surviving rows purely on Core Animation without NSTableView's main-thread row redraws.
+  private func startFadeOutGhosts(at indexes: IndexSet, in table: NSTableView) {
+    guard !indexes.isEmpty, indexes.count <= 6, let hostLayer = table.layer else { return }
+    let duration = Motion.duration(0.1)
+    let timing = CAMediaTimingFunction(name: .easeInEaseOut)
+    let scale = table.window?.backingScaleFactor ?? 2
+    var added: [CALayer] = []
+    for i in indexes {
+      guard let rowView = table.rowView(atRow: i, makeIfNecessary: false),
+            rowView.bounds.width > 0, rowView.bounds.height > 0,
+            let rep = rowView.bitmapImageRepForCachingDisplay(in: rowView.bounds) else { continue }
+      rowView.cacheDisplay(in: rowView.bounds, to: rep)
+      guard let cg = rep.cgImage else { continue }
+      let ghost = CALayer()
+      ghost.contents = cg
+      ghost.contentsScale = scale
+      ghost.frame = rowView.layer?.frame ?? rowView.frame
+      ghost.zPosition = -1
+      ghost.opacity = 0
+      ghost.actions = ["opacity": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      hostLayer.addSublayer(ghost)
+      let fade = CABasicAnimation(keyPath: "opacity")
+      fade.fromValue = 1
+      fade.toValue = 0
+      fade.duration = Motion.duration(0.1)
+      fade.timingFunction = timing
+      ghost.add(fade, forKey: "dew.fadeOut")
+      added.append(ghost)
+    }
+    guard !added.isEmpty else { return }
+    fadeOutGhosts.append(contentsOf: added)
+    Task { @MainActor [weak self, added] in
+      try? await Task.sleep(for: .seconds(duration + 0.02))
+      for ghost in added { ghost.removeFromSuperlayer() }
+      self?.fadeOutGhosts.removeAll { layer in added.contains { $0 === layer } }
+    }
   }
 
   private func plan(_ table: NSTableView, from old: [SidebarRow], to newRows: [SidebarRow], animate: Bool) -> TableChange {
@@ -1202,9 +1263,14 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // An empty workspace's button turning into its New Page, or back (`SidebarRowsBuilder.loneFreshNewPage`): one row
     // for the other in the same place. The one going leaves at once and the other fades in there; nothing slides.
     if removals.count == 1, removals == insertions, let i = removals.first, Self.isButtonPageSwap(old[i], newRows[i]) {
-      return .layout(table, removals: removals, insertions: insertions, fadeIn: [], origins: [:], rows: newRows)
+      return .layout(table, removals: removals, insertions: insertions, fadeIn: [], fadeOut: [], origins: [:], rows: newRows)
     }
-    if animate, visibleRowGoesAway, !swapsBack { return .fade(table, removals: removals, insertions: insertions) }
+    var fadeOut = IndexSet()
+    if animate, visibleRowGoesAway, !swapsBack {
+      for i in removals where !newIDSet.contains(old[i].id) && NSLocationInRange(i, visible) {
+        fadeOut.insert(i)
+      }
+    }
     // The table's own animation moved the row views frame by frame on the main thread, and every frame laid each moving
     // row out again and recomputed the window's drag margins and cursor.
     var around = IndexSet()
@@ -1216,7 +1282,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     var origins = animate ? rowOrigins(of: old, at: around, in: table) : [:]
     // A swapped-back button fades in where it is, not sliding up from its old place.
     for i in fadeIn { origins[newRows[i].id] = nil }
-    return .layout(table, removals: removals, insertions: insertions, fadeIn: fadeIn, origins: origins, rows: newRows)
+    return .layout(table, removals: removals, insertions: insertions, fadeIn: fadeIn, fadeOut: fadeOut, origins: origins, rows: newRows)
   }
 
   private func perform(_ change: TableChange, animate: Bool) {
@@ -1240,16 +1306,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         }
       }
       if animate { animateRowLayers(newRows, from: origins, only: changed, inserted: [], in: table) }
-    case .fade(let table, let removals, let insertions):
-      NSAnimationContext.runAnimationGroup { ctx in
-        ctx.duration = Motion.duration(0.1)
-        ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        table.beginUpdates()
-        table.removeRows(at: removals, withAnimation: [.effectFade])
-        if !insertions.isEmpty { table.insertRows(at: insertions, withAnimation: [.effectFade]) }
-        table.endUpdates()
-      }
-    case .layout(let table, let removals, let insertions, let fadeIn, let origins, let newRows):
+    case .layout(let table, let removals, let insertions, let fadeIn, let fadeOut, let origins, let newRows):
+      if animate, !fadeOut.isEmpty { startFadeOutGhosts(at: fadeOut, in: table) }
       NSAnimationContext.runAnimationGroup { ctx in
         ctx.duration = 0
         ctx.allowsImplicitAnimation = false
@@ -1801,6 +1859,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// "exited" and
   /// stay hovered (a phantom ✓), and its ✓'s "mark as done" preview could stay on its sub-pages.
   func reconcileHover(pointerMoved: Bool = false) {
+    guard !stopped else { return }
     let t0 = CACurrentMediaTime()
     defer {
       SidebarCellCounters.hoverSamples += 1
@@ -1808,14 +1867,20 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       SidebarCellCounters.hoverMs += (CACurrentMediaTime() - t0) * 1000
     }
     let window = table?.window
-    let reused = pointerMoved ? uncoveredTab : nil
-    let target = window.flatMap { hoverTarget(at: AgentHoverPointer.pointer(in: $0), in: $0, uncovered: reused) }
+    let canReuseCover = pointerMoved && !SidebarDragFixes.hoverQueriesEachMove
+    let pointerPoint = window.map { AgentHoverPointer.pointer(in: $0) }
+    let reused = canReuseCover ? uncoveredTab : nil
+    let target = window.flatMap { w in
+      pointerPoint.flatMap { hoverTarget(at: $0, in: w, uncovered: reused) }
+    }
     if let target, target.tab === reused { scheduleCoverRecheck() } else { uncoveredTab = target?.tab }
     app.sidebar.hover.set(target?.tab, zone: target?.zone ?? .none)
-    hoverCard.hoverChanged(target.map { ($0.tab, $0.pill) }, in: window, sidebar: sidebarColumnInWindow)
-    let reusedItem = pointerMoved && !SidebarDragFixes.hoverQueriesEachMove ? uncoveredFolderItem : nil
+    hoverCard.hoverChanged(target.map { ($0.tab, $0.pill) }, in: window, sidebar: target != nil ? sidebarColumnInWindow : nil)
+    let reusedItem = canReuseCover ? uncoveredFolderItem : nil
     let folderItem = target == nil
-      ? window.flatMap { folderItemHover(at: AgentHoverPointer.pointer(in: $0), in: $0, uncovered: reusedItem) } : nil
+      ? window.flatMap { w in
+        pointerPoint.flatMap { folderItemHover(at: $0, in: w, uncovered: reusedItem) }
+      } : nil
     if let folderItem, folderItem == reusedItem { scheduleCoverRecheck() } else { uncoveredFolderItem = folderItem }
     // The row closed or opened under a still pointer (a click on it) counts too: the peek starts or ends then, not only
     // when the pointer comes onto the row (otherwise a folder closed by a click would never peek).
@@ -1910,6 +1975,24 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       ? AgentHoverPointer.isFrontmostOfOwnWindows(window, at: point)
       : NSWindow.windowNumber(at: window.convertPoint(toScreen: point), belowWindowWithWindowNumber: 0) == window.windowNumber
     guard front, let content = window.contentView else { return false }
+    // Fast path when no in-root overlay can cover the list: test sibling frame-view layers above `content` (modals,
+    // command layer, toasts) and the AppKit list container directly, avoiding a full hit test of the window's root on
+    // every row crossing.
+    if !app.showsWelcomeCard, !app.showsThemePicker, !app.buttonEditing.isEditing, !app.missionControlBlur,
+       app.signInIntro == nil,
+       !app.workspaceRow.isVisible, !app.workspaceRow.swipe.isActive, app.workspaceRow.swipe.view?.isCovered != true,
+       app.extensions?.popup?.placement != .anchored,
+       !(AppState.peekInRoot && app.modals.current != nil),
+       !(AppState.commandLayerInRoot && app.isCommandModalShowing),
+       !(AppState.toastsInRoot && !app.toasts.toasts.isEmpty),
+       let frameView = content.superview, let contentIndex = frameView.subviews.firstIndex(of: content),
+       let container, let containerSuperview = container.superview {
+      let inFrame = frameView.convert(point, from: nil)
+      for sibling in frameView.subviews[(contentIndex + 1)...] where !sibling.isHidden {
+        if sibling.hitTest(inFrame) != nil { return false }
+      }
+      return container.hitTest(containerSuperview.convert(point, from: nil))?.isDescendant(of: table) == true
+    }
     // From the frame view, as a click goes: the toast layer sits beside the content view there (`ToastLayer`).
     return (content.superview ?? content).hitTest(point)?.isDescendant(of: table) == true
   }
@@ -1933,6 +2016,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// so the sample reuses the cover check of a row found uncovered, as a move's own sample does; a full one if anything
   /// else asked too.
   func scheduleHoverReconcile(reusingCover: Bool = false) {
+    guard !stopped else { return }
     guard !hoverReconcileScheduled else {
       hoverReconcileReusesCover = hoverReconcileReusesCover && reusingCover
       return
@@ -1941,7 +2025,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     hoverReconcileReusesCover = reusingCover && !SidebarDragFixes.hoverQueriesEachMove
     DispatchQueue.main.async { [weak self] in
       MainActor.assumeIsolated {
-        guard let self else { return }
+        guard let self, !self.stopped else { return }
         self.hoverReconcileScheduled = false
         let reuse = self.hoverReconcileReusesCover
         self.hoverReconcileReusesCover = false
@@ -2883,6 +2967,7 @@ final class RowFieldsFrameGate: NSObject {
     if link != nil { return true }
     guard let view, view.window != nil else { return false }
     let link = view.displayLink(target: self, selector: #selector(tick(_:)))
+    link.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
     link.add(to: .main, forMode: .common)
     self.link = link
     return true

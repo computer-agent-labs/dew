@@ -25,8 +25,9 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
     self.appTarget = appTarget
   }
 
-  /// Installs the menu and keeps it in sync with remaps.
+  /// Installs the menu and keeps it in sync with remaps (idempotent).
   func install() {
+    guard built == nil else { return }
     NSApp.mainMenu = build()
     observeRevision()
   }

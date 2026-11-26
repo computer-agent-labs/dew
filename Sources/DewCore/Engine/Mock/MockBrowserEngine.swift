@@ -819,6 +819,13 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     notify(.focus)
   }
 
+  /// Simulates Chromium's generic loading-state flip (e.g. a subframe load on the same document).
+  public func simulateLoading(_ loading: Bool, progress: Double? = nil) {
+    state.isLoading = loading
+    if let progress { state.progress = progress }
+    notify(.loading)
+  }
+
   /// A main-frame navigation cancelled before it committed, as the CEF engine reports ERR_ABORTED.
   public func simulateNavigationCancelled() { delegate?.browserDidCancelMainFrameNavigation(self) }
 

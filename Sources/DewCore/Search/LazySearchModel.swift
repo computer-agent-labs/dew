@@ -46,6 +46,11 @@ public final class LazySearchModel {
   /// Where the pointer rested when the rows last changed (`recompute`, and the bar scrolling for the keyboard): a row's
   /// hover takes the highlight only once the pointer has moved from there.
   @ObservationIgnored public var restingPointer = RestingPointer()
+  @ObservationIgnored private var lastRecomputedSettings: CommandSettings?
+  @ObservationIgnored private var lastRecomputedHighlight: Int = -1
+  @ObservationIgnored private var lastRecomputedMinute: Int = -1
+  @ObservationIgnored private var lastRecomputedOpenInSide = false
+  @ObservationIgnored private var lastRecomputedKeepsPageText = false
   /// How long the last rebuild of the rows took (ms): the bar's own work per key, apart from drawing (climb E2E).
   @ObservationIgnored public private(set) var lastRecomputeMs: Double = 0
 
@@ -88,19 +93,35 @@ public final class LazySearchModel {
   @ObservationIgnored private var actuallyVisitedAppCache: [String: Bool] = [:]
   /// Set when live history changes while the bar is open (e.g. a delayed SPA title just wrote to `HistoryIndex`).
   @ObservationIgnored private var usesLiveAppHistory = false
-  @ObservationIgnored private var learnedSiteSearchesCache: [SiteSearch]?
+  @ObservationIgnored private var learnedSiteSearchesCache: (customKeys: Set<String>, sites: [SiteSearch])?
   @ObservationIgnored private var siteIndexCache: SiteSearch.SiteIndex?
   @ObservationIgnored private var siteSearchByHost: [String: SiteSearch?] = [:]
+  @ObservationIgnored private var modeSiteSearchesCache: (custom: [String: String], entries: [(site: SiteSearch, lowerName: String)])?
 
   /// The web apps of the catalog you've been to (their hosts or a team's subdomain, as acme.slack.com), once a
   /// presentation: their rows are offered by name.
   public var visitedAppIDs: Set<String> {
     if let cached = visitedAppsCache { return cached }
-    var ids = Set<String>()
-    for domain in snapshot.domains {
-      if let app = AppScopes.app(for: URL(string: "https://\(domain)")) { ids.insert(app.id) }
+    var ids: Set<String>
+    if let domainAppIDs = snapshot.domainAppIDs {
+      ids = domainAppIDs
+    } else {
+      ids = Set<String>()
+      for domain in snapshot.domains {
+        if let app = AppScopes.app(forHost: domain) { ids.insert(app.id) }
+      }
     }
-    for tab in snapshot.tabs + snapshot.applets { if let app = AppScopes.app(for: tab.url) { ids.insert(app.id) } }
+    var seenHosts = Set<String>()
+    for tab in snapshot.tabs {
+      guard let url = tab.url, let host = AppletCatalog.normalizedHost(url.host()) else { continue }
+      if !AppScopes.usesPath(forNormalizedHost: host) {
+        guard seenHosts.insert(host).inserted else { continue }
+        if let app = AppScopes.app(forNormalizedHost: host) { ids.insert(app.id) }
+      } else if let app = AppScopes.app(for: url) {
+        ids.insert(app.id)
+      }
+    }
+    for tab in snapshot.applets { if let app = AppScopes.app(for: tab.url) { ids.insert(app.id) } }
     visitedAppsCache = ids
     return ids
   }
@@ -136,6 +157,20 @@ public final class LazySearchModel {
     if case .app = filterValue { recompute(keepingHighlight: true) }
   }
 
+  /// Whether cross-presentation site-search caches on `env.lazySearchCache` apply to this snapshot (false when a caller
+  /// supplied a custom `snapshot.siteIndex` override).
+  private var canUseCachedSiteSearch: Bool { snapshot.siteIndex == nil || snapshot.siteIndexFromCache }
+
+  /// Merged built-in, custom, and learned Site Searches with pre-lowercased names, cached across presentations while
+  /// history and custom shortcuts stay unchanged.
+  var modeSiteSearches: [(site: SiteSearch, lowerName: String)] {
+    let custom = env.settings.settings.siteSearchShortcuts
+    if let cached = modeSiteSearchesCache, cached.custom == custom { return cached.entries }
+    let entries = env.lazySearchCache.modeSiteSearches(for: snapshot.history, siteIndex: self.siteIndex,
+                                                       customShortcuts: custom, useCache: canUseCachedSiteSearch)
+    modeSiteSearchesCache = (custom, entries)
+    return entries
+  }
   /// The places in a web app you've been, most used first (its scope's rows).
   public func appPlaces(_ appID: String) -> [AppPlace] {
     if let cached = appPlacesCache[appID] { return cached }
@@ -349,6 +384,7 @@ public final class LazySearchModel {
     learnedSiteSearchesCache = nil
     siteIndexCache = nil
     siteSearchByHost = [:]
+    modeSiteSearchesCache = nil
     visits = nil
     if filterValue == .history { loadVisits() }
     recompute()
@@ -668,9 +704,18 @@ public final class LazySearchModel {
 
   // MARK: - Execution
 
-  /// ⏎ / click: re-runs the builder for the current text, then performs the row at `min(index, count − 1)`.
+  /// ⏎ / click: re-runs the builder only when an unmonitored input changed since the last rebuild, then performs the
+  /// row at `min(index, count − 1)`.
   public func choose(at index: Int) {
-    recompute()
+    let nowMinute = Int(env.now().timeIntervalSince1970 / 60)
+    let autocompleteHighlightChanged = currentAutocompleteSuggestion != nil && highlightedIndex != lastRecomputedHighlight
+    let needsRebuild = flatOptions.isEmpty
+      || autocompleteHighlightChanged
+      || lastRecomputedSettings != env.settings.settings
+      || lastRecomputedMinute != nowMinute
+      || lastRecomputedOpenInSide != openInSide
+      || lastRecomputedKeepsPageText != keepsPageText
+    if needsRebuild { recompute() }
     guard !flatOptions.isEmpty else { return }
     let index = min(index, flatOptions.count - 1)
     let option = flatOptions[index]
@@ -1478,6 +1523,11 @@ public final class LazySearchModel {
     }
     flatOptions = flat
     flatSectionTitles = titles
+    lastRecomputedSettings = env.settings.settings
+    lastRecomputedHighlight = highlightedIndex
+    lastRecomputedMinute = Int(env.now().timeIntervalSince1970 / 60)
+    lastRecomputedOpenInSide = openInSide
+    lastRecomputedKeepsPageText = keepsPageText
   }
 
   // Builder accessors.
@@ -1649,19 +1699,21 @@ extension LazySearchModel {
 
   /// Sites you've searched on (`SiteSearch.learned`), once a presentation; none whose keyword is yours.
   public var learnedSiteSearches: [SiteSearch] {
-    if let cached = learnedSiteSearchesCache { return cached }
-    let taken = Set(SiteSearch.builtIn.map(\.keyword)).union(env.settings.settings.siteSearchShortcuts.keys)
-    let learned = siteIndex.learned(taken: taken)
-    learnedSiteSearchesCache = learned
+    let custom = env.settings.settings.siteSearchShortcuts
+    let customKeys = Set(custom.keys)
+    if let cached = learnedSiteSearchesCache, cached.customKeys == customKeys { return cached.sites }
+    let learned = env.lazySearchCache.learnedSiteSearches(for: snapshot.history, siteIndex: self.siteIndex,
+                                                          customShortcuts: custom, useCache: canUseCachedSiteSearch)
+    learnedSiteSearchesCache = (customKeys, learned)
     return learned
   }
 
   /// History read once a presentation for sites' names and searches (`SiteSearch.SiteIndex`).
   private var siteIndex: SiteSearch.SiteIndex {
     if let cached = siteIndexCache { return cached }
-    // Built off the main actor with the history's other indexes, when the snapshot found it; else read here, at the
-    // first letter typed (a few hundred ms with a real profile's history).
-    let index = snapshot.siteIndex ?? SiteSearch.SiteIndex(history: snapshot.history)
+    // Built off the main actor with the history's other indexes, when the snapshot (or cache) found it; else read here,
+    // at the first letter typed (a few hundred ms with a real profile's history).
+    let index = snapshot.siteIndex ?? env.lazySearchCache.siteIndex(for: snapshot.history) ?? SiteSearch.SiteIndex(history: snapshot.history)
     siteIndexCache = index
     return index
   }

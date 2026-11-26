@@ -346,18 +346,17 @@ struct LazySearchOptionsBuilder {
       if fromHistory >= 40 { break }
     }
     // A specific query that names one page exactly: that page leads. Several such pages: each gains a little.
-    let preciseCount = found.filter(\.precise).count
+    var preciseCount = 0
+    for item in found where item.precise { preciseCount += 1 }
     // Named, not just mentioned: two words, or one word only one or two pages have ("brightwater"). A common word
     // ("settings", "history") is in many titles; there a command named so should win.
     let named = terms.count >= 2 || found.count <= 2
-    found = found.map { ($0.key, $0.score + ($0.precise ? (preciseCount == 1 && named ? 120 : 40) : 0), $0.precise) }
-    // An open page named exactly ("alexi laiho", "asmongold actually") leads too: switching to it beats searching for it
-    // (none of 11 open pages in other workspaces came first).
-    if named {
-      found = found.map { item in
-        guard item.precise, item.key.hasPrefix("t") else { return item }
-        return (item.key, item.score + 90, item.precise)
-      }
+    let preciseBonus = preciseCount == 1 && named ? 120 : 40
+    for i in found.indices where found[i].precise {
+      found[i].score += preciseBonus
+      // An open page named exactly ("ada park", "marlowe reacts") leads too: switching to it beats searching for
+      // it.
+      if named && found[i].key.hasPrefix("t") { found[i].score += 90 }
     }
     let sorted = LazySearchRanking.stableSorted(found) { $0.score > $1.score }
     var seen = Set<String>()
@@ -415,10 +414,6 @@ struct LazySearchOptionsBuilder {
   private func emptyBarSections() -> [LazySearchSection] {
     guard !snapshot.walkthroughOnPagesStep else { return [] }
     var sections: [LazySearchSection] = []
-    let visibleIDs = Set(snapshot.visibleWorkspaces.map(\.id))
-    let recentTabs = (snapshot.tabs.filter { $0.workspaceID.map(visibleIDs.contains) ?? false } + snapshot.recentlyClosedTabs)
-      .filter { $0.id != snapshot.primaryTabID && $0.id != snapshot.secondaryTabID && $0.lastAccessed != nil && !$0.isNewPage }
-      .sorted { $0.lastAccessed! > $1.lastAccessed! }
     var shownTabs = Set<UUID>()
     // Paste and Go: something was just copied. The row says so without reading it (macOS asks before an app reads the
     // clipboard); picked, a link opens and text is searched. Not in private browsing (what's copied would be sent).
@@ -435,8 +430,21 @@ struct LazySearchOptionsBuilder {
       sections.append(section("Agents", active.prefix(3).map { agentOption($0, section: "Agents") }))
     }
     // With agents listed the bar stays short, so it doesn't run past the card: two recent pages, no workspaces
-    // (typing a name still finds them).
-    let recent = Array(recentTabs.prefix(agents ? 2 : 3))
+    // (typing a name still finds them). Keep only the top K in one pass (avoids filtering/sorting 1,700+ tabs on ⌘T).
+    let recentLimit = agents ? 2 : 3
+    var recent: [TabSummary] = []
+    recent.reserveCapacity(recentLimit + 1)
+    func considerRecent(_ tab: TabSummary) {
+      guard tab.id != snapshot.primaryTabID, tab.id != snapshot.secondaryTabID, !tab.isNewPage,
+            let accessed = tab.lastAccessed else { return }
+      if recent.count == recentLimit, !(accessed > recent[recentLimit - 1].lastAccessed!) { return }
+      var i = recent.count
+      while i > 0, accessed > recent[i - 1].lastAccessed! { i -= 1 }
+      recent.insert(tab, at: i)
+      if recent.count > recentLimit { recent.removeLast() }
+    }
+    for tab in snapshot.tabs where tab.workspaceID.flatMap({ snapshot.workspaceByID[$0] }) != nil { considerRecent(tab) }
+    for tab in snapshot.recentlyClosedTabs { considerRecent(tab) }
     shownTabs.formUnion(recent.map(\.id))
     if !recent.isEmpty { sections.append(section("Recent pages", recent.map { recentPageOption($0, section: "Recent pages") })) }
     // The page in front playing isn't listed: Enter would take you where you are.
@@ -515,7 +523,7 @@ struct LazySearchOptionsBuilder {
     let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
     // (`canAskDew`: not for a private page, not in private browsing, Dew Agent on, nothing in the way.)
     guard model.canAskDew, LazySearchScoring.readsAsQuestion(query) else { return nil }
-    let onPage = snapshot.primaryTabID.flatMap { id in snapshot.tabs.first { $0.id == id } }.map { !$0.isNewPage } ?? false
+    let onPage = snapshot.frontTab(snapshot.primaryTabID).map { !$0.isNewPage } ?? false
     return LazySearchOption(
       id: "Search|ask", action: .ask(query: query), title: query, subtitle: onPage ? "– Ask Dew about this page" : "– Ask Dew",
       icon: .custom("dew.sparkle.filled"), iconTint: .dewAgent)
@@ -560,34 +568,28 @@ struct LazySearchOptionsBuilder {
         add("ask", "Ask Dew", "about this page", .custom("dew.sparkle.filled"), tint: .dewAgent, mode: .filter(.askDew),
             keywords: ["ask", legacyAgentID], names: ["ask dew", legacyAgentID], namedFrom: 4)
       }
-      let custom = model.env.settings.settings.siteSearchShortcuts
-      var sites = SiteSearch.builtIn.filter { custom[$0.keyword] == nil }
-      sites += custom.keys.sorted().compactMap { SiteSearch.match($0, custom: custom) }
-      // Sites you've searched on, by name or keyword ("bookface" → Search Bookface).
-      // One row per name: a second site calling itself "Bookface" (investors.ycombinator.com) isn't listed again.
-      var names = Set(sites.map { $0.name.lowercased() })
-      sites += model.learnedSiteSearches.filter { learned in
-        !sites.contains { $0.keyword == learned.keyword } && names.insert(learned.name.lowercased()).inserted
-      }
       // Web apps you've been to (the applet catalog's), by name: their places, search and actions ("Slack ⇥").
-      for app in AppletCatalog.all where typed.count >= 3 && (app.name.lowercased().hasPrefix(typed) || app.keywords.contains(typed)) {
-        guard model.visitedAppIDs.contains(app.id) else { continue }
-        let scope = AppScopes.scope(for: app.id)
-        let what = scope.kinds == ["Page"] ? "pages you've been to" : scope.kinds.map(Self.plural).joined(separator: ", ")
-        add("app:\(app.id)", app.name, what, .favicon(page: app.url, fallback: "app"), mode: .filter(.app(id: app.id, name: app.name)),
-            keywords: [], names: [app.name.lowercased()])
+      if typed.count >= 3 {
+        for app in AppletCatalog.all where app.name.lowercased().hasPrefix(typed) || app.keywords.contains(typed) {
+          guard model.visitedAppIDs.contains(app.id) else { continue }
+          let scope = AppScopes.scope(for: app.id)
+          let what = scope.kinds == ["Page"] ? "pages you've been to" : scope.kinds.map(Self.plural).joined(separator: ", ")
+          add("app:\(app.id)", app.name, what, .favicon(page: app.url, fallback: "app"), mode: .filter(.app(id: app.id, name: app.name)),
+              keywords: [], names: [app.name.lowercased()])
+        }
       }
-      for site in sites {
+      let hasSpace = typed.contains(" ")
+      for (site, lowerName) in model.modeSiteSearches {
         // Shipped and learned names are often words ("the", "best", "home", "book"): by name from 5 letters. Only the
         // matching ones go further (about 275 sites a keystroke).
         let namedFrom = site.category == nil ? 3 : 5
-        guard (!typed.contains(" ") && site.keyword == typed) || (typed.count >= namedFrom && site.name.lowercased().hasPrefix(typed)) else { continue }
+        guard (!hasSpace && site.keyword == typed) || (typed.count >= namedFrom && lowerName.hasPrefix(typed)) else { continue }
         let page = URL(string: site.engine.searchURLTemplate.replacingOccurrences(of: "[searchTerms]", with: ""))
         // (A web app's own row covers its name: only its keyword here.)
         let appRow = AppScopes.app(for: page).map { model.visitedAppIDs.contains($0.id) } ?? false
         add("site:\(site.keyword)", "Search \(site.name)", "Site Search · \(site.keyword)",
             page.map { .favicon(page: $0, fallback: "magnifyingglass") } ?? .symbol("magnifyingglass"), mode: .site(site),
-            keywords: [site.keyword], names: appRow ? [] : [site.name.lowercased()], namedFrom: namedFrom,
+            keywords: [site.keyword], names: appRow ? [] : [lowerName], namedFrom: namedFrom,
             // A keyword of the shipped list is often a word ("nature", "target"): typed, Return still searches it.
             mayLead: site.category == nil)
       }

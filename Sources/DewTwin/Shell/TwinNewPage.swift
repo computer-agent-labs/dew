@@ -162,10 +162,9 @@ final class TwinNewPage: NSView {
   @discardableResult
   static func writePalette(_ app: AppState) -> Bool {
     let look = NewPageLook.look(app.palette)
-    app.palette.apply(wallpaper: look.wallpaperColors)
-    guard !app.palette.showsWallpaper else { return false }
-    app.palette.showsWallpaper = true
-    return true
+    let turnedOn = !app.palette.showsWallpaper
+    app.palette.apply(wallpaper: look.wallpaperColors, showsWallpaper: true)
+    return turnedOn
   }
 
   private func appeared() {

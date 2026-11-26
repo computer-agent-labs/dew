@@ -58,7 +58,7 @@ public final class Palette {
 
   /// Old `showBackground` / onboarding: the new-page wallpaper drives the colours.
   public var showsWallpaper: Bool {
-    didSet { if oldValue != showsWallpaper { recompute() } }
+    didSet { if !suppressRecompute, oldValue != showsWallpaper { recompute() } }
   }
 
   /// New-page backgrounds on screen now (`backdropAppeared`, `backdropDisappeared`): the wallpaper drives the colours
@@ -184,6 +184,7 @@ public final class Palette {
   @ObservationIgnored private var lastPageTitleColor: RGBA?
   @ObservationIgnored private var lastPageAccentColor: RGBA?
   @ObservationIgnored private var lastInputs: Inputs?
+  @ObservationIgnored private var suppressRecompute = false
   /// `NSColor.defaultTargetSaturation`, fixed at creation.
   @ObservationIgnored public let colorfulTargetSaturation: Double
 
@@ -225,6 +226,17 @@ public final class Palette {
   /// Feed the wallpaper colours (used while `showsWallpaper`).
   public func apply(wallpaper: WallpaperColors?) {
     self.wallpaper = wallpaper
+    recompute()
+  }
+
+  /// Atomically updates wallpaper colours and `showsWallpaper` with a single `recompute()` pass.
+  public func apply(wallpaper: WallpaperColors?, showsWallpaper: Bool) {
+    self.wallpaper = wallpaper
+    if Self.writesEqualUpdates || self.showsWallpaper != showsWallpaper {
+      suppressRecompute = true
+      defer { suppressRecompute = false }
+      self.showsWallpaper = showsWallpaper
+    }
     recompute()
   }
 

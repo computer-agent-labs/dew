@@ -18,6 +18,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// nil with `DEW_PEEK_IN_ROOT=1` (and in the twin, whose layer is in its root: `makeModalLayer`).
   private(set) var modalLayer: NSView?
   private var raccoonLayer: RaccoonLayerView?
+  /// Lightweight AppKit inactive-window dim used while `CommandLayer` is deferred, so background launches or focus loss
+  /// don't instantiate unused `NSHostingView` trees (`AG::Graph` + RenderBox surfaces) just to draw a 12% grey veil.
+  /// Removed once `ensureCommandLayer()` mounts `CommandLayer` (which draws `WindowDimInCommandLayer` above modals & Peek).
+  private var inactiveDimView: InactiveWindowDimView?
+  /// Reclaims `toastLayer` after 5 s of empty idle so transient toasts (e.g. "Marked as done" during tab-close bursts)
+  /// don't keep an idle overlay view and its layers for good.
+  private var toastTeardownWork: DispatchWorkItem?
+  private var deferOverlays = false
   /// The active window's frame and full screen: where the next launch's first window opens (the other windows are in
   /// `BrowserWindows.savedWindowsKey`).
   static let frameKey = "mainWindowFrame"
@@ -42,21 +50,88 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// The window is the sign-in (or setup) card.
   var showsSignInCard: Bool { signInCard != nil }
 
-  /// - Parameter frame: where the window opens (fitted to a screen); nil: the active window's last frame
-  ///   (`frameKey`), else the main screen.
-  init(app: AppState, frame: NSRect? = nil) {
-    self.app = app
+  /// Computes the restored frame for `saved` (or main screen fallback) without creating a window.
+  static func initialWindowFrame(saved: NSRect?) -> NSRect {
+    if let saved {
+      return WindowPlacement.restoredFrame(saved, displays: NSScreen.screens.map(\.visibleFrame),
+                                           fallback: NSScreen.main?.visibleFrame,
+                                           minSize: Metrics.windowMinSize)
+    }
+    if let screen = NSScreen.main { return screen.visibleFrame }
+    return NSRect(x: 0, y: 0, width: 1440, height: 900)
+  }
+
+  /// Creates a native `MainWindow` at `frame` with an opaque system-tinted placeholder layer so the window can appear on
+  /// screen before `CefInitialize()` finishes and later be adopted in place by `MainWindowController.init`.
+  static func makeEarlyWindow(frame: NSRect) -> MainWindow {
     MainWindow.installDragRegionHold()
-    LaunchMarks.mark("controller.windowStart")
-    let window = MainWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
+    let window = MainWindow(contentRect: frame,
                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                             backing: .buffered, defer: false)
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
     window.tabbingMode = .disallowed
-    window.isOpaque = false
-    window.backgroundColor = .clear
+    window.isOpaque = true
+    window.backgroundColor = .windowBackgroundColor
     window.contentMinSize = NSSize(width: Metrics.windowMinSize.width, height: Metrics.windowMinSize.height)
+    window.isMovableByWindowBackground = false
+    window.collectionBehavior.insert(.fullScreenPrimary)
+    window.title = "Dew"
+    window.setStandardButtonsHidden(true)
+    window.isEarlySplash = true
+    MaxGlassWallpaper.deferFirstShow(for: window)
+    let placeholder = FlippedEarlyWindowPlaceholder(frame: NSRect(origin: .zero, size: window.contentRect(forFrameRect: frame).size))
+    placeholder.wantsLayer = true
+    placeholder.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+    window.contentView = placeholder
+    return window
+  }
+
+  /// Flipped placeholder content view for `makeEarlyWindow(frame:)` so an early-mounted restored tab can be framed in
+  /// identical top-left `ShellGeometry` coordinates before `RootHostingView` replaces it.
+  private final class FlippedEarlyWindowPlaceholder: NSView {
+    override var isFlipped: Bool { true }
+  }
+
+  /// - Parameter frame: where the window opens (fitted to a screen); nil: the active window's last frame
+  ///   (`frameKey`), else the main screen.
+  /// - Parameter deferOverlays: defer installing the 4 overlay layers (`toastLayer`, `commandLayer`, `modalLayer`,
+  ///   `raccoonLayer`) until immediately after the first Core Animation commit (or on demand before then).
+  /// - Parameter precreatedWindow: optional native `MainWindow` pre-ordered before `CefInitialize()` to adopt in place.
+  init(app: AppState, frame: NSRect? = nil, deferOverlays: Bool = false, precreatedWindow: MainWindow? = nil) {
+    self.app = app
+    MainWindow.installDragRegionHold()
+    LaunchMarks.mark("controller.windowStart")
+    let contentFirst = MainWindowController.launchFrameOld
+    let saved = frame ?? app.defaults.string(forKey: Self.frameKey).map(NSRectFromString)
+    let initialFrame: NSRect
+    if contentFirst {
+      initialFrame = NSRect(x: 0, y: 0, width: 1440, height: 900)
+    } else {
+      initialFrame = Self.initialWindowFrame(saved: saved)
+    }
+    let window: MainWindow
+    if let existing = precreatedWindow, !contentFirst {
+      window = existing
+      // Keep `isEarlySplash = true` and `MaxGlassWallpaper.deferFirstShow` active until `showAndRestoreFullScreen`
+      // so attaching `rootView` doesn't arm `firstFrameObserver` prematurely or block `init` on a wrong-appearance
+      // wallpaper wait. Only keep `isOpaque = true` when `MaxGlassWallpaperView` will actually mount and manage it;
+      // otherwise restore transparent window backing immediately so macOS 15 / non-.own glass modes aren't opaque.
+      if !(MaxGlass.mode == .own && LiquidGlass.isAvailable) {
+        window.isOpaque = false
+        window.backgroundColor = .clear
+      }
+    } else {
+      window = MainWindow(contentRect: initialFrame,
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                          backing: .buffered, defer: false)
+      window.titlebarAppearsTransparent = true
+      window.titleVisibility = .hidden
+      window.tabbingMode = .disallowed
+      window.isOpaque = false
+      window.backgroundColor = .clear
+      window.contentMinSize = NSSize(width: Metrics.windowMinSize.width, height: Metrics.windowMinSize.height)
+    }
     LaunchMarks.mark("controller.windowMade")
     app.layout.windowCornerRadius = WindowCorners.radius(of: window)
     app.engine.setPictureInPictureCorners(radius: ShellGeometry.pageCornerRadius(windowCornerRadius: app.layout.windowCornerRadius),
@@ -82,7 +157,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     let rootView = MainWindowController.makeRootView(app: app)
     // The window takes its frame first and its content after, so the root's first layout is at the frame it opens at
     // (launch split 2026-11-15: set first, the content was laid out at 1440×900 and again at the saved frame).
-    let contentFirst = MainWindowController.launchFrameOld
     if contentFirst {
       window.contentView = rootView
       LaunchMarks.mark("root.viewMade")
@@ -92,25 +166,181 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.delegate = self
     app.window = window
     LaunchMarks.mark("controller.windowSet")
-    let saved = frame ?? app.defaults.string(forKey: Self.frameKey).map(NSRectFromString)
-    restoreFrame(saved)
+    restoreFrame(saved, alreadySized: !contentFirst, expectedFrame: initialFrame)
     launchFrame = (saved, window.frame)
     LaunchMarks.mark("controller.frameRestored")
     if !contentFirst {
       window.contentView = rootView
       LaunchMarks.mark("root.viewMade")
     }
-    // Once the root is in the window (the layers go beside it, in the frame view), outside any SwiftUI update.
-    toastLayer = Self.makeToastLayer(above: rootView, app: app)
-    // Right above the root, so under the toasts' layer (it went in right above the root first).
-    commandLayer = Self.makeCommandLayer(above: rootView, app: app)
-    // Right above the root too, so under the command layer (Lazy Search opens over a Peek).
-    modalLayer = Self.makeModalLayer(above: rootView, app: app)
-    // Right above the root too, under every other layer: Find the Raccoon's raccoons out at the sidebar.
-    raccoonLayer = RaccoonLayerView.install(above: rootView, app: app)
-    LaunchMarks.mark("controller.toastLayer")
+    self.deferOverlays = deferOverlays
+    if deferOverlays {
+      // Install each overlay layer strictly on first demand (toast, modal, command bar, Peek, Raccoon, sign-in card)
+      // so idle windows avoid constructing unused NSHostingView trees at launch or on transient toasts.
+      app.ensureOverlayLayer = { [weak self] layer in self?.ensureOverlayLayer(layer) }
+      if Self.usesExternalCommandLayer, !AppState.toastsInRoot {
+        app.toasts.onEmpty = { [weak self] in self?.scheduleToastLayerTeardown() }
+      }
+      // Defensively mount any overlay whose state became active before this controller attached.
+      if !app.toasts.toasts.isEmpty { ensureToastLayer() }
+      if app.modals.current != nil { ensureModalLayer() }
+      if app.isCommandModalShowing || app.commandSystem?.env.recentPages.isVisible == true { ensureCommandLayer() }
+      if app.displayedPrimaryTab?.dewPage == .findTheRaccoon || app.displayedSecondaryTab?.dewPage == .findTheRaccoon {
+        ensureRaccoonLayer()
+      }
+    } else {
+      installOverlayLayers()
+    }
     followSignInGate()
     LaunchMarks.mark("controller.gateFollowed")
+  }
+
+  /// Lightweight AppKit stand-in for `WindowDimInCommandLayer` while overlay hosting views remain deferred.
+  private final class InactiveWindowDimView: NSView {
+    private var dimmed = false
+    private var animationGen = 0
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+      super.init(frame: frameRect)
+      wantsLayer = true
+      layerContentsRedrawPolicy = .onSetNeedsDisplay
+      alphaValue = 0
+      isHidden = true
+      autoresizingMask = [.width, .height]
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func updateLayer() {
+      layer?.backgroundColor = NSColor(white: 0.37, alpha: 0.12).cgColor
+    }
+
+    // Pointer action: none — visual-only inactive-window dim overlay; all events pass through
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func setDimmed(_ show: Bool, animated: Bool) {
+      guard show != dimmed || (show && isHidden) || (!show && !isHidden && alphaValue == 0) else { return }
+      dimmed = show
+      animationGen &+= 1
+      let gen = animationGen
+      if show {
+        isHidden = false
+        needsDisplay = true
+      }
+      let target: CGFloat = show ? 1 : 0
+      if animated, AnimationPolicy.app.enabled {
+        NSAnimationContext.runAnimationGroup({ ctx in
+          ctx.duration = Motion.duration(0.2)
+          ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+          self.animator().alphaValue = target
+        }, completionHandler: { [weak self] in
+          MainActor.assumeIsolated {
+            guard let self, self.animationGen == gen, !self.dimmed else { return }
+            self.isHidden = true
+          }
+        })
+      } else {
+        NSAnimationContext.runAnimationGroup { ctx in
+          ctx.duration = 0
+          self.animator().alphaValue = target
+        }
+        alphaValue = target
+        isHidden = !show
+      }
+    }
+  }
+
+  /// Updates the lightweight AppKit inactive-window dim when `CommandLayer` is still deferred and not in the root view.
+  private func updateDeferredInactiveDim(dimmed: Bool, animated: Bool) {
+    guard Self.usesExternalCommandLayer, commandLayer == nil, !AppState.commandLayerInRoot else { return }
+    if dimmed {
+      guard let rootView = window?.contentView, let frameView = rootView.superview else { return }
+      let dim: InactiveWindowDimView
+      if let existing = inactiveDimView {
+        dim = existing
+        if dim.frame != rootView.frame { dim.frame = rootView.frame }
+      } else {
+        dim = InactiveWindowDimView(frame: rootView.frame)
+        let anchor: NSView = modalLayer ?? raccoonLayer ?? rootView
+        frameView.addSubview(dim, positioned: .above, relativeTo: anchor)
+        inactiveDimView = dim
+      }
+      dim.setDimmed(true, animated: animated)
+    } else {
+      inactiveDimView?.setDimmed(false, animated: animated)
+    }
+  }
+
+  /// Installs a single window overlay layer at its exact z-order (`root < raccoon < modal < command/dim < toast`).
+  func ensureOverlayLayer(_ layer: AppState.OverlayLayer) {
+    switch layer {
+    case .toast: ensureToastLayer()
+    case .command: ensureCommandLayer()
+    case .modal: ensureModalLayer()
+    case .raccoon: ensureRaccoonLayer()
+    }
+  }
+
+  private func ensureRaccoonLayer() {
+    guard raccoonLayer == nil, let rootView = window?.contentView else { return }
+    raccoonLayer = RaccoonLayerView.install(above: rootView, relativeTo: rootView, app: app)
+  }
+
+  private func ensureModalLayer() {
+    guard modalLayer == nil, !AppState.peekInRoot, let rootView = window?.contentView else { return }
+    let anchor: NSView = raccoonLayer ?? rootView
+    modalLayer = Self.makeModalLayer(above: rootView, relativeTo: anchor, app: app)
+  }
+
+  private func ensureCommandLayer() {
+    guard commandLayer == nil, !AppState.commandLayerInRoot, let rootView = window?.contentView else { return }
+    inactiveDimView?.removeFromSuperview()
+    inactiveDimView = nil
+    let anchor: NSView = modalLayer ?? raccoonLayer ?? rootView
+    commandLayer = Self.makeCommandLayer(above: rootView, relativeTo: anchor, app: app)
+  }
+
+  private func ensureToastLayer() {
+    toastTeardownWork?.cancel()
+    toastTeardownWork = nil
+    guard toastLayer == nil, !AppState.toastsInRoot, let rootView = window?.contentView else { return }
+    let anchor: NSView = commandLayer ?? inactiveDimView ?? modalLayer ?? raccoonLayer ?? rootView
+    toastLayer = Self.makeToastLayer(above: rootView, relativeTo: anchor, app: app)
+  }
+
+  private func scheduleToastLayerTeardown(after delay: TimeInterval = 5.0) {
+    toastTeardownWork?.cancel()
+    toastTeardownWork = nil
+    guard deferOverlays, toastLayer != nil, Self.usesExternalCommandLayer, !AppState.toastsInRoot else { return }
+    let work = DispatchWorkItem { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.toastTeardownWork = nil
+        guard self.app.toasts.toasts.isEmpty, let layer = self.toastLayer else { return }
+        if self.app.toasts.isHovered || layer.isExiting {
+          self.scheduleToastLayerTeardown(after: 1.0)
+          return
+        }
+        layer.removeFromSuperview()
+        self.toastLayer = nil
+      }
+    }
+    toastTeardownWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+  }
+
+  /// Installs all 4 window overlay layers beside the root content view (idempotent).
+  func installOverlayLayers() {
+    guard window?.contentView != nil else { return }
+    // Once the root is in the window (the layers go beside it, in the frame view).
+    ensureRaccoonLayer()
+    ensureModalLayer()
+    ensureCommandLayer()
+    ensureToastLayer()
+    LaunchMarks.mark("controller.toastLayer")
   }
 
   /// The content view first, then the saved frame, as before (`DEW_LAUNCH_FRAME_OLD=1`, read once; measuring arms and
@@ -127,9 +357,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  private func restoreFrame(_ saved: NSRect?) {
+  private func restoreFrame(_ saved: NSRect?, alreadySized: Bool = false, expectedFrame: NSRect? = nil) {
     guard let window else { return }
-    if let saved {
+    if alreadySized {
+      if let expectedFrame, window.frame != expectedFrame {
+        window.setFrame(expectedFrame, display: false)
+      }
+    } else if let saved {
       let frame = WindowPlacement.restoredFrame(saved, displays: NSScreen.screens.map(\.visibleFrame), fallback: NSScreen.main?.visibleFrame,
                                                 minSize: Metrics.windowMinSize)
       window.setFrame(frame, display: false)
@@ -144,21 +378,46 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   /// Shows the window key and in front, in full screen when `fullScreen` (nil: as the active window was, `fullScreenKey`).
   /// The sign-in card never is: it enters full screen once signed in.
-  func showAndRestoreFullScreen(_ fullScreen: Bool? = nil, behindOtherApps: Bool = false) {
+  /// When `orderBelow` is a visible sibling window (e.g. an early cold-launch external-link mini-window) and this
+  /// window is not entering full screen, orders this window beneath `orderBelow` without stealing key focus.
+  func showAndRestoreFullScreen(_ fullScreen: Bool? = nil, orderBelow: NSWindow? = nil, behindOtherApps: Bool = false) {
     guard let window else { return }
     LaunchMarks.mark("window.show")
     LaunchMarks.beforeFirstShow(window)
-    if behindOtherApps {
+    if let main = window as? MainWindow, main.isEarlySplash {
+      main.isEarlySplash = false
+      MaxGlassWallpaper.clearFirstShowDeferral(for: window)
+    }
+    let entersFullScreen = signInCard == nil && (fullScreen ?? app.defaults.bool(forKey: Self.fullScreenKey))
+      && !window.styleMask.contains(.fullScreen)
+    if let sibling = orderBelow, sibling.isVisible, !entersFullScreen {
+      // Main window starts non-key behind the external mini-window: update key state and show the lightweight AppKit
+      // dim immediately rather than flashing undimmed (`windowDidResignKey` will not fire here).
+      app.isKeyWindow = false
+      updateDeferredInactiveDim(dimmed: true, animated: false)
+      window.order(.below, relativeTo: sibling.windowNumber)
+    } else if behindOtherApps, !entersFullScreen {
       // A launch in the background (`--no-activate`, `--background`, a test run) with another app in front: the window
       // goes behind that app's windows, as `openWindow(behindEverything:)` puts one; `makeKeyAndOrderFront` would put
       // an inactive app's window over them. The windows restored before it stay under it.
+      app.isKeyWindow = false
+      updateDeferredInactiveDim(dimmed: true, animated: false)
       window.orderBack(nil)
       for other in NSApp.windows where other !== window && other.isVisible && other is MainWindow {
         other.order(.below, relativeTo: window.windowNumber)
       }
     } else {
       window.makeKeyAndOrderFront(nil)
+      // If Dew launched in background or another app stole focus during launch, `makeKeyAndOrderFront` leaves this
+      // window non-key without firing `windowDidResignKey`: show the lightweight AppKit dim without mounting all 4
+      // deferred overlay layers.
+      if !window.isKeyWindow {
+        app.isKeyWindow = false
+        updateDeferredInactiveDim(dimmed: true, animated: false)
+      }
     }
+    NotificationCenter.default.post(name: Notification.Name("DewHostWindowShown"), object: window)
+    app.engine.startMessagePump()
     LaunchMarks.mark("window.shown")
     restoreFullScreen(fullScreen)
   }
@@ -247,7 +506,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   }
 
   private func showSignInCard(fullScreen: Bool) {
+    installOverlayLayers()
     guard let window = window as? MainWindow else { return }
+    if window.isOpaque {
+      window.isOpaque = false
+      window.backgroundColor = .clear
+    }
     signInCard = SignInCard(frame: movingTo ?? window.frame, fullScreen: fullScreen)
     // Not resizable and not full-screen capable: the zoom light shows greyed out (`.fullScreenNone` would hide it).
     window.styleMask.remove(.resizable)
@@ -311,11 +575,31 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     withoutShellAnimation { app.rightPanel.fitToWindow() }
   }
 
-  private func saveFrame() {
+  private var frameSavePending = false
+
+  func flushPendingFrameSave() {
+    guard frameSavePending else { return }
+    frameSavePending = false
+    guard window != nil, signInCard == nil, app.isActiveWindow else { return }
+    app.defaults.set(NSStringFromRect(windowedFrame), forKey: Self.frameKey)
+  }
+
+  private func saveFrame(deferDuringLiveResize: Bool = false) {
     // The sign-in card's frame isn't the window's: it keeps the one it goes back to.
-    guard let window, !window.styleMask.contains(.fullScreen), signInCard == nil else { return }
+    guard let window, !window.styleMask.contains(.fullScreen), signInCard == nil else {
+      frameSavePending = false
+      return
+    }
     windowedFrame = window.frame
-    guard app.isActiveWindow else { return }
+    guard app.isActiveWindow else {
+      frameSavePending = false
+      return
+    }
+    if deferDuringLiveResize, window.inLiveResize {
+      frameSavePending = true
+      return
+    }
+    frameSavePending = false
     app.defaults.set(NSStringFromRect(window.frame), forKey: Self.frameKey)
   }
 
@@ -324,22 +608,29 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   func windowDidResize(_ notification: Notification) {
     guard let window else { return }
     if let content = window.contentView {
-      toastLayer?.frame = content.frame
-      commandLayer?.frame = content.frame
-      modalLayer?.frame = content.frame
-      raccoonLayer?.frame = content.frame
+      let frame = content.frame
+      if toastLayer?.frame != frame { toastLayer?.frame = frame }
+      if commandLayer?.frame != frame { commandLayer?.frame = frame }
+      if modalLayer?.frame != frame { modalLayer?.frame = frame }
+      if raccoonLayer?.frame != frame { raccoonLayer?.frame = frame }
+      if inactiveDimView?.frame != frame { inactiveDimView?.frame = frame }
     }
     app.windowWidth = window.frame.width
     // Not the sign-in card's frame (940 pt): it isn't a small window the person chose. Taken for one, it hid the sidebar
     // and saved it hidden, so the window the person signed in to had no sidebar.
     if signInCard == nil { app.layout.updateWindowWidth(window.frame.width) }
-    fitRightPanelToWindow()
-    saveFrame()
+    if app.rightPanel.showing { fitRightPanelToWindow() }
+    saveFrame(deferDuringLiveResize: true)
   }
 
-  func windowDidMove(_ notification: Notification) { saveFrame() }
+  func windowDidEndLiveResize(_ notification: Notification) {
+    if frameSavePending { saveFrame() }
+  }
+
+  func windowDidMove(_ notification: Notification) { saveFrame(deferDuringLiveResize: true) }
 
   func windowWillEnterFullScreen(_ notification: Notification) {
+    flushPendingFrameSave()
     (window as? MainWindow)?.setStandardButtonsHidden(false)
     app.isFullScreen = true
     if app.isActiveWindow { app.defaults.set(true, forKey: Self.fullScreenKey) }
@@ -383,6 +674,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   }
 
   func windowWillClose(_ notification: Notification) {
+    flushPendingFrameSave()
+    toastTeardownWork?.cancel()
+    toastTeardownWork = nil
+    app.toasts.onEmpty = nil
+    app.ensureOverlayLayer = nil
     // Its views hold the window's state, as the content view's do (`AccountSwitch`).
     toastLayer?.removeFromSuperview()
     toastLayer = nil
@@ -393,19 +689,25 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     raccoonLayer?.end()
     raccoonLayer?.removeFromSuperview()
     raccoonLayer = nil
+    inactiveDimView?.removeFromSuperview()
+    inactiveDimView = nil
     if app.isActiveWindow { app.extensions?.mainWindowWillClose() }
     app.services.windows.windowWillClose(app)
   }
 
   func windowDidBecomeKey(_ notification: Notification) {
     app.isKeyWindow = true
+    updateDeferredInactiveDim(dimmed: false, animated: true)
     app.services.windows.activate(app)
     // Back from a mini-window (or another app's window): its page is the active tab again, for extensions.
     app.activateFocusedPage()
     app.windowBecameKey()
   }
 
-  func windowDidResignKey(_ notification: Notification) { app.isKeyWindow = false }
+  func windowDidResignKey(_ notification: Notification) {
+    app.isKeyWindow = false
+    updateDeferredInactiveDim(dimmed: true, animated: true)
+  }
 
   var isActiveWindow: Bool { app.isActiveWindow }
 }

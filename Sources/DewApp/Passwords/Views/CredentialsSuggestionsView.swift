@@ -17,19 +17,18 @@ struct CredentialsSuggestionsOverlay: View {
   @State private var listHeight: CGFloat = 0
 
   var body: some View {
-    GeometryReader { geometry in
-      if let suggestion = system.controller.suggestions[tabID], suggestion.visible, system.controller.isActive,
-         let pageRect = suggestion.pageRect {
+    if let suggestion = system.controller.suggestions[tabID], suggestion.visible, system.controller.isActive,
+       let pageRect = suggestion.pageRect {
+      GeometryReader { geometry in
         let scale = CGFloat(suggestion.devicePixelRatio) / max(system.backingScale(), 1)
         let left = min(max(pageRect.minX * scale, 0), max(geometry.size.width - 300, 0))
         let bottom = min(pageRect.maxY * scale, geometry.size.height - 40)
         CredentialsListView(system: system, tabID: tabID, suggestion: suggestion)
           .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
           .position(x: left + 150, y: bottom + min(listHeight, 300) / 2 + 2)
-          .transition(.opacity)
       }
+      .transition(.opacity)
     }
-    .allowsHitTesting(system.controller.suggestions[tabID]?.visible == true)
   }
 }
 

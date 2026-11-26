@@ -128,10 +128,11 @@ final class TwinFavicon: NSView {
       let icon: FaviconLoader.RowIcon
       if let fed {
         icon = FaviconLoader.shared.rowIcon(engineImage: fed.faviconImage, faviconURL: fed.faviconURL, pageURL: fed.url,
-                                            isPrivate: fed.isPrivate)
+                                            isPrivate: fed.isPrivate, preferOffline: fed.isLiveLoading)
       } else {
         icon = FaviconLoader.shared.rowIcon(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
-                                            isPrivate: tab.isPrivatePage)
+                                            isPrivate: tab.isPrivatePage,
+                                            preferOffline: tab.liveState.hasBrowser && tab.liveState.isLoading)
       }
       switch icon {
       case .image(let picture): image = picture

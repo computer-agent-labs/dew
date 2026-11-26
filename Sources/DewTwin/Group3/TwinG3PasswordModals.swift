@@ -801,7 +801,9 @@ final class TwinSaveCardModal: TwinG3Modal {
   init(app: AppState, system: AutofillSystem?, tabID: UUID) {
     super.init(frame: .zero)
     guard let system, let pending = system.controller.pendingCardSaves[tabID] else {
-      DispatchQueue.main.async { system?.env?.modals.dismiss() }
+      DispatchQueue.main.async {
+        if system?.env?.modals.modal == .saveCardDetails(tabID: tabID) { system?.env?.modals.dismiss() }
+      }
       return
     }
     let nickname = TwinG3Field(app: app, placeholder: "Nickname (optional)", inset: CGSize(width: 8, height: 6))
@@ -832,8 +834,9 @@ final class TwinSaveCardModal: TwinG3Modal {
     self.host = host
     watch = TwinObservation(read: { _ = system.controller.pendingCardSaves[tabID] }, changed: { [weak self] _ in
       guard let pending = system.controller.pendingCardSaves[tabID] else {
-        // The page went away while it asked: nothing to save.
-        system.env?.modals.dismiss()
+        // The page went away while it asked: nothing to save. Guard on modal identity so answering the card prompt
+        // and immediately presenting `.saveAddress(tabID:)` does not get dismissed by this outgoing modal's watch.
+        if system.env?.modals.modal == .saveCardDetails(tabID: tabID) { system.env?.modals.dismiss() }
         return
       }
       self?.show(pending, app: app)
@@ -870,7 +873,9 @@ final class TwinSaveAddressModal: TwinG3Modal {
   init(app: AppState, system: AutofillSystem?, tabID: UUID) {
     super.init(frame: .zero)
     guard let system, let pending = system.controller.pendingSaves[tabID] else {
-      DispatchQueue.main.async { system?.env?.modals.dismiss() }
+      DispatchQueue.main.async {
+        if system?.env?.modals.modal == .saveAddress(tabID: tabID) { system?.env?.modals.dismiss() }
+      }
       return
     }
     let lines = TwinG3Swap(Self.linesView(pending.address))
@@ -893,7 +898,7 @@ final class TwinSaveAddressModal: TwinG3Modal {
     self.host = host
     watch = TwinObservation(read: { _ = system.controller.pendingSaves[tabID] }, changed: { [weak self] _ in
       guard let pending = system.controller.pendingSaves[tabID] else {
-        system.env?.modals.dismiss()
+        if system.env?.modals.modal == .saveAddress(tabID: tabID) { system.env?.modals.dismiss() }
         return
       }
       self?.lines?.replace(with: Self.linesView(pending.address))

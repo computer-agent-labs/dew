@@ -33,6 +33,7 @@ struct TabListTable: NSViewRepresentable {
     controller.table = table
     controller.sideTable = sideTable
     controller.container = container
+    app.tabListContainer = container
     controller.trackPointer(in: container)
     app.dragController.tabList = controller
     controller.setWorkspace(workspace)
@@ -73,6 +74,7 @@ struct TabListTable: NSViewRepresentable {
   }
 
   func updateNSView(_ container: TabListContainerView, context: Context) {
+    if app.tabListContainer !== container { app.tabListContainer = container }
     SwitchCost.measure("sidebar.update") {
       context.coordinator.palette = palette
       context.coordinator.setWorkspace(workspace)
@@ -89,6 +91,7 @@ struct TabListTable: NSViewRepresentable {
   }
 
   static func dismantleNSView(_ nsView: TabListContainerView, coordinator: TabListController) {
+    if coordinator.app.tabListContainer === nsView { coordinator.app.tabListContainer = nil }
     coordinator.stop()
   }
 }

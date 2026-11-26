@@ -20,8 +20,11 @@ import QuartzCore
 final class TwinCardEdges {
   let layer = TwinStillLayer()
   private var look: PeekCardEdgesView.Look?
+  private var baseFrame: CGRect = .zero
+  private var restingHidden = false
   /// Bumped on every change of glow: a fade's end only takes the shadow away if no later change came (today's).
   private var glowGeneration = 0
+  private var hideGeneration = 0
   /// The typing look's own springs.
   private static let lookKeys = ["borderColor", "borderWidth", "shadowColor", "shadowPath"].map { "twin.edges.\($0)" }
   /// When the last size motion of the layer ends (`systemUptime`), while one runs: the glow has no path till then.
@@ -36,12 +39,22 @@ final class TwinCardEdges {
     layer.shadowOpacity = 0
     layer.actions = ["borderColor": NSNull(), "borderWidth": NSNull(), "shadowColor": NSNull(), "backgroundColor": NSNull(),
                      "cornerRadius": NSNull(), "shadowOpacity": NSNull(), "bounds": NSNull(), "position": NSNull(),
-                     "shadowPath": NSNull()]
+                     "shadowPath": NSNull(), "hidden": NSNull()]
+  }
+
+  private func effectiveFrame(for frame: CGRect, look: PeekCardEdgesView.Look?) -> CGRect {
+    if let look, look.filled, look.fillBorderWidth > 0, look.fillBorderOutset > 0,
+       frame.width > 0, frame.height > 0 {
+      return frame.insetBy(dx: -look.fillBorderOutset, dy: -look.fillBorderOutset)
+    }
+    return frame
   }
 
   func place(_ frame: CGRect, animation: Animation?) {
-    let resized = layer.bounds.size != frame.size
-    TwinLayerMotion.set(layer, frame: frame, animation: animation)
+    baseFrame = frame
+    let target = effectiveFrame(for: frame, look: look)
+    let resized = layer.bounds.size != target.size
+    TwinLayerMotion.set(layer, frame: target, animation: animation)
     // The glow follows the size (an outline only: the fill casts none). The size motion is timed with or without an
     // outline, so one that comes in while the size moves draws from the border too.
     guard resized else { return }
@@ -78,58 +91,97 @@ final class TwinCardEdges {
     layer.shadowPath = Self.ring(in: layer.bounds, lineWidth: look.lineWidth, radius: look.cornerRadius)
   }
 
-  func show(_ new: PeekCardEdgesView.Look) {
+  func show(_ new: PeekCardEdgesView.Look, restingHidden newRestingHidden: Bool = false) {
     let animates = AnimationPolicy.app.enabled
     // Animations turned off while something moves: where it ends, at once (today's).
     if !animates, layer.animationKeys()?.isEmpty == false {
       for key in Self.lookKeys { layer.removeAnimation(forKey: key) }
       glowGeneration &+= 1
+      hideGeneration &+= 1
       if let look, !look.filled, look.glow.alpha == 0 { layer.shadowOpacity = 0 }
     }
-    guard new != look else { return }
+    let restingChanged = !new.filled && (newRestingHidden != restingHidden || layer.isHidden != newRestingHidden)
     let old = look
+    let lookChanged = new != old
+    if !new.filled { restingHidden = newRestingHidden }
+    guard lookChanged || restingChanged else { return }
     look = new
     layer.cornerRadius = new.cornerRadius
     if new.filled {
       layer.backgroundColor = new.color
+      layer.borderColor = new.fillBorderColor
+      layer.borderWidth = new.fillBorderWidth
       layer.shadowOpacity = 0
+      // Update model frame directly without stopping any in-flight `bounds.size`/`position` slide springs.
+      let target = effectiveFrame(for: baseFrame, look: new)
+      if layer.frame != target {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.frame = target
+        CATransaction.commit()
+      }
       return
     }
-    let ring = Self.ring(in: layer.bounds, lineWidth: new.lineWidth, radius: new.cornerRadius)
+    if !newRestingHidden {
+      hideGeneration &+= 1
+      if layer.isHidden { layer.isHidden = false }
+    }
     var glowFades = false
-    let typingLookChanges = old.map { $0.lineWidth != new.lineWidth || ($0.glow.alpha > 0) != (new.glow.alpha > 0) } ?? false
-    let eases = animates && (!typingLookChanges || Self.personJustActed)
-    if !eases, layer.animationKeys()?.isEmpty == false {
-      for key in Self.lookKeys { layer.removeAnimation(forKey: key) }
-    }
-    if eases, let old, !old.filled {
-      let shown = layer.presentation() ?? layer
-      if old.color != new.color { ease("borderColor", from: shown.borderColor, to: new.color) }
-      if old.lineWidth != new.lineWidth {
-        ease("borderWidth", from: shown.borderWidth, to: new.lineWidth)
-        // The glow's ring widens or narrows with the border (while the size moves it has none: the border's pixels are it).
-        if !sizeMoves, let from = shown.shadowPath { ease("shadowPath", from: from, to: ring) }
+    var animatedOut = false
+    if lookChanged {
+      let ring = Self.ring(in: layer.bounds, lineWidth: new.lineWidth, radius: new.cornerRadius)
+      let typingLookChanges = old.map { $0.lineWidth != new.lineWidth || ($0.glow.alpha > 0) != (new.glow.alpha > 0) } ?? false
+      let eases = animates && (!typingLookChanges || Self.personJustActed)
+      if !eases, layer.animationKeys()?.isEmpty == false {
+        for key in Self.lookKeys { layer.removeAnimation(forKey: key) }
       }
-      if old.glow != new.glow {
-        ease("shadowColor", from: shown.shadowColor, to: new.glow)
-        glowFades = old.glow.alpha > 0
+      if eases, let old, !old.filled {
+        let shown = layer.presentation() ?? layer
+        if old.color != new.color { ease("borderColor", from: shown.borderColor, to: new.color); animatedOut = true }
+        if old.lineWidth != new.lineWidth {
+          ease("borderWidth", from: shown.borderWidth, to: new.lineWidth)
+          animatedOut = true
+          // The glow's ring widens or narrows with the border (while the size moves it has none: the border's pixels are it).
+          if !sizeMoves, let from = shown.shadowPath { ease("shadowPath", from: from, to: ring) }
+        }
+        if old.glow != new.glow {
+          ease("shadowColor", from: shown.shadowColor, to: new.glow)
+          glowFades = old.glow.alpha > 0
+          animatedOut = true
+        }
+      }
+      if old?.glow != new.glow { glowGeneration &+= 1 }
+      layer.borderColor = new.color
+      layer.borderWidth = new.lineWidth
+      PeekCardEdgesView.lastOutlineWidth = new.lineWidth
+      layer.shadowColor = new.glow
+      layer.shadowPath = sizeMoves ? nil : ring
+      // No glow: no shadow pass at all, once a fading one is out.
+      layer.shadowOpacity = new.glow.alpha > 0 || glowFades ? 1 : 0
+      if glowFades, new.glow.alpha == 0 {
+        let duration = PeekSpring.animation("shadowColor", from: nil, to: new.glow).duration
+        let generation = glowGeneration
+        Task { @MainActor [weak self] in
+          try? await Task.sleep(for: .seconds(duration))
+          guard let self, self.glowGeneration == generation else { return }
+          self.layer.shadowOpacity = 0
+        }
       }
     }
-    if old?.glow != new.glow { glowGeneration &+= 1 }
-    layer.borderColor = new.color
-    layer.borderWidth = new.lineWidth
-    PeekCardEdgesView.lastOutlineWidth = new.lineWidth
-    layer.shadowColor = new.glow
-    layer.shadowPath = sizeMoves ? nil : ring
-    // No glow: no shadow pass at all, once a fading one is out.
-    layer.shadowOpacity = new.glow.alpha > 0 || glowFades ? 1 : 0
-    if glowFades, new.glow.alpha == 0 {
-      let duration = PeekSpring.animation("shadowColor", from: nil, to: new.glow).duration
-      let generation = glowGeneration
-      Task { @MainActor [weak self] in
-        try? await Task.sleep(for: .seconds(duration))
-        guard let self, self.glowGeneration == generation else { return }
-        self.layer.shadowOpacity = 0
+    if newRestingHidden {
+      hideGeneration &+= 1
+      let borderDelay = animatedOut ? PeekSpring.animation("borderWidth", from: nil, to: new.lineWidth).duration : 0
+      let sizeDelay = sizeMotionEnds.map { max(0, $0 - ProcessInfo.processInfo.systemUptime) } ?? 0
+      let delay = max(borderDelay, sizeDelay)
+      if delay > 0 {
+        let generation = hideGeneration
+        Task { @MainActor [weak self] in
+          try? await Task.sleep(for: .seconds(delay))
+          guard let self, self.hideGeneration == generation, self.restingHidden else { return }
+          self.layer.isHidden = true
+        }
+      } else {
+        layer.isHidden = true
       }
     }
   }

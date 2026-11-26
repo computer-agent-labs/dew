@@ -63,39 +63,66 @@ struct LaunchOptions: Sendable {
   var analytics = false
   /// Remaining unrecognised `--switch[=value]` arguments, forwarded to Chromium.
   var passthroughSwitches: [String: String?] = [:]
+  /// Positional URLs (`http://`, `https://`, `dew://`) passed on the command line.
+  var launchURLs: [URL] = []
 
   static func parse(_ arguments: [String]) -> LaunchOptions {
     var o = LaunchOptions()
-    for arg in arguments.dropFirst() where arg.hasPrefix("--") {
-      let body = arg.dropFirst(2)
-      if body.isEmpty { break } // Standard end-of-options delimiter.
-      let parts = body.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-      guard let name = parts.first, !name.isEmpty else { continue }
-      let value = parts.count > 1 && !parts[1].isEmpty ? parts[1] : nil
-      switch name {
-      case "use-mock-keychain": o.useMockKeychain = true
-      case "in-process-gpu": o.inProcessGPU = true
-      case "remote-debugging-port": o.remoteDebuggingPort = value.flatMap(Int.init)
-      case "user-data-dir": o.userDataDirectory = value.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
-      case "mock-engine": o.mockEngine = true
-      case TestLaunch.Parsed.engineHarness: o.engineHarness = true
-      case TestLaunch.Parsed.suite: o.e2eSuite = value ?? "all"
-      case TestLaunch.Parsed.output: o.e2eOutput = value.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
-      case "fixtures-url": o.fixturesURL = value.flatMap(URL.init(string:))
-      case "load-extension": o.unpackedExtensions += (value ?? "").split(separator: ",").map { URL(fileURLWithPath: String($0)) }
-      case "reset-state": o.resetState = true
-      case "dew-api": o.dewAPIBase = value.flatMap(URL.init(string:))
-      case "dew-files": o.dewFilesBase = value.flatMap(URL.init(string:))
-      case "settings-in-profile": o.settingsInProfile = true
-      case "sigmaos-offer": o.sigmaOSOffer = true
-      case "search-from-any-app": o.searchFromAnyApp = true
-      case "analytics": o.analytics = true
-      case "background": break // `AppActivation.startedInBackground` (the `dew` tool's launches)
-      case "intro": break // `FirstLaunchIntro.isHeldBack`: the intro in a dev copy or background launch
-      case "account-data": o.accountData = value.map { $0 != "off" } ?? true
-      case "NSDocumentRevisionsDebugMode", "ApplePersistenceIgnoreState": break
-      default: o.passthroughSwitches[name] = value
+    var afterEndOfOptions = false
+    var i = 1
+    while i < arguments.count {
+      let arg = arguments[i]
+      if !afterEndOfOptions, arg.hasPrefix("--") {
+        let body = arg.dropFirst(2)
+        if body.isEmpty { afterEndOfOptions = true; i += 1; continue } // Standard end-of-options delimiter.
+        let parts = body.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        guard let name = parts.first, !name.isEmpty else { i += 1; continue }
+        let value = parts.count > 1 && !parts[1].isEmpty ? parts[1] : nil
+        switch name {
+        case "use-mock-keychain": o.useMockKeychain = true
+        case "in-process-gpu": o.inProcessGPU = true
+        case "remote-debugging-port": o.remoteDebuggingPort = value.flatMap(Int.init)
+        case "user-data-dir": o.userDataDirectory = value.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+        case "mock-engine": o.mockEngine = true
+        case TestLaunch.Parsed.engineHarness: o.engineHarness = true
+        case TestLaunch.Parsed.suite: o.e2eSuite = value ?? "all"
+        case TestLaunch.Parsed.output: o.e2eOutput = value.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+        case "fixtures-url": o.fixturesURL = value.flatMap(URL.init(string:))
+        case "load-extension": o.unpackedExtensions += (value ?? "").split(separator: ",").map { URL(fileURLWithPath: String($0)) }
+        case "reset-state": o.resetState = true
+        case "dew-api": o.dewAPIBase = value.flatMap(URL.init(string:))
+        case "dew-files": o.dewFilesBase = value.flatMap(URL.init(string:))
+        case "settings-in-profile": o.settingsInProfile = true
+        case "sigmaos-offer": o.sigmaOSOffer = true
+        case "search-from-any-app": o.searchFromAnyApp = true
+        case "analytics": o.analytics = true
+        case "background": break // `AppActivation.startedInBackground` (the `dew` tool's launches)
+        case "intro": break // `FirstLaunchIntro.isHeldBack`: the intro in a dev copy or background launch
+        case "account-data": o.accountData = value.map { $0 != "off" } ?? true
+        case "NSDocumentRevisionsDebugMode", "ApplePersistenceIgnoreState": break
+        default: o.passthroughSwitches[name] = value
+        }
+        i += 1
+        continue
       }
+      if !afterEndOfOptions, arg.hasPrefix("-") {
+        // Cocoa user-defaults pairs (`-Key Value`, e.g. `-SUFeedURL https://...`): skip the paired value too so it is
+        // never misparsed as a positional launch URL. LaunchServices `-psn_...` tokens carry no separate value.
+        if !arg.hasPrefix("-psn_"), !arg.contains("="), i + 1 < arguments.count, !arguments[i + 1].hasPrefix("-") {
+          i += 2
+        } else {
+          i += 1
+        }
+        continue
+      }
+      if let url = URL(string: arg), let scheme = url.scheme?.lowercased() {
+        if (scheme == "http" || scheme == "https"), let host = url.host, !host.isEmpty {
+          o.launchURLs.append(url)
+        } else if scheme == "dew" {
+          o.launchURLs.append(url)
+        }
+      }
+      i += 1
     }
     return o
   }

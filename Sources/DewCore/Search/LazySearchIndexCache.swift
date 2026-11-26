@@ -15,19 +15,50 @@ public final class LazySearchIndexCache {
 
   public init() {}
 
-  private var domainCache: (fingerprint: Int, domains: [String])?
+  private var domainCache: (history: ArrayIdentity<HistoryEntry>, hour: Int, fingerprint: Int, domains: [String], domainSet: Set<String>, domainAppIDs: Set<String>)?
 
   /// Ranked autocomplete domains, recomputed when the history's size/scores change or at most hourly (time decay).
   public func rankedDomains(_ entries: [HistoryEntry], now: Date) -> [String] {
-    let fingerprint = Self.domainFingerprint(entries, now: now)
-    if let domainCache, domainCache.fingerprint == fingerprint { return domainCache.domains }
+    rankedDomainsWithSet(entries, now: now).domains
+  }
+
+  private nonisolated static func domainHour(_ now: Date) -> Int {
+    Int(floor(now.timeIntervalSince1970 / 3600))
+  }
+
+  private nonisolated static func appIDs(forDomains domains: [String]) -> Set<String> {
+    var ids = Set<String>()
+    for domain in domains {
+      if let app = AppScopes.app(forHost: domain) { ids.insert(app.id) }
+    }
+    return ids
+  }
+
+  /// Ranked autocomplete domains, their set, and their matching catalog app IDs, hitting in O(1) when the history array
+  /// identity and hour are unchanged.
+  func rankedDomainsWithSet(_ entries: [HistoryEntry], now: Date) -> (domains: [String], domainSet: Set<String>, domainAppIDs: Set<String>) {
+    let hour = Self.domainHour(now)
+    if let domainCache, domainCache.hour == hour, domainCache.history.matches(entries) {
+      return (domainCache.domains, domainCache.domainSet, domainCache.domainAppIDs)
+    }
+    let fingerprint = Self.domainFingerprint(entries, hour: hour)
+    if let domainCache, domainCache.hour == hour, domainCache.fingerprint == fingerprint {
+      self.domainCache = (ArrayIdentity(entries), hour, fingerprint, domainCache.domains, domainCache.domainSet, domainCache.domainAppIDs)
+      return (domainCache.domains, domainCache.domainSet, domainCache.domainAppIDs)
+    }
     let domains = Self.rankDomains(entries, now: now)
-    domainCache = (fingerprint, domains)
-    return domains
+    let domainSet = Set(domains)
+    let domainAppIDs = Self.appIDs(forDomains: domains)
+    domainCache = (ArrayIdentity(entries), hour, fingerprint, domains, domainSet, domainAppIDs)
+    return (domains, domainSet, domainAppIDs)
   }
 
   private nonisolated static func domainFingerprint(_ entries: [HistoryEntry], now: Date) -> Int {
-    var fingerprint = entries.count &* 31 &+ Int(now.timeIntervalSince1970 / 3600)
+    domainFingerprint(entries, hour: domainHour(now))
+  }
+
+  private nonisolated static func domainFingerprint(_ entries: [HistoryEntry], hour: Int) -> Int {
+    var fingerprint = entries.count &* 31 &+ hour
     for entry in entries { fingerprint = fingerprint &* 31 &+ Int(entry.visitScore) }
     return fingerprint
   }
@@ -77,7 +108,10 @@ public final class LazySearchIndexCache {
   public func prewarmIndexes(history: [HistoryEntry], pendingTabIDs: Set<UUID>, now: Date, reloadsAtStart: Int? = nil) async {
     let generation = reloadsAtStart ?? reloads
     guard generation == reloads else { return }
-    if isIndexed(history), siteIndexHistory.matches(history), domainCache?.fingerprint == Self.domainFingerprint(history, now: now) {
+    let hour = Self.domainHour(now)
+    if isIndexed(history), siteIndexHistory.matches(history),
+       let domainCache, domainCache.hour == hour,
+       domainCache.history.matches(history) || domainCache.fingerprint == Self.domainFingerprint(history, hour: hour) {
       indexedHistory = history
       return   // already built for this history
     }
@@ -90,7 +124,10 @@ public final class LazySearchIndexCache {
         return (entry.id, Cached(title: title, tokens: LazySearchRanking.CandidateTokens(title: title, url: entry.url)))
       }
       for (id, cached) in retitled { tokens[id] = cached }
-      return (retitled: retitled, fingerprint: Self.domainFingerprint(history, now: now), domains: Self.rankDomains(history, now: now),
+      let domains = Self.rankDomains(history, now: now)
+      return (retitled: retitled, isSorted: LazySearchRanking.isSortedByScore(history),
+              fingerprint: Self.domainFingerprint(history, hour: hour), domains: domains, domainSet: Set(domains),
+              domainAppIDs: Self.appIDs(forDomains: domains),
               positions: LazySearchSnapshot.HistoryPositions(history: history),
               candidates: LazySearchSnapshot.HistoryCandidates(allOf: history, historyTokens: tokens),
               sites: SiteSearch.SiteIndex(history: history))
@@ -99,7 +136,8 @@ public final class LazySearchIndexCache {
     guard generation == reloads else { return }
     for (id, cached) in built.retitled where table[id]?.title != cached.title { table[id] = cached }
     tokenisedHistory = ArrayIdentity(history)
-    domainCache = (built.fingerprint, built.domains)
+    if built.isSorted { sortedHistory = ArrayIdentity(history) }
+    domainCache = (ArrayIdentity(history), hour, built.fingerprint, built.domains, built.domainSet, built.domainAppIDs)
     positions = built.positions
     positionsHistory = ArrayIdentity(history)
     allCandidates = built.candidates
@@ -107,6 +145,8 @@ public final class LazySearchIndexCache {
     candidates = nil
     siteIndexValue = built.sites
     siteIndexHistory = ArrayIdentity(history)
+    learnedSitesCache = nil
+    modeSitesCache = nil
     indexedHistory = history
   }
 
@@ -144,10 +184,52 @@ public final class LazySearchIndexCache {
 
   private var siteIndexHistory = ArrayIdentity<HistoryEntry>()
   private var siteIndexValue: SiteSearch.SiteIndex?
+  private var learnedSitesCache: (history: ArrayIdentity<HistoryEntry>, customKeys: Set<String>, sites: [SiteSearch])?
+  private var modeSitesCache: (history: ArrayIdentity<HistoryEntry>, custom: [String: String], entries: [(site: SiteSearch, lowerName: String)])?
 
   /// Sites' names and searches (`SiteSearch.SiteIndex`) for `history`, when built for it already (`prewarmIndexes`).
   public func siteIndex(for history: [HistoryEntry]) -> SiteSearch.SiteIndex? {
     siteIndexHistory.matches(history) ? siteIndexValue : nil
+  }
+
+  /// Sites learned from `history`, cached across presentations while `history` and custom shortcut keys stay unchanged.
+  func learnedSiteSearches(for history: [HistoryEntry], siteIndex: @autoclosure () -> SiteSearch.SiteIndex,
+                           customShortcuts: [String: String], useCache: Bool = true) -> [SiteSearch] {
+    let customKeys = Set(customShortcuts.keys)
+    let matchesPrewarmed = useCache && siteIndexValue != nil && siteIndexHistory.matches(history)
+    if matchesPrewarmed, let cached = learnedSitesCache,
+       cached.history.matches(history), cached.customKeys == customKeys {
+      return cached.sites
+    }
+    let taken = Set(SiteSearch.builtIn.map(\.keyword)).union(customKeys)
+    let resolvedIndex = (matchesPrewarmed ? siteIndexValue : nil) ?? siteIndex()
+    let sites = resolvedIndex.learned(taken: taken)
+    if matchesPrewarmed { learnedSitesCache = (ArrayIdentity(history), customKeys, sites) }
+    return sites
+  }
+
+  /// Merged built-in, custom, and learned Site Searches with pre-lowercased names, cached across presentations while
+  /// `history` and custom shortcuts stay unchanged.
+  func modeSiteSearches(for history: [HistoryEntry], siteIndex: @autoclosure () -> SiteSearch.SiteIndex,
+                        customShortcuts: [String: String], useCache: Bool = true) -> [(site: SiteSearch, lowerName: String)] {
+    let matchesPrewarmed = useCache && siteIndexValue != nil && siteIndexHistory.matches(history)
+    if matchesPrewarmed, let cached = modeSitesCache,
+       cached.history.matches(history), cached.custom == customShortcuts {
+      return cached.entries
+    }
+    var sites = SiteSearch.builtIn.filter { customShortcuts[$0.keyword] == nil }
+    sites += customShortcuts.keys.sorted().compactMap { SiteSearch.match($0, custom: customShortcuts) }
+    var keywords = Set(sites.map(\.keyword))
+    var names = Set(sites.map { $0.name.lowercased() })
+    for learned in learnedSiteSearches(for: history, siteIndex: siteIndex(), customShortcuts: customShortcuts, useCache: useCache) {
+      if !keywords.contains(learned.keyword) && names.insert(learned.name.lowercased()).inserted {
+        keywords.insert(learned.keyword)
+        sites.append(learned)
+      }
+    }
+    let entries = sites.map { ($0, $0.name.lowercased()) }
+    if matchesPrewarmed { modeSitesCache = (ArrayIdentity(history), customShortcuts, entries) }
+    return entries
   }
 
   // MARK: - Merged history (app history + E2E synthetic rows)
@@ -183,22 +265,24 @@ public final class LazySearchIndexCache {
   private var candidates: LazySearchSnapshot.HistoryCandidates?
 
   /// The snapshot's history candidates (pages that aren't open). Every entry's candidate is cached while the history
-  /// array is unchanged; only leaving out the open tabs' entries depends on the pending-deletion tabs, which change at
-  /// every ⌘T (its fresh New Page closes on Esc): rebuilding all of them each time was 12-16 ms of ⌘T's key handler
-  /// (shell-perf). Uses the tokens in `table` (run `update(_:)` for `history` first).
+  /// array is unchanged; filtering out open tabs only depends on pending-deletion tabs that are actually linked to a
+  /// history entry, so closing an unused fresh New Page (⌘T + Esc) hits the cache in O(1) without copying all history
+  /// candidates. Uses the tokens in `table` (run `update(_:)` for `history` first).
   public func historyCandidates(_ history: [HistoryEntry], pendingTabIDs: Set<UUID>) -> LazySearchSnapshot.HistoryCandidates {
     let all: LazySearchSnapshot.HistoryCandidates
     if let allCandidates, allCandidatesHistory.matches(history) {
-      if let candidates, candidatesPending == pendingTabIDs { return candidates }
       all = allCandidates
     } else {
       all = LazySearchSnapshot.HistoryCandidates(allOf: history, historyTokens: table)
       allCandidates = all
       allCandidatesHistory = ArrayIdentity(history)
+      candidates = nil
     }
-    let built = all.excludingOpenTabs(pendingTabIDs: pendingTabIDs)
+    let effectivePending = all.effectivePendingTabIDs(from: pendingTabIDs)
+    if let candidates, candidatesPending == effectivePending { return candidates }
+    let built = all.excludingOpenTabs(pendingTabIDs: effectivePending)
     candidates = built
-    candidatesPending = pendingTabIDs
+    candidatesPending = effectivePending
     return built
   }
 
@@ -232,6 +316,32 @@ public final class LazySearchIndexCache {
     guard shelfIndex?.libraryID != id || (shelfIndex?.version ?? -1) < version else { return }
     shelfIndex = built
   }
+  /// History array already known to be sorted by `visitScore` descending (avoids an O(n) check on every opening).
+  private var sortedHistory = ArrayIdentity<HistoryEntry>()
+
+  /// Whether `entries` is already known to be sorted by descending `visitScore` (O(1) identity check).
+  func isSorted(_ entries: [HistoryEntry]) -> Bool {
+    sortedHistory.matches(entries)
+  }
+
+  func sortedByScore(_ entries: [HistoryEntry]) -> [HistoryEntry] {
+    if sortedHistory.matches(entries) { return entries }
+    let sorted = LazySearchSnapshot.sortedByScore(entries)
+    sortedHistory = ArrayIdentity(sorted)
+    return sorted
+  }
+
+  private var reportsIdentity = ArrayIdentity<DewReport>()
+  private var cachedReports: [LazySearchSnapshot.ReportSummary] = []
+
+  func reportSummaries(_ reports: [DewReport]) -> [LazySearchSnapshot.ReportSummary] {
+    if reportsIdentity.matches(reports) { return cachedReports }
+    let built = LazySearchSnapshot.ReportSummary.of(reports)
+    reportsIdentity = ArrayIdentity(reports)
+    cachedReports = built
+    return built
+  }
+
   var commandRows: [CommandID: LazySearchSnapshot.CommandRowSnapshot] = [:]
 
   private var positionsHistory = ArrayIdentity<HistoryEntry>()

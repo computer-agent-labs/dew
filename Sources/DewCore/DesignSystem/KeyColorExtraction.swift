@@ -172,6 +172,7 @@ public enum KeyColorExtraction {
   }
 
   private static func keyColors(of image: CGImage, count: Int, rounded: Bool = false, context: CIContext?) -> [RGBA]? {
+    guard count > 0 else { return [] }
     guard let input = downscaled(CIImage(cgImage: image)),
           let filter = CIFilter(name: "CIKMeans") else { return nil }
     filter.setValue(input, forKey: kCIInputImageKey)
@@ -182,11 +183,15 @@ public enum KeyColorExtraction {
     guard let raw = filter.outputImage, let context else { return nil }
     let output = raw.settingAlphaOne(in: raw.extent)
 
+    var bitmap = [UInt8](repeating: 0, count: count * 4)
+    context.render(output, toBitmap: &bitmap, rowBytes: count * 4, bounds: CGRect(x: 0, y: 0, width: count, height: 1),
+                   format: .RGBA8, colorSpace: nil)
     var colors: [RGBA] = []
+    colors.reserveCapacity(count)
     for index in 0..<count {
-      var bitmap = [UInt8](repeating: 0, count: 4)
-      context.render(output, toBitmap: &bitmap, rowBytes: 4, bounds: CGRect(x: index, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
-      let color = RGBA(bitmap)
+      let base = index * 4
+      let color = RGBA(r: Double(bitmap[base]) / 255, g: Double(bitmap[base + 1]) / 255,
+                       b: Double(bitmap[base + 2]) / 255, a: Double(bitmap[base + 3]) / 255)
       colors.append(rounded ? color.roundedToHPLuv() : color)
     }
     return colors
@@ -204,8 +209,11 @@ public enum KeyColorExtraction {
   }
 
   private static func downscaled(_ image: CIImage) -> CIImage? {
+    let width = image.extent.width, height = image.extent.height
+    guard width > 0, height > 0 else { return nil }
+    let scale = min(200 / width, 200 / height)
+    if scale >= 1.0 { return image }
     guard let scaleFilter = CIFilter(name: "CILanczosScaleTransform") else { return nil }
-    let scale = min(200 / image.extent.width, 200 / image.extent.height)
     scaleFilter.setValue(image, forKey: kCIInputImageKey)
     scaleFilter.setValue(scale, forKey: kCIInputScaleKey)
     scaleFilter.setValue(1.0, forKey: kCIInputAspectRatioKey)

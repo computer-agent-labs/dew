@@ -8,7 +8,9 @@
 // A change there is ported here by hand.
 import AppKit
 import AVFoundation
+import Compression
 import CoreImage
+import CryptoKit
 import ImageIO
 import Observation
 import QuartzCore
@@ -191,6 +193,27 @@ public enum MaxGlassWallpaper {
     }
   }
 
+  /// Windows pre-ordered before `CefInitialize()` as an early native splash frame: `MaxGlassWallpaperView` treats them
+  /// as not yet shown until `clearFirstShowDeferral(for:)` is called in `MainWindowController.showAndRestoreFullScreen`,
+  /// preserving `firstShow` budget and avoiding wrong-appearance blocking during `MainWindowController.init`.
+  private static var deferredFirstShowWindows: Set<ObjectIdentifier> = []
+  public static let earlyWindowDidShowNotification = Notification.Name("MaxGlassWallpaper.earlyWindowDidShow")
+
+  public static func deferFirstShow(for window: NSWindow) {
+    deferredFirstShowWindows.insert(ObjectIdentifier(window))
+  }
+
+  public static func clearFirstShowDeferral(for window: NSWindow) {
+    let wasDeferred = deferredFirstShowWindows.remove(ObjectIdentifier(window)) != nil
+    if wasDeferred {
+      NotificationCenter.default.post(name: earlyWindowDidShowNotification, object: window)
+    }
+  }
+
+  static func isFirstShowDeferred(for window: NSWindow) -> Bool {
+    deferredFirstShowWindows.contains(ObjectIdentifier(window))
+  }
+
   /// Starts glazing the picture of each screen a window is about to open on (`windowFrames`: the saved frames; none, the
   /// main screen, as `MainWindowController` places them) in each of `looks` (`launchLooks`; nil: the Mac's appearance)
   /// off the main thread, at launch before the first window is made, so its first show finds it made or nearly made.
@@ -198,6 +221,20 @@ public enum MaxGlassWallpaper {
   /// 2026-11-15), then the key look; one serial queue, so a second look reuses the first one's laid-out desktop. Every
   /// screen's most likely look goes before any screen's second one. Kept
   /// for the launch's first 10 s whether a window wants it yet or not. A screen with no window gets none.
+  /// Cached desktop readings from `prewarm` so the first window's `refresh` skips a redundant synchronous
+  /// `MaxGlassDesktop.locate` + `read` on the main thread when display, store stamp, and Mac look still match.
+  private static var prewarmedDesktops: [UInt32: (storeStamp: String, macIsDark: Bool, place: MaxGlassDesktop.Where,
+                                                  reading: MaxGlassDesktop.Reading)] = [:]
+  private static var prewarmSpaceObserver: NSObjectProtocol?
+
+  static func takePrewarmedDesktop(displayID: UInt32, storeStamp: String, macIsDark: Bool)
+    -> (place: MaxGlassDesktop.Where, reading: MaxGlassDesktop.Reading)? {
+    guard let cached = prewarmedDesktops[displayID],
+          cached.storeStamp == storeStamp, cached.macIsDark == macIsDark else { return nil }
+    prewarmedDesktops.removeValue(forKey: displayID)
+    return (cached.place, cached.reading)
+  }
+
   public static func prewarm(windowFrames: [NSRect], looks: [Bool]? = nil) {
     // macOS 26 on only: before it there is no glass frame, so no window lays a picture (RootView).
     guard #available(macOS 26, *) else { return }
@@ -208,16 +245,37 @@ public enum MaxGlassWallpaper {
       let screen = frame.flatMap { f in NSScreen.screens.first { $0.visibleFrame.intersects(f) } } ?? NSScreen.main
       if let screen, !screens.contains(where: { $0.displayID == screen.displayID }) { screens.append(screen) }
     }
-    let readings = screens.map { MaxGlassDesktop.read($0, at: MaxGlassDesktop.locate($0)) }
-    let viewers = looks.flatMap { dark in
+    let stamp = MaxGlassDesktop.storeStamp()
+    let macDark = MaxGlassDesktop.macIsDark
+    let places = screens.map { MaxGlassDesktop.locate($0) }
+    let readings = zip(screens, places).map { MaxGlassDesktop.read($0, at: $1) }
+    for (screen, (place, reading)) in zip(screens, zip(places, readings)) {
+      prewarmedDesktops[screen.displayID] = (stamp, macDark, place, reading)
+    }
+    if prewarmSpaceObserver == nil {
+      prewarmSpaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+        forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+      ) { _ in
+        MainActor.assumeIsolated { prewarmedDesktops.removeAll() }
+      }
+    }
+    let initialKey = NSApp.isActive
+    // Only prewarm the active appearance look into RAM at launch; non-active looks load from the ~3 ms `.mgwp`
+    // LZFSE disk cache on demand so idle single-window launches never pin 4–12 uncompressed RGBA8 bitmaps in RAM.
+    let primaryLooks = looks.first.map { [$0] } ?? []
+    let viewers = primaryLooks.flatMap { dark in
       zip(screens, readings).map { screen, reading -> AnyHashable in
         let viewer = AnyHashable("launch \(screen.displayID) \(dark)")
-        _ = picture(for: screen, dark: dark, key: false, viewer: viewer, reading: reading)
+        _ = picture(for: screen, dark: dark, key: initialKey, viewer: viewer, reading: reading)
         return viewer
       }
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
-      MainActor.assumeIsolated { for viewer in viewers { book.unwant(viewer) } }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+      MainActor.assumeIsolated {
+        prewarmedDesktops.removeAll()
+        for viewer in viewers { book.unwant(viewer) }
+        book.dropOrphaned()
+      }
     }
   }
 
@@ -256,7 +314,23 @@ public enum MaxGlassWallpaper {
       spaceViewers.insert(viewer)
       _ = picture(for: screen, dark: other.dark, key: false, viewer: viewer, reading: other.reading, ahead: true)
     }
+    // After ahead Space/look/next-image glazes persist their compressed `.mgwp` files to disk (~3 ms decode on Space
+    // or theme change), release only those Space viewers' RAM bitmaps while leaving live windows and `prewarmScreens`
+    // (multi-display drag cache + `screenSignatures`) intact.
+    spaceTrimGen &+= 1
+    let gen = spaceTrimGen
+    DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+      MainActor.assumeIsolated {
+        guard spaceTrimGen == gen else { return }
+        for viewer in viewers where spaceViewers.contains(viewer) {
+          book.unwant(viewer)
+          spaceViewers.remove(viewer)
+        }
+        book.dropOrphaned()
+      }
+    }
   }
+  private static var spaceTrimGen: UInt64 = 0
 
   /// The glass look (dark or not) a window will have once the Mac's look flips (pure, for tests): the Mac's new look
   /// when the window's theme follows the Mac (`Palette.preferredColorScheme` nil: System, Magic with no page colour,
@@ -520,7 +594,7 @@ public enum MaxGlassWallpaper {
     var otherLook: Key { Key(base: base, dark: dark, key: !key, colour: colour) }
     /// The set whose pixels it has: `c3` draws its non-key look as `c2` (byte for byte), so the two share one picture
     /// (and one glaze: a switch between them glazes only the key look again).
-    nonisolated private var drawn: MaxGlassColour.Constants { key || !colour.twoBlurPicture ? colour : colour.maps }
+    nonisolated var drawn: MaxGlassColour.Constants { key || !colour.twoBlurPicture ? colour : colour.maps }
     nonisolated static func == (a: Key, b: Key) -> Bool {
       a.base == b.base && a.dark == b.dark && a.key == b.key && a.drawn == b.drawn
     }
@@ -532,11 +606,207 @@ public enum MaxGlassWallpaper {
     }
   }
 
-  /// A colour space, for `Base`: its name, or its profile's hash (a display's own profile has no name).
-  private static func spaceID(_ space: CGColorSpace) -> String {
+  /// A colour space, for `Base`: its name, or a deterministic SHA-256 of its ICC profile (a display's own profile has
+  /// no name, and `Data.hashValue` is randomized per process).
+  nonisolated static func spaceID(_ space: CGColorSpace) -> String {
     if let name = space.name { return name as String }
-    return "icc \(space.copyICCData().map { ($0 as Data).hashValue } ?? 0)"
+    guard let data = space.copyICCData() as Data? else { return "icc 0" }
+    let digest = SHA256.hash(data: data)
+    return "icc " + digest.prefix(16).map { String(format: "%02x", $0) }.joined()
   }
+
+  /// Persists glazed half-resolution wallpaper bitmaps (LZFSE-compressed raw RGBA8) under
+  /// `~/Library/Caches/<bundleID>/MaxGlassWallpaper/` so cold launches reuse the exact blurred+coloured picture in a
+  /// few ms without decoding a 6K HEIC / Aerial video frame or loading Core Image's ~153 MiB Metal shader archives.
+  /// Keyed by source + placement + file stamp (size/inode/mtime/ctime) + screen size + backing scale + colour space +
+  /// appearance + key look + colour set, so any wallpaper, screen, profile or theme change invalidates automatically.
+  final class DiskCache: @unchecked Sendable {
+    private static let magic: [UInt8] = Array("MGWPCCH1".utf8)
+    private static let headerSize = 24
+    private static let maxDimension = 16_384
+    private static let maxPixelBytes = 128 * 1024 * 1024
+
+    let directory: URL
+    let maxFiles: Int
+    private let lock = NSLock()
+
+    nonisolated init(directory: URL, maxFiles: Int = 16) {
+      self.directory = directory
+      self.maxFiles = max(1, maxFiles)
+    }
+
+    nonisolated static func cacheFilename(for key: Key) -> String {
+      let filePart: String
+      if let f = key.base.file {
+        filePart = "\(f.size):\(f.inode):\(f.modified):\(f.changed)"
+      } else {
+        filePart = "none"
+      }
+      let descriptor = [
+        "v1",
+        String(format: "%.4f", Double(MaxGlassWallpaper.resolution)),
+        key.base.source,
+        filePart,
+        "\(key.base.size.width.bitPattern):\(key.base.size.height.bitPattern)",
+        "\(key.base.scale.bitPattern)",
+        key.base.space,
+        key.dark ? "1" : "0",
+        key.key ? "1" : "0",
+        key.drawn.rawValue,
+      ].joined(separator: "\n")
+      let digest = SHA256.hash(data: Data(descriptor.utf8))
+      return digest.map { String(format: "%02x", $0) }.joined() + ".mgwp"
+    }
+
+    nonisolated func fileURL(for key: Key) -> URL {
+      directory.appendingPathComponent(Self.cacheFilename(for: key), isDirectory: false)
+    }
+
+    nonisolated func load(for key: Key, colorSpace: CGColorSpace) -> CGImage? {
+      let url = fileURL(for: key)
+      guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+            data.count > Self.headerSize else { return nil }
+      guard data.prefix(8).elementsEqual(Self.magic) else { return nil }
+      func readUInt32(_ offset: Int) -> UInt32 {
+        UInt32(data[offset])
+          | (UInt32(data[offset + 1]) << 8)
+          | (UInt32(data[offset + 2]) << 16)
+          | (UInt32(data[offset + 3]) << 24)
+      }
+      let width = Int(readUInt32(8))
+      let height = Int(readUInt32(12))
+      let bytesPerRow = Int(readUInt32(16))
+      let bitmapInfoRaw = readUInt32(20)
+      guard width > 0, width <= Self.maxDimension,
+            height > 0, height <= Self.maxDimension,
+            bytesPerRow >= width * 4,
+            CGImageAlphaInfo(rawValue: bitmapInfoRaw & CGBitmapInfo.alphaInfoMask.rawValue) != nil else { return nil }
+      let (totalBytes, overflow) = bytesPerRow.multipliedReportingOverflow(by: height)
+      guard !overflow, totalBytes > 0, totalBytes <= Self.maxPixelBytes else { return nil }
+      let payloadCount = data.count - Self.headerSize
+      var decoded = Data(count: totalBytes + 1)
+      let decodedSize = data.withUnsafeBytes { src -> Int in
+        guard let base = src.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+        let srcPtr = base.advanced(by: Self.headerSize)
+        return decoded.withUnsafeMutableBytes { dst -> Int in
+          guard let dstPtr = dst.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+          return compression_decode_buffer(dstPtr, totalBytes + 1, srcPtr, payloadCount, nil, COMPRESSION_LZFSE)
+        }
+      }
+      guard decodedSize == totalBytes else { return nil }
+      decoded.count = totalBytes
+      guard let provider = CGDataProvider(data: decoded as CFData),
+            let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                bytesPerRow: bytesPerRow, space: colorSpace,
+                                bitmapInfo: CGBitmapInfo(rawValue: bitmapInfoRaw),
+                                provider: provider, decode: nil, shouldInterpolate: true,
+                                intent: .defaultIntent) else { return nil }
+      let path = url.path
+      let touchedAt = Date()
+      DispatchQueue.global(qos: .background).async {
+        self.lock.lock()
+        if FileManager.default.fileExists(atPath: path) {
+          try? FileManager.default.setAttributes([.modificationDate: touchedAt], ofItemAtPath: path)
+        }
+        self.lock.unlock()
+      }
+      return image
+    }
+
+    nonisolated func save(_ image: CGImage, for key: Key) {
+      let width = image.width, height = image.height
+      guard width > 0, width <= Self.maxDimension, height > 0, height <= Self.maxDimension else { return }
+      let bytesPerRow: Int
+      let bitmapInfoRaw: UInt32
+      let rawBytes: Data
+      if image.bitsPerComponent == 8, image.bitsPerPixel == 32,
+         let providerData = image.dataProvider?.data as Data?,
+         image.bytesPerRow >= width * 4 {
+        let (needed, overflow) = image.bytesPerRow.multipliedReportingOverflow(by: height)
+        if !overflow, needed > 0, needed <= Self.maxPixelBytes, providerData.count >= needed {
+          bytesPerRow = image.bytesPerRow
+          bitmapInfoRaw = image.bitmapInfo.rawValue
+          rawBytes = providerData.count == needed ? providerData : providerData.prefix(needed)
+        } else {
+          return
+        }
+      } else {
+        let bpr = width * 4
+        let (needed, overflow) = bpr.multipliedReportingOverflow(by: height)
+        guard !overflow, needed > 0, needed <= Self.maxPixelBytes else { return }
+        let space = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        let info = CGImageAlphaInfo.premultipliedLast.rawValue
+        var buf = Data(count: needed)
+        let drew = buf.withUnsafeMutableBytes { ptr -> Bool in
+          guard let base = ptr.baseAddress,
+                let ctx = CGContext(data: base, width: width, height: height, bitsPerComponent: 8,
+                                    bytesPerRow: bpr, space: space, bitmapInfo: info) else { return false }
+          ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+          return true
+        }
+        guard drew else { return }
+        bytesPerRow = bpr
+        bitmapInfoRaw = info
+        rawBytes = buf
+      }
+      let dstCapacity = max(rawBytes.count + (rawBytes.count / 4096) + 128, 1024)
+      var compressed = Data(count: dstCapacity)
+      let compressedSize = rawBytes.withUnsafeBytes { src -> Int in
+        guard let srcPtr = src.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+        return compressed.withUnsafeMutableBytes { dst -> Int in
+          guard let dstPtr = dst.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+          return compression_encode_buffer(dstPtr, dstCapacity, srcPtr, rawBytes.count, nil, COMPRESSION_LZFSE)
+        }
+      }
+      guard compressedSize > 0 else { return }
+      compressed.count = compressedSize
+      var out = Data(capacity: Self.headerSize + compressedSize)
+      out.append(contentsOf: Self.magic)
+      func appendUInt32(_ v: UInt32) {
+        var le = v.littleEndian
+        withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
+      }
+      appendUInt32(UInt32(width))
+      appendUInt32(UInt32(height))
+      appendUInt32(UInt32(bytesPerRow))
+      appendUInt32(bitmapInfoRaw)
+      out.append(compressed)
+
+      lock.lock()
+      defer { lock.unlock() }
+      let fm = FileManager.default
+      try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
+      let url = fileURL(for: key)
+      guard (try? out.write(to: url, options: .atomic)) != nil else { return }
+      pruneLocked(fm)
+    }
+
+    private nonisolated func pruneLocked(_ fm: FileManager) {
+      guard let files = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey],
+                                                    options: .skipsHiddenFiles) else { return }
+      let entries = files.filter { $0.pathExtension == "mgwp" }
+      guard entries.count > maxFiles else { return }
+      let sorted = entries.sorted { a, b in
+        let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+        let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+        return da < db
+      }
+      for old in sorted.prefix(entries.count - maxFiles) {
+        try? fm.removeItem(at: old)
+      }
+    }
+  }
+
+  /// Shared on-disk wallpaper glaze cache (`DEW_MAX_GLASS_NO_DISK_CACHE=1` or `--dew-glass-test=nodiskcache` disables).
+  nonisolated private static let diskCache: DiskCache? = {
+    if ProcessInfo.processInfo.environment["DEW_MAX_GLASS_NO_DISK_CACHE"] == "1" || MaxGlass.tests.contains("nodiskcache") {
+      return nil
+    }
+    guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+    let bundleID = Bundle.main.bundleIdentifier ?? "com.dewbrowser.macos"
+    return DiskCache(directory: caches.appendingPathComponent(bundleID, isDirectory: true)
+      .appendingPathComponent("MaxGlassWallpaper", isDirectory: true))
+  }()
 
   /// The last laid-out desktop per screen (one half-resolution bitmap each, the size of one picture): a change of
   /// appearance or key look then only glazes (2-90 ms off the main thread), without decoding the file again (260-400 ms
@@ -545,14 +815,28 @@ public enum MaxGlassWallpaper {
 
   private final class LaidStore: @unchecked Sendable {
     private let lock = NSLock()
-    private var latest: [UInt32: (base: Base, image: CGImage)] = [:]
+    private var latest: [UInt32: (base: Base, image: CGImage, generation: UInt64)] = [:]
+    private var nextGeneration: UInt64 = 0
+    /// Idle TTL before a display's half-resolution laid-out desktop bitmap is released back to the OS.
+    private static let idleTTLSeconds: TimeInterval = 3
+
     func get(_ base: Base) -> CGImage? {
       lock.lock(); defer { lock.unlock() }
       return latest[base.screen].flatMap { $0.base == base ? $0.image : nil }
     }
     func put(_ base: Base, _ image: CGImage) {
-      lock.lock(); defer { lock.unlock() }
-      latest[base.screen] = (base, image)
+      lock.lock()
+      nextGeneration &+= 1
+      let gen = nextGeneration
+      let screen = base.screen
+      latest[screen] = (base, image, gen)
+      lock.unlock()
+      DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.idleTTLSeconds) { [weak self] in
+        guard let self else { return }
+        self.lock.lock()
+        if self.latest[screen]?.generation == gen { self.latest.removeValue(forKey: screen) }
+        self.lock.unlock()
+      }
     }
     /// Forgets the displays no longer attached.
     func keep(screens: Set<UInt32>) {
@@ -700,8 +984,17 @@ public enum MaxGlassWallpaper {
     func laidOut() -> CGImage? {
       switch what {
       case let .picture(file, index):
+        // Subsample large photos (e.g. 6K HEIC) during decode when scaled to fit/fill/stretch, matching `.video`'s
+        // 2× headroom so transient decode memory stays ~10 MB instead of ~80+ MB. Centre mode (`.scaleNone`) keeps
+        // full native pixels; clipped aspect-fill accounts for panorama aspect ratios so neither axis upscales.
+        let targetCanvas = scaling == .scaleNone ? nil
+          : CGSize(width: max(64, ceil(size.width * MaxGlassWallpaper.resolution)),
+                   height: max(64, ceil(size.height * MaxGlassWallpaper.resolution)))
         return CGImageSourceCreateWithURL(file as CFURL, nil)
-          .flatMap { MaxGlassWallpaper.upright($0, at: index ?? CGImageSourceGetPrimaryImageIndex($0)) }
+          .flatMap {
+            MaxGlassWallpaper.upright($0, at: index ?? CGImageSourceGetPrimaryImageIndex($0),
+                                      targetCanvas: targetCanvas, clips: clips)
+          }
           .flatMap { MaxGlassWallpaper.layOut($0, canvas: self) }
       case let .video(file):
         // Decoded no bigger than needed: twice the laid-out size's long side covers the screen at any aspect up to 2:1
@@ -721,8 +1014,19 @@ public enum MaxGlassWallpaper {
   /// The background glazes, one at a time in the order asked: a second look of a desktop finds the first one's lay out.
   nonisolated private static let queue = DispatchQueue(label: "com.dewbrowser.macos.maxglass.glaze", qos: .userInitiated)
 
+  nonisolated private static func deliver(_ key: Key, _ entry: Entry, _ timing: Timing) {
+    // Into the mailbox first: a first show blocked on the main thread takes it from there (`awaitGlaze`).
+    mailbox.put(key, entry, timing)
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        if case let (entry, timing)? = mailbox.take(key) { landed(key, entry, timing) }   // else a first show took it
+      }
+    }
+  }
+
   /// Lays out and glazes `keys` (all one screen and source; the first the one a window waits for) on the background
-  /// queue; each lands on the main thread as soon as it's made.
+  /// queue; each lands on the main thread as soon as it's made. Checks the on-disk cache first so repeat launches skip
+  /// 6K HEIC / Aerial decode and Metal `CIContext` shader archive creation entirely.
   private static func glaze(_ keys: [Key], from canvas: Canvas, source: MaxGlassDesktop.Source, keepLaid: Bool) {
     let failed = "unreadable file: \(source)"
     // Counted here, on the main thread, before the batch is queued: a batch finishing meanwhile keeps the renderer.
@@ -731,27 +1035,84 @@ public enum MaxGlassWallpaper {
       // The pictures are finished here: what Core Image left to autorelease drains with the batch, and with the last
       // pending batch of its colour space the renderer too (`renderers`). The CGImages don't need it.
       autoreleasepool {
+        // Solid colour / swatch fast path: blurring a uniform solid produces the exact CPU `standIn` colour. Handle
+        // before disk-cache lookup / `noteCacheMiss` so frame 0 gets the 1×1 CGImage immediately with zero disk stat,
+        // zero CIContext, zero half-res bitmap, and a single swatch read per batch.
+        if !dumpsLaid {
+          let baseSolidColour: CGColor?
+          switch canvas.what {
+          case let .colour(c): baseSolidColour = c
+          case let .swatch(file): baseSolidColour = swatchColour(file)
+          default: baseSolidColour = nil
+          }
+          if case .colour = canvas.what {
+            renderers.batch(space: canvas.space, needed: false) { _, _ in }
+            for key in keys {
+              let began = DispatchTime.now()
+              let made = baseSolidColour
+                .flatMap { glazedSolidColour($0, dark: key.dark, key: key.key, colour: key.colour, space: canvas.space) }
+                .flatMap { solidPixel($0, space: canvas.space) }
+              let timing = Timing(layOut: 0, setup: 0, glaze: milliseconds(since: began), onMain: Thread.isMainThread)
+              deliver(key, made.map(Entry.picture) ?? .failed(failed), timing)
+            }
+            return
+          }
+          if case .swatch = canvas.what {
+            renderers.batch(space: canvas.space, needed: false) { _, _ in }
+            for key in keys {
+              let began = DispatchTime.now()
+              let made = baseSolidColour
+                .flatMap { glazedSolidColour($0, dark: key.dark, key: key.key, colour: key.colour, space: canvas.space) }
+                .flatMap { solidPixel($0, space: canvas.space) }
+              let timing = Timing(layOut: 0, setup: 0, glaze: milliseconds(since: began), onMain: Thread.isMainThread)
+              deliver(key, made.map(Entry.picture) ?? .failed(failed), timing)
+            }
+            return
+          }
+        }
+        let cache = dumpsLaid ? nil : diskCache
+        var missed: [Key] = []
+        if let cache {
+          for key in keys {
+            let began = DispatchTime.now()
+            if let cached = cache.load(for: key, colorSpace: canvas.space) {
+              let timing = Timing(layOut: 0, setup: 0, glaze: milliseconds(since: began), onMain: Thread.isMainThread)
+              deliver(key, .picture(cached), timing)
+            } else {
+              mailbox.noteCacheMiss(key)
+              missed.append(key)
+            }
+          }
+        } else {
+          for key in keys { mailbox.noteCacheMiss(key) }
+          missed = keys
+        }
+        guard !missed.isEmpty else {
+          // Every key hit disk cache: skip layout and Core Image setup while keeping `renderers`' count balanced.
+          renderers.batch(space: canvas.space, needed: false) { _, _ in }
+          return
+        }
         let start = DispatchTime.now()
-        let laid = laidOut(keys[0].base, canvas, keep: keepLaid)
+        let laid = laidOut(missed[0].base, canvas, keep: keepLaid)
         let layOutMs = milliseconds(since: start)
+        var toCache: [(Key, CGImage)] = []
         // Set up after decoding (a renderer set up first raised the startup peak), and only with a desktop to glaze.
         renderers.batch(space: canvas.space, needed: laid != nil) { context, setupMs in
-          for key in keys {
+          for key in missed {
             let began = DispatchTime.now()
             let made = laid.flatMap { laid in
               context.flatMap { glaze(laid, dark: key.dark, key: key.key, colour: key.colour, space: canvas.space, context: $0) }
             }
-            let first = key == keys[0]
+            let first = key == missed[0]
             let timing = Timing(layOut: first ? layOutMs : 0, setup: first ? setupMs : 0, glaze: milliseconds(since: began),
                                 onMain: Thread.isMainThread)
-            // Into the mailbox first: a first show blocked on the main thread takes it from there (`awaitGlaze`).
-            mailbox.put(key, made.map(Entry.picture) ?? .failed(failed), timing)
-            DispatchQueue.main.async {
-              MainActor.assumeIsolated {
-                if case let (entry, timing)? = mailbox.take(key) { landed(key, entry, timing) }   // else a first show took it
-              }
-            }
+            deliver(key, made.map(Entry.picture) ?? .failed(failed), timing)
+            if let made, cache != nil { toCache.append((key, made)) }
           }
+        }
+        // Persist after delivering to the mailbox and releasing the CIContext so cache misses don't delay `awaitGlaze`.
+        if let cache, !toCache.isEmpty {
+          for (key, image) in toCache { cache.save(image, for: key) }
         }
       }
     }
@@ -773,9 +1134,20 @@ public enum MaxGlassWallpaper {
   private final class Mailbox: @unchecked Sendable {
     private let condition = NSCondition()
     private var made: [Key: (Entry, Timing)] = [:]
+    private var misses: Set<Key> = []
+
+    func noteCacheMiss(_ key: Key) {
+      condition.lock()
+      if made[key] == nil {
+        misses.insert(key)
+        condition.broadcast()
+      }
+      condition.unlock()
+    }
 
     func put(_ key: Key, _ entry: Entry, _ timing: Timing) {
       condition.lock()
+      misses.remove(key)
       made[key] = (entry, timing)
       condition.broadcast()
       condition.unlock()
@@ -790,8 +1162,22 @@ public enum MaxGlassWallpaper {
     func wait(for key: Key, until deadline: Date) -> (Entry, Timing)? {
       condition.lock()
       defer { condition.unlock() }
-      while made[key] == nil, condition.wait(until: deadline) {}
-      return made.removeValue(forKey: key)
+      while made[key] == nil {
+        if misses.contains(key) {
+          // On any cold disk-cache miss (image, Aerial, or solid colour): building Core Image's first CIContext takes
+          // ~60 ms and heavy HEIC/Aerial glazes take 250-400 ms, while frame 0 already has an opaque stand-in (and
+          // pixel-exact CPU stand-in for solid colours/swatches). Wake immediately so the first frame paints with
+          // zero main-thread wait, then swap in the picture when `didGlaze` lands. Warm disk-cache hits never mark a
+          // miss and land in ~3-12 ms.
+          break
+        }
+        if !condition.wait(until: deadline) { break }
+      }
+      if let result = made.removeValue(forKey: key) {
+        misses.remove(key)
+        return result
+      }
+      return nil
     }
   }
 
@@ -846,8 +1232,8 @@ public enum MaxGlassWallpaper {
   /// A solid-colour desktop's glazed colour, worked out on the CPU (a blurred solid is the same solid): what a window
   /// with nothing to show yet fills with while its picture is made, so it doesn't change when the picture lands (within
   /// the cube's interpolation, under one 8-bit step). nil for a picture.
-  private static func standIn(_ source: MaxGlassDesktop.Source, dark: Bool, key: Bool, colour set: MaxGlassColour.Constants,
-                              space: CGColorSpace) -> CGColor? {
+  nonisolated private static func standIn(_ source: MaxGlassDesktop.Source, dark: Bool, key: Bool, colour set: MaxGlassColour.Constants,
+                                          space: CGColorSpace) -> CGColor? {
     let colour: CGColor?
     switch source {
     case let .swatch(file): colour = swatchColour(file)
@@ -856,12 +1242,27 @@ public enum MaxGlassWallpaper {
       colour = CGColor(colorSpace: generic, components: [r, g, b, 1])
     default: colour = nil
     }
-    guard let c = colour?.converted(to: space, intent: .defaultIntent, options: nil)?.components, c.count >= 3 else {
+    return colour.flatMap { glazedSolidColour($0, dark: dark, key: key, colour: set, space: space) }
+  }
+
+  /// Glazed colour of a pre-read solid `colour` in `space` (CPU-exact for uniform solids).
+  nonisolated private static func glazedSolidColour(_ colour: CGColor, dark: Bool, key: Bool, colour set: MaxGlassColour.Constants,
+                                                    space: CGColorSpace) -> CGColor? {
+    guard let c = colour.converted(to: space, intent: .defaultIntent, options: nil)?.components, c.count >= 3 else {
       return nil
     }
     let rgb = SIMD3(Double(c[0]), Double(c[1]), Double(c[2]))
     let out = MaxGlassSpatial.picture(dark: dark, key: key, set)?.flat(rgb) ?? MaxGlassColour.map(rgb, dark: dark, key: key, set)
     return CGColor(colorSpace: space, components: [CGFloat(out.x), CGFloat(out.y), CGFloat(out.z), 1])
+  }
+
+  /// A 1×1 CGImage of one colour in `space`, for solid/swatch desktop glazes (`CALayer.contentsGravity = .resize`).
+  nonisolated private static func solidPixel(_ colour: CGColor, space: CGColorSpace) -> CGImage? {
+    guard let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    ctx.setFillColor(colour.converted(to: space, intent: .defaultIntent, options: nil) ?? colour)
+    ctx.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+    return ctx.makeImage()
   }
 
   /// A named colour's swatch file's colour (its first pixel). Any thread.
@@ -932,16 +1333,38 @@ public enum MaxGlassWallpaper {
   /// Image `index` of `source`, upright: its EXIF / HEIF orientation applied, as macOS draws the desktop (a photo
   /// tagged rotated or mirrored was laid out sideways, and cropped to the wrong aspect). An image with no orientation, or
   /// the upright one, is decoded as it's stored. Any thread.
-  nonisolated static func upright(_ source: CGImageSource, at index: Int) -> CGImage? {
+  nonisolated static func upright(_ source: CGImageSource, at index: Int, targetCanvas: CGSize? = nil, clips: Bool = false) -> CGImage? {
     let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
     let orientation = (properties?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
-    guard (2...8).contains(orientation) else { return CGImageSourceCreateImageAtIndex(source, index, nil) }
-    // A thumbnail with no size limit is the full image; the transform turns it upright.
-    return CGImageSourceCreateThumbnailAtIndex(source, index, [
+    let pixelW = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+    let pixelH = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+    let maxPixelSize: Int?
+    if let targetCanvas, pixelW > 0, pixelH > 0 {
+      // Account for 90°/270° EXIF orientations and clipped aspect-fill panoramas so neither axis is under-sampled.
+      let rotated = (5...8).contains(orientation)
+      let orientedW = Double(rotated ? pixelH : pixelW)
+      let orientedH = Double(rotated ? pixelW : pixelH)
+      let sx = Double(targetCanvas.width) / orientedW
+      let sy = Double(targetCanvas.height) / orientedH
+      let neededScale = (clips ? max(sx, sy) : min(sx, sy)) * 2.0
+      let longSide = max(orientedW, orientedH)
+      maxPixelSize = neededScale < 1.0 ? max(64, Int(ceil(longSide * neededScale))) : nil
+    } else {
+      maxPixelSize = nil
+    }
+    let needsDownscale = maxPixelSize.map { max(pixelW, pixelH) > $0 } ?? false
+    guard (2...8).contains(orientation) || needsDownscale else {
+      return CGImageSourceCreateImageAtIndex(source, index, nil)
+    }
+    var options: [CFString: Any] = [
       kCGImageSourceCreateThumbnailFromImageAlways: true,
       kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceShouldCacheImmediately: true,
-    ] as CFDictionary)
+      kCGImageSourceShouldCacheImmediately: !needsDownscale,
+    ]
+    if needsDownscale, let maxPixelSize {
+      options[kCGImageSourceThumbnailMaxPixelSize] = maxPixelSize
+    }
+    return CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary)
   }
 
   /// The picture as the desktop shows it on the canvas's screen (fill, fit, stretch or centre), at `resolution`. Any
@@ -974,12 +1397,12 @@ public enum MaxGlassWallpaper {
     return ctx.makeImage()
   }
 
-  /// A Core Image renderer for `space`. Costly: setting one up loads Core Image's Metal shader archives (~153 MiB, some
-  /// ms), held until it's released; the app keeps one per colour space only while glazes for it are queued
-  /// (`renderers`). Half-float steps stay pinned: c3's cubes store 3 values to 1 (`MaxGlassSpatial.cubeSpan`).
+  /// A Core Image renderer for `space`. Uses the CPU software renderer so one-shot wallpaper glazes never load Core
+  /// Image's ~153 MiB Metal shader archives or leave permanent Metal/AGX driver allocations resident in the browser
+  /// process; half-float steps stay pinned (`MaxGlassSpatial.cubeSpan`).
   nonisolated static func makeContext(for space: CGColorSpace) -> CIContext {
     CIContext(options: [.workingColorSpace: space, .outputColorSpace: space, .cacheIntermediates: false,
-                        .workingFormat: CIFormat.RGBAh])
+                        .workingFormat: CIFormat.RGBAh, .useSoftwareRenderer: true])
   }
 
   /// Our glass's blur and colour, once, with Core Image, in the screen's own (gamma-encoded) colour space, where the
@@ -1154,6 +1577,15 @@ struct MaxGlassPictureBook<Key: Hashable, Value> {
     lastUse[key] = clock
   }
 
+  /// Drops stored bitmaps whose family is no longer wanted by any active window or active prewarm viewer (e.g.
+  /// `screenViewers`), freeing orphaned launch/Space bitmaps while leaving their `.mgwp` LZFSE disk cache warm.
+  mutating func dropOrphaned() {
+    for key in entries.keys where !isWanted(key) {
+      entries[key] = nil
+      lastUse[key] = nil
+    }
+  }
+
   private mutating func evict() {
     guard entries.count > cap else { return }
     let keep = kept
@@ -1234,6 +1666,7 @@ public final class MaxGlassWallpaperView: NSView {
   public override func viewWillMove(toWindow newWindow: NSWindow?) {
     super.viewWillMove(toWindow: newWindow)
     if newWindow == nil {
+      refreshGeneration &+= 1
       if let window, Self.byWindow.object(forKey: window) === self { Self.byWindow.removeObject(forKey: window) }
       storeWatch?.cancel(); storeWatch = nil
       if let window { Self.shown[window.windowNumber] = nil }
@@ -1347,15 +1780,31 @@ public final class MaxGlassWallpaperView: NSView {
                                                                    queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.refresh() }
     }, in: NSWorkspace.shared.notificationCenter)
+    observers.add(center.addObserver(forName: MaxGlassWallpaper.earlyWindowDidShowNotification, object: window,
+                                     queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.occlusionChanged() }
+    })
     // The Mac's own appearance (a light/dark desktop picture or Aerial follows it, whatever Dew's theme); the screen saver
-    // ending and the screen unlocking (the desktop shown again: read again, as on any change).
-    for name in ["AppleInterfaceThemeChangedNotification", "com.apple.screensaver.didstop", "com.apple.screenIsUnlocked"] {
-      observers.add(DistributedNotificationCenter.default().addObserver(forName: Notification.Name(name), object: nil,
-                                                                        queue: .main) { [weak self] _ in
-        MainActor.assumeIsolated { self?.refresh() }
-      }, in: DistributedNotificationCenter.default())
+    // ending and the screen unlocking (the desktop shown again: read again, as on any change); and the wallpaper folder
+    // watch (`open(O_EVTONLY)`). Deferred off the first-frame path so `viewDidMoveToWindow` avoids synchronous `distnoted`
+    // XPC and file-descriptor setup before frame 0.
+    attachGeneration &+= 1
+    let gen = attachGeneration
+    watchDeferred = true
+    lastWatchTry = CACurrentMediaTime()
+    DispatchQueue.main.async { [weak self, weak window] in
+      MainActor.assumeIsolated {
+        guard let self, let window, self.window === window, self.attachGeneration == gen else { return }
+        self.watchDeferred = false
+        for name in ["AppleInterfaceThemeChangedNotification", "com.apple.screensaver.didstop", "com.apple.screenIsUnlocked"] {
+          self.observers.add(DistributedNotificationCenter.default().addObserver(forName: Notification.Name(name), object: nil,
+                                                                                 queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+          }, in: DistributedNotificationCenter.default())
+        }
+        self.watchStore()
+      }
     }
-    watchStore()
     refresh()
   }
 
@@ -1382,11 +1831,13 @@ public final class MaxGlassWallpaperView: NSView {
 
   /// When `watchStore` last tried to open the folder.
   private var lastWatchTry: CFTimeInterval = 0
+  private var attachGeneration: UInt64 = 0
+  private var watchDeferred = false
 
   /// A settings folder missing or being replaced is watched again from a refresh, at most once a second: not from every
   /// layout pass, and not in a style that draws no picture.
   private func retryWatch() {
-    guard storeWatch == nil, drawnBackdrop == .wallpaper, CACurrentMediaTime() - lastWatchTry >= 1 else { return }
+    guard !watchDeferred, storeWatch == nil, drawnBackdrop == .wallpaper, CACurrentMediaTime() - lastWatchTry >= 1 else { return }
     watchStore()
   }
 
@@ -1394,11 +1845,11 @@ public final class MaxGlassWallpaperView: NSView {
     super.viewDidChangeEffectiveAppearance()
     // SwiftUI sets the appearance again as the shell changes (a workspace switch): redraw only when light or dark changed.
     let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-    if shownKey?.dark != dark { refresh() }
+    if shownKey?.dark != dark { refresh(lookOnly: true) }
   }
 
   private func keyStateChanged() {
-    if shownKey?.key != MaxGlassKeyLook.of(window) { refresh() }
+    if shownKey?.key != MaxGlassKeyLook.of(window) { refresh(lookOnly: true) }
   }
 
   public override func layout() {
@@ -1438,7 +1889,7 @@ public final class MaxGlassWallpaperView: NSView {
   private func occlusionChanged() {
     guard let window else { return }
     if firstShow {
-      guard window.occlusionState.contains(.visible) else { return }
+      guard window.occlusionState.contains(.visible), !MaxGlassWallpaper.isFirstShowDeferred(for: window) else { return }
       firstShow = false
       return refresh()
     }
@@ -1454,12 +1905,19 @@ public final class MaxGlassWallpaperView: NSView {
   private var wantedDark: Bool?
   /// The backdrop last drawn (a window off its screen during a switch catches up at its next move).
   private var drawnBackdrop: MaxGlass.Backdrop?
+  /// Last desktop reading on this screen (reused on pure dark↔light or key flips so Magic re-themes skip WindowServer IPC).
+  private var cachedDesktop: (displayID: UInt32, storeStamp: String, macIsDark: Bool,
+                              place: MaxGlassDesktop.Where, reading: MaxGlassDesktop.Reading)?
+  /// Monotonic generation bumped on every refresh/detach so deferred `prewarmSpaces` tasks skip stale work.
+  private var refreshGeneration: UInt64 = 0
 
   /// Draws the backdrop showing now (`MaxGlassBackdrop`) for the window's screen and appearance: the desktop picture
   /// (opaque window; live glass instead when the desktop can't be drawn exactly), live glass (see-through window), or the
   /// plain frame (opaque window, Dew's solid frame over it). With Reduce Transparency, a solid colour, as the system's
   /// glass goes solid.
-  private func refresh() {
+  private func refresh(lookOnly: Bool = false) {
+    refreshGeneration &+= 1
+    let gen = refreshGeneration
     guard let window, let screen = window.screen else { return }
     let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     let key = MaxGlassKeyLook.of(window)
@@ -1471,7 +1929,8 @@ public final class MaxGlassWallpaperView: NSView {
     if firstRefresh == nil { firstRefresh = CACurrentMediaTime() }
     // Past the cap, a still-hidden window stops waiting before this refresh, not after it.
     if CACurrentMediaTime() - (firstRefresh ?? 0) > 2 { firstShow = false }
-    defer { if window.isVisible { firstShow = false } }
+    let windowVisible = window.isVisible && !MaxGlassWallpaper.isFirstShowDeferred(for: window)
+    defer { if windowVisible { firstShow = false } }
     var image: CGImage?
     /// The desktop the picture in the layer is of, once it's drawn (`pictureSource`).
     var shownSource: String?
@@ -1487,6 +1946,7 @@ public final class MaxGlassWallpaperView: NSView {
       MaxGlassWallpaper.unwantSpaces(of: ObjectIdentifier(self))
       prewarmed = nil
       readSpace = nil
+      cachedDesktop = nil
       MaxGlassWallpaper.releaseScreens(by: ObjectIdentifier(self))
     }
     /// The time-of-day desktops it draws (its own, then its spans'): it draws again at the first one's next image.
@@ -1506,17 +1966,36 @@ public final class MaxGlassWallpaperView: NSView {
       #endif
       case .wallpaper:
         // The desktop of the Space this window is on (`MaxGlassDesktop.read`), not the one showing; where the window is,
-        // asked of WindowServer once for this refresh.
-        let place = MaxGlassDesktop.locate(screen, window: window.windowNumber)
-        readSpace = .some(place.space)
-        let reading = MaxGlassDesktop.read(screen, at: place)
+        // asked of WindowServer once for this refresh (reused on pure dark↔light or key flips when screen, store stamp
+        // and Mac appearance are unchanged).
+        let stamp = MaxGlassDesktop.storeStamp()
+        let macDark = MaxGlassDesktop.macIsDark
+        let place: MaxGlassDesktop.Where
+        let reading: MaxGlassDesktop.Reading
+        if lookOnly, let cached = cachedDesktop,
+           cached.displayID == screen.displayID, cached.storeStamp == stamp, cached.macIsDark == macDark {
+          place = cached.place
+          reading = cached.reading
+        } else if cachedDesktop == nil, (!window.isVisible || window.isOnActiveSpace),
+                  let prewarmed = MaxGlassWallpaper.takePrewarmedDesktop(displayID: screen.displayID,
+                                                                         storeStamp: stamp, macIsDark: macDark) {
+          place = prewarmed.place
+          readSpace = .some(place.space)
+          reading = prewarmed.reading
+          cachedDesktop = (screen.displayID, stamp, macDark, place, reading)
+        } else {
+          place = MaxGlassDesktop.locate(screen, window: window.windowNumber)
+          readSpace = .some(place.space)
+          reading = MaxGlassDesktop.read(screen, at: place)
+          cachedDesktop = (screen.displayID, stamp, macDark, place, reading)
+        }
         let source = reading.source
         // Another desktop than the one in the layer (the window moved to another Space, the desktop or its placement
         // changed): the old picture is never kept up while the new one is made (`DesktopChange`). Glazed ahead
         // (`prewarmSpaces`), it's there at once.
         let change = MaxGlassWallpaper.DesktopChange(inLayer: pictureSource, wanted: reading.desktop,
                                                      sameScreen: pictureScreen == screen.displayID, firstShow: firstShow,
-                                                     visible: window.isVisible)
+                                                     visible: windowVisible)
         let drawn = MaxGlassWallpaper.picture(for: screen, dark: dark, key: key, viewer: ObjectIdentifier(self),
                                               wait: change.waits ? firstShowBudget : 0, reading: reading)
         firstShowBudget = max(0, firstShowBudget - drawn.waited)
@@ -1555,7 +2034,17 @@ public final class MaxGlassWallpaperView: NSView {
         loggedWhy = (drawable ? (standsIn ? "stand-in until drawn: " : "") : "fallback, ") + drawn.source.kind
         #endif
         if drawable {
-          prewarmSpaces(screen: screen, place: place, dark: dark, reading: reading)
+          if lookOnly || firstShow {
+            // Keep synchronous other-Spaces plist reads off the Magic appearance flip and first-show frames.
+            Task { @MainActor [weak self] in
+              guard let self, self.refreshGeneration == gen, let screen = self.window?.screen, !MaxGlassRecipe.drawsFlat,
+                    self.drawnBackdrop == .wallpaper, self.shownKey?.dark == dark,
+                    self.shownKey?.screen == screen.displayID else { return }
+              self.prewarmSpaces(screen: screen, place: place, dark: dark, reading: reading)
+            }
+          } else {
+            prewarmSpaces(screen: screen, place: place, dark: dark, reading: reading)
+          }
         } else {
           // Its own desktop can't be drawn: nothing glazed ahead for its own screen either.
           MaxGlassWallpaper.unwantSpaces(of: ObjectIdentifier(self))
@@ -1606,10 +2095,10 @@ public final class MaxGlassWallpaperView: NSView {
     }
     #endif
     let nowBacked = MaxGlassWallpaper.backed(shows: shows)
-    if nowBacked != backed {
+    let opaque = nowBacked && !MaxGlass.tests.contains("seethrough")
+    if nowBacked != backed || window.isOpaque != opaque {
       backed = nowBacked
       // `seethrough`: the picture drawn, the window left see-through; the candidate default under study, so kept while it's measured.
-      let opaque = nowBacked && !MaxGlass.tests.contains("seethrough")
       window.isOpaque = opaque
       // The system's window colour: with it WindowServer treats the window as opaque and stops blending it with what's
       // behind, the whole of the desktop picture's saving (measured 2026-11-14: WindowServer GPU on a workspace switch

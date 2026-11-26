@@ -1,3 +1,4 @@
+import AppKit
 import DewCore
 import SwiftUI
 
@@ -148,25 +149,18 @@ struct RootView: View {
     .onChange(of: MaxGlassBackdrop.shared.backdrop, initial: true) { _, backdrop in
       if MaxGlass.mode == .own { app.forcesSolidFrame = backdrop == .plain }
     }
-    .onChange(of: app.backend?.account.isSignedIn) { _, _ in
-      if app.enforcesAccountGate {
-        // The command modals are the active window's (every window runs this).
-        if app.isActiveWindow { app.commandSystem?.env.modals.dismiss() }
-        while app.modals.current != nil { app.modals.dismiss() }
-        if app.requiresSignIn {
-          for tab in app.effects.miniWindowTabs { app.effects.miniWindows.close(tabID: tab.id) }
-        }
-        app.refreshDisplayedTabs(immediately: true)
-      }
-    }
-    .preferredColorScheme(app.showsWelcomeCard ? palette.signInColorScheme : palette.resolvedColorScheme)
+    // The window's light or dark look, read in a modifier of its own: a page colour that turns the window light or dark
+    // (Magic) re-renders that modifier and what reads the look, not the whole shell's body (`RootColorScheme`). The
+    // first-launch intro and the sign-in or setup card keep the root's own read, as before.
+    .modifier(RootColorScheme(app: app, inRoot: rootReadsLook ? app.rootColorScheme : nil))
     .modifier(DisplayedTabsTriggers(app: app))
     .modifier(PaletteInputs(app: app))
-    .onChange(of: app.modals.current?.id) { _, _ in app.updateMouseShield() }
-    .onChange(of: app.buttonEditing.isEditing) { _, _ in app.updateMouseShield() }
-    .onChange(of: app.currentWorkspace?.displayTitle, initial: true) { _, _ in app.updateWindowTitle() }
-    .onChange(of: app.htmlFullscreenChanges) { _, _ in app.updateHTMLFullscreen() }
+    .modifier(RootSideEffects(app: app))
   }
+
+  /// The root reads the window's look in its own body, as before: while the window is the card (the first-launch intro,
+  /// the sign-in, setup), or with `DEW_RETHEME_IN_ROOT=1` (`AppState.rethemeInRoot`). Else `RootColorScheme` reads it.
+  private var rootReadsLook: Bool { AppState.rethemeInRoot || app.showsWelcomeCard || app.signInIntro != nil }
 
   /// Frame, content holes, chrome and sidebar overlays.
   @ViewBuilder
@@ -216,25 +210,21 @@ struct RootView: View {
     // A page dragged (by its title in the top bar or its row) with the split screen open: the other pane's card takes it.
     PaneDropTarget(toSide: false, card: geo.mainCard, cornerRadius: geo.cornerRadius)
     if let place { PaneDropTarget(toSide: true, card: place.card, cornerRadius: geo.cornerRadius) }
-    // Override key dim over each web area; like the modal layers, the fading dim
-    // must not take clicks once the override key is released.
+    // Override key dim over each web area; hit-testing stays inside `OverrideDimView` so holding
+    // or releasing the override key doesn't re-evaluate `RootView.body`.
     if app.isActiveWindow, let env = app.commandSystem?.env {
-      OverrideDimView(env: env, area: .main)
-        .clipShape(RoundedRectangle(cornerRadius: geo.cornerRadius, style: WindowCorners.style))
+      OverrideDimView(env: env, area: .main, cornerRadius: geo.cornerRadius)
         .placed(in: geo.mainHole)
-        .allowsHitTesting(env.keyboard.overrideMode)
       if let sideHole = geo.sideHole {
-        OverrideDimView(env: env, area: .side, sideMotion: sideMotion)
-          .clipShape(RoundedRectangle(cornerRadius: geo.cornerRadius, style: WindowCorners.style))
+        OverrideDimView(env: env, area: .side, sideMotion: sideMotion, cornerRadius: geo.cornerRadius)
           .placed(in: sideHole)
-          .allowsHitTesting(env.keyboard.overrideMode)
       }
     }
 
     // Chrome layer. The top bar strip is always there: hiding the top bar hides its URL row only; the stoplights /
     // sidebar header stay over a visible docked sidebar (`ShellGeometry`, `TopBarView`). The URL row sits on the cards'
     // toolbar bands, which also cover the page's top while a floating top bar is revealed.
-    TopBarView(geometry: geo)
+    TopBarView(layout: TopBarLayout(geometry: geo))
       .frame(width: geo.topBar.width, height: geo.topBar.height)
       .offset(y: geo.topBar.minY)
       // The floating sidebar shows over it: no tooltip of its buttons through the panel.
@@ -246,7 +236,7 @@ struct RootView: View {
     SplitHandleView(frame: geo.handle, gutterWidth: ShellGeometry.handleColumn)
     // Docked on the frame, or floating as a panel over the page card and the rest of the chrome; hidden past the window's
     // edge, never removed, so showing it moves everything in it as one (`SidebarContainer`).
-    SidebarContainer(geometry: geo)
+    SidebarContainer(layout: SidebarLayout(geometry: geo))
     if geo.input.sidebarDocked && geo.input.sidebarVisible {
       SidebarResizeDivider(x: geo.sidebar.maxX, top: geo.topBar.maxY, height: size.height - geo.topBar.maxY)
     }
@@ -271,15 +261,14 @@ struct RootView: View {
     if !geo.input.sidebarVisible {
       WorkspaceSwitcherHUD()
         .frame(width: size.width, height: size.height)
-        .allowsHitTesting(app.sidebar.showWorkspaceNumbers || app.sidebar.flashWorkspaceSwitcher)
     }
     // A bar's button being dragged while customizing, over everything.
-    ButtonDragPreview()
-      .frame(width: size.width, height: size.height)
+    if app.buttonEditing.isEditing {
+      ButtonDragPreview()
+        .frame(width: size.width, height: size.height)
+    }
   }
 
-  /// Where the side card rests when open: the open panel's place, or, closed, the place it opens at (also the kept
-  /// cheat sheet's, hidden: `SidePaneCard.parked`). Nil when the panel can't open.
   /// The shell laid out with the right panel open, where the side card rests (`SideCardHost`): this one while it's open,
   /// else at the panel's width; nil when it can't open.
   private func openGeometry(_ geo: ShellGeometry, size: CGSize, shown: Bool) -> ShellGeometry? {
@@ -424,6 +413,31 @@ private struct SidebarShieldKey: Equatable {
   var floating: Bool
 }
 
+/// Side-effect observers for window title, mouse shield, sign-in gate, and HTML fullscreen: isolated in a `ViewModifier`
+/// so workspace switches, modal changes, and renames do not re-evaluate `RootView.body`.
+private struct RootSideEffects: ViewModifier {
+  let app: AppState
+
+  func body(content: Content) -> some View {
+    content
+      .onChange(of: app.backend?.account.isSignedIn) { _, _ in
+        if app.enforcesAccountGate {
+          // The command modals are the active window's (every window runs this).
+          if app.isActiveWindow { app.commandSystem?.env.modals.dismiss() }
+          while app.modals.current != nil { app.modals.dismiss() }
+          if app.requiresSignIn {
+            for tab in app.effects.miniWindowTabs { app.effects.miniWindows.close(tabID: tab.id) }
+          }
+          app.refreshDisplayedTabs(immediately: true)
+        }
+      }
+      .onChange(of: app.modals.current?.id) { _, _ in app.updateMouseShield() }
+      .onChange(of: app.buttonEditing.isEditing) { _, _ in app.updateMouseShield() }
+      .onChange(of: app.currentWorkspace?.displayTitle, initial: true) { _, _ in app.updateWindowTitle() }
+      .onChange(of: app.htmlFullscreenChanges) { _, _ in app.updateHTMLFullscreen() }
+  }
+}
+
 /// Feeds the palette when one of its inputs changes (the displayed page's colours, the theme, the glass frame, an incognito
 /// workspace).
 private struct PaletteInputs: ViewModifier {
@@ -445,6 +459,25 @@ extension View {
   func placed(in rect: CGRect) -> some View {
     frame(width: max(0, rect.width), height: max(0, rect.height)).offset(x: rect.minX, y: rect.minY)
   }
+}
+
+/// The window's light or dark look (`preferredColorScheme`): the theme's, the page's in Magic, the sign-in card's. Read
+/// in this modifier's own body, so a change of it doesn't run `RootView`'s (the whole shell's): a dark-to-light page
+/// colour in the middle of a load re-themed the window from the root, about 14 ms on the main thread (CEF's UI thread)
+/// that held the load's end. The look reaches the window in the same update as before.
+/// `inRoot`: the look the root read itself (`AppState.rethemeInRoot`, or while the intro/welcome card shows).
+private struct RootColorScheme: ViewModifier {
+  let app: AppState
+  let inRoot: ColorScheme?
+
+  func body(content: Content) -> some View {
+    content.preferredColorScheme(inRoot ?? app.rootColorScheme)
+  }
+}
+
+extension AppState {
+  /// The look the main window's root asks for: the sign-in card's while the window is the card, else the palette's.
+  var rootColorScheme: ColorScheme { showsWelcomeCard ? palette.signInColorScheme : palette.resolvedColorScheme }
 }
 
 /// What re-derives the panes' pages: the workspace's pages, the open applet, the split screen, the workspace.

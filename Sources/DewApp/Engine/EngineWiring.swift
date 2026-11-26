@@ -17,9 +17,33 @@ enum EngineWiring {
   private(set) static var cookieKeyAtLaunch: CookieKeyChoice.Decision?
   /// Other browsers' native messaging hosts (1Password, Bitwarden, …) mirrored into the engine's user-data directory.
   private(set) static var nativeMessagingHosts: NativeMessagingHostSync?
+  private static var pendingNativeHostsStart = false
+
+  /// Starts `nativeMessagingHosts` after the first frame commits (idempotent).
+  static func startDeferredNativeMessagingHosts() {
+    guard pendingNativeHostsStart else { return }
+    pendingNativeHostsStart = false
+    nativeMessagingHosts?.start()
+    LaunchMarks.mark("engine.nativeHostsStarted")
+  }
+  /// Pre-computes this launch's cookie key and writes `Engine.json` before `LaunchPrefetch` opens `Dew.sqlite`
+  /// so production builds with `-needed_framework` can overlap DB/library/wallpaper prefetch with `CefInitialize`.
+  static func prepareCookieKeyAndMark(_ options: LaunchOptions) -> CookieKeyChoice.Decision? {
+    let chromiumRoot = engineRoot(options)
+    LaunchMarks.mark("engine.cookieKeyStart")
+    let cookieKey = NewerEngineGuard.cookieKey(options, engineRoot: chromiumRoot)
+    LaunchMarks.mark("engine.cookieKeyChosen")
+    NewerEngineGuard.markBeforeStart(options, cookieKey: cookieKey?.record, cookieKeyRoot: cookieKey?.root)
+    return cookieKey
+  }
+
   /// `afterFrameworkLoad`: run once the CEF framework is loaded, before CefInitialize (`DewEngineBootstrap.start`); with
   /// the mock engine (no framework), at once.
-  static func makeEngine(_ options: LaunchOptions, afterFrameworkLoad: (@MainActor () -> Void)? = nil) -> any BrowserEngine {
+  static func makeEngine(_ options: LaunchOptions,
+                         preparedCookieKey: CookieKeyChoice.Decision? = nil,
+                         alreadyMarked: Bool = false,
+                         afterFrameworkLoad: (@MainActor () -> Void)? = nil,
+                         onFatalFailure: (@MainActor () -> Void)? = nil) -> any BrowserEngine {
     if options.mockEngine {
       afterFrameworkLoad?()
       return MockBrowserEngine()
@@ -95,9 +119,14 @@ enum EngineWiring {
     // Chromium 158's cookie key protection, per data root (`CookieKeyChoice`): off where it would delete v10 cookies a
     // Dew before 158 wrote, and only where no profile holds a v11 one. Read before the marker is raised (below).
     let chromiumRoot = engineRoot(options)
-    LaunchMarks.mark("engine.cookieKeyStart")
-    let cookieKey = NewerEngineGuard.cookieKey(options, engineRoot: chromiumRoot)
-    LaunchMarks.mark("engine.cookieKeyChosen")
+    let cookieKey: CookieKeyChoice.Decision?
+    if alreadyMarked {
+      cookieKey = preparedCookieKey
+    } else {
+      LaunchMarks.mark("engine.cookieKeyStart")
+      cookieKey = NewerEngineGuard.cookieKey(options, engineRoot: chromiumRoot)
+      LaunchMarks.mark("engine.cookieKeyChosen")
+    }
     if let cookieKey {
       switches = CookieKeyChoice.applying(cookieKey, to: switches)
       NSLog("Dew: cookie key %@ (%@)", cookieKey.key, cookieKey.reason)
@@ -118,15 +147,25 @@ enum EngineWiring {
     // UNUserNotificationCenter and shares the centre's delegate with Dew's own (`AgentNotifications`).
     engineOptions.systemNotifications = !options.isDevOrTestLaunch || options.passthroughSwitches["system-notifications"] != nil
     DewEngineBootstrap.notificationCenterDelegate = AgentNotifications.shared
+    // Keep the external CEF message pump running right after `CefInitialize()` so account profile init (`accountContext`),
+    // GPU/NetworkService bootstrap, and first-tab renderer creation overlap with AppDelegate and MainWindowController setup.
+    engineOptions.deferMessagePumpStart = false
     // Chromium never brings Dew forward on its own: Dew's rules decide.
     DewEngineBootstrap.setAppActivationPolicy(mayActivate: { !AppActivation.suppressed },
                                               activate: { AppActivation.activate(ignoringOtherApps: true) })
     LaunchMarks.mark("engine.optionsMade")
     // Before Chromium can open (and upgrade) the data: Engine.json says this build's engine from here on, kept even if
-    // the start crashes, hangs or fails; a failed write stops here. (The check, `NewerEngineGuard.checkBeforeStart`, ran
-    // in main before anything touched the folder.)
-    NewerEngineGuard.markBeforeStart(options, cookieKey: cookieKey?.record, cookieKeyRoot: cookieKey?.root)
-    if let engine = DewEngineBootstrap.start(options: engineOptions, afterFrameworkLoad: afterFrameworkLoad) {
+    // the start crashes, hangs or fails; a failed write stops here. Run inside `afterFrameworkLoad` (right after CEF is
+    // dlopened and before `LaunchPrefetch` / `CefInitialize`) so deferred `dlopen(CEF)` is never forced early and
+    // `LaunchPrefetch` still overlaps `CefInitialize`.
+    let combinedAfterFrameworkLoad: @MainActor () -> Void = {
+      if !alreadyMarked {
+        NewerEngineGuard.markBeforeStart(options, cookieKey: cookieKey?.record, cookieKeyRoot: cookieKey?.root,
+                                         onFatalFailure: onFatalFailure)
+      }
+      afterFrameworkLoad?()
+    }
+    if let engine = DewEngineBootstrap.start(options: engineOptions, afterFrameworkLoad: combinedAfterFrameworkLoad) {
       LaunchMarks.mark("engine.bootstrapped")
       refreshRate.watchPowerSource()
       // Safety net: Chromium must be shut down (CefShutdown) before the process exits, whoever owns quit. The app
@@ -145,9 +184,13 @@ enum EngineWiring {
 #endif
       // After start: a second copy that loses the profile lock (exit 24 below) must not touch the folder.
       let hosts = NativeMessagingHostSync(chromiumUserDataDirectory: engineOptions.userDataDirectory)
-      hosts.start()
-      LaunchMarks.mark("engine.nativeHostsStarted")
       nativeMessagingHosts = hosts
+      if options.engineHarness || LaunchAfterShow.sameTurn {
+        hosts.start()
+        LaunchMarks.mark("engine.nativeHostsStarted")
+      } else {
+        pendingNativeHostsStart = true
+      }
       NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
         MainActor.assumeIsolated {
           QuitMarks.mark("engine.safetyNetStart")
@@ -163,6 +206,7 @@ enum EngineWiring {
     }
     let reason = DewEngineBootstrap.lastStartFailure ?? "unknown"
     NSLog("Dew: Chromium engine failed to start (%@)", reason)
+    onFatalFailure?()
     // CEF_RESULT_CODE_NORMAL_EXIT_PROCESS_NOTIFIED: another instance owns this profile and was notified.
     if DewEngineBootstrap.lastExitCode == 24 { exit(0) }
     // Never fall back to the mock engine silently: the mock is only for --mock-engine.

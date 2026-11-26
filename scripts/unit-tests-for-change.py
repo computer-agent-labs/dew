@@ -106,6 +106,7 @@ READERS = [
     ("Sources/", ".swift", SOURCE_SCANS),
     ("Sources/DewApp/Resources/Help/", None, HELP_TESTS),
     ("Sources/DewApp/Sidebar/Rows/Resources/SidebarEmojis.tsv", None, ["IconClipAuditTests", "EmojiSearchTests"]),
+    ("Sources/DewEngine/Internal/DewEngineCore.mm", None, ["FieldsClickDOMTests"]),
     ("server/", None, DEW_AGENT_CONTRACT),
     ("docs/analytics.md", None, ["AnalyticsClientTests"]),
 ]
@@ -368,6 +369,10 @@ def decide(repo, status, path, seen=frozenset()):
 
     if path.startswith("Sources/DewEngine/"):
         return "SOME", repo.all_engine_tests | readers, "DewEngineTests" + (" and the source scans" if readers else "")
+    if path.startswith("Sources/DewSync/"):
+        return "SOME", {"DewCoreTests/ConvexDoorbellTests", "DewCoreTests/LiveSyncConvexTests"} | readers, "DewSync tests and source scans"
+    if path.startswith("Sources/DewUpdates/"):
+        return "SOME", {"DewCoreTests/UpdatesTests"} | readers, "DewUpdates tests and source scans"
 
     if is_dewcore_source(path):
         if path.startswith("Sources/DewShared/"):

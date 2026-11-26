@@ -519,6 +519,19 @@ final class AccountDataTests: XCTestCase {
     XCTAssertEqual(Preferences(defaults: account).prefer60FPS, false, "120 FPS is read from the account's settings")
   }
 
+  /// Already-divided root skips evaluating the lazy `machineSettings` closure (avoids reading the full macOS defaults
+  /// domain on normal launches).
+  func testPrepareSkipsMachineSettingsWhenAlreadyDivided() throws {
+    try writeLegacyProfile()
+    _ = try folders.prepare(machineSettings: ["highRefreshRate": true])
+    var evaluated = false
+    _ = try folders.prepare(machineSettings: {
+      evaluated = true
+      return ["highRefreshRate": false]
+    }())
+    XCTAssertFalse(evaluated, "divided root has no .moving folders, so machineSettings must not be read")
+  }
+
   /// Every key the app reads from the Mac's settings (`machineDefaults`, `AppDelegate.profileDefaults`) is the Mac's:
   /// one that isn't is copied into the account's folder at the move and deleted from where it's read. A new key read
   /// from the Mac's settings goes here and in `MachineSettings.isMachineKey`.
