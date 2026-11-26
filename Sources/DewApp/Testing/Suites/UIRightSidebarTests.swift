@@ -63,6 +63,18 @@ extension UISuites {
       // The toggle heads the column; the workspace tiles are on the window's edge, to the right of the page list.
       let toggle = try ctx.unwrap(E2EViewFrames.frame("topbar.sidebarToggle", in: w), "sidebar toggle")
       ctx.expect(toggle.minX > width - sidebarWidth, "the sidebar's toggle heads its column", NSStringFromRect(toggle))
+      // The page's title takes its click with the column's buttons heading the right end (their segment spans the bar).
+      try await ctx.env.ensureForeground(w)
+      if w.isKeyWindow, let title = E2EViewFrames.frame("topbar.title.\(mainID)", in: w) {
+        let open = app.openCommandBar
+        var asked: [UUID] = []
+        app.openCommandBar = { request in if case .editURL(let id) = request.mode { asked.append(id) } }
+        await E2EInput.click(at: NSPoint(x: title.midX, y: title.midY), in: w)
+        try await ctx.waitUntil("a click on the page's title edits its address", timeout: 3) { asked.map(\.uuidString) == [mainID] }
+        app.openCommandBar = open
+      } else {
+        ctx.log("the title's click isn't checked: \(w.isKeyWindow ? "no title" : "a background run's window isn't key")")
+      }
       if !app.workspaceRow.isOn {
         let column = try ctx.unwrap(E2EViewFrames.frame("sidebar.workspaceColumn", in: w), "workspace column")
         let title = try ctx.unwrap(E2EViewFrames.frame("sidebar.workspaceTitle", in: w), "workspace title")
@@ -146,8 +158,11 @@ extension UISuites {
 
       // Customize Buttons with the sidebar hidden: its buttons end the right-hand cluster; their drop area and the top
       // bar's don't meet.
+      // (The pointer off the edge first: in a key window the edge revealed it, and left there it would again.)
+      await E2EInput.hover(to: NSPoint(x: width / 2, y: height / 2), in: w)
       app.setLeftPanel(showing: false, floating: true)
       await ctx.sleep(0.6)
+      ctx.log("before Customize Buttons: shown \(layout.showLeftPanel), visible \(layout.sidebarVisible)")
       app.customizeButtons()
       try await ctx.waitUntil("customizing", timeout: 3) { app.buttonEditing.isEditing && app.buttonEditing.barFrames[.sidebar] != nil }
       await ctx.sleep(0.5)
