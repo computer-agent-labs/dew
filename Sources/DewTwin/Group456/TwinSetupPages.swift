@@ -1128,7 +1128,7 @@ private final class TwinPickAppsColumn: TwinSetupPageColumn {
       Task { await system.model.next() }
     }
     let secondary = TwinSetupSecondaryButton(title: "Not now", id: "setup.skipApps") { [weak system] in system?.skipApps() }
-    super.init(app: app, system: system, title: "Pick your apps", subtitle: "", primary: primary,
+    super.init(app: app, system: system, title: "Pick your pinned pages", subtitle: "", primary: primary,
                secondary: secondary)
     setContent(grid, animation: nil)
     start()
@@ -1148,14 +1148,14 @@ private final class TwinPickAppsColumn: TwinSetupPageColumn {
     super.refresh(animation: animation)
     // The picks not yet in the sidebar: back on this page (or after a relaunch), the ones already added aren't counted.
     let adding = system.newPickCount
-    primary.update(title: adding == 0 ? "Continue" : "Add \(adding) app\(adding == 1 ? "" : "s")", progress: nil, animation: animation)
+    primary.update(title: adding == 0 ? "Continue" : "Pin \(adding) page\(adding == 1 ? "" : "s")", progress: nil, animation: animation)
     grid.update(picked: system.pickedApps, count: countText)
   }
 
   private var countText: String {
     let picked = system.pickedApps.count
     let places = system.appletPlaces
-    if picked == 0 { return places == 0 ? "No app slots left" : "Pick up to \(places)" }
+    if picked == 0 { return places == 0 ? "No pinned page slots left" : "Pick up to \(places)" }
     return "\(picked) of \(places) picked"
   }
 }

@@ -35,6 +35,41 @@ public struct ExtensionTitleRowLayout: Equatable, Sendable {
   }
 }
 
+/// The workspace's pinned extensions in the main page's title pill, between reload and Copy link (
+/// "the pin extensions should be between link and reload, if you add a 4 pined extension, the first pined icon space
+/// becomes a puzzle which if you click will give a drop down ... showing the pinned extensions that are not visible in
+/// the bar"). Three places at most, so pinning one more never moves the others: up to three pinned, each its icon; four or
+/// more, the first two pinned keep theirs and the leftmost place is a puzzle holding the rest. No views, so the AppKit
+/// twin can lay its pill out the same way.
+public struct ExtensionPillLayout: Equatable, Sendable {
+  /// Shown as icons, right to left from Copy link: the first pinned is nearest it.
+  public var inline: [String]
+  /// In the puzzle's dropdown (empty: no puzzle).
+  public var hidden: [String]
+  /// The open popup's extension when it isn't pinned (opened from Workspace Settings or the launcher): its icon shows
+  /// left of the others while it's open, so they don't move. One in the puzzle hangs from the puzzle instead.
+  public var temporary: String?
+  /// A just-installed extension's greyed icon, which the "New extension!" popover points at: leftmost, so it moves nothing.
+  public var ghost: String?
+
+  public static let maxPlaces = 3
+
+  /// Icons the pill makes room for: the pinned ones' places (the puzzle one of them), the open one, the ghost.
+  public var places: Int { inline.count + (hidden.isEmpty ? 0 : 1) + (temporary == nil ? 0 : 1) + (ghost == nil ? 0 : 1) }
+
+  public init(pinned: [String], open: String?, newlyInstalled: String?) {
+    if pinned.count > Self.maxPlaces {
+      inline = Array(pinned.prefix(Self.maxPlaces - 1))
+      hidden = Array(pinned.dropFirst(Self.maxPlaces - 1))
+    } else {
+      inline = pinned
+      hidden = []
+    }
+    temporary = open.flatMap { pinned.contains($0) ? nil : $0 }
+    ghost = newlyInstalled.flatMap { pinned.contains($0) || $0 == open ? nil : $0 }
+  }
+}
+
 /// Activation / pin model over the engine's installed extensions.
 @MainActor
 @Observable
@@ -115,7 +150,21 @@ public final class ExtensionsModel {
     let loaded = persistence.load()
     self.settings = loaded ?? ExtensionSettings()
     startedWithoutSettings = loaded == nil
+    stampLegacyPins()
     reloadInstalled()
+  }
+
+  /// Pins from before `pinStamps` was kept get theirs now, in their lists' order (everywhere's, then each workspace's), so
+  /// a synced record that rewrites the lists never reorders them. Saved with the next change.
+  private func stampLegacyPins() {
+    var next = (settings.pinStamps.values.max() ?? 0) + 1
+    let scoped = [("*", settings.globalPinnedIDs)] + settings.workspacePinnedIDs.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
+    for (scope, ids) in scoped {
+      for id in ids where settings.pinStamps["\(scope)/\(id)"] == nil {
+        settings.pinStamps["\(scope)/\(id)"] = next
+        next += 1
+      }
+    }
   }
 
   /// Live sync took the account's defaults in after a launch without `extensions.json`.
@@ -371,6 +420,14 @@ public final class ExtensionsModel {
   /// in a workspace this Mac keeps unsynced (in `synced.workspaces` whatever its `on`) stays: alongside everywhere it
   /// waits in that workspace's list (everywhere decides while it lasts), and off leaves it on there alone.
   private func place(_ id: String, as synced: SyncedExtension) {
+    let pinnedBefore = pinnedScopes(id)
+    defer {
+      // Its pins' order (`pinStamps`): a place it's newly pinned in puts it last there, one it left forgets it; where it
+      // stays pinned it keeps its place (a replayed record moves nothing).
+      let pinnedNow = pinnedScopes(id)
+      for scope in pinnedBefore.subtracting(pinnedNow) { settings.pinStamps["\(scope)/\(id)"] = nil }
+      for scope in pinnedNow.subtracting(pinnedBefore) { settings.pinStamps["\(scope)/\(id)"] = (settings.pinStamps.values.max() ?? 0) + 1 }
+    }
     settings.globalActiveIDs.removeAll { $0 == id }
     settings.globalPinnedIDs.removeAll { $0 == id }
     for key in settings.workspaceActiveIDs.keys { settings.workspaceActiveIDs[key]?.removeAll { $0 == id } }
@@ -503,9 +560,42 @@ public final class ExtensionsModel {
     return Set(installed.map(\.id).filter { id in scopes.contains { isActive(id, in: $0) } })
   }
 
-  /// Pinned extensions of a workspace, alphabetical.
+  /// Pinned extensions of a workspace, in the order they were pinned (`ExtensionSettings.pinStamps`), on everywhere or
+  /// here alike, so one pinned later goes after the others and never moves them in the top bar. Pins from before the
+  /// order was kept come first, in their lists' order.
   public func pinnedExtensions(in workspace: UUID?) -> [ExtensionInfo] {
-    activeExtensions(in: workspace).filter { isPinned($0.id, in: workspace) }
+    let legacy = settings.globalPinnedIDs + (workspace.flatMap { settings.workspacePinnedIDs[key($0)] } ?? [])
+    func rank(_ id: String) -> (Int, Int) {
+      if let stamp = settings.pinStamps[pinStampKey(id, in: workspace)] { return (1, stamp) }
+      return (0, legacy.firstIndex(of: id) ?? .max)
+    }
+    return activeExtensions(in: workspace).filter { isPinned($0.id, in: workspace) }
+      .enumerated().sorted { a, b in
+        let ra = rank(a.element.id), rb = rank(b.element.id)
+        return ra != rb ? ra < rb : a.offset < b.offset
+      }
+      .map(\.element)
+  }
+
+  /// The places an extension's pins are kept, as `pinStamps` keys them: `*` while it's on and pinned everywhere, and the
+  /// workspaces whose own list pins it (kept beside everywhere too, for when everywhere ends).
+  private func pinnedScopes(_ id: String) -> Set<String> {
+    var scopes = Set(settings.workspacePinnedIDs.filter { $0.value.contains(id) }.map(\.key))
+    if settings.globalActiveIDs.contains(id), settings.globalPinnedIDs.contains(id) { scopes.insert("*") }
+    return scopes
+  }
+
+  /// Where a pin's stamp is kept: `*` for one on everywhere, else the workspace's.
+  private func pinStampKey(_ id: String, in workspace: UUID?) -> String {
+    let scope = settings.globalActiveIDs.contains(id) ? "*" : workspace.map(key) ?? "*"
+    return "\(scope)/\(id)"
+  }
+
+  /// Stamps the pin as made now (a new pin goes last); nil drops its stamp.
+  private func stampPin(_ id: String, in workspace: UUID?, _ stamp: Int? = nil, drop: Bool = false) {
+    let key = pinStampKey(id, in: workspace)
+    if drop { settings.pinStamps[key] = nil; return }
+    settings.pinStamps[key] = stamp ?? (settings.pinStamps.values.max() ?? 0) + 1
   }
 
   public func globallyActive() -> [ExtensionInfo] {
@@ -538,6 +628,8 @@ public final class ExtensionsModel {
   // MARK: Mutations
 
   public func setPinned(_ id: String, in workspace: UUID?, pinned: Bool) {
+    // Pinned again where it's pinned: nothing moves (a repeated write, a replayed record).
+    if pinned != isPinned(id, in: workspace) { stampPin(id, in: workspace, drop: !pinned) }
     if settings.globalActiveIDs.contains(id) {
       settings.globalPinnedIDs.removeAll { $0 == id }
       if pinned { settings.globalPinnedIDs.append(id) }
@@ -551,8 +643,16 @@ public final class ExtensionsModel {
   /// Manager drag & drop / context menu: moves an extension between sections, preserving its pinned state.
   public func move(_ id: String, to scope: ExtensionScope, from workspace: UUID?) {
     let wasPinned = isPinned(id, in: workspace)
+    let stampKey = pinStampKey(id, in: workspace)
+    let stamp = settings.pinStamps[stampKey]
     apply(scope, to: id)
-    if scope != .disabled, wasPinned { setPinned(id, in: scope.workspaceID ?? workspace, pinned: true) }
+    settings.pinStamps[stampKey] = nil
+    if scope != .disabled, wasPinned {
+      let there = scope.workspaceID ?? workspace
+      setPinned(id, in: there, pinned: true)
+      // Moved, not pinned anew: it keeps its place among the pins.
+      if let stamp { stampPin(id, in: there, stamp) }
+    }
     save()
   }
 
@@ -738,6 +838,7 @@ public final class ExtensionsModel {
   /// `syncChromeEnabledState(for:)` afterwards.
   public func replaceSettings(_ newValue: ExtensionSettings) {
     settings = newValue
+    stampLegacyPins()
     save()
   }
 

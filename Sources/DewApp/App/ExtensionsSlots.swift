@@ -2,24 +2,8 @@ import DewCore
 import SwiftUI
 
 // The extensions UX (pinned icons + overflow + menus, manager, launcher, popups, install prompt) is the command-bar
-// track's `ExtensionsSystem`; the shell hosts its views here and falls back to plain chrome when it isn't installed.
-
-/// Workspace title row (above the first page): the pinned extensions (≤ 3 icons, ⋮ overflow when narrow).
-struct ExtensionsTitleRowCluster: View {
-  let workspace: Workspace
-  let rowWidth: CGFloat
-  let rowHovered: Bool
-  var overflowMenu = true
-  var inlineLimit: Int?
-  @Environment(AppState.self) private var app
-
-  var body: some View {
-    if let extensions = app.extensions {
-      extensions.titleRowCluster(workspaceID: workspace.id, rowWidth: rowWidth, rowHovered: rowHovered, overflowMenu: overflowMenu,
-                                 inlineLimit: inlineLimit)
-    }
-  }
-}
+// track's `ExtensionsSystem`; the shell hosts its views here and falls back to plain chrome when it isn't installed. The
+// pinned icons are in the main page's title pill (`TitleBarPill`, `ExtensionsSystem.pillCluster`).
 
 /// Workspace settings popover: its "Extensions" section (the workspace's extensions, pinned or not).
 struct ExtensionsSettingsSlot: View {

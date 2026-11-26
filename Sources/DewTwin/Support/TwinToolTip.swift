@@ -55,6 +55,19 @@ final class TwinToolTip: NSResponder {
     }
   }
   private var lastShowWhen: Bool?
+  /// The hover as its owner keeps it, in place of the control's own (`externalHover`): non-nil, the tracking area's
+  /// enters and exits are ignored and a change starts or ends the wait. Read under observation; setting it observes again
+  /// with it (SwiftUI's `onChange` doesn't fire for the first value).
+  var externalHover: (() -> Bool?)? {
+    didSet {
+      lastExternalHover = externalHover?()
+      observe()
+    }
+  }
+  private var lastExternalHover: Bool?
+  /// `showOnAppear`: a control that comes into its window with `externalHover` already true starts its wait then
+  /// (`appeared()`), as today's `.onAppear` does for a freshly inserted view.
+  var showOnAppear = false
   /// The view its control sits in whose whole frame the bubble keeps clear of (`dewToolTipLane`: the player card): the
   /// bubble goes past it, and its tooltip always waits (`DewToolTipSession.alwaysWaits`). Unset: the innermost row
   /// marked with `TwinToolTipLane.mark(_:)` that the control is in, if any.
@@ -155,6 +168,7 @@ final class TwinToolTip: NSResponder {
       r.add(self.rowHovered?())
       r.add(self.hiddenWhen?())
       r.add(self.showWhen?())
+      r.add(self.externalHover?())
       r.add(self.helpText?())
       if self.isActive {
         r.add(self.rows())
@@ -166,6 +180,7 @@ final class TwinToolTip: NSResponder {
       self?.hiddenChanged()
       self?.rowChanged()
       self?.zoneChanged()
+      self?.externalHoverChanged()
       self?.update()
     })
   }
@@ -217,14 +232,31 @@ final class TwinToolTip: NSResponder {
 
   // Pointer action: none — shows a control's tooltip
   override func mouseEntered(with event: NSEvent) {
+    guard externalHover?() == nil else { return }
     droppedByRow = false
     state.hover(true, kind: kind, layer: shownLayer, inLane: inLane, hidden: hiddenWhen?() == true)
   }
 
   // Pointer action: none — shows a control's tooltip
   override func mouseExited(with event: NSEvent) {
+    guard externalHover?() == nil else { return }
     droppedByRow = false
     state.hover(false, kind: kind, layer: shownLayer, inLane: inLane, hidden: false)
+  }
+
+  /// `DewToolTipModifier`'s `onChange(of: externalHover)`: the owner's hover came or went.
+  private func externalHoverChanged() {
+    let now = externalHover?()
+    guard now != lastExternalHover else { return }
+    lastExternalHover = now
+    if let now { state.hover(now, kind: kind, layer: shownLayer, inLane: inLane, hidden: now && hiddenWhen?() == true) }
+  }
+
+  /// `DewToolTipModifier`'s `onAppear` with `showOnAppear`: the control's calls this as it comes into a window.
+  func appeared() {
+    guard showOnAppear, externalHover?() == true, !state.hovering else { return }
+    lastExternalHover = true
+    state.hover(true, kind: kind, layer: shownLayer, inLane: inLane, hidden: hiddenWhen?() == true)
   }
 
   /// `DewToolTipModifier`'s `onChange(of: hidden)`: hidden under a still pointer, no exit comes, and it would be back as
