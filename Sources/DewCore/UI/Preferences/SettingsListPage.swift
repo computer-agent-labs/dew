@@ -18,6 +18,8 @@ struct SettingsListPage<Menu: View, Rows: View>: View {
   let actionTitle: String
   let actionID: String
   let action: () -> Void
+  var showsActionWhenEmpty = false
+  var actionDisabled = false
   @ViewBuilder let menu: () -> Menu
   /// The rows, with `SettingsHairline`s between them.
   @ViewBuilder let rows: () -> Rows
@@ -67,8 +69,9 @@ struct SettingsListPage<Menu: View, Rows: View>: View {
 
       // Neutral, like "Log out" and "Reset".
       // Nothing to act on: no button, the card taking its room.
-      if !isEmpty {
+      if !isEmpty || showsActionWhenEmpty {
         SettingsButton(actionTitle, id: actionID, action: action)
+          .disabled(actionDisabled)
           .frame(maxWidth: .infinity, alignment: .trailing)
           // In a sheet: 12 pt under the card, and the sheet's own 20 pt below.
           .padding(.top, inSheet ? 7 : 0)

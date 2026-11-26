@@ -3,7 +3,7 @@ import DewCore
 
 /// Per-agent, per-site permission for `dew` (`AgentPermissions`): the real tool, run from a shell that
 /// stays up between commands (dew ← sh ← Dew), so the shell is "this session". The first command that reads a page asks
-/// in the window, with Dew in the background; Don't allow, Allow once, Allow for this session, a late Always, every
+/// in the window, with Dew in the background; Don't allow, Allow once, Allow (this session), a late Always, every
 /// site, and Remove in Settings each do what they say, and `dew` can't answer its own question. A site's tools (`dew
 /// tools`) are asked about on their own.
 extension UISuites {
@@ -72,8 +72,7 @@ extension UISuites {
         return try ctx.unwrap(permissions.questions.first, "the open question")
       }
       @MainActor func press(_ title: String) async throws {
-        let button = try await ctx.visibleControl("promptModal.button.\(title)", in: w, title)
-        await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+        try await AgentDialogE2E.answer(ctx, title, in: w)
       }
       /// Settings' Agent access row (`AgentAccessE2E`), then the page of answers (`AgentAccessView`).
       @MainActor func openAgentAccess(capturingRow shot: String? = nil) async throws {
@@ -119,9 +118,9 @@ extension UISuites {
       // signed; a build a team signed says nothing about its signature.
       let says = AgentPermissionModalView.text(first)
       if key.hasPrefix("app:/") {
-        ctx.expect(says.hasPrefix("Not signed.\n\n"), "an unsigned app's card says so", says)
+        ctx.expect(says.hasPrefix("This app isn't signed.\n\n"), "an unsigned app's card says so", says)
       } else {
-        ctx.expect(!says.contains("Not signed"), "a signed app's card says nothing about it", says)
+        ctx.expect(!says.contains("isn't signed"), "a signed app's card says nothing about it", says)
       }
       ctx.expectEqual(NSApp.isActive, wasActive, "asking doesn't bring Dew forward")
       ctx.capture(w, "agent permission question")
@@ -212,14 +211,20 @@ extension UISuites {
       shell = try DewShell(tool: tool, profile: profile, folder: scratch, shell: claude)
       running = read()
       _ = try await question("before every site")
-      ctx.expect(E2EViewFrames.frame("promptModal.button.Allow once", in: w) != nil, "Allow once, for this site")
-      let everySite = try await ctx.visibleControl("agentPermission.scope.everySite", in: w, "Every site")
-      await E2EInput.click(at: NSPoint(x: everySite.midX, y: everySite.midY), in: w)
-      try await ctx.waitUntil("Allow once goes for every site", timeout: 3) {
-        E2EViewFrames.frame("promptModal.button.Allow once", in: w) == nil
+      ctx.expect(E2EViewFrames.frame("promptModal.button.Allow this session", in: w) != nil, "this site, this session, first")
+      ctx.expect(try await AgentDialogE2E.listHasRow(ctx, w, list: "promptModal.button.Allow this session.list", 3),
+                 "this session, Allow once, a line and Always allow in its list, for this site")
+      try await AgentDialogE2E.pick(ctx, w, control: "agentPermission.scope", row: "agentPermission.scope.list.1")
+      try await ctx.waitUntil("the answer goes for every site", timeout: 3) {
+        E2EViewFrames.frame("promptModal.button.Allow this session", in: w) == nil
       }
+      ctx.expect(!(try await AgentDialogE2E.listHasRow(ctx, w, list: "promptModal.button.Allow every site.list", 3)),
+                 "no Allow once for every site: its list has this session, a line and Always allow every site")
+      ctx.expect(!store.grants.contains { $0.agentKey == agentKey && $0.everySite }, "choosing Every site grants nothing by itself")
+      ctx.expect(E2EViewFrames.frame("promptModal.button.Allow every site", in: w) != nil, "the main button says every site")
       ctx.capture(w, "agent permission every site")
-      try await press("Always allow")
+      // Its buttons say every site.
+      try await press("Always allow every site")
       ctx.expectEqual(await running.value.status, 0, "allowed on every site")
       ctx.expect(store.grants.contains { $0.agentKey == agentKey && $0.everySite }, "kept as every site")
       ctx.expectEqual(await shell.run(["text", "--tab", fileID]).status, 0, "another site")
@@ -320,8 +325,7 @@ extension UISuites {
         return try ctx.unwrap(permissions.questions.first, "the open question")
       }
       @MainActor func press(_ title: String) async throws {
-        let button = try await ctx.visibleControl("promptModal.button.\(title)", in: w, title)
-        await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+        try await AgentDialogE2E.answer(ctx, title, in: w)
       }
       struct Ran: Sendable { var status: Int32; var stderr: String }
       @MainActor func run(_ args: [String]) -> Task<Ran, Never> {
@@ -336,13 +340,13 @@ extension UISuites {
       let first = try await question("the first listing")
       ctx.expectEqual(first.kind, .tools, "about the site's tools")
       ctx.expectEqual(first.site, site, "and its site")
-      ctx.expectEqual(AgentPermissionModalView.title(first), "\(first.agent.name) wants to use tools from \(site)", "the card's title")
+      ctx.expectEqual(AgentPermissionModalView.title(first), "\(AgentPermissionModalView.asker(first.agent)) wants to use tools from \(site)", "the card's title")
       // The card asked last (a control question, with its scope choice) can still be on its way out when this one's
       // question comes: the tools card itself never offers Every site.
       try await ctx.waitUntil("no Every site choice for tools", timeout: 2) {
-        E2EViewFrames.frame("agentPermission.scope.everySite", in: w) == nil
+        E2EViewFrames.frame("agentPermission.scope", in: w) == nil
       }
-      ctx.expect(E2EViewFrames.frame("promptModal.button.Always allow", in: w) != nil, "the usual answers")
+      ctx.expect(E2EViewFrames.frame("promptModal.button.Allow this session", in: w) != nil, "the usual answers")
       ctx.capture(w, "agent tools question")
       var ran = await listing.value
       ctx.expectEqual(ran.status, DewCommands.unansweredCode, "unanswered: exit \(DewCommands.unansweredCode)")
@@ -527,8 +531,7 @@ extension UISuites {
         }
       }
       @MainActor func press(_ title: String) async throws {
-        let button = try await ctx.visibleControl("promptModal.button.\(title)", in: w, title)
-        await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+        try await AgentDialogE2E.answer(ctx, title, in: w)
       }
 
       // 1. A follow on the allowed site ends when the page goes to another, and sends nothing from there.
@@ -576,6 +579,82 @@ extension UISuites {
       ctx.expectEqual(log.status, 0, "the console, allowed: \(log.stderr)")
       let lines = (try? String(contentsOf: scratch.appendingPathComponent("restored.log"), encoding: .utf8)) ?? ""
       ctx.expect(lines.contains("dew-site restored localhost"), "the page came back from the back-forward cache", lines)
+    }
+
+    // A first load's certificate warning is Dew's error card, not a page: an agent pressing its Continue anyway lets the
+    // site's certificate through, so `dew ui click` in that window asks for the failing site first, as `dew dialog
+    // accept` on the warning does (`requireAgentAccessToCertificateWarnings`).
+    s.test("dew cli: a click in a window showing a first load's certificate warning asks for the failing site first; allowed once, Continue anyway opens it",
+           timeout: 150, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let permissions = try ctx.unwrap(delegate.agentPermissions, "agent permissions")
+      let store = permissions.store
+      let (_, scratch) = try await dewTool(ctx, delegate)
+      let shell = try DewShell(tool: DewInstaller.tool(inApp: Bundle.main.bundleURL), profile: delegate.options.resolvedUserDataDirectory.path,
+                               folder: scratch)
+      let key = UISuites.ownAppKey()
+      let asked = permissions.asks, attention = permissions.drawsAttention, limit = AgentPermissions.waitLimit
+      permissions.asks = true
+      permissions.drawsAttention = false
+      AgentPermissions.waitLimit = 4
+      ctx.onCleanup {
+        shell.end()
+        permissions.asks = asked
+        permissions.drawsAttention = attention
+        AgentPermissions.waitLimit = limit
+        for question in permissions.questions { permissions.dismissed(question) }
+        store.removeAll(agentKey: key)
+      }
+      let url = URL(string: "https://self-signed.badssl.com/")!
+      let site = try ctx.unwrap(AgentSite.site(of: url), "the site")
+      store.removeAll(agentKey: key)
+
+      let tree = try await ctx.workspace(d, "Agent certificate warning", tree: [("page", [])], urls: [url])
+      try await ctx.clickRow(d, w, tree["page"])
+      let tab = try ctx.unwrap(UUID(uuidString: tree["page"]).flatMap { app.library.tab(withID: $0) }, "the page")
+      try await ctx.waitUntil("the first load's warning", timeout: 30) { tab.liveState.loadState.error != nil }
+      guard let code = tab.liveState.loadState.error?.code, ErrorPageContent.NetError.certErrors.contains(code) else {
+        try ctx.envBlocked("self-signed.badssl.com unreachable: \(tab.liveState.loadState.error?.description ?? "?")")
+      }
+      // `dew dialog accept` (its Continue anyway) asks for the failing site first: turned down, refused, the warning stays.
+      let accepting = Task { @MainActor () -> (status: Int32, stderr: String) in
+        let result = await shell.run(["dialog", "accept", "--tab", tab.id.uuidString])
+        return (result.status, result.stderr)
+      }
+      try await ctx.waitUntil("dew dialog accept: Dew asks about the failing site", timeout: 10) {
+        permissions.hasOpenQuestion && E2EViewFrames.frame("promptModal.button.Don't allow", in: w) != nil
+      }
+      ctx.expectEqual(permissions.questions.first?.site, site, "dew dialog accept: about the failing site")
+      try await AgentDialogE2E.answer(ctx, "Don't allow", in: w)
+      let refused = await accepting.value
+      ctx.expect(refused.status != 0, "turned down: dew dialog accept is refused", "exit \(refused.status): \(refused.stderr)")
+      ctx.expect(tab.liveState.loadState.error != nil, "and the warning stays")
+      store.removeAll(agentKey: key)
+      try await ctx.waitUntil("its question gone", timeout: 5) { !permissions.hasOpenQuestion }
+      // The card scales in (its spring): its button's frame once it has its size.
+      try await ctx.waitUntil("its Continue anyway", timeout: 5) { (E2EViewFrames.frame("content.errorPage.proceed", in: w)?.width ?? 0) > 40 }
+      await ctx.sleep(0.5)
+      let button = try ctx.unwrap(E2EViewFrames.frame("content.errorPage.proceed", in: w), "Continue anyway")
+      let point = "\(Int(button.midX)),\(Int(w.frame.height - button.midY))"
+      struct Ran: Sendable { var status: Int32; var stderr: String; var stdout: String }
+      let running = Task { @MainActor in
+        let result = await shell.run(["ui", "click", point])
+        return Ran(status: result.status, stderr: result.stderr, stdout: result.stdout)
+      }
+      try await ctx.waitUntil("Dew asks about the failing site", timeout: 10) {
+        permissions.hasOpenQuestion && E2EViewFrames.frame("promptModal.button.Don't allow", in: w) != nil
+      }
+      ctx.expectEqual(permissions.questions.first?.site, site, "about the failing site")
+      ctx.expect(tab.liveState.loadState.error != nil, "nothing pressed while it asks")
+      try await AgentDialogE2E.answer(ctx, "Allow once", in: w)
+      let ran = await running.value
+      ctx.expect(ran.status == 0, "allowed: the click went through", "exit \(ran.status): \(ran.stderr)")
+      try await ctx.waitUntil("Continue anyway opened the site", timeout: 30) {
+        let page = app.runtime.browser(for: tab)
+        return tab.liveState.loadState.error == nil && page?.state.isLoading == false && page?.state.documentURL?.host() == url.host()
+      }
     }
 
     s.test("dew cli: an app that says another app's bundle id is asked about as itself, not given that app's answers",
@@ -650,22 +729,21 @@ extension UISuites {
       let says = AgentPermissionModalView.text(question)
       if question.agent.signer == .unverified {
         ctx.expectEqual(question.agent.key, "app:" + fake.path, "an unsigned app is known by where it is")
-        ctx.expect(says.hasPrefix("Not signed.\n\n"), "the card says so, and not where it is", says)
+        ctx.expect(says.hasPrefix("This app isn't signed.\n\n"), "the card says so, and not where it is", says)
         ctx.capture(w, "agent permission unsigned copy")
       } else {
-        ctx.expect(!says.contains("Not signed"), "signed by this build's team: the card doesn't say", says)
+        ctx.expect(!says.contains("isn't signed"), "signed by this build's team: the card doesn't say", says)
         ctx.capture(w, "agent permission signed copy")
       }
       // Always, for the copy: its own answer, beside the real app's.
-      let button = try await ctx.visibleControl("promptModal.button.Always allow", in: w, "Always allow")
-      await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+      try await AgentDialogE2E.answer(ctx, "Always allow", in: w)
       ctx.expectEqual(await reading.value, 0, "the copy's read goes ahead once allowed")
       ctx.expect(store.grants.contains { $0.agentKey == question.agent.key && $0.signer == question.agent.signer }, "kept under its key")
 
       // Settings: two E2E Terminals, each saying who signed it.
       let names = store.byAgent.map(\.agentName).filter { $0.hasPrefix("E2E Terminal") }
       ctx.expect(names.contains("E2E Terminal (E2E Maker)") && names.count == 2, "both say who signed them", "\(names)")
-      env.modals.present(.accountPreferences(.dewAgent))
+      try await AgentAccessE2E.open(ctx, env, in: w)
       let link = try await ctx.visibleControl("preferences.link.advanced.agentAccess", in: w, "the Agent access row",
                                               scrollingIn: AgentAccessE2E.list)
       await E2EInput.click(at: NSPoint(x: link.midX, y: link.midY), in: w)

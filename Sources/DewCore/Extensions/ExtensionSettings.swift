@@ -21,12 +21,23 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
   /// A password manager / ad blocker picked as the default and waiting for its install, by `ExtensionDefaultKind`'s raw
   /// value: kept, so a launch tries an install that didn't finish again.
   public var pendingDefaults: [String: String] = [:]
+  /// The account's Web Store extensions as this Mac knows them (live sync's `webext` records, `SyncedExtension`): each
+  /// one installed here that syncs, and the other Macs' not installed here yet. A record goes with each, so an install
+  /// that hasn't landed (or failed) is never taken for an uninstall; an uninstall here (or on another Mac) takes it out.
+  public var account: [String: SyncedExtension] = [:]
+  /// The account's extensions uninstalled here (by the person: Dew's Uninstall, dew://extensions): the only way a
+  /// `webext` record is deleted. One missing from `account` otherwise (a lost or unreadable file) deletes nothing.
+  /// Forgotten once the server has the delete, or when it's the account's again.
+  public var removedHere: [String] = []
+  /// Another Mac's uninstalls not done here yet (Chrome refused, the data closed, Dew quit): tried again at the next
+  /// launch, and never taken back into the account meanwhile.
+  public var pendingUninstalls: [String] = []
 
   public init() {}
 
   enum CodingKeys: String, CodingKey {
     case globalActiveIDs, globalPinnedIDs, workspaceActiveIDs, workspacePinnedIDs, defaultPasswordManager, defaultAdBlocker
-    case knownIDs, pendingDefaults
+    case knownIDs, pendingDefaults, account, removedHere, pendingUninstalls
   }
 
   public init(from decoder: any Decoder) throws {
@@ -39,6 +50,9 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
     defaultAdBlocker = ExtensionDefaults.normalizedBuiltIn(try c.decodeIfPresent(String.self, forKey: .defaultAdBlocker) ?? ExtensionDefaults.builtIn)
     knownIDs = try c.decodeIfPresent([String].self, forKey: .knownIDs) ?? []
     pendingDefaults = try c.decodeIfPresent([String: String].self, forKey: .pendingDefaults) ?? [:]
+    account = (try? c.decodeIfPresent([String: SyncedExtension].self, forKey: .account)) ?? [:]
+    removedHere = (try? c.decodeIfPresent([String].self, forKey: .removedHere)) ?? []
+    pendingUninstalls = (try? c.decodeIfPresent([String].self, forKey: .pendingUninstalls)) ?? []
   }
 }
 
@@ -83,6 +97,12 @@ public enum ExtensionDefaults {
   }
 
   public static let builtIn = "dew"
+
+  /// Shaped like a Chrome Web Store id: 32 letters a to p. (An unpacked extension's id is shaped like one too: it comes
+  /// from its folder's path, `ExtensionInfo.isUnpacked` tells them apart.)
+  public static func isWebStoreID(_ id: String) -> Bool {
+    id.utf8.count == 32 && id.utf8.allSatisfy { $0 >= UInt8(ascii: "a") && $0 <= UInt8(ascii: "p") }
+  }
   /// What earlier builds stored for the built-in one.
   static let legacyBuiltIn = "dew"
   public static let off = "off"

@@ -21,6 +21,7 @@ static NSArray<DewExtensionInfo*>* g_extensions = @[];
 static NSMutableDictionary<NSString*, NSDictionary*>* g_manifests = nil;  // id -> manifest
 static NSMutableDictionary<NSString*, NSString*>* g_paths = nil;          // id -> directory
 static NSMutableDictionary<NSString*, NSString*>* g_locations = nil;      // id -> developerPrivate location
+static NSMutableDictionary<NSString*, id>* g_actionDefaultIcons = nil;    // id -> NSData or NSNull (cached default_icon PNG)
 static BOOL g_listValid = NO;                                             // last listing succeeded
 static DewBrowser* g_manager = nil;
 static BOOL g_managerReady = NO;
@@ -138,7 +139,20 @@ static void InstallExtensionSidePanelHandlers() {
   [self startManagementPage];
 }
 
+static NSMutableSet<NSString*>* ProfilesWithExtensions(void) {
+  static NSMutableSet<NSString*>* profiles = [NSMutableSet set];
+  return profiles;
+}
+
+static void NoteProfileMayHaveExtensions(DewEngineCore* engine) {
+  NSString* profileDir = [engine sharedProfilePath];
+  if (profileDir.length) {
+    [ProfilesWithExtensions() addObject:profileDir];
+  }
+}
+
 - (void)startManagementPage {
+  NoteProfileMayHaveExtensions(self);
   g_managerReady = NO;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
@@ -148,7 +162,6 @@ static void InstallExtensionSidePanelHandlers() {
                                     profileKind:DewProfileKindShared
                                       profileID:nil
                                  requestContext:[self requestContextForKind:DewProfileKindShared profileID:nil]
-                                backgroundColor:NSColor.whiteColor
                                          active:NO
                                        internal:YES];
   [self registerBrowser:g_manager];
@@ -175,8 +188,13 @@ static void InstallExtensionSidePanelHandlers() {
                        }
                        if ([json isEqualToString:@"true"]) {
                          g_managerReady = YES;
-                         [s installManagementObserver];
-                         [s flushWaiters:YES];
+                         DewBrowser* mgr = g_manager;
+                         [s installManagementObserverWithCompletion:^{
+                           DewEngineCore* s2 = weakSelf;
+                           if (s2 && g_manager == mgr) {
+                             [s2 flushWaiters:YES];
+                           }
+                         }];
                          return;
                        }
                        if (attempt == 30 && DewInternalBrowsersUseAlloy && g_manager && !g_manager.isClosed &&
@@ -210,7 +228,7 @@ static void InstallExtensionSidePanelHandlers() {
   }
 }
 
-- (void)installManagementObserver {
+- (void)installManagementObserverWithCompletion:(nullable void (^)(void))completion {
   __weak DewEngineCore* weakSelf = self;
   static BOOL scheduled = NO;
   [g_manager setDevToolsEventHandler:^(NSString* method, NSString* params) {
@@ -229,21 +247,95 @@ static void InstallExtensionSidePanelHandlers() {
       }];
     });
   }];
-  [g_manager executeDevToolsMethod:@"Runtime.enable"
-                        paramsJSON:nil
-                        completion:^(NSString*, NSString*) {
-                          [g_manager executeDevToolsMethod:@"Runtime.addBinding"
-                                                paramsJSON:@"{\"name\":\"__dewExtChanged\"}"
-                                                completion:^(NSString*, NSString*) {
-                                                  [g_manager
-                                                      evaluateJavaScript:@"chrome.developerPrivate.onItemStateChanged.addListener("
-                                                                          "e => __dewExtChanged(JSON.stringify({id: e.item_id, "
-                                                                          "type: e.event_type}))); true"
-                                                             userGesture:NO
-                                                              completion:^(NSString*, NSString*){
-                                                              }];
-                                                }];
-                        }];
+  DewBrowser* mgr = g_manager;
+  [mgr executeDevToolsMethod:@"Runtime.enable"
+                  paramsJSON:nil
+                  completion:^(NSString*, NSString*) {
+                    [mgr executeDevToolsMethod:@"Runtime.addBinding"
+                                    paramsJSON:@"{\"name\":\"__dewExtChanged\"}"
+                                    completion:^(NSString*, NSString*) {
+                                      [mgr evaluateJavaScript:@"chrome.developerPrivate.onItemStateChanged.addListener("
+                                                               "e => __dewExtChanged(JSON.stringify({id: e.item_id, "
+                                                               "type: e.event_type}))); true"
+                                                  userGesture:NO
+                                                   completion:^(NSString*, NSString*) {
+                                                     if (completion) {
+                                                       completion();
+                                                     }
+                                                   }];
+                                    }];
+                  }];
+}
+
+// Fast conservative check on the shared profile directory so profiles with zero user-installed extensions don't pay
+// ~55–80 MB (ghost CefWindow + Viz Display + WebUI renderer + permanent DevTools Runtime.enable session) on every
+// launch just to discover an empty list. Any non-component extension entry, unpacked --load-extension flag, non-empty
+// Extensions/ directory, or unreadable prefs file falls through to starting g_manager as before.
+static BOOL ProfileMayHaveExtensions(DewEngineCore* engine) {
+  if (getenv("DEW_ENGINE_EAGER_EXTENSIONS") != nullptr) {
+    return YES;
+  }
+  if (engine.settings.unpackedExtensions.count > 0) {
+    return YES;
+  }
+  NSString* profileDir = [engine sharedProfilePath];
+  if (!profileDir.length) {
+    return YES;
+  }
+  if ([ProfilesWithExtensions() containsObject:profileDir]) {
+    return YES;
+  }
+  NSFileManager* fm = NSFileManager.defaultManager;
+  NSString* extDir = [profileDir stringByAppendingPathComponent:@"Extensions"];
+  BOOL isDir = NO;
+  if ([fm fileExistsAtPath:extDir isDirectory:&isDir] && isDir) {
+    NSError* err = nil;
+    NSArray<NSString*>* entries = [fm contentsOfDirectoryAtPath:extDir error:&err];
+    if (err) {
+      return YES;
+    }
+    for (NSString* entry in entries) {
+      if (![entry hasPrefix:@"."] && ![entry isEqualToString:@"Temp"]) {
+        return YES;
+      }
+    }
+  }
+  for (NSString* name in @[ @"Preferences", @"Secure Preferences" ]) {
+    NSString* prefPath = [profileDir stringByAppendingPathComponent:name];
+    if (![fm fileExistsAtPath:prefPath]) {
+      continue;
+    }
+    NSData* data = [NSData dataWithContentsOfFile:prefPath];
+    if (!data.length) {
+      return YES;  // conservative: transient I/O or empty prefs falls through to g_manager
+    }
+    NSError* jsonErr = nil;
+    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonErr];
+    if (jsonErr || ![obj isKindOfClass:NSDictionary.class]) {
+      return YES;
+    }
+    NSDictionary* extensions = obj[@"extensions"];
+    NSDictionary* settings = [extensions isKindOfClass:NSDictionary.class] ? extensions[@"settings"] : nil;
+    if (![settings isKindOfClass:NSDictionary.class]) {
+      continue;
+    }
+    for (NSString* extID in settings) {
+      id entry = settings[extID];
+      if (![entry isKindOfClass:NSDictionary.class]) {
+        continue;
+      }
+      // Chromium extensions::mojom::ManifestLocation: 5 = kComponent, 10 = kExternalComponent.
+      id locObj = entry[@"location"];
+      if (![locObj isKindOfClass:NSNumber.class]) {
+        return YES;
+      }
+      const NSInteger loc = [locObj integerValue];
+      if (loc != 5 && loc != 10) {
+        return YES;
+      }
+    }
+  }
+  return NO;
 }
 
 - (void)warmUpExtensions {
@@ -252,6 +344,31 @@ static void InstallExtensionSidePanelHandlers() {
 }
 
 - (void)extensionsStarted {
+  if (self.isShutDown || ![self accountFilesPath]) {
+    return;
+  }
+  if (!g_manager && !ProfileMayHaveExtensions(self)) {
+    Log("extensions: no installed extensions found on disk; deferring chrome://extensions management page");
+    g_extensions = @[];
+    g_listValid = YES;
+    [self.delegate engineExtensionsDidChange:self];
+    return;
+  }
+  __weak DewEngineCore* weakSelf = self;
+  [self refreshExtensionsWithCompletion:^{
+    DewEngineCore* s = weakSelf;
+    [s.delegate engineExtensionsDidChange:s];
+  }];
+}
+
+- (void)ensureExtensionsManagementObserver {
+  if (self.isShutDown || ![self accountFilesPath]) {
+    return;
+  }
+  NoteProfileMayHaveExtensions(self);
+  if (g_manager && !g_manager.isClosed) {
+    return;
+  }
   __weak DewEngineCore* weakSelf = self;
   [self refreshExtensionsWithCompletion:^{
     DewEngineCore* s = weakSelf;
@@ -283,6 +400,7 @@ static void InstallExtensionSidePanelHandlers() {
   g_manifests = nil;
   g_paths = nil;
   g_locations = nil;
+  g_actionDefaultIcons = nil;
   g_incognito = nil;
   g_incognitoUpdating = NO;
   g_listValid = NO;
@@ -459,6 +577,7 @@ static NSData* ReadPNG(NSString* dir, NSString* rel) {
     g_paths = [NSMutableDictionary dictionary];
     g_locations = [NSMutableDictionary dictionary];
   }
+  g_actionDefaultIcons = [NSMutableDictionary dictionary];
   NSMutableArray* list = [NSMutableArray array];
   for (NSDictionary* i in items) {
     NSString* identifier = i[@"id"];
@@ -649,6 +768,7 @@ BOOL DewManifestIsPossibleTheme(NSString* manifest) {
 }
 
 - (void)loadUnpackedExtensionAtPath:(NSString*)path completion:(void (^)(NSString*, NSString*))completion {
+  NoteProfileMayHaveExtensions(self);
   // A theme folder would load without a word (Chrome applies it to UI Dew never shows, and Dew lists only extensions):
   // Dew adds no themes, so it isn't loaded.
   NSString* manifest = [NSString stringWithContentsOfFile:[path stringByAppendingPathComponent:@"manifest.json"]
@@ -819,7 +939,6 @@ BOOL DewManifestIsPossibleTheme(NSString* manifest) {
                                              profileKind:kind
                                                profileID:profileID
                                           requestContext:[s requestContextForKind:kind profileID:profileID]
-                                         backgroundColor:NSColor.whiteColor
                                                   active:YES
                                                 internal:NO];
     panel.extensionTargetTabId = tab.cefIdentifier;
@@ -950,7 +1069,6 @@ static NSColor* _Nullable ColorFromARGB(uint32_t argb) {
   DewExtensionActionState* state = [DewExtensionActionState new];
   NSString* title = [action[@"default_title"] isKindOfClass:NSString.class] ? action[@"default_title"] : nil;
   state.title = title.length && ![title hasPrefix:@"__MSG_"] ? title : info.name;
-  state.iconPNG = ReadPNG(g_paths[identifier], LargestIconPath(action[@"default_icon"])) ?: info.iconPNG;
   state.badgeText = @"";
   state.hasPopup = info.hasPopup;
   state.popupURL = info.popupPath;
@@ -977,6 +1095,18 @@ static NSColor* _Nullable ColorFromARGB(uint32_t argb) {
                     (void)visible;  // Dew shows pinned buttons whatever the page; Chrome greys a hidden one
                   },
                   (__bridge void*)state);
+  }
+  if (!state.iconIsDynamic) {
+    if (!g_actionDefaultIcons) {
+      g_actionDefaultIcons = [NSMutableDictionary dictionary];
+    }
+    id cached = g_actionDefaultIcons[identifier];
+    if (!cached) {
+      NSData* iconData = ReadPNG(g_paths[identifier], LargestIconPath(action[@"default_icon"]));
+      cached = iconData ?: NSNull.null;
+      g_actionDefaultIcons[identifier] = cached;
+    }
+    state.iconPNG = (cached != NSNull.null ? (NSData*)cached : nil) ?: info.iconPNG;
   }
   return state;
 }
@@ -1032,6 +1162,11 @@ static NSURL* _Nullable HostedPopupURL(DewExtensionInfo* e, DewBrowser* tab) {
       completion(nil, @"extension disabled");
       return;
     }
+    // Ensure Chrome's last-focused normal window points to `tab` before either patch 0017's action.onClicked or a
+    // hosted popup shim resolves "current window" (since tab switches defer makeChromeLastActive past commit).
+    if (!tab.isClosed) {
+      [tab makeChromeLastActive];
+    }
     const ExtensionClickExports& patch = ExtensionClickPatch();
     if (runAction && patch.run && !tab.isClosed) {
       // A click, as Chrome's toolbar runs it (patch 0017): activeTab on the page, then the popup, or the action ran
@@ -1075,12 +1210,9 @@ static NSURL* _Nullable HostedPopupURL(DewExtensionInfo* e, DewBrowser* tab) {
                                              profileKind:kind
                                                profileID:profileID
                                           requestContext:[s requestContextForKind:kind profileID:profileID]
-                                         backgroundColor:NSColor.whiteColor
                                                   active:YES
                                                 internal:NO];
     popup.extensionTargetTabId = tab.cefIdentifier;
-    // The popup's shim resolves "current window" to Chrome's last-focused normal window: make it the target's.
-    [tab makeChromeLastActive];
     [s registerBrowser:popup];
     CefRefPtr<CefDictionaryValue> extra = [s makeExtraInfo];
     if (!extra) {

@@ -99,7 +99,7 @@ private struct MiniWindowActions: View {
     }
     .frame(height: Metrics.tabPillHeight - 2 * Metrics.tabPadding)
     .padding(Metrics.tabPadding)
-    .background { EmbossedCardBackground() }
+    .background { EmbossedCardBackground(stepsUp: false) }
     .fixedSize(horizontal: true, vertical: false)
   }
 
@@ -141,7 +141,7 @@ private struct MiniWindowDoneButton: View {
 
   var body: some View {
     Button {
-      if tab.isApplet { app.effects.returnFromMiniWindow(tab) } else { app.actions.removeTab(tab) }
+      if tab.isApplet { app.effects.returnFromMiniWindow(tab) } else { app.markDoneByPointer([tab]) }
       hovering = false
     } label: {
       Image(systemName: "checkmark")
@@ -204,7 +204,8 @@ final class MiniWindowHoverNSView: TopBarTrackingNSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-/// A link from another app's first mini-window (once): where links open and the two ways out.
+/// A link from another app's first mini-window (once): where links open and the two ways out. And where the
+/// page is kept, and that this site's links can always go to a workspace of its own.
 struct MiniWindowExternalTip: View {
   let tab: BrowserTab
   let dismiss: () -> Void
@@ -214,14 +215,25 @@ struct MiniWindowExternalTip: View {
   var body: some View {
     let shortcuts = app.commandSystem?.env.shortcuts
     // Each half only with its key: a command without a shortcut has nothing to teach.
-    let keys = [shortcuts?.glyphs(for: .toggleMainPagePopOut).map { "\($0) keeps it in \(tab.workspace?.displayTitle ?? "its workspace")" },
+    let keys = [shortcuts?.glyphs(for: .toggleMainPagePopOut).map { "\($0) keeps it open" },
                 shortcuts?.glyphs(for: .doneMainPage).map { "\($0) when you're done" }].compactMap { $0 }
-    VStack(alignment: .leading, spacing: 2) {
-      Text("Links from other apps open here").font(.body.weight(.semibold))
+    let home = tab.workspace?.displayTitle ?? "its workspace"
+    // Not for a private page: rules are saved, and its site stays private (`openInWorkspace`).
+    let site = tab.workspace?.isPrivate == true ? nil : LinkRule.siteText(for: tab.url)
+    VStack(alignment: .leading, spacing: 5) {
+      Text("Fresh from another app").font(.body.weight(.semibold))
+      Text("Links from other apps open in this small window. This one is kept in \(home).")
+        .font(.callout)
+        .fixedSize(horizontal: false, vertical: true)
+      if let site {
+        Text("Always want \(site) in one workspace? Pick it in the list up here and keep Remember on. That's a waypoint.")
+          .font(.callout)
+          .fixedSize(horizontal: false, vertical: true)
+      }
       if !keys.isEmpty {
         Text(keys.joined(separator: " · "))
           .font(.callout)
-          .opacity(0.9)
+          .opacity(0.8)
       }
     }
     // White where it reads on the accent; a light accent (Magic: a yellow or lime page) takes a dark ink.
@@ -229,7 +241,7 @@ struct MiniWindowExternalTip: View {
     .padding(.vertical, 9)
     .padding(.leading, 12)
     .padding(.trailing, 26)
-    .frame(width: 260, alignment: .leading)
+    .frame(width: 290, alignment: .leading)
     .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(palette.accent))
     .overlay(alignment: .topTrailing) {
       Button(action: dismiss) { Image(systemName: "xmark").font(.caption.weight(.bold)) }
@@ -260,7 +272,7 @@ private struct MiniWindowTrafficLights: View {
                                    identifier: "miniWindow.trafficLights.close") {
         app.effects.closeMiniWindow(tab)
       }
-      MiniWindowTrafficLightButton(color: .accentMain, icon: "minus", label: "Minimize", isKey: isKey,
+      MiniWindowTrafficLightButton(color: Swatch.mandarin, icon: "minus", label: "Minimize", isKey: isKey,
                                    identifier: "miniWindow.trafficLights.minimize") {
         app.effects.miniWindows.window(for: tab.id)?.miniaturize(nil)
       }

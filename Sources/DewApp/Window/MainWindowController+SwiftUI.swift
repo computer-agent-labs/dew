@@ -6,6 +6,13 @@ import SwiftUI
 // so the AppKit twin shares the controller and gives its own root (Sources/DewTwin).
 
 extension MainWindowController {
+  /// SwiftUI windows host `CommandLayer` (and `WindowDimInCommandLayer`) in a sibling `NSHostingView` beside the root;
+  /// the AppKit twin draws its own `KeyDim` inside `TwinRootView` and overrides this to `false`.
+  static let usesExternalCommandLayer = true
+
+  /// No-op for SwiftUI (the AppKit twin pre-warms its Core Animation 9-slice shadow textures in `MainWindowController+Twin`).
+  static func warmLaunchShadowSlices() {}
+
   /// The window's content: the whole shell (`RootView`) in its root host.
   static func makeRootView(app: AppState) -> NSView {
     let root = RootView()
@@ -23,20 +30,20 @@ extension MainWindowController {
 
   /// The toast stack's own layer, beside the root in the window's frame view, made here, outside any SwiftUI update
   /// (`ToastLayer`); nil with `DEW_TOASTS_IN_ROOT=1`.
-  static func makeToastLayer(above root: NSView, app: AppState) -> ToastHostingView? {
-    ToastLayer.install(above: root, app: app)
+  static func makeToastLayer(above root: NSView, relativeTo anchor: NSView? = nil, app: AppState) -> ToastHostingView? {
+    ToastLayer.install(above: root, relativeTo: anchor, app: app)
   }
 
   /// The command modals' own layer with the inactive window's dim, beside the root in the window's frame view, under the
   /// toasts' layer, made here, outside any SwiftUI update (`CommandLayer`); nil with `DEW_COMMAND_LAYER_IN_ROOT=1`.
-  static func makeCommandLayer(above root: NSView, app: AppState) -> NSView? {
-    CommandLayer.install(above: root, app: app)
+  static func makeCommandLayer(above root: NSView, relativeTo anchor: NSView? = nil, app: AppState) -> NSView? {
+    CommandLayer.install(above: root, relativeTo: anchor, app: app)
   }
 
   /// Peek, the pages' questions and pop-ups in their own layer, beside the root in the window's frame view, under the
   /// command layer, made here, outside any SwiftUI update (`ModalLayer.install`); nil with `DEW_PEEK_IN_ROOT=1`.
-  static func makeModalLayer(above root: NSView, app: AppState) -> NSView? {
-    ModalLayer.install(above: root, app: app)
+  static func makeModalLayer(above root: NSView, relativeTo anchor: NSView? = nil, app: AppState) -> NSView? {
+    ModalLayer.install(above: root, relativeTo: anchor, app: app)
   }
 
   /// Runs `body` with the shell's animations off (a live resize follows the window's edge instead of a spring).
@@ -86,26 +93,105 @@ final class RootHostingView<Content: View>: NSHostingView<Content> {
 
   private var lastAcceptsFirstResponder: (answer: Bool, epoch: Int)?
 
-  // MARK: Hover under a modal
+  /// AppKit's question (private, asked of each view in the title-bar strip as it rebuilds the window's drag regions):
+  /// what of this view the window server must not move the window from. Unanswered, the whole strip (its top 32 pt) was
+  /// the window server's to drag, over every top-bar button, AppKit's back and forward included: a click on Lazy Search
+  /// with a normal click's small wobble moved the window a few points while the button acted. So it answers all of it:
+  /// the window moves from the top bar's empty space and the window's top margin, whose `TopBarChromeNSView`s drag it and
+  /// zoom on a double-click themselves. While the sign-in card shows (`isMovableByWindowBackground`) the strip stays the
+  /// window server's, as before.
+  @objc(_opaqueRectForWindowMoveWhenInTitlebar) func opaqueRectForWindowMoveWhenInTitlebar() -> NSRect {
+    window?.isMovableByWindowBackground == true ? .zero : bounds
+  }
+
+  // MARK: Hover under a modal or inside self-tracked areas
 
   /// A modal is up in this window (`AppState.isAnyModalShowing`: the shell's own, or a command modal in the active
-  /// window) and the pointer isn't where a click goes through it (the shown sidebar under a page's question), and
+  /// window) and the pointer isn't where a click goes through it (the shown sidebar under a page's question), OR the
+  /// pointer is strictly inside an uncovered live web page or AppKit tab list that owns its own tracking areas, and
   /// SwiftUI was told the pointer left. AppKit sends the root's tracking area its moves whatever is drawn
   /// over it, and SwiftUI hit-tests only its own tree, so without this a sidebar or top-bar button under Settings'
-  /// backdrop still hovered. Read on each move, not observed: a modal's open or close doesn't update the root, and a
-  /// button lit as one opens goes out on the next move. Clicks don't need it: they go to the modal's layer.
+  /// backdrop still hovered, and moving the pointer across a web page or tab list walked the entire root SwiftUI tree
+  /// on every 60-120 Hz mouse-moved event. Read on each move, not observed: a modal's open or close doesn't update the
+  /// root, and a button lit as one opens goes out on the next move. Clicks don't need it: they go to the target layer.
   private var hoverCovered = false
 
-  // Pointer action: none — plumbing: hover stops under a modal
+  private func isHoverSuppressed(at windowPoint: NSPoint) -> Bool {
+    if isUnderDewModal(at: windowPoint) { return true }
+    return RootHoverBypass.enabled && isOverSelfTrackedArea(at: windowPoint)
+  }
+
+  /// True when `windowPoint` lies strictly inside an uncovered live web page (`BrowserContainerView`) or sidebar page
+  /// list (`TabListContainerView`) that tracks its own hover/cursor, with no SwiftUI window-level or page overlay active.
+  private func isOverSelfTrackedArea(at windowPoint: NSPoint) -> Bool {
+    guard let window, window.attachedSheet == nil,
+          let controller = window.windowController as? MainWindowController else { return false }
+    let app = controller.app
+    guard !app.showsWelcomeCard, !app.showsThemePicker, !app.buttonEditing.isEditing, !app.isAnyModalShowing,
+          !app.missionControlBlur, app.signInIntro == nil,
+          !app.sidebar.isDragging, !app.rightPanel.showHover, !app.workspaceRow.isVisible,
+          !app.workspaceRow.swipe.isActive, app.workspaceRow.swipe.view?.isCovered != true,
+          app.presentationHold == nil,
+          !(app.layout.leftPanelFloatingEnabled && app.layout.sidebarVisible),
+          !(app.layout.topBarFloating && app.layout.currentShowTopBar),
+          !app.layout.showingLeftPanelPopover, !app.layout.showingExtensionPopover, !app.layout.showingTranslatorPopover,
+          app.extensions?.popup?.placement != .anchored,
+          !(AppState.toastsInRoot && !app.toasts.toasts.isEmpty),
+          !(!app.layout.sidebarVisible && (app.sidebar.showWorkspaceNumbers || app.sidebar.flashWorkspaceSwitcher))
+    else { return false }
+
+    if Self.point(windowPoint, inUncoveredWebContainer: app.mainBrowserContainer, tab: app.displayedPrimaryTab, app: app, window: window) {
+      return true
+    }
+    if app.rightPanel.showing, PaneToolbarTint.sideShowsPage(app),
+       Self.point(windowPoint, inUncoveredWebContainer: app.sideBrowserContainer, tab: app.displayedSecondaryTab, app: app, window: window) {
+      return true
+    }
+    if app.layout.sidebarVisible, let list = app.tabListContainer, list.window === window, !list.isHiddenOrHasHiddenAncestor {
+      let insetX = TabListContainerView.bleed + 4
+      let rect = list.bounds.insetBy(dx: insetX, dy: 4)
+      if rect.width > 0, rect.height > 0, rect.contains(list.convert(windowPoint, from: nil)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  private static func point(_ windowPoint: NSPoint, inUncoveredWebContainer container: NSView?, tab: BrowserTab?,
+                            app: AppState, window: NSWindow) -> Bool {
+    guard let container, let tab, container.window === window, !container.isHiddenOrHasHiddenAncestor,
+          let page = container.subviews.first, !page.isHidden else { return false }
+    let containerRect = container.bounds.insetBy(dx: 8, dy: 8)
+    let pageRect = page.bounds.insetBy(dx: 8, dy: 8)
+    guard containerRect.width > 0, containerRect.height > 0, pageRect.width > 0, pageRect.height > 0,
+          containerRect.contains(container.convert(windowPoint, from: nil)),
+          pageRect.contains(page.convert(windowPoint, from: nil)) else { return false }
+    let live = tab.liveState
+    guard !tab.isNewPage, tab.dewPage == nil, live.startedFirstLoad, live.loadError == nil,
+          live.miniWindowID == nil, !live.inFullscreenWindow,
+          live.pageReport == nil, live.trouble == nil, !live.isFinding,
+          live.comeback == nil, live.currentSlowPage == nil,
+          app.passwords?.controller.suggestions[tab.id]?.visible != true,
+          app.passwords?.autofill?.controller.suggestions[tab.id]?.visible != true else { return false }
+    let presence = AgentPresence.shared
+    return presence.marks[tab.id] == nil && presence.questions[tab.id] == nil && presence.pointings(on: tab.id).isEmpty
+  }
+
+  private var hoverTrackingArea: NSTrackingArea? {
+    trackingAreas.first(where: { $0.owner === self && $0.options.contains(.mouseMoved) })
+      ?? trackingAreas.first(where: { $0.owner === self && $0.options.contains(.mouseEnteredAndExited) })
+  }
+
+  // Pointer action: none — plumbing: hover stops under a modal or inside self-tracked web/list areas
   override func mouseEntered(with event: NSEvent) {
-    guard event.trackingArea?.owner === self else { return super.mouseEntered(with: event) }
-    hoverCovered = isUnderDewModal(at: event.locationInWindow)
+    guard event.trackingArea === hoverTrackingArea else { return super.mouseEntered(with: event) }
+    hoverCovered = isHoverSuppressed(at: event.locationInWindow)
     if !hoverCovered { super.mouseEntered(with: event) }
   }
 
-  // Pointer action: none — plumbing: hover stops under a modal
+  // Pointer action: none — plumbing: hover stops under a modal or inside self-tracked web/list areas
   override func mouseMoved(with event: NSEvent) {
-    if isUnderDewModal(at: event.locationInWindow) {
+    if isHoverSuppressed(at: event.locationInWindow) {
       if !hoverCovered, let exit = ownAreaEvent(.mouseExited, like: event) { super.mouseExited(with: exit) }
       hoverCovered = true
       return
@@ -117,9 +203,9 @@ final class RootHostingView<Content: View>: NSHostingView<Content> {
     super.mouseMoved(with: event)
   }
 
-  // Pointer action: none — plumbing: hover stops under a modal
+  // Pointer action: none — plumbing: hover stops under a modal or inside self-tracked web/list areas
   override func mouseExited(with event: NSEvent) {
-    guard event.trackingArea?.owner === self else { return super.mouseExited(with: event) }
+    guard event.trackingArea === hoverTrackingArea else { return super.mouseExited(with: event) }
     let told = hoverCovered   // SwiftUI already has its exit (or never had the entry)
     hoverCovered = false
     if !told { super.mouseExited(with: event) }
@@ -127,11 +213,17 @@ final class RootHostingView<Content: View>: NSHostingView<Content> {
 
   /// An entry or exit of the root's own tracking area (SwiftUI's) at `event`'s point.
   private func ownAreaEvent(_ type: NSEvent.EventType, like event: NSEvent) -> NSEvent? {
-    guard let area = trackingAreas.first(where: { $0.owner === self }), let window else { return nil }
+    guard let area = hoverTrackingArea, let window else { return nil }
     return NSEvent.enterExitEvent(with: type, location: event.locationInWindow, modifierFlags: event.modifierFlags,
                                   timestamp: event.timestamp, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
                                   trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()), userData: nil)
   }
+}
+
+/// `DEW_ROOT_HOVER_ALL=1`: keep forwarding every `mouseMoved` inside live web pages and the AppKit tab list through
+/// SwiftUI's root/column hover hit-testing (kill switch for self-tracked area bypass).
+enum RootHoverBypass {
+  static let enabled = ProcessInfo.processInfo.environment["DEW_ROOT_HOVER_ALL"] != "1"
 }
 
 extension NSView {

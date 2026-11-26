@@ -44,19 +44,19 @@ public final class DewBackend {
   /// `defaults`: the Mac's (the sign-in, whoever it is for); `accountDefaults`: the open account's own (Dew Agent's
   /// settings), the same where the Mac's data isn't divided by account.
   public init(config: DewBackendConfig, transport: any DewHTTPTransport = URLSessionDewTransport(), tokenStore: any DewTokenStore,
-              defaults: UserDefaults, accountDefaults: UserDefaults? = nil) {
+              defaults: UserDefaults, accountDefaults: UserDefaults? = nil, preloadedToken: String?? = nil) {
     self.config = config
     self.accountDefaults = accountDefaults ?? defaults
     let dewAgentSettings = DewAgentSettings(defaults: self.accountDefaults)
     self.dewAgentSettings = dewAgentSettings
     let api = DewAPIClient(config: config, transport: transport, aiGate: dewAgentSettings.ai.gate)
     self.api = api
-    account = DewAccount(api: api, tokenStore: tokenStore, defaults: defaults)
+    account = DewAccount(api: api, tokenStore: tokenStore, defaults: defaults, preloadedToken: preloadedToken)
     let account = self.account
     reports = ReportsStore(api: api, token: { [weak account] in account?.isSignedIn == true ? account?.token : nil },
                            accountID: { [weak account] in account?.profile.map { $0.userID ?? $0.email.lowercased() } },
                            defaults: self.accountDefaults)
-    currencyRates = CurrencyRatesStore(api: api, defaults: defaults)
+    currencyRates = CurrencyRatesStore(api: api, defaults: defaults, firstLook: 180)
   }
 
   /// `start` ran (E2E: at a launch, after the window's first frame).
@@ -168,6 +168,9 @@ public final class DewAgentSettings {
     autoModeChangedOutside = false
     autoMode = keepOn
   }
+  /// Set Up with Dew has been started on this Mac (`dewAgentSetupUsed`): its suggestion bubble goes, as it's been used
+  /// once.
+  public var setupUsed: Bool { didSet { defaults.set(setupUsed, forKey: Keys.setupUsed) } }
   /// Settings › AI: the "AI" switch and each feature's (Page Rename and Magic Previews under their original keys).
   public let ai: AIControls
   /// What the private repository keeps with these settings (`DewExtras`): Use your files' folders.
@@ -178,12 +181,14 @@ public final class DewAgentSettings {
     modelID = defaults.string(forKey: Keys.model) ?? Self.defaultModelID
     // Off until the seal says the stored "on" is Dew's own (`installAutoModeSeal`).
     autoMode = false
+    setupUsed = defaults.bool(forKey: Keys.setupUsed)
     ai = AIControls(defaults: defaults)
     tidyInstructions = defaults.string(forKey: Keys.tidyInstructions) ?? ""
   }
 
   public enum Keys {
     public static let model = "dewAgentModel"
+    public static let setupUsed = "dewAgentSetupUsed"
     public static let tidyInstructions = "tidyInstructions"
     public static let autoMode = "dewAgentAutoMode"
     public static let autoModeSeal = "dewAgentAutoModeSeal"

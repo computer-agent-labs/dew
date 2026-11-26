@@ -1,0 +1,205 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Dew DRM site list, v3",
+  "description": "Routing uses only 'rules': each is {host, match, path_prefix}. match 'suffix' = the URL host equals 'host' or is a label-bounded subdomain of it (Public Suffix List aware), never 'notnetflix.com'; 'exact' = equal only. path_prefix is a plain case-sensitive prefix of the URL path (no wildcards, query or fragment); null = any path. 'domains' and 'paths' are the research record; 'session_domains' and 'session_hosts' are session-affinity hints only and never routing rules. route: candidate = test candidate only (Safari supported, EME on desktop web, primary/reported evidence, routable rules); detect-only = runtime DRM detection only; never = keep out of automatic WebKit routing (no Safari support); review = something is unknown. Nothing activates automatically while route_provisional is true; activation needs experiments and approval. eme_desktop_web is never derived from a key-system array; it comes from explicit checks recorded in eme_evidence (direct, inferred, patch-g1, patch-g4 or none). Candidates need eme_desktop_web true and evidence other than 'inferred'.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": [
+      "service",
+      "domains",
+      "paths",
+      "category",
+      "region",
+      "eme_desktop_web",
+      "chromium_key_system",
+      "safari_key_system",
+      "safari_supported",
+      "safari_quality_cap",
+      "chrome_quality_cap",
+      "chromium_unsigned",
+      "session_hosts",
+      "evidence",
+      "notes",
+      "sources",
+      "safari_source",
+      "checked",
+      "route",
+      "route_provisional",
+      "rules",
+      "routable",
+      "unroutable_reason",
+      "session_domains",
+      "session_map",
+      "eme_evidence"
+    ],
+    "properties": {
+      "service": {
+        "type": "string"
+      },
+      "domains": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "paths": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "category": {
+        "type": "string"
+      },
+      "region": {
+        "type": "string"
+      },
+      "eme_desktop_web": {
+        "enum": [
+          true,
+          false,
+          "unknown"
+        ]
+      },
+      "chromium_key_system": {
+        "type": "array",
+        "items": {
+          "enum": [
+            "widevine",
+            "playready"
+          ]
+        }
+      },
+      "safari_key_system": {
+        "type": "array",
+        "items": {
+          "enum": [
+            "fairplay"
+          ]
+        }
+      },
+      "safari_supported": {
+        "enum": [
+          true,
+          false,
+          "unknown"
+        ]
+      },
+      "safari_quality_cap": {
+        "type": "string"
+      },
+      "chrome_quality_cap": {
+        "type": "string"
+      },
+      "chromium_unsigned": {
+        "enum": [
+          "works",
+          "capped",
+          "refused",
+          "unknown"
+        ]
+      },
+      "session_hosts": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "evidence": {
+        "enum": [
+          "primary",
+          "reported",
+          "deployment",
+          "candidate",
+          "unknown"
+        ]
+      },
+      "notes": {
+        "type": "string"
+      },
+      "sources": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "safari_source": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "checked": {
+        "type": "string"
+      },
+      "route": {
+        "enum": [
+          "candidate",
+          "detect-only",
+          "never",
+          "review"
+        ]
+      },
+      "route_provisional": {
+        "type": "boolean"
+      },
+      "rules": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "host",
+            "match",
+            "path_prefix"
+          ],
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "match": {
+              "enum": [
+                "suffix",
+                "exact"
+              ]
+            },
+            "path_prefix": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      },
+      "routable": {
+        "type": "boolean"
+      },
+      "unroutable_reason": {
+        "type": "string"
+      },
+      "session_domains": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "session_map": {
+        "enum": [
+          "complete",
+          "partial",
+          "unknown"
+        ]
+      },
+      "eme_evidence": {
+        "enum": [
+          "direct",
+          "inferred",
+          "none",
+          "patch-g1",
+          "patch-g4"
+        ]
+      }
+    }
+  }
+}

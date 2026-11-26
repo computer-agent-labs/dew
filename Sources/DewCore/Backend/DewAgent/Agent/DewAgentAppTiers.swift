@@ -65,7 +65,7 @@ public enum DewAgentAppTiers {
     .init(.zoomReset, .one, .page, done: "Actual size:"),
     // No Undo: whether Picture in Picture is on isn't something Dew can read back, so a second toggle could turn it on.
     .init(.togglePipInMainPage, .one, .page, done: "Picture in Picture:"),
-    .init(.pinPageAsApplet, .one, .page, done: "Pinned as an applet:"),
+    .init(.pinPageAsApplet, .one, .page, done: "Pinned page:"),
     .init(.savePage, .one, .page, done: "Saved to Unsorted:"),
     .init(.goBackToMainLockedUrl, .one, .page, done: "Back to its locked address:"),
     .init(.toggleRightPanel, .one, .window, done: "Side page", inverse: .toggleRightPanel, coversChat: true),

@@ -53,35 +53,16 @@ struct ButtonOverflowList: View {
     .e2eFrame("buttonOverflow.\(colorScheme == .dark ? "dark" : "light")")
   }
 
-  /// The clicked list is the key window: the command runs in the window it came from (its modals show only in the
-  /// active window), so that one is key again first. Only when the list's own popover is key (not another Dew window).
-  static func giveKeyBack(_ app: AppState) {
-    guard let window = app.window, let key = NSApp.keyWindow, key.parent === window else { return }
-    window.makeKey()
-  }
+  /// The clicked list is the key window: the command runs in the window it came from (`BarButtons.giveKeyBack`).
+  static func giveKeyBack(_ app: AppState) { BarButtons.giveKeyBack(app) }
 
-  /// A button's name, glyph and shortcut. One of the person's own whose command can't run here is named from the library
-  /// (`UserCommands.name`), never shown as its id. (A newer build's token has no button: it isn't drawn.)
+  /// A button's name, glyph and shortcut (`BarButtons.describe`).
   static func describe(_ item: ButtonLayout.Item, env: CommandEnvironment?,
                        library: BrowserLibrary? = nil) -> (title: String, icon: IconSpec, shortcut: [String]) {
-    if case .builtIn(let b) = item {
-      return (b.title, b.icon, env?.shortcuts.keycaps(for: b.command) ?? [])
-    }
-    if item.isSpace { return ("Space", .symbol("square.dashed"), []) }
-    if case .command(let id) = item, let env, let row = env.row(id) {
-      return (row.title, BarButtons.icon(id, row: row), env.rowShortcutStrings(id, row: row))
-    }
-    if case .command(let id) = item, let named = UserCommands.name(of: id, in: library) {
-      return (named.title, .symbol(named.emoji), [])
-    }
-    if case .command = item { return ("A command", .symbol("command"), []) }
-    return (item.token, .symbol("command"), [])
+    BarButtons.describe(item, env: env, library: library)
   }
 
-  static func isDisabled(_ item: ButtonLayout.Item, env: CommandEnvironment?) -> Bool {
-    guard case .command(let id) = item else { return false }
-    return env?.row(id)?.disabled ?? true
-  }
+  static func isDisabled(_ item: ButtonLayout.Item, env: CommandEnvironment?) -> Bool { BarButtons.isDisabled(item, env: env) }
 
   private func row(title: String, icon: IconSpec, shortcut: [String], disabled: Bool, id: String,
                    action: @escaping () -> Void) -> some View {

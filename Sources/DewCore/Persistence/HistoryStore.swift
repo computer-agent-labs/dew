@@ -82,6 +82,33 @@ public actor HistoryStore {
     return try database.writer.write { db in try useCase.execute(request, in: db) }
   }
 
+  /// Updates the recorded title of a specific visit whose title arrived after the visit was recorded (single-page apps
+  /// like Slack update `document.title` after `pushState` or initial `load`). Updates `historyItem.title` only when
+  /// `visitID` is still that item's latest visit so a late title from one tab cannot overwrite a newer visit from another.
+  /// Returns true if `historyItem.title` changed (so `HistoryIndex` needs updating).
+  @discardableResult
+  public func updateTitle(_ title: String, forVisitID visitID: Int64, url: URL) throws -> Bool {
+    guard !title.isEmpty, Self.shouldRecord(url) else { return false }
+    return try database.writer.write { db in
+      guard var visit = try HistoryVisitRecord.filter(Column("id") == visitID).fetchOne(db),
+            var item = try HistoryItemRecord.filter(Column("id") == visit.itemId).fetchOne(db),
+            item.url == url.absoluteString else { return false }
+      if visit.title != title {
+        visit.title = title
+        try visit.update(db)
+      }
+      let latestID = try Int64.fetchOne(
+        db,
+        sql: "SELECT id FROM historyVisit WHERE itemId = ? ORDER BY visitedAt DESC, id DESC LIMIT 1",
+        arguments: [visit.itemId]
+      )
+      guard latestID == visitID, item.title != title else { return false }
+      item.title = title
+      try item.update(db)
+      return true
+    }
+  }
+
   /// Full-text search. Each whitespace-separated token is a prefix query; results ranked by
   /// `visitCountScore` with a 10-day time decay (old LazySearch frecency), then bm25.
   public func search(_ text: String, limit: Int = 20, now: Date = Date()) throws -> [HistorySearchResult] {

@@ -66,7 +66,7 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
   /// out), picking it is picking Dew's own, which installs it. Another pick turns the blocker extension it replaces off,
   /// so two blockers never run at once. None (show ads) uninstalls uBlock Origin Lite, whoever installed it: picked
   /// again, Dew installs it again.
-  private func pickDefault(_ id: String, kind: ExtensionDefaultKind, install: DefaultInstallTiming) {
+  func pickDefault(_ id: String, kind: ExtensionDefaultKind, install: DefaultInstallTiming) {
     let before = kind == .adBlocker ? currentAdBlocker : currentPasswordManager
     let uBOL = UBlockOriginLite.id
     let id = kind == .adBlocker && id == uBOL && (model.info(uBOL) == nil || model.adBlockerRemoval != nil) ? ExtensionDefaults.builtIn : id
@@ -176,7 +176,8 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
       do {
         try await model.uninstall(info.id)
         removeIconFiles(info.id)
-        context.showToast(ToastRequest(title: "\(info.name) was uninstalled", icon: "trash.fill"))
+        // The account's: it goes from the other Macs too (live sync, `webext`).
+        context.showToast(Self.uninstalledToast(name: info.name, fromOtherMacs: syncsWithOtherMacs() && ExtensionsModel.syncs(info)))
         // Another blocker gone: Dew's own takes over, as the question said.
         if wasAdBlocker { installDewAdBlocker(announce: true) }
       } catch {

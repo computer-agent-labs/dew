@@ -72,7 +72,13 @@ public enum AppScopes {
     }
   }
 
-  public static func app(id: String) -> AppletCatalog.App? { AppletCatalog.all.first { $0.id == id } }
+  public static func app(id: String) -> AppletCatalog.App? { AppletCatalog.appByID[id] }
+
+  /// Whether `url` belongs to a web app with a dedicated registered `AppScope` (Slack, Notion, GitHub, Linear, …).
+  public static func hasRegisteredScope(for url: URL?) -> Bool {
+    guard let app = app(for: url) else { return false }
+    return registered[app.id] != nil
+  }
 
   /// The catalog app a page belongs to (its host, without "www."; a subdomain of an app's host counts, as Slack's
   /// `northwind.slack.com`).
@@ -86,6 +92,21 @@ public enum AppScopes {
     }
     // iCloud's apps share one host too: Notes is its own app, the rest stay iCloud Mail's.
     if host == "icloud.com", url?.path.hasPrefix("/notes") == true { return app(id: "apple notes") }
+    return app(forNormalizedHost: host)
+  }
+
+  /// Whether `app(for:)` inspects the URL path for this normalised host (keep in sync with `app(for:)`).
+  static func usesPath(forNormalizedHost host: String) -> Bool {
+    host == "docs.google.com" || host == "icloud.com"
+  }
+
+  /// The catalog app a bare domain/host belongs to (without constructing a `URL` for each domain).
+  public static func app(forHost rawHost: String?) -> AppletCatalog.App? {
+    guard let host = AppletCatalog.normalizedHost(rawHost) else { return nil }
+    return app(forNormalizedHost: host)
+  }
+
+  static func app(forNormalizedHost host: String) -> AppletCatalog.App? {
     if let app = AppletCatalog.appByHost[host] { return app }
     var parts = host.split(separator: ".")
     while parts.count > 2 {
@@ -179,9 +200,10 @@ public enum AppScopes {
 
   static let coreScopes: [AppScope] = [slack, notion, github, linear]
 
-  /// Slack: workspaces, channels and DMs. `app.slack.com/client/<team>/<channel>`: a channel id starts with C (G for an
-  /// older private one), a DM's with D. Titles read "general (Channel) - Northwind Labs - Slack", "Jane (DM) - Northwind Labs - Slack".
-  static let slack = AppScope("slack", kinds: ["Workspace", "Channel", "DM"],
+  /// Slack: workspaces, channels, DMs and apps. `app.slack.com/client/<team>/<channel>`: a channel id starts with C (G
+  /// for an older private one), a DM's (or app DM's) with D. Titles read "general (Channel) - Northwind Labs - Slack",
+  /// "Jane (DM) - Northwind Labs - Slack", "GitHub (App) - Northwind Labs - Slack".
+  static let slack = AppScope("slack", kinds: ["Workspace", "Channel", "DM", "App"],
                               actions: [AppAction("New message", "https://app.slack.com/client", symbol: "square.and.pencil")]) { url, title in
     // Unread marks in front ("* ", "! ") go; a title that is only a count ("2 new items - Slack") names nothing.
     var bare = title.trimmingCharacters(in: .whitespaces)
@@ -190,13 +212,22 @@ public enum AppScopes {
     // The workspace is the last part that isn't an unread count ("general (Channel) - 3 new items - Northwind Labs").
     let workspace = parts.dropFirst().last { !isNoise($0) }
     let path = url.pathComponents.filter { $0 != "/" }
-    func label(_ first: String?) -> String {
+    func isSlackID(_ value: String, prefixes: String) -> Bool {
+      guard let first = value.first, prefixes.contains(first), value.count >= 2 else { return false }
+      return value.dropFirst().allSatisfy { $0.isASCII && ($0.isUppercase || $0.isNumber) }
+    }
+    func label(_ first: String?) -> (name: String, isApp: Bool) {
       var name = first ?? ""
-      for suffix in [" (Channel)", " (DM)", " (Private channel)", " (Group DM)"] where name.hasSuffix(suffix) { name = String(name.dropLast(suffix.count)) }
-      return name.hasPrefix("#") ? String(name.dropFirst()) : name
+      let isApp = name.hasSuffix(" (App)")
+      for suffix in [" (Channel)", " (DM)", " (Private channel)", " (Group DM)", " (App)"] where name.hasSuffix(suffix) {
+        name = String(name.dropLast(suffix.count))
+      }
+      if name.hasPrefix("#") { name = String(name.dropFirst()) }
+      return (name, isApp)
     }
     if path.first == "client", path.count >= 2 {
       let team = path[1]
+      guard isSlackID(team, prefixes: "TE") else { return nil }
       let teamURL = URL(string: "https://app.slack.com/client/\(team)")!
       // The workspace's own page is titled by the workspace alone ("Northwind Labs - Slack").
       guard path.count >= 3 else {
@@ -205,16 +236,20 @@ public enum AppScopes {
       }
       let id = path[2]
       let place = URL(string: "https://app.slack.com/client/\(team)/\(id)")!
-      let name = label(parts.first)
-      guard !name.isEmpty else { return nil }
-      if id.hasPrefix("D") { return ("DM", name, workspace, place) }
-      if id.hasPrefix("C") || id.hasPrefix("G") { return ("Channel", name, workspace, place) }
+      let (name, isApp) = label(parts.first)
+      guard !name.isEmpty, name.caseInsensitiveCompare("Slack") != .orderedSame else { return nil }
+      if isSlackID(id, prefixes: "D") { return (isApp ? "App" : "DM", name, workspace, place) }
+      if isSlackID(id, prefixes: "CG") { return ("Channel", name, workspace, place) }
       return nil
     }
-    // `<team>.slack.com/archives/<channel>`.
-    if path.first == "archives", path.count >= 2 {
-      let name = label(parts.first)
-      return name.isEmpty ? nil : (path[1].hasPrefix("D") ? "DM" : "Channel", name, workspace, canonical(url))
+    // `<team>.slack.com/archives/<channel>` (drop trailing message permalink segments like `/p1700...`).
+    if path.first == "archives", path.count >= 2, isSlackID(path[1], prefixes: "CGD") {
+      let (name, isApp) = label(parts.first)
+      guard !name.isEmpty, name.caseInsensitiveCompare("Slack") != .orderedSame else { return nil }
+      let kind = path[1].hasPrefix("D") ? (isApp ? "App" : "DM") : "Channel"
+      var components = URLComponents(url: canonical(url), resolvingAgainstBaseURL: false)
+      components?.path = "/archives/\(path[1])"
+      return (kind, name, workspace, components?.url ?? canonical(url))
     }
     return nil
   }

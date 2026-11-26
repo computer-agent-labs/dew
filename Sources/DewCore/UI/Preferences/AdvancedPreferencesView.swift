@@ -42,10 +42,11 @@ struct AdvancedPreferencesView: View {
                        }),
                        choices: HighRefreshRate.allCases.map { DewChoice($0.title, $0) })
           .uiAnchor("settings.high-refresh-rate")
+        let hardwareAV1 = YouTubeVideoCodec.cachedHardwareDecodesAV1 ?? YouTubeVideoCodec.hardwareDecodesAV1
         SettingsToggle("Hardware video on YouTube",
-                       subtitle: YouTubeVideoCodec.hardwareDecodesAV1 ? "This Mac already plays YouTube's AV1 in hardware."
+                       subtitle: hardwareAV1 ? "This Mac already plays YouTube's AV1 in hardware."
                          : "Uses less battery. Reload YouTube to apply.",
-                       disabled: YouTubeVideoCodec.hardwareDecodesAV1, isOn: pref(.preferHardwareVideoOnYouTube))
+                       disabled: hardwareAV1, isOn: pref(.preferHardwareVideoOnYouTube))
           .uiAnchor("settings.hardware-video-on-youtube")
       }
       SettingsGroup("Experimental") {
@@ -53,6 +54,10 @@ struct AdvancedPreferencesView: View {
                        subtitle: "Keeps the sidebar as it is. Turn it off to try what's new: workspaces in a row under the title, and locked pages in their own section above Tidy and Clear.",
                        isOn: pref(.classicSidebar))
           .uiAnchor("settings.classic-sidebar")
+        SettingsToggle("Play protected video with WebKit",
+                       subtitle: "Streaming sites open in a WebKit page, like Safari, so their protected video plays. If it can't play there, Dew tries Chromium, then offers Safari or Chrome.",
+                       isOn: pref(.playProtectedVideoWithWebKit))
+          .uiAnchor("settings.play-protected-video-with-webkit")
       }
     }
   }
@@ -104,13 +109,11 @@ struct DownloadLocationRow: View {
 
   var body: some View {
     SettingsRow("Save downloads to") {
-      DewPicker(selection: Binding<Choice>(get: { folder != nil ? .folder : .ask }, set: choose), choices: [
+      DewPopUpPicker("Save downloads to", selection: Binding<Choice>(get: { folder != nil ? .folder : .ask }, set: choose), choices: [
         DewChoice((folder ?? Preferences.defaultDownloadsFolder).lastPathComponent, .folder, systemImage: "folder"),
         DewChoice("Other…", .other),
         DewChoice("Ask each time", .ask, dividerBefore: true),
       ])
-      .pickerStyle(.menu)
-      .labelsHidden()
       .fixedSize()
       .frame(width: SettingsMetrics.pickerWidth, alignment: .trailing)
       .accessibilityLabel("Save downloads to")

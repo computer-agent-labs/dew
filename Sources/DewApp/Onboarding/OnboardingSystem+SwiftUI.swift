@@ -22,7 +22,7 @@ extension OnboardingSystem {
     switch model.page {
     case .importData:
       switch model.importStage {
-      case .pick:
+      case .pick, .profiles:
         break
       case .what, .importing:
         let targets = Set(importRows.filter(isOn).compactMap(\.target))
@@ -54,7 +54,7 @@ extension OnboardingSystem {
     case .appIcon:
       // The Dock under the window, the icon picked in it.
       spec.overlay = .dock(icon: appIcon.rawValue)
-    case .look, .basics, .defaultBrowser, .welcome:
+    case .look, .basics, .ai, .agents, .defaultBrowser, .welcome:
       break
     }
     if model.page != .importData, colorScheme == .magic { spec.frameTint = magicTint.opacity(0.15) }
@@ -67,14 +67,20 @@ extension OnboardingSystem {
         spec.accentDark = Color(rgba: dark).opacity(0.45)
       }
     }
-    if model.page == .basics {
-      spec.overlay = .lazySearch(lazySearchLook)
+    if model.page == .basics || model.page == .ai {
+      // The AI step lights Dew Agent's row (it comes and goes with the switch), Search your way the search's.
+      var look = lazySearchLook
+      look.aiLit = model.page == .ai
+      spec.overlay = .lazySearch(look)
     }
     // macOS's prompt, until Dew is the default (then there's nothing to confirm). While the real one is up, not the
     // picture (two prompts at once, the picture's looking like the one to click): the preview waits for it instead.
     if model.page == .defaultBrowser, !dewIsDefault {
       spec.overlay = askingForDefault ? .macOSAsking : .defaultBrowserAlert(current: defaultBrowserName ?? "Safari")
     }
+    // The sidebar as the app will show it: a new account's comes with the workspace row (Classic sidebar off; the
+    // Locked section follows the same switch), one already set the way it was keeps its column.
+    spec.workspaceRow = app?.preferences.lockedSectionEnabled ?? LockedSection.isEnabled
     return spec
   }
 

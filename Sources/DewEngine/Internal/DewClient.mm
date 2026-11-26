@@ -1,6 +1,8 @@
 #import "DewClient.h"
 #import "DewPumpActivity.h"
 
+#include <dlfcn.h>
+
 #include "include/cef_command_ids.h"
 #include "include/cef_parser.h"
 #include "include/wrapper/cef_helpers.h"
@@ -306,6 +308,9 @@ bool Client::OnBeforePopup(CefRefPtr<CefBrowser> browser,
   if (!b) {
     return true;  // Never let Chrome create stray windows for unknown openers.
   }
+  // CEF fills `settings` from the opener's before this call: a popup (and a Document PiP) starts on the page base, not
+  // on whatever the opener's browser was made with (`dew::PageBaseColor`).
+  settings.background_color = dew::PageBaseColor();
   if (target_disposition == CEF_WOD_NEW_PICTURE_IN_PICTURE) {
     // Document Picture-in-Picture: Chrome hosts it in its own always-on-top PiP window.
     CefRefPtr<Client> pip = new Client(nil, Kind::kPictureInPicture);
@@ -390,6 +395,7 @@ std::string LiveBrowserSummary() {
 }
 
 void Client::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
+  DewPumpNoteFastLoadBurst();
   LaunchMark("engine.firstBrowserCreated");
   Log("OnAfterCreated id=%d kind=%d", browser->GetIdentifier(), (int)kind_);
   LiveBrowsers()[browser->GetIdentifier()] = browser;
@@ -531,8 +537,10 @@ bool Client::OnContentsBoundsChange(CefRefPtr<CefBrowser> browser, const CefRect
 // MARK: Load
 
 void Client::OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool isLoading, bool canGoBack, bool canGoForward) {
-  DewPumpNoteActivity();  // a load starts or stops: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
   if (DewBrowser* b = Resolve(browser)) {
+    if (b.isVisible) {
+      DewPumpNoteActivity();  // visible load starts or stops: keep the busy bound for 2 s (DewPumpBound.h)
+    }
     [b onLoadingState:isLoading canGoBack:canGoBack canGoForward:canGoForward];
   }
 }
@@ -618,18 +626,26 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
                             CefRefPtr<CefRequest> request,
                             bool user_gesture,
                             bool is_redirect) {
-  if (frame->IsMain()) {
-    DewPumpNoteActivity();  // a page's navigation starts: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
-  }
   DewBrowser* b = Resolve(browser);
   if (!b) {
     return false;
+  }
+  const bool main = frame->IsMain();
+  if (main && b.isVisible) {
+    DewPumpNoteActivity();  // visible main-frame navigation starts: keep the busy bound for 2 s (DewPumpBound.h)
+  }
+  if (!main && !is_redirect && b.skipsSimpleSubframePolicy) {
+    const std::string raw = request->GetURL().ToString();
+    if ((raw.size() > 7 && strncasecmp(raw.c_str(), "http://", 7) == 0) ||
+        (raw.size() > 8 && strncasecmp(raw.c_str(), "https://", 8) == 0)) {
+      // Fast path: non-redirect http(s) subframes always allow without allocating NSURL/NSString/method.
+      return false;
+    }
   }
   NSURL* url = ToURL(request->GetURL());
   if (!url) {
     return false;
   }
-  const bool main = frame->IsMain();
   const bool post = request->GetMethod().ToString() == "POST";
   // A Chromium page or DevTools' front end reached some other way than Dew's own load (an extension's tabs.update, a
   // tab Chrome made): what opens a stand-in opens that instead, and a tab Chrome made on a New Tab page opens
@@ -657,11 +673,14 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
     // The pending navigation goes on at its new address, also when it's cancelled here (its abort names that address).
     [b onMainFrameNavigationStarted:url redirect:YES post:post];
   }
+  CefRefPtr<CefPostData> body = request->GetPostData();
   DewNavigationPolicy policy = [b decidePolicyForURL:url
                                         isMainFrame:main
                                         userGesture:user_gesture
                                          isRedirect:is_redirect
-                                         transition:TransitionName(request->GetTransitionType())];
+                                         transition:TransitionName(request->GetTransitionType())
+                                             method:ToNS(request->GetMethod())
+                                            hasBody:body && body->GetElementCount() > 0];
   if (policy != DewNavigationPolicyAllow) {
     return true;
   }
@@ -689,6 +708,10 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
   }
   if (main && !is_redirect) {
     [b onMainFrameNavigationStarted:url redirect:NO post:post];
+  }
+  if (main && b.isVisible) {
+    DewPumpNoteFastLoadBurst();
+    DewPumpNotePendingNavigation();
   }
   return false;
 }
@@ -742,7 +765,27 @@ bool Client::OnCertificateError(CefRefPtr<CefBrowser> browser,
     case ERR_CERT_INVALID: desc = @"ERR_CERT_INVALID"; break;
     default: break;
   }
-  DewPromptRequest* req = [DewPromptRequest certificateErrorWithURL:ToURL(request_url) code:cert_error description:desc callback:callback];
+  // Pending patch 0024: a host that only allows secure connections (HSTS) gets no way past the error, as in Chrome.
+  // Without the export, every error can be continued past, as before.
+  static const auto isStrict = reinterpret_cast<bool (*)()>(dlsym(FrameworkImage(), "dew_certificate_error_is_strict_v1"));
+  const BOOL strict = isStrict && isStrict();
+  // The certificate the warning shows: Continue anyway lets through only that one (`TabRuntime.answerCertificateQuestion`).
+  NSData* der = nil;
+  if (ssl_info) {
+    if (CefRefPtr<CefX509Certificate> cert = ssl_info->GetX509Certificate()) {
+      if (CefRefPtr<CefBinaryValue> bytes = cert->GetDEREncoded()) {
+        NSMutableData* data = [NSMutableData dataWithLength:bytes->GetSize()];
+        bytes->GetData(data.mutableBytes, data.length, 0);
+        der = data;
+      }
+    }
+  }
+  DewPromptRequest* req = [DewPromptRequest certificateErrorWithURL:ToURL(request_url)
+                                                             code:cert_error
+                                                      description:desc
+                                                           strict:strict
+                                                serverCertificate:der
+                                                         callback:callback];
   [b onPrompt:req];
   return true;
 }
@@ -1073,6 +1116,12 @@ void Client::OnBeforeContextMenu(CefRefPtr<CefBrowser> browser,
 // Native NSMenu for Chromium's context menu model (Chrome's own menu would be owned by the ghost window).
 #import "DewContextMenuPresent.h"
 
+@implementation DewBrowser (ShownContextMenu)
++ (NSMenu*)testShownContextMenu {
+  return DewShownContextMenu;
+}
+@end
+
 namespace dew {
 namespace {
 
@@ -1276,15 +1325,21 @@ bool Client::OnFileDialog(CefRefPtr<CefBrowser> browser,
 // setUserScripts update) receive the current list when the frame connects; the helper keeps the newest version.
 void Client::OnFrameAttached(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, bool reattached) {
   DewEngineCore* engine = [DewEngineCore current];
+  DewBrowser* b = Resolve(browser);
   if (engine && frame) {
-    [engine sendUserScriptsToFrame:frame];
-    // The High refresh rate of now (patch 0027): a renderer started before the last change has only this.
-    [engine sendMainFrameRateToFrame:frame];
+    const int scriptsVersion = engine.scriptsVersion;
+    if (!b || [b needsScriptsSyncForFrame:frame version:scriptsVersion]) {
+      [engine sendUserScriptsToFrame:frame];
+    }
+    // The High refresh rate of now (patch 0027): only needed after a live rate change (otherwise every renderer
+    // already received the launch rate via kMainFrameFullRateSwitch in OnWebKitInitialized).
+    [engine sendMainFrameRateIfChangedToFrame:frame];
+    // And WebKit routing's protected playback watch of now (its EME hooks), over the page's creation-time extra_info.
+    [engine sendProtectedPlaybackWatchToFrame:frame];
   }
   // And whether Dew shows the page: a renderer that came after the browser's creation (another site, a frame of its
-  // own) has only this.
-  DewBrowser* b = Resolve(browser);
-  if (b && frame) {
+  // own) has only this once visibility has changed since creation.
+  if (b && frame && [b needsShownSync]) {
     [b sendShownStateToFrame:frame];
   }
 }

@@ -75,12 +75,18 @@ settings:
     STRIP_INSTALLED_PRODUCT: YES
     COPY_PHASE_STRIP: NO
     ENABLE_USER_SCRIPT_SANDBOXING: NO
+    ASSETCATALOG_COMPILER_OPTIMIZATION: space
   configs:
     Debug:
       SWIFT_OPTIMIZATION_LEVEL: -Onone
     Release:
       SWIFT_OPTIMIZATION_LEVEL: -O
       SWIFT_COMPILATION_MODE: wholemodule
+      DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+    ReleaseE2E:
+      SWIFT_OPTIMIZATION_LEVEL: -O
+      SWIFT_COMPILATION_MODE: wholemodule
+      DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
 
 packages:
   # GRDB built on SQLCipher (Hindsight's file is encrypted): Zetetic's managed fork, GRDB's own SQLCipher recipe on each
@@ -110,13 +116,24 @@ targetTemplates:
     settings:
       base:
         HEADER_SEARCH_PATHS: $(CEF_ROOT)
-        OTHER_LDFLAGS: $(CEF_ROOT)/build/libcef_dll_wrapper/libcef_dll_wrapper.a
+        FRAMEWORK_SEARCH_PATHS: $(CEF_ROOT)/Release
+        OTHER_LDFLAGS:
+          - $(CEF_ROOT)/build/libcef_dll_wrapper/libcef_dll_wrapper.a
+          - -Xlinker
+          - -needed_framework
+          - -Xlinker
+          - '"Chromium Embedded Framework"'
+          - -Wl,-headerpad_max_install_names
         GCC_PREPROCESSOR_DEFINITIONS: ["$(inherited)", "CEF_USE_SANDBOX=1", "NDEBUG=1"]
         OTHER_CPLUSPLUSFLAGS: ["$(inherited)", "-fno-rtti", "-fno-exceptions", "-Wno-comma", "-Wno-shorten-64-to-32"]
         GENERATE_INFOPLIST_FILE: NO
         SKIP_INSTALL: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
         CLANG_ENABLE_OBJC_ARC: YES
+        # Config/Helper-Info.plist's NSUserNotificationAlertStyle: macOS's default style for the notifications a helper
+        # posts. Only the Alerts helper posts any (below).
+        DEW_HELPER_NOTIFICATION_STYLE: banner
+        ENABLE_DEBUG_DYLIB: NO
 
 targets:
   DewCore:
@@ -133,7 +150,6 @@ targets:
       # private-end
     dependencies:
       - package: GRDB
-      - package: ConvexMobile
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
@@ -167,6 +183,41 @@ targets:
         OTHER_CPLUSPLUSFLAGS: ["$(inherited)", "-fno-rtti", "-fno-exceptions", "-Wno-comma", "-Wno-shorten-64-to-32"]
         CLANG_ENABLE_OBJC_ARC: YES
 
+  DewSync:
+    type: framework
+    platform: macOS
+    sources:
+      - path: Sources/DewSync
+    dependencies:
+      - target: DewCore
+      - package: ConvexMobile
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.sync
+        SKIP_INSTALL: YES
+        STRIP_STYLE: non-global  # keeps @objc DewSyncDoorbellFactory for Bundle.load()
+        DEFINES_MODULE: YES
+        UNEXPORTED_SYMBOLS_FILE: Config/DewSync-unexported.txt
+        LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/../Frameworks", "@loader_path/../../.."]
+
+  DewUpdates:
+    type: framework
+    platform: macOS
+    sources:
+      - path: Sources/DewUpdates
+    dependencies:
+      - target: DewCore
+      - package: Sparkle
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.updates
+        SKIP_INSTALL: YES
+        STRIP_STYLE: non-global  # keeps @objc DewUpdatesFactory for Bundle.load()
+        DEFINES_MODULE: YES
+        LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/../Frameworks", "@loader_path/../../.."]
+
   Dew:
     type: application
     platform: macOS
@@ -185,11 +236,24 @@ targets:
         embed: true
       - target: DewEngine
         embed: true
-      - package: Sparkle
+      # Loaded lazily via Bundle.load() (`ConvexDoorbell.start`, `AppUpdater` / `NewerEngineGuard`) so pre-main dyld
+      # never maps static libconvexmobile.a, Sparkle, or ServiceManagement.
+      - target: DewSync
+        embed: true
+        link: false
+      - target: DewUpdates
+        embed: true
+        link: false
       # SQLCipher, GRDB's SQLite: a dynamic framework from GRDB's package, linked by DewCore. Xcode embeds a package's
       # framework only in a target that depends on the package itself, and GRDB in the app too would be a second copy of
       # GRDB, so the app embeds the built framework here without linking it.
       - framework: SQLCipher.framework
+        implicit: true
+        embed: true
+        link: false
+      # Sparkle: dynamic binary XCFramework linked by DewUpdates (not Dew). Embedded without linking so Dew never maps
+      # Sparkle before main().
+      - framework: Sparkle.framework
         implicit: true
         embed: true
         link: false
@@ -261,6 +325,10 @@ targets:
         PRODUCT_NAME: Dew Helper (Alerts)
         PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.helper.alerts
         INFOPLIST_FILE: Config/Helper-Info.plist
+        # Chromium shows a site's notifications that stay until dismissed (`requireInteraction`) and progress ones
+        # through this helper (the rest come from Dew itself, as banners): they default to Alerts, which stay on
+        # screen. People can change the style in System Settings › Notifications.
+        DEW_HELPER_NOTIFICATION_STYLE: alert
 
   # `dew`: drives a running Dew from the command line. Foundation and AppKit only, so it starts at once and runs from a
   # link on the PATH; it shares only the wire format with the app. The target isn't called `dew`: Xcode keeps a target's
@@ -295,10 +363,18 @@ targets:
       # private-end
     dependencies:
       - target: DewCore
+        embed: false
+      - target: DewSync
+        link: false
+        embed: false
+      - target: DewUpdates
+        link: false
+        embed: false
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.coretests
+        LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@loader_path/../../.."]
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(DEW_GLASS_CONDITION) $(DEW_E2E_CONDITION)
 
   # The engine's parts that need neither CEF nor the app (CEF-free headers in Sources/DewEngine and its Internal).

@@ -51,6 +51,7 @@ public final class ShortcutStore {
     self.remappableOrder = remappableOrder
     self.remappableIDs = Set(remappableOrder)
     self.layoutID = layoutID
+    self.settings.onSearchFromAnyAppChange = { [weak self] in self?.rebuild() }
     rebuild()
   }
 
@@ -200,48 +201,69 @@ public final class ShortcutStore {
   public func searchFromAnyAppPress(dewInFront: Bool, dewActive: Bool) -> SearchFromAnyAppPress {
     guard let keys = searchFromAnyAppShortcut else { return .nothing }
     if dewInFront {
-      let command = standardMapping.entries.first { !DefaultShortcuts.systemWide.contains($0.id) && $0.shortcuts.contains(keys) }
-      return command.map { .inApp($0.id) } ?? .nothing
+      if let command = standardMapping.entries.first(where: { !DefaultShortcuts.systemWide.contains($0.id) && !DefaultShortcuts.popupOnly.contains($0.id) && $0.shortcuts.contains(keys) }) {
+        return .inApp(command.id)
+      }
+      if mappingMode == .traditional {
+        return .inApp(.searchFromAnyApp)
+      }
+      return .nothing
     }
     return dewActive ? .nothing : .search
   }
 
-  /// Shortcuts appearing more than once across the standard mapping (each occurrence listed). The system-wide ones only
-  /// work outside Dew: they conflict with nothing in it.
+  /// Shortcuts appearing more than once within the app mapping or within the popup mapping (each occurrence listed).
+  /// System-wide hot keys live outside both and conflict with nothing.
   public var conflictingShortcuts: [Shortcut] {
-    let all = standardMapping.entries.filter { !DefaultShortcuts.systemWide.contains($0.id) }.flatMap(\.shortcuts)
-    var seen = Set<Shortcut>()
-    var conflicting = Set<Shortcut>()
-    for shortcut in all where !seen.insert(shortcut).inserted { conflicting.insert(shortcut) }
-    return all.filter { conflicting.contains($0) }
+    func duplicates(in entries: [ShortcutMapping.Entry]) -> [Shortcut] {
+      let all = entries.flatMap(\.shortcuts)
+      var seen = Set<Shortcut>()
+      var conflicting = Set<Shortcut>()
+      for shortcut in all where !seen.insert(shortcut).inserted { conflicting.insert(shortcut) }
+      return all.filter { conflicting.contains($0) }
+    }
+    let appEntries = standardMapping.entries.filter {
+      !DefaultShortcuts.systemWide.contains($0.id) && !DefaultShortcuts.popupOnly.contains($0.id)
+    }
+    return duplicates(in: appEntries) + duplicates(in: popupMapping.entries)
   }
 
-  /// Commands whose shortcuts conflict with another command's.
+  /// Commands whose shortcuts conflict with another command's in the same context (app or popup).
   public var conflictingCommandIDs: Set<CommandID> {
-    let conflicting = Set(conflictingShortcuts)
-    return Set(standardMapping.entries.filter { !DefaultShortcuts.systemWide.contains($0.id) && $0.shortcuts.contains { conflicting.contains($0) } }
-      .map(\.id))
+    let appEntries = standardMapping.entries.filter {
+      !DefaultShortcuts.systemWide.contains($0.id) && !DefaultShortcuts.popupOnly.contains($0.id)
+    }
+    func ids(in entries: [ShortcutMapping.Entry]) -> Set<CommandID> {
+      var seen = Set<Shortcut>()
+      var dupes = Set<Shortcut>()
+      for s in entries.flatMap(\.shortcuts) where !seen.insert(s).inserted { dupes.insert(s) }
+      return Set(entries.filter { $0.shortcuts.contains { dupes.contains($0) } }.map(\.id))
+    }
+    return ids(in: appEntries).union(ids(in: popupMapping.entries).intersection(DefaultShortcuts.popupOnly))
   }
 
   /// The other commands that have `shortcut` too, in mapping order (Preferences › Shortcuts names them on a clashing
-  /// row, whatever the search shows). The system-wide ones clash with nothing.
+  /// row, whatever the search shows). System-wide keys clash with nothing; Peek-only keys check popup peers.
   public func commands(sharing shortcut: Shortcut, with id: CommandID) -> [CommandID] {
     guard !DefaultShortcuts.systemWide.contains(id) else { return [] }
+    if DefaultShortcuts.popupOnly.contains(id) {
+      return popupMapping.entries
+        .filter { $0.id != id && $0.shortcuts.contains(shortcut) }
+        .map { entry in DefaultShortcuts.popupBorrowing.first { $0.0 == entry.id }?.1 ?? entry.id }
+    }
     return standardMapping.entries
-      .filter { $0.id != id && !DefaultShortcuts.systemWide.contains($0.id) && $0.shortcuts.contains(shortcut) }
+      .filter { $0.id != id && !DefaultShortcuts.systemWide.contains($0.id) && !DefaultShortcuts.popupOnly.contains($0.id) && $0.shortcuts.contains(shortcut) }
       .map(\.id)
   }
 
-  /// Popup-modal mapping: 4 commands borrowing other commands' shortcuts, + a Peek's own keys (`peekShortcuts`) that no
-  /// borrowed one takes.
+  /// Popup-modal mapping: borrowed commands and Peek's own editable keys (`popupOnlyOrder`).
   public var popupMapping: ShortcutMapping {
     var mapping = ShortcutMapping()
     for (popupCommand, source) in DefaultShortcuts.popupBorrowing {
       if let shortcuts = standardMapping[source] { mapping.set(shortcuts, for: popupCommand) }
     }
-    for peek in DefaultShortcuts.peekShortcuts where mappingMode == .traditional || !peek.traditionalOnly {
-      guard !mapping.entries.contains(where: { $0.shortcuts.contains(peek.shortcut) }) else { continue }
-      mapping.append(peek.shortcut, for: peek.command)
+    for id in DefaultShortcuts.popupOnlyOrder {
+      if let own = standardMapping[id], !own.isEmpty { mapping.set(own, for: id) }
     }
     return mapping
   }
@@ -396,11 +418,27 @@ public final class ShortcutStore {
         if kept.count != shortcuts.count { mapping.set(kept, for: id) }
       }
     }
-    standardMapping = DefaultShortcuts.yieldingLast(mapping)
+    let remappedIDs = Set(remaps.keys.map { CommandID($0) })
+    standardMapping = DefaultShortcuts.yieldingLast(mapping, except: remappedIDs)
     layoutTable = KeyboardLayouts.table(forLayoutID: layoutID, custom: customLayoutTables)
 
-    // System-wide hot keys aren't matched inside Dew.
-    var app = standardMapping.filter { !DefaultShortcuts.systemWide.contains($0.id) }
+    // Peek-only shortcuts stay in `popupMapping`. System-wide hot keys (`searchFromAnyApp`) stay out of `appMapping`
+    // for any shortcut another in-app command uses (Modern's ⌥⌘N New Window); in Traditional, free keys join
+    // `appMapping` while "Search from any app" is enabled so ⌥⌘N works inside Dew too (Arc's Little Arc).
+    let inAppKeys = Set(standardMapping.entries
+      .filter { !DefaultShortcuts.systemWide.contains($0.id) && !DefaultShortcuts.popupOnly.contains($0.id) }
+      .flatMap(\.shortcuts))
+    var app = ShortcutMapping()
+    for entry in standardMapping.entries {
+      if DefaultShortcuts.popupOnly.contains(entry.id) { continue }
+      if DefaultShortcuts.systemWide.contains(entry.id) {
+        guard mappingMode == .traditional, settings.settings.searchFromAnyApp else { continue }
+        let free = entry.shortcuts.filter { !inAppKeys.contains($0) }
+        if !free.isEmpty { app.set(free, for: entry.id) }
+        continue
+      }
+      app.set(entry.shortcuts, for: entry.id)
+    }
     if let table = layoutTable {
       app = app.mapShortcuts { table.convert($0) }
     }
@@ -412,10 +450,9 @@ public final class ShortcutStore {
     prepareCommandKeys()
   }
 
-  /// macOS's keys for the shortcuts in use, asked when the layout or the mapping changes, not on a key (+ ⌘; which the
-  /// pipeline checks outside the mapping).
+  /// macOS's keys for the shortcuts in use, asked when the layout or the mapping changes, not on a key.
   private func prepareCommandKeys() {
     guard let translator else { return }
-    translator.prepareCommandKeys(for: appMapping.entries.flatMap(\.shortcuts) + popupMapping.entries.flatMap(\.shortcuts) + [Shortcut(";", .command)])
+    translator.prepareCommandKeys(for: appMapping.entries.flatMap(\.shortcuts) + popupMapping.entries.flatMap(\.shortcuts))
   }
 }

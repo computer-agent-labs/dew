@@ -15,9 +15,9 @@ struct AppletPickerModalView: View {
   @State private var highlight = 0
   @State private var highlightByMouse = false
   /// Where the pointer was when the tiles last changed under it (open, typing, keyboard scrolling): a hover only counts
-  /// once it has moved from there, so a resting pointer doesn't take the highlight from the first result (as the old
-  /// modals' `HighlightState` blocks hover after a change).
-  @State private var restingPointer: CGPoint?
+  /// once it has moved from there, so a resting pointer doesn't take the highlight from the first result
+  /// (`RestingPointer`, as the command bar's and the list modals' rows).
+  @State private var resting = RestingSpot()
   /// The user's sites, ranked when the picker opens (history can be large), so the first frame is the final one.
   @State private var visited: [AppletChoice]
 
@@ -46,10 +46,10 @@ struct AppletPickerModalView: View {
       VStack(spacing: 4) {
         HStack(alignment: .center, spacing: 9) {
           Image(systemName: "square.grid.3x2.fill").foregroundColor(theme.accent)
-          Text("Add an applet").foregroundColor(.primary)
+          Text("Add a pinned page").foregroundColor(.primary)
         }
         .font(.title.weight(.bold))
-        Text("\(placesLeft) \(placesLeft == 1 ? "place" : "places") left. Pick an app, or type any address.")
+        Text("\(placesLeft) \(placesLeft == 1 ? "place" : "places") left. Pick a site, or type any address.")
           .foregroundColor(.secondary)
           .padding(.bottom, 10)
         searchField(flat: flat, sections: sections)
@@ -62,7 +62,7 @@ struct AppletPickerModalView: View {
         ScrollView(.vertical, showsIndicators: false) {
           VStack(alignment: .leading, spacing: 0) {
             if flat.isEmpty {
-              Text("No app matches “\(text)”. Type a web address to pin any site.")
+              Text("No site matches “\(text)”. Type a web address to pin any site.")
                 .foregroundColor(.secondary)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 40)
@@ -102,7 +102,7 @@ struct AppletPickerModalView: View {
         .frame(height: Self.bodyHeight)
         .onChange(of: highlight) { _, index in
           guard !highlightByMouse, flat.indices.contains(index) else { highlightByMouse = false; return }
-          restingPointer = NSEvent.mouseLocation
+          resting.pointer.rest()
           withAnimation(Motion.scaled(.easeOut(duration: 0.12))) { proxy.scrollTo(scrollIDs[index]) }
         }
       }
@@ -113,11 +113,11 @@ struct AppletPickerModalView: View {
     }
     .panelOverlay(showOverlay: true, cornerRadius: 18)
     .onAppear {
-      restingPointer = NSEvent.mouseLocation
+      resting.pointer.rest()
       highlight = firstPickable(in: self.sections.flatMap(\.choices))
     }
     .onChange(of: text) { _, _ in
-      restingPointer = NSEvent.mouseLocation
+      resting.pointer.rest()
       highlight = firstPickable(in: self.sections.flatMap(\.choices))
     }
   }
@@ -128,7 +128,7 @@ struct AppletPickerModalView: View {
         .font(.system(size: 14, weight: .medium))
         .foregroundColor(.secondary)
       NavigableTextField(
-        placeholder: "Search apps, or type an address", text: $text, fontSize: 15, insertionColor: theme.accent,
+        placeholder: "Search sites, or type an address", text: $text, fontSize: 15, insertionColor: theme.accent,
         options: .init(numberOfOptions: flat.count, wrapAround: false, highlightedIndex: $highlight, allowComplete: false,
                        choose: { choose($0, flat: flat) },
                        verticalMove: { index, down in Self.verticalMove(from: index, down: down, sections: sections) }),
@@ -145,11 +145,14 @@ struct AppletPickerModalView: View {
 
   static func scrollID(_ section: AppletPickerSection, _ choice: AppletChoice) -> String { "\(section.id)|\(choice.id)" }
 
+  /// Held by reference: a hover checks and clears it without the picker drawing again (a `@State` value written on each
+  /// hover redrew it on every tile the pointer passed).
+  private final class RestingSpot {
+    var pointer = RestingPointer()
+  }
+
   private func hover(_ index: Int) {
-    let pointer = NSEvent.mouseLocation
-    if let resting = restingPointer, abs(pointer.x - resting.x) < 1, abs(pointer.y - resting.y) < 1 { return }
-    restingPointer = nil
-    guard highlight != index else { return }
+    guard resting.pointer.pointerMoved(), highlight != index else { return }
     highlightByMouse = true
     highlight = index
   }
@@ -256,7 +259,7 @@ private struct AppletChoiceTile: View {
       if choice.isPinned { AppletPinnedCheck(color: theme.accent).padding(7) }
     }
     .contentShape(shape)
-    .dewToolTip(choice.isPinned ? "\(choice.name) is already an applet" : choice.url.host() ?? choice.name)
+    .dewToolTip(choice.isPinned ? "\(choice.name) is already pinned" : choice.url.host() ?? choice.name)
   }
 }
 
@@ -287,7 +290,7 @@ private struct AppletAddressRow: View {
         .truncationMode(.middle)
       Spacer(minLength: 8)
       if choice.isPinned {
-        Text("Already an applet").font(.system(size: 12.5)).foregroundColor(.secondary)
+        Text("Already pinned").font(.system(size: 12.5)).foregroundColor(.secondary)
       } else {
         Text("Pin ↩")
           .font(.system(size: 11.5))

@@ -9,7 +9,33 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   private weak var engine: CEFBrowserEngine?
   /// `core.topEdge` converted once per measurement (state is read on every engine notification).
   private var topEdgeCache: (source: DewTopEdge, edge: PageTopEdge?)?
-  weak var delegate: (any BrowserHandleDelegate)?
+  /// Identity-keyed `NSColor -> RGBA` caches so `usingColorSpace(.sRGB)` never reruns on unchanged colors.
+  private var themeColorCache: (source: NSColor, rgba: RGBA?)?
+  private var pageTopColorCache: (source: NSColor, rgba: RGBA?)?
+  private var underBarColorCache: (source: NSColor, rgba: RGBA?)?
+  private var sampleTopColorCache: (source: NSColor, rgba: RGBA?)?
+  private var sampleThemeColorCache: (source: NSColor, rgba: RGBA?)?
+  private var sampleBackgroundColorCache: (source: NSColor, rgba: RGBA?)?
+  private var pageBackgroundColorCache: (source: NSColor, rgba: RGBA?)?
+  weak var delegate: (any BrowserHandleDelegate)? {
+    didSet {
+      core.skipsSimpleSubframePolicy = !(delegate?.wantsSubframeNavigationPolicy ?? true)
+    }
+  }
+  private lazy var widthFit = PageWidthFit(
+    dragging: { [weak self] in self?.view.inLiveResize == true || NSEvent.pressedMouseButtons != 0 },
+    screenScale: { [weak self] in self?.view.window.map { Double($0.backingScaleFactor) } },
+    measure: { [weak self] scale, size, reply in
+      guard let self else { reply(.unavailable); return }
+      self.measurePageWidth(expectedScale: scale, size: size, reply: reply)
+    },
+    observeLayout: { [weak self] enabled in self?.observePageWidthLayout(enabled) },
+    apply: { [weak self] factor in self?.core.setPageWidthFitFactor(factor) ?? false },
+    changed: { [weak self] in
+      guard let self else { return }
+      self.delegate?.browserDidUpdateState(self, changed: .zoom)
+    }
+  )
   /// `observeDevToolsEvents`' handlers, by their token.
   private var devToolsObservers: [ObjectIdentifier: @MainActor (String, [String: Any]) -> Void] = [:]
 
@@ -32,6 +58,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     // reported as the document it shows, if any, so no page keeps an address a web page chose.
     s.url = EnginePages.appURL(BrowserTab.isInternal(core.url) ? core.documentURL : core.url)
     s.title = core.title
+    s.titleURL = core.titleURL.flatMap { EnginePages.appURL($0) }
     s.isLoading = core.isLoading
     s.progress = core.progress
     s.canGoBack = core.canGoBack
@@ -40,29 +67,36 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     s.isAudible = core.isAudible
     s.isMuted = core.isMuted
     s.isFullscreen = core.isFullscreen
-    s.themeColor = core.themeColor.flatMap(Self.rgba)
-    s.pageTopColor = core.pageTopColor.flatMap(Self.rgba)
+    s.themeColor = Self.cachedRGBA(core.themeColor, cache: &themeColorCache)
+    s.pageTopColor = Self.cachedRGBA(core.pageTopColor, cache: &pageTopColorCache)
     s.pageTopEdge = topEdge
     s.topEdgeSampled = core.topEdgeSampled
     s.topEdgeIsProvisional = core.topEdgeIsProvisional
     s.documentURL = core.documentURL
     s.pageScrolledFromTop = core.pageScrolledFromTop
     s.scrollSettles = Int(core.scrollSettles)
-    s.pageUnderBar = core.underBarShowsTop ? .top : core.underBarColor.flatMap(Self.rgba).map { .color($0) }
+    s.pageUnderBar = core.underBarShowsTop ? .top : Self.cachedRGBA(core.underBarColor, cache: &underBarColorCache).map { .color($0) }
     if core.topEdgeSampleSerial > 0 {
       s.topEdgeSample = TopEdgeSample(serial: Int(core.topEdgeSampleSerial), pageURL: core.topEdgePageURL,
-                                      colors: PageColors(sampledTop: core.topEdgeSampleTopColor.flatMap(Self.rgba),
-                                                         themeColor: core.topEdgeSampleThemeColor.flatMap(Self.rgba),
-                                                         background: core.topEdgeSampleBackgroundColor.flatMap(Self.rgba)))
+                                      colors: PageColors(sampledTop: Self.cachedRGBA(core.topEdgeSampleTopColor, cache: &sampleTopColorCache),
+                                                         themeColor: Self.cachedRGBA(core.topEdgeSampleThemeColor, cache: &sampleThemeColorCache),
+                                                         background: Self.cachedRGBA(core.topEdgeSampleBackgroundColor, cache: &sampleBackgroundColorCache)))
     }
-    s.pageBackgroundColor = core.pageBackgroundColor.flatMap(Self.rgba)
+    s.pageBackgroundColor = Self.cachedRGBA(core.pageBackgroundColor, cache: &pageBackgroundColorCache)
     s.pageBackgroundIsDefault = core.pageBackgroundIsDefault
     s.zoomLevel = core.zoomLevel
+    if core.supportsPageWidthFit { s.pageWidthFitFactor = widthFit.fittedFactor }
     s.isCrashed = core.isCrashed
     s.isDiscarded = core.isDiscarded
     if core.errorCode != 0 {
       s.lastError = LoadError(code: core.errorCode, description: core.errorDescription ?? "", failedURL: core.failedURL,
                               isPost: core.failedLoadWasPost)
+      // A certificate warning is at the address wanted, as Chrome commits its interstitial there: CEF reports no address
+      // for an error page, so the old page's would stay in the bar.
+      if showsCertificateWarning, let failed = core.failedURL {
+        s.url = failed
+        s.title = failed.host() ?? ""  // its host, not Chromium's "Privacy error" (as a WebKit page's warning)
+      }
     }
     s.mainContentLoadedAt = core.mainContentLoadedAt
     s.navigationPendingSince = core.navigationPendingSince
@@ -76,7 +110,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
                                         artist: core.mediaSessionArtist, canGoNext: core.mediaSessionCanGoNext,
                                         canGoPrevious: core.mediaSessionCanGoPrevious, hasVideo: core.mediaSessionHasVideo)
     }
-    s.isSecure = core.isSecure
+    s.isSecure = core.isSecure && !showsCertificateWarning
     s.isEditableFocused = core.isEditableFocused
     s.isCapturingCamera = core.isCapturingCamera
     s.isCapturingMicrophone = core.isCapturingMicrophone
@@ -115,6 +149,14 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
                                 deviation: Double(v[o + 9]), withinTolerance: Double(v[o + 10]))
     }
     return PageTopEdge(columns: columns, leading: color(ends, 0), trailing: color(ends, 3), start: e.start, end: e.end)
+  }
+
+  private static func cachedRGBA(_ color: NSColor?, cache: inout (source: NSColor, rgba: RGBA?)?) -> RGBA? {
+    guard let color else { cache = nil; return nil }
+    if let existing = cache, existing.source === color { return existing.rgba }
+    let converted = rgba(color)
+    cache = (color, converted)
+    return converted
   }
 
   static func rgba(_ c: NSColor) -> RGBA? {
@@ -159,7 +201,199 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     core.find(text, forward: forward, matchCase: matchCase, findNext: findNext)
   }
   func stopFinding(clearSelection: Bool) { core.stopFindingClearSelection(clearSelection) }
-  func setZoomLevel(_ level: Double) { core.setZoomLevel(level) }
+  func setZoomLevel(_ level: Double) {
+    _ = cancelPageWidthFit()
+    core.setZoomLevel(level)
+  }
+
+  func cancelPageWidthFit() -> Bool {
+    core.supportsPageWidthFit && widthFit.cancelForManualZoom()
+  }
+
+  var supportsPageWidthFit: Bool { core.supportsPageWidthFit }
+  var canFitPageWidth: Bool { core.supportsPageWidthFit && widthFit.canRequest }
+  func setAutomaticPageWidthFit(_ enabled: Bool) {
+    guard core.supportsPageWidthFit else { return }
+    updatePageWidthFitViewport()
+    widthFit.setAutomatic(enabled)
+  }
+  func fitPageWidth() {
+    guard canFitPageWidth else { return }
+    widthFit.request()
+  }
+
+  private func updatePageWidthFitViewport() {
+    let size = core.pageWidthFitViewport
+    widthFit.viewportChanged(width: Int(size.width), height: Int(size.height))
+    updatePageWidthFitAvailability()
+  }
+
+  private func updatePageWidthFitAvailability() {
+    let scheme = core.documentURL?.scheme?.lowercased()
+    if core.isFullscreen || core.contentMIMEType == "application/pdf" || abs(core.zoomLevel) > 0.0001
+      || core.isCrashed || core.isDiscarded || core.errorCode != 0 || (scheme != "http" && scheme != "https") {
+      widthFit.setAvailability(.suspended)
+    } else {
+      widthFit.setAvailability(core.pageWidthFitVisible && core.pendingNavigationURL == nil ? .ready : .hidden)
+    }
+  }
+
+  func pageWidthFitResizeInputEnded() {
+    if core.supportsPageWidthFit { widthFit.resizeInputEnded() }
+  }
+
+  private static let samplePageWidth = """
+    () => {
+      if (document.hidden || document.readyState === 'loading' || document.fullscreenElement ||
+          !['text/html', 'application/xhtml+xml'].includes(document.contentType) ||
+          window.visualViewport?.scale !== 1) return null;
+      const root = document.scrollingElement;
+      if (!root || root.clientWidth < 1) return null;
+      const htmlOverflow = getComputedStyle(document.documentElement).overflowX;
+      const overflow = htmlOverflow === 'visible' && document.body ? getComputedStyle(document.body).overflowX : htmlOverflow;
+      return { viewport: root.clientWidth, content: root.scrollWidth, deviceScale: devicePixelRatio,
+               width: innerWidth, height: innerHeight, locked: overflow === 'hidden' || overflow === 'clip' };
+    }
+    """
+
+  private func measurePageWidth(expectedScale: Double?, size: (width: Double, height: Double),
+                                reply: @escaping @MainActor (PageWidthFit.Reading) -> Void) {
+    // Wait for both resize and zoom to reach the renderer. A reading from an old viewport can
+    // still have the right DPR, and a reading with an older DPR cannot verify a new fit.
+    let expected = expectedScale.map { String($0) } ?? "null"
+    let script = """
+      new Promise(resolve => {
+        const sample = \(Self.samplePageWidth);
+        const layout = window.__dewPageWidthLayout;
+        let frame, timeout;
+        const finish = result => {
+          cancelAnimationFrame(frame);
+          clearTimeout(timeout);
+          resolve(result);
+        };
+        const measure = (remaining) => {
+          const reading = sample();
+          if (!reading) {
+            layout?.record(null);
+            return finish(null);
+          }
+          const expected = \(expected);
+          if (Math.abs(reading.width - \(size.width)) > 2 || Math.abs(reading.height - \(size.height)) > 2 ||
+              (expected !== null && Math.abs(expected - reading.deviceScale) > 0.003)) {
+            if (remaining > 0) frame = requestAnimationFrame(() => measure(remaining - 1));
+            else finish(null);
+            return;
+          }
+          layout?.record(reading);
+          finish(reading.locked ? 'locked' : reading);
+        };
+        timeout = setTimeout(() => finish(null), 300);
+        frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => measure(6)); });
+      })
+      """
+    core.evaluateJavaScript(script, userGesture: false) { json, _ in
+      if json == #""locked""# {
+        reply(.locked)
+      } else if let json, let reading = try? JSONDecoder().decode(PageWidthFit.Measurement.self, from: Data(json.utf8)) {
+        reply(.measured(reading))
+      } else {
+        reply(.unavailable)
+      }
+    }
+  }
+
+  private var widthLayoutObservation: AnyObject?
+  private var widthLayoutTicket: UUID?
+
+  private func observePageWidthLayout(_ enabled: Bool) {
+    guard enabled else { stopObservingPageWidthLayout(); return }
+    guard widthLayoutTicket == nil else { return }
+    let binding = "__dewPageWidthChanged"
+    let ticket = UUID()
+    widthLayoutTicket = ticket
+    widthLayoutObservation = observeDevToolsEvents { [weak self] method, params in
+      guard method == "Runtime.bindingCalled", params["name"] as? String == binding,
+            params["payload"] as? String == ticket.uuidString, self?.widthLayoutTicket == ticket else { return }
+      self?.widthFit.layoutChanged()
+    }
+    core.executeDevToolsMethod("Runtime.addBinding", paramsJSON: #"{"name":"__dewPageWidthChanged"}"#) { [weak self] _, error in
+      guard let self, self.widthLayoutTicket == ticket else { return }
+      guard error == nil else { self.stopObservingPageWidthLayout(); return }
+
+      // ResizeObserver covers root/body box changes. Mutations and resource loads also cover overflow-only
+      // changes (e.g. an absolutely positioned ad), which do not resize either observed box.
+      let script = """
+        (() => {
+          const send = window.\(binding);
+          if (typeof send !== 'function') return false;
+          window.__dewPageWidthLayout?.stop();
+          const sample = \(Self.samplePageWidth);
+          const recent = new Map();
+          let last, timer;
+          const record = reading => {
+            if (!reading) { last = undefined; return false; }
+            const key = `${reading.width}/${reading.height}/${reading.deviceScale}`;
+            const state = reading.locked ? 'locked' : reading.content - reading.viewport;
+            const previous = recent.get(key) ?? (last?.scale === reading.deviceScale ? last.state : state);
+            const changed = !last || previous !== state;
+            last = { state, scale: reading.deviceScale };
+            // Remember the pre-fit layout across the ratio/floor trials. A zoom change on its
+            // own does not trigger another decision, even if the trial rolled back.
+            recent.delete(key);
+            recent.set(key, state);
+            if (recent.size > 4) recent.delete(recent.keys().next().value);
+            return changed;
+          };
+          const schedule = () => {
+            if (timer !== undefined || document.hidden) return;
+            timer = setTimeout(() => {
+              timer = undefined;
+              if (record(sample())) send('\(ticket.uuidString)');
+            }, 80);
+          };
+          const sizes = new ResizeObserver(schedule);
+          const mutations = new MutationObserver(schedule);
+          const events = ['load', 'resize', 'readystatechange', 'visibilitychange'];
+          const stop = () => {
+            sizes.disconnect();
+            mutations.disconnect();
+            clearTimeout(timer);
+            for (const event of events) removeEventListener(event, schedule, true);
+            removeEventListener('pagehide', stop);
+            delete window.__dewPageWidthLayout;
+          };
+          window.__dewPageWidthLayout = { ticket: '\(ticket.uuidString)', record, stop };
+          if (document.documentElement) sizes.observe(document.documentElement);
+          if (document.body) sizes.observe(document.body);
+          mutations.observe(document, {
+            subtree: true, childList: true, characterData: true, attributes: true,
+            attributeFilter: ['class', 'style', 'hidden', 'width', 'open']
+          });
+          for (const event of events) addEventListener(event, schedule, true);
+          addEventListener('pagehide', stop, { once: true });
+          schedule();
+          return true;
+        })()
+        """
+      self.core.evaluateJavaScript(script, userGesture: false) { [weak self] json, _ in
+        guard let self, self.widthLayoutTicket == ticket, json != "true" else { return }
+        self.stopObservingPageWidthLayout()
+      }
+    }
+  }
+
+  private func stopObservingPageWidthLayout() {
+    guard let ticket = widthLayoutTicket else { return }
+    widthLayoutTicket = nil
+    widthLayoutObservation = nil
+    core.evaluateJavaScript("""
+      (() => {
+        const layout = window.__dewPageWidthLayout;
+        if (layout?.ticket === '\(ticket.uuidString)') layout.stop();
+      })()
+      """, userGesture: false) { _, _ in }
+  }
+
   func setAutoResize(minimum: CGSize, maximum: CGSize) { core.enableAutoResizeMin(minimum, max: maximum) }
   func setAudioMuted(_ muted: Bool) { core.setAudioMuted(muted) }
 
@@ -178,6 +412,19 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   @discardableResult
   func runScript(_ script: String, inFramesWhere match: @escaping (URL) -> Bool) -> Int {
     core.executeJavaScript(script, inFramesMatching: { match($0) })
+  }
+
+  func sampleLanguageText() async -> String? {
+    let sampled: String? = await withCheckedContinuation { c in
+      core.sampleLanguageText { text in c.resume(returning: text) }
+    }
+    if let sampled { return sampled }
+    // Fall back to CDP Runtime.evaluate only when renderer IPC eval could not run (e.g. site JS disabled).
+    guard !core.isClosed, !state.isDiscarded else { return nil }
+    guard let json = try? await evaluateJavaScript(PageTextScript.pageText),
+          let data = json.data(using: .utf8),
+          let decoded = try? JSONDecoder().decode(String.self, from: data) else { return nil }
+    return decoded
   }
 
   func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String {
@@ -274,8 +521,21 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   // MARK: DewBrowserDelegate
 
   func browserDidStartMainDocument(_ browser: DewBrowser) {
+    if core.supportsPageWidthFit {
+      stopObservingPageWidthLayout()
+      widthFit.documentChanged()
+      updatePageWidthFitAvailability()
+    }
     for question in fileAccessQuestions.allObjects { question.pageDidCommit(core.documentURL) }
     delegate?.browserDidStartMainDocument(self)
+  }
+
+  func browserPageWidthFitViewportChanged(_ browser: DewBrowser) {
+    if core.supportsPageWidthFit { updatePageWidthFitViewport() }
+  }
+
+  func browser(_ browser: DewBrowser, didEndPageWidthFitForManualZoom manualZoom: Bool) {
+    widthFit.engineEnded(manualZoom: manualZoom)
   }
 
   /// File access questions still up, withdrawn when the page goes to another site.
@@ -290,8 +550,20 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
       seenLoadFailures = core.loadFailureCount
       for question in fileAccessQuestions.allObjects { question.withdraw() }
     }
-    delegate?.browserDidUpdateState(self, changed: BrowserState.Fields(rawValue: Int(fields.rawValue)))
+    var changed = BrowserState.Fields(rawValue: Int(fields.rawValue))
+    // The warning's address comes with its error (`state`), not with an address change of CEF's.
+    if fields.contains(.loading), showsCertificateWarning { changed.formUnion([.url, .title]) }
+    if core.supportsPageWidthFit, !changed.isDisjoint(with: [.url, .navigation, .content, .loading, .fullscreen, .crash, .zoom]) {
+      updatePageWidthFitAvailability()
+      // Commit can precede creation of the renderer context. If observer setup missed
+      // that context, the end of the load is another chance to attach and read it.
+      if fields.contains(.loading), !core.isLoading, widthLayoutTicket == nil { widthFit.layoutChanged() }
+    }
+    delegate?.browserDidUpdateState(self, changed: changed)
   }
+
+  /// The page shows a certificate warning (its load failed on the server's certificate).
+  private var showsCertificateWarning: Bool { ErrorPageContent.NetError.certErrors.contains(core.errorCode) }
   private var seenLoadFailures = 0
 
   func browser(_ browser: DewBrowser, didUpdateFavicon image: NSImage?) {
@@ -333,10 +605,15 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     delegate?.browser(self, didOpenChild: h, disposition: Self.disposition(disposition), features: Self.features(features))
   }
 
+  func browser(_ browser: DewBrowser, opensURLInNewPage url: URL, disposition: DewDisposition) -> Bool {
+    delegate?.browser(self, opensLinkInNewPage: url, disposition: Self.disposition(disposition)) ?? false
+  }
+
   func browser(_ browser: DewBrowser, decidePolicyFor url: URL, isMainFrame: Bool, userGesture: Bool, isRedirect: Bool,
                transition: String) -> DewNavigationPolicy {
     guard let delegate else { return .allow }
-    let request = NavigationRequest(url: url, isMainFrame: isMainFrame, userGesture: userGesture, isRedirect: isRedirect, transition: transition)
+    let request = NavigationRequest(url: url, isMainFrame: isMainFrame, userGesture: userGesture, isRedirect: isRedirect, transition: transition,
+                                    method: browser.policyMethod, hasBody: browser.policyHasBody)
     switch delegate.browser(self, decidePolicyFor: request) {
     case .allow: return .allow
     case .cancel: return .cancel
@@ -347,6 +624,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func browserDidRequestClose(_ browser: DewBrowser) { delegate?.browserDidRequestClose(self) }
 
   func browserDidClose(_ browser: DewBrowser) {
+    stopObservingPageWidthLayout()
     delegate?.browserDidClose(self)
     engine?.handleClosed(self)
   }

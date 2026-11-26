@@ -66,15 +66,61 @@ final class TabRuntimeTests: XCTestCase {
 
   func testDocumentLifecycleIgnoresGenericLoadingUpdatesButIncludesReload() {
     var documents: [UUID] = []
+    var loaded: [UUID] = []
     runtime.onDocumentLoadStarted = { documents.append($0) }
+    runtime.onDocumentLoaded = { loaded.append($0) }
     let tab = openTab("https://login.test/")
     let browser = mock(tab)
     XCTAssertEqual(documents, [tab.id])
-    // Chromium also reports loading changes for subframes. They must not clear main-page password state.
-    browser.delegate?.browserDidUpdateState(browser, changed: .loading)
+    XCTAssertEqual(loaded, [tab.id])
+    // Chromium also reports loading changes for subframes. They must not clear main-page password state
+    // (`onDocumentLoadStarted` stays at the single main-document navigation), while a subframe load ending still
+    // notifies `onDocumentLoaded` (see `testTheLoadedHooksRunOnceForEachLoadNotForEachReport`).
+    browser.simulateLoading(true)
+    browser.simulateLoading(false)
     XCTAssertEqual(documents, [tab.id])
+    let loadedBeforeReload = loaded.count
     browser.reload(ignoringCache: false)
     XCTAssertEqual(documents, [tab.id, tab.id], "a same-URL reload is a new document")
+    XCTAssertEqual(loaded.count, loadedBeforeReload + 1, "a same-URL reload fires onDocumentLoaded once it finishes")
+  }
+
+  func testDisplaysEditableFocusQuietDuringRapidScriptFlipsAndImmediateForPersonInput() {
+    let tab = openTab("https://app.test/")
+    let browser = mock(tab)
+    var recentInput = false
+    var pendingFire: (@MainActor () -> Void)?
+    var pendingTask: Task<Void, Never>?
+    runtime.isRecentPersonInput = { recentInput }
+    runtime.scheduleEditableFocusDisplay = { fire in
+      let task = Task<Void, Never> {}
+      pendingTask = task
+      pendingFire = { if !task.isCancelled { fire() } }
+      return task
+    }
+
+    // Script-driven focus followed by blur within the settle window: logical state tracks immediately, display stays quiet.
+    browser.simulateEditableFocus(true)
+    XCTAssertTrue(tab.liveState.isEditableFocused)
+    XCTAssertFalse(tab.liveState.displaysEditableFocused)
+    browser.simulateEditableFocus(false)
+    XCTAssertTrue(pendingTask?.isCancelled == true, "blurring cancels the pending script-focus display timer")
+    pendingFire?()
+    XCTAssertFalse(tab.liveState.isEditableFocused)
+    XCTAssertFalse(tab.liveState.displaysEditableFocused)
+
+    // Sustained script-driven focus surfaces once its settle window expires, and clears immediately on blur.
+    browser.simulateEditableFocus(true)
+    XCTAssertFalse(tab.liveState.displaysEditableFocused)
+    pendingFire?()
+    XCTAssertTrue(tab.liveState.displaysEditableFocused)
+    browser.simulateEditableFocus(false)
+    XCTAssertFalse(tab.liveState.displaysEditableFocused)
+
+    // Recent user input surfaces immediately without waiting.
+    recentInput = true
+    browser.simulateEditableFocus(true)
+    XCTAssertTrue(tab.liveState.displaysEditableFocused)
   }
 
   func testLazyBrowserMirrorsStateAndRecordsHistory() async throws {
@@ -87,6 +133,177 @@ final class TabRuntimeTests: XCTestCase {
     try await Task.sleep(for: .milliseconds(100))
     let count = try await HistoryStore(database: db).itemCount()
     XCTAssertEqual(count, 1)
+  }
+
+  /// Single-page app route changes (`history.pushState`, e.g. Slack channel switches) record visits without stamping
+  /// the previous route's stale or coalesced title onto the new URL, update the exact visit once `document.title`
+  /// arrives, ignore later unread-count flashes, and ignore non-app / query-only / fragment-only URL changes.
+  func testSPARouteChangeRecordsHistoryAndUpdatesDelayedTitle() async throws {
+    let store = HistoryStore(database: db)
+    let index = HistoryIndex()
+    await index.load(from: store)
+    var onVisit: (() -> Void)?
+    var onTitle: (() -> Void)?
+    runtime.onVisitRecorded = { result, tabID in
+      index.noteVisit(result, tabID: tabID)
+      let done = onVisit; onVisit = nil; done?()
+    }
+    runtime.onHistoryTitleUpdated = { visitID, url, title in
+      index.updateTitle(title, forVisitID: visitID, url: url)
+      let done = onTitle; onTitle = nil; done?()
+    }
+
+    let general = URL(string: "https://app.slack.com/client/T01NORTH/C01GEN")!
+    let roadmap = URL(string: "https://app.slack.com/client/T01NORTH/C02ROAD")!
+    let tab = openTab("about:blank")
+    let browser = mock(tab)
+    // Initial Slack load starts with placeholder "Slack" title before React hydrates the channel title.
+    browser.pageTitles[general] = "Slack"
+    await withCheckedContinuation { cont in
+      onVisit = { cont.resume() }
+      browser.load(general)
+    }
+    let generalPlaceholder = try await store.item(for: general)?.title
+    XCTAssertNil(generalPlaceholder, "placeholder 'Slack' title is not stored")
+
+    await withCheckedContinuation { cont in
+      onTitle = { cont.resume() }
+      browser.simulateTitleChange("general (Channel) - Northwind - Slack")
+    }
+    let generalTitle = try await store.item(for: general)?.title
+    XCTAssertEqual(generalTitle, "general (Channel) - Northwind - Slack")
+
+    // Later unread-count title flash must NOT overwrite the stored channel title (one-shot already disarmed).
+    browser.simulateTitleChange("2 new items - Northwind - Slack")
+    // Coalesced: A's unread title change + pushState to #roadmap in one run-loop turn must NOT stamp A's title onto B.
+    await withCheckedContinuation { cont in
+      onVisit = { cont.resume() }
+      browser.simulateTitleChange("3 new items - Northwind - Slack", deliver: false)
+      browser.simulateAddressChange(to: roadmap)
+    }
+    let generalAfterFlash = try await store.item(for: general)?.title
+    XCTAssertEqual(generalAfterFlash, "general (Channel) - Northwind - Slack", "unread flash must not overwrite channel")
+    let beforeTitle = try await store.item(for: roadmap)
+    XCTAssertNotNil(beforeTitle, "SPA pushState recorded a visit")
+    XCTAssertNil(beforeTitle?.title, "coalesced previous route's title is not stamped onto the new URL")
+
+    // An intermediate noise title or unread-mark variant of the previous route is ignored without disarming.
+    browser.simulateTitleChange("1 new item - Northwind - Slack")
+    browser.simulateTitleChange("* general (Channel) - Northwind - Slack")
+    browser.simulateTitleChange("(2) * general (Channel) - Northwind - Slack")
+    // A query/fragment change or subframe load while the title is still pending keeps it armed and writes to the
+    // original visit URL even if the title arrives before the subframe finishes loading.
+    browser.simulateAddressChange(to: URL(string: "https://app.slack.com/client/T01NORTH/C02ROAD?tab=messages")!)
+    browser.simulateSubframeLoading(true)
+    // React updates document.title during subframe load -> both HistoryStore and HistoryIndex get the real title.
+    await withCheckedContinuation { cont in
+      onTitle = { cont.resume() }
+      browser.simulateTitleChange("roadmap (Channel) - Northwind - Slack")
+    }
+    browser.simulateSubframeLoading(false)
+    let updatedTitle = try await store.item(for: roadmap)?.title
+    XCTAssertEqual(updatedTitle, "roadmap (Channel) - Northwind - Slack")
+    XCTAssertEqual(index.entries.first { $0.url == roadmap }?.lastVisitTitle, "roadmap (Channel) - Northwind - Slack")
+
+    // Fast A -> B -> A before B ever changes `document.title` (CEF suppresses `.title` for unchanged text on return):
+    // returning to A reuses A's retained real title without needing another title event.
+    let bounced = URL(string: "https://app.slack.com/client/T01NORTH/C06BOUNCE")!
+    await withCheckedContinuation { cont in
+      onVisit = { cont.resume() }
+      browser.simulateAddressChange(to: bounced)
+    }
+    await withCheckedContinuation { cont in
+      onVisit = { cont.resume() }
+      browser.simulateAddressChange(to: roadmap)
+    }
+    // No simulateTitleChange emitted here; verify the return visit to #roadmap already got its title!
+
+    // Coalesced: channel A's real title arrives in the SAME batch as pushState to channel B -> A gets its title,
+    // and B is recorded with no title (not A's title).
+    let design = URL(string: "https://app.slack.com/client/T01NORTH/C04DESIGN")!
+    let random = URL(string: "https://app.slack.com/client/T01NORTH/C05RANDOM")!
+    await withCheckedContinuation { cont in
+      onVisit = { cont.resume() }
+      browser.simulateAddressChange(to: design)
+    }
+    var designTitled = false
+    await withCheckedContinuation { cont in
+      onTitle = { designTitled = true }
+      onVisit = { cont.resume() }
+      browser.simulateTitleChange("design (Channel) - Northwind - Slack", deliver: false)
+      browser.simulateAddressChange(to: random)
+    }
+    // Wait for both queued writes (title for design, then visit for random) — random's visit ran after design's title!
+    XCTAssertTrue(designTitled, "pending channel A received its coalesced real title before B armed")
+    let designTitle = try await store.item(for: design)?.title
+    let randomTitle = try await store.item(for: random)?.title
+    XCTAssertEqual(designTitle, "design (Channel) - Northwind - Slack")
+    XCTAssertNil(randomTitle, "channel B must not inherit channel A's coalesced title")
+    let roadmapVisits = try await store.visits(for: roadmap)
+    XCTAssertEqual(roadmapVisits.count, 2)
+    XCTAssertEqual(roadmapVisits.last?.title, "roadmap (Channel) - Northwind - Slack",
+                   "A -> B -> A return visit before B got a title must still accept A's title")
+
+    // Returning to #general via pushState + delayed title fills the NEW visit's title even though item.title already matches.
+    await withCheckedContinuation { cont in
+      onVisit = { cont.resume() }
+      browser.simulateAddressChange(to: general)
+    }
+    browser.simulateTitleChange("general (Channel) - Northwind - Slack")
+    // Flush the serialised history queue by recording a subsequent load on a non-app site.
+    let maps = URL(string: "https://maps.google.com/maps/@37.7,-122.4,15z")!
+    await withCheckedContinuation { cont in
+      onVisit = { cont.resume() }
+      browser.load(maps)
+    }
+    let generalVisits = try await store.visits(for: general)
+    XCTAssertEqual(generalVisits.count, 2)
+    XCTAssertEqual(generalVisits.last?.title, "general (Channel) - Northwind - Slack", "return visit gets its delayed title")
+
+    // Non-app replaceState (Google Maps pan), fragment-only, and query-only changes must NOT record history.
+    let countBeforeNoise = try await store.visitCount()
+    browser.simulateAddressChange(to: URL(string: "https://maps.google.com/maps/@37.8,-122.5,15z")!)
+    browser.simulateAddressChange(to: URL(string: "https://maps.google.com/maps/@37.8,-122.5,15z#section")!)
+    browser.simulateAddressChange(to: URL(string: "https://maps.google.com/maps/@37.8,-122.5,15z?q=coffee")!)
+    // Also query/fragment changes on a registered app (Slack) must NOT record history.
+    await withCheckedContinuation { cont in
+      onVisit = { cont.resume() }
+      browser.load(roadmap)
+    }
+    let countAfterSlackLoad = try await store.visitCount()
+    XCTAssertEqual(countAfterSlackLoad, countBeforeNoise + 1, "maps pan/query/fragment recorded 0 visits")
+    browser.simulateAddressChange(to: URL(string: "https://app.slack.com/client/T01NORTH/C02ROAD?tab=files")!)
+    browser.simulateAddressChange(to: URL(string: "https://app.slack.com/client/T01NORTH/C02ROAD?tab=files#top")!)
+    let countAfterQueryFrag = try await store.visitCount()
+    XCTAssertEqual(countAfterQueryFrag, countAfterSlackLoad, "query/fragment pushState on Slack recorded 0 visits")
+
+    // Distinct full main-document loads whose URLs differ only by query (e.g. Google Calendar events) BOTH record.
+    let cal1 = URL(string: "https://calendar.google.com/calendar/u/0/r/eventedit?eid=one")!
+    let cal2 = URL(string: "https://calendar.google.com/calendar/u/0/r/eventedit?eid=two")!
+    await withCheckedContinuation { cont in
+      onVisit = { cont.resume() }
+      browser.load(cal1)
+    }
+    await withCheckedContinuation { cont in
+      onVisit = { cont.resume() }
+      browser.load(cal2)
+    }
+    let cal1Item = try await store.item(for: cal1)
+    let cal2Item = try await store.item(for: cal2)
+    XCTAssertNotNil(cal1Item, "first full load recorded")
+    XCTAssertNotNil(cal2Item, "second full load with different query recorded across main-document loads")
+
+    // A late title from an older visit on Tab 1 must NOT overwrite a newer visit's title from Tab 2.
+    let sharedURL = URL(string: "https://app.slack.com/client/T01NORTH/C09SHARED")!
+    let olderVisit = try await store.recordVisit(.init(url: sharedURL, title: "", visitTime: Date(timeIntervalSince1970: 100)))!
+    _ = try await store.recordVisit(.init(url: sharedURL, title: "shared-new (Channel) - Northwind - Slack",
+                                          visitTime: Date(timeIntervalSince1970: 200)))!
+    let changed = try await store.updateTitle("shared-old (Channel) - Northwind - Slack", forVisitID: olderVisit.visit.id!, url: sharedURL)
+    XCTAssertFalse(changed, "older visit must not overwrite newer visit's item title")
+    let sharedItemTitle = try await store.item(for: sharedURL)?.title
+    XCTAssertEqual(sharedItemTitle, "shared-new (Channel) - Northwind - Slack")
+    let olderVisits = try await store.visits(for: sharedURL)
+    XCTAssertEqual(olderVisits.first?.title, "shared-old (Channel) - Northwind - Slack", "older visit row itself is updated")
   }
 
   /// Unified top bar: the card's band takes the page's top colour, and keeps the previous page's while the next loads
@@ -1488,6 +1705,124 @@ final class TabRuntimeTests: XCTestCase {
     runtime.runSuspensionPass()
     XCTAssertNil(runtime.browser(for: downloading), "A finished download no longer protects its page")
     XCTAssertNotNil(runtime.browser(for: form), "Blur must not lose form protection")
+  }
+
+  /// Marking a list's pages as done one after the other never shows the next page blank or half drawn while it loads
+  /// from nothing (not opened since launch, or freed). Once the page on screen has loaded, the page
+  /// marking it as done shows loads hidden, unstamped; suspension keeps it while it's next, and it's shown as it is.
+  /// Nothing loads ahead before the person's first input since launch, nor while memory is short.
+  func testThePageAfterTheOneOnScreenLoadsAheadAndStaysLoadedWhileItsNext() async throws {
+    runtime.loadsPageAfterClosing = true
+    runtime.pageAfterClosingDelay = .zero
+    final class Gates { var short = false; var input: TimeInterval? }
+    let gates = Gates()
+    runtime.memoryIsShort = { gates.short }
+    runtime.sinceLastInput = { gates.input }
+    func settle() async { for _ in 0..<10 { await nextTurn() } }
+    let pages = ["https://a.test/", "https://b.test/", "https://c.test/"].map { Fixture.tab($0, in: ws) }
+    let (a, b, c) = (pages[0], pages[1], pages[2])
+    // Used long ago, as after a restart: none loaded.
+    for page in pages { page.lastAccessed = Date(timeIntervalSince1970: 1) }
+    actions.goToTab(a)
+    runtime.ensureBrowser(for: a)
+    runtime.setVisibleTabs([a])
+    await settle()
+    XCTAssertEqual(runtime.nextUpTabIDs, [b.id], "b is next")
+    XCTAssertNil(runtime.browser(for: b), "no input since launch: nothing loads ahead")
+    gates.input = 60
+    gates.short = true
+    runtime.setVisibleTabs([])
+    runtime.setVisibleTabs([a])
+    await settle()
+    XCTAssertNil(runtime.browser(for: b), "memory short: nothing loads ahead")
+
+    gates.short = false
+    runtime.setVisibleTabs([])
+    runtime.setVisibleTabs([a])
+    await settle()
+    let ahead = try XCTUnwrap(runtime.browser(for: b) as? MockBrowserHandle, "b loads ahead")
+    XCTAssertFalse(ahead.isVisible, "hidden")
+    XCTAssertNil(runtime.browser(for: c), "only the next page")
+    XCTAssertEqual(b.lastAccessed, Date(timeIntervalSince1970: 1), "not stamped as used")
+    XCTAssertEqual(runtime.pagesLoadedAhead, 1)
+
+    runtime.ensureBrowser(for: c, startsHidden: true)
+    runtime.runSuspensionPass()
+    XCTAssertNil(runtime.browser(for: c), "idle 12 h: freed")
+    XCTAssertTrue(runtime.browser(for: b) === ahead, "next: kept")
+
+    actions.removeTab(a)
+    XCTAssertTrue(ws.primaryTab === b)
+    runtime.setVisibleTabs([b])
+    XCTAssertTrue(runtime.browser(for: b) === ahead, "shown as it loaded, not loaded again")
+    await settle()
+    XCTAssertEqual(runtime.nextUpTabIDs, [c.id])
+    XCTAssertNotNil(runtime.browser(for: c), "and now the page after it")
+  }
+
+  /// A page loaded ahead that isn't next any more (another page shown, the page on screen locked) is freed again: at most
+  /// one page per pane is ever loaded ahead.
+  func testAPageLoadedAheadIsFreedWhenItIsntNextAnyMore() async throws {
+    runtime.loadsPageAfterClosing = true
+    runtime.pageAfterClosingDelay = .zero
+    runtime.memoryIsShort = { false }
+    runtime.sinceLastInput = { 60 }
+    func settle() async { for _ in 0..<10 { await nextTurn() } }
+    let pages = ["https://a.test/", "https://b.test/", "https://c.test/", "https://d.test/"].map { Fixture.tab($0, in: ws) }
+    let (a, b, c, d) = (pages[0], pages[1], pages[2], pages[3])
+    for page in pages { page.lastAccessed = Date(timeIntervalSince1970: 1) }
+    actions.goToTab(a)
+    runtime.ensureBrowser(for: a)
+    runtime.setVisibleTabs([a])
+    await settle()
+    XCTAssertNotNil(runtime.browser(for: b))
+
+    actions.goToTab(c)
+    runtime.ensureBrowser(for: c)
+    runtime.setVisibleTabs([c])
+    await settle()
+    XCTAssertEqual(runtime.nextUpTabIDs, [d.id])
+    XCTAssertNil(runtime.browser(for: b), "b isn't next: freed")
+    XCTAssertNotNil(runtime.browser(for: d), "d is")
+    XCTAssertEqual(runtime.pagesLoadedAhead, 2)
+
+    c.locked = true
+    runtime.setVisibleTabs([])
+    runtime.setVisibleTabs([c])
+    await settle()
+    XCTAssertEqual(runtime.nextUpTabIDs, [], "a locked page isn't marked as done without asking: nothing is next")
+    XCTAssertNil(runtime.browser(for: d), "freed")
+    XCTAssertNotNil(runtime.browser(for: a), "a page the person opened stays as the passes say")
+  }
+
+  /// A page loaded ahead never asks over the page the person reads (a sign-in box, a permission, a dialog would show
+  /// over it): it's answered no, and the page loads again as it's shown (its history kept), asking then.
+  func testAPageLoadedAheadThatAsksSomethingIsAnsweredNoAndLoadsAgainWhenShown() async throws {
+    runtime.loadsPageAfterClosing = true
+    runtime.pageAfterClosingDelay = .zero
+    runtime.memoryIsShort = { false }
+    runtime.sinceLastInput = { 60 }
+    func settle() async { for _ in 0..<10 { await nextTurn() } }
+    let a = Fixture.tab("https://a.test/", in: ws), b = Fixture.tab("https://b.test/", in: ws)
+    actions.goToTab(a)
+    runtime.ensureBrowser(for: a)
+    runtime.setVisibleTabs([a])
+    await settle()
+    let ahead = try XCTUnwrap(runtime.browser(for: b) as? MockBrowserHandle)
+    let dialog = ahead.simulateJSDialog(.alert, message: "Welcome!")
+    let permission = ahead.simulatePermissionRequest([.notifications])
+    XCTAssertTrue(host.dialogs.isEmpty, "nothing shown over the page on screen")
+    XCTAssertEqual(dialog.response?.accept, false, "the dialog answered")
+    XCTAssertEqual(permission.decision, .deny)
+    let reloads = ahead.reloadCount
+    await settle()
+
+    actions.goToTab(b)
+    runtime.setVisibleTabs([b])
+    XCTAssertTrue(runtime.browser(for: b) === ahead, "the same page")
+    XCTAssertEqual(ahead.reloadCount, reloads + 1, "loaded again as it's shown")
+    _ = ahead.simulateJSDialog(.alert, message: "Welcome!")
+    XCTAssertEqual(host.dialogs.count, 1, "shown, it asks over its own page")
   }
 
   func testAPageOpenedInTheBackgroundCountsAsJustUsedAndSurvivesTheNextPass() async throws {

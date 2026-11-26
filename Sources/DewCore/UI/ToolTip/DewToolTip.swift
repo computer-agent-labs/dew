@@ -40,8 +40,9 @@ public extension View {
   ///   - showWhen: extra gate replacing the hover state for showing (the title pill shows its tooltip only while one
   ///     of its hover zones is hovered; its own hover still drives the delay).
   func dewToolTip(_ rows: [DewToolTip], side: DewToolTipSide = .below, kind: DewToolTipKind = .hint, externalHover: Bool? = nil,
-                  showWhen: Bool? = nil) -> some View {
-    modifier(DewToolTipModifier(rows: rows, side: side, kind: kind, lines: 8, externalHover: externalHover, showWhen: showWhen))
+                  showWhen: Bool? = nil, showOnAppear: Bool = false) -> some View {
+    modifier(DewToolTipModifier(rows: rows, side: side, kind: kind, lines: 8, externalHover: externalHover, showWhen: showWhen,
+                                showOnAppear: showOnAppear))
   }
 
   /// A one-row tooltip that is also the view's help for VoiceOver (what `.help` gave). None for an empty text.
@@ -92,6 +93,8 @@ private struct DewToolTipModifier: ViewModifier {
   let lines: Int
   let externalHover: Bool?
   let showWhen: Bool?
+  /// Opt-in: start the tooltip when a freshly inserted view appears with `externalHover == true` already set.
+  var showOnAppear = false
   /// The view that owns the bubble's window exists only while the pointer is over the control (a cut-off text's: one
   /// on every row of the page list would be there for nothing). A row's controls get that without asking
   /// (`anchorsWithPointer`).
@@ -119,6 +122,9 @@ private struct DewToolTipModifier: ViewModifier {
       }
       .onChange(of: externalHover) { _, inside in
         if let inside { hoverChanged(inside) }
+      }
+      .onAppear {
+        if showOnAppear, externalHover == true { hoverChanged(true) }
       }
       // Its zone came under the pointer (the title pill's title): the wait starts there, not where the pointer first came
       // onto the control (the tooltip showed at once on reaching the zone).

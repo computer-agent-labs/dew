@@ -87,13 +87,7 @@ public extension MenuBarModel.Item {
     var mask: NSEvent.ModifierFlags = .command
     var localizes = true
     if !handledByPipeline, let shortcut, !shortcut.isFake {
-      key = String(shortcut.key.character).lowercased()
-      mask = []
-      if shortcut.modifiers.contains(.command) { mask.insert(.command) }
-      if shortcut.modifiers.contains(.shift) { mask.insert(.shift) }
-      if shortcut.modifiers.contains(.option) { mask.insert(.option) }
-      if shortcut.modifiers.contains(.control) { mask.insert(.control) }
-      if shortcut.modifiers.contains(.function) { mask.insert(.function) }
+      (key, mask) = shortcut.menuKeyEquivalent
       // The shortcut is already the key pressed on the active layout (`ShortcutStore.keycap`), rewritten when it
       // changes: AppKit mustn't move it again (macOS 12's localization would, for some layouts).
       localizes = false
@@ -101,6 +95,30 @@ public extension MenuBarModel.Item {
     if item.keyEquivalent != key { item.keyEquivalent = key }
     if item.keyEquivalentModifierMask != mask { item.keyEquivalentModifierMask = mask }
     if item.allowsAutomaticKeyEquivalentLocalization != localizes { item.allowsAutomaticKeyEquivalentLocalization = localizes }
+  }
+}
+
+public extension Shortcut {
+  /// The key equivalent and modifier mask a menu item needs to show this shortcut and answer it. AppKit reads ⇧ on a
+  /// letter from the key's case and ignores it in the mask: a lowercase "w" with ⇧⌘ shows ⌘W and answers ⌘W, not ⇧⌘W
+  /// (File › Close Window did, and a ⌘W offered to the menu bar closed the window). So a letter with ⇧ is its capital.
+  var menuKeyEquivalent: (key: String, mask: NSEvent.ModifierFlags) {
+    var mask: NSEvent.ModifierFlags = []
+    if modifiers.contains(.command) { mask.insert(.command) }
+    if modifiers.contains(.shift) { mask.insert(.shift) }
+    if modifiers.contains(.option) { mask.insert(.option) }
+    if modifiers.contains(.control) { mask.insert(.control) }
+    if modifiers.contains(.function) { mask.insert(.function) }
+    return (MenuBarModel.keyEquivalent(String(key.character), shift: modifiers.contains(.shift)), mask)
+  }
+}
+
+public extension MenuBarModel {
+  /// `character` as a menu item's key equivalent: lowercase, or a letter's capital with ⇧ (`Shortcut.menuKeyEquivalent`),
+  /// when that is one character (ß's is "SS").
+  static func keyEquivalent(_ character: String, shift: Bool) -> String {
+    let lower = character.lowercased(), upper = lower.uppercased()
+    return shift && upper != lower && upper.count == 1 ? upper : lower
   }
 }
 
@@ -131,6 +149,7 @@ public extension CommandEnvironment {
       ]),
       .init(title: "File", items: [
         commandItem(.newWindow, "New Window"),
+        commandItem(.newPrivateWindow, "New Private Window"),
         commandItem(.closeWindow, "Close Window"),
         .separator("file.sep1"),
         commandItem(.printPage, "Print"),
@@ -139,8 +158,8 @@ public extension CommandEnvironment {
         .init(id: "undoRedo", title: "Undo/Redo", kind: .system("undoRedo")),
         .separator("edit.sep1"),
         .init(id: "pasteboard", title: "Cut/Copy/Paste", kind: .system("pasteboard")),
-        .init(id: "pasteAndMatchStyle", title: "Paste & Match Style", kind: .command(.pasteAndMatchStyle), shortcut: Shortcut("v", [.command, .option, .shift])),
-        .init(id: "pasteWithoutFormatting", title: "Paste without formatting", kind: .command(.pasteAndMatchStyle), shortcut: Shortcut("v", [.command, .shift])),
+        .init(id: "pasteAndMatchStyle", title: "Paste & Match Style", kind: .command(.pasteAndMatchStyle), shortcut: standardMenuKey(Shortcut("v", [.command, .option, .shift]))),
+        .init(id: "pasteWithoutFormatting", title: "Paste without formatting", kind: .command(.pasteAndMatchStyle), shortcut: standardMenuKey(Shortcut("v", [.command, .shift]))),
         .init(id: "selectAll", title: "Select All", kind: .standardAction("selectAll:"), shortcut: Shortcut("a", .command)),
         .separator("edit.sep2"),
         // Find… → startFind(active tab), on Find in page's keys; Find Next/Previous → start find + next/previous match.
@@ -157,6 +176,7 @@ public extension CommandEnvironment {
         commandItem(.zoomReset, "Actual Size"),
         commandItem(.zoomIn, "Zoom In"),
         commandItem(.zoomOut, "Zoom Out"),
+        commandItem(.fitPageWidth, "Fit Page Width"),
         .separator("view.sep1"),
         .init(id: "fullScreen", title: "Enter Full Screen", kind: .command(.windowFullscreen), shortcut: shortcuts.displayShortcut(for: .windowFullscreen)),
       ]),
@@ -170,6 +190,7 @@ public extension CommandEnvironment {
         commandItem(.showHelp, "Dew Help"),
       ]),
     ], systemKeys: [
+      "undo": editUndoMenuKey,
       "findNext": standardMenuKey(Shortcut("g", .command)),
       "findPrevious": standardMenuKey(Shortcut("g", [.command, .shift])),
     ].compactMapValues { $0 })

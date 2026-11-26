@@ -54,6 +54,10 @@ public struct NowPlayingBoard: Equatable, Sendable {
   public struct Card: Equatable, Sendable {
     public var id: UUID
     public var session: PageMediaSession
+    public init(id: UUID, session: PageMediaSession) {
+      self.id = id
+      self.session = session
+    }
   }
 
   /// Leaving a playing page: the card comes after this (a quick hop through pages shows none).

@@ -362,7 +362,8 @@ extension DewCommands {
       const s = [], a = n => el.getAttribute(n), tag = el.tagName;
       if (el.checked === true || a('aria-checked') === 'true') s.push('checked');
       else if (el.indeterminate === true || a('aria-checked') === 'mixed') s.push('mixed');
-      if (el.disabled === true || a('aria-disabled') === 'true') s.push('disabled');
+      // Disabled by a <fieldset> round it too (`:disabled`), as the browser has it.
+      if (el.disabled === true || (el.matches && el.matches(':disabled')) || a('aria-disabled') === 'true') s.push('disabled');
       const expanded = a('aria-expanded');
       if (expanded === 'true') s.push('expanded');
       else if (expanded === 'false') s.push('collapsed');
@@ -851,7 +852,7 @@ extension DewCommands {
   func fillingEngineFrames(_ snapshot: DewSnapshot, _ pageID: UUID, _ browser: any BrowserHandle) async -> DewSnapshot {
     guard !Self.engineFramesOff, snapshot.items.contains(where: { $0.kind == .frame && $0.seenInto == false }),
           let scheme = URL(string: snapshot.url)?.scheme?.lowercased(), scheme == "https" || scheme == "http",
-          (try? app.runtime.engine.canReadPageContent) == true else { return snapshot }
+          (try? app.runtime.engine.canReadPageContent) == true, browser.capabilities.canReadPageContent else { return snapshot }
     if let quiet = engineFramesQuietUntil[pageID], quiet.until > Date(), quiet.document == snapshot.document {
       return snapshot.sayingEngineDidntAnswer()
     }
@@ -885,6 +886,9 @@ extension DewCommands {
     func finish(by deadline: Date) async throws -> DewSettle.Report
     /// Stops watching without waiting (the command failed before there was anything to wait for). `finish` does this too.
     func cancel()
+    /// Whether it counted requests and DOM changes from when it began (a page too busy to answer at the start may have
+    /// left either uncounted): only then does "0 requests, 0 DOM changes" mean nothing happened.
+    func countedFromTheStart() async -> Bool
   }
 
   func beginSettling(_ summary: TabSummary, _ browser: any BrowserHandle) async throws -> any PageSettling {
@@ -1063,6 +1067,11 @@ extension DewCommands {
   }
 
   var elapsed: TimeInterval { Date().timeIntervalSince(started) }
+
+  func countedFromTheStart() async -> Bool {
+    guard mutationsAtBegin != nil, let network else { return false }
+    return await network.value
+  }
 
   func finish(by deadline: Date) async throws -> DewSettle.Report {
     defer { end() }

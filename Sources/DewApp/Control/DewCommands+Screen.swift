@@ -284,7 +284,7 @@ extension DewCommands {
                   + "until they hand it back. Page commands wait for it", code: AgentExit.asking)
   }
 
-  /// Set Up with Dew's preview is the person's (Apply, Change…, ⌘↩): while it's up in any window, Dew's own UI takes no
+  /// Set Up with Dew's preview is the person's (Apply, Edit in chat, ⌘↩): while it's up in any window, Dew's own UI takes no
   /// clicks, typing or keys from dew, as `dew dialog` refuses it.
   func requireNoSetupPreview() throws {
     let open = (try? app)?.allWindows ?? []
@@ -324,6 +324,11 @@ extension DewCommands {
   func uiClick(_ target: String) async throws -> Output {
     let window = try screenshotWindow(DewArguments())
     let (point, x, y) = try await uiPoint(target, "click", in: window)
+    if try await requireAgentAccessToCertificateWarnings(in: window) {
+      // The person may just have answered Dew's question in this window: its card goes first, or it takes the click.
+      await WindowInput.settle(Self.questionCardCloses)
+    }
+    try requireNoPause()
     let inBackground = !NSApp.isActive
     if inBackground {
       // After the move: a sidebar row's … shows only while the row is hovered.
@@ -481,6 +486,35 @@ extension DewCommands {
   static let hoverSettle: TimeInterval = 0.1
 
   /// Whether a window point is over one of its pages, where a click can open the page's own list menu.
+  /// A page the window shows (or one of Dew's mini-windows), or a Peek or pop-up over one, has a certificate warning,
+  /// whose Continue anyway lets the site's certificate through. Any click in the window could be that one, and it acts for
+  /// the failing site as `dew dialog accept` on the warning does, so the person's grant for each such site is
+  /// asked first (`requireAgentAccess(toSite:)`). Not by where the click lands: the card replaces the page's view.
+  /// True when the window shows such a card (and the person was asked, or had already answered).
+  @discardableResult
+  func requireAgentAccessToCertificateWarnings(in window: NSWindow) async throws -> Bool {
+    guard let app = try? app else { return false }
+    let shown = app.allWindows.first { delegate?.services?.windows.controller(of: $0)?.window === window } ?? app.activeApp
+    var sites: [String] = []
+    for tab in shown.windowVisibleTabs + shown.effects.miniWindowTabs {
+      // The page's own warning, and a Peek's or pop-up's over it.
+      var failed = app.runtime.popupCertificateWarnings(over: tab).map { $0.error.failedURL }
+      if let error = tab.liveState.loadState.error, ErrorPageContent.NetError.certErrors.contains(error.code) {
+        failed.append(error.failedURL ?? tab.url)
+      }
+      for url in failed {
+        guard let site = AgentSite.site(of: url), !sites.contains(site) else { continue }
+        sites.append(site)
+      }
+    }
+    for site in sites { try await requireAgentAccess(toSite: site) }
+    return !sites.isEmpty
+  }
+
+  /// How long Dew's question card takes to go once answered (its closing animation), before a click can reach what's under
+  /// it.
+  static let questionCardCloses = 0.5
+
   func isOverPage(_ point: NSPoint, in window: NSWindow) -> Bool {
     guard let app = try? app else { return false }
     return app.windowVisibleTabs.contains { tab in

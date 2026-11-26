@@ -49,6 +49,9 @@ extension ExtensionsSystem {
   /// brought it, say), else it installs. `announce`: someone turned it on in the app.
   func installDewAdBlocker(announce: Bool) {
     guard currentAdBlocker == ExtensionDefaults.builtIn, model.pendingDefaults[.adBlocker] == nil else { return }
+    // Live sync is on and the account's choice hasn't come yet (a new Mac's first sync): it may be another blocker, or
+    // none. It installs once they met (`accountExtensionsJoined`), if the choice is still Dew's own.
+    if awaitsAccountExtensions() { return }
     // None's uninstall still running: it installs again once that's done.
     if let removal = model.adBlockerRemoval {
       Task { @MainActor [weak self] in
@@ -90,6 +93,7 @@ extension ExtensionsSystem {
     defaultsLaunchCheckWaits = false
     installDewAdBlocker(announce: false)
     for (kind, id) in model.pendingDefaults { installDefaultExtension(id, kind: kind, announce: false) }
+    installSyncedExtensions(retrying: true)
   }
 
   private func makeInstaller(_ id: String) -> DefaultExtensionInstaller {

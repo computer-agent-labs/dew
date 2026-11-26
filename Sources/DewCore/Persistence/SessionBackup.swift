@@ -3,7 +3,8 @@ import GRDB
 
 /// A copy of the database before live sync replaces this Mac's session with the account's
 /// (`<data>/Backups/before-account-session-<time>.sqlite`).
-/// Without incognito workspaces: nothing of private browsing in another copy, and the replace never touches them.
+/// Without incognito workspaces: nothing of private browsing in another copy, and the replace never touches them. Without
+/// the tour's Playground too: it is practice, not the person's session.
 public enum SessionBackup {
   public nonisolated static let prefix = "before-account-session-"
   /// Snapshot sync's backups (through 0.0.41), nothing reads them since live sync: removed at launch.
@@ -56,8 +57,10 @@ public enum SessionBackup {
         try database.writer.backup(to: queue)
         try queue.inDatabase { db in
           try db.execute(sql: "PRAGMA secure_delete = ON")
-          try db.execute(sql: "DELETE FROM tab WHERE workspaceId IN (SELECT id FROM workspace WHERE isPrivate)")
-          try db.execute(sql: "DELETE FROM workspace WHERE isPrivate")
+          // Nor the tour's Playground (this Mac's only).
+          let playground = Workspace.playgroundWorkspaceID.uuidString
+          try db.execute(sql: "DELETE FROM tab WHERE workspaceId IN (SELECT id FROM workspace WHERE isPrivate OR id = ?)", arguments: [playground])
+          try db.execute(sql: "DELETE FROM workspace WHERE isPrivate OR id = ?", arguments: [playground])
           // One file: out of WAL, everything is in it and no -wal or -shm is left beside it.
           try db.execute(sql: "PRAGMA journal_mode = DELETE")
         }

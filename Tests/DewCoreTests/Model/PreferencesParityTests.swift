@@ -16,6 +16,46 @@ final class PreferencesParityTests: XCTestCase {
     defaults.removePersistentDomain(forName: suite)
   }
 
+  // MARK: Tips: the one switch
+
+  /// Earlier builds bound Settings' "Tips and shortcut hints" to `reduceHints`. Someone who had turned it off there and
+  /// never set Tips gets Tips off, once; a Tips value of their own always stands.
+  func testReduceHintsTurnsTipsOffOnceWhenTipsWereNeverSet() {
+    XCTAssertTrue(Preferences(defaults: defaults).enableNudges, "on by default")
+    XCTAssertNil(defaults.object(forKey: Preferences.Keys.enableNudges), "nothing written for a default")
+
+    defaults.set(true, forKey: Preferences.Keys.reduceHints)
+    let migrated = Preferences(defaults: defaults)
+    XCTAssertFalse(migrated.enableNudges)
+    XCTAssertEqual(defaults.object(forKey: Preferences.Keys.enableNudges) as? Bool, false, "written, so it happens once")
+
+    // Tips turned back on: `reduceHints` staying on (fewer hints) doesn't turn them off.
+    migrated.enableNudges = true
+    XCTAssertTrue(Preferences(defaults: defaults).enableNudges)
+    XCTAssertTrue(Preferences(defaults: defaults).reduceHints)
+  }
+
+  func testATipsValueOfThePersonsOwnIsKept() {
+    defaults.set(true, forKey: Preferences.Keys.reduceHints)
+    defaults.set(true, forKey: Preferences.Keys.enableNudges)
+    XCTAssertTrue(Preferences(defaults: defaults).enableNudges)
+  }
+
+  /// The switch and the Enable / Disable tips command write Tips and nothing else, as `dew settings tips` does: "fewer
+  /// hints" (`reduceHints`: slower tooltips too) stays whatever it was through a round trip.
+  func testTheTipsSwitchWritesTipsOnly() {
+    let context = PreviewCommandContext.sample()
+    context.boolPreferences[.reduceHints] = true
+    let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+    env.run(.toggleNudges)
+    XCTAssertEqual(context.boolPreferences[.enableNudges], false)
+    XCTAssertEqual(context.boolPreferences[.reduceHints], true, "fewer hints is untouched")
+    env.run(.toggleNudges)
+    XCTAssertEqual(context.boolPreferences[.enableNudges], true)
+    XCTAssertEqual(context.boolPreferences[.reduceHints], true, "and still on after Tips went off and on")
+    XCTAssertEqual(DewSettings.all.first { $0.key == "tips" }?.title, "Tips", "the same setting `dew settings tips` writes")
+  }
+
   // MARK: Storage: keys and defaults
 
   func testDefaultsAreTheEarlierOnes() {
@@ -30,6 +70,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertFalse(prefs.showURLInTitleBar)
     XCTAssertFalse(prefs.enableAutoHideTopBar, "Always show top bar: on")
     XCTAssertFalse(prefs.showLinksOnHover, "Preview URL: off")
+    XCTAssertTrue(prefs.automaticPageWidthFit)
     XCTAssertTrue(prefs.classicSidebar, "Classic sidebar is on by default")
     XCTAssertFalse(prefs.enableWorkspaceRow, "the workspace row comes with Classic sidebar off")
     XCTAssertFalse(prefs.allowThirdPartyCookies, "third-party cookies are off by default")
@@ -37,8 +78,10 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(prefs.notificationSetting, .all)
     XCTAssertFalse(prefs.glassBackground)
     XCTAssertTrue(prefs.preferHardwareVideoOnYouTube, "on by default")
+    XCTAssertTrue(prefs.playProtectedVideoWithWebKit, "WebKit routing is on by default")
     XCTAssertTrue(prefs.peekAppletLinks, "Peek is on by default")
     XCTAssertTrue(prefs.peekLockedPageLinks)
+    XCTAssertTrue(prefs.localProjects, "local pages' projects are on until turned off")
     XCTAssertFalse(prefs.allowCommandLineControl, "the dew command line tool is off until turned on")
     XCTAssertTrue(prefs.suggestions, "suggestions are on until turned off")
     XCTAssertTrue(prefs.shareUsageStats, "usage stats are on until turned off")
@@ -53,12 +96,14 @@ final class PreferencesParityTests: XCTestCase {
       .allowThirdPartyCookies: K.allowThirdPartyCookies, .showLinksOnHover: K.showLinksOnHover,
       .classicSidebar: K.classicSidebar,
       .enableAutomaticPageSuspension: K.enableAutomaticPageSuspension,
+      .automaticPageWidthFit: K.automaticPageWidthFit,
       .enableAutoHideTopbar: K.enableAutoHideTopBar, .enableAnimations: K.enableAnimations, .reduceHints: K.reduceHints,
       .pagePreviews: K.pagePreviews,
       .orderedLockedTabList: K.orderedLockedTabList, .showUrlInTitleBar: K.showURLInTitleBar, .prefer60FPS: K.highRefreshRate,
       .enableNudges: K.enableNudges, .onlyColorLoadedTabIcons: K.onlyColorLoadedTabIcons,
       .glassBackground: K.glassBackground, .preferHardwareVideoOnYouTube: K.preferHardwareVideoOnYouTube,
-      .peekAppletLinks: K.peekAppletLinks, .peekLockedPageLinks: K.peekLockedPageLinks,
+      .playProtectedVideoWithWebKit: K.playProtectedVideoWithWebKit,
+      .peekAppletLinks: K.peekAppletLinks, .peekLockedPageLinks: K.peekLockedPageLinks, .localProjects: K.localProjects,
       .allowCommandLineControl: K.allowCommandLineControl, .suggestions: K.suggestions, .shareUsageStats: K.shareUsageStats,
     ]
     XCTAssertEqual(Set(keys.keys), Set(AppPreference.allCases), "every AppPreference has a key")

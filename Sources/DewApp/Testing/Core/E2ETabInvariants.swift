@@ -35,6 +35,7 @@ enum E2ETabInvariants {
     var owner: [String: String] = [:]
     var seenSpecial = false
     var seenShared = false
+    var seenAgents = false
     for ws in workspaces.sorted(by: { $0.index < $1.index }) {
       func v(_ rule: String, _ detail: String) { out.append(Violation(workspace: label(ws), rule: rule, detail: detail)) }
       let tabs = ws.tabs
@@ -48,7 +49,10 @@ enum E2ETabInvariants {
       // 10. Special workspaces after regular ones.
       if ws.isSpecial { seenSpecial = true } else if seenSpecial { v("10-special-last", "regular workspace after a special one") }
       let isQuick = ws.id == Workspace.quickWorkspaceId.uuidString
-      if isQuick, seenShared { v("10-special-last", "Quick after Shared with me") }
+      let isAgents = ws.id == Workspace.agentsWorkspaceId.uuidString
+      if isQuick, seenShared || seenAgents { v("10-special-last", "Quick after Agents or Shared with me") }
+      if isAgents, seenShared { v("10-special-last", "Agents after Shared with me") }
+      if isAgents { seenAgents = true }
       if ws.id == Workspace.sharedWithMeWorkspaceId.uuidString { seenShared = true }
       if isQuick {
         // 12. Nothing locked in Quick.

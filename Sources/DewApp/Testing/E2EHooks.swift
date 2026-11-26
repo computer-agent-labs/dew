@@ -14,12 +14,6 @@ import DewCore
 @MainActor
 enum E2EHooks {
   private static var runner: E2ERunner?
-
-  /// The screen sampler's capture helper (`E2ECaptureHelper`): a process started as `Dew --e2e-capture-helper` becomes
-  /// the helper here and never returns. First thing in `main.swift`.
-  nonisolated static func runCaptureHelperIfAsked() {
-    E2ECaptureHelper.runIfAsked(CommandLine.arguments)
-  }
   private static var probeTimer: Timer?
 
   /// Marks "appStateReady" and "firstPageDisplayed" (the active tab's page view is on screen in the main window) by

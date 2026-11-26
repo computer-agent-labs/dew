@@ -251,6 +251,21 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(orphan.sessionKind, .none)
   }
 
+  /// An ask shows an agent's mark only for a known agent, picked by its key: an app or program whose name says "claude"
+  /// borrows nothing.
+  func testOnlyAKnownAgentShowsItsMark() {
+    let session = AgentSession(pid: 1, started: 1)
+    // The logos are the hub's (`DewCoreExtras.agentLogoTile`): a build without it shows none.
+    func logo(_ asset: String) -> String? { DewExtras.hasPrivateFeatures ? asset : nil }
+    XCTAssertEqual(KnownAgent.logoAsset(for: AgentIdentity(name: "Claude Code", key: "claude-code", kind: .agent, session: session)), logo("agent-claude"))
+    XCTAssertEqual(KnownAgent.logoAsset(for: AgentIdentity(name: "Claude", key: "claude@Q6L2SF6YDW", kind: .agent, session: session)), logo("agent-claude"),
+                   "found by its app: the key before its signer")
+    XCTAssertNil(KnownAgent.logoAsset(for: AgentIdentity(name: "Claude Helper", key: "app:/Users/me/Claude Helper.app", kind: .app, session: session)))
+    XCTAssertNil(KnownAgent.logoAsset(for: AgentIdentity(name: "claude-x", key: "exe:claude-x", kind: .unknown, session: session)))
+    XCTAssertNil(KnownAgent.logoAsset(for: AgentIdentity(name: "Gemini CLI", key: "gemini-cli", kind: .agent, session: session)),
+                 "a known agent with no mark: none")
+  }
+
   func testSessionKindsSayWhatTheSessionIs() {
     let claude = p(500, 400, "/Users/me/.local/share/claude/versions/2.0.30", ["claude"])
     XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: claude))).sessionKind, .own)
@@ -953,8 +968,8 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(store.access(for: claude, site: AgentGrant.workspace(other), kind: .workspace), .ask, "another workspace asks")
     XCTAssertEqual(store.access(for: claude, site: "gitlab.com"), .ask, "it allows no site to plain dew commands")
     XCTAssertEqual(store.grants.first { $0.kind == .workspace }?.title, "fix login")
-    XCTAssertEqual(AgentAccessView.title(store.grants.first { $0.kind == .workspace }!), "Workspace “fix login”")
-    XCTAssertEqual(AgentAccessView.covers([store.grants.first { $0.kind == .workspace }!]), "Full control · This session")
+    XCTAssertEqual(AgentAccessText.title(store.grants.first { $0.kind == .workspace }!), "Workspace “fix login”")
+    XCTAssertEqual(AgentAccessText.covers([store.grants.first { $0.kind == .workspace }!]), "Full control · This session")
     store.record(grant(.session(claude.session), everySite: true), session: claude.session)
     XCTAssertEqual(store.access(for: claude, site: AgentGrant.workspace(other), kind: .workspace), .allowed, "every site covers any workspace")
     XCTAssertEqual(store.access(for: claude, site: "tools-site", kind: .tools), .ask, "but still not a site's tools")
@@ -1044,16 +1059,16 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(store.access(for: claude, site: "other.example", kind: .tools), .ask, "per site")
     let tools = try XCTUnwrap(store.grants.first { $0.kind == .tools })
     XCTAssertEqual(store.grants.count, 3, "the site's control and tools answers are kept side by side")
-    XCTAssertEqual(AgentAccessView.rows([tools]).map { AgentAccessView.subtitle($0, showingAgent: true) }, ["Claude Code · Tools"])
-    let rows = AgentAccessView.rows(store.byAgent.flatMap(\.grants))
-    XCTAssertEqual(rows.map { "\($0.title): \(AgentAccessView.subtitle($0, showingAgent: false))" },
+    XCTAssertEqual(AgentAccessText.rows([tools]).map { AgentAccessText.subtitle($0, showingAgent: true) }, ["Claude Code · Tools"])
+    let rows = AgentAccessText.rows(store.byAgent.flatMap(\.grants))
+    XCTAssertEqual(rows.map { "\($0.title): \(AgentAccessText.subtitle($0, showingAgent: false))" },
                    ["Every site: Access", "shop.example: Access, Tools"], "a site's access and tools answers in one row")
     XCTAssertEqual(rows.map(\.id), ["claude-code|everySite", "claude-code|shop.example"], "ids by site, whatever a row covers")
     XCTAssertEqual(rows.map(\.elementID), ["agentGrant.claude-code.everySite", "agentGrant.claude-code.shop.example"])
     // Picked, then searched out of sight: still picked, so the button removes it and no more.
-    let picked = AgentAccessView.picked([rows[1].id, "claude-code|gone.example"], in: store)
+    let picked = AgentAccessText.picked([rows[1].id, "claude-code|gone.example"], in: store)
     XCTAssertEqual(picked.map(\.title), ["shop.example"], "a hidden pick counts; one with no answers left doesn't")
-    XCTAssertEqual(AgentAccessView.actionTitle(picked: picked.count, agentName: nil), "Remove 1 answer")
+    XCTAssertEqual(AgentAccessText.actionTitle(picked: picked.count, agentName: nil), "Remove 1 answer")
     XCTAssertEqual(store.byAgent.first?.grants.map(\.kind), [.control, .control, .tools], "every site, then the site's control, then its tools")
     XCTAssertFalse(grant(.always, kind: .tools, everySite: true).everySite, "a site's tools are never allowed on every site")
     XCTAssertEqual(makeStore(file: file).access(for: claude, site: "shop.example", kind: .tools), .allowed, "kept in the profile")
@@ -1081,11 +1096,11 @@ final class AgentPermissionTests: XCTestCase {
     }
     store.removeAll(agentKey: "gemini-cli")
     store.removeAll(agentKey: "amp")
-    let words = AgentAccessView.rows(store.byAgent.flatMap(\.grants)).map { "\($0.title): \(AgentAccessView.subtitle($0, showingAgent: true))" }
+    let words = AgentAccessText.rows(store.byAgent.flatMap(\.grants)).map { "\($0.title): \(AgentAccessText.subtitle($0, showingAgent: true))" }
     XCTAssertEqual(words, ["example.com: Claude Code · Access · Not allowed this session", "github.com: Claude Code · Access",
                            "Every site: Codex · Access"], "Always goes without saying")
     @MainActor func says(_ grants: AgentGrant..., agent: Bool = false) -> [String] {
-      AgentAccessView.rows(grants).map { AgentAccessView.subtitle($0, showingAgent: agent) }
+      AgentAccessText.rows(grants).map { AgentAccessText.subtitle($0, showingAgent: agent) }
     }
     XCTAssertEqual(says(grant(.always, key: "codex", everySite: true)), ["Access"], "one agent chosen: what the row covers")
     XCTAssertEqual(says(grant(.session(claude.session), key: "codex"), agent: true), ["Codex · Access · This session"])
@@ -1097,10 +1112,10 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(says(grant(.session(claude.session)), grant(.session(claude.session), kind: .tools)), ["Access, Tools · This session"],
                    "a limit both hold, said once")
     XCTAssertEqual(says(grant(.always), grant(.always, key: "codex", kind: .tools)), ["Access", "Tools"], "another agent's own row")
-    XCTAssertEqual(AgentAccessView.actionTitle(picked: 0, agentName: nil), "Remove all answers")
-    XCTAssertEqual(AgentAccessView.actionTitle(picked: 0, agentName: "Codex"), "Remove Codex's answers")
-    XCTAssertEqual(AgentAccessView.actionTitle(picked: 1, agentName: "Codex"), "Remove 1 answer")
-    XCTAssertEqual(AgentAccessView.actionTitle(picked: 3, agentName: nil), "Remove 3 answers")
+    XCTAssertEqual(AgentAccessText.actionTitle(picked: 0, agentName: nil), "Remove all answers")
+    XCTAssertEqual(AgentAccessText.actionTitle(picked: 0, agentName: "Codex"), "Remove Codex's answers")
+    XCTAssertEqual(AgentAccessText.actionTitle(picked: 1, agentName: "Codex"), "Remove 1 answer")
+    XCTAssertEqual(AgentAccessText.actionTitle(picked: 3, agentName: nil), "Remove 3 answers")
     // Under the AI tab, or Advanced in a build without AI.
     let host: PreferencesCategory = DewExtras.hasPrivateFeatures ? .dewAgent : .advanced
     XCTAssertTrue(PreferencesCategory.agentAccess.isSameTab(as: host), "Agent access is under \(host.name)")
@@ -1150,8 +1165,8 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(store.byAgent.map(\.agentName).filter { $0.hasPrefix("Claude Code") },
                    ["Claude Code (Anthropic PBC)", "Claude Code (command line)"])
     store.removeAll(agentKey: "claude-code@Q6L2SF6YDW")
-    XCTAssertEqual(AgentAccessView.rows(store.byAgent.flatMap(\.grants), names: AgentAccessView.names(store.byAgent))
-                     .map { AgentAccessView.subtitle($0, showingAgent: true) }.filter { $0.hasPrefix("iTerm2") },
+    XCTAssertEqual(AgentAccessText.rows(store.byAgent.flatMap(\.grants), names: AgentAccessText.names(store.byAgent))
+                     .map { AgentAccessText.subtitle($0, showingAgent: true) }.filter { $0.hasPrefix("iTerm2") },
                    ["iTerm2 (Jane Appleseed) · Access", "iTerm2 (MYTEAM0001) · Access",
                     "iTerm2 (not signed: /Users/me/Tools/iTerm.app) · Access"], "the rows say it too")
     XCTAssertEqual(AgentGrantStore.signedBy([("app:/Applications/Tool.app", .developer(team: "TOOLTEAM01", identifier: "x", name: "Tool Maker"))])[0].label,

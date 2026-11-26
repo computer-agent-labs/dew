@@ -138,31 +138,28 @@ private struct SignInIntroGlide: ViewModifier {
     }
   }
 
-  /// Reaching past the name's frame (by `Self.maskRoom`), so its shadows aren't cut.
+  /// Reaching past the name's frame (by `Self.maskRoom`), so its shadows aren't cut. Hidden while the intro plays until
+  /// the ring and the name's place are both known (`IntroNameMask`).
   @ViewBuilder private func ringMask(center: CGPoint, scale: CGFloat) -> some View {
     let room = Self.maskRoom
-    if reveal.isComplete || IntroTiming.current.nameByRing <= 0 || frame.width <= 0 {
+    let card = Metrics.signInWindowSize
+    // The card's middle in the name's space.
+    let c = CGPoint(x: frame.width / 2 + (card.width / 2 - center.x) / scale,
+                    y: frame.height / 2 + (card.height / 2 - center.y) / scale)
+    let far = [CGPoint(x: 0, y: 0), CGPoint(x: frame.width, y: 0), CGPoint(x: 0, y: frame.height),
+               CGPoint(x: frame.width, y: frame.height)].map { hypot($0.x - c.x, $0.y - c.y) }.max()!
+    switch IntroNameMask.at(isComplete: reveal.isComplete, nameByRing: IntroTiming.current.nameByRing,
+                            rippleTime: reveal.frame.rippleTime, ring: model?.ring, scale: scale,
+                            reach: frame.width > 0 ? far + room : nil) {
+    case .open:
       Color.black.padding(-room)
-    } else if let ring = model?.ring {
-      let card = Metrics.signInWindowSize
-      let r = ring.speed * (reveal.frame.rippleTime - ring.start) / scale, soft = ring.soft / scale
-      // The card's middle in the name's space.
-      let c = CGPoint(x: frame.width / 2 + (card.width / 2 - center.x) / scale,
-                      y: frame.height / 2 + (card.height / 2 - center.y) / scale)
-      let far = [CGPoint(x: 0, y: 0), CGPoint(x: frame.width, y: 0), CGPoint(x: 0, y: frame.height),
-                 CGPoint(x: frame.width, y: frame.height)].map { hypot($0.x - c.x, $0.y - c.y) }.max()!
-      if r <= 0 {
-        Color.clear
-      } else if r - soft >= far + room {
-        Color.black.padding(-room)
-      } else {
-        RadialGradient(stops: [.init(color: .black, location: max(0, (r - soft) / r)), .init(color: .clear, location: 1)],
-                       center: UnitPoint(x: (c.x + room) / (frame.width + 2 * room), y: (c.y + room) / (frame.height + 2 * room)),
-                       startRadius: 0, endRadius: r)
-          .padding(-room)
-      }
-    } else {
-      Color.black.padding(-room)
+    case .hidden:
+      Color.clear
+    case let .ring(r, soft):
+      RadialGradient(stops: [.init(color: .black, location: max(0, (r - soft) / r)), .init(color: .clear, location: 1)],
+                     center: UnitPoint(x: (c.x + room) / (frame.width + 2 * room), y: (c.y + room) / (frame.height + 2 * room)),
+                     startRadius: 0, endRadius: r)
+        .padding(-room)
     }
   }
 
@@ -175,13 +172,14 @@ enum SignInCardMetrics {
   static let space = "signInCard"
 }
 
-/// The card's colours. The spark's strokes are the brand's, fixed in both appearances (as the approved images); the
-/// actions are flat mandarin (no gradients on buttons and actions), the design system's own, so
-/// deeper in light and softer in dark like the rest of the app.
+/// The card's colours. The spark's strokes are the brand's mandarin, raspberry and fig from the design system's catalog,
+/// their light values in both appearances (as the approved images); the actions are flat mandarin (
+/// no gradients on buttons and actions), the design system's own, so deeper in light and softer in dark like the rest of
+/// the app.
 enum SignInCardColors {
-  static let mandarin = Color(red: 1, green: 0.588, blue: 0.220)
-  static let raspberry = Color(red: 1, green: 0.300, blue: 0.439)
-  static let grape = Color(red: 0.56, green: 0.42, blue: 1)
+  static let mandarin = BrandColor.mandarin.color(dark: false)
+  static let raspberry = BrandColor.raspberry.color(dark: false)
+  static let fig = BrandColor.fig.color(dark: false)
   /// The arrow's, the main actions' and the setup's controls' fill (the radios, checks, switches, step and badges).
   static let accent = BrandColor.mandarin.color
   /// What sits on `accent` (labels, the arrow, checks): the window's background (2026-10-30): paper in light, ink on
@@ -224,8 +222,10 @@ struct SignInCard<Middle: View, Slot: View>: View {
     }
     // In the window's corners (in the intro, dark showed a square hairline and lighter corner wedges otherwise).
     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-    // In the intro only its Get started takes a click (the rest is still out of sight).
+    // In the intro only its Get started takes a click (the rest is still out of sight), and only it is a screen
+    // reader's: the fields under the intro would be read out unseen.
     .allowsHitTesting(reveal.isComplete)
+    .accessibilityHidden(!reveal.isComplete)
     .overlay { SignInWelcomeButton() }
   }
 }
@@ -312,13 +312,30 @@ struct SignInGlass: View {
 /// tint, so the desktop is frosted out before it darkens), a band of light crosses it, and the sunrise's glow lingers
 /// low in it as the sheet leaves; all under the type. At rest, `SignInGlass`.
 struct SignInIntroGlass: View {
+  /// Zero's dark value, which the dark tint ends on (the card's ink in dark).
+  private static let ink = BrandColor.zero.rgba(dark: true)
   let cornerRadius: CGFloat
   @Environment(\.signInReveal) private var reveal
   @Environment(\.colorScheme) private var colorScheme
+  /// The intro played in this card: its last frame stays as it is, and the neutral frost comes in after it.
+  @State private var introPlayed = false
+  @State private var frostIn = false
 
   var body: some View {
     if reveal.isComplete {
       SignInGlass(cornerRadius: cornerRadius)
+        .overlay {
+          // At rest, the setup card's neutral glass.
+          // The intro is left as it is: after it, the frost fades in rather than switching under the last frame.
+          if SetupGlassLook.neutral {
+            SetupNeutralFrost(cornerRadius: cornerRadius)
+              .opacity(introPlayed && !frostIn ? 0 : 1)
+              .onAppear {
+                guard introPlayed else { return }
+                withAnimation(.easeInOut(duration: 0.6)) { frostIn = true }
+              }
+          }
+        }
     } else {
       let timing = IntroTiming.current
       let frame = reveal.frame
@@ -337,7 +354,7 @@ struct SignInIntroGlass: View {
           // Both fading in together left the desktop showing through a grey card. The tint on its own ramp, passing
           // through a smoky violet (a neutral grey at half strength went olive over a violet desktop) to the ink.
           let tint = timing.darkTint(at: frame.rippleTime, glass: frame.glass), w = tint * tint
-          let violet = (r: 0.26, g: 0.2, b: 0.45), ink = (r: 21.0 / 255, g: 23.0 / 255, b: 30.0 / 255)
+          let violet = (r: 0.26, g: 0.2, b: 0.45), ink = Self.ink
           shape.fill(Color.clear).liquidGlass(in: shape).opacity(frame.frost)
           shape.fill(Color(red: violet.r + (ink.r - violet.r) * w, green: violet.g + (ink.g - violet.g) * w,
                            blue: violet.b + (ink.b - violet.b) * w).opacity(Palette.glassFillOpacity(dark: true)))
@@ -369,6 +386,7 @@ struct SignInIntroGlass: View {
         }
       }
       .allowsHitTesting(false)
+      .onAppear { introPlayed = true }
     }
   }
 }
@@ -591,7 +609,7 @@ struct SignInSpark: View {
 
   var body: some View {
     ZStack {
-      Capsule().fill(SignInCardColors.grape).frame(width: size * 0.06, height: size * 0.22)
+      Capsule().fill(SignInCardColors.fig).frame(width: size * 0.06, height: size * 0.22)
         .rotationEffect(.degrees(10)).offset(x: -size * 0.06, y: -size * 0.04)
         .modifier(SignInIntroStroke(index: 0))
       Capsule().fill(SignInCardColors.raspberry).frame(width: size * 0.06, height: size * 0.2)
@@ -676,8 +694,8 @@ struct SignInCardButtonStyle: ButtonStyle {
       .frame(maxWidth: .infinity)
       .frame(height: 40)
       .background {
+        // Flat: no shadow in the accent (no glow under action buttons).
         shape.fill(SignInCardColors.accent)
-          .shadow(color: SignInCardColors.accent.opacity(0.3), radius: 8, y: 3)
       }
       .contentShape(shape)
       .opacity(configuration.isPressed ? 0.85 : 1)

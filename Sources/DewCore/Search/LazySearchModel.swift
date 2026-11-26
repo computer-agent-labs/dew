@@ -43,6 +43,14 @@ public final class LazySearchModel {
   @ObservationIgnored public var keptDebounce: TimeInterval = 0.12
   /// Builder runs (tests / perf).
   @ObservationIgnored public private(set) var computeCount = 0
+  /// Where the pointer rested when the rows last changed (`recompute`, and the bar scrolling for the keyboard): a row's
+  /// hover takes the highlight only once the pointer has moved from there.
+  @ObservationIgnored public var restingPointer = RestingPointer()
+  @ObservationIgnored private var lastRecomputedSettings: CommandSettings?
+  @ObservationIgnored private var lastRecomputedHighlight: Int = -1
+  @ObservationIgnored private var lastRecomputedMinute: Int = -1
+  @ObservationIgnored private var lastRecomputedOpenInSide = false
+  @ObservationIgnored private var lastRecomputedKeepsPageText = false
   /// How long the last rebuild of the rows took (ms): the bar's own work per key, apart from drawing (climb E2E).
   @ObservationIgnored public private(set) var lastRecomputeMs: Double = 0
 
@@ -51,7 +59,7 @@ public final class LazySearchModel {
   @ObservationIgnored private let requestIsPrivate: Bool
   /// The page whose URL the bar edits and its workspace (`LazySearchRequest.tabID` / `workspaceID`): Replace navigates
   /// that page and the pages the bar opens go into that workspace, even while the main window shows another one.
-  @ObservationIgnored private let targetTabID: UUID?
+  @ObservationIgnored let targetTabID: UUID?
   @ObservationIgnored private let targetWorkspaceID: UUID?
   /// ⌥⌘N's bar: the addresses it opens go into a mini-window (`LazySearchRequest.opensInMiniWindow`).
   @ObservationIgnored public let opensInMiniWindow: Bool
@@ -82,30 +90,95 @@ public final class LazySearchModel {
   /// An app's places (`AppScopes.places`), read once a presentation: its history doesn't change while the bar is open.
   @ObservationIgnored private var appPlacesCache: [String: [AppPlace]] = [:]
   @ObservationIgnored private var visitedAppsCache: Set<String>?
-  @ObservationIgnored private var learnedSiteSearchesCache: [SiteSearch]?
+  @ObservationIgnored private var actuallyVisitedAppCache: [String: Bool] = [:]
+  /// Set when live history changes while the bar is open (e.g. a delayed SPA title just wrote to `HistoryIndex`).
+  @ObservationIgnored private var usesLiveAppHistory = false
+  @ObservationIgnored private var learnedSiteSearchesCache: (customKeys: Set<String>, sites: [SiteSearch])?
   @ObservationIgnored private var siteIndexCache: SiteSearch.SiteIndex?
   @ObservationIgnored private var siteSearchByHost: [String: SiteSearch?] = [:]
+  @ObservationIgnored private var modeSiteSearchesCache: (custom: [String: String], entries: [(site: SiteSearch, lowerName: String)])?
 
   /// The web apps of the catalog you've been to (their hosts or a team's subdomain, as acme.slack.com), once a
   /// presentation: their rows are offered by name.
   public var visitedAppIDs: Set<String> {
     if let cached = visitedAppsCache { return cached }
-    var ids = Set<String>()
-    for domain in snapshot.domains {
-      if let app = AppScopes.app(for: URL(string: "https://\(domain)")) { ids.insert(app.id) }
+    var ids: Set<String>
+    if let domainAppIDs = snapshot.domainAppIDs {
+      ids = domainAppIDs
+    } else {
+      ids = Set<String>()
+      for domain in snapshot.domains {
+        if let app = AppScopes.app(forHost: domain) { ids.insert(app.id) }
+      }
     }
-    for tab in snapshot.tabs + snapshot.applets { if let app = AppScopes.app(for: tab.url) { ids.insert(app.id) } }
+    var seenHosts = Set<String>()
+    for tab in snapshot.tabs {
+      guard let url = tab.url, let host = AppletCatalog.normalizedHost(url.host()) else { continue }
+      if !AppScopes.usesPath(forNormalizedHost: host) {
+        guard seenHosts.insert(host).inserted else { continue }
+        if let app = AppScopes.app(forNormalizedHost: host) { ids.insert(app.id) }
+      } else if let app = AppScopes.app(for: url) {
+        ids.insert(app.id)
+      }
+    }
+    for tab in snapshot.applets { if let app = AppScopes.app(for: tab.url) { ids.insert(app.id) } }
     visitedAppsCache = ids
     return ids
   }
 
+  /// Current history for App Scopes: when the bar opened on an older indexed snapshot (`historyBehind`) or live
+  /// history updated while the bar is open, read the in-memory `HistoryIndex` directly (O(1)) so a channel just visited
+  /// or titled appears immediately.
+  private var appHistory: [HistoryEntry] {
+    guard snapshot.historyBehind || usesLiveAppHistory else { return snapshot.history }
+    let live = env.context.historyEntries()
+    return env.syntheticHistory.isEmpty ? live : live + env.syntheticHistory
+  }
+
+  /// Current open tabs and applets for App Scopes: when live history refreshed (or the bar opened with
+  /// `historyBehind`), read live tabs/applets too so a tab whose title was captured stale mid-`pushState` reflects
+  /// its updated title instead of hiding the newly titled channel under the previous channel's name.
+  private var appTabsAndApplets: (tabs: [TabSummary], applets: [TabSummary]) {
+    guard snapshot.historyBehind || usesLiveAppHistory else { return (snapshot.tabs, snapshot.applets) }
+    let liveTabs = LazySearchSnapshot.excludingPrivate(
+      workspaces: env.context.workspaces, currentWorkspaceID: env.context.currentWorkspaceID,
+      tabs: env.context.tabs, recentlyClosedTabs: []
+    ).tabs
+    let liveApplets = env.context.appletIDs.compactMap { env.context.tab($0) }
+    return (liveTabs, liveApplets)
+  }
+
+  /// Live history changed while the bar is open (e.g. a delayed SPA title reached `HistoryIndex`): refresh any active
+  /// App Scope without rebuilding the full bar snapshot, preserving the highlighted row by ID so Enter never jumps.
+  public func refreshAppScopesFromLiveHistory() {
+    usesLiveAppHistory = true
+    appPlacesCache = [:]
+    actuallyVisitedAppCache = [:]
+    if case .app = filterValue { recompute(keepingHighlight: true) }
+  }
+
+  /// Whether cross-presentation site-search caches on `env.lazySearchCache` apply to this snapshot (false when a caller
+  /// supplied a custom `snapshot.siteIndex` override).
+  private var canUseCachedSiteSearch: Bool { snapshot.siteIndex == nil || snapshot.siteIndexFromCache }
+
+  /// Merged built-in, custom, and learned Site Searches with pre-lowercased names, cached across presentations while
+  /// history and custom shortcuts stay unchanged.
+  var modeSiteSearches: [(site: SiteSearch, lowerName: String)] {
+    let custom = env.settings.settings.siteSearchShortcuts
+    if let cached = modeSiteSearchesCache, cached.custom == custom { return cached.entries }
+    let entries = env.lazySearchCache.modeSiteSearches(for: snapshot.history, siteIndex: self.siteIndex,
+                                                       customShortcuts: custom, useCache: canUseCachedSiteSearch)
+    modeSiteSearchesCache = (custom, entries)
+    return entries
+  }
   /// The places in a web app you've been, most used first (its scope's rows).
   public func appPlaces(_ appID: String) -> [AppPlace] {
     if let cached = appPlacesCache[appID] { return cached }
+    let (tabs, applets) = appTabsAndApplets
     // Open ("· open"): in the applet or a live page of this workspace, where a row can go (`appTarget`); pages elsewhere
     // still name places, as history does.
-    let places = AppScopes.places(appID: appID, history: snapshot.history, tabs: snapshot.tabs + snapshot.applets) { tab in
-      self.reusesApplet && self.isLive(tab) && (self.snapshot.applets.contains { $0.id == tab.id }
+    let places = AppScopes.places(appID: appID, history: appHistory, tabs: tabs + applets) { tab in
+      self.reusesApplet && self.isLive(tab) && (applets.contains { $0.id == tab.id }
         || (self.reusesPages && tab.workspaceID == self.snapshot.currentWorkspaceID))
     }
     appPlacesCache[appID] = places
@@ -306,9 +379,12 @@ public final class LazySearchModel {
     snapshot = LazySearchSnapshot.capture(env)
     appPlacesCache = [:]
     visitedAppsCache = nil
+    actuallyVisitedAppCache = [:]
+    usesLiveAppHistory = false
     learnedSiteSearchesCache = nil
     siteIndexCache = nil
     siteSearchByHost = [:]
+    modeSiteSearchesCache = nil
     visits = nil
     if filterValue == .history { loadVisits() }
     recompute()
@@ -326,11 +402,11 @@ public final class LazySearchModel {
 
   /// Where what the bar opens goes is private: the edited page (`targetTabID`) is, else the current workspace is. A
   /// private page's address never goes into a normal page (it would be saved, synced and added to history there).
-  private var opensIntoPrivate: Bool { !opensInMiniWindow && (targetTabID != nil ? requestIsPrivate : snapshot.isPrivateWorkspace) }
+  var opensIntoPrivate: Bool { !opensInMiniWindow && (targetTabID != nil ? requestIsPrivate : snapshot.isPrivateWorkspace) }
 
   /// Where what the bar opens goes: the edited page's workspace (a mini-window's, whatever the main window shows), else
   /// the current one. Every row's action follows it and its privacy (`opensIntoPrivate`), not the main window's.
-  private var destinationWorkspaceID: UUID? { targetWorkspaceID ?? snapshot.currentWorkspaceID }
+  var destinationWorkspaceID: UUID? { targetWorkspaceID ?? snapshot.currentWorkspaceID }
 
   /// The page Replace navigates: the edited one, else the current main or split-screen page.
   private func replacedTabID(side: Bool) -> UUID? {
@@ -442,10 +518,6 @@ public final class LazySearchModel {
     guard let option = selectedOption, !text.isEmpty else { return nil }
     switch option.action {
     case .workspace: return nil
-    // A question: Search's engine and Ask Dew are both offered; the field says neither (a Google "G"
-    // over a Dew Agent row).
-    case .search where !useSecondaryAction && flatOptions.contains(where: { if case .ask = $0.action { return true }; return false }):
-      return nil
     default:
       if useSecondaryAction, let secondary = option.secondaryAction { return secondaryIcon(secondary) }
       return option.icon
@@ -524,8 +596,8 @@ public final class LazySearchModel {
   /// text (suggestions) don't move the highlight off it while it's still there.
   private var tabHeldDestination: String?
 
-  /// A row's id without the group it's listed under: a page leading in the top rows at "site/" ("Best|tab:…") is the same
-  /// row once the path moves it into Pages ("Pages|tab:…"). Pages are one row per destination.
+  /// A row's id without the group it's listed under: the page to jump to in the top rows at "site/" ("Jump|tab:…") is
+  /// the same row once the path moves it into Pages ("Pages|tab:…"). Pages are one row per destination.
   private static func destination(of id: String) -> String {
     id.firstIndex(of: "|").map { String(id[id.index(after: $0)...]) } ?? id
   }
@@ -602,16 +674,44 @@ public final class LazySearchModel {
   /// private browsing too: nothing leaves the Mac. Computed once per text and minute; a city's time is redrawn as the
   /// minute turns while the bar stays open.
   public var localAnswer: LazySearchLocalAnswer? {
+    // (Before the cache: a mode keeps the text, so a cached answer would follow it in, or a cached none out.)
+    guard filterValue == nil, omniboxExtension == nil else { return nil }
     let text = self.text
     let now = env.now()
     let minute = Int(now.timeIntervalSince1970 / 60)
     if let cached = localAnswerCache, cached.text == text, cached.minute == minute { return cached.value }
-    let value = filterValue == nil && omniboxExtension == nil ? LazySearchLocalAnswer.answer(for: text, now: now, rates: snapshot.currencyRates) : nil
+    let value = LazySearchLocalAnswer.answer(for: text, now: now, rates: snapshot.currencyRates)
     localAnswerCache = (text, minute, value)
     if value?.kind == .time { scheduleAnswerRefresh(after: 60 - now.timeIntervalSince1970.truncatingRemainder(dividingBy: 60)) }
     return value
   }
   @ObservationIgnored private var localAnswerCache: (text: String, minute: Int, value: LazySearchLocalAnswer?)?
+
+  /// The answer as a row: its kind's glyph, what it answers, the answer, and its credit (a click or ⌘C copies it).
+  private var answerOption: LazySearchOption? {
+    guard let answer = localAnswer else { return nil }
+    var row = LazySearchOption(
+      id: "Answer|answer", action: .copyAnswer(answer.copyText), title: answer.value, subtitle: answer.question,
+      icon: .symbol(answer.symbol), style: .answer, spoken: answer.spoken, credit: answer.credit)
+    row.creditLinks = answer.creditLinks
+    return row
+  }
+
+  /// The answer shown over the bar, like the tips, not in its list: never a row ⏎ or the arrows reach, so the top rows
+  /// stay the same. Set with the rows (`recompute`):
+  /// only for text typed in the default mode (not History, ⌘K's commands, a site's search or a mode), and not in ⌥⌘N's
+  /// bar, which only opens pages (and has no room over it, at the screen's corner).
+  public private(set) var answerAboveBar: LazySearchOption?
+
+  /// The answer over the bar, copied (a click on it, or ⌘C with nothing selected in the field), as ⏎ on its row: the
+  /// bar closes and a toast says what was copied. False when there's none.
+  @discardableResult public func copyAnswerAboveBar() -> Bool {
+    // The answer as it is now: a city's time copied as the minute turns, before the rows are made again, is the new one.
+    guard !disabled, answerAboveBar != nil, let row = answerOption else { return false }
+    env.lazySearchChoices += 1
+    perform(row, sectionTitle: "Answer")
+    return true
+  }
   @ObservationIgnored private var answerRefresh: Task<Void, Never>?
 
   /// Rebuilds the rows when the minute turns, for a city's time (once; the next build schedules the next).
@@ -628,11 +728,31 @@ public final class LazySearchModel {
 
   // MARK: - Execution
 
-  /// ⏎ / click: re-runs the builder for the current text, then performs the row at `min(index, count − 1)`.
+  /// ⏎ / click: re-runs the builder only when an unmonitored input changed since the last rebuild, then performs the
+  /// row at `min(index, count − 1)`.
   public func choose(at index: Int) {
-    recompute()
+    // The row picked, by its id: the rebuild can move rows (one gone, one come). Moved, it's followed. Gone (a variant
+    // under ⇧ has its own id), the row at its place, but never Ask Dew taking the place of another row: ⏎ would send
+    // the text to Dew Agent.
+    let picked = flatOptions[safe: index]?.id
+    let nowMinute = Int(env.now().timeIntervalSince1970 / 60)
+    let autocompleteHighlightChanged = currentAutocompleteSuggestion != nil && highlightedIndex != lastRecomputedHighlight
+    let needsRebuild = flatOptions.isEmpty
+      || autocompleteHighlightChanged
+      || lastRecomputedSettings != env.settings.settings
+      || lastRecomputedMinute != nowMinute
+      || lastRecomputedOpenInSide != openInSide
+      || lastRecomputedKeepsPageText != keepsPageText
+    if needsRebuild { recompute() }
     guard !flatOptions.isEmpty else { return }
-    let index = min(index, flatOptions.count - 1)
+    var index = min(index, flatOptions.count - 1)
+    if let picked, flatOptions[index].id != picked {
+      if let moved = flatOptions.firstIndex(where: { $0.id == picked }) {
+        index = moved
+      } else if [.askDew, .askHelp].contains(flatOptions[index].action) {
+        return
+      }
+    }
     let option = flatOptions[index]
     // A removed History row still on its way out opens nothing.
     guard !option.disabled, !isHistoryLeaving(option) else { return }
@@ -647,7 +767,23 @@ public final class LazySearchModel {
     perform(option, sectionTitle: flatSectionTitles[index], secondaryAction: secondary)
   }
 
+  /// Something was picked in this presentation.
+  public private(set) var performedAny = false
+
+  /// Closed like this, the person looked for a page and didn't take anything: a few words typed (not a single name's
+  /// first letters, and not an obvious "how to …" help question), nothing picked.
+  public var wasLeftEmpty: Bool {
+    guard !performedAny else { return false }
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let words = trimmed.split(whereSeparator: { $0 == " " || $0.isNewline })
+    guard words.count >= 3 else { return false }
+    for prefix in ["how to ", "how do ", "where is ", "what is "] where trimmed.hasPrefix(prefix) { return false }
+    return true
+  }
+
   public func perform(_ option: LazySearchOption, sectionTitle: String = "", secondaryAction: LazySearchSecondaryAction? = nil) {
+    performedAny = true
+    if option.fromHindsight { env.hints.signal(.hindsightUsed) }
     let ctx = env.context
     let side = openInSide
     let here = openHere
@@ -700,8 +836,7 @@ public final class LazySearchModel {
       }
 
     case .askHelp:
-      // The Help row (or Ask Dew's, when the text reads as how to do something): Dew Agent's Help, whatever the text
-      // reads as.
+      // The Help row: Dew Agent's Help, whatever the text reads as.
       askDew(help: true)
 
     case .report(let code):
@@ -866,11 +1001,12 @@ public final class LazySearchModel {
   /// (`docs/lazy-search-rules.md`).
   private func appTarget(_ option: LazySearchOption) -> (tab: TabSummary, isApplet: Bool)? {
     guard case let .openInApp(url, appID) = option.action, reusesApplet else { return nil }
-    if let applet = snapshot.applets.first(where: { isLive($0) && AppScopes.app(for: $0.url)?.id == appID }) {
+    let (tabs, applets) = appTabsAndApplets
+    if let applet = applets.first(where: { isLive($0) && AppScopes.app(for: $0.url)?.id == appID }) {
       return (applet, true)
     }
     guard option.isAppPlace, reusesPages else { return nil }
-    let page = snapshot.tabs.filter { isLive($0) && $0.workspaceID == snapshot.currentWorkspaceID && appPage($0, isAt: url, appID: appID) }
+    let page = tabs.filter { isLive($0) && $0.workspaceID == snapshot.currentWorkspaceID && appPage($0, isAt: url, appID: appID) }
       .max { ($0.lastAccessed ?? .distantPast) < ($1.lastAccessed ?? .distantPast) }
     return page.map { ($0, false) }
   }
@@ -942,6 +1078,8 @@ public final class LazySearchModel {
       }
     } else {
       ctx.goToTab(id)
+      // Tips: an open page found by typing, and now in front (`HintSignal.foundPageInLazySearch`; the tour's first step).
+      if ctx.primaryTabID == id || ctx.secondaryTabID == id { env.hints.lazySearchPicked(id) }
     }
   }
 
@@ -949,7 +1087,7 @@ public final class LazySearchModel {
   /// chosen opens here, as a page of this workspace (in place with Replace), never by jumping out of it, and its visits
   /// add no history. Workspace rows still switch workspaces. The same for a private page's URL edited in a mini-window,
   /// whatever the main window shows: "here" is that page's workspace.
-  private func opensHere(_ tab: TabSummary) -> Bool {
+  func opensHere(_ tab: TabSummary) -> Bool {
     opensIntoPrivate && tab.workspaceID != destinationWorkspaceID
   }
 
@@ -1367,6 +1505,8 @@ public final class LazySearchModel {
   /// move it under the person's ⏎.
   public func recompute(keepingHighlight: Bool = false) {
     computeCount += 1
+    // Here, before the view draws the new rows: a new row's hover can come in the same update as they do.
+    restingPointer.rest()
     let current = flatOptions[safe: highlightedIndex]?.id
     let keep = keepingHighlight ? current : nil
     let held = tabHeldDestination.flatMap { held in current.map(Self.destination(of:)) == held ? held : nil }
@@ -1383,6 +1523,8 @@ public final class LazySearchModel {
       }
     }
     built = built.filter { !$0.options.isEmpty }
+    let answer = filterValue == nil && omniboxExtension == nil && siteSearch == nil && !opensInMiniWindow ? answerOption : nil
+    if answer != answerAboveBar { answerAboveBar = answer }
     if let keep, let index = built.flatMap(\.options).firstIndex(where: { $0.id == keep }) {
       highlightedIndex = index
     } else if let held, let index = built.flatMap(\.options).firstIndex(where: { Self.destination(of: $0.id) == held }) {
@@ -1390,8 +1532,16 @@ public final class LazySearchModel {
     }
     let count = built.reduce(0) { $0 + $1.options.count }
     if highlightedIndex >= count { highlightedIndex = max(0, count - 1) }
-    // The highlighted Search row searches the inline suggestion.
-    if let suggestion = currentAutocompleteSuggestion, filterValue?.hasSeparateStructure != true, siteSearch == nil {
+    // Ask Dew never takes the highlight because the row that had it went (a page closed from its row, the page to jump
+    // to gone): ⏎ would send the text to Dew Agent. The first row (Go to or Search) takes it.
+    if let current, let now = built.flatMap(\.options)[safe: highlightedIndex], now.id != current,
+       [.askDew, .askHelp].contains(now.action) {
+      highlightedIndex = 0
+    }
+    // The highlighted Search row searches the inline suggestion, unless that's a
+    // site Go to has on top: Search under it searches what was typed ("git", not "github.com").
+    if let suggestion = currentAutocompleteSuggestion, !snapshot.domainSet.contains(suggestion),
+       filterValue?.hasSeparateStructure != true, siteSearch == nil {
       var offset = 0
       for s in built.indices {
         let local = highlightedIndex - offset
@@ -1417,6 +1567,11 @@ public final class LazySearchModel {
     }
     flatOptions = flat
     flatSectionTitles = titles
+    lastRecomputedSettings = env.settings.settings
+    lastRecomputedHighlight = highlightedIndex
+    lastRecomputedMinute = Int(env.now().timeIntervalSince1970 / 60)
+    lastRecomputedOpenInSide = openInSide
+    lastRecomputedKeepsPageText = keepsPageText
   }
 
   // Builder accessors.
@@ -1482,7 +1637,7 @@ extension LazySearchModel {
       return index.map { ($0, mode) }
     }
     let keyword = keywordMode
-    if let mode = keyword, !Self.isListedSite(mode) { return keywordTarget(mode) }
+    if let mode = keyword, !Self.isListedSite(mode), !Self.isAppMode(mode) { return keywordTarget(mode) }
     if let option = selectedOption, let mode = tabMode(for: option) { return (highlightedIndex, mode) }
     // The empty bar: Commands, not an agent listed above it (an agent's row takes Tab only when highlighted).
     if text.trimmingCharacters(in: .whitespaces).isEmpty, filterValue == nil, siteSearch == nil, omniboxExtension == nil,
@@ -1492,14 +1647,39 @@ extension LazySearchModel {
     }
     // A keyword of the shipped list ("ebay", "nyt"): only when Tab has nothing to complete, so a word that's also a
     // site's keyword never takes completing an address away.
-    if let mode = keyword, ghostText.completion.isEmpty { return keywordTarget(mode) }
+    // A visited web app's name ("slack"): yields to a non-app website's grey completion ("slackware.org"), never to a
+    // search suggestion ("slack download") when Search is highlighted (e.g. while already on Slack or with a Slack applet).
+    if let mode = keyword {
+      if Self.isAppMode(mode), case .filter(.app(let id, _)) = mode {
+        let completesOtherSite = selectedOption?.url.map { AppScopes.app(for: $0)?.id != id } ?? false
+        if !(completesOtherSite && !ghostText.completion.isEmpty) { return keywordTarget(mode) }
+      } else if ghostText.completion.isEmpty {
+        return keywordTarget(mode)
+      }
+    }
     return nil
+  }
+
+  /// Contextual Site Search tip when the user types a site name or keyword (e.g. "youtube", "yt", "github") and
+  /// pressing Tab right now will enter Site Search for that site (never app-filter targets).
+  public var siteSearchTip: SiteSearch? {
+    guard siteSearch == nil, filterValue == nil, omniboxExtension == nil, !isPrivate else { return nil }
+    let typed = text.trimmingCharacters(in: .whitespaces).lowercased()
+    guard typed.count >= 2, !typed.contains(" "), case .site(let site) = tabTarget?.mode else { return nil }
+    return site
   }
 
   /// A Site Search of the shipped list (`SiteSearch+Bundled`) or learned from history, not one of the first few or yours:
   /// its keyword (often a word: "docs", "nature") gives way to the highlighted row and to the grey completion.
   static func isListedSite(_ mode: LazySearchMode) -> Bool {
     if case .site(let site) = mode { return site.category != nil }
+    return false
+  }
+
+  /// A visited web app's scope opened by its name ("slack" ⇥): gives way to the highlighted row's own Tab target or to
+  /// a non-app website's grey completion, never to a plain Search row.
+  static func isAppMode(_ mode: LazySearchMode) -> Bool {
+    if case .filter(.app) = mode { return true }
     return false
   }
 
@@ -1510,7 +1690,11 @@ extension LazySearchModel {
   private var keywordMode: LazySearchMode? {
     let typed = text.trimmingCharacters(in: .whitespaces)
     guard !completesOneLetter, filterValue == nil, omniboxExtension == nil, siteSearch == nil, !typed.isEmpty else { return nil }
-    return mode(forKeyword: typed)
+    let mode = mode(forKeyword: typed)
+    // Ask Dew's keyword over a web page ("ask" completing to a visited ask.com): no Ask Dew there, and Tab completes
+    // the site.
+    if mode == .filter(.askDew), let first = flatOptions.first, case .goTo = first.action { return nil }
+    return mode
   }
 
   /// What Tab does from a row, for its key's tooltip.
@@ -1563,26 +1747,28 @@ extension LazySearchModel {
 
   /// Sites you've searched on (`SiteSearch.learned`), once a presentation; none whose keyword is yours.
   public var learnedSiteSearches: [SiteSearch] {
-    if let cached = learnedSiteSearchesCache { return cached }
-    let taken = Set(SiteSearch.builtIn.map(\.keyword)).union(env.settings.settings.siteSearchShortcuts.keys)
-    let learned = siteIndex.learned(taken: taken)
-    learnedSiteSearchesCache = learned
+    let custom = env.settings.settings.siteSearchShortcuts
+    let customKeys = Set(custom.keys)
+    if let cached = learnedSiteSearchesCache, cached.customKeys == customKeys { return cached.sites }
+    let learned = env.lazySearchCache.learnedSiteSearches(for: snapshot.history, siteIndex: self.siteIndex,
+                                                          customShortcuts: custom, useCache: canUseCachedSiteSearch)
+    learnedSiteSearchesCache = (customKeys, learned)
     return learned
   }
 
   /// History read once a presentation for sites' names and searches (`SiteSearch.SiteIndex`).
   private var siteIndex: SiteSearch.SiteIndex {
     if let cached = siteIndexCache { return cached }
-    // Built off the main actor with the history's other indexes, when the snapshot found it; else read here, at the
-    // first letter typed (a few hundred ms with a real profile's history).
-    let index = snapshot.siteIndex ?? SiteSearch.SiteIndex(history: snapshot.history)
+    // Built off the main actor with the history's other indexes, when the snapshot (or cache) found it; else read here,
+    // at the first letter typed (a few hundred ms with a real profile's history).
+    let index = snapshot.siteIndex ?? env.lazySearchCache.siteIndex(for: snapshot.history) ?? SiteSearch.SiteIndex(history: snapshot.history)
     siteIndexCache = index
     return index
   }
 
   public func handleTab(backward: Bool = false) -> Bool {
     guard !backward else { return false }
-    if let mode = tabTarget?.mode ?? keywordMode.flatMap({ Self.isListedSite($0) ? nil : $0 }) {
+    if let mode = tabTarget?.mode ?? keywordMode.flatMap({ Self.isListedSite($0) || Self.isAppMode($0) ? nil : $0 }) {
       enterMode(mode)
       return true
     }
@@ -1594,8 +1780,28 @@ extension LazySearchModel {
     return true
   }
 
-  /// The mode a keyword opens: a Site Search keyword (yours first), "agents", "ask" / "dewAgent". Not in private browsing
-  /// (the site or Dew Agent would get what's typed), except Commands.
+  /// The actually-visited catalog app whose name (or "twitter" for X) is typed in full: `"slack"` + ⇥ enters Slack's
+  /// scope even when Slack is the front page or pinned as an applet (so no Slack page row leads the list). Checks real
+  /// history and open tabs/applets (not `LazySearchRanking.defaultDomains`) so an unvisited app never claims Tab.
+  private func visitedApp(forKeyword keyword: String) -> AppletCatalog.App? {
+    guard keyword.count >= 2,
+          let app = AppletCatalog.all.first(where: { $0.id == keyword || ($0.id == "x" && keyword == "twitter") }) else {
+      return nil
+    }
+    return isAppActuallyVisited(app.id) ? app : nil
+  }
+
+  private func isAppActuallyVisited(_ appID: String) -> Bool {
+    if let cached = actuallyVisitedAppCache[appID] { return cached }
+    let (tabs, applets) = appTabsAndApplets
+    let visited = (tabs + applets).contains { AppScopes.app(for: $0.url)?.id == appID }
+      || appHistory.contains { AppScopes.app(for: $0.url)?.id == appID }
+    actuallyVisitedAppCache[appID] = visited
+    return visited
+  }
+
+  /// The mode a keyword opens: a Site Search keyword (yours first), a visited web app's name ("slack"), "agents",
+  /// "ask" / "dewAgent". Not in private browsing (the site or Dew Agent would get what's typed), except Commands.
   public func mode(forKeyword typed: String) -> LazySearchMode? {
     let keyword = typed.lowercased()
     if keyword == "/" { return .filter(.command) }
@@ -1603,6 +1809,7 @@ extension LazySearchModel {
     if ["*", "#", "bookmarks", "shelves"].contains(keyword), env.context.shelfLibrary != nil { return .filter(.bookmarks(scopeID: nil, path: nil)) }
     guard !isPrivate else { return nil }
     if let site = SiteSearch.match(keyword, custom: env.settings.settings.siteSearchShortcuts) { return .site(site) }
+    if let app = visitedApp(forKeyword: keyword) { return .filter(.app(id: app.id, name: app.name)) }
     if let site = learnedSiteSearches.first(where: { $0.keyword == keyword }) { return .site(site) }
     if ["agents", "agent"].contains(keyword) { return .filter(.agents) }
     let legacyAgentID = "dewAgent"
@@ -1617,6 +1824,7 @@ extension LazySearchModel {
     switch mode {
     case .site(let site):
       siteSearch = site
+      env.hints.signal(.siteSearchUsed)
       suggestionsTask?.cancel()
       searchSuggestions = []
       // (The previous text's grey completion would be searched on the site otherwise.)
@@ -1707,7 +1915,7 @@ extension LazySearchModel {
     guard let id = option.shelfItemID else { return false }
     removedShelfItemIDs.insert(id)
     // Undo while the bar is open (the toast's Undo leaves it open, ⌘Z too): the row comes back at once.
-    env.context.removeFromShelves([id], toastTitle: "Removed from Shelves", subtitle: option.title) { [weak self] in
+    env.context.removeFromShelves([id], toastTitle: "Removed from Shelves", menuName: "Remove from Shelves", subtitle: option.title) { [weak self] in
       guard let self, self.removedShelfItemIDs.remove(id) != nil else { return }
       self.refreshSnapshot()
     }

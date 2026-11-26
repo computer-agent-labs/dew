@@ -14,7 +14,13 @@ struct SetupView: View {
 
   /// The column shown: the page, and on the import page its stage.
   private var columnKey: String {
-    if model.page == .importData { return "import.\(model.importStage == .pick ? "pick" : "what")" }
+    if model.page == .importData {
+      switch model.importStage {
+      case .pick: return "import.pick"
+      case .profiles: return "import.profiles"
+      case .what, .importing, .done: return "import.what"
+      }
+    }
     if model.page == .look, system.editingCustomTheme { return "look.custom" }
     return model.page.rawValue
   }
@@ -31,7 +37,7 @@ struct SetupView: View {
     } right: {
       ZStack {
         if model.page == .welcome {
-          MemberCard(name: system.memberName, memberSince: system.memberSince, mascot: system.memberMascot,
+          MemberCard(name: system.memberName, memberSince: system.memberSince, look: system.memberLook,
                      fixedTilt: system.memberCardTiltForSnapshots, followsPointer: system.memberCardFollowsPointer,
                      logo: AnyView(DewLogoImage()))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -61,12 +67,19 @@ struct SetupView: View {
   @ViewBuilder private var column: some View {
     switch model.page {
     case .importData:
-      if model.importStage == .pick { ImportPickColumn(system: system, header: header) } else { ImportWhatColumn(system: system, header: header) }
+      switch model.importStage {
+      case .pick: ImportPickColumn(system: system, header: header)
+      case .profiles: ImportProfilesColumn(system: system, header: header)
+      case .what, .importing, .done: ImportWhatColumn(system: system, header: header)
+      }
     case .apps: PickAppsColumn(system: system, header: header)
     case .look:
       if system.editingCustomTheme { PersonalLookColumn(system: system, header: header) } else { LookColumn(system: system, header: header) }
     case .appIcon: AppIconColumn(system: system, header: header)
     case .basics: SearchColumn(system: system, header: header)
+    case .ai: AIColumn(system: system, header: header)
+    // A build without Dew Agent has no such page (`OnboardingModel.leftOut`).
+    case .agents: EmptyView()
     case .browsing: BrowsingColumn(system: system, header: header)
     case .defaultBrowser: DefaultBrowserColumn(system: system, header: header)
     case .welcome: WelcomeColumn(system: system)
@@ -86,13 +99,13 @@ private struct ImportPickColumn: View {
   var body: some View {
     let sources = system.sources
     let picked = system.selectedBrowser
-    SetupColumn(header: header, title: "Bring it all over", subtitle: "Tabs, passwords and history, as you had them.",
+    SetupColumn(header: header, title: "Bring it all over", subtitle: "",
                 primary: SetupPrimaryButton(title: picked.map { "Continue with \($0.displayName)" } ?? "Continue") {
                   if picked == nil { system.startFresh() } else { Task { await system.showWhatComesOver() } }
                 },
                 secondary: SetupSecondaryButton(title: "Start fresh", id: "setup.startFresh") { system.startFresh() }) {
       if sources.isEmpty {
-        Text("No other browser on this Mac has anything to bring. Start fresh, and pick your apps next.")
+        Text("Nothing to bring from other browsers.")
           .font(.system(size: 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       } else if system.showsAllSources || sources.count <= Self.shownBeforeMore + 1 {
         ScrollView(.vertical) {
@@ -168,6 +181,109 @@ enum SetupIconCache {
   }
 }
 
+// MARK: Import: pick profiles
+
+/// A browser with two or more profiles: its own stage between picking the browser and What comes over, inside the
+/// unchanged `SetupColumn`. Up to 5 rows show; more scroll 5 rows at a time, row-snapped, with a thin always-visible bar.
+private struct ImportProfilesColumn: View {
+  let system: OnboardingSystem
+  let header: SetupStepHeader
+  @State private var scrollProgress: CGFloat = 0
+
+  private static let rowHeight: CGFloat = 44
+  private static let maxUnscrolledRows = 5
+  private static let scrollHeight: CGFloat = rowHeight * CGFloat(maxUnscrolledRows)
+
+  var body: some View {
+    let profiles = system.importProfiles
+    SetupColumn(header: header, title: "Pick your profiles", subtitle: "", primary: primary) {
+      let rows = VStack(spacing: 0) {
+        ForEach(Array(profiles.enumerated()), id: \.element.id) { index, profile in
+          profileRow(profile, last: index == profiles.count - 1)
+        }
+      }
+
+      Group {
+        if profiles.count > Self.maxUnscrolledRows {
+          ScrollView(.vertical) {
+            rows.scrollTargetLayout()
+          }
+          .id(profiles.map(\.id))
+          .scrollTargetBehavior(.viewAligned(limitBehavior: .never))
+          .scrollIndicators(.never)
+          .scrollBounceBehavior(.basedOnSize)
+          .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            let maxOffset = max(0, geometry.contentSize.height - geometry.visibleRect.height)
+            guard maxOffset > 0 else { return 0 }
+            return min(1, max(0, geometry.visibleRect.minY / maxOffset))
+          } action: { _, progress in
+            scrollProgress = progress
+          }
+          .onChange(of: profiles.map(\.id)) { _, _ in scrollProgress = 0 }
+          .frame(height: Self.scrollHeight)
+          .overlay(alignment: .topTrailing) {
+            let trackHeight = Self.scrollHeight - 8
+            let contentHeight = Self.rowHeight * CGFloat(profiles.count)
+            let thumbHeight = trackHeight * (Self.scrollHeight / max(Self.scrollHeight, contentHeight))
+            let thumbOffset = (trackHeight - thumbHeight) * scrollProgress
+            Capsule()
+              .fill(Color.primary.opacity(0.22))
+              .frame(width: 3, height: thumbHeight)
+              .e2eFrame("setup.importProfiles.scrollbar")
+              .padding(.trailing, 4)
+              .padding(.top, 4 + thumbOffset)
+              .allowsHitTesting(false)
+          }
+        } else {
+          rows
+        }
+      }
+      .padding(.vertical, 3)
+      .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .background { SetupListWell() }
+      .e2eFrame("setup.importProfiles")
+    }
+  }
+
+  private var primary: SetupPrimaryButton {
+    if system.importFlow?.includedProfiles.isEmpty ?? true {
+      return SetupPrimaryButton(title: "Continue without it") { system.startFresh() }
+    }
+    return SetupPrimaryButton(title: "Continue") { system.continueFromProfiles() }
+  }
+
+  private func profileRow(_ profile: ImportProfile, last: Bool) -> some View {
+    let on = system.isProfileOn(profile)
+    return Button { system.toggleProfile(profile) } label: {
+      HStack(spacing: 9) {
+        Image(systemName: "person.crop.circle")
+          .font(.system(size: 16, weight: .medium))
+          .foregroundStyle(.secondary)
+          .frame(width: 18)
+        Text(verbatim: profile.name)
+          .font(.system(size: 13, weight: .semibold))
+          .lineLimit(1)
+          .truncationMode(.middle)
+        Spacer(minLength: 4)
+        SetupCheckbox(on: on)
+          .frame(width: 14, height: 14)
+          .padding(.leading, 2)
+      }
+      .foregroundStyle(.primary)
+      .opacity(on ? 1 : 0.55)
+      .padding(.horizontal, 10)
+      .frame(height: Self.rowHeight)
+      .contentShape(Rectangle())
+      .overlay(alignment: .bottom) {
+        if !last { Rectangle().fill(Color.primary.opacity(0.06)).frame(height: 0.5).padding(.leading, 37) }
+      }
+    }
+    .buttonStyle(.dewPlain)
+    .accessibilityValue(Text(on ? "On" : "Off"))
+    .e2eFrame("setup.importProfile.\(profile.name)")
+  }
+}
+
 // MARK: Import: what comes over, bringing it over, all moved in
 
 private struct ImportWhatColumn: View {
@@ -182,10 +298,9 @@ private struct ImportWhatColumn: View {
   var body: some View {
     let rows = system.importRows
     SetupColumn(header: header, title: done ? "All moved in" : "What comes over",
-                subtitle: done ? "Right where you had it." : "Untick anything you’d rather leave in \(sourceName).",
+                subtitle: "",
                 primary: primary) {
       VStack(alignment: .leading, spacing: 14) {
-        profiles
         list(rows)
         callout
       }
@@ -198,66 +313,15 @@ private struct ImportWhatColumn: View {
       return SetupPrimaryButton(title: "Continue") { system.leaveImport() }
     case .importing:
       let progress = flow?.progress
-      let title = progress?.phase == .saving ? "Putting it in place…" : progress?.phase == .waitingForKeychain ? "Waiting for your password…"
-        : progress == nil ? "Checking with your Mac…" : "Bringing it over…"
+      let title = progress?.phase == .saving ? "Putting it in place" : progress?.phase == .waitingForKeychain ? "Waiting for your password"
+        : progress == nil ? "Checking with your Mac" : "Bringing it over"
       return SetupPrimaryButton(title: title, progress: progress?.fraction ?? 0) {}
-    case .pick, .what:
+    case .pick, .profiles, .what:
       if flow?.nothingSelected ?? true {
         return SetupPrimaryButton(title: "Continue without it") { system.startFresh() }
       }
       return SetupPrimaryButton(title: "Bring it over") { system.bringItOver() }
     }
-  }
-
-  /// A browser with two or more profiles: each one, ticked (all come over unless unticked). The first
-  /// ticked goes into Personal, each other into a Dew profile of its name. Hidden once it's done, and with one profile.
-  @ViewBuilder private var profiles: some View {
-    let profiles = system.importProfiles
-    if !profiles.isEmpty, !done {
-      let rows = VStack(spacing: 0) {
-        ForEach(Array(profiles.enumerated()), id: \.element.id) { index, profile in
-          profileRow(profile, last: index == profiles.count - 1)
-        }
-      }
-      Group {
-        if profiles.count > 3 { ScrollView { rows }.frame(height: 25 * 3 + 12) } else { rows }
-      }
-      .padding(.vertical, 2)
-      .background { SetupListWell() }
-      .e2eFrame("setup.importProfiles")
-    }
-  }
-
-  private func profileRow(_ profile: ImportProfile, last: Bool) -> some View {
-    let on = system.isProfileOn(profile)
-    let destination = system.importDestination(profile)
-    return Button { system.toggleProfile(profile) } label: {
-      HStack(spacing: 9) {
-        Image(systemName: "person.crop.circle").font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary).frame(width: 18)
-        HStack(spacing: 5) {
-          Text(verbatim: profile.name).font(.system(size: 12.5, weight: .semibold))
-          if on {
-            Image(systemName: "arrow.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.tertiary)
-            (destination.map { Text(verbatim: $0) } ?? Text("Its own profile")).font(.system(size: 12.5)).foregroundStyle(.secondary)
-          }
-        }
-        .lineLimit(1)
-        Spacer(minLength: 4)
-        SetupCheckbox(on: on).frame(width: 14, height: 14).padding(.leading, 2)
-      }
-      .foregroundStyle(.primary)
-      .opacity(on ? 1 : 0.55)
-      .padding(.horizontal, 10)
-      .frame(height: 25)
-      .contentShape(Rectangle())
-      .overlay(alignment: .bottom) {
-        if !last { Rectangle().fill(Color.primary.opacity(0.06)).frame(height: 0.5).padding(.leading, 37) }
-      }
-    }
-    .buttonStyle(.dewPlain)
-    .accessibilityValue(Text(on ? "On" : "Off"))
-    .allowsHitTesting(stage == .what)
-    .e2eFrame("setup.importProfile.\(profile.name)")
   }
 
   private func list(_ rows: [SetupImportRow]) -> some View {
@@ -363,30 +427,28 @@ private struct ImportWhatColumn: View {
           .e2eFrame("setup.importProblem")
       } else if flow.access == .waitingForBrowserData {
         SetupPromptCallout(icon: "lock.fill", title: "Dew needs access to \(browser.displayName)’s data",
-                           detail: "Turn it on in System Settings.",
                            actions: waitActions(flow, settings: .browserData))
           .e2eFrame("setup.importWaiting")
       } else if flow.access == .waitingForFullDiskAccess {
         SetupPromptCallout(icon: "lock.shield.fill", title: "Waiting for Full Disk Access",
-                           detail: "Drag Dew into the list that opened, then turn it on",
+                           detail: "Drag Dew into the list that opened, then turn it on.",
                            actions: waitActions(flow, settings: .fullDiskAccess))
           .e2eFrame("setup.importWaiting")
       } else if done {
-        SetupPromptCallout(icon: "checkmark", title: "\(browser.displayName) stays as it was", detail: "Nothing there was changed or deleted.",
-                           done: true)
+        SetupPromptCallout(icon: "checkmark", title: "\(browser.displayName) stays as it was", done: true)
       } else if let prompt = flow.activePrompt ?? flow.upcomingPrompts.first {
         switch prompt {
         case .keychain:
           SetupPromptCallout(icon: "key.fill", title: "Your Mac will ask for your password",
-                             detail: "The one you unlock it with. Then click **Allow**")
+                             detail: "The one you unlock it with. Then click **Allow**.")
             .e2eFrame("setup.importHeadsUp")
         case .browserData:
           SetupPromptCallout(icon: "lock.fill", title: "Let Dew read \(browser.displayName)’s data",
-                             detail: "Choose **Authorize** in the window that opens")
+                             detail: "Click **Authorize** in the window that opens.")
             .e2eFrame("setup.importHeadsUp")
         case .fullDiskAccess:
           SetupPromptCallout(icon: "lock.shield.fill", title: "Let Dew read \(browser.displayName)",
-                             detail: "Choose **Authorize** in the window that opens")
+                             detail: "Click **Authorize** in the window that opens.")
             .e2eFrame("setup.importHeadsUp")
         }
       }
@@ -426,8 +488,8 @@ private struct PickAppsColumn: View {
   var body: some View {
     // The picks not yet in the sidebar: back on this page (or after a relaunch), the ones already added aren't counted.
     let adding = system.newPickCount
-    SetupColumn(header: header, title: "Pick your apps", subtitle: "One click away, at the top of your sidebar.",
-                primary: SetupPrimaryButton(title: adding == 0 ? "Continue" : "Add \(adding) app\(adding == 1 ? "" : "s")") {
+    SetupColumn(header: header, title: "Pick your pinned pages", subtitle: "",
+                primary: SetupPrimaryButton(title: adding == 0 ? "Continue" : "Pin \(adding) page\(adding == 1 ? "" : "s")") {
                   Task { await system.model.next() }
                 },
                 secondary: SetupSecondaryButton(title: "Not now", id: "setup.skipApps") { system.skipApps() }) {
@@ -443,10 +505,9 @@ private struct PickAppsColumn: View {
 
   private var countText: String {
     let picked = system.pickedApps.count
-    let left = system.appletPlaces - picked
     let places = system.appletPlaces
-    if picked == 0 { return places == 0 ? "Your applets are full" : "Room for \(places) app\(places == 1 ? "" : "s")" }
-    return left > 0 ? "\(picked) picked · room for \(left) more" : "\(picked) picked · that’s all of them"
+    if picked == 0 { return places == 0 ? "No pinned page slots left" : "Pick up to \(places)" }
+    return "\(picked) of \(places) picked"
   }
 
   private func tile(_ choice: OnboardingSystem.AppChoice) -> some View {
@@ -482,7 +543,7 @@ private struct LookColumn: View {
   let header: SetupStepHeader
 
   var body: some View {
-    SetupColumn(header: header, title: "Pick your look", subtitle: "Change it any time in Settings.",
+    SetupColumn(header: header, title: "Pick your look", subtitle: "",
                 primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
       VStack(spacing: 10) {
         HStack(spacing: 10) {
@@ -538,8 +599,8 @@ private struct LookColumn: View {
             Text(ColorSchemeSetting.custom.title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.primary)
             if on { SetupRadio(on: true, size: 16) }
           }
-          Text(on ? "Your colours. Click to change them" : "Your own colours and light")
-            .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          Text("Your own colors")
+            .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
         }
         Spacer(minLength: 0)
         Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
@@ -608,7 +669,7 @@ private struct AppIconColumn: View {
   @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
-    SetupColumn(header: header, title: "Pick your icon", subtitle: "How Dew looks in your Dock. Change it any time in Settings.",
+    SetupColumn(header: header, title: "Pick your icon", subtitle: "",
                 primary: SetupPrimaryButton(title: "Continue") { Task { await system.model.next() } }) {
       LazyVGrid(columns: Array(repeating: GridItem(.fixed(96), spacing: 11), count: 3), alignment: .leading, spacing: 11) {
         ForEach(AppIconController.Choice.allCases, id: \.self) { tile($0) }
@@ -619,15 +680,14 @@ private struct AppIconColumn: View {
   private func tile(_ choice: AppIconController.Choice) -> some View {
     let on = system.appIcon == choice
     return Button { system.appIcon = choice } label: {
-      VStack(spacing: 1) {
+      VStack(spacing: 4) {
         if let image = choice.image(dark: colorScheme == .dark) {
           // The Dock's picture: the icon's 1024 grid, its art 824 of it, so the art is about 48 pt.
           Image(nsImage: image).resizable().interpolation(.high).frame(width: 58, height: 58)
         }
         Text(verbatim: choice.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
-        Text(verbatim: choice.detail).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
       }
-      .frame(width: 96, height: 108)
+      .frame(width: 96, height: 92)
       .background { SetupSelectableCard(selected: on, cornerRadius: 12) }
       // Clear of the icon: 14 pt, 5 pt in.
       .overlay(alignment: .topTrailing) { if on { SetupRadio(on: true, size: 14).padding(5) } }
@@ -648,9 +708,9 @@ private struct DefaultBrowserColumn: View {
 
   var body: some View {
     let already = system.dewIsDefault
-    SetupColumn(header: header, title: "Make it the default",
-                subtitle: already ? "Dew opens your links already." : "Links from Mail and Slack open in Dew.",
-                primary: SetupPrimaryButton(title: already ? "Continue" : system.askingForDefault ? "Waiting for your Mac…" : "Make Dew my default") {
+    SetupColumn(header: header, title: already ? "Dew is your default" : "Make it the default",
+                subtitle: "",
+                primary: SetupPrimaryButton(title: already ? "Continue" : system.askingForDefault ? "Waiting for your Mac" : "Make Dew my default") {
                   Task { await system.model.next() }
                 },
                 // Not now goes on even while macOS asks (2026-11-12): someone who never answers isn't held on the
@@ -685,10 +745,10 @@ private struct DefaultBrowserColumn: View {
         // 15 pt above the button, as on the import's step.
         if system.defaultDeclined && !already {
           SetupPromptCallout(icon: "exclamationmark", title: "Dew isn’t your default yet",
-                             detail: "Try again, or pick it later in System Settings › Desktop & Dock")
+                             detail: "Try again, or pick it later in System Settings › Desktop & Dock.")
             .padding(.bottom, 5)
         } else if !already {
-          SetupPromptCallout(icon: "cursorarrow", title: "Your Mac will ask you to confirm", detail: "Then click **Use “Dew”**")
+          SetupPromptCallout(icon: "cursorarrow", title: "Your Mac will ask you to confirm", detail: "Then click **Use “Dew”**.")
             .padding(.bottom, 5)
         }
       }
@@ -716,7 +776,7 @@ private struct WelcomeColumn: View {
         .overlay(alignment: .topTrailing) { SignInSpark(size: 50) }
         .padding(.top, 40)
         .e2eFrame("setup.welcomeTitle")
-      Text("Welcome home. Here’s your member card.").font(.system(size: 13.5)).foregroundStyle(.secondary).padding(.top, 14)
+      Text("Welcome home.").font(.system(size: 13.5)).foregroundStyle(.secondary).padding(.top, 14)
       Spacer()
       if system.offersKeepInDock {
         Button { system.keepInDock.toggle() } label: {
@@ -738,7 +798,7 @@ private struct WelcomeColumn: View {
             VStack(alignment: .leading, spacing: 2) {
               // The command's own name, "Set up with Dew", and one line.
               Text("Set Up with Dew").font(.system(size: 13)).foregroundStyle(.primary)
-              Text("Sorts your \(system.importSummary?.tabs ?? 0) pages. You check it first.")
+              Text("Sets up Dew from your import")
                 .font(.system(size: 12)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             }

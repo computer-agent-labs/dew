@@ -60,6 +60,240 @@ final class OnboardingSystem {
   /// The applets setup added, by tile: going back and unpicking one takes it off again.
   @ObservationIgnored var addedApplets: [String: UUID] = [:]
 
+  // MARK: Agents
+
+  /// One row in Setup's Connect agents list: installed agents that write to the same config destination (e.g. the
+  /// shared `~/.agents/skills` folder) are grouped into one selectable row so checkboxes always match what gets written.
+  struct SetupAgentGroup: Identifiable, Equatable {
+    var id: String
+    var agents: [DewConnect.Agent]
+    var installed: Bool
+    var sharedDestination: Bool
+  }
+
+  /// Agents shown in Setup by default (detected ones bubble to the top; Claude Desktop and other desktop agents are
+  /// appended automatically when installed on this Mac).
+  static let setupAgents: [DewConnect.Agent] = [.claudeCode, .codex, .cursor, .gemini, .opencode]
+  let agentConnect = DewConnectModel()
+  private(set) var detectedAgents: Set<DewConnect.Agent> = []
+  private(set) var selectedAgents: Set<DewConnect.Agent> = []
+  private(set) var agentsLoaded = false
+  /// Per-agent errors from the last Connect attempt on the Setup Agents step (empty when everything succeeded).
+  private(set) var agentConnectErrors: [String] = []
+  /// Tests & snapshots: detected agents to display without touching the Mac's real home or agent configs.
+  @ObservationIgnored var agentsForSnapshots: Set<DewConnect.Agent>?
+
+  /// Ordered agents for the Setup Agents step: installed on this Mac first, then the remaining supported agents.
+  var orderedSetupAgents: [DewConnect.Agent] {
+    var list = Self.setupAgents
+    for extra in DewConnect.Agent.allCases where detectedAgents.contains(extra) && !list.contains(extra) {
+      list.append(extra)
+    }
+    return list.filter { detectedAgents.contains($0) } + list.filter { !detectedAgents.contains($0) }
+  }
+
+  /// Setup rows grouped by destination for installed agents: reuses `DewConnectModel`'s resolved rows (which honour
+  /// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, etc.), plus any bundle-detected agent (such as Claude Desktop before its first
+  /// launch) not yet listed in `agentConnect.rows`.
+  var setupAgentGroups: [SetupAgentGroup] {
+    let ordered = orderedSetupAgents
+    var groups: [SetupAgentGroup] = []
+    var covered = Set<DewConnect.Agent>()
+    if agentsForSnapshots == nil, !agentConnect.rows.isEmpty {
+      for row in agentConnect.rows {
+        let active = ordered.filter { detectedAgents.contains($0) && row.agents.contains($0) && !covered.contains($0) }
+        guard !active.isEmpty else { continue }
+        for agent in active { covered.insert(agent) }
+        groups.append(SetupAgentGroup(
+          id: active.count > 1 ? row.id : active[0].rawValue,
+          agents: active, installed: true, sharedDestination: active.count > 1))
+      }
+      for agent in ordered where detectedAgents.contains(agent) && !covered.contains(agent) {
+        covered.insert(agent)
+        groups.append(SetupAgentGroup(id: agent.rawValue, agents: [agent], installed: true, sharedDestination: false))
+      }
+    } else {
+      let installedShared = ordered.filter { detectedAgents.contains($0) && $0.hasShell && $0 != .claudeCode }
+      var emittedShared = false
+      for agent in ordered where detectedAgents.contains(agent) {
+        if agent.hasShell && agent != .claudeCode {
+          if !emittedShared {
+            emittedShared = true
+            groups.append(SetupAgentGroup(
+              id: installedShared.count > 1 ? "shared-skills" : agent.rawValue,
+              agents: installedShared, installed: true, sharedDestination: installedShared.count > 1))
+          }
+        } else {
+          groups.append(SetupAgentGroup(id: agent.rawValue, agents: [agent], installed: true, sharedDestination: false))
+        }
+      }
+    }
+    for agent in ordered where !detectedAgents.contains(agent) {
+      groups.append(SetupAgentGroup(id: agent.rawValue, agents: [agent], installed: false, sharedDestination: false))
+    }
+    return groups
+  }
+
+  func loadAgentsIfNeeded() async {
+    agentApplyEpoch &+= 1
+    if let scripted = agentsForSnapshots {
+      detectedAgents = scripted
+      if !agentsLoaded {
+        selectedAgents = scripted
+        agentsLoaded = true
+      }
+      return
+    }
+    guard agentConnect.isAvailable else {
+      agentsLoaded = true
+      return
+    }
+    if agentConnect.machine == nil { await agentConnect.load() }
+    var detected = Set(agentConnect.rows.flatMap(\.agents))
+    // Claude Desktop's Application Support folder can linger after uninstall and may be absent before first launch,
+    // so check the installed app bundle for Setup visibility.
+    let claudeDesktopInstalled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.anthropic.claudefordesktop") != nil
+    if claudeDesktopInstalled {
+      detected.insert(.claudeDesktop)
+    } else {
+      detected.remove(.claudeDesktop)
+    }
+    detectedAgents = detected
+    if !agentsLoaded {
+      selectedAgents = detected
+      agentsLoaded = true
+    }
+  }
+
+  func toggleAgent(_ agent: DewConnect.Agent) {
+    guard detectedAgents.contains(agent) else { return }
+    let targetGroup = setupAgentGroups.first { $0.installed && $0.agents.contains(agent) }?.agents ?? [agent]
+    toggleAgentGroup(targetGroup)
+  }
+
+  func toggleAgentGroup(_ agents: [DewConnect.Agent]) {
+    let valid = agents.filter { detectedAgents.contains($0) }
+    guard !valid.isEmpty else { return }
+    agentApplyEpoch &+= 1
+    agentConnectErrors = []
+    pathWarningAcknowledged = false
+    let allSelected = valid.allSatisfy { selectedAgents.contains($0) }
+    if allSelected {
+      for agent in valid { selectedAgents.remove(agent) }
+    } else {
+      for agent in valid { selectedAgents.insert(agent) }
+    }
+  }
+
+  func skipAgents() {
+    agentApplyEpoch &+= 1
+    selectedAgents = []
+    agentConnectErrors = []
+    pathWarningAcknowledged = false
+    model.advance()
+  }
+
+  private var pathWarningAcknowledged = false
+  private var agentApplyEpoch = 0
+
+  private func applySelectedAgents() async -> Bool {
+    guard agentsLoaded else { return false }
+    guard !selectedAgents.intersection(detectedAgents).isEmpty, agentsForSnapshots == nil,
+          let dew = DewConnectModel.thisDew?() else {
+      agentConnectErrors = []
+      pathWarningAcknowledged = false
+      return true
+    }
+    agentApplyEpoch &+= 1
+    let epoch = agentApplyEpoch
+    // Reload login-shell PATH and config state when retrying after an earlier error or PATH warning.
+    if !agentConnectErrors.isEmpty {
+      await agentConnect.load()
+    }
+    // Re-check page and apply epoch after awaiting: skipping, toggling, or navigating away/back invalidates this attempt.
+    guard model.page == .agents, epoch == agentApplyEpoch else { return false }
+    let chosen = selectedAgents.intersection(detectedAgents)
+    guard !chosen.isEmpty else {
+      agentConnectErrors = []
+      pathWarningAcknowledged = false
+      return true
+    }
+    guard let machine = agentConnect.machine else {
+      agentConnectErrors = []
+      pathWarningAcknowledged = false
+      return true
+    }
+    let shellAgents = Array(chosen.filter(\.hasShell))
+    let mcpAgents = Array(chosen.filter { !$0.hasShell })
+    var plans: [(plan: DewConnect.Plan, isShell: Bool)] = []
+    if !shellAgents.isEmpty {
+      plans.append((DewConnect.plan(.init(agents: shellAgents, parts: [.command, .skill]), dew: dew, on: machine), true))
+    }
+    if !mcpAgents.isEmpty {
+      plans.append((DewConnect.plan(.init(agents: mcpAgents, parts: [.command, .mcp]), dew: dew, on: machine), false))
+    }
+    // Check conflicts before writing anything, so a blocked or conflicting agent never leaves partial connections or
+    // CLI control enabled if the user clicks Not now.
+    var conflictErrors: [String] = []
+    var pathNotes: [String] = []
+    for entry in plans {
+      for step in entry.plan.steps where step.action == .blocked || step.action == .leftAlone {
+        let who = step.agents.isEmpty ? "Dew CLI" : step.agents.map(\.displayName).joined(separator: ", ")
+        let fallback = step.action == .leftAlone ? "existing config left alone" : "could not update config"
+        conflictErrors.append("\(who): \(step.reason ?? fallback)")
+      }
+      if entry.isShell, !entry.plan.notes.isEmpty {
+        pathNotes.append(contentsOf: entry.plan.notes)
+      }
+    }
+    if !conflictErrors.isEmpty {
+      pathWarningAcknowledged = false
+      agentConnectErrors = conflictErrors + pathNotes
+      return false
+    }
+    // Report shell PATH issues once so the user can fix their profile and retry (reloading PATH above), or click
+    // Connect again to connect anyway and finish PATH setup later in Settings without getting trapped in Setup.
+    if !pathNotes.isEmpty, !pathWarningAcknowledged {
+      pathWarningAcknowledged = true
+      agentConnectErrors = pathNotes + ["Click Connect again to continue now, or fix your shell PATH first (you can also finish PATH later in Settings)."]
+      return false
+    }
+    var commandOK = true
+    var agentConnected = false
+    var failures: [String] = []
+    for entry in plans {
+      let result = DewConnect.apply(entry.plan, dew: dew, on: machine)
+      for step in result.steps {
+        switch step.action {
+        case .blocked, .failed, .leftAlone:
+          if step.kind == .command { commandOK = false }
+          let who = step.agents.isEmpty ? "Dew CLI" : step.agents.map(\.displayName).joined(separator: ", ")
+          let fallback = step.action == .leftAlone ? "existing config left alone" : (step.action == .blocked ? "could not update config" : "connection failed")
+          failures.append("\(who): \(step.reason ?? fallback)")
+        case .add, .update, .unchanged:
+          if !result.blocked, step.kind == .skill || step.kind == .mcp {
+            agentConnected = true
+          }
+        case .remove:
+          break
+        }
+      }
+    }
+    if !failures.isEmpty {
+      if commandOK && agentConnected {
+        failures.append("Some selected agents connected, but CLI control stays off until all errors are resolved or skipped.")
+      }
+      agentConnectErrors = failures
+      return false
+    }
+    if commandOK && agentConnected {
+      env.context.setBoolPreference(.allowCommandLineControl, true)
+    }
+    agentConnectErrors = []
+    pathWarningAcknowledged = false
+    return true
+  }
+
   // MARK: Default browser
 
   private(set) var defaultBrowserName: String?
@@ -73,16 +307,41 @@ final class OnboardingSystem {
   // MARK: Welcome
 
   var keepInDock = true
-  /// The "Set Up with Dew" tick: on by default when it shows (`offersSetup`). Set Up with Dew starts
-  /// once the card gives way, after the SigmaOS offer, and the walkthrough waits for it.
-  var setUpWithDew = true
-  /// Pages an import must bring for the welcome card to offer Set Up with Dew.
-  static let setupMinimumPages = 15
+  /// The "Set Up with Dew" tick: on by default when it shows
+  /// (`offersSetup`). Set Up with Dew starts immediately once the card gives way to the browser, and the walkthrough
+  /// waits for it.
+  var setUpWithDew = true {
+    didSet { if oldValue != setUpWithDew { saveProgressIfActive() } }
+  }
+  /// Pages an import must bring for Set Up with Dew: any. Deliberately no minimum: one of 15 hid it after an 8-page
+  /// Arc import.
+  static let setupMinimumPages = OnboardingAutoSetup.minimumPages
+  /// Persisted import eligibility and spaces flag across a mid-setup relaunch.
+  @ObservationIgnored private var keptImportEligible: Bool?
+  @ObservationIgnored private var keptImportBroughtSpaces: Bool?
 
-  /// The welcome card offers Set Up with Dew: an import landed with enough pages, and Ask Dew is on.
+  /// The welcome card offers Set Up with Dew (ticked on by default) and starts it automatically on landing:
+  /// an import brought pages or readable bookmarks (including before a mid-setup relaunch) and AI is enabled.
   var offersSetup: Bool {
-    guard let summary = importSummary, summary.tabs >= Self.setupMinimumPages, let app, app.backend?.ai.isOn(.chat) == true else { return false }
-    return AppExtras.onboarding?.setUpWithDew(app) != nil
+    OnboardingAutoSetup.shouldStart(
+      hasDewAgent: app.map { AppExtras.onboarding?.setUpWithDew($0) != nil } ?? false,
+      aiEnabled: app?.backend?.ai.isOn(.chat) == true,
+      skippedForReturningAccount: model.skipped,
+      importedTabs: importSummary?.tabs,
+      importedBookmarks: importSummary?.bookmarks,
+      importLanded: importLanded,
+      importEligible: keptImportEligible,
+      libraryCounts: {
+        let counts = setupCounts
+        return (counts.pages, counts.bookmarks)
+      }
+    )
+  }
+
+  /// What Set Up with Dew would sort, as the library is now.
+  var setupCounts: SetupCounts {
+    guard let library = app?.library else { return SetupCounts(pages: 0, bookmarks: 0) }
+    return SetupCounts(library: library)
   }
   /// Dew is already in the Dock: the tick is left out (read when the welcome card shows).
   private(set) var isInDock = false
@@ -122,10 +381,13 @@ final class OnboardingSystem {
 
   var env: CommandEnvironment { commands.env }
 
-  init(commands: CommandSystem, importer: ImportSystem?, userDataDirectory: URL) {
+  @ObservationIgnored private var cachedLaunchState: OnboardingStateStore.State?
+
+  init(commands: CommandSystem, importer: ImportSystem?, userDataDirectory: URL, preloadDefaultBrowser: Bool = true) {
     self.commands = commands
     self.importer = importer
     self.store = OnboardingStateStore(userDataDirectory: userDataDirectory)
+    self.cachedLaunchState = LaunchPrefetch.onboardingState(for: userDataDirectory)
     // A new setup shows Browse in peace's ad before the blocker pops it, as the first one did.
     PreviewAdPage.popped = false
     walkthroughMarker = userDataDirectory.appendingPathComponent("walkthrough-after-setup")
@@ -139,10 +401,19 @@ final class OnboardingSystem {
     }
     model.canLeave = { [weak self] page in await self?.canLeave(page) ?? true }
     model.onComplete = { [weak self] in self?.finish() }
-    refreshDefaultBrowser()
+    // A build without Dew Agent has no AI or Connect agents page.
+    model.leftOut = { AppExtras.onboarding == nil ? [.ai, .agents] : [] }
+    if preloadDefaultBrowser, needsOnboarding { refreshDefaultBrowser() }
   }
 
-  var needsOnboarding: Bool { store.shouldPresent() }
+  var needsOnboarding: Bool {
+    if let state = cachedLaunchState {
+      let args = ProcessInfo.processInfo.arguments
+      guard !TestLaunch.has("e2e", in: args), !DevLaunch.skipsOnboarding(args) else { return false }
+      return !state.completed
+    }
+    return store.shouldPresent()
+  }
 
   /// Runs in `app`'s window: its library, and when it's done the card gives way to the browser there.
   func attach(to app: AppState) {
@@ -180,22 +451,52 @@ final class OnboardingSystem {
   /// A relaunch mid-setup (a quit, the import's Quit & Reopen): setup opens at the page it had reached, with what was
   /// decided before it (Start fresh, an import that landed); Back still reaches the browsers.
   private func resumeWhereItWas() {
-    let state = store.load()
+    let state = cachedLaunchState ?? store.load()
     guard let page = state.resumePage, !model.completed else { return }
     startedFresh = state.startedFresh ?? false
     importLanded = state.importLanded ?? false
     keptShowsApps = state.showsApps
+    keptImportEligible = state.importEligibleForDewAgent
+    keptImportBroughtSpaces = state.importBroughtSpaces
     updatePath()
     model.go(to: page)
+    setUpWithDew = state.setUpWithDew ?? true
+  }
+
+  private var currentImportEligibleForDewAgent: Bool? {
+    if let summary = importSummary {
+      if summary.tabs >= Self.setupMinimumPages { return true }
+      return summary.bookmarks > 0 && setupCounts.bookmarks > 0
+    }
+    return keptImportEligible
+  }
+
+  private var currentImportBroughtSpaces: Bool? {
+    if let summary = importSummary { return summary.browser.importsSpaces && summary.workspaces > 0 }
+    return keptImportBroughtSpaces
+  }
+
+  private func saveProgressIfActive() {
+    guard !model.completed else { return }
+    store.saveProgress(
+      page: model.page,
+      startedFresh: startedFresh,
+      importLanded: importLanded || importSummary != nil,
+      showsApps: model.showsApps,
+      importEligibleForDewAgent: currentImportEligibleForDewAgent,
+      importBroughtSpaces: currentImportBroughtSpaces,
+      setUpWithDew: setUpWithDew
+    )
   }
 
   /// The page changed: what it needs.
   func pageDidAppear() {
+    cachedLaunchState = nil
+    LaunchPrefetch.clearOnboardingState()
     if !model.completed {
       // Where setup is (docs/analytics.md): a page's name, nothing picked on it.
       Analytics.capture(.setupPageShown(model.page.rawValue))
-      store.saveProgress(page: model.page, startedFresh: startedFresh, importLanded: importLanded || importSummary != nil,
-                         showsApps: model.showsApps)
+      saveProgressIfActive()
     }
     // Off the import page (Continue, Continue without it, Start fresh): a wait for a System Settings switch stops, so
     // nothing comes in later behind another page.
@@ -214,19 +515,45 @@ final class OnboardingSystem {
     }
   }
 
+  var hasPendingWalkthrough: Bool { FileManager.default.fileExists(atPath: walkthroughMarker.path) }
+
+  /// Consumes a pending walkthrough marker (if any) when the user starts the walkthrough manually while Set Up with
+  /// Dew Agent is still running, returning its saved cohort.
+  func consumePendingWalkthroughCohort() -> TourCohort? {
+    guard FileManager.default.fileExists(atPath: walkthroughMarker.path) else { return nil }
+    let cohort = (try? String(contentsOf: walkthroughMarker, encoding: .utf8))
+      .flatMap { TourCohort(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? .fresh
+    try? FileManager.default.removeItem(at: walkthroughMarker)
+    return cohort
+  }
+
   private func finish() {
+    cachedLaunchState = nil
+    LaunchPrefetch.clearOnboardingState()
     store.markCompleted()
     // The short setup has no Browse in peace: the pick (on by default) installs now.
     installDewAdBlocker()
+    let setsUp = offersSetup && setUpWithDew
+    let broughtSpaces = currentImportBroughtSpaces ?? false
     onFinished()
-    if startsWalkthroughOnCompletion { env.context.startWalkthrough() }
+    let cohort: TourCohort = broughtSpaces ? .imported : .fresh
+    guard setsUp, let app, let setUpWithDew = AppExtras.onboarding?.setUpWithDew(app) else {
+      app?.hints?.setupFinished(cohort: cohort, tour: startsWalkthroughOnCompletion, dewAgentSetup: false)
+      return
+    }
+    // Set Up with Dew starts immediately when they land in the browser, and the walkthrough with it.
+    setUpWithDew(app, false)
+    app.hints?.setupFinished(cohort: cohort, tour: startsWalkthroughOnCompletion, dewAgentSetup: false)
   }
 
   /// Launched with the walkthrough still waiting for a setup from the last run (it quit first): the walkthrough now.
   func resumeWalkthroughIfWaiting() {
-    guard !needsOnboarding, FileManager.default.fileExists(atPath: walkthroughMarker.path) else { return }
-    try? FileManager.default.removeItem(at: walkthroughMarker)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.env.context.startWalkthrough() }
+    guard !needsOnboarding, hasPendingWalkthrough else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+      guard let self, let cohort = self.consumePendingWalkthroughCohort() else { return }
+      guard self.app?.hints?.ledger.setupFinished != true else { return }
+      self.app?.hints?.setupFinished(cohort: cohort, tour: true)
+    }
   }
 
   /// The route was taken (`follow(_:)`): a later check-in doesn't change it under the user.
@@ -266,7 +593,7 @@ final class OnboardingSystem {
     // Before a relaunch: the path as it was (the library now holds the apps setup added, which mustn't take Pick your
     // apps away), else what it brought.
     if importLanded { model.showsApps = keptShowsApps ?? (libraryAppletCount == 0); return }
-    model.showsApps = !(importFlow?.browser?.importsSpaces ?? false)
+    model.showsApps = !(importFlow?.browser?.importsSidebar ?? false)
   }
 
   private var libraryAppletCount: Int { app.map { $0.library.applets(for: $0.library.currentWorkspace).count } ?? 0 }
@@ -310,9 +637,26 @@ final class OnboardingSystem {
     updatePath()
   }
 
-  /// Continue on the browsers: what the one picked brings (it was picked, and counted where nothing protects it, already).
+  /// Continue on the browsers: pick profiles when the browser has two or more, else straight to what comes over.
   func showWhatComesOver() async {
-    guard importFlow?.browser != nil else {
+    guard let flow = importFlow, let browser = flow.browser else { startFresh(); return }
+    if let check = flow.accessCheck {
+      await check.value
+      guard flow.accessCheck == check else { return }
+    }
+    // The profiles' count decides the next stage: a click before it lands waits for it.
+    if flow.scanning, let count = flow.scanTask {
+      await count.value
+      // Another pick since the click started a new count: that click is void.
+      guard flow.scanTask == count else { return }
+    }
+    guard model.page == .importData, model.importStage == .pick, flow.browser == browser else { return }
+    model.importStage = importProfiles.isEmpty ? .what : .profiles
+  }
+
+  /// Continue on Pick your profiles: move onto what comes over, or Start fresh when every profile is unticked.
+  func continueFromProfiles() {
+    guard let flow = importFlow, flow.browser != nil, !flow.includedProfiles.isEmpty else {
       startFresh()
       return
     }
@@ -336,11 +680,6 @@ final class OnboardingSystem {
   /// The browser's profiles when it has several (each ticked unless left out), else none.
   var importProfiles: [ImportProfile] { importFlow.map { $0.showsProfiles ? $0.profiles : [] } ?? [] }
   func isProfileOn(_ profile: ImportProfile) -> Bool { importFlow?.isIncluded(profile) ?? false }
-  /// Where a profile lands ("Personal", an existing Dew profile's name; nil: a new one of its own).
-  func importDestination(_ profile: ImportProfile) -> String? {
-    guard let importer, let flow = importFlow else { return nil }
-    return importer.destination(of: profile, in: flow)
-  }
 
   func toggleProfile(_ profile: ImportProfile) {
     guard let importer, let flow = importFlow, flow.stage != .importing else { return }
@@ -435,7 +774,7 @@ final class OnboardingSystem {
       importFollower?.cancel()
       if stopWaitingForSwitch() { importFlow?.problem = nil }
     }
-    model.back()
+    model.back(importHasProfiles: !importProfiles.isEmpty)
   }
 
   /// Signing out (setup gives way to the sign-in card): a wait for a System Settings switch stops, so it can't go on by
@@ -608,6 +947,17 @@ final class OnboardingSystem {
   /// extension), not Dew's own in its place.
   @ObservationIgnored private var adBlockerBeforeOff: String?
 
+  /// Browse in peace starts with the ad blocker off, once a setup, so the person has time to turn it on and see the ad
+  /// go away: the ad stays on the page until they turn the
+  /// blocker on and it pops. Left off, it stays off: that's their choice on the page. Not again once the ad has popped.
+  @ObservationIgnored private var adBlockerStartedOff = false
+
+  func adBlockerStartsOff() {
+    guard !adBlockerStartedOff, !PreviewAdPage.popped else { return }
+    adBlockerStartedOff = true
+    if adBlockerOn { setAdBlocker(on: false) }
+  }
+
   /// Browse in peace's switch: off, or back to what blocked ads before (Dew's own the first time). Dew's own installs
   /// once the person leaves the page with it on (`installDewAdBlocker`), not while they're deciding.
   func setAdBlocker(on: Bool) {
@@ -700,15 +1050,17 @@ final class OnboardingSystem {
   /// When the account started (its first sign-in), if the backend says.
   var memberSince: Date? { accountForSnapshots.map(\.memberSince) ?? env.backend?.account.profile?.createdAt }
 
-  /// The card's mascot (`MemberMascot`): the account's own, from its user id; the raccoon without one.
-  var memberMascot: String {
-    MemberMascot.key(for: accountForSnapshots.map(\.userID) ?? env.backend?.account.profile?.userID)
+  /// The card's look (`MemberMascot.look(for:)`): the account's own mascot, landscape and window, from its user id;
+  /// Nibbles on a starry night in the arch without one.
+  var memberLook: MemberLook {
+    MemberMascot.look(for: accountForSnapshots.map(\.userID) ?? env.backend?.account.profile?.userID)
   }
 
   private func keepInDockIfAsked() {
     guard keepInDock, offersKeepInDock, allowsDockChange else { return }
     if dock.add(Bundle.main.bundleURL, bundleID: Bundle.main.bundleIdentifier) { isInDock = true }
   }
+
 }
 
 // MARK: The Dock

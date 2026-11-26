@@ -381,15 +381,4 @@ final class DewToolTipLayoutTests: XCTestCase {
     center.dismissAll()
     XCTAssertFalse(waiting.ready)
   }
-
-  // MARK: Text
-
-  @MainActor
-  func testOnlyALongTitleWraps() {
-    XCTAssertFalse(DewToolTipBody.wraps("Enter focus mode"))
-    XCTAssertFalse(DewToolTipBody.wraps("Tidy: put related pages together"))
-    XCTAssertFalse(DewToolTipBody.wraps(""))
-    XCTAssertTrue(DewToolTipBody.wraps("Pin web apps for this workspace (it has its own profile, so its own applets)"))
-    XCTAssertTrue(DewToolTipBody.wraps("One line\nand another"))
-  }
 }

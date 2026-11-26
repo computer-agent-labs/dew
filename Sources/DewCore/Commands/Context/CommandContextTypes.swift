@@ -110,10 +110,12 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   public var icon: String
   /// Uploaded icon image, if any.
   public var iconURL: URL?
-  /// Dew's own (Shared with me, Quick): can't be archived/deleted.
+  /// Dew's own (Shared with me, Quick, Agents): can't be archived/deleted.
   public var isSpecial: Bool
   /// Quick (the one inbox): its name, icon and settings are Dew's; nothing in it is locked.
   public var isQuick: Bool
+  /// Agents (the hub, where agents' threads are): its name, icon and settings are Dew's.
+  public var isAgents: Bool
   public var isPrivate: Bool
   /// On a profile other than Personal (and not private): the workspace has a persistent Chromium profile of that
   /// profile's.
@@ -126,14 +128,39 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   /// Open (non-pending) pages.
   public var tabCount: Int
   public var lastAccessed: Date?
+  /// The tour's Playground (`Workspace.playgroundWorkspaceID`).
+  public var isPlayground: Bool { id == Workspace.playgroundWorkspaceID }
+  /// One of Dew's own ("Shared with me", the Playground): can't be archived or deleted, and no link rule names it.
+  public var isBuiltIn: Bool { isSpecial || isPlayground }
+  /// Shared with me itself, by its fixed id: `isSpecial` covers Quick and Agents too.
+  public var isSharedWithMe: Bool { id == Workspace.sharedWithMeWorkspaceId }
+
+  /// The workspaces a waypoint can name: the open ones but incognito ones and the tour's Playground, then Quick and
+  /// "Shared with me". Never Agents, the agents' hub (2026-11-26), unless it is `kept`: a rule saved before that
+  /// keeps showing where its links go until it's moved or removed.
+  public static func linkRuleChoices(_ workspaces: [WorkspaceSummary], keeping kept: UUID? = nil) -> [WorkspaceSummary] {
+    let open = workspaces.filter { !$0.isPrivate }
+    return open.filter { !$0.isBuiltIn } + open.filter { $0.isSpecial && (!$0.isAgents || $0.id == kept) }
+  }
+
+  /// "Other links open in"'s choices (Waypoints' footer, was Pages & Links' "Preferred workspace"): the person's
+  /// workspaces and Quick, no incognito one, then "Shared with me" last, the default. Shared with me is found by its id,
+  /// never as "Dew's own, not Quick", which since the Agents workspace named Agents for `.sharedWithMe`.
+  public static func linkFallbackChoices(_ workspaces: [WorkspaceSummary]) -> [(title: String, place: PagePreference.OpenInWorkspace)] {
+    let own: [(title: String, place: PagePreference.OpenInWorkspace)] = workspaces.filter { (!$0.isBuiltIn || $0.isQuick) && !$0.isPrivate }
+      .map { (IconText.titleWithIcon($0), PagePreference.OpenInWorkspace.workspace(workspaceId: $0.id.uuidString)) }
+    let shared = workspaces.first(where: \.isSharedWithMe).map { IconText.titleWithIcon($0) } ?? "Shared with me 📬"
+    return own + [(shared, .sharedWithMe)]
+  }
 
   public init(id: UUID = UUID(), title: String, icon: String = "", iconURL: URL? = nil, isSpecial: Bool = false, isPrivate: Bool = false,
               hasOwnProfile: Bool = false, closesWhenEmpty: Bool = false, archivedAt: Date? = nil,
-              tabCount: Int = 0, lastAccessed: Date? = nil, profileID: UUID? = nil, isQuick: Bool = false) {
+              tabCount: Int = 0, lastAccessed: Date? = nil, profileID: UUID? = nil, isQuick: Bool = false, isAgents: Bool = false) {
     self.id = id; self.title = title; self.icon = icon; self.iconURL = iconURL; self.isSpecial = isSpecial; self.isPrivate = isPrivate
     self.hasOwnProfile = hasOwnProfile
     self.profileID = profileID
     self.isQuick = isQuick
+    self.isAgents = isAgents
     self.closesWhenEmpty = closesWhenEmpty; self.archivedAt = archivedAt; self.tabCount = tabCount; self.lastAccessed = lastAccessed
   }
 
@@ -297,7 +324,7 @@ public struct ToastRequest: Sendable, Hashable {
 
 /// App-owned boolean preferences surfaced by commands and the Preferences modal.
 public enum AppPreference: String, Sendable, CaseIterable {
-  case allowThirdPartyCookies, showLinksOnHover, enableAutomaticPageSuspension
+  case allowThirdPartyCookies, showLinksOnHover, automaticPageWidthFit, enableAutomaticPageSuspension
   /// Experimental "Classic sidebar": on, the sidebar stays as it was; off, the changes being tried out come in
   /// (`Preferences.enableWorkspaceRow`).
   case classicSidebar
@@ -310,8 +337,12 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case onlyColorLoadedTabIcons, glassBackground
   /// Experimental: YouTube is told AV1 isn't supported on a Mac that decodes it in software (`YouTubeVideoCodec`).
   case preferHardwareVideoOnYouTube
+  /// Experimental "Play protected video with WebKit" (`WebKitRouting`): pages on the DRM list open in a WebKit page.
+  case playProtectedVideoWithWebKit
   /// Preferences › External links: links applets and locked pages open as new pages show in Peek.
   case peekAppletLinks, peekLockedPageLinks
+  /// Settings › Pages and Links "Show the project behind local pages" (`LocalProjects`).
+  case localProjects
   /// Preferences › Settings › AI "Allow agents": the `dew` tool's socket (`DewControlServer`).
   case allowCommandLineControl
   /// Settings › General "Suggestions" (`Suggestions`): Dew offers a change when the person repeats something.
@@ -354,6 +385,17 @@ public struct WebsiteDataRecord: Identifiable, Hashable, Sendable {
   /// e.g. ["Cookies", "Local Storage"].
   public var kinds: [String]
   public init(domain: String, kinds: [String]) { self.domain = domain; self.kinds = kinds }
+}
+
+/// The profile's list and whether Chromium's site-storage inventory answered.
+public struct WebsiteDataInventory: Sendable {
+  public var records: [WebsiteDataRecord]
+  public var includesSiteStorage: Bool
+
+  public init(records: [WebsiteDataRecord] = [], includesSiteStorage: Bool = false) {
+    self.records = records
+    self.includesSiteStorage = includesSiteStorage
+  }
 }
 
 /// What command rows ask of a tab (`CommandContext.tabFlags(inWorkspace:)`), without its whole summary.

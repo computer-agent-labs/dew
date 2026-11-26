@@ -58,6 +58,7 @@ public final class PreviewCommandContext: CommandContext {
   public var appsOpenedWithoutAsking: [String] = []
   /// "Always open in" rules (Settings › Pages & Links renders and tests), kept in the order they're added.
   public var linkRules: [LinkRule] = []
+  public var linkPreviewMode: LinkPreviewMode = .always
   public func saveLinkRule(_ rule: LinkRule) { linkRules.append(rule); record("saveLinkRule(\(rule.text))") }
   public func updateLinkRule(_ rule: LinkRule) {
     if let i = linkRules.firstIndex(where: { $0.id == rule.id }) { linkRules[i] = rule }
@@ -224,6 +225,9 @@ public final class PreviewCommandContext: CommandContext {
   public func goBack(_ tabID: UUID) { record("goBack(\(tabID))") }
   public func goForward(_ tabID: UUID) { record("goForward(\(tabID))") }
   public func startFind(_ tabID: UUID) { record("startFind(\(tabID))") }
+  public var pageWidthFitAvailable = false
+  public func canFitPageWidth(_ tabID: UUID) -> Bool { pageWidthFitAvailable }
+  public func fitPageWidth(_ tabID: UUID) { record("fitPageWidth") }
   public func zoom(_ tabID: UUID, _ action: ZoomAction) { record("zoom(\(action))") }
   public func setAudioMuted(_ tabID: UUID, muted: Bool) {
     if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].isAudioMuted = muted }
@@ -356,6 +360,7 @@ public final class PreviewCommandContext: CommandContext {
   }
   public func toggleFullScreen() { record("toggleFullScreen") }
   public func openNewWindow() { record("openNewWindow") }
+  public func openNewPrivateWindow() { record("openNewPrivateWindow") }
   public func closeWindow() { record("closeWindow") }
   public func setPoppedOut(_ tabID: UUID, _ poppedOut: Bool) {
     if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].isPoppedOut = poppedOut }
@@ -394,10 +399,13 @@ public final class PreviewCommandContext: CommandContext {
   public func modalPresentationDidChange(isPresented: Bool) { modalPresented = isPresented; record("modalPresented(\(isPresented))") }
   public func bringWindowForwardFromMiniWindow() { miniWindowTabID = nil; record("bringWindowForward") }
   public func returnToMiniWindow(_ tabID: UUID) { miniWindowTabID = tabID; record("returnToMiniWindow(\(tabID))") }
-  public func websiteDataRecords(profileID: UUID?) async -> [WebsiteDataRecord] { profileID == nil ? websiteData : [] }
-  public func clearWebsiteData(domains: [String]?, profileID: UUID?) async {
+  public func websiteDataInventory(profileID: UUID?) async -> WebsiteDataInventory {
+    WebsiteDataInventory(records: profileID == nil ? websiteData : [], includesSiteStorage: true)
+  }
+  public func clearWebsiteData(domains: [String]?, profileID: UUID?) async -> WebsiteDataClearResult {
     if let domains { websiteData.removeAll { domains.contains($0.domain) } } else { websiteData = [] }
     record("clearWebsiteData(\(domains?.count ?? -1))")
+    return .cleared
   }
   public func clearAllCookies() { record("clearAllCookies") }
   public func clearHistory() { history = []; visits = []; record("clearHistory") }
@@ -414,7 +422,7 @@ public final class PreviewCommandContext: CommandContext {
     lastRemovedHistory = nil
     restored()
   }
-  public func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?, restored: @escaping @MainActor () -> Void) {
+  public func removeFromShelves(_ ids: [String], toastTitle: String, menuName: String, subtitle: String?, restored: @escaping @MainActor () -> Void) {
     lastRemovedShelfItems = (shelfLibrary?.removeShelfItems(ids) ?? [], restored)
     record("removeFromShelves(\(ids.count))")
   }
@@ -457,6 +465,7 @@ public final class PreviewCommandContext: CommandContext {
   public func endWalkthrough() { record("endWalkthrough") }
   public var hasWhatsNew = false
   public func showWhatsNew() { record("showWhatsNew") }
+  public func hideTip() { record("hideTip") }
   public func handlePopup(_ popupID: UUID, action: PopupAction) { record("handlePopup(\(action))") }
   public func overrideModeDidChange(_ on: Bool) { record("overrideMode(\(on))") }
   public var isShowingUIModal = false

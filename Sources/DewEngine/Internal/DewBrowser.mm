@@ -13,6 +13,7 @@
 // While hidden it is ordered out, which suspends its compositor.
 #import "DewInternal.h"
 #import <ImageIO/ImageIO.h>
+#include <algorithm>
 #include <cmath>
 #import "DewClient.h"
 #import "DewPersonInput.h"
@@ -23,6 +24,7 @@
 #include "DewTopSampleBackoff.h"
 #include <dlfcn.h>
 #include <libproc.h>
+#include <malloc/malloc.h>
 #include <signal.h>
 
 #import <objc/message.h>
@@ -32,15 +34,20 @@
 #include "include/wrapper/cef_helpers.h"
 
 #include <mutex>
+#include <unordered_set>
 
 using namespace dew;
 
 // A width change must have settled this long before the page top is captured (window drags, split-screen and sidebar
-// animations), and a settled change is measured once more.
-static constexpr double kTopSampleWidthSettle = 0.5;
+// animations), and a settled change is measured once more. With patch 0037 (~3 ms native copy) + 40 ms settled grace,
+// 0.65 s matches BASE's ~665 ms total quiet margin so post-resize toolbar samples stay cleanly outside live-resize settle.
+static constexpr double kTopSampleWidthSettle = 0.65;
 // A finished capture is used only once the document has reported no scroll away from its top for this long after it:
 // the compositor can scroll the surface a little before the page's scroll event reaches the engine.
 static constexpr double kTopSampleScrollGrace = 0.12;
+// Shorter grace when the page is settled (not loading, no recent scroll input): still lets a programmatic scroll event
+// from the renderer arrive before publishing, while cutting 80 ms from top-bar band updates.
+static constexpr double kTopSampleSettledScrollGrace = 0.04;
 // Native scroll input (wheel, trackpad gesture, momentum) must have been quiet this long: a fling into the page's top
 // rubber-bands for a moment after the page already reports offset 0, showing its background above it.
 static constexpr double kTopSampleInputSettle = 0.5;
@@ -53,6 +60,11 @@ static constexpr double kTopSampleReuseFor = 60;
 static constexpr double kTopSampleDynamicRefresh = 5;
 // Measurement only: DEW_ENGINE_NO_TOP_SAMPLE=1 takes no top-colour captures.
 static const bool kNoTopSample = getenv("DEW_ENGINE_NO_TOP_SAMPLE") != nullptr;
+// Kill switch (patch 0037): DEW_ENGINE_NO_NATIVE_TOP_COPY=1 forces full-viewport CDP Page.captureScreenshot instead
+// of Viz's 4-DIP CopyFromSurface top-strip copy.
+static const bool kNoNativeTopCopy = getenv("DEW_ENGINE_NO_NATIVE_TOP_COPY") != nullptr;
+// Measurement only: DEW_ENGINE_NO_PAGE_PICTURE=1 skips rebuilding the crash card's thumbnail.
+static const bool kNoPagePicture = getenv("DEW_ENGINE_NO_PAGE_PICTURE") != nullptr;
 // Measurement only: DEW_ENGINE_KEY_SEARCH_ON_HIDE=1 hides a focused page with the focus still in
 // it, as before, so AppKit picks the next key view itself (the old arm).
 static const bool kKeySearchOnHide = getenv("DEW_ENGINE_KEY_SEARCH_ON_HIDE") != nullptr;
@@ -559,9 +571,11 @@ static void InstallContentViewHooks(Class cls) {
       ((void (*)(id, SEL, id))orig)(self, @selector(didAddSubview:), sub);
       DewBrowser* owner = self.window ? GhostOwner(self.window) : nil;
       if (owner) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-          [owner performSelector:@selector(ghostContentChanged)];
+        __weak DewBrowser* weakOwner = owner;
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+          [weakOwner performSelector:@selector(ghostContentChanged)];
         });
+        CFRunLoopWakeUp(CFRunLoopGetMain());
       }
     };
   });
@@ -580,6 +594,18 @@ NSInteger DewUnintendedGhostKeyCount() {
 
 BOOL DewIsGhostWindow(NSWindow* window) {
   return window && IsGhost(window);
+}
+
+BOOL DewAnyHostWindowHoldingGhostMoves(void) {
+  if (GhostMovesHeldWindows().anyObject != nil) {
+    return YES;
+  }
+  for (NSWindow* w in NSApp.windows) {
+    if (w.inLiveResize) {
+      return YES;
+    }
+  }
+  return NO;
 }
 
 NSInteger DewGhostWindowCount() {
@@ -641,7 +667,7 @@ static NSView* HitOverContentView(NSWindow* w, NSPoint pointInWindow) {
   const NSPoint point = [frame convertPoint:pointInWindow fromView:nil];
   for (NSUInteger i = subviews.count; i > own + 1; --i) {
     NSView* layer = subviews[i - 1];
-    if (![layer.identifier isEqualToString:@"dew.layerOverContent"]) {
+    if (layer.isHidden || ![layer.identifier isEqualToString:@"dew.layerOverContent"]) {
       continue;
     }
     if (NSView* hit = [layer hitTest:point]) {
@@ -823,7 +849,7 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 }
 
 - (BOOL)isOpaque {
-  return NO;
+  return YES;  // its layer is always an opaque colour: the page's canvas or white (`updateHostBackground`)
 }
 
 - (void)setFrameSize:(NSSize)newSize {
@@ -865,14 +891,13 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 
 - (void)viewDidMoveToWindow {
   [super viewDidMoveToWindow];
-  [self startObservingAncestors];
+  [self syncObservedAncestors];
   [self.owner hostViewWindowChanged];
 }
 
 - (void)viewDidMoveToSuperview {
   [super viewDidMoveToSuperview];
-  [self stopObservingAncestors];
-  [self startObservingAncestors];
+  [self syncObservedAncestors];
   [self.owner hostViewGeometryChanged];
 }
 
@@ -887,10 +912,28 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 }
 
 // Any ancestor moving/resizing (sidebar resize, SwiftUI layout, split panes, scroll) moves us on screen.
-- (void)startObservingAncestors {
+// Avoids unregistering and re-registering identical superview chains when AppKit fires both viewDidMoveToWindow and
+// viewDidMoveToSuperview back-to-back on addSubview:.
+- (void)syncObservedAncestors {
   if (!self.window) {
+    if (_observedAncestors.count) {
+      [self stopObservingAncestors];
+    }
     return;
   }
+  NSUInteger count = 0;
+  BOOL same = YES;
+  for (NSView* v = self.superview; v; v = v.superview) {
+    if (count >= _observedAncestors.count || _observedAncestors[count] != v) {
+      same = NO;
+      break;
+    }
+    ++count;
+  }
+  if (same && count == _observedAncestors.count) {
+    return;
+  }
+  [self stopObservingAncestors];
   NSNotificationCenter* nc = NSNotificationCenter.defaultCenter;
   for (NSView* v = self.superview; v; v = v.superview) {
     [_observedAncestors addObject:v];
@@ -1039,7 +1082,12 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 - (void)resetSpringLoading {}
 @end
 
+static NSSize g_lastActiveHostSize = {0, 0};
+static const char kHostWindowLastVisiblePageAt = 0;
+
 @implementation DewBrowser {
+  NSString* _policyMethod;  // the request decidePolicyForURL: is asking about (policyMethod, policyHasBody)
+  BOOL _policyHasBody;
   id _testDraggingInfo;    // testDragFileOverPage: (tests)
   NSView* _testDragView;
   __weak DewEngineCore* _engine;
@@ -1052,11 +1100,11 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   CefRefPtr<CefRegistration> _devToolsRegistration;
   NSWindow* _ghostNSWindow;
   NSWindow* _parentWindow;  // window the ghost is currently a child of
+  __weak NSWindow* _lastHostWindow;
   DewHostView* _hostView;
   NSView* _container;
   NSView* _compositorView;
   NSView* _webContentsView;
-  NSColor* _backgroundColor;
   BOOL _internal;
   // Web Store installs whose call went on to Chrome, which asks Dew itself (patch 0032): id → the page's icon and manifest.
   NSMutableDictionary<NSString*, NSDictionary*>* _storeInstallsAsked;
@@ -1079,6 +1127,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   NSUInteger _topColorSampleCount;
   NSUInteger _pageColorReportCount;
   NSUInteger _documentGeneration;
+  NSTimeInterval _documentCommittedAt;
   NSTimeInterval _lastTopSampleTime;
   DewTopEdge* _topEdge;
   NSURL* _documentURL;
@@ -1102,6 +1151,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   BOOL _scrollStateKnown;     // the document has said whether it's at its top (nothing is sampled before)
   BOOL _pageScrollSettled;    // the renderer: no scroll of a top-moving scroller lately (and two stable frames)
   NSUInteger _scrollSettles;  // scrolls that ended (settled after moving), counted for the comeback pictures
+  NSTimeInterval _lastScrollEventAt;  // uptime when scroll state last changed (for scroll grace)
   BOOL _topDirty;             // the renderer: something at the page's top changed; its new signature is on the way
   NSTimeInterval _topDirtyAt;
   NSTimeInterval _lastDirtyAt, _topChurnSince;  // changes at the top arriving without a pause since then
@@ -1115,6 +1165,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   NSTimeInterval _topSampleNotBefore;  // uptime: a requester's own delay (a first paint, a page shown again)
   NSUInteger _topSamplePump;         // the one pending readiness deadline
   NSUInteger _topSampleFailures;     // failed / unpainted captures in a row (bounded retries)
+  NSUInteger _topSampleSurfaceRetries;  // synchronous surface-not-ready retries before first/post-eviction frame
   NSString* _topSignature;           // the renderer's latest signature of what's under the page's top edge
   BOOL _topReusable;
   NSString* _acceptedSignature;      // the signature at the start of the last accepted capture, with its look
@@ -1123,6 +1174,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   CGFloat _acceptedBacking;
   double _acceptedGutter;
   NSUInteger _topSampleRefresh;      // the pending verification of an accepted measurement
+  NSUInteger _topDynamicRefreshUnchanged;  // consecutive unchanged dynamic-top verifications (backs off to stop at idle)
   NSUInteger _topSampleReuses, _topSampleInputDeferrals, _topSampleProtectedHolds, _topSampleMotionHolds;
   NSUInteger _focusReleasedOnHide;     // hidden with the keyboard focus in it: AppKit gave it to the window in the hide
   NSUInteger _focusReleasedAfterHide;  // hidden with it: AppKit left it inside, Dew gave it to the window after
@@ -1142,8 +1194,13 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   // after a crash, shown behind the crash card's frost (`lastPictureData`).
   NSData* _lastPictureData;
   NSURL* _lastPictureURL;
+  NSTimeInterval _lastPictureAt;
   NSUInteger _pagePictureCount;
   double _pagePictureMicros;  // off-main, cumulative
+  BOOL _thumbnailInFlight;
+  BOOL _thumbnailNeeded;
+  NSUInteger _thumbnailInFlightGeneration;
+  NSUInteger _thumbnailRequestSerial;
   NSUInteger _unresponsiveReports;
   // Dew's own "not responding" watch (Chromium's hang monitor drops its report while a DevTools session is attached
   // to the page, `WebContentsImpl::ShouldIgnoreUnresponsiveRenderer`, and every page here has one: the top colour's
@@ -1164,6 +1221,11 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   BOOL _foreignWindowKnown;
   BOOL _foreignWindowIsPopup;
   void (^_foreignWindowKnownBlock)(void);
+  int _scriptsVersionAtCreate;
+  int _scriptsSyncedVersion;
+  std::unordered_set<std::string> _scriptsSyncedProcesses;
+  BOOL _hasShownAtCreate;
+  BOOL _shownChangedSinceCreate;
   NSSet<NSValue*>* _popupWindowsBefore;  // popup of a Chrome-created tab: windows that existed before its window
   double _popupAwaitSinceMs;
   BOOL _fillScheduled;
@@ -1186,13 +1248,22 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   NSMutableArray<void (^)(void)>* _afterCreate;
   std::map<int, PendingPopup> _pendingPopups;
   std::map<int, DevToolsCallback> _devToolsCallbacks;
+  std::map<int, dispatch_source_t> _devToolsTimers;
+  dispatch_source_t _loadEndRecaptureTimer;
+  dispatch_source_t _canvasColorTimer;
+  dispatch_source_t _topDirtyTimer;
+  NSTimeInterval _loadEndAt;
   std::shared_ptr<RoutedDevToolsSessions> _routedSessions;
   NSMutableDictionary<NSString*, void (^)(NSData*)>* _routedSessionHandlers;
   int _nextDevToolsId;
   double _devToolsTimeout;
+  BOOL _devToolsPersistent;
+  NSUInteger _devToolsDetachGen;
   std::set<std::string> _editableFrames;
   int _nextProcessQuery;
   std::map<int, ProcessQuery> _processQueries;
+  int _nextLangSampleQuery;
+  std::map<int, void (^)(NSString* _Nullable)> _langSampleQueries;
   std::map<std::string, std::array<bool, 4>> _mediaFrames;  // frame id -> audible, hasVideo, inPiP, protected video
   std::map<std::string, MediaSessionFrame> _mediaSessionFrames;
   uint64_t _mediaSessionStarts;
@@ -1205,13 +1276,22 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   DewStateFields _pendingFields;
   BOOL _flushScheduled;
   NSURL* _faviconURLFetched;
+  NSURL* _pendingFaviconURL;
+  NSUInteger _faviconFetchGen;
   uint64_t _findRequestId;
   NSInteger _pendingZoomSet;
   // State
   NSURL* _url;
   BOOL _keepsLoadedURL;  // made blank after a `loadURL:`: its first about:blank isn't the address
+  NSURL* _pendingInitialURL;  // `loadURL:` called before `createWithURL:`: passed directly to avoid about:blank → LoadURL double nav
+  void (^_deferredCreate)(void);  // deferred browser creation waiting for the first `loadURL:` after delegate attach
+  NSSize _initialSize;  // preferred viewport size (points) before `_hostView` is attached to a pane
+  BOOL _emptySpare;  // when YES and initial URL is nil, create with empty URL (chrome://ignore/) so no about:blank commits
   NSString* _title;
+  NSURL* _titleURL;
   BOOL _isLoading;
+  BOOL _countedAsLoading;
+  BOOL _loadingCapGranted;
   double _progress;
   BOOL _canGoBack, _canGoForward;
   NSURL* _faviconURL;
@@ -1227,6 +1307,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   NSString* _colorDocument;
   double _zoomLevel;
   BOOL _isCrashed;
+  BOOL _everShownInWindow;
   // Freed in place (patch 0009, -discard) and not loading again yet: no document, the history kept.
   BOOL _discarded;
   BOOL _chromeMadeFirstPage;  // a tab Chrome made, before its first page is decided (`isChromeMadeFirstPage`)
@@ -1239,6 +1320,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   // Freed in place and no document committed since (its reload commits at the next main-frame load start, or fails):
   // what's on screen is the empty document content left there, so nothing is measured or taken from it.
   BOOL _awaitingDocument;
+  BOOL _pageWidthFitVisible;
   NSInteger _errorCode;
   NSString* _errorDescription;
   NSURL* _failedURL;
@@ -1271,7 +1353,8 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   CGFloat _maxInsetTop;       // the largest top inset seen (0 with patch 0019)
   BOOL _settingGhostFrame;  // syncGeometry is moving the ghost: not Chrome resizing its window
   BOOL _ghostMoveHeld;  // syncGeometry kept the ghost's place while its window's shell slides (`setGhostMovesHeld`)
-  BOOL _ghostDetachScheduled;  // the ghost is ordered out after this pass's commit (`scheduleGhostDetach`)
+  BOOL _ghostDetachScheduled;
+  BOOL _chromeActivateScheduled;  // the ghost is ordered out after this pass's commit (`scheduleGhostDetach`)
   // A Chrome-created window as Chrome laid it out, before Dew sized it (`syncGeometry`): its content area when it was
   // claimed or Chrome resized it, and its web contents' size when first seen there. Zero until known.
   NSSize _chromeContentSize;
@@ -1295,7 +1378,6 @@ std::string TopLevelSessionID(const char* message, size_t size) {
                    profileKind:(DewProfileKind)kind
                      profileID:(NSString*)profileID
                 requestContext:(CefRefPtr<CefRequestContext>)requestContext
-               backgroundColor:(NSColor*)backgroundColor
                         active:(BOOL)active
                       internal:(BOOL)internal {
   if ((self = [super init])) {
@@ -1304,7 +1386,6 @@ std::string TopLevelSessionID(const char* message, size_t size) {
     _profileKind = kind;
     _profileIdentifier = [profileID copy];
     _requestContext = requestContext;
-    _backgroundColor = backgroundColor ?: NSColor.whiteColor;
     _active = active;
     _internal = internal;
     _title = @"";
@@ -1314,9 +1395,12 @@ std::string TopLevelSessionID(const char* message, size_t size) {
     _client = new Client(self);
     _bvDelegate = new BrowserViewDelegate(self);
     [LiveBrowsers() addObject:self];
-    _hostView = [[DewHostView alloc] initWithFrame:NSMakeRect(0, 0, 800, 600)];
+    const NSSize seedSize = (!internal && g_lastActiveHostSize.width >= 400 && g_lastActiveHostSize.height >= 300)
+                                ? g_lastActiveHostSize
+                                : NSMakeSize(800, 600);
+    _hostView = [[DewHostView alloc] initWithFrame:NSMakeRect(0, 0, seedSize.width, seedSize.height)];
     _hostView.owner = self;
-    _hostView.layer.backgroundColor = [_backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace].CGColor;
+    _hostView.layer.backgroundColor = NSColor.whiteColor.CGColor;  // the page base (`dew::PageBaseColor`) until a page reports its canvas
     _hostView.autoresizesSubviews = YES;
     _container = [[DewPageContainerView alloc] initWithFrame:_hostView.bounds];
     _container.wantsLayer = YES;
@@ -1324,6 +1408,8 @@ std::string TopLevelSessionID(const char* message, size_t size) {
     _container.hidden = !active;
     [_hostView addSubview:_container];
     _createdAtMs = NowMs();
+    _scriptsVersionAtCreate = -1;
+    _scriptsSyncedVersion = -1;
     _devToolsTimeout = 20.0;
     _routedSessions = std::make_shared<RoutedDevToolsSessions>();
     _routedSessionHandlers = [NSMutableDictionary dictionary];
@@ -1331,7 +1417,46 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   return self;
 }
 
+- (void)updateLoadingPumpCount {
+  const BOOL want = !_closed && _active && _isLoading;
+  if (!_isLoading) {
+    _loadingCapGranted = NO;
+  }
+  if (want == _countedAsLoading) {
+    return;
+  }
+  _countedAsLoading = want;
+  if (want) {
+    const int fresh = _loadingCapGranted ? 0 : 1;
+    _loadingCapGranted = YES;
+    DewPumpNoteBrowserLoadingDelta(1, fresh);
+  } else {
+    DewPumpNoteBrowserLoadingDelta(-1, 0);
+  }
+}
+
 - (void)dealloc {
+  if (_countedAsLoading) {
+    _countedAsLoading = NO;
+    DewPumpNoteBrowserLoadingDelta(-1, 0);
+  }
+  [self failLangSamples];
+  if (_loadEndRecaptureTimer) {
+    dispatch_source_cancel(_loadEndRecaptureTimer);
+    _loadEndRecaptureTimer = nil;
+  }
+  if (_canvasColorTimer) {
+    dispatch_source_cancel(_canvasColorTimer);
+    _canvasColorTimer = nil;
+  }
+  if (_topDirtyTimer) {
+    dispatch_source_cancel(_topDirtyTimer);
+    _topDirtyTimer = nil;
+  }
+  for (auto& it : _devToolsTimers) {
+    dispatch_source_cancel(it.second);
+  }
+  _devToolsTimers.clear();
   Log("DewBrowser %ld dealloc", (long)_handleIdentifier);
 }
 
@@ -1365,9 +1490,6 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 - (DewEngineCore*)engine {
   return _engine;
 }
-- (NSColor*)backgroundColor {
-  return _backgroundColor;
-}
 
 /// What shows behind Chromium's content where it hasn't drawn yet: a page made larger (the sidebar hiding, focus mode
 /// on) is resized at once, and the strip it grows by shows the host until Chromium paints it, a frame or two later on
@@ -1376,7 +1498,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 /// document keeps the last page's until it reports its own; one that reports none (about:blank, chrome://, extension
 /// pages) has the default from shortly after it has loaded (`onLoadEndMainFrame`).
 - (void)updateHostBackground {
-  NSColor* base = [_backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: NSColor.whiteColor;
+  NSColor* base = NSColor.whiteColor;  // the page base, `dew::PageBaseColor`
   NSColor* canvas = [_canvasColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
   CGColorRef color = (canvas.alphaComponent >= 1 ? canvas : base).CGColor;
   CALayer* layer = _hostView.layer;
@@ -1391,6 +1513,9 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 }
 - (NSString*)title {
   return DewBlockedPageShownTitle(_title);
+}
+- (NSURL*)titleURL {
+  return DewBlockedPageShownURL(_titleURL);
 }
 - (BOOL)isLoading {
   return _isLoading;
@@ -1570,20 +1695,43 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 // MARK: Creation
 
 - (CefRect)initialGhostBounds {
-  NSRect screen = NSScreen.mainScreen.visibleFrame;
-  NSSize size = _hostView.bounds.size;
-  if (size.width < 50 || size.height < 50) {
-    size = NSMakeSize(MIN(1280, screen.size.width), MIN(800, screen.size.height));
+  auto validSize = [](NSSize s) {
+    return std::isfinite(s.width) && std::isfinite(s.height) && s.width >= 50 && s.height >= 50;
+  };
+  NSSize size = _hostView.window ? _hostView.bounds.size : _initialSize;
+  if (!validSize(size)) {
+    size = _hostView.bounds.size;
+  }
+  if (!validSize(size)) {
+    NSRect screen = NSScreen.mainScreen.visibleFrame;
+    const CGFloat sw = (std::isfinite(screen.size.width) && screen.size.width >= 50) ? screen.size.width : 1280;
+    const CGFloat sh = (std::isfinite(screen.size.height) && screen.size.height >= 50) ? screen.size.height : 800;
+    size = NSMakeSize(MIN(1280, sw), MIN(800, sh));
+  }
+  const double w = std::clamp<double>(size.width, 50.0, 16384.0);
+  const double h = std::clamp<double>(size.height, 50.0, 16384.0);
+  // If already attached to a host window, convert to Views top-left screen coordinates directly so Chromium creates
+  // the ghost at its final screen rect without an extra move + RenderWidgetHostView bounds IPC.
+  NSWindow* host = _hostView.window;
+  if (host && validSize(_hostView.bounds.size)) {
+    NSRect inWin = [_hostView convertRect:_hostView.bounds toView:nil];
+    NSRect inScreen = [host convertRectToScreen:inWin];
+    if (dew::GhostFrameIsPlaceable(inScreen)) {
+      NSScreen* primary = NSScreen.screens.firstObject ?: NSScreen.mainScreen;
+      const CGFloat primaryH = primary ? primary.frame.size.height : 0;
+      if (primaryH > 0) {
+        return CefRect((int)llround(inScreen.origin.x), (int)llround(primaryH - NSMaxY(inScreen)),
+                       (int)llround(w), (int)llround(h));
+      }
+    }
   }
   // Views uses top-left screen coordinates; the ghost is never visible before being attached anyway.
-  return CefRect(0, 0, (int)size.width, (int)size.height);
+  return CefRect(0, 0, (int)llround(w), (int)llround(h));
 }
 
 - (CefBrowserSettings)browserSettings {
   CefBrowserSettings settings;
-  NSColor* c = [_backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: NSColor.whiteColor;
-  settings.background_color = CefColorSetARGB(255, (int)(c.redComponent * 255), (int)(c.greenComponent * 255),
-                                              (int)(c.blueComponent * 255));
+  settings.background_color = dew::PageBaseColor();
   if (!getenv("DEW_ENGINE_PLAIN_SETTINGS")) {
     settings.chrome_status_bubble = STATE_DISABLED;
     settings.chrome_zoom_bubble = STATE_DISABLED;
@@ -1634,10 +1782,36 @@ static NSURL* WithStandIn(NSURL* url) {
   return standIn;
 }
 
+- (void)setDeferredCreate:(void (^)(void))create {
+  _deferredCreate = [create copy];
+}
+
+- (void)setInitialSize:(NSSize)size {
+  _initialSize = size;
+  if (!_hostView.window && size.width >= 50 && size.height >= 50) {
+    _hostView.frame = NSMakeRect(0, 0, size.width, size.height);
+  }
+}
+
+- (void)setEmptySpare:(BOOL)emptySpare {
+  _emptySpare = emptySpare;
+}
+
 - (void)createWithURL:(NSURL*)url extraInfo:(CefRefPtr<CefDictionaryValue>)extraInfo {
-  DewPumpNoteActivity();  // a browser is created: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
-  url = url ? WithStandIn(url) : nil;
-  std::string u = url ? ToStd(url.absoluteString) : std::string("about:blank");
+  _deferredCreate = nil;
+  if (extraInfo && extraInfo->HasKey("shown")) {
+    _hasShownAtCreate = YES;
+  }
+  if (_active) {
+    DewPumpNoteFastLoadBurst();  // a visible browser is created: fast burst + busy bound (DewPumpBound.h)
+  }
+  if (_pendingInitialURL) {
+    url = _pendingInitialURL;  // already WithStandIn'd by loadURL:; supersedes initial URL
+    _pendingInitialURL = nil;
+  } else {
+    url = url ? WithStandIn(url) : nil;
+  }
+  std::string u = (_emptySpare && !url) ? std::string() : (url ? ToStd(url.absoluteString) : std::string("about:blank"));
   if (url) {
     _url = url;
   } else if (_url) {
@@ -1679,7 +1853,9 @@ static NSURL* WithStandIn(NSURL* url) {
   _cefBrowser = browser;
   _chromeMadeFirstPage = YES;
   [self beginForeignWindowAdoption];
-  [self registerDevToolsObserver];
+  if (_devToolsEventHandler || _devToolsPersistent || !_routedSessions->Empty()) {
+    [self registerDevToolsObserver];
+  }
   [self runAfterCreate];
 }
 
@@ -1797,7 +1973,14 @@ static NSURL* WithStandIn(NSURL* url) {
     }
     [PendingForeignAdoptions() addObject:self];
   }
-  [self adoptForeignWindowAttempt:0];
+  __weak DewBrowser* weakSelf = self;
+  CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+    DewBrowser* s = weakSelf;
+    if (s && !s->_closed && !s->_closeRequestedByApp && !s->_ghostNSWindow) {
+      [s adoptForeignWindowAttempt:0];
+    }
+  });
+  CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 
 - (BOOL)isViewsHosted {
@@ -1839,7 +2022,8 @@ static NSURL* WithStandIn(NSURL* url) {
   if (const char* delay = getenv("DEW_ENGINE_TEST_ADOPT_DELAY_MS")) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)atoi(delay) * NSEC_PER_MSEC), dispatch_get_main_queue(), adopt);
   } else {
-    dispatch_async(dispatch_get_main_queue(), adopt);
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, adopt);
+    CFRunLoopWakeUp(CFRunLoopGetMain());
   }
   return YES;
 }
@@ -1853,8 +2037,9 @@ static NSURL* WithStandIn(NSURL* url) {
   NSWindow* w = handle.window;
   if (!w) {
     if (attempt < 250) {
+      const int64_t delayMs = attempt < 4 ? 1 : (attempt < 10 ? 2 : (attempt < 18 ? 5 : 20));
       __weak DewBrowser* weakSelf = self;
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delayMs * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         [weakSelf adoptForeignWindowAttempt:attempt + 1];
       });
     } else {
@@ -1902,8 +2087,20 @@ static NSURL* WithStandIn(NSURL* url) {
     if (_ghostNSWindow != w) {
       [self configureGhostNSWindow:w];
     }
-    [self tryReparent];
-    [self updateGhostVisibility];
+    if (_foreignWindowIsPopup) {
+      [self tryReparent];
+      [self updateGhostVisibility];
+    } else {
+      // For regular foreign tabs, deliver to the app first so `_hostView` attaches at the real pane frame before
+      // `tryReparent` moves the compositor/WebContents views — avoiding a duplicate resize + Viz surface sync.
+      [self foreignWindowBecameKnown];
+      if (_closed || _closeRequestedByApp) {
+        return;
+      }
+      [self tryReparent];
+      [self updateGhostVisibility];
+      return;
+    }
   }
   [self foreignWindowBecameKnown];
 }
@@ -2059,8 +2256,7 @@ static NSURL* WithStandIn(NSURL* url) {
     return;
   }
   [self configureGhostNSWindow:w];
-  NSColor* c = [_backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: NSColor.whiteColor;
-  cef_color_t bg = CefColorSetARGB(255, (int)(c.redComponent * 255), (int)(c.greenComponent * 255), (int)(c.blueComponent * 255));
+  cef_color_t bg = dew::PageBaseColor();
   window->SetBackgroundColor(bg);
   if (_browserView) {
     _browserView->SetBackgroundColor(bg);
@@ -2120,7 +2316,7 @@ static NSURL* WithStandIn(NSURL* url) {
 }
 
 - (void)tryReparent {
-  if (_closed || !_ghostNSWindow) {
+  if (_closed || _closeRequestedByApp || !_ghostNSWindow) {
     return;
   }
   NSView* content = _ghostNSWindow.contentView;
@@ -2180,15 +2376,20 @@ static NSURL* WithStandIn(NSURL* url) {
       [self updateGhostVisibility];
       [self syncGeometry];
       if (_wantsFocus) {
-        [self focusContent];
+        if ([_hostView.window.firstResponder isKindOfClass:NSTextView.class]) {
+          _wantsFocus = NO;
+        } else {
+          [self focusContent];
+        }
       }
     }
     return;
   }
-  // Views not created yet: retry shortly.
+  // Views not created yet: retry shortly (1-2 ms for the first 6 tries so new tabs reparent without a 10 ms stall).
   if (++_reparentAttempts < 400) {
+    const int64_t delayMs = _reparentAttempts <= 3 ? 1 : (_reparentAttempts <= 6 ? 2 : 10);
     __weak DewBrowser* weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delayMs * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
       [weakSelf tryReparent];
     });
   } else {
@@ -2242,9 +2443,10 @@ static NSURL* WithStandIn(NSURL* url) {
 
 - (void)pollHostVisible:(int)attempt {
   __weak DewBrowser* weakSelf = self;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+  const int64_t delayMs = attempt < 10 ? 4 : 16;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delayMs * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
     DewBrowser* s = weakSelf;
-    if (!s || s->_closed) {
+    if (!s || s->_closed || !s->_awaitingHostVisible) {
       return;
     }
     NSWindow* host = s->_hostView.window;
@@ -2276,7 +2478,12 @@ static NSURL* WithStandIn(NSURL* url) {
   _ghostVisible = NO;
 }
 
+static void InstallOcclusionCheckerHook(void);
+static void ScheduleChromiumOcclusionUpdate();
+static void ScheduleChromiumOcclusionUpdateAfterCommit();
+
 - (void)updateGhostVisibility {
+  const BOOL wasEverShown = _everShownInWindow;
   BOOL show = [self shouldShowGhost];
   NSWindow* host = _hostView.window;
   if (!show && host && !host.isVisible && _active && !_closed && !_awaitingHostVisible) {
@@ -2286,6 +2493,8 @@ static NSURL* WithStandIn(NSURL* url) {
     [self pollHostVisible:0];
   }
   if (show) {
+    _everShownInWindow = YES;
+    _awaitingHostVisible = NO;
     [self syncGeometry];
     if (_parentWindow != host) {
       if (_parentWindow) {
@@ -2304,8 +2513,36 @@ static NSURL* WithStandIn(NSURL* url) {
       }
     }
     _ghostVisible = YES;
-  } else if (_ghostVisible || _parentWindow) {
+    if (host) {
+      const BOOL hostVisible = (host.occlusionState & NSWindowOcclusionStateVisible) != 0;
+      if (!wasEverShown) {
+        InstallOcclusionCheckerHook();
+        NSNumber* lastVisibleObj = objc_getAssociatedObject(host, &kHostWindowLastVisiblePageAt);
+        const BOOL recentlyVisible =
+            hostVisible &&
+            (host.isKeyWindow ||
+             (lastVisibleObj != nil && (DewUptime() - lastVisibleObj.doubleValue) < 1.0) ||
+             (host.isVisible && LiveBrowsers().count <= 1));
+        if (recentlyVisible) {
+          // Key, recently-visible, or first cold-launch host window: run the 10-17 ms WindowServer occlusion pass
+          // immediately after Core Animation commits (same run-loop pass, order 2000002) instead of stalling first paint.
+          ScheduleChromiumOcclusionUpdateAfterCommit();
+        } else {
+          ScheduleChromiumOcclusionUpdate();
+        }
+      }
+      if (hostVisible && _webContentsView && _webContentsView.superview == _container) {
+        objc_setAssociatedObject(host, &kHostWindowLastVisiblePageAt, @(DewUptime()), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      }
+    }
+  } else if (_ghostVisible || _parentWindow || (_ghostNSWindow && _ghostNSWindow.isVisible)) {
     [self scheduleGhostDetach];
+  }
+  if (_pageWidthFitVisible != show) {
+    _pageWidthFitVisible = show;
+    if ([self.delegate respondsToSelector:@selector(browserPageWidthFitViewportChanged:)]) {
+      [self.delegate browserPageWidthFitViewportChanged:self];
+    }
   }
 }
 
@@ -2324,7 +2561,7 @@ static NSURL* WithStandIn(NSURL* url) {
         DewBrowser* s = weakSelf;
         if (s && s->_ghostDetachScheduled) {
           s->_ghostDetachScheduled = NO;
-          if (![s shouldShowGhost] && (s->_ghostVisible || s->_parentWindow)) {
+          if (![s shouldShowGhost] && (s->_ghostVisible || s->_parentWindow || (s->_ghostNSWindow && s->_ghostNSWindow.isVisible))) {
             [s detachGhostFromParent];
           }
         }
@@ -2354,6 +2591,8 @@ static NSURL* WithStandIn(NSURL* url) {
     }
     if (browser->_topSampleWanted) {
       [browser pumpTopSample];  // a top-colour capture held through the slide
+    } else {
+      [browser pumpThumbnailIfNeeded];
     }
   }
 }
@@ -2369,6 +2608,9 @@ static NSURL* WithStandIn(NSURL* url) {
   }
   NSRect frameInScreen;
   if (host) {
+    if (!_internal && !_autoResize && !_foreignWindowIsPopup && size.width >= 400 && size.height >= 300) {
+      g_lastActiveHostSize = size;
+    }
     NSRect inWindow = [_hostView convertRect:_hostView.bounds toView:nil];
     frameInScreen = [host convertRectToScreen:inWindow];
   } else {
@@ -2395,7 +2637,8 @@ static NSURL* WithStandIn(NSURL* url) {
                              frameInScreen.size.height + _insets.top + _insets.bottom);
   NSRect containerFrame = NSMakeRect(-_insets.left, -_insets.bottom, size.width + _insets.left + _insets.right,
                                      size.height + _insets.top + _insets.bottom);
-  if (!NSEqualRects(_container.frame, containerFrame)) {
+  const BOOL containerFrameChanged = !NSEqualRects(_container.frame, containerFrame);
+  if (containerFrameChanged) {
     _container.frame = containerFrame;
   }
   if (NSEqualRects(frameInScreen, _lastGhostFrame) && NSEqualRects(_ghostNSWindow.frame, frameInScreen)) {
@@ -2427,26 +2670,35 @@ static NSURL* WithStandIn(NSURL* url) {
     }
     return;
   }
+  const bool viewportChanged = !NSEqualSizes(_lastGhostFrame.size, frameInScreen.size);
   _lastGhostFrame = frameInScreen;
-  _settingGhostFrame = YES;
+  const BOOL ghostFrameAlreadyMatches = NSEqualRects(_ghostNSWindow.frame, windowFrame);
   _ghostSizedByDew = YES;
-  [_ghostNSWindow setFrame:windowFrame display:NO];
-  _settingGhostFrame = NO;
-  [self enforceContentFill];
-  // Moving an ancestor (sidebar / split-pane layout) leaves the render widget's own frame unchanged. Chromium
-  // does not observe ancestor layout, so its cached GetViewBounds() — used by macOS accessibility — otherwise keeps
-  // the old screen position even though firstRectForCharacterRange is correct. (The SMS code bubble is placed from
-  // the view's frame instead: DewEngineCore's InstallOneTimeCodeAnchorFix.)
-  NSView* rwhv = [self renderWidgetView];
-  for (NSString* name in @[ @"sendWindowFrameInScreenToHost", @"sendViewBoundsInWindowToHost" ]) {
-    SEL selector = NSSelectorFromString(name);
-    if ([rwhv respondsToSelector:selector]) {
-      ((void (*)(id, SEL))objc_msgSend)(rwhv, selector);
-    }
+  if (!ghostFrameAlreadyMatches) {
+    _settingGhostFrame = YES;
+    [_ghostNSWindow setFrame:windowFrame display:NO];
+    _settingGhostFrame = NO;
   }
-  [rwhv.inputContext invalidateCharacterCoordinates];
+  [self enforceContentFill];
+  if (!ghostFrameAlreadyMatches || containerFrameChanged) {
+    // Moving an ancestor (sidebar / split-pane layout) leaves the render widget's own frame unchanged. Chromium
+    // does not observe ancestor layout, so its cached GetViewBounds() — used by macOS accessibility — otherwise keeps
+    // the old screen position even though firstRectForCharacterRange is correct. (The SMS code bubble is placed from
+    // the view's frame instead: DewEngineCore's InstallOneTimeCodeAnchorFix.)
+    NSView* rwhv = [self renderWidgetView];
+    for (NSString* name in @[ @"sendWindowFrameInScreenToHost", @"sendViewBoundsInWindowToHost" ]) {
+      SEL selector = NSSelectorFromString(name);
+      if ([rwhv respondsToSelector:selector]) {
+        ((void (*)(id, SEL))objc_msgSend)(rwhv, selector);
+      }
+    }
+    [rwhv.inputContext invalidateCharacterCoordinates];
+  }
   [self scheduleContentFill];
   [self scheduleForeignLayoutRecheck];
+  if (viewportChanged && [self.delegate respondsToSelector:@selector(browserPageWidthFitViewportChanged:)]) {
+    [self.delegate browserPageWidthFitViewportChanged:self];
+  }
 }
 
 // The host view's frame, its superview's and every ancestor's each notify here (origin and size apart): an animation
@@ -2522,6 +2774,7 @@ static NSURL* WithStandIn(NSURL* url) {
   ++_activityGeneration;
   _topSampleGeometryRetries = 0;
   _topChurnInterval = 1.0;  // the edge shown was measured at the old width: no backoff before the new one
+  _topDynamicRefreshUnchanged = 0;
   if (!_topEdgeSampled) {
     return;  // the document's own samples are still to come
   }
@@ -2541,6 +2794,7 @@ static NSURL* WithStandIn(NSURL* url) {
 // mini-window) reads the stale flag and stays occluded: no frames, no scrolling (seen 2026-10-29 with a page picked in
 // ⌥⌘N's bar over another app, then brought back). The checker recomputes every window's flag on the next turn.
 static void ScheduleChromiumOcclusionUpdate() {
+  InstallOcclusionCheckerHook();
   Class checker = NSClassFromString(@"WebContentsOcclusionCheckerMac");
   SEL shared = NSSelectorFromString(@"sharedInstance");
   SEL schedule = NSSelectorFromString(@"scheduleOcclusionStateUpdates");
@@ -2634,17 +2888,104 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
 }
 
 - (void)hostViewWindowChanged {
-  [self updateGhostVisibility];
-  [self syncGeometry];
-  [self observeFirstResponder];
-  if (_hostView.window) {
+  NSWindow* prevHost = _lastHostWindow;
+  NSWindow* host = _hostView.window;
+  const BOOL wasEverShown = _everShownInWindow;
+  const BOOL hasReparentedContents = (_webContentsView && _webContentsView.superview == _container);
+  if (prevHost && prevHost != host && hasReparentedContents &&
+      (prevHost.occlusionState & NSWindowOcclusionStateVisible) != 0) {
+    objc_setAssociatedObject(prevHost, &kHostWindowLastVisiblePageAt, @(DewUptime()), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  _lastHostWindow = host;
+  if (host) {
     InstallOcclusionCheckerHook();
-    ScheduleChromiumOcclusionUpdateAfterCommit();
   }
-  if (_wantsFocus && _hostView.window) {
-    [self focusContent];
+  [self updateGhostVisibility];
+  const BOOL immediateOcclusionScheduled = (!wasEverShown && _everShownInWindow);
+  if (host) {
+    if (!_active) {
+      [self syncContainerFrame];
+    } else if (![self shouldShowGhost]) {
+      // When _active && shouldShowGhost, updateGhostVisibility already called syncGeometry.
+      [self syncGeometry];
+    }
+  } else if (_hasFocus) {
+    _hasFocus = NO;
+    [self.delegate browser:self didChangeFocus:NO];
   }
-  if (_topSampleWanted && _hostView.window && [self shouldShowGhost]) {
+  [self observeFirstResponder];
+  if (host) {
+    static dispatch_once_t occlObsOnce;
+    dispatch_once(&occlObsOnce, ^{
+      NSNotificationCenter* nc = NSNotificationCenter.defaultCenter;
+      void (^clearWindow)(NSNotification*) = ^(NSNotification* note) {
+        if ([note.object isKindOfClass:NSWindow.class]) {
+          objc_setAssociatedObject(note.object, &kHostWindowLastVisiblePageAt, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+      };
+      for (NSNotificationName name in @[
+             NSWindowDidChangeOcclusionStateNotification, NSWindowDidBecomeKeyNotification,
+             NSWindowDidResignKeyNotification, NSWindowDidMiniaturizeNotification,
+             NSWindowDidDeminiaturizeNotification
+           ]) {
+        [nc addObserverForName:name object:nil queue:nil usingBlock:clearWindow];
+      }
+      void (^clearAll)(NSNotification*) = ^(NSNotification*) {
+        for (NSWindow* w in NSApp.windows) {
+          objc_setAssociatedObject(w, &kHostWindowLastVisiblePageAt, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+      };
+      [nc addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:clearAll];
+      [nc addObserverForName:NSApplicationDidUnhideNotification object:nil queue:nil usingBlock:clearAll];
+      [nc addObserverForName:NSWindowDidEndLiveResizeNotification
+                      object:nil
+                       queue:nil
+                  usingBlock:^(NSNotification* note) {
+                    NSWindow* w = [note.object isKindOfClass:NSWindow.class] ? (NSWindow*)note.object : nil;
+                    if (!w) {
+                      return;
+                    }
+                    const NSTimeInterval now = DewUptime();
+                    for (DewBrowser* browser in LiveBrowsers().allObjects) {
+                      if (browser->_hostView.window != w || browser->_closed) {
+                        continue;
+                      }
+                      if (browser->_topSampleWanted) {
+                        // Keep full post-resize quiet margin symmetric across grow and shrink.
+                        browser->_lastWidthChangeTime = MAX(browser->_lastWidthChangeTime, now);
+                        [browser pumpTopSample];
+                      } else {
+                        [browser pumpThumbnailIfNeeded];
+                      }
+                    }
+                  }];
+      NSNotificationCenter* wnc = NSWorkspace.sharedWorkspace.notificationCenter;
+      [wnc addObserverForName:NSWorkspaceScreensDidWakeNotification object:nil queue:nil usingBlock:clearAll];
+      [wnc addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification object:nil queue:nil usingBlock:clearAll];
+    });
+    const BOOL hostVisible = (host.occlusionState & NSWindowOcclusionStateVisible) != 0;
+    NSNumber* lastVisibleObj = objc_getAssociatedObject(host, &kHostWindowLastVisiblePageAt);
+    // Keep the 1 s TTL for non-key windows (another non-opaque Dew window could cover them without triggering
+    // AppKit occlusion changes); the key window cannot be covered by another Dew window and all occlusion/key/
+    // miniaturize/active/unhide/wake/space transitions clear the marker.
+    const BOOL recentlyVisible =
+        hostVisible && lastVisibleObj != nil &&
+        (host.isKeyWindow || (DewUptime() - lastVisibleObj.doubleValue) < 1.0);
+    if (hostVisible && hasReparentedContents) {
+      objc_setAssociatedObject(host, &kHostWindowLastVisiblePageAt, @(DewUptime()), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (!recentlyVisible && !immediateOcclusionScheduled) {
+      ScheduleChromiumOcclusionUpdateAfterCommit();
+    }
+  }
+  if (_wantsFocus && host) {
+    if ([host.firstResponder isKindOfClass:NSTextView.class]) {
+      _wantsFocus = NO;
+    } else {
+      [self focusContent];
+    }
+  }
+  if (_topSampleWanted && host && [self shouldShowGhost]) {
     [self pumpTopSample];  // a capture held through the old window's slide; held again if this window is sliding
   }
 }
@@ -2658,6 +2999,13 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
     return;
   }
   _active = visible;
+  if (_active && _isLoading) {
+    [self notify:DewStateFieldLoading];
+  }
+  [self updateLoadingPumpCount];
+  if (_hasShownAtCreate) {
+    _shownChangedSinceCreate = YES;
+  }
   [self sendShownStateToFrame:nullptr];
   if (!visible && !kKeySearchOnHide) {
     // Hiding the view that has the keyboard focus makes AppKit look for the next key view over the whole window, its
@@ -2720,17 +3068,83 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
   if (visible && _pingID) {
     [self armPingDeadline];  // shown again, still unanswered: watched again (the app keeps its count of asks)
   }
-  if (visible) {
+  if (visible && !(_emptySpare && !_url)) {
     [self askMainRendererPIDIfUnknown];
   }
   if (visible) {
+    // A page that finished loading while hidden skipped the 1.2 s post-load recapture safety net on load-end: arm it
+    // now if scroll state or a post-load non-provisional top sample is still missing (handles chrome://, PDFs, images,
+    // and web pages whose load finished while hidden).
+    if (_loadEndAt > 0 && (!_scrollStateKnown || !_topEdgeSampled || _topEdgeProvisional || _acceptedAt < _loadEndAt)) {
+      [self armLoadEndRecaptureTimerForGeneration:_documentGeneration loadEndAt:_loadEndAt];
+    }
     // Shown again: measured once it has painted, unless the accepted measurement still stands (or one is due anyway).
-    if (_topSampleWanted || ![self acceptedMeasurementStands]) {
-      [self requestTopSample:0.35];
+    if (_topSampleWanted || ![self acceptedMeasurementStandsForShow]) {
+      _topDynamicRefreshUnchanged = 0;
+      [self requestTopSample:(!_isLoading && _topEdgeSampled) ? 0.08 : 0.35];
     } else {
       ++_topSampleReuses;
+      if (!(_acceptedReusable && _topReusable)) {
+        const double remaining = MAX(0.5, kTopSampleDynamicRefresh - (DewUptime() - _acceptedAt));
+        [self armTopSampleRefreshAfter:remaining];
+      }
+      [self pumpThumbnailIfNeeded];
     }
   }
+}
+
+- (int)scriptsVersionAtCreate {
+  return _scriptsVersionAtCreate;
+}
+
+- (void)setScriptsVersionAtCreate:(int)version {
+  _scriptsVersionAtCreate = version;
+}
+
+// CEF 158 frame identifiers are `"<RenderProcessHostID_hex>-<LocalFrameToken>"` (`frame_util::MakeFrameIdentifier`).
+// Keying synced scripts by the monotonic renderer process ID prefix guarantees exact per-process delivery:
+// same-process subframes (including about:blank/srcdoc) skip redundant 105 KB copies, while every new OOPIF,
+// sandboxed iframe, or crashed/respawned renderer gets a new process ID and is always synced.
+static std::string ScriptsProcessKey(CefRefPtr<CefFrame> frame) {
+  if (!frame) {
+    return "";
+  }
+  const std::string fid = frame->GetIdentifier().ToString();
+  const size_t dash = fid.find('-');
+  if (dash == std::string::npos || dash == 0) {
+    return "";
+  }
+  return fid.substr(0, dash);
+}
+
+- (void)noteScriptsSyncedToFrame:(CefRefPtr<CefFrame>)frame version:(int)version {
+  if (_scriptsSyncedVersion != version) {
+    _scriptsSyncedVersion = version;
+    _scriptsSyncedProcesses.clear();
+  }
+  const std::string key = ScriptsProcessKey(frame);
+  if (!key.empty()) {
+    _scriptsSyncedProcesses.insert(key);
+  }
+}
+
+- (BOOL)needsScriptsSyncForFrame:(CefRefPtr<CefFrame>)frame version:(int)version {
+  if (!_foreignWindow && _scriptsVersionAtCreate >= 0 && _scriptsVersionAtCreate == version) {
+    return NO;  // every renderer for this browser already received this exact script list via OnBrowserCreated extra_info
+  }
+  const std::string key = ScriptsProcessKey(frame);
+  if (!key.empty() && _scriptsSyncedVersion == version && _scriptsSyncedProcesses.count(key) > 0) {
+    return NO;  // renderer process already received this exact script version
+  }
+  [self noteScriptsSyncedToFrame:frame version:version];
+  return YES;
+}
+
+- (BOOL)needsShownSync {
+  if (!_foreignWindow && _hasShownAtCreate && !_shownChangedSinceCreate) {
+    return NO;  // extra_info already carried initial "shown" to every renderer of this browser
+  }
+  return YES;
 }
 
 // The renderer helper holds a hidden page's window.print() until Dew shows the page (kPrintHold).
@@ -2763,11 +3177,40 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
   }
   [_engine browserActivated:self];
   _current = YES;
-  [self makeChromeLastActive];
+  if (getenv("DEW_ENGINE_SYNC_ACTIVATE")) {
+    [self makeChromeLastActive];
+  } else {
+    [self scheduleChromeLastActive];
+  }
 }
 
 - (void)resignCurrent {
   _current = NO;
+}
+
+// Defer Chromium's synthetic key become/resign activation pair past the Core Animation commit (order 2000001) so tab
+// switches paint first without synchronous BrowserView::OnWidgetActivationChanged work on the foreground frame.
+// Rapid switches before commit coalesce: only the page still `_current` runs it.
+- (void)scheduleChromeLastActive {
+  if (_chromeActivateScheduled || getenv("DEW_ENGINE_NO_ACTIVATE")) {
+    return;
+  }
+  _chromeActivateScheduled = YES;
+  __weak DewBrowser* weakSelf = self;
+  CFRunLoopObserverRef observer = CFRunLoopObserverCreateWithHandler(
+      kCFAllocatorDefault, kCFRunLoopBeforeWaiting | kCFRunLoopExit, false, 2000001, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+        DewBrowser* s = weakSelf;
+        if (!s) {
+          return;
+        }
+        s->_chromeActivateScheduled = NO;
+        if (s->_current && !s->_closed) {
+          [s makeChromeLastActive];
+        }
+      });
+  CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+  CFRelease(observer);
+  CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 
 // Chrome derives the extension "current / lastFocused window" from the browser activation order, which
@@ -2790,36 +3233,53 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
   }
   NSWindow* host = _hostView.window;
   NSResponder* hostResponder = host.firstResponder;
+  const BOOL pageHadFocus = host && host.isKeyWindow && [hostResponder isKindOfClass:NSView.class] &&
+                            [(NSView*)hostResponder isDescendantOf:_hostView];
   [delegate windowDidBecomeKey:[NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:ghost]];
   [delegate windowDidResignKey:[NSNotification notificationWithName:NSWindowDidResignKeyNotification object:ghost]];
   // Chrome may restore focus to the page on first activation; Dew decides about focus (focusContent).
-  if (host && hostResponder && host.firstResponder != hostResponder && !_wantsFocus) {
+  if (host && hostResponder && host.firstResponder != hostResponder &&
+      (!_wantsFocus || [hostResponder isKindOfClass:NSTextView.class])) {
+    if ([hostResponder isKindOfClass:NSTextView.class]) {
+      _wantsFocus = NO;
+    }
     [host makeFirstResponder:hostResponder];
+  }
+  // When deferred post-commit activation ran after focusContent() already made the page first responder, the synthetic
+  // windowDidResignKey: deactivated Chromium's widget focus while AppKit kept the same firstResponder. Re-assert Blink
+  // focus so the active caret and selection highlight remain live.
+  if (pageHadFocus && _cefBrowser && host.isKeyWindow && host.firstResponder == hostResponder) {
+    _cefBrowser->GetHost()->SetFocus(true);
   }
 }
 
 - (void)setIgnoresMouseMoves:(BOOL)ignore {
   const BOOL changed = _ignoresMouseMoves != ignore;
+  // Covered with the pointer on the page: the page hears the pointer leave, as it would if it had gone off the page,
+  // so what it lit under the pointer goes out (a link, a row; Tips' card over it: the element at the card's edge
+  // stayed hovered under the card). Told before the shield is up, which drops what the page is told of the pointer.
+  NSView* rwhv = changed ? [self renderWidgetView] : nil;
+  NSWindow* w = rwhv.window;
+  const NSPoint inWindow = w ? [w convertPointFromScreen:NSEvent.mouseLocation] : NSZeroPoint;
+  const BOOL pointerOnPage = w && NSPointInRect([rwhv convertPoint:inWindow fromView:nil], rwhv.visibleRect);
+  if (changed && ignore && pointerOnPage) {
+    NSEvent* leave = [NSEvent enterExitEventWithType:NSEventTypeMouseExited location:inWindow modifierFlags:NSEvent.modifierFlags
+                                           timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil
+                                         eventNumber:0 trackingNumber:0 userData:NULL];
+    [rwhv mouseExited:leave];
+  }
   _ignoresMouseMoves = ignore;
   [self instrumentRenderWidgetView];
-  if (!changed) {
+  if (!changed || !w) {
     return;
   }
   // The page's cursor rect goes while it's covered and comes back after (the `resetCursorRects` hook); its own pointer
   // follows on the next move over it.
-  NSView* rwhv = [self renderWidgetView];
-  NSWindow* w = rwhv.window;
-  if (!w) {
-    return;
-  }
   [w invalidateCursorRectsForView:rwhv];
   // Covered under a still pointer: the page's pointer (one it hid too) gives way to the arrow at once, not on the next
   // move; what covers it sets its own from there.
-  if (ignore && w.isKeyWindow) {
-    const NSPoint p = [rwhv convertPoint:[w convertPointFromScreen:NSEvent.mouseLocation] fromView:nil];
-    if (NSPointInRect(p, rwhv.visibleRect)) {
-      [NSCursor.arrowCursor set];
-    }
+  if (ignore && w.isKeyWindow && pointerOnPage) {
+    [NSCursor.arrowCursor set];
   }
 }
 
@@ -2957,7 +3417,8 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     __weak DewBrowser* weakSelf = self;
     NSMutableArray* observers = [NSMutableArray array];
     for (NSNotificationName name in @[ NSWindowDidChangeOcclusionStateNotification, NSWindowDidBecomeKeyNotification,
-                                       NSWindowDidBecomeMainNotification, NSWindowDidDeminiaturizeNotification ]) {
+                                       NSWindowDidBecomeMainNotification, NSWindowDidDeminiaturizeNotification,
+                                       @"DewHostWindowShown" ]) {
       [observers addObject:[NSNotificationCenter.defaultCenter addObserverForName:name
                                                                            object:w
                                                                             queue:nil
@@ -3013,7 +3474,9 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
   _cefBrowser = browser;
   Log("browser %ld created as cef %d in %.1f ms", (long)_handleIdentifier, browser->GetIdentifier(), NowMs() - _createdAtMs);
-  [self registerDevToolsObserver];
+  if (_devToolsEventHandler || _devToolsPersistent || !_routedSessions->Empty()) {
+    [self registerDevToolsObserver];
+  }
   [_engine browserCreated:self];
   [self runAfterCreate];
   if (_pendingClose) {
@@ -3075,8 +3538,13 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
   [self setPopupsInPage:NO];
   [self failPageContent];
+  [self failLangSamples];
   DewEndChromeExtensionPromptsOfBrowser(self.cefIdentifier);  // before _closed: the id is still the page's
   _closed = YES;
+  [self updateLoadingPumpCount];
+  _pendingInitialURL = nil;
+  _pendingFaviconURL = nil;
+  ++_faviconFetchGen;
   Log("browser %ld closed (requestedByApp=%d)", (long)_handleIdentifier, _closeRequestedByApp);
   _pingID = 0;
   ++_pingDeadline;
@@ -3090,11 +3558,32 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     [r cancel];
   }
   [_pendingMediaPrompts removeAllObjects];
+  if (_loadEndRecaptureTimer) {
+    dispatch_source_cancel(_loadEndRecaptureTimer);
+    _loadEndRecaptureTimer = nil;
+  }
+  if (_canvasColorTimer) {
+    dispatch_source_cancel(_canvasColorTimer);
+    _canvasColorTimer = nil;
+  }
+  if (_topDirtyTimer) {
+    dispatch_source_cancel(_topDirtyTimer);
+    _topDirtyTimer = nil;
+  }
+  for (auto& it : _devToolsTimers) {
+    dispatch_source_cancel(it.second);
+  }
+  _devToolsTimers.clear();
   for (auto& it : _devToolsCallbacks) {
     it.second(false, "{\"message\":\"browser closed\"}");
   }
   _devToolsCallbacks.clear();
+  ++_devToolsDetachGen;
   _devToolsRegistration = nullptr;
+  _lastPictureData = nil;
+  _lastPictureURL = nil;
+  _lastPictureAt = 0;
+  _thumbnailNeeded = NO;
   _routedSessions->Clear();
   [_routedSessionHandlers removeAllObjects];
   [self observeFirstResponder];  // closed: stops observing the window it observed (first responder, occlusion)
@@ -3118,6 +3607,24 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   _pendingPopups.clear();
   // Asked before the browser was ever created (closed while being made, an aborted popup): answered now, with no browser.
   [self runAfterCreate];
+  // Patch 0041: debounce a browser-process memory reclaim (PartitionAlloc superpages, Skia caches, malloc zones)
+  // 500 ms after tab-close bursts settle. If a ghost CefWindow straggler needs force-closing at 1.0 s, debounce one
+  // follow-up reclaim 500 ms later so straggler RAM returns without running redundant reclaims on normal 1-tab closes.
+  // Never run during or after engine shutdown (`CefShutdown`).
+  static uint64_t g_reclaim_gen = 0;
+  void (^scheduleDebouncedReclaim)(void) = ^{
+    if (dew::EngineIsShuttingDown()) {
+      return;
+    }
+    const uint64_t gen = ++g_reclaim_gen;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(500 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+      if (g_reclaim_gen == gen && !dew::EngineIsShuttingDown()) {
+        dew::ReclaimBrowserMemoryIfSupported();
+        malloc_zone_pressure_relief(nullptr, 0);
+      }
+    });
+  };
+  scheduleDebouncedReclaim();
   // The ghost CefWindow (and the Chrome Browser it hosts) normally closes with the browser; some never do (measured:
   // 37 of 120 after a stress run), leaking a Browser + compositor each. Close stragglers explicitly.
   CefRefPtr<CefWindow> ghost = _ghostWindow;
@@ -3127,6 +3634,18 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
       if (!ghost->IsClosed()) {
         Log("browser %ld: ghost window still open 1 s after close; closing it", handleId);
         ghost->Close();
+        scheduleDebouncedReclaim();
+      }
+    });
+  } else if (_foreignWindow && _ghostNSWindow) {
+    NSWindow* foreignGhost = _ghostNSWindow;
+    objc_setAssociatedObject(foreignGhost, kGhostOwnerKey, nil, OBJC_ASSOCIATION_ASSIGN);
+    _ghostNSWindow = nil;
+    __weak NSWindow* weakForeign = foreignGhost;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      NSWindow* w = weakForeign;
+      if (w && w.isVisible) {
+        [w orderOut:nil];
       }
     });
   }
@@ -3144,12 +3663,26 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   if (!url) {
     return;
   }
-  DewPumpNoteActivity();  // a navigation starts: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
+  if (_active) {
+    DewPumpNoteFastLoadBurst();  // a visible navigation starts: fast burst + busy bound (DewPumpBound.h)
+    DewPumpNotePendingNavigation();
+  }
   url = WithStandIn(url);
   _url = url;
   _chromeMadeFirstPage = NO;
   [self clearError];
   [self endDiscard];
+  // Before createWithURL: has built the CefBrowserView (e.g. deferred creation, async profile init, or afterCommit),
+  // feed the URL straight into CefBrowserView::CreateBrowserView instead of loading about:blank and issuing a second nav.
+  if (!_cefBrowser && !_browserView && !_closed && !_foreignWindow) {
+    _pendingInitialURL = url;
+    if (_deferredCreate) {
+      void (^create)(void) = _deferredCreate;
+      _deferredCreate = nil;
+      create();
+    }
+    return;
+  }
   __weak DewBrowser* weakSelf = self;
   [self whenCreated:^{
     DewBrowser* s = weakSelf;
@@ -3160,7 +3693,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)goBack {
-  DewPumpNoteActivity();  // a navigation starts (DewPumpBound.h)
+  DewPumpNoteFastLoadBurst();  // a navigation starts: fast burst + busy bound (DewPumpBound.h)
   [self clearError];
   [self endDiscard];
   if (_cefBrowser) {
@@ -3169,7 +3702,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)goForward {
-  DewPumpNoteActivity();  // a navigation starts (DewPumpBound.h)
+  DewPumpNoteFastLoadBurst();  // a navigation starts: fast burst + busy bound (DewPumpBound.h)
   [self clearError];
   [self endDiscard];
   if (_cefBrowser) {
@@ -3249,6 +3782,16 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     completion(@[]);
     return;
   }
+  // Fast path: a single-frame page whose main renderer PID is already verified for its current main frame answers
+  // synchronously (matching the empty-ids path above) without waking the renderer with a DEW_MSG_PROCESS round-trip
+  // or arming a 0.5 s timeout timer.
+  if (ids.size() == 1) {
+    const int cachedPID = [self currentMainRendererPID];
+    if (cachedPID > 1) {
+      completion(@[ @(cachedPID) ]);
+      return;
+    }
+  }
   const int query = ++_nextProcessQuery;
   ProcessQuery& q = _processQueries[query];
   q.completion = completion;
@@ -3285,6 +3828,51 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   _processQueries.erase(it);
   if (completion) {
     completion(pids);
+  }
+}
+
+- (void)sampleLanguageTextWithCompletion:(void (^)(NSString* _Nullable))completion {
+  if (!completion) {
+    return;
+  }
+  CefRefPtr<CefFrame> main = (!_closed && !_discarded && _cefBrowser) ? _cefBrowser->GetMainFrame() : nullptr;
+  if (!main || !main->IsValid()) {
+    completion(nil);
+    return;
+  }
+  const int query = ++_nextLangSampleQuery;
+  _langSampleQueries[query] = [completion copy];
+  CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_LANG_SAMPLE);
+  msg->GetArgumentList()->SetInt(0, query);
+  main->SendProcessMessage(PID_RENDERER, msg);
+  __weak DewBrowser* weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    [weakSelf finishLangSampleQuery:query text:nil];
+  });
+}
+
+- (void)finishLangSampleQuery:(int)query text:(NSString* _Nullable)text {
+  auto it = _langSampleQueries.find(query);
+  if (it == _langSampleQueries.end()) {
+    return;
+  }
+  void (^completion)(NSString* _Nullable) = it->second;
+  _langSampleQueries.erase(it);
+  if (completion) {
+    completion(text);
+  }
+}
+
+- (void)failLangSamples {
+  if (_langSampleQueries.empty()) {
+    return;
+  }
+  auto pending = std::move(_langSampleQueries);
+  _langSampleQueries.clear();
+  for (auto& kv : pending) {
+    if (kv.second) {
+      kv.second(nil);
+    }
   }
 }
 
@@ -3328,8 +3916,13 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)reloadIgnoringCache:(BOOL)ignoringCache {
-  DewPumpNoteActivity();  // a navigation starts (DewPumpBound.h)
-  [self clearError];
+  DewPumpNoteFastLoadBurst();  // a navigation starts: fast burst + busy bound (DewPumpBound.h)
+  // A certificate warning stays through its reload (Dew's warning, at its address), until a document commits or the next
+  // failure replaces it, as `retryFailedLoad` keeps an error card: cleared, Chromium's error page would show meanwhile
+  // with the old page's address.
+  if (!(_errorCode <= -200 && _errorCode >= -299)) {
+    [self clearError];
+  }
   [self endDiscard];
   if (_isCrashed) {
     _isCrashed = NO;
@@ -3433,6 +4026,40 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }];
 }
 
+using PageWidthFitZoom = bool (*)(int, double, void (*)(int, bool));
+
+static PageWidthFitZoom PageWidthFitExport() {
+  static auto setter = reinterpret_cast<PageWidthFitZoom>(
+      dlsym(dew::FrameworkImage(), "dew_page_fit_zoom_v1"));
+  return setter;
+}
+
+static void PageWidthFitEnded(int browserID, bool manualZoom) {
+  DewBrowser* browser = [[DewEngineCore current] browserForCefIdentifier:browserID];
+  if ([browser.delegate respondsToSelector:@selector(browser:didEndPageWidthFitForManualZoom:)]) {
+    [browser.delegate browser:browser didEndPageWidthFitForManualZoom:manualZoom];
+  }
+}
+
+- (BOOL)supportsPageWidthFit { return !_internal && PageWidthFitExport() != nullptr; }
+- (BOOL)pageWidthFitVisible { return _pageWidthFitVisible; }
+- (NSSize)pageWidthFitViewport {
+  return NSMakeSize(NSWidth(_lastGhostFrame) - _insets.left - _insets.right,
+                    NSHeight(_lastGhostFrame) - _insets.top - _insets.bottom);
+}
+
+- (BOOL)setPageWidthFitFactor:(double)factor {
+  auto setter = PageWidthFitExport();
+  if (!setter || !_cefBrowser || _closed) {
+    return NO;
+  }
+  if (!setter(_cefBrowser->GetIdentifier(), log(factor) / log(1.2), PageWidthFitEnded)) {
+    return NO;
+  }
+  [self topEdgeLayoutChanged];
+  return YES;
+}
+
 - (void)refreshZoomLevel {
   if (!_cefBrowser) {
     return;
@@ -3506,7 +4133,8 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     }
     _keepsLoadedURL = NO;
   }
-  BOOL hostChanged = ![url.host isEqualToString:_url.host];
+  NSURL* prevURL = _url;
+  BOOL hostChanged = ![url.host isEqualToString:prevURL.host];
   _url = url;
   NSString* scheme = url.scheme.lowercaseString;
   _isSecure = [scheme isEqualToString:@"https"] || [scheme isEqualToString:@"wss"];
@@ -3514,21 +4142,29 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   if (_errorCode != 0 && _failedURL && ![_failedURL isEqual:url]) {
     [self clearError];
   }
-  if (hostChanged && _faviconURL) {
+  if (hostChanged && (_faviconURL || _pendingFaviconURL)) {
     _faviconURL = nil;
     _faviconURLFetched = nil;
+    _pendingFaviconURL = nil;
+    ++_faviconFetchGen;
     f |= DewStateFieldFavicon;
     [self.delegate browser:self didUpdateFavicon:nil];
   }
-  f |= [self refreshHistoryState];
+  // Refresh history whenever this isn't a fresh doc-1 initial address (e.g. doc > 1, existing history, or SPA
+  // `history.pushState` / `#fragment` change on doc 1 where `prevURL` already held a prior address).
+  if (_documentGeneration > 1 || _canGoBack || _canGoForward || (prevURL != nil && ![prevURL isEqual:url])) {
+    f |= [self refreshHistoryState];
+  }
   [self notify:f];
 }
 
 - (void)onTitleChange:(NSString*)title {
   if ([title isEqualToString:_title]) {
+    _titleURL = _url;
     return;
   }
   _title = [title copy];
+  _titleURL = _url;
   [self notify:DewStateFieldTitle];
 }
 
@@ -3545,6 +4181,38 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   if (!best) {
     best = urls.firstObject;
   }
+  if (!best || !_cefBrowser || _closed) {
+    return;
+  }
+  if ([best isEqual:_faviconURLFetched]) {
+    if (_pendingFaviconURL) {
+      _pendingFaviconURL = nil;
+      ++_faviconFetchGen;
+    }
+    return;
+  }
+  if ([best isEqual:_pendingFaviconURL]) {
+    return;
+  }
+  // Defer both publishing `_faviconURL` (which would trigger an uncached cookie-less URLSession / S2 download in
+  // FaviconLoader mid-load) and CEF's `DownloadImage` + decode until active page loading completes (1.5 s fallback for
+  // stalled loads), keeping favicon network/decode completely off the FCP/loadEventEnd critical path.
+  if (_isLoading) {
+    _pendingFaviconURL = best;
+    const NSUInteger gen = ++_faviconFetchGen;
+    __weak DewBrowser* weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      DewBrowser* s = weakSelf;
+      if (s && !s->_closed && s->_faviconFetchGen == gen && s->_pendingFaviconURL) {
+        NSURL* pending = s->_pendingFaviconURL;
+        s->_pendingFaviconURL = nil;
+        [s fetchFavicon:pending];
+      }
+    });
+    return;
+  }
+  _pendingFaviconURL = nil;
+  ++_faviconFetchGen;
   [self fetchFavicon:best];
 }
 
@@ -3557,31 +4225,68 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
   _faviconURLFetched = url;
   _faviconURL = url;
-  [self notify:DewStateFieldFavicon];
+  // Defer notifying DewStateFieldFavicon until DownloadImage finishes so FaviconLoader never fires a duplicate
+  // URLSession fetch racing Chromium's own cookie-authenticated favicon download.
   class Callback : public CefDownloadImageCallback {
    public:
     explicit Callback(DewBrowser* b) : browser_(b) {}
     void OnDownloadImageFinished(const CefString& image_url, int http_status_code, CefRefPtr<CefImage> image) override {
       DewBrowser* b = browser_;
-      if (!b || !image || image->IsEmpty()) {
+      if (!b || b.isClosed) {
+        return;
+      }
+      const BOOL matchesCurrent = [ToURL(image_url) isEqual:b.faviconURL];
+      if (!image || image->IsEmpty()) {
+        if (matchesCurrent) {
+          [b notify:DewStateFieldFavicon];
+        }
         return;
       }
       NSImage* ns = nil;
       int pw = 0, ph = 0;
-      CefRefPtr<CefBinaryValue> png = image->GetAsPNG(2.0f, true, pw, ph);
-      if (!png) {
-        png = image->GetAsPNG(1.0f, true, pw, ph);
+      CefRefPtr<CefBinaryValue> bmp =
+          image->GetAsBitmap(2.0f, CEF_COLOR_TYPE_RGBA_8888, CEF_ALPHA_TYPE_PREMULTIPLIED, pw, ph);
+      if (!bmp || pw <= 0 || ph <= 0) {
+        bmp = image->GetAsBitmap(1.0f, CEF_COLOR_TYPE_RGBA_8888, CEF_ALPHA_TYPE_PREMULTIPLIED, pw, ph);
       }
-      if (png) {
-        NSMutableData* data = [NSMutableData dataWithLength:png->GetSize()];
-        png->GetData(data.mutableBytes, data.length, 0);
-        ns = [[NSImage alloc] initWithData:data];
-        if (ns) {
-          ns.size = NSMakeSize(image->GetWidth(), image->GetHeight());
+      const size_t expectedBytes = (pw > 0 && ph > 0) ? (size_t)pw * (size_t)ph * 4 : 0;
+      if (bmp && expectedBytes > 0 && bmp->GetSize() >= expectedBytes) {
+        NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
+                                                                        pixelsWide:pw
+                                                                        pixelsHigh:ph
+                                                                     bitsPerSample:8
+                                                                   samplesPerPixel:4
+                                                                          hasAlpha:YES
+                                                                          isPlanar:NO
+                                                                    colorSpaceName:NSCalibratedRGBColorSpace
+                                                                      bitmapFormat:0
+                                                                       bytesPerRow:pw * 4
+                                                                      bitsPerPixel:32];
+        if (rep && rep.bitmapData) {
+          bmp->GetData(rep.bitmapData, expectedBytes, 0);
+          ns = [[NSImage alloc] initWithSize:NSMakeSize(image->GetWidth(), image->GetHeight())];
+          [ns addRepresentation:rep];
         }
       }
-      if (ns && [ToURL(image_url) isEqual:b.faviconURL]) {
-        [b.delegate browser:b didUpdateFavicon:ns];
+      if (!ns) {
+        CefRefPtr<CefBinaryValue> png = image->GetAsPNG(2.0f, true, pw, ph);
+        if (!png) {
+          png = image->GetAsPNG(1.0f, true, pw, ph);
+        }
+        if (png) {
+          NSMutableData* data = [NSMutableData dataWithLength:png->GetSize()];
+          png->GetData(data.mutableBytes, data.length, 0);
+          ns = [[NSImage alloc] initWithData:data];
+          if (ns) {
+            ns.size = NSMakeSize(image->GetWidth(), image->GetHeight());
+          }
+        }
+      }
+      if (matchesCurrent) {
+        [b notify:DewStateFieldFavicon];
+        if (ns) {
+          [b.delegate browser:b didUpdateFavicon:ns];
+        }
       }
     }
 
@@ -3601,7 +4306,17 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)onLoadingProgress:(double)progress {
+  if (_progress == progress) {
+    return;
+  }
+  const double previous = _progress;
   _progress = progress;
+  // Hidden tabs don't need intermediate ~100 ms sidebar progress-pill updates; keep the first 0 -> >0 transition so
+  // `TabRuntime.externalLinkDidRedirect` fires promptly, while onLoadingState: handles start/end and setVisible:YES
+  // flushes the live progress immediately when shown.
+  if (!_active && previous > 0.0 && progress > 0.0 && progress < 1.0) {
+    return;
+  }
   [self notify:DewStateFieldLoading];
 }
 
@@ -3658,8 +4373,15 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
   if (_isLoading != loading) {
     _isLoading = loading;
-    if (!loading && _topEdgeProvisional) {
-      [self requestTopSample:0.25];  // a held provisional sample is replaced by one taken now the page has loaded
+    [self updateLoadingPumpCount];
+    if (!loading) {
+      if (_topEdgeProvisional) {
+        [self requestTopSample:0.25];  // a held provisional sample is replaced by one taken now the page has loaded
+      } else if (_topSampleWanted) {
+        [self pumpTopSample];  // a capture held while the page finished loading
+      } else {
+        [self pumpThumbnailIfNeeded];
+      }
     }
     f |= DewStateFieldLoading;
     if (!loading) {
@@ -3668,7 +4390,15 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
       f |= [self endPendingNavigation];
       [self refreshZoomLevel];
       [self syncCommittedURL];
-      if (!_faviconURLFetched && _url && ([_url.scheme isEqualToString:@"http"] || [_url.scheme isEqualToString:@"https"])) {
+      if (!_mainRendererPID) {
+        [self askMainRendererPIDIfUnknown];
+      }
+      if (_pendingFaviconURL) {
+        NSURL* pending = _pendingFaviconURL;
+        _pendingFaviconURL = nil;
+        ++_faviconFetchGen;
+        [self fetchFavicon:pending];
+      } else if (!_faviconURLFetched && _url && ([_url.scheme isEqualToString:@"http"] || [_url.scheme isEqualToString:@"https"])) {
         NSURL* ico = [NSURL URLWithString:@"/favicon.ico" relativeToURL:_url].absoluteURL;
         [self fetchFavicon:ico];
       }
@@ -3679,7 +4409,11 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     _canGoForward = forward;
     f |= DewStateFieldNavigation;
   }
-  f |= [self refreshHistoryState];
+  // When `!loading` with no pending navigation, CEF's `OnLoadingStateChange` already carries exact committed
+  // `back`/`forward` values from NavigationController, so skip the synchronous `GetNavigationEntries` walk.
+  if ((loading || _navigationPendingSince != nil) && (_documentGeneration > 1 || _canGoBack || _canGoForward)) {
+    f |= [self refreshHistoryState];
+  }
   if (loading && _isCrashed) {
     _isCrashed = NO;
     f |= DewStateFieldCrash;
@@ -3690,6 +4424,9 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)onLoadStartMainFrame:(NSURL*)documentURL {
+  if (_active) {
+    DewPumpNoteFastLoadBurst();  // visible document commit: avoid 33 ms pump watchdog stall before FCP
+  }
   [self endDiscard];
   _awaitingDocument = NO;
   // A document committed: an error shown for this page is over. Chromium's own retry of an error page (auto-reload) and
@@ -3700,11 +4437,26 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
   [self mainDocumentCommitted:documentURL];
   ++_documentGeneration;  // a screenshot of the previous document must never recolour this one
+  _documentCommittedAt = DewUptime();
+  _loadEndAt = 0;
+  if (_loadEndRecaptureTimer) {
+    dispatch_source_cancel(_loadEndRecaptureTimer);
+    _loadEndRecaptureTimer = nil;
+  }
+  if (_canvasColorTimer) {
+    dispatch_source_cancel(_canvasColorTimer);
+    _canvasColorTimer = nil;
+  }
+  if (_topDirtyTimer) {
+    dispatch_source_cancel(_topDirtyTimer);
+    _topDirtyTimer = nil;
+  }
   ++_topSamplePump;  // a pending deadline belongs to the previous document
   ++_topSampleRefresh;
   _topSampleWanted = NO;
   _topSampleNotBefore = 0;
   _topSampleFailures = 0;
+  _topSampleSurfaceRetries = 0;
   _topDirty = NO;
   _lastDirtyAt = 0;
   ++_churnEndCheck;
@@ -3712,8 +4464,13 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   _topSignature = nil;
   _acceptedSignature = nil;
   _topChurnInterval = 1.0;
+  _topDynamicRefreshUnchanged = 0;
   _documentURL = documentURL;
+  _titleURL = nil;
   _topEdgePageURL = nil;
+  _lastPictureURL = nil;
+  _lastPictureAt = 0;
+  _thumbnailNeeded = NO;
   _topSampleGeometryRetries = 0;
   // Unknown until the new document reports it (it may open scrolled: a restored position, an anchor).
   _pageScrolledFromTop = NO;
@@ -3740,8 +4497,10 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   [self.delegate browserDidStartMainDocument:self];
   _editableFrames.clear();
   _contentMIMEType = nil;
-  if (DewStateFields history = [self refreshHistoryState]) {
-    [self notify:history];  // the new page committed: its place in the history
+  if (_documentGeneration > 1 || _canGoBack || _canGoForward) {
+    if (DewStateFields history = [self refreshHistoryState]) {
+      [self notify:history];  // the new page committed: its place in the history
+    }
   }
   if (_isEditableFocused) {
     _isEditableFocused = NO;
@@ -3788,9 +4547,8 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     _mainRendererPID = 0;  // another main frame (another renderer): its pid isn't known yet
     _mainRendererFrame.clear();
   }
-  // Asked now: Reload needs it to end that renderer. A page that sticks before DOMContentLoaded can usually still be
-  // ended in place (when this answer comes before its scripts stick); otherwise Reload recreates it.
-  [self askMainRendererPIDIfUnknown];
+  // DEW_MSG_CONTENT below replies with the main renderer PID at DOMContentLoaded (and onLoadingState(NO) falls back to
+  // askMainRendererPIDIfUnknown if still unset), avoiding a redundant DEW_MSG_PING round-trip on every commit.
   const BOOL blankBeforePending = [documentURL.absoluteString hasPrefix:@"about:blank"] && _pendingNavigationURL &&
                                   ![_pendingNavigationURL.absoluteString hasPrefix:@"about:blank"];
   if (DewStateFields f = [self resetMainContentKeepingPending:blankBeforePending]) {
@@ -3813,6 +4571,9 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)onMainFrameNavigationStarted:(NSURL*)url redirect:(BOOL)redirect post:(BOOL)post {
+  if (!redirect && _active) {
+    DewPumpNoteFastLoadBurst();  // visible link click, CDP Page.navigate, or cross-doc nav: keep pump burst active through FCP
+  }
   _chromeMadeFirstPage = NO;
   if (![url.absoluteString isEqualToString:@"about:blank"]) {
     _openedForChromeNewTabPage = NO;  // on its way somewhere (an extension's tabs.update): no longer a blank anchor tab
@@ -3849,6 +4610,35 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   [self mainContentLoaded];
 }
 
+- (void)armLoadEndRecaptureTimerForGeneration:(NSUInteger)generation loadEndAt:(NSTimeInterval)loadEndAt {
+  if (_loadEndRecaptureTimer) {
+    dispatch_source_cancel(_loadEndRecaptureTimer);
+    _loadEndRecaptureTimer = nil;
+  }
+  __weak DewBrowser* weakSelf = self;
+  dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+  dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                            DISPATCH_TIME_FOREVER, NSEC_PER_SEC / 20);
+  __weak dispatch_source_t weakTimer = timer;
+  dispatch_source_set_event_handler(timer, ^{
+    DewBrowser* s = weakSelf;
+    dispatch_source_t t = weakTimer;
+    if (s && t && s->_loadEndRecaptureTimer == t) {
+      dispatch_source_cancel(t);
+      s->_loadEndRecaptureTimer = nil;
+    }
+    if (s && s->_documentGeneration == generation) {
+      // A document the colour observer doesn't run in never reports its scroll: take it as at its top, as before.
+      s->_scrollStateKnown = YES;
+      if (!s->_topEdgeSampled || s->_topEdgeProvisional || s->_acceptedAt < loadEndAt) {
+        [s scheduleTopColorSample:0];
+      }
+    }
+  });
+  _loadEndRecaptureTimer = timer;
+  dispatch_resume(timer);
+}
+
 - (void)onLoadEndMainFrame:(int)httpStatus {
   [self askMainRendererPIDIfUnknown];
   [self observeContentFrames];  // a cross-process navigation brings a new RWHV
@@ -3857,25 +4647,46 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   // (A rendered-strip fallback, fromSurface:false, hit a CHECK in CefDevToolsController with DevTools open.)
   [self scheduleTopColorSample:0.25];
   const NSUInteger generation = _documentGeneration;
+  const NSTimeInterval loadEndAt = DewUptime();
+  _loadEndAt = loadEndAt;
   __weak DewBrowser* weakSelf = self;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-    DewBrowser* s = weakSelf;
-    if (s && s->_documentGeneration == generation) {
-      // A document the colour observer doesn't run in never reports its scroll: take it as at its top, as before.
-      s->_scrollStateKnown = YES;
-      [s scheduleTopColorSample:0];
-    }
-  });
+  if (_loadEndRecaptureTimer) {
+    dispatch_source_cancel(_loadEndRecaptureTimer);
+    _loadEndRecaptureTimer = nil;
+  }
+  // Cancellable 1.2 s post-load recapture safety net (visible tabs only — hidden tabs arm it on show in setVisible:YES):
+  // cancelled as soon as a non-provisional post-load top sample succeeds and `_scrollStateKnown` is set (zero dead
+  // wakeups on settled pages), while still catching late FOUT / unloaded frames or pages without kColorObserver.
+  if (_active) {
+    [self armLoadEndRecaptureTimerForGeneration:generation loadEndAt:loadEndAt];
+  }
   // Its canvas: with no report taken 1.5 s after the load (about:blank, chrome://, extension pages, a renderer
   // without the observer), the previous page's colour goes (`updateHostBackground`); a report later sets it again. The
   // observer sends twice after a load (`reportTwice`), so one that raced ahead of the load start is followed by another.
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-    DewBrowser* s = weakSelf;
-    if (s && s->_documentGeneration == generation && s->_canvasColor && s->_canvasColorDocument != generation) {
-      s->_canvasColor = nil;
-      [s updateHostBackground];
-    }
-  });
+  if (_canvasColorTimer) {
+    dispatch_source_cancel(_canvasColorTimer);
+    _canvasColorTimer = nil;
+  }
+  if (_canvasColor && _canvasColorDocument != generation) {
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+                              DISPATCH_TIME_FOREVER, NSEC_PER_SEC / 20);
+    __weak dispatch_source_t weakTimer = timer;
+    dispatch_source_set_event_handler(timer, ^{
+      DewBrowser* s = weakSelf;
+      dispatch_source_t t = weakTimer;
+      if (s && t && s->_canvasColorTimer == t) {
+        dispatch_source_cancel(t);
+        s->_canvasColorTimer = nil;
+      }
+      if (s && s->_documentGeneration == generation && s->_canvasColor && s->_canvasColorDocument != generation) {
+        s->_canvasColor = nil;
+        [s updateHostBackground];
+      }
+    });
+    _canvasColorTimer = timer;
+    dispatch_resume(timer);
+  }
   if (_webContentsView.superview != _container || _compositorView.superview != _container) {
     [self tryReparent];
   }
@@ -3912,6 +4723,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     // when shown.
     Log("browser %ld: renderer evicted for memory while hidden: freed, reloads when shown", (long)_handleIdentifier);
     [self callOffPing];  // a page reported stuck before it was hidden isn't any more (the app's card goes)
+    [self failLangSamples];
     _mainRendererPID = 0;
     _mainRendererFrame.clear();
     _evictedForMemory = YES;
@@ -3930,6 +4742,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
   Log("browser %ld: renderer gone (%s, pid %d)", (long)_handleIdentifier, reason.UTF8String, rendererPID);
   _isCrashed = YES;
+  [self failLangSamples];
   _capCamera = _capMic = _capScreen = NO;
   // Its stuck spell, if any, ends with it (the app forgets it at the crash).
   _pingID = 0;
@@ -3947,6 +4760,9 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     }
   });
   _isLoading = NO;
+  _pendingFaviconURL = nil;
+  ++_faviconFetchGen;
+  [self updateLoadingPumpCount];
   _editableFrames.clear();
   _mediaFrames.clear();
   _isAudible = NO;
@@ -4073,10 +4889,15 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
 - (void)markDiscarded {
   _discarded = YES;
   _awaitingDocument = YES;
+  [self failLangSamples];
   ++_documentGeneration;  // a capture of the freed document never lands on the page
   ++_topSamplePump;
   _topSampleWanted = NO;
+  _thumbnailNeeded = NO;
   _isLoading = NO;
+  _pendingFaviconURL = nil;
+  ++_faviconFetchGen;
+  [self updateLoadingPumpCount];
   _editableFrames.clear();
   _mediaFrames.clear();
   _isAudible = NO;
@@ -4186,17 +5007,31 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
                              isMainFrame:(BOOL)main
                              userGesture:(BOOL)gesture
                               isRedirect:(BOOL)redirect
-                              transition:(NSString*)transition {
+                              transition:(NSString*)transition
+                                  method:(NSString*)method
+                                 hasBody:(BOOL)hasBody {
   id<DewBrowserDelegate> d = self.delegate;
   if (!d || !url) {
     return DewNavigationPolicyAllow;
   }
+  // Read by the delegate during the call (`policyMethod`, `policyHasBody`): the request's method and body, so only a
+  // main-frame GET without a body is loaded again in another engine (WebKit routing).
+  _policyMethod = method.length ? method.uppercaseString : @"GET";
+  _policyHasBody = hasBody;
   return [d browser:self
       decidePolicyForURL:DewBlockedPageShownURL(url) ?: url
              isMainFrame:main
              userGesture:gesture
               isRedirect:redirect
               transition:transition];
+}
+
+- (NSString*)policyMethod {
+  return _policyMethod ?: @"GET";
+}
+
+- (BOOL)policyHasBody {
+  return _policyHasBody;
 }
 
 // MARK: Renderer messages
@@ -4235,6 +5070,10 @@ static NSColor* ParseCSSColor(NSString* s) {
     if (args->GetString(0).ToString() == "__dew.install" && frame && frame->IsMain() &&
         [ToURL(frame->GetURL()).host isEqualToString:@"chromewebstore.google.com"]) {
       [self webStoreInstallRequested:ToNS(args->GetString(1))];
+      return;
+    }
+    // The media watcher's own report's name (DEW_MSG_MEDIA): never a page's `window.dew.postMessage`.
+    if (args->GetString(0).ToString() == "dew.protectedPlayback") {
       return;
     }
     NSURL* origin = nil;
@@ -4316,6 +5155,13 @@ static NSColor* ParseCSSColor(NSString* s) {
     if (it->second.pending > 0 && --it->second.pending == 0) {
       [self finishProcessQuery:args->GetInt(0)];
     }
+  } else if (name == DEW_MSG_LANG_SAMPLE) {
+    CefRefPtr<CefFrame> main = _cefBrowser ? _cefBrowser->GetMainFrame() : nullptr;
+    if (args && args->GetSize() >= 3 && frame && main &&
+        frame->GetIdentifier().ToString() == main->GetIdentifier().ToString()) {
+      const bool ok = args->GetBool(1);
+      [self finishLangSampleQuery:args->GetInt(0) text:ok ? ToNS(args->GetString(2)) : nil];
+    }
   } else if (name == DEW_MSG_MEDIA) {
     if (!args || args->GetSize() < 3) {
       return;
@@ -4329,6 +5175,18 @@ static NSColor* ParseCSSColor(NSString* s) {
       if (!error.empty()) {
         NSURL* url = frame ? ToURL(frame->GetURL()) : nil;
         Log("media error (%s): %s", (url.host ?: @"?").UTF8String, error.c_str());
+      }
+    }
+    // Protected playback's failure (kMediaObserver), as the WebKit page's watcher sends it: the app's WebKit routing
+    // judges it (`ProtectedPlaybackReport.messageName`). Private pages too (nothing of it is logged).
+    if (args->GetSize() > 6) {
+      const std::string drm = args->GetString(6).ToString();
+      if (!drm.empty() && drm.size() < 4096) {
+        [self.delegate browser:self
+            didReceiveScriptMessage:@"dew.protectedPlayback"
+                               body:ToNS(drm)
+                             origin:frame ? ToURL(frame->GetURL()) : nil
+                        isMainFrame:frame ? frame->IsMain() : YES];
       }
     }
     const std::string session = args->GetSize() > 4 ? args->GetString(4).ToString() : std::string();
@@ -4368,6 +5226,7 @@ static NSColor* ParseCSSColor(NSString* s) {
         _topChurnSince = now;
         _topChurnInterval = 1.0;  // a new run of changes starts at a capture a second
       }
+      _topDynamicRefreshUnchanged = 0;
       _lastDirtyAt = now;
       if ([self topChurning]) {
         // Changing all the time: sampled at the capture limit as it goes (see topChurning), and verified once it stops.
@@ -4388,10 +5247,29 @@ static NSColor* ParseCSSColor(NSString* s) {
       _topDirty = YES;
       _topDirtyAt = now;
       // Its report is due within 250 ms; should it never come, the flag lapses (see topSamplingAllowed).
+      if (_topDirtyTimer) {
+        dispatch_source_cancel(_topDirtyTimer);
+        _topDirtyTimer = nil;
+      }
+      const NSUInteger generation = _documentGeneration;
+      dispatch_source_t dirtyTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+      dispatch_source_set_timer(dirtyTimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.05 * NSEC_PER_SEC)),
+                                DISPATCH_TIME_FOREVER, NSEC_PER_SEC / 20);
       __weak DewBrowser* weakSelf = self;
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [weakSelf pumpTopSample];
+      __weak dispatch_source_t weakTimer = dirtyTimer;
+      dispatch_source_set_event_handler(dirtyTimer, ^{
+        DewBrowser* s = weakSelf;
+        dispatch_source_t t = weakTimer;
+        if (s && t && s->_topDirtyTimer == t) {
+          dispatch_source_cancel(t);
+          s->_topDirtyTimer = nil;
+        }
+        if (s && s->_documentGeneration == generation) {
+          [s pumpTopSample];
+        }
       });
+      _topDirtyTimer = dirtyTimer;
+      dispatch_resume(dirtyTimer);
       return;
     }
     NSColor* theme = ParseCSSColor(ToNS(args->GetString(0)));
@@ -4421,6 +5299,12 @@ static NSColor* ParseCSSColor(NSString* s) {
       if (!_scrollStateKnown || scrolled != _pageScrolledFromTop || settled != _pageScrollSettled ||
           (signature.length && ![signature isEqualToString:_topSignature ?: @""] && ![self topChurning])) {
         ++_activityGeneration;  // moved, or the top changed: a capture under way is stale
+      }
+      if (_scrollStateKnown && (scrolled != _pageScrolledFromTop || settled != _pageScrollSettled)) {
+        _lastScrollEventAt = DewUptime();
+      }
+      if (_pageScrolledFromTop && !scrolled) {
+        _topDynamicRefreshUnchanged = 0;
       }
       changed |= scrolled != _pageScrolledFromTop;
       _pageScrolledFromTop = scrolled;
@@ -4452,11 +5336,22 @@ static NSColor* ParseCSSColor(NSString* s) {
       }
       _pageScrollSettled = settled;
       _scrollStateKnown = YES;
+      if (_loadEndRecaptureTimer && _topEdgeSampled && !_topEdgeProvisional && _loadEndAt > 0 && _acceptedAt >= _loadEndAt) {
+        dispatch_source_cancel(_loadEndRecaptureTimer);
+        _loadEndRecaptureTimer = nil;
+      }
       if (scrollEnded) {
         [self notify:DewStateFieldScroll];
       }
       _topDirty = NO;
+      if (_topDirtyTimer) {
+        dispatch_source_cancel(_topDirtyTimer);
+        _topDirtyTimer = nil;
+      }
       if (signature.length) {
+        if (![signature isEqualToString:_topSignature ?: @""]) {
+          _topDynamicRefreshUnchanged = 0;
+        }
         _topSignature = signature;
         _topReusable = reusable;
       }
@@ -4476,13 +5371,17 @@ static NSColor* ParseCSSColor(NSString* s) {
     if (NSColor* canvas = args->GetSize() > 12 ? ParseCSSColor(ToNS(args->GetString(12))) : nil) {
       _canvasColor = canvas;
       _canvasColorDocument = _documentGeneration;
+      if (_canvasColorTimer) {
+        dispatch_source_cancel(_canvasColorTimer);
+        _canvasColorTimer = nil;
+      }
       [self updateHostBackground];
     }
     if (changed) {
       [self notify:DewStateFieldColors];
     }
     if (wanted) {
-      [self requestTopSample:0.2];
+      [self requestTopSample:(!_isLoading && _topEdgeSampled) ? 0.03 : 0.2];
     } else {
       [self pumpTopSample];
     }
@@ -4546,6 +5445,9 @@ static NSColor* ParseCSSColor(NSString* s) {
   }
   if (protectedEnded) {
     [self pumpTopSample];  // a measurement held while it was there
+    if (!_topSampleWanted) {
+      [self pumpThumbnailIfNeeded];
+    }
   }
 }
 
@@ -4678,8 +5580,25 @@ static NSColor* ParseCSSColor(NSString* s) {
 // The accepted measurement still stands for the page as it is: same signature of what's under its top edge, nothing
 // there that can change pixels without changing styles (then and now), same width and zoom, and recent enough.
 - (BOOL)acceptedMeasurementStands {
-  return _topEdgeSampled && _acceptedSignature && [_acceptedSignature isEqualToString:_topSignature ?: @""] &&
+  return _topEdgeSampled && !_topEdgeProvisional && _acceptedSignature && [_acceptedSignature isEqualToString:_topSignature ?: @""] &&
          _acceptedReusable && _topReusable && DewUptime() - _acceptedAt < kTopSampleReuseFor &&
+         fabs(_hostView.bounds.size.width - _topEdgeWidth) < 0.5 && fabs(_zoomLevel - _topEdgeZoom) <= 0.0001 &&
+         (_hostView.window.backingScaleFactor ?: 1) == _acceptedBacking && _scrollbarGutter == _acceptedGutter;
+}
+
+// On tab switch (setVisible:YES), a dynamic top (image/SVG/logo) still stands within kTopSampleDynamicRefresh while
+// its signature and geometry match, avoiding a redundant 0.35 s recapture on rapid switches while armTopSampleRefresh
+// still verifies it on schedule. Scroll-back to the top keeps acceptedMeasurementStands (verifies dynamic tops).
+- (BOOL)acceptedMeasurementStandsForShow {
+  if (_loadEndAt > 0 && _acceptedAt < _loadEndAt) {
+    return NO;
+  }
+  if ([self acceptedMeasurementStands]) {
+    return YES;
+  }
+  return _topEdgeSampled && _scrollStateKnown && !_pageScrolledFromTop && _pageScrollSettled &&
+         _acceptedSignature && [_acceptedSignature isEqualToString:_topSignature ?: @""] &&
+         DewUptime() - _acceptedAt < kTopSampleDynamicRefresh &&
          fabs(_hostView.bounds.size.width - _topEdgeWidth) < 0.5 && fabs(_zoomLevel - _topEdgeZoom) <= 0.0001 &&
          (_hostView.window.backingScaleFactor ?: 1) == _acceptedBacking && _scrollbarGutter == _acceptedGutter;
 }
@@ -4712,14 +5631,29 @@ static NSColor* ParseCSSColor(NSString* s) {
     ++_topSampleProtectedHolds;  // still due: taken once the page has no protected video (-recomputeMedia)
     return;
   }
-  // The window's shell is sliding (focus mode, the sidebar, split screen, the side panel): a whole-page capture costs the
-  // main thread tens of ms in the middle of the slide. Still due: taken when the slide has ended
-  // (+setGhostMovesHeld:forWindow:), when the page under the bar is the one the slide arrives at.
-  if (_hostView.window && [GhostMovesHeldWindows() containsObject:_hostView.window]) {
+  // The window's shell is sliding (focus mode, the sidebar, split screen, the side panel) or in a live window resize:
+  // defer surface copies until motion/resize settles (NSWindowDidEndLiveResizeNotification / +setGhostMovesHeld:forWindow:).
+  if (_hostView.window && ([GhostMovesHeldWindows() containsObject:_hostView.window] || _hostView.window.inLiveResize)) {
     ++_topSampleMotionHolds;  // counts pumps held, not captures: one slide can count several
     return;
   }
   const NSTimeInterval now = DewUptime();
+  // Hold the initial top-strip copy while the page is actively loading (up to 1.2 s — past normal page loadEnd while
+  // still landing inside TabRuntime.toolbarHoldDuration = 1.5 s) so Viz surface copies never contend with active page
+  // loads. onLoadingState:NO pumps immediately when loading ends.
+  const NSTimeInterval loadHold = 1.2;
+  if (_isLoading && _documentCommittedAt > 0 && now - _documentCommittedAt < loadHold) {
+    const NSTimeInterval waitUntil = _documentCommittedAt + loadHold;
+    const NSUInteger pump = ++_topSamplePump;
+    __weak DewBrowser* weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((waitUntil - now) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      DewBrowser* s = weakSelf;
+      if (s && s->_topSamplePump == pump) {
+        [s pumpTopSample];
+      }
+    });
+    return;
+  }
   // One full-surface capture a second; less often amid churn that changes nothing (DewTopSampleBackoff.h).
   const double interval = [self topChurning] ? MAX(1.0, _topChurnInterval) : 1.0;
   NSTimeInterval readyAt = MAX(_topSampleNotBefore, _lastTopSampleTime + interval);
@@ -4751,17 +5685,69 @@ static NSColor* ParseCSSColor(NSString* s) {
 }
 
 // Verifies the accepted measurement after a while, if the page is still shown at its top (else when it gets back there).
+// Static reusable tops are already invalidated by kColorObserver on DOM/style/scroll/resize changes, so they need no
+// periodic idle capture. Dynamic tops run up to two 5 s verification captures (catching late heroes and satisfying
+// scroll-back verification) before stopping at idle (kColorObserver still resamples on real DOM/style/scroll changes).
 - (void)armTopSampleRefresh {
+  if (_acceptedReusable) {
+    ++_topSampleRefresh;
+    return;
+  }
+  static constexpr double kBackoff[] = {kTopSampleDynamicRefresh, kTopSampleDynamicRefresh};
+  if (_topDynamicRefreshUnchanged >= sizeof(kBackoff) / sizeof(kBackoff[0])) {
+    ++_topSampleRefresh;
+    return;
+  }
+  [self armTopSampleRefreshAfter:kBackoff[_topDynamicRefreshUnchanged]];
+}
+
+- (void)armTopSampleRefreshAfter:(double)after {
   const NSUInteger refresh = ++_topSampleRefresh;
-  const double after = _acceptedReusable ? kTopSampleReuseFor : kTopSampleDynamicRefresh;
   __weak DewBrowser* weakSelf = self;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(after * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
     DewBrowser* s = weakSelf;
-    if (s && s->_topSampleRefresh == refresh && !s->_closed && s->_active && s->_ghostVisible) {
-      [s requestTopSample:0];
+    if (s && s->_topSampleRefresh == refresh && !s->_closed && s->_active) {
+      if (s->_ghostVisible) {
+        [s requestTopSample:0];
+      } else {
+        s->_topSampleWanted = YES;
+      }
     }
   });
 }
+
+namespace {
+struct DewSurfaceCopyContext {
+  void (^block)(NSData* _Nullable pixels, int width, int height, int surfacePixelWidth);
+};
+
+static void DewSurfaceCopyTrampoline(void* rawCtx,
+                                    const uint8_t* rgba,
+                                    int width,
+                                    int height,
+                                    int surfacePixelWidth) {
+  @autoreleasepool {
+    auto* ctx = static_cast<DewSurfaceCopyContext*>(rawCtx);
+    void (^block)(NSData* _Nullable, int, int, int) = ctx->block;
+    delete ctx;
+    NSData* pixelData = nil;
+    if (rgba && width > 0 && height > 0) {
+      const size_t bytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
+      pixelData = [NSData dataWithBytes:rgba length:bytes];
+    }
+    if (!block) {
+      return;
+    }
+    if ([NSThread isMainThread]) {
+      block(pixelData, width, height, surfacePixelWidth);
+    } else {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        block(pixelData, width, height, surfacePixelWidth);
+      });
+    }
+  }
+}
+}  // namespace
 
 - (void)sampleTopColor {
   [self sampleTopColorFromSurface:YES];
@@ -4781,11 +5767,10 @@ static NSColor* ParseCSSColor(NSString* s) {
     return;
   }
   _topSampleInFlight = YES;  // one screenshot at a time per browser
+  const NSTimeInterval prevLastTopSampleTime = _lastTopSampleTime;
   ++_topColorSampleCount;
   _lastTopSampleTime = DewUptime();
   const NSUInteger generation = _documentGeneration;
-  NSString* params = [NSString stringWithFormat:@"{\"format\":\"png\",\"optimizeForSpeed\":true,\"fromSurface\":%@}",
-                                                fromSurface ? @"true" : @"false"];
   NSColorSpace* screenSpace = (_hostView.window.screen ?: NSScreen.mainScreen).colorSpace;
   const CGFloat pageHeight = MAX(1, _hostView.bounds.size.height);
   const CGFloat pageWidth = _hostView.bounds.size.width;
@@ -4800,7 +5785,149 @@ static NSColor* ParseCSSColor(NSString* s) {
   const BOOL loadingAtStart = _isLoading;
   const BOOL reusable = _topReusable;
   NSURL* pageURL = [self committedMainFrameURL];
+  const BOOL wantPicture = !kNoPagePicture &&
+      (!_lastPictureData || ![_lastPictureURL isEqual:pageURL] || DewUptime() - _lastPictureAt >= 15.0);
   __weak DewBrowser* weakSelf = self;
+
+  void (^handleDecoded)(BOOL, NSColor*, DewTopEdge*, NSData*, size_t, double, double, double) =
+      ^(BOOL decoded, NSColor* c, DewTopEdge* edge, NSData* picture, size_t surfaceWidth, double micros,
+        double measureMicros, double pictureMicros) {
+        DewBrowser* s2 = weakSelf;
+        if (!s2) {
+          return;
+        }
+        s2->_topStripAnalysisMicros += micros;
+        s2->_topEdgeMeasureMicros += measureMicros;
+        s2->_pagePictureMicros += pictureMicros;
+        if (s2->_closed || s2->_documentGeneration != generation) {
+          [s2 finishTopColorSample];
+          return;  // an old document's
+        }
+        if (!decoded) {
+          [s2 finishTopColorSample];
+          [s2 topSampleFailed];  // not painted yet, or unreadable
+          return;
+        }
+        s2->_topSampleFailures = 0;
+        // Moved (scrolled, a rubber-band, the top changing, a resize) since the capture began: it may
+        // not show the page's settled top. Keep what's shown; measure again once settled.
+        if (![s2 topSampleStillValid:activity input:inputGeneration]) {
+          ++s2->_topSampleScrollDiscards;
+          [s2 finishTopColorSample];
+          [s2 requestTopSample:0];
+          return;
+        }
+        void (^completeCapture)(void) = ^{
+          DewBrowser* s3 = weakSelf;
+          if (!s3) {
+            return;
+          }
+          // The capture stays in flight until this decision (no other one starts).
+          [s3 finishTopColorSampleQuietly];
+          if (s3->_closed || s3->_documentGeneration != generation) {
+            [s3 pumpTopSample];
+            return;
+          }
+          if (![s3 topSampleStillValid:activity input:inputGeneration]) {
+            ++s3->_topSampleScrollDiscards;
+            [s3 requestTopSample:0];
+            return;
+          }
+          // A same-document navigation meanwhile: the capture's page is unknown.
+          NSURL* now = [s3 committedMainFrameURL];
+          // A capture amid changes may not show what its signature describes: never
+          // reused (and verified once the changes stop).
+          const BOOL settledCapture = !churning && ![s3 topChurning] &&
+                                      [signature ?: @"" isEqualToString:s3->_topSignature ?: @""];
+          [s3 publishTopColor:c
+                         edge:edge
+                      picture:picture
+                    signature:signature
+                       topKey:topKey
+               loadingAtStart:loadingAtStart
+                     reusable:reusable && settledCapture
+                      pageURL:[now isEqual:pageURL] ? pageURL : nil
+                    pageWidth:pageWidth
+                         zoom:zoom
+                      backing:backing
+                 surfaceWidth:surfaceWidth];
+          [s3 pumpTopSample];
+        };
+        const NSTimeInterval nowAfter = DewUptime();
+        const DewScrollInputState postInput = [s2 scrollInput];
+        const BOOL recentScroll = (postInput.lastInput > 0 && nowAfter - postInput.lastInput < 2.0) ||
+                                  (s2->_lastScrollEventAt > 0 && nowAfter - s2->_lastScrollEventAt < 1.5);
+        const double grace =
+            (!loadingAtStart && !s2->_isLoading && !recentScroll) ? kTopSampleSettledScrollGrace : kTopSampleScrollGrace;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(grace * NSEC_PER_SEC)), dispatch_get_main_queue(),
+                       completeCapture);
+      };
+
+  // Patch 0037: copy only the top 4 DIP directly from Viz via RenderWidgetHostView::CopyFromSurface.
+  // Eliminates the full-viewport ~21–27 MB GPU readback texture, PNG encode/decode, and base64 CDP round-trip.
+  if (fromSurface && !kNoNativeTopCopy && dew::CopySurfaceRegionSupported()) {
+    auto* ctx = new DewSurfaceCopyContext{^(NSData* pixels, int w, int h, int surfacePixelWidth) {
+      DewBrowser* s = weakSelf;
+      if (!s) {
+        return;
+      }
+      if (!pixels || w <= 0 || h <= 0) {
+        [s finishTopColorSample];
+        if (s->_documentGeneration == generation) {
+          [s topSampleFailed];
+        }
+        return;
+      }
+      const size_t sw = (size_t)w;
+      const size_t sh = (size_t)h;
+      const size_t reportedSurfaceW = surfacePixelWidth > 0 ? (size_t)surfacePixelWidth : sw;
+      dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSColor* c = nil;
+        DewTopEdge* edge = nil;
+        double measureMicros = 0;
+        const CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
+        const BOOL decoded = [DewBrowser topStripFromRawRGBA:pixels
+                                                      width:sw
+                                                     height:sh
+                                                  pageWidth:pageWidth
+                                                     gutter:gutter
+                                                screenSpace:screenSpace
+                                                      color:&c
+                                                       edge:&edge
+                                              measureMicros:&measureMicros];
+        const double micros = (CFAbsoluteTimeGetCurrent() - started) * 1e6;
+        dispatch_async(dispatch_get_main_queue(), ^{
+          handleDecoded(decoded, c, edge, nil, reportedSurfaceW, micros, measureMicros, 0);
+        });
+      });
+    }};
+    if (!dew::CopySurfaceRegion(_cefBrowser->GetIdentifier(), 0, 0, 0, 4, 0, 0, 3000, ctx, DewSurfaceCopyTrampoline)) {
+      delete ctx;
+      // Surface not ready yet (e.g. first post-eviction frame after patch 0036 or initial paint): undo the rate-limit
+      // stamp so a short 0.25 s retry catches the first frame without a 1.0 s lockout or premature retry exhaustion.
+      _lastTopSampleTime = prevLastTopSampleTime;
+      if (_topColorSampleCount > 0) {
+        --_topColorSampleCount;
+      }
+      const NSUInteger maxSurfaceRetries = _isLoading ? 12 : 6;
+      if (_documentGeneration == generation && ++_topSampleSurfaceRetries <= maxSurfaceRetries) {
+        [self finishTopColorSampleQuietly];
+        [self requestTopSample:0.25];
+      } else {
+        _topSampleSurfaceRetries = 0;
+        [self finishTopColorSample];
+        if (_documentGeneration == generation) {
+          [self topSampleFailed];
+        }
+      }
+      return;
+    }
+    _topSampleSurfaceRetries = 0;
+    return;
+  }
+
+  NSString* params = [NSString stringWithFormat:@"{\"format\":\"png\",\"optimizeForSpeed\":true,\"fromSurface\":%@}",
+                                                fromSurface ? @"true" : @"false"];
   [self executeDevToolsMethod:@"Page.captureScreenshot"
                    paramsJSON:params
                    completion:^(NSString* json, NSString* error) {
@@ -4826,8 +5953,9 @@ static NSColor* ParseCSSColor(NSString* s) {
                        const BOOL decoded = [DewBrowser topStripFromScreenshotJSON:json
                                                                         pageWidth:pageWidth
                                                                        pageHeight:pageHeight
-                                                                          gutter:gutter
+                                                                           gutter:gutter
                                                                       screenSpace:screenSpace
+                                                                      wantPicture:wantPicture
                                                                             color:&c
                                                                              edge:&edge
                                                                      surfaceWidth:&surfaceWidth
@@ -4836,76 +5964,119 @@ static NSColor* ParseCSSColor(NSString* s) {
                                                                     pictureMicros:&pictureMicros];
                        const double micros = (CFAbsoluteTimeGetCurrent() - started) * 1e6 - pictureMicros;
                        dispatch_async(dispatch_get_main_queue(), ^{
-                         DewBrowser* s2 = weakSelf;
-                         if (!s2) {
-                           return;
-                         }
-                         s2->_topStripAnalysisMicros += micros;
-                         s2->_topEdgeMeasureMicros += measureMicros;
-                         s2->_pagePictureMicros += pictureMicros;
-                         if (s2->_closed || s2->_documentGeneration != generation) {
-                           [s2 finishTopColorSample];
-                           return;  // an old document's
-                         }
-                         if (!decoded) {
-                           [s2 finishTopColorSample];
-                           [s2 topSampleFailed];  // not painted yet, or unreadable
-                           return;
-                         }
-                         // Painted: the page's last picture (nothing else reads it; a page that crashes shows it).
-                         if (picture) {
-                           s2->_lastPictureData = picture;
-                           s2->_lastPictureURL = pageURL;
-                           ++s2->_pagePictureCount;
-                         }
-                         s2->_topSampleFailures = 0;
-                         // Moved (scrolled, a rubber-band, the top changing, a resize) since the capture began: it may
-                         // not show the page's settled top. Keep what's shown; measure again once settled.
-                         if (![s2 topSampleStillValid:activity input:inputGeneration]) {
-                           ++s2->_topSampleScrollDiscards;
-                           [s2 finishTopColorSample];
-                           [s2 requestTopSample:0];
-                           return;
-                         }
-                         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kTopSampleScrollGrace * NSEC_PER_SEC)),
-                                        dispatch_get_main_queue(), ^{
-                                          DewBrowser* s3 = weakSelf;
-                                          if (!s3) {
-                                            return;
-                                          }
-                                          // The capture stays in flight until this decision (no other one starts).
-                                          [s3 finishTopColorSampleQuietly];
-                                          if (s3->_closed || s3->_documentGeneration != generation) {
-                                            [s3 pumpTopSample];
-                                            return;
-                                          }
-                                          if (![s3 topSampleStillValid:activity input:inputGeneration]) {
-                                            ++s3->_topSampleScrollDiscards;
-                                            [s3 requestTopSample:0];
-                                            return;
-                                          }
-                                          // A same-document navigation meanwhile: the capture's page is unknown.
-                                          NSURL* now = [s3 committedMainFrameURL];
-                                          // A capture amid changes may not show what its signature describes: never
-                                          // reused (and verified once the changes stop).
-                                          const BOOL settledCapture = !churning && ![s3 topChurning] &&
-                                                                      [signature ?: @"" isEqualToString:s3->_topSignature ?: @""];
-                                          [s3 publishTopColor:c
-                                                         edge:edge
-                                                    signature:signature
-                                                       topKey:topKey
-                                               loadingAtStart:loadingAtStart
-                                                     reusable:reusable && settledCapture
-                                                      pageURL:[now isEqual:pageURL] ? pageURL : nil
-                                                    pageWidth:pageWidth
-                                                         zoom:zoom
-                                                      backing:backing
-                                                 surfaceWidth:surfaceWidth];
-                                          [s3 pumpTopSample];
-                                        });
+                         handleDecoded(decoded, c, edge, picture, surfaceWidth, micros, measureMicros, pictureMicros);
                        });
                      });
                    }];
+}
+
+- (void)pumpThumbnailIfNeeded {
+  if (!_thumbnailNeeded || _isLoading || !_topEdgeSampled || _topEdgeProvisional || _awaitingDocument || _closed ||
+      !_active || !_ghostVisible || _hasProtectedVideo || kNoPagePicture || kNoNativeTopCopy ||
+      !dew::CopySurfaceRegionSupported()) {
+    return;
+  }
+  NSURL* url = [self committedMainFrameURL] ?: _topEdgePageURL;
+  if (!url) {
+    return;
+  }
+  const BOOL missingPicture = !_lastPictureData || ![_lastPictureURL isEqual:url];
+  const double sinceWidth = DewUptime() - _lastWidthChangeTime;
+  if (!missingPicture && _lastWidthChangeTime > 0 && sinceWidth < 1.2) {
+    // Avoid triggering a full-page Viz readback + JPEG encode between rapid consecutive window resizes.
+    const NSUInteger settle = _topEdgeSettleCount;
+    const double wait = MAX(0.05, 1.2 - sinceWidth);
+    __weak DewBrowser* weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      DewBrowser* s = weakSelf;
+      if (s && s->_topEdgeSettleCount == settle) {
+        [s pumpThumbnailIfNeeded];
+      }
+    });
+    return;
+  }
+  [self captureThumbnailIfNeededForURL:url
+                            generation:_documentGeneration
+                           screenSpace:(_hostView.window.screen ?: NSScreen.mainScreen).colorSpace];
+}
+
+// Native crash-card thumbnail (patch 0037): GPU-downscaled directly by Viz to <= 256 px wide so we never read back
+// a full-viewport RGBA buffer just to shrink it to a frosted crash-card preview.
+- (void)captureThumbnailIfNeededForURL:(NSURL*)pageURL
+                            generation:(NSUInteger)generation
+                           screenSpace:(NSColorSpace*)screenSpace {
+  if (kNoPagePicture || kNoNativeTopCopy || !pageURL || !_cefBrowser || !_active || !_ghostVisible || _closed ||
+      _hasProtectedVideo || !dew::CopySurfaceRegionSupported()) {
+    return;
+  }
+  if (_hostView.window && ([GhostMovesHeldWindows() containsObject:_hostView.window] || _hostView.window.inLiveResize)) {
+    return;
+  }
+  if (_thumbnailInFlight && _thumbnailInFlightGeneration == generation) {
+    return;
+  }
+  const CGFloat pageWidth = _hostView.bounds.size.width;
+  const CGFloat pageHeight = _hostView.bounds.size.height;
+  const CGFloat backing = _hostView.window.backingScaleFactor ?: NSScreen.mainScreen.backingScaleFactor ?: 1.0;
+  if (pageWidth <= 0 || pageHeight <= 0 || backing <= 0) {
+    return;
+  }
+  const double fullW = pageWidth * backing;
+  const double fullH = pageHeight * backing;
+  const double scale = MIN(1.0, 256.0 / fullW);
+  const int pw = (int)MAX(1L, llround(fullW * scale));
+  const int ph = (int)MAX(1L, llround(fullH * scale));
+  _thumbnailInFlight = YES;
+  _thumbnailInFlightGeneration = generation;
+  const NSUInteger serial = ++_thumbnailRequestSerial;
+  __weak DewBrowser* weakSelf = self;
+  auto* ctx = new DewSurfaceCopyContext{^(NSData* pixels, int w, int h, int surfacePixelWidth) {
+    (void)surfacePixelWidth;
+    DewBrowser* s = weakSelf;
+    if (!s) {
+      return;
+    }
+    if (!pixels || w <= 0 || h <= 0 || s->_closed || s->_documentGeneration != generation) {
+      if (s->_thumbnailRequestSerial == serial) {
+        s->_thumbnailInFlight = NO;
+      }
+      return;
+    }
+    const size_t tw = (size_t)w;
+    const size_t th = (size_t)h;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      const CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
+      NSData* jpeg = [DewBrowser jpegPictureFromRGBA:pixels width:tw height:th screenSpace:screenSpace];
+      const double pictureMicros = (CFAbsoluteTimeGetCurrent() - started) * 1e6;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        DewBrowser* s2 = weakSelf;
+        if (!s2) {
+          return;
+        }
+        if (s2->_thumbnailRequestSerial == serial) {
+          s2->_thumbnailInFlight = NO;
+        }
+        s2->_pagePictureMicros += pictureMicros;
+        if (s2->_closed || s2->_documentGeneration != generation || !jpeg.length) {
+          return;
+        }
+        NSURL* now = [s2 committedMainFrameURL];
+        if ([now isEqual:pageURL]) {
+          s2->_lastPictureData = jpeg;
+          s2->_lastPictureURL = pageURL;
+          s2->_lastPictureAt = DewUptime();
+          s2->_thumbnailNeeded = NO;
+          ++s2->_pagePictureCount;
+        }
+      });
+    });
+  }};
+  if (!dew::CopySurfaceRegion(_cefBrowser->GetIdentifier(), 0, 0, 0, 0, pw, ph, 3000, ctx, DewSurfaceCopyTrampoline)) {
+    delete ctx;
+    if (_thumbnailRequestSerial == serial) {
+      _thumbnailInFlight = NO;
+    }
+  }
 }
 
 // A capture of the page at its top, as it is now laid out: Magic's sample (from any such capture, as before), and the
@@ -4917,6 +6088,7 @@ static NSColor* ParseCSSColor(NSString* s) {
     [self requestTopSample:0.5];
   } else if (_acceptedSignature) {
     _topSampleFailures = 0;
+  _topSampleSurfaceRetries = 0;
     [self armTopSampleRefresh];
   }
 }
@@ -4929,6 +6101,7 @@ static NSColor* ParseCSSColor(NSString* s) {
 
 - (void)publishTopColor:(NSColor*)c
                    edge:(DewTopEdge*)edge
+                picture:(NSData*)picture
               signature:(NSString*)signature
                  topKey:(NSString*)topKey
          loadingAtStart:(BOOL)loadingAtStart
@@ -4960,6 +6133,7 @@ static NSColor* ParseCSSColor(NSString* s) {
   } else {
     accepted = YES;
     _topSampleGeometryRetries = 0;
+    const BOOL widthChanged = _topEdgeWidth > 0 && fabs(_topEdgeWidth - pageWidth) >= 0.5;
     _topEdgeWidth = pageWidth;
     _topEdgeZoom = zoom;
     ++_topEdgeSampleSerial;
@@ -4977,11 +6151,22 @@ static NSColor* ParseCSSColor(NSString* s) {
     if (provisional && !_isLoading) {
       [self requestTopSample:0.25];  // loading ended while it was taken: replaced by one taken now
     }
+    // Painted and accepted (not provisional or discarded): the page's last picture for its crash card.
+    if (!provisional && picture) {
+      _lastPictureData = picture;
+      _lastPictureURL = pageURL;
+      _lastPictureAt = pageURL ? DewUptime() : 0;
+      _thumbnailNeeded = NO;
+      ++_pagePictureCount;
+    }
     _acceptedReusable = reusable && signature.length > 0;
     _acceptedAt = DewUptime();
+    if (_loadEndRecaptureTimer && _scrollStateKnown && !_topEdgeProvisional && _loadEndAt > 0 && _acceptedAt >= _loadEndAt) {
+      dispatch_source_cancel(_loadEndRecaptureTimer);
+      _loadEndRecaptureTimer = nil;
+    }
     _acceptedBacking = backing;
     _acceptedGutter = _scrollbarGutter;
-    [self armTopSampleRefresh];
     _topEdgeSampleTopColor = _pageTopColor;
     _topEdgeSampleThemeColor = _themeColor;
     _topEdgeSampleBackgroundColor = _pageBackgroundDefault ? nil : _pageBackgroundColor;
@@ -4998,6 +6183,23 @@ static NSColor* ParseCSSColor(NSString* s) {
       _topEdgePageURL = pageURL;
       changed = shownChanged = YES;
     }
+    const BOOL wantsThumbnail =
+        !provisional && !picture && pageURL && !kNoPagePicture && !kNoNativeTopCopy &&
+        dew::CopySurfaceRegionSupported() &&
+        (!_lastPictureData || ![_lastPictureURL isEqual:pageURL] || widthChanged ||
+         (shownChanged && DewUptime() - _lastPictureAt >= 15.0) || DewUptime() - _lastPictureAt >= 60.0);
+    if (wantsThumbnail) {
+      _thumbnailNeeded = YES;
+      if (!_isLoading) {
+        [self pumpThumbnailIfNeeded];
+      }
+    }
+    if (_acceptedReusable || shownChanged) {
+      _topDynamicRefreshUnchanged = 0;
+    } else {
+      ++_topDynamicRefreshUnchanged;
+    }
+    [self armTopSampleRefresh];
   }
   const double interval = dew::NextTopChurnInterval(_topChurnInterval, accepted, shownChanged, [self topChurning]);
   if (interval > MAX(1.0, _topChurnInterval) && ++_topSampleBackoffs == 1) {
@@ -5024,6 +6226,124 @@ static NSColor* ParseCSSColor(NSString* s) {
   _topSampleInFlight = NO;
 }
 
++ (BOOL)topStripFromRawRGBA:(NSData*)pixels
+                      width:(size_t)sw
+                     height:(size_t)sh
+                  pageWidth:(CGFloat)pageWidth
+                     gutter:(double)gutter
+                screenSpace:(NSColorSpace*)screenSpace
+                      color:(NSColor**)color
+                       edge:(DewTopEdge**)edge
+              measureMicros:(double*)measureMicros {
+  *color = nil;
+  *edge = nil;
+  *measureMicros = 0;
+  if (!pixels || sw == 0 || sh == 0 || pixels.length < sw * sh * 4u) {
+    return NO;
+  }
+  CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGColorSpaceRef srcSpace =
+      (screenSpace.CGColorSpace && CGColorSpaceGetNumberOfComponents(screenSpace.CGColorSpace) == 3)
+          ? screenSpace.CGColorSpace
+          : srgb;
+  CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
+  CGImageRef strip = provider
+                         ? CGImageCreate(sw, sh, 8, 32, sw * 4, srcSpace,
+                                         kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big, provider, nullptr,
+                                         false, kCGRenderingIntentDefault)
+                         : nullptr;
+  if (provider) {
+    CGDataProviderRelease(provider);
+  }
+  if (!strip) {
+    CGColorSpaceRelease(srgb);
+    return NO;
+  }
+  std::vector<uint8_t> rgba(sw * sh * 4, 0);
+  CGContextRef stripCtx = CGBitmapContextCreate(rgba.data(), sw, sh, 8, sw * 4, srgb,
+                                                kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+  CGColorSpaceRelease(srgb);
+  if (!stripCtx) {
+    CGImageRelease(strip);
+    return NO;
+  }
+  CGContextSetBlendMode(stripCtx, kCGBlendModeCopy);
+  CGContextDrawImage(stripCtx, CGRectMake(0, 0, (CGFloat)sw, (CGFloat)sh), strip);
+  CGContextRelease(stripCtx);
+  CGImageRelease(strip);
+  for (size_t i = 0; i < sw * sh; ++i) {
+    uint8_t* p = rgba.data() + i * 4;
+    const uint8_t a = p[3];
+    if (a > 0 && a < 255) {
+      const uint32_t half = a / 2;
+      p[0] = (uint8_t)MIN(255u, ((uint32_t)p[0] * 255u + half) / a);
+      p[1] = (uint8_t)MIN(255u, ((uint32_t)p[1] * 255u + half) / a);
+      p[2] = (uint8_t)MIN(255u, ((uint32_t)p[2] * 255u + half) / a);
+    }
+  }
+  BOOL painted = NO;
+  *color = [DewBrowser dominantColorIn:rgba.data() width:sw height:sh painted:&painted];
+  if (painted) {
+    const CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
+    const size_t gutterPx = pageWidth > 0 ? (size_t)llround(fabs(gutter) * (double)sw / pageWidth) : 0;
+    *edge = DewMeasureTopEdge(rgba.data(), sw, sh, gutter < 0 ? gutterPx : 0, gutter > 0 ? gutterPx : 0,
+                             pageWidth > 0 ? (double)sw / pageWidth : 1);
+    *measureMicros = (CFAbsoluteTimeGetCurrent() - started) * 1e6;
+  }
+  return painted;
+}
+
++ (NSData*)jpegPictureFromRGBA:(NSData*)pixels width:(size_t)pw height:(size_t)ph screenSpace:(NSColorSpace*)screenSpace {
+  if (!pixels || pw == 0 || ph == 0 || pixels.length < pw * ph * 4u) {
+    return nil;
+  }
+  CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGColorSpaceRef srcSpace =
+      (screenSpace.CGColorSpace && CGColorSpaceGetNumberOfComponents(screenSpace.CGColorSpace) == 3)
+          ? screenSpace.CGColorSpace
+          : srgb;
+  CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
+  CGImageRef srcImg = provider
+                          ? CGImageCreate(pw, ph, 8, 32, pw * 4, srcSpace,
+                                          kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big, provider, nullptr,
+                                          false, kCGRenderingIntentDefault)
+                          : nullptr;
+  if (provider) {
+    CGDataProviderRelease(provider);
+  }
+  if (!srcImg) {
+    CGColorSpaceRelease(srgb);
+    return nil;
+  }
+  CGContextRef ctx = CGBitmapContextCreate(nullptr, pw, ph, 8, 0, srgb, kCGImageAlphaNoneSkipLast);
+  CGColorSpaceRelease(srgb);
+  NSMutableData* data = nil;
+  if (ctx) {
+    CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0);
+    CGContextFillRect(ctx, CGRectMake(0, 0, (CGFloat)pw, (CGFloat)ph));
+    CGContextSetBlendMode(ctx, kCGBlendModeNormal);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)pw, (CGFloat)ph), srcImg);
+    if (CGImageRef small = CGBitmapContextCreateImage(ctx)) {
+      data = [NSMutableData data];
+      CGImageDestinationRef dest = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data, CFSTR("public.jpeg"), 1, nullptr);
+      if (dest) {
+        NSDictionary* options = @{(__bridge NSString*)kCGImageDestinationLossyCompressionQuality : @0.6};
+        CGImageDestinationAddImage(dest, small, (__bridge CFDictionaryRef)options);
+        if (!CGImageDestinationFinalize(dest)) {
+          data = nil;
+        }
+        CFRelease(dest);
+      } else {
+        data = nil;
+      }
+      CGImageRelease(small);
+    }
+    CGContextRelease(ctx);
+  }
+  CGImageRelease(srcImg);
+  return data.length ? data : nil;
+}
+
 // Background queue: decodes a full-surface CDP screenshot, returns the dominant colour of its top 4 CSS pixels and the same
 // strip measured column by column for the toolbar band (`DewMeasureTopEdge`). Returns NO for failed or unpainted
 // captures. YES + nil colour is a painted, nonuniform strip: clear the old sample.
@@ -5032,6 +6352,7 @@ static NSColor* ParseCSSColor(NSString* s) {
                         pageHeight:(CGFloat)pageHeight
                             gutter:(double)gutter  // points
                        screenSpace:(NSColorSpace*)screenSpace
+                       wantPicture:(BOOL)wantPicture
                              color:(NSColor**)color
                               edge:(DewTopEdge**)edge
                       surfaceWidth:(size_t*)surfaceWidth
@@ -5061,33 +6382,57 @@ static NSColor* ParseCSSColor(NSString* s) {
   *surfaceWidth = w;
   const size_t rows = MAX((size_t)2, (size_t)ceil(4.0 * (double)h / pageHeight));  // 4 CSS px at the surface's scale
   CGImageRef strip = CGImageCreateWithImageInRect(full, CGRectMake(0, 0, w, MIN(rows, h)));
-  const CFAbsoluteTime pictureStarted = CFAbsoluteTimeGetCurrent();
-  // DEW_ENGINE_NO_PAGE_PICTURE (measurement only): the top-colour capture runs, the crash card's picture isn't rebuilt.
-  static const bool noPagePicture = getenv("DEW_ENGINE_NO_PAGE_PICTURE") != nullptr;
-  *picture = noPagePicture ? nil : [DewBrowser pagePictureFrom:full screenSpace:screenSpace];
-  *pictureMicros = (CFAbsoluteTimeGetCurrent() - pictureStarted) * 1e6;
+  if (wantPicture) {
+    const CFAbsoluteTime pictureStarted = CFAbsoluteTimeGetCurrent();
+    *picture = [DewBrowser pagePictureFrom:full screenSpace:screenSpace];
+    *pictureMicros = (CFAbsoluteTimeGetCurrent() - pictureStarted) * 1e6;
+  }
   CGImageRelease(full);
   if (!strip) {
     return NO;
   }
-  NSBitmapImageRep* rep = [DewBrowser sRGBStrip:[[NSBitmapImageRep alloc] initWithCGImage:strip] screenSpace:screenSpace];
-  CGImageRelease(strip);
-  if (!rep || rep.pixelsWide == 0 || rep.pixelsHigh == 0) {
+  const size_t sw = CGImageGetWidth(strip), sh = CGImageGetHeight(strip);
+  if (sw == 0 || sh == 0) {
+    CGImageRelease(strip);
     return NO;
   }
-  // One read of the strip, shared by both analyses.
-  const size_t sw = (size_t)rep.pixelsWide, sh = (size_t)rep.pixelsHigh;
-  std::vector<uint8_t> rgba(sw * sh * 4);
-  const BOOL hasAlpha = rep.hasAlpha;
-  for (size_t y = 0; y < sh; ++y) {
-    for (size_t x = 0; x < sw; ++x) {
-      NSUInteger p[4] = {0, 0, 0, 255};
-      [rep getPixel:p atX:(NSInteger)x y:(NSInteger)y];
-      uint8_t* o = &rgba[(y * sw + x) * 4];
-      o[0] = (uint8_t)MIN(p[0], 255u);
-      o[1] = (uint8_t)MIN(p[1], 255u);
-      o[2] = (uint8_t)MIN(p[2], 255u);
-      o[3] = hasAlpha ? (uint8_t)MIN(p[3], 255u) : 255;
+  // CDP surface screenshots hold the display's colour space (Display P3 here) but the PNG is untagged: tag it with the
+  // screen's space and draw directly into an sRGB RGBA buffer (avoids NSBitmapImageRep + per-pixel ObjC getPixel: calls).
+  CGImageRef taggedStrip = nullptr;
+  CGImageRef stripSource = strip;
+  if (screenSpace.CGColorSpace && CGColorSpaceGetNumberOfComponents(screenSpace.CGColorSpace) == 3) {
+    taggedStrip = CGImageCreateCopyWithColorSpace(strip, screenSpace.CGColorSpace);
+    if (taggedStrip) {
+      stripSource = taggedStrip;
+    }
+  }
+  std::vector<uint8_t> rgba(sw * sh * 4, 0);
+  CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef stripCtx = CGBitmapContextCreate(rgba.data(), sw, sh, 8, sw * 4, srgb,
+                                                kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+  CGColorSpaceRelease(srgb);
+  if (!stripCtx) {
+    if (taggedStrip) {
+      CGImageRelease(taggedStrip);
+    }
+    CGImageRelease(strip);
+    return NO;
+  }
+  CGContextSetBlendMode(stripCtx, kCGBlendModeCopy);
+  CGContextDrawImage(stripCtx, CGRectMake(0, 0, (CGFloat)sw, (CGFloat)sh), stripSource);
+  CGContextRelease(stripCtx);
+  if (taggedStrip) {
+    CGImageRelease(taggedStrip);
+  }
+  CGImageRelease(strip);
+  for (size_t i = 0; i < sw * sh; ++i) {
+    uint8_t* p = rgba.data() + i * 4;
+    const uint8_t a = p[3];
+    if (a > 0 && a < 255) {
+      const uint32_t half = a / 2;
+      p[0] = (uint8_t)MIN(255u, ((uint32_t)p[0] * 255u + half) / a);
+      p[1] = (uint8_t)MIN(255u, ((uint32_t)p[1] * 255u + half) / a);
+      p[2] = (uint8_t)MIN(255u, ((uint32_t)p[2] * 255u + half) / a);
     }
   }
   BOOL painted = NO;
@@ -5104,7 +6449,7 @@ static NSColor* ParseCSSColor(NSString* s) {
 
 // The page's last picture from a capture: 256 px wide at most, a JPEG of a few kB. It's only ever shown behind frost (a
 // crashed page's card), where finer detail can't be seen; kept compressed so a page costs next to no memory for it.
-// The capture is untagged in the screen's space (`sRGBStrip:`): tagged so, drawn into sRGB.
+// The capture is untagged in the screen's space (as in `topStripFromScreenshotJSON:…`): tagged so, drawn into sRGB.
 + (NSData*)pagePictureFrom:(CGImageRef)full screenSpace:(NSColorSpace*)screenSpace {
   const size_t w = CGImageGetWidth(full), h = CGImageGetHeight(full);
   if (w == 0 || h == 0) {
@@ -5476,33 +6821,14 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
   [self callOffPing];
 }
 
-// CDP surface screenshots hold the display's colour space (Display P3 here) but the PNG is untagged: #ffcc00 read raw as
-// (249, 207, 69). Tag it with the screen's space, then sample in sRGB (CSS colours / Dew themes).
-+ (NSBitmapImageRep*)sRGBStrip:(NSBitmapImageRep*)rep screenSpace:(NSColorSpace*)screenSpace {
-  if (!rep || rep.pixelsWide == 0 || rep.pixelsHigh == 0) {
-    return nil;
-  }
-  if (screenSpace && ![screenSpace isEqual:NSColorSpace.sRGBColorSpace]) {
-    if (NSBitmapImageRep* tagged = [rep bitmapImageRepByRetaggingWithColorSpace:screenSpace]) {
-      rep = tagged;
-    }
-  }
-  if (rep.colorSpace && ![rep.colorSpace isEqual:NSColorSpace.sRGBColorSpace]) {
-    NSBitmapImageRep* srgb = [rep bitmapImageRepByConvertingToColorSpace:NSColorSpace.sRGBColorSpace
-                                                         renderingIntent:NSColorRenderingIntentDefault];
-    if (srgb) {
-      rep = srgb;
-    }
-  }
-  return rep;
-}
-
 // The Magic theme's sampled top (unchanged algorithm): the colour of a 6-wide RGB bin holding ≥60% of the strip.
 + (NSColor*)dominantColorIn:(const uint8_t*)rgba width:(size_t)width height:(size_t)height painted:(BOOL*)painted {
   *painted = NO;
   std::map<uint32_t, int> hist;
   int total = 0;
   int opaque = 0;
+  uint32_t lastKey = UINT32_MAX;
+  int lastRun = 0;
   for (size_t i = 0; i < width * height; ++i) {
     const uint8_t* p = rgba + i * 4;
     if (p[3] < 128) {
@@ -5510,10 +6836,21 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
       continue;
     }
     // Quantise to 5-level tolerance like WebKit's "max difference 5".
-    uint32_t key = ((uint32_t)(p[0] / 6) << 16) | ((uint32_t)(p[1] / 6) << 8) | (uint32_t)(p[2] / 6);
-    hist[key]++;
+    const uint32_t key = ((uint32_t)(p[0] / 6) << 16) | ((uint32_t)(p[1] / 6) << 8) | (uint32_t)(p[2] / 6);
+    if (key == lastKey) {
+      ++lastRun;
+    } else {
+      if (lastRun > 0) {
+        hist[lastKey] += lastRun;
+      }
+      lastKey = key;
+      lastRun = 1;
+    }
     opaque++;
     total++;
+  }
+  if (lastRun > 0) {
+    hist[lastKey] += lastRun;
   }
   *painted = total > 0 && opaque >= total * 0.9;
   if (!*painted) {
@@ -5554,7 +6891,6 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
                                            profileKind:_profileKind
                                              profileID:_profileIdentifier
                                         requestContext:_requestContext
-                                       backgroundColor:_backgroundColor
                                                 active:YES
                                               internal:_internal];
   child.opener = self;
@@ -5592,15 +6928,22 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
   if (decision != DewOpenDecisionAllow || !url) {
     return YES;
   }
+  // Opened by its address, so it has no `window.opener`: the app may open it as a page of its own (in the engine its
+  // address routes to) rather than as this page's child.
+  if ([delegate browser:self opensURLInNewPage:url disposition:disposition]) {
+    return YES;
+  }
   DewEngineCore* engine = _engine;
   DewBrowser* child = [[DewBrowser alloc] initWithEngine:engine
                                            profileKind:_profileKind
                                              profileID:_profileIdentifier
                                         requestContext:_requestContext
-                                       backgroundColor:_backgroundColor
                                                 active:disposition != DewDispositionNewBackgroundTab
                                               internal:_internal];
   child.opener = self;
+  if (_hostView.bounds.size.width >= 50 && _hostView.bounds.size.height >= 50) {
+    [child setInitialSize:_hostView.bounds.size];
+  }
   [engine registerBrowser:child];
   [child createWithURL:url extraInfo:[engine makeExtraInfo]];
   __weak DewBrowser* weakSelf = self;
@@ -5683,7 +7026,34 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
 
 // MARK: DevTools protocol (per page)
 
+static BOOL IsStatelessDevToolsMethod(NSString* method) {
+  return [method isEqualToString:@"Page.captureScreenshot"] ||
+         [method isEqualToString:@"Page.getNavigationHistory"] ||
+         [method isEqualToString:@"Page.navigateToHistoryEntry"] ||
+         [method isEqualToString:@"Runtime.evaluate"] ||
+         [method isEqualToString:@"Storage.clearDataForOrigin"];
+}
+
+- (void)scheduleDevToolsDetachIfIdle {
+  static const bool kKeepDevTools = getenv("DEW_ENGINE_KEEP_DEVTOOLS") != nullptr;
+  if (kKeepDevTools || _closed || _devToolsPersistent || _devToolsEventHandler || !_devToolsRegistration ||
+      !_devToolsCallbacks.empty() || !_routedSessions->Empty()) {
+    return;
+  }
+  const NSUInteger gen = ++_devToolsDetachGen;
+  __weak DewBrowser* weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    DewBrowser* s = weakSelf;
+    if (!s || s->_closed || s->_devToolsDetachGen != gen || s->_devToolsPersistent || s->_devToolsEventHandler ||
+        !s->_devToolsCallbacks.empty() || !s->_routedSessions->Empty()) {
+      return;
+    }
+    s->_devToolsRegistration = nullptr;
+  });
+}
+
 - (void)registerDevToolsObserver {
+  ++_devToolsDetachGen;
   if (_devToolsRegistration || !_cefBrowser) {
     return;
   }
@@ -5777,6 +7147,9 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
       completion(nil, @"browser closed");
       return;
     }
+    if (!IsStatelessDevToolsMethod(method)) {
+      s->_devToolsPersistent = YES;
+    }
     [s registerDevToolsObserver];
     CefRefPtr<CefDictionaryValue> params;
     if (paramsJSON.length) {
@@ -5798,14 +7171,29 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
     int sent = s->_cefBrowser->GetHost()->ExecuteDevToolsMethod(mid, ToStd(method), params);
     if (sent == 0) {
       s->_devToolsCallbacks.erase(mid);
+      [s scheduleDevToolsDetachIfIdle];
       done(nil, @"ExecuteDevToolsMethod failed");
       return;
     }
-    // Never leave a caller waiting forever (renderer hung, JS dialog open, promise never settles).
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(s->_devToolsTimeout * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    // Never leave a caller waiting forever (renderer hung, JS dialog open, promise never settles). Cancellable timer
+    // avoids leaving a 20 s main-queue wakeup armed after fast DevTools replies.
+    dispatch_source_t timeoutTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    const uint64_t timeoutNs = (uint64_t)(MAX(0.1, s->_devToolsTimeout) * NSEC_PER_SEC);
+    dispatch_source_set_timer(timeoutTimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)timeoutNs), DISPATCH_TIME_FOREVER,
+                              NSEC_PER_SEC / 10);
+    __weak dispatch_source_t weakTimer = timeoutTimer;
+    dispatch_source_set_event_handler(timeoutTimer, ^{
       DewBrowser* s2 = weakSelf;
       if (!s2) {
+        if (dispatch_source_t t = weakTimer) {
+          dispatch_source_cancel(t);
+        }
         return;
+      }
+      auto timerIt = s2->_devToolsTimers.find(mid);
+      if (timerIt != s2->_devToolsTimers.end()) {
+        dispatch_source_cancel(timerIt->second);
+        s2->_devToolsTimers.erase(timerIt);
       }
       auto it = s2->_devToolsCallbacks.find(mid);
       if (it != s2->_devToolsCallbacks.end()) {
@@ -5813,12 +7201,20 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
         s2->_devToolsCallbacks.erase(it);
         Log("browser %ld: DevTools %s timed out", (long)s2->_handleIdentifier, method.UTF8String);
         cb(false, "{\"message\":\"timeout\"}");
+        [s2 scheduleDevToolsDetachIfIdle];
       }
     });
+    s->_devToolsTimers[mid] = timeoutTimer;
+    dispatch_resume(timeoutTimer);
   }];
 }
 
 - (void)onDevToolsResult:(int)messageId success:(BOOL)success json:(const std::string&)json {
+  auto timerIt = _devToolsTimers.find(messageId);
+  if (timerIt != _devToolsTimers.end()) {
+    dispatch_source_cancel(timerIt->second);
+    _devToolsTimers.erase(timerIt);
+  }
   auto it = _devToolsCallbacks.find(messageId);
   if (it == _devToolsCallbacks.end()) {
     return;
@@ -5826,6 +7222,7 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
   DevToolsCallback cb = it->second;
   _devToolsCallbacks.erase(it);
   cb(success, json);
+  [self scheduleDevToolsDetachIfIdle];
 }
 
 - (void)onDevToolsEvent:(const std::string&)method params:(const std::string&)params {
@@ -5836,12 +7233,18 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
 
 - (void)setDevToolsEventHandler:(void (^)(NSString*, NSString*))handler {
   _devToolsEventHandler = [handler copy];
+  if (handler) {
+    [self registerDevToolsObserver];
+  } else {
+    [self scheduleDevToolsDetachIfIdle];
+  }
 }
 
 - (BOOL)sendDevToolsMessage:(NSData*)json {
   if (!_cefBrowser) {
     return NO;
   }
+  _devToolsPersistent = YES;
   [self registerDevToolsObserver];
   return _cefBrowser->GetHost()->SendDevToolsMessage(json.bytes, json.length);
 }
@@ -5855,6 +7258,7 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
   } else {
     [_routedSessionHandlers removeObjectForKey:sessionID];
     _routedSessions->RemoveRoot(session);
+    [self scheduleDevToolsDetachIfIdle];
   }
 }
 
@@ -6076,6 +7480,7 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
   if (_closed) {
     return;
   }
+  _deferredCreate = nil;
   _closeRequestedByApp = YES;
   if (!_cefBrowser) {
     _pendingClose = YES;
@@ -6177,7 +7582,8 @@ static NSData* DewPNGData(NSData* data);
   if (call == dew::extprompts::StoreCall::kToChrome) {
     // The page's call goes on now. With patch 0032 Chromium asks Dew itself once its own checks pass
     // (-chromeAsksInstall:), with what it will grant, and makes no dialog. An engine without the patch shows Chrome's
-    // own dialog.
+    // own dialog. Start the management observer now so builds with or without patch 0032 see the installed extension.
+    [_engine ensureExtensionsManagementObserver];
     if (DewEngineAsksExtensionPrompts()) {
       if (!_storeInstallsAsked) {
         _storeInstallsAsked = [NSMutableDictionary dictionary];
@@ -6241,6 +7647,8 @@ static NSData* DewPNGData(NSData* data);
 }
 
 - (void)chromeAsksInstall:(DewChromeExtensionPrompt*)prompt {
+  // Warm the extensions management observer while the user reads the prompt so onItemStateChanged is ready before approval.
+  [_engine ensureExtensionsManagementObserver];
   NSString* identifier = prompt.extensionID;
   NSDictionary* asked = identifier.length ? _storeInstallsAsked[identifier] : nil;
   if (identifier.length) {
@@ -6257,6 +7665,7 @@ static NSData* DewPNGData(NSData* data);
       return;
     }
     [prompt answer:YES];
+    [s->_engine ensureExtensionsManagementObserver];
     [s->_engine suppressPostInstallTabsFor:60];
     // Approved in a workspace with separate cookies: the shared profile (the source for every profile) gets it too, so
     // Dew lists it and the extension sync applies its workspace scope.

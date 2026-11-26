@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 
 private enum PointerStylePolicy {
-  static let hiddenDesktopTest = TestLaunch.isBackground
+  static let hiddenDesktopTest = TestLaunch.keepsOwnDesktop
 }
 
 public extension View {

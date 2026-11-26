@@ -9,6 +9,12 @@ import Foundation
 ///
 /// Run again right before applying: pages closed or moved meanwhile are left out, pages opened meanwhile stay where they
 /// are.
+///
+/// Bookmarks (`b…`, `bf…`): each is copied once, as a new page made on Apply. One named on its own wins over its
+/// folder's; one already open (any page or applet outside a private workspace) or at the address of another copy is
+/// left out with a note, as is one removed from Shelves since; a bookmark id the run never read is refused. At most
+/// `maximumBookmarkPages` copies (pages and applets) a setup. A copy takes its workspace's profile: a new
+/// workspace's is its first open page's, else the structure's `profile`, else the default one.
 @MainActor
 public enum SetupPlanCheck {
   /// The most bookmarks one setup adds as pages and favorites.
@@ -73,6 +79,50 @@ public enum SetupPlanCheck {
     }
     func profile(of ws: Workspace) -> UUID { ws.profileID ?? BrowserProfile.personalID }
 
+    // Bookmarks the plan copies, checked against Shelves and what's open as they are now.
+    let openAddresses = Self.openAddresses(library)
+    var copiedAddresses: Set<String> = []
+    var bookmarkPlaced: [String: String] = [:]
+    var made: [SetupChange.MadePage] = []
+    /// Bookmarks named on their own (they win over a folder that also holds them).
+    var directBookmarks: Set<String> = []
+    /// A copy of bookmark `id` for `key`, or nil when it's left out (with a note or a problem). `explicit`: named on its
+    /// own (else as one of a folder's).
+    func copy(_ id: String, in key: String, explicit: Bool) -> BrowserTab? {
+      guard let entry = scope.bookmark(id) else {
+        problems.append("\(id) isn't a bookmark of this setup.")
+        return nil
+      }
+      if let earlier = bookmarkPlaced[id] {
+        if explicit { problems.append("\(id) is placed twice (in \(earlier) and \(key)): place each bookmark once.") }
+        return nil
+      }
+      bookmarkPlaced[id] = key
+      guard let live = library.shelfItem(entry.item.id), live.isPage, SetupScope.isReadable(live.url), let url = live.url,
+            live.parentID != ShelfItem.unsortedID else {
+        note(&change, "\(id) is no longer on Shelves: left out.")
+        return nil
+      }
+      let address = ShelfItem.addressKey(url)
+      guard !openAddresses.contains(address) else {
+        note(&change, "\(id) is open already: left out.")
+        return nil
+      }
+      guard copiedAddresses.insert(address).inserted else {
+        note(&change, "\(id) has the address of another bookmark in the plan: added once.")
+        return nil
+      }
+      let title = live.title.trimmingCharacters(in: .whitespacesAndNewlines)
+      let tab = BrowserTab(url: url, title: title.isEmpty ? nil : title)
+      if live.keepsTitle, !title.isEmpty { tab.overriddenTitle = title }
+      made.append(SetupChange.MadePage(tab: tab, bookmark: live, ref: id))
+      return tab
+    }
+    /// A shelf's or folder's own bookmarks, those not named on their own.
+    func copies(of folder: SetupScope.BookmarkFolder, in key: String) -> [BrowserTab] {
+      folder.pages.filter { !directBookmarks.contains($0) }.compactMap { copy($0, in: key, explicit: false) }
+    }
+
     // 1. Which ids name pages directly (they win over a group or folder that also holds them).
     var direct: Set<String> = []
     for ws in plan.workspaces {
@@ -87,6 +137,17 @@ public enum SetupPlanCheck {
       }
     }
     for set in plan.applets ?? [] { for id in set.items where id.hasPrefix("p") { direct.insert(id) } }
+    for ws in plan.workspaces {
+      var ids = ws.locked ?? []
+      for item in ws.items ?? [] {
+        switch item {
+        case .ref(let id): ids.append(id)
+        case .folder(let folder): ids += (folder.pages ?? []) + (folder.dividers ?? []).flatMap(\.pages)
+        }
+      }
+      directBookmarks.formUnion(ids.filter(SetupScope.isBookmarkID))
+    }
+    for set in plan.applets ?? [] { directBookmarks.formUnion(set.items.filter(SetupScope.isBookmarkID)) }
 
     var placedAt: [ObjectIdentifier: String] = [:]
     func place(_ entry: SetupScope.PageEntry, as id: String, in key: String) -> BrowserTab? {
@@ -104,6 +165,14 @@ public enum SetupPlanCheck {
     /// The pages an id in a list names: a page, or a group's pages not named on their own.
     func pages(_ id: String, in key: String, by: String) -> [BrowserTab] {
       if by != "locked", lockedHere.contains(id) { return [] }
+      if SetupScope.isBookmarkID(id) { return copy(id, in: key, explicit: true).map { [$0] } ?? [] }
+      if SetupScope.isBookmarkFolderID(id) {
+        guard let folder = scope.bookmarkFolder(id) else {
+          problems.append("\(id) in \(by) isn't a shelf or bookmark folder of this setup.")
+          return []
+        }
+        return copies(of: folder, in: key)
+      }
       if let entry = scope.page(id) {
         return place(entry, as: id, in: key).map { [$0] } ?? []
       }
@@ -221,13 +290,22 @@ public enum SetupPlanCheck {
           } else if folderPlan.folder.range(of: #"^f\d+$"#, options: .regularExpression) != nil {
             problems.append("\(folderPlan.folder) isn't a folder of this setup.")
           } else {
-            // A new folder (or the one of that name in this workspace).
-            guard var name = clean(folderPlan.folder), !name.isEmpty else {
+            // A new folder (or the one of that name in this workspace); from a bookmark folder (bf…), named as it is
+            // unless the plan names it, with its bookmarks.
+            var fromBookmarks: SetupScope.BookmarkFolder?
+            if SetupScope.isBookmarkFolderID(folderPlan.folder) {
+              guard let folder = scope.bookmarkFolder(folderPlan.folder) else {
+                problems.append("\(folderPlan.folder) isn't a shelf or bookmark folder of this setup.")
+                continue
+              }
+              fromBookmarks = folder
+            }
+            guard var name = fromBookmarks.map({ clean(folderPlan.title) ?? $0.name }) ?? clean(folderPlan.folder), !name.isEmpty else {
               problems.append("A folder in \(key) needs a name.")
               continue
             }
             if name.count > maximumFolderName { name = String(name.prefix(maximumFolderName)).trimmingCharacters(in: .whitespaces) }
-            var loose: [BrowserTab] = []
+            var loose: [BrowserTab] = fromBookmarks.map { copies(of: $0, in: key) } ?? []
             for id in folderPlan.pages ?? [] { loose += pages(id, in: key, by: "folder \(name)") }
             var dividers: [SetupChange.DividerTarget] = []
             for divider in folderPlan.dividers ?? [] {
@@ -253,22 +331,28 @@ public enum SetupPlanCheck {
               continue
             }
             let folderIcon = clean(folderPlan.icon).flatMap { isIcon($0) ? $0 : nil }
-            entries.append(.folder(.init(existing: nil, name: name, icon: folderIcon, pages: loose, dividers: dividers)))
+            entries.append(.folder(.init(existing: nil, name: name, icon: folderIcon, pages: loose, dividers: dividers,
+                                         fromBookmarks: fromBookmarks != nil)))
           }
         }
       }
 
-      // One profile per workspace: a page moved to another one would be signed out of its site.
+      // One profile per workspace: a page moved to another one would be signed out of its site. Copies of bookmarks have
+      // none yet: they take the workspace's.
       let placed = locked + entries.flatMap(\.pages)
+      let copiesSoFar = Set(made.map { ObjectIdentifier($0.tab) })
+      let placedOpen = placed.filter { !copiesSoFar.contains(ObjectIdentifier($0)) }
       let wsProfile: UUID
       if let existing {
         wsProfile = profile(of: existing)
-      } else if let first = placed.first?.workspace {
+      } else if let first = placedOpen.first?.workspace {
         wsProfile = profile(of: first)
+      } else if let name = wsPlan.profile, let named = Self.profile(named: name, in: library) {
+        wsProfile = named
       } else {
         wsProfile = library.defaultProfile.id
       }
-      let strangers = placed.filter { $0.workspace.map(profile(of:)) != wsProfile }
+      let strangers = placedOpen.filter { $0.workspace.map(profile(of:)) != wsProfile }
       if !strangers.isEmpty {
         let ids = strangers.prefix(5).compactMap { page in scope.pages.first { $0.page === page }?.id }.joined(separator: ", ")
         problems.append("\(ids) are on another profile than \(key): pages can't move between profiles (they'd be signed out of their sites).")
@@ -310,6 +394,11 @@ public enum SetupPlanCheck {
           }
           items.append(.page(page))
           if !entry.host.isEmpty { hosts.insert(entry.host) }
+        } else if SetupScope.isBookmarkID(id) {
+          guard let entry = scope.bookmark(id) else { problems.append("\(id) in \(set.id) isn't a bookmark of this setup."); continue }
+          guard !hosts.contains(entry.host), let tab = copy(id, in: set.id, explicit: true) else { continue }
+          hosts.insert(entry.host)
+          items.append(.bookmark(tab))
         } else if id.lowercased().hasPrefix("host:") {
           let host = SetupScope.normalizedHost(String(id.dropFirst(5)))
           guard !host.isEmpty, scope.knownHosts.contains(host), let url = URL(string: "https://\(host)/") else {
@@ -319,7 +408,7 @@ public enum SetupPlanCheck {
           guard hosts.insert(host).inserted else { continue }
           items.append(.site(host: host, url: url))
         } else {
-          problems.append("\(id) in \(set.id) isn't an applet, a page or host:<site>.")
+          problems.append("\(id) in \(set.id) isn't an applet, a page, a bookmark or host:<site>.")
         }
       }
       if items.count > BrowserLibrary.maxApplets {
@@ -343,6 +432,12 @@ public enum SetupPlanCheck {
       }
     }
 
+    // Copies, counted once a folder's are known and those left out are dropped.
+    if made.count > maximumBookmarkPages {
+      problems.append("The plan adds \(made.count) bookmarks as pages and applets; a setup adds at most \(Self.maximumBookmarkPages): add only the few the person would open from each workspace.")
+    }
+    let madeSet = Set(made.map { ObjectIdentifier($0.tab) })
+
     // 4. Archive: only workspaces the plan leaves without pages.
     for key in plan.archive ?? [] {
       guard let entry = scope.workspace(key), library.workspaces.contains(entry.workspace) else {
@@ -353,8 +448,10 @@ public enum SetupPlanCheck {
         !page.isFreshNewPage && (page.parent == nil ? placedAt[ObjectIdentifier(page)].map { $0 == key } ?? true
                                                      : placedAt[ObjectIdentifier(page.parent!)].map { $0 == key } ?? true)
       }
-      if !staying.isEmpty {
-        note(&change, "\(key) still has \(staying.count) pages after the plan: not archived (only a workspace left empty is).")
+      // Copies the plan puts there keep it too.
+      let copiesThere = change.workspaces.first { $0.key == key }?.pages.filter { madeSet.contains(ObjectIdentifier($0)) }.count ?? 0
+      if !staying.isEmpty || copiesThere > 0 {
+        note(&change, "\(key) still has \(staying.count + copiesThere) pages after the plan: not archived (only a workspace left empty is).")
         continue
       }
       if !change.archive.contains(entry.workspace) { change.archive.append(entry.workspace) }
@@ -431,6 +528,7 @@ public enum SetupPlanCheck {
     if order != before || !newKeys.isEmpty { change.order = order }
 
     if !problems.isEmpty { return .failure(Failure(problems: problems)) }
+    change.made = made
     // Drop workspaces the plan lists but doesn't change.
     change.workspaces.removeAll { target in
       guard let ws = target.workspace else { return false }
@@ -477,6 +575,21 @@ public enum SetupPlanCheck {
   }
 
   static func note(_ change: inout SetupChange, _ note: String) { change.notes.append(note) }
+
+  /// Every address open outside private workspaces, pages and applets, as Shelves compares them: a bookmark at one of
+  /// these is open already.
+  static func openAddresses(_ library: BrowserLibrary) -> Set<String> {
+    var out: Set<String> = []
+    for ws in library.workspaces where !ws.isPrivate { for tab in ws.tabs { if let url = tab.url { out.insert(ShelfItem.addressKey(url)) } } }
+    for tab in library.allApplets { if let url = tab.url { out.insert(ShelfItem.addressKey(url)) } }
+    return out
+  }
+
+  /// A profile by its name, as a structure gives it ("Personal" for the first).
+  static func profile(named name: String, in library: BrowserLibrary) -> UUID? {
+    if let profile = library.profiles.first(where: { Self.key($0.name) == Self.key(name) }) { return profile.id }
+    return Self.key(name) == Self.key(BrowserProfile.personalName) ? BrowserProfile.personalID : nil
+  }
 
   static func clean(_ text: String?) -> String? {
     guard let text else { return nil }

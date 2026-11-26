@@ -19,6 +19,11 @@ import Foundation
 ///
 /// A page or group the plan doesn't name stays in its workspace. A workspace the plan doesn't list keeps its pages
 /// (but loses those placed elsewhere).
+///
+/// Bookmarks (`b…`, a shelf's or folder's `bf…` for its own bookmarks) go where pages do, in `locked`, `items`, a
+/// folder's `pages` and an applet set's `items`: each becomes a new page (an applet) copied from it, and Shelves stay as
+/// they are. `{"folder": "bf3"}` is a new folder named as the bookmark folder (unless `title` says), holding its
+/// bookmarks.
 public struct SetupPlan: Codable, Equatable, Sendable {
   public struct WorkspacePlan: Codable, Equatable, Sendable {
     /// An existing workspace (`w…`).
@@ -32,10 +37,14 @@ public struct SetupPlan: Codable, Equatable, Sendable {
     /// Pages to lock, at the top, in this order. Pages already locked stay locked wherever they go.
     public var locked: [String]?
     public var items: [Item]?
+    /// A new workspace's profile by name, when the structure gave one: used only when none of its pages is open already
+    /// (an open page's profile decides first).
+    public var profile: String?
 
     public init(ws: String? = nil, new: String? = nil, title: String? = nil, icon: String? = nil, why: String? = nil,
-                locked: [String]? = nil, items: [Item]? = nil) {
+                locked: [String]? = nil, items: [Item]? = nil, profile: String? = nil) {
       self.ws = ws; self.new = new; self.title = title; self.icon = icon; self.why = why; self.locked = locked; self.items = items
+      self.profile = profile
     }
   }
 
@@ -63,7 +72,8 @@ public struct SetupPlan: Codable, Equatable, Sendable {
   }
 
   /// `folder`: an existing folder's id (`f…`: it comes along with its pages and dividers; `title` renames it, `pages`
-  /// adds to it), or a name: a new folder, or the one of that name already in the workspace.
+  /// adds to it), a bookmark folder's (`bf…`: a new one of its name, with its bookmarks), or a name: a new folder, or the
+  /// one of that name already in the workspace.
   public struct FolderPlan: Codable, Equatable, Sendable {
     public var folder: String
     public var title: String?
@@ -82,8 +92,8 @@ public struct SetupPlan: Codable, Equatable, Sendable {
     public init(name: String, pages: [String]) { self.name = name; self.pages = pages }
   }
 
-  /// A set's applets as they should be, in order: applets it keeps (`a…`), pages that become applets (`p…`), and sites
-  /// (`host:<site>`, one of the person's). `why` says why, above all when it replaces applets.
+  /// A set's applets as they should be, in order: applets it keeps (`a…`), pages that become applets (`p…`), bookmarks
+  /// (`b…`, copied), and sites (`host:<site>`, one of the person's). `why` says why, above all when it replaces applets.
   public struct AppletPlan: Codable, Equatable, Sendable {
     public var set: String
     public var items: [String]

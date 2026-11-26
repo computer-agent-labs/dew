@@ -1,0 +1,213 @@
+import Foundation
+
+/// One agent conversation in the Agents workspace (the hub): Dew Agent
+/// today, outside agents through `dew` later. Kept in the library (`BrowserLibrary.agentThreads`), one `agentThread` row
+/// each, written in the same batches as its tab in the hub. Its chat draws in that tab
+/// (`dew://agent-thread/<id>`, `DewPage.agentThread`), and its id is the chat's (`DewAgentChat.id`), so the tab's
+/// address finds it again after a relaunch.
+///
+/// Where it was started (workspace, profile, surface) never changes: what it may read and act on is that workspace's.
+/// Archiving is apart from working and needing the person: an archived thread can't be either.
+public struct AgentThread: Identifiable, Equatable, Sendable {
+  /// Whose thread it is. Unknown kinds (a newer Dew's) read as `.outside`.
+  public enum Kind: String, Sendable {
+    case dewAgent
+    /// Claude Code, Codex, T3 Code… through `dew`.
+    case outside
+  }
+
+  /// Where it was started: a workspace's right panel, the hub itself, or an outside agent.
+  public enum Surface: String, Sendable {
+    case panel, hub, outside
+  }
+
+  /// What it's doing now. Only this Mac's run makes it `.working` or `.needsYou`: a relaunch never resumes one
+  /// (`BrowserLibrary.settleInterruptedAgentThreads`).
+  public enum State: String, Sendable {
+    case idle, working, needsYou
+  }
+
+  /// The card a run is waiting on: its request and run ids, so a reply can be checked against the very request it
+  /// answers, and its words for a notice.
+  public struct PendingRequest: Codable, Equatable, Sendable {
+    public var id: UUID
+    public var runID: UUID?
+    public var title: String
+
+    public init(id: UUID, runID: UUID?, title: String) { self.id = id; self.runID = runID; self.title = title }
+  }
+
+  public let id: UUID
+  public let kind: Kind
+  /// "Dew Agent", "Claude Code".
+  public var agentName: String
+  /// Its words in the hub, without the agent's name (`displayTitle`): a provisional one from the first question until
+  /// Dew Agent names it, or the person's own.
+  public var title: String?
+  public let sourceWorkspaceID: UUID?
+  /// The source workspace's profile when it was started, Personal's id included (its pages keep these sign-ins).
+  public let sourceProfileID: UUID?
+  public let surface: Surface
+  /// Its tab in the hub (the chat).
+  public var tabID: UUID?
+  /// Its folder in the hub, once it took an action or a second page (`BrowserActions.promoteAgentThread`).
+  public var folderID: UUID?
+  /// An outside agent's `dew session` and its conversation in its own app.
+  public var sessionID: String?
+  public var externalConversationID: String?
+  /// The Mac running its work (`DewBackendConfig.deviceID`): pages stay on it.
+  public var executionMacID: String?
+  public let createdAt: Date
+  /// The last answer or message in it, and the last thing that happened in it at all.
+  public var lastMessageAt: Date?
+  public var lastActivityAt: Date?
+  /// When the person last read it (the unread dot).
+  public var readAt: Date?
+  /// When the person last used it: opened its chat (a click, its keys, a notification), or brought it back from
+  /// Archived. With its transcript's activity, what the 7-day sweep measures; saved (`v20-agent-thread-used-at`), so a
+  /// thread brought back isn't archived again by the next sweep.
+  public var usedAt: Date?
+  public var archivedAt: Date?
+  public var state: State = .idle
+  /// The run under way, if any.
+  public var runID: UUID?
+  public var pendingRequest: PendingRequest?
+  /// The chat as the person saw it (`DewAgentChat.Snapshot`, JSON): restored when its tab or panel draws it again.
+  public var transcript: String?
+  /// Whose `title` is: the question's words until Dew Agent names it, Dew Agent's, or the person's (a person's rename always
+  /// wins). Saved, so a restored thread the person named is never named again. Nil: a thread named before this was kept
+  /// (its question's words).
+  public var titleSource: TitleSource?
+  /// Goes up with every rename by the person (its chat's row, its folder): a name Dew Agent was asked for before it is
+  /// dropped, even when the person renamed it back to the words it had. Not saved: no
+  /// request outlives the process.
+  public var renameRevision = 0
+
+  public enum TitleSource: String, Sendable {
+    case provisional, dewAgent, person
+  }
+
+  /// Dew Agent may still name it: its words are the question's (or it has none).
+  public var wantsDewAgentName: Bool { titleSource == nil || titleSource == .provisional }
+
+  public init(id: UUID = UUID(), kind: Kind = .dewAgent, agentName: String = "Dew Agent", title: String? = nil, sourceWorkspaceID: UUID?,
+              sourceProfileID: UUID?, surface: Surface, createdAt: Date = Date(), executionMacID: String? = nil) {
+    self.id = id
+    self.kind = kind
+    self.agentName = agentName
+    self.title = title
+    self.sourceWorkspaceID = sourceWorkspaceID
+    self.sourceProfileID = sourceProfileID
+    self.surface = surface
+    self.createdAt = createdAt
+    self.executionMacID = executionMacID
+  }
+
+  /// Restored as saved (`SessionStore`), every field given.
+  init(id: UUID, kind: Kind, agentName: String, title: String?, sourceWorkspaceID: UUID?, sourceProfileID: UUID?, surface: Surface,
+       tabID: UUID?, folderID: UUID?, sessionID: String?, externalConversationID: String?, executionMacID: String?, createdAt: Date,
+       lastMessageAt: Date?, lastActivityAt: Date?, readAt: Date?, archivedAt: Date?, state: State, runID: UUID?,
+       pendingRequest: PendingRequest?, transcript: String?) {
+    self.init(id: id, kind: kind, agentName: agentName, title: title, sourceWorkspaceID: sourceWorkspaceID, sourceProfileID: sourceProfileID,
+              surface: surface, createdAt: createdAt, executionMacID: executionMacID)
+    self.tabID = tabID
+    self.folderID = folderID
+    self.sessionID = sessionID
+    self.externalConversationID = externalConversationID
+    self.lastMessageAt = lastMessageAt
+    self.lastActivityAt = lastActivityAt
+    self.readAt = readAt
+    self.archivedAt = archivedAt
+    self.state = state
+    self.runID = runID
+    self.pendingRequest = pendingRequest
+    self.transcript = transcript
+  }
+
+  /// Running now (and not waiting on the person): the hub's tile is lit while one is.
+  public var isWorking: Bool { archivedAt == nil && state == .working }
+  /// Waiting on the person (a card): the hub's tile shows ✋ while one is.
+  public var needsYou: Bool { archivedAt == nil && state == .needsYou }
+
+  /// Its tab's address in the hub.
+  public var url: URL { DewPage.agentThreadURL(id) }
+
+  /// Nothing has happened in it as saved (a hub's New chat never asked anything): Dew Agent's, with no transcript, message or
+  /// activity, idle with no run or card, no pages of its own (its folder) and no name the person gave it. Archived is for
+  /// chats something happened in: an empty one marked as done, archived by hand or reached by the sweep is deleted instead,
+  /// unless its chat is live or a page opened under it (`BrowserActions.archiveAgentThreads`).
+  public var isEmpty: Bool {
+    kind == .dewAgent && sessionID == nil && transcript == nil && lastMessageAt == nil && lastActivityAt == nil && state == .idle
+      && runID == nil && pendingRequest == nil && folderID == nil && titleSource != .person
+  }
+
+  // MARK: Archive
+
+  /// Chats untouched this long archive themselves, never one that needs the person.
+  public static let autoArchiveAge: TimeInterval = 7 * 24 * 60 * 60
+
+  /// The last time the person or its transcript touched it: its last message or activity, the person's last use or read,
+  /// its start.
+  public var lastTouchedAt: Date { max(latestAt, usedAt ?? createdAt, readAt ?? createdAt) }
+
+  /// The sweep archives it at `now`: kept in Chats, idle (never while it works or needs the person, nor with a run or a
+  /// card left on it), and untouched for over `autoArchiveAge`.
+  public func isDueForArchive(now: Date) -> Bool {
+    archivedAt == nil && state == .idle && runID == nil && pendingRequest == nil
+      && now.timeIntervalSince(lastTouchedAt) > Self.autoArchiveAge
+  }
+
+  /// When the sweep would archive it if nothing touches it before: nil while it's archived or not idle (a thread that
+  /// works or waits is touched again when it stops, so its time starts over then).
+  public var archiveDeadline: Date? {
+    guard archivedAt == nil, state == .idle, runID == nil, pendingRequest == nil else { return nil }
+    return lastTouchedAt.addingTimeInterval(Self.autoArchiveAge)
+  }
+
+  /// Its name in the hub: "Dew Agent · Fix login bug" (the agent's name, then three or four words), the agent's name alone
+  /// until it has words. Its tab's title, and its folder's name once it has one.
+  public var displayTitle: String { Self.displayTitle(agentName: agentName, title: title) }
+
+  public static func displayTitle(agentName: String, title: String?) -> String {
+    guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return agentName }
+    return "\(agentName) · \(title)"
+  }
+
+  /// When something last happened in it: the hub's Chats and Working sort by it, newest first, whatever order its pages
+  /// are in.
+  public var latestAt: Date { max(createdAt, lastMessageAt ?? createdAt, lastActivityAt ?? createdAt) }
+
+  /// An answer came since the person last read it, and it isn't working: its row's dot.
+  public var isUnread: Bool {
+    guard !isWorking, let message = lastMessageAt else { return false }
+    return readAt.map { $0 < message } ?? true
+  }
+
+  /// Where its row is in the hub's sidebar: archived ones folded at the bottom, running ones in
+  /// Working, the rest (done, idle, waiting on the person) in Chats.
+  public var hubSection: AgentHubSection {
+    if archivedAt != nil { return .archived }
+    return state == .working ? .working : .chats
+  }
+
+  /// A name until Dew Agent gives it one: the question's first words, on one line, at most 40 characters.
+  public static func provisionalTitle(_ question: String?) -> String? {
+    let line = (question ?? "").components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
+    guard !line.isEmpty else { return nil }
+    return line.count > 40 ? String(line.prefix(39)) + "…" : line
+  }
+}
+
+/// The hub's sidebar sections, top to bottom: Chats (threads not running), Working
+/// (running now, in the lower part), Archived (folded at the very bottom, with a count).
+public enum AgentHubSection: String, Sendable, CaseIterable {
+  case chats, working, archived
+
+  public var title: String {
+    switch self {
+    case .chats: return "Chats"
+    case .working: return "Working"
+    case .archived: return "Archived"
+    }
+  }
+}

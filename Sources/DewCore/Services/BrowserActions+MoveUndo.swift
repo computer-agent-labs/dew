@@ -152,6 +152,17 @@ extension BrowserActions {
   }
 
   /// `body` with every undo it registers dropped: its caller's one step covers it.
+  /// Attaching or separating a pair (`attach`, `detach`): one step titled `title`, with the move to Side and the panes it
+  /// changed.
+  @discardableResult
+  func undoablePairing<T>(in workspace: Workspace, title: String, _ body: () -> T) -> T {
+    guard undoMuted == 0 else { return body() }
+    let snapshot = PageMoveSnapshot(workspace, actions: self)
+    let result = mutingUndo(body)
+    if snapshot.changed { registerMoveUndo(snapshot, title: title) }
+    return result
+  }
+
   func mutingUndo<T>(_ body: () -> T) -> T {
     undoMuted += 1
     defer { undoMuted -= 1 }
@@ -160,7 +171,14 @@ extension BrowserActions {
 
   private func registerMoveUndo(_ snapshot: PageMoveSnapshot, title: String) {
     snapshot.noteMoved(by: self)
-    fx.registerUndo(title: title, stack: false, undo: { [weak self] in
+    let menuName = switch title {
+    case "Made subpage": "Make Subpage"
+    case "Removed subpage": "Remove Subpage"
+    case "Paired": "Pair Pages"
+    case "Separated": "Separate Pages"
+    default: "Move Page"
+    }
+    fx.registerUndo(title: title, menuName: menuName, stack: false, undo: { [weak self] in
       guard let self else { return }
       self.mutingUndo { snapshot.restore(using: self) }
     }, cleanup: nil)
@@ -174,6 +192,8 @@ final class PageMoveSnapshot {
   private let pages: LockSnapshot
   /// Each page's subpages shown or folded (a drop unfolds the page it moves, and the page above a subpage it takes out).
   private let collapsed: [(tab: BrowserTab, collapsed: Bool)]
+  /// The main page each side page was attached to (a page leaving Side lets go of it, `BrowserTab.displayInSideView`).
+  private let attached: [(tab: BrowserTab, to: UUID?)]
   private let before: Panes
   /// The panes as the move left them: Undo puts a pane back only when it still shows what the move left there (a page
   /// picked since stays).
@@ -199,16 +219,18 @@ final class PageMoveSnapshot {
   init(_ workspace: Workspace, actions: BrowserActions) {
     pages = LockSnapshot(workspace)
     collapsed = workspace.tabs.map { ($0, $0.collapseChildren) }
+    attached = workspace.tabs.map { ($0, $0.attachedToID) }
     before = Panes(workspace, actions: actions)
     after = before
   }
 
-  /// Whether any page's place, section, parent, folder or lock isn't what it was, or a folder's place or lock.
+  /// Whether any page's place, section, parent, folder, lock or pair isn't what it was, or a folder's place or lock.
   var changed: Bool {
     guard let workspace else { return false }
     let folders = pages.folders
     return !workspace.tabs.elementsEqual(folders.order, by: ===)
       || pages.locksChanged
+      || attached.contains { $0.tab.workspace === workspace && $0.tab.attachedToID != $0.to }
       || pages.pages.contains { $0.tab.parent !== $0.parent || $0.tab.displayInSideView != $0.side }
       || folders.memberships.contains { $0.tab.membership != $0.membership }
       || folders.folders.contains { $0.folder.anchor != $0.anchor }
@@ -235,12 +257,18 @@ final class PageMoveSnapshot {
     let secondaryBack = current.secondary === after.secondary && before.secondary !== after.secondary
     let focusBack = current.focusedOn == after.focusedOn
     let panelBack = current.panel != nil && current.panel == after.panel && before.panel != after.panel
+    // The right panel as the move left it: not closed or changed by hand since.
+    let panelUntouched = current.panel == after.panel
     // Sections first, set straight (a page and its subpages), not through ⇧→, which would place them anew; then the
     // locks, parents, folders and order as they were.
     for page in pages.pages where page.tab.workspace === workspace && page.tab.displayInSideView != page.side {
       page.tab.displayInSideView = page.side
     }
     pages.restore(keepingAdditions: true)
+    // The main pages whose pair the undo changes (each page's main now, and the one it goes back to).
+    let mainsBack = Set(attached.filter { $0.tab.workspace === workspace && $0.tab.attachedToID != $0.to }
+      .flatMap { [$0.tab.attachedToID, $0.to].compactMap { $0 } })
+    for (tab, to) in attached where tab.workspace === workspace && tab.attachedToID != to { tab.attachedToID = to }
     for (tab, folded) in collapsed where tab.workspace === workspace && tab.collapseChildren != folded {
       tab.collapseChildren = folded
     }
@@ -257,9 +285,9 @@ final class PageMoveSnapshot {
     if primaryLost { workspace.primaryTab = nil }
     if secondaryLost { workspace.secondaryTab = nil }
     if primaryBack, mainOK(before.primary) {
-      actions.setPrimary(before.primary, in: workspace)
+      actions.setPrimary(before.primary, in: workspace, followsPair: false)
     } else if primaryLost {
-      actions.setPrimary(mainOK(before.primary) ? before.primary : nil, in: workspace)
+      actions.setPrimary(mainOK(before.primary) ? before.primary : nil, in: workspace, followsPair: false)
     }
     if secondaryBack, sideOK(before.secondary) {
       actions.setSecondary(before.secondary, in: workspace)
@@ -271,5 +299,19 @@ final class PageMoveSnapshot {
     if secondaryLost, workspace.secondaryTab == nil { actions.fx.showSideHome() }
     if focusBack { workspace.liveState.focusedOn = before.focusedOn }
     if panelBack, let panel = before.panel { actions.fx.restoreRightPanel(panel) }
+    // The pairs as they were: the main page shown, its pair changed back, brings its side page (`followPair`), unless the
+    // undo put the right panel back as it was or the panel changed since (a split screen closed stays closed); a side
+    // page put back beside a main page it isn't paired with (another page picked since) lets go of it, as leaving a pair
+    // does; and a main page shown with no pair keeps no panel to go back to (`beforePair`).
+    if let main = workspace.primaryTab, mainsBack.contains(main.id) {
+      if !panelBack, panelUntouched {
+        actions.followPair(from: nil, to: main, in: workspace)
+      } else if workspace.secondaryTab == nil, let side = workspace.attachedSide(of: main) {
+        // Side empty: its pair's page goes back in, the panel left as it is.
+        actions.setSecondary(side, in: workspace)
+      }
+    }
+    actions.letGoOfAttached(in: workspace, panel: nil)
+    if workspace.primaryTab.flatMap({ workspace.attachedSide(of: $0) }) == nil { workspace.liveState.beforePair = nil }
   }
 }

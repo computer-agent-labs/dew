@@ -86,9 +86,9 @@ struct UpdateReadyIcon: View {
     var arrowOpacity: Double = 1
   }
 
-  // The sketch's colours, the same in light and dark.
-  private static let mandarin = Color(red: 1, green: 0.588, blue: 0.22)
-  private static let fig = Color(red: 0.573, green: 0.447, blue: 1)
+  // The sketch's colours, the same in light and dark: the catalog's mandarin and fig, their light values.
+  private static let mandarin = BrandColor.mandarin.color(dark: false)
+  private static let fig = BrandColor.fig.color(dark: false)
   private static let paper = Color(white: 0.984)
 
   private func draw(_ motion: Motion, in context: inout GraphicsContext) {

@@ -7,7 +7,20 @@
 # isn't a desktop there refuses the run), else the last desktop of the main display that isn't the one in use, or the
 # only one if there is just one (the app still opens behind the app in front).
 DEW_BG_MARKER="$HOME/Developer/dew-gui/.e2e-background"
-if [[ "${DEW_E2E_BACKGROUND:-}" == 1 || -e "$DEW_BG_MARKER" ]]; then
+if [[ -n ${DEW_E2E_HIDDEN_DISPLAY:-}${DEW_E2E_PRIMARY_DISPLAY:-} ]]; then
+  # Do not fall back to a Space on the primary display.
+  _hidden_display_uuid='^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
+  if [[ ${DEW_E2E_BACKGROUND:-} != 1 || ! ${DEW_E2E_HIDDEN_DISPLAY:-} =~ $_hidden_display_uuid ||
+        ! ${DEW_E2E_PRIMARY_DISPLAY:-} =~ $_hidden_display_uuid || ${DEW_E2E_DISPLAY_PROOF_MS:-0} != <1-> ]]; then
+    print -u2 -- "background test waits: invalid display reservation"
+    exit 75
+  fi
+  export DEW_E2E_BACKGROUND
+  DEW_BG=1
+  BG_OPEN=(-g)
+  BG_ARGS=(--e2e-background "--e2e-hidden-display=$DEW_E2E_HIDDEN_DISPLAY" "--e2e-primary-display=$DEW_E2E_PRIMARY_DISPLAY"
+           "--e2e-display-proof-ms=$DEW_E2E_DISPLAY_PROOF_MS")
+elif [[ "${DEW_E2E_BACKGROUND:-}" == 1 || -e "$DEW_BG_MARKER" ]]; then
   DEW_BG=1
   DEW_BG_DESKTOP="${DEW_E2E_DESKTOP:-$([[ -s "$DEW_BG_MARKER" ]] && tr -dc '0-9' < "$DEW_BG_MARKER")}"
   # Prints "<desktop number> <ManagedSpaceID>". The desktop in use comes from the window server (SkyLight), else from

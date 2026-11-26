@@ -81,8 +81,15 @@ final class AgentPresence {
   /// glow and label over it (`withMarkersHidden`).
   private(set) var markersHidden = 0
   /// The empty part of each page's title row, left of its title (window points, x): where its marker label goes, on the
-  /// card's top edge (`AgentEdgeLabel`). Published by the title pill (`TitleBarPill`).
-  private(set) var titleGaps: [UUID: ClosedRange<CGFloat>] = [:]
+  /// card's top edge (`AgentEdgeLabel`). Published by the title pill (`TitleBarPill`). Stored outside `@Observable` and
+  /// signalled via `titleGapsRevision` only while an agent has marks or questions active, so window resizes never notify
+  /// Observation when no agent is present.
+  @ObservationIgnored private var storedTitleGaps: [UUID: ClosedRange<CGFloat>] = [:]
+  private var titleGapsRevision = 0
+  var titleGaps: [UUID: ClosedRange<CGFloat>] {
+    _ = titleGapsRevision
+    return storedTitleGaps
+  }
   /// Ticks the panel's "lately" filter (`listed`) when nothing else changes.
   private(set) var clock = Date()
 
@@ -127,13 +134,16 @@ final class AgentPresence {
   private(set) var links: [UUID: [String: String]] = [:]
   /// Shows a page in front: the banner's notification and the panel's "Show" (the person's own click).
   @ObservationIgnored var showPage: (@MainActor (UUID) -> Void)?
-  /// Shows a workspace's Dew Agent chat in front: the notification of a question Dew Agent asks there.
   /// A Dew Agent chat (in Dew's own build) has a card waiting for the person (an approval or a hand-off), drawn in an
   /// open panel, seen or not: another agent's `dew press` or `dew ui` could answer it
   /// (`DewCommands.checkNoOpenQuestion`). Not while that chat's panel is closed: cards don't time out.
   @ObservationIgnored var dewAgentIsAsking: (@MainActor () -> Bool)?
   /// Called after any change the menu bar item cares about.
   @ObservationIgnored var onChange: (@MainActor () -> Void)?
+  /// Called when an agent places a new question on a page (for Tips).
+  @ObservationIgnored var onQuestionAsked: (@MainActor () -> Void)?
+  /// Called when the person answers a live agent question from Lazy Search (for Tips).
+  @ObservationIgnored var onQuestionAnsweredFromSearch: (@MainActor () -> Void)?
   @ObservationIgnored private var clockTask: Task<Void, Never>?
 
   // MARK: Commands
@@ -254,8 +264,9 @@ final class AgentPresence {
   }
 
   func setTitleGap(_ gap: ClosedRange<CGFloat>?, for tabID: UUID) {
-    guard titleGaps[tabID] != gap else { return }
-    titleGaps[tabID] = gap
+    guard storedTitleGaps[tabID] != gap else { return }
+    storedTitleGaps[tabID] = gap
+    if !marks.isEmpty || !questions.isEmpty { titleGapsRevision &+= 1 }
   }
 
   // MARK: Stop
@@ -324,6 +335,7 @@ final class AgentPresence {
                                 forPrompt: forPrompt, opensChat: opensChat, continuation: continuation)
         questions[tabID] = question
         onChange?()
+        onQuestionAsked?()
         Task { @MainActor [weak self] in
           try? await Task.sleep(for: .seconds(timeout))
           self?.resolve(question.id, .timedOut)

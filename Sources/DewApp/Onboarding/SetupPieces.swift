@@ -8,14 +8,16 @@ import SwiftUI
 
 /// The setup's colours beyond the card's: the accent and what sits on it, the glass fills' ink and paper.
 enum SetupColors {
-  static let grape = SignInCardColors.grape
+  /// The AI symbols: the spark's fig, its light value in both appearances as grape was (the setup's picture of Lazy Search
+  /// draws its own light or dark theme, whatever the app's is).
+  static let fig = SignInCardColors.fig
   /// A badge's, a radio's, a check's, a switch's and the current step's fill; the picked card's ring.
   static let accent = SignInCardColors.accent
   /// A badge's symbol, a radio's and a check's tick.
   static let onAccent = SignInCardColors.onAccent
   /// The card's static backgrounds (`Palette`), for glass filled like the frame.
-  static let paper = Color(red: 1, green: 252 / 255, blue: 250 / 255)
-  static let ink = Color(red: 21 / 255, green: 23 / 255, blue: 30 / 255)
+  static let paper = BrandColor.zero.color(dark: false)
+  static let ink = BrandColor.zero.color(dark: true)
 }
 
 /// The setup's sizes.
@@ -34,6 +36,7 @@ struct SetupStepHeader: View {
   var canGoBack = true
   /// No way back once a step is done (a finished import): the dots stay, the chevron goes.
   var showsBack = true
+  var idPrefix = "setup"
   let back: () -> Void
 
   var body: some View {
@@ -51,7 +54,7 @@ struct SetupStepHeader: View {
       .buttonStyle(SignInPressStyle())
       .disabled(!canGoBack)
       .accessibilityLabel(Text("Back"))
-      .e2eFrame("setup.back")
+      .e2eFrame("\(idPrefix).back")
       }
       HStack(spacing: 5) {
         ForEach(1...max(1, count), id: \.self) { index in
@@ -62,7 +65,7 @@ struct SetupStepHeader: View {
       }
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(Text("Step \(step) of \(count)"))
-      .e2eFrame("setup.steps")
+      .e2eFrame("\(idPrefix).steps")
     }
     .frame(height: 26)
     .animationWrapper(.easeInOut(duration: 0.25), value: step)
@@ -78,7 +81,10 @@ struct SetupTitle: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(title).font(DewFont.display(32, weight: .bold)).foregroundStyle(.primary).lineLimit(1).fixedSize()
-      Text(subtitle).font(.system(size: 13.5)).foregroundStyle(.secondary).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+      // An empty one isn't drawn (no explainer line under a step's title unless it's needed).
+      if !subtitle.isEmpty {
+        Text(subtitle).font(.system(size: 13.5)).foregroundStyle(.secondary).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+      }
     }
   }
 }
@@ -90,6 +96,7 @@ struct SetupPrimaryButton: View {
   var icon: String?
   /// 0…1 while it runs.
   var progress: Double?
+  var disabled = false
   var id = "setup.primary"
   let action: () -> Void
 
@@ -112,7 +119,9 @@ struct SetupPrimaryButton: View {
     }
     .buttonStyle(SignInCardButtonStyle(.action))
     .keyboardShortcut(.defaultAction)
-    .allowsHitTesting(progress == nil)
+    .disabled(disabled)
+    .opacity(disabled ? 0.55 : 1)
+    .allowsHitTesting(progress == nil && !disabled)
     .e2eFrame(id)
   }
 }
@@ -173,7 +182,32 @@ struct SetupCard<Column: View, Right: View>: View {
     .background {
       SignInGlass(cornerRadius: cornerRadius)
         .environment(\.maxGlassOverDesktop, true)   // the setup card is the window, right on the desktop
+        .overlay {
+          // Neutral: the desktop's colour frosted out of the card. `-setupGlass tinted` shows the old look to compare.
+          if SetupGlassLook.neutral { SetupNeutralFrost(cornerRadius: cornerRadius) }
+        }
     }
+  }
+}
+
+/// Which glass the setup and sign-in cards have: neutral (the pick, 2026-11-19), or the desktop's colour through
+/// it with `-setupGlass tinted`, to compare.
+enum SetupGlassLook {
+  static let neutral = UserDefaults.standard.string(forKey: "setupGlass") != "tinted"
+}
+
+/// The neutral glass: the card's own paper or ink over its glass, so only a breath of the desktop shows, as the intro's
+/// card is over its sheet. The rim stays the glass's.
+struct SetupNeutralFrost: View {
+  let cornerRadius: CGFloat
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let dark = colorScheme == .dark
+    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+      .fill(dark ? Color(white: 0.13) : Color(white: 0.97))
+      .opacity(dark ? 0.86 : 0.82)
+      .allowsHitTesting(false)
   }
 }
 
@@ -223,6 +257,17 @@ struct SetupChoiceRow<Leading: View, Trailing: View>: View {
   }
 }
 
+/// A mathematically centered checkmark stroke (avoids SF Symbol `"checkmark"` baseline offset inside small discs/boxes).
+private struct SetupCheckmark: Shape {
+  func path(in rect: CGRect) -> Path {
+    var path = Path()
+    path.move(to: CGPoint(x: rect.minX + rect.width * 0.24, y: rect.minY + rect.height * 0.50))
+    path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.425, y: rect.minY + rect.height * 0.685))
+    path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.76, y: rect.minY + rect.height * 0.285))
+    return path
+  }
+}
+
 /// A single choice. On: a mandarin disc with an ink check; off: an empty ring.
 struct SetupRadio: View {
   let on: Bool
@@ -233,7 +278,8 @@ struct SetupRadio: View {
       Circle().strokeBorder(Color.primary.opacity(on ? 0 : 0.22), lineWidth: 1.5)
       if on {
         Circle().fill(SetupColors.accent)
-        Image(systemName: "checkmark").font(.system(size: size * 0.5, weight: .heavy)).foregroundStyle(SetupColors.onAccent)
+        SetupCheckmark()
+          .stroke(SetupColors.onAccent, style: StrokeStyle(lineWidth: max(1.75, size * 0.125), lineCap: .round, lineJoin: .round))
       }
     }
     .frame(width: size, height: size)
@@ -250,7 +296,8 @@ struct SetupCheckbox: View {
     ZStack {
       if on {
         shape.fill(SetupColors.accent)
-        Image(systemName: "checkmark").font(.system(size: size * 0.55, weight: .heavy)).foregroundStyle(SetupColors.onAccent)
+        SetupCheckmark()
+          .stroke(SetupColors.onAccent, style: StrokeStyle(lineWidth: max(1.65, size * 0.14), lineCap: .round, lineJoin: .round))
       } else {
         // Strong enough to hold in a dimmed row.
         shape.strokeBorder(Color.primary.opacity(0.45), lineWidth: 1.5)
@@ -307,7 +354,7 @@ struct SetupCalloutAction: Identifiable {
 struct SetupPromptCallout: View {
   let icon: String
   let title: String
-  let detail: String
+  var detail: String? = nil
   /// Green once it's done (the import's result), instead of the heads-up's mandarin.
   var done = false
   var actions: [SetupCalloutAction] = []
@@ -327,9 +374,11 @@ struct SetupPromptCallout: View {
       VStack(alignment: .leading, spacing: 0) {
         Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.primary)
           .frame(minHeight: 18)
-        Text(LocalizedStringKey(detail)).font(.system(size: 11.5)).foregroundStyle(.secondary).lineSpacing(2)
-          .fixedSize(horizontal: false, vertical: true)
-          .padding(.top, 2)
+        if let detail, !detail.isEmpty {
+          Text(LocalizedStringKey(detail)).font(.system(size: 11.5)).foregroundStyle(.secondary).lineSpacing(2)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 2)
+        }
         if !actions.isEmpty {
           let links = actions.allSatisfy { $0.kind == .link }
           HStack(spacing: links ? 14 : 8) {
@@ -362,19 +411,21 @@ struct SetupPromptCallout: View {
       Button(action.title) { if !SetupPress.isRepeatClick { action.run() } }
         .buttonStyle(.dewPlain)
         .font(.system(size: 12, weight: .semibold))
-        .foregroundStyle(SetupColors.accent)
+        // A link reads in the app's accent (deeper on light, readable), not the card's brand mandarin.
+        .foregroundStyle(Color.accentMain)
         .e2eFrame("setup.callout.\(action.id)")
     case .filled, .tinted:
       let filled = action.kind == .filled
+      let dark = colorScheme == .dark
       Button { if !SetupPress.isRepeatClick { action.run() } } label: {
         Text(action.title)
           .font(.system(size: 12, weight: .semibold))
-          .foregroundStyle(filled ? SetupColors.onAccent : SetupColors.accent)
+          .foregroundStyle(filled ? SetupColors.onAccent : Color.primary)
           .lineLimit(1)
           .fixedSize()
           .padding(.horizontal, 10)
           .frame(height: 24)
-          .background(shape.fill(filled ? SetupColors.accent : SetupColors.accent.opacity(0.16)))
+          .background(shape.fill(filled ? SetupColors.accent : Color.primary.opacity(dark ? 0.12 : 0.08)))
           .contentShape(shape)
       }
       .buttonStyle(SignInPressStyle())

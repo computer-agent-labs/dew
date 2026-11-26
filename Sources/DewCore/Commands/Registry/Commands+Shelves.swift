@@ -20,13 +20,19 @@ extension Commands {
       CommandDefinition(.showShelves, fixedRow: {
         CommandRow(title: "Show shelves", icon: .symbol("books.vertical.fill"), category: .shelves,
                    keywords: "bookmarks library favorites unsorted read later", priority: .medium)
-      }) { inv in inv.modals.present(.shelves, keyboardShortcut: inv.keyboardShortcut) },
+      }) { inv in
+        inv.modals.present(.shelves, keyboardShortcut: inv.keyboardShortcut)
+        inv.env.hints.signal(.shelvesOpened)
+      },
 
       // ★ in Lazy Search (also `*` there, to pick a shelf or folder).
       CommandDefinition(.searchShelves, fixedRow: {
         CommandRow(title: "Search bookmarks", icon: .symbol("star.fill"), category: .shelves,
                    keywords: "shelves find star unsorted read later", priority: .medium)
-      }) { inv in inv.modals.present(.lazySearch(LazySearchRequest(filter: .bookmarks(scopeID: nil, path: nil))), keyboardShortcut: inv.keyboardShortcut) },
+      }) { inv in
+        inv.modals.present(.lazySearch(LazySearchRequest(filter: .bookmarks(scopeID: nil, path: nil))), keyboardShortcut: inv.keyboardShortcut)
+        inv.env.hints.signal(.shelvesOpened)
+      },
 
       // The Netscape bookmarks file other browsers import (`ShelfExport`); also in each Shelves card's ⋯.
       CommandDefinition(.exportShelves, row: { _ in
@@ -43,6 +49,7 @@ extension Commands {
     let windowID: UUID? = switch target {
     case .activeTab: context.activeTabID
     case .miniWindowAndPrimaryTab: context.miniWindowOrPrimaryTabID
+    case .miniWindowAndSecondaryTab: context.miniWindowTabID ?? context.secondaryTabID
     case .primaryTab: context.primaryTabID
     case .secondaryTab: context.secondaryTabID
     }
@@ -117,6 +124,7 @@ extension Commands {
       return
     }
     for page in fresh.reversed() { library.saveToUnsorted(url: page.url, title: page.title) }
+    inv.env.hints.signal(.pageSavedToShelves)
     let command: CommandID = if case .secondaryTab = target { .saveSidePage } else { .savePage }
     let again = inv.env.shortcuts.commandKeyShortcut(for: command).map(inv.env.shortcuts.keycap)
     let title = fresh.count == 1 ? "Saved to Unsorted" : "Saved \(fresh.count) pages to Unsorted"

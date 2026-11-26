@@ -36,11 +36,16 @@ final class SitePreferenceEditorTests: XCTestCase {
     XCTAssertEqual(store.changes, ["meet.google.com"])
   }
 
-  func testWebsiteDataIsThePagesOwnProfile() {
-    XCTAssertEqual(SitePreferenceEditor(host: "github.com", store: store).websiteDataProfile, .shared)
+  func testWebsiteDataUsesThePagesSiteAndProfile() {
+    let personal = SitePreferenceEditor(host: "www.meet.google.com", store: store)
+    XCTAssertEqual(personal.websiteDataSite, "google.com", "a regular subdomain uses the site's inventory key")
+    XCTAssertEqual(personal.websiteDataProfile, .shared)
     let work = ProfileKind.isolated(id: UUID().uuidString)
-    XCTAssertEqual(SitePreferenceEditor(host: "github.com", store: store, pageProfile: work).websiteDataProfile, work,
-                   "a page in another profile clears its own data, not Personal's")
+    let hosted = SitePreferenceEditor(host: "images.tenant.s3.amazonaws.com", store: store, pageProfile: work)
+    XCTAssertEqual(hosted.websiteDataSite, "tenant.s3.amazonaws.com", "a private registry keeps the tenant boundary")
+    XCTAssertEqual(hosted.websiteDataProfile, work, "a page in another profile clears its own data, not Personal's")
+    let exception = SitePreferenceEditor(host: "www.ck", store: store, pageURL: URL(string: "https://www.ck:8443"))
+    XCTAssertEqual(exception.websiteDataSite, "www.ck", "the actual page host preserves the public suffix exception")
     XCTAssertNil(SitePreferenceEditor(host: "github.com", store: store, profile: .incognito(id: "tab")).websiteDataProfile,
                  "a private page's data goes with the page: nothing to clear in Personal")
   }

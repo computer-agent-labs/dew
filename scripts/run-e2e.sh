@@ -6,6 +6,8 @@
 #                   (default: all)
 #                   relaunch = three launches on one profile: persist-write, persist-verify, quit-clean (real ⌘Q;
 #                   the script asserts exit ≤ 10 s and no crash report for the pid)
+#                   window-relaunch = four launches on one profile: a seed leaves two windows at known frames, then
+#                   three relaunches check they come back unmoved, the active one key, the shell laid out for its window
 #                   quit-marks = the quit timing pass: seven launches on one profile with DEW_QUIT_MARKS=1, a seed with
 #                   ten live pages, then six that find them back and quit via ⌘Q (Tests/E2E/tools/quit-split.mjs reads them)
 #                   quit-stress = fifty launches, a fresh profile each, quit via ⌘Q with two DevTools windows,
@@ -20,6 +22,8 @@
 #                   account-migration = two launches on one profile: account-migration-seed (data as a build from
 #                   before accounts keeps it, --account-data=off), then account-migration-verify (this build's update
 #                   with --account-data: everything is in the account's folder and profiles)
+#                   webkit-store-relaunch = two launches on one profile: webkit-store-write (a protected-video page
+#                   makes a profile's WebKit store), then webkit-store-delete (no WebKit page yet, Delete Profile)
 #                   engine-guard = three launches on one profile, all with --engine-data-guard: engine-guard-write
 #                   (a fresh root starts and Engine.json holds this build's Chromium, written before Chromium's first
 #                   file), engine-guard-kill (a fresh root again, SIGKILLed the moment Engine.json appears; judged by
@@ -27,6 +31,10 @@
 #                   (the script sets Engine.json to a newer major; judged from outside by
 #                   Tests/E2E/tools/engine-guard-refusal.py: no engine, the alert on screen (and in front, run in front
 #                   with --no-activate), a SIGTERM ends the app; pressing Quit is a hand check)
+#                   dew-agent-crash = two launches on one profile: dew-agent-crash-write (a Dew Agent run mid-step, its run journal
+#                   written; the test asks for the kill and the script SIGKILLs the app: no quit, no save on the way out),
+#                   then dew-agent-crash-verify (the chat comes back from its journal with what was cut off and Continue,
+#                   and nothing resumes by itself)
 # Options:
 #   --no-build      use the existing build
 #   --app APP       test this exact packaged app (implies --no-build)
@@ -118,10 +126,15 @@ fi
 # the suites those launches run.
 typeset -a PHASES
 typeset -A PHASE_EXTRA   # spec → app arguments for that launch alone
+# spec → 1 for a launch that ends in a SIGKILL its test asks for (E2ERunner.requestKill → kill-requested): a crash or a
+# force quit, judged by the next launch on the profile. One that ends any other way fails.
+typeset -A PHASE_KILL
 phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" is part of a test name)
   local spec="$1"
   case "$spec" in
     relaunch) PHASES=("persist-write:1" "persist-verify:0" "quit-clean:0") ;;
+    window-relaunch) PHASES=("window-relaunch-seed:1" "window-relaunch-1:0" "window-relaunch-2:0" "window-relaunch-3:0") ;;
+    webkit-store-relaunch) PHASES=("webkit-store-write:1" "webkit-store-delete:0") ;;   # WebKitStoreRelaunchE2ESuites
     quit-marks)
       PHASES=("quit-marks-seed:1" "quit-marks-1:0" "quit-marks-2:0" "quit-marks-3:0" "quit-marks-4:0" "quit-marks-5:0" "quit-marks-6:0")
       [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_QUIT_MARKS=1 "* ]] || export DEW_E2E_APP_ENV="${DEW_E2E_APP_ENV:+$DEW_E2E_APP_ENV }DEW_QUIT_MARKS=1" ;;
@@ -140,6 +153,7 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
       PHASES=("engine-guard-write:1" "engine-guard-kill:1" "engine-guard-refuse:0")
       PHASE_EXTRA=(engine-guard-write "--engine-data-guard" engine-guard-kill "--engine-data-guard"
                    engine-guard-refuse "--engine-data-guard") ;;
+    dew-agent-crash) PHASES=("dew-agent-crash-write:1" "dew-agent-crash-verify:0"); PHASE_KILL=(dew-agent-crash-write 1) ;;
     *) PHASES=("$spec:1") ;;
   esac
 }
@@ -150,7 +164,7 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
 # refused too, and so is ";;;" or more: splitting it at ";;" would leave a ";" stuck to a part.
 resolve_phases() {
   setopt local_options extended_glob
-  typeset -ga PHASES; typeset -gA PHASE_EXTRA
+  typeset -ga PHASES; typeset -gA PHASE_EXTRA PHASE_KILL
   if [[ "$SPEC" == *\;\;\;* ]]; then
     echo "'$SPEC' has three or more \";\" in a row: separate launches with exactly \";;\"" >&2
     exit 2
@@ -161,13 +175,13 @@ resolve_phases() {
       part="${${part##[[:space:]]#}%%[[:space:]]#}"
       [[ -n "$part" ]] || continue
       phases_of "$part"
-      if (( ${#PHASES} != 1 || ${#PHASE_EXTRA} )) || [[ "${PHASES[1]}" != "$part:1" ]]; then
+      if (( ${#PHASES} != 1 || ${#PHASE_EXTRA} || ${#PHASE_KILL} )) || [[ "${PHASES[1]}" != "$part:1" ]]; then
         echo "'$part' is several launches or a launch with arguments of its own: run it on its own, not inside \"A;;B\" ('$SPEC')" >&2
         exit 2
       fi
       parts+=("$part:1")
     done
-    PHASES=("${parts[@]}"); PHASE_EXTRA=()
+    PHASES=("${parts[@]}"); PHASE_EXTRA=(); PHASE_KILL=()
   else
     phases_of "$SPEC"
   fi
@@ -185,12 +199,68 @@ resolve_phases() {
 (( ${#PHASE_ARGS} )) || ( resolve_phases ) || exit 2
 (( LIST_PHASES )) && { resolve_phases; for p in "${PHASES[@]}"; do print -r -- "${p%:*}"; done; exit 0 }
 
+# A hidden-display run uses a sealed app of its own, no profile and no whole-screen capture.
+HIDDEN_DISPLAY=0
+if [[ -n ${DEW_E2E_HIDDEN_DISPLAY:-} ]]; then
+  HIDDEN_DISPLAY=1
+  if (( ${#PHASE_ARGS} )); then
+    SPEC="${PHASE_ARGS[1]}"
+    BUILD=0
+  fi
+  if [[ $BUILD != 0 || $OPEN != 0 || $KEEP != 0 || $MOCK != 0 || -z "$APP_OVERRIDE" || -n "$SOURCE_PROFILE$EXTRA" ||
+        ${DEW_E2E_SCREEN_CAPTURE:-} == 1 || ${DEW_E2E_APP_ENV:-} != "" || $SPEC != (ai-controls|dew-agent-tidy-design) ||
+        $FG_TESTS == only ]]; then   # 'only' would run zero tests of the two reviewed specs and pass
+    log "background test waits: the display canary needs a sealed bare app and a reviewed background spec"
+    exit 75
+  fi
+  APP_OVERRIDE="${APP_OVERRIDE:A}"
+  app_plist="$APP_OVERRIDE/Contents/Info.plist"
+  # The plist key holds DEW_E2E_CONDITION: DEW_E2E only where the harness (and so the guard) is compiled in, empty in
+  # Release and E2E=off builds.
+  if [[ $(/usr/libexec/PlistBuddy -c 'Print :DewE2EHiddenDisplayVersion' "$app_plist" 2>/dev/null) != DEW_E2E ||
+        $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_plist" 2>/dev/null) != com.dewbrowser.macos.dev.hiddendisplay ]]; then
+    log "background test waits: app does not implement the display guard or has the wrong bundle ID"
+    exit 75
+  fi
+  if (( ${#PHASE_ARGS} )) && ! /usr/bin/codesign --verify --deep --strict "$APP_OVERRIDE"; then
+    log "background test waits: background app signature does not seal the bundle"
+    exit 75
+  fi
+fi
+if [[ -n ${DEW_E2E_DISPLAY_EVIDENCE_DIR:-} && ( $DEW_E2E_DISPLAY_EVIDENCE_DIR != /* || ! -d $DEW_E2E_DISPLAY_EVIDENCE_DIR ) ]]; then
+  log "display evidence directory unavailable"
+  exit 75
+fi
+
 DERIVED="$ROOT/build/DerivedData"
 APP="$DERIVED/Build/Products/$CONFIG/Dew.app"
 [[ -n "$APP_OVERRIDE" ]] && APP="$APP_OVERRIDE"
 
 # The launch timeout for TOTAL tests when no --timeout was given: DEW_E2E_TIMEOUT_PER_TEST each, at least the default.
 e2e_timeout_for() { print -r -- $(( $1 * DEW_E2E_TIMEOUT_PER_TEST > DEW_E2E_TIMEOUT ? $1 * DEW_E2E_TIMEOUT_PER_TEST : DEW_E2E_TIMEOUT )) }
+
+# The phase output path identifies this invocation even if the app never wrote its pid.
+stop_unconfirmed_display_launch() {
+  local out="$1" pid command waiting i
+  local -a pids=()
+  while read -r pid command; do
+    [[ $command == "$APP/Contents/MacOS/Dew "* && " $command " == *" --e2e-output=$out "* ]] || continue
+    kill -TERM "$pid" 2>/dev/null && pids+=("$pid")
+  done < <(ps -ww -axo pid=,command=)
+  (( ${#pids} )) || return 0
+  for i in {1..30}; do
+    waiting=0
+    for pid in "${pids[@]}"; do kill -0 "$pid" 2>/dev/null && waiting=1; done
+    (( waiting )) || return 0
+    sleep 0.1
+  done
+  for pid in "${pids[@]}"; do
+    command="$(ps -ww -o command= -p "$pid" 2>/dev/null)"
+    if [[ $command == "$APP/Contents/MacOS/Dew "* && " $command " == *" --e2e-output=$out "* ]]; then
+      kill -KILL "$pid" 2>/dev/null
+    fi
+  done
+}
 
 # ---- one app launch (runs inside the GUI lock) ----
 # $1 = e2e spec, $2 = output dir, $3 = 1 to reset the profile
@@ -221,10 +291,19 @@ run_app() {
   (( DEW_E2E_MOCK )) && args+=(--mock-engine)
   [[ -n "$DEW_E2E_EXTRA" ]] && args+=(${(z)DEW_E2E_EXTRA})
   [[ -n "${DEW_E2E_PHASE_EXTRA:-}" ]] && args+=(${(z)DEW_E2E_PHASE_EXTRA})
+  # A launch that ends in the kill its test asks for: the app honours E2ERunner.requestKill only then.
+  (( ${DEW_E2E_PHASE_KILL:-0} )) && args+=(--e2e-kill-expected)
+  if [[ -n ${DEW_E2E_DISPLAY_EVIDENCE_DIR:-} ]]; then
+    args+=(--e2e-display-evidence)
+    (( HIDDEN_DISPLAY )) || args+=("--e2e-front-display=${DEW_E2E_FRONT_DISPLAY:-}")
+  fi
   print -r -- "${args[*]}" > "$out/arguments.txt"
   # The profile lock made unavailable (a folder where its file goes): that launch must read its database serially.
   if [[ "$spec" == launch-lock-unavailable ]]; then rm -f "$PROFILE/Dew.lock"; mkdir -p "$PROFILE/Dew.lock"; fi
   local marker="$out/.launch-marker"; : > "$marker"
+  # A launch that ends in the SIGKILL its test asks for: the external check below fails it if it ends any other way.
+  local expect_kill="${DEW_E2E_PHASE_KILL:-0}" sigkilled=0
+  (( expect_kill )) && : > "$out/kill-expected"
   # A cloned real profile can contain old shutdown errors; never attribute them to this launch.
   rm -f "$PROFILE/Chromium/dew-engine.log" "$PROFILE/Chromium/chromium.log"
   [[ -f "$LOCK_OWNER" ]] && log "GUI lock: $(cat "$LOCK_OWNER")"
@@ -278,11 +357,27 @@ run_app() {
       --data-before "$out/data-before.tsv"
     return $?
   fi
+  if (( HIDDEN_DISPLAY )) && [[ -e "${DEW_GUI_LOCK_DIR:-$HOME/Developer/dew-gui}/.gui-paused" ]]; then
+    log "background test waits: GUI runs are paused"
+    return 75
+  fi
   open -n "${app_env[@]}" "${app_out[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
   # Wait for the runner to write its pid.
   local pid=""
-  for i in {1..600}; do [[ -s "$out/pid" ]] && { pid="$(<"$out/pid")"; break; }; sleep 0.1; done
+  for i in {1..600}; do
+    [[ -s "$out/pid" ]] && { pid="$(<"$out/pid")"; break; }
+    if (( HIDDEN_DISPLAY )) && [[ -s "$out/hidden-display-blocked" ]]; then
+      log "background test waits: $(<"$out/hidden-display-blocked")"
+      return 75
+    fi
+    sleep 0.1
+  done
   if [[ -z "$pid" ]]; then
+    if (( HIDDEN_DISPLAY )); then
+      stop_unconfirmed_display_launch "$out"
+      log "background test waits: app did not confirm a guarded launch"
+      return 75
+    fi
     log "app did not start (no pid file after 60s)"
     # Launch stress: a launch stuck before the runner starts is sampled and ended too (none of it is left running).
     if [[ "$spec" == launch-stress-* ]]; then
@@ -297,6 +392,11 @@ run_app() {
   fi
   log "app pid $pid"
   local start=$SECONDS last="" limit=$DEW_E2E_TIMEOUT scaled=$DEW_E2E_TIMEOUT_GIVEN
+  if (( HIDDEN_DISPLAY )) && [[ ! -s "$out/hidden-display-ready" ]]; then
+    stop_unconfirmed_display_launch "$out"
+    log "background test waits: the app did not confirm display isolation"
+    return 75
+  fi
   while kill -0 "$pid" 2>/dev/null; do
     if (( SECONDS - start > limit )); then
       log "TIMEOUT after ${limit}s — terminating pid $pid"
@@ -308,6 +408,20 @@ run_app() {
       kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null; sleep 1
       echo timeout > "$out/killed"
       break
+    fi
+    # The test asked for the kill (E2ERunner.requestKill, after its results): SIGKILL, as a crash or a force quit ends
+    # the app. Only this launch's own app: the pid it wrote, still this build's Dew with this launch's output folder
+    # (never by name, never another run's or the installed copy).
+    if (( ! sigkilled )) && [[ -s "$out/kill-requested" ]]; then
+      local command="$(ps -ww -o command= -p "$pid" 2>/dev/null)"
+      if [[ "$command" == "$APP/Contents/MacOS/Dew "* && " $command " == *" --e2e-output=$out "* ]] && kill -KILL "$pid" 2>/dev/null; then
+        print -r -- "$(( int(EPOCHREALTIME * 1000) ))" > "$out/sigkilled"
+        log "SIGKILL pid $pid: its test asked for the kill"
+      else
+        log "kill-requested, but pid $pid isn't this launch's app any more: not killed"
+      fi
+      sigkilled=1
+      sleep 0.05; continue
     fi
     # Quit marks: once the real quit is requested, the exit is watched closely (nothing else runs meanwhile); before,
     # the app's helpers are noted each turn, so the quit's are known.
@@ -380,6 +494,21 @@ run_app() {
       && { (( crash_count++ )); crash_names+=("${f:t}"); [[ -z "$DEW_E2E_REAL_PROFILE" ]] && cp "$f" "$out/crash-external/"; }
   done
   python3 "$ROOT/Tests/E2E/tools/check-process-drain.py" "$APP" "$out/process-drain.json" --profile "$PROFILE"
+  # After the kill, helpers still up (counted as failures above: they end with the app) would hold the profile the next
+  # launch opens. Each is checked again as the app was before its kill: still this build's, naming this launch's profile
+  # (or a folder in it) in --user-data-dir, as /tmp or /private/tmp.
+  if [[ -s "$out/sigkilled" ]]; then
+    local left left_command p ours
+    for left in $(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1])).remainingPIDs.join(" "))' "$out/process-drain.json" 2>/dev/null); do
+      left_command="$(ps -ww -o command= -p "$left" 2>/dev/null)"
+      [[ "$left_command" == "$APP/Contents/"* ]] || continue
+      ours=0
+      for p in "${PROFILE#/private}" "/private${PROFILE#/private}"; do
+        [[ " $left_command " == *" --user-data-dir=$p"[/\ ]* ]] && ours=1
+      done
+      (( ours )) && kill -KILL "$left" 2>/dev/null
+    done
+  fi
   # quit-logout / quit-event: the sender (osascript) writes the reply it got once it has it.
   if [[ -s "$out/quit-event-sent" ]]; then
     for i in {1..150}; do [[ -s "$out/quit-event-reply.json" ]] && break; sleep 0.1; done
@@ -401,6 +530,20 @@ run_app() {
       tests.push({suite: "process", name: "engine shuts down without a watchdog or skipped CefShutdown", status: "failed",
         reason: forced ? "forced shutdown" : "CefShutdown skipped with live engine objects", durationMs: 0,
         assertions: [], steps: [], metrics: [], artifacts: [], log: [], tags: ["external"]});
+    }
+    // A launch that ends in the SIGKILL its test asked for (kill-expected: the spec says it must): killed by the script
+    // at the marker, not quit, not ended by the app’s own watchdog.
+    const killExpected = fs.existsSync(out + "/kill-expected"), killAsked = fs.existsSync(out + "/kill-requested");
+    if (killExpected || killAsked) {
+      const read = f => fs.existsSync(out + "/" + f) ? fs.readFileSync(out + "/" + f, "utf8").trim() : null;
+      const askedMs = Number(read("kill-requested")), killedMs = Number(read("sigkilled")), missed = read("kill-not-received");
+      const killed = killAsked && killedMs > 0 && !missed;
+      tests.push({suite: "process", name: "the app is SIGKILLed where its test asked (no quit, nothing saved on the way out)",
+        status: killed ? "passed" : "failed",
+        reason: killed ? null : !killAsked ? "the launch ended without asking for the kill" : missed ? missed : "not killed",
+        startedAt: new Date().toISOString(), durationMs: killed ? killedMs - askedMs : 0,
+        assertions: [{description: "SIGKILL after kill-requested", passed: killed, detail: killed ? `${killedMs - askedMs} ms after the request` : null, atMs: 0}],
+        steps: [], metrics: killed ? [{name: "kill.after_request_ms", unit: "ms", value: killedMs - askedMs}] : [], artifacts: [], log: [], tags: ["external"]});
     }
     const remaining = JSON.parse(fs.readFileSync(out + "/process-drain.json", "utf8")).remainingCount;
     if (remaining) tests.push({suite: "process", name: "all dedicated test-app processes exit", status: "failed",
@@ -470,6 +613,10 @@ run_app() {
     process.exit(tests.some(t => t.status === "failed") ? 1 : 0);
   ' "$out" "$out/quit-requested" "$exit_ms" "$crash_count" "${(j:, :)crash_names}" "$PROFILE/Chromium/dew-engine.log"
   local ext=$?
+  if (( HIDDEN_DISPLAY )) && { [[ -e "$out/hidden-display-blocked" ]] || [[ ! -s "$out/hidden-display-window" ]]; }; then
+    log "background test waits: $(cat "$out/hidden-display-blocked" 2>/dev/null || print 'no verified background window')"
+    return 75
+  fi
   if [[ -s "$out/done" ]]; then
     local rc="$(<"$out/done")"
     (( ext && rc < 1 )) && rc=1
@@ -500,6 +647,7 @@ for n in {2..100}; do
   DEST="$ROOT/artifacts/e2e/$TS-$n"
 done
 WORK="$(mktemp -d "$SCRATCH/dew-e2e-$TS-XXXX")" || exit 2
+[[ -z ${DEW_E2E_DISPLAY_EVIDENCE_DIR:-} ]] || print -r -- "$DEST" > "$DEW_E2E_DISPLAY_EVIDENCE_DIR/artifacts"
 PROFILE="$(mktemp -d "$SCRATCH/dew-e2e-profile-$TS-XXXX")" || exit 2
 
 # ---- real-profile mode: a private clone of the source profile + its preferences suite ----
@@ -576,7 +724,9 @@ for (( pi = 1; pi <= ${#PHASES}; pi++ )); do
   # in the foreground, side by side with other background runs in background mode. Stress and perf suites run alone
   # either way (`all` has stress in it).
   queue_mode=(); [[ "$DEW_BG" != 0 && ",$spec," != *,(all|stress|perf|uiperf)* ]] && queue_mode=(--background)
-  DEW_E2E_PHASE_EXTRA="${PHASE_EXTRA[$spec]:-}" \
+  (( ! HIDDEN_DISPLAY )) || queue_mode=(--hidden-display)
+  [[ -z ${DEW_E2E_DISPLAY_EVIDENCE_DIR:-} ]] || print -r -- "$out" > "$DEW_E2E_DISPLAY_EVIDENCE_DIR/phase"
+  DEW_E2E_PHASE_EXTRA="${PHASE_EXTRA[$spec]:-}" DEW_E2E_PHASE_KILL="${PHASE_KILL[$spec]:-0}" \
     "$ROOT/scripts/with-gui-lock.sh" $queue_mode "$0" --launch-phase "$spec" "$out" "$reset" ${${CONFIG:#Debug}:+--release}; prc=$?
   RESULTS+=("$out/results.json")
   # A failed launch outranks a later one that was only ENV-blocked (3).

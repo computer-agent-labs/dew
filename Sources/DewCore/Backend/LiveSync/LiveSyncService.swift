@@ -22,6 +22,18 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored public var onHistoryCleared: (@MainActor () -> Void)?
   /// Told once a row another Mac wrote comes in: the account has another Mac (suggestions about other Macs, c2).
   @ObservationIgnored public var onAnotherMac: (@MainActor () -> Void)?
+  /// This Mac's extensions met the account's (`LiveSyncState.webextJoined`), with the account's defaults applied: what
+  /// waited for them (Dew's own ad blocker's install, `ExtensionsSystem.installDewAdBlocker`) goes on.
+  @ObservationIgnored public var onExtensionsJoined: (@MainActor () -> Void)?
+  /// Live sync is on and this Mac's extensions haven't met the account's yet: the account's default ad blocker may still
+  /// be on its way (Dew's own ad blocker waits for it, so it never installs over an account's "off").
+  /// Also before it has started, when it's about to (sync is on for this account: `refresh` starts it).
+  public var awaitsAccountExtensions: Bool {
+    guard sources.extensions != nil else { return false }
+    let wanted = !isStopped && account.ownsOpenData && sync?.autoSync.contains(.session) == true && sync?.currentAccountID != nil
+    guard isActive || wanted else { return false }
+    return !(ledger?.state.webextJoined ?? false)
+  }
   /// The WebSocket doorbell answers (else polling).
   public private(set) var isDoorbellConnected = false
 
@@ -29,7 +41,7 @@ public final class LiveSyncService: LiveSyncTap {
   public let api: DewAPIClient
   public let config: DewBackendConfig
   @ObservationIgnored public weak var sync: SyncService?
-  public let sources: LiveSyncSources
+  public private(set) var sources: LiveSyncSources
   public var library: BrowserLibrary { sources.library }
   /// Where the state is saved and the model's changes come from (nil: kept in memory only, in tests).
   @ObservationIgnored public let session: SessionStore?
@@ -41,6 +53,8 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored public var willRemoveTabs: (@MainActor ([BrowserTab]) -> Void)?
   @ObservationIgnored public var willRemoveWorkspaces: (@MainActor ([Workspace]) -> Void)?
   @ObservationIgnored public var isLoaded: (@MainActor (BrowserTab) -> Bool)?
+  /// After applying the library changes, before any suspension for cookie I/O.
+  @ObservationIgnored public var didChangeWorkspaceProfiles: (@MainActor (Set<UUID>) -> Void)?
   /// After the other Macs' changes went in (the app refreshes windows, timers, site settings, the history index).
   @ObservationIgnored public var didApply: (@MainActor (LiveSyncApplySummary) -> Void)?
   /// Shows the join's question (`LiveJoinQuestion`), or takes it away (nil). Without it, a join combines.
@@ -92,11 +106,14 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored private var pushDue: ContinuousClock.Instant?
   @ObservationIgnored private var pollTask: Task<Void, Never>?
   @ObservationIgnored private var cookieTask: Task<Void, Never>?
+  /// Initial `syncNow()` completed for the active session, so server cookies landed before local cookie polling starts.
+  @ObservationIgnored private var initialSyncDone = false
   /// Sites whose cookies the person cleared on purpose in this run (Preferences › Websites › Clear data), by cookie record
   /// key, with the number of that clear (`clears`). The first cookie check that starts reading after it marks the site's
   /// empty set `cleared` (`websiteDataCleared`). Never kept: a relaunch, or another account, starts with none.
   @ObservationIgnored private var clearedHere: [String: Int] = [:]
   @ObservationIgnored private var clears = 0
+  @ObservationIgnored private var cookiePreferenceVersion = 0
   @ObservationIgnored private var doorbell: ConvexDoorbell?
   /// Visits waiting to go up (the next push sends them).
   @ObservationIgnored private var visitsPending = true
@@ -143,12 +160,26 @@ public final class LiveSyncService: LiveSyncTap {
     let id = sync?.currentAccountID
     let wanted = !isStopped && account.ownsOpenData && sync?.autoSync.contains(.session) == true && id != nil
     if wanted, let id {
-      guard !isActive || accountID != id else { return }
+      if isActive, accountID == id {
+        if sync?.autoSync.contains(.cookies) == true {
+          if cookieTask == nil, initialSyncDone { startCookieChecks() }
+        } else {
+          cookieTask?.cancel()
+          cookieTask = nil
+        }
+        return
+      }
       if isActive { deactivate() }
       activate(id)
     } else if isActive {
       deactivate()
     }
+  }
+
+  func cookiePreferenceChanged() {
+    cookiePreferenceVersion += 1
+    // When enabled again, apply any cookie rows cached while it was off and send any deferred changes.
+    if syncsCookies, isActive { schedulePush(urgent: true) }
   }
 
   private func activate(_ id: UUID) {
@@ -181,11 +212,13 @@ public final class LiveSyncService: LiveSyncTap {
       await self.syncNow()
       guard self.isActive, self.accountID == id else { return }
       if self.serverAnswers > answers { self.dropStaleResetNote(from: loaded.state, marks: marks) }
+      self.initialSyncDone = true
       self.startCookieChecks()
     }
   }
 
   private func deactivate() {
+    initialSyncDone = false
     pushTask?.cancel()
     resetShelvesWait()
     pollTask?.cancel()
@@ -228,6 +261,7 @@ public final class LiveSyncService: LiveSyncTap {
     willRemoveTabs = nil
     willRemoveWorkspaces = nil
     isLoaded = nil
+    didChangeWorkspaceProfiles = nil
     didApply = nil
   }
 
@@ -255,13 +289,13 @@ public final class LiveSyncService: LiveSyncTap {
   public func liveWrites(for drained: ModelChangeLog.Drained) -> LiveStateWrites? {
     guard let ledger else { return nil }
     if drained.library {
-      let all = everything()
-      ledger.mutate { LiveSyncEngine.diffAll(all, collections: structure, state: &$0, now: nowMS) }
+      noteAll()
     } else {
       let records = withChildren(LiveSyncRecords.records(for: drained, in: sources))
       if !records.isEmpty { ledger.mutate { LiveSyncEngine.diff(records, state: &$0, now: nowMS) } }
       // The keyboard settings as a whole: a remap reverted here is a record that goes.
       if drained.settings.contains(LiveSyncRecords.commandsSetting) { noteCommands() }
+      if drained.settings.contains(LiveSyncRecords.extensionsSetting) { noteExtensions() }
     }
     if ledger.state.hasPending { schedulePush(urgent: LiveSyncEngine.hasUrgent(ledger.state)) }
     return ledger.takeWrites()
@@ -269,13 +303,26 @@ public final class LiveSyncService: LiveSyncTap {
 
   /// Every record against the server's (live sync turned on, a join).
   private func noteEverything() {
-    let all = everything()
-    ledger?.mutate { LiveSyncEngine.diffAll(all, collections: structure, state: &$0, now: nowMS) }
+    healExtensions()
+    noteAll()
     if let ledger, ledger.state.hasPending { schedulePush(urgent: LiveSyncEngine.hasUrgent(ledger.state)) }
     writeState()
   }
 
-  /// Every record, with the stub of a workspace the server has that's incognito here now (`incognitoStub`).
+  /// Every record against the server's: the library's whole (what the server has that this Mac doesn't goes), the
+  /// extensions' as they're sent (`outgoingExtensions`: only an uninstall here deletes one).
+  private func noteAll() {
+    guard let ledger else { return }
+    let all = everything()
+    let extensions = outgoingExtensions()
+    ledger.mutate { state in
+      LiveSyncEngine.diffAll(all, collections: structure, state: &state, now: nowMS)
+        .union(LiveSyncEngine.diff(extensions, state: &state, now: nowMS))
+    }
+  }
+
+  /// Every record (not the extensions'), with the stub of a workspace the server has that's incognito here now
+  /// (`incognitoStub`).
   private func everything() -> [LiveRecordKey: LiveFields] {
     var out = keepingUnknown(LiveSyncRecords.all(sources))
     for (k, base) in ledger?.state.base ?? [:] where !base.isDeleted && k.hasPrefix(LiveSyncRecords.workspace + "/") {
@@ -361,6 +408,95 @@ public final class LiveSyncService: LiveSyncTap {
     // Weakly: the store is the open data's, let go with it on an account switch.
     if let s = sources.shortcuts { observe({ [weak s] in _ = s?.settings.settings }, as: LiveSyncRecords.commandsSetting) }
     if let t = sources.tips { observe({ [weak t] in _ = t.map(LiveSyncRecords.tipsRecord) }, as: LiveSyncRecords.tipsSetting) }
+    observeExtensions()
+  }
+
+  /// The extensions' settings (the account's set, places, defaults) and Chrome's list being in: a change is recorded like
+  /// a library setting's (`noteExtensions`).
+  private func observeExtensions() {
+    guard let m = sources.extensions else { return }
+    observe({ [weak m] in _ = (m?.settings, m?.isInstalledListCurrent) }, as: LiveSyncRecords.extensionsSetting)
+  }
+
+  /// The app's extensions, once it has them (they're made after live sync): their records sync from now on.
+  public func attachExtensions(_ model: ExtensionsModel) {
+    guard sources.extensions !== model else { return }
+    sources.extensions = model
+    guard isActive, let ledger else { return }
+    if ledger.state.joining, !ledger.state.webextJoined, !ledger.state.webextUnion {
+      ledger.mutate { state -> Set<String> in
+        state.webextUnion = true
+        return []
+      }
+    }
+    observeExtensions()
+    library.changeLog.touchSetting(LiveSyncRecords.extensionsSetting)
+  }
+
+  /// The extensions' records against the server's (an uninstall here is a record that goes). Rows that waited for
+  /// Chrome's list (`LiveSyncApplier.applyExtensions`) are applied once it's in.
+  private func noteExtensions() {
+    guard let ledger, let model = sources.extensions else { return }
+    healExtensions()
+    let records = outgoingExtensions()
+    ledger.mutate { LiveSyncEngine.diff(records, state: &$0, now: nowMS) }
+    // Uninstalls the server has (its row deleted, or it never had one, nothing pending): forgotten.
+    let confirmed = Set(model.settings.removedHere.filter { id in
+      let k = LiveRecordKey(LiveSyncRecords.webext, id).string
+      return ledger.state.pending[k] == nil && (ledger.state.base[k]?.isDeleted ?? true)
+    })
+    if !confirmed.isEmpty { model.forgetRemovals(confirmed) }
+    if ledger.state.hasPending { schedulePush(urgent: LiveSyncEngine.hasUrgent(ledger.state)) }
+    let waiting = ledger.state.unapplied.contains { k in LiveRecordKey(string: k).map { LiveSyncRecords.extensionCollections.contains($0.collection) } ?? false }
+    if waiting, model.isInstalledListCurrent, !running, !ledger.state.joining {
+      Task { [weak self] in await self?.applyUnapplied(); self?.noteExtensionsJoined() }
+    }
+  }
+
+  /// Rows of the account this Mac's extensions don't hold (`extensions.json` lost or unreadable: it started without them)
+  /// are taken in again rather than sent over: an extension's row missing from the account here (not uninstalled here,
+  /// nor another Mac's uninstall waiting) and, after a launch without the file, the defaults. They wait (unapplied) and
+  /// apply once Chrome's list is in.
+  private func healExtensions() {
+    guard let ledger, let model = sources.extensions, !ledger.state.joining else { return }
+    let removed = Set(model.settings.removedHere).union(model.settings.pendingUninstalls)
+    var heal: [String] = []
+    for (k, base) in ledger.state.base where !base.isDeleted && !ledger.state.unapplied.contains(k) {
+      guard let key = LiveRecordKey(string: k) else { continue }
+      if key.collection == LiveSyncRecords.webext {
+        guard model.settings.account[key.id] == nil, !removed.contains(key.id), ExtensionsModel.syncs(id: key.id),
+              model.info(key.id)?.isUnpacked != true, ledger.state.pending[k] == nil else { continue }
+        heal.append(k)
+      } else if key == LiveSyncRecords.extDefaultsKey, model.startedWithoutSettings {
+        heal.append(k)
+      }
+    }
+    if model.startedWithoutSettings { model.tookAccountDefaults() }
+    guard !heal.isEmpty else { return }
+    ledger.mutate { state -> Set<String> in
+      for k in heal {
+        state.unapplied.insert(k)
+        state.shown[k] = nil
+        state.pending[k] = nil
+      }
+      return Set(heal)
+    }
+  }
+
+  /// This Mac's extensions met the account's: a sync went through, Chrome's list is in, and the account's rows were
+  /// applied, its defaults included (`LiveSyncState.webextJoined`). Once.
+  private func noteExtensionsJoined() {
+    guard let ledger, let model = sources.extensions, !ledger.state.webextJoined, !ledger.state.joining, model.isInstalledListCurrent,
+          lastSynced != nil, lastError == nil else { return }
+    // The account's defaults applied (an extension's row that failed for good, a newer build's, doesn't hold it back).
+    guard !ledger.state.unapplied.contains(LiveSyncRecords.extDefaultsKey.string) else { return }
+    ledger.mutate { state -> Set<String> in
+      state.webextJoined = true
+      state.webextUnion = false
+      return []
+    }
+    writeState()
+    onExtensionsJoined?()
   }
 
   /// The keyboard settings against the server's (a remap reverted here is a record that goes).
@@ -374,11 +510,38 @@ public final class LiveSyncService: LiveSyncTap {
   /// The command settings' record with what the server's row holds that this build doesn't write
   /// (`LiveSyncRecords.keepingUnknown`).
   private func keepingUnknown(_ records: [LiveRecordKey: LiveFields]) -> [LiveRecordKey: LiveFields] {
-    let key = LiveSyncRecords.commandSettingsKey
-    guard let fields = records[key], let base = ledger?.state.base[key.string], !base.isDeleted else { return records }
     var out = records
+    let key = LiveSyncRecords.commandSettingsKey
+    guard let fields = records[key], let base = ledger?.state.base[key.string], !base.isDeleted else { return out }
     out[key] = LiveSyncRecords.keepingUnknown(fields, base: base.fields)
     return out
+  }
+
+  /// The extensions' records as this Mac sends them, built from what it has: each of its own against what it showed of
+  /// the account's row (`LiveSyncRecords.outgoingWebext`, judged against what the diff compares with:
+  /// `LiveSyncEngine.comparedFields`), and a delete only for one uninstalled here. One the account has that this Mac
+  /// doesn't hold (a lost file, unpacked here, another Mac's uninstall waiting) isn't compared at all.
+  private func outgoingExtensions() -> [LiveRecordKey: LiveFields?] {
+    guard let ledger, let model = sources.extensions else { return [:] }
+    var out: [LiveRecordKey: LiveFields?] = [:]
+    for (key, fields) in LiveSyncRecords.extensionRecords(sources) {
+      out[key] = outgoingExtension(key, fields, against: LiveSyncEngine.comparedFields(key.string, ledger.state))
+    }
+    for id in model.settings.removedHere where out[LiveRecordKey(LiveSyncRecords.webext, id)] == nil {
+      out[LiveRecordKey(LiveSyncRecords.webext, id)] = .some(nil)
+    }
+    // Made here and gone again before the server heard of it.
+    for k in ledger.state.pending.keys where ledger.state.base[k] == nil {
+      guard let key = LiveRecordKey(string: k), LiveSyncRecords.extensionCollections.contains(key.collection), out[key] == nil else { continue }
+      out[key] = .some(nil)
+    }
+    return out
+  }
+
+  /// A record as it's sent: a `webext` one against `shown` (`LiveSyncRecords.outgoingWebext`), any other as it is.
+  private func outgoingExtension(_ key: LiveRecordKey, _ fields: LiveFields, against shown: LiveFields?) -> LiveFields {
+    guard key.collection == LiveSyncRecords.webext else { return fields }
+    return LiveSyncRecords.outgoingWebext(fields, shown: shown) { [library] in LiveSyncRecords.keepsExtensions(ofWorkspace: $0, in: library) }
   }
 
   /// The collections a whole library's records cover here.
@@ -387,6 +550,13 @@ public final class LiveSyncService: LiveSyncTap {
   /// The keyboard settings are compared with the server's: they're here, and no longer what the profile started with
   /// (untouched, they wait for the account's, and the server's rows are never taken for ones deleted here).
   private var syncsCommands: Bool { sources.shortcuts?.settings.settings.untouched == false }
+
+  private var syncsCookies: Bool { sync?.autoSync.contains(.cookies) == true }
+
+  private var hasSendableChanges: Bool {
+    guard let ledger else { return false }
+    return syncsCookies ? ledger.state.hasPending : ledger.state.pending.keys.contains { !$0.hasPrefix(LiveSyncRecords.cookies + "/") }
+  }
 
   private func observe(_ read: @escaping @MainActor () -> Void, as setting: String) {
     guard isActive else { return }
@@ -436,6 +606,7 @@ public final class LiveSyncService: LiveSyncTap {
         // The keyboard met this account's before: the first sync's rule (the first Mac's keyboard whole) is behind it, so
         // after a reset its remaps merge like any other record.
         fresh.commandsJoined = ledger.state.commandsJoined
+        fresh.webextJoined = ledger.state.webextJoined
         // Another Mac's reset: this Mac's session doesn't go up into the emptied account; it waits for that Mac's and
         // then asks. Its own reset: it goes up again at once.
         if !ledger.state.resetHere { fresh.afterReset = nowMS }
@@ -461,6 +632,7 @@ public final class LiveSyncService: LiveSyncTap {
       sync?.noteFailure(lastError)
     }
     if same() { await applyUnapplied() }
+    if same() { noteExtensionsJoined() }
     if same(), caughtUp { await meetShelves(same: same) }
     if same() { noteShelvesMet() }
     writeState()
@@ -584,6 +756,10 @@ public final class LiveSyncService: LiveSyncTap {
       state.afterReset = ledger.state.afterReset
       // Rejoining after a reset: the keyboard met this account's before (a new account's state starts without it).
       state.commandsJoined = ledger.state.commandsJoined
+      state.webextJoined = ledger.state.webextJoined
+      // A first join for this account here: this Mac's extensions join the account's (`LiveExtensions.swift`). (A build
+      // without them, or before they're attached: `attachExtensions` marks a join still under way.)
+      state.webextUnion = !state.webextJoined && sources.extensions != nil
       guard same() else { return }
       ledger.replace(with: state)
       resetShelvesWait()
@@ -601,12 +777,18 @@ public final class LiveSyncService: LiveSyncTap {
     var pushes = 0
     for _ in 0..<40 {
       // At most 500 changes and about 3 MB a push (the server takes 4).
+      let includeCookies = syncsCookies
       var budget = Self.pushBytes
-      let changes = Self.within(&budget, LiveSyncEngine.changes(ledger.state))
+      let changes = Self.within(&budget, LiveSyncEngine.changes(ledger.state, includeCookies: includeCookies))
       // What the changes were made from (a cookie check may note more while the visits are read).
       let sent = ledger.state.pending
       let fetched = try await pendingVisits(limit: 500 - changes.count)
       guard same() else { return }
+      // The setting can change while visits are read. Reselect with cookies off before starting a new request.
+      if includeCookies, !syncsCookies {
+        if !fetched.isEmpty { visitsPending = true }
+        continue
+      }
       let visits = Self.within(&budget, fetched.map(Self.change))
       if visits.count < fetched.count { visitsPending = true }
       guard !changes.isEmpty || !visits.isEmpty else { break }
@@ -635,7 +817,7 @@ public final class LiveSyncService: LiveSyncTap {
     }
     // Years of history go up over several syncs, one after the other; so does a first upload of 20,000 bookmarks, or a
     // 20,000-page delete, without leaving what's behind it (the workspaces' changes) for the next poll.
-    if visitsPending || (pushes == 40 && ledger.state.hasPending) { schedulePush(urgent: true) }
+    if visitsPending || (pushes == 40 && hasSendableChanges) { schedulePush(urgent: true) }
     if !pushed {
       let pulled = try await pullPages(after: ledger.state.cursor, token: token, same: same)
       ringable(pulled.doorbell, token: token)
@@ -1050,18 +1232,23 @@ public final class LiveSyncService: LiveSyncTap {
     // and dividers closed there meanwhile go here too, instead of going up again.
     let reattached = detached.subtracting(ledger.state.detached)
     if !reattached.isEmpty { apply(closedThere(in: reattached), summary: &summary) }
+    if !summary.changedWorkspaceProfiles.isEmpty { didChangeWorkspaceProfiles?(summary.changedWorkspaceProfiles) }
     // After the profiles: a set of a profile that came in this sync has it now.
-    if !cookiePlan.isEmpty, let cookies, sync?.autoSync.contains(.cookies) == true {
+    if !cookiePlan.isEmpty, let cookies, syncsCookies {
       var result = LiveApplyResult()
+      let version = cookiePreferenceVersion
       // The engine's cookie calls go on after a cancel: each write checks live sync still runs for this data (an
       // account switch stops it while a read is under way), and what wasn't written stays unapplied.
-      let proceed = { [weak self] in self?.isStopped == false && self?.isActive == true && self?.ledger === ledger }
+      let proceed = { [weak self] in
+        self?.isStopped == false && self?.isActive == true && self?.ledger === ledger && self?.syncsCookies == true
+          && self?.cookiePreferenceVersion == version
+      }
       let (failed, stored) = await cookies.apply(cookiePlan, profiles: library.profiles, while: proceed)
-      guard proceed() else { return }
-      result.failed = failed
-      // What the engine stored otherwise than sent stays this Mac's own (held), not its change.
-      for key in stored.keys { result.declined[key] = [LiveCookies.field] }
-      if self.ledger === ledger {
+      guard isActive, self.ledger === ledger else { return }
+      if proceed() {
+        result.failed = failed
+        // What the engine stored otherwise than sent stays this Mac's own (held), not its change.
+        for key in stored.keys { result.declined[key] = [LiveCookies.field] }
         let planned = Set(cookiePlan.upserts.keys).union(cookiePlan.deletes)
         ledger.mutate { state -> Set<String> in
           LiveSyncEngine.applied(result, planned: planned, local: stored, state: &state)
@@ -1109,6 +1296,7 @@ public final class LiveSyncService: LiveSyncTap {
   private func apply(_ plan: LiveApplyPlan, summary: inout LiveSyncApplySummary) {
     guard let ledger, !plan.isEmpty else { return }
     var applier = LiveSyncApplier(sources: sources)
+    applier.extensionsUnion = ledger.state.webextUnion
     if let willRemoveTabs { applier.willRemoveTabs = willRemoveTabs }
     if let willRemoveWorkspaces { applier.willRemoveWorkspaces = willRemoveWorkspaces }
     if let isLoaded { applier.isLoaded = isLoaded }
@@ -1122,7 +1310,13 @@ public final class LiveSyncService: LiveSyncTap {
     let (result, applied) = applier.apply(plan)
     let touched = Set(result.declined.keys).union(result.failed)
     var local: [LiveRecordKey: LiveFields] = [:]
-    for key in touched { local[key] = LiveSyncRecords.record(for: key, in: sources) }
+    for key in touched {
+      local[key] = LiveSyncRecords.record(for: key, in: sources)
+      // An extension's as it's sent once the row is applied: against the row.
+      if key.collection == LiveSyncRecords.webext, let fields = local[key] {
+        local[key] = outgoingExtension(key, fields, against: ledger.state.base[key.string].flatMap { $0.isDeleted ? nil : $0.fields })
+      }
+    }
     local = keepingUnknown(local)
     let planned = Set(plan.upserts.keys).union(plan.deletes)
     ledger.mutate { state -> Set<String> in
@@ -1135,6 +1329,7 @@ public final class LiveSyncService: LiveSyncTap {
     summary.changed += applied.changed
     summary.deleted += applied.deleted
     summary.deletedProfiles += applied.deletedProfiles
+    summary.changedWorkspaceProfiles.formUnion(applied.changedWorkspaceProfiles)
     summary.sitesChanged = summary.sitesChanged || applied.sitesChanged
     summary.republish.formUnion(applied.republish)
   }
@@ -1166,7 +1361,8 @@ public final class LiveSyncService: LiveSyncTap {
   /// The cookies are read every `cookieInterval` (and at quit, `checkCookies`): what changed is pending.
   private func startCookieChecks() {
     cookieTask?.cancel()
-    guard cookies != nil else { return }
+    cookieTask = nil
+    guard cookies != nil, sync?.autoSync.contains(.cookies) == true else { return }
     let interval = cookieInterval
     cookieTask = Task { [weak self] in
       while !Task.isCancelled {
@@ -1180,27 +1376,30 @@ public final class LiveSyncService: LiveSyncTap {
   /// site when nil), after the engine did: the sites it emptied go up marked `cleared`, so the server takes them even
   /// when they're many (`live.ts` `cookieWipe` refuses 5 or more unmarked empty sets as a wipe). Only this act marks: an
   /// empty set the cookie check finds on its own (a site's sign-out, or the engine losing them) never is. Checks the
-  /// cookies at once.
+  /// cookies at once when enabled. With only Cookies off, the intention waits in memory until checks resume.
   public func websiteDataCleared(profile: BrowserProfile, sites: [String]?) {
     guard isActive, let ledger else { return }
     let prefix = LiveSyncRecords.cookies + "/" + LiveCookies.profileKey(profile) + "/"
-    let keys = sites.map { $0.map { prefix + (WebsiteDataCatalog.site(ofCookieDomain: $0) ?? $0.lowercased()) } }
+    // Engine site keys can be narrower than the legacy sync groups. Only mark a matching group as deliberately cleared.
+    let keys = sites.map { $0.filter { WebsiteDataCatalog.site(ofCookieDomain: $0) == $0 }.map { prefix + $0 } }
       ?? ledger.state.base.keys.filter { $0.hasPrefix(prefix) }
     guard !keys.isEmpty else { return }
     clears += 1
     for k in keys { clearedHere[k] = clears }
-    Task { [weak self] in await self?.checkCookies() }
+    if syncsCookies { Task { [weak self] in await self?.checkCookies() } }
   }
 
   /// Reads the cookies and notes how they differ from the server's.
   public func checkCookies() async {
-    guard isActive, let cookies, sync?.autoSync.contains(.cookies) == true, let seen = ledger?.state.base else { return }
+    guard isActive, syncsCookies, let cookies, let ledger else { return }
+    let seen = ledger.state.base
+    let version = cookiePreferenceVersion
     // Clears made before this read began: what it finds of their sites is after them.
     let clearedBefore = clears
     let records = await cookies.records(profiles: library.profiles)
     // The person cleared website data during this read: it may be from before the clear, and would take back the empty
     // sets the clear's own check notes (that check, which follows every clear, reads it whole).
-    guard isActive, let ledger, clears == clearedBefore else { return }
+    guard isActive, syncsCookies, self.ledger === ledger, cookiePreferenceVersion == version, clears == clearedBefore else { return }
     // A site the server has cookies for and this Mac has none: an empty set.
     var local: [LiveRecordKey: LiveFields?] = records.mapValues { .some($0) }
     for k in ledger.state.base.keys where k.hasPrefix(LiveSyncRecords.cookies + "/") {
@@ -1261,7 +1460,7 @@ public final class LiveSyncService: LiveSyncTap {
       while !Task.isCancelled {
         do { try await Task.sleep(for: interval) } catch { return }
         guard let self, self.isActive else { return }
-        if !self.isDoorbellConnected || self.state.hasPending || self.lastError != nil { await self.syncNow() }
+        if !self.isDoorbellConnected || self.hasSendableChanges || self.lastError != nil { await self.syncNow() }
       }
     }
   }

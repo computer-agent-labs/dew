@@ -1,0 +1,50 @@
+<!doctype html><html><head><meta charset="utf-8"><title>DRM fails</title></head>
+<body style="background:#202020;color:#eee;font:16px system-ui">
+<h1>Protected video that can't play (E2E)</h1>
+<video id="v" width="320" height="180" muted playsinline src="../media/test-h264.mp4"></video>
+<p id="s">start</p>
+<script>
+// WebKit routing's funnel, both engines (webkit-routing E2E). FairPlay is asked for. In Chromium it's refused and the
+// page goes on to play its stream anyway, which fails (an error, or no progress 5 s after play): "protected playback
+// failed" (a refusal alone, or media that plays, isn't). In a WebKit page it's granted and the element
+// plays FairPlay for real (EZDRM's public demo stream, as fairplay.html?lic=deny), its licence refused by the fixture
+// server: the element is FairPlay by its own `encrypted` event and waits for a key that never comes (a physical Mac:
+// test Macs make no licence request).
+const M3U8 = 'https://fps.ezdrm.com/demo/video/ezdrm.m3u8';
+const CERT = 'https://fps.ezdrm.com/demo/video/eleisure.cer';
+const v = document.getElementById('v'), s = document.getElementById('s');
+const T = window.__drm = { stage: 'start', initDataType: null };
+const say = t => { T.stage = t; s.textContent = t; };
+(async () => {
+  const cfg = [{ initDataTypes: ['sinf', 'skd', 'cenc'], videoCapabilities: [{ contentType: 'application/vnd.apple.mpegurl' }, { contentType: 'video/mp4' }] }];
+  let access;
+  try { access = await navigator.requestMediaKeySystemAccess('com.apple.fps', cfg); } catch (e) {
+    say('access-refused:' + e.name);
+    v.src = M3U8;
+    v.play().catch(() => {});
+    return;
+  }
+  say('access');
+  v.addEventListener('encrypted', async e => {
+    T.initDataType = e.initDataType;
+    try {
+      if (!v.mediaKeys) {
+        const keys = await access.createMediaKeys();
+        const cr = await fetch(CERT);
+        await keys.setServerCertificate(await cr.arrayBuffer());
+        await v.setMediaKeys(keys);
+      }
+      const session = v.mediaKeys.createSession();
+      session.addEventListener('message', async m => {
+        const r = await fetch(location.origin + '/status/403', { method: 'POST', body: m.message });
+        say('licence-http-' + r.status);
+      });
+      await session.generateRequest(e.initDataType, e.initData);
+      if (T.stage === 'access') say('requested');
+    } catch (err) { say('error:' + (err && err.name)); }
+  });
+  v.addEventListener('waitingforkey', () => { if (!T.stage.startsWith('licence')) say('waiting-for-key'); });
+  v.src = M3U8;
+  v.play().catch(() => {});
+})();
+</script></body></html>

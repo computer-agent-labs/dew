@@ -28,8 +28,10 @@ extension BrowserActions {
   /// A real page of a workspace that edits applets, while its set has room (not one in a mini-window).
   public func canPinAsApplet(_ tab: BrowserTab) -> Bool {
     guard let workspace = tab.workspace, appletPlacesLeft(in: workspace) > 0 else { return false }
+    // (The tour's practice pages stay in the Playground.)
     return tab.url != nil && !tab.isNewPage && !tab.liveState.pendingDeletion
-      && tab.liveState.miniWindowID == nil
+      && tab.liveState.miniWindowID == nil && tab.dewPage != .agentThread && !library.agentThreadSourceIsPrivate(tab)
+      && !tab.isPlaygroundPractice
   }
 
   /// A workspace that shows `scope`'s set: the current one if it does, else the most recently used workspace on the

@@ -63,6 +63,9 @@ final class ExtensionSidePanels {
     }
   }
 
+  /// Panels still being made (the specs wait on it).
+  var isMakingPanels: Bool { !opening.isEmpty }
+
   /// The panel for `extensionID` in the right panel (the view shows it while it's `shown`).
   func shownSession(_ extensionID: String) -> Session? { shown?.extensionID == extensionID ? shown : nil }
 
@@ -136,9 +139,18 @@ final class ExtensionSidePanels {
         return
       }
       let closedMeanwhile = self.opening.removeValue(forKey: key) == true
-      guard let handle else { return }
+      if closedMeanwhile, !options.isPageSpecific, let old = self.windowPanel, old.extensionID == id {
+        // The side panel was closed meanwhile: the default panel this one was to replace goes with it, made or not.
+        self.close(old)
+      }
+      guard let handle else {
+        // Not made: a default panel it was to replace shows again where it may.
+        self.refresh()
+        return
+      }
       if closedMeanwhile {
         handle.close(force: true)
+        self.refresh()
         return
       }
       let session = Session(extensionID: id, url: options.url, isPageSpecific: options.isPageSpecific, page: tab, handle: handle)
@@ -182,17 +194,30 @@ final class ExtensionSidePanels {
 
   // MARK: Following the page in front
 
+  /// A new default panel of the same extension is being made to replace the default panel (a click on a private page it
+  /// wasn't allowed on): the old one stays hidden meanwhile. Allowing the extension there is part of making the new one,
+  /// and would otherwise show the old one on that page until the new one is there.
+  private var windowPanelBeingReplaced: Bool {
+    guard let session = windowPanel else { return false }
+    return opening[Self.openingKey(session.extensionID, page: nil)] != nil
+  }
+
   /// The panel for the page in front: its own, else the default panel when the page has it, else none.
   func refresh() {
     for (id, session) in pagePanels where session.page == nil { pagePanels[id] = nil; close(session) }
     guard let page = system?.activeBrowser() else {
       // The page in front has no browser yet (just made): the default panel stays, a page's own goes; looked at again
       // shortly, once it has one.
-      show(shown === windowPanel ? shown : nil)
+      show(shown === windowPanel && !windowPanelBeingReplaced ? shown : nil)
       if windowPanel != nil || !pagePanels.isEmpty { retryRefresh() }
       return
     }
     var candidate = pagePanels[page.id]
+    if candidate == nil, windowPanelBeingReplaced {
+      // The new default panel shows once made (`open`).
+      show(nil)
+      return
+    }
     if candidate == nil, let session = windowPanel, let lookup = controller?.sidePanelLookup(session.extensionID, for: page) {
       let options: ExtensionSidePanelOptions
       switch lookup {
@@ -264,8 +289,10 @@ final class ExtensionSidePanels {
   func closeShown() { closeSidePanel() }
 
   /// What closing Chrome's side panel does: the panel showing goes, and the window's (default) panel with it, so none
-  /// comes back on the next page; pages' own panels behind their pages stay.
+  /// comes back on the next page; pages' own panels behind their pages stay. Panels still being made close as soon as
+  /// they're there, as on a second click.
   func closeSidePanel() {
+    for key in opening.keys { opening[key] = true }
     if let session = shown { close(session) }
     if let session = windowPanel { close(session) }
     refresh()

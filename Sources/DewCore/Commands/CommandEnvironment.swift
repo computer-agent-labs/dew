@@ -93,6 +93,18 @@ public final class CommandEnvironment {
   /// Command-bar openings reuse the rows that never change (`CommandRegistry.row(of:in:)`); off with
   /// `DEW_PALETTE_CACHE_OFF=1` (tests turn it off to compare).
   public var paletteCachesFixedRows = !CommandRegistry.fixedRowCacheOff
+  /// Tips: what the person did with commands and keys (`HintReporter`; the app shares its `BrowserActions`' one).
+  public var hints = HintReporter()
+  /// Commands running inside one another: only the outermost says which page came to the front.
+  private var runDepth = 0
+  /// Commands run so far, and how many had run when the modal that's up was presented. Help's rows run one each
+  /// (`ModalSearchList` closes Help, then runs the row's command, in one turn): none by the turn after it closed means
+  /// the person left it empty-handed.
+  private var runCount = 0
+  private var runCountAtModal = 0
+  /// The Lazy Search that just closed was left on three words or more with nothing picked (the app's `CommandSystem`
+  /// holds its model). What was typed stays there: only the answer comes back.
+  public var closedLazySearchWasLeftEmpty: (() -> Bool)?
 
 
   public init(context: any CommandContext, settingsPersistence: any CommandSettingsPersistence, keyboardLayoutID: String? = nil) {
@@ -198,16 +210,31 @@ public final class CommandEnvironment {
   /// or the copy came from Dew itself (Copy link): then it isn't offered again.
   public var copySeen: (count: Int, at: Date, done: Bool)?
 
-  /// `source`: how it was run, for analytics (`command_used`); nil: its keys, else a button or another control.
-  public func run(_ id: CommandID, keyboardShortcut: Bool = false, eventCharacters: String? = nil, source: AnalyticsCommandSource? = nil) {
+  /// - Parameters:
+  ///   - source: how it was run, for analytics (`command_used`); nil: its keys, else a button or another control.
+  ///   - via: how the person ran it, for Tips (`HintEvent.command`). Nil: by its key (`keyboardShortcut`), else some other
+  ///     way. The key pipeline passes `.classicKey` for a classic alias of a command with a Dew key.
+  public func run(_ id: CommandID, keyboardShortcut: Bool = false, eventCharacters: String? = nil,
+                  source: AnalyticsCommandSource? = nil, via: HintVia? = nil) {
     guard allowsBrowserCommands() || [.showEmojiPicker, .windowFullscreen].contains(id) else { return }
     lastExecutedCommandID = id
     noteRun(id, source: source ?? (keyboardShortcut ? .shortcut : .button))
-    if let definition = definition(id) {
-      definition.perform(CommandInvocation(env: self, keyboardShortcut: keyboardShortcut, eventCharacters: eventCharacters))
-    } else if let classic = DefaultShortcuts.classic.first(where: { $0.trapID == id }) {
-      runClassicTrap(classic)
+    guard let definition = definition(id) else {
+      if let classic = DefaultShortcuts.classic.first(where: { $0.trapID == id }) { runClassicTrap(classic) }
+      return
     }
+    // Nobody listening (tests, Tips off for this launch), or not the person (a script, the `dew` tool): nothing to note.
+    let listening = hints.sink != nil && !hints.isAutomated
+    let via = via ?? (keyboardShortcut ? .key : .other)
+    let byKey = via == .key || via == .classicKey
+    let pageBefore = listening && byKey && runDepth == 0 ? context.activeTabID : nil
+    runDepth += 1
+    runCount += 1
+    definition.perform(CommandInvocation(env: self, keyboardShortcut: keyboardShortcut, eventCharacters: eventCharacters))
+    runDepth -= 1
+    guard listening else { return }
+    hints.report(.command(id, via: via))
+    if byKey, runDepth == 0, let page = context.activeTabID, page != pageBefore { hints.pageSwitched(page, via: .key) }
   }
 
   /// Runs `id` on a named page or workspace (`CommandInvocationTarget`), in `window`'s context when that isn't the active
@@ -252,6 +279,11 @@ public final class CommandEnvironment {
     definition(id).flatMap { registry.row(of: $0, in: self, cached: paletteCachesFixedRows) }
   }
 
+  /// Human-readable title for any command, falling back to shortcut-only names for Settings-only commands.
+  public func commandTitle(for id: CommandID) -> String? {
+    row(id)?.title ?? Commands.shortcutOnlyName(id, rowTitles: [:])
+  }
+
   /// The keycaps a row shows: its fixed shortcut or the command's current shortcut.
   public func rowShortcutStrings(_ id: CommandID, row: CommandRow) -> [String] {
     row.fixedShortcut.map(shortcuts.keycaps(for:)) ?? shortcuts.keycaps(for: id)
@@ -272,12 +304,14 @@ public final class CommandEnvironment {
     let override = keyboard.overrideMode
     let appFieldFocused: Bool = {
       switch snapshot.responder {
-      case .webContent, .window: return false
+      case .webContent, .window, .findField: return false
       case .textField, .devTools, .extensionPopup: return true
       }
     }()
-    // Typing in a web view — a page or an extension popup: no Dew shortcuts.
+    // Typing in a web view — a page or an extension popup — or in the find bar's field over a
+    // page: no Dew shortcuts.
     let webViewFocused = ((snapshot.isWebContent && !overPageTyping) || snapshot.responder == .extensionPopup) && snapshot.editableFocused
+      || (snapshot.responder == .findField && !overPageTyping)
     if case .miniWindow(let tabID) = snapshot.window {
       // A sign-in popup over the mini-window's page: its own commands, like the main window's.
       if context.popupModalTabID != nil { return (!webViewFocused || override) && !appFieldFocused ? .popup : nil }
@@ -394,22 +428,31 @@ public final class CommandEnvironment {
   }
 
   // MARK: Nudges
+  //
+  // Both were toasts shown every time. Now they are chances Tips count (`HintEvent.shortcutChance`): the engine shows
+  // "Next time, use the shortcut!" / "Next time, try the Dew way!" after a few, paced like any hint, and never again
+  // once the person uses the key (`HintID.shortcut`, `.dewWay`).
 
-  /// "Next time, use the shortcut!" (panel opened with the mouse).
+  /// A panel was opened with the pointer and its command has a key the person could have used.
   public func shortcutNudge(for id: CommandID) {
-    guard let shortcut = shortcuts.displayShortcut(for: id) else { return }
-    context.showToast(ToastRequest(id: id.rawValue, title: "Next time, use the shortcut!", icon: "keyboard.fill", decaying: true, shortcut: shortcut))
+    guard shortcuts.displayShortcut(for: id) != nil else { return }
+    hints.report(.shortcutChance(id, classic: false))
   }
 
-  /// "Next time, try the Dew way!" after using a Modern-mode classic alias whose command has another shortcut.
-  public func classicShortcutNudgeIfNeeded(for usedShortcut: Shortcut) {
+  /// The command a Modern-mode classic alias stands for, when Dew has another key for it (⌘Z for Z): what "the Dew
+  /// way" would teach. Nil for any other shortcut.
+  public func classicAliasCommand(for usedShortcut: Shortcut) -> CommandID? {
     guard let classic = shortcuts.modernClassicAlias(for: usedShortcut),
+          // Compared as the mapping has it (French ⌘[ is ⌘[, whatever its key reads).
           let hint = shortcuts.hintShortcut(for: classic.command), hint != usedShortcut, shortcuts.onLayout(hint) != usedShortcut
-    else { return }
-    // Compared as the mapping has it (French ⌘[ is ⌘[, whatever its key reads), shown as its key reads (⌘^).
-    let suggested = shortcuts.keycap(hint)
-    context.showToast(ToastRequest(id: suggested.strings.joined(separator: " "), title: "Next time, try the Dew way!", icon: "keyboard.fill",
-                                   decaying: true, shortcut: suggested, shortcutText: "Hit"))
+    else { return nil }
+    return classic.command
+  }
+
+  /// A Modern-mode classic alias was used where the command has a Dew key.
+  public func classicShortcutNudgeIfNeeded(for usedShortcut: Shortcut) {
+    guard let command = classicAliasCommand(for: usedShortcut) else { return }
+    hints.report(.shortcutChance(command, classic: true))
   }
 
   /// Modern-mode "About Shortcuts…" teaching alert for an unmapped classic shortcut.
@@ -436,13 +479,18 @@ public final class CommandEnvironment {
       ]), large: false))
   }
 
-  /// Change the default mapping. Switching to Modern forces single-key shortcuts on; switching style also moves
-  /// "When shortcuts clash" to the new style's default, unless it was picked by hand (2026-11-09).
+  /// Change the default mapping. Switching to Modern forces single-key shortcuts on; switching to Traditional turns
+  /// single-key shortcuts off by default (opt-in in Settings › Shortcuts). Switching style also moves "When shortcuts
+  /// clash" to the new style's default, unless it was picked by hand.
   public func setMappingMode(_ mode: ShortcutMappingMode) {
     var updated = settings.settings
     let switched = updated.shortcutMappingMode != mode
     updated.shortcutMappingMode = mode
-    if mode == .modern { updated.enableSingleKeyShortcuts = true }
+    if mode == .modern {
+      updated.enableSingleKeyShortcuts = true
+    } else if switched {
+      updated.enableSingleKeyShortcuts = false
+    }
     if switched, !updated.shortcutPreferenceSetByHand {
       updated.shortcutPreference = CommandSettings.defaultShortcutPreference(for: mode)
     }
@@ -495,6 +543,21 @@ extension CommandEnvironment: ModalCenterDelegate {
     extensions?.modalDidChange(from: oldValue, to: newValue)
     if (oldValue == nil) != (newValue == nil) { context.modalPresentationDidChange(isPresented: newValue != nil) }
     if let newValue { modalPresented?(newValue, modals.modalID) }
+    if newValue != nil { runCountAtModal = runCount }
+    if let oldValue, newValue == nil { noteLeftEmptyHanded(oldValue) }
+  }
+
+  /// Someone who looked for a page in Lazy Search and left without picking anything (History's tip). Closing Help
+  /// never counts as looking for browsing history; nor does ⌥⌘N's bar, an address being edited, or a filtered list.
+  private func noteLeftEmptyHanded(_ closed: Modal) {
+    guard hints.sink != nil, !hints.isAutomated else { return }
+    switch closed {
+    case .lazySearch(let request):
+      guard !request.opensInMiniWindow, request.filter == nil, request.tabID == nil else { return }
+      if closedLazySearchWasLeftEmpty?() == true { hints.signal(.lookedLost) }
+    default:
+      break
+    }
   }
 }
 

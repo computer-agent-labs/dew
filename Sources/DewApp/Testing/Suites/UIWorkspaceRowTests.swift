@@ -11,7 +11,7 @@ extension UISuites {
   func addWorkspaceRowTests(_ s: E2ESuite) {
     let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
 
-    s.test("workspace row: resting on the icon drops it, a tile switches, the name edits without opening it, the icon pins it",
+    s.test("workspace row: hover shows chevron without opening, clicking opens it, a tile switches, ⋯ edits",
            requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -21,18 +21,47 @@ extension UISuites {
       let away = try awayFromSidebar(ctx, w)
       await E2EInput.hover(to: away, in: w)
       await ctx.sleep(0.4)
-      ctx.expect(E2EViewFrames.frame("workspaceRow.toggle", in: w) != nil, "the title has the workspaces icon")
+      ctx.expect(E2EViewFrames.frame("workspaceRow.toggle", in: w) != nil, "the title has the workspaces button")
+      ctx.expect(E2EViewFrames.frame("workspaceRow.chevron", in: w) == nil, "no chevron off the title")
       ctx.expect(!row.isVisible, "closed at rest")
 
-      let icon = try await ctx.visibleControl("workspaceRow.toggle", in: w, "the title's icon")
-      await E2EInput.hover(to: NSPoint(x: icon.midX, y: icon.midY), in: w)
-      try await ctx.waitUntil("resting on the icon drops the row", timeout: 2) { row.isInteractive }
+      // Hovering the workspace title swaps the workspace icon in-place with a downward chevron and does NOT auto-open the row.
+      let button = try await ctx.visibleControl("workspaceRow.toggle", in: w, "the title's workspaces button")
+      let titleTextBefore = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.titleText", in: w), "the workspace title text at rest")
+      let iconBoxBefore = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.icon", in: w), "the workspace icon at rest")
+      await E2EInput.hover(to: NSPoint(x: button.midX, y: button.midY), in: w)
+      try await ctx.waitUntil("hovering the title swaps the icon with the downward chevron", timeout: 1.5) {
+        E2EViewFrames.frame("workspaceRow.chevron", in: w) != nil
+      }
+      await ctx.sleep(0.6)
+      ctx.expect(!row.isVisible, "hovering the workspace title does not auto-open the row")
+      ctx.expect(!row.bubbleRaised, "hovering does not raise the drip circle")
+      let chevron = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.chevron", in: w), "the hover chevron")
+      let iconBox = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.icon", in: w), "the workspace icon")
+      let titleText = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.titleText", in: w), "the workspace title text")
+      let moreOnHover = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.settings", in: w), "the hover ⋯")
+      ctx.expect(abs(chevron.midX - iconBox.midX) < 0.5 && abs(chevron.midY - iconBox.midY) < 0.5,
+                 "the chevron replaces the workspace icon in-place", "chevron=\(chevron) icon=\(iconBox)")
+      ctx.expect(abs(titleText.minX - titleTextBefore.minX) < 0.5 && abs(iconBox.minX - iconBoxBefore.minX) < 0.5,
+                 "hovering causes zero horizontal movement of the icon or title text")
+      ctx.expect(abs(chevron.midY - iconBox.midY) < 0.5 && abs(iconBox.midY - titleText.midY) < 0.5
+                   && abs(titleText.midY - moreOnHover.midY) < 0.5,
+                 "chevron, icon slot, title text, and ⋯ share one horizontal centerline",
+                 "chevron=\(chevron.midY) icon=\(iconBox.midY) text=\(titleText.midY) more=\(moreOnHover.midY)")
+      _ = ctx.capture(w, "workspace-row-title-hover")
+
+      // Clicking the chevron/title opens and pins the row, and switches the chevron back to the workspace icon.
+      await E2EInput.click(at: NSPoint(x: chevron.midX, y: chevron.midY), in: w)
+      try await ctx.waitUntil("clicking the chevron opens the row", timeout: 2) { row.isInteractive && row.isPinned }
+      try await ctx.waitUntil("once clicked open, the chevron switches back to the workspace icon", timeout: 1.5) {
+        E2EViewFrames.frame("workspaceRow.chevron", in: w) == nil
+      }
       _ = ctx.capture(w, "workspace-row-open")
       let target: Workspace = try ctx.unwrap(app.library.visibleWorkspaces.first { (ws: Workspace) in
         ws.id.uuidString != home.ws && rowTile(d, ws.id.uuidString) != nil
       }, "another workspace's tile in view")
       let tile = try ctx.unwrap(rowTile(d, target.id.uuidString), "its tile")
-      await E2EInput.hover(to: NSPoint(x: icon.midX, y: tile.midY), in: w)
+      await E2EInput.hover(to: NSPoint(x: tile.midX, y: tile.midY), in: w)
       await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: w)
       try await ctx.waitUntil("a tile click goes there and the row closes", timeout: 2) {
         app.currentWorkspace === target && !row.isVisible
@@ -42,15 +71,6 @@ extension UISuites {
       try await ctx.waitUntil("back home", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
       await E2EInput.hover(to: away, in: w)
       await ctx.sleep(0.5)
-      // The name opens the row too: the icon comes first, then the name, and the whole of them is the workspaces
-      // button.
-      let button = try await ctx.visibleControl("workspaceRow.toggle", in: w, "the title's workspaces button")
-      let onName = NSPoint(x: button.minX + 60, y: button.midY)
-      await E2EInput.hover(to: onName, in: w)
-      try await ctx.waitUntil("resting on the name drops the row", timeout: 2) { row.isInteractive }
-      await E2EInput.hover(to: away, in: w)
-      try await ctx.waitUntil("leaving closes it", timeout: 2) { !row.isVisible }
-      await ctx.sleep(0.3)
 
       // The ⋯ shows while the title is hovered (its end, past the workspaces button) and edits; the row never opens on
       // the way.
@@ -75,12 +95,9 @@ extension UISuites {
       try await ctx.waitUntil("the ⋯ opens the workspace's settings", timeout: 2) {
         app.currentWorkspace?.liveState.editingAttribute != nil
       }
-      // The icon's circle stays down behind the settings (it stayed up; the pointer's moves go to the
-      // popover then). Its native view's moving layer: opacity 0 is down.
       ctx.expect(row.glyphAnchor?.subviews.first?.layer?.opacity == 0, "the icon's circle is down while editing")
       await watch.value
       ctx.expect(!opened && !row.isVisible, "the row never opened on the way to editing, nor while editing")
-      // Esc reverts a name being typed first; a click on the page closes the settings.
       await E2EInput.press(.escape, in: w)
       await ctx.sleep(0.2)
       if app.currentWorkspace?.liveState.editingAttribute != nil { await E2EInput.click(at: away, in: w) }
@@ -89,10 +106,15 @@ extension UISuites {
       try await ctx.waitUntil("nothing out", timeout: 2) { !row.isVisible }
       await ctx.sleep(0.4)
 
-      // The way a hand goes there (the settings didn't open): over the name, so the row drops, then on
-      // to the ⋯ and a click. The settings open, and stay.
-      await E2EInput.hover(to: onName, in: w)
-      try await ctx.waitUntil("over the name the row drops", timeout: 2) { row.isInteractive }
+      // Opening the row by click, then clicking ⋯ opens the settings and closes the row.
+      let button2 = try await ctx.visibleControl("workspaceRow.toggle", in: w, "the title's button again")
+      let onName2 = NSPoint(x: button2.minX + 40, y: button2.midY)
+      await E2EInput.hover(to: onName2, in: w)
+      await E2EInput.click(at: onName2, in: w)
+      try await ctx.waitUntil("clicking the name opens the row", timeout: 2) { row.isInteractive }
+      try await ctx.waitUntil("the ⋯ is shown while hovering the title", timeout: 1) {
+        E2EViewFrames.frame("workspaceRow.settings", in: w) != nil
+      }
       let more2 = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.settings", in: w), "the ⋯ with the row out")
       await E2EInput.hover(to: NSPoint(x: more2.midX, y: more2.midY), in: w)
       await ctx.sleep(0.15)
@@ -109,11 +131,12 @@ extension UISuites {
       if app.currentWorkspace?.liveState.editingAttribute != nil { await E2EInput.click(at: away, in: w) }
       try await ctx.waitUntil("the settings close again", timeout: 2) { app.currentWorkspace?.liveState.editingAttribute == nil }
 
-      // The icon pins it: it stays with the pointer away, Esc closes it.
+      // Pinned open by click: stays when pointer leaves, Esc closes it.
       await E2EInput.hover(to: away, in: w)
       await ctx.sleep(0.4)
-      await E2EInput.click(at: NSPoint(x: icon.midX, y: icon.midY), in: w)
-      try await ctx.waitUntil("the icon pins the row", timeout: 2) { row.isInteractive && row.isPinned }
+      let button3 = try await ctx.visibleControl("workspaceRow.toggle", in: w, "the title's button")
+      await E2EInput.click(at: NSPoint(x: button3.midX, y: button3.midY), in: w)
+      try await ctx.waitUntil("clicking pins the row", timeout: 2) { row.isInteractive && row.isPinned }
       await E2EInput.hover(to: away, in: w)
       await ctx.sleep(0.6)
       ctx.expect(row.isVisible, "pinned, it stays when the pointer leaves")
@@ -251,7 +274,7 @@ extension UISuites {
       await ctx.sleep(0.5)
       let row = try ctx.unwrap(app.workspaceRow, "workspace row controller")
       let original = try ctx.unwrap(app.currentWorkspace, "current")
-      let list = app.library.steppableWorkspacesInThisWindow
+      let list = app.library.visibleWorkspacesInThisWindow
       let index = try ctx.unwrap(list.firstIndex(of: original), "current index")
       let next = list[index + 1]
       let native = try ctx.unwrap(row.swipe.view, "native carousel")
@@ -303,6 +326,25 @@ extension UISuites {
       ctx.expect(!row.swipe.isActive, "tracker that never starts is released")
       row.debugSwipe(third, amount: -1, complete: true)
       ctx.expect(app.currentWorkspace === next, "late callback after startup timeout is ignored")
+      // ⌘↑ while a swipe toward the next workspace (Dew's own Quick, past the person's last) is still on its way: the
+      // key wins, the swipe never lands.
+      try ctx.require(list.indices.contains(index + 2), "a workspace past the next", "\(list.count)")
+      let raced = try ctx.unwrap(row.debugBeginSwipe(), "swipe raced by a key")
+      row.debugSwipe(raced, amount: -0.6, ended: true)
+      app.actions.goToPreviousWorkspace()
+      row.debugSwipe(raced, amount: -1, complete: true)
+      try await ctx.waitUntil("the raced swipe lets go", timeout: 3) { !row.swipe.isActive }
+      ctx.expect(app.currentWorkspace === original, "a key that switched mid-swipe wins over the swipe's landing")
+      app.actions.goToWorkspace(next)
+      // ⌘↑ then ⌘↓ back to where the swipe began, before it lands: still the keys'.
+      let returned = try ctx.unwrap(row.debugBeginSwipe(), "swipe raced by a round trip")
+      row.debugSwipe(returned, amount: -0.6, ended: true)
+      await ctx.sleep(0.01)
+      app.actions.goToPreviousWorkspace()
+      app.actions.goToNextWorkspace()
+      row.debugSwipe(returned, amount: -1, complete: true)
+      try await ctx.waitUntil("the round-tripped swipe lets go", timeout: 3) { !row.swipe.isActive }
+      ctx.expect(app.currentWorkspace === next, "a round trip by key mid-swipe still wins over the swipe's landing")
       let stalled = try ctx.unwrap(row.debugBeginSwipe(), "stalled finish")
       row.debugSwipe(stalled, amount: -0.4, ended: true)
       await ctx.sleep(1.2)
@@ -331,24 +373,24 @@ extension UISuites {
       await ctx.sleep(1.0)
       row.maxStall = 0
 
-      // Hover: opens every time, and closes when the pointer leaves.
+      // Click: opens every time, and closes on click again.
       var opens: [Int] = []
       for cycle in 0..<8 {
         let icon = try await ctx.visibleControl("workspaceRow.toggle", in: w, "the title's icon")
         let started = CACurrentMediaTime()
-        await E2EInput.hover(to: NSPoint(x: icon.midX, y: icon.midY), in: w)
-        try await ctx.waitUntil("cycle \(cycle): resting on the icon opens the row", timeout: 2) { row.isInteractive }
+        await E2EInput.click(at: NSPoint(x: icon.midX, y: icon.midY), in: w)
+        try await ctx.waitUntil("cycle \(cycle): clicking opens the row", timeout: 2) { row.isInteractive }
         opens.append(Int((CACurrentMediaTime() - started) * 1000))
-        await E2EInput.hover(to: away, in: w)
-        try await ctx.waitUntil("cycle \(cycle): leaving closes it", timeout: 2) { !row.isVisible }
+        await E2EInput.click(at: NSPoint(x: icon.midX, y: icon.midY), in: w)
+        try await ctx.waitUntil("cycle \(cycle): clicking again closes it", timeout: 2) { !row.isVisible }
         await ctx.sleep(0.15)
       }
-      ctx.log("hover → open ms: \(opens), stall max ms=\(Int(row.maxStall * 1000))")
+      ctx.log("click → open ms: \(opens), stall max ms=\(Int(row.maxStall * 1000))")
       ctx.expect(opens.allSatisfy { $0 < 1200 }, "the row opens promptly every time")
 
       // Quick swipes, as a person swipes (2026-11-08): each new gesture starts while the last one is still settling
       // after the fingers lifted (AppKit's spring, before its completion). Each lands, so they keep going.
-      let list = app.library.steppableWorkspacesInThisWindow
+      let list = app.library.visibleWorkspacesInThisWindow
       let start = try ctx.unwrap(app.currentWorkspace.flatMap { list.firstIndex(of: $0) }, "current index")
       @MainActor func flick(_ i: Int, _ direction: CGFloat, settle: [CGFloat]) async throws {
         let token = try ctx.unwrap(row.debugBeginSwipe(), "swipe \(i)")
@@ -395,18 +437,18 @@ extension UISuites {
       ctx.expect(mismatch < 0.02, "the preview looks like the real column (\(String(format: "%.2f", mismatch * 100)) % differ)")
       ctx.log("after quick swipes: stall max ms=\(Int(row.maxStall * 1000))")
 
-      // Hover still works right after swiping.
+      // Click still works right after swiping.
       let icon = try await ctx.visibleControl("workspaceRow.toggle", in: w, "the title's icon")
-      await E2EInput.hover(to: NSPoint(x: icon.midX, y: icon.midY), in: w)
-      try await ctx.waitUntil("hover opens the row after the swipes", timeout: 2) { row.isInteractive }
+      await E2EInput.click(at: NSPoint(x: icon.midX, y: icon.midY), in: w)
+      try await ctx.waitUntil("click opens the row after the swipes", timeout: 2) { row.isInteractive }
 
-      // A workspace with a longer name picked: the closing drip goes back into the icon where it is now.
+      // A workspace with a longer name picked: the closing drip goes back into the icon where it is while closing.
       let longWorkspace = try ctx.unwrap(app.library.workspace(withID: try ctx.unwrap(UUID(uuidString: long.ws), "id")), "long")
       // A real profile has many workspaces: scroll it into the row's view first.
       row.view?.reveal(longWorkspace)
       try await ctx.waitUntil("the long workspace's tile in view", timeout: 2) { rowTile(d, long.ws) != nil }
       let tile = try ctx.unwrap(rowTile(d, long.ws), "the long workspace's tile")
-      let glyphBefore = row.currentGlyphFrame()
+      let glyphWhileOpen = row.currentGlyphFrame()
       await E2EInput.hover(to: NSPoint(x: icon.midX, y: tile.midY), in: w)
       await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: w)
       var lastSource: CGPoint?
@@ -416,12 +458,10 @@ extension UISuites {
         await ctx.sleep(0.008)
       }
       try await ctx.waitUntil("the pick closes the row", timeout: 2) { !row.isVisible && app.currentWorkspace === longWorkspace }
-      let glyphAfter = row.currentGlyphFrame()
-      let expected = CGPoint(x: glyphAfter.midX - row.rowFrame.minX, y: glyphAfter.midY - row.rowFrame.minY)
-      ctx.log("glyph x \(glyphBefore.midX) → \(glyphAfter.midX); drip's last source \(String(describing: lastSource)), icon \(expected)")
-      ctx.expect(abs(glyphAfter.midX - glyphBefore.midX) < 0.5, "the icon keeps its place with a longer name (it leads the title)")
+      let expected = CGPoint(x: glyphWhileOpen.midX - row.rowFrame.minX, y: glyphWhileOpen.midY - row.rowFrame.minY)
+      ctx.log("glyph while open x=\(glyphWhileOpen.midX); drip's last source \(String(describing: lastSource)), icon \(expected)")
       if let lastSource {
-        ctx.expect(hypot(lastSource.x - expected.x, lastSource.y - expected.y) < 1.5, "the drip went back into the icon where it is now")
+        ctx.expect(hypot(lastSource.x - expected.x, lastSource.y - expected.y) < 1.5, "the drip went back into the icon where it was while closing")
       } else {
         ctx.expect(false, "the closing drip was sampled")
       }
@@ -548,7 +588,7 @@ extension UISuites {
       let url = try ctx.fixture("/theme/none.html")
       var trees: [E2ETree] = []
       for k in 0..<4 { trees.append(try await ctx.workspace(d, "Chain \(k)", tree: [("chain page \(k)", [])], urls: [url])) }
-      let list = app.library.steppableWorkspacesInThisWindow
+      let list = app.library.visibleWorkspacesInThisWindow
       let spaces = try trees.map { tree in try ctx.unwrap(list.first { $0.id.uuidString == tree.ws }, "workspace \(tree.ws)") }
       let indices = spaces.compactMap { list.firstIndex(of: $0) }
       guard indices == Array(indices[0]..<(indices[0] + 4)) else { try ctx.skip("fixture workspaces aren't side by side") }
@@ -634,7 +674,7 @@ extension UISuites {
       try workspaceRowOn(ctx, app)
       _ = try await ctx.workspace(d, "Row swipe A", tree: [("a1", [])])
       _ = try await ctx.workspace(d, "Row swipe B", tree: [("b1", [])])
-      let list = app.library.steppableWorkspacesInThisWindow
+      let list = app.library.visibleWorkspacesInThisWindow
       try ctx.require(list.count >= 3, "three workspaces or more", "\(list.count)")
       let sidebar = try ctx.unwrap(E2EViewFrames.frame("sidebar", in: w), "the sidebar")
       // Over the page list, below the title and its row.

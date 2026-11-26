@@ -22,8 +22,9 @@ import QuartzCore
 enum E2EBackground {
   static let enabled = TestLaunch.isBackground
 
-  /// Target Space (ManagedSpaceID) for all windows, from `--e2e-space=<id>`.
-  static let spaceID: UInt64? = TestLaunch.backgroundSpace
+  /// Target Space (ManagedSpaceID) for all windows, from `--e2e-space=<id>`, or a dev copy's `--dev-space=<id>` (the
+  /// windows' placement alone: none of the rest of background mode).
+  static let spaceID: UInt64? = TestLaunch.backgroundSpace ?? TestLaunch.devSpace
 
   /// Why a test is not run in background mode (nil = run it).
   static func skipReason(testName: String) -> String? {
@@ -72,7 +73,7 @@ enum E2EBackground {
     return FileHandle(forWritingAtPath: path)
   }()
   static func log(_ s: @autoclosure () -> String) {
-    guard enabled, let h = logHandle else { return }
+    guard enabled, let h = logHandle else { return }   // a dev copy's `--dev-space` writes no log file
     h.write((String(format: "%.3f ", Date().timeIntervalSince1970) + s() + "\n").data(using: .utf8)!)
   }
   private static func describe(_ w: NSWindow) -> String {
@@ -95,7 +96,17 @@ enum E2EBackground {
   private typealias CopySpacesForWindows = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
   nonisolated(unsafe) private static var spacesOf: ((Int) -> [UInt64])?
   /// Original opacity / mouse handling of windows kept invisible until they are on the test desktop.
-  nonisolated(unsafe) private static var hidden: [ObjectIdentifier: (alpha: CGFloat, ignoresMouse: Bool)] = [:]
+  @MainActor private final class HiddenWindow {
+    var alpha: CGFloat
+    let ignoresMouse: Bool
+    var deadline: DispatchTime?
+
+    init(_ window: NSWindow) {
+      alpha = window.alphaValue
+      ignoresMouse = window.ignoresMouseEvents
+    }
+  }
+  @MainActor private static let hidden = NSMapTable<NSWindow, HiddenWindow>.weakToStrongObjects()
   nonisolated(unsafe) private static var move: ((Int) -> Void)?
   nonisolated(unsafe) private static var activeSpace: (() -> UInt64)?
   nonisolated(unsafe) private static var moved = Set<Int>()
@@ -111,20 +122,29 @@ enum E2EBackground {
   @MainActor static func install() {
     log("install enabled=\(enabled) spaceID=\(spaceID.map(String.init) ?? "nil") args=\(ProcessInfo.processInfo.arguments.dropFirst().joined(separator: " "))")
     E2EVirtualPointer.install()
-    guard enabled else { return }
-    if let a = class_getInstanceMethod(NSResponder.self, #selector(NSResponder.noResponder(for:))),
-       let b = class_getInstanceMethod(NSResponder.self, #selector(NSResponder.e2eBackground_noResponder(for:))) {
-      method_exchangeImplementations(a, b)
+    if E2EHiddenDisplay.requested && !enabled {
+      E2EHiddenDisplay.install()  // records a refusal and exits before any windows can be created
     }
-    installPrivatePasteboards()
-    E2EBackgroundKeyFocus.install()   // a panel taking key leaves the Mac's keyboard with the app in front
-    E2EBackgroundGlobalMonitors.install()   // other apps' real input (a foreground run's clicks) reaches no handler
-    if !E2EBackgroundFront.keepsFront {
-      let front = E2EBackgroundFront.live()
-      self.front = front
-      NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-        MainActor.assumeIsolated { front.appBecameActive() }
+    if enabled {
+      if let a = class_getInstanceMethod(NSResponder.self, #selector(NSResponder.noResponder(for:))),
+         let b = class_getInstanceMethod(NSResponder.self, #selector(NSResponder.e2eBackground_noResponder(for:))) {
+        method_exchangeImplementations(a, b)
       }
+      installPrivatePasteboards()
+      E2EBackgroundKeyFocus.install()   // a panel taking key leaves the Mac's keyboard with the app in front
+      E2EBackgroundGlobalMonitors.install()   // other apps' real input (a foreground run's clicks) reaches no handler
+      if !E2EBackgroundFront.keepsFront {
+        let front = E2EBackgroundFront.live()
+        self.front = front
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+          MainActor.assumeIsolated { front.appBecameActive() }
+        }
+      }
+    }
+    if E2EHiddenDisplay.requested {
+      guard installWindowHooks() else { E2EHiddenDisplay.refuse("window ordering hooks unavailable") }
+      E2EHiddenDisplay.install()
+      return
     }
     guard let space = spaceID else { return }
     guard let sky = dlopen(skyLightPath, RTLD_NOW), let connection = mainConnection(),
@@ -151,24 +171,13 @@ enum E2EBackground {
       moveFn(connection, [NSNumber(value: number)] as CFArray, space)
       moved.insert(number)
     }
-    // Ordering a window in goes through one of these (nested calls are passed through).
-    swizzle(#selector(NSWindow.order(_:relativeTo:)), with: #selector(NSWindow.e2eBackground_order(_:relativeTo:)))
-    swizzle(#selector(NSWindow.orderFront(_:)), with: #selector(NSWindow.e2eBackground_orderFront(_:)))
-    swizzle(#selector(NSWindow.makeKeyAndOrderFront(_:)), with: #selector(NSWindow.e2eBackground_makeKeyAndOrderFront(_:)))
-    swizzle(#selector(NSWindow.orderFrontRegardless), with: #selector(NSWindow.e2eBackground_orderFrontRegardless))
-    swizzle(#selector(NSWindow.addChildWindow(_:ordered:)), with: #selector(NSWindow.e2eBackground_addChildWindow(_:ordered:)))
-    // Chromium fades its windows in (e.g. extension dialogs) by setting the alpha itself: while a window is still off
-    // the test desktop, that value is remembered and applied only once it arrives.
-    swizzle(#selector(setter: NSWindow.alphaValue), with: #selector(NSWindow.e2eBackground_setAlphaValue(_:)))
-    // A window ordered out loses its Space: ordered in again it lands on the current desktop, so it must be moved again.
-    swizzle(#selector(NSWindow.orderOut(_:)), with: #selector(NSWindow.e2eBackground_orderOut(_:)))
+    installWindowHooks()
     // Invariant, every 50 ms: no visible window of this process on any desktop but the test desktop. Catches windows
     // ordered in by paths that bypass the hooks, and any window AppKit / the window server put back elsewhere.
     Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
       MainActor.assumeIsolated {
         for w in NSApp.windows where w.isVisible && w.windowNumber > 0 {
-          let id = ObjectIdentifier(w)
-          if hidden[id] != nil { continue }  // already hidden, waiting to arrive (restoreWhenOnTestDesktop)
+          if hidden.object(forKey: w) != nil { continue }  // already hidden, waiting to arrive (restoreWhenOnTestDesktop)
           if moved.contains(w.windowNumber) && w.alphaValue == 0 { continue }  // transparent and already moved
           if onTestDesktop(w) { moved.insert(w.windowNumber); continue }
           if w.alphaValue == 0 {
@@ -186,6 +195,21 @@ enum E2EBackground {
     }
   }
 
+  @discardableResult
+  @MainActor private static func installWindowHooks() -> Bool {
+    // Order-in, attached child windows, fading and reorder after an order-out.
+    let pairs: [(Selector, Selector)] = [
+      (#selector(NSWindow.order(_:relativeTo:)), #selector(NSWindow.e2eBackground_order(_:relativeTo:))),
+      (#selector(NSWindow.orderFront(_:)), #selector(NSWindow.e2eBackground_orderFront(_:))),
+      (#selector(NSWindow.makeKeyAndOrderFront(_:)), #selector(NSWindow.e2eBackground_makeKeyAndOrderFront(_:))),
+      (#selector(NSWindow.orderFrontRegardless), #selector(NSWindow.e2eBackground_orderFrontRegardless)),
+      (#selector(NSWindow.addChildWindow(_:ordered:)), #selector(NSWindow.e2eBackground_addChildWindow(_:ordered:))),
+      (#selector(setter: NSWindow.alphaValue), #selector(NSWindow.e2eBackground_setAlphaValue(_:))),
+      (#selector(NSWindow.orderOut(_:)), #selector(NSWindow.e2eBackground_orderOut(_:))),
+    ]
+    return pairs.map { swizzle($0.0, with: $0.1) }.allSatisfy { $0 }
+  }
+
   fileprivate static func orderedOut(_ window: NSWindow) {
     moved.remove(window.windowNumber)
   }
@@ -197,23 +221,24 @@ enum E2EBackground {
   }
 
   /// Setter hook: while `window` waits to arrive on the test desktop, remember the requested alpha instead.
-  fileprivate static func interceptAlpha(_ window: NSWindow, _ alpha: CGFloat) -> Bool {
-    let id = ObjectIdentifier(window)
-    guard !applyingSaved, var saved = hidden[id] else { return false }
+  @MainActor fileprivate static func interceptAlpha(_ window: NSWindow, _ alpha: CGFloat) -> Bool {
+    guard !applyingSaved, let saved = hidden.object(forKey: window) else { return false }
     saved.alpha = alpha
-    hidden[id] = saved
     return true
   }
 
   nonisolated(unsafe) private static var applyingSaved = false
 
-  private static func hide(_ window: NSWindow) {
-    let id = ObjectIdentifier(window)
-    if hidden[id] == nil { hidden[id] = (window.alphaValue, window.ignoresMouseEvents) }
+  @MainActor private static func hide(_ window: NSWindow) {
+    if hidden.object(forKey: window) == nil { hidden.setObject(HiddenWindow(window), forKey: window) }
     applyingSaved = true  // our own 0 must not replace the remembered alpha
     window.alphaValue = 0
     applyingSaved = false
-    window.ignoresMouseEvents = true
+    if let display = E2EHiddenDisplay.current {
+      display.makeClickThrough(window)
+    } else {
+      window.ignoresMouseEvents = true
+    }
   }
 
   nonisolated(unsafe) private static var ordering = Set<ObjectIdentifier>()
@@ -221,8 +246,20 @@ enum E2EBackground {
   /// Orders `window` in fully transparent and click-through, commits that (a window only reaches the window server
   /// when the transaction is flushed — before that it has no Space to move), moves it to the test desktop, and makes
   /// it visible again only once the window server reports it on that desktop.
-  fileprivate static func showOnTestDesktop(_ window: NSWindow, _ orderIn: () -> Void) {
+  @MainActor fileprivate static func showOnTestDesktop(_ window: NSWindow, _ orderIn: () -> Void) {
     let id = ObjectIdentifier(window)
+    if let display = E2EHiddenDisplay.current, !ordering.contains(id) {
+      ordering.insert(id)
+      defer { ordering.remove(id) }
+      hide(window)
+      display.place(window)
+      orderIn()
+      CATransaction.flush()
+      let deadline = DispatchTime.now() + display.proofSeconds
+      hidden.object(forKey: window)?.deadline = deadline
+      revealOnHiddenDisplay(window, display: display, deadline: deadline)
+      return
+    }
     guard let move, !ordering.contains(id), !moved.contains(window.windowNumber) else { return orderIn() }
     ordering.insert(id)
     defer { ordering.remove(id) }
@@ -235,15 +272,33 @@ enum E2EBackground {
     restoreWhenOnTestDesktop(window, attempt: 0)
   }
 
+  @MainActor private static func revealOnHiddenDisplay(_ window: NSWindow, display: E2EHiddenDisplay, deadline: DispatchTime) {
+    guard let saved = hidden.object(forKey: window), saved.deadline == deadline else { return }
+    if window.isVisible, display.mayReveal(window) {
+      hidden.removeObject(forKey: window)
+      window.alphaValue = saved.alpha
+      return
+    }
+    // A panel can be ordered at zero size. Start the proof interval once it has something to show.
+    let nextDeadline = window.frame.isEmpty ? DispatchTime.now() + display.proofSeconds : deadline
+    guard DispatchTime.now() < nextDeadline else { display.stop("ordered window did not reach the dedicated display") }
+    saved.deadline = nextDeadline
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak window] in
+      MainActor.assumeIsolated {
+        guard let window, window.isVisible else { return }  // A new order-in gets a fresh proof interval.
+        revealOnHiddenDisplay(window, display: display, deadline: nextDeadline)
+      }
+    }
+  }
+
   /// Restores opacity / mouse handling once the window is on the test desktop (checked with the window server). Until
   /// then it stays invisible and click-through; the move is retried every 100 ms.
-  private static func restoreWhenOnTestDesktop(_ window: NSWindow, attempt: Int) {
-    let id = ObjectIdentifier(window)
-    guard let saved = hidden[id] else { return }
+  @MainActor private static func restoreWhenOnTestDesktop(_ window: NSWindow, attempt: Int) {
+    guard let saved = hidden.object(forKey: window) else { return }
     if window.windowNumber > 0, onTestDesktop(window) {
       log("restore (attempt \(attempt)) alpha→\(saved.alpha): \(describe(window))")
       moved.insert(window.windowNumber)
-      hidden[id] = nil
+      hidden.removeObject(forKey: window)
       window.alphaValue = saved.alpha
       window.ignoresMouseEvents = saved.ignoresMouse
       return
@@ -251,16 +306,16 @@ enum E2EBackground {
     if attempt % 10 == 9 { move?(window.windowNumber) }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak window] in
       MainActor.assumeIsolated {
-        guard let window else { hidden[id] = nil; return }
-        if !window.isVisible { return }  // ordered out meanwhile: the next order-in handles it (still hidden)
+        guard let window, window.isVisible else { return }  // ordered out meanwhile: the next order-in handles it
         restoreWhenOnTestDesktop(window, attempt: attempt + 1)
       }
     }
   }
 
-  private static func swizzle(_ original: Selector, with replacement: Selector) {
-    guard let a = class_getInstanceMethod(NSWindow.self, original), let b = class_getInstanceMethod(NSWindow.self, replacement) else { return }
+  private static func swizzle(_ original: Selector, with replacement: Selector) -> Bool {
+    guard let a = class_getInstanceMethod(NSWindow.self, original), let b = class_getInstanceMethod(NSWindow.self, replacement) else { return false }
     method_exchangeImplementations(a, b)
+    return true
   }
 }
 
@@ -288,7 +343,7 @@ extension NSPasteboard {
 
 extension NSWindow {
   // Each replacement calls the original implementation (the selectors were exchanged).
-  @objc fileprivate func e2eBackground_order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+  @MainActor @objc fileprivate func e2eBackground_order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
     if place == .out {
       E2EBackground.orderedOut(self)
       return e2eBackground_order(place, relativeTo: otherWin)
@@ -296,15 +351,19 @@ extension NSWindow {
     E2EBackground.showOnTestDesktop(self) { e2eBackground_order(place, relativeTo: otherWin) }
   }
 
-  @objc fileprivate func e2eBackground_orderFront(_ sender: Any?) {
+  @MainActor @objc fileprivate func e2eBackground_orderFront(_ sender: Any?) {
     E2EBackground.showOnTestDesktop(self) { e2eBackground_orderFront(sender) }
   }
 
-  @objc fileprivate func e2eBackground_makeKeyAndOrderFront(_ sender: Any?) {
-    E2EBackground.showOnTestDesktop(self) { e2eBackground_makeKeyAndOrderFront(sender) }
+  @MainActor @objc fileprivate func e2eBackground_makeKeyAndOrderFront(_ sender: Any?) {
+    if E2EHiddenDisplay.current != nil {
+      orderFrontRegardless()
+    } else {
+      E2EBackground.showOnTestDesktop(self) { e2eBackground_makeKeyAndOrderFront(sender) }
+    }
   }
 
-  @objc fileprivate func e2eBackground_addChildWindow(_ child: NSWindow?, ordered place: NSWindow.OrderingMode) {
+  @MainActor @objc fileprivate func e2eBackground_addChildWindow(_ child: NSWindow?, ordered place: NSWindow.OrderingMode) {
     // macOS's own completion list under a text field (SafariPlatformSupport) adds a nil child: passed on as it is (taken
     // as non-optional, describing it crashed the app mid-test).
     guard let child else { return e2eBackground_addChildWindow(nil, ordered: place) }
@@ -312,7 +371,7 @@ extension NSWindow {
     E2EBackground.showOnTestDesktop(child) { e2eBackground_addChildWindow(child, ordered: place) }
   }
 
-  @objc fileprivate func e2eBackground_setAlphaValue(_ alpha: CGFloat) {
+  @MainActor @objc fileprivate func e2eBackground_setAlphaValue(_ alpha: CGFloat) {
     if E2EBackground.interceptAlpha(self, alpha) { return e2eBackground_setAlphaValue(0) }
     e2eBackground_setAlphaValue(alpha)
   }
@@ -322,7 +381,7 @@ extension NSWindow {
     e2eBackground_orderOut(sender)
   }
 
-  @objc fileprivate func e2eBackground_orderFrontRegardless() {
+  @MainActor @objc fileprivate func e2eBackground_orderFrontRegardless() {
     E2EBackground.showOnTestDesktop(self) { e2eBackground_orderFrontRegardless() }
   }
 }

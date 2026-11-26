@@ -58,7 +58,23 @@ public final class Palette {
 
   /// Wallpaper shown (or onboarding): the new-page wallpaper drives the colours.
   public var showsWallpaper: Bool {
-    didSet { if oldValue != showsWallpaper { recompute() } }
+    didSet { if !suppressRecompute, oldValue != showsWallpaper { recompute() } }
+  }
+
+  /// New-page backgrounds on screen now (`backdropAppeared`, `backdropDisappeared`): the wallpaper drives the colours
+  /// while any is. Counted, since two can show at once (a Dew Agent chat's tab and the one replacing it, a page beside
+  /// another): one going away turned the wallpaper off under the other, and the frame and sidebar took the page's
+  /// colour instead until another appeared (the sidebar without its glass on a Dew Agent chat).
+  private var backdropsShown = 0
+
+  public func backdropAppeared() {
+    backdropsShown += 1
+    showsWallpaper = true
+  }
+
+  public func backdropDisappeared() {
+    backdropsShown = max(0, backdropsShown - 1)
+    showsWallpaper = backdropsShown > 0
   }
 
   /// The window's frame is Liquid Glass (macOS 26+, not in full screen; `AppState.frameIsGlass`): the frame shows
@@ -128,8 +144,9 @@ public final class Palette {
   public private(set) var accentAlt: Color = .accentSide
   /// Raspberry, or the accent in magic mode.
   public private(set) var accentComplement: Color = .accentComplement
-  /// Accent for "here" modifiers (pink fallback).
-  public private(set) var accentHereModifier: Color = Swatch.pink
+  /// Accent for "here" modifiers: raspberry (the palette's own pink, light and dark), or Magic's or a Custom theme's
+  /// own accent.
+  public private(set) var accentHereModifier: Color = Swatch.raspberry
   /// The Custom theme's frame gradient, top-leading to bottom-trailing (nil: the frame is `background`, flat).
   public private(set) var frameGradient: [Color]?
   /// How much grain lies over the frame (the Custom theme's, 0 otherwise): the grain layer's opacity.
@@ -166,6 +183,8 @@ public final class Palette {
   @ObservationIgnored private var lastPageTitleColor: RGBA?
   @ObservationIgnored private var lastPageAccentColor: RGBA?
   @ObservationIgnored private var lastInputs: Inputs?
+  @ObservationIgnored private var suppressRecompute = false
+  @ObservationIgnored private var magicAccentMemo: (source: RGBA, color: Color)?
   /// The colourful target saturation, fixed at creation.
   @ObservationIgnored public let colorfulTargetSaturation: Double
 
@@ -207,6 +226,18 @@ public final class Palette {
   /// Feed the wallpaper colours (used while `showsWallpaper`).
   public func apply(wallpaper: WallpaperColors?) {
     self.wallpaper = wallpaper
+    recompute()
+  }
+
+  /// Atomically sets the wallpaper colours and `showsWallpaper` with a single `recompute()` pass (avoids double
+  /// full-window palette recomputation when opening a New Page).
+  public func apply(wallpaper: WallpaperColors?, showsWallpaper: Bool) {
+    self.wallpaper = wallpaper
+    if Self.writesEqualUpdates || self.showsWallpaper != showsWallpaper {
+      suppressRecompute = true
+      defer { suppressRecompute = false }
+      self.showsWallpaper = showsWallpaper
+    }
     recompute()
   }
 
@@ -303,7 +334,7 @@ public final class Palette {
       accent = .accentMain
       accentAlt = .accentSide
       accentComplement = .accentComplement
-      accentHereModifier = Swatch.pink
+      accentHereModifier = Swatch.raspberry
       preferredColorScheme = .dark
       titleBarColorScheme = .dark
       return
@@ -320,16 +351,23 @@ public final class Palette {
       accent = .accentMain
       accentAlt = .accentSide
       accentComplement = .accentComplement
-      accentHereModifier = Swatch.pink
+      accentHereModifier = Swatch.raspberry
       preferredColorScheme = setting == .light ? .light : setting == .dark ? .dark : nil
       titleBarColorScheme = preferredColorScheme
       return
     }
 
     // accent / accentHereModifier: (page accent ?? wallpaper accent)?.monoChromeSafe ?? fallback
-    let magicAccent: Color? = accentSource.map(Self.monoChromeSafeColor)
+    // The same page accent gives the same colour (a deepened one is a new dynamic colour each time it's made, and an
+    // accent that changes re-renders what reads it).
+    let magicAccent: Color? = accentSource.map { source in
+      if let memo = magicAccentMemo, memo.source == source { return memo.color }
+      let color = Self.monoChromeSafeColor(source)
+      magicAccentMemo = (source, color)
+      return color
+    }
     accent = magicAccent ?? .accentMain
-    accentHereModifier = magicAccent ?? Swatch.pink
+    accentHereModifier = magicAccent ?? Swatch.raspberry
     accentComplement = accent
 
     // accentAlt: fig when the accent is monochrome, else the accent re-hued to 273.2
@@ -395,14 +433,14 @@ public final class Palette {
     frameGrain = theme.grainOpacity
     frameGlassBoost = 0.04 * theme.intensity
     if let lightAccent = theme.accent(dark: false), let darkAccent = theme.accent(dark: true) {
-      accent = color { $0 ? darkAccent : lightAccent }
-      accentAlt = color { ($0 ? darkAccent : lightAccent).withHue(273.2) }
+      accent = color { $0 ? darkAccent : Self.readableOnLight(lightAccent) }
+      accentAlt = color { ($0 ? darkAccent : Self.readableOnLight(lightAccent)).withHue(273.2) }
     } else {
       accent = .accentMain
       accentAlt = .accentSide
     }
     accentComplement = accent
-    accentHereModifier = theme.hasOwnAccent ? accent : Swatch.pink
+    accentHereModifier = theme.hasOwnAccent ? accent : Swatch.raspberry
     preferredColorScheme = fixedDark.map { $0 ? .dark : .light }
     titleBarColorScheme = preferredColorScheme
   }
@@ -420,8 +458,9 @@ public final class Palette {
   }
 
   private static let staticTitleBar = Color.staticBackground.highlighted(.low)
+  /// The accent re-hued: fig's stand-in reads as the accent does.
   private static let mandarinAlt = Color.accentMain.withHue(273.2)
-  private static let staticBackgroundHexes: Set<String> = [RGBA(r: 1, g: 252 / 255, b: 250 / 255).hex, RGBA(r: 21 / 255, g: 23 / 255, b: 30 / 255).hex]
+  private static let staticBackgroundHexes: Set<String> = [BrandColor.zero.rgba(dark: false).hex, BrandColor.zero.rgba(dark: true).hex]
 
   /// Compares the page colour's hex with `staticBackground`'s (either appearance).
   private static func isStaticBackground(_ color: RGBA) -> Bool {
@@ -429,12 +468,28 @@ public final class Palette {
   }
 
   private static func monoChromeSafeColor(_ color: RGBA) -> Color {
-    guard color.isBasicallyMonochrome else { return Color(rgba: color) }
-    return .dynamic(light: color.monoChromeSafe(isDark: false), dark: color.monoChromeSafe(isDark: true))
+    guard color.isBasicallyMonochrome else {
+      let light = readableOnLight(color)
+      return light == color ? Color(rgba: color) : .dynamic(light: light, dark: color)
+    }
+    return .dynamic(light: readableOnLight(color.monoChromeSafe(isDark: false)), dark: color.monoChromeSafe(isDark: true))
   }
 
+  /// A light window's accent, deep enough to read at 3:1 on its light glass (the bar's, #FCFBFB): its HSLuv lightness
+  /// lowered the least, hue and saturation kept. Mandarin's is `BrandColor.mandarinAccent`; this does the same for
+  /// Magic's page accents and a Custom theme's, so every accent reads alike. Dark windows keep theirs.
+  public nonisolated static func readableOnLight(_ color: RGBA) -> RGBA {
+    // (Opaque: a translucent page colour could reach it by no lightness, and would stay faint.)
+    let opaque = RGBA(r: color.r, g: color.g, b: color.b)
+    return opaque.adjustedForContrast(over: [lightGlass], minimum: Contrast.icon) ?? opaque
+  }
+
+  /// The light glass an accent is read on (the command bar's, measured 2026-11-26).
+  nonisolated static let lightGlass = RGBA(r: 0.988, g: 0.984, b: 0.984)
+
   private static func accentAlt(for source: RGBA) -> Color {
-    let light = source.monoChromeSafe(isDark: false)
+    // The accent's light shade re-hued, so it reads as the accent does.
+    let light = readableOnLight(source.monoChromeSafe(isDark: false))
     let dark = source.monoChromeSafe(isDark: true)
     let lightAlt = light.isBasicallyMonochrome ? nil : light.withHue(273.2)
     let darkAlt = dark.isBasicallyMonochrome ? nil : dark.withHue(273.2)
@@ -467,11 +522,12 @@ public enum InkGlass {
   /// The selected page's pill (white 9 %) and the selected workspace tile (white 12 %).
   public static let selection = Color.white.opacity(0.09)
   public static let tileSelection = Color.white.opacity(0.12)
-  /// The top bar's "Incognito" tag: fig's dark shade (`#c1b4ff`) at 16 % under `#d9d1ff`.
-  public static let tag = Color(hexLiteral: "c1b4ff").opacity(0.16)
+  /// The top bar's "Incognito" tag: fig's dark value (the catalog's: the ink glass is always dark) at 16 % under
+  /// `#d9d1ff`.
+  public static let tag = BrandColor.fig.color(dark: true).opacity(0.16)
   public static let tagText = Color(hexLiteral: "d9d1ff")
-  /// Lazy Search's "Incognito" banner: fig at 14 % (`IncognitoSearchBanner`).
-  public static let searchBanner = Color(hexLiteral: "c1b4ff").opacity(0.14)
+  /// Lazy Search's "Incognito" banner: fig's dark value at 14 % (`IncognitoSearchBanner`).
+  public static let searchBanner = BrandColor.fig.color(dark: true).opacity(0.14)
   /// Secondary text on ink (`#96969d`).
   public static let mutedText = Color(hexLiteral: "96969d")
   /// Text on ink (`#ececee`).

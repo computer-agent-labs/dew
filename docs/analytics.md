@@ -46,7 +46,7 @@ the `dew` tool, or Dew Agent). PostHog adds the time it arrived and a rough loca
 | Event | Sent when | Carries |
 | --- | --- | --- |
 | `app_launched` | Dew starts | Whether it's this Mac's first launch |
-| `active_day` | The first time Dew is in front each day | The "who" snapshot: counts of workspaces, pages, locked pages, folders, applets, extensions, tweaks, profiles and shortcuts you changed; default browser or not; search engine; theme; shortcut style; high refresh rate; link previews; and whether sync, agents, AI, Hindsight, animations, hints, page previews, suggestions and nightly updates are on |
+| `active_day` | The first time Dew is in front each day | The "who" snapshot: counts of workspaces, pages, locked pages, folders, pinned pages, extensions, tweaks, profiles and shortcuts you changed; default browser or not; search engine; theme; shortcut style; high refresh rate; link previews; and whether sync, agents, AI, Hindsight, animations, hints, page previews, suggestions and nightly updates are on |
 | `app_updated` | The first launch on another build | The build before and the build now |
 | `analytics_turned_off` | "Share usage stats" is turned off | Nothing; it is the last event |
 | `signed_in` | A sign-in finishes | Email, Apple or Google |
@@ -67,9 +67,9 @@ the `dew` tool, or Dew Agent). PostHog adds the time it arrived and a rough loca
 | `split_view_opened` | A page goes to the side | Nothing |
 | `mini_window_opened` | A mini-window opens | Whether it was for a link from another app |
 | `peek_opened` | A link opens in Peek | Nothing |
-| `applet_added` | An applet is added | From a page you pinned, or new from the picker |
-| `applet_removed` | An applet is unpinned | Nothing |
-| `applet_opened` | You open an applet, once a day | Nothing |
+| `applet_added` | A pinned page is added | From a page you pinned, or new from the picker |
+| `applet_removed` | A pinned page is unpinned | Nothing |
+| `applet_opened` | You open a pinned page, once a day | Nothing |
 | `folder_created` | A folder or a divider is made | Folder or divider |
 | `folder_marked_done` | A folder is marked as done | How many pages it closed |
 | `workspace_cleaned_up` | You clean up a workspace | How many pages it closed |

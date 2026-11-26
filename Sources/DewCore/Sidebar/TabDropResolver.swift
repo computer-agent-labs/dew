@@ -16,6 +16,7 @@ public enum TabDropResolver {
     case pinnedAsApplet
     case unpinnedApplet
     case splitScreenToggled
+    case attached
     case miniWindows(count: Int)
     case miniWindowConfirmationRequested
     case cancelled
@@ -24,10 +25,21 @@ public enum TabDropResolver {
   /// Drop on a tab row / "New Page" target (uses the session's projected slot and indent state).
   @discardableResult
   public static func dropOnList(_ session: TabDragSession, actions: BrowserActions) -> Outcome {
+    // A page held over the middle of a main page's row: attached to it, as its side page (`TabDragSession.updateAttach`).
+    if let main = session.pairOnDrop {
+      return actions.attach(session.draggingTab, to: main) ? .attached : .cancelled
+    }
     // A page of another workspace released on this workspace's rows: they can't take it (it would get a parent in the
     // other workspace), so it stays where it was. The workspace's tile moves it.
     if let slotWorkspace = session.draggedPosition?.tab.workspace, slotWorkspace !== session.draggingTab.workspace {
       return .cancelled
+    }
+    // Agents: only a thread's own pages, among its pages, checked for the whole selection at the drop as at the hover
+    // (`AgentHub.accepts`).
+    if session.draggingTab.workspace?.isAgents == true {
+      guard let slot = session.draggedPosition, AgentHub.accepts(session, over: slot.tab, above: slot.above, library: actions.library) else {
+        return .cancelled
+      }
     }
     if let folder = session.draggedFolder { return dropFolder(folder, session: session, actions: actions) }
     if let divider = session.draggedDivider { return dropDivider(divider, session: session, actions: actions) }
@@ -41,7 +53,16 @@ public enum TabDropResolver {
   /// (`BrowserActions.moveDivider`, `mergeFolder`), and a folder they make or remove is theirs to undo.
   private static func undoableDrop(_ session: TabDragSession, _ actions: BrowserActions, _ drop: () -> Outcome) -> Outcome {
     guard let workspace = session.draggingTab.workspace else { return drop() }
-    return actions.undoableDrop(in: workspace, drop)
+    return actions.undoableDrop(in: workspace) {
+      leavePair(session)
+      return drop()
+    }
+  }
+
+  /// A side page dragged out of its pair (its row's right half, `PairedSideHalf`) lets go of it wherever it lands, in
+  /// the drop's own Undo.
+  private static func leavePair(_ session: TabDragSession) {
+    if session.draggingTab.attachedToID != nil { session.draggingTab.attachedToID = nil }
   }
 
   private static func dropPages(_ session: TabDragSession, actions: BrowserActions) -> Outcome {
@@ -328,6 +349,7 @@ public enum TabDropResolver {
   @discardableResult
   public static func dropOnWorkspace(_ target: Workspace, session: TabDragSession, actions: BrowserActions) -> Outcome {
     guard let source = session.draggingTab.workspace, source !== target, actions.canMove(session.draggingTab, to: target) else { return .cancelled }
+    leavePair(session)
     for (i, tab) in session.roots.enumerated() {
       tab.collapseChildren = false
       actions.moveTab(tab, to: target, stackUndo: i != 0)
@@ -405,8 +427,10 @@ public enum TabDropResolver {
   public static func dropOnNewWorkspaceButton(session: TabDragSession, actions: BrowserActions) -> Outcome {
     let roots = session.roots
     let source = session.draggingTab.workspace
+    // The tour's practice pages stay in the Playground: no workspace is made for one.
+    guard !roots.contains(where: \.isPlaygroundPractice) else { return .cancelled }
     // Private pages go to a new private workspace (`BrowserActions.canMove`).
-    if session.draggingTab.isPrivatePage {
+    if session.draggingTab.isPrivatePage || actions.library.agentThreadSourceIsPrivate(session.draggingTab) {
       let ws = actions.createPrivateWorkspace(goTo: false)
       for (i, tab) in roots.enumerated() { actions.moveTab(tab, to: ws, stackUndo: i != 0) }
       source?.liveState.selection = []
@@ -423,7 +447,15 @@ public enum TabDropResolver {
   @discardableResult
   public static func dropOnSplitScreen(session: TabDragSession, actions: BrowserActions) -> Outcome {
     undoableDrop(session, actions) {
-      actions.toggleTabInSideView(session.draggingTab)
+      let tab = session.draggingTab, toMain = tab.displayInSideView
+      actions.toggleTabInSideView(tab)
+      // The side page let go on the main card: with nothing left in Side the split screen closes, so the next main page
+      // dragged finds the side's drop area (it opens only over a closed split screen). In the drop, so
+      // ⌘Z opens it again with the page.
+      if toMain, let workspace = tab.workspace, workspace.secondaryTab == nil, actions.library.currentWorkspace === workspace,
+         let shown = actions.fx.rightPanelShown, shown.showing, shown.view == .sideWebView || shown.view == .home {
+        actions.fx.setSplitScreen(open: false)
+      }
       return .splitScreenToggled
     }
   }

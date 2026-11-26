@@ -123,7 +123,7 @@ final class WorkspaceOverviewTests: XCTestCase {
   // MARK: Search
 
   func testASearchLeavesTheMatchesInTheirPlaces() {
-    let a = tab("Alpha"); tab("Café menu", parent: a); tab("other", parent: a)
+    let a = tab("Alpha"); let menu = tab("Café menu", parent: a); tab("other", parent: a)
     let b = tab("Beta")
     let c = tab("Gamma")
     let folder = PageFolder(name: "F")
@@ -134,6 +134,7 @@ final class WorkspaceOverviewTests: XCTestCase {
     tab("Roadmap", in: work)
 
     XCTAssertEqual(shown(card(home, query: "cafe")), ["Alpha?", "·Café menu"], "accents and case don't count; its page places it")
+    XCTAssertEqual(card(home, query: "cafe")?.matchingPages, [menu], "the context parent is not a search match")
     XCTAssertEqual(shown(card(home, query: "alpha")), ["Alpha"], "a page without its subpages that don't match")
     XCTAssertEqual(shown(card(home, query: "gamma")), ["[F 2]", "-D", ">Gamma"], "under its folder and divider")
     XCTAssertEqual(shown(card(home, query: "beta")), ["[F 2]", ">Beta"])
@@ -141,6 +142,9 @@ final class WorkspaceOverviewTests: XCTestCase {
     XCTAssertNil(card(home, query: "roadmap"), "no match, no card")
     XCTAssertEqual(WorkspaceOverview.cards(in: library, current: home, query: "roadmap").map(\.workspace), [work])
     XCTAssertEqual(shown(card(work, query: " work ")), ["Roadmap"], "a workspace found by its name shows all its pages")
+    XCTAssertEqual(card(work, query: "work")?.matchingPages, [], "the workspace name alone does not make its pages matches")
+    let notes = tab("Work notes", in: work)
+    XCTAssertEqual(card(work, query: "work")?.matchingPages, [notes], "an actual page match still opens within a workspace-name match")
     XCTAssertEqual(WorkspaceOverview.cards(in: library, current: home, query: "nothing here").count, 0)
     XCTAssertEqual(WorkspaceOverview.cards(in: library, current: home, query: "   ").count, 2, "blank is no search")
   }
@@ -432,18 +436,20 @@ final class WorkspaceOverviewTests: XCTestCase {
     XCTAssertEqual(env.modals.modal, .workspaceOverview, "over another sheet it opens")
   }
 
-  func testTheKeysStartOnThisWorkspacesCardAndStepACardAtATime() {
+  func testTheFirstKeyStepsOffThisWorkspacesCardThenACardAtATime() {
     let a = UUID(), b = UUID(), c = UUID()
     let cards = [a, b, c]
     func key(_ at: Int?, _ forward: Bool, current: UUID? = b, cards list: [UUID]? = nil) -> Int? {
       WorkspaceOverview.cardKey(from: at, cards: list ?? cards, current: current, forward: forward)
     }
-    // Nothing highlighted: either way starts on this workspace's card, else the first.
-    XCTAssertEqual(key(nil, true), 1, "this workspace's card")
-    XCTAssertEqual(key(nil, false), 1)
+    // Nothing highlighted: the first key steps off this workspace's card (already raised), else lands on the first.
+    XCTAssertEqual(key(nil, true), 2, "the card after this workspace's")
+    XCTAssertEqual(key(nil, false), 0, "the card before it")
+    XCTAssertEqual(key(nil, true, current: a), 1)
+    XCTAssertEqual(key(nil, false, current: a), 0, "stopping at the strip's end")
     XCTAssertEqual(key(nil, true, current: UUID()), 0, "the first card when this workspace has none (a search left it out)")
     XCTAssertEqual(key(nil, true, current: nil), 0)
-    XCTAssertEqual(key(7, true), 1, "a place that isn't one starts over")
+    XCTAssertEqual(key(7, true), 2, "a place that isn't one starts from this workspace's card")
     // A card at a time, stopping at the strip's ends.
     XCTAssertEqual(key(1, true), 2)
     XCTAssertEqual(key(1, false), 0)

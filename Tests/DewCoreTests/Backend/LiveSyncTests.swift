@@ -279,6 +279,27 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     XCTAssertTrue(server.row("page", page.id.uuidString)?.deletedAt != nil)
   }
 
+  /// Dew has no snooze: a page a Mac on an earlier build snoozes stays an ordinary page here, in Main
+  /// where it was, and this Mac's next change to it sends it awake.
+  func testAPageSnoozedOnAnEarlierBuildStaysShownAndGoesBackAwake() async throws {
+    let work = Fixture.workspace("Work", in: a.library)
+    Fixture.tab("https://example.com/a", title: "A", in: work)
+    let page = Fixture.tab("https://example.com/b", title: "B", in: work)
+    try await a.start()
+    try await b.start()
+    let id = page.id.uuidString
+
+    server.inject("page", id, device: "mac-old", fields: ["snooze": Date().timeIntervalSince1970 + 3600])
+    try await exchange()
+    let ws = try XCTUnwrap(b.workspace("Work"))
+    XCTAssertEqual(ws.primaryTabs.map(\.title), ["A", "B"], "still in Main, in its place")
+    XCTAssertFalse(b.live.state.hasPending, "taking it in sends nothing back")
+
+    b.page("B")?.overriddenTitle = "Renamed"
+    try await b.round()
+    XCTAssertTrue(server.row("page", id)?.fields["snooze"] is NSNull, "the change carries it awake")
+  }
+
   func testARenameOnOneMacAndAMoveOnTheOtherBothSurvive() async throws {
     let work = Fixture.workspace("Work", in: a.library)
     Fixture.workspace("Play", in: a.library)
@@ -440,6 +461,27 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     Fixture.tab("https://example.com/2b", title: "2b", in: bWork, parent: bTwo)
     try await exchange()
     assertRuns(bWork, "B, page 2 moved away as B opened 2b under it")
+  }
+
+  /// A side page attached to a main page (`BrowserTab.attachedToID`) is attached on the other Mac too, and detached there
+  /// when it's detached here.
+  func testAnAttachedSidePageIsAttachedOnTheOtherMac() async throws {
+    let work = Fixture.workspace("Work", in: a.library)
+    let main = Fixture.tab("https://example.com/main", title: "Main", in: work)
+    let side = Fixture.tab("https://example.com/side", title: "Side", in: work)
+    side.displayInSideView = true
+    try await a.start()
+    try await b.start()
+    side.attachedToID = main.id
+    try await exchange()
+    let bWork = try XCTUnwrap(b.workspace("Work"))
+    let bMain = try XCTUnwrap(b.page("Main"))
+    XCTAssertEqual(bWork.attachedSide(of: bMain)?.title, "Side")
+
+    try XCTUnwrap(b.page("Side")).attachedToID = nil
+    try await exchange()
+    try await a.round()
+    XCTAssertNil(work.attachedSide(of: main))
   }
 
   func testPrivateWorkspacesNeverGoUpAndArentTouched() async throws {

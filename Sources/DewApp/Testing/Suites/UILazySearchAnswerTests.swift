@@ -2,11 +2,12 @@ import AppKit
 import DewCore
 
 /// Lazy Search's answers on the Mac (docs/lazy-search-rules.md, "Typing"): a sum and a conversion, typed in the bar,
-/// are the first row with Copy, and Return puts the answer on the clipboard (this app's own in background mode).
-/// Captures in light and dark, and each kind of answer's row in both.
+/// are answered over the bar, out of its list: Return still searches, and ⌘C or a click on the answer
+/// puts it on the clipboard (this app's own in background mode). Captures in light and dark, and each kind of answer in
+/// both.
 extension UISuites {
   func addLazySearchAnswerTests(_ s: E2ESuite) {
-    s.test("lazy search: a sum and a conversion are answered first, and Return copies the answer",
+    s.test("lazy search: a sum and a conversion are answered over the bar, and ⌘C or a click copies the answer",
            timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -33,13 +34,19 @@ extension UISuites {
           model.searchText = text
         }
         try await ctx.waitUntil("\(text): typed", timeout: 3) { model.searchText == text }
-        try await ctx.waitUntil("\(text): the answer first", timeout: 3) { model.flatOptions.first?.action == .copyAnswer(copied) }
-        ctx.expectEqual(model.flatOptions.first?.title, value, "\(text): the answer")
-        ctx.expectEqual(model.flatOptions.first?.subtitle, subtitle, "\(text): what it answers")
-        ctx.expectEqual(model.highlightedIndex, 0, "\(text): highlighted")
-        ctx.expectEqual(model.verb(for: model.selectedOption), "Copy", "\(text): Copy")
-        ctx.expect(model.flatOptions.dropFirst().contains { if case .search = $0.action { return true }; return false },
-                   "\(text): Search is still listed, under it")
+        try await ctx.waitUntil("\(text): the answer", timeout: 3) { model.answerRow?.action == .copyAnswer(copied) }
+        ctx.expectEqual(model.answerRow?.title, value, "\(text): the answer")
+        ctx.expectEqual(model.answerRow?.subtitle, subtitle, "\(text): what it answers")
+        ctx.expect(model.flatOptions.first.map { if case .search = $0.action { return true }; return false } == true,
+                   "\(text): Search first: Return searches")
+        ctx.expectEqual(model.highlightedIndex, 0, "\(text): Search highlighted")
+        ctx.expect(!model.flatOptions.contains { $0.style == .answer }, "\(text): no row of the list: ↓ never lands on it")
+        // Over the bar, 8 pt above it, the bar's width (window coordinates: y up).
+        try await ctx.waitUntil("\(text): the answer over the bar", timeout: 3) { E2EViewFrames.frame("lazySearch.answerAboveBar", in: w) != nil }
+        let card = try ctx.unwrap(E2EViewFrames.frame("lazySearch.card", in: w), "\(text): the bar")
+        let answer = try ctx.unwrap(E2EViewFrames.frame("lazySearch.answerAboveBar", in: w), "\(text): the answer")
+        ctx.expect(abs(answer.minY - card.maxY - 8) <= 1.5, "\(text): 8 pt over the bar: \(answer) over \(card)")
+        ctx.expect(abs(answer.width - card.width) <= 1.5 && abs(answer.minX - card.minX) <= 1.5, "\(text): the bar's width")
         if i == 0 {
           for scheme in [ColorSchemeSetting.light, .dark] {
             app.colorScheme = scheme
@@ -50,19 +57,25 @@ extension UISuites {
         }
 
         NSPasteboard.general.clearContents()
-        if real {
-          ctx.log("Return pressed (real key)")
-          await E2EInput.press(.returnKey, in: w)
+        if i == 0 {
+          // ⌘C: nothing is selected in the field (only the caret), so the answer is copied.
+          if real {
+            ctx.log("⌘C pressed (real key)")
+            await E2EInput.press("c", modifiers: .command, in: w)
+          } else {
+            ctx.log("⌘C not pressable in background mode: the answer copied as ⌘C does")
+            ctx.expect(model.copyAnswerAboveBar(), "\(text): copied")
+          }
         } else {
-          ctx.log("Return not pressable in background mode: choosing the highlighted row")
-          model.choose(at: model.highlightedIndex)
+          // A click on the answer (on its "Copy ⌘C", clear of the ⓘ).
+          await E2EInput.click(at: NSPoint(x: answer.maxX - 40, y: answer.minY + 30), in: w)
         }
         try await ctx.waitUntil("\(text): the bar closed", timeout: 3) { system.currentLazySearchModel == nil }
         ctx.expectEqual(NSPasteboard.general.string(forType: .string), copied, "\(text): copied, without the unit")
       }
     }
 
-    s.test("lazy search: a conversion's ⓘ opens its rates' credit under the row; the bar stays and nothing is chosen",
+    s.test("lazy search: a conversion's ⓘ opens its rates' credit above the answer; the bar stays and nothing is chosen",
            timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -83,8 +96,22 @@ extension UISuites {
       app.colorScheme = previousScheme
     }
 
+    // In front: the credit's link takes a click only in the key window, and a background run's Dew never has one (its
+    // clicks reach the credit, the link never opens).
+    s.test("lazy search: the credit's licence link opens as a Dew page; the bar closes and the row isn't chosen",
+           timeout: 60, requires: [.shellDriver, .commandDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let backend = try E2EDew.backend(ctx)
+      ctx.onCleanup { system.env.modals.dismiss() }
+      _ = await backend.currencyRates.refreshIfDue(force: true)
+      try await E2EAnswerCredit.checkLink(ctx, w, app: app, system: system, text: "1000 twd in usd",
+                                          link: "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/")
+    }
+
     // In front, with real keys only: after the ⓘ's click the field still has them.
-    s.test("lazy search: after the ⓘ's click the field keeps the keys: typing closes the credit, Return copies the answer",
+    s.test("lazy search: after the ⓘ's click the field keeps the keys: typing closes the credit, ⌘C copies the answer",
            timeout: 60, requires: [.shellDriver, .commandDriver, .foreground]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -120,11 +147,8 @@ extension UISuites {
       try await ctx.waitUntil("command bar open", timeout: 3) { system.currentLazySearchModel != nil }
       let model = try ctx.unwrap(system.currentLazySearchModel, "the bar's model")
       model.searchText = "20 usd in eur"
-      try await ctx.waitUntil("the conversion first", timeout: 3) {
-        if case .copyAnswer = model.flatOptions.first?.action { return true }
-        return false
-      }
-      let row = model.flatOptions.first
+      try await ctx.waitUntil("the conversion", timeout: 3) { model.answerRow != nil }
+      let row = model.answerRow
       ctx.expect(row?.title.contains("18") == true && row?.title.contains("46") == true, "20 / 1.0832 = 18.46, \(row?.title ?? "")")
       ctx.expectEqual(row?.subtitle, "20 USD", "only what was asked: today's rates need no date")
       ctx.expect(row?.credit?.hasPrefix("Converted with rates from the European Central Bank, ") == true, "the ⓘ's credit cites the source")
@@ -136,7 +160,7 @@ extension UISuites {
       }
       app.colorScheme = previousScheme
       NSPasteboard.general.clearContents()
-      model.choose(at: 0)
+      ctx.expect(model.copyAnswerAboveBar(), "copied")
       try await ctx.waitUntil("the bar closed", timeout: 3) { system.currentLazySearchModel == nil }
       let copied = NSPasteboard.general.string(forType: .string) ?? ""
       ctx.expect(copied.hasPrefix("18") && copied.hasSuffix("46") && !copied.contains("€"), "the number copied: \(copied)")
@@ -154,11 +178,8 @@ extension UISuites {
       try await ctx.waitUntil("command bar open again", timeout: 3) { system.currentLazySearchModel != nil }
       let stale = try ctx.unwrap(system.currentLazySearchModel, "the bar's model")
       stale.searchText = "20 usd in eur"
-      try await ctx.waitUntil("the conversion first", timeout: 3) {
-        if case .copyAnswer = stale.flatOptions.first?.action { return true }
-        return false
-      }
-      let staleRow = stale.flatOptions.first
+      try await ctx.waitUntil("the conversion", timeout: 3) { stale.answerRow != nil }
+      let staleRow = stale.answerRow
       ctx.expect(staleRow?.subtitle?.hasPrefix("20 USD · rates from ") == true, "old rates say their day: \(staleRow?.subtitle ?? "")")
       for scheme in [ColorSchemeSetting.light, .dark] {
         app.colorScheme = scheme
@@ -180,11 +201,8 @@ extension UISuites {
         try await ctx.waitUntil("command bar open: \(text)", timeout: 3) { system.currentLazySearchModel != nil }
         let more = try ctx.unwrap(system.currentLazySearchModel, "the bar's model")
         more.searchText = text
-        try await ctx.waitUntil("\(text): the conversion first", timeout: 3) {
-          if case .copyAnswer = more.flatOptions.first?.action { return true }
-          return false
-        }
-        let credit = more.flatOptions.first?.credit ?? ""
+        try await ctx.waitUntil("\(text): the conversion", timeout: 3) { more.answerRow != nil }
+        let credit = more.answerRow?.credit ?? ""
         ctx.expect(credit.contains(cites), "\(text): the credit names its source: \(credit)")
         for scheme in [ColorSchemeSetting.light, .dark] {
           app.colorScheme = scheme
@@ -195,7 +213,7 @@ extension UISuites {
       }
     }
 
-    s.test("lazy search: each kind of answer shows on its row, light and dark", timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in
+    s.test("lazy search: each kind of answer shows over the bar, light and dark", timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let system = try ctx.unwrap(app.commandSystem, "command system")
@@ -215,10 +233,7 @@ extension UISuites {
         try await ctx.waitUntil("command bar open", timeout: 3) { system.currentLazySearchModel != nil }
         let model = try ctx.unwrap(system.currentLazySearchModel, "the bar's model")
         model.searchText = text
-        try await ctx.waitUntil("\(text): the answer first", timeout: 3) {
-          if case .copyAnswer = model.flatOptions.first?.action { return true }
-          return false
-        }
+        try await ctx.waitUntil("\(text): the answer", timeout: 3) { model.answerRow != nil }
         for scheme in [ColorSchemeSetting.light, .dark] {
           app.colorScheme = scheme
           await ctx.sleep(0.5)
@@ -230,9 +245,11 @@ extension UISuites {
   }
 }
 
-/// The ⓘ on a conversion's row: pressed, its credit opens under the row, the bar stays open and nothing is chosen;
-/// pressed again, it closes. Captured closed and open, in light and dark. `link`: the licence link the credit must
-/// carry (OGL's for HMRC), nil for none.
+/// The ⓘ on a conversion's answer: pressed, its
+/// credit opens above the answer (the ⓘ stays where it is), the bar stays open and nothing is copied; pressed again, it
+/// closes. Captured closed and open, in
+/// light and dark. `link`: the licence link the credit must carry (OGL's for HMRC), nil for none; its click is
+/// `checkLink`'s, with Dew in front.
 @MainActor
 enum E2EAnswerCredit {
   static func check(_ ctx: E2EContext, _ w: NSWindow, app: AppState, system: CommandSystem, text: String, name: String,
@@ -252,11 +269,8 @@ enum E2EAnswerCredit {
       } else {
         model.searchText = text
       }
-      try await ctx.waitUntil("\(text): the conversion first", timeout: 3) {
-        if case .copyAnswer = model.flatOptions.first?.action { return true }
-        return false
-      }
-      let row = try ctx.unwrap(model.flatOptions.first, "the answer row")
+      try await ctx.waitUntil("\(text): the conversion", timeout: 3) { model.answerRow != nil }
+      let row = try ctx.unwrap(model.answerRow, "the answer row")
       ctx.expect(row.credit?.hasPrefix(credit) == true, "\(text): the credit names its source: \(row.credit ?? "")")
       if let link {
         ctx.expectEqual(row.creditLinks.map(\.url.absoluteString), [link], "\(text): the licence's link in the credit")
@@ -270,9 +284,13 @@ enum E2EAnswerCredit {
       NSPasteboard.general.clearContents()
       let info = try ctx.unwrap(E2EViewFrames.frame("lazySearch.answer.creditButton", in: w), "the ⓘ")
       await E2EInput.click(at: NSPoint(x: info.midX, y: info.midY), in: w)
-      try await ctx.waitUntil("\(text): the credit open under the row", timeout: 3) {
+      try await ctx.waitUntil("\(text): the credit open above the answer", timeout: 3) {
         E2EViewFrames.frame("lazySearch.answer.credit", in: w) != nil
       }
+      let creditFrame = try ctx.unwrap(E2EViewFrames.frame("lazySearch.answer.credit", in: w), "the credit")
+      ctx.expect(creditFrame.minY > info.maxY, "\(text): above the ⓘ's line: \(creditFrame) over \(info)")
+      let infoOpen = try ctx.unwrap(E2EViewFrames.frame("lazySearch.answer.creditButton", in: w), "the ⓘ, open")
+      ctx.expect(abs(infoOpen.midY - info.midY) <= 1, "\(text): the ⓘ stays under the pointer")
       ctx.expectEqual(model.openCredit, row.id, "\(text): the model has it open")
       ctx.expect(system.currentLazySearchModel === model, "\(text): the bar stays open")
       ctx.expect(NSPasteboard.general.string(forType: .string) == nil, "\(text): nothing copied: the row wasn't chosen")
@@ -280,12 +298,25 @@ enum E2EAnswerCredit {
       ctx.capture(w, "lazy-search-answer-currency-\(name)-credit-\(scheme.rawValue)")
       await E2EInput.click(at: NSPoint(x: info.midX, y: info.midY), in: w)
       try await ctx.waitUntil("\(text): closed again", timeout: 3) { E2EViewFrames.frame("lazySearch.answer.credit", in: w) == nil }
-      if let link { try await clickLink(ctx, w, app: app, system: system, text: text, link: link) }
     }
   }
 
-  /// With real keys (fails without them): after the ⓘ's click the field still has the keys, so typing closes the credit
-  /// and Return copies the row's answer.
+  /// The credit's licence link, with Dew in front (`clickLink`): the bar opened on `text`, its answer's ⓘ on screen.
+  static func checkLink(_ ctx: E2EContext, _ w: NSWindow, app: AppState, system: CommandSystem, text: String,
+                        link: String) async throws {
+    system.env.modals.dismiss()
+    try await ctx.waitUntil("closed", timeout: 3) { system.currentLazySearchModel == nil }
+    system.env.presentLazySearch()
+    try await ctx.waitUntil("command bar open", timeout: 3) { system.currentLazySearchModel != nil }
+    let model = try ctx.unwrap(system.currentLazySearchModel, "the bar's model")
+    model.searchText = text
+    try await ctx.waitUntil("\(text): the conversion", timeout: 3) { model.answerRow != nil }
+    try await ctx.waitUntil("\(text): the ⓘ on screen", timeout: 3) { E2EViewFrames.frame("lazySearch.answer.creditButton", in: w) != nil }
+    try await clickLink(ctx, w, app: app, system: system, text: text, link: link)
+  }
+
+  /// With real keys (fails without them): after the ⓘ's click the field still has the keys, so typing closes the credit,
+  /// Return still searches, and ⌘C copies the answer.
   static func checkKeys(_ ctx: E2EContext, _ w: NSWindow, app: AppState, system: CommandSystem, text: String) async throws {
     system.env.modals.dismiss()
     try await ctx.waitUntil("closed", timeout: 3) { system.currentLazySearchModel == nil }
@@ -295,30 +326,33 @@ enum E2EAnswerCredit {
     guard ctx.canUseRealInput(w) else { try ctx.fail("real keys needed: Dew isn't the key app") }
     try await ctx.waitUntil("the field has the keys", timeout: 3) { w.firstResponder is NSTextView }
     await E2EInput.type(text, in: w)
-    try await ctx.waitUntil("\(text): the conversion first", timeout: 3) {
-      if case .copyAnswer = model.flatOptions.first?.action { return true }
-      return false
-    }
+    try await ctx.waitUntil("\(text): the conversion", timeout: 3) { model.answerRow != nil }
+    // Text selected in the field: ⌘C copies that text, as in any field; the bar stays.
+    NSPasteboard.general.clearContents()
+    await E2EInput.press("a", modifiers: .command, in: w)
+    await E2EInput.press("c", modifiers: .command, in: w)
+    try await ctx.waitUntil("\(text): the selected text copied", timeout: 3) { NSPasteboard.general.string(forType: .string) == text }
+    ctx.expect(system.currentLazySearchModel === model, "\(text): the bar stays for a copy of the field's own text")
+    await E2EInput.press(.rightArrow, in: w)
     try await ctx.waitUntil("\(text): the ⓘ on screen", timeout: 3) { E2EViewFrames.frame("lazySearch.answer.creditButton", in: w) != nil }
     let info = try ctx.unwrap(E2EViewFrames.frame("lazySearch.answer.creditButton", in: w), "the ⓘ")
     await E2EInput.click(at: NSPoint(x: info.midX, y: info.midY), in: w)
-    try await ctx.waitUntil("\(text): open for the keys", timeout: 3) { model.openCredit == model.flatOptions.first?.id }
+    try await ctx.waitUntil("\(text): open for the keys", timeout: 3) { model.openCredit == model.answerRow?.id }
     await E2EInput.type(" ", in: w)
     try await ctx.waitUntil("\(text): typing closes the credit", timeout: 3) { model.openCredit == nil }
     ctx.expectEqual(model.searchText, text + " ", "\(text): the key reached the field")
-    try await ctx.waitUntil("\(text): still the conversion", timeout: 3) {
-      if case .copyAnswer = model.flatOptions.first?.action { return true }
-      return false
-    }
-    guard case .copyAnswer(let copyText) = model.flatOptions.first?.action else { try ctx.fail("\(text): no answer to copy") }
+    try await ctx.waitUntil("\(text): still the conversion", timeout: 3) { model.answerRow != nil }
+    guard case .copyAnswer(let copyText) = model.answerRow?.action else { try ctx.fail("\(text): no answer to copy") }
     try await ctx.waitUntil("\(text): the ⓘ back", timeout: 3) { E2EViewFrames.frame("lazySearch.answer.creditButton", in: w) != nil }
     let again = try ctx.unwrap(E2EViewFrames.frame("lazySearch.answer.creditButton", in: w), "the ⓘ")
     await E2EInput.click(at: NSPoint(x: again.midX, y: again.midY), in: w)
-    try await ctx.waitUntil("\(text): open for Return", timeout: 3) { model.openCredit == model.flatOptions.first?.id }
+    try await ctx.waitUntil("\(text): open for ⌘C", timeout: 3) { model.openCredit == model.answerRow?.id }
+    ctx.expect(model.flatOptions.first.map { if case .search = $0.action { return true }; return false } == true
+               && model.highlightedIndex == 0, "\(text): Return would search")
     NSPasteboard.general.clearContents()
-    await E2EInput.press(.returnKey, in: w)
-    try await ctx.waitUntil("\(text): Return closes the bar", timeout: 3) { system.currentLazySearchModel == nil }
-    ctx.expectEqual(NSPasteboard.general.string(forType: .string), copyText, "\(text): Return copied the row's answer")
+    await E2EInput.press("c", modifiers: .command, in: w)
+    try await ctx.waitUntil("\(text): ⌘C closes the bar", timeout: 3) { system.currentLazySearchModel == nil }
+    ctx.expectEqual(NSPasteboard.general.string(forType: .string), copyText, "\(text): ⌘C copied the answer")
 
   }
 
@@ -340,7 +374,7 @@ enum E2EAnswerCredit {
       if now == frame { break }
       frame = now
     }
-    let row = try ctx.unwrap(model.flatOptions.first, "the answer row")
+    let row = try ctx.unwrap(model.answerRow, "the answer row")
     let point = try ctx.unwrap(linkPoint(row.credit ?? "", links: row.creditLinks, in: frame), "where the link is drawn")
     NSPasteboard.general.clearContents()
     await E2EInput.click(at: point, in: w)
@@ -370,4 +404,10 @@ enum E2EAnswerCredit {
     let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
     return NSPoint(x: frame.minX + 48 + rect.midX, y: frame.maxY - rect.midY)
   }
+}
+
+@MainActor
+private extension LazySearchModel {
+  /// The answer worked out on the Mac, shown over the bar.
+  var answerRow: LazySearchOption? { answerAboveBar }
 }

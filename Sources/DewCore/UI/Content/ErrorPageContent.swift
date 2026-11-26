@@ -6,12 +6,16 @@ import Foundation
 /// The random emoji / "myth" word is picked once per failed load: `seed` makes that pick, so the page
 /// keeps its look across re-renders (the view stores one seed per error).
 public struct ErrorPageContent: Equatable, Sendable {
-  /// The single button under the text (raw values are the button titles).
+  /// The button under the text (raw values are the button titles).
   public enum Action: String, Equatable, Sendable {
     case reload = "Try Again"
-    case forceReload = "Ignore and Continue"
+    /// A certificate warning's way past (`TabRuntime.continuePastCertificate`): the site loads, its certificate let
+    /// through (Chrome's proceed).
+    case continueAnyway = "Continue anyway"
     case editURL = "Edit Link"
     case goBack = "Go Back"
+    /// A certificate warning's Back (Chrome's "Back to safety"): the page the person was on.
+    case backToSafety = "Go back"
   }
 
   /// Emoji shown above the title.
@@ -19,12 +23,15 @@ public struct ErrorPageContent: Equatable, Sendable {
   public var title: String
   public var text: String
   public var action: Action
+  /// A quieter second button under it: a certificate warning's Continue anyway.
+  public var proceed: Action?
 
-  public init(icon: String, title: String, text: String, action: Action) {
+  public init(icon: String, title: String, text: String, action: Action, proceed: Action? = nil) {
     self.icon = icon
     self.title = title
     self.text = text
     self.action = action
+    self.proceed = proceed
   }
 
   public static let confusedIcons = ["💩", "🙃", "🤨", "🧐"]
@@ -71,7 +78,11 @@ public struct ErrorPageContent: Equatable, Sendable {
   ///   - url: the failed URL (falls back to the tab URL at the call site); `<site>` is its second-level domain.
   ///   - canGoBack: picks "Go Back" over "Edit Link" for the not-found / gibberish / client-certificate pages.
   ///   - seed: stable per failed load; selects the random emoji and "myth" word.
-  public static func make(code: Int, url: URL?, canGoBack: Bool, seed: UInt64) -> ErrorPageContent? {
+  /// A certificate error is the warning (Chrome's committed interstitial): Go back (Edit Link with
+  /// nowhere to go) and Continue anyway. `noWayPast`: a host that only allows secure connections (HSTS,
+  /// `CertificateErrorRequest.canProceed` false, `TabRuntime.certificateErrorHasNoWayPast`): no Continue anyway, and the
+  /// line saying why.
+  public static func make(code: Int, url: URL?, canGoBack: Bool, seed: UInt64, noWayPast: Bool = false) -> ErrorPageContent? {
     guard code != NetError.aborted else { return nil }
     var random = SeededRandom(seed: seed)
     let confused = confusedIcons[random.index(confusedIcons.count)]
@@ -117,8 +128,9 @@ public struct ErrorPageContent: Equatable, Sendable {
       return .init(icon: confused, title: "This connection is not secure.",
                    text: "We can't connect safely to \(site) due to something called an \"SSL error\".", action: .reload)
     case NetError.certErrors:
-      return .init(icon: "✋", title: "This connection is not private",
-                   text: certificateDescription(host: url?.host()), action: .forceReload)
+      return .init(icon: "✋", title: "This connection isn't private",
+                   text: certificateDescription(host: url?.host(), noWayPast: noWayPast), action: canGoBack ? .backToSafety : .editURL,
+                   proceed: noWayPast ? nil : .continueAnyway)
     case NetError.badSSLClientAuthCert, NetError.sslClientAuthCertNeeded:
       return .init(icon: "🌸", title: "Oopsy Daisy",
                    text: "Client certificates are not supported on Dew just yet. Coming soon!", action: backOrEdit)
@@ -128,19 +140,22 @@ public struct ErrorPageContent: Equatable, Sendable {
     }
   }
 
-  /// A mini-window shows Chromium's own error page (it retries on its own timer), except for these, whose page would
-  /// say "Your organization doesn't allow you to view this site": Dew's card is drawn over it there too.
+  /// A mini-window shows Chromium's own error page (it retries on its own timer), except for these, where Dew's card is
+  /// drawn over it there too: a blocked page (Chromium's would say "Your organization doesn't allow you to view this
+  /// site") and a certificate warning (Chromium's has no way past, and a WebKit page has none of its own).
   public static func showsInMiniWindow(code: Int) -> Bool {
-    code == NetError.blockedPage
+    code == NetError.blockedPage || NetError.certErrors.contains(code)
   }
 
-  /// The old page showed the system's `NSURLErrorServerCertificateUntrusted` description; Chromium only
-  /// gives an `ERR_CERT_*` name, so the same sentence is rebuilt here.
-  public static func certificateDescription(host: String?) -> String {
-    guard let host, !host.isEmpty else {
-      return "The certificate for this server is invalid. You might be connecting to a server that is pretending to be this website which could put your confidential information at risk."
+  /// A certificate warning's text. `noWayPast` (a host that only allows secure connections, HSTS): the short reason
+  /// there's no way past it instead.
+  public static func certificateDescription(host: String?, noWayPast: Bool = false) -> String {
+    let named = host.flatMap { $0.isEmpty ? nil : $0 }
+    if noWayPast {
+      return "\(named ?? "This site") only allows secure connections, and its certificate isn't valid, so Dew can't open it."
     }
-    return "The certificate for this server is invalid. You might be connecting to a server that is pretending to be “\(host)” which could put your confidential information at risk."
+    if let named { return "\(named)'s certificate isn't valid, so someone could be pretending to be it." }
+    return "This site's certificate isn't valid, so someone could be pretending to be it."
   }
 }
 

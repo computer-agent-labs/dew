@@ -60,6 +60,8 @@ final class HistoryIndexTests: XCTestCase {
     XCTAssertEqual(changes, [true, false, false, false], "visits aren't reloads")
     let fresh = try await store.indexSnapshot()
     XCTAssertEqual(fresh.entries.map(\.url), index.entries.map(\.url), "incremental == reload")
+    XCTAssertEqual(fresh.idByURL?[a], fresh.entries.first(where: { $0.url == a })?.id, "snapshot prebuilds idByURL off-main")
+    XCTAssertEqual(fresh.entryByItemID?.count, fresh.entries.count, "snapshot prebuilds entryByItemID off-main")
   }
 
   func testVisitsBeforeLoadAreQueued() async throws {
@@ -89,6 +91,40 @@ final class HistoryIndexTests: XCTestCase {
     XCTAssertEqual(index.entries.first?.visitScore, 200)
   }
 
+  /// A delayed title arriving before the initial load or while a reload snapshot is being read survives `apply`,
+  /// while a stale older visit's title never overwrites a newer visit.
+  func testDelayedTitleSurvivesPreLoadAndStaleSnapshot() async throws {
+    let (store, _) = try makeStore()
+    let url = URL(string: "https://app.slack.com/client/T01NORTH/C02ROAD")!
+    let first = try await store.recordVisit(.init(url: url, title: "", visitTime: Date(timeIntervalSince1970: 10)))!
+    let staleSnapshot = try await store.indexSnapshot()
+    let index = HistoryIndex()
+    index.noteVisit(first, tabID: nil)
+    // Title arrives before `apply(staleSnapshot)` installs the snapshot read before `updateTitle`.
+    _ = try await store.updateTitle("roadmap (Channel) - Northwind - Slack", forVisitID: first.visit.id!, url: url)
+    index.updateTitle("roadmap (Channel) - Northwind - Slack", forVisitID: first.visit.id!, url: url)
+    index.apply(staleSnapshot)
+    XCTAssertEqual(index.entries.first?.lastVisitTitle, "roadmap (Channel) - Northwind - Slack")
+
+    // A newer visit arrives with a new title; a late update for the older visit id is ignored.
+    let second = try await store.recordVisit(.init(url: url, title: "roadmap-v2 (Channel) - Northwind - Slack",
+                                                   visitTime: Date(timeIntervalSince1970: 20)))!
+    index.noteVisit(second, tabID: nil)
+    index.updateTitle("stale-old-title", forVisitID: first.visit.id!, url: url)
+    XCTAssertEqual(index.entries.first?.lastVisitTitle, "roadmap-v2 (Channel) - Northwind - Slack")
+
+    // An older-timestamp visit written AFTER a newer-timestamp visit does not displace the newer visit as latest.
+    let outOfOrderURL = URL(string: "https://app.slack.com/client/T01NORTH/C08ORDER")!
+    let newer = try await store.recordVisit(.init(url: outOfOrderURL, title: "", visitTime: Date(timeIntervalSince1970: 200)))!
+    index.noteVisit(newer, tabID: nil)
+    let older = try await store.recordVisit(.init(url: outOfOrderURL, title: "", visitTime: Date(timeIntervalSince1970: 100)))!
+    index.noteVisit(older, tabID: nil)
+    index.updateTitle("older-title", forVisitID: older.visit.id!, url: outOfOrderURL)
+    XCTAssertEqual(index.entries.first { $0.url == outOfOrderURL }?.lastVisitTitle, "")
+    index.updateTitle("newer-title", forVisitID: newer.visit.id!, url: outOfOrderURL)
+    XCTAssertEqual(index.entries.first { $0.url == outOfOrderURL }?.lastVisitTitle, "newer-title")
+  }
+
   func testRecentVisitsNewestFirst() async throws {
     let (store, db) = try makeStore()
     try await store.recordVisit(.init(url: URL(string: "https://a.com")!, title: "A", visitTime: Date(timeIntervalSince1970: 1)))
@@ -113,5 +149,39 @@ final class HistoryIndexTests: XCTestCase {
     effects.performUndo()
     XCTAssertEqual(actions.recentlyClosed.map(\.title), ["a"], "undo reopens b and its child")
     XCTAssertFalse(b1.liveState.pendingDeletion)
+  }
+
+  func testWorkspaceTopHitsCacheRespectsLimitsAndUpdatesOnVisitAndReload() async throws {
+    let (store, _) = try makeStore()
+    let ws = UUID(), otherWS = UUID()
+    let a = URL(string: "https://a.com")!, b = URL(string: "https://b.com")!, c = URL(string: "https://c.com")!
+    try await store.recordVisit(.init(url: a, title: "A", visitTime: Date(timeIntervalSince1970: 10), workspaceId: ws))
+    try await store.recordVisit(.init(url: b, title: "B", visitTime: Date(timeIntervalSince1970: 20), workspaceId: ws))
+    try await store.recordVisit(.init(url: b, title: "B", visitTime: Date(timeIntervalSince1970: 21), workspaceId: ws))
+
+    let index = HistoryIndex()
+    await index.load(from: store)
+    XCTAssertEqual(index.workspaceTopHits(ws, limit: 1).map(\.url), [b])
+    XCTAssertEqual(index.workspaceTopHits(ws, limit: 50).map(\.url), [b, a])
+    XCTAssertEqual(index.workspaceTopHits(ws, limit: 50).map(\.url), [b, a], "cached repeat lookup matches")
+    XCTAssertEqual(index.workspaceTopHits(ws, limit: 0), [])
+
+    // A new visit in the same workspace updates the cached order and scores.
+    for t in [30.0, 31.0, 32.0] {
+      let r = try await store.recordVisit(.init(url: c, title: "C", visitTime: Date(timeIntervalSince1970: t), workspaceId: ws))!
+      index.noteVisit(r, tabID: nil)
+    }
+    XCTAssertEqual(index.workspaceTopHits(ws, limit: 50).map(\.url), [c, b, a])
+    XCTAssertEqual(index.workspaceTopHits(ws, limit: 50).map(\.visitScore), [300, 200, 100])
+
+    // A title update from another workspace invalidates the cached metadata for `b` in `ws`.
+    let retitled = try await store.recordVisit(.init(url: b, title: "B Renamed", visitTime: Date(timeIntervalSince1970: 40), workspaceId: otherWS))!
+    index.noteVisit(retitled, tabID: nil)
+    XCTAssertEqual(index.workspaceTopHits(ws, limit: 50).first(where: { $0.url == b })?.lastVisitTitle, "B Renamed")
+
+    // Reloading after deletion invalidates the workspace cache (`apply(_:)`).
+    _ = try await store.remove(urls: [c])
+    await index.reload(from: store)
+    XCTAssertEqual(index.workspaceTopHits(ws, limit: 50).map(\.url), [b, a])
   }
 }

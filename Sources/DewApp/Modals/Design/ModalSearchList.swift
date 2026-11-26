@@ -34,8 +34,9 @@ struct ModalOption: Identifiable {
   }
 }
 
-/// Keyboard/mouse highlight shared by the list and the text field: hover is ignored for 0.2 s after
-/// the list appears or scrolls under the mouse.
+/// Keyboard/mouse highlight shared by the list and the text field: a hover takes the highlight only
+/// once the pointer has moved since the rows last changed under it (`RestingPointer`: the list appeared, the text changed,
+/// the keyboard scrolled it).
 @MainActor
 @Observable
 final class HighlightState {
@@ -43,21 +44,40 @@ final class HighlightState {
   /// ⌥ is held: rows with an `optionAction` say what it does (`optionRightText`).
   var optionHeld = false
   @ObservationIgnored var byMouse = false
-  @ObservationIgnored private(set) var blockHover = false
-  @ObservationIgnored private let unblock = DelayedAction()
+  @ObservationIgnored private var pointer = RestingPointer()
 
-  func blockHoverBriefly(_ seconds: TimeInterval = 0.2) {
-    blockHover = true
-    unblock.schedule(after: seconds) { [weak self] in self?.blockHover = false }
+  /// Made as the list is: it appears under the pointer where it is now.
+  init() { pointer.rest() }
+
+  /// The rows change under the pointer now.
+  func rest() { pointer.rest() }
+
+  /// The field's text, resting the pointer as it changes: set here, before the view draws the rows the new text gives
+  /// (a new row's hover can come in the same update).
+  func resting(_ text: Binding<String>) -> Binding<String> {
+    Binding(get: { text.wrappedValue }, set: { [self] in
+      if $0 != text.wrappedValue { rest() }
+      text.wrappedValue = $0
+    })
   }
 
-  func setBlockHover(_ blocked: Bool) {
-    unblock.cancel()
-    blockHover = blocked
+  /// The row the pointer is in, by its id, as the rows' hovers say: kept while a hover is held back too, so the first move
+  /// of a pointer that rested on a row highlights that row without its leaving it (`moved`).
+  @ObservationIgnored private(set) var pointerRowID: AnyHashable?
+
+  /// A row's hover: the pointer came in (true) or left.
+  func pointer(in id: AnyHashable, _ isIn: Bool) {
+    if isIn { pointerRowID = id } else if pointerRowID == id { pointerRowID = nil }
   }
+
+  /// A new list in the same card (the command bar's next opening): its rows say again where the pointer is.
+  func forgetPointerRow() { pointerRowID = nil }
+
+  /// Whether a hover is held back: the pointer hasn't moved since the rows last changed under it.
+  var holdsHover: Bool { pointer.restingAt != nil }
 
   func hover(_ index: Int) {
-    guard !blockHover, self.index != index else { return }
+    guard pointer.pointerMoved(), self.index != index else { return }
     byMouse = true
     self.index = index
   }
@@ -199,7 +219,7 @@ struct ModalSearchList<SettingsView: View>: View {
                   .foregroundColor(text.isEmpty ? Color.secondary.opacity(0.5) : .primary)
               }
               NavigableTextField(
-                placeholder: placeholder, text: $text, fontSize: 20 * style.scale, insertionColor: primary ? theme.accent : theme.accentAlt,
+                placeholder: placeholder, text: highlight.resting($text), fontSize: 20 * style.scale, insertionColor: primary ? theme.accent : theme.accentAlt,
                 options: .init(numberOfOptions: searched.count, highlightedIndex: $highlight.index, choose: choose),
                 cancel: dismiss, disabled: taskComplete != nil)
               .clipped()
@@ -340,18 +360,30 @@ struct ModalOptionList: View {
               .id(option.id)
               .onTapGesture { choose(index) }
               // Pointer action: none — highlights the row
-              .onHover { hovering in if hovering { highlight.hover(index) } }
+              .onHover { hovering in
+                highlight.pointer(in: option.id, hovering)
+                if hovering { highlight.hover(index) }
+              }
           }
         }
         .padding(.bottom, 8)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
       }
-      .onAppear { highlight.blockHoverBriefly() }
+      // While a hover is held back (`RestingPointer`), the first move counts in the row the pointer rested on too, which
+      // sends no new hover: one handler on the list, which does nothing otherwise (not one on every row, whose
+      // re-renders as the highlight moved cost frames while the pointer swept the rows).
+      // Pointer action: none — highlights the row the pointer rested on, at its first move
+      .onContinuousHover { phase in
+        guard case .active = phase, highlight.holdsHover, let id = highlight.pointerRowID,
+              let index = options.firstIndex(where: { AnyHashable($0.id) == id }) else { return }
+        highlight.hover(index)
+      }
       .onChange(of: highlight.index) { previous, index in
         guard !highlight.byMouse else { highlight.byMouse = false; return }
         guard !options.isEmpty else { return }
         let target = index > previous ? min(index + 1, options.count - 1) : max(index - 1, 0)
-        highlight.blockHoverBriefly()
+        // The keyboard scrolls the rows under the pointer.
+        highlight.rest()
         proxy.scrollTo(options[target].id)
       }
     }
@@ -448,6 +480,9 @@ struct ModalOptionRow: View {
 struct ModalHintPill: View {
   /// A one-line bar: the 14 pt of the bar under it (it was 8).
   static let cornerRadius: CGFloat = 14
+  /// Its height on one line: the 30 pt glyph and 5 pt above and below (`CommandModalLayer` lays the tour's line over the
+  /// bar by it).
+  static let lineHeight: CGFloat = 40
 
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }

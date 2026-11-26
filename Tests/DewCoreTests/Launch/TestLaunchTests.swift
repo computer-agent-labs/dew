@@ -11,6 +11,8 @@ final class TestLaunchTests: XCTestCase {
       (["Dew", "--ui-demo"], true),
       (["Dew", "--e2e-background", "--e2e-space=12"], false),
       (["Dew", "--update-gate", "--skip-onboarding"], false),
+      // A dev copy's desktop (scripts/dev-app.sh): its windows' placement alone, not an automated run.
+      (["Dew", "--no-activate", "--dev-space=30"], false),
     ]
     for (arguments, suite) in cases {
       XCTAssertEqual(TestLaunch.runsSuite(arguments), suite, "\(arguments)")

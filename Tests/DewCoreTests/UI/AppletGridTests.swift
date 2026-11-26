@@ -13,7 +13,7 @@ final class AppletGridTests: XCTestCase {
     XCTAssertEqual((1...6).map { AppletGrid.columns(places: $0, width: wide) }, [3, 3, 3, 4, 3, 3])
     XCTAssertEqual((1...6).map { AppletGrid.rows(places: $0, width: wide) }, [1, 1, 1, 1, 2, 2])
     XCTAssertEqual(AppletGrid.height(places: 4, width: wide), 42)
-    XCTAssertEqual(AppletGrid.height(places: 5, width: wide), 90)
+    XCTAssertEqual(AppletGrid.height(places: 5, width: wide), 92)
   }
 
   func testTheOuterTilesStayOnThePillsEdgesInEveryRow() {
@@ -23,9 +23,12 @@ final class AppletGridTests: XCTestCase {
       let columns = AppletGrid.columns(places: places, width: wide)
       XCTAssertEqual(frames[min(places, columns) - 1].maxX, wide, accuracy: 0.001, "\(places) places")
     }
-    XCTAssertEqual(AppletGrid.columnSpacing(columns: 3), 6 + 2 * Metrics.tabContentInset / 2)
-    XCTAssertEqual(AppletGrid.columnSpacing(columns: 4), 6 + 2 * Metrics.tabContentInset / 3, accuracy: 0.001)
+    // Every gap is 8 pt, between the columns of three or four and between the rows.
+    let five = AppletGrid.frames(places: 5, width: wide)
+    XCTAssertEqual(five[1].minX - five[0].maxX, 8, accuracy: 0.001)
+    XCTAssertEqual(five[3].minY - five[0].maxY, 8, accuracy: 0.001)
     let four = AppletGrid.frames(places: 4, width: wide)
+    XCTAssertEqual(four[1].minX - four[0].maxX, 8, accuracy: 0.001)
     XCTAssertEqual(Set(four.map(\.minY)), [0], "one row")
     XCTAssertGreaterThan(four[0].width, 50)
   }
@@ -83,7 +86,7 @@ final class AppletGridTests: XCTestCase {
     XCTAssertEqual(AppletGrid.shownColumns(width: tile - 0.5), 0)
     for width in stride(from: CGFloat(10), to: narrow, by: 0.5) {
       let frames = AppletGrid.frames(places: 6, width: width)
-      XCTAssertEqual(AppletGrid.height(places: 6, width: width), 90, "the rows stay")
+      XCTAssertEqual(AppletGrid.height(places: 6, width: width), 92, "the rows stay")
       let shown = (0..<3).filter { AppletGrid.isShown(place: $0, places: 6, width: width) }.map { frames[$0] }
       XCTAssertEqual(shown.count, AppletGrid.shownColumns(width: width))
       XCTAssertEqual((3..<6).filter { AppletGrid.isShown(place: $0, places: 6, width: width) }.map { frames[$0] },
@@ -96,10 +99,10 @@ final class AppletGridTests: XCTestCase {
       XCTAssertGreaterThanOrEqual(first.width, tile - 0.001, "never narrower than at the narrowest sidebar, at \(width)")
       if shown.count == 2 { XCTAssertEqual(shown[1].minX - shown[0].maxX, gap, accuracy: 0.001) }
     }
-    // Two columns (a 175 pt sidebar), each (107 − 16) / 2 wide; a hidden place takes no drop.
+    // Two columns (a 175 pt sidebar), each (107 − 8) / 2 wide; a hidden place takes no drop.
     let frames = AppletGrid.frames(places: 6, width: 107)
     XCTAssertEqual((0..<6).filter { AppletGrid.isShown(place: $0, places: 6, width: 107) }, [0, 1, 3, 4])
-    XCTAssertEqual(frames[0].width, 45.5, accuracy: 0.001)
+    XCTAssertEqual(frames[0].width, 49.5, accuracy: 0.001)
     XCTAssertEqual(AppletGrid.place(at: CGPoint(x: frames[4].midX, y: frames[4].midY), places: 6, width: 107), 4)
     XCTAssertNil(AppletGrid.place(at: CGPoint(x: frames[0].midX, y: -3), places: 6, width: 107))
     // The report's sidebar, about 152 pt (an 84 pt grid): one column, the whole row.

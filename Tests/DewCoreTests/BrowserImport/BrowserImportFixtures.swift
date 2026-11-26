@@ -239,6 +239,40 @@ struct BrowserImportFixtureHome {
     }
   }
 
+  /// Dia's `tabs.db` for `profile`, encrypted as Dia does with the key from `password` (its "Safe Storage" item), the
+  /// tables the reader uses as Dia 1.58.1 makes them. `rows` fills them (nodes: id, kind, entity_id, parent_id, order,
+  /// deleted). Returns the database's path.
+  @discardableResult
+  func makeDiaTabs(profile: String = "Default", password: String = Self.password, _ fill: (Database) throws -> Void) throws -> URL {
+    let path = "Library/Application Support/Dia/User Data/\(profile)/tabs.db"
+    let key = DiaTabsReader.databaseKey(safeStorageKey: ChromiumCookieDecryptor(password: password).key,
+                                        profileDirectoryName: profile, database: "tabs")
+    var configuration = Configuration()
+    configuration.prepareDatabase { db in try db.execute(sql: DiaTabsReader.keyPragma(key)) }
+    try FileManager.default.createDirectory(at: url(path).deletingLastPathComponent(), withIntermediateDirectories: true)
+    let queue = try DatabaseQueue(path: url(path).path, configuration: configuration)
+    try queue.write { db in
+      try db.execute(sql: #"""
+        CREATE TABLE nodes (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, entity_id TEXT NOT NULL,
+          parent_id INTEGER REFERENCES nodes(id) ON DELETE CASCADE, "order" INTEGER NOT NULL, deleted_at DATETIME,
+          space_id TEXT NOT NULL DEFAULT '', UNIQUE (parent_id, "order"));
+        CREATE TABLE spaces (id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, creation_date DATE NOT NULL, last_updated_at DATE NOT NULL);
+        CREATE TABLE tabs (id TEXT PRIMARY KEY NOT NULL, node_id INTEGER NOT NULL UNIQUE, creation_date DATE NOT NULL, split_view_widths TEXT);
+        CREATE TABLE tab_groups (id TEXT PRIMARY KEY NOT NULL, node_id INTEGER NOT NULL UNIQUE, creation_date DATE NOT NULL, title TEXT);
+        CREATE TABLE content_panes (id TEXT PRIMARY KEY NOT NULL, node_id INTEGER NOT NULL UNIQUE, creation_date DATE NOT NULL,
+          custom_title TEXT, variant TEXT);
+        CREATE TABLE web_contents (id INTEGER PRIMARY KEY AUTOINCREMENT, content_pane_id NOT NULL, url TEXT NOT NULL, title TEXT);
+        CREATE TABLE live_folders (group_id TEXT PRIMARY KEY NOT NULL, data_source_type TEXT NOT NULL);
+        CREATE TABLE meeting_tab_groups (group_id TEXT PRIMARY KEY NOT NULL, event_id TEXT NOT NULL, start_date DATETIME NOT NULL,
+          end_date DATETIME NOT NULL);
+        CREATE TABLE windows (id TEXT PRIMARY KEY NOT NULL, node_id INTEGER NOT NULL UNIQUE, selected_tab_id TEXT, focused_space_id TEXT);
+        """#)
+      try fill(db)
+    }
+    try queue.close()
+    return url(path)
+  }
+
   /// ChatGPT Atlas: an empty `Default` and the signed-in `user-…__…` profile, the last used one.
   func makeAtlas() throws {
     let root = "Library/Application Support/com.openai.atlas/browser-data/host"

@@ -26,7 +26,8 @@ extension UISuites {
       }
 
       // At the top of the list: the hairline, then the button in its own place, then the pages. Nothing pinned.
-      ctx.expectEqual(Array(list.rows.prefix(2).map(\.debugID)), ["actions", "create.main"], "the hairline, then the New Page button")
+      ctx.expectEqual(Array(list.rows.prefix(2).map(\.debugID)), ["actions", "create.main"],
+                      "the hairline, then the New Page button")
       ctx.expectEqual(list.rows.dropFirst(2).first?.tab?.id.uuidString, o[0], "the first page right under it")
       try await ctx.waitUntil("the button in its own place, in view", timeout: 3) {
         container.pin == nil && container.main.label == nil && createRow().map { table.visibleRect.contains($0) } == true
@@ -39,6 +40,7 @@ extension UISuites {
         container.main.label?.section == .main && container.main.label?.top == 0
       }
       let label = try ctx.unwrap(container.main.label, "the stuck button")
+      // The hairline's row is the list's first (no locked pages): its top-of-list height.
       ctx.expectEqual(label.height, WorkspaceActionsRow.rowHeight(atTop: true) + Metrics.tabRowPitch, "the hairline's row and a page row")
       ctx.expect(container.pin == nil, "not on the bottom edge too")
       let stuck = container.convert(NSRect(x: 0, y: label.top, width: container.bounds.width, height: label.height), to: nil)
@@ -71,7 +73,8 @@ extension UISuites {
       ctx.expectEqual(ctx.order(d, t.ws).first, added, "first in the list")
       ctx.expectEqual(d.e2eActiveTabID(), added, "and selected")
       try await ctx.waitUntil("the new page's row is in sight", timeout: 3) { d.e2eSidebarRowFrame(tabID: added) != nil }
-      ctx.expectEqual(Array(list.rows.prefix(2).map(\.debugID)), ["actions", "create.main"], "the button stays with a fresh New Page there")
+      ctx.expectEqual(Array(list.rows.prefix(2).map(\.debugID)), ["actions", "create.main"],
+                      "the button stays with a fresh New Page there")
       ctx.expectEqual(list.rows.dropFirst(2).first?.tab?.id.uuidString, added, "the new page right under the button")
       // Esc in the new page's command bar discards the page: the list as it was, the button still there.
       if let c = E2EDrivers.commands, c.e2eIsCommandBarOpen {

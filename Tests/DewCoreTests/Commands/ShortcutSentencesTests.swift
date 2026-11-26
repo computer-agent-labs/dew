@@ -24,7 +24,7 @@ final class ShortcutSentencesTests: XCTestCase {
     XCTAssertEqual(ShortcutSentences.quickEmpty(keys: store.glyphs(for: .goToQuick)),
                    "Pages that don't have a home yet. Drop one here.", "unbound: no key named")
     XCTAssertEqual(ShortcutSentences.quickEmpty(keys: makeStore(.traditional, singleKeys: false).glyphs(for: .goToQuick)),
-                   "Pages that don't have a home yet. Drop one here.", "Q is a single key, and single keys are off")
+                   "Pages that don't have a home yet. Press ⌃Q, or drop one here.", "Classic uses ⌃Q even with single keys off")
   }
 
   func testHistoryNamesItsKeysOnlyWhenItHasSome() {
@@ -47,5 +47,7 @@ final class ShortcutSentencesTests: XCTestCase {
     XCTAssertEqual(ShortcutSentences.shelvesEmpty(keys: store.saveGlyphs), "Save a page to keep it here.")
     XCTAssertEqual(ShortcutSentences.shelfEmpty(keys: store.saveGlyphs), "No pages yet. Save a page, then pick this shelf.")
     XCTAssertEqual(ShortcutSentences.bookmarksEmpty(keys: store.saveGlyphs), "– save a page to keep it")
+    let traditional = makeStore(.traditional, singleKeys: false)
+    XCTAssertEqual(traditional.saveGlyphs, "⌘D", "Classic saves to Shelves with ⌘D")
   }
 }

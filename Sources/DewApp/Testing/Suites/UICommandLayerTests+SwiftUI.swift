@@ -10,12 +10,14 @@ extension UISuites {
   /// going to it; none beside the root with `DEW_COMMAND_LAYER_IN_ROOT=1` (`inRoot`).
   @MainActor
   static func expectCommandLayerPlaced(_ ctx: E2EContext, content: NSView, frameView: NSView, system: CommandSystem, inRoot: Bool) {
+    // Access `modalHostingView` first so lazy overlay layers install on demand when `!inRoot`.
+    let modalHost = system.modalHostingView
     let layer = frameView.subviews.first { $0 is CommandLayerHostingView }
     ctx.expect(inRoot ? layer == nil : layer != nil, inRoot ? "no command layer beside the root" : "the command modals have their own layer beside the root")
     if let layer, let toasts = frameView.subviews.first(where: { $0 is ToastHostingView }),
        let l = frameView.subviews.firstIndex(of: layer), let t = frameView.subviews.firstIndex(of: toasts) {
       ctx.expect(l < t, "the command layer is under the toasts' layer")
     }
-    if !inRoot { ctx.expect(system.modalHostingView === layer, "the bar's layout-at-once goes to this window's layer") }
+    if !inRoot { ctx.expect(modalHost === layer, "the bar's layout-at-once goes to this window's layer") }
   }
 }

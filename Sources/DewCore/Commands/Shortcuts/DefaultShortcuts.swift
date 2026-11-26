@@ -144,6 +144,7 @@ public enum DefaultShortcuts {
       (.lazySearchHistory, Shortcut("y", .command)),
       (.toggleLeftPanel, Shortcut(.leftArrow, .command)),
       (.toggleRightPanel, Shortcut(.rightArrow, .command)),
+      (.toggleFocus, Shortcut(";", .command)),
       (.toggleCheatSheet, Shortcut("c")),
       (.toggleExtensionsManager, Shortcut("e", .option)),
       (.favoriteExtensionsLauncher, Shortcut("e")),
@@ -246,6 +247,9 @@ public enum DefaultShortcuts {
 
       (.doneMainPage, Shortcut("d", .command)),
       (.doneSidePage, Shortcut("d", [.command, .shift])),
+      (.closePeek, Shortcut("w", .command)),
+      (.keepPopupAsPage, Shortcut(.rightArrow, .option)),
+      (.keepPopupAsPage, Shortcut(">", .shift, layerBehind: true)),
     ]
     // ⌥1–⌥6: the current workspace's applets, in tile order. Last, so they give way to any other command on those keys
     // (⌥[ / ⌥], which the German and Nordic layout tables turn into ⌥5 / ⌥6; `yielding`).
@@ -255,14 +259,169 @@ public enum DefaultShortcuts {
     return pairs
   }()
 
-  /// Commands whose shortcuts give way to every other command's (dispatch is first match): kept at the end of a mapping,
-  /// after the commands the user remapped too (`ShortcutStore.rebuild`). Not remappable themselves.
+  /// Traditional (Classic v1) default mapping in dispatch-priority order: Chrome's baseline + Arc-inspired Dew features,
+  /// zero clashes, no Reminders shortcuts. Chrome's shortcuts get Chrome's order against the page (`chromeOrdered`).
+  public static let traditionalPairs: [(CommandID, Shortcut)] = {
+    var pairs: [(CommandID, Shortcut)] = [
+      (.showInspectorMain, Shortcut("i", [.command, .option])),
+
+      (.lazySearch, Shortcut(.space)),
+      (.lazySearchInSide, Shortcut(.space, .shift)),
+      (.lazySearch, Shortcut("/")),
+      (.lazySearchInSide, Shortcut("/", .shift)),
+      (.editMainPageLink, Shortcut(.space, .option)),
+      (.editSidePageLink, Shortcut(.space, [.option, .shift])),
+
+      (.lazySearchCommands, Shortcut("k", .command)),
+      (.pasteLinkAsNewPage, Shortcut("v", [.command, .option])),
+      (.lazySearchHistory, Shortcut("y", .command)),
+      // Sidebar & universal split-view toggle (frees ⌘← / ⌘→ for Chrome Back / Forward).
+      (.toggleLeftPanel, Shortcut("s", .command)),
+      (.toggleRightPanel, Shortcut("\\", .command)),
+      (.toggleFocus, Shortcut(";", .command)),
+      (.toggleCheatSheet, Shortcut("/", .command)),
+      (.toggleCheatSheet, Shortcut("c")),
+      (.favoriteExtensionsLauncher, Shortcut("e", [.command, .option])),
+      (.favoriteExtensionsLauncher, Shortcut("e")),
+      (.toggleExtensionsManager, Shortcut("e", .option)),
+      (.focusMode, Shortcut("f", [.command, .shift])),
+      (.focusMode, Shortcut("f")),
+      (.undoLastAction, Shortcut("z")),
+      (.undoLastAction, Shortcut("z", .command, layerBehind: true)),
+      (.openPasswordManager, Shortcut("p", [.command, .option])),
+      (.openPasswordManager, Shortcut("p")),
+      (.changePasswordManager, Shortcut("p", .option)),
+      // Shelves: ⌘D replaces the old Done-closes-page trap (Chrome Bookmark); ⇧⌘B / ⌥B show Shelves.
+      (.savePage, Shortcut("d", .command, layerBehind: true)),
+      (.savePage, Shortcut("b")),
+      (.saveSidePage, Shortcut("b", .shift)),
+      (.showShelves, Shortcut("b", [.command, .shift])),
+      (.showShelves, Shortcut("b", .option)),
+      (.toggleAssistant, Shortcut("a", [.command, .option])),
+      (.toggleAssistant, Shortcut("a")),
+      (.toggleRecordingForAssistant, Shortcut("a", .option)),
+      (.summarizeMainPage, Shortcut("s", [.command, .option])),
+      (.summarizeMainPage, Shortcut("s")),
+      (.summarizeSidePage, Shortcut("s", .shift)),
+      (.toggleDownloadsManager, Shortcut("j", [.command, .shift])),
+      (.printPage, Shortcut("p", .command)),
+
+      (.goForward, Shortcut("]")),
+      (.goBack, Shortcut("[")),
+      (.goForwardInSideView, Shortcut("]", .shift)),
+      (.goBackInSideView, Shortcut("[", .shift)),
+      (.nextLastAccessedPage, Shortcut("]", .option)),
+      (.previousLastAccessedPage, Shortcut("[", .option)),
+      (.findText, Shortcut("f", .command)),
+      (.reloadPage, Shortcut("r", .command)),
+      (.forceReloadPage, Shortcut("r", [.command, .shift])),
+      (.zoomIn, Shortcut("=", .command)),
+      (.zoomOut, Shortcut("-", .command)),
+      (.zoomTextIn, Shortcut("=", [.command, .option])),
+      (.zoomTextOut, Shortcut("-", [.command, .option])),
+      (.zoomReset, Shortcut("0", .command)),
+    ]
+    // ⌘1–⌘9 jump to pages 1–8 and the last page (as in Chrome); ⌃1–⌃9 jump to Workspaces 1–9.
+    for index in 0..<9 {
+      pairs.append((.goToPage(index), Shortcut(Character("\(index + 1)"), .command)))
+    }
+    for index in 0..<9 {
+      pairs.append((.goToWorkspace(index), Shortcut(Character("\(index + 1)"), .control)))
+    }
+    pairs += [
+      (.doneMainPage, Shortcut("d")),
+      (.doneSidePage, Shortcut("d", .shift)),
+      (.doneMainSubPages, Shortcut("d", .option)),
+      (.doneSideSubPages, Shortcut("d", [.option, .shift])),
+      (.moveMainPage, Shortcut("m", [.command, .shift])),
+      (.moveMainPage, Shortcut("m")),
+      (.moveSidePage, Shortcut("m", .shift)),
+      (.duplicateMainPage, Shortcut("d", [.command, .shift])),
+      (.toggleLockPage, Shortcut("l", [.command, .option])),
+      (.newFolder, Shortcut("g", [.command, .option])),
+      (.sendToSideView, Shortcut(.rightArrow, [.control, .shift])),
+      (.sendToSideView, Shortcut(.rightArrow, .shift)),
+      (.sendToMainView, Shortcut(.leftArrow, [.control, .shift])),
+      (.sendToMainView, Shortcut(.leftArrow, .shift)),
+      (.copyLinkMainPage, Shortcut("c", [.command, .shift])),
+      (.copyLinkMainPage, Shortcut("l")),
+      (.copyLinkSidePage, Shortcut("l", .shift)),
+      (.editMainPageLink, Shortcut("l", .option)),
+      (.editSidePageLink, Shortcut("l", [.option, .shift])),
+      (.nextPage, Shortcut(.downArrow)),
+      (.nextPage, Shortcut("j")),
+      (.previousPage, Shortcut(.upArrow)),
+      (.previousPage, Shortcut("k")),
+      (.nextPageInSideView, Shortcut(.downArrow, .shift)),
+      (.nextPageInSideView, Shortcut("j", .shift)),
+      (.previousPageInSideView, Shortcut(.upArrow, .shift)),
+      (.previousPageInSideView, Shortcut("k", .shift)),
+      (.moveMainPageDown, Shortcut("j", .option)),
+      (.moveMainPageUp, Shortcut("k", .option)),
+      (.moveSidePageDown, Shortcut("j", [.shift, .option])),
+      (.moveSidePageUp, Shortcut("k", [.shift, .option])),
+      (.selectMainPage, Shortcut("x")),
+      (.selectSidePage, Shortcut("x", .shift)),
+      (.removeSubpage, Shortcut(.leftArrow, .option)),
+      (.removeSubpage, Shortcut("<", .shift, layerBehind: true)),
+      (.makeSubpage, Shortcut(.rightArrow, .option)),
+      (.makeSubpage, Shortcut(">", .shift, layerBehind: true)),
+      (.removeSideSubpage, Shortcut(.leftArrow, [.shift, .option])),
+      (.makeSideSubpage, Shortcut(.rightArrow, [.shift, .option])),
+      (.goBackToMainLockedUrl, Shortcut("r", .control)),
+      (.goBackToSideLockedUrl, Shortcut("r", [.shift, .control])),
+      (.mutePages, Shortcut("m", .control)),
+
+      (.togglePipInMainPage, Shortcut("o", [.command, .option])),
+      (.togglePipInMainPage, Shortcut("o")),
+      (.togglePipInSidePage, Shortcut("o", .shift)),
+
+      // Side page paired directly with ⌘T New page.
+      (.newPageInSide, Shortcut("t", [.command, .option])),
+
+      // Windows (Chrome & Arc), Little-Arc Search (⌥⌘N, clash-free), Workspaces (⌃ family).
+      (.newWindow, Shortcut("n", .command)),
+      (.newPrivateWindow, Shortcut("n", [.command, .shift])),
+      (.searchFromAnyApp, Shortcut("n", [.command, .option])),
+      (.closeWindow, Shortcut("w", [.command, .shift])),
+      (.createWorkspace, Shortcut("n", [.command, .control])),
+      (.createWorkspace, Shortcut("w")),
+      (.createPrivateWorkspace, Shortcut("n", [.command, .control, .shift])),
+      (.createPrivateWorkspace, Shortcut("w", .shift)),
+      (.createPrivateWorkspace, Shortcut("w", .control)),
+      (.goToQuick, Shortcut("q", .control)),
+      (.goToQuick, Shortcut("q")),
+      (.editWorkspaceTitle, Shortcut("w", .option)),
+      (.previousWorkspace, Shortcut(.upArrow, [.command, .control])),
+      (.nextWorkspace, Shortcut(.downArrow, [.command, .control])),
+      (.moveWorkspaceUp, Shortcut(.upArrow, [.command, .control, .option])),
+      (.moveWorkspaceDown, Shortcut(.downArrow, [.command, .control, .option])),
+      (.showAllWorkspaces, Shortcut("a", [.command, .shift])),
+      (.accountPreferences, Shortcut(",", .command)),
+      (.toggleMainPagePopOut, Shortcut("o", .option)),
+      (.toggleSidePagePopOut, Shortcut("o", [.option, .shift])),
+      (.windowFullscreen, Shortcut("f", [.command, .control])),
+
+      // Peek-only shortcuts (`popupOnly`, editable in Settings › Shortcuts).
+      (.closePeek, Shortcut("w", .command)),
+      (.keepPopupAsPage, Shortcut(.rightArrow, .option)),
+      (.keepPopupAsPage, Shortcut(">", .shift, layerBehind: true)),
+      (.keepPopupAsPage, Shortcut("o", .command)),
+    ]
+    for index in 0..<BrowserLibrary.maxApplets {
+      pairs.append((.goToApplet(index), Shortcut(Character("\(index + 1)"), .option)))
+    }
+    return pairs
+  }()
+
+  /// Commands whose default shortcuts give way to every other command's (dispatch is first match): kept at the end of a
+  /// mapping unless remapped (`ShortcutStore.rebuild`).
   public static let yielding: [CommandID] = (0..<BrowserLibrary.maxApplets).map(CommandID.goToApplet)
 
-  /// `mapping` with the `yielding` commands moved to its end, in their order.
-  static func yieldingLast(_ mapping: ShortcutMapping) -> ShortcutMapping {
+  /// `mapping` with the `yielding` commands (not in `except`) moved to its end, in their order.
+  static func yieldingLast(_ mapping: ShortcutMapping, except: Set<CommandID> = []) -> ShortcutMapping {
     var mapping = mapping
-    for id in yielding {
+    for id in yielding where !except.contains(id) {
       guard let shortcuts = mapping[id] else { continue }
       mapping.remove(id)
       mapping.set(shortcuts, for: id)
@@ -273,14 +432,14 @@ public enum DefaultShortcuts {
   public static let underlying = ShortcutMapping(underlyingPairs)
 
   /// Chrome's shortcuts (macOS) on the Dew commands that do the same job, with the order Chrome gives each against
-  /// the page. Traditional mode (Modern keeps its own order, but ⌘T: `modernReserved`). ⌘Q, also reserved, is the pipeline's own
-  /// step. Dew's own shortcuts on Chrome's keys (⌘D, ⌘1–9, ⌘← / ⌘→…) aren't here: the "If shortcuts conflict…"
-  /// preference orders them.
+  /// the page. Traditional mode (Modern keeps its own order, but `modernReserved`). ⌘Q, also reserved, is the pipeline's
+  /// own step.
   public static let chrome: [ChromeShortcut] = [
     .init(shortcut: Shortcut("t", .command), command: .newPage, priority: .reserved),
-    .init(shortcut: Shortcut("n", .command), command: .createWorkspace, priority: .reserved),
-    .init(shortcut: Shortcut("n", [.command, .shift]), command: .createPrivateWorkspace, priority: .reserved),
+    .init(shortcut: Shortcut("n", .command), command: .newWindow, priority: .reserved),
+    .init(shortcut: Shortcut("n", [.command, .shift]), command: .newPrivateWindow, priority: .reserved),
     .init(shortcut: Shortcut("w", .command), command: .doneActivePage, priority: .reserved),
+    .init(shortcut: Shortcut("w", [.command, .shift]), command: .closeWindow, priority: .reserved),
     .init(shortcut: Shortcut("t", [.command, .shift]), command: .reopenClosedPage, priority: .reserved),
     .init(shortcut: Shortcut(.tab, .control), command: .recentPageNext, priority: .reserved),
     .init(shortcut: Shortcut("]", [.command, .shift]), command: .nextPageInActive, priority: .reserved),
@@ -294,20 +453,35 @@ public enum DefaultShortcuts {
     .init(shortcut: Shortcut("l", .command), command: .editActivePageLink, priority: .pageFirst),
     .init(shortcut: Shortcut("[", .command), command: .goBackInActive, priority: .pageFirst),
     .init(shortcut: Shortcut("]", .command), command: .goForwardInActive, priority: .pageFirst),
+    .init(shortcut: Shortcut(.leftArrow, .command), command: .goBackInActive, priority: .pageFirst),
+    .init(shortcut: Shortcut(.rightArrow, .command), command: .goForwardInActive, priority: .pageFirst),
     .init(shortcut: Shortcut("r", .command), command: .reloadPage, priority: .pageFirst),
+    .init(shortcut: Shortcut("r", [.command, .shift]), command: .forceReloadPage, priority: .pageFirst),
     .init(shortcut: Shortcut("f", .command), command: .findText, priority: .pageFirst),
     .init(shortcut: Shortcut("p", .command), command: .printPage, priority: .pageFirst),
     .init(shortcut: Shortcut("=", .command), command: .zoomIn, priority: .pageFirst),
     .init(shortcut: Shortcut("-", .command), command: .zoomOut, priority: .pageFirst),
     .init(shortcut: Shortcut("0", .command), command: .zoomReset, priority: .pageFirst),
     .init(shortcut: Shortcut("y", .command), command: .lazySearchHistory, priority: .pageFirst),
+    .init(shortcut: Shortcut("j", [.command, .shift]), command: .toggleDownloadsManager, priority: .pageFirst),
+    .init(shortcut: Shortcut("d", .command), command: .savePage, priority: .pageFirst),
     .init(shortcut: Shortcut(",", .command), command: .accountPreferences, priority: .pageFirst),
+    .init(shortcut: Shortcut("1", .command), command: .goToPage(0), priority: .pageFirst),
+    .init(shortcut: Shortcut("2", .command), command: .goToPage(1), priority: .pageFirst),
+    .init(shortcut: Shortcut("3", .command), command: .goToPage(2), priority: .pageFirst),
+    .init(shortcut: Shortcut("4", .command), command: .goToPage(3), priority: .pageFirst),
+    .init(shortcut: Shortcut("5", .command), command: .goToPage(4), priority: .pageFirst),
+    .init(shortcut: Shortcut("6", .command), command: .goToPage(5), priority: .pageFirst),
+    .init(shortcut: Shortcut("7", .command), command: .goToPage(6), priority: .pageFirst),
+    .init(shortcut: Shortcut("8", .command), command: .goToPage(7), priority: .pageFirst),
+    .init(shortcut: Shortcut("9", .command), command: .goToPage(8), priority: .pageFirst),
   ]
 
   /// Whether `shortcut` is one of the browser's own on `command` (`classic` or `chrome`): what Traditional's hints
   /// prefer (`ShortcutStore.displayShortcut`).
   public static func isBrowserShortcut(_ shortcut: Shortcut, for command: CommandID) -> Bool {
-    classic.contains { $0.command == command && $0.shortcut == shortcut } || chrome.contains { $0.command == command && $0.shortcut == shortcut }
+    chrome.contains { $0.command == command && $0.shortcut == shortcut }
+      || classic.contains { $0.command == command && $0.shortcut == shortcut }
   }
 
   /// Main-page commands and the active-page commands that hold the browser's shortcut for the same job (the main page
@@ -318,7 +492,7 @@ public enum DefaultShortcuts {
   ]
 
   /// Chrome drops the key repeats of a held new tab / window / incognito window shortcut.
-  public static let chromeUnrepeated: Set<CommandID> = [.newPage, .createWorkspace, .createPrivateWorkspace]
+  public static let chromeUnrepeated: Set<CommandID> = [.newPage, .newWindow, .newPrivateWindow, .createWorkspace, .createPrivateWorkspace]
 
   /// `mapping` with Chrome's order on its shortcuts (`chrome`): reserved ones run before the page, the others after it
   /// (layer-behind). A remap keeps it on the default shortcuts it keeps (`ShortcutStore.rebuild`).
@@ -357,15 +531,9 @@ public enum DefaultShortcuts {
     return mapping
   }()
 
-  /// Traditional: underlying + all classic shortcuts, as layer-behind shortcuts, + Chrome's other next / previous page
-  /// keys (⌘⌥→ / ⌘⌥←, ⌃PgDn / ⌃PgUp); Chrome's shortcuts in Chrome's order (`chromeOrdered`).
+  /// Traditional (Classic v1): `traditionalPairs` + Chrome's shortcuts in Chrome's order (`chromeOrdered`).
   public static let traditional: ShortcutMapping = {
-    var mapping = underlying
-    for classic in DefaultShortcuts.classic {
-      var shortcut = classic.shortcut
-      shortcut.layerBehind = true
-      mapping.append(shortcut, for: classic.command)
-    }
+    var mapping = ShortcutMapping(traditionalPairs)
     for chrome in DefaultShortcuts.chrome where !(mapping[chrome.command] ?? []).contains(chrome.shortcut) {
       mapping.append(chrome.shortcut, for: chrome.command)
     }
@@ -376,25 +544,25 @@ public enum DefaultShortcuts {
     yieldingLast(mode == .modern ? modern : traditional)
   }
 
-  /// Popup modal: only 5 commands, borrowing other commands' shortcuts. Keep as a page and find are a Peek's (⌥→, as
-  /// Make subpage, Traditional adds ⌘O, `peekShortcuts`; ⌘F, as Find in page).
+  /// Popup modal: commands borrowing other commands' shortcuts. Peek's own editable keys (`closePeek`,
+  /// `keepPopupAsPage`) live directly in `standardMapping` (`popupOnlyOrder`).
   public static let popupBorrowing: [(CommandID, CommandID)] = [
     (.closePopup, .doneMainPage),
     (.sendPopupToSideView, .sendToSideView),
     (.sendPopupToMiniWindow, .toggleMainPagePopOut),
-    (.keepPopupAsPage, .makeSubpage),
     (.findInPeek, .findText),
+    (.zoomResetInPeek, .zoomReset),
+    (.fitPageWidth, .fitPageWidth),
   ]
 
-  /// A Peek's keys of their own in the popup modal (2026-10-28): ⌘W closes it, as it closes a page (both
-  /// mappings: it's a classic alias in Modern too); Traditional's ⌘O keeps it as a page (Arc's "open as tab").
-  public static let peekShortcuts: [(command: CommandID, shortcut: Shortcut, traditionalOnly: Bool)] = [
-    (.closePeek, Shortcut("w", .command), false),
-    (.keepPopupAsPage, Shortcut("o", .command), true),
-  ]
+  /// Peek-only commands whose shortcuts live in `popupMapping` (editable in Settings › Shortcuts, never matched in the
+  /// main window and never conflicting with `appMapping` commands like `doneActivePage`).
+  public static let popupOnlyOrder: [CommandID] = [.closePeek, .keepPopupAsPage]
+  public static let popupOnly: Set<CommandID> = Set(popupOnlyOrder)
 
   /// Commands whose shortcut is a system-wide hot key, registered while Dew isn't the active app (`QuickSearchHotKey`):
-  /// left out of the dispatched mappings and of the conflicts (⌥⌘N is New Window inside Dew).
+  /// excluded from conflict checks, and left out of `appMapping` whenever another command inside Dew uses the same keys
+  /// (Modern's ⌥⌘N New Window; in Traditional ⌥⌘N is free inside Dew so Search from any app runs there too).
   public static let systemWide: Set<CommandID> = [.searchFromAnyApp]
   /// Commands whose default keys came after people had remapped theirs: a key the person added to
   /// another command takes the place of theirs (`ShortcutStore.rebuild`) instead of a conflict.
@@ -403,12 +571,12 @@ public enum DefaultShortcuts {
   /// Mini-window (pop-out) subset of the standard mapping, plus the browser-classic aliases of its page commands
   /// (⌘W done, ⌘[ / ⌘] back / forward act on the active page, the mini-window's).
   public static let miniWindowCommands: Set<CommandID> = [
-    .doneMainPage, .toggleMainPagePopOut, .reloadPage, .findText, .copyLinkMainPage, .favoriteExtensionsLauncher, .openPasswordManager,
-    .savePage, .printPage, .goForward, .goBack, .forceReloadPage, .zoomIn, .zoomOut, .zoomTextIn, .zoomTextOut, .zoomReset,
+    .doneMainPage, .toggleMainPagePopOut, .toggleSidePagePopOut, .reloadPage, .findText, .copyLinkMainPage, .favoriteExtensionsLauncher, .openPasswordManager,
+    .savePage, .printPage, .goForward, .goBack, .forceReloadPage, .zoomIn, .zoomOut, .zoomTextIn, .zoomTextOut, .zoomReset, .fitPageWidth,
     .goBackToMainLockedUrl, .mutePages, .accountPreferences,
     .doneActivePage, .goBackInActive, .goForwardInActive,
-    // A new browser window from a mini-window too (2026-10-23).
-    .newWindow,
+    // A new browser window (or private window) from a mini-window too.
+    .newWindow, .newPrivateWindow,
     // Its address is edited there (⌥Space, ⌘L) and M opens its workspace list.
     .editMainPageLink, .editActivePageLink, .moveMainPage,
     // Picture in Picture of its page: an applet popped out plays its video there.

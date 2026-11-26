@@ -581,8 +581,9 @@ extension UISuites {
         await ctx.sleep(0.4)
         // Measured once the rows are still: the first page of a workspace brings the line in above New Page, then the
         // folder's row comes in, and while its page slides down under it the page's favicon is within the 6 pt.
-        // The window as AppKit draws it, in-process: the row is native, so no window server is needed (no grant, no
-        // macOS prompt). A run with DEW_E2E_SCREEN_CAPTURE=1 also checks the window server's picture holds the same ink.
+        // Measured from our own window by its id (`windowImage`): no grant, no macOS prompt, and the window server's
+        // picture of the row as it is composited, so a clipped emoji shows clipped. A run with --e2e-screen-capture
+        // also checks the screen's picture of the window holds the same ink.
         @MainActor func ink(_ image: CGImage) throws -> (real: CGSize?, whole: CGSize) {
           let box = try ctx.unwrap(E2EViewFrames.frame("folderRow.icon.\(folder.id.uuidString)", in: w), "the folder's icon")
           let scale = CGFloat(image.width) / w.frame.width
@@ -595,23 +596,32 @@ extension UISuites {
           return (Self.inkSize(image, area: area, scale: scale, background: background), whole)
         }
         func same(_ a: CGSize, _ b: CGSize) -> Bool { abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1 }
-        var real: CGSize?, whole = CGSize.zero
+        var real = CGSize.zero, whole = CGSize.zero
         for attempt in 0..<12 {
           if attempt > 0 { await ctx.sleep(0.15) }
-          (real, whole) = try ink(try ctx.unwrap(E2ECapture.drawnWindowImage(w), "the window drawn in-process"))
-          if let real, same(real, whole) { break }
+          let measured = try ink(try ctx.unwrap(E2ECapture.windowImage(w), "a capture of the window"))
+          real = try ctx.unwrap(measured.real, "\(emoji)'s ink on screen")
+          whole = measured.whole
+          if same(real, whole) { break }
         }
-        ctx.capture(w, "folder-emoji-icon-\(emoji)", drawn: true)
-        // No ink at all: the in-process picture doesn't hold the row (drawn outside AppKit: glass, a hosted layer), so it
-        // can't tell; not a verdict on the icon.
-        guard let real else {
-          try ctx.envBlocked("\(emoji): the folder's row isn't in the window drawn in-process; DEW_E2E_SCREEN_CAPTURE=1 measures it from the window server")
-        }
+        ctx.capture(w, "folder-emoji-icon-\(emoji)")
         ctx.expect(same(real, whole), "\(emoji) on screen as big as drawn whole", "on screen \(real), whole \(whole)")
-        if E2ECapture.screenCaptureRequested, let image = E2ECapture.windowImage(w) {
-          let server = try ink(image)
-          ctx.expect(server.real.map { same($0, real) } ?? false, "\(emoji): the window server's picture has the same ink as the in-process one",
-                     "window server \(server.real.map { "\($0)" } ?? "no ink"), in-process \(real)")
+        // Opted in: the screen's picture of the window (a screen region, gated) has the same ink, tried like the loop above.
+        if let why = E2EBackground.enabled ? "background mode" : E2ECapture.screenCaptureSkipReason {
+          ctx.log("\(emoji): no comparison with the screen's picture: \(why)")
+        } else {
+          var onScreen: CGSize?, why = "no picture of the screen"
+          for attempt in 0..<12 {
+            if attempt > 0 { await ctx.sleep(0.15) }
+            guard let image = E2ECapture.screenImage(in: w.frame) else { why = "no picture of the screen"; continue }
+            do { onScreen = try ink(image).real; why = onScreen == nil ? "no ink in the screen's picture" : why } catch {
+              onScreen = nil; why = "the screen's picture couldn't be measured: \(error)"
+            }
+            if let onScreen, same(onScreen, real) { break }
+          }
+          ctx.log("\(emoji): screen \(onScreen.map { "\($0)" } ?? why), window \(real)")
+          ctx.expect(onScreen.map { same($0, real) } ?? false, "\(emoji): the screen's picture has the same ink as the window's",
+                     "screen \(onScreen.map { "\($0)" } ?? why), window \(real)")
         }
       }
     }

@@ -9,9 +9,22 @@ import DewCore
 enum E2ELeftoverWindows {
   private static var windows: BrowserWindows? { (NSApp.delegate as? AppDelegate)?.services?.windows }
 
+  /// A window's state as a test starts, held weakly: the runner keeps these through the test, and a test that switches
+  /// accounts checks that nothing keeps the last data's windows alive (`AppDelegate.switchAccountData`).
+  struct Window {
+    weak var app: AppState?
+  }
+
+  /// The main window's sidebar as a test starts: whether it shows, and whether it floats.
+  struct Sidebar {
+    weak var window: AppState?
+    let shown: Bool
+    let floating: Bool
+  }
+
   /// The main window, whether its sidebar shows, and whether it floats, as a test starts.
-  static func sidebar() -> (window: AppState, shown: Bool, floating: Bool)? {
-    (NSApp.delegate as? AppDelegate)?.appState.map { ($0, $0.layout.showLeftPanel, $0.layout.leftPanelFloatingEnabled) }
+  static func sidebar() -> Sidebar? {
+    (NSApp.delegate as? AppDelegate)?.appState.map { Sidebar(window: $0, shown: $0.layout.showLeftPanel, floating: $0.layout.leftPanelFloatingEnabled) }
   }
 
   /// The main window's sidebar as the test found it, put back: a test that turned floating on or off and left it so
@@ -19,16 +32,16 @@ enum E2ELeftoverWindows {
   /// timed out on "rows laid out"), or left it hidden when it showed (a split run's foreground part, 2026-11-20: 8 trouble
   /// and 6 lag tests, which pass in a whole run, where a test between put it back). Says which test (the lines; none when
   /// nothing was left).
-  static func restoreSidebar(after test: String, before: (window: AppState, shown: Bool, floating: Bool)?) -> [String] {
-    guard let before, !before.window.isClosed else { return [] }
-    let layout = before.window.layout
+  static func restoreSidebar(after test: String, before: Sidebar?) -> [String] {
+    guard let before, let window = before.window, !window.isClosed else { return [] }
+    let layout = window.layout
     var lines: [String] = []
     if layout.leftPanelFloatingEnabled != before.floating {
       lines.append("the floating sidebar was left \(layout.leftPanelFloatingEnabled ? "on" : "off") after \(test); put back \(before.floating ? "on" : "off")")
     }
     if before.shown, !layout.showLeftPanel { lines.append("the sidebar was left hidden after \(test); shown again") }
     guard !lines.isEmpty else { return [] }
-    before.window.setLeftPanel(showing: before.shown || layout.showLeftPanel, floating: before.floating)
+    window.setLeftPanel(showing: before.shown || layout.showLeftPanel, floating: before.floating)
     for line in lines { e2eLog.notice("⚠︎ \(line, privacy: .public)") }
     return lines
   }
@@ -36,14 +49,17 @@ enum E2ELeftoverWindows {
   /// The browser windows open now.
   static func open() -> [AppState] { windows?.open.filter { !$0.isClosed } ?? [] }
 
+  /// The browser windows open as a test starts.
+  static func openAtStart() -> [Window] { open().map(Window.init) }
+
   /// Closes the windows opened since `before` (newest first) until no more are open than then, or one. Returns the lines
   /// logged (none when nothing was left).
-  static func closeLeftovers(after test: String, before: [AppState], outputDirectory: URL) async -> [String] {
+  static func closeLeftovers(after test: String, before: [Window], outputDirectory: URL) async -> [String] {
     guard let windows else { return [] }
     let now = open()
     let keep = max(1, before.count)
     guard now.count > keep else { return [] }
-    let extra = now.filter { app in !before.contains { $0 === app } }.suffix(now.count - keep)
+    let extra = now.filter { app in !before.contains { $0.app === app } }.suffix(now.count - keep)
     guard !extra.isEmpty else { return [] }
     for app in extra.reversed() { windows.close(app) }
     let deadline = Date().addingTimeInterval(3)

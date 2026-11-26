@@ -612,8 +612,9 @@ extension UISuites {
 
     // Print preview is Chromium's chrome://print in its own sheet, with its preview in a chrome-untrusted://print frame:
     // both are on the allow-list, so the preview renders (the fixture prints one red square).
+    // Foreground: its windows must be on a shown desktop (on a hidden one, no preview opens).
     s.test("dew pages: print preview renders its preview with every other Chromium page blocked", timeout: 90,
-           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let page = try ctx.fixture("/dew/print-preview.html")

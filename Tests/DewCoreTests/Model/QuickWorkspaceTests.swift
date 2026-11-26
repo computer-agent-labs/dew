@@ -544,47 +544,31 @@ final class QuickWorkspaceTests: XCTestCase {
 
   // MARK: Stepping past it
 
-  /// ⌘↓ / ⌘↑ (and the row's swipes, which step through the same list) pass over an empty Quick as if it were closed
-  /// (2026-11-17); one with pages is stepped onto like any workspace, and a window on an empty Quick steps away.
-  /// Its tile and ⌘ number stay.
-  func testNextAndPreviousSkipAnEmptyQuick() {
+  /// ⌘↓ / ⌘↑ and the row's swipes step through one list, every workspace with a tile, Dew's own too: an empty Quick, an
+  /// idle Agents, and Shared with me while it shows (before, a grayed Quick or Agents was passed over).
+  func testNextAndPreviousStepOntoDewsOwnWorkspaces() {
     let work = actions.createWorkspace(title: "Work", icon: "💼", goTo: false)
     let quick = actions.ensureQuick()
-    XCTAssertTrue(quick.isGrayedOut)
-    XCTAssertTrue(library.visibleWorkspacesInThisWindow.contains(quick), "its tile stays")
-    XCTAssertFalse(library.steppableWorkspacesInThisWindow.contains(quick))
-    for _ in 0..<(2 * library.workspaces.count) {
-      actions.goToNextWorkspace()
-      XCTAssertFalse(library.currentWorkspace === quick, "⌘↓ never lands on an empty Quick")
-    }
-    for _ in 0..<(2 * library.workspaces.count) {
-      actions.goToPreviousWorkspace()
-      XCTAssertFalse(library.currentWorkspace === quick, "⌘↑ never lands on an empty Quick")
-    }
-    actions.goToWorkspace(number: 3)
-    XCTAssertTrue(library.currentWorkspace === quick, "its ⌘ number still goes there")
-    XCTAssertTrue(library.steppableWorkspacesInThisWindow.contains(quick), "the window on it keeps its place")
-    actions.goToNextWorkspace()
-    XCTAssertFalse(library.currentWorkspace === quick, "and steps away")
-    actions.goToWorkspace(quick)
-    actions.goToPreviousWorkspace()
-    XCTAssertTrue(library.currentWorkspace === work, "back up from it too")
+    let agents = actions.ensureAgents()
+    let shared = actions.ensureSharedWithMe()
+    XCTAssertTrue(quick.isGrayedOut && agents.isGrayedOut, "an empty Quick, an idle Agents")
+    library.currentWorkspace = home
+    var down: [Workspace] = []
+    for _ in 0..<4 { actions.goToNextWorkspace(); down.append(library.currentWorkspace!) }
+    XCTAssertEqual(down.map(\.id), [work, quick, agents, home].map(\.id), "⌘↓: no tile, no stop for Shared with me")
+    XCTAssertTrue(quick.tabs.isEmpty, "passing through Quick makes no page")
+    var up: [Workspace] = []
+    for _ in 0..<4 { actions.goToPreviousWorkspace(); up.append(library.currentWorkspace!) }
+    XCTAssertEqual(up.map(\.id), [agents, quick, work, home].map(\.id), "⌘↑ the other way")
 
-    let page = Fixture.tab("https://kept.example", in: quick)
-    actions.goToWorkspace(home)
-    XCTAssertTrue(library.steppableWorkspacesInThisWindow.contains(quick))
-    var landed = false
-    for _ in 0..<library.workspaces.count where !landed {
-      actions.goToNextWorkspace()
-      landed = library.currentWorkspace === quick
-    }
-    XCTAssertTrue(landed, "Quick with pages is stepped onto")
-    XCTAssertTrue(quick.primaryTab === page, "on its page, with no New Page made")
-    XCTAssertEqual(quick.tabs, [page])
+    _ = Fixture.tab("https://shared.example", in: shared)
+    actions.goToWorkspace(agents)
+    actions.goToNextWorkspace()
+    XCTAssertTrue(library.currentWorkspace === shared, "shown, Shared with me is stepped onto")
   }
 
-  /// Last accessed with nothing used before (where a window goes when its workspace goes away) still steps onto an
-  /// empty Quick: skipping it is only for ⌘↓ / ⌘↑ and swipes.
+  /// Last accessed with nothing used before (where a window goes when its workspace goes away) steps onto an empty
+  /// Quick, as ⌘↓ does.
   func testLastAccessedWithNothingUsedStillStepsOntoAnEmptyQuick() {
     let work = actions.createWorkspace(title: "Work", icon: "💼", goTo: false)
     let quick = actions.ensureQuick()

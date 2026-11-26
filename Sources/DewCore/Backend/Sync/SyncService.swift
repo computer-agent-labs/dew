@@ -156,6 +156,8 @@ public final class SyncService {
   /// Earlier builds' values, under their original names, move to the current ones (once: the old keys go), and what
   /// snapshot sync kept goes.
   static func moveLegacyKeys(in defaults: UserDefaults) {
+    let sentinel = "sync.legacyKeysMoved.v1"
+    if defaults.bool(forKey: sentinel), defaults.object(forKey: Keys.legacyAutoSync) == nil { return }
     if let bits = defaults.object(forKey: Keys.legacyAutoSync) as? Int {
       if defaults.object(forKey: Keys.syncsWorkspaces) == nil { store(AutoSyncOptions(rawValue: bits).intersection([.session, .cookies]), in: defaults) }
       defaults.removeObject(forKey: Keys.legacyAutoSync)
@@ -165,6 +167,7 @@ public final class SyncService {
     for key in defaults.dictionaryRepresentation().keys where Keys.snapshotPrefixes.contains(where: key.hasPrefix) {
       defaults.removeObject(forKey: key)
     }
+    defaults.set(true, forKey: sentinel)
   }
 
   // MARK: Preferences
@@ -173,6 +176,7 @@ public final class SyncService {
   /// live sync follows at once. The switches are the open data's (each account has its own: `AccountData`); turned on,
   /// they're the signed-in account's (or the next one's to sign in).
   public func setAutoSync(_ value: AutoSyncOptions, showNotification: Bool) {
+    let cookiePreferenceChanged = autoSync.contains(.cookies) != value.contains(.cookies)
     autoSync = value
     Self.store(value, in: defaults)
     if value.isEmpty {
@@ -186,6 +190,7 @@ public final class SyncService {
       backend?.toast?("Auto-sync preferences updated!", subtitle, "cloud.circle.fill", false)
     }
     live?.refresh()
+    if cookiePreferenceChanged { live?.cookiePreferenceChanged() }
   }
 
   // MARK: Account events

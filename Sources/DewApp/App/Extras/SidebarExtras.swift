@@ -5,8 +5,9 @@ extension AppExtras {
   static var sidebar: (any SidebarExtras)? { object as? any SidebarExtras }
 }
 
-/// The sidebar's private parts: the Agents hub's rows, agent threads' marks, Tidy's broom, Dew Agent's name for a page
-/// being renamed. Without them (nil) the hub's rows are empty, a thread's row has no mark, and the broom doesn't show.
+/// The sidebar's private parts: the Agents hub's rows, agent threads' icons and marks, Tidy's broom, Dew Agent's name for
+/// a page being renamed. Without them (nil) the hub's rows are empty, a thread's row has no mark, and the broom doesn't
+/// show.
 @MainActor
 protocol SidebarExtras: AnyObject {
   /// The Agents hub's own rows (its New chat and a section's label), applied to `current` when it's the right kind,
@@ -15,6 +16,8 @@ protocol SidebarExtras: AnyObject {
   func hubRow<Kind>(_ kind: Kind, reusing current: NSView?, app: AppState) -> NSView?
   /// Whether `view` is one of the hub's rows (`hubRow`): a row that isn't built yet never reuses one.
   func isHubRow(_ view: NSView) -> Bool
+  /// An agent thread's icon (`AgentThreadIconLook`), at `size` points, square.
+  func threadIcon(_ look: AgentThreadIconLook, size: CGFloat, accent: NSColor, appearance: NSAppearance, scale: CGFloat) -> CGImage?
   /// A thread's row's ✋ or unread dot at its title's end (`AgentThreadMark`).
   func threadMark(app: AppState) -> (any ThreadRowMark)?
   /// The hub's New chat, from the sidebar's + in Agents.

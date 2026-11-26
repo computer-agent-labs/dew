@@ -17,7 +17,6 @@ final class ModalPresenter {
     case mediaCapture(any MediaCaptureRequest, tabTitle: String?, isPrivate: Bool)
     case httpAuth(any HTTPAuthRequest)
     case externalProtocol(any ExternalProtocolRequest)
-    case certificate(any CertificateErrorRequest)
     /// A site's device chooser (WebUSB, WebHID, Web Serial, Web Bluetooth).
     case deviceChooser(any DeviceChooserRequest)
     /// A site's question about files on the Mac (File System Access).
@@ -32,10 +31,10 @@ final class ModalPresenter {
     case agentPermission(AgentQuestion)
     /// "Let Claude Code use Dew?" while AI agents are off (`AgentPermissions.askToTurnOn`): only the person answers it.
     case agentSwitch(AgentSwitchQuestion)
-    /// "Codex wants to give example.com a file" (`AgentPermissions.askToGiveFiles`): only the person answers it.
+    /// "Codex wants to send example.com a file" (`AgentPermissions.askToGiveFiles`): only the person answers it.
     case agentFiles(AgentFileQuestion)
-    /// Set Up with Dew's preview ("Your new setup", `SetupPreviewSheet`): Apply, Change… or Not now. Closed without
-    /// one, its card in the chat keeps Open preview.
+    /// Set Up with Dew's preview ("Your new setup", `SetupPreviewSheet`), opened from its card's Open: Apply, Edit in
+    /// chat or Not now. Closed without one, the card in the chat still waits.
     case setupPreview(any SetupPreviewModal)
 
     /// Dew's own questions about agents, which only the person answers.
@@ -59,7 +58,8 @@ final class ModalPresenter {
     var id: String {
       switch self {
       case .whatsNew: return "whatsNew"
-      case .setupPreview: return "setupPreview"
+      // Each proposal's own: closing or replacing one never takes another chat's.
+      case .setupPreview(let model): return model.sheetID
       case .agentPermission(let q): return "agent.\(q.id.uuidString)"
       case .agentSwitch(let q): return "agentSwitch.\(q.id.uuidString)"
       case .agentFiles(let q): return "agentFiles.\(q.id.uuidString)"
@@ -69,7 +69,6 @@ final class ModalPresenter {
       case .mediaCapture(let r, _, _): return "media.\(ObjectIdentifier(r).hashValue)"
       case .httpAuth(let r): return "auth.\(ObjectIdentifier(r).hashValue)"
       case .externalProtocol(let r): return "ext.\(ObjectIdentifier(r).hashValue)"
-      case .certificate(let r): return "cert.\(ObjectIdentifier(r).hashValue)"
       case .deviceChooser(let r): return "device.\(ObjectIdentifier(r).hashValue)"
       case .fileAccess(let r): return "files.\(ObjectIdentifier(r).hashValue)"
       case .passkey(let r): return "passkey.\(ObjectIdentifier(r).hashValue)"
@@ -86,7 +85,11 @@ final class ModalPresenter {
   /// follow it between the main window and its mini-window (`take(for:)`).
   @ObservationIgnored private var askers: [String: UUID] = [:]
 
+  /// Called when a modal is presented so deferred overlay layers can mount on demand.
+  @ObservationIgnored var onPresent: (@MainActor () -> Void)?
+
   func present(_ modal: Modal, for tabID: UUID? = nil) {
+    onPresent?()
     stack.removeAll { $0.id == modal.id }
     stack.append(modal)
     askers = askers.filter { id, _ in stack.contains { $0.id == id } }
@@ -128,7 +131,7 @@ final class ModalPresenter {
 
   /// A site's permission or camera / microphone question, asked by a page with no popup of its up (a popup's questions
   /// are its opener's: they stay with the popup): the sidebar stays usable under it (`ModalLayer`) and it goes with its
-  /// page (`dismissQuestions(of:)`). Other questions (a dialog, a login, a certificate) keep the whole window.
+  /// page (`dismissQuestions(of:)`). Other questions (a dialog, a login) keep the whole window.
   func isPageQuestion(_ modal: Modal) -> Bool {
     switch modal {
     case .permission, .mediaCapture, .deviceChooser, .fileAccess, .passkey: break
@@ -190,7 +193,6 @@ final class ModalPresenter {
     case .mediaCapture(let r, _, _): r.respond(allowed: [], remember: false)
     case .httpAuth(let r): r.respond(username: nil, password: nil)
     case .externalProtocol(let r): r.respond(open: false, remember: false)
-    case .certificate(let r): r.respond(proceed: false)
     case .deviceChooser(let r): r.dismiss()
     case .fileAccess(let r): r.respond(.dismiss)
     case .passkey(let r): r.perform(.cancel)
@@ -240,13 +242,20 @@ final class DownloadEntry: Identifiable {
   @ObservationIgnored weak var item: (any DownloadItem)?
   init(item: any DownloadItem) {
     id = item.id
-    filename = item.suggestedFilename
+    filename = DownloadNaming.shownName(suggested: item.suggestedFilename, destination: item.destination)
+    // The name the site offered: Tidy Downloads names from it (and reads the file's own name when it renames).
     source = DownloadSource(originalName: item.suggestedFilename)
     self.item = item
     update(from: item)
   }
   func update(from item: any DownloadItem) {
     destination = movedTo ?? item.destination
+    // The name it's saved under ("name (1).ext" beside a file of the same name), not the one offered; once Dew moved it,
+    // the moved name stays (`moved(to:)`).
+    if movedTo == nil {
+      let shown = DownloadNaming.shownName(suggested: item.suggestedFilename, destination: item.destination)
+      if shown != filename { filename = shown }
+    }
     received = item.receivedBytes
     total = item.totalBytes
     state = item.state
@@ -381,8 +390,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
                           sticky: toast.sticky, showsDismissButton: toast.sticky, action: action))
   }
 
-  func registerUndo(title: String, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
-    app.undoStack.push(title: title, stackUndo: stack, undo: undo, cleanup: cleanup ?? {})
+  func registerUndo(title: String, menuName: String?, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
+    app.undoStack.push(title: title, menuName: menuName, stackUndo: stack, undo: undo, cleanup: cleanup ?? {})
   }
   var undoChangeCount: Int? { app.undoStack.changeCount }
   func removeLastUndo() { app.undoStack.removeLast() }
@@ -489,7 +498,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     }
     app.refreshDisplayedTabs(immediately: true)
     app.updateNotificationMuting()
-    // Into incognito: a voice question for Dew Agent being recorded is dropped.
+    // Into incognito: a voice question for Dew Agent being recorded is dropped. Ask Dew open: the new workspace's quick
+    // access is entered; none in the hub.
     AppExtras.appChat?.workspaceSwitched(in: app)
   }
 
@@ -501,6 +511,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   ///   <workspace>" instead of the window controls.
   func openMiniWindows(for tabs: [BrowserTab], external: Bool) {
     for (i, tab) in tabs.enumerated() { miniWindows.open(tab: tab, app: app, index: i, external: external) }
+    if !external, !tabs.isEmpty { app.actions.hints.signal(.pagePoppedOut) }
     app.refreshDisplayedTabs(immediately: true)
   }
 
@@ -515,6 +526,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     let windows = app.services.windows!
     if windows.active?.isClosed != false { windows.showActiveWindow() }
     let target = tab.workspace.flatMap(windows.window(showing:)) ?? app.activeApp
+    target.deferMainPaneUntilExternalLink = false
+    app.deferMainPaneUntilExternalLink = false
     miniWindows.close(tabID: tab.id, handingPromptsTo: target.modals)
     app.actions.goToTab(tab)
     windows.showActiveWindow()
@@ -530,20 +543,35 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
     let target = plan.targetWorkspace ?? app.actions.ensureSharedWithMe()
     let tab: BrowserTab
-    // Not one popped out from the sidebar: its mini-window isn't a link's.
-    let alreadyOpen = target.openPage(at: url).flatMap { miniWindows.isOpen($0) && !miniWindows.isExternal($0) ? nil : $0 }
-    if let alreadyOpen {
-      tab = alreadyOpen
-      // Another "#…" of the open page: it scrolls there.
-      if url.fragment != nil, alreadyOpen.url != url { app.runtime.navigate(alreadyOpen, to: url) }
+    // Check first for a tab pre-created before `MainWindowController` during cold launch (matched by original URL so
+    // immediate redirects or rule-driven workspace moves still adopt the exact pre-created tab with zero duplication).
+    let precreated = app.library.allTabs.first { $0.liveState.launchLinkOriginalURL == url }
+    let alreadyOpen: BrowserTab?
+    if let precreated {
+      let wasAlreadyOpen = precreated.liveState.launchLinkAlreadyOpen
+      precreated.liveState.launchLinkOriginalURL = nil
+      precreated.liveState.launchLinkAlreadyOpen = false
+      tab = precreated
+      alreadyOpen = wasAlreadyOpen ? precreated : nil
     } else {
-      guard let made = app.actions.createTab(in: target, url: url, switchToTab: false, placement: .sectionTop) else { return }
-      tab = made
-      // A redirect before its first load re-applies the rules (`externalLinkDidRedirect`).
-      tab.liveState.openingFromExternalLink = true
-      tab.liveState.cameFromOtherApp = true
+      // Not one popped out from the sidebar: its mini-window isn't a link's.
+      let existing = target.openPage(at: url).flatMap { miniWindows.isOpen($0) && !miniWindows.isExternal($0) ? nil : $0 }
+      alreadyOpen = existing
+      if let existing {
+        tab = existing
+        // Another "#…" of the open page: it scrolls there.
+        if url.fragment != nil, existing.url != url { app.runtime.navigate(existing, to: url) }
+      } else {
+        guard let made = app.actions.createTab(in: target, url: url, switchToTab: false, placement: .sectionTop) else { return }
+        tab = made
+        // A redirect before its first load re-applies the rules (`externalLinkDidRedirect`).
+        tab.liveState.openingFromExternalLink = true
+        tab.liveState.cameFromOtherApp = true
+      }
     }
     if plan.closePopOut {
+      // Opening in the main window: lift any cold-launch external-link main-pane hold immediately so this tab shows.
+      app.deferMainPaneUntilExternalLink = false
       if miniWindows.isOpen(tab) {
         returnFromMiniWindow(tab)
       } else {
@@ -574,6 +602,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// "Keep in" list open (Remember included).
   private func presentOpenedToast(for tab: BrowserTab, alreadyOpen: Bool = false) {
     guard let ws = tab.workspace else { return }
+    app.ensureOverlayLayer?(.toast)
     present(toast: ActionToast(title: "Opened in \(ws.titleWithIcon())", icon: "arrow.up.forward.app", primary: !tab.displayInSideView,
                                actionTitle: "Change", action: { [weak self, weak tab] in
       guard let self, let tab, tab.workspace != nil, !tab.liveState.pendingDeletion else { return }
@@ -642,9 +671,11 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// the page moves there and returns to the main window. A page that was already open stays where it was: a copy goes
   /// there and shows instead.
   func openInWorkspace(_ tab: BrowserTab, _ workspace: Workspace, remember: Bool) {
-    // Not for a private page: rules are saved, and its site stays private.
-    if remember, tab.workspace?.isPrivate != true, let site = LinkRule.siteText(for: tab.url) {
+    // Not for a private page: rules are saved, and its site stays private. Never to Agents, the agents' hub
+    // (not a waypoint's place; its row says "Go", not "Save and Go").
+    if remember, tab.workspace?.isPrivate != true, !workspace.isAgents, let site = LinkRule.siteText(for: tab.url) {
       app.library.saveLinkRule(LinkRule(text: site, workspaceID: workspace.id))
+      app.actions.hints.signal(.linkRuleSaved)
     }
     tab.liveState.openingFromExternalLink = false
     if workspace !== tab.workspace, miniWindows.showsAlreadyOpenPage(tab) {
@@ -690,6 +721,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) {
+    // A page of its own for saved logins and addresses (`PasswordsSystem+Popups`), before its card draws its list.
+    app.passwords?.popupPageID(for: popup, openerTabID: source.id)
     // A worker's page's popup becomes a page of the job's, behind, not a card over the person's page.
     if AppExtras.appChat?.adoptJobPopup(popup, from: source, in: app) == true { return }
     modals(for: source).present(.popup(popup, sourceTabID: source.id), for: source.id)
@@ -849,10 +882,6 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     app.modals.dismissQuestions(of: [tab.id])
     miniWindows.modals(for: tab.id)?.dismissQuestions(of: [tab.id])
   }
-  func present(certificateError: any CertificateErrorRequest, for tab: BrowserTab?) {
-    if let tab, turnedDownForJob(tab, "untrusted certificate") { certificateError.respond(proceed: false); return }
-    modals(for: tab).present(.certificate(certificateError), for: tab?.id)
-  }
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) {
     if let tab, turnedDownForJob(tab, "link to open another app") { externalProtocol.respond(open: false, remember: false); return }
     modals(for: tab).present(.externalProtocol(externalProtocol), for: tab?.id)
@@ -949,7 +978,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       // A clear name isn't renamed: the page isn't read at all.
       if !off { AppExtras.downloadRename?.downloadStarted(entry, item: item, from: tab, in: app) }
     }
-    app.toasts.post(Toast(id: "download.\(item.id)", title: "Downloading…", text: item.suggestedFilename, icon: "arrow.down.circle.fill",
+    app.toasts.post(Toast(id: "download.\(item.id)", title: "Downloading…", text: entry.filename, icon: "arrow.down.circle.fill",
                           iconColorRole: .accent, sticky: true, showsDismissButton: true, progress: 0))
   }
 
@@ -988,7 +1017,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       app.toasts.dismiss(id: id)
       app.toasts.dismiss(id: id + ".danger")
       if case .failed = item.state {
-        app.toasts.post(Toast(id: id + ".failed", title: "Can’t download file…", text: item.suggestedFilename, icon: "rays", iconColorRole: .failure))
+        app.toasts.post(Toast(id: id + ".failed", title: "Can’t download file…", text: entry.filename, icon: "rays", iconColorRole: .failure))
       }
     }
   }

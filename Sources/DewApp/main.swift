@@ -39,6 +39,8 @@ final class DewApplication: DewEngineApplication {
   ]
 
   private static let pointerInput: Set<NSEvent.EventType> = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+  private static let pressInput: Set<NSEvent.EventType> = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+  private static let mouseDownInput: Set<NSEvent.EventType> = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
 
   /// Input that's someone's: the person's, or an agent's that a `dew` command sent (`AgentInput`).
   private static let personOrAgentInput: Set<NSEvent.EventType> = [
@@ -46,11 +48,33 @@ final class DewApplication: DewEngineApplication {
     .otherMouseUp, .otherMouseDragged, .mouseMoved, .scrollWheel, .keyDown, .keyUp, .flagsChanged,
   ]
 
+  /// The event `sendEvent` is dispatching now (nil between events): what a hit test made for it may go by, as
+  /// `ScrollHitMemory` does. `NSApp.currentEvent` stays the last event after it's dispatched, so code run between events
+  /// (a `dew` command asking what's at a point) would read a scroll that has ended. Main thread only.
+  nonisolated(unsafe) static private(set) var eventInDispatch: NSEvent?
+
   // Pointer action: new-workspace-click-outside
   override func sendEvent(_ event: NSEvent) {
+    let outer = Self.eventInDispatch
+    Self.eventInDispatch = event
+    defer { Self.eventInDispatch = outer }
+    let eventType = event.type
+    // Fast path for 120 Hz mouseMoved: skip pump-activity pinning and non-applicable key/press/picture checks.
+    if eventType == .mouseMoved {
+      MainActor.assumeIsolated {
+        AgentInput.handling(byAgent: AgentInput.inCommand || WindowInput.isAgents(event)) {
+          if interceptsEvent?(event) == true { return }
+          if NewWorkspaceClickCancel.drops(event) { return }
+          (event.window as? MainWindow)?.endMotionCursorHold()
+          if ShellPerfCounters.enabled { ShellPerfCounters.events[eventType.rawValue, default: 0] += 1 }
+          super.sendEvent(event)
+        }
+      }
+      return
+    }
     // The message pump's bound (DewPumpBound.h): the paths below that return before `super.sendEvent` count too.
     Self.notePumpActivity(for: event)
-    guard Self.personOrAgentInput.contains(event.type) else { return dispatchEvent(event) }
+    guard Self.personOrAgentInput.contains(eventType) else { return dispatchEvent(event) }
     // Whose it is decides what it may press (`AgentInput`): an agent's when a command is sending it now, or sent or
     // posted it earlier (`WindowInput.isAgents`: a key Chromium hands back); the person's otherwise, even while a command
     // runs or waits for them.
@@ -60,52 +84,56 @@ final class DewApplication: DewEngineApplication {
   }
 
   private func dispatchEvent(_ event: NSEvent) {
-    if [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type),
+    let eventType = event.type
+    if Self.pressInput.contains(eventType),
        MainActor.assumeIsolated({ takesPress?(event) }) == true { return }
-    if event.type == .keyDown || event.type == .keyUp, MainActor.assumeIsolated({ dropsKeyEvent?(event) }) == true { return }
-    if event.type == .keyDown, event.modifierFlags.contains(.command),
+    if eventType == .keyDown || eventType == .keyUp, MainActor.assumeIsolated({ dropsKeyEvent?(event) }) == true { return }
+    if eventType == .keyDown, event.modifierFlags.contains(.command),
        event.commandKeyCharacter == "q",
        MainActor.assumeIsolated({ quitKeyDownFallback?(event) }) == true { return }
     if MainActor.assumeIsolated({ interceptsEvent?(event) }) == true { return }
     // The click that cancelled a new workspace from outside its settings does nothing else.
     if MainActor.assumeIsolated({ NewWorkspaceClickCancel.drops(event) }) { return }
     // The person scrolling, typing, clicking or dragging: no page picture until a second after (`PageComebacks`).
-    if let input = Self.pictureInput[event.type] {
+    if let input = Self.pictureInput[eventType] {
       MainActor.assumeIsolated {
         PageComebacks.noteInput(input, at: event.timestamp, window: event.window, location: event.locationInWindow)
       }
     }
-    if event.type == .keyDown { MainActor.assumeIsolated { keyDownWillDispatch?(event) } }
+    if eventType == .keyDown { MainActor.assumeIsolated { keyDownWillDispatch?(event) } }
     MainActor.assumeIsolated {
       // The person moving the pointer or clicking: a shell motion's cursor-rect hold ends, so its shape is right at once.
-      if Self.pointerInput.contains(event.type) { (event.window as? MainWindow)?.endMotionCursorHold() }
+      if Self.pointerInput.contains(eventType) { (event.window as? MainWindow)?.endMotionCursorHold() }
       // A key press or a click can move the keyboard focus (Tab, ⌘L, a field): the root view's motion cache of who takes
       // it is asked again.
-      if [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) {
+      if Self.pressInput.contains(eventType) {
         (event.window as? MainWindow)?.noteFocusInput()
       }
       // A click or a window drag meets the drag regions of what's on screen now (`MainWindow.releaseDragRegionHold`).
-      if [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) {
+      if Self.mouseDownInput.contains(eventType) {
         (event.window as? MainWindow)?.releaseDragRegionHold()
       }
       if ShellPerfCounters.enabled {
-        ShellPerfCounters.events[event.type.rawValue, default: 0] += 1
-        if event.type == .cursorUpdate {
+        ShellPerfCounters.events[eventType.rawValue, default: 0] += 1
+        if eventType == .cursorUpdate {
           let owner = event.trackingArea?.owner.map { String(describing: type(of: $0)) } ?? "cursor rect"
           ShellPerfCounters.cursorUpdateOwners[owner, default: 0] += 1
         }
       }
     }
+    // An agent's press while Dew is behind another app: the window stays where it is (`AgentClickNoRaise`).
+    let agentPress = MainActor.assumeIsolated {
+      event.window.flatMap { window -> NSWindow? in
+        Self.pressInput.contains(event.type) && AgentInput.keepsWindowBehind(appIsActive: NSApp.isActive) ? window : nil
+      }
+    }
+    if let window = agentPress { MainActor.assumeIsolated { AgentClickNoRaise.willPress(event, in: window) } }
     super.sendEvent(event)
-    if event.type == .keyDown { MainActor.assumeIsolated { keyDownDispatched?(event) } }
-    if event.type == .keyUp { MainActor.assumeIsolated { keyUpDispatched?(event) } }
+    if agentPress != nil { MainActor.assumeIsolated { AgentClickNoRaise.pressHandled() } }
+    if eventType == .keyDown { MainActor.assumeIsolated { keyDownDispatched?(event) } }
+    if eventType == .keyUp { MainActor.assumeIsolated { keyUpDispatched?(event) } }
   }
 }
-
-// A test run's capture helper: this process is that helper, nothing else (E2EHooks).
-#if DEW_E2E
-E2EHooks.runCaptureHelperIfAsked()
-#endif
 
 // A `dew` link made before the command moved to Contents/Helpers reaches this executable (on a case-insensitive disk
 // Contents/MacOS/dew is Contents/MacOS/Dew). It never starts Dew: it fixes the link where it can, says so, and fails.
@@ -117,12 +145,22 @@ if DewInstaller.startedAsOldTool(arguments: CommandLine.arguments) {
   FileHandle.standardError.write(Data(DewInstaller.answerOldTool(app: app, path: path).utf8))
   exit(EX_CONFIG)
 }
-// The command's links from before it moved point at it again (where their folder can be written).
-DewInstaller.repointOldLinks(app: Bundle.main.bundleURL, in: DewInstaller.defaultDirectories())
-
 // The permission trial's copy reopened bare (macOS's own "Quit & Reopen"): again, with its trial arguments.
 TrialRelaunch.reopenWithTrialArgumentsIfNeeded()
 var launchOptions = LaunchOptions.parse(CommandLine.arguments).applyingBundleIdentity()
+// Overlap cold disk page-in of the Chromium Embedded Framework and helper binaries with AppKit startup using pure-C
+// `dispatch_async_f` F_RDADVISE read-ahead (zero Swift/ARC allocations across PartitionAlloc's zone swap).
+if !launchOptions.mockEngine, ProcessInfo.processInfo.environment["DEW_NO_CEF_PREFAULT"] != "1" {
+  let frameworks = Bundle.main.bundleURL.appendingPathComponent("Contents/Frameworks")
+  if !LaunchPrefetch.isPartitionAllocActive {
+    prefaultFileAsync(frameworks
+      .appendingPathComponent("Chromium Embedded Framework.framework/Chromium Embedded Framework").path)
+  }
+  prefaultFileAsync(frameworks
+    .appendingPathComponent("Dew Helper (Renderer).app/Contents/MacOS/Dew Helper (Renderer)").path)
+  prefaultFileAsync(frameworks
+    .appendingPathComponent("Dew Helper (GPU).app/Contents/MacOS/Dew Helper (GPU)").path)
+}
 let app = DewApplication.shared
 
 MainActor.assumeIsolated {
@@ -164,10 +202,9 @@ MainActor.assumeIsolated {
   NewerEngineGuard.checkBeforeStart(launchOptions)
   // In someone's own Dew the check loads the CEF framework (to read its version), so its time shows apart from the lock's.
   LaunchMarks.mark("main.engineGuardChecked")
-  // Recorded before the engine starts: a crash while it starts is this run's too (AppDelegate.lookForPreviousRunCrashes).
+  // Recorded right before the engine starts inside `makeEngine` so a crash while it starts is this run's too,
+  // without blocking the early splash window before AppKit connects to WindowServer.
   LaunchMarks.mark("main.lockTaken")
-  if !launchOptions.engineHarness { AppDelegate.recordRun(options: launchOptions) }
-  LaunchMarks.mark("main.runRecorded")
   // Whose data this launch opens (each account has its own): before the engine, whose
   // profile is in that folder.
   var accountData: AccountData?
@@ -175,30 +212,103 @@ MainActor.assumeIsolated {
     do { accountData = try AccountDataWiring.open(options: &launchOptions) } catch { AccountDataWiring.failed(error) }
   }
   LaunchMarks.mark("main.accountDataOpened")
+  // Warm SQLite DB and Chromium profile Preferences into the OS page cache off-main via pure-C F_RDADVISE
+  // while AppKit boots and CEF initializes (safe across PartitionAlloc's zone swap).
+  if ownsProfile, !launchOptions.engineHarness, !launchOptions.mockEngine,
+     ProcessInfo.processInfo.environment["DEW_NO_CEF_PREFAULT"] != "1" {
+    prefaultFileAsync(AppServices.databaseURL(in: launchOptions.dataDirectory).path)
+    let profileDirName = EngineWiring.accountProfile(launchOptions) ?? "Default"
+    prefaultFileAsync(EngineWiring.engineRoot(launchOptions)
+      .appendingPathComponent(profileDirName)
+      .appendingPathComponent("Preferences").path)
+  }
+  // When the main executable links CEF directly (-needed_framework), PartitionAlloc is already the default malloc zone
+  // before main() runs, so LaunchPrefetch can overlap DB open + library read + default browser lookup + AV1 probe +
+  // MaxGlass desktop prefetch with CefInitialize instead of waiting until afterFrameworkLoad. When NewerEngineGuard
+  // applies (production builds), validate/write Engine.json right here first so Dew.sqlite is never migrated before
+  // Engine.json is secured, while still getting full early LaunchPrefetch in shipped builds.
+  var preparedCookieKey: CookieKeyChoice.Decision?
+  var alreadyMarkedEngine = false
+  let onboardingState = OnboardingStateStore(userDataDirectory: launchOptions.dataDirectory).load()
+  LaunchPrefetch.seedOnboardingState(onboardingState, for: launchOptions.dataDirectory)
+  let onboardingCompleted = onboardingState.completed
+  let skipDefaultBrowserPrefetch = AppDelegate.isAutomatedRun || DevLaunch.skipsOnboarding() || onboardingCompleted
+  if ownsProfile, !launchOptions.engineHarness, !launchOptions.mockEngine, LaunchPrefetch.isPartitionAllocActive {
+    if NewerEngineGuard.applies(launchOptions) {
+      preparedCookieKey = EngineWiring.prepareCookieKeyAndMark(launchOptions)
+      alreadyMarkedEngine = true
+    }
+    LaunchPrefetch.start(dataDirectory: launchOptions.dataDirectory, skipDefaultBrowser: skipDefaultBrowserPrefetch)
+  }
   // A launch the intro will play in (as `SignInIntro.start` decides it): its glass starts compiling now, while the engine
   // loads (`GlassIntro.compileEarly`). Signed out (as a first launch is), the sign-in card's look plays.
   let arguments = CommandLine.arguments
+  let earlyMachineDefaults = AppDelegate.profileDefaults(launchOptions)
   if !launchOptions.engineHarness, !FirstLaunchIntro.isAutomated(arguments: arguments),
      !FirstLaunchIntro.isHeldBack(devOrTest: launchOptions.isDevOrTestLaunch, background: AppActivation.suppressedAtLaunch,
                                   arguments: arguments),
-     !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-     FirstLaunchIntroStore(defaults: AppDelegate.profileDefaults(launchOptions)).isFirstLaunch(
-       setupCompleted: OnboardingStateStore(userDataDirectory: launchOptions.dataDirectory).load().completed) {
+     FirstLaunchIntroStore(defaults: earlyMachineDefaults).isFirstLaunch(setupCompleted: onboardingCompleted),
+     !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
     GlassIntro.compileEarly(.signIn)
+  }
+  // Decide whether to show the early splash window without touching `NSScreen.screens` (DisplayServices IPC) before
+  // `app.run()`: `AppDelegate.applicationDidFinishLaunching` resolves the screen frame only after `kAEGetURL` has run,
+  // so cold external-link launches skip both `NSScreen.screens` and main-window creation.
+  var earlyWindowSavedFrame: NSRect??
+  let hasLaunchExternalHTTPURL = launchOptions.launchURLs.contains { url in
+    let scheme = url.scheme?.lowercased()
+    return scheme == "http" || scheme == "https"
+  }
+  if ownsProfile, !launchOptions.engineHarness, !launchOptions.mockEngine, !AppActivation.suppressedAtLaunch,
+     !hasLaunchExternalHTTPURL,
+     !TestLaunch.isAutomated(), !MainWindowController.launchFrameOld, !LaunchAfterShow.sameTurn,
+     !arguments.contains("--intro"), !arguments.contains("--sign-in"), !arguments.contains("--onboarding"),
+     !arguments.contains(where: { $0.hasPrefix("--intro-frames=") }) {
+    let earlyAccountDefaults = accountData.map(AccountDataWiring.accountDefaults) ?? earlyMachineDefaults
+    let wantsFullScreen = earlyAccountDefaults.bool(forKey: MainWindowController.fullScreenKey)
+    let hasSignedInProfile = earlyMachineDefaults.data(forKey: DewAccount.profileDefaultsKey) != nil
+    if !wantsFullScreen, DevLaunch.skipsOnboarding() || (onboardingCompleted && hasSignedInProfile) {
+      let saved = earlyAccountDefaults.string(forKey: MainWindowController.frameKey).map(NSRectFromString)
+      earlyWindowSavedFrame = .some(saved)
+    }
   }
   // While the engine starts (CefInitialize, on this thread): the database's open, the library's rows, the fonts and the
   // default browser's lookup, on another thread (`LaunchPrefetch`; not with DEW_LAUNCH_SERIAL=1). Started once the
   // engine's framework is loaded, never before: its load switches the process's malloc zone, and SQLite work running
   // across that switch can spin forever (LaunchPrefetch's notes).
-  LaunchMarks.mark("engine.makeStart")
-  let engine = EngineWiring.makeEngine(launchOptions, afterFrameworkLoad: LaunchPrefetch.starter(for: launchOptions, ownsProfile: ownsProfile))
-  LaunchMarks.mark("engine.made")
+  let makeEngine: @MainActor (@escaping @MainActor () -> Void) -> any BrowserEngine = { [launchOptions, ownsProfile, preparedCookieKey, alreadyMarkedEngine, skipDefaultBrowserPrefetch] onFatalFailure in
+    if !launchOptions.engineHarness {
+      AppDelegate.recordRun(options: launchOptions)
+      LaunchMarks.mark("main.runRecorded")
+    }
+    LaunchMarks.mark("engine.makeStart")
+    let engine = EngineWiring.makeEngine(launchOptions,
+                                         preparedCookieKey: preparedCookieKey,
+                                         alreadyMarked: alreadyMarkedEngine,
+                                         afterFrameworkLoad: LaunchPrefetch.starter(for: launchOptions, ownsProfile: ownsProfile,
+                                                                                    skipDefaultBrowser: skipDefaultBrowserPrefetch),
+                                         onFatalFailure: onFatalFailure)
+    LaunchMarks.mark("engine.made")
+    return launchOptions.engineHarness ? engine : EngineWiring.withWebKit(engine, options: launchOptions)
+  }
   if launchOptions.engineHarness {
+    let engine = makeEngine({})
 #if DEW_E2E
     EngineHarness.run(engine: engine, options: launchOptions)
 #endif
+  } else if let earlyWindowSavedFrame {
+    // Normal GUI main-window launch: enter `app.run()` immediately BEFORE `dlopen(CEF)` / `CefInitialize()`, so
+    // AppKit connects to WindowServer, receives any `kAEGetURL` Apple event first, and paints the early window in ~100 ms.
+    let delegate = AppDelegate(makeEngine: makeEngine, options: launchOptions, accountData: accountData,
+                               earlyWindowSavedFrame: earlyWindowSavedFrame)
+    app.delegate = delegate
+#if DEW_E2E
+    E2EHooks.install(options: launchOptions, appDelegate: delegate)
+#endif
   } else {
-    let delegate = AppDelegate(engine: engine, options: launchOptions, accountData: accountData)
+    let engine = makeEngine({})
+    let delegate = AppDelegate(engine: engine, options: launchOptions, accountData: accountData,
+                               precreatedWindow: nil)
     app.delegate = delegate
 #if DEW_E2E
     E2EHooks.install(options: launchOptions, appDelegate: delegate)

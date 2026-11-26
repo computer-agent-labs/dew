@@ -7,7 +7,7 @@ public enum FindInPageCopy {
   public static let maxMatches = 1000
 
   /// Match label next to the field: "N of M matches" / "No matches" / "More than 1000 matches";
-  /// `nil` before the first result (no label, no ‹ › buttons).
+  /// `nil` before the first result (no label; ‹ › are there, off).
   public static func matchLabel(for result: FindResult?) -> String? {
     guard let result else { return nil }
     if result.matchCount > maxMatches { return "More than \(maxMatches) matches" }

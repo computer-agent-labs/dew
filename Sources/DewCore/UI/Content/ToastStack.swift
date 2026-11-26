@@ -14,8 +14,8 @@ import SwiftUI
 /// (`ToastPeekMask`): the rest of it, under the next card, would show through it.
 public struct ToastStack<Item: Identifiable, Card: View>: View {
   public static var width: CGFloat { 350 }
-  /// Old `APP_MARGIN + 5` below the stack.
-  public static var bottomMargin: CGFloat { ToastStackLayout.margin + 5 }
+  /// Floats the toast stack cleanly above the page card's bottom edge (`APP_MARGIN` + 18 pt).
+  public static var bottomMargin: CGFloat { ToastStackLayout.margin + 18 }
   /// Transparent margin inside the clip above and beside the cards (old `.padding([.top, .horizontal], 20)`).
   public static var clipMargin: CGFloat { 20 }
   /// Room the clip leaves below glass cards for their own shadow (the emboss's, 5 pt down and right).
@@ -56,10 +56,10 @@ public struct ToastStack<Item: Identifiable, Card: View>: View {
           let scale = ToastStackLayout.scale(position: position, hovered: hovered)
           card(item)
             .toastHitArea()
-            .mask {
-              ToastPeekMask(peek: ToastStackLayout.peekAmount(position: position) + Metrics.tabRowCornerRadius, room: Self.glassShadowRoom,
-                            revealed: glass && position > 0 && !hovered ? 0 : 1)
-            }
+            .modifier(ToastPeekMaskModifier(enabled: glass,
+                                            peek: ToastStackLayout.peekAmount(position: position) + Metrics.tabRowCornerRadius,
+                                            room: Self.glassShadowRoom,
+                                            revealed: glass && position > 0 && !hovered ? 0 : 1))
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .scaleEffect(x: scale, y: scale, anchor: .top)
             .opacity(ToastStackLayout.opacity(position: position, hovered: hovered))
@@ -72,12 +72,43 @@ public struct ToastStack<Item: Identifiable, Card: View>: View {
     .padding(.bottom, Self.bottomMargin)
     // Pointer action: toast-hover
     .onHover(perform: onHover)
-    .shadow(color: .black.opacity(glass ? 0 : 0.05), radius: 20)
-    .shadow(color: .black.opacity(glass ? 0 : 0.06), radius: 10)
-    .shadow(color: .black.opacity(glass ? 0 : 0.18), radius: 2)
+    .modifier(ToastSolidShadows(enabled: !glass))
     .animationWrapper(.interactiveSpring(response: 0.5, dampingFraction: 0.55), value: hovered)
     .animationWrapper(.easeInOut(duration: 0.1), value: showsClearAll)
     .animationWrapper(.spring(dampingFraction: items.count <= 1 ? 0.55 : 0.8), value: items.count)
+  }
+}
+
+/// Skips the offscreen `.mask` pass on solid frames (`!glass`); kept unconditional across `position` changes on glass
+/// frames so a card moving from front (`position == 0`) to stacked (`position > 0`) preserves its view identity and
+/// animates `revealed` smoothly without tearing down its glass backdrop view.
+private struct ToastPeekMaskModifier: ViewModifier {
+  let enabled: Bool
+  let peek: CGFloat
+  let room: CGFloat
+  let revealed: CGFloat
+
+  func body(content: Content) -> some View {
+    if enabled {
+      content.mask {
+        ToastPeekMask(peek: peek, room: room, revealed: revealed)
+      }
+    } else {
+      content
+    }
+  }
+}
+
+/// The solid-frame stack shadows: kept in one unconditional chain so toggling `palette.glassFrame` (fullscreen,
+/// `⌃⌥⌘G`) preserves `ToastStack` identity, while collapsing inactive glass-mode shadow radii to `0` so no blur runs.
+private struct ToastSolidShadows: ViewModifier {
+  let enabled: Bool
+
+  func body(content: Content) -> some View {
+    content
+      .shadow(color: enabled ? .black.opacity(0.05) : .clear, radius: enabled ? 20 : 0)
+      .shadow(color: enabled ? .black.opacity(0.06) : .clear, radius: enabled ? 10 : 0)
+      .shadow(color: enabled ? .black.opacity(0.18) : .clear, radius: enabled ? 2 : 0)
   }
 }
 

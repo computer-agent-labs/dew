@@ -1,10 +1,10 @@
 import AppKit
 import DewCore
 
-/// UI track: an empty workspace shows its "New Page" row and the day's gradient from its first frames,
+/// An empty workspace shows its "New Page" row and the day's background from its first frames,
 /// not a row that appears 2 s later. Proof on the screen image: the row is drawn 0.4 s after the workspace shows, neither
 /// the row / sidebar nor the background changes between 0.4 s and 2.8 s, and the background, up under the top bar, is
-/// today's gradient.
+/// today's picture.
 extension UISuites {
   func addEmptyWorkspaceTests(_ s: E2ESuite) {
     s.test("empty workspace: the New Page row and the gradient show at once", requires: [.shellDriver, .captures]) { ctx in
@@ -71,15 +71,31 @@ private func expectEmptyWorkspaceShowsAtOnce(_ ctx: E2EContext, _ app: AppState,
   ctx.expect(rowChanged < 0.005, "the sidebar row does not change after 0.4 s (no delayed fade-in, no late theme tint)", String(format: "%.2f%% changed", rowChanged * 100))
   ctx.expect(bandChanged < 0.005, "the page background does not change after 0.4 s", String(format: "%.2f%% changed", bandChanged * 100))
 
-  // Today's gradient, in the middle of the page and up under the top bar (left of its controls).
+  // Today's background, in the middle of the page and up under the top bar (left of its controls). A picture is dots:
+  // the spot's commonest colour is one of the picture's dots inside the spot.
   let look = NewPageBackgroundView.look(app.palette)
   let spots = [("middle", NSRect(x: backdrop.midX - 10, y: backdrop.midY - 3, width: 20, height: 6)),
                ("under the top bar", NSRect(x: backdrop.minX + 24, y: backdrop.maxY - 12, width: 20, height: 6))]
   for (name, spot) in spots {
     let region = try ctx.unwrap(E2ERegion(late, spot, windowHeight: height, scale: scale), "\(name) region")
-    let c = look.color(at: CGPoint(x: spot.midX - backdrop.minX, y: backdrop.maxY - spot.midY), in: backdrop.size)
-    let expected = E2ECapture.Pixel(r: Int((c.r * 255).rounded()), g: Int((c.g * 255).rounded()), b: Int((c.b * 255).rounded()))
-    ctx.expect(region.dominant.close(to: expected, tolerance: 12), "the gradient shows \(name)",
+    var points: [CGPoint] = [CGPoint(x: spot.midX, y: spot.midY)]
+    if look.art != nil {
+      points = []
+      for i in 0..<5 {
+        for j in 0..<3 {
+          let x: CGFloat = spot.minX + (CGFloat(i) + 0.5) * spot.width / 5
+          let y: CGFloat = spot.minY + (CGFloat(j) + 0.5) * spot.height / 3
+          points.append(CGPoint(x: x, y: y))
+        }
+      }
+    }
+    var expected: [E2ECapture.Pixel] = []
+    for p in points {
+      let c = look.color(at: CGPoint(x: p.x - backdrop.minX, y: backdrop.maxY - p.y), in: backdrop.size)
+      expected.append(E2ECapture.Pixel(r: Int((c.r * 255).rounded()), g: Int((c.g * 255).rounded()), b: Int((c.b * 255).rounded())))
+    }
+    let tolerance = look.art == nil ? 12 : 16
+    ctx.expect(expected.contains { region.dominant.close(to: $0, tolerance: tolerance) }, "the background shows \(name)",
                "\(region.dominant) vs \(expected) (\(NSStringFromRect(spot)) in \(NSStringFromRect(backdrop)))")
   }
 }

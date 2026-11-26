@@ -29,6 +29,8 @@ public protocol CommandContext: AnyObject {
   func tab(_ id: UUID) -> TabSummary?
   /// `tabs.filter { $0.workspaceID == workspaceID }` (default); apps with many tabs should avoid summarising them all.
   func tabs(inWorkspace workspaceID: UUID) -> [TabSummary]
+  /// Visible pages of `workspaceID` in sidebar order (respecting folder order, closed folders and collapsed subpages).
+  func visiblePageIDs(inWorkspace workspaceID: UUID, side: Bool) -> [UUID]
   /// The few facts command rows ask of a workspace's tabs (is there one, a clearable one, a fresh New Page), without
   /// summarising them: `tabs(inWorkspace:)` builds a summary of every page for a yes/no, several times as the command
   /// bar or the cheat sheet opens (shell-perf: 9 ms of ⌘T's key handler on a 492-page workspace).
@@ -128,6 +130,8 @@ public protocol CommandContext: AnyObject {
   /// Show the find bar for the tab (prefilled from the find pasteboard).
   func startFind(_ tabID: UUID)
   func zoom(_ tabID: UUID, _ action: ZoomAction)
+  func canFitPageWidth(_ tabID: UUID) -> Bool
+  func fitPageWidth(_ tabID: UUID)
   func setAudioMuted(_ tabID: UUID, muted: Bool)
   func togglePictureInPicture(_ tabID: UUID)
   func showDevTools(_ tabID: UUID)
@@ -181,9 +185,11 @@ public protocol CommandContext: AnyObject {
   /// Make the web view of `area` first responder. Returns whether focus is now on `area`.
   @discardableResult func setKeyboardFocus(_ area: FocusArea) -> Bool
   func toggleFullScreen()
-  /// New Window (⌥⌘N, 2026-10-23): another browser window on the same session, showing a workspace no window
-  /// shows (a new quick workspace when every one is shown).
+  /// New Window: another browser window on the same session, showing a workspace no window
+  /// shows (a new workspace when every one is shown).
   func openNewWindow()
+  /// New Private Window (⇧⌘N in Classic): another browser window on a new private workspace.
+  func openNewPrivateWindow()
   /// Close Window (⇧⌘W): the active browser window; the last one quits the app, as its close light does.
   func closeWindow()
   /// Pop a tab out into / back from a mini-window.
@@ -284,8 +290,8 @@ public protocol CommandContext: AnyObject {
   /// Shelves modal show and change. Default: none.
   var shelfLibrary: BrowserLibrary? { get }
   /// Takes these off Shelves (`BrowserLibrary.removeShelfItems`), with an Undo toast (`toastTitle`, `subtitle`) that puts
-  /// them back; ⌘Z too. `restored` runs once Undo put them back.
-  func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?, restored: @escaping @MainActor () -> Void)
+  /// them back; ⌘Z too, and Edit ▸ Undo ("Undo \(menuName)"). `restored` runs once Undo put them back.
+  func removeFromShelves(_ ids: [String], toastTitle: String, menuName: String, subtitle: String?, restored: @escaping @MainActor () -> Void)
   /// The shelf picker's pick (`BrowserLibrary.movePages`): the pages to `folderID` and only there. When that took copies
   /// off other places, a "Moved to <placeName>" toast with Undo (which also takes `folderID` away when the pick made it,
   /// `madeShelf`, and it's left empty).
@@ -331,8 +337,9 @@ public protocol CommandContext: AnyObject {
   /// The profiles (`BrowserProfile`), Personal first.
   var profiles: [BrowserProfile] { get }
   /// Websites with stored data in a profile (`nil` = Personal, the shared one).
-  func websiteDataRecords(profileID: UUID?) async -> [WebsiteDataRecord]
-  func clearWebsiteData(domains: [String]?, profileID: UUID?) async
+  func websiteDataInventory(profileID: UUID?) async -> WebsiteDataInventory
+  @discardableResult
+  func clearWebsiteData(domains: [String]?, profileID: UUID?) async -> WebsiteDataClearResult
   func clearAllCookies()
   func clearHistory()
   /// History's Remove: these addresses leave history, with an Undo toast counting `pages` (History's rows; a row can
@@ -368,12 +375,20 @@ public protocol CommandContext: AnyObject {
   func performBackendAction(_ action: BackendAction)
   /// Downloads running now (paused ones too): another account's data opening stops them.
   var activeDownloadCount: Int { get }
+  /// Dew Agent's chats with a run going (`BrowserLibrary.dewAgentRunningThreadCount`): "Quitting Dew?" says they stop.
+  var dewAgentRunningChatCount: Int { get }
+  /// Help › Restart walkthrough: the tour again, in the Playground.
   func startWalkthrough()
+  /// "Skip tour".
   func endWalkthrough()
   /// This build has notes of recent updates to show (a published build; default: none).
   var hasWhatsNew: Bool { get }
   /// Shows them, as What's New… in the app menu does (default: nothing).
   func showWhatsNew()
+  /// "Hide tip": the hint on screen goes, as its "Got it!" would take it.
+  func hideTip()
+  /// A hint or the tour's card is on screen ("Hide tip" has something to hide).
+  var isShowingTip: Bool { get }
   /// A `window.open` popup shown in the `.popup` modal: close it, or adopt it as a split-screen tab / mini-window.
   func handlePopup(_ popupID: UUID, action: PopupAction)
   /// The override key (fn/⌃) was pressed/released: mirror into `AppFocusState.overrideMode` (whose sidebar peek asks
@@ -462,12 +477,12 @@ public extension CommandContext {
   func removeLinkRule(id: UUID) {}
   var tweakLibrary: BrowserLibrary? { nil }
   var shelfLibrary: BrowserLibrary? { nil }
-  func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?, restored: @escaping @MainActor () -> Void) {
+  func removeFromShelves(_ ids: [String], toastTitle: String, menuName: String, subtitle: String?, restored: @escaping @MainActor () -> Void) {
     shelfLibrary?.removeShelfItems(ids)
   }
   /// No one to tell when Undo puts them back.
-  func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?) {
-    removeFromShelves(ids, toastTitle: toastTitle, subtitle: subtitle, restored: {})
+  func removeFromShelves(_ ids: [String], toastTitle: String, menuName: String, subtitle: String?) {
+    removeFromShelves(ids, toastTitle: toastTitle, menuName: menuName, subtitle: subtitle, restored: {})
   }
   func moveOnShelves(_ pages: [ShelfPickerRequest.Page], to folderID: String, placeName: String, madeShelf: Bool) {
     shelfLibrary?.movePages(pages.map { ($0.url, $0.title) }, to: folderID, madeShelf: madeShelf)
@@ -488,6 +503,7 @@ public extension CommandContext {
 public extension CommandContext {
   func dismissToast(id: String) {}
   func showToastSoon(_ toast: ToastRequest) { showToast(toast) }
+  func openNewPrivateWindow() {}
 }
 
 /// The Custom theme (`ColorSchemeSetting.custom`) and its picker. The app keeps the theme in its preferences and shows the
@@ -556,8 +572,8 @@ public extension CommandContext {
   func bringWindowForwardFromMiniWindow() {}
   func returnToMiniWindow(_ tabID: UUID) {}
   var profiles: [BrowserProfile] { [.personal()] }
-  func websiteDataRecords(profileID: UUID?) async -> [WebsiteDataRecord] { [] }
-  func clearWebsiteData(domains: [String]?, profileID: UUID?) async {}
+  func websiteDataInventory(profileID: UUID?) async -> WebsiteDataInventory { WebsiteDataInventory() }
+  func clearWebsiteData(domains: [String]?, profileID: UUID?) async -> WebsiteDataClearResult { .failed }
   func clearAllCookies() {}
   func clearHistory() {}
   func removeHistory(urls: [URL], pages: Int, title: String?, restored: @escaping @MainActor () -> Void) {}
@@ -583,10 +599,13 @@ public extension CommandContext {
     showToast(ToastRequest(title: "Not available yet", subtitle: "This feature needs the Dew backend.", icon: "icloud.slash", sentiment: .negative))
   }
   var activeDownloadCount: Int { 0 }
+  var dewAgentRunningChatCount: Int { 0 }
   func startWalkthrough() {}
   func endWalkthrough() {}
   var hasWhatsNew: Bool { false }
   func showWhatsNew() {}
+  func hideTip() {}
+  var isShowingTip: Bool { false }
   func handlePopup(_ popupID: UUID, action: PopupAction) {}
   func overrideModeDidChange(_ on: Bool) {}
   var isShowingUIModal: Bool { false }
@@ -617,5 +636,8 @@ public extension CommandContext {
   var miniWindowOrPrimaryTabID: UUID? { miniWindowTabID ?? primaryTabID }
   var isSelectMode: Bool { !selectedTabIDs.isEmpty }
   func tabs(inWorkspace workspaceID: UUID) -> [TabSummary] { tabs.filter { $0.workspaceID == workspaceID } }
+  func visiblePageIDs(inWorkspace workspaceID: UUID, side: Bool) -> [UUID] {
+    tabs(inWorkspace: workspaceID).filter { $0.isInSideView == side }.map(\.id)
+  }
   func tabFlags(inWorkspace workspaceID: UUID) -> [TabFlags] { tabs(inWorkspace: workspaceID).map(TabFlags.init) }
 }

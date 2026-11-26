@@ -186,6 +186,19 @@ public final class ErrorAutoRetry {
     }
   }
 
+  /// Something says the page's server is back (a local page's port answers, `ErrorPageView`): its try goes now, as when
+  /// the connection comes back. Nothing while one is under way, or for a page not on screen. True when a try started.
+  @discardableResult
+  public func retryNow(_ id: UUID) -> Bool {
+    guard let page = page(id), let error = page.error, entries[id]?.matches(error) == true, !page.busy, page.visible,
+          !page.inMiniWindow, online, entries[id]?.trying == false else { return false }
+    entries[id]?.timer?.cancel()
+    entries[id]?.timer = nil
+    log.info("server back: retrying a page now (error \(error.code, privacy: .public))")
+    start(id, failures: page.failures)
+    return true
+  }
+
   // MARK: Tries
 
   private func timerFired(_ id: UUID) {

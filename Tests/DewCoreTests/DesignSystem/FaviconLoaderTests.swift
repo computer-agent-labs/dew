@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import XCTest
 @testable import DewCore
 
@@ -210,6 +211,42 @@ final class FaviconLoaderTests: XCTestCase {
     XCTAssertNil(entry.image)
   }
 
+  /// Google's fallback service answers a site it has no icon for with 404 and a globe: no icon, final (no retries; the
+  /// row shows the Dew mark). Its 200 is an icon, and so is a site's own image whatever its status.
+  func testGooglesUnknownSiteGlobeIsNoIcon() async throws {
+    let google = try XCTUnwrap(FaviconLoader.faviconURL(forSite: URL(string: "https://wiki.intranet.example/")!))
+    for (url, status, shows) in [(google, 404, false), (google, 200, true), (favicon, 404, true)] {
+      StubNetwork.reset { _ in .image(FaviconTestImages.png(width: 32, height: 32), status: status) }
+      switch await FaviconLoader.fetch(url, store: nil, session: StubNetwork.session()) {
+      case .image: XCTAssertTrue(shows, "\(url) \(status)")
+      case .unknownToGoogle: XCTAssertFalse(shows, "\(url) \(status)")
+      case .failed(let retry): XCTFail("\(url) \(status): \(retry)")
+      }
+    }
+  }
+
+  /// A globe Google's service gave before it stopped counting, kept on disk under its URL, isn't shown.
+  func testAGoogleGlobeKeptBeforeIsNotShown() async throws {
+    let google = try XCTUnwrap(FaviconLoader.faviconURL(forSite: URL(string: "https://wiki.intranet.example/")!))
+    let digest = SHA256.hash(data: Data(google.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try FaviconTestImages.png(width: 32, height: 32).write(to: directory.appendingPathComponent("\(digest).png"))
+    guard case .failed = await FaviconLoader.fetch(google, store: store, session: nil) else { return XCTFail("the old globe was shown") }
+  }
+
+  /// A row's icon is "loading" until its sources have answered, never the Dew mark meanwhile; once none has an icon it's
+  /// "none" (the mark). Dew's own pages are "none" at once.
+  func testARowShowsTheMarkOnlyOnceItsIconIsKnownMissing() async throws {
+    StubNetwork.reset { _ in .page(status: 404) }
+    let loader = makeLoader()
+    let page = URL(string: "https://app.example.com/inbox")!
+    func icon() -> FaviconLoader.RowIcon { loader.rowIcon(engineImage: nil, faviconURL: favicon, pageURL: page, isPrivate: false) }
+    XCTAssertEqual(icon(), .loading)
+    try await waitUntil("its favicon and Google's both answered 404") { icon() == .none }
+    XCTAssertEqual(StubNetwork.requestCount, 2)
+    XCTAssertEqual(loader.rowIcon(engineImage: nil, faviconURL: nil, pageURL: BrowserTab.newPageURL, isPrivate: false), .none)
+  }
+
   func testDeadSitesAndServerErrorsGetTwoMoreTries() async throws {
     for answer in [StubNetwork.Answer.fail(.cannotFindHost), .page(status: 503)] {
       StubNetwork.reset { _ in answer }
@@ -300,8 +337,8 @@ final class FaviconLoaderTests: XCTestCase {
 
     // Its card's rows name no site to Google; their icons come only from this Mac.
     let row = TabSummary(workspaceID: incognito.id, url: secret.url, isPrivate: secret.isPrivatePage)
-    XCTAssertEqual(row.rowIcon, .symbol("globe"))
-    XCTAssertEqual(TabSummary(url: page.url).rowIcon, .favicon(page: try XCTUnwrap(page.url), fallback: "globe"), "normal pages as before")
+    XCTAssertEqual(row.rowIcon, .symbol(DewMark.fallbackSymbol))
+    XCTAssertEqual(TabSummary(url: page.url).rowIcon, .favicon(page: try XCTUnwrap(page.url), fallback: DewMark.fallbackSymbol), "normal pages as before")
 
     // Whatever asks for its site's icon from Google, or its favicon, gets it offline only.
     let site = try XCTUnwrap(secret.url)
@@ -358,6 +395,44 @@ final class FaviconLoaderTests: XCTestCase {
     XCTAssertEqual(StubNetwork.requestCount, 1)
   }
 
+  /// Lazy Search's and the command bar's cache: Google's "unknown site" 404 is found nothing, for good: a draw after the
+  /// retry interval asks no server again (an offline miss still is: `testACommandIconThatFoundNothingIsAskedForAgainLater`).
+  func testACommandIconGoogleHasNoneForIsNotAskedForAgain() async throws {
+    StubNetwork.reset { _ in .image(FaviconTestImages.png(width: 32, height: 32), status: 404) }
+    let loader = makeLoader()
+    loader.otherCachesSession = StubNetwork.session()
+    @MainActor final class Asks { var count = 0 }
+    let asks = Asks()
+    let cache = CommandImageCache { url in
+      asks.count += 1
+      return await loader.image(for: url)
+    }
+    cache.fallbackSession = StubNetwork.session()
+    var clock = Date(timeIntervalSinceReferenceDate: 0)
+    cache.now = { clock }
+    let google = try XCTUnwrap(FaviconLoader.faviconURL(forSite: URL(string: "https://wiki.intranet.example/")!))
+
+    XCTAssertNil(cache.image(for: google))
+    XCTAssertFalse(cache.foundNothing(for: google), "still looking: the placeholder, not the Dew mark")
+    try await waitUntil("found nothing") { cache.foundNothing(for: google) }
+    XCTAssertEqual(StubNetwork.requestCount, 1, "Google once, and not again on the cache's own session")
+
+    clock = clock.addingTimeInterval(cache.failureRetryInterval)
+    XCTAssertNil(cache.image(for: google))
+    try await waitUntil("the loader asked again") { asks.count == 2 }
+    let again = await loader.image(for: google)
+    XCTAssertNil(again)
+    XCTAssertEqual(StubNetwork.requestCount, 1, "a final miss: no new request")
+    XCTAssertTrue(cache.foundNothing(for: google))
+
+    // Only Google's 404 is kept: its 200 that isn't an image (or a cancelled request) is asked for again.
+    let other = try XCTUnwrap(FaviconLoader.faviconURL(forSite: URL(string: "https://docs.intranet.example/")!))
+    StubNetwork.reset { _ in .page(status: 200) }
+    _ = await loader.image(for: other)
+    _ = await loader.image(for: other)
+    XCTAssertEqual(StubNetwork.requestCount, 2, "not kept as a miss")
+  }
+
   func testImageForOtherCachesReadsTheDiskAndDataURLs() async throws {
     let loader = makeLoader()
     store.save(FaviconTestImages.image(), for: favicon)
@@ -395,5 +470,29 @@ final class FaviconLoaderTests: XCTestCase {
     _ = cache.image(for: url)
     try await waitUntil("asked again, found") { cache.image(for: url) != nil }
     XCTAssertEqual(network.asks, 2)
+  }
+
+  func testRowImagePreferOfflineAndLoopbackSkipNetwork() async throws {
+    StubNetwork.reset { _ in .image(FaviconTestImages.png(width: 32, height: 32)) }
+    let loader = makeLoader()
+    let publicPage = URL(string: "https://example.org/article")!
+    let missingIcon = URL(string: "https://example.org/favicon.ico")!
+    let loopbackPage = URL(string: "http://127.0.0.1:8080/page")!
+
+    // While a live browser is loading (preferOffline: true), never fire speculative URLSession fetches.
+    XCTAssertNil(loader.rowImage(engineImage: nil, faviconURL: missingIcon, pageURL: publicPage, isPrivate: false, preferOffline: true))
+    XCTAssertNil(loader.rowImage(engineImage: nil, faviconURL: nil, pageURL: publicPage, isPrivate: false, preferOffline: true))
+    // Loopback hosts never query Google S2 even when preferOffline is false.
+    XCTAssertNil(loader.rowImage(engineImage: nil, faviconURL: nil, pageURL: loopbackPage, isPrivate: false, preferOffline: false))
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(StubNetwork.requestCount, 0, "no speculative network fetch while loading or for loopback hosts")
+
+    // Disk-cached icons still resolve immediately under preferOffline: true without hitting the network.
+    store.save(FaviconTestImages.image(red: 0, green: 0.8, blue: 0), for: favicon)
+    _ = loader.rowImage(engineImage: nil, faviconURL: favicon, pageURL: publicPage, isPrivate: false, preferOffline: true)
+    try await waitUntil("disk icon shown while loading") {
+      loader.rowImage(engineImage: nil, faviconURL: favicon, pageURL: publicPage, isPrivate: false, preferOffline: true) != nil
+    }
+    XCTAssertEqual(StubNetwork.requestCount, 0)
   }
 }

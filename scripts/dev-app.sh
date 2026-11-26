@@ -19,6 +19,8 @@
 #   --signed-out   start signed out (the mock still runs, so signing in by email works against it)
 #   --reset        start from an empty profile
 #   --foreground   open in front and let the app activate itself, as when the user opens it
+#   --this-desktop open on the desktop in use, behind the app in front, not on the last other desktop (a Debug build's
+#                  default: `--dev-space`, only the windows' placement)
 #   --first-launch a brand-new user's first launch, as they see it: an empty profile, signed out, in front, with the
 #                  first-launch intro in real time (`--intro`; a dev copy holds it back otherwise), then the sign-in card
 #                  and setup. Instance `first-launch` unless --name, so the default instance's profile stays. It takes
@@ -72,7 +74,7 @@ DEMO_ID=DE000000-0000-4000-8000-000000000001
 
 cmd=start
 [[ $# -gt 0 && "$1" != -* ]] && { cmd="$1"; shift }
-name="" signed_out=0 reset=0 purge=0 all=0 foreground=0 config=Debug app_override="" sigmaos_offer=0 search_any_app=0 real=0 title="" first=0 maxglass=0 backend=""
+name="" signed_out=0 reset=0 purge=0 all=0 foreground=0 this_desktop=0 config=Debug app_override="" sigmaos_offer=0 search_any_app=0 real=0 title="" first=0 maxglass=0 backend=""
 typeset -a app_args
 while (( $# )); do
   case "$1" in
@@ -81,6 +83,7 @@ while (( $# )); do
     --signed-out) signed_out=1 ;;
     --reset) reset=1 ;;
     --foreground) foreground=1 ;;
+    --this-desktop) this_desktop=1 ;;
     --purge) purge=1 ;;
     --all) all=1 ;;
     --release) config=Release ;;
@@ -262,7 +265,21 @@ fi
 # because the background downloader shares one session per bundle id and stalls while another instance runs.
 typeset -a open_flags=(-n -g) behind=(--no-activate)
 (( foreground )) && { open_flags=(-n); behind=() }
-typeset -a launch_args=($behind -ApplePersistenceIgnoreState YES --use-mock-keychain --passwords-test-store
+# The last desktop that isn't the one in use (`scripts/e2e-background.sh` picks it: the marker file's desktop number, if
+# someone set one, is where their tests run, not where they work): every window of the copy opens and stays there
+# (`--dev-space`: the placement alone, not E2E's background mode, so it is still an ordinary dev copy: sign-in card,
+# onboarding, its account's data, sound). Only a Debug build has the harness code that moves windows. Not for a copy the
+# person is meant to try (--foreground, --real-profile, --first-launch) or with --this-desktop.
+typeset -a desktop_args=()
+if (( ! foreground && ! this_desktop && ! real )) && [[ "$config" == Debug ]]; then
+  picked="$(unset DEW_E2E_DESKTOP DEW_E2E_HIDDEN_DISPLAY DEW_E2E_PRIMARY_DISPLAY; export DEW_E2E_BACKGROUND=1; source "$ROOT/scripts/e2e-background.sh" 2>&1; print -r -- "$BG_ARGS_STR")"
+  if [[ "$picked" == *--e2e-space=* ]]; then
+    desktop_args=("--dev-space=${${picked##*--e2e-space=}%% *}")
+  else
+    print -u2 -r -- "dev-app: no desktop to open the copy on ($picked): it opens on the desktop in use, behind the app in front"
+  fi
+fi
+typeset -a launch_args=($behind $desktop_args -ApplePersistenceIgnoreState YES --use-mock-keychain --passwords-test-store
   "--user-data-dir=$PROFILE" --settings-in-profile
   $backend_args --component-updater=disable-background-downloads
   "${app_args[@]}")

@@ -1,12 +1,19 @@
 // Chromium engine lifecycle (CefInitialize / message pump / profiles / downloads / extensions).
 // Must not include C++ or CEF headers (imported by Swift).
 #import <Cocoa/Cocoa.h>
+#import <UserNotifications/UserNotifications.h>
 #import <DewEngine/DewBrowser.h>
 #import <DewEngine/DewTypes.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
 @class DewEngineCore;
+
+typedef NS_ENUM(NSInteger, DewWebsiteDataClearResult) {
+  DewWebsiteDataClearResultCleared,
+  DewWebsiteDataClearResultPartial,
+  DewWebsiteDataClearResultFailed,
+};
 
 NS_SWIFT_UI_ACTOR
 @protocol DewEngineDelegate <NSObject>
@@ -96,6 +103,15 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic) BOOL liveMainFrameRate;
 /// Pages draw at the display's rate from the start (with `liveMainFrameRate` on an engine with patch 0027).
 @property(nonatomic) BOOL mainFrameFullRate;
+/// This launch shows sites' notifications through macOS (not Chromium's own pop-ups): the app's notification centre
+/// delegate. On an engine with patch 0038 (export `dew_mac_notifications_un_v1`), Chromium posts sites' banners
+/// through UNUserNotificationCenter, and this delegate becomes the centre's before CefInitialize: Chromium hands it its
+/// own delegate (`-dew_addChromiumNotificationDelegate:`), and it passes on the responses for Chromium's
+/// notifications. Without the export nothing is set.
+@property(nonatomic, strong, nullable) id<UNUserNotificationCenterDelegate> notificationCenterDelegate;
+/// Defer starting the external CEF message pump (`dew::PumpSetRunning(true)`) until `-startMessagePump` is called
+/// after the first window is ordered on screen so Chromium UI tasks do not compete with pre-first-frame SwiftUI layout.
+@property(nonatomic) BOOL deferMessagePumpStart;
 @end
 
 NS_SWIFT_UI_ACTOR
@@ -105,6 +121,16 @@ NS_SWIFT_UI_ACTOR
 /// Returns nil on failure; `*exitCode` receives CefGetExitCode() (e.g. another instance owns the profile).
 + (nullable DewEngineCore*)startWithSettings:(DewEngineSettings*)settings exitCode:(int*)exitCode;
 + (nullable DewEngineCore*)sharedIfStarted;
+/// Starts the external CEF message pump when deferred via `DewEngineSettings.deferMessagePumpStart` (idempotent).
+- (void)startMessagePump;
+/// Runs a brief bounded slice (<= 10 ms) of the external CEF message pump during cold launch so initial browser
+/// creation flushes renderer spawn and navigation IPCs before SwiftUI window construction runs.
+- (void)pumpLaunchWork;
+/// Same as `-pumpLaunchWork`, with an explicit millisecond budget.
+- (void)pumpLaunchWorkWithBudgetMs:(double)maxMs;
+/// Pumps the engine's UI thread for at most `maxMs` until the open account's async Chromium profile context has
+/// initialized so cold-launch early browser creation executes synchronously instead of queuing behind shell init.
+- (BOOL)pumpUntilAccountProfileReadyWithBudgetMs:(double)maxMs;
 /// "High refresh rate" (Chromium patch 0027, `DewEngineSettings.liveMainFrameRate`): pages' main frames at the display's
 /// rate (YES) or held to 60 Hz (NO) in every renderer, open pages included, from their next frame; renderers started
 /// later start that way. NO when the switch isn't live (no `liveMainFrameRate`, or an engine without the export): the
@@ -137,6 +163,11 @@ NS_SWIFT_UI_ACTOR
 /// Tests: how many layout changes of an adopted Chrome window are followed per second (10).
 + (void)setForeignLayoutBurstLimitForTesting:(NSInteger)limit;
 + (void)logLineForTesting:(NSString*)line;
+/// Writes `line` to dew-engine.log (no page addresses or titles in it).
++ (void)logLine:(NSString*)line;
+/// YES when this engine posts sites' banners through UNUserNotificationCenter (patch 0038) and the app's notification
+/// centre delegate was installed for it (`DewEngineSettings.notificationCenterDelegate`).
++ (BOOL)siteNotificationsUseUserNotifications;
 /// Tests: `address` as dew-engine.log writes it, in a published (`fullAddress` NO) or development build's form.
 + (NSString*)logAddressForTesting:(NSString*)address offTheRecord:(BOOL)offTheRecord fullAddress:(BOOL)fullAddress;
 /// Tests: a download's file `path` as dew-engine.log writes it.
@@ -175,16 +206,55 @@ NS_SWIFT_UI_ACTOR
 - (DewBrowser*)createBrowserWithURL:(nullable NSURL*)url
                        profileKind:(DewProfileKind)kind
                          profileID:(nullable NSString*)profileID
-                   backgroundColor:(NSColor*)backgroundColor
                             hidden:(BOOL)hidden
                        afterCommit:(BOOL)afterCommit;
 
+/// `deferUntilLoad`: when `url` is nil, hold off creating the Chromium browser until the caller invokes `loadURL:`
+/// (after attaching its delegate), so the initial navigation goes straight to the target URL without an intermediate
+/// `about:blank` load or pre-delegate callbacks.
+/// `initialSize`: preferred initial viewport size (points) used before the host view is attached to a pane.
+- (DewBrowser*)createBrowserWithURL:(nullable NSURL*)url
+                       profileKind:(DewProfileKind)kind
+                         profileID:(nullable NSString*)profileID
+                            hidden:(BOOL)hidden
+                       afterCommit:(BOOL)afterCommit
+                    deferUntilLoad:(BOOL)deferUntilLoad;
+
+- (DewBrowser*)createBrowserWithURL:(nullable NSURL*)url
+                       profileKind:(DewProfileKind)kind
+                         profileID:(nullable NSString*)profileID
+                            hidden:(BOOL)hidden
+                       afterCommit:(BOOL)afterCommit
+                    deferUntilLoad:(BOOL)deferUntilLoad
+                       initialSize:(NSSize)initialSize;
+
+- (DewBrowser*)createBrowserWithURL:(nullable NSURL*)url
+                       profileKind:(DewProfileKind)kind
+                         profileID:(nullable NSString*)profileID
+                            hidden:(BOOL)hidden
+                       afterCommit:(BOOL)afterCommit
+                    deferUntilLoad:(BOOL)deferUntilLoad
+                       initialSize:(NSSize)initialSize
+                        emptySpare:(BOOL)emptySpare;
+
 - (void)setUserScripts:(NSArray<DewUserScript*>*)scripts;
 
-- (void)clearBrowsingDataForProfile:(DewProfileKind)kind
-                          profileID:(nullable NSString*)profileID
-                              since:(nullable NSDate*)since
-                         completion:(void (^)(void))completion;
+- (void)clearWebsiteDataForProfile:(DewProfileKind)kind
+                         profileID:(nullable NSString*)profileID
+                        completion:(void (^)(DewWebsiteDataClearResult result))completion;
+/// The engine has pending patch 0024: certificate errors on hosts that only allow secure connections can't be
+/// continued past, and `hstsActiveForHost` answers.
++ (BOOL)strictCertificateErrorsSupported;
+/// Whether `host` only allows secure connections in the profile (HSTS: Chromium's preload list and what sites asked
+/// for there; for a private profile or one not loaded, the preload list only). NO when the engine can't say (an
+/// engine without 0024).
+- (void)hstsActiveForHost:(NSString*)host
+                  profile:(DewProfileKind)kind
+                profileID:(nullable NSString*)profileID
+               completion:(void (^)(BOOL active))completion;
+- (void)clearCookiesForProfile:(DewProfileKind)kind
+                     profileID:(nullable NSString*)profileID
+                    completion:(void (^)(BOOL cleared))completion;
 - (void)setCookies:(NSArray<NSHTTPCookie*>*)cookies
            profile:(DewProfileKind)kind
          profileID:(nullable NSString*)profileID
@@ -200,13 +270,15 @@ NS_SWIFT_UI_ACTOR
 - (void)allCookiesForProfile:(DewProfileKind)kind
                    profileID:(nullable NSString*)profileID
                   completion:(void (^)(NSArray<DewCookie*>* cookies))completion;
-/// Deletes the cookies of `sites` (registrable domains: a cookie of "api.github.com" or ".github.com" belongs to
-/// "github.com") and clears the storage of their http(s) origins, with and without "www.", through a page of the
-/// profile (CDP Storage.clearDataForOrigin; skipped when no page of the profile is open).
+/// The native inventory of stored website data, keyed by site. Nil if the engine or profile cannot list it.
+- (void)websiteDataForProfile:(DewProfileKind)kind
+                    profileID:(nullable NSString*)profileID
+                   completion:(void (^)(NSString* _Nullable json))completion NS_SWIFT_NAME(websiteData(profile:profileID:completion:));
+/// Deletes cookies and store data of the selected site keys. Without native filtering, reports partial coverage.
 - (void)deleteWebsiteDataForSites:(NSArray<NSString*>*)sites
                           profile:(DewProfileKind)kind
                         profileID:(nullable NSString*)profileID
-                       completion:(void (^)(NSInteger deletedCookies))completion;
+                       completion:(void (^)(DewWebsiteDataClearResult result))completion;
 /// Writes a profile's pending cookie changes to disk (CefCookieManager::FlushStore).
 - (void)flushCookiesForProfile:(DewProfileKind)kind profileID:(nullable NSString*)profileID completion:(void (^)(void))completion;
 - (void)cookiesForURL:(NSURL*)url
@@ -249,6 +321,10 @@ NS_SWIFT_UI_ACTOR
 // MARK: Profile-wide settings (applied to every profile, now and when one is created)
 /// Chrome's "Block third-party cookies" (`profile.cookie_controls_mode`); NO blocks them.
 - (void)setThirdPartyCookiesAllowed:(BOOL)allowed;
+/// WebKit routing's protected playback watch: the renderer's media observer installs its EME hooks only with it (new
+/// pages get it in their `extra_info` "drmWatch", live ones and their documents by "dew.drmwatch"); turned off, the
+/// hooks report nothing. Off by default.
+@property(nonatomic) BOOL protectedPlaybackWatch;
 /// Page appearance for every existing and future profile, including incognito.
 - (void)setColorScheme:(DewColorScheme)scheme;
 /// Default value of a content setting for every site in every non-incognito profile (per-site settings keep
@@ -397,6 +473,18 @@ NS_SWIFT_UI_ACTOR
 /// that took 2 s or more), `reports` (freeze reports written to dew-engine.log), `lastReport` {number, turn, pipeWrite,
 /// at, log} once there is one, `watchdogTicks`. Any thread; resets nothing.
 - (NSDictionary<NSString*, id>*)pumpFreezes;
+/// Main-thread freezes (the main thread 250 ms or more without passing a run-loop checkpoint while awake), counted from
+/// `since` (an NSDate: when the recorder was installed): `freezes`, `freezeLengths` (by length; `freezeLengthNames` and
+/// `delayNames` give the buckets' order), `longestMs`, `recorded` (records with stacks), `notRecorded` (past the hourly limit),
+/// `nestedWaits` (asleep in a run loop the recorder can't see: not freezes), `input` {key, click, scroll, gesture:
+/// {count, delays by bucket, maxMs}} (how late input reached the main thread), `checkpoints`, `watcherTicks`,
+/// `watcherParks`, `watcherCPUMs` (the watcher thread's CPU time), `lastRecord` {at, ms}. Any thread; resets nothing.
+- (NSDictionary<NSString*, id>*)mainFreezes;
+/// Called on the recorder's own thread once per recorded freeze, with {at (NSDate), ms, lines (the record as text: stacks,
+/// timings, the Mac's state; no page content), inputWaited, inFront}. One handler; nil removes it.
++ (void)setMainFreezeHandler:(nullable void (^)(NSDictionary<NSString*, id>* record))handler;
+/// E2E: the hourly limit starts over.
++ (void)resetMainFreezeBudgetForTesting;
 - (NSArray<DewBrowser*>*)allBrowsers;
 @end
 

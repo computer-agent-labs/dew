@@ -81,7 +81,7 @@ extension Commands {
       CommandDefinition(.toggleFocus, row: { env in
         let chrome = env.context.chrome
         let icon = chrome.rightPanelShowing && chrome.sideView == nil ? "rectangle.lefthalf.inset.fill" : "rectangle.inset.fill"
-        return CommandRow(title: "Toggle focus", icon: .symbol(icon), category: .advanced, priority: .low, fixedShortcut: Shortcut(";", .command))
+        return CommandRow(title: "Toggle focus", icon: .symbol(icon), category: .advanced, priority: .low)
       }) { inv in inv.env.toggleFocus() },
 
       CommandDefinition(.clearTabs, fixedRow: {
@@ -108,8 +108,11 @@ extension Commands {
         CommandRow(title: "Clear all cookies", icon: .symbol("trash.circle.fill"), category: .advanced, keywords: "reset", priority: .low)
       }) { inv in
         inv.modals.present(.sensitiveOperation(SensitiveOperation(
-          title: "Goodbye cookies!", message: "This is permanent, are you sure you want to clear all your cookies?", icon: .symbol("trash.circle.fill"),
-          buttons: [ModalButton(title: "Clear all cookies", style: .mainAction) { [context = inv.context] in context.clearAllCookies() }])),
+          title: "Goodbye cookies!", message: "This clears cookies from Personal and every other profile. It can sign you out of websites. If you sync cookies, the clear reaches your other Macs too.", icon: .symbol("trash.circle.fill"),
+          buttons: [ModalButton(title: "Clear all cookies", style: .mainAction) { [context = inv.context, modals = inv.modals] in
+            modals.dismiss()
+            context.clearAllCookies()
+          }])),
           keyboardShortcut: inv.keyboardShortcut)
       },
 
@@ -163,8 +166,14 @@ extension Commands {
       }) { inv in inv.context.startWalkthrough() },
 
       CommandDefinition(.endWalkthrough, fixedRow: {
-        CommandRow(title: "End walkthrough", icon: .symbol("checklist"), category: .help, keywords: "tutorial help", priority: .low)
+        CommandRow(title: "End walkthrough", icon: .symbol("checklist"), category: .help, keywords: "tutorial help skip tour", priority: .low)
       }) { inv in inv.context.endWalkthrough() },
+
+      // The keyboard's way to a hint's "Got it!" (a hint never takes the keyboard, so it has no key of its own).
+      CommandDefinition(.hideTip, row: { env in
+        CommandRow(title: "Hide tip", icon: .symbol("lightbulb.slash"), disabled: !env.context.isShowingTip, category: .help,
+                   keywords: "hint nudge got it dismiss close", priority: .low)
+      }) { inv in inv.context.hideTip() },
 
       CommandDefinition(.showHelp, fixedRow: {
         CommandRow(title: "Show help", icon: .symbol("questionmark"), category: .help, keywords: "problem how can’t", priority: .low)
@@ -452,18 +461,71 @@ extension Commands {
     return list
   }
 
+  /// Shortcut-only commands that still appear in Settings › Shortcuts so every key can be edited and reset without
+  /// cluttering the command bar.
+  struct ShortcutSettingsEntry: Sendable {
+    let id: CommandID
+    let title: String
+    let subtitle: String?
+    let icon: String
+    let category: CommandCategory
+    let keywords: String
+  }
+
+  static let shortcutSettingsOnly: [ShortcutSettingsEntry] = {
+    var entries: [ShortcutSettingsEntry] = []
+    for index in 0..<9 {
+      entries.append(ShortcutSettingsEntry(id: .goToWorkspace(index), title: "Go to workspace \(index + 1)", subtitle: nil,
+                                           icon: "square.grid.2x2", category: .workspaces, keywords: "workspace switch number \(index + 1)"))
+    }
+    entries.append(ShortcutSettingsEntry(id: .moveWorkspaceUp, title: "Move workspace up", subtitle: nil,
+                                         icon: "arrow.up.to.line.alt", category: .workspaces, keywords: "reorder workspace up"))
+    entries.append(ShortcutSettingsEntry(id: .moveWorkspaceDown, title: "Move workspace down", subtitle: nil,
+                                         icon: "arrow.down.to.line.alt", category: .workspaces, keywords: "reorder workspace down"))
+    entries.append(ShortcutSettingsEntry(id: .newPageInSide, title: "New side page", subtitle: "open a new page in split screen",
+                                         icon: "magnifyingglass", category: .lazySearch, keywords: "new tab split screen side page"))
+    entries.append(ShortcutSettingsEntry(id: .editActivePageLink, title: "Edit active page link", subtitle: "search or type a URL in the active pane",
+                                         icon: "magnifyingglass", category: .lazySearch, keywords: "address bar url edit link active"))
+    entries.append(ShortcutSettingsEntry(id: .doneActivePage, title: "Mark active page as done", subtitle: "close the page in the active pane",
+                                         icon: "checkmark.circle", category: .pages, keywords: "close tab done active page"))
+    entries.append(ShortcutSettingsEntry(id: .toggleLockPage, title: "Lock or unlock page", subtitle: "toggle lock on the active page",
+                                         icon: "lock.fill", category: .customization, keywords: "pin unpin tab lock unlock toggle"))
+    for index in 0..<9 {
+      entries.append(ShortcutSettingsEntry(id: .goToPage(index), title: "Go to page \(index + 1)",
+                                           subtitle: index == 8 ? "last page in the workspace" : nil,
+                                           icon: "doc", category: .navigation, keywords: "tab page switch number \(index + 1)"))
+    }
+    entries.append(ShortcutSettingsEntry(id: .nextPageInActive, title: "Next page (active pane)", subtitle: nil,
+                                         icon: "arrow.down", category: .navigation, keywords: "next tab switch active pane"))
+    entries.append(ShortcutSettingsEntry(id: .previousPageInActive, title: "Previous page (active pane)", subtitle: nil,
+                                         icon: "arrow.up", category: .navigation, keywords: "previous tab switch active pane"))
+    entries.append(ShortcutSettingsEntry(id: .goBackInActive, title: "Go back (active page)", subtitle: nil,
+                                         icon: "chevron.left", category: .webNavigation, keywords: "back history navigate active"))
+    entries.append(ShortcutSettingsEntry(id: .goForwardInActive, title: "Go forward (active page)", subtitle: nil,
+                                         icon: "chevron.right", category: .webNavigation, keywords: "forward history navigate active"))
+    entries.append(ShortcutSettingsEntry(id: .windowFullscreen, title: "Full screen", subtitle: nil,
+                                         icon: "arrow.up.left.and.arrow.down.right", category: .navigation, keywords: "fullscreen enter exit window"))
+    entries.append(ShortcutSettingsEntry(id: .zoomTextIn, title: "Zoom text in", subtitle: nil,
+                                         icon: "plus.magnifyingglass", category: .webNavigation, keywords: "text font size bigger larger"))
+    entries.append(ShortcutSettingsEntry(id: .zoomTextOut, title: "Zoom text out", subtitle: nil,
+                                         icon: "minus.magnifyingglass", category: .webNavigation, keywords: "text font size smaller"))
+    for index in 0..<BrowserLibrary.maxApplets {
+      entries.append(ShortcutSettingsEntry(id: .goToApplet(index), title: "Go to pinned page \(index + 1)", subtitle: nil,
+                                           icon: "square.grid.3x2", category: .pages, keywords: "pinned page applet app dock \(index + 1)"))
+    }
+    entries.append(ShortcutSettingsEntry(id: .closePeek, title: "Close Peek or pop-up", subtitle: "while previewing a link or sign-in pop-up",
+                                         icon: "xmark", category: .pages, keywords: "peek popup close"))
+    entries.append(ShortcutSettingsEntry(id: .keepPopupAsPage, title: "Keep Peek as page", subtitle: "open the peeked link as a page",
+                                         icon: "arrow.up.right.square", category: .pages, keywords: "peek popup open tab keep"))
+    return entries
+  }()
+
   /// What Preferences › Shortcuts calls a command without a row when its keys clash: the page you're on's
   /// (`DefaultShortcuts.activePageTwins`) go by their main-page twin's title (`rowTitles`), the rest by a short name.
   static func shortcutOnlyName(_ id: CommandID, rowTitles: [CommandID: String]) -> String? {
-    if let twin = DefaultShortcuts.activePageTwins.first(where: { $0.value == id })?.key { return rowTitles[twin] }
-    for index in 0..<9 where id == .goToWorkspace(index) { return "Go to workspace \(index + 1)" }
-    for index in 0..<BrowserLibrary.maxApplets where id == .goToApplet(index) { return "Go to applet \(index + 1)" }
+    if let twin = DefaultShortcuts.activePageTwins.first(where: { $0.value == id })?.key, let title = rowTitles[twin] { return title }
+    if let entry = shortcutSettingsOnly.first(where: { $0.id == id }) { return entry.title }
     switch id {
-    case .moveWorkspaceUp: return "Move workspace up"
-    case .moveWorkspaceDown: return "Move workspace down"
-    case .zoomTextIn: return "Zoom text in"
-    case .zoomTextOut: return "Zoom text out"
-    case .windowFullscreen: return "Full screen"
     case .goToFirstPage: return "Go to first page"
     case .goToLastPage: return "Go to last page"
     case .showEmojiPicker: return "Emoji & Symbols"
@@ -487,8 +549,33 @@ extension Commands {
         inv.context.goToWorkspace(numbered[index])
       })
     }
+    for index in 0..<9 {
+      list.append(CommandDefinition(.goToPage(index)) { inv in
+        guard let ws = inv.context.currentWorkspaceID else { return }
+        let inSide = inv.context.focusedArea == .secondary && inv.context.chrome.rightPanelShowing && inv.context.secondaryTabID != nil
+        let pages = inv.context.visiblePageIDs(inWorkspace: ws, side: inSide)
+        guard !pages.isEmpty else { return }
+        let target = index == 8 ? pages.last : (index < pages.count ? pages[index] : nil)
+        if let target { inv.context.goToTab(target) }
+      })
+    }
     list += goToApplets
     list += [
+      CommandDefinition(.newPageInSide) { inv in inv.env.newPageCommand(inSide: true) },
+      CommandDefinition(.toggleLockPage) { inv in
+        inv.withSelectionTarget(.activeTab) { target in
+          switch target {
+          case .selection(let ids):
+            let allLocked = ids.allSatisfy { inv.context.tab($0)?.isLocked == true }
+            if !allLocked && inv.context.currentWorkspace?.isQuick == true { return }
+            inv.context.setTabLocked(ids, locked: !allLocked)
+          case .tab(let id):
+            guard let tab = inv.context.tab(id) else { return }
+            if !tab.isLocked && inv.context.currentWorkspace?.isQuick == true { return }
+            inv.context.setTabLocked([id], locked: !tab.isLocked)
+          }
+        }
+      },
       CommandDefinition(.moveWorkspaceUp) { inv in
         guard let id = inv.context.currentWorkspaceID else { return }
         inv.context.moveWorkspaceUp(id)
@@ -527,7 +614,6 @@ extension Commands {
         NSAppKeyWindowResponder.orderFrontCharacterPalette(responder)
       },
       CommandDefinition(.pasteAndMatchStyle, global: true) { _ in NSAppKeyWindowResponder.pasteAndMatchStyle() },
-      CommandDefinition(.newPageInSide, persistedID: false) { inv in inv.env.newPageCommand(inSide: true) },
       CommandDefinition(.closePopup) { inv in
         if case .sensitiveOperation(let operation) = inv.modals.modal, operation.title == "Close pop-up?" {
           operation.buttons.last?.action()
@@ -551,13 +637,21 @@ extension Commands {
         inv.context.handlePopup(popupID, action: .keepAsPage)
       },
       CommandDefinition(.closePeek) { inv in
-        guard inv.context.popupModalIsPeek, let popupID = inv.context.popupModalTabID else { return }
-        inv.context.handlePopup(popupID, action: .close)
+        guard let popupID = inv.env.presentedPopupID else { return }
+        if inv.context.popupModalIsPeek {
+          inv.context.handlePopup(popupID, action: .close)
+        } else if inv.env.shortcuts.mappingMode == .traditional {
+          inv.env.run(.closePopup, keyboardShortcut: inv.keyboardShortcut)
+        }
       },
       // The page has the key first, as Find in page: one with a find of its own (a doc, a sheet) keeps it.
       CommandDefinition(.findInPeek, layerBehind: true) { inv in
         guard inv.context.popupModalIsPeek else { return }
         inv.context.startFindInPeek()
+      },
+      CommandDefinition(.zoomResetInPeek, layerBehind: true) { inv in
+        guard inv.context.popupModalIsPeek, let id = inv.context.popupModalTabID else { return }
+        inv.context.zoom(id, .reset)
       },
     ]
     return list

@@ -24,7 +24,8 @@ extension BrowserActions {
   /// Whether New Folder can run. "New Folder with Selected Pages" can't when none of them can go in a folder (Side
   /// pages only), rather than make an empty folder and leave them where they are.
   public func canMakeNewFolder(in workspace: Workspace) -> Bool {
-    guard !workspace.isSharedWithMe else { return false }
+    // Not in Shared with me, nor in Agents (its folders are its threads', made by them).
+    guard !workspace.isSharedWithMe, !workspace.isAgents else { return false }
     return !workspace.isSelectMode || canGroup(workspace.liveState.selection)
   }
 
@@ -59,7 +60,8 @@ extension BrowserActions {
 
   /// Whether `pages` can be grouped (some are Main pages of an editable workspace).
   public func canGroup(_ pages: [BrowserTab]) -> Bool {
-    guard let workspace = pages.first?.workspace else { return false }
+    // Agents' folders are its threads': pages there aren't grouped into others.
+    guard let workspace = pages.first?.workspace, !workspace.isAgents else { return false }
     return !groupedRoots(pages).isEmpty
   }
 
@@ -68,6 +70,7 @@ extension BrowserActions {
   /// folders).
   @discardableResult
   public func group(_ pages: [BrowserTab]) -> FolderGrouping? {
+    guard pages.first?.workspace?.isAgents != true else { return nil }
     if let folder = sharedFolder(of: pages) {
       return createDivider(with: pages, in: folder).map(FolderGrouping.divider)
     }
@@ -181,7 +184,7 @@ extension BrowserActions {
     }
     FolderLayout.normalize(workspace)
     if let first = created.first { show(first, in: workspace) }
-    fx.registerUndo(title: "Shelf opened", stack: false, undo: { [weak self, weak workspace] in
+    fx.registerUndo(title: "Shelf opened", menuName: "Open Shelf", stack: false, undo: { [weak self, weak workspace] in
       guard let self, let workspace else { return }
       // Back to the page shown before, when it's still there (a fresh New Page left for the shelf went: `setPrimary`)…
       if let previous, previous.workspace === workspace, !previous.liveState.pendingDeletion { self.setPrimary(previous, in: workspace) }
@@ -213,7 +216,8 @@ extension BrowserActions {
   public func move(_ pages: [BrowserTab], into folder: PageFolder, divider: PageDivider? = nil) {
     guard let workspace = folder.workspace else { return }
     bringOver(pages, to: workspace)
-    let roots = rootsToMove(pages, in: workspace)
+    // Pages that change thread in Agents take its sign-ins (`BrowserLibrary.agentPageRefiled`, after the move).
+    let roots = rootsToMove(pages, in: workspace).filter { mayFile($0, into: folder) }
     guard !roots.isEmpty else { return }
     let moving = Set(roots.map(ObjectIdentifier.init))
     let excluded: (BrowserTab) -> Bool = { moving.contains(ObjectIdentifier($0.parent ?? $0)) }
@@ -236,7 +240,7 @@ extension BrowserActions {
     // Undo puts them back in the folders they were in too (`moveTab`'s brings them back to their workspace only): under
     // the moves, chained to them, so it runs once they're back, for the ones that went back.
     let before = roots.map { ($0, $0.membership) }
-    fx.registerUndo(title: "Page moved", stack: false, undo: {
+    fx.registerUndo(title: "Page moved", menuName: "Move Page", stack: false, undo: {
       for (root, membership) in before where root.workspace !== workspace { root.setMembership(membership) }
     }, cleanup: nil)
     for root in roots { moveTab(root, to: workspace, stackUndo: true) }
@@ -260,6 +264,8 @@ extension BrowserActions {
     // Left without pages, the folder stays above them: it shows at its anchor, which was the page under it.
     if FolderLayout.pages(in: folder).isEmpty { folder.setAnchor(FolderAnchor(before: first.id)) }
     FolderLayout.normalize(workspace)
+    // Out of a thread's folder in Agents: the hub's own sign-ins from now on, at once.
+    if workspace.isAgents { _ = fx.reopenInWorkspaceProfile(roots + roots.flatMap(\.childTabs)) }
   }
 
   /// The roots of `pages` in `workspace` that can move into a folder, as they show (Main first, then the split screen's
@@ -344,7 +350,7 @@ extension BrowserActions {
     }
     workspace.removeFolder(folder)
     FolderLayout.normalize(workspace)
-    fx.registerUndo(title: "Folder moved", stack: false, undo: { snapshot.restore() }, cleanup: nil)
+    fx.registerUndo(title: "Folder moved", menuName: "Move Folder", stack: false, undo: { snapshot.restore() }, cleanup: nil)
     fx.present(toast: .init(title: asDivider ? "Now a divider in “\(target.displayName)”" : "Moved to “\(target.displayName)”",
                             icon: asDivider ? "minus" : "folder", primary: true, showsUndo: true))
   }
@@ -372,7 +378,7 @@ extension BrowserActions {
       applyLock(target.isLocked, to: page)
     }
     FolderLayout.normalize(workspace)
-    fx.registerUndo(title: "Divider moved", stack: false, undo: { snapshot.restore() }, cleanup: nil)
+    fx.registerUndo(title: "Divider moved", menuName: "Move Divider", stack: false, undo: { snapshot.restore() }, cleanup: nil)
   }
 
   /// A divider dragged out of its folder, or "Turn into Folder" on it (`gap` nil: right under its folder): one level of
@@ -404,7 +410,7 @@ extension BrowserActions {
       applyLock(folder.isLocked, to: page)
     }
     FolderLayout.normalize(workspace)
-    fx.registerUndo(title: "Divider moved", stack: false, undo: { snapshot.restore() }, cleanup: nil)
+    fx.registerUndo(title: "Divider moved", menuName: "Move Divider", stack: false, undo: { snapshot.restore() }, cleanup: nil)
     fx.present(toast: .init(title: "Now a folder", icon: "folder", primary: true, showsUndo: true))
     return folder
   }
@@ -420,6 +426,10 @@ extension BrowserActions {
   public func renameFolder(_ folder: PageFolder, as name: String) {
     let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
     folder.name = trimmed.isEmpty ? PageFolder.defaultName : trimmed
+    // A thread's folder in Agents: the thread's name is the person's now.
+    if !trimmed.isEmpty, folder.workspace?.isAgents == true, let thread = library.agentThread(folder: folder.id) {
+      agentThreadRenamedByPerson(thread.id, as: trimmed)
+    }
   }
 
   /// A divider may have no name (its icon and dashes then).
@@ -439,13 +449,16 @@ extension BrowserActions {
   /// "Remove Folder, Keep Pages": the pages stay where they are, outside folders. Undoable.
   public func removeFolder(_ folder: PageFolder) {
     guard let workspace = folder.workspace else { return }
+    // A thread's folder in Agents is its thread's: its pages keep its sign-ins while they're in it. It goes with its
+    // thread (`deleteAgentThread`), never by itself.
+    if workspace.isAgents, library.agentThread(folder: folder.id) != nil { return }
     let snapshot = FolderSnapshot(workspace)
     for page in FolderLayout.rootPages(in: folder) { page.setMembership(nil) }
     // Pages elsewhere (the split screen, closed, pinned) forget it too.
     for page in workspace.tabs where page.folderID == folder.id { page.setMembership(nil) }
     workspace.removeFolder(folder)
     FolderLayout.normalize(workspace)
-    fx.registerUndo(title: "Folder removed", stack: false, undo: { snapshot.restore() }, cleanup: nil)
+    fx.registerUndo(title: "Folder removed", menuName: "Remove Folder", stack: false, undo: { snapshot.restore() }, cleanup: nil)
     fx.present(toast: .init(title: "Folder removed", icon: "folder", primary: true, showsUndo: true))
   }
 
@@ -456,13 +469,15 @@ extension BrowserActions {
     for page in pagesNaming(divider, in: folder) { page.setMembership(FolderMembership(folderID: folder.id)) }
     folder.removeDivider(divider)
     FolderLayout.normalize(workspace)
-    fx.registerUndo(title: "Divider removed", stack: false, undo: { snapshot.restore() }, cleanup: nil)
+    fx.registerUndo(title: "Divider removed", menuName: "Remove Divider", stack: false, undo: { snapshot.restore() }, cleanup: nil)
     fx.present(toast: .init(title: "Divider removed", icon: "minus", primary: true, showsUndo: true))
   }
 
   /// ✓ on a folder asks first. A folder
   /// without pages is removed without asking (undoable).
   public func requestMarkFolderAsDone(_ folder: PageFolder) {
+    // A thread's folder in Agents: the thread is archived, its pages kept.
+    if markAgentThreadDone(folder: folder) { return }
     let pages = FolderLayout.pages(in: folder)
     guard !pages.isEmpty else {
       removeFolder(folder)
@@ -508,7 +523,7 @@ extension BrowserActions {
         workspace.insertFolder(folder)
         FolderLayout.normalize(workspace)
       }
-      fx.registerUndo(title: Self.markedAsDoneTitle, stack: stacked, undo: putBack, cleanup: nil)
+      fx.registerUndo(title: Self.markedAsDoneTitle, menuName: Self.markAsDoneMenuName, stack: stacked, undo: putBack, cleanup: nil)
       // One of its pages picked from Recent Pages comes back in its folder: the folder first, as in the Undo.
       closedPages(closed, comeBackAfter: putBack)
       stacked = true

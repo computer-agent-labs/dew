@@ -162,7 +162,7 @@ public struct AccountDataFolders: Sendable {
   /// aside. Anything the root gets after the move (only a build without accounts of their own writes there) is put aside
   /// in `Left over/`, not given a folder: it's no account's.
   /// `settingsCopied`: called once the Mac's settings are in the moved data's own (`settings.plist`), with what was copied.
-  public func prepare(machineSettings: [String: Any]? = nil,
+  public func prepare(machineSettings: @autoclosure () -> [String: Any]? = nil,
                       settingsCopied: ((_ settings: [String: Any], _ into: URL) -> Void)? = nil) throws -> Registry {
     let fm = FileManager.default
     try fm.createDirectory(at: accountsDirectory, withIntermediateDirectories: true)
@@ -172,6 +172,7 @@ public struct AccountDataFolders: Sendable {
       registry.folders.append(Folder(name: UUID().uuidString, fromBeforeAccounts: true, state: .moving))
       try save(registry)
     }
+    var cachedMachineSettings: [String: Any]??
     for index in registry.folders.indices where registry.folders[index].state == .moving {
       let folder = folderURL(registry.folders[index].name)
       try fm.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -183,10 +184,18 @@ public struct AccountDataFolders: Sendable {
           registry.folders[index].unmovedItems.append(path)
         }
       }
-      if let machineSettings {
+      let resolvedSettings: [String: Any]?
+      if let cached = cachedMachineSettings {
+        resolvedSettings = cached
+      } else {
+        let loaded = machineSettings()
+        cachedMachineSettings = .some(loaded)
+        resolvedSettings = loaded
+      }
+      if let resolvedSettings {
         let file = folder.appendingPathComponent(Self.settingsFileName)
-        Self.copySettings(machineSettings, into: file)
-        settingsCopied?(machineSettings, file)
+        Self.copySettings(resolvedSettings, into: file)
+        settingsCopied?(resolvedSettings, file)
       }
       registry.folders[index].state = .ready
       try save(registry)
@@ -618,12 +627,12 @@ public enum MachineSettings {
   public static let appIconKey = "appIcon"
 
   /// The sign-in, the device id, the first-launch intro, what's new, crash records and the crash note, a pending browser
-  /// import, the permission guide's relaunch note, the app icon, analytics' own (`AnalyticsClient.Keys`), and the system's
-  /// and Sparkle's. Every key read from the Mac's settings is one of these, or the move deletes it from where it's read
-  /// (`AccountDataTests`).
+  /// import, the permission guide's relaunch note, the app icon, whether WebKit stores were made (`RoutingEngine`),
+  /// analytics' own (`AnalyticsClient.Keys`), and the system's and Sparkle's. Every key read from the Mac's settings is
+  /// one of these, or the move deletes it from where it's read (`AccountDataTests`).
   public static func isMachineKey(_ key: String) -> Bool {
     let exact: Set<String> = [deviceIDKey, FirstLaunchIntroStore.playedKey, WhatsNewSchedule.lastSeenBuildKey, permissionResumeKey, appIconKey,
-                              NightlyUpdates.key]
+                              NightlyUpdates.key, RoutingEngine.storesUsedKey]
     let prefixes = ["dewAccount.", "crashReports.", "crashNote.", "browserImport.", "analytics.", "SU", "NS", "Apple", "com.apple."]
     return exact.contains(key) || prefixes.contains { key.hasPrefix($0) }
   }

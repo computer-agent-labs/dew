@@ -21,15 +21,29 @@ final class BrandAssetsTests: XCTestCase {
 
   func testDisplayP3BrandColoursKeepP3Components() {
     // Theme maths reads the raw P3 components (old getRed behaviour)...
-    assertHex(Color.accentMain.rgba(for: Appearances.light), "FF9638", tolerance: 0)
-    assertHex(Color.accentMain.rgba(for: Appearances.dark), "FFB472", tolerance: 0)
+    assertHex(Swatch.mandarin.rgba(for: Appearances.light), "FF9638", tolerance: 0)
+    assertHex(Swatch.mandarin.rgba(for: Appearances.dark), "FFB472", tolerance: 0)
     // ...while the engine-facing conversion maps them into sRGB (mandarin is out of gamut).
-    let srgb = Color.accentMain.srgbRGBA(for: Appearances.light)
+    let srgb = Swatch.mandarin.srgbRGBA(for: Appearances.light)
     XCTAssertLessThan(srgb.g, 0.58)
-    // Magic default accentAlt = mandarin re-hued to 273.2.
-    let alt = Color.accentMain.withHue(273.2)
+    // The accent: mandarin a little deeper in light windows, 3:1 on the light glass; the brand's own in dark ones.
+    assertHex(Color.accentMain.rgba(for: Appearances.light), "E76E00", tolerance: 0)
+    assertHex(Color.accentMain.rgba(for: Appearances.dark), "FFB472", tolerance: 0)
+    XCTAssertGreaterThanOrEqual(Color.accentMain.srgbRGBA(for: Appearances.light).contrastRatio(with: Palette.lightGlass), 3,
+                                "readable on the light glass")
+    XCTAssertLessThan(Swatch.mandarin.srgbRGBA(for: Appearances.light).contrastRatio(with: Palette.lightGlass), 2.5,
+                      "the brand's own wasn't")
+    // The brand's mandarin re-hued to 273.2 (raw P3 components).
+    let alt = Swatch.mandarin.withHue(273.2)
     XCTAssertEqual(alt.hsluv(for: Appearances.light).hue, 273.2, accuracy: 0.05)
     assertHex(alt.rgba(for: Appearances.light), "B7A3FF")
+  }
+
+  func testFixedCatalogColoursIgnoreTheAppearanceTheyAreDrawnIn() {
+    // `color(dark:)`: one appearance's value, the same whatever the view's appearance (the sign-in spark, incognito's tag).
+    let lightMandarin = BrandColor.mandarin.color(dark: false)
+    assertHex(lightMandarin.rgba(for: Appearances.dark), "FF9638", tolerance: 0)
+    assertHex(BrandColor.fig.color(dark: true).rgba(for: Appearances.light), "C1B4FF", tolerance: 1)
   }
 
   func testCustomSymbolsAndImagesLoad() {
@@ -42,6 +56,10 @@ final class BrandAssetsTests: XCTestCase {
     XCTAssertEqual(Set(MemberMascot.keys).count, MemberMascot.keys.count)
     for key in MemberMascot.keys {
       XCTAssertNotNil(DewImage.nsImage(named: MemberMascot.assetName(key)), key)
+    }
+    // And every landscape behind them.
+    for landscape in MemberLandscape.allCases {
+      XCTAssertNotNil(DewImage.nsImage(named: landscape.assetName), landscape.rawValue)
     }
   }
 

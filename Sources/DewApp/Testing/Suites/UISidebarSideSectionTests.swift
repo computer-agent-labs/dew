@@ -227,7 +227,8 @@ extension UISuites {
       // Main's New Page button is the first row under its hairline, in view at the list's top: no copy
       // on Main's bottom edge above the Side section.
       ctx.expect(container.pin == nil && container.main.label == nil, "Main's New Page button in its own place, at the top")
-      ctx.expectEqual(Array(list.rows.prefix(3).map(\.debugID)), ["header.main", "actions", "create.main"], "Main's label, the hairline, then New Main Page")
+      ctx.expectEqual(Array(list.rows.prefix(3).map(\.debugID)), ["header.main", "actions", "create.main"],
+                      "Main's label, the hairline, then New Main Page")
       ctx.expect(mainOrder.last.map { d.e2eSidebarRowFrame(tabID: $0) == nil } == true, "Main's last page is out of sight")
       ctx.expect(d.e2eSidebarRowFrame(tabID: long["37"]) != nil, "the side pages are in sight")
       ctx.capture(w, "side-long-two")

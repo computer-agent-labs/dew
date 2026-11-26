@@ -22,7 +22,7 @@ import SwiftUI
 /// (`SideCardMotion.landed`, read only while one shows, so a landing re-renders nothing in the root otherwise) and goes
 /// as it starts leaving. The drag-to-split drop target isn't in here: it stays on the root's path (its own rect and
 /// fade, no slide).
-@MainActor @Observable final class SideCardMotion {
+@MainActor @Observable final class SideCardMotion: MainCardEdgeListener {
   enum Phase: Equatable { case hidden, entering, shown, leaving }
   /// Where the side card is: past the window's edge (hidden, or parked: the kept cheat sheet), sliding in, at rest on
   /// screen, sliding out. Not observed itself: `present` and `landed` are, so each reader re-renders only when its own
@@ -320,6 +320,17 @@ private struct SideCardHostContent: View {
           .e2eFrame("rightPanel.sideCard")
           // In and out by the host's slide, never a fade.
           .transition(.identity)
+        // Behind a Peek, its blur and dim over the card here, so it slides with it (in the root's modal layer it stayed
+        // where the card rests while it slid in and out). As the modal layer's, it comes and goes with the Peek and
+        // shrinks onto the card as it opens (`PeekBlurView`). Only from what the window hands the card (`place`).
+        if !parked, place.peekShown {
+          let blurred = ShellGeometry.peekShrunk(place.card)
+          PeekBlurView(cornerRadius: place.cornerRadius, size: blurred.size)
+            .frame(width: blurred.width, height: blurred.height)
+            .position(x: blurred.midX, y: blurred.midY)
+            .allowsHitTesting(false)
+            .transition(.opacity)
+        }
       }
     }
     .frame(width: windowSize.width, height: windowSize.height, alignment: .topLeading)

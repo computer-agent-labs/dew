@@ -24,6 +24,8 @@ final class LinkClickModifiers {
     let time: TimeInterval
   }
   private var monitor: Any?
+  /// A mouse button went down in one of Dew's windows (Tips: the person is using Dew).
+  var onMouseDown: ((NSEvent) -> Void)?
 
   private init() {
     // Pointer action: link-command-click, link-shift-click, link-peek
@@ -35,6 +37,7 @@ final class LinkClickModifiers {
         guard e.type == .leftMouseDown else { return }
         let down = Down(window: e.window, location: e.locationInWindow, time: e.timestamp)
         self?.lastDown = down
+        self?.onMouseDown?(e)
         if !WindowInput.isSending, !WindowInput.isOwn(e) { self?.personDown = down }
       }
       return event

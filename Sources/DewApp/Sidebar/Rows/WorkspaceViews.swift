@@ -47,16 +47,31 @@ struct WorkspaceTileView: View {
 
   private var icon: WorkspaceIcon { workspace.workspaceIcon }
 
+  /// Dew's own workspaces draw their glyph like the All workspaces box (`SpecialWorkspaceGlyph`, 2026-11-24): quiet
+  /// at rest, and on hover its parts spring out; the person's workspaces show their emoji, symbol or picture.
+  @ViewBuilder private var iconView: some View {
+    if let glyph = SpecialWorkspaceGlyph.glyph(for: workspace) {
+      SpringGlyph(design: glyph.design, open: hovered, size: 22)
+        // A new design is a new glyph, not the old one's parts moving into it.
+        .id(glyph)
+        .specialWorkspaceGlyphLook(workspace, accent: palette.accent)
+        .accessibilityLabel(workspace.displayTitle)
+    } else {
+      SidebarIconView(icon: icon, color: nil, font: .system(size: 18).weight(.medium),
+                      size: 24, ignoreSizeForIcons: true, imageCornerRadius: 5, maxGlyphWidth: 38)
+    }
+  }
+
   var body: some View {
     ZStack {
       ZStack(alignment: .topTrailing) {
         ZStack(alignment: .center) {
+          let showsChip = isSelected || isDropTarget || hovered
           RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(backgroundColor)
-            .opacity(isSelected || isDropTarget || hovered ? 1 : 0)
+            .fill(showsChip ? backgroundColor : .clear)
             .transaction { $0.animation = nil }
             .frame(width: 38, height: 38)
-            .shadow(color: workspace.showBadge ? palette.accent.opacity(0.5) : .clear, radius: 4)
+            .shadow(color: workspace.showBadge ? palette.accent.opacity(0.5) : .clear, radius: workspace.showBadge ? 4 : 0)
           // Open in another window (more windows, 2026-10-23): pressed in; a click brings that window forward.
           if shownElsewhere {
             PressedInGlass(cornerRadius: 10)
@@ -64,9 +79,8 @@ struct WorkspaceTileView: View {
               .allowsHitTesting(false)
           }
           ZStack(alignment: .bottomTrailing) {
-            SidebarIconView(icon: icon, color: nil, font: .system(size: 18).weight(.medium),
-                            size: 24, ignoreSizeForIcons: true, imageCornerRadius: 5, maxGlyphWidth: 38)
-              .grayedOutWorkspaceIcon(workspace.isGrayedOut, emphasized: isSelected || hovered)
+            iconView
+              .grayedOutWorkspaceIcon(workspace.isGrayedOut && !workspace.agentsNeedYou, emphasized: isSelected || hovered)
               // Sunk with its pressed-in tile.
               .scaleEffect(shownElsewhere ? 0.92 : 1)
               .offset(y: shownElsewhere ? 0.5 : 0)
@@ -80,8 +94,10 @@ struct WorkspaceTileView: View {
                     .foregroundColor(hovered && !isSelected ? palette.accent : .primary.opacity(isSelected ? 1 : 0.5))
                     .shadow(color: palette.background, radius: 1)
                     // The bolt glows in the accent when picked or hovered; the hat and glasses don't (2026-11-10).
-                    .shadow(color: palette.accent.opacity(cornerBadge.glows ? (isSelected ? 0.8 : hovered ? 0.4 : 0) : 0), radius: 2)
-                    .shadow(color: palette.accent.opacity(cornerBadge.glows && (hovered || isSelected) ? 0.3 : 0), radius: 5)
+                    .shadow(color: cornerBadge.glows ? palette.accent.opacity(isSelected ? 0.8 : hovered ? 0.4 : 0) : .clear,
+                            radius: cornerBadge.glows && (isSelected || hovered) ? 2 : 0)
+                    .shadow(color: cornerBadge.glows && (hovered || isSelected) ? palette.accent.opacity(0.3) : .clear,
+                            radius: cornerBadge.glows && (hovered || isSelected) ? 5 : 0)
                     .opacity(isSelected || hovered ? 1 : 0.5)
                     .scaleEffect(hovered ? 1.25 : 1, anchor: .topTrailing)
                 }
@@ -93,7 +109,12 @@ struct WorkspaceTileView: View {
             }
           }
         }
-        if workspace.showBadge && !isSelected {
+        if workspace.agentsNeedYou {
+          // An agent waits on the person, drawn apart from the gray: full strength on a grayed tile too. The hand
+          // symbol in the accent, ringed in the bar's colour.
+          AgentsNeedYouBadge(size: 11, ring: palette.background)
+            .padding([.top, .trailing], -4)
+        } else if workspace.showBadge && !isSelected {
           Circle()
             .fill(palette.accent)
             .frame(width: 8, height: 8)
@@ -145,7 +166,7 @@ struct WorkspaceCreateButtonView: View {
     let pulse = !hasWorkspaces
     ZStack {
       RoundedRectangle(cornerRadius: 10, style: .continuous)
-        .foregroundColor(palette.frameHighlight)
+        .foregroundColor(showHover || pulse ? palette.frameHighlight : .clear)
         .frame(width: 38, height: 38)
         .opacity(showHover ? 1 : (pulse ? 0.5 : 0))
       Image(systemName: "plus")
@@ -188,7 +209,8 @@ struct WorkspaceTitleView: View {
 
   /// The ⋯ shows while the title is hovered or its settings are open; the extensions move over for it
   /// (with the workspace row on or off).
-  private var moreShown: Bool { hovering || editing != nil }
+  /// Never on Agents: its settings are Dew's (`editWorkspace` refuses them), so neither the ⋯ nor a click opens them.
+  private var moreShown: Bool { (hovering || editing != nil) && !workspace.isAgents }
 
   /// The pinned icons that fit beside the whole title, at most three: as the sidebar narrows they go one at a time
   /// (3, 2, 1) before the name shortens (2026-11-10). The ⋯'s room counts though it only shows on hover.
@@ -200,6 +222,7 @@ struct WorkspaceTitleView: View {
   }
 
   private func toggleSettings() {
+    guard !workspace.isAgents else { return }
     if let closedAt, Date().timeIntervalSince(closedAt) < 0.3 { return }
     workspace.liveState.editingAttribute = editing == nil ? .settings : nil
   }
@@ -394,7 +417,8 @@ struct WorkspaceSettingsPopover: View {
       // new profile (`BrowserActions.setProfile`). Disabled while Incognito is on (every private page is separate); the
       // workspace goes back to it when Incognito is turned off.
       profileRow
-      toggle("Incognito", help: WorkspaceProfileTexts.incognitoHint,
+      // (The tour's Playground is never incognito and stays on Personal: `BrowserActions.editWorkspace`.)
+      toggle("Incognito", help: WorkspaceProfileTexts.incognitoHint, disabled: workspace.isPlayground,
              isOn: Binding(get: { workspace.isPrivate }, set: { on in
                app.actions.editWorkspace(workspace, isPrivate: on, userInitiated: false)
              }))
@@ -513,8 +537,8 @@ struct WorkspaceSettingsPopover: View {
         workspace.liveState.editingAttribute = nil
         app.commandSystem?.env.modals.present(.accountPreferences(.profiles))
       })
-      .disabled(workspace.isPrivate)
-      .opacity(workspace.isPrivate ? 0.5 : 1)
+      .disabled(workspace.isPrivate || workspace.isPlayground)
+      .opacity(workspace.isPrivate || workspace.isPlayground ? 0.5 : 1)
     }
     .uiAnchor("workspaceSettings.profile")
   }
@@ -681,5 +705,38 @@ struct WorkspaceDragPreviewView: View {
   var body: some View {
     WorkspaceTileView(workspace: workspace, isSelected: true, isDropTarget: false, isDragPlaceholder: false, number: nil)
       .frame(width: 38, height: 38)
+  }
+}
+
+extension View {
+  /// How lit a special workspace's glyph is: Agents in the accent while a chat works or waits on the person (under its
+  /// ✋); Quick and Shared with me holding pages at full strength; empty Quick and idle Agents in the quiet colour,
+  /// which their tile grays further (`grayedOutWorkspaceIcon`).
+  func specialWorkspaceGlyphLook(_ workspace: Workspace, accent: Color) -> some View {
+    let idle = workspace.isGrayedOut && !workspace.agentsNeedYou
+    let ink: AnyShapeStyle = workspace.isAgents && !idle ? AnyShapeStyle(accent) : idle ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
+    return foregroundStyle(ink)
+  }
+}
+
+/// The Agents tile's ✋, seen from any workspace while an agent needs the person: the hand symbol in the accent, ringed in
+/// `ring` (the bar's colour) so it reads over the tile's corner at 1x. The ring is the glyph drawn 1.5 pt out in eight
+/// directions behind it. (The Agents hub's rows file declared it; this file is its one caller here.)
+private struct AgentsNeedYouBadge: View {
+  var size: CGFloat = 11
+  let ring: Color
+  @Environment(Palette.self) private var palette
+
+  var body: some View {
+    let glyph = Image(systemName: "hand.raised.fill").font(.system(size: size, weight: .semibold))
+    ZStack {
+      ForEach(0..<8, id: \.self) { i in
+        let angle = Double(i) * .pi / 4
+        glyph.foregroundStyle(ring).offset(x: 1.5 * cos(angle), y: 1.5 * sin(angle))
+      }
+      glyph.foregroundStyle(palette.accent)
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("An agent needs you")
   }
 }
