@@ -661,6 +661,8 @@ final class TwinAgentWordButton: NSView {
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
   }
   override func accessibilityPerformPress() -> Bool { action?(); return true }
+  /// A button to VoiceOver, named by its words: its label isn't a text of its own (today's `Button`).
+  override func accessibilityChildren() -> [Any]? { TwinAccessibility.withoutTexts(super.accessibilityChildren() ?? []) }
 }
 
 /// "● fix login · Claude Code | Stop" (`AgentMarkerLabel`, in AppKit): on the card's edge (`dense`) or at the page's top
@@ -743,6 +745,22 @@ final class TwinAgentMarkerLabel: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? {
     let hit = super.hitTest(point)
     return hit === stop || hit === resume || hit?.isDescendant(of: stop) == true || hit?.isDescendant(of: resume) == true ? hit : nil
+  }
+
+  /// The pause glyph (a layer) to VoiceOver while paused, made once (today's `Image(systemName: "pause.fill")`; the dot is
+  /// a shape, no element).
+  private var pauseElement: NSAccessibilityElement?
+
+  /// Today's label sets `agent.marker` on its `HStack`, which isn't an element: each element in it carries the id, over
+  /// `agent.marker.paused` / `.stop` / `.resume` (`TwinAccessibility.identified`).
+  override func accessibilityChildren() -> [Any]? {
+    var children = TwinAccessibility.unignored(super.accessibilityChildren() ?? [])
+    if paused, !dot.frame.isEmpty,
+       let element = TwinAccessibility.iconElement(.symbol("pause.fill"), parent: self, frame: dot.frame, reuse: pauseElement) {
+      pauseElement = element
+      children.insert(element, at: 0)
+    }
+    return TwinAccessibility.identified(accessibilityIdentifier(), children)
   }
 
   func update(mark: AgentPresence.PageMark, colour: NSColor, paused: Bool, look: TwinAgentLook) {

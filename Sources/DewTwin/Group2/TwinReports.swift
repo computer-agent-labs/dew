@@ -839,6 +839,20 @@ final class TwinReportSheet: NSView {
 
     override var isFlipped: Bool { true }
 
+    /// The icon (a layer) to VoiceOver, made once.
+    private var iconElement: NSAccessibilityElement?
+
+    /// Today's row to VoiceOver: its `Image(systemName:)` (an image named as the symbol) and its text. An id set on the row
+    /// (`report.slowFailed`, today's on the `HStack`) goes to both, as SwiftUI hands a container's id to the elements in it.
+    override func accessibilityChildren() -> [Any]? {
+      var children = TwinAccessibility.unignored(super.accessibilityChildren() ?? [])
+      if !icon.frame.isEmpty, let element = TwinAccessibility.iconElement(.symbol(name), parent: self, frame: icon.frame, reuse: iconElement) {
+        iconElement = element
+        children.insert(element, at: 0)
+      }
+      return TwinAccessibility.identified(accessibilityIdentifier(), children)
+    }
+
     func height(for width: CGFloat, available: CGFloat) -> CGFloat {
       guard wraps else { return Self.line }
       label.preferredMaxLayoutWidth = width - 22
@@ -1480,6 +1494,7 @@ final class TwinReportThread: NSView {
     dialog = TwinWideDialog(app: app, title: report?.title ?? code,
                             iconSpec: .symbol(report?.kind == .idea ? "lightbulb.fill" : "exclamationmark.bubble.fill"),
                             content: content, identifier: "report.thread")
+    dialog.handsIdentifier = true
     addSubview(dialog)
     content.build(report: report, messages: thread?.messages ?? [], error: error, sending: sending)
     content.field.stringValue = reply

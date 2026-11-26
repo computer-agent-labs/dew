@@ -217,6 +217,13 @@ final class TwinHTMLFullscreenRoot: NSView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  /// Today's `htmlFullscreen` sits on the window's SwiftUI root, which isn't an element: the page's view and the stuck or
+  /// crashed page's card carry it, the card over its own `content.pageTrouble` (an AppKit view SwiftUI hosts reads a
+  /// container's id too: the raccoon game's web view, axids 26 Nov).
+  override func accessibilityChildren() -> [Any]? {
+    TwinAccessibility.identified(accessibilityIdentifier(), super.accessibilityChildren() ?? [])
+  }
+
   override var isFlipped: Bool { true }
 
   /// What `update` (and the layout after it) follows, compared as a whole.

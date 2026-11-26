@@ -130,6 +130,16 @@ final class TwinWideDialog: NSView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  /// Today's dialog has its id set from outside (`ModalDialogView { … }.accessibilityIdentifier("report.thread")`), on a
+  /// container that isn't an element: each element in it carries the id (`TwinAccessibility.identified`). Set where
+  /// today's does that; the others keep their elements' own ids.
+  var handsIdentifier = false
+
+  override func accessibilityChildren() -> [Any]? {
+    let children = super.accessibilityChildren() ?? []
+    return handsIdentifier ? TwinAccessibility.identified(accessibilityIdentifier(), children) : children
+  }
+
   override var isFlipped: Bool { true }
 
   func setTitle(_ string: String?) {

@@ -185,6 +185,28 @@ final class TwinPromptCard: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// Today's prompt sets its id on the card from outside (`ContentModalCard { … }.accessibilityIdentifier("modal.httpAuth")`),
+  /// a container that isn't an element: each element in it carries the id (`TwinAccessibility.identified`). Set by the
+  /// prompts checked against today's tree; the others keep their elements' own ids.
+  var handsIdentifier = false
+
+  /// The icon (a layer) to VoiceOver, made once.
+  private var iconElement: NSAccessibilityElement?
+
+  override func accessibilityChildren() -> [Any]? {
+    let children = super.accessibilityChildren() ?? []
+    guard handsIdentifier else { return children }
+    // Today's card first reads its icon (`ContentIconPrime`): a symbol an image named as it ("Lock", or its name when it
+    // has no description), an emoji a text.
+    var elements = TwinAccessibility.unignored(children)
+    if let iconSpec, !icon.frame.isEmpty,
+       let element = TwinAccessibility.iconElement(iconSpec, parent: self, frame: icon.frame, reuse: iconElement, namesUnnamed: true) {
+      iconElement = element
+      elements.insert(element, at: 0)
+    }
+    return TwinAccessibility.identified(accessibilityIdentifier(), elements)
+  }
+
   /// A command dialog (`ModalDialogView`) tags no title frame, as today's: only `ContentModalCard` does.
   func untagTitle() { E2EViewFramesTwin.untag(title) }
 
@@ -593,6 +615,10 @@ final class TwinPromptCard: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    /// A button to VoiceOver, named by its title: its words and key caps aren't texts of their own (today's `Button`;
+    /// axids 26 Nov: "Log In", no children).
+    override func accessibilityChildren() -> [Any]? { TwinAccessibility.withoutTexts(super.accessibilityChildren() ?? []) }
 
     override var isFlipped: Bool { true }
 

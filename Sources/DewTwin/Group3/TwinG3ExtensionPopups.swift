@@ -901,6 +901,12 @@ final class TwinExtensionSidePanel: NSView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  /// Today's `ExtensionSidePanelView` sets `extension.sidePanel` on a container that isn't an element: the panel's page
+  /// carries it (an AppKit view SwiftUI hosts reads a container's id: the raccoon game's web view, axids 26 Nov).
+  override func accessibilityChildren() -> [Any]? {
+    TwinAccessibility.identified(accessibilityIdentifier(), super.accessibilityChildren() ?? [])
+  }
+
   override var isFlipped: Bool { true }
 
   private func sync() {

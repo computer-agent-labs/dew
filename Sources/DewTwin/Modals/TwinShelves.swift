@@ -198,6 +198,22 @@ final class TwinShelves: NSView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  /// The header's books (a layer) to VoiceOver, made once: today's `Image(systemName: "books.vertical.fill")`, "Bookshelf".
+  private var booksElement: NSAccessibilityElement?
+
+  /// Today's `ShelvesModalView` sets `shelves.modal` on a container that isn't an element: each element in it carries the id
+  /// (`TwinAccessibility.identified`), the header's books first.
+  override func accessibilityChildren() -> [Any]? {
+    var children = TwinAccessibility.unignored(super.accessibilityChildren() ?? [])
+    if !booksIcon.frame.isEmpty,
+       let element = TwinAccessibility.iconElement(.symbol("books.vertical.fill"), parent: self, frame: booksIcon.frame, reuse: booksElement,
+                                                   namesUnnamed: true) {
+      booksElement = element
+      children.insert(element, at: 0)
+    }
+    return TwinAccessibility.identified(accessibilityIdentifier(), children)
+  }
+
   override var isFlipped: Bool { true }
 
   /// Save page's keys as shown ("⌘S"); nil when it has none, and the lines don't name a key (`ShelvesModalView.saveKeys`).

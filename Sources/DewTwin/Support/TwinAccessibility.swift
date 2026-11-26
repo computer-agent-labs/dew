@@ -69,6 +69,28 @@ enum TwinAccessibility {
     (view as? NSControl)?.cell?.setAccessibilityIdentifier(identifier)
   }
 
+  /// A container's accessibility id as today's SwiftUI hands it out: an `.accessibilityIdentifier` on a view that isn't
+  /// an element goes to each element inside it, over their own ids (the toast stack's `content.toastStack`); the nearest
+  /// ones only, so a scroll area or a group takes it, not what's in it. On a plain view that isn't an element either,
+  /// the id was in no accessibility tree. For a container's `accessibilityChildren()`: `children` are its own
+  /// (`super.accessibilityChildren()`), handed back flattened as `unignored` with `identifier` on each; with no
+  /// identifier (an empty one, as `accessibilityIdentifier()` reads unset), as they are.
+  static func identified(_ identifier: String, _ children: [Any]) -> [Any] {
+    guard !identifier.isEmpty else { return children }
+    let elements = unignored(children)
+    for element in elements {
+      if let view = element as? NSView {
+        setIdentifier(identifier, on: view)
+      } else if let cell = element as? NSCell {
+        cell.setAccessibilityIdentifier(identifier)
+        cell.controlView?.setAccessibilityIdentifier(identifier)
+      } else if let element = element as? NSAccessibilityElement {
+        element.setAccessibilityIdentifier(identifier)
+      }
+    }
+    return elements
+  }
+
   /// An accessibility name on `view` and, for a control, on its cell too (`setIdentifier`'s).
   static func setLabel(_ label: String?, on view: NSView) {
     view.setAccessibilityLabel(label)
@@ -88,7 +110,10 @@ enum TwinAccessibility {
   /// the symbol, its id the symbol's name (SwiftUI's `Image(systemName:)`: `magnifyingglass`, "Search"); an emoji or a
   /// letter a text; one of Dew's own symbols an image with its name as id; a favicon or a picture an unnamed image;
   /// keycaps none. `frame` is in `parent`'s coordinates; the element is made once per icon (`reuse` when it's the same).
-  static func iconElement(_ icon: IconSpec, parent: NSView, frame: CGRect, reuse: NSAccessibilityElement?) -> NSAccessibilityElement? {
+  /// `namesUnnamed`: a symbol with no description, or one of Dew's own, is named by its name, as SwiftUI's `Image` reads
+  /// in today's tree ("pip", "arrow.up.forward.app.fill", "dew.sparkle.filled": axids, 26 Nov).
+  static func iconElement(_ icon: IconSpec, parent: NSView, frame: CGRect, reuse: NSAccessibilityElement?,
+                          namesUnnamed: Bool = false) -> NSAccessibilityElement? {
     let element: NSAccessibilityElement
     if let reuse { element = reuse } else {
       element = TwinViewRectElement()
@@ -97,7 +122,7 @@ enum TwinAccessibility {
         let symbol = TwinSymbols.spokenName(name)
         if symbol.isSymbol {
           element.setAccessibilityRole(.image)
-          element.setAccessibilityLabel(symbol.name)
+          element.setAccessibilityLabel(symbol.name ?? (namesUnnamed ? name : nil))
           element.setAccessibilityIdentifier(name)
         } else {
           element.setAccessibilityRole(.staticText)
@@ -105,6 +130,7 @@ enum TwinAccessibility {
         }
       case .custom(let name):
         element.setAccessibilityRole(.image)
+        if namesUnnamed { element.setAccessibilityLabel(name) }
         element.setAccessibilityIdentifier(name)
       case .asset, .favicon, .image:
         element.setAccessibilityRole(.image)
@@ -135,6 +161,8 @@ enum TwinAccessibility {
 
   /// `child` (a view, or a control's cell) is `container` or inside it.
   static func isIn(_ child: Any, _ container: NSView) -> Bool {
+    // An element the twin made (an icon, `TwinViewRectElement`) is in its parent view.
+    if let element = child as? NSAccessibilityElement, let parent = element.accessibilityParent() { return isIn(parent, container) }
     guard let view = Self.view(of: child) else { return false }
     return view === container || view.isDescendant(of: container)
   }
@@ -166,4 +194,25 @@ final class TwinViewRectElement: NSAccessibilityElement {
     }
     return frame ?? super.accessibilityFrame()
   }
+}
+
+/// A plain view that hands its accessibility id to the elements inside it (`TwinAccessibility.identified`), as today's
+/// SwiftUI container with `.accessibilityIdentifier` does: for a container the twin builds from a bare view.
+final class TwinIdentifiedView: NSView {
+  /// The id each element inside it carries.
+  let handedID: String
+  private let flipsLayout: Bool
+
+  init(_ handedID: String, flipped: Bool = true) {
+    self.handedID = handedID
+    self.flipsLayout = flipped
+    super.init(frame: .zero)
+    setAccessibilityIdentifier(handedID)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { flipsLayout }
+  override func accessibilityChildren() -> [Any]? { TwinAccessibility.identified(handedID, super.accessibilityChildren() ?? []) }
 }

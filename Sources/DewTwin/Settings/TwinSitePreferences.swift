@@ -755,6 +755,13 @@ final class TwinSitePreferencesView: NSView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  /// In the title pill's popover, today's `.accessibilityIdentifier("topbar.sitePreferences")` sits on the popover's
+  /// content, which isn't an element: each element in it carries the id (`TwinAccessibility.identified`). In Settings it
+  /// has none and its elements keep their own.
+  override func accessibilityChildren() -> [Any]? {
+    TwinAccessibility.identified(accessibilityIdentifier(), super.accessibilityChildren() ?? [])
+  }
+
   override var isFlipped: Bool { true }
 
   private func section(_ text: String) {
