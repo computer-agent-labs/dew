@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// Google sign-in in a window of Dew's own, when the default browser is a Dew (`GoogleSignInSession`). The browser's
+/// Google sign-in in a window of Dew's own, when the default browser is this app (`GoogleSignInSession`). The browser's
 /// way back to the sign-in's listener (`isReturn`) is caught before it loads, and handed back as the answer.
 @MainActor
 final class GoogleBrowserSignInWindow: NSObject, NSWindowDelegate, BrowserHandleDelegate {
