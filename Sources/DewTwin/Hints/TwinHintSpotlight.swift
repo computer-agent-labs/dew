@@ -458,7 +458,7 @@ final class HintSpotlightView: NSView {
         animation.toValue = 1
         animation.duration = duration  // motion: the marker's strokes, at the app's length through `speed`
         animation.timingFunction = CAMediaTimingFunction(controlPoints: 0, 0, 0.58, 1)
-        animation.beginTime = now + delay / speed
+        animation.beginTime = now + delay / speed  // motion: the designed delay at the app's length through `speed`
         animation.speed = Float(speed)
         animation.fillMode = .backwards
         shape.add(animation, forKey: "draw")
@@ -552,7 +552,7 @@ final class HintSpotlightView: NSView {
         animation.toValue = to
         animation.duration = duration  // motion: a hint's thin line and ring (`HintConnector`), at the app's length through `speed`
         animation.timingFunction = easeInOut
-        animation.beginTime = now + delay / speed
+        animation.beginTime = now + delay / speed  // motion: the designed delay at the app's length through `speed`
         animation.speed = Float(speed)
         animation.fillMode = .backwards
         shape.add(animation, forKey: key)
@@ -695,7 +695,7 @@ final class HintSpotlightView: NSView {
     animation.values = values
     animation.duration = circleTime  // motion: the hand's circle, 0.45 s, at the app's length through `speed`
     animation.calculationMode = .linear
-    animation.beginTime = begin
+    animation.beginTime = begin  // motion: the caller's start, at the app's length through `speed`
     animation.speed = Float(speed)
     animation.fillMode = .backwards
     return animation

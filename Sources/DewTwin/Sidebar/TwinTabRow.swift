@@ -1672,7 +1672,7 @@ final class TwinTabRow: NSView {
     if let was = titleHighlighted, was != shown.highlighted, UnseenRowFade.plays,
        let fade = AnimationPolicy.app(.easeInOut(duration: 0.1)) {
       let transition = CATransition()
-      transition.duration = fade.duration
+      transition.duration = fade.duration  // motion: `fade` is AnimationPolicy.app's (the app's length) above
       transition.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
       title.wantsLayer = true
       title.layer?.add(transition, forKey: "twin.title.dim")
