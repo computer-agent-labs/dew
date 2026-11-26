@@ -119,6 +119,22 @@ final class ShadowWiringTests: E2ESuiteProvider {
           check("\(look) in Ask mode")
           env.modals.dismiss()
           await ctx.sleep(0.6)
+
+          // Header only: History filtered by a query nothing matches lists no rows.
+          env.modals.present(.lazySearch(LazySearchRequest(filter: .history)))
+          try await ctx.waitUntil("History open", timeout: 3) { app.commandSystem?.currentLazySearchModel != nil }
+          try await ctx.waitUntil("the field has the keys again", timeout: 3) { w.firstResponder is NSTextView }
+          let history = try ctx.unwrap(app.commandSystem?.currentLazySearchModel, "History")
+          let field = try ctx.unwrap(w.firstResponder as? NSTextView, "the field editor")
+          field.insertText("zqxjvkwshadowprobe", replacementRange: field.selectedRange())
+          await ctx.sleep(1.2)
+          if history.flatOptions.isEmpty {
+            check("\(look) header only")
+          } else {
+            ctx.log("\(look): History still lists \(history.flatOptions.count) rows: no header-only bar reached this run")
+          }
+          env.modals.dismiss()
+          await ctx.sleep(0.6)
         }
       }
     }]

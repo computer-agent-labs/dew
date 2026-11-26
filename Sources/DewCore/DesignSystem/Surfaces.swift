@@ -708,8 +708,10 @@ public struct ShadowFade: Hashable, Sendable {
   }
 
   /// The mask over the shape's frame grown by `reach` (`size`), the shape at (`reach`, `reach`): the top fade-in as a
-  /// gradient, then the room as the rounded rectangle of where the shadow may go, feathered inward so it is nothing at
-  /// the room's edge and whole at the shape's (Gaussian: 0.6 of the narrowest gap in, a fifth of it across).
+  /// gradient, then each limited edge's room as a rectangle feathered inward on that edge alone, so it is nothing at
+  /// the room's edge and whole at the shape's (Gaussian: 0.6 of that edge's own gap in, a fifth of it across): one
+  /// edge with no gap never sharpens another's fade. Where a rounded corner joins two limited edges (`cornerRadius`, a
+  /// window's corner) they are one rounded rectangle, feathered by the narrower of the two.
   func drawMask(in context: inout GraphicsContext, size: CGSize, reach: CGFloat) {
     let whole = CGRect(origin: .zero, size: size)
     if let top {
@@ -720,20 +722,32 @@ public struct ShadowFade: Hashable, Sendable {
     } else {
       context.fill(Path(whole), with: .color(.black))
     }
-    let gaps = [leading, bottom, trailing].compactMap { $0 }
-    guard let narrowest = gaps.min() else { return }
-    // Past an edge with no limit the room runs off the mask, so nothing there fades.
-    let outside = reach + 2 * narrowest + 2
-    let room = CGRect(x: reach - (leading ?? outside), y: -outside,
-                      width: size.width - 2 * reach + (leading ?? outside) + (trailing ?? outside),
-                      height: size.height - reach + outside + (bottom ?? outside))
-    let inset = 0.6 * narrowest, blur = 0.2 * narrowest
-    let feathered = room.insetBy(dx: inset, dy: inset)
-    context.blendMode = .destinationIn
-    context.drawLayer { layer in
-      layer.addFilter(.blur(radius: blur))
-      layer.fill(Path(roundedRect: feathered, cornerRadius: max(0, cornerRadius - inset), style: .continuous), with: .color(.black))
+    // Past an edge with no limit the room runs well off the mask, so nothing there fades.
+    let outside = size.width + size.height + 2 * reach
+    /// The room, feathered: each limited edge moved in by 0.6 of its own gap.
+    func room(leading: CGFloat?, bottom: CGFloat?, trailing: CGFloat?) -> CGRect {
+      let minX = leading.map { reach - $0 + 0.6 * $0 } ?? -outside
+      let maxX = trailing.map { size.width - reach + $0 - 0.6 * $0 } ?? size.width + outside
+      let maxY = bottom.map { size.height - reach + $0 - 0.6 * $0 } ?? size.height + outside
+      return CGRect(x: minX, y: -outside, width: max(0, maxX - minX), height: max(0, maxY + outside))
     }
+    func limit(_ rect: CGRect, blur: CGFloat, cornerRadius: CGFloat = 0) {
+      context.drawLayer { layer in
+        layer.addFilter(.blur(radius: blur))
+        let path = cornerRadius > 0 ? Path(roundedRect: rect, cornerRadius: cornerRadius, style: .continuous) : Path(rect)
+        layer.fill(path, with: .color(.black))
+      }
+    }
+    context.blendMode = .destinationIn
+    let limited = [leading, bottom, trailing].compactMap { $0 }
+    if cornerRadius > 0, bottom != nil, limited.count >= 2, let narrowest = limited.min() {
+      limit(room(leading: leading, bottom: bottom, trailing: trailing), blur: 0.2 * narrowest,
+            cornerRadius: max(0, cornerRadius - 0.6 * narrowest))
+      return
+    }
+    if let leading { limit(room(leading: leading, bottom: nil, trailing: nil), blur: 0.2 * leading) }
+    if let bottom { limit(room(leading: nil, bottom: bottom, trailing: nil), blur: 0.2 * bottom) }
+    if let trailing { limit(room(leading: nil, bottom: nil, trailing: trailing), blur: 0.2 * trailing) }
   }
 }
 

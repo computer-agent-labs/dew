@@ -7,7 +7,7 @@ import XCTest
 /// with the window's 8 pt margin around them: quiet, below a card more than above it, the lift alone with no contact
 /// line round it (design rule G2), outside every card only (two cards side by side as in split screen), faded out before
 /// the window's edge, none edge to edge, and the stretched slice drawing what blurring the whole card would. And the
-/// floating panels' shadow (`OuterShadowSlice`): downward only (design rule G9), the intro's kept as it was.
+/// floating panels' shadow (`OuterShadowSlice`): downward only (design rule G9), the intro's kept as it was (design rule X8).
 ///
 /// Set `DEW_RENDER_DIR` (xcodebuild: `TEST_RUNNER_DEW_RENDER_DIR=/tmp`) to also write the renders as PNGs into
 /// `<dir>/card-levitation/`.
@@ -249,6 +249,36 @@ final class CardLevitationShadowRenderTests: XCTestCase {
             y += 0.5
           }
         }
+      }
+    }
+  }
+
+  /// Each edge fades within its own gap: Quick Search on a short screen leaves no room below the bar and 12 pt on the
+  /// right, and the right side's fade stays soft (no step), reaching nothing at the panel's edge, while the bottom ends
+  /// at once.
+  func testEachEdgeFadesWithinItsOwnGap() throws {
+    let size = CGSize(width: 320, height: 220), radius: CGFloat = 13, reach: CGFloat = 40, right: CGFloat = 12
+    let panel = CGRect(origin: CGPoint(x: reach, y: reach), size: size)
+    let fade = ShadowFade(bottom: 0, trailing: right)
+    for dark in [false, true] {
+      let spec = OuterShadowSlice.Spec.floatingPanel(dark: dark, reach: reach)
+      for (path, image) in [("slice", try renderSlice(spec, radius: radius, size: size, fade: fade)),
+                            ("live", try renderLive(spec, radius: radius, size: size, fade: fade))] {
+        let label = "\(dark ? "dark" : "light") \(path)"
+        func alpha(_ x: CGFloat, _ y: CGFloat) -> Double { image.pixel(at: CGPoint(x: x, y: y)).alpha }
+        let y = panel.midY
+        var previous = alpha(panel.maxX + 0.25, y)
+        XCTAssertGreaterThan(previous, 0.02, "\(label): a shadow beside the panel")
+        var x = panel.maxX + 0.75
+        while x < panel.maxX + right {
+          let value = alpha(x, y)
+          XCTAssertLessThanOrEqual(value, previous + 1.5 / 255, "\(label): grows again at \(x)")
+          XCTAssertLessThanOrEqual(previous - value, 6.0 / 255, "\(label): a step at \(x) (\(previous) to \(value))")
+          previous = value
+          x += 0.5
+        }
+        XCTAssertEqual(alpha(panel.maxX + right + 0.25, y), 0, "\(label): nothing past the right gap")
+        XCTAssertEqual(alpha(panel.midX, panel.maxY + 0.75), 0, "\(label): nothing below (no gap there)")
       }
     }
   }
