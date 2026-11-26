@@ -576,6 +576,24 @@ extension UISuites {
         await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
         try await ctx.waitUntil("leaving the divider hides the pill (\(scheme.rawValue))", timeout: 2) { pill() == nil }
       }
+      // The sidebar on the right: its divider is in the column's own gap, and the pill stays in it, off the page.
+      let placement = app.sidebarPlacement
+      ctx.onCleanup { app.sidebarPlacement = placement }
+      app.sidebarPlacement = .right
+      try await ctx.waitUntil("the right column's divider", timeout: 3) {
+        E2EViewFrames.frame("sidebar.divider", in: w).map { $0.minX > content.bounds.midX } ?? false
+      }
+      await ctx.sleep(0.4)
+      let right = try ctx.unwrap(E2EViewFrames.frame("sidebar.divider", in: w), "the right divider")
+      let y = right.maxY - right.height * 0.3
+      await E2EInput.hover(to: NSPoint(x: right.midX, y: y), in: w)
+      _ = await ctx.poll(timeout: 2) { pill() != nil }
+      await ctx.sleep(0.3)
+      ctx.capture(w, "divider-hover-right")
+      let rightPill = try ctx.unwrap(pill(), "hovering the right divider shows the pill")
+      ctx.expect(rightPill.minX >= right.minX - 0.5 && rightPill.maxX <= right.maxX + 0.5 && abs(rightPill.width - 6) < 0.5,
+                 "on the right, the 6 pt pill stays in the column's gap", "pill \(rightPill), divider \(right)")
+      ctx.expect(abs(rightPill.midY - y) < 1, "centred on the pointer", "pill \(rightPill.midY), pointer \(y)")
     }
 
     // A drag needs the window in front: the root view takes no first mouse, so in an inactive window the press only
