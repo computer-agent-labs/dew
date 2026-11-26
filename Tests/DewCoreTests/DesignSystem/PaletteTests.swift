@@ -79,11 +79,11 @@ final class PaletteTests: XCTestCase {
     XCTAssertEqual(palette.accentAlt.hsluv(for: Appearances.light).hue, 273.2, accuracy: 0.05)
     XCTAssertEqual(palette.accentAlt.hsluv(for: Appearances.light).lightness, palette.accent.hsluv(for: Appearances.light).lightness, accuracy: 0.05)
 
-    // No page accent: mandarin re-hued (raw P3 components).
+    // No page accent: fig itself, as Light and Dark (mandarin re-hued reads as a washed lavender, as on the Side drop
+    // area).
     palette.apply(page: nil)
     XCTAssertEqual(palette.accent, .accentMain)
-    assertHex(palette.accentAlt.rgba(for: Appearances.light), "B7A3FF")
-    assertHex(palette.accentAlt.rgba(for: Appearances.dark), "C9BBFF")
+    XCTAssertEqual(palette.accentAlt, .accentSide)
   }
 
   // MARK: Magic background & appearance
@@ -222,8 +222,9 @@ final class PaletteTests: XCTestCase {
     palette.backdropAppeared(frosted: true)
     XCTAssertNotNil(palette.neutralSelection, "the hub's frosted picture: plain glass")
     // A page lends an accent: its tint, not glass; on the hub (frosted alone) the page shown before isn't on screen.
+    // (A page with no colours of its own, as the hub's pages: Magic keeps the last page's accent.)
     palette.apply(page: PageColors(themeColor: RGBA(hex: "1E88E5")))
-    palette.apply(page: nil)
+    palette.apply(page: PageColors())
     XCTAssertNotNil(palette.neutralSelection, "frosted alone: the last page's accent doesn't tint the hub's selection")
     palette.backdropAppeared(frosted: false)
     XCTAssertNil(palette.neutralSelection, "a plain background beside it: the last page's accent, as before")
