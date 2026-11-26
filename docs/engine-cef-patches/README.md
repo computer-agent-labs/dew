@@ -1,8 +1,14 @@
 # Dew's Chromium patches (CEF 158)
 
 The release engine is CEF 158.0.3 (commit `8c29be2`, branch 8127), Chromium 158.0.8127.18. `scripts/build-codec-cef.sh`
-applies every `*.patch` here, in name order, to the tree `../cef-chromium-build-158` next to the main checkout, and the
-publisher checks that the release engine holds exactly this list. `pending/` holds patches that are on main but not in
+applies every `*.patch` here, in name order, to the tree `../cef-chromium-build-158` next to the main checkout. Dew's
+releases are built only with an official engine that holds exactly this list.
+
+Patches may stack: a later patch may edit lines an earlier one added (0044 and 0047 sit on 0022's, pending 0050 on
+0009's). The "already applied" check in `build-codec-cef.sh` and `scripts/engine-source-state.py` therefore reverses the
+whole list together, newest first, on a temp copy of the files the patches touch; a patch only has to apply in name order
+after the ones before it. Before 2026-11-26 each patch had to reverse on its own with the rest applied, which is why
+some notes below say a patch keeps out of another's hunks. `pending/` holds patches that are on main but not in
 the release engine yet.
 
 The 156 set (CEF 156.0.15, branch 8078, the release engine until this move) is in `8078/`, as it was on main
@@ -54,7 +60,7 @@ supports Chrome's temporary grants); `dew_media_allow_once_v1(browser_id, site_u
 camera / microphone grant (`SessionModel::ONE_TIME`, kept by `OneTimePermissionProvider` in memory only);
 `dew_media_allowed_once_v1(browser_id, site_url)` says which kinds a site has as one. Two CEF files:
 `cef/libcef/browser/permission_prompt.cc` (which 0018 also touches: this applies after it, and keeps out of its hunks'
-context so 0018 still reverse-checks for the source-state check) and `cef/libcef/browser/media_access_query.cc`. Without
+context, which the source-state check needed before patches could stack) and `cef/libcef/browser/media_access_query.cc`. Without
 it the app keeps its old prompts ("Always allow" / "Not now"). Built and self-tested on an 8127 tree (2026-11-19).
 
 - `0034-web-bluetooth-chooser-asks-os-permission-first.patch` (no freeze behind macOS's first Bluetooth alert).
@@ -73,7 +79,7 @@ from an adapter power change) does nothing. In `device/bluetooth/bluetooth_low_e
 the same answer): on Mac each trigger posts 0031's `pairedDevices` call, which holds one of the thread pool's two
 BEST_EFFORT slots until the alert is answered, and every chooser (a page may call `requestDevice()` again under the same
 click; Chromium doesn't consume the activation) and WebAuthn asks, so two would stop every other BEST_EFFORT task in the
-browser. It keeps out of 0031's hunk, so 0031 still reverse-checks for the source-state check. An alert that ends with
+browser. It keeps out of 0031's hunk (the source-state check needed that before patches could stack). An alert that ends with
 no state change would leave later choosers and phone sign-ins waiting (Cancel works) instead of asking again; not seen
 on macOS 27, where a dismissal is a denial. No export, no CEF file, no app change. Not covered: Web Serial's Bluetooth
 serial ports (its chooser reaches the same adapter by another path). Upstreamable with a test (a fake adapter whose

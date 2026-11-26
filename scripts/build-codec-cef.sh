@@ -82,17 +82,24 @@ else
   fi
 fi
 export PATH="$WORK/src/depot_tools:$PATH"
-PATCHES=()
+PATCHES=(); STACKED=()
 for p in "$PATCH_DIR"/*.patch(N); do
   if (cd "$SRC" && git apply --check -p1 "$p" 2>/dev/null); then
     (cd "$SRC" && git apply -p1 "$p") && echo "applied ${p:t}"
   elif (cd "$SRC" && git apply --check --reverse -p1 "$p" 2>/dev/null); then
     echo "already applied ${p:t}"
   else
-    echo "patch does not apply: $p" >&2; exit 3
+    # Neither way alone: a later patch may edit lines this one added (patches stack). Checked with the list below.
+    echo "maybe applied ${p:t} (a later patch may sit on its lines)"; STACKED+=("$p")
   fi
   PATCHES+=("${${p:t}%.patch}")
 done
+# Stacked patches can't each be reversed alone, so the whole list is: together, newest first, on a temp copy of the
+# files the patches touch (engine-source-state.py --patches-only). Only that failing means a patch doesn't apply.
+if (( ${#STACKED} )); then
+  python3 "$ROOT/scripts/engine-source-state.py" "$SRC" --patches-only "$PATCH_DIR"/*.patch(N) ||
+    { echo "patch does not apply: ${STACKED[1]} (nor does the whole list reverse together)" >&2; exit 3; }
+fi
 STATE="$(mktemp -d "${TMPDIR:-/tmp}/engine-source-state.XXXXXX")"
 trap 'rm -rf "$STATE"' EXIT
 MODE=(); (( OFFICIAL )) && MODE=(--official)

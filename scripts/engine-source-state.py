@@ -3,6 +3,7 @@
 Read-only on the tree.
 
 Usage: scripts/engine-source-state.py <chromium src> [--official] [--record OUT] <patch>...
+       scripts/engine-source-state.py <chromium src> --patches-only <patch>...
 
 Record (--record OUT, written as SOURCE-STATE.diff into every dist): the HEAD of chromium/src and of every git
 repository nested under it (gclient's own list, .gclient_entries, plus cef; a directory walk when that file is
@@ -12,7 +13,10 @@ git config says. One `git status` per repository finds its HEAD and changes; rep
 SHA-256 goes in the dist's manifest, so the manifest describes what was compiled, listed patches or not. (Git-ignored
 files aren't in it; official builds also record every file the build compiled, scripts/engine-source-inputs.py.)
 
-Check: every listed patch must be present (`git apply --check --reverse`), or it fails. A changed or untracked file
+Check: every listed patch must be present, or it fails. Patches may stack (a later one edits lines an earlier one
+added), so they can't each be reversed alone: the whole list is reversed together, newest first, on a temp copy of the
+files the patches touch (`not_applied`). --patches-only runs just that check (build-codec-cef.sh's "already applied"
+test for stacked patches) and records nothing. A changed or untracked file
 that no listed patch and no CEF patch (cef/patch/patch.cfg) touches is a WARNING, or an ERROR with --official: a
 release engine must be fully accounted for. The check is file-level on purpose; the record has every line.
 Exit 1 on an error."""
@@ -20,8 +24,10 @@ import ast
 import concurrent.futures
 import hashlib
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 DIFF = ["-c", "diff.mnemonicPrefix=false", "-c", "diff.noprefix=false", "-c", "core.quotePath=false"]
@@ -86,19 +92,47 @@ def files_in_patch(text):
     return names
 
 
+def not_applied(src, patches):
+    """The first patch, newest first, that doesn't come off when the listed patches are reversed together in reverse
+    list order, or None: every patch is in the tree, as the list stacks them. Works on a temp copy of only the files the
+    patches touch, in its own git repository (git apply in a subfolder of another one skips paths), so the tree is never
+    written."""
+    with tempfile.TemporaryDirectory(prefix="engine-patch-stack.") as tmp:
+        tmp = Path(tmp)
+        git(tmp, "init", "-q")
+        for name in set().union(*(files_in_patch(p.read_text(errors="surrogateescape")) for p in patches)):
+            if (src / name).is_file() or (src / name).is_symlink():
+                (tmp / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src / name, tmp / name, follow_symlinks=False)
+        for patch in reversed(patches):
+            if git(tmp, "apply", "--reverse", "-p1", str(patch.resolve()), check=False).returncode != 0:
+                return patch
+    return None
+
+
 def main():
     args = sys.argv[1:]
     if not args:
         sys.exit(__doc__)
-    src, official, record, patches = Path(args.pop(0)), False, None, []
+    src, official, record, patches_only, patches = Path(args.pop(0)), False, None, False, []
     while args:
         arg = args.pop(0)
         if arg == "--official":
             official = True
+        elif arg == "--patches-only":
+            patches_only = True
         elif arg == "--record":
             record = Path(args.pop(0))
         else:
             patches.append(Path(arg))
+
+    if patches_only:
+        missing = not_applied(src, patches)
+        if missing:
+            sys.exit(f"ERROR: {missing.name} is not (fully) applied in the tree (reversing the listed patches together, "
+                     "newest first, stopped there)")
+        print(f"all {len(patches)} listed patches are applied (reversed together, newest first, on a copy)")
+        return
 
     repos = repositories(src)
     nested = {r for r in repos if r != "."}
@@ -121,9 +155,10 @@ def main():
     print(f"source state {hashlib.sha256(text).hexdigest()} ({len(repos)} repositories, {len(changed)} changed files)")
 
     errors = []
-    for patch in patches:
-        if git(src, "apply", "--check", "--reverse", "-p1", str(patch.resolve()), check=False).returncode != 0:
-            errors.append(f"{patch.name} is not (fully) applied in the tree")
+    missing = not_applied(src, patches)
+    if missing:
+        errors.append(f"{missing.name} is not (fully) applied in the tree (reversing the listed patches together, newest "
+                      "first, stopped there)")
     covered = set()
     for patch in patches:
         covered |= files_in_patch(patch.read_text(errors="surrogateescape"))
