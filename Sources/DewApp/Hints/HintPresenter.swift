@@ -78,7 +78,7 @@ final class HintPresenter {
       }
       let words = parts.map { part in
         switch part {
-        case .text(let text): text
+        case .text(let text), .emphasis(let text): text
         case .keys(let keys): keys.joined(separator: " ")
         case .icon(let name): name == "done" ? "check mark" : "More"
         }
@@ -552,7 +552,14 @@ final class HintPresenter {
         return kept.rounded()
       }
     }
-    let anchor = content.anchor.flatMap { id in Self.anchorFrame(id, in: window).map { (id, $0) } }
+    let anchor: (HintAnchorID, CGRect)? = {
+      // Mark pages done reveals the active row's ✓ button (`HintSystem.cardDoneRow`) and anchors directly to it once mounted.
+      if case .hint(let model) = content, model.hint == .markDone,
+         let doneFrame = Self.anchorFrame(.practiceDoneButton, in: window) {
+        return (.practiceDoneButton, doneFrame)
+      }
+      return content.anchor.flatMap { id in Self.anchorFrame(id, in: window).map { (id, $0) } }
+    }()
     guard let (id, frame) = anchor else {
       // The last card in the middle of the page.
       if content.isFinale {
@@ -573,7 +580,7 @@ final class HintPresenter {
     // Top-bar and bottom-bar buttons anchor vertically so their pointers land dead-centre on the button; sidebar rows
     // and actions (including Tidy and Clear) anchor trailing right of the sidebar so they never cover sidebar rows.
     let verticalAnchor = id == .dewAgentButton || id == .lazySearchButton || id == .allWorkspacesButton || id == .quickButton
-      || id == .focusModeButton || id == .sidebarCreateButton || id == .agentsHubButton
+      || id == .focusModeButton || id == .sidebarCreateButton || id == .agentsHubButton || id == .sharedWithMeButton
     let preferredSide: HintCardLayout.Preference = verticalAnchor ? .vertical : .trailing
     // Give every sidebar trailing card the same clean gap past the sidebar edge.
     let minTrailingX: CGFloat? = inSidebar && !verticalAnchor ? page.minX + m.rowTipGap : nil
@@ -581,13 +588,6 @@ final class HintPresenter {
     let verticalTipInset: CGFloat = id == .lazySearchButton && inSidebar ? m.cornerFlat + m.tipHalfWidth : m.tipInset
     switch HintLook.connector(tour: content.isTour) {
     case .pointer:
-      // Lazy Search sits right at the top-right corner of the sidebar, wedged between "Add applets +" below and the
-      // page's reader button to the right. Use Dew's clean thin connector (`apart`) so the card sits over the open
-      // page clear of every sidebar control and the top bar, while threading directly to the Search button.
-      if id == .lazySearchButton && inSidebar {
-        return HintCardLayout.apart(body: body, anchor: frame, radius: Self.cornerRadius(of: id), bounds: bounds, page: page,
-                                    prefers: .trailing, line: true, enter: m.titleLine, gap: 44, drop: 32).rounded()
-      }
       var placement = HintCardLayout.beside(body: body, anchor: frame, bounds: bounds, prefers: preferredSide, tip: true,
                                             minTrailingX: minTrailingX, verticalTipInset: verticalTipInset)
       if HintLook.targetCue == .tint, !content.isTour {
@@ -673,7 +673,7 @@ final class HintPresenter {
     case .dewAgentSetupPrompt: 27
     case .tidyBroom, .clearButton: WorkspaceActionsRow.height
     // (In the sidebar's bottom bar it's a corner button; in the workspace column, a tile.)
-    case .allWorkspacesButton, .quickButton, .sidebarCreateButton, .agentsHubButton: 24
+    case .allWorkspacesButton, .quickButton, .sidebarCreateButton, .agentsHubButton, .sharedWithMeButton: 24
     case .nowPlayingCard: 34
     case .sidebarParts: 120
     case .sidebarLocked: 30
@@ -698,7 +698,7 @@ final class HintPresenter {
     case .sidebarParts, .nowPlayingCard: 12
     case .sidebarLocked, .sidebarPages, .sidebarSide: 10
     case .practiceDoneButton: Metrics.tabActionCornerRadius
-    case .allWorkspacesButton, .quickButton, .sidebarCreateButton, .agentsHubButton: 10
+    case .allWorkspacesButton, .quickButton, .sidebarCreateButton, .agentsHubButton, .sharedWithMeButton: 10
     // (The bubble is a capsule.)
     case .dewAgentSetupPrompt: 13.5
     }
@@ -802,7 +802,7 @@ final class HintPresenter {
     panel.takesPointer()
     if panel.parent !== window {
       panel.parent?.removeChildWindow(panel)
-      window.addChildWindow(panel, ordered: .above)
+      window.addChildPanel(panel, ordered: .above)
     }
     panel.displayIfNeeded()
     observe(window)
@@ -897,8 +897,8 @@ final class HintPresenter {
     // a second do (a card minimised in its first second would otherwise be looked at 30 times a second down there).
     guard window.isVisible, !window.isMiniaturized else { return startTicker(.slow) }
     guard !inFullScreenTransition, !gliding else { return }
-    // Between two steps: is the next step's control in its place yet?
-    if holding { return reconcile() }
+    // Between two steps, or if the model was hidden/withdrawn while SwiftUI updates were deferred (e.g. a sheet opening):
+    if holding || wanted == nil { return reconcile() }
     refreshChrome()
     let before = placement
     replace()

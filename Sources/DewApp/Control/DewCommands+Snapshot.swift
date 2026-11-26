@@ -964,7 +964,7 @@ extension DewCommands {
       let S = self.__dewSettle;
       if (!S) {
         const t = performance.now();
-        S = self.__dewSettle = { muts: [], total: 0, last: t, shift: null, res: null, frame: null, raf: false, until: 0, users: 0, observers: [] };
+        S = self.__dewSettle = { muts: [], total: 0, last: t, shift: null, res: null, resources: 0, frame: null, raf: false, until: 0, users: 0, observers: [] };
         const mo = new MutationObserver(list => {
           const now = performance.now();
           S.last = now; S.total += list.length;
@@ -974,7 +974,7 @@ extension DewCommands {
         mo.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
         S.observers.push(mo);
         try { const po = new PerformanceObserver(l => { for (const e of l.getEntries()) if (!e.hadRecentInput) S.shift = performance.now(); }); po.observe({ type: 'layout-shift' }); S.observers.push(po); } catch (e) {}
-        try { const ro = new PerformanceObserver(() => { S.res = performance.now(); }); ro.observe({ type: 'resource' }); S.observers.push(ro); } catch (e) {}
+        try { const ro = new PerformanceObserver(l => { S.res = performance.now(); S.resources += l.getEntries().length; }); ro.observe({ type: 'resource' }); S.observers.push(ro); } catch (e) {}
       }
       if (begin) S.users++;
       // Gone by itself if no one asks for a while (a wait that never ended).
@@ -992,7 +992,7 @@ extension DewCommands {
         requestAnimationFrame(tick);
       }
       const ago = t => t === null ? -1 : now - t;
-      return { hidden: document.hidden, total: S.total, recent: S.muts.filter(t => now - t <= windowMs).length,
+      return { hidden: document.hidden, total: S.total, resources: S.resources, recent: S.muts.filter(t => now - t <= windowMs).length,
                mutation: ago(S.last), shift: ago(S.shift), resource: ago(S.res), frame: ago(S.frame) };
     })(\#(begin), \#(Int(window * 1000)))
     """#
@@ -1019,12 +1019,25 @@ extension DewCommands {
     """
 }
 
+/// A page that runs Dew's scripts in a world of Dew's own without DevTools: a WebKit page's content world
+/// (`WebKitBrowserHandle.evaluateInDewWorld`). `--settled`'s page side runs there.
+@MainActor protocol DewWorldScripting {
+  /// `script`, an expression, in Dew's world in the main frame: the result's JSON (nil for undefined).
+  func evaluateInDewWorld(_ script: String) async throws -> String?
+}
+
+extension WebKitBrowserHandle: DewWorldScripting {}
+
 /// `PageSettling` from what JavaScript and DevTools can see: the page's `Network` events (from before the input on), and
 /// observers in Dew's world for DOM changes, layout shifts and frames. Sampled every 50 ms until `DewSettle.pending` is
-/// empty or the limit passes.
+/// empty or the limit passes. A page without DevTools (WebKit) is looked at in its own world for Dew
+/// (`DewWorldScripting`): the same observers, but no `Network` events, so requests still running aren't seen (only those
+/// that finish, from resource timing) and the report says so.
 @MainActor final class ScriptedSettling: DewCommands.PageSettling {
   let commands: DewCommands
   let browser: any BrowserHandle
+  /// One look at the page in Dew's world: over DevTools, or in the page's own world for Dew.
+  let look: @MainActor (String) async throws -> Any?
   let started = Date()
   var requests = DewSettle.Requests()
   var events: AnyObject?
@@ -1037,15 +1050,29 @@ extension DewCommands {
   var mutations = 0
   /// The page's DOM-change count when the watch began (before the command's input), when it answered.
   var mutationsAtBegin: Int?
+  /// The same for the resources it saw finish: a page without `Network` events (WebKit) counts its requests by these.
+  var resourcesAtBegin: Int?
   let rules = DewSettle.Rules()
 
-  private init(_ commands: DewCommands, _ browser: any BrowserHandle) {
+  private init(_ commands: DewCommands, _ browser: any BrowserHandle, look: @escaping @MainActor (String) async throws -> Any?) {
     self.commands = commands
     self.browser = browser
+    self.look = look
+  }
+
+  /// How a page is looked at: over DevTools when it has them, else in its own world for Dew; nil when it has neither.
+  static func look(_ commands: DewCommands, _ browser: any BrowserHandle) -> (@MainActor (String) async throws -> Any?)? {
+    if browser.capabilities.hasDevTools { return { [commands] in try await commands.evaluateInDewWorld(browser, $0) } }
+    guard let world = browser as? any DewWorldScripting else { return nil }
+    return { script in try await world.evaluateInDewWorld(script).flatMap(DewPageJSON.parse) }
   }
 
   static func begin(_ commands: DewCommands, _ browser: any BrowserHandle) async throws -> ScriptedSettling {
-    let watch = ScriptedSettling(commands, browser)
+    // Said at once: without a way to look, every look would fail and the wait would sit out its limit.
+    guard let look = look(commands, browser) else {
+      throw DewCommands.Failure("can't watch this page settle: Dew can't run its page scripts in it (no DevTools, and no world of Dew's own)")
+    }
+    let watch = ScriptedSettling(commands, browser, look: look)
     watch.events = browser.observeDevToolsEvents { [weak watch] method, params in
       guard let watch else { return }
       watch.requests.event(method, params, at: watch.elapsed)
@@ -1058,11 +1085,12 @@ extension DewCommands {
     }
     let rules = watch.rules
     let first = await commands.within(DewCommands.sampleDeadline) {
-      try await commands.evaluateInDewWorld(browser, DewCommands.settleSampleScript(begin: true, window: rules.domWindow)) as? [String: Any]
+      try await look(DewCommands.settleSampleScript(begin: true, window: rules.domWindow)) as? [String: Any]
     }
     // The count from here: what the command's input changes at once (a click's handler) happens before the first look
     // in `finish`, and is the command's doing.
     watch.mutationsAtBegin = ((first ?? nil)?["total"] as? NSNumber)?.intValue
+    watch.resourcesAtBegin = ((first ?? nil)?["resources"] as? NSNumber)?.intValue
     return watch
   }
 
@@ -1076,6 +1104,8 @@ extension DewCommands {
   func finish(by deadline: Date) async throws -> DewSettle.Report {
     defer { end() }
     var counted = DewSettle.MutationCount(atBegin: mutationsAtBegin)
+    var finished = DewSettle.MutationCount(atBegin: resourcesAtBegin)
+    var resources = 0
     while true {
       try Task.checkCancellation()
       let now = elapsed
@@ -1089,6 +1119,7 @@ extension DewCommands {
         }
         let total = (page["total"] as? NSNumber)?.intValue ?? 0
         mutations = counted.count(total: total)
+        resources = finished.count(total: (page["resources"] as? NSNumber)?.intValue ?? 0)
         sample.recentMutations = (page["recent"] as? NSNumber)?.intValue ?? 0
         sample.lastMutation = ago("mutation")
         sample.lastShift = ago("shift")
@@ -1105,8 +1136,10 @@ extension DewCommands {
       sample.lastNetwork = requests.lastActivity
       let pending = DewSettle.pending(sample, rules: rules)
       if pending.isEmpty || Date() >= deadline {
-        return DewSettle.Report(settled: pending.isEmpty, waited: now, requests: requests.seen, mutations: mutations, pending: pending,
-                                longRequests: requests.longRunning(at: now, rules: rules), hidden: sample.hidden, rules: rules)
+        // Without `Network` events, the requests are those that finished while it watched (still running: not seen).
+        return DewSettle.Report(settled: pending.isEmpty, waited: now, requests: events == nil ? resources : requests.seen, mutations: mutations, pending: pending,
+                                longRequests: requests.longRunning(at: now, rules: rules), hidden: sample.hidden,
+                                engine: browser.pageEngine, rules: rules)
       }
       try await Task.sleep(for: .milliseconds(50))
     }
@@ -1115,10 +1148,10 @@ extension DewCommands {
   /// One look at the page, given `sampleDeadline` to answer; nil when it didn't (`sampling` stays set until it does).
   private func sampleOnce() async -> [String: Any]? {
     sampling = true
-    let commands = commands, browser = browser, window = rules.domWindow
+    let commands = commands, look = look, window = rules.domWindow
     let answer = await commands.within(DewCommands.sampleDeadline) { [weak self] () -> [String: Any]? in
       defer { self?.sampling = false }
-      return try await commands.evaluateInDewWorld(browser, DewCommands.settleSampleScript(begin: false, window: window)) as? [String: Any]
+      return try await look(DewCommands.settleSampleScript(begin: false, window: window)) as? [String: Any]
     }
     return answer ?? nil
   }
@@ -1130,12 +1163,12 @@ extension DewCommands {
     ended = true
     let network = network
     events = nil
-    let commands = commands, browser = browser
+    let commands = commands, browser = browser, look = look
     if let network {
       Task { @MainActor in if await network.value { DevToolsDomains.release("Network", on: browser) } }
     }
     Task { @MainActor in
-      _ = await commands.within(DewCommands.sampleDeadline) { try await commands.evaluateInDewWorld(browser, DewCommands.settleEndScript) }
+      _ = await commands.within(DewCommands.sampleDeadline) { try await look(DewCommands.settleEndScript) }
     }
   }
 }
