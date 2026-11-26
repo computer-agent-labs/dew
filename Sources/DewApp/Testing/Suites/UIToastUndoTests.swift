@@ -63,7 +63,9 @@ extension UISuites {
       // VoiceOver's press on Undo (AXPress) undoes, as a click does (the twin's pill had no press).
       let undo = try ctx.unwrap(Self.axToastUndo(), "the Undo element")
       ctx.expectEqual(AXUIElementPerformAction(undo, kAXPressAction as CFString), .success, "Undo takes AXPress")
-      try await ctx.waitUntil("AXPress on Undo brings the page back", timeout: 3) { !page.liveState.pendingDeletion }
+      try await ctx.waitUntil("AXPress on Undo brings the page back", timeout: 3) {
+        !page.liveState.pendingDeletion && (app.currentWorkspace?.tabs.contains(page) ?? false)
+      }
       app.toasts.clearAll()
       // Today's keeps the three while the card slides out (a blank AXUnknown it leaves after is skipped by the read).
       try await ctx.waitUntil("none of its elements once it goes", timeout: 3) { Self.axToastStack().isEmpty }
