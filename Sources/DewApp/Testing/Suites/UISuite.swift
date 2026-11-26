@@ -1169,6 +1169,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Your buttons: the top bar's and the title bar's buttons, Edit buttons… (UIYourButtonsTests.swift)
       addYourButtonsTests(s)
+      // The pinned extensions in the title pill, Ask Dew by Lazy Search (UITopBarExtensionsTests.swift)
+      addTopBarExtensionsTests(s)
 
       // MARK: The find bar has the band's look from the start (UIFindBarTests.swift)
       addFindBarTests(s)

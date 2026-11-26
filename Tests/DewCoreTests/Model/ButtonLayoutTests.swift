@@ -25,8 +25,10 @@ final class ButtonLayoutTests: XCTestCase {
   func testNothingStoredIsTodaysButtons() {
     let prefs = Preferences(defaults: defaults)
     XCTAssertEqual(prefs.buttonLayout, .standard)
-    XCTAssertEqual(prefs.buttonLayout.topBar, [.builtIn(.focusMode), .builtIn(.dewAgent), .builtIn(.downloads), .builtIn(.splitScreen)],
+    XCTAssertEqual(prefs.buttonLayout.topBar, [.builtIn(.focusMode), .builtIn(.downloads), .builtIn(.splitScreen)],
                    "the fixed cluster's order")
+    XCTAssertEqual(prefs.buttonLayout.sidebar, [.builtIn(.sidebarToggle), .builtIn(.dewAgent), .builtIn(.lazySearch)],
+                   "Ask Dew just left of Lazy Search")
     XCTAssertEqual(prefs.buttonLayout.titleBar, [.builtIn(.backForward), .builtIn(.reload), .builtIn(.copyLink)])
     XCTAssertTrue(prefs.buttonLayout.removed.isEmpty)
     XCTAssertNil(defaults.object(forKey: Preferences.Keys.buttonLayout), "reading doesn't store anything")
@@ -40,9 +42,11 @@ final class ButtonLayoutTests: XCTestCase {
   }
 
   func testABuiltInALayoutPredatesShowsInItsDefaultPlace() {
-    // Stored before downloads was in the layout: neither listed nor removed, so it comes back after Dew Agent.
+    // Stored before downloads was in the layout: neither listed nor removed, so it comes back in its default place, first
+    // (focus mode, the one before it by default, is removed). Dew Agent stays where the person had it.
     let layout = ButtonLayout(storage: ["topBar": ["splitScreen", "command:lockMainPage", "dewAgent"], "titleBar": ["copyLink"], "removed": ["focusMode"]])
-    XCTAssertEqual(layout?.topBar, [.builtIn(.splitScreen), .command(lock), .builtIn(.dewAgent), .builtIn(.downloads)])
+    XCTAssertEqual(layout?.topBar, [.builtIn(.downloads), .builtIn(.splitScreen), .command(lock), .builtIn(.dewAgent)])
+    XCTAssertEqual(layout?.sidebar, [.builtIn(.sidebarToggle), .builtIn(.lazySearch)])
     XCTAssertEqual(layout?.titleBar, [.builtIn(.backForward), .builtIn(.reload), .builtIn(.copyLink)])
     XCTAssertFalse(layout?.contains(.focusMode) ?? true, "a removed one stays removed")
   }
@@ -63,15 +67,15 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertFalse(prefs.buttonLayout.add(copyLink, to: .topBar), "once per place")
     XCTAssertFalse(prefs.buttonLayout.add(copyLink, to: .titleBar), "nor in another: one button per command")
     prefs.buttonLayout.remove(.builtIn(.focusMode), from: .topBar)
-    XCTAssertNil(prefs.buttonLayout.place(.command(copyLink), in: .topBar, before: .builtIn(.dewAgent)))
-    XCTAssertEqual(prefs.buttonLayout.topBar, [.command(copyLink), .builtIn(.dewAgent), .builtIn(.downloads), .builtIn(.splitScreen)])
+    XCTAssertNil(prefs.buttonLayout.place(.command(copyLink), in: .topBar, before: .builtIn(.downloads)))
+    XCTAssertEqual(prefs.buttonLayout.topBar, [.command(copyLink), .builtIn(.downloads), .builtIn(.splitScreen)])
     XCTAssertEqual(prefs.buttonLayout.hiddenBuiltIns, [.focusMode])
 
     let again = Preferences(defaults: defaults)
     XCTAssertEqual(again.buttonLayout, prefs.buttonLayout, "stored")
 
     again.buttonLayout.restore(.focusMode)
-    XCTAssertEqual(again.buttonLayout.topBar.first, .builtIn(.focusMode), "back in its default place: before Dew Agent's group, first")
+    XCTAssertEqual(again.buttonLayout.topBar.first, .builtIn(.focusMode), "back in its default place: first")
     again.buttonLayout = .standard
     XCTAssertNil(defaults.object(forKey: Preferences.Keys.buttonLayout), "reset stores nothing, so later defaults apply")
   }
@@ -124,15 +128,18 @@ final class ButtonLayoutTests: XCTestCase {
   // MARK: The sidebar's row
 
   func testAResetLayoutsSidebarRowIsMainsRow() {
-    // Main's row: the sidebar button, then Lazy Search. No clean-up, no Command Line.
-    XCTAssertEqual(ButtonLayout.standard.sidebar, [.builtIn(.sidebarToggle), .builtIn(.lazySearch)])
+    // Main's row: the sidebar button, then Ask Dew, then Lazy Search. No clean-up, no Command Line.
+    let row: [ButtonLayout.Item] = [.builtIn(.sidebarToggle), .builtIn(.dewAgent), .builtIn(.lazySearch)]
+    XCTAssertEqual(ButtonLayout.standard.sidebar, row)
     var layout = ButtonLayout.standard
     layout.add(lock, to: .sidebar)
     XCTAssertNil(layout.place(.builtIn(.lazySearch), in: .topBar, from: .sidebar))
     layout = .standard
-    XCTAssertEqual(layout.sidebar, [.builtIn(.sidebarToggle), .builtIn(.lazySearch)], "Reset to default gives main's row")
-    XCTAssertEqual(ButtonLayout(storage: ["topBar": [], "titleBar": []])?.sidebar, [.builtIn(.sidebarToggle), .builtIn(.lazySearch)],
+    XCTAssertEqual(layout.sidebar, row, "Reset to default gives main's row")
+    XCTAssertEqual(ButtonLayout(storage: ["topBar": [], "titleBar": []])?.sidebar, row,
                    "a layout stored before the row was a place gets main's row")
+    XCTAssertEqual(ButtonLayout(storage: ["topBar": ["focusMode", "dewAgent", "downloads", "splitScreen"], "titleBar": []])?.sidebar,
+                   [.builtIn(.sidebarToggle), .builtIn(.lazySearch)], "one that has Dew Agent in the top bar keeps it there")
   }
 
   func testTheCleanUpAndCommandLineNeverComeBack() {
@@ -221,7 +228,7 @@ final class ButtonLayoutTests: XCTestCase {
   func testBuiltInsGoInEitherBarOnceAndBackForwardStaysFirst() {
     let layout = ButtonLayout(topBar: [.builtIn(.copyLink), .builtIn(.dewAgent), .builtIn(.dewAgent), .builtIn(.backForward)],
                               titleBar: [.builtIn(.copyLink), .builtIn(.focusMode), .builtIn(.backForward)])
-    XCTAssertEqual(layout.topBar, [.builtIn(.copyLink), .builtIn(.dewAgent), .builtIn(.downloads), .builtIn(.splitScreen)],
+    XCTAssertEqual(layout.topBar, [.builtIn(.downloads), .builtIn(.splitScreen), .builtIn(.copyLink), .builtIn(.dewAgent)],
                    "copy link may be in the top bar; Dew Agent once; back and forward never there")
     XCTAssertEqual(layout.titleBar, [.builtIn(.backForward), .builtIn(.focusMode), .builtIn(.reload)],
                    "the top bar's copy link wins; focus mode may be here; back and forward first")
@@ -237,7 +244,7 @@ final class ButtonLayoutTests: XCTestCase {
   func testABuiltInMovesBetweenBars() {
     var layout = ButtonLayout.standard
     XCTAssertNil(layout.place(.builtIn(.focusMode), in: .titleBar, before: .builtIn(.copyLink), from: .topBar))
-    XCTAssertEqual(layout.topBar, [.builtIn(.dewAgent), .builtIn(.downloads), .builtIn(.splitScreen)])
+    XCTAssertEqual(layout.topBar, [.builtIn(.downloads), .builtIn(.splitScreen)])
     XCTAssertEqual(layout.titleBar, [.builtIn(.backForward), .builtIn(.reload), .builtIn(.focusMode), .builtIn(.copyLink)])
     // Stored and read back where it was put, not in its default place.
     XCTAssertEqual(ButtonLayout(storage: layout.storage), layout)
@@ -275,9 +282,9 @@ final class ButtonLayoutTests: XCTestCase {
 
   func testVoiceOverStepsAlongABar() {
     var layout = ButtonLayout.standard
-    XCTAssertTrue(layout.step(.builtIn(.dewAgent), in: .topBar, by: -1))
-    XCTAssertEqual(layout.topBar.prefix(2), [.builtIn(.dewAgent), .builtIn(.focusMode)])
-    XCTAssertTrue(layout.step(.builtIn(.dewAgent), in: .topBar, by: 1))
+    XCTAssertTrue(layout.step(.builtIn(.downloads), in: .topBar, by: -1))
+    XCTAssertEqual(layout.topBar.prefix(2), [.builtIn(.downloads), .builtIn(.focusMode)])
+    XCTAssertTrue(layout.step(.builtIn(.downloads), in: .topBar, by: 1))
     XCTAssertEqual(layout, .standard)
     XCTAssertFalse(layout.step(.builtIn(.splitScreen), in: .topBar, by: 1), "the bar's end")
   }
@@ -286,14 +293,14 @@ final class ButtonLayoutTests: XCTestCase {
 
   func testASpaceGoesBetweenTwoButtonsAsOftenAsWanted() {
     var layout = ButtonLayout.standard
+    XCTAssertNil(layout.place(.newSpace, in: .topBar, before: .builtIn(.splitScreen)))
     XCTAssertNil(layout.place(.newSpace, in: .topBar, before: .builtIn(.downloads)))
-    XCTAssertNil(layout.place(.newSpace, in: .topBar, before: .builtIn(.dewAgent)))
     XCTAssertNil(layout.place(.newSpace, in: .titleBar, before: .builtIn(.copyLink)))
-    XCTAssertEqual(layout.topBar, [.builtIn(.focusMode), .space(0), .builtIn(.dewAgent), .space(1), .builtIn(.downloads), .builtIn(.splitScreen)],
+    XCTAssertEqual(layout.topBar, [.builtIn(.focusMode), .space(0), .builtIn(.downloads), .space(1), .builtIn(.splitScreen)],
                    "each its own, numbered in order")
     XCTAssertEqual(layout.titleBar.filter(\.isSpace), [.space(2)])
     XCTAssertEqual(layout.ownCount(.topBar), 0, "spaces aren't your own buttons")
-    XCTAssertEqual(layout.storage["topBar"], ["focusMode", "space", "dewAgent", "space", "downloads", "splitScreen"])
+    XCTAssertEqual(layout.storage["topBar"], ["focusMode", "space", "downloads", "space", "splitScreen"])
     XCTAssertEqual(ButtonLayout(storage: layout.storage), layout)
     XCTAssertFalse(layout.isStandard)
 
@@ -313,17 +320,16 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertEqual(layout.place(.newSpace, in: .topBar, before: .builtIn(.focusMode)), .edge)
     XCTAssertEqual(layout.place(.newSpace, in: .topBar), .edge, "at the end")
     XCTAssertEqual(layout.place(.newSpace, in: .titleBar, before: .builtIn(.reload)), .edge, "right after back and forward")
-    XCTAssertNil(layout.place(.newSpace, in: .topBar, before: .builtIn(.dewAgent)))
-    XCTAssertEqual(layout.place(.newSpace, in: .topBar, before: .builtIn(.dewAgent)), .edge, "next to the one there")
+    XCTAssertNil(layout.place(.newSpace, in: .topBar, before: .builtIn(.downloads)))
+    XCTAssertEqual(layout.place(.newSpace, in: .topBar, before: .builtIn(.downloads)), .edge, "next to the one there")
     XCTAssertEqual(layout.place(.newSpace, in: .topBar, before: .space(0)), .edge)
     XCTAssertEqual(layout.place(.space(0), in: .topBar, before: .builtIn(.focusMode), from: .topBar), .edge, "moved to the front")
     // The button after it leaves: the space doesn't stay last on its own.
-    layout.remove(.builtIn(.dewAgent), from: .topBar)
     layout.remove(.builtIn(.downloads), from: .topBar)
     layout.remove(.builtIn(.splitScreen), from: .topBar)
     XCTAssertEqual(layout.topBar, [.builtIn(.focusMode)])
     // Stored ones (a tweak, another build) are tidied the same way.
-    let stored = ButtonLayout(storage: ["topBar": ["space", "focusMode", "space", "space", "dewAgent", "space"],
+    let stored = ButtonLayout(storage: ["topBar": ["space", "focusMode", "space", "space", "dewAgent", "downloads", "splitScreen", "space"],
                                         "titleBar": ["backForward", "space", "reload", "copyLink"]])!
     XCTAssertEqual(stored.topBar.prefix(3), [.builtIn(.focusMode), .space(0), .builtIn(.dewAgent)])
     XCTAssertEqual(stored.topBar.filter(\.isSpace).count, 1)
@@ -361,7 +367,7 @@ final class ButtonLayoutTests: XCTestCase {
     prefs.buttonLayout.add(lock, to: .titleBar)
     prefs.buttonLayout.remove(.builtIn(.splitScreen), from: .topBar)
     prefs.buttonLayout.add(.renameMainPage, to: .topBar)
-    XCTAssertNil(prefs.buttonLayout.place(.newSpace, in: .topBar, before: .builtIn(.dewAgent)))
+    XCTAssertNil(prefs.buttonLayout.place(.newSpace, in: .topBar, before: .builtIn(.downloads)))
     let record = LiveSyncRecords.preferencesRecord(prefs)
     XCTAssertEqual(LiveSyncRecords.buttonLayout(record["buttons"]), prefs.buttonLayout)
     XCTAssertNil(LiveSyncRecords.buttonLayout(nil), "an older Mac's record has none: left as it is")
