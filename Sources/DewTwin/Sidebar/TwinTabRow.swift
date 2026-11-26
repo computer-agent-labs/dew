@@ -2701,7 +2701,7 @@ final class TwinTabRow: NSView {
 
   // MARK: Click
 
-  // Pointer action: page-drag, page-drag-to-workspace, page-drag-lock, page-drag-split, page-drag-applets, page-drag-new-workspace, page-drag-out
+  // Pointer action: page-drag, page-drag-pair, page-drag-to-workspace, page-drag-lock, page-drag-split, page-drag-applets, page-drag-new-workspace, page-drag-out
   override func mouseDragged(with event: NSEvent) {
     // 10 pt from where it went down: the page is picked up (`tabDragSource`); the drag controller takes it from there.
     guard !dragBlocked, let start = mouseDownPoint, !app.sidebar.isDragging, renameField == nil else { return }
@@ -2724,7 +2724,7 @@ final class TwinTabRow: NSView {
     activatingPress = (!(window?.isKeyWindow ?? true) || !NSApp.isActive) ? event?.eventNumber : nil
     return true
   }
-  // Pointer action: page-drag, page-drag-to-workspace, page-drag-lock, page-drag-split, page-drag-applets, page-drag-new-workspace, page-drag-out
+  // Pointer action: page-drag, page-drag-pair, page-drag-to-workspace, page-drag-lock, page-drag-split, page-drag-applets, page-drag-new-workspace, page-drag-out
   override func mouseDown(with event: NSEvent) {
     mouseDownPoint = convert(event.locationInWindow, from: nil)
     dragBlocked = activatingPress != nil && activatingPress == event.eventNumber  // only that press
