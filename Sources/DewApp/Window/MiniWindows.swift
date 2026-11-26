@@ -600,10 +600,25 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
         window.setFrameOrigin(origin)
       }
     }
+    followPageTitle()
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  /// Named after its page, as the full-screen video window is (`titleVisibility` keeps it off screen): AppKit leaves a
+  /// window without a title out of the Dock icon's window list, the Window menu and Mission Control's names, so a
+  /// mini-window behind another window couldn't be found there. Follows the page's
+  /// title until the window closes.
+  private func followPageTitle() {
+    guard let tab, let window, (window as? StaysClosedWindow)?.isClosed != true else { return }
+    let pageTitle = withObservationTracking { tab.titleForWindow } onChange: { [weak self] in
+      DispatchQueue.main.async { MainActor.assumeIsolated { self?.followPageTitle() } }
+    }
+    // A search with no words names the page "" or " " (`SearchTerms.extract`): still listed, by a name.
+    let title = pageTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Dew" : pageTitle
+    if window.title != title { window.title = title }
+  }
 
   /// Attaches `browser` directly into the deferred bare container so Chromium paints before the full content is built.
   func attachEarlyBrowser(_ browser: any BrowserHandle) {

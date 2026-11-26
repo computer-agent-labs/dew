@@ -116,6 +116,37 @@ extension UISuites {
       ctx.capture(mini, "mini-window-popped-out-header")
     }
 
+    // A tester couldn't find a mini-window behind another window: AppKit leaves an untitled window out of
+    // the Window menu, the Dock icon's window list and Mission Control's names.
+    s.test("mini-window: named after its page in the Window menu, following the page's title; gone from it once returned",
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let ids = try await ctx.workspace(d, "Named", tree: [("t", [])], urls: [try ctx.fixture("/theme/red.html")])
+      let tabID = try ctx.unwrap(ids["t"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      let browser = try await ctx.readyBrowser(d, w, tabID)
+      let tab = try ctx.unwrap(page(tabID), "page")
+      try await ctx.waitUntil("the page has its title", timeout: 3) { tab.title == "Theme red" }
+      @MainActor func listed(_ title: String) -> Bool { NSApp.windowsMenu?.items.contains { $0.title == title } == true }
+
+      await d.e2eOpenMiniWindow(tabID: tabID)
+      try await ctx.waitUntil("mini-window open", timeout: 3) { d.e2eMiniWindow(tabID: tabID) != nil }
+      let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: tabID), "mini-window")
+      ctx.env.registerOwnWindow(mini)
+      ctx.onCleanup { returnPage(tabID) }
+      try await ctx.waitUntil("listed by the page's title", timeout: 3) { mini.title == "Theme red" && listed("Theme red") }
+      ctx.expect(mini.titleVisibility == .hidden, "the title stays off screen")
+
+      let token = "Renamed \(Int.random(in: 10000...99999))"
+      _ = try await ctx.js(browser, "(document.title = '\(token)', 1)")
+      try await ctx.waitUntil("follows the page's new title", timeout: 3) { mini.title == token && listed(token) }
+      ctx.expect(!listed("Theme red"), "the old title isn't listed")
+
+      returnPage(tabID)
+      try await ctx.waitUntil("closed", timeout: 3) { d.e2eMiniWindow(tabID: tabID) == nil }
+      try await ctx.waitUntil("its entry goes with it", timeout: 3) { !listed(token) }
+    }
+
     s.test("mini-window: clicking the title pill edits the address in the mini-window; ↩ loads it there; ⌥Space opens it again",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
