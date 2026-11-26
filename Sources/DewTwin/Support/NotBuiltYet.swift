@@ -7,6 +7,11 @@ import DewCore
 /// The sign-in card's first-launch intro (Onboarding/Intro/SignInIntro.swift): the twin's (Group456/TwinSignInIntro.swift).
 typealias SignInIntroModel = TwinSignInIntroModel
 typealias SignInIntro = TwinSignInIntro
+/// Its E2E watch and captures (`--intro-watch`, `SignInIntroCapture`'s pictures) and Get started's place, which E2E
+/// `intro` (IntroLaunchTests.swift) reads.
+typealias SignInIntroWatch = TwinSignInIntroWatch
+typealias SignInIntroCapture = TwinSignInIntroCapture
+typealias SignInWelcomeButton = TwinSignInWelcomeButton
 
 /// Settings' scrolling page height (UI/Preferences/SettingsComponents.swift's `SettingsMetrics.pageHeight`, whose other
 /// metrics are SwiftUI's), for the scenario runner's scrolls.
