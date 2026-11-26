@@ -26,19 +26,26 @@ extension UISuites {
     return abs((clip.presentation() ?? clip).position.y - clip.position.y)
   }
 
-  /// The stack's shadows are cast now: none of its shadow views (black, a shadow opacity) has an empty path with no
-  /// part of it cast either (a nil path: from what's drawn; a path: from it; on glass they're off by design).
+  /// The stack's slide up or down with it as set (`TwinToasts.e2eStackSlide`: the clip's frames), in points below where
+  /// it rests: where it starts and ends; nil with no toast layer.
   @MainActor
-  static func toastShadowsCast(in window: NSWindow) -> Bool {
-    guard let content = window.contentView, let host = ToastHostingView.find(in: content.superview ?? content) else { return true }
-    func cast(_ view: NSView) -> Bool {
-      guard !(view is TwinToasts.Card) else { return true }
-      if let layer = view.layer, layer.shadowOpacity > 0, !view.isHiddenOrHasHiddenAncestor, let path = layer.shadowPath, path.isEmpty,
-         !(layer.sublayers ?? []).contains(where: { !$0.isHidden && $0.shadowOpacity > 0 && !($0.shadowPath?.isEmpty ?? true) }) {
-        return false
-      }
-      return view.subviews.allSatisfy(cast)
+  static func toastSlide(in window: NSWindow) -> (start: CGFloat, end: CGFloat)? {
+    guard let content = window.contentView, let host = ToastHostingView.find(in: content.superview ?? content) else { return nil }
+    return host.stack.e2eStackSlide
+  }
+
+  /// The stack's shadows are cast now: on the solid frame (`solid`) each of its three shadow views is shown with its shadow
+  /// opacity on, casting from what's drawn (a nil path) or from a path or a shown part with something in it, never an
+  /// empty path with no part. On glass they're off by design (the cards cast their own).
+  @MainActor
+  static func toastShadowsCast(in window: NSWindow, solid: Bool) -> Bool {
+    guard solid else { return true }
+    guard let content = window.contentView, let host = ToastHostingView.find(in: content.superview ?? content) else { return false }
+    let shadows = host.stack.e2eShadows
+    return shadows.count == 3 && shadows.allSatisfy { view, parts in
+      guard let layer = view.layer, !view.isHiddenOrHasHiddenAncestor, layer.shadowOpacity > 0 else { return false }
+      guard let path = layer.shadowPath else { return true }   // from what's drawn
+      return !path.isEmpty || parts.contains { !$0.isHidden && $0.shadowOpacity > 0 && !($0.shadowPath?.isEmpty ?? true) }
     }
-    return cast(host.stack)
   }
 }

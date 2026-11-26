@@ -23,7 +23,22 @@ extension UISuites {
     return abs((layer.presentation() ?? layer).transform.m42)
   }
 
-  /// The stack's shadows are cast now: today's are `.shadow`s of what the stack draws, in its content, always.
+  /// The toast layer's slide up or down as set (its `transform.translation.y` spring's from and to values), in points
+  /// below where it rests; nil while none runs (or with no toast layer).
   @MainActor
-  static func toastShadowsCast(in window: NSWindow) -> Bool { true }
+  static func toastSlide(in window: NSWindow) -> (start: CGFloat, end: CGFloat)? {
+    guard let content = window.contentView, let host = ToastHostingView.find(in: content.superview ?? content),
+          let layer = host.layer else { return nil }
+    for key in layer.animationKeys() ?? [] {
+      guard let spring = layer.animation(forKey: key) as? CASpringAnimation, spring.keyPath == "transform.translation.y",
+            let from = (spring.fromValue as? NSNumber)?.doubleValue, let to = (spring.toValue as? NSNumber)?.doubleValue else { continue }
+      return (abs(from), abs(to))
+    }
+    return nil
+  }
+
+  /// The stack's shadows are cast now. Always true here, not a reading: today's shadows are SwiftUI `.shadow`s of what
+  /// the stack draws, in its content, so they move with it by construction (the twin's are its own layers, read there).
+  @MainActor
+  static func toastShadowsCast(in window: NSWindow, solid: Bool) -> Bool { true }
 }

@@ -336,6 +336,11 @@ final class TwinToasts: NSView {
       }
       let enter = AnimationPolicy.app(.spring(response: 0.5, dampingFraction: 0.55))
       if animated, let enter { moves = max(moves, enter.duration); stackMotionEnds = enter.duration }
+#if DEW_E2E
+      if animated, enter != nil {
+        e2eStackSlide = stackShown ? (below.minY - clipFrame.minY, 0) : (0, below.minY - clip.frame.minY)
+      }
+#endif
       if stackShown {
         for card in leavingWithStack { card.removeFromSuperview() }
         leavingWithStack = []
@@ -659,6 +664,14 @@ final class TwinToasts: NSView {
   /// - it comes up from `clipMargin` below the window (`offscreenTranslationY`), not by its own height
   ///   (`.move(edge: .bottom)`, which leaves the cards 25 pt below).
   var inToastLayer = false
+
+#if DEW_E2E
+  /// E2E (`toast entrance`): the stack's last slide up or down with it as set, in points below where it rests (positive
+  /// down): where it starts and where it ends (a slide-out from rest starts at 0).
+  private(set) var e2eStackSlide: (start: CGFloat, end: CGFloat)?
+  /// E2E (`toast entrance`): the stack's shadow views, outermost first, each with its part layers.
+  var e2eShadows: [(view: NSView, parts: [CALayer])] { Array(zip(shadows, partShadows)) }
+#endif
 
   override func updateTrackingAreas() {
     super.updateTrackingAreas()

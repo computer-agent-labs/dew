@@ -118,9 +118,11 @@ extension UISuites {
       let spots = try Self.toastSpots(ctx, w)
       try ctx.require(!app.toasts.isHovered, "the first toast isn't hovered")
       let off = 3.5
-      for (name, spot, page, goes) in [("on its Undo", spots.pill, "b", off + Self.toastDelay),
-                                       ("12 pt above its card", spots.above, "c", Self.toastDelay),
-                                       ("10 pt beside its card", spots.beside, "d", Self.toastDelay)] {
+      // Just off the card is the toast layer's (`isPointInHoverArea`); the root's stack (`DEW_TOASTS_IN_ROOT=1`) takes its
+      // padded clip as hovered.
+      let offCard: [(String, NSPoint, String, Double)] = AppState.toastsInRoot ? [] : [("12 pt above its card", spots.above, "c", Self.toastDelay),
+                                                                                      ("10 pt beside its card", spots.beside, "d", Self.toastDelay)]
+      for (name, spot, page, goes) in [("on its Undo", spots.pill, "b", off + Self.toastDelay)] + offCard {
         try await Self.clearToasts(ctx, app, w)
         // The pointer rests on that spot while no stack is up; the next toast's stack comes up around it.
         await E2EInput.hover(to: spot, in: w)
@@ -151,7 +153,9 @@ extension UISuites {
       await ctx.sleep(1.2)   // its slide-in settles
       let spots = try Self.toastSpots(ctx, w)
       let (enter, leave) = (0.8, 1.8)
-      for (name, to, page) in [("to the page's middle", away, "b"), ("10 pt beside its card", spots.beside, "c")] {
+      // Just beside the card is off the toast layer's hover area only (`DEW_TOASTS_IN_ROOT=1`: the root's padded clip).
+      let beside: [(String, NSPoint, String)] = AppState.toastsInRoot ? [] : [("10 pt beside its card", spots.beside, "c")]
+      for (name, to, page) in [("to the page's middle", away, "b")] + beside {
         try await Self.clearToasts(ctx, app, w)
         await E2EInput.hover(to: away, in: w)
         let tab = try ctx.unwrap(UUID(uuidString: t[page]).flatMap(app.findTab), "page \(page)")
@@ -163,12 +167,16 @@ extension UISuites {
     }
 
     // The card comes up as today's: from just below the window on the 0.55-damped spring, settling at the same time after
-    // it starts (measured: the AppKit card changed ~33 ms sooner but was still ~32–43 ms later).
-    // Its offset from where it rests, every ~4 ms from `removeTab` (`toastCardOffset`: what's drawn, the layers'
-    // presentation, against the card's frame), and the stack's shadows cast while it moves (`toastShadowsCast`), on the
-    // glass frame (macOS 26 on: the cards cast their own) and the solid one (full screen: the stack casts three).
-    s.test("toast entrance: the Mark as done card comes up from just below the window and settles as today's",
+    // it starts (measured: the AppKit card changed ~33 ms sooner but was still ~32–43 ms later),
+    // and goes back down to just below it. Where its slide starts and ends as set (`toastSlide`: today's spring's from and
+    // to, the twin's clip frames), its offset from where it rests every ~4 ms from `removeTab` (`toastCardOffset`: what's
+    // drawn, the layers' presentation, against the card's frame), and the stack's shadows cast while it moves
+    // (`toastShadowsCast`), on the glass frame (macOS 26 on: the cards cast their own) and the solid one (full screen: the
+    // stack casts three). The main window's toast layer's: with `DEW_TOASTS_IN_ROOT=1` the root's stack moves by its own
+    // height (`.move(edge: .bottom)`).
+    s.test("toast entrance: the Mark as done card comes up from just below the window and settles as today's, and goes back down as far",
            timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
+      if AppState.toastsInRoot { try ctx.skip("DEW_TOASTS_IN_ROOT=1: no toast layer, the root's stack moves by its own height") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try await ctx.env.ensureForeground(w)
@@ -183,17 +191,29 @@ extension UISuites {
         await ctx.sleep(0.8)
         try ctx.require(app.palette.glassFrame == (!solid && LiquidGlass.isAvailable), "\(name): the \(solid ? "solid" : "glass") frame")
         let page = try ctx.unwrap(UUID(uuidString: t[name]).flatMap(app.findTab), "page \(name)")
-        let entrance = try await Self.toastEntrance(ctx, app, w, removing: page)
+        let entrance = try await Self.toastEntrance(ctx, app, w, removing: page, solid: solid)
         let card = try ctx.unwrap(E2EViewFrames.frame("toast.undo.\(BrowserActions.markedAsDoneTitle)", in: w), "the card at rest")
-        let detail = String(format: "travel %.1f pt (card top %.1f pt up), moves %.3f s, still %.3f s after removeTab: %.3f s of motion; no stack shadow in %d of %d moving samples; %@",
-                            entrance.travel, card.maxY, entrance.moved, entrance.still, entrance.still - entrance.moved,
-                            entrance.shadowless, entrance.moving, entrance.curve)
+        let motion = Self.toastEntranceMotion(travel: entrance.travel)
+        let detail = String(format: "travel %.1f pt as set (drawn at most %.1f pt; card top %.1f pt up), moves %.3f s, still %.3f s after removeTab: %.3f s of motion (the spring's envelope %.3f s); no stack shadow in %d of %d moving samples; %@",
+                            entrance.travel, entrance.drawn, card.maxY, entrance.moved, entrance.still, entrance.still - entrance.moved,
+                            motion, entrance.shadowless, entrance.moving, entrance.curve)
         ctx.log("toast entrance \(name) (\(app.palette.glassFrame ? "glass" : "solid") frame): \(detail)")
         // The card's top starts 20 pt below the window (`ToastHostingView.offscreenTranslationY`: clipMargin).
         ctx.expect(abs(entrance.travel - (card.maxY + 20)) <= 1.5, "\(name): the card comes up from 20 pt below the window", detail)
-        ctx.expect(entrance.still - entrance.moved <= Self.toastEntranceMotion + 0.03, "\(name): it settles as soon after it starts as today's", detail)
+        ctx.expect(entrance.drawn > 0.5 && entrance.drawn <= entrance.travel + 1, "\(name): it's drawn coming up from there", detail)
+        // Its motion within the 0.55 spring's envelope from that travel, with a 50 ms margin for the ~4 ms main-actor
+        // samples and a missed frame at its start.
+        ctx.expect(entrance.still - entrance.moved <= motion + 0.05, "\(name): it settles as soon after it starts as today's", detail)
         // Today's stack casts its shadows as it moves (`.shadow`s of what it draws); none appear only once it rests.
         ctx.expect(entrance.moving > 0 && entrance.shadowless == 0, "\(name): its shadows come up with it", detail)
+        // Its way out: the layer slides from where it rests to its card's top `clipMargin` below the window
+        // (`animateSlideOut`, from its last rects).
+        let exit = try await Self.toastExit(ctx, app, w)
+        let exitDetail = String(format: "slide out as set: from %.1f to %.1f pt below where it rests (card top %.1f pt up)",
+                                exit?.start ?? -1, exit?.end ?? -1, card.maxY)
+        ctx.log("toast exit \(name): \(exitDetail)")
+        ctx.expect(exit.map { abs($0.end - (card.maxY + 20)) <= 1.5 && $0.start <= 1 } == true,
+                   "\(name): the card goes back down to 20 pt below the window", exitDetail)
       }
       // As it found them: the glass frame and no toast (the next test, the toast layer's, reads its card's place right
       // after posting, and found this test's last card still up, on the frame it switched back to).
@@ -305,38 +325,42 @@ extension UISuites {
     ctx.expect(life.card >= life.gone && life.card - life.gone <= 1.5, "\(label): its card slides away right after", detail)
   }
 
-  /// How long today's card moves, from its first move to still (±0.5 pt), in seconds: its slide-in spring
-  /// (`ToastHostingView.makeSpring`, response 0.5 s × `Motion` and damping 0.55) to within half a point of 113 pt.
-  static var toastEntranceMotion: Double {
-    // ζω₀ = 4π·0.55 / (2·response); the offset is within 0.5 pt once 113·e^(−ζω₀·t) < 0.5 (the envelope).
+  /// How long the card moves over `travel` points, from its first move to still (±0.5 pt), in seconds: its slide-in
+  /// spring (`ToastHostingView.makeSpring`, response 0.5 s × `Motion` and damping 0.55) to within half a point of rest.
+  static func toastEntranceMotion(travel: CGFloat) -> Double {
+    // ζω₀ = 4π·0.55 / (2·response); the offset is within 0.5 pt once travel·e^(−ζω₀·t) < 0.5 (the envelope).
     let response = Motion.response(0.5)
-    return Foundation.log(113 / 0.5) / (2 * .pi * 0.55 / response)
+    return Foundation.log(max(Double(travel), 1) / 0.5) / (2 * .pi * 0.55 / response)
   }
 
-  /// One Mark as done card's entrance: its offset from where it rests (the largest seen: where it started), when it
-  /// first moved toward it and when it was last more than 0.5 pt off it (seconds after `removeTab`), and the offset every
-  /// 50 ms (`curve`).
-  @MainActor static func toastEntrance(_ ctx: E2EContext, _ app: AppState, _ w: NSWindow, removing page: BrowserTab) async throws
-    -> (travel: CGFloat, moved: Double, still: Double, curve: String, shadowless: Int, moving: Int) {
+  /// One Mark as done card's entrance: how far below where it rests its slide starts as set (`toastSlide`) and the most
+  /// it was drawn off it, when it first moved toward it and when it was last more than 0.5 pt off it (seconds after
+  /// `removeTab`), and the offset every 50 ms (`curve`).
+  @MainActor static func toastEntrance(_ ctx: E2EContext, _ app: AppState, _ w: NSWindow, removing page: BrowserTab, solid: Bool) async throws
+    -> (travel: CGFloat, drawn: CGFloat, moved: Double, still: Double, curve: String, shadowless: Int, moving: Int) {
     let id = "undo.\(BrowserActions.markedAsDoneTitle)"
     let t0 = e2eNowNs()
     func since() -> Double { Double(e2eNowNs() - t0) / 1e9 }
     app.actions.removeTab(page)
     var samples: [(t: Double, offset: CGFloat)] = []
     var shadowless = 0, moving = 0
+    var slide: CGFloat?
     while since() < 2.0 {
+      // The slide up (it ends where it rests); the twin's last one stays set, its slide out until this one is.
+      if let set = toastSlide(in: w), set.end == 0, set.start > 0 { slide = set.start }
       if let offset = toastCardOffset(in: w, id: id) {
         samples.append((since(), offset))
         if offset > 0.5 {
           moving += 1
-          if !toastShadowsCast(in: w) { shadowless += 1 }
+          if !toastShadowsCast(in: w, solid: solid) { shadowless += 1 }
         }
       }
       await ctx.sleep(0.004)
     }
-    let travel = samples.map(\.offset).max() ?? 0
-    let start = samples.firstIndex { $0.offset == travel } ?? 0
-    let moved = samples[start...].first { $0.offset < travel - 0.5 }?.t ?? .infinity
+    let travel = slide ?? 0
+    let drawn = samples.map(\.offset).max() ?? 0
+    let start = samples.firstIndex { $0.offset > 0.5 } ?? 0
+    let moved = samples.isEmpty ? .infinity : samples[start...].first { $0.offset < travel - 0.5 }?.t ?? .infinity
     let last = samples.lastIndex { $0.offset > 0.5 }
     let still = last.map { $0 + 1 < samples.count ? samples[$0 + 1].t : .infinity } ?? .infinity
     var curve: [String] = []
@@ -345,7 +369,21 @@ extension UISuites {
       curve.append(String(format: "%.0f:%.1f", sample.t * 1000, sample.offset))
       next = (sample.t / 0.05).rounded(.down) * 0.05 + 0.05
     }
-    return (travel, moved, still, curve.joined(separator: " "), shadowless, moving)
+    return (travel, drawn, moved, still, curve.joined(separator: " "), shadowless, moving)
+  }
+
+  /// The resting stack's slide out as set (`toastSlide`: where it starts and ends, below where it rests) once Clear all
+  /// takes its toasts, waiting for its card to go (2 s at most); nil if none was seen.
+  @MainActor static func toastExit(_ ctx: E2EContext, _ app: AppState, _ w: NSWindow) async throws -> (start: CGFloat, end: CGFloat)? {
+    let t0 = e2eNowNs()
+    app.toasts.clearAll()
+    var slide: (start: CGFloat, end: CGFloat)?
+    while Double(e2eNowNs() - t0) / 1e9 < 2.0 {
+      if let set = toastSlide(in: w), set.end > 0 { slide = set }
+      if slide != nil, !toastCardDrawn(in: w, app: app) { break }
+      await ctx.sleep(0.004)
+    }
+    return slide
   }
 
   /// The toast's Undo button as an assistive app has it (id `content.toastStack`, role AXButton, its words with "Undo").
