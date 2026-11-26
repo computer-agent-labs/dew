@@ -90,8 +90,9 @@ cookies. A selected-site clear uses the same site key as the inventory and delet
 across its origins. The clear callback reports cookie completion separately so a partial clear can still sync deliberate
 cookie removal. Older engines keep the cookie inventory and best-effort clearing, with limited coverage shown in Settings.
 The real-engine gate is `website-data-clear` with and without the patch, plus `sync-cookie-wipe` for cookie propagation.
-The exports stay at the end of `chrome_browser_context.cc`, outside 0010's patch context, so the source manifest can
-reverse-check both patches independently.
+The exports stay at the end of `chrome_browser_context.cc`, outside 0010's patch context. (That was needed when each
+patch had to reverse on its own; since 2026-11-26 patches may stack, and the check replays the whole list in order on
+the files as they were before Dew's patches; see `../README.md`.)
 
 Before that: 0011, 0012, 0013, 0014, 0016, 0017, 0018, 0019, 0020 and 0021 waited here (from 2026-11-04 on) and moved
 to the top level together on 2026-11-11, with the official 156 engine that holds them (see `../8078/README.md`). 0015

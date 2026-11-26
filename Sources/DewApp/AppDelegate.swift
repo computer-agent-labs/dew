@@ -114,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         precreatedWindow = early
         NSApp.setActivationPolicy(.regular)
         early.orderFront(nil)
+        early.markEarlyShown()
         early.displayIfNeeded()
         CATransaction.flush()
         LaunchMarks.mark("window.earlyShown")

@@ -35,6 +35,9 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
     var onCommandDelete: (() -> Bool)?
     /// ⌘Z while nothing is typed and the field has nothing of its own to undo (`onUndoWhenEmpty`).
     var onUndoWhenEmpty: (() -> Void)?
+    /// ⌘C while nothing is selected in the field (only the caret): true when it copied something of its own
+    /// (`onCopyWhenNothingSelected`, Lazy Search: the answer over the bar). Otherwise ⌘C stays the field's own.
+    var onCopyWhenNothingSelected: (() -> Bool)?
     /// Tab / ⇧Tab before they move the highlight or accept the grey completion: true when it handled the key (`onTab`,
     /// Lazy Search's `LazySearchModel.handleTab`).
     var onTab: ((_ backward: Bool) -> Bool)?
@@ -92,6 +95,7 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
     field.insertionColor = config.insertionColor
     // (Only a config that brings one sets it: the Workspaces sheet sets the field's own, `TwinWorkspaceOverview`.)
     if let undo = config.onUndoWhenEmpty { field.undoWhenEmpty = undo }
+    field.copyWhenNothingSelected = config.onCopyWhenNothingSelected
     if config.isCommandBar { CommandBarFieldRegistry.field = field }
   }
 
@@ -127,6 +131,7 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
     // The kept command bar starts each opening with this one's undo, or none; a field whose owner set
     // its own (the Workspaces sheet) keeps it.
     if config.isCommandBar || config.onUndoWhenEmpty != nil { field.undoWhenEmpty = config.onUndoWhenEmpty }
+    field.copyWhenNothingSelected = config.onCopyWhenNothingSelected
     if config.isCommandBar { CommandBarFieldRegistry.field = field }
     field.startOver(autoFocus: config.autoFocus)
   }
@@ -159,6 +164,7 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
     }
     field.insertionColor = config.insertionColor
     if let undo = config.onUndoWhenEmpty { field.undoWhenEmpty = undo }
+    field.copyWhenNothingSelected = config.onCopyWhenNothingSelected
     field.applyInsertionColor()
     if field.placeholderString != config.placeholder { field.placeholderString = config.placeholder }
 

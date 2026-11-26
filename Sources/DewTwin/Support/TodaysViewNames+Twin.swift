@@ -17,8 +17,10 @@ enum FindBarView {
   }
 }
 
-/// Today's `SyncBrowserModalView` (Import/Views/SyncBrowserViews.swift): the import sheet's fixed height (main d9b2829ed),
-/// which the command-bar track's import test reads.
+/// Today's `SyncBrowserModalView` (Import/Views/SyncBrowserViews.swift): the import sheet's fixed height on every step and
+/// its room under it in a short window (main d9b2829ed), which the command-bar track's import test reads and the twin's
+/// sheet (`TwinSyncBrowserModalView`) is sized by.
 enum SyncBrowserModalView {
   static let preferredHeight: CGFloat = 568
+  static let bottomClearance: CGFloat = 24
 }
