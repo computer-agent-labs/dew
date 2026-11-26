@@ -102,7 +102,8 @@ final class TwinSlowPageOverlay: NSView {
   }
 
   private func buildMessage(record: SlowPage.Record, stopped: Bool) -> NSView {
-    let box = TwinSettingsPage.Flipped()
+    // Today's `.accessibilityIdentifier("content.slowPage")` on the message: each element in it carries the id.
+    let box = TwinIdentifiedView("content.slowPage")
     box.addSubview(icon)
     icon.update(stopped: stopped, dark: ColorMath.isDark(effectiveAppearance),
                 animates: app.preferences.enableAnimations && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
@@ -129,7 +130,6 @@ final class TwinSlowPageOverlay: NSView {
       box.addSubview(s)
       stop = s
     }
-    box.setAccessibilityIdentifier("content.slowPage")
     E2EViewFramesTwin.tag(box, "content.slowPage.\(tab.id.uuidString)")
     return box
   }

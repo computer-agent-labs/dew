@@ -901,6 +901,12 @@ final class TwinExtensionSidePanel: NSView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  /// Today's `ExtensionSidePanelView` sets `extension.sidePanel` on a container that isn't an element: the panel's page
+  /// carries it (an AppKit view SwiftUI hosts reads a container's id: the raccoon game's web view, axids 26 Nov).
+  override func accessibilityChildren() -> [Any]? {
+    TwinAccessibility.identified(accessibilityIdentifier(), super.accessibilityChildren() ?? [])
+  }
+
   override var isFlipped: Bool { true }
 
   private func sync() {
@@ -1287,6 +1293,8 @@ final class TwinExtensionAnchoredPopupLayer: NSView {
 /// a 1 pt line of primary at 8 %, then the page edge to edge (its bottom corners rounded).
 ///
 /// The glass takes the arrow through a mask over Apple's glass view (SwiftUI's `glassEffect(in:)` takes the shape itself).
+/// The line under the header is lifted over the glass host's fill, as the edge is: a layer added by hand sits under the
+/// subviews' layers, so it lay under the fill and didn't show.
 @MainActor
 final class TwinExtensionPopoverCard: NSView {
   let extensionID: String
@@ -1330,6 +1338,7 @@ final class TwinExtensionPopoverCard: NSView {
     edge.fillColor = nil
     edge.lineWidth = 0.5
     edge.zPosition = 20
+    line.zPosition = 20
     layer?.addSublayer(edge)
     layer?.addSublayer(line)
     addSubview(icon)

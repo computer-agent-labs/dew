@@ -402,7 +402,11 @@ enum E2EViewFramesTwin {
   ///
   /// An id Help's guides may point at (`UIAnchors.catalogue`) is a `.uiAnchor` in today's app (UIAnchorCatalogueTests
   /// checks the two sets are the same): tagged under one, the view is tagged in every build, as `anchor` does.
+  ///
+  /// A setup button keeps the id in every build as its `focusKey`: a list made again gives the focus to the new view with
+  /// the same id.
   static func tag(_ view: NSView, _ id: String, fileID: StaticString = #fileID, line: UInt = #line) {
+    (view as? TwinSetupButton)?.focusKey = id
     guard isAnchor(id) ? UIAnchors.enabled : UIAnchors.underE2E else { return }
     place(view, id, site: "\(fileID):\(line)")
   }
@@ -476,6 +480,11 @@ enum E2EViewFramesTwin {
   /// Takes every tag off `view` (what it marked isn't shown any more).
   static func untag(_ view: NSView) {
     for probe in view.subviews where probe is Probe { probe.removeFromSuperview() }
+  }
+
+  /// Takes the tag `id` off `view`, keeping its others (a row's button that is also a Help anchor).
+  static func untag(_ view: NSView, id: String) {
+    for case let probe as Probe in view.subviews where probe.id == id { probe.removeFromSuperview() }
   }
 
   /// The run-loop turn tags are made in: it moves on once the turn that tagged ends.

@@ -184,8 +184,15 @@ final class TwinSetupView: NSView {
 
   /// The column shown: the page, and on the import page its stage.
   private var currentColumnKey: String {
+    if model.page == .importData {
+      switch model.importStage {
+      case .pick: return "import.pick"
+      case .profiles: return "import.profiles"
+      case .what, .importing, .done: return "import.what"
+      }
+    }
     if model.page == .look, system.editingCustomTheme { return "look.custom" }
-    return model.page == .importData ? "import.\(model.importStage == .pick ? "pick" : "what")" : model.page.rawValue
+    return model.page.rawValue
   }
 
   private func update(_ motion: Animation?) {
@@ -248,7 +255,11 @@ final class TwinSetupView: NSView {
   private func makeColumn() -> NSView {
     switch model.page {
     case .importData:
-      return model.importStage == .pick ? TwinImportPickColumn(app: app, system: system) : TwinImportWhatColumn(app: app, system: system)
+      switch model.importStage {
+      case .pick: return TwinImportPickColumn(app: app, system: system)
+      case .profiles: return TwinImportProfilesColumn(app: app, system: system)
+      case .what, .importing, .done: return TwinImportWhatColumn(app: app, system: system)
+      }
     case .apps: return TwinPickAppsColumn(app: app, system: system)
     case .look:
       // Personal picked: the theme picker in the column (`PersonalLookColumn`).
@@ -543,6 +554,230 @@ enum TwinSetupIconCache {
   }
 }
 
+// MARK: - Import: pick profiles
+
+/// Pick your profiles (SetupPages.swift's `ImportProfilesColumn`): a browser with two or more profiles gets its own stage
+/// between picking the browser and What comes over, in the same column (the main action where every step has it). Each
+/// profile a 44 pt row in the list's well, ticked unless left out; up to five show, more scroll (row-snapped, with a thin
+/// bar always shown). Continue moves on to what comes over; with every profile unticked, Continue without it. Today's
+/// Back, rows and Continue are SwiftUI Buttons: with keyboard navigation on, Tab moves through them (a keyboard scope).
+@MainActor
+private final class TwinImportProfilesColumn: TwinSetupPageColumn, TwinSetupKeyboardScope {
+  fileprivate struct Row: Equatable {
+    var id: String
+    var name: String
+  }
+
+  private var shownRows: [Row]?
+  private weak var list: TwinSetupImportProfiles?
+  /// Tab's order: the header's Back, the rows in their order, then Continue.
+  private lazy var keyboard = TwinSetupKeyboardLoop(self) { [weak self] in
+    guard let self else { return [] }
+    return [self.header, self.content, self.primary, self.secondary]
+  }
+
+  init(app: AppState, system: OnboardingSystem) {
+    super.init(app: app, system: system, title: "Pick your profiles", subtitle: "", primary: TwinSetupPrimaryButton(title: "Continue") {})
+    start()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil { keyboard.start() } else { keyboard.stop() }
+  }
+
+  override func readState() {
+    super.readState()
+    for profile in system.importProfiles { _ = system.isProfileOn(profile) }
+    _ = system.importFlow?.includedProfiles.isEmpty
+  }
+
+  override func refresh(animation: Animation?) {
+    super.refresh(animation: animation)
+    if system.importFlow?.includedProfiles.isEmpty ?? true {
+      primary.update(title: "Continue without it", progress: nil, action: { [weak system = self.system] in system?.startFresh() }, animation: animation)
+    } else {
+      primary.update(title: "Continue", progress: nil, action: { [weak system = self.system] in system?.continueFromProfiles() }, animation: animation)
+    }
+    let profiles = system.importProfiles
+    let rows = profiles.map { Row(id: $0.id, name: $0.name) }
+    let on = profiles.map { system.isProfileOn($0) }
+    // Only the ticks changed: the rows stay (and the list's scroll); new profiles make a new list, scrolled to the top
+    // (today's `.id(profiles.map(\.id))`).
+    if rows == shownRows, let list {
+      list.update(on: on)
+      return
+    }
+    let first = shownRows == nil
+    shownRows = rows
+    let items = zip(rows, on).enumerated().map { index, pair -> TwinSetupImportProfileItem in
+      let (row, on) = pair
+      let item = TwinSetupImportProfileItem(name: row.name, on: on, last: index == rows.count - 1) { [weak system = self.system] in
+        guard let system, let profile = system.importProfiles.first(where: { $0.id == row.id }) else { return }
+        system.toggleProfile(profile)
+      }
+      E2EViewFramesTwin.tag(item, "setup.importProfile.\(row.name)")
+      item.focusKey = "setup.importProfile#\(row.id)"  // by id: two profiles can share a name
+      return item
+    }
+    let view = TwinSetupImportProfiles(items: items)
+    E2EViewFramesTwin.tag(view, "setup.importProfiles")
+    list = view
+    setContent(view, animation: first ? nil : animation)
+  }
+}
+
+/// Pick your profiles' list in its well (r12, clipped), 3 pt in above and below: the 44 pt rows; more than five scroll in a
+/// five-row window (no system scroller, a bounce only past the ends), settling on a row's top once a scroll ends
+/// (`.scrollTargetBehavior(.viewAligned)`), with a 3 pt capsule (primary at 22 %) 4 pt in from the right and the track's
+/// ends, as long as the share shown and as far down as the list is scrolled.
+@MainActor
+private final class TwinSetupImportProfiles: TwinSetupBox {
+  static let rowHeight: CGFloat = 44
+  static let maxUnscrolledRows = 5
+  static let scrollHeight = rowHeight * CGFloat(maxUnscrolledRows)
+
+  private let well = TwinSetupListWell()
+  /// The clip (`.clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))`).
+  private let clip = TwinSetupBox()
+  private let items: [TwinSetupImportProfileItem]
+  private let scroll: TwinSetupSnappingScrollView?
+  private let document = TwinVStack()
+  private let thumb: TwinSetupDecor?
+  private let thumbShape = TwinSetupLayers.quiet(TwinStillLayer())
+
+  init(items: [TwinSetupImportProfileItem]) {
+    self.items = items
+    if items.count > Self.maxUnscrolledRows {
+      scroll = TwinSetupSnappingScrollView(rowHeight: Self.rowHeight)
+      thumb = TwinSetupDecor()
+    } else {
+      scroll = nil
+      thumb = nil
+    }
+    super.init(frame: .zero)
+    addSubview(well)
+    addSubview(clip)
+    clip.layer?.masksToBounds = true
+    clip.layer?.cornerRadius = 12
+    clip.layer?.cornerCurve = .continuous
+    if let scroll, let thumb {
+      for item in items { document.add(item, spacing: 0) }
+      scroll.documentView = document
+      clip.addSubview(scroll)
+      thumb.layer?.addSublayer(thumbShape)
+      clip.addSubview(thumb)
+      E2EViewFramesTwin.tag(thumb, "setup.importProfiles.scrollbar")
+      scroll.onScroll = { [weak self] in self?.placeThumb() }
+    } else {
+      for item in items { clip.addSubview(item) }
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  /// The ticks, in the rows' order.
+  func update(on: [Bool]) {
+    for (item, on) in zip(items, on) { item.on = on }
+  }
+
+  override func height(width: CGFloat) -> CGFloat {
+    (scroll != nil ? Self.scrollHeight : CGFloat(items.count) * Self.rowHeight) + 6
+  }
+
+  override func layout() {
+    super.layout()
+    well.frame = bounds
+    clip.frame = bounds
+    if let scroll {
+      scroll.frame = CGRect(x: 0, y: 3, width: bounds.width, height: Self.scrollHeight)
+      document.frame = CGRect(x: 0, y: 0, width: scroll.contentSize.width, height: CGFloat(items.count) * Self.rowHeight)
+      placeThumb()
+    } else {
+      for (k, item) in items.enumerated() {
+        item.frame = CGRect(x: 0, y: 3 + CGFloat(k) * Self.rowHeight, width: bounds.width, height: Self.rowHeight)
+      }
+    }
+  }
+
+  /// The bar where the scroll is: its track the window less 4 pt at each end, its length the share shown.
+  private func placeThumb() {
+    guard let scroll, let thumb else { return }
+    let track = Self.scrollHeight - 8
+    let content = Self.rowHeight * CGFloat(items.count)
+    let length = track * (Self.scrollHeight / max(Self.scrollHeight, content))
+    let maxOffset = max(0, content - Self.scrollHeight)
+    let progress = maxOffset > 0 ? min(1, max(0, scroll.contentView.bounds.minY / maxOffset)) : 0
+    thumb.frame = CGRect(x: bounds.width - 4 - 3, y: 3 + 4 + (track - length) * progress, width: 3, height: length)
+    thumbShape.frame = thumb.bounds
+    thumbShape.cornerRadius = 1.5
+    thumbShape.backgroundColor = NSColor.labelColor.opacity(0.22).cgColor(in: effectiveAppearance)
+  }
+}
+
+/// One profile (`ImportProfilesColumn.profileRow`): its person symbol (16 pt medium grey, 18 wide), 9 pt, its name (13 pt
+/// semibold, one line, cut in the middle), then the tick in a 14 pt box 2 pt in; 10 pt in either side, 44 pt high, a
+/// hairline under it (primary at 6 %, 37 pt in) unless it's the last. Dimmed to 55 % while it's off. A `.dewPlain` button.
+@MainActor
+fileprivate final class TwinSetupImportProfileItem: TwinSetupButton {
+  private let line = TwinSetupBox()
+  private let symbol = TwinSetupSymbol("person.crop.circle", pointSize: 16, weight: .medium, color: .secondaryLabelColor, frameWidth: 18)
+  private let nameLabel: NSTextField
+  private let checkbox: TwinSetupCheckbox
+  private let divider = TwinSetupLayers.quiet(TwinStillLayer())
+  private let last: Bool
+
+  var on: Bool {
+    didSet {
+      guard on != oldValue else { return }
+      checkbox.on = on
+      line.alphaValue = on ? 1 : 0.55
+      setAccessibilityValue(on ? "On" : "Off")
+    }
+  }
+
+  fileprivate init(name: String, on: Bool, last: Bool, action: @escaping () -> Void) {
+    self.last = last
+    self.on = on
+    nameLabel = TwinSetupText.line(name, font: .systemFont(ofSize: 13, weight: .semibold))
+    nameLabel.lineBreakMode = .byTruncatingMiddle
+    checkbox = TwinSetupCheckbox(on: on)
+    super.init(press: .plain, action: action)
+    line.alphaValue = on ? 1 : 0.55
+    addSubview(line)
+    for view in [symbol, nameLabel, checkbox] as [NSView] { line.addSubview(view) }
+    layer?.addSublayer(divider)
+    setAccessibilityLabel(name)
+    setAccessibilityValue(on ? "On" : "Off")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func height(width: CGFloat) -> CGFloat { TwinSetupImportProfiles.rowHeight }
+
+  override func layout() {
+    super.layout()
+    line.frame = bounds
+    let h = bounds.height
+    let ss = symbol.intrinsicContentSize
+    symbol.frame = CGRect(x: 10, y: (h - ss.height) / 2, width: 18, height: ss.height)
+    checkbox.frame = CGRect(x: bounds.width - 10 - 14, y: (h - 14) / 2, width: 14, height: 14)
+    // From the right: the 14 pt box 10 in, 2 pt before it, then the stack's 9, the spacer's 4 and 9 again.
+    let x: CGFloat = 10 + 18 + 9
+    let room = max(0, bounds.width - 10 - 16 - 9 - 4 - 9 - x)
+    let ns = TwinSetupText.size(nameLabel)
+    TwinSetupText.place(nameLabel, x: x, y: (h - ns.height) / 2, width: min(ns.width, room))
+    divider.isHidden = last
+    divider.frame = CGRect(x: 37, y: h - 0.5, width: max(0, bounds.width - 37), height: 0.5)
+    divider.backgroundColor = NSColor.labelColor.opacity(0.06).cgColor(in: effectiveAppearance)
+  }
+}
+
 // MARK: - Import: what comes over, bringing it over, all moved in
 
 /// What comes over, then All moved in (SetupPages.swift's `ImportWhatColumn`): the browser's kinds as ticked rows (25 pt,
@@ -550,8 +785,8 @@ enum TwinSetupIconCache {
 /// symbol, its name (and Dew's word for it), its count and a tick; while the import runs, a spinner on the kind being read
 /// and a green check on the ones read, the main action filling with the progress; done, what landed lit and green, the
 /// rest dimmed. Under the list, one callout: the heads-up for the first prompt, the wait for a switch in System Settings,
-/// what went wrong and what to do (never silent), or that the browser kept everything. Above the kinds, a browser with
-/// two or more profiles lists each (ticked unless left out), until it's done.
+/// what went wrong and what to do (never silent), or that the browser kept everything. A browser's profiles have their
+/// own stage before it (`TwinImportProfilesColumn`).
 @MainActor
 private final class TwinImportWhatColumn: TwinSetupPageColumn {
   fileprivate struct RowState: Equatable {
@@ -584,25 +819,14 @@ private final class TwinImportWhatColumn: TwinSetupPageColumn {
     var e2e: String?
   }
 
-  fileprivate struct ProfileState: Equatable {
-    var id: String
-    var name: String
-    var on: Bool
-    /// Where it lands while it's on: "Personal", a Dew profile's name, or "Its own profile".
-    var destination: String?
-  }
-
   private struct ContentState: Equatable {
     var scanning: Bool
-    var profiles: [ProfileState]
     var rows: [RowState]
     var callout: Callout?
     var hits: Bool
   }
 
   private var shown: ContentState?
-  /// The profiles' list shown (its scroll stays where it was when the content is made again: a `ScrollView` keeps it).
-  private weak var profilesView: TwinSetupImportProfiles?
 
   init(app: AppState, system: OnboardingSystem) {
     super.init(app: app, system: system, title: "What comes over", subtitle: "", primary: TwinSetupPrimaryButton(title: "Bring it over") {})
@@ -645,23 +869,12 @@ private final class TwinImportWhatColumn: TwinSetupPageColumn {
       let title = progress?.phase == .saving ? "Putting it in place" : progress?.phase == .waitingForKeychain ? "Waiting for your password"
         : progress == nil ? "Checking with your Mac" : "Bringing it over"
       return (title, progress?.fraction ?? 0, {})
-    case .profiles:
-      // Main's Pick your profiles step (72df3548c): Continue moves on to what comes over. The twin's page keeps its
-      // profiles in the list until that step is ported (ledger: pending).
-      return ("Continue", nil, { [weak system = self.system] in system?.continueFromProfiles() })
-    case .pick, .what:
+    case .pick, .profiles, .what:
       if flow?.nothingSelected ?? true {
         return ("Continue without it", nil, { [weak system = self.system] in system?.startFresh() })
       }
       return ("Bring it over", nil, { [weak system = self.system] in system?.bringItOver() })
     }
-  }
-
-  /// Where a profile lands ("Personal", an existing Dew profile's name; nil: a new one of its own): today's
-  /// `OnboardingSystem.importDestination`, gone in main 72df3548c, read from the importer as it was.
-  private static func destination(of profile: ImportProfile, system: OnboardingSystem) -> String? {
-    guard let importer = system.importer, let flow = system.importFlow else { return nil }
-    return importer.destination(of: profile, in: flow)
   }
 
   private func contentState() -> ContentState {
@@ -701,13 +914,7 @@ private final class TwinImportWhatColumn: TwinSetupPageColumn {
       return RowState(id: row.id, symbol: row.symbol, badge: done ? landed : row.target != nil, done: done, title: row.title, landsAs: row.landsAs,
                       trailingText: text, trailingMono: mono, control: control, lit: done ? landed : on, on: on)
     }
-    // A browser with two or more profiles: each one, ticked (all come over unless unticked). The first
-    // ticked goes into Personal, each other into a Dew profile of its name. Hidden once it's done, and with one profile.
-    let profiles = done ? [] : system.importProfiles.map { profile -> ProfileState in
-      let on = system.isProfileOn(profile)
-      return ProfileState(id: profile.id, name: profile.name, on: on, destination: on ? Self.destination(of: profile, system: system) ?? "New profile" : nil)
-    }
-    return ContentState(scanning: flow?.scanning == true && rows.allSatisfy { $0.count == nil }, profiles: profiles, rows: states,
+    return ContentState(scanning: flow?.scanning == true && rows.allSatisfy { $0.count == nil }, rows: states,
                         callout: callout(), hits: stage == .what)
   }
 
@@ -772,21 +979,6 @@ private final class TwinImportWhatColumn: TwinSetupPageColumn {
 
   private func makeContent(_ state: ContentState) -> NSView {
     let stack = TwinVStack()
-    if !state.profiles.isEmpty {
-      let rows = state.profiles.enumerated().map { index, profile -> TwinSetupImportProfileItem in
-        let item = TwinSetupImportProfileItem(state: profile, last: index == state.profiles.count - 1) { [weak system = self.system] in
-          guard let system, let model = system.importProfiles.first(where: { $0.id == profile.id }) else { return }
-          system.toggleProfile(model)
-        }
-        item.allowsHits = state.hits
-        E2EViewFramesTwin.tag(item, "setup.importProfile.\(profile.name)")
-        return item
-      }
-      let profiles = TwinSetupImportProfiles(items: rows, scrolledTo: profilesView?.scrolledTo ?? 0)
-      profilesView = profiles
-      E2EViewFramesTwin.tag(profiles, "setup.importProfiles")
-      stack.add(profiles, spacing: 0)
-    }
     let items = state.rows.enumerated().map { index, row -> TwinSetupImportItem in
       let rowModel = system.importRows.first { $0.id == row.id }
       let item = TwinSetupImportItem(state: row, last: index == state.rows.count - 1) { [weak system = self.system] in
@@ -798,7 +990,7 @@ private final class TwinImportWhatColumn: TwinSetupPageColumn {
     }
     let list = TwinSetupImportList(scanning: state.scanning, items: items)
     E2EViewFramesTwin.tag(list, "setup.importItems")
-    stack.add(list, spacing: state.profiles.isEmpty ? 0 : 14)
+    stack.add(list, spacing: 0)
     if let c = state.callout {
       let view = TwinSetupPromptCallout(icon: c.icon, title: c.title, detail: c.detail, done: c.done,
                                         actions: c.actions.map { TwinSetupCalloutAction(title: $0.title, id: $0.id, kind: $0.kind, run: run($0)) })
@@ -851,148 +1043,6 @@ private final class TwinSetupImportList: TwinSetupBox {
       spinner.frame = CGRect(x: (bounds.width - s.width) / 2, y: 2 + (100 - s.height) / 2, width: s.width, height: s.height)
     }
     for (k, item) in items.enumerated() { item.frame = CGRect(x: 0, y: 2 + CGFloat(k) * 25, width: bounds.width, height: 25) }
-  }
-}
-
-/// The browser's profiles in their well (`ImportWhatColumn.profiles`), 2 pt in above and below: 25 pt rows, more than
-/// three scrolling in a 87 pt window (3 rows and half of the next, the scroller as the system shows it).
-@MainActor
-private final class TwinSetupImportProfiles: TwinSetupBox {
-  private let well = TwinSetupListWell()
-  private let items: [TwinSetupImportProfileItem]
-  private let scroll: NSScrollView?
-  private let document = TwinVStack()
-  private var pendingScroll: CGFloat?
-
-  /// How far it's scrolled.
-  var scrolledTo: CGFloat { scroll?.contentView.bounds.minY ?? 0 }
-
-  init(items: [TwinSetupImportProfileItem], scrolledTo: CGFloat = 0) {
-    self.items = items
-    pendingScroll = scrolledTo > 0 ? scrolledTo : nil
-    if items.count > 3 {
-      let scroll = NSScrollView()
-      scroll.drawsBackground = false
-      scroll.hasVerticalScroller = true
-      scroll.hasHorizontalScroller = false
-      scroll.autohidesScrollers = true
-      scroll.borderType = .noBorder
-      self.scroll = scroll
-    } else {
-      scroll = nil
-    }
-    super.init(frame: .zero)
-    addSubview(well)
-    if let scroll {
-      for item in items { document.add(item, spacing: 0) }
-      scroll.documentView = document
-      addSubview(scroll)
-    } else {
-      for item in items { addSubview(item) }
-    }
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override func height(width: CGFloat) -> CGFloat {
-    (scroll != nil ? 25 * 3 + 12 : CGFloat(items.count) * 25) + 4
-  }
-
-  override func layout() {
-    super.layout()
-    well.frame = bounds
-    if let scroll {
-      scroll.frame = CGRect(x: 0, y: 2, width: bounds.width, height: bounds.height - 4)
-      let w = scroll.contentSize.width
-      document.frame = CGRect(x: 0, y: 0, width: w, height: CGFloat(items.count) * 25)
-      if let y = pendingScroll {
-        pendingScroll = nil
-        let top = min(y, max(0, document.frame.height - scroll.contentSize.height))
-        scroll.contentView.scroll(to: CGPoint(x: 0, y: top))
-        scroll.reflectScrolledClipView(scroll.contentView)
-      }
-    } else {
-      for (k, item) in items.enumerated() { item.frame = CGRect(x: 0, y: 2 + CGFloat(k) * 25, width: bounds.width, height: 25) }
-    }
-  }
-}
-
-/// One profile (`ImportWhatColumn.profileRow`): its person symbol (14 pt medium grey, 18 wide), 9 pt, its name (12.5 pt
-/// semibold) and, while it's on, where it lands after an arrow (9 pt bold, tertiary; 12.5 pt grey), then the tick in a
-/// 14 pt box 2 pt in. Dimmed to 55 % while it's off. A plain button: it takes clicks only while the kinds can be picked.
-@MainActor
-fileprivate final class TwinSetupImportProfileItem: TwinSetupButton {
-  private let line = TwinSetupBox()
-  private let symbol = TwinSetupSymbol("person.crop.circle", pointSize: 14, weight: .medium, color: .secondaryLabelColor, frameWidth: 18)
-  private let nameLabel: NSTextField
-  private let arrow: TwinSetupSymbol?
-  private let destinationLabel: NSTextField?
-  private let checkbox: TwinSetupCheckbox
-  private let divider = TwinSetupLayers.quiet(TwinStillLayer())
-  private let last: Bool
-
-  fileprivate init(state: TwinImportWhatColumn.ProfileState, last: Bool, action: @escaping () -> Void) {
-    self.last = last
-    nameLabel = TwinSetupText.line(state.name, font: .systemFont(ofSize: 12.5, weight: .semibold))
-    arrow = state.destination.map { _ in TwinSetupSymbol("arrow.right", pointSize: 9, weight: .bold, color: .tertiaryLabelColor) }
-    destinationLabel = state.destination.map { TwinSetupText.line($0, font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor) }
-    checkbox = TwinSetupCheckbox(on: state.on)
-    // `.buttonStyle(.dewPlain)`: the pointing hand (`TwinSetupButton`'s).
-    super.init(press: .plain, action: action)
-    line.alphaValue = state.on ? 1 : 0.55
-    addSubview(line)
-    for view in [symbol, nameLabel, arrow, destinationLabel, checkbox].compactMap({ $0 }) { line.addSubview(view) }
-    layer?.addSublayer(divider)
-    setAccessibilityLabel([state.name, state.destination].compactMap { $0 }.joined(separator: ", "))
-    setAccessibilityValue(state.on ? "On" : "Off")
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override func height(width: CGFloat) -> CGFloat { 25 }
-
-  override func layout() {
-    super.layout()
-    line.frame = bounds
-    let h = bounds.height
-    let ss = symbol.intrinsicContentSize
-    symbol.frame = CGRect(x: 10, y: (h - ss.height) / 2, width: 18, height: ss.height)
-    // From the right: the 14 pt box 10 in, 2 pt before it, then the stack's 9, the spacer's 4 and 9 again.
-    checkbox.frame = CGRect(x: bounds.width - 10 - 14, y: (h - 14) / 2, width: 14, height: 14)
-    let titleRight = bounds.width - 10 - 16 - 9 - 4 - 9
-    var x: CGFloat = 10 + 18 + 9
-    let ns = TwinSetupText.size(nameLabel)
-    // The name and where it lands share the line as SwiftUI's `HStack` shares it: short of room, the shorter text (the
-    // less flexible) gets up to half of what's left after the arrow, the other the rest; each cut off at its end.
-    var nameWidth = min(ns.width, max(0, titleRight - x))
-    var destinationWidth: CGFloat = 0
-    let a = arrow?.intrinsicContentSize ?? .zero
-    let ds = destinationLabel.map { TwinSetupText.size($0) } ?? .zero
-    if arrow != nil {
-      let room = max(0, titleRight - x - 5 - a.width - 5)
-      if ns.width + ds.width <= room {
-        nameWidth = ns.width
-        destinationWidth = ds.width
-      } else if ns.width <= ds.width {
-        nameWidth = min(ns.width, room / 2)
-        destinationWidth = room - nameWidth
-      } else {
-        destinationWidth = min(ds.width, room / 2)
-        nameWidth = room - destinationWidth
-      }
-    }
-    TwinSetupText.place(nameLabel, x: x, y: (h - ns.height) / 2, width: nameWidth)
-    x += nameWidth
-    if let arrow, let destinationLabel {
-      arrow.frame = CGRect(x: x + 5, y: (h - a.height) / 2, width: a.width, height: a.height)
-      x = arrow.frame.maxX + 5
-      TwinSetupText.place(destinationLabel, x: x, y: (h - ds.height) / 2, width: destinationWidth)
-    }
-    divider.isHidden = last
-    divider.frame = CGRect(x: 37, y: h - 0.5, width: max(0, bounds.width - 37), height: 0.5)
-    divider.backgroundColor = NSColor.labelColor.opacity(0.06).cgColor(in: effectiveAppearance)
   }
 }
 
@@ -1128,7 +1178,7 @@ private final class TwinPickAppsColumn: TwinSetupPageColumn {
       Task { await system.model.next() }
     }
     let secondary = TwinSetupSecondaryButton(title: "Not now", id: "setup.skipApps") { [weak system] in system?.skipApps() }
-    super.init(app: app, system: system, title: "Pick your apps", subtitle: "", primary: primary,
+    super.init(app: app, system: system, title: "Pick your pinned pages", subtitle: "", primary: primary,
                secondary: secondary)
     setContent(grid, animation: nil)
     start()
@@ -1148,14 +1198,14 @@ private final class TwinPickAppsColumn: TwinSetupPageColumn {
     super.refresh(animation: animation)
     // The picks not yet in the sidebar: back on this page (or after a relaunch), the ones already added aren't counted.
     let adding = system.newPickCount
-    primary.update(title: adding == 0 ? "Continue" : "Add \(adding) app\(adding == 1 ? "" : "s")", progress: nil, animation: animation)
+    primary.update(title: adding == 0 ? "Continue" : "Pin \(adding) page\(adding == 1 ? "" : "s")", progress: nil, animation: animation)
     grid.update(picked: system.pickedApps, count: countText)
   }
 
   private var countText: String {
     let picked = system.pickedApps.count
     let places = system.appletPlaces
-    if picked == 0 { return places == 0 ? "No app slots left" : "Pick up to \(places)" }
+    if picked == 0 { return places == 0 ? "No pinned page slots left" : "Pick up to \(places)" }
     return "\(picked) of \(places) picked"
   }
 }
@@ -1626,7 +1676,6 @@ private final class TwinWelcomeColumn: TwinSetupBox, TwinSetupLeavable {
       _ = self.system.keepInDock
       _ = self.system.offersSetup
       _ = self.system.setUpWithDew
-      _ = self.system.setupCounts
       TwinSetupLogo.observe()
     }, changed: { [weak self] _ in self?.refresh() })
   }
@@ -1646,7 +1695,7 @@ private final class TwinWelcomeColumn: TwinSetupBox, TwinSetupLeavable {
     keepInDock.isHidden = !system.offersKeepInDock
     keepInDock.on = system.keepInDock
     setUpWithDew.isHidden = !system.offersSetup
-    setUpWithDew.update(on: system.setUpWithDew, sorts: system.setupCounts.text)
+    setUpWithDew.update(on: system.setUpWithDew)
     logo.needsLayout = true
     needsLayout = true
   }
@@ -1768,15 +1817,13 @@ private final class TwinSetupWelcomeTitle: TwinSetupDecor {
 }
 
 /// "Set Up with Dew" (`WelcomeColumn`, `offersSetup`): the 18 pt tick at the top, 9 pt, then the command's name (13 pt)
-/// and 2 pt under it "Sorts <what>. You check it first." (12 pt grey, wrapping; what it sorts, live: `setupCounts.text`,
-/// "your 19 pages and 1,300 bookmarks"). Today's is a `.dewPlain` button (the
-/// pointing hand); VoiceOver hears On or Off.
+/// and 2 pt under it "Sets up Dew from your import" (12 pt grey, wrapping; main 8de8e39ca: Dew Agent starts on its own on
+/// landing after an import). Today's is a `.dewPlain` button (the pointing hand); VoiceOver hears On or Off.
 @MainActor
 private final class TwinSetupDewAgentTick: TwinSetupButton {
   private let checkbox: TwinSetupCheckbox
   private let title = TwinSetupText.line("Set Up with Dew", font: .systemFont(ofSize: 13))
-  private let detail = TwinSetupText.wrapping("", font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
-  private var sorts: String?
+  private let detail = TwinSetupText.wrapping("Sets up Dew from your import", font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
 
   init(on: Bool, action: @escaping () -> Void) {
     checkbox = TwinSetupCheckbox(on: on, size: 18)
@@ -1784,23 +1831,17 @@ private final class TwinSetupDewAgentTick: TwinSetupButton {
     addSubview(checkbox)
     addSubview(title)
     addSubview(detail)
-    setAccessibilityLabel("Set Up with Dew")
+    // SwiftUI joins the label's words: the name, then the line under it.
+    setAccessibilityLabel("Set Up with Dew, " + detail.stringValue)
     setAccessibilityValue(on ? "On" : "Off")
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  func update(on: Bool, sorts: String) {
+  func update(on: Bool) {
     checkbox.on = on
     setAccessibilityValue(on ? "On" : "Off")
-    guard sorts != self.sorts else { return }
-    self.sorts = sorts
-    detail.stringValue = "Sorts \(sorts). You check it first."
-    // SwiftUI joins the label's words: the name, then the line under it.
-    setAccessibilityLabel("Set Up with Dew, " + detail.stringValue)
-    needsLayout = true
-    superview?.needsLayout = true
   }
 
   /// The text column's width in a column `width` wide: what's left after the tick and 9 pt.

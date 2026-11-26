@@ -27,6 +27,12 @@ enum TabRowView {
   /// way (`TwinTabRow`'s mouse handling: on the mouse up of a press that never went 10 pt, the activating click too, its
   /// controls' presses their own), so only the count below follows it; rows given a cell after that take it.
   @MainActor static var pillPressTracking = SidebarDragFixes.rowLayoutOld
+
+  /// `DEW_PAIR_HOLD_SLOT=lit`: the slot stays lit while the page is held on a row to pair (`TabListTable`), as before.
+  static let pairHoldKeepsSlotLit = ProcessInfo.processInfo.environment["DEW_PAIR_HOLD_SLOT"]?.lowercased() == "lit"
+  /// A lit pair row keeps its section's tint under both tiles (pick "for now", 2026-11-25).
+  /// `DEW_PAIR_ROW_LOOK=plain`: its glass is neutral instead, only the half in front tinted, for side-by-side captures.
+  static let pairRowTinted: Bool = ProcessInfo.processInfo.environment["DEW_PAIR_ROW_LOOK"]?.lowercased() != "plain"
   /// `TabRowView.pillStylesDrawn`: how many rows drew each pill (true: the `ButtonStyle` one: `pillPressTracking`, or
   /// keyboard navigation on). The twin counts a row's layout (today's row body, `TwinTabRow.noteLaidOut`). nil (one
   /// check) unless a test sets it.

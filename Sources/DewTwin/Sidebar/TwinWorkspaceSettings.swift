@@ -136,7 +136,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     field.allowsEditingTextAttributes = true
     setField(newTitle)
     field.delegate = self
-    field.setAccessibilityIdentifier("workspaceTitle.rename")
+    TwinAccessibility.setIdentifier("workspaceTitle.rename", on: field)
     E2EViewFramesTwin.tag(field, "workspaceSettings.name")
     addSubview(field)
     action.action = { [weak self] in self?.mainAction() }

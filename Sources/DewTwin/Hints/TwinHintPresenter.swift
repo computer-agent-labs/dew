@@ -555,7 +555,7 @@ final class HintPresenter {
     let verticalTipInset: CGFloat = id == .lazySearchButton && inSidebar ? m.cornerFlat + m.tipHalfWidth : m.tipInset
     switch HintLook.connector(tour: content.isTour) {
     case .pointer:
-      // Lazy Search in the sidebar sits at its top-right corner, between "Add applets +" under it and the page's reader
+      // Lazy Search in the sidebar sits at its top-right corner, between "Add pinned pages +" under it and the page's reader
       // button to its right: the card sits over the open page, clear of every sidebar control and the top bar, on Dew's
       // thin connector (`apart` with a line) threading to the button.
       if id == .lazySearchButton && inSidebar {

@@ -3,11 +3,11 @@ import Observation
 import os
 import DewCore
 
-/// The extensions UX on top of the engine's `ExtensionsController`: activation/pin model, title-row
-/// cluster, manager side view, launcher, popup presentation and the Web Store install prompt.
+/// The extensions UX on top of the engine's `ExtensionsController`: activation/pin model, the title
+/// pill's pinned icons, manager side view, launcher, popup presentation and the Web Store install prompt.
 ///
 /// Wiring: create once after `CommandSystem`, set the closures below, put
-/// `titleRowCluster(workspaceID:rowWidth:rowHovered:gear:)` in each workspace title row, show `managerView()` for the
+/// `pillCluster(workspaceID:)` in the main page's title pill, show `managerView()` for the
 /// `.extensions` side view and `sidePopupView()` while `sidePopupExtensionID != nil`, and call `workspaceDidChange()` /
 /// `activeTabDidChange()`.
 @MainActor
@@ -114,10 +114,10 @@ final class ExtensionsSystem {
   /// The right panel's side view goes back from the popup's once the slide out is over (`endLeavingSide`), in the
   /// window it left (nil: the shell's own choice).
   @ObservationIgnored var sideLeft: (_ window: AnyObject?) -> Void = { _ in }
-  /// Show the left panel (floating) before the "New extension!" popover when it's hidden.
-  @ObservationIgnored var revealLeftPanel: () -> Void = {}
-  /// Keep the sidebar on screen (shown if hidden) while a popup hangs from its icon there.
-  @ObservationIgnored var holdSidebarOpen: (Bool) -> Void = { _ in }
+  /// Keep the top bar on screen (shown if hidden) while a popup hangs from its icon there.
+  @ObservationIgnored var holdTopBarShown: (Bool) -> Void = { _ in }
+  /// Keep the top bar on screen (shown if hidden) for the "New extension!" popover, until it's answered.
+  @ObservationIgnored var holdTopBarForPrompt: (Bool) -> Void = { _ in }
   /// Relaunch into the "Workspace Settings" popover of a workspace (overflow menu item).
   @ObservationIgnored var openWorkspaceSettings: (UUID) -> Void = { _ in }
   /// The page a workspace's title row is about: the page that workspace shows in the main window (its focused pane's).
@@ -134,16 +134,40 @@ final class ExtensionsSystem {
   /// Extension shown docked in the right panel.
   var sidePopupExtensionID: String? { popup?.placement == .side ? popup?.extensionID : nil }
 
-  /// The extension whose popup is open, for the title row of `workspaceID` (it shows the icon even when not pinned).
+  /// The extension whose popup is open, for the title pill of `workspaceID` (it shows the icon even when not pinned).
   func openExtensionID(in workspaceID: UUID) -> String? {
     guard let popup, popup.workspaceID == workspaceID, workspaceID == currentWorkspaceID else { return nil }
     return popup.extensionID
   }
 
-  /// The icon the anchored popup hangs from, in window coordinates.
-  var popupAnchor: CGRect? { popup.flatMap { iconFrames[$0.extensionID] } }
+  /// The icon the anchored popup hangs from, in window coordinates: the title pill's puzzle for a pinned extension in it
+  /// (`ExtensionPillLayout.hidden`), else its own icon.
+  var popupAnchor: CGRect? {
+    guard let popup else { return nil }
+    if let puzzleFrame, let workspace = popup.workspaceID, pillLayout(in: workspace).hidden.contains(popup.extensionID) { return puzzleFrame }
+    return iconFrames[popup.extensionID]
+  }
 
-  func reportIconFrame(_ id: String, frame: CGRect?) {
+  /// The title pill's puzzle (`ExtensionPillOverflowButton`) in the active window, in window coordinates.
+  private(set) var puzzleFrame: CGRect?
+  @ObservationIgnored private var puzzleOwner: UUID?
+
+  /// `owner`: the puzzle reporting; one going clears the frame only if it's still its own (another window's may have
+  /// reported since).
+  func reportPuzzleFrame(_ frame: CGRect?, owner: UUID) {
+    if frame == nil, puzzleOwner != owner { return }
+    puzzleOwner = frame == nil ? nil : owner
+    guard puzzleFrame != frame else { return }
+    puzzleFrame = frame
+  }
+
+  /// Which view last reported each icon's frame (`owner`): one going clears the frame only if it's still its own, not one
+  /// the same extension's icon reported in its place.
+  @ObservationIgnored private var iconOwners: [String: UUID] = [:]
+
+  func reportIconFrame(_ id: String, frame: CGRect?, owner: UUID? = nil) {
+    if frame == nil, let owner, iconOwners[id] != owner { return }
+    iconOwners[id] = frame == nil ? nil : owner
     guard iconFrames[id] != frame else { return }
     iconFrames[id] = frame
   }
@@ -376,7 +400,8 @@ final class ExtensionsSystem {
     activateDefaultsEverywhere()
     guard let id = model.newlyInstalledID, id != previousNew else { return }
     handleNewlyInstalledDefaultCandidate(id)
-    if model.newlyInstalledID != nil, !model.isDefault(id) { revealLeftPanel() }
+    // Its greyed icon in the title pill greets it: the top bar shows for that (the icon lets go once it's answered or gone).
+    if !model.isDefault(id), let workspace = currentWorkspaceID, pillLayout(in: workspace).ghost == id { holdTopBarForPrompt(true) }
   }
 
   // MARK: Workspace / tab changes
@@ -386,6 +411,8 @@ final class ExtensionsSystem {
     pendingOpen = nil
     closePopup(returnToManager: true)
     sidePanels.activePageDidChange()
+    // The new install's greeting is the workspace it came in: the top bar stops waiting for it.
+    holdTopBarForPrompt(false)
     Task { await model.syncChromeEnabledState(for: currentWorkspaceID) }
   }
 
@@ -478,7 +505,7 @@ final class ExtensionsSystem {
 
   private func enter(_ placement: Placement, extensionID: String) {
     switch placement {
-    case .anchored: holdSidebarOpen(true)
+    case .anchored: holdTopBarShown(true)
     case .side:
       leavingSide = nil
       setSidePopupVisible?(true)
@@ -542,7 +569,7 @@ final class ExtensionsSystem {
     }
     popup = session
     switch previous {
-    case .anchored: holdSidebarOpen(false)
+    case .anchored: holdTopBarShown(false)
     case .side: setSidePopupVisible?(false)
     case .center: if env.modals.modal == .extensionPopup(extensionID: session.extensionID) { env.modals.dismiss() }
     }
@@ -574,7 +601,7 @@ final class ExtensionsSystem {
     session.handle?.close(force: true)
     switch session.placement {
     case .anchored:
-      holdSidebarOpen(false)
+      holdTopBarShown(false)
       if refocusPage { activeBrowser()?.focusContent() }
     case .center:
       if env.modals.modal == .extensionPopup(extensionID: session.extensionID) { env.modals.dismiss() }

@@ -490,7 +490,32 @@ enum IntroLaunch {
       if let item { AXUIElementGetPid(item, &itemOwner) }
       lines.append("the element with the keyboard focus (\(item == nil ? "none" : itemOwner == pid ? "the copy's" : "not the copy's")): \(says(item))")
       let label = item.flatMap { string($0, kAXDescriptionAttribute) } ?? ""
-      lines.append("the copy's focused window: \(says(element(copy, kAXFocusedWindowAttribute)))")
+      let window = element(copy, kAXFocusedWindowAttribute)
+      lines.append("the copy's focused window: \(says(window))")
+      // What that window holds for a screen reader to go through: its buttons by name, and how many fields.
+      var buttons: [String] = [], unnamed: [String] = [], fields = 0, left = 600
+      func walk(_ item: AXUIElement) {
+        left -= 1
+        guard left > 0 else { return }
+        switch string(item, kAXRoleAttribute) {
+        case "AXButton":
+          let name = [kAXTitleAttribute, kAXDescriptionAttribute].compactMap { string(item, $0) }.first { !$0.isEmpty }
+          if let name { buttons.append(name) } else { unnamed.append(string(item, kAXSubroleAttribute) ?? "no subrole") }
+        case "AXTextField", "AXTextArea", "AXSecureTextField": fields += 1
+        default: break
+        }
+        var children: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(item, kAXChildrenAttribute as CFString, &children) == .success,
+              let list = children as? [AXUIElement] else { return }
+        list.forEach(walk)
+      }
+      if let window { walk(window) }
+      lines.append("in that window: \(fields) field(s), buttons by name: \(buttons.isEmpty ? "none" : buttons.joined(separator: ", "))"
+                   + ", buttons without a name: \(unnamed.isEmpty ? "none" : unnamed.joined(separator: ", "))")
+      // The window's own buttons, asked for by name rather than found among its children (a tool that presses by them).
+      let own = [("close", kAXCloseButtonAttribute), ("minimise", kAXMinimizeButtonAttribute), ("zoom", kAXZoomButtonAttribute)]
+        .filter { button in window.flatMap { element($0, button.1) } != nil }.map(\.0)
+      lines.append("that window's own buttons, asked for by name: \(own.isEmpty ? "none given" : own.joined(separator: ", "))")
       lines.append("the copy's focused element: \(says(element(copy, kAXFocusedUIElementAttribute)))")
       var value: CFTypeRef?
       if AXUIElementCopyAttributeValue(copy, kAXWindowsAttribute as CFString, &value) == .success, let windows = value as? [AXUIElement] {
@@ -498,7 +523,9 @@ enum IntroLaunch {
       } else {
         lines.append("the copy's windows: not read")
       }
-      return ScreenReaderView(lines: lines, focusIsTheCopys: item != nil && owner == pid && itemOwner == pid, focusLabel: label)
+      return ScreenReaderView(lines: lines, focusIsTheCopys: item != nil && owner == pid && itemOwner == pid, focusLabel: label,
+                              windowLabel: window.flatMap { string($0, kAXDescriptionAttribute) } ?? "", fields: fields,
+                              buttons: buttons.count + unnamed.count)
     }
 
     struct ScreenReaderView {
@@ -507,6 +534,10 @@ enum IntroLaunch {
       var focusIsTheCopys: Bool
       /// That element's label ("" for none).
       var focusLabel: String
+      /// The copy's focused window: its label ("" for none), and how many fields and buttons it holds (named or not).
+      var windowLabel: String
+      var fields: Int
+      var buttons: Int
     }
 
     /// Ends the process showing this launch's Keychain box: nothing is pressed, and the read that asked fails as if
@@ -957,11 +988,18 @@ enum IntroLaunch {
         ctx.attach(Data(screenReader.lines.joined(separator: "\n").utf8), name: "screen-reader.txt")
         for line in screenReader.lines { ctx.log("screen reader: \(line)") }
         // Under a box nobody sees, the welcome and its key are what Accessibility gives, not the box (the key panel's
-        // label). With the card the key window the focus is the card's own; what it says there isn't this test's.
+        // label). With the card the key window, its window says the welcome, and Get started is all there is in it:
+        // the sign-in's buttons and field, still out of sight, aren't there to be read out or pressed.
         if pressedUnder.first == "panel" {
           ctx.expect(screenReader.focusIsTheCopys && !screenReader.focusLabel.isEmpty,
                      "under a hidden box, a screen reader is given the welcome (the key panel's label), not the box",
                      screenReader.lines.prefix(2).joined(separator: "; "))
+        } else {
+          ctx.expect(screenReader.focusIsTheCopys && !screenReader.windowLabel.isEmpty,
+                     "the card's window says the welcome to a screen reader while it waits", screenReader.lines.prefix(3).joined(separator: "; "))
+          ctx.expect(screenReader.fields == 0 && screenReader.buttons == 1,
+                     "Get started is the one thing in the window for a screen reader: nothing out of sight",
+                     screenReader.lines.first { $0.hasPrefix("in that window") } ?? "not read")
         }
       }
       // The key panel kept the keys till the card was at rest, and is gone since (the box has them, not a window of Dew's).

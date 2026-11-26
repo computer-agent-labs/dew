@@ -80,7 +80,7 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     layer?.addSublayer(plus)
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
-    setAccessibilityHelp("New workspace, folder, page or applet")
+    setAccessibilityHelp("New workspace, folder, page or pinned page")
     setAccessibilityIdentifier("sidebar.create")
     TwinPointer.button(self)
     observation = TwinObservation(value: { [weak self] in self?.read() ?? Shown() }, changed: { [weak self] _ in
@@ -460,7 +460,7 @@ final class SidebarCreateMenu: NSView {
       // With pages selected, a new folder takes them (`AppState.newFolder`): it says so.
       case .folder: app.currentWorkspace?.isSelectMode == true ? "New Folder with Selected Pages" : "New Folder"
       case .page: isNewChat(in: app) ? "New Chat" : "New Page"
-      case .applet: "Add Applet…"
+      case .applet: "Add Pinned Page…"
       }
     }
 
@@ -684,8 +684,10 @@ final class SidebarCreateMenu: NSView {
 
     override var isFlipped: Bool { true }
 
+    /// A `TwinLabel`: its natural width keeps the cell's 2 pt inset either side, which the row's layout counts on. A plain
+    /// field measures the bare text from macOS 27, so every name and shortcut lost its last letters to "…".
     private static func label(_ text: String, font: NSFont, color: NSColor) -> NSTextField {
-      let label = NSTextField(labelWithString: text)
+      let label = TwinLabel(labelWithString: text)
       label.font = font
       label.textColor = color
       label.lineBreakMode = .byTruncatingTail

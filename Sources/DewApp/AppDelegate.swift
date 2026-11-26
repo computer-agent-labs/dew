@@ -114,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         precreatedWindow = early
         NSApp.setActivationPolicy(.regular)
         early.orderFront(nil)
+        early.markEarlyShown()
         early.displayIfNeeded()
         CATransaction.flush()
         LaunchMarks.mark("window.earlyShown")
@@ -558,6 +559,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           early.orderOut(nil)
           early.close()
           precreatedWindow = nil
+          LaunchMarks.mark("window.earlyClosed")  // the release preflight's expired-session launch checks for it
         }
         adoptedEarlyWindow = nil
       }
@@ -1718,12 +1720,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       active.refreshDisplayedTabs()
       sidePanelWindow.value = active
     }
-    extensions.revealLeftPanel = { [weak self] in
-      guard let app = self?.appState, !app.layout.showLeftPanel else { return }
-      withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+    // Each hold is let go in the window that took it (the active one may have changed since).
+    let promptWindow = SidePanelWindowBox(), popupWindow = SidePanelWindowBox()
+    extensions.holdTopBarForPrompt = { [weak self] hold in
+      guard let app = hold ? self?.appState : promptWindow.value, app.layout.showingExtensionPrompt != hold else { return }
+      if hold, let previous = promptWindow.value, previous !== app { previous.layout.showingExtensionPrompt = false }
+      promptWindow.value = hold ? app : nil
+      withAppAnimation(.fastSnap) { app.layout.showingExtensionPrompt = hold }
     }
-    extensions.holdSidebarOpen = { [weak self] hold in
-      guard let app = self?.appState, app.layout.showingExtensionPopover != hold else { return }
+    extensions.holdTopBarShown = { [weak self] hold in
+      guard let app = hold ? self?.appState : popupWindow.value, app.layout.showingExtensionPopover != hold else { return }
+      if hold, let previous = popupWindow.value, previous !== app { previous.layout.showingExtensionPopover = false }
+      popupWindow.value = hold ? app : nil
       withAppAnimation(.fastSnap) { app.layout.showingExtensionPopover = hold }
     }
     extensions.openWorkspaceSettings = { [weak self] id in self?.appState?.startEditingWorkspace(id, attribute: .settings) }
@@ -2316,6 +2324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 /// The window whose right panel shows an extension's side panel.
 @MainActor
+/// A window's state, held weakly: the one an extension's side panel or a top bar hold is in.
 private final class SidePanelWindowBox {
   weak var value: AppState?
 }
