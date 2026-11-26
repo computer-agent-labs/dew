@@ -1142,7 +1142,7 @@ final class TwinPinnedExtensionsSection: NSView {
   }
 }
 
-/// A flipped plain view (a scroll view's document).
+/// A flipped plain view (a scroll view's document; the extension popover's glass host).
 final class TwinExtensionSuggestionsFlipped: NSView {
   override var isFlipped: Bool { true }
 }
