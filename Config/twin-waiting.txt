@@ -1,3 +1,2 @@
 # Today's files the AppKit twin leaves out for now (scripts/twin-sources.py): E2E suites for
 # surfaces the twin hasn't built yet. Each comes back when its surface is built; until then those tests count as not done.
-Sources/DewApp/Testing/Suites/IntroLaunchTests.swift  # E2E `intro`: a second copy's first-launch intro under real macOS prompts, watched through today's SignInIntro (`--intro-watch`, SignInIntroCapture, SignInWelcomeButton); back when TwinSignInIntro has the watch

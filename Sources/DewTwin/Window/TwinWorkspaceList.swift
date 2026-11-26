@@ -62,7 +62,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     field.placeholderString = "Workspace…"
     field.font = .systemFont(ofSize: 13)
     field.delegate = self
-    field.setAccessibilityIdentifier("miniWindow.openIn.filter")
+    TwinAccessibility.setIdentifier("miniWindow.openIn.filter", on: field)
     addSubview(field)
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = false
@@ -74,7 +74,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     toggle.controlSize = .mini
     toggle.target = self
     toggle.action = #selector(toggled)
-    toggle.setAccessibilityIdentifier("miniWindow.openIn.remember")
+    TwinAccessibility.setIdentifier("miniWindow.openIn.remember", on: toggle)
     addSubview(toggle)
     setAccessibilityIdentifier("miniWindow.openIn.popover")
     E2EViewFramesTwin.tag(self, "miniWindow.openIn.popover")

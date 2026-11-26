@@ -30,7 +30,7 @@ final class TwinCrashNoteCard: NSView {
     for view in [background, emoji, title, detail, close] as [NSView] { addSubview(view) }
     title.stringValue = note.title
     detail.stringValue = note.detail
-    title.setAccessibilityIdentifier("sidebar.crashNote.title")
+    TwinAccessibility.setIdentifier("sidebar.crashNote.title", on: title)
     close.action = { [weak app] in app?.actOnCrashNote(note, showReport: false) }
     buttons.append(NoteButton(app: app, title: "Report it", id: "sidebar.crashNote.reportIt", main: true) { [weak app] in app?.reportCrashNote(note) })
     if note.hasReport {
