@@ -296,17 +296,19 @@ final class LazySearchShelvesTests: XCTestCase {
   /// doesn't put its older one back.
   func testASlowPrewarmDoesntReplaceANewerIndex() async {
     let cache = env.lazySearchCache
+    let library: BrowserLibrary = library, env: CommandEnvironment = env
     let older = library.shelvesVersion
-    let slow = Task { @MainActor in await cache.prewarmShelves(library) }
-    while cache.shelvesPrewarming != older { await Task.yield() }
-    // The slow one has its copy and is off the main actor; it can only finish after this test next suspends.
-    library.saveToUnsorted(url: URL(string: "https://example.org/newer")!, title: "Newer")
-    XCTAssertEqual(LazySearchSnapshot.capture(env).shelvedPages.first?.page.title, "Newer")
-    let newer = library.shelvesVersion
-    await slow.value
+    var newer: Int?
+    // While the slow one has its copy and is off the main actor, a change and a capture build the newer index.
+    await cache.prewarmShelves(library) {
+      library.saveToUnsorted(url: URL(string: "https://example.org/newer")!, title: "Newer")
+      XCTAssertEqual(LazySearchSnapshot.capture(env).shelvedPages.first?.page.title, "Newer")
+      newer = library.shelvesVersion
+    }
+    XCTAssertNotNil(newer, "the slow prewarm was building (version \(older))")
+    XCTAssertNotEqual(newer, older)
     XCTAssertEqual(cache.shelfIndex?.version, newer, "the older build is dropped")
     XCTAssertEqual(LazySearchSnapshot.capture(env).shelvedPages.first?.page.title, "Newer")
-    XCTAssertNil(cache.shelvesPrewarming)
   }
 
   func testShelvesChangeCallsBackOnceATurn() async {

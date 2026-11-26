@@ -34,14 +34,14 @@ import SwiftUI
 /// `DEW_PEEK_IN_ROOT=1` (also on with `DEW_COMMAND_LAYER_IN_ROOT=1` and the ladder) keeps the layer in the root
 /// (`AppState.peekInRoot`).
 extension ModalLayer {
-  /// Puts the modal layer right above `content` (the window's root hosting view) in its frame view, on its frame: under
-  /// the command and toast layers (`CommandLayer.install`, `ToastLayer.install`, which go first).
-  @MainActor static func install(above content: NSView, app: AppState) -> ModalLayerHostingView? {
+  /// Puts the modal layer right above `anchor` (or `content`, the window's root hosting view) in its frame view,
+  /// on `content`'s frame: under the command and toast layers.
+  @MainActor static func install(above content: NSView, relativeTo anchor: NSView? = nil, app: AppState) -> ModalLayerHostingView? {
     guard !AppState.peekInRoot, let frameView = content.superview, let host = ModalLayerHostingView.make(app: app) else { return nil }
     host.frame = content.frame
     host.autoresizingMask = [.width, .height]
     host.identifier = .dewLayerOverContent   // the engine asks it what a page's mouse event is over (Peek's page)
-    frameView.addSubview(host, positioned: .above, relativeTo: content)
+    frameView.addSubview(host, positioned: .above, relativeTo: anchor ?? content)
     return host
   }
 }
@@ -54,24 +54,26 @@ struct ModalLayerRoot: View {
   let cards: ModalCardBox
 
   var body: some View {
-    GeometryReader { proxy in
-      let geometry = ShellGeometry(ShellGeometry.Input(app: app, size: proxy.size))
-      let motion = ShellMotionValues(geo: geometry, app: app)
-      // Not on the sign-in card, as in the root.
-      if !app.requiresSignIn {
-        ModalLayer(geometry: geometry)
-          .dewToolTipLayer(.modal)
-          .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
-          .coordinateSpace(.named(ModalCardArea.coordinateSpace))
-          .onPreferenceChange(ModalCardArea.Key.self) { [cards] rects in
-            MainActor.assumeIsolated { cards.rects = rects }
-          }
-          // The root's `.transaction` override for a focus-mode toggle doesn't reach here: its curve, innermost, as there.
-          .animationWrapper(.slowSmooth, value: app.focus.focusMode)
-          // Not keyed to the window's key state: the whole-root animations switch turns `peekInRoot` on.
-          .modifier(ShellAnimations(values: motion))
+    ZStack(alignment: .topLeading) {
+      if !app.requiresSignIn, app.modals.current != nil {
+        GeometryReader { proxy in
+          let geometry = ShellGeometry(ShellGeometry.Input(app: app, size: proxy.size))
+          let motion = ShellMotionValues(geo: geometry, app: app)
+          ModalLayer(geometry: geometry)
+            .dewToolTipLayer(.modal)
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+            .coordinateSpace(.named(ModalCardArea.coordinateSpace))
+            // The root's `.transaction` override for a focus-mode toggle doesn't reach here: its curve, innermost, as there.
+            .animationWrapper(.slowSmooth, value: app.focus.focusMode)
+            // Not keyed to the window's key state: the whole-root animations switch turns `peekInRoot` on.
+            .modifier(ShellAnimations(values: motion))
+        }
       }
     }
+    .onPreferenceChange(ModalCardArea.Key.self) { [cards] rects in
+      MainActor.assumeIsolated { cards.rects = rects }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .environment(\.colorScheme, app.showsWelcomeCard ? app.palette.signInColorScheme : app.palette.resolvedColorScheme)
     .sidebarAnimationPolicy(app)
     .environment(app)

@@ -110,6 +110,28 @@ final class KeyColorExtractionTests: XCTestCase {
     XCTAssertEqual(contexts.made, 1)
   }
 
+  /// Small favicons (≤ 200 px) skip upscaling and still return accurate cluster and accent colours from the single render.
+  func testSmallFaviconExtractsKeyColoursWithoutUpscaling() throws {
+    let context = CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+    context.setFillColor(CGColor(srgbRed: 0, green: 0.45, blue: 1, alpha: 1))
+    context.fill(CGRect(x: 0, y: 10, width: 16, height: 6))
+    let favicon = context.makeImage()!
+
+    let clusters = try XCTUnwrap(KeyColorExtraction.keyColors(of: favicon, count: 4))
+    XCTAssertEqual(clusters.count, 4)
+    XCTAssertTrue(clusters.allSatisfy { $0.a == 1 })
+    XCTAssertEqual(KeyColorExtraction.keyColors(of: favicon, count: 0), [])
+
+    let colors = KeyColorExtraction.colors(of: favicon)
+    let accent = try XCTUnwrap(colors.accent)
+    XCTAssertEqual(accent.hsluv.hue, RGBA(hex: "0073FF")!.hsluv.hue, accuracy: 20)
+    XCTAssertNotNil(colors.average)
+  }
+
   /// Colours from a pair made again are the same as from the first.
   func testColoursAreTheSameAfterTheContextsWereMadeAgain() {
     let first = KeyColorExtraction.colors(of: makeImage())

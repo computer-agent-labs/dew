@@ -39,7 +39,11 @@ class PumpTimer {
 
   // The pump's install: the rest bound from DEW_PUMP_BOUND_REST (PumpRestBoundMs).
   void InstallForPump(CFRunLoopRef loop, CFRunLoopTimerRef timer) {
-    Install(loop, timer, PumpRestBoundMs(getenv(kPumpRestBoundEnv)));
+    InstallForPump(loop, timer, false);
+  }
+
+  void InstallForPump(CFRunLoopRef loop, CFRunLoopTimerRef timer, bool has_patch_0022) {
+    Install(loop, timer, PumpRestBoundMs(getenv(kPumpRestBoundEnv), has_patch_0022));
   }
 
   int64_t rest_bound_ms() const { return rest_bound_ms_; }
@@ -49,6 +53,11 @@ class PumpTimer {
   // fires no later than asked even when the main thread takes the request late. From another thread it reaches the
   // main thread through a block in common modes (a nested tracking loop runs it too).
   void ScheduleChromium(double asked_ms, int64_t delay_ms) {
+    ScheduleChromiumMs(asked_ms, static_cast<double>(delay_ms));
+  }
+
+  // Microsecond-precision variant (CEF patch 0044): `delay_ms` may be fractional (> 0).
+  void ScheduleChromiumMs(double asked_ms, double delay_ms) {
     if (pthread_main_np()) {
       ArmChromiumOnMain(asked_ms, delay_ms);
       return;
@@ -74,10 +83,14 @@ class PumpTimer {
   // A turn starts at `now_ms`: true if it services Chromium's deadline (which is then cleared).
   bool TakeDueChromium(double now_ms) { return PumpTakeDueChromium(d_, now_ms); }
 
-  // A turn ended at `now_ms`: the fallback, next to Chromium's deadline (never over it); set afresh from the end of a
-  // turn that serviced Chromium's deadline (TakeDueChromium was true).
-  void ArmFallback(double now_ms, double since_activity_ms, bool last_full, bool serviced_chromium) {
-    PumpArmFallback(d_, now_ms, since_activity_ms, last_full, serviced_chromium, rest_bound_ms_);
+  // A turn ended at `now_ms`: the fallback, next to Chromium's deadline (never over it); set afresh from this turn's end
+  // if it serviced Chromium's deadline (TakeDueChromium was true). `busy_bound_ms` allows an active navigation burst to
+  // tighten the busy watchdog without affecting idle rest bounds.
+  void ArmFallback(double now_ms, double since_activity_ms, bool last_full, bool serviced_chromium,
+                   int64_t busy_bound_ms = kPumpBusyBoundMs) {
+    const int64_t bound_ms = PumpIsBusy(since_activity_ms, last_full) ? busy_bound_ms : rest_bound_ms_;
+    const double at = now_ms + static_cast<double>(bound_ms);
+    d_.fallback = serviced_chromium ? at : std::min(d_.fallback, at);
     Rearm(now_ms);
   }
 
@@ -88,8 +101,8 @@ class PumpTimer {
   }
 
  private:
-  void ArmChromiumOnMain(double asked_ms, int64_t delay_ms) {
-    PumpArmChromium(d_, asked_ms, delay_ms);
+  void ArmChromiumOnMain(double asked_ms, double delay_ms) {
+    PumpArmChromiumMs(d_, asked_ms, delay_ms);
     Rearm(PumpClockMs());
   }
 

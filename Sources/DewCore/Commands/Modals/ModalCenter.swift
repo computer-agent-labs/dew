@@ -203,7 +203,7 @@ public enum ModalLayout {
     case .archivedWorkspaces, .shelves: return (840, nil)
     case .report, .reports: return (590, nil)
     case .appletPicker: return (740, nil)
-    case .proFallbackModal, .planUpdated, .workspaceInvite, .signIn: return (432, nil)
+    case .proFallbackModal, .planUpdated, .workspaceInvite, .signIn, .syncBrowserView: return (432, nil)
     default: return (548, nil)
     }
   }

@@ -1,0 +1,50 @@
+diff --git a/cef/libcef/browser/browser_message_loop.cc b/cef/libcef/browser/browser_message_loop.cc
+--- a/cef/libcef/browser/browser_message_loop.cc
++++ b/cef/libcef/browser/browser_message_loop.cc
+@@ -5,4 +5,5 @@
+ #include "cef/libcef/browser/browser_message_loop.h"
+ 
++#include <algorithm>
+ #include <atomic>
+ #include <cstdint>
+@@ -61,24 +62,28 @@ class MessagePumpExternal : public base::MessagePumpForUI {
+       if (next_work_info.is_immediate()) {
+         // More work should run right away.
+         const base::TimeDelta delta = base::TimeTicks::Now() - start;
+         if (delta.InSecondsF() > max_time_slice_) {
++          if (auto* fn =
++                  g_dew_pump_schedule_us.load(std::memory_order_acquire)) {
++            fn(INT64_MIN);
++          }
+           break;
+         }
+         continue;
+       }
+ 
+       // Future delayed tasks do not prevent the thread from being idle.
+       delegate->DoIdleWork();
+ 
+       // is_max() means there is no delayed work either.
+       if (!next_work_info.delayed_run_time.is_max()) {
+         const base::TimeDelta rem = next_work_info.remaining_delay();
+         if (auto* fn =
+                 g_dew_pump_schedule_us.load(std::memory_order_acquire)) {
+-          fn(rem.InMicroseconds());
++          fn(std::max<int64_t>(0, rem.InMicroseconds()));
+         } else {
+           handler_->OnScheduleMessagePumpWork(rem.InMillisecondsRoundedUp());
+         }
+       }
+       break;
+     }
+@@ -103,9 +108,9 @@ class MessagePumpExternal : public base::MessagePumpForUI {
+     const base::TimeDelta& delta =
+         next_work_info.delayed_run_time - next_work_info.recent_now;
+     if (auto* fn =
+             g_dew_pump_schedule_us.load(std::memory_order_acquire)) {
+-      fn(delta.InMicroseconds());
++      fn(std::max<int64_t>(0, delta.InMicroseconds()));
+     } else {
+       handler_->OnScheduleMessagePumpWork(delta.InMilliseconds());
+     }
+   }

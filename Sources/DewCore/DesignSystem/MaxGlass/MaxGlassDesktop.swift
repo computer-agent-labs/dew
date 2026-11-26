@@ -747,6 +747,8 @@ public enum MaxGlassDesktop {
   /// macOS's list of Aerials (`entries.json`), read again only when it changes.
   nonisolated(unsafe) private static var aerialCache: (stamp: String, list: [Aerial])?
   private static let aerialLock = NSLock()
+  nonisolated(unsafe) private static var aerialTrimWork: DispatchWorkItem?
+  nonisolated(unsafe) private static var aerialTrimGen: UInt64 = 0
 
   public static func loadAerials() -> [Aerial] {
     aerialLock.lock(); defer { aerialLock.unlock() }
@@ -762,6 +764,16 @@ public enum MaxGlassDesktop {
       list += aerials(json: data).filter { new in !list.contains { $0.id == new.id } }
     }
     aerialCache = (stamp, list)
+    aerialTrimWork?.cancel()
+    aerialTrimGen &+= 1
+    let gen = aerialTrimGen
+    let work = DispatchWorkItem {
+      aerialLock.lock(); defer { aerialLock.unlock() }
+      guard aerialTrimGen == gen else { return }
+      aerialCache = nil
+    }
+    aerialTrimWork = work
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 10, execute: work)
     return list
   }
 
@@ -849,15 +861,37 @@ public enum MaxGlassDesktop {
 
   /// The settings file, read again only when it changes (by size and date): it runs to hundreds of KB on a Mac with
   /// many Spaces (one seen: 328 KB), and a window redraws its backdrop on every appearance or screen change.
-  @MainActor private static var storeCache: (stamp: String, store: [String: Any]?)?
+  nonisolated(unsafe) private static var storeCache: (stamp: String, store: [String: Any]?)?
+  private static let storeLock = NSLock()
+  nonisolated(unsafe) private static var storeTrimWork: DispatchWorkItem?
+  nonisolated(unsafe) private static var storeTrimGen: UInt64 = 0
 
-  @MainActor static func loadStore() -> [String: Any]? {
+  nonisolated static func loadStore() -> [String: Any]? {
+    storeLock.lock(); defer { storeLock.unlock() }
     let stamp = storeStamp()
     if let storeCache, storeCache.stamp == stamp { return storeCache.store }
     let store = (try? Data(contentsOf: storeURL))
       .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? [String: Any]
     storeCache = (stamp, store)
+    storeTrimWork?.cancel()
+    storeTrimGen &+= 1
+    let gen = storeTrimGen
+    let work = DispatchWorkItem {
+      storeLock.lock(); defer { storeLock.unlock() }
+      guard storeTrimGen == gen else { return }
+      storeCache = nil
+    }
+    storeTrimWork = work
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 10, execute: work)
     return store
+  }
+
+  /// Warms the wallpaper settings plist, Aerial manifest JSON, and ImageIO stock-picture facts on a background thread
+  /// during launch (overlapping `CefInitialize`), so `MaxGlassWallpaper.prewarm` hits warm caches on the main thread.
+  nonisolated public static func prefetchForLaunch() {
+    _ = loadStore()
+    _ = loadAerials()
+    _ = facts(URL(fileURLWithPath: stockPicture))
   }
 
   private static func plist(_ value: Any?) -> [String: Any] {

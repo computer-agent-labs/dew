@@ -9,7 +9,6 @@ import SwiftUI
 /// the marker, not while the person has the page (paused) or a question is open on it.
 struct AgentCursorOverlay: View {
   let tab: BrowserTab
-  @Environment(Palette.self) private var palette
 
   var body: some View {
     let presence = AgentPresence.shared
@@ -17,24 +16,33 @@ struct AgentCursorOverlay: View {
       presence.marks[tab.id] != nil && presence.pauses[tab.id] == nil && presence.questions[tab.id] == nil
         && presence.markersHidden == 0 ? cursor : nil
     }
+    if let cursor {
+      AgentCursorActiveLayer(tab: tab, cursor: cursor, markKey: presence.marks[tab.id]?.key)
+    }
+  }
+}
+
+private struct AgentCursorActiveLayer: View {
+  let tab: BrowserTab
+  let cursor: AgentPresence.Cursor
+  let markKey: AgentCallerKey?
+  @Environment(Palette.self) private var palette
+
+  var body: some View {
+    let colour = AgentPresence.colour(of: markKey, cursor.colour, else: palette.accent)
     ZStack(alignment: .topLeading) {
-      if let cursor {
-        let colour = AgentPresence.colour(of: presence.marks[tab.id]?.key, cursor.colour, else: palette.accent)
-        if let box = cursor.target {
-          AgentTargetBox(box: box, colour: colour, serial: cursor.serial, tabID: tab.id)
-        }
-        if let tip = cursor.point {
-          AgentPointer(tip: tip, colour: colour, label: cursor.label, serial: cursor.serial, presses: cursor.kind == .click,
-                       tabID: tab.id)
-        }
+      if let box = cursor.target {
+        AgentTargetBox(box: box, colour: colour, serial: cursor.serial, tabID: tab.id)
+      }
+      if let tip = cursor.point {
+        AgentPointer(tip: tip, colour: colour, label: cursor.label, serial: cursor.serial, presses: cursor.kind == .click,
+                     tabID: tab.id)
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .clipped()
     .allowsHitTesting(false)
-    // E2E's frame probe only while the agent's pointer shows: a native view over every page, it was clipped each frame
-    // while a Peek's cut-back closed in, about 150 ms of dropped frames per Peek in E2E runs (none outside them).
-    .background { if cursor != nil { Color.clear.e2eFrame("agent.cursor.\(tab.id.uuidString)") } }
+    .background { Color.clear.e2eFrame("agent.cursor.\(tab.id.uuidString)") }
   }
 }
 

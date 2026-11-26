@@ -55,17 +55,21 @@ enum DefaultBrowser {
   }
 
   /// Asks macOS to make Dew the http(s) handler: it shows its prompt ("Use “Dew”" / "Keep “Safari”"), and the call
-  /// returns once that's answered. `false` when macOS said no (Keep, or it couldn't ask): https isn't asked after a no.
+  /// returns once that's answered. One ask: a yes for http sets https and HTML too (`DefaultBrowserAsk`). `false` when
+  /// macOS said no (Keep, or it couldn't ask).
   static func askMacOS() async -> Bool {
-    for scheme in ["http", "https"] {
-      do {
+    var asked = "http"
+    do {
+      try await DefaultBrowserAsk.run(handlesHTTP: handlesHTTP) { scheme in
+        asked = scheme
         try await NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpenURLsWithScheme: scheme)
-      } catch {
-        log.notice("default browser: macOS didn't make Dew the \(scheme, privacy: .public) handler: \(error.localizedDescription, privacy: .public)")
-        return false
       }
+      return true
+    } catch {
+      let scheme = asked
+      log.notice("default browser: macOS didn't make Dew the \(scheme, privacy: .public) handler: \(error.localizedDescription, privacy: .public)")
+      return false
     }
-    return true
   }
 
   /// Asks macOS (`askMacOS`), then after a yes waits up to `timeout` for the change; after a no it

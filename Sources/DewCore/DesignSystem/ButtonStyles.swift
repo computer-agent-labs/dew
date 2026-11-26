@@ -358,7 +358,6 @@ public struct ActionButtonStyle: ButtonStyle {
     case .secondaryAction: fill = accent.saturate(by: 5).lighten(by: 7)
     case .cancelAction, .surpriseDanger: fill = background.highlighted(.low)
     case .touchIdAction: fill = .primary
-    case .slackAction: fill = Swatch.slack
     case .mildDanger: fill = .mildDanger
     }
     let hovered: Color
@@ -366,7 +365,6 @@ public struct ActionButtonStyle: ButtonStyle {
     case .mainAction, .secondaryAction: hovered = fill.highlighted(.low)
     case .cancelAction: hovered = background.highlighted(.mild)
     case .touchIdAction: hovered = Color.primary.opacity(0.8)
-    case .slackAction: hovered = Swatch.slack.opacity(0.8)
     case .mildDanger, .surpriseDanger: hovered = Color.mildDanger.opacity(0.8)
     }
     let foreground: Color
@@ -374,7 +372,6 @@ public struct ActionButtonStyle: ButtonStyle {
     case .mainAction, .secondaryAction, .mildDanger: foreground = background
     case .cancelAction, .surpriseDanger: foreground = Color.secondary.opacity(0.7)
     case .touchIdAction: foreground = .staticBackground
-    case .slackAction: foreground = .white
     }
     let hoveredForeground = role == .surpriseDanger ? background : foreground
     return (fill, hovered, foreground, hoveredForeground)
@@ -409,7 +406,6 @@ public extension ButtonStyle where Self == ActionButtonStyle {
   static var secondaryAction: ActionButtonStyle { ActionButtonStyle(.secondaryAction) }
   static var cancelAction: ActionButtonStyle { ActionButtonStyle(.cancelAction) }
   static var touchIdAction: ActionButtonStyle { ActionButtonStyle(.touchIdAction) }
-  static var slackAction: ActionButtonStyle { ActionButtonStyle(.slackAction) }
   static var mildDanger: ActionButtonStyle { ActionButtonStyle(.mildDanger) }
   static var surpriseDanger: ActionButtonStyle { ActionButtonStyle(.surpriseDanger) }
 }

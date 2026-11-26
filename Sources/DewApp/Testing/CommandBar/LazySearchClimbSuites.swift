@@ -242,7 +242,12 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
             ctx.capture(w, "\(tag)-search")
             // An open page of another workspace: "Duplicate ⌘⏎" on its row, ⌘ held presses its key in.
             if let snapshot = bar.model?.snapshot, let word = LazySearchClimbBar.switchWord(snapshot) {
-              try await bar.type(word); await ctx.sleep(0.7)
+              try await bar.type(word); await ctx.sleep(0.4)
+              // Under the top rows (Search, Ask Dew): the open page's row, highlighted.
+              if let model = bar.model, let page = model.flatOptions.firstIndex(where: { $0.secondaryAction == .duplicate }) {
+                model.highlightedIndex = page
+              }
+              await ctx.sleep(0.3)
               ctx.capture(w, "\(tag)-duplicate")
               bar.model?.manualUseSecondaryAction = true; await ctx.sleep(0.5)
               ctx.capture(w, "\(tag)-duplicate-command")

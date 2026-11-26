@@ -5,7 +5,7 @@ release build): `scripts/build-codec-cef.sh` and the publisher's check only read
 so releases go out without it. The app must fall back when the patch's exports are missing.
 
 Waiting now: 0024 (no way past an HSTS host's certificate error), 0025, 0036 (website data inventory and
-clearing, below) and 0038:
+clearing, below), 0038 and 0050.
 
 - `0024-certificate-error-strict.patch` (no Continue anyway on certificate errors for hosts that only
   allow secure connections, as Chrome does). One file, `cef/libcef/browser/certificate_query.cc`: CEF passes Chrome's
@@ -52,6 +52,13 @@ clearing, below) and 0038:
   Chromium's notification id in the user info; a click on a site's banner also brings Dew forward, which Chromium's UN
   service asks macOS not to do); without it nothing changes (banners stay on `NSUserNotificationCenter`). Built and
   checked on a 158 dev engine on a build Mac, run on a test Mac (macOS 27.2.1).
+
+- `0050-temporary-page-fit-zoom.patch` exports `dew_page_fit_zoom_v1` for one main frame's temporary layout
+  zoom. It uses Chromium's temporary zoom map without changing controller mode or any origin's zoom. The controller
+  keeps reporting the site's ordinary zoom to Chrome and extensions. Navigation, manual zoom, or an extension
+  taking control releases the temporary entry. Dew only offers fitting with the export, and checks actual renderer
+  layout before confirming a fit. The `ui/page width fit*` spec checks the right edge, an inner scroller, Actual Size
+  and another tab on the same origin, including a fresh navigation while the first page is fitted.
 
 Before 0036 and 0038: nothing waited. 0033 (Chrome's "Allow this time"), 0034 (Web Bluetooth asks macOS first) and 0035
 (extension installs into a profile with no page) moved to the top level together on 2026-11-20, with the official 158 engine that holds them (`4C4C4474-5555-3144-A165-6B8BA6BE6306`); their stories are in

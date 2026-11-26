@@ -1,0 +1,35 @@
+<!doctype html>
+<html data-fixture="passwords.popup-site">
+<head>
+<meta charset="utf-8">
+<title>Fixture Notes</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+</head>
+<body>
+<!-- Passwords in a site's sign-in pop-up: "Sign in" opens the site's own login page (same site) in a pop-up with
+     `window.open(url, name, 'popup,…')`, straight at the page. The pop-up posts who signed in back and closes itself,
+     as sign-in pop-ups do; "Sign in (stays open)" opens one that doesn't close itself. "Sign-in help" opens the
+     site's login page in a new page (target=_blank): Peek, on a locked page. -->
+<h1>Fixture Notes</h1>
+<button id="signin" type="button">Sign in</button>
+<button id="signin-stay" type="button">Sign in (stays open)</button>
+<a id="peek-login" href="/passwords/popup-login.html?stay=1&amp;peek=1" target="_blank">Sign-in help</a>
+<p id="status">Signed out</p>
+<script>
+  document.getElementById('signin').addEventListener('click', function () {
+    window.open('/passwords/popup-login.html', 'fixture-signin', 'popup,width=460,height=560');
+  });
+  document.getElementById('signin-stay').addEventListener('click', function () {
+    window.open('/passwords/popup-login.html?stay=1', 'fixture-signin', 'popup,width=460,height=560');
+  });
+  window.addEventListener('message', function (e) {
+    if (e.origin !== location.origin || !e.data || !e.data.signedInAs) return;
+    F.report('signedInAs', e.data.signedInAs);
+    document.getElementById('status').textContent = 'Welcome, ' + e.data.signedInAs;
+  });
+  F.ready();
+</script>
+</body>
+</html>

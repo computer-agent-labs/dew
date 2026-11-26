@@ -32,6 +32,33 @@ public struct ProcessCensus: Sendable {
     Dictionary(processes.filter { $0.type == "renderer" }.map { ($0.pid, $0.footprintBytes) }, uniquingKeysWith: { a, _ in a })
   }
 
+  /// Cached `(type, isExtension)` per live child `(pid, ri_proc_start_abstime)` so periodic 30 s census ticks avoid
+  /// re-running `sysctl(KERN_PROCARGS2)` for long-lived helper processes.
+  private final class MetadataCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [pid_t: (startTime: UInt64, type: String, isExtension: Bool)] = [:]
+
+    func lookup(pid: pid_t, startTime: UInt64) -> (type: String, isExtension: Bool)? {
+      lock.lock()
+      defer { lock.unlock() }
+      guard let entry = entries[pid], entry.startTime == startTime else { return nil }
+      return (entry.type, entry.isExtension)
+    }
+
+    func store(pid: pid_t, startTime: UInt64, type: String, isExtension: Bool) {
+      lock.lock()
+      entries[pid] = (startTime, type, isExtension)
+      lock.unlock()
+    }
+
+    func prune(keeping live: Set<pid_t>) {
+      lock.lock()
+      entries = entries.filter { live.contains($0.key) }
+      lock.unlock()
+    }
+  }
+  private static let metadataCache = MetadataCache()
+
   /// This process and everything under it, now (a few ms for ~100 processes; call it off the main thread).
   public static func current(root: pid_t = getpid()) -> ProcessCensus {
     var out: [Process] = []
@@ -44,10 +71,24 @@ public struct ProcessCensus: Sendable {
         ptr.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
       }
       if rc == 0 {
-        let args = pid == root ? [] : arguments(of: pid)
-        let type = pid == root ? "" : (args.first { $0.hasPrefix("--type=") }.map { String($0.dropFirst(7)) } ?? "")
+        let type: String
+        let isExtension: Bool
+        if pid == root {
+          type = ""
+          isExtension = false
+        } else if let cached = metadataCache.lookup(pid: pid, startTime: info.ri_proc_start_abstime) {
+          type = cached.type
+          isExtension = cached.isExtension
+        } else {
+          let args = arguments(of: pid)
+          type = args.first { $0.hasPrefix("--type=") }.map { String($0.dropFirst(7)) } ?? ""
+          isExtension = args.contains("--extension-process")
+          if !args.isEmpty, info.ri_proc_start_abstime != 0 {
+            metadataCache.store(pid: pid, startTime: info.ri_proc_start_abstime, type: type, isExtension: isExtension)
+          }
+        }
         var process = Process(pid: pid, type: type, footprintBytes: info.ri_phys_footprint)
-        process.isExtension = args.contains("--extension-process")
+        process.isExtension = isExtension
         process.cpuTicks = info.ri_user_time &+ info.ri_system_time
         process.billedEnergy = info.ri_billed_energy
         process.wakeups = info.ri_pkg_idle_wkups &+ info.ri_interrupt_wkups
@@ -57,6 +98,7 @@ public struct ProcessCensus: Sendable {
       }
       queue.append(contentsOf: children(of: pid))
     }
+    if root == getpid() { metadataCache.prune(keeping: seen) }
     return ProcessCensus(processes: out)
   }
 

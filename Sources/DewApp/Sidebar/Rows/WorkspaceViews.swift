@@ -68,12 +68,12 @@ struct WorkspaceTileView: View {
     ZStack {
       ZStack(alignment: .topTrailing) {
         ZStack(alignment: .center) {
+          let showsChip = isSelected || isDropTarget || hovered
           RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(backgroundColor)
-            .opacity(isSelected || isDropTarget || hovered ? 1 : 0)
+            .fill(showsChip ? backgroundColor : .clear)
             .transaction { $0.animation = nil }
             .frame(width: 38, height: 38)
-            .shadow(color: workspace.showBadge ? palette.accent.opacity(0.5) : .clear, radius: 4)
+            .shadow(color: workspace.showBadge ? palette.accent.opacity(0.5) : .clear, radius: workspace.showBadge ? 4 : 0)
           // Open in another window (more windows, 2026-10-23): pressed in; a click brings that window forward.
           if shownElsewhere {
             PressedInGlass(cornerRadius: 10)
@@ -96,8 +96,10 @@ struct WorkspaceTileView: View {
                     .foregroundColor(hovered && !isSelected ? palette.accent : .primary.opacity(isSelected ? 1 : 0.5))
                     .shadow(color: palette.background, radius: 1)
                     // The bolt glows in the accent when picked or hovered; the hat and glasses don't (2026-11-10).
-                    .shadow(color: palette.accent.opacity(cornerBadge.glows ? (isSelected ? 0.8 : hovered ? 0.4 : 0) : 0), radius: 2)
-                    .shadow(color: palette.accent.opacity(cornerBadge.glows && (hovered || isSelected) ? 0.3 : 0), radius: 5)
+                    .shadow(color: cornerBadge.glows ? palette.accent.opacity(isSelected ? 0.8 : hovered ? 0.4 : 0) : .clear,
+                            radius: cornerBadge.glows && (isSelected || hovered) ? 2 : 0)
+                    .shadow(color: cornerBadge.glows && (hovered || isSelected) ? palette.accent.opacity(0.3) : .clear,
+                            radius: cornerBadge.glows && (hovered || isSelected) ? 5 : 0)
                     .opacity(isSelected || hovered ? 1 : 0.5)
                     .scaleEffect(hovered ? 1.25 : 1, anchor: .topTrailing)
                 }
@@ -166,7 +168,7 @@ struct WorkspaceCreateButtonView: View {
     let pulse = !hasWorkspaces
     ZStack {
       RoundedRectangle(cornerRadius: 10, style: .continuous)
-        .foregroundColor(palette.frameHighlight)
+        .foregroundColor(showHover || pulse ? palette.frameHighlight : .clear)
         .frame(width: 38, height: 38)
         .opacity(showHover ? 1 : (pulse ? 0.5 : 0))
       Image(systemName: "plus")

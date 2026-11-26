@@ -1,3 +1,4 @@
+import AppKit
 import DewCore
 import SwiftUI
 
@@ -11,29 +12,40 @@ struct NewPageBackgroundView: View {
   @Environment(AppState.self) private var app
   /// What the frost's veil is drawn in (`NewPageFrost`), for the palette's frosted colour.
   @Environment(\.colorScheme) private var colorScheme
+  /// Updated via `.NSCalendarDayChanged` and system wake (instead of polling every minute via `TimelineView(.everyMinute)`)
+  /// so a New Page left open past midnight, sleep, DST, or timezone changes advances with zero idle timers or wakeups.
+  @State private var day = Calendar.current.startOfDay(for: Date())
 
   var body: some View {
-    // Checked every minute, so a background left on screen past midnight moves on to the next day's.
-    TimelineView(.everyMinute) { timeline in
-      let look = Self.look(app.palette, on: timeline.date)
-      NewPageBackdropView(look: look)
-        .modifier(NewPageFrost(isOn: frosted))
-        .onAppear { report(look) }
-        .onChange(of: look) { _, look in report(look) }
-    }
-    .ignoresSafeArea()
-    // Paired on the same view, and counted by kind: another background going away leaves this one's wallpaper on, and a
-    // plain one on screen keeps the frame on the picture's raw colours.
-    .onAppear { app.palette.backdropAppeared(frosted: frosted) }
-    .onDisappear { app.palette.backdropDisappeared(frosted: frosted) }
-    // A view reused for a page of the other kind, and the veil's appearance: reported again.
-    .onChange(of: frosted) { _, frosted in
-      app.palette.backdropChangedKind(frosted: frosted)
-      report(Self.look(app.palette))
-    }
-    .onChange(of: colorScheme) { _, scheme in if frosted { app.palette.frostVeilDark = scheme == .dark } }
-    .accessibilityIdentifier("content.newPageBackground")
-    .e2eFrame("content.newPageBackground")
+    let look = Self.look(app.palette, on: day)
+    NewPageBackdropView(look: look)
+      .modifier(NewPageFrost(isOn: frosted))
+      .onAppear {
+        refreshDay()
+        report(Self.look(app.palette, on: day))
+      }
+      .onChange(of: look) { _, look in report(look) }
+      .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in refreshDay() }
+      .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in refreshDay() }
+      .ignoresSafeArea()
+      // Paired on the same view, and counted by kind: another background going away leaves this one's wallpaper on, and a
+      // plain one on screen keeps the frame on the picture's raw colours.
+      .onAppear { app.palette.backdropAppeared(frosted: frosted) }
+      .onDisappear { app.palette.backdropDisappeared(frosted: frosted) }
+      // A view reused for a page of the other kind, and the veil's appearance: reported again.
+      .onChange(of: frosted) { _, frosted in
+        app.palette.backdropChangedKind(frosted: frosted)
+        report(Self.look(app.palette, on: day))
+      }
+      .onChange(of: colorScheme) { _, scheme in if frosted { app.palette.frostVeilDark = scheme == .dark } }
+      .accessibilityIdentifier("content.newPageBackground")
+      .e2eFrame("content.newPageBackground")
+  }
+
+  private func refreshDay() {
+    guard NewPageLook.pinnedDate == nil else { return }
+    let today = Calendar.current.startOfDay(for: Date())
+    if day != today { day = today }
   }
 
   /// Its picture's colours to the palette, and for a frosted one the veil's appearance.
@@ -97,7 +109,7 @@ struct NewPageBackdropView: View {
   }
 
   private var gradientCanvas: some View {
-    let gradient = Self.gradient(look)
+    let gradient = Self.cachedGradient(look)
     return Canvas { context, size in
       switch look.shape {
       case .linear(let degrees):
@@ -118,6 +130,17 @@ struct NewPageBackdropView: View {
         squashed.fill(Path(cover), with: .radialGradient(gradient, center: .zero, startRadius: 0, endRadius: rx))
       }
     }
+  }
+
+  @MainActor private static var gradientCache: [(look: NewPageBackdrop.Look, gradient: Gradient)] = []
+
+  /// Cached 33-stop gradient for `look` (avoids re-sampling stops on every resize or body update).
+  @MainActor static func cachedGradient(_ look: NewPageBackdrop.Look) -> Gradient {
+    if let hit = gradientCache.first(where: { $0.look == look }) { return hit.gradient }
+    let built = gradient(look)
+    if gradientCache.count >= 8 { gradientCache.removeFirst() }
+    gradientCache.append((look, built))
+    return built
   }
 
   /// 33 samples of the gradient over its ray; past the end the last colour carries on.

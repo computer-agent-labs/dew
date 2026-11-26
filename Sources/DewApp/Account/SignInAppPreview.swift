@@ -456,24 +456,10 @@ struct PreviewWindow: View {
   }
 
   /// The Locked section's line (`WorkspaceActionsRow`): the lock it starts with while pages are above it, the hairline,
-  /// Tidy's broom and Clear at its end; with nothing locked yet, "Drop here to lock" over it (`LockDropAreaView`).
+  /// Tidy's broom and Clear at its end.
   private func lockLine(_ t: PreviewTheme) -> some View {
     let room = SetupPreviewSpec.lockLineRoomAround
     return VStack(spacing: 0) {
-      if !spec.locksAboveLine {
-        HStack(spacing: 6) {
-          Image(systemName: "lock.fill").font(.system(size: 11, weight: .semibold))
-          Text(verbatim: "Drop here to lock").font(.system(size: 13, weight: .medium)).lineLimit(1)
-        }
-        .foregroundStyle(SetupColors.accent)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-          RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
-            .strokeBorder(SetupColors.accent.opacity(0.75), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
-        }
-        .padding(.vertical, 5)
-        .frame(height: SetupPreviewSpec.lockDropHeight)
-      }
       HStack(spacing: 0) {
         if spec.locksAboveLine {
           Image(systemName: "lock.fill").font(.system(size: 11, weight: .medium)).foregroundStyle(t.text.opacity(0.65))

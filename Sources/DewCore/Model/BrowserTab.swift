@@ -60,9 +60,20 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   /// within the page (`#section`) keeps it.
   public func dropVisitNameIfLeft() {
     guard overriddenTitleFromVisit else { return }
-    if let url, let address = overriddenTitleAddress, Self.samePage(address, ShelfItem.addressKey(url)) { return }
+    if let url, let address = overriddenTitleAddress, Self.samePage(address, addressKey(for: url)) { return }
     overriddenTitle = nil
     overriddenTitleAddress = nil
+  }
+
+  /// Cached normalised `ShelfItem.addressKey(url)` for the tab's current URL so `pageName` / `summary(of:)` never
+  /// re-run `URLComponents` across 1,700+ tabs on every command bar opening.
+  @ObservationIgnored private var cachedAddressKey: (url: URL, key: String)?
+
+  private func addressKey(for url: URL) -> String {
+    if let cached = cachedAddressKey, cached.url == url { return cached.key }
+    let key = ShelfItem.addressKey(url)
+    cachedAddressKey = (url, key)
+    return key
   }
 
   /// Two `ShelfItem.addressKey`s for the same page, fragments aside.
@@ -73,11 +84,24 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   /// The name given to the page showing now (`overriddenTitleAddress`), which Save page keeps on Shelves; nil for a name
   /// left over from a page before it.
   public var pageName: String? {
-    guard let overriddenTitle, !overriddenTitle.isEmpty, let url, overriddenTitleAddress == ShelfItem.addressKey(url) else { return nil }
+    guard let overriddenTitle, !overriddenTitle.isEmpty, let overriddenTitleAddress, let url,
+          overriddenTitleAddress == addressKey(for: url) else { return nil }
     return overriddenTitle
   }
   public var faviconURL: URL? { didSet { if oldValue != faviconURL { touch() } } }
-  public var displayInSideView: Bool = false { didSet { if oldValue != displayInSideView { touch() } } }
+  public var displayInSideView: Bool = false {
+    didSet {
+      guard oldValue != displayInSideView else { return }
+      // Out of Side, a page is no longer attached; into Side, a main page no longer has one attached
+      // (`attachedToID`). A move's Undo puts both back (`PageMoveSnapshot`).
+      if !displayInSideView {
+        attachedToID = nil
+      } else if let workspace {
+        for side in workspace.tabs where side !== self && side.attachedToID == id { side.attachedToID = nil }
+      }
+      touch()
+    }
+  }
   public var locked: Bool = false {
     didSet {
       guard oldValue != locked else { return }
@@ -94,6 +118,11 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
     }
   }
   public var collapseChildren: Bool = false { didSet { if oldValue != collapseChildren { touch() } } }
+  /// A side page attached to a main page: that main
+  /// page's id. Opening the main page brings this page beside it (`BrowserActions.followPair`). Only a side page carries
+  /// it; a main page has at most one attached (`Workspace.attachedSide(of:)`). An id that names no main page of its
+  /// workspace any more (closed, moved to Side, another workspace) is no pair: read through `Workspace`.
+  public var attachedToID: UUID? { didSet { if oldValue != attachedToID { touch() } } }
   public var lastAccessed: Date? { didSet { if oldValue != lastAccessed { touch() } } }
   public var createdAt: Date
 
@@ -163,6 +192,16 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
     self.liveState.onReportChange = { [weak self] in self?.touch() }
   }
 
+  /// Session restore fast path: `storedURL` has already been normalised via `Self.storedURL(_:)` off the main actor.
+  init(restoring id: UUID, storedURL: URL?, title: String?, createdAt: Date) {
+    self.id = id
+    self.url = storedURL
+    self.title = title
+    self.createdAt = createdAt
+    self.liveState = TabLiveState()
+    self.liveState.onReportChange = { [weak self] in self?.touch() }
+  }
+
   // MARK: Identity
   public nonisolated static func == (lhs: BrowserTab, rhs: BrowserTab) -> Bool { lhs === rhs }
   public nonisolated func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
@@ -217,9 +256,12 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   }
 
   /// `isActiveInTabList` in the window that shows the page's workspace (more windows: each has its own open applet).
-  public func isActiveInTabList(appletOpen: Bool) -> Bool {
+  /// Checks `primaryOf`/`secondaryOf` first so inactive rows don't observe `workspace.liveState.focusedOn` or `appletOpen`
+  /// on split-screen focus or applet changes.
+  public func isActiveInTabList(appletOpen: @autoclosure () -> Bool) -> Bool {
+    if !Self.readsPaneSlotsEachTime, primaryOf == 0, secondaryOf == 0 { return false }
     if workspace?.liveState.focusedOn == .secondary { return isSecondary }
-    if appletOpen { return false }
+    if appletOpen() { return false }
     return isPrimary
   }
   public var isPrivate: Bool { workspace?.isPrivate ?? true }
@@ -236,6 +278,7 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
 
   public var canGoBackToLockedURL: Bool {
     guard locked, let lockedURL, let url else { return false }
+    if lockedURL == url { return false }
     var lockedComponents = URLComponents(url: lockedURL, resolvingAgainstBaseURL: false)
     lockedComponents?.fragment = ""
     var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
@@ -262,6 +305,17 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
     return s
   }
   public var userFacingTitleOrURLString: String? { userFacingTitle ?? userFacingURLString }
+  /// The title as drawn in the sidebar's row and the title bar: `userFacingTitle`, except that a local page still titled
+  /// as its dev template ("Vite + React + TS", none) reads as its project's name (`TabLiveState.localProjectName`).
+  /// Only for drawing: the project's name is the folder's, so it never goes into
+  /// anything sent off the Mac (Tidy, Dew Agent, naming), which read `userFacingTitle` / `titleForTabRow`.
+  public var drawnTitle: String? {
+    if let project = liveState.localProjectName, dewPage == nil, overriddenTitle?.isEmpty ?? true,
+       SearchTerms.extract(from: url) == nil, DevServerTitles.isGeneric(title) { return DevServerTitles.drawn(project: project, url: url) }
+    return userFacingTitle
+  }
+  /// `titleForTabRow` as drawn (`drawnTitle`).
+  public var drawnRowTitle: String { drawnTitle ?? userFacingURLString ?? "Unnamed page" }
   public var titleForTabRow: String { userFacingTitleOrURLString ?? "Unnamed page" }
   public var titleForWindow: String { userFacingTitleOrURLString ?? "Dew" }
   /// Placeholder of the rename field: the page's own title, else its URL, else "Page title". An empty title

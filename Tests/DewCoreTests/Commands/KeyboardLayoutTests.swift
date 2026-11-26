@@ -347,13 +347,13 @@ final class KeyboardLayoutTests: XCTestCase {
   func testMacOSIsAskedOnlyForShortcutsNoKeyHas() throws {
     let all = { (id: String) throws -> [Shortcut] in
       let shortcuts = try self.rig(id, mode: .traditional).env.shortcuts
-      return shortcuts.appMapping.entries.flatMap(\.shortcuts) + shortcuts.popupMapping.entries.flatMap(\.shortcuts) + [Shortcut(";", .command)]
+      return shortcuts.appMapping.entries.flatMap(\.shortcuts) + shortcuts.popupMapping.entries.flatMap(\.shortcuts)
     }
     for id in ["com.apple.keylayout.US", "com.apple.keylayout.Dvorak", "com.apple.keylayout.Russian"] {
       XCTAssertEqual(try layout(id).commandShortcutsNoKeyPrints(all(id)).map(\.glyphDescription), [], "\(id) prints every one")
     }
     let french = try layout("com.apple.keylayout.French").commandShortcutsNoKeyPrints(all("com.apple.keylayout.French"))
-    XCTAssertEqual(Set(french.map(\.key.character)), ["[", "]"], "French: no digit (the & é \" … keys are ⌘1–⌘9)")
+    XCTAssertEqual(Set(french.map(\.key.character)), ["[", "]", "/", "\\"], "French: no digit (the & é \" … keys are ⌘1–⌘9)")
     let frenchPC = try layout("com.apple.keylayout.French-PC").commandShortcutsNoKeyPrints(all("com.apple.keylayout.French-PC"))
     XCTAssertTrue(frenchPC.contains { $0.key.character == "-" }, "French PC's - is only on the 6 key, ⌘6 there")
   }
@@ -375,7 +375,8 @@ final class KeyboardLayoutTests: XCTestCase {
     let french = try rig("com.apple.keylayout.French", mode: .traditional)
     XCTAssertEqual(french.env.shortcuts.keycaps(for: .goBack), ["command", "^"], "Back in Traditional on French")
     XCTAssertEqual(french.env.shortcuts.glyphs(for: .goForward), "⌘$")
-    XCTAssertEqual(french.env.shortcuts.keycaps(for: .goToWorkspace(0)), ["command", "&"], "Workspace 1 on AZERTY")
+    XCTAssertEqual(french.env.shortcuts.keycaps(for: .goToPage(0)), ["command", "&"], "Page 1 on AZERTY in Traditional")
+    XCTAssertEqual(french.env.shortcuts.keycaps(for: .goToWorkspace(0)), ["control", "1"], "Workspace 1 in Traditional")
     french.env.shortcuts.setShortcuts([Shortcut("[", .command)], for: .goBack)
     XCTAssertEqual(french.env.shortcuts.glyphs(for: .goBack), "⌘^", "a remap to ⌘[ reads as its key")
 
@@ -385,7 +386,8 @@ final class KeyboardLayoutTests: XCTestCase {
 
     let us = try rig("com.apple.keylayout.US", mode: .traditional)
     XCTAssertEqual(us.env.shortcuts.keycaps(for: .goBack), ["command", "["])
-    XCTAssertEqual(us.env.shortcuts.keycaps(for: .goToWorkspace(0)), ["command", "1"])
+    XCTAssertEqual(us.env.shortcuts.keycaps(for: .goToPage(0)), ["command", "1"])
+    XCTAssertEqual(us.env.shortcuts.keycaps(for: .goToWorkspace(0)), ["control", "1"])
   }
 
   /// "Next time, try the Dew way!" compares the command's hint as the mapping has it with the key pressed: French ⌘[
@@ -536,11 +538,12 @@ final class KeyboardLayoutTests: XCTestCase {
         // Modern takes ⌘= / ⌘- / ⌘0 before a page, Traditional after (Chrome's page-first keys); in a text field the
         // page has them first either way.
         let onPage = mode == .modern ? "first pass" : "second pass"
+        let sixCommand = mode == .modern ? CommandID.goToWorkspace(5).rawValue : CommandID.goToPage(5).rawValue
         let keys: [(String, UInt16?, page: String, textField: String)] = [
           ("the à key", 29, "\(onPage) zoomReset", "second pass zoomReset"),
           ("=", key(rig, "=", .command), "\(onPage) zoomIn", "menu zoomIn"),
           (zoomOut, key(rig, Character(zoomOut), .command, labelOnly: true), "\(onPage) zoomOut", "menu zoomOut"),
-          ("the 6 key", 22, "first pass \(CommandID.goToWorkspace(5).rawValue)", "second pass \(CommandID.goToWorkspace(5).rawValue)"),
+          ("the 6 key", 22, "\(onPage) \(sixCommand)", "second pass \(sixCommand)"),
         ]
         for (key, keyCode, page, field) in keys {
           let keyCode = try XCTUnwrap(keyCode, "\(name): no key for \(key)")

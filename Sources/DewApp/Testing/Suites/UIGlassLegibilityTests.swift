@@ -629,16 +629,14 @@ extension UISuites {
             }
           }
         }
-        // The other glass on the frame with an emboss: the title's circle raised (the pointer on its icon) and the update
+        // The other glass on the frame with an emboss: the title's circle raised and the update
         // card docked: stills of each, for the side-by-side with today's app.
         if let icon = E2EViewFrames.frame("workspaceRow.toggle", in: w) {
-          await E2EInput.hover(to: NSPoint(x: icon.midX, y: icon.midY), in: w)
-          await ctx.sleep(0.6)
-          self.keepCrop(ctx, w, icon.insetBy(dx: -4, dy: -4), name: "glass-shadow-title-circle-\(scheme.rawValue)")
-          await E2EInput.hover(to: rig.away, in: w)
+          row.debugRaiseBubble()
           await ctx.sleep(0.4)
-          // A pointer resting on the icon opens the row: closed again before the next look.
-          try? await Self.closeRow(rig)
+          self.keepCrop(ctx, w, icon.insetBy(dx: -4, dy: -4), name: "glass-shadow-title-circle-\(scheme.rawValue)")
+          row.resetAll()
+          await ctx.sleep(0.3)
         }
         let previousUpdate = app.readyUpdateVersion
         app.readyUpdateVersion = "9.9.9"

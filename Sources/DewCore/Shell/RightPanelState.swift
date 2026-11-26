@@ -364,6 +364,7 @@ public final class RightPanelState {
         pendingOpen = nil
         openStepRanAt = ProcessInfo.processInfo.systemUptime
         applyWidth(savedWidth, updatesContent: false)
+        if contentWidth != storedWidth { contentWidth = storedWidth }
         didOpenStep?()
       }
       pendingOpen = openStepRunner?(step) ?? scheduler.schedule(after: Self.openStepDelay, step)

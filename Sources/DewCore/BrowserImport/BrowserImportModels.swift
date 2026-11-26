@@ -74,19 +74,22 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     }
   }
 
-  /// Bundle identifiers of the app (its icon; the system default browser pre-selects its tile in onboarding).
+  /// Bundle identifiers of the app channels Dew actually reads (its icon, installed check, and default-browser pick).
+  /// Chromium channels like Chrome Beta/Canary, Brave Beta/Nightly, Edge Beta/Dev and Orion RC store their profiles and
+  /// Safe Storage keys in separate folders/Keychain items, so only the supported stable channels are listed. Firefox
+  /// Developer Edition/Nightly and Zen Twilight share the same `profiles.ini` folder and need no Keychain key.
   public var bundleIdentifiers: [String] {
     switch self {
     case .safari: return ["com.apple.Safari"]
-    case .chrome: return ["com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.dev", "com.google.Chrome.canary"]
-    case .brave: return ["com.brave.Browser", "com.brave.Browser.beta", "com.brave.Browser.nightly"]
+    case .chrome: return ["com.google.Chrome"]
+    case .brave: return ["com.brave.Browser"]
     case .arc: return ["company.thebrowser.Browser"]
     case .dia: return ["company.thebrowser.dia"]
     case .firefox: return ["org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "org.mozilla.nightly"]
     case .zen: return ["app.zen-browser.zen", "app.zen-browser.zen.twilight"]
     case .comet: return ["ai.perplexity.comet"]
     case .atlas: return ["com.openai.atlas"]
-    case .orion: return ["com.kagi.kagimacOS", "com.kagi.kagimacOS.RC"]
+    case .orion: return ["com.kagi.kagimacOS"]
     case .opera: return ["com.operasoftware.Opera"]
     case .sidekick: return ["com.pushplaylabs.sidekick"]
     case .vivaldi: return ["com.vivaldi.Vivaldi"]
@@ -94,7 +97,7 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
     case .aside: return ["at.studio.AsideBrowser"]
     // Its nightly is a Sparkle channel of the same app, not an app of its own.
     case .ardia: return ["com.ardia.browser"]
-    case .edge: return ["com.microsoft.edgemac", "com.microsoft.edgemac.Beta", "com.microsoft.edgemac.Dev"]
+    case .edge: return ["com.microsoft.edgemac"]
     }
   }
 
@@ -593,7 +596,7 @@ public struct BrowserImportSummary: Sendable, Equatable {
     return [
       count(workspaces, "workspace", "workspaces"),
       count(lockedPages, "locked page", "locked pages"),
-      count(applets, "applet", "applets"),
+      count(applets, "pinned page", "pinned pages"),
       count(historyItems, "history item", "history items"),
       count(bookmarks, "bookmark", "bookmarks"),
       count(shelves, "new shelf", "new shelves"),

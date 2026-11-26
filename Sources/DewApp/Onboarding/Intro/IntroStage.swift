@@ -1,10 +1,12 @@
 import AppKit
 import os
 
-/// The stage for the first-launch intro (2026-11-01). It starts only once macOS's own prompts are answered: the
-/// first open of a downloaded app comes with "“Dew” is an app downloaded from the Internet…" (and a password prompt can
-/// come too), and the intro, above everything, would play over them. And, as Dia does, it clears the desk
-/// (2026-11-02): the other windows slide aside as it starts, it plays on an empty desktop, and once the card is in they
+/// The stage for the first-launch intro. The glass intro (signed in) starts only once macOS's own
+/// prompts are answered: the first open of a downloaded app comes with "“Dew” is an app downloaded from the Internet…"
+/// (and a password prompt can come too), and the intro, above everything, would play over them. The sign-in card's
+/// doesn't wait: a prompt up at its start is held under it, as one that comes while it plays
+/// (`SignInIntro`, `heldOwners`). And it clears the desk: the other windows slide aside as it starts, it plays on an
+/// empty desktop, and once the card is in they
 /// slide back.
 @MainActor
 enum IntroStage {
@@ -23,16 +25,34 @@ enum IntroStage {
   /// After a prompt goes: its fade, and the focus coming to Dew.
   static let afterPrompt: TimeInterval = 0.45
 
+  /// The prompts the sign-in card's intro holds under it when they're up as it starts: those, and macOS's alerts
+  /// (permission asks).
+  static let heldOwners = promptOwners.union(["UserNotificationCenter"])
+  /// Those with a field to type into (a password or Keychain ask): what gets the keyboard once the intro is done. The
+  /// others (Gatekeeper's check, a permission alert) have only buttons, which a Return meant for Dew would press.
+  static let passwordOwners: Set<String> = ["SecurityAgent"]
+
   /// One of those prompts is on screen (owner names need no screen-recording permission).
-  static var promptShowing: Bool {
+  static var promptShowing: Bool { promptShowing(owners: promptOwners) }
+
+  /// A window of one of `owners` is on screen.
+  static func promptShowing(owners: Set<String>) -> Bool { !prompts(owners: owners).isEmpty }
+
+  /// The front one of `owners`' windows on screen: its process, and its owner's name.
+  static func frontPrompt(owners: Set<String>) -> (pid: pid_t, owner: String)? { prompts(owners: owners).first }
+
+  /// `owners`' windows on screen, front to back.
+  static func prompts(owners: Set<String>) -> [(pid: pid_t, owner: String)] {
     guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
-    else { return false }
-    return list.contains { info in
-      guard let owner = info[kCGWindowOwnerName as String] as? String, promptOwners.contains(owner),
+    else { return [] }
+    return list.compactMap { info in
+      guard let owner = info[kCGWindowOwnerName as String] as? String, owners.contains(owner),
+            let pid = info[kCGWindowOwnerPID as String] as? pid_t,
             (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
-            let bounds = (info[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) })
-      else { return false }
-      return bounds.width > 40 && bounds.height > 40
+            let bounds = (info[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) }),
+            bounds.width > 40, bounds.height > 40
+      else { return nil }
+      return (pid, owner)
     }
   }
 

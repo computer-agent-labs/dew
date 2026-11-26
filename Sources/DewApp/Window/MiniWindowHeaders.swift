@@ -272,7 +272,7 @@ private struct MiniWindowTrafficLights: View {
                                    identifier: "miniWindow.trafficLights.close") {
         app.effects.closeMiniWindow(tab)
       }
-      MiniWindowTrafficLightButton(color: .accentMain, icon: "minus", label: "Minimize", isKey: isKey,
+      MiniWindowTrafficLightButton(color: Swatch.mandarin, icon: "minus", label: "Minimize", isKey: isKey,
                                    identifier: "miniWindow.trafficLights.minimize") {
         app.effects.miniWindows.window(for: tab.id)?.miniaturize(nil)
       }

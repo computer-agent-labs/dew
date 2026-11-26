@@ -25,6 +25,7 @@ public final class ReportsStore {
   @ObservationIgnored private let accountID: () -> String?
   @ObservationIgnored private let defaults: UserDefaults
   @ObservationIgnored private var loop: Task<Void, Never>?
+  @ObservationIgnored private var started = false
 
   public static let refreshInterval: TimeInterval = 60 * 60
   /// The first look after launch waits this long, for the check-in and sign-in to settle.
@@ -42,17 +43,32 @@ public final class ReportsStore {
   }
 
   public func start() {
+    started = true
+    guard token() != nil else {
+      loop?.cancel()
+      loop = nil
+      return
+    }
+    startLoop(delay: Self.firstLook)
+  }
+
+  private func startLoop(delay: TimeInterval) {
     loop?.cancel()
     loop = Task { [weak self] in
-      try? await Task.sleep(for: .seconds(Self.firstLook))
+      if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
       while !Task.isCancelled {
-        await self?.refresh()
+        guard let self, self.token() != nil else {
+          self?.loop = nil
+          return
+        }
+        await self.refresh()
         do { try await Task.sleep(for: .seconds(Self.refreshInterval)) } catch { return }
       }
     }
   }
 
   public func stop() {
+    started = false
     loop?.cancel()
     loop = nil
     onNotice = nil
@@ -62,11 +78,16 @@ public final class ReportsStore {
   public func clear() {
     reports = []
     unread = 0
+    if token() == nil {
+      loop?.cancel()
+      loop = nil
+    }
   }
 
   /// Looks at the server now. Errors keep the last list (the next look tries again).
   public func refresh() async {
     guard let token = token() else { clear(); return }
+    if started, loop == nil { startLoop(delay: Self.refreshInterval) }
     guard let list = try? await api.reports(token: token) else { return }
     apply(list.tickets)
     quietFixes = nil

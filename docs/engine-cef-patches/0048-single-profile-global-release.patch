@@ -1,0 +1,72 @@
+diff --git a/cef/libcef/browser/chrome/chrome_browser_main_extra_parts_cef.cc b/cef/libcef/browser/chrome/chrome_browser_main_extra_parts_cef.cc
+index 1111111..2222222 100644
+--- a/cef/libcef/browser/chrome/chrome_browser_main_extra_parts_cef.cc
++++ b/cef/libcef/browser/chrome/chrome_browser_main_extra_parts_cef.cc
+@@ -11,8 +11,11 @@
+ #include "cef/libcef/browser/context.h"
+ #include "cef/libcef/browser/file_dialog_runner.h"
+ #include "cef/libcef/browser/permission_prompt.h"
++#include "cef/libcef/browser/thread_util.h"
+ #include "cef/libcef/common/app_manager.h"
++#include "chrome/browser/browser_process.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_manager.h"
+ #include "chrome/browser/ui/views/chrome_constrained_window_views_client.h"
+ #include "components/constrained_window/constrained_window_views.h"
+ 
+@@ -25,9 +28,47 @@
+ #include "chrome/browser/win/app_icon.h"
+ #endif
+ 
++namespace {
++
++// Dew (patch 0048): allow the embedder to release CEF's initial global
++// RequestContext on an account switch so Chromium unloads the initial
++// account's Profile when Dew boots directly into that account's profile
++// directory (single-profile cold boot, eliminating the unused Default profile).
++CefRefPtr<CefRequestContextImpl>* g_dew_global_request_context_slot =
++    nullptr;
++
++}  // namespace
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_release_global_request_context_v1() {
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    return false;
++  }
++  if (!g_dew_global_request_context_slot ||
++      !*g_dew_global_request_context_slot) {
++    return false;
++  }
++  CefRefPtr<CefRequestContextImpl> ctx = *g_dew_global_request_context_slot;
++  Profile* profile = CefRequestContextImpl::GetProfile(ctx);
++  // Clear kWaitingForFirstBrowserWindow while |ctx| still holds CEF's
++  // keep-alive so |profile| stays alive during the call and unloads cleanly
++  // once |ctx| drops, even if switching accounts before any browser opens.
++  if (profile && !profile->IsOffTheRecord() && g_browser_process &&
++      g_browser_process->profile_manager()) {
++    g_browser_process->profile_manager()->ClearFirstBrowserWindowKeepAlive(
++        profile);
++  }
++  *g_dew_global_request_context_slot = nullptr;
++  ctx = nullptr;
++  return true;
++}
++
+ ChromeBrowserMainExtraPartsCef::ChromeBrowserMainExtraPartsCef() = default;
+ 
+ ChromeBrowserMainExtraPartsCef::~ChromeBrowserMainExtraPartsCef() {
++  if (g_dew_global_request_context_slot == &global_request_context_) {
++    g_dew_global_request_context_slot = nullptr;
++  }
+ #if BUILDFLAG(IS_LINUX)
+   // Clear the global printing delegate pointer before |printing_delegate_| is
+   // destroyed so it does not dangle. |print_dialog_factory_| unregisters itself
+@@ -53,6 +94,7 @@ void ChromeBrowserMainExtraPartsCef::PostProfileInit(Profile* profile,
+   // Create the global RequestContext.
+   global_request_context_ =
+       CefRequestContextImpl::CreateGlobalRequestContext(settings);
++  g_dew_global_request_context_slot = &global_request_context_;
+ }
+ 
+ void ChromeBrowserMainExtraPartsCef::PostBrowserStart() {

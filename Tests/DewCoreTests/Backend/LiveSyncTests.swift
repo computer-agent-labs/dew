@@ -463,6 +463,27 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     assertRuns(bWork, "B, page 2 moved away as B opened 2b under it")
   }
 
+  /// A side page attached to a main page (`BrowserTab.attachedToID`) is attached on the other Mac too, and detached there
+  /// when it's detached here.
+  func testAnAttachedSidePageIsAttachedOnTheOtherMac() async throws {
+    let work = Fixture.workspace("Work", in: a.library)
+    let main = Fixture.tab("https://example.com/main", title: "Main", in: work)
+    let side = Fixture.tab("https://example.com/side", title: "Side", in: work)
+    side.displayInSideView = true
+    try await a.start()
+    try await b.start()
+    side.attachedToID = main.id
+    try await exchange()
+    let bWork = try XCTUnwrap(b.workspace("Work"))
+    let bMain = try XCTUnwrap(b.page("Main"))
+    XCTAssertEqual(bWork.attachedSide(of: bMain)?.title, "Side")
+
+    try XCTUnwrap(b.page("Side")).attachedToID = nil
+    try await exchange()
+    try await a.round()
+    XCTAssertNil(work.attachedSide(of: main))
+  }
+
   func testPrivateWorkspacesNeverGoUpAndArentTouched() async throws {
     let secret = Fixture.workspace("Secret", in: a.library)
     secret.isPrivate = true

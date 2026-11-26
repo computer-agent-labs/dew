@@ -50,7 +50,7 @@ struct SidebarCreateButton: View {
     .onHover { hovering = $0 }
     .accessibilityLabel(open ? "Close create menu" : "Create")
     .accessibilityValue(open ? "Expanded" : "Collapsed")
-    .accessibilityHint("New workspace, folder, page or applet")
+    .accessibilityHint("New workspace, folder, page or pinned page")
     .accessibilityIdentifier("sidebar.create")
     .e2eFrame("sidebar.create")
     .hintAnchor(.sidebarCreateButton)
@@ -278,7 +278,7 @@ struct SidebarCreateMenu: View {
       // With pages selected, a new folder takes them (`AppState.newFolder`): it says so.
       case .folder: app.currentWorkspace?.isSelectMode == true ? "New Folder with Selected Pages" : "New Folder"
       case .page: isNewChat(in: app) ? "New Chat" : "New Page"
-      case .applet: "Add Applet…"
+      case .applet: "Add Pinned Page…"
       }
     }
 

@@ -5,8 +5,17 @@ import DewCore
 @MainActor
 final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   let core: DewEngineCore
-  weak var delegate: (any BrowserEngineDelegate)?
+  weak var delegate: (any BrowserEngineDelegate)? {
+    didSet {
+      guard delegate != nil, !pendingUnparentedBrowsers.isEmpty else { return }
+      DispatchQueue.main.async { [weak self] in
+        MainActor.assumeIsolated { self?.drainPendingUnparentedBrowsers() }
+      }
+    }
+  }
   private var handles: [Int: CEFBrowserHandle] = [:]  // handleIdentifier -> wrapper (alive until closed)
+  private var pendingUnparentedBrowsers: [(CEFBrowserHandle, OpenDisposition)] = []
+  private var resizeEndMonitor: Any?
   private var downloads: [Int: CEFDownloadItem] = [:]
   private(set) lazy var extensionsController = CEFExtensionsController(engine: self)
   var extensions: any ExtensionsController { extensionsController }
@@ -25,8 +34,9 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   func createBrowser(_ config: BrowserConfig) -> any BrowserHandle {
     let (kind, profileID) = Self.coreProfile(config.profile)
     let native = core.createBrowser(with: config.initialURL.map(EnginePages.engineURL), profileKind: kind, profileID: profileID,
-                                backgroundColor: config.backgroundColor.nsColor, hidden: config.startsHidden,
-                                afterCommit: config.createsAfterCommit)
+                                hidden: config.startsHidden,
+                                afterCommit: config.createsAfterCommit, deferUntilLoad: config.deferCreationUntilLoad,
+                                initialSize: config.initialSize, emptySpare: config.emptySpare)
     return handle(for: native)
   }
 
@@ -35,6 +45,7 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     if let h = handles[native.handleIdentifier] { return h }
     let h = CEFBrowserHandle(core: native, engine: self)
     handles[native.handleIdentifier] = h
+    if h.supportsPageWidthFit { observePageWidthFitResizeEnd() }
     return h
   }
 
@@ -42,9 +53,49 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
 
   func handleClosed(_ h: CEFBrowserHandle) {
     handles[h.core.handleIdentifier] = nil
+    pendingUnparentedBrowsers.removeAll { $0.0 === h }
+  }
+
+  private func drainPendingUnparentedBrowsers() {
+    guard !core.isShutDown, let delegate, !pendingUnparentedBrowsers.isEmpty else { return }
+    let pending = pendingUnparentedBrowsers
+    pendingUnparentedBrowsers.removeAll()
+    for (handle, disposition) in pending where !handle.core.isClosed {
+      delegate.engine(self, didCreateUnparentedBrowser: handle, disposition: disposition)
+    }
   }
 
   var liveHandles: [CEFBrowserHandle] { Array(handles.values) }
+
+  private func observePageWidthFitResizeEnd() {
+    guard resizeEndMonitor == nil else { return }
+    // Pointer action: none — restart page fit's settle timer after pointer input ends.
+    resizeEndMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp, .rightMouseUp, .otherMouseUp]) { [weak self] event in
+      // Let the sidebar and split gestures finish processing this mouse-up before restarting settle.
+      DispatchQueue.main.async { self?.pageWidthFitResizeEnded() }
+      return event
+    }
+    NotificationCenter.default.addObserver(self, selector: #selector(pageWidthFitResizeNotification(_:)),
+                                           name: NSWindow.didEndLiveResizeNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(pageWidthFitResizeNotification(_:)),
+                                           name: NSApplication.didBecomeActiveNotification, object: nil)
+  }
+
+  @objc private func pageWidthFitResizeNotification(_ notification: Notification) {
+    pageWidthFitResizeEnded()
+  }
+
+  private func pageWidthFitResizeEnded() {
+    for handle in handles.values { handle.pageWidthFitResizeInputEnded() }
+  }
+
+  private func stopObservingPageWidthFitResizeEnd() {
+    guard let resizeEndMonitor else { return }
+    NSEvent.removeMonitor(resizeEndMonitor)
+    self.resizeEndMonitor = nil
+    NotificationCenter.default.removeObserver(self, name: NSWindow.didEndLiveResizeNotification, object: nil)
+    NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification, object: nil)
+  }
 
   func setUserScripts(_ scripts: [UserScript]) {
     core.setUserScripts(scripts.map { s in
@@ -288,13 +339,24 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   }
 
   func shutdown() async {
+    stopObservingPageWidthFitResizeEnd()
     await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
       core.shutdown { c.resume() }
     }
   }
 
   /// Synchronous shutdown for `applicationWillTerminate` (pumps Chromium until browsers are closed).
-  func shutdownNow() { core.shutdown() }
+  func shutdownNow() {
+    stopObservingPageWidthFitResizeEnd()
+    core.shutdown()
+  }
+
+  func startMessagePump() { core.startMessagePump() }
+  func pumpLaunchWork() { core.pumpLaunchWork() }
+  func pumpLaunchWork(budgetMs: Double) { core.pumpLaunchWork(withBudgetMs: budgetMs) }
+  @discardableResult func pumpUntilAccountProfileReady(budgetMs: Double) -> Bool {
+    core.pumpUntilAccountProfileReady(withBudgetMs: budgetMs)
+  }
 
   /// A private page's id goes to the engine as "<parent>/<id>" when its parent is an isolated profile (the engine's
   /// `dew::OffTheRecordParentID`), so every engine call keeps taking one profile id.
@@ -352,7 +414,12 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
 
   func engine(_ engine: DewEngineCore, didCreateUnparentedBrowser browser: DewBrowser, disposition: DewDisposition) {
     let h = handle(for: browser)
-    delegate?.engine(self, didCreateUnparentedBrowser: h, disposition: CEFBrowserHandle.disposition(disposition))
+    let mapped = CEFBrowserHandle.disposition(disposition)
+    if let delegate {
+      delegate.engine(self, didCreateUnparentedBrowser: h, disposition: mapped)
+    } else if !pendingUnparentedBrowsers.contains(where: { $0.0 === h }) {
+      pendingUnparentedBrowsers.append((h, mapped))
+    }
   }
 
   func engineExtensionsDidChange(_ engine: DewEngineCore) {

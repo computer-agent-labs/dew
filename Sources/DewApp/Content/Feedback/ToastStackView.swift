@@ -11,12 +11,17 @@ struct ToastStackView: View {
   /// The main window's stack (over its whole frame): it keeps clear of a chat's composer (`ToastPlacement`). A
   /// mini-window's stays at its card's bottom.
   var keepsClearOfComposers = false
+  /// Optional override used by `ToastLayerRoot` so the last toast stays rendered while sliding out on Core Animation.
+  var displayedToasts: [Toast]? = nil
+  /// When true (`ToastLayerRoot`), the empty↔non-empty slide-in/out spring runs on `ToastHostingView`'s Core Animation
+  /// layer rather than SwiftUI's `.move(edge: .bottom)` transition (zero main-thread layout/preference frames per slide).
+  var slidesInCoreAnimation: Bool = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   @State private var size: CGSize = .zero
   @State private var stackHeight: CGFloat = 0
 
-  private var toasts: [Toast] { app.toasts.visibleToasts }
+  private var toasts: [Toast] { displayedToasts ?? app.toasts.visibleToasts }
 
   private var areas: [ToastPlacement.Area] {
     keepsClearOfComposers ? ToastPlacement.regions(Array(app.toastAvoids.values)) : []
@@ -35,32 +40,50 @@ struct ToastStackView: View {
   }
 
   var body: some View {
-    VStack(spacing: 0) {
-      Spacer(minLength: 0)
-
-      if !toasts.isEmpty {
-        ToastStack(items: toasts, hovered: app.toasts.isHovered, showsClearAll: app.toasts.showsClearAll,
-                   glass: palette.glassFrame, onHover: { app.toasts.isHovered = $0 }, onClearAll: { app.toasts.clearAll() }) { toast in
-          ToastCardView(toast: toast)
+    if slidesInCoreAnimation {
+      VStack(spacing: 0) {
+        Spacer(minLength: 0)
+        if !toasts.isEmpty {
+          ToastStack(items: toasts, hovered: app.toasts.isHovered, showsClearAll: app.toasts.showsClearAll,
+                     glass: palette.glassFrame, onHover: { _ in },
+                     onClearAll: { app.toasts.clearAll() }) { toast in
+            ToastCardView(toast: toast)
+          }
+          .onDisappear { app.toasts.resetHoverIfEmpty() }
+          .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stackHeight = $0 }
+          // Its cards in the hub composer's glass (`ToastCardBackground`).
+          .environment(\.toastOverFrostedPicture, centreX != nil)
+          .padding(.bottom, lift)
+          // Moved by padding, not an offset, so its hit area (`ToastHitArea`) moves with what's drawn.
+          .padding(.leading, max(0, 2 * ((centreX ?? size.width / 2) - size.width / 2)))
+          .padding(.trailing, max(0, 2 * (size.width / 2 - (centreX ?? size.width / 2))))
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stackHeight = $0 }
-        // Its cards in the hub composer's glass (`ToastCardBackground`).
-        .environment(\.toastOverFrostedPicture, centreX != nil)
-        .padding(.bottom, lift)
-        // Moved by padding, not an offset, so its hit area (`ToastHitArea`) moves with what's drawn.
-        .padding(.leading, max(0, 2 * ((centreX ?? size.width / 2) - size.width / 2)))
-        .padding(.trailing, max(0, 2 * (size.width / 2 - (centreX ?? size.width / 2))))
-        .transition(.move(edge: .bottom))
       }
-    }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      // The whole window's size (the stack's own frame is only its column).
+      .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+      .accessibilityIdentifier("content.toastStack")
+    } else {
+      VStack(spacing: 0) {
+        Spacer(minLength: 0)
+
+        if !toasts.isEmpty {
+          ToastStack(items: toasts, hovered: app.toasts.isHovered, showsClearAll: app.toasts.showsClearAll,
+                     glass: palette.glassFrame, onHover: { app.toasts.isHovered = $0 && !app.toasts.toasts.isEmpty },
+                     onClearAll: { app.toasts.clearAll() }) { toast in
+            ToastCardView(toast: toast)
+          }
+          .onDisappear { app.toasts.resetHoverIfEmpty() }
+          .transition(.move(edge: .bottom))
+        }
+      }
 #if DEW_E2E
-    .modifier(ToastSlideProbe(progress: toasts.isEmpty ? 0 : 1))
+      .modifier(ToastSlideProbe(progress: toasts.isEmpty ? 0 : 1))
 #endif
-    .animationWrapper(.spring(dampingFraction: 0.55), value: toasts.isEmpty)
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    // The whole window's size (the stack's own frame is only its column).
-    .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-    .accessibilityIdentifier("content.toastStack")
+      .animationWrapper(.spring(dampingFraction: 0.55), value: toasts.isEmpty)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .accessibilityIdentifier("content.toastStack")
+    }
   }
 }
 

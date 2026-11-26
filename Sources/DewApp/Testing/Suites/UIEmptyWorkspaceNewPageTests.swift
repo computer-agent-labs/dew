@@ -59,15 +59,14 @@ extension UISuites {
         try await ctx.waitUntil("given up: the button again", timeout: 3) { !lazySearchOpen() && ws.tabs.isEmpty && rows() == ["create.main"] }
         _ = ctx.capture(w, "\(shot)-3-given-up")
 
-        // Used: an address loaded in it brings the button back above it, under the hairline, and nothing locked yet, "Drop
-        // here to lock" above the hairline.
+        // Used: an address loaded in it brings the button back above it, under the hairline (no empty lock drop row at rest).
         await E2EInput.click(at: NSPoint(x: buttonRect.minX + 70, y: buttonRect.midY), in: w)
         try await ctx.waitUntil("Lazy Search on a New Page again", timeout: 3) { lazySearchOpen() && ws.tabs.count == 1 }
         let used = try ctx.unwrap(ws.tabs.first, "the New Page")
         env.modals.dismiss()
         app.navigate(tabID: used.id, to: try ctx.fixture("/theme/red.html"))
-        try await ctx.waitUntil("used: the lock drop area, the hairline, the button, then the page", timeout: 5) {
-          rows() == ["lockDrop", "actions", "create.main", "tab.\(used.id.uuidString).main"]
+        try await ctx.waitUntil("used: the hairline, the button, then the page", timeout: 5) {
+          rows() == ["actions", "create.main", "tab.\(used.id.uuidString).main"]
         }
         await ctx.sleep(0.3)
         _ = ctx.capture(w, "\(shot)-4-used")

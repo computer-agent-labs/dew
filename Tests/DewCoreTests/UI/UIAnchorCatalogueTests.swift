@@ -122,11 +122,77 @@ final class UIAnchorCatalogueTests: XCTestCase {
     for key in UIAnchors.settingsWithoutAnchor.keys {
       XCTAssertTrue(keys.contains(key), "settingsWithoutAnchor names \(key), which isn't a setting")
     }
+    // Where it is, as Dew Agent tells the person (`whereToChange`): their words, never an anchor id, a key or a tool.
+    for setting in DewSettings.all {
+      let place = UIAnchors.whereToChange(setting)
+      for leak in ["`", "settings.", "dew settings"] {
+        XCTAssertFalse(place.contains(leak), "\(setting.key)'s place \"\(place)\" has \"\(leak)\" in it")
+      }
+    }
     // No anchor names a setting that doesn't exist.
     for tag in Self.tags where tag.fixed.hasPrefix("settings.") && !tag.varies {
       XCTAssertTrue(keys.contains(String(tag.fixed.dropFirst("settings.".count))), "\(tag.shown) names no setting")
     }
   }
+
+  /// The Settings window's switches and pickers that aren't settings `dew settings` and Dew Agent know, and why. A row
+  /// Help doesn't know is one Dew Agent guesses at: the mini-window preview had no entry, so Dew Agent named Set waypoints…
+  /// and said it couldn't change it (2026-11-25). A row that's a setting is one by its label (`UIAnchors.settingPlaces`).
+  static let rowsWithoutSetting: [String: String] = [
+    // Rows named in code, not by a literal, by their file: the same name in another file is checked like any row.
+    "DewAgentPreferencesView.swift: feature.title": "the AI features' switches: ai-<feature> settings, by UIAnchors.place(for:)",
+    "ShortcutsRemappingView.swift: searchFromAnyAppTitle": "Search from any app (search-from-any-app), its title naming the keys",
+    "LinkRulesSection.swift: LinkPreviewMode.settingTitle": "Preview in the mini-window first (link-preview), on Pages & Links and in Waypoints' footer",
+    "SettingsDefaultPicker.swift: title": "SettingsDefaultPicker's own picker: its callers' rows are checked",
+    "AdvancedPreferencesView.swift: row.title": "Advanced's agent connections (an app per row): agents' access, the person's",
+    // Not settings, on purpose.
+    "Nightly updates": "published builds with a nightly feed only: which updates the person gets is theirs",
+    "Ad blocker": "an extension picked or installed (SettingsDefaultPicker), the person's",
+    "Password manager": "passwords: out of Dew Agent's reach",
+    "Auto mode": "what Dew Agent does without asking: the person's",
+    "Let Dew Agent coordinate my agents": "agents' access: the person's",
+    "MCP server for all agents": "agents' access: the person's",
+    "Hindsight": "what Hindsight keeps of the pages read: the person's; off deletes what it kept",
+    "Keep pages for": "Hindsight: a shorter time deletes kept text at once",
+    "Also keep …": "Hindsight's kinds of pages: the person's",
+    "Other links open in": "one of the person's workspaces, kept in the site preferences' default row, which CommandEnvironment can't reach; the Links from other apps page says where it is",
+    // Not settings yet.
+    "Fit pages that are slightly too wide": "added on main after this test; becoming a setting is a follow-up",
+  ]
+
+  /// Every switch and picker in Settings (`SettingsToggle`, `SettingsPicker`, `SettingsDefaultPicker` in
+  /// `UI/Preferences`) is a setting, by its label, or on `rowsWithoutSetting`.
+  func testEverySettingsRowIsASettingOrSaysWhyNot() {
+    let regex = try! NSRegularExpression(pattern: #"\bSettings(?:Toggle|Picker|DefaultPicker)\(\s*("(?:[^"\\]|\\.)*"|[A-Za-z_][A-Za-z0-9_.]*)"#)
+    let labels = Set(UIAnchors.settingPlaces.values.map(\.label))
+    var seen = Set<String>()
+    for file in Self.sourceFiles where file.url.path.contains("/UI/Preferences/") {
+      for line in file.text.components(separatedBy: "\n") where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+        for match in regex.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
+          guard let range = Range(match.range(at: 1), in: line) else { continue }
+          var title = String(line[range])
+          if title.hasPrefix("\"") {
+            title = String(title.dropFirst().dropLast())
+            if let cut = title.range(of: "\\(") { title = title[..<cut.lowerBound].trimmingCharacters(in: .whitespaces) + " …" }
+          } else {
+            title = "\(file.url.lastPathComponent): \(title)"
+          }
+          seen.insert(title)
+          XCTAssertTrue(labels.contains(title) || Self.rowsWithoutSetting[title] != nil,
+                        "Settings' \"\(title)\" (\(file.url.lastPathComponent)) isn't a setting: add it to DewSettings and UIAnchors.settingPlaces, or to rowsWithoutSetting with why not")
+        }
+      }
+    }
+    XCTAssertGreaterThan(seen.count, 30, "the scan finds Settings' rows")
+    for title in Self.rowsWithoutSetting.keys {
+      XCTAssertTrue(seen.contains(title), "rowsWithoutSetting names \"\(title)\", which no Settings row has now")
+      XCTAssertFalse(labels.contains(title), "\(title) is a setting now: take it out of rowsWithoutSetting")
+    }
+  }
+
+  /// Settings whose row and `settingPlaces` both take the label from one constant (`LinkPreviewMode.settingTitle`, a
+  /// row in two places), so it can't drift and isn't written in the anchor's file.
+  static let labelsByConstant: Set<String> = ["link-preview"]
 
   /// A setting's anchor says where the person finds it, by the label they see: every anchored setting has a place, and
   /// each label is written in the sources (a renamed row fails here). That each row is in its section is the E2E's
@@ -140,7 +206,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
       XCTAssertTrue(keys.contains(key), "settingPlaces names \(key), which isn't a setting")
     }
     // Each label is the tagged control's own: written, outside a comment, in the file that tags `.uiAnchor("settings.<key>")`.
-    for (key, place) in UIAnchors.settingPlaces.sorted(by: { $0.key < $1.key }) {
+    for (key, place) in UIAnchors.settingPlaces.sorted(by: { $0.key < $1.key }) where !Self.labelsByConstant.contains(key) {
       let anchor = #".uiAnchor("settings.\#(key)""#
       let file = Self.sourceFiles.first { $0.text.contains(anchor) }
       guard let file else { XCTFail("nothing is tagged settings.\(key)"); continue }

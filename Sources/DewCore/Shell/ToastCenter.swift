@@ -139,9 +139,9 @@ public final class ToastCenter {
       guard oldValue != isHovered else { return }
       clearAllWork?.cancel()
       clearAllWork = nil
-      if isHovered {
+      if isHovered, !toasts.isEmpty {
         clearAllWork = scheduler.schedule(after: Self.clearAllRevealDelay) { [weak self] in
-          guard let self else { return }
+          guard let self, !toasts.isEmpty else { return }
           clearAllWork = nil
           showsClearAll = true
         }
@@ -149,6 +149,7 @@ public final class ToastCenter {
         showsClearAll = false
       }
       scheduleDismissal()
+      if !isHovered, toasts.isEmpty { onEmpty?() }
     }
   }
 
@@ -165,13 +166,27 @@ public final class ToastCenter {
     dismissalWork != nil
   }
 
+  /// Called right before a new toast is added so deferred overlay layers can mount on demand.
+  @ObservationIgnored public var onPost: (@MainActor () -> Void)?
+  /// Called after the toast list becomes empty so deferred toast hosting layers can reclaim idle memory.
+  @ObservationIgnored public var onEmpty: (@MainActor () -> Void)?
+
   // MARK: - Mutations
 
   /// Adds a toast. Ignored (returns `false`) if a toast with the same id is already live.
   @discardableResult
   public func post(_ toast: Toast) -> Bool {
     guard !toasts.contains(where: { $0.id == toast.id }) else { return false }
+    let wasEmpty = toasts.isEmpty
+    onPost?()
     toasts.append(toast)
+    if wasEmpty, isHovered, !showsClearAll, clearAllWork == nil {
+      clearAllWork = scheduler.schedule(after: Self.clearAllRevealDelay) { [weak self] in
+        guard let self, !toasts.isEmpty else { return }
+        clearAllWork = nil
+        showsClearAll = true
+      }
+    }
     scheduleDismissal()
     return true
   }
@@ -180,7 +195,13 @@ public final class ToastCenter {
   public func dismiss(id: Toast.ID) {
     guard toasts.contains(where: { $0.id == id }) else { return }
     toasts.removeAll { $0.id == id }
+    if toasts.isEmpty {
+      clearAllWork?.cancel()
+      clearAllWork = nil
+      showsClearAll = false
+    }
     scheduleDismissal()
+    if toasts.isEmpty { onEmpty?() }
   }
 
   /// The toast's ✕: removes it and tells it the person did (`Toast.onDismiss`).
@@ -213,17 +234,35 @@ public final class ToastCenter {
   public func clearNonSticky() {
     guard toasts.contains(where: { !$0.sticky }) else { return }
     toasts.removeAll { !$0.sticky }
+    if toasts.isEmpty {
+      clearAllWork?.cancel()
+      clearAllWork = nil
+      showsClearAll = false
+    }
     scheduleDismissal()
+    if toasts.isEmpty { onEmpty?() }
+  }
+
+  /// Clears hover state only once the toast stack (`ToastStack`) has gone after its slide-out completes, so its hover
+  /// doesn't fall out of step when another toast posts before then.
+  public func resetHoverIfEmpty() {
+    guard toasts.isEmpty else { return }
+    showsClearAll = false
+    isHovered = false
   }
 
   /// "Clear all": removes every toast, including sticky ones, and resets the hover state.
   public func clearAll() {
     let told = toasts.compactMap(\.onDismiss)
+    let wasEmpty = toasts.isEmpty
     toasts.removeAll()
+    clearAllWork?.cancel()
+    clearAllWork = nil
     showsClearAll = false
     isHovered = false
     scheduleDismissal()
     for onDismiss in told { onDismiss() }
+    if !wasEmpty { onEmpty?() }
   }
 
   /// Edits a live toast in place (download progress, title after completion). Returns `false` if no

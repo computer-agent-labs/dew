@@ -28,6 +28,54 @@ struct AppletsSectionView: View {
   @State private var fitsFour = true
 
   var body: some View {
+    if preview {
+      previewBody
+    } else {
+      interactiveBody
+    }
+  }
+
+  /// A swipe preview's applets: the exact same tiles and layout at rest, without buttons, drags, hovers, tooltips,
+  /// menus or observations of live drag/badge/active-applet/palette state.
+  @ViewBuilder
+  private var previewBody: some View {
+    let applets = app.library.applets(for: workspace)
+    Group {
+      if applets.isEmpty {
+        AppletAddBoxPreview()
+      } else {
+        let places = AppletGrid.places(applets: applets.count, fitsFour: fitsFour)
+        let showPlus = places > applets.count && app.actions.editsApplets(in: workspace)
+        AppletGridLayout(shownColumns: shownColumns) {
+          ForEach(Array(applets.enumerated()), id: \.element.id) { index, tab in
+            let shown = AppletGrid.isShown(place: index, places: places, shownColumns: shownColumns)
+            TabFaviconView(tab: tab, size: 18, cornerRadius: 3.8)
+              .frame(maxWidth: .infinity)
+              .frame(height: AppletGrid.tileHeight)
+              .background { AppletTileSurface(tint: .clear) }
+              .opacity(shown ? 1 : 0)
+          }
+          if showPlus {
+            let shown = AppletGrid.isShown(place: applets.count, places: places, shownColumns: shownColumns)
+            Image(systemName: "plus")
+              .font(.system(size: 13, weight: .regular))
+              .foregroundStyle(Color.primary.opacity(0.28))
+              .frame(maxWidth: .infinity)
+              .frame(height: AppletGrid.tileHeight)
+              .background(AppletDashedShape(highlighted: false))
+              .opacity(shown ? 1 : 0)
+          } else if places > applets.count {
+            Color.clear
+          }
+        }
+      }
+    }
+    .onGeometryChange(for: Int?.self) { AppletGrid.shownColumns(width: $0.size.width) } action: { shownColumns = $0 }
+    .onGeometryChange(for: Bool.self) { AppletGrid.fitsFourInARow(width: $0.size.width) } action: { fitsFour = $0 }
+  }
+
+  @ViewBuilder
+  private var interactiveBody: some View {
     // While a tile of this set is dragged, the set as it would be with the tile at its place.
     let applets = app.sidebar.appletDrag.map { $0.projected(app.library.applets(for: workspace)) } ?? app.library.applets(for: workspace)
     let isDropTarget = app.sidebar.tabDrag?.hoveredTarget == .applets
@@ -157,13 +205,14 @@ private struct AppletTile: View {
   var body: some View {
     // This window's open applet (more windows: the library's is the active window's).
     let active = app.activeApplet === tab && workspace === app.currentWorkspace
-    let tint = appletTint(app, palette)
     let shape = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
-    let lit = active ? 0.28 : (hovered && !app.sidebar.isDragging ? 0.14 : 0)
+    let lit: Double = active ? 0.28 : (hovered && !app.sidebar.isDragging ? 0.14 : 0)
     // Magic with nothing lending a colour: the open one plain glass, as a page's pill (`Palette.neutralSelection`), the
-    // hovered one hover's glass.
-    let plain = palette.plainGlassSelection
-    let fill = !plain ? tint.opacity(lit) : active ? palette.neutralSelection?.tile ?? .clear : lit > 0 ? palette.frameHighlight : .clear
+    // hovered one hover's glass. `palette.accent` is read only while the tile is lit: resting tiles draw `.clear` and skip
+    // Magic's redraws.
+    let fill: Color = lit == 0 ? .clear
+      : !palette.plainGlassSelection ? appletTint(app, palette).opacity(lit)
+      : active ? palette.neutralSelection?.tile ?? .clear : palette.frameHighlight
     Button { app.actions.goToApplet(tab) } label: {
       TabFaviconView(tab: tab, size: 18, cornerRadius: 3.8)
         .frame(maxWidth: .infinity)
@@ -289,8 +338,8 @@ private struct AppletSlot: View {
     // Pointer action: none — the hover look
     .onHover { hovered = $0 }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
-    .dewToolTip("Add an applet")
-    .accessibilityLabel("Add an applet")
+    .dewToolTip("Add a pinned page")
+    .accessibilityLabel("Add a pinned page")
   }
 }
 
@@ -309,7 +358,7 @@ private struct AppletAddBox: View {
     Button(action: action) {
       let plus = Image(systemName: "plus").font(.system(size: 12, weight: .regular))
       let add = HStack(spacing: 6) {
-        Text("Add applets")
+        Text("Add pinned pages")
         plus
       }
       ViewThatFits(in: .horizontal) {
@@ -337,7 +386,35 @@ private struct AppletAddBox: View {
     // Pointer action: none — the hover look
     .onHover { hovered = $0 }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
-    .dewToolTip(ownProfile ? "Pin web apps for this workspace (it has its own profile, so its own applets)"
-                           : "Pin web apps above your pages, in every workspace")
+    .dewToolTip(ownProfile ? "Pin pages for this workspace (it has its own profile, so its own pinned pages)"
+                           : "Pin pages at the top of the sidebar, one click away")
+  }
+}
+
+/// Read-only empty applets box for swipe previews (matches `AppletAddBox` at rest with zero interactive overhead).
+private struct AppletAddBoxPreview: View {
+  var body: some View {
+    let plus = Image(systemName: "plus").font(.system(size: 12, weight: .regular))
+    let add = HStack(spacing: 6) {
+      Text("Add pinned pages")
+      plus
+    }
+    ViewThatFits(in: .horizontal) {
+      VStack(spacing: 1) {
+        add
+        Text("or drag a page here to pin it").font(.system(size: 11))
+      }
+      VStack(spacing: 1) {
+        add
+        Text("or drag a page here").font(.system(size: 11))
+      }
+      add
+      plus
+    }
+    .font(.system(size: 13))
+    .foregroundStyle(Color.primary.opacity(0.38))
+    .frame(maxWidth: .infinity)
+    .frame(height: AppletGrid.tileHeight)
+    .background(AppletDashedShape(highlighted: false))
   }
 }

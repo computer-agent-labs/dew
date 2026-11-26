@@ -471,4 +471,28 @@ final class FaviconLoaderTests: XCTestCase {
     try await waitUntil("asked again, found") { cache.image(for: url) != nil }
     XCTAssertEqual(network.asks, 2)
   }
+
+  func testRowImagePreferOfflineAndLoopbackSkipNetwork() async throws {
+    StubNetwork.reset { _ in .image(FaviconTestImages.png(width: 32, height: 32)) }
+    let loader = makeLoader()
+    let publicPage = URL(string: "https://example.org/article")!
+    let missingIcon = URL(string: "https://example.org/favicon.ico")!
+    let loopbackPage = URL(string: "http://127.0.0.1:8080/page")!
+
+    // While a live browser is loading (preferOffline: true), never fire speculative URLSession fetches.
+    XCTAssertNil(loader.rowImage(engineImage: nil, faviconURL: missingIcon, pageURL: publicPage, isPrivate: false, preferOffline: true))
+    XCTAssertNil(loader.rowImage(engineImage: nil, faviconURL: nil, pageURL: publicPage, isPrivate: false, preferOffline: true))
+    // Loopback hosts never query Google S2 even when preferOffline is false.
+    XCTAssertNil(loader.rowImage(engineImage: nil, faviconURL: nil, pageURL: loopbackPage, isPrivate: false, preferOffline: false))
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(StubNetwork.requestCount, 0, "no speculative network fetch while loading or for loopback hosts")
+
+    // Disk-cached icons still resolve immediately under preferOffline: true without hitting the network.
+    store.save(FaviconTestImages.image(red: 0, green: 0.8, blue: 0), for: favicon)
+    _ = loader.rowImage(engineImage: nil, faviconURL: favicon, pageURL: publicPage, isPrivate: false, preferOffline: true)
+    try await waitUntil("disk icon shown while loading") {
+      loader.rowImage(engineImage: nil, faviconURL: favicon, pageURL: publicPage, isPrivate: false, preferOffline: true) != nil
+    }
+    XCTAssertEqual(StubNetwork.requestCount, 0)
+  }
 }

@@ -448,4 +448,11 @@ final class UpdatesTests: XCTestCase {
     NightlyUpdates.set(false, defaults: defaults)
     XCTAssertNil(NightlyUpdates.feedURL(info: both, defaults: defaults))
   }
+
+  @MainActor
+  func testDewUpdatesFrameworkLoadsLazily() throws {
+    let factory = try XCTUnwrap(DewUpdatesLoader.loadFactory(), "DewUpdates.framework loads on demand")
+    let driver = factory.makeUpdater()
+    XCTAssertNil(driver.readyVersion)
+  }
 }

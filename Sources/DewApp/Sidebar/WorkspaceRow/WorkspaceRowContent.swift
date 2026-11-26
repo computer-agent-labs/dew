@@ -8,24 +8,26 @@ struct WorkspaceRowStrip: View {
   @Environment(AppState.self) private var app
 
   var body: some View {
-    let width = controller.rowFrame.width
-    let plan = WorkspaceRowSlots.plan(app, width: width)
-    let byID = WorkspaceRowSlots.byID(app)
-    let numbers = WorkspaceRowSlots.numbers(app)
-    ZStack(alignment: .topLeading) {
-      ForEach(Array(plan.cells.enumerated()), id: \.element.id) { index, cell in
-        if let workspace = byID[cell.id] {
-          let slot = plan.slot(cell, width: width)
-          WorkspaceRowTile(controller: controller, workspace: workspace, slot: index, number: numbers[cell.id])
-            .frame(width: slot.width, height: slot.height)
-            .offset(x: slot.minX, y: slot.minY)
+    if controller.isVisible {
+      let width = controller.rowFrame.width
+      let plan = WorkspaceRowSlots.plan(app, width: width)
+      let byID = WorkspaceRowSlots.byID(app)
+      let numbers = WorkspaceRowSlots.numbers(app)
+      ZStack(alignment: .topLeading) {
+        ForEach(Array(plan.cells.enumerated()), id: \.element.id) { index, cell in
+          if let workspace = byID[cell.id] {
+            let slot = plan.slot(cell, width: width)
+            WorkspaceRowTile(controller: controller, workspace: workspace, slot: index, number: numbers[cell.id])
+              .frame(width: slot.width, height: slot.height)
+              .offset(x: slot.minX, y: slot.minY)
+          }
         }
       }
+      // From the host's top-left corner, where the slots' frames are worked out from.
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      .accessibilityHidden(!controller.isInteractive)
+      .onChange(of: plan, initial: true) { _, _ in controller.planChanged() }
     }
-    // From the host's top-left corner, where the slots' frames are worked out from.
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .accessibilityHidden(!controller.isInteractive)
-    .onChange(of: plan, initial: true) { _, _ in controller.planChanged() }
   }
 }
 
@@ -125,11 +127,11 @@ struct WorkspaceRowIcon: View {
     let lit = isSelected || isDropTarget || isDragPlaceholder
     let pressed = workspaceRowPressed
     ZStack {
+      let showsChip = lit || (isHovered && !app.sidebar.isDragging)
       shape
         // Magic's plain glass is the selected tile's only; a drop target or a drag's place keeps the accent.
-        .fill(lit ? ((isSelected || !palette.plainGlassSelection ? palette.neutralSelection?.tile : nil)
-                     ?? palette.accentComplement.opacity(0.25)) : palette.frameHighlight)
-        .opacity(lit || isHovered && !app.sidebar.isDragging ? 1 : 0)
+        .fill(showsChip ? (lit ? ((isSelected || !palette.plainGlassSelection ? palette.neutralSelection?.tile : nil)
+                                  ?? palette.accentComplement.opacity(0.25)) : palette.frameHighlight) : .clear)
         // A press sinks it half a point, as a page row's key (no emboss on the selected one: 2026-11-08).
         .offset(x: pressed ? 0.5 : 0, y: pressed ? 1 : 0)
       if shownElsewhere { PressedInGlass(cornerRadius: WorkspaceRowSlots.cellRadius).allowsHitTesting(false) }

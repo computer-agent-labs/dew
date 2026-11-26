@@ -9,9 +9,9 @@ import os
 /// - The prompt going away is the other sign: once it's been gone for `settle`, the wait ends with what the default
 ///   browser is then, without waiting for the call. If the call comes back later, `onAnswer` runs, so a yes that was
 ///   slow to show still counts.
-/// - Once the change has begun (`changing`: http is Dew's, https not yet), the prompt going away doesn't end it: a second
-///   prompt (for https) or the rest of the change can follow; it waits for the call, up to `afterYes` with no prompt on
-///   screen (a prompt left up holds it, as the first one did).
+/// - Once the change has begun (`changing`: http is Dew's, https not yet), the prompt going away doesn't end it: http can
+///   read as Dew's a moment before https while macOS makes the change; it waits for the call, up to `afterYes` with no
+///   prompt on screen (a prompt left up holds it, as the first one did).
 /// - While the prompt is up the wait goes on, so Back waits for it, until `stopped` says to stop (Not now:
 ///   the prompt stays, and `onAnswer` still runs when it's answered).
 @MainActor

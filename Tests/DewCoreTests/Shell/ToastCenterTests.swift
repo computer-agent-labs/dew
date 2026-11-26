@@ -324,4 +324,44 @@ final class ToastCenterTests: ShellTestCase {
     XCTAssertFalse(center.isHovered)
     XCTAssertFalse(center.isDismissalScheduled)
   }
+
+  func testHoverSurvivesDismissUntilUnmountAndRevealsClearAllOnRepost() {
+    let center = makeCenter()
+    center.post(makeToast(id: "first"))
+    center.isHovered = true
+    scheduler.advance(by: ToastCenter.clearAllRevealDelay)
+    XCTAssertTrue(center.showsClearAll)
+
+    center.dismiss(id: "first")
+    XCTAssertTrue(center.toasts.isEmpty)
+    XCTAssertFalse(center.showsClearAll)
+    XCTAssertTrue(center.isHovered, "hover stays synced to mounted slide-out view until resetHoverIfEmpty()")
+
+    // Reposting while still hovered inside the mounted stack reschedules Clear all.
+    center.post(makeToast(id: "second"))
+    scheduler.advance(by: ToastCenter.clearAllRevealDelay)
+    XCTAssertTrue(center.showsClearAll)
+
+    // Unmounting after the stack actually empties resets hover.
+    center.dismiss(id: "second")
+    center.resetHoverIfEmpty()
+    XCTAssertFalse(center.isHovered)
+    XCTAssertFalse(center.showsClearAll)
+  }
+
+  func testHoverWhileEmptyAndClearAllBeforeRevealNeverShowClearAll() {
+    let center = makeCenter()
+    center.isHovered = true
+    scheduler.advance(by: ToastCenter.clearAllRevealDelay)
+    XCTAssertFalse(center.showsClearAll)
+
+    center.isHovered = false
+    center.post(makeToast(id: "a"))
+    center.isHovered = true
+    scheduler.advance(by: .milliseconds(200))
+    center.clearAll()
+    scheduler.advance(by: ToastCenter.clearAllRevealDelay)
+    XCTAssertFalse(center.showsClearAll)
+    XCTAssertFalse(center.isHovered)
+  }
 }

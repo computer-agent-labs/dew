@@ -1,19 +1,15 @@
 import Foundation
 
-/// One scale for every kind of row the bar can show (0–1000), so the best of them can lead the list whatever its kind
-/// (Lazy Search climb, 2026-11-10). Before, the order was fixed by kind: Go to, Search, 3 Top Hits, 3 Commands,
-/// Workspaces. An exact command ("pin" → Pin page) came 6th, and a workspace typed by name never reached the top 3.
+/// One scale for every kind of row the bar can show (0–1000), so its groups (Pages, Commands, Workspaces…) come in the
+/// order of their best row whatever their kind.
 ///
-/// A row at or above `leadThreshold` leads the list, above Search; at most two lead, of different kinds.
+/// None of them comes above the bar's top rows: Go to or Search, a page of that site to jump to, Ask Dew
+/// (`LazySearchOptionsBuilder.typedSections`). `leadThreshold` caps what may not outrank a named page (a folder, the
+/// page in front).
 public enum LazySearchScoring {
   public static let leadThreshold = 860
-  public static let maxLeads = 2
-  /// An open page named by its site or its title's start, when the typing points at it: switching to it comes before
-  /// Go to (920) and Search (2026-11-11).
+  /// An open page named by its site or its title's start, when the typing points at it: its group comes first.
   public static let switchToOpenPage = 950
-  /// A mode's keyword typed in full ("wiki", "agents", "ask"): its row ("Search Wikipedia ⇥") leads, above a command
-  /// named alike (up to 920 with its priority) and Go to (920), so Tab or Enter opens it.
-  public static let modeKeyword = 930
 
   /// What's typed, prepared once per keystroke (each row's score reads it; preparing it per row cost every keystroke
   /// thousands of small strings).
@@ -49,7 +45,7 @@ public enum LazySearchScoring {
   }
 
   /// Every typed word is a whole word of the title, and what's typed is specific (two words, or one of 5+ letters):
-  /// "alexi laiho", "easyringer". Such a page, if it's the only one, leads the list (it came after Search).
+  /// "ada park", "brightwater". Such a page, if it's the only one, heads the pages.
   public static func isPrecise(_ candidate: LazySearchRanking.SearchCandidate, terms: [Substring]) -> Bool {
     guard !terms.isEmpty, terms.count >= 2 || terms[0].count >= 5 else { return false }
     return terms.allSatisfy { candidate.titleTokens.tokens.contains($0) }
@@ -119,8 +115,7 @@ public enum LazySearchScoring {
     }
     // A past search ("pink bean bag – Google Search") isn't the site, so typing "goo" doesn't list every Google search
     // before Google itself. It still matches by the words of its title.
-    let isSearchPage = candidate.url.map(isSearchResultsPage) ?? false
-    if !isSearchPage, compact.count >= 2, let site = candidate.hostTokens.tokens.first, site.hasPrefix(compact) { return .site }
+    if !candidate.isSearchResultsPage, compact.count >= 2, let site = candidate.hostTokens.tokens.first, site.hasPrefix(compact) { return .site }
     if candidate.titleTokens.matches(terms) || candidate.hostTokens.matches(terms) {
       if let first = candidate.titleTokens.tokens.first, first.hasPrefix(terms[0]) { return .titleStart }
       return .words
@@ -228,7 +223,7 @@ public enum LazySearchScoring {
 
   // MARK: Agents
 
-  /// An agent typed by name ("cla" → Claude Code) leads as a workspace does; "agent" lists them all.
+  /// An agent typed by name ("cla" → Claude Code) heads its group as a workspace does; "agent" lists them all.
   public static func agentScore(name: String, query: String) -> Int {
     let typed = query.lowercased().trimmingCharacters(in: .whitespaces)
     guard typed.count >= 2 else { return 0 }
@@ -237,25 +232,6 @@ public enum LazySearchScoring {
     if name.hasPrefix(typed) { return typed.count >= 3 ? 905 : 760 }
     let terms = typed.split(omittingEmptySubsequences: true, whereSeparator: SearchTokens.isSeparator)
     return SearchTokens(name).matches(terms) ? 700 : 0
-  }
-
-  // MARK: Ask
-
-  /// Words a question or an instruction for the page starts with.
-  static let askWords: Set<String> = [
-    "what", "whats", "why", "how", "who", "whos", "when", "where", "which", "is", "are", "was", "does", "do", "did", "can",
-    "could", "should", "would", "will", "explain", "summarize", "summarise", "translate", "compare", "list", "write", "draft",
-    "rewrite", "tell", "give", "extract", "find", "show", "make",
-  ]
-
-  /// What's typed reads as something to ask Dew: three words or more, ending in "?" or starting with a question or
-  /// instruction word ("what does this say about refunds", "summarize the reviews"). Two words are a search.
-  public static func readsAsQuestion(_ text: String) -> Bool {
-    let words = text.lowercased().split(whereSeparator: { $0 == " " })
-    guard words.count >= 3 else { return false }
-    if text.hasSuffix("?") { return true }
-    let first = words[0].filter { $0.isLetter }
-    return askWords.contains(first)
   }
 
   // MARK: Go to
