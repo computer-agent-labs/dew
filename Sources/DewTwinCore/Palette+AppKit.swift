@@ -146,7 +146,7 @@ public final class Palette {
   /// Raspberry, or the accent in magic mode.
   public private(set) var accentComplement: NSColor = .accentComplement
   /// Accent for "here" modifiers (pink fallback).
-  public private(set) var accentHereModifier: NSColor = Swatch.pink
+  public private(set) var accentHereModifier: NSColor = Swatch.raspberry
   /// The Custom theme's frame gradient, top-leading to bottom-trailing (nil: the frame is `background`, flat).
   public private(set) var frameGradient: [NSColor]?
   /// How much grain lies over the frame (the Custom theme's, 0 otherwise): the grain layer's opacity.
@@ -333,7 +333,7 @@ public final class Palette {
       accent = .accentMain
       accentAlt = .accentSide
       accentComplement = .accentComplement
-      accentHereModifier = Swatch.pink
+      accentHereModifier = Swatch.raspberry
       preferredColorScheme = .dark
       titleBarColorScheme = .dark
       return
@@ -350,7 +350,7 @@ public final class Palette {
       accent = .accentMain
       accentAlt = .accentSide
       accentComplement = .accentComplement
-      accentHereModifier = Swatch.pink
+      accentHereModifier = Swatch.raspberry
       preferredColorScheme = setting == .light ? .light : setting == .dark ? .dark : nil
       titleBarColorScheme = preferredColorScheme
       return
@@ -359,7 +359,7 @@ public final class Palette {
     // accent / accentHereModifier: (page accent ?? wallpaper accent)?.monoChromeSafe ?? fallback
     let magicAccent: NSColor? = accentSource.map(Self.monoChromeSafeColor)
     accent = magicAccent ?? .accentMain
-    accentHereModifier = magicAccent ?? Swatch.pink
+    accentHereModifier = magicAccent ?? Swatch.raspberry
     accentComplement = accent
 
     // accentAlt: fig when the accent is monochrome, else the accent re-hued to 273.2
@@ -432,7 +432,7 @@ public final class Palette {
       accentAlt = .accentSide
     }
     accentComplement = accent
-    accentHereModifier = theme.hasOwnAccent ? accent : Swatch.pink
+    accentHereModifier = theme.hasOwnAccent ? accent : Swatch.raspberry
     preferredColorScheme = fixedDark.map { $0 ? .dark : .light }
     titleBarColorScheme = preferredColorScheme
   }
@@ -452,7 +452,7 @@ public final class Palette {
 
   private static let staticTitleBar = NSColor.staticBackground.highlighted(.low)
   private static let mandarinAlt = NSColor.accentMain.withHue(273.2)
-  private static let staticBackgroundHexes: Set<String> = [RGBA(r: 1, g: 252 / 255, b: 250 / 255).hex, RGBA(r: 21 / 255, g: 23 / 255, b: 30 / 255).hex]
+  private static let staticBackgroundHexes: Set<String> = [BrandColor.zero.rgba(dark: false).hex, BrandColor.zero.rgba(dark: true).hex]
 
   /// Old code compared `pageColor.hex` with `staticBackground.hex` (either appearance).
   private static func isStaticBackground(_ color: RGBA) -> Bool {
@@ -499,11 +499,12 @@ public enum InkGlass {
   /// The selected page's pill (white 9 %) and the selected workspace tile (white 12 %).
   public static let selection = NSColor.white.opacity(0.09)
   public static let tileSelection = NSColor.white.opacity(0.12)
-  /// The top bar's "Incognito" tag: fig's dark shade (`#c1b4ff`) at 16 % under `#d9d1ff`.
-  public static let tag = NSColor(hexLiteral: "c1b4ff").opacity(0.16)
+  /// The top bar's "Incognito" tag: fig's dark value (the catalog's: the ink glass is always dark) at 16 % under
+  /// `#d9d1ff`.
+  public static let tag = BrandColor.fig.nsColor(dark: true).opacity(0.16)
   public static let tagText = NSColor(hexLiteral: "d9d1ff")
-  /// Lazy Search's "Incognito" banner: fig at 14 % (`IncognitoSearchBanner`).
-  public static let searchBanner = NSColor(hexLiteral: "c1b4ff").opacity(0.14)
+  /// Lazy Search's "Incognito" banner: fig's dark value at 14 % (`IncognitoSearchBanner`).
+  public static let searchBanner = BrandColor.fig.nsColor(dark: true).opacity(0.14)
   /// Secondary text on ink (`#96969d`).
   public static let mutedText = NSColor(hexLiteral: "96969d")
   /// Text on ink (`#ececee`).

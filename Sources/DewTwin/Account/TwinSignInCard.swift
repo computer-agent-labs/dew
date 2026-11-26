@@ -854,7 +854,7 @@ final class TwinSignInLogo: NSView {
 }
 
 /// "welcome home" on two lines (the brand font 50 bold, at the font's own line height: today's negative line spacing is ignored) with the brand's three-stroke spark at
-/// its top right (grape, raspberry, mandarin capsules). In the sign-in intro (`showIntro`, `SignInWelcomeTitle`) it types
+/// its top right (fig, raspberry, mandarin capsules). In the sign-in intro (`showIntro`, `SignInWelcomeTitle`) it types
 /// itself in a letter at a time (`letterOpacity`) in the intro's ink (`ink(glyph:)`, glyphs 8–18), laid out as at rest
 /// from the first letter; on the glass it's one row, "home" beside "welcome", centred where the two lines are, and drops
 /// to its own line as the words glide into place (`homeSlide`); then the strokes pop in one after another (`stroke(at:)`).
@@ -882,8 +882,8 @@ final class TwinSignInWelcomeTitle: NSView, TwinListRow {
     label.isHidden = true
     addSubview(label)
     for line in lines { layer?.addSublayer(line.layer) }
-    for color in [NSColor(srgbRed: 0.56, green: 0.42, blue: 1, alpha: 1), NSColor(srgbRed: 1, green: 0.3, blue: 0.439, alpha: 1),
-                  NSColor(srgbRed: 1, green: 0.588, blue: 0.22, alpha: 1)] {
+    // The catalog's fig, raspberry and mandarin, their light values in both appearances (main 30e89c16f).
+    for color in [BrandColor.fig.nsColor(dark: false), BrandColor.raspberry.nsColor(dark: false), BrandColor.mandarin.nsColor(dark: false)] {
       let s = TwinStillShapeLayer()
       s.fillColor = color.cgColor
       layer?.addSublayer(s)

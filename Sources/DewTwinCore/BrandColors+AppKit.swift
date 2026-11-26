@@ -4,6 +4,16 @@ import AppKit
 
 public extension BrandColor {
   var color: NSColor { nsColor }
+
+  /// The catalog colour as the light (or dark) appearance draws it, the same in both (today's `color(dark:)`, main
+  /// 30e89c16f): for art that doesn't follow the appearance (the sign-in spark, the Update ready sketch) and for chrome
+  /// that is always dark (incognito's ink glass).
+  func nsColor(dark: Bool) -> NSColor {
+    guard let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) else { return nsColor }
+    var resolved: CGColor?
+    appearance.performAsCurrentDrawingAppearance { resolved = nsColor.cgColor }
+    return resolved.flatMap { NSColor(cgColor: $0) } ?? nsColor
+  }
 }
 
 /// Code swatches.
@@ -22,8 +32,6 @@ public enum Swatch {
   public static let yellow = NSColor(hexLiteral: "ddab41")
   public static let green = NSColor(hexLiteral: "8bc341")
   public static let teal = NSColor(hexLiteral: "42ca7c")
-  public static let yc = NSColor(hexLiteral: "F26522")
-  public static let slack = NSColor(hexLiteral: "441949")
 }
 
 /// Semantic brand colours (the twin's, on NSColor).
@@ -43,11 +51,8 @@ public extension NSColor {
   static let alert = Swatch.alertRed
   static let failure = Swatch.alertRed
   static let success = Swatch.teal
-  static let collaboration = Swatch.blue
   static let information = Swatch.blue
   static let star = Swatch.yellow
-  static let lookItUp = Swatch.yellow
-  static let duplicate = Swatch.yellow
   static let dewAgent = Swatch.fig
   static let mildDanger = Swatch.raspberry
   /// `lightModeOnlyShadow` @ 18%: black shadow in light mode, invisible in dark mode.

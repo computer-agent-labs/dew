@@ -537,8 +537,9 @@ final class TwinUpdateReadyIcon: NSView {
   private let circle = TwinStillShapeLayer()
   private let arrowLayer = TwinStillShapeLayer()
 
-  private static let mandarin = CGColor(red: 1, green: 0.588, blue: 0.22, alpha: 1)
-  private static let fig = CGColor(red: 0.573, green: 0.447, blue: 1, alpha: 1)
+  // The catalog's mandarin and fig, their light values (main 30e89c16f).
+  private static let mandarin = BrandColor.mandarin.nsColor(dark: false).cgColor
+  private static let fig = BrandColor.fig.nsColor(dark: false).cgColor
   private static let paper = CGColor(gray: 0.984, alpha: 1)
 
   override init(frame: NSRect) {

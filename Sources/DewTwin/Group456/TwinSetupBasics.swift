@@ -417,7 +417,7 @@ final class TwinAIColumn: TwinSetupPageColumn {
 
   private static func aiState(_ system: OnboardingSystem) -> TwinSetupSettingRow.State {
     let on = system.aiOn
-    return .init(detail: "", toggle: on, symbol: "slider.horizontal.3", symbolColor: on ? TwinSetupColors.grape : .secondaryLabelColor)
+    return .init(detail: "", toggle: on, symbol: "slider.horizontal.3", symbolColor: on ? TwinSetupColors.fig : .secondaryLabelColor)
   }
 
   override func readState() {

@@ -723,7 +723,8 @@ final class TwinSignInIntroGlass: NSView {
       frost?.isHidden = false
       frost?.alphaValue = CGFloat(frame.frost)
       let amount = timing.darkTint(at: frame.rippleTime, glass: frame.glass), w = amount * amount
-      let violet = (r: 0.26, g: 0.2, b: 0.45), ink = (r: 21.0 / 255, g: 23.0 / 255, b: 30.0 / 255)
+      // Zero's dark value, which the dark tint ends on (main 30e89c16f).
+      let violet = (r: 0.26, g: 0.2, b: 0.45), ink = BrandColor.zero.rgba(dark: true)
       tint.isHidden = false
       tint.fillColor = NSColor(srgbRed: CGFloat(violet.r + (ink.r - violet.r) * w), green: CGFloat(violet.g + (ink.g - violet.g) * w),
                                blue: CGFloat(violet.b + (ink.b - violet.b) * w), alpha: CGFloat(Palette.glassFillOpacity(dark: true))).cgColor
