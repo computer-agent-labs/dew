@@ -120,6 +120,23 @@ final class GoogleBrowserSignInTests: XCTestCase {
     XCTAssertFalse(flow.take(URL(string: "http://127.0.0.1:\(port)/google-return?state=\(state)&code=again")!), "answers once")
   }
 
+  /// Only this very app opens the page in its own window; another Dew (the installed one, for a dev copy) gets it like
+  /// any browser, so the page opens where that Dew is signed in to Google.
+  func testOwnWindowOnlyWhenTheDefaultBrowserIsThisApp() {
+    let this = "com.dewbrowser.macos.dev"
+    let cases: [(String?, String?, Bool, String)] = [
+      (this, this, true, "this app"),
+      ("com.dewbrowser.macos", this, false, "the installed Dew, from a dev copy"),
+      ("com.dewbrowser.macos.dev.other", this, false, "another dev build"),
+      ("com.apple.Safari", this, false, "another browser"),
+      (nil, this, false, "no default browser"),
+      (nil, nil, false, "no ids at all"),
+    ]
+    for (defaultBrowser, own, expected, what) in cases {
+      XCTAssertEqual(GoogleBrowserSignIn.opensInOwnWindow(defaultBrowser: defaultBrowser, this: own), expected, what)
+    }
+  }
+
   func testCancelStopsListening() async throws {
     let flow = GoogleBrowserSignIn(config: config)
     let answered = expectation(description: "cancelled")
