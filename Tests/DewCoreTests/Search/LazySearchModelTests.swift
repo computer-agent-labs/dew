@@ -200,6 +200,9 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(top(ask).first, "go")
     XCTAssertFalse(ask.flatOptions.contains { $0.id == "Mode|ask" }, "nor its mode when ask.com completes")
     XCTAssertNotEqual(ask.tabTarget?.mode, .filter(.askDew), "Tab completes the site")
+    _ = ask.handleTab()
+    XCTAssertNil(ask.filterValue, "Tab didn't open Ask Dew")
+    model.setAutocompleteSuggestion(nil)
     model.searchText = "new page"
     XCTAssertEqual(top(model), ["search", "dewAgent"])
     XCTAssertEqual(titles(model).first { !$0.isEmpty }, "Commands", "the command named so: its group first")

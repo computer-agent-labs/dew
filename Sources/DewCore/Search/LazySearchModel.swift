@@ -1637,10 +1637,7 @@ extension LazySearchModel {
       return index.map { ($0, mode) }
     }
     let keyword = keywordMode
-    // (Ask Dew's keyword over a web page, "ask" completing to ask.com: no Ask Dew there, Tab completes the site.)
-    let goesToPage = flatOptions.first.map { if case .goTo = $0.action { return true }; return false } ?? false
-    if let mode = keyword, !Self.isListedSite(mode), !Self.isAppMode(mode),
-       !(goesToPage && mode == .filter(.askDew)) { return keywordTarget(mode) }
+    if let mode = keyword, !Self.isListedSite(mode), !Self.isAppMode(mode) { return keywordTarget(mode) }
     if let option = selectedOption, let mode = tabMode(for: option) { return (highlightedIndex, mode) }
     // The empty bar: Commands, not an agent listed above it (an agent's row takes Tab only when highlighted).
     if text.trimmingCharacters(in: .whitespaces).isEmpty, filterValue == nil, siteSearch == nil, omniboxExtension == nil,
@@ -1693,7 +1690,11 @@ extension LazySearchModel {
   private var keywordMode: LazySearchMode? {
     let typed = text.trimmingCharacters(in: .whitespaces)
     guard !completesOneLetter, filterValue == nil, omniboxExtension == nil, siteSearch == nil, !typed.isEmpty else { return nil }
-    return mode(forKeyword: typed)
+    let mode = mode(forKeyword: typed)
+    // Ask Dew's keyword over a web page ("ask" completing to a visited ask.com): no Ask Dew there, and Tab completes
+    // the site.
+    if mode == .filter(.askDew), let first = flatOptions.first, case .goTo = first.action { return nil }
+    return mode
   }
 
   /// What Tab does from a row, for its key's tooltip.
