@@ -54,14 +54,34 @@ public final class Preferences {
   /// the changes still being tried out (`enableWorkspaceRow`); off brings them in. Its default is
   /// `classicSidebarDefault` (off for a new account in the app). It replaces an earlier
   /// "Workspace row" switch: a Mac that had that on comes in with this off (`moveLegacyKeys`).
+  /// Only an account with the switch (`classicSidebarShown`) has it on; for everyone else it reads off and setting it
+  /// does nothing.
   public var classicSidebar: Bool {
-    didSet {
-      defaults.set(classicSidebar, forKey: Keys.classicSidebar)
-      if classicSidebar != oldValue { onClassicSidebarChange?() }
+    get { classicSidebarShown && classicSidebarChoice }
+    set {
+      guard classicSidebarShown else { return }
+      classicSidebarChoice = newValue
     }
   }
-  /// Told of every flip, however it's made (Settings, `dew settings`, a test setting `enableWorkspaceRow`): the app
-  /// switches the Locked section with it (`AppServices.lockedSectionSwitched`).
+  /// The switch as stored: the choice of an account that has it.
+  private var classicSidebarChoice: Bool {
+    didSet {
+      defaults.set(classicSidebarChoice, forKey: Keys.classicSidebar)
+      if classicSidebarChoice != oldValue, classicSidebarShown { onClassicSidebarChange?() }
+    }
+  }
+  /// The account has Classic sidebar's switch (through the server's test cohorts, `DewFlag.classicSidebar`). Without
+  /// it the switch is hidden and Classic sidebar off, whatever is stored, so
+  /// adding someone to the cohort later gives them their own choice back. The app sets it from the signed-in account
+  /// (`classicSidebarShownDefault` at launch, then every check-in); not stored.
+  public var classicSidebarShown: Bool {
+    didSet { if classicSidebarShown != oldValue, classicSidebarChoice { onClassicSidebarChange?() } }
+  }
+  /// `classicSidebarShown` when a `Preferences` is made. The app sets it from the cached account at launch; shown
+  /// otherwise: automated runs and tests flip the switch as before.
+  public static var classicSidebarShownDefault = true
+  /// Told of every flip, however it's made (Settings, `dew settings`, a test setting `enableWorkspaceRow`, the account
+  /// gaining or losing the switch): the app switches the Locked section with it (`AppServices.lockedSectionSwitched`).
   @ObservationIgnored public var onClassicSidebarChange: (() -> Void)?
   /// Classic sidebar when nothing is stored. The app sets it off for its own launches (`AppServices`, which also
   /// keeps someone who already uses Dew on the sidebar they have). On otherwise: automated runs and tests, written for
@@ -82,8 +102,10 @@ public final class Preferences {
     didSet { if lockedSectionForTests != oldValue { onClassicSidebarChange?() } }
   }
   /// The same from `defaults` before a `Preferences` is made (the library loads first, and its tidy-up must know):
-  /// the switch, else the workspace row's switch it took over, else on.
+  /// off without the switch (`classicSidebarShownDefault`); else the switch, else the workspace row's switch it took
+  /// over, else the default.
   public static func lockedSectionEnabled(in defaults: UserDefaults) -> Bool {
+    guard classicSidebarShownDefault else { return true }
     if let safe = defaults.object(forKey: Keys.classicSidebar) as? Bool { return !safe }
     if let row = defaults.object(forKey: Keys.legacyWorkspaceRow) as? Bool { return row }
     return !classicSidebarDefault
@@ -193,7 +215,8 @@ public final class Preferences {
     showLinksOnHover = defaults.object(forKey: Keys.showLinksOnHover) as? Bool ?? false
     automaticPageWidthFit = defaults.object(forKey: Keys.automaticPageWidthFit) as? Bool ?? true
     downloadsFolder = Self.storedDownloadsFolder(defaults)
-    classicSidebar = defaults.object(forKey: Keys.classicSidebar) as? Bool ?? Self.classicSidebarDefault
+    classicSidebarChoice = defaults.object(forKey: Keys.classicSidebar) as? Bool ?? Self.classicSidebarDefault
+    classicSidebarShown = Self.classicSidebarShownDefault
     allowThirdPartyCookies = defaults.object(forKey: Keys.allowThirdPartyCookies) as? Bool ?? false
     prefer60FPS = !(defaults.object(forKey: Keys.highRefreshRate) as? Bool ?? false)
     highRefreshRate = Self.storedHighRefreshRate(defaults)

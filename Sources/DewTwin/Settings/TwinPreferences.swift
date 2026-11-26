@@ -978,9 +978,12 @@ enum TwinGeneralPreferences {
                                             set: { ctx.setBoolPreference(.preferHardwareVideoOnYouTube, $0) })),
         ]),
         TwinSettings.Group(title: "Experimental", footer: nil, rows: [
+        ] + (ctx.showsClassicSidebar ? [
+          // Only for the accounts with its flag (`DewFlag.classicSidebar`).
           TwinSettings.Row(title: "Classic sidebar",
                            subtitle: "Keeps the sidebar as it is. Turn it off to try what's new: workspaces in a row under the title, and locked pages in their own section above Tidy and Clear.",
                            control: pref(.classicSidebar)),
+        ] : []) + [
           TwinSettings.Row(title: "Play protected video with WebKit",
                            subtitle: "Streaming sites open in a WebKit page, like Safari, so their protected video plays. If it can't play there, Dew tries Chromium, then offers Safari or Chrome.",
                            control: pref(.playProtectedVideoWithWebKit)),

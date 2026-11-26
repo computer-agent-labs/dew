@@ -94,6 +94,8 @@ public enum LazySearchSettings {
         pool.contains { $0 == word || (word.count >= 3 && $0.hasPrefix(word)) }
       }
       guard words.allSatisfy({ has(titleWords, $0) || has(otherWords, $0) }) else { continue }
+      // Not a switch this account doesn't have (`DewSettings.isHidden`).
+      if DewSettings.isHidden(setting.key, env: env) { continue }
       let now = setting.get(env)
       var target: String?
       var verb = "Open"

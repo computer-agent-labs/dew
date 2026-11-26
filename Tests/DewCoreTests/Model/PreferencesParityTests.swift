@@ -178,6 +178,36 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertNil(defaults.object(forKey: "enableWorkspaceRow"))
   }
 
+  /// Classic sidebar's switch is only the flagged accounts': without it Classic sidebar reads off,
+  /// setting it does nothing, and the stored choice waits; gaining or losing the switch flips the sidebar when the
+  /// choice was on. Before a `Preferences` is made, the Locked section is on without the switch.
+  func testClassicSidebarOnlyWithTheSwitch() {
+    defer { Preferences.classicSidebarShownDefault = true }
+    defaults.set(true, forKey: Preferences.Keys.classicSidebar)
+    Preferences.classicSidebarShownDefault = false
+    XCTAssertTrue(Preferences.lockedSectionEnabled(in: defaults))
+    let prefs = Preferences(defaults: defaults)
+    var flips = 0
+    prefs.onClassicSidebarChange = { flips += 1 }
+    XCTAssertFalse(prefs.classicSidebar)
+    XCTAssertTrue(prefs.lockedSectionEnabled)
+    prefs.setBool(.classicSidebar, false)
+    prefs.enableWorkspaceRow = false
+    XCTAssertEqual(defaults.object(forKey: Preferences.Keys.classicSidebar) as? Bool, true, "hidden: the stored choice stays")
+    XCTAssertEqual(flips, 0)
+
+    prefs.classicSidebarShown = true
+    XCTAssertTrue(prefs.classicSidebar, "the switch back: the choice it had")
+    XCTAssertEqual(flips, 1)
+    prefs.classicSidebar = false
+    XCTAssertEqual(flips, 2)
+    prefs.classicSidebarShown = false
+    XCTAssertEqual(flips, 2, "choice off: losing the switch changes nothing")
+    Preferences.classicSidebarShownDefault = true
+    defaults.set(true, forKey: Preferences.Keys.classicSidebar)
+    XCTAssertFalse(Preferences.lockedSectionEnabled(in: defaults), "with the switch: the stored choice")
+  }
+
   func testRetiredLiquidGlassSettingsAreRemoved() {
     defaults.set(false, forKey: "liquidGlass")
     defaults.set(0.8, forKey: "liquidGlassTint")

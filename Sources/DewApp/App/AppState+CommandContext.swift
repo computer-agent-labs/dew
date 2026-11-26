@@ -779,6 +779,7 @@ extension AppState: CommandContext {
 
   /// Incognito's window keeps its own dark look: the theme isn't changed from there (another Mac's sync still is).
   var themeLockedByIncognito: Bool { showsIncognito }
+  var showsClassicSidebar: Bool { preferences.classicSidebarShown }
 
   /// In incognito the picker shows `ThemePickerView.incognitoMessage` and stays on the theme in use.
   func showThemePicker() {

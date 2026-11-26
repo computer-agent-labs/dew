@@ -152,6 +152,10 @@ extension AppDelegate {
       if afterSignIn, let backend { backend.reports.clear(); Task { await backend.reports.refresh() } }
       app?.reconcileAccountOnboarding()
       app?.offerSigmaOSDataIfNeeded()
+      // Classic sidebar's switch: the account's flag, as the server says now (the sidebar follows a change at once).
+      if AppServices.gatesClassicSidebar, let app, let profile = backend?.account.profile {
+        app.preferences.classicSidebarShown = profile.has(.classicSidebar)
+      }
     }
     app.reconcileAccountOnboarding()
     let dataDirectory = options.dataDirectory
