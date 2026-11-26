@@ -360,8 +360,8 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
   private weak var errorsScroll: NSScrollView?
 
   func present(from anchor: NSView, closed: @escaping () -> Void) -> DewPopover {
-    let controller = NSViewController()
-    controller.view = self
+    // On the frame's frost, as today's `dewPopover` gives content with no fill of its own (`DewPopoverFallbackFill`).
+    let controller = DewPopoverFallbackFill.controller(self, app: app)
     let popover = DewPopover()
     popover.behavior = staysWhileDewIsBehind ? .semitransient : .transient
     popover.contentViewController = controller

@@ -1121,7 +1121,8 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
       show(popover, tries: tries + 1)
       return
     }
-    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+    // `arrowEdge: .top`: above the keys, its tip down at them (`.maxY` is the bottom of a flipped anchor: it hung below).
+    popover.show(relativeTo: anchor.bounds, of: anchor, side: .top)
   }
 
   private func close() {

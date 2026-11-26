@@ -1571,8 +1571,8 @@ final class TwinTitlePill: NSView {
     E2EViewFramesTwin.tag(content, "topbar.sitePreferences")
     let size = CGSize(width: 350, height: content.height(width: 350))
     content.frame = CGRect(origin: .zero, size: size)
-    let controller = NSViewController()
-    controller.view = content
+    // On the frame's frost, as today's `dewPopover` gives content with no fill of its own (`DewPopoverFallbackFill`).
+    let controller = DewPopoverFallbackFill.controller(content, app: app)
     let popover = DewPopover()
     // the top bar's site settings: a click on its anchor closes it and goes on (today's anchorClickPassesThrough).
     popover.anchorClickOnlyCloses = false

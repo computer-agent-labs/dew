@@ -932,9 +932,9 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
       }
       self.popover?.performClose(nil)
     }
-    let controller = NSViewController()
-    controller.view = view
     view.frame = CGRect(origin: .zero, size: view.fittingSize)
+    // On the frame's frost, as today's `dewPopover` gives content with no fill of its own (`DewPopoverFallbackFill`).
+    let controller = DewPopoverFallbackFill.controller(view, app: app)
     let popover = DewPopover()
     popover.contentViewController = controller
     popover.contentSize = view.frame.size

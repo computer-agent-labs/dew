@@ -1107,25 +1107,27 @@ final class DewBubbleShadowWindow: NSPanel {
 @MainActor
 final class DewPopoverFallbackFill: NSView {
   let content: NSView
-  private let app: AppState
+  private let app: AppState?
   private let fill = CALayer()
   private var observation: TwinObservation?
   /// The theme's background and the frame's glass fill in each look, as the observation last read them (port rule 1:
-  /// `layout()` reads only these).
+  /// `layout()` reads only these). With no theme (today's agents panel: its hosting view has no `Palette`), the window's
+  /// background colour at the plain glass fill, as `popoverFill` falls back to.
   private struct Look: Equatable {
     var background: NSColor
     var light: Double
     var dark: Double
-    @MainActor init(_ palette: Palette) {
-      background = palette.background
-      light = palette.frameGlassFillOpacity(dark: false)
-      dark = palette.frameGlassFillOpacity(dark: true)
+    @MainActor init(_ palette: Palette?) {
+      background = palette?.background ?? .windowBackgroundColor
+      light = palette?.frameGlassFillOpacity(dark: false) ?? Palette.glassFillOpacity(dark: false)
+      dark = palette?.frameGlassFillOpacity(dark: true) ?? Palette.glassFillOpacity(dark: true)
     }
   }
   private var look: Look
 
-  init(_ content: NSView, app: AppState) {
-    look = Look(app.palette)
+  /// `content` on the frost in `app`'s theme, or with no theme when `app` is nil.
+  init(_ content: NSView, app: AppState?) {
+    look = Look(app?.palette)
     self.content = content
     self.app = app
     super.init(frame: content.frame)
@@ -1134,11 +1136,20 @@ final class DewPopoverFallbackFill: NSView {
     fill.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
     layer?.addSublayer(fill)
     addSubview(content)
+    guard let app else { return }
     observation = TwinObservation(value: { [weak app] in app.map { Look($0.palette) } }, changed: { [weak self] _ in
       guard let self else { return }
-      self.look = Look(self.app.palette)
+      self.look = Look(self.app?.palette)
       self.needsLayout = true
     })
+  }
+
+  /// A popover's content controller with `content` on the frost (`dewPopover`'s for content with no fill of its own),
+  /// sized as `content` is now.
+  static func controller(_ content: NSView, app: AppState) -> NSViewController {
+    let controller = NSViewController()
+    controller.view = DewPopoverFallbackFill(content, app: app)
+    return controller
   }
 
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }

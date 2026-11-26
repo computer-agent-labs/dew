@@ -11,7 +11,7 @@ extension PopoverGlassProbe {
     popover.behavior = .transient
     let controller = NSViewController()
     let panel = TwinAgentsPanel()
-    controller.view = ((NSApp.delegate as? AppDelegate)?.appState).map { DewPopoverFallbackFill(panel, app: $0) } ?? panel
+    controller.view = DewPopoverFallbackFill(panel, app: nil)
     controller.preferredContentSize = panel.fittingSize
     popover.contentViewController = controller
     popover.contentSize = panel.fittingSize
