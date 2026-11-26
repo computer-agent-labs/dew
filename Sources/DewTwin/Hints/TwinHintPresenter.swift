@@ -120,10 +120,12 @@ final class HintPresenter {
   private var ticker: Timer?
   /// When the card's place last changed (uptime): a while after, the ticker slows down.
   private var lastMoved: TimeInterval = 0
-  /// What VoiceOver was last told of: each hint and each tour step is said once.
+  /// What VoiceOver was last told of: each hint and each tour step is said once, however often its card comes back.
+  /// A step is said again only when its words ask for another control (`TourCardModel.asks`) or Hop's way back: not
+  /// for a count in its words changing, or its control going out of sight and back.
   private enum Said: Equatable {
     case hint(epoch: Int, token: Int)
-    case tour(TourStep)
+    case tour(TourStep, asks: HintAnchorID?, away: Bool)
   }
   private var said: Said?
   private var exit: Task<Void, Never>?
@@ -323,12 +325,14 @@ final class HintPresenter {
     spotlight?.sync(animated: animated)
   }
 
-  /// VoiceOver hears the card: it never takes the keyboard, so nothing else would say it's there. Once per hint and per
-  /// tour step, not each time the card comes back on screen.
+  /// VoiceOver hears the card: it never takes the keyboard, so nothing else would say it's there. Once per hint, and per
+  /// tour step and the control its words ask for (the sidebar's next part, Set Up with Dew's New chat and then its
+  /// prompt) or Hop's way back. Not each time the card comes back on screen or its control does, or a count in its
+  /// words changes (Set Up's pages).
   private func announceOnce(_ next: Content) {
     let saying: Said = switch next {
     case .hint(let model): .hint(epoch: endedEpoch, token: model.token)
-    case .tour(let model): .tour(model.step)
+    case .tour(let model): .tour(model.step, asks: model.asks, away: model.away)
     }
     guard saying != said else { return }
     said = saying
@@ -626,6 +630,8 @@ final class HintPresenter {
     case .practiceDoneButton: Metrics.leftIconWidth
     case .lazySearchButton, .dewAgentButton, .focusModeButton: Metrics.topBarButtonHeight
     case .dewAgentSetupPrompt: 27
+    // (Dew Agent's New chat, in its panel's header.)
+    case .dewAgentNewChat: 20
     // (`WorkspaceActionsRow.height`.)
     case .tidyBroom, .clearButton: TabListRowMetrics.actionsHeight
     // (In the sidebar's bottom bar a corner button; in the workspace column, a tile.)
@@ -656,6 +662,7 @@ final class HintPresenter {
     case .practiceDoneButton: Metrics.tabActionCornerRadius
     case .allWorkspacesButton, .quickButton, .sidebarCreateButton, .agentsHubButton, .sharedWithMeButton: 10
     case .dewAgentSetupPrompt: 13.5
+    case .dewAgentNewChat: 8
     }
   }
 
