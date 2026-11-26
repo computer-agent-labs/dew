@@ -390,9 +390,12 @@ struct TopBarLeftSegment: View {
     }
   }
 
-  /// One of the row's buttons: Lazy Search as it always was here, any other as the top bar draws it.
+  /// One of the row's buttons: Lazy Search as it always was here, Ask Dew as the top bar draws it (its default place
+  /// since 2026-11-26), any other as `TopBarItemButton`.
   @ViewBuilder private func rowButton(_ item: ButtonLayout.Item) -> some View {
-    if item == .builtIn(.lazySearch) {
+    if item == .builtIn(.dewAgent) {
+      TopBarDewAgentButton()
+    } else if item == .builtIn(.lazySearch) {
       Button { app.openCommandBar?(CommandBarRequest(mode: .search)) } label: {
         Image(systemName: "magnifyingglass")
       }
@@ -446,6 +449,32 @@ private struct AtMostWidthLayout: Layout {
 
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
     subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+  }
+}
+
+/// Ask Dew, in the sidebar's row by default or in the top bar's cluster: the tour's anchor, its tooltips, and its glyph lit
+/// while the chat shows or the page is being reworded.
+struct TopBarDewAgentButton: View {
+  @Environment(\.toolbarInk) private var ink
+  @Environment(AppState.self) private var app
+
+  var body: some View {
+    // `dew.sparkle.filled` in Dew Agent's colour while the chat shows or the page is being reworded (then it pulses).
+    // Hidden with Ask Dew off in Settings › AI (`BarButtons.applies`).
+    let dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
+    let rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
+    Button { app.commandSystem?.env.run(.toggleAssistant) } label: {
+      DewImage.symbol(dewAgentActive || rewording ? .dewAgentFilled : .dewAgent)
+        .pulsing(rewording, intensity: .strong)
+        .foregroundColor(dewAgentActive || rewording ? ink?.accent(.dewAgent) ?? .dewAgent : ink?.icon ?? .secondary)
+    }
+    .buttonStyle(TopBarButtonStyle())
+    .dewToolTip([DewToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant)), DewToolTip("Reword page/selection")])
+    .accessibilityLabel("Ask Dew")
+    .accessibilityIdentifier("topbar.dewAgent")
+    .e2eFrame("topbar.dewAgent")
+    .uiAnchor("topbar.dewAgent")
+    .hintAnchor(.dewAgentButton)
   }
 }
 
@@ -640,20 +669,7 @@ struct TopBarRightButtons: View {
       .e2eFrame("topbar.focusMode")
       .hintAnchor(.focusModeButton)
     case .builtIn(.dewAgent):
-      // `dew.sparkle.filled` in Dew Agent's colour while the chat shows or the page is being reworded (then it pulses).
-      // Hidden with Ask Dew off in Settings › AI (`BarButtons.applies`).
-      let dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
-      let rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
-      Button { app.commandSystem?.env.run(.toggleAssistant) } label: {
-        DewImage.symbol(dewAgentActive || rewording ? .dewAgentFilled : .dewAgent)
-          .pulsing(rewording, intensity: .strong)
-          .foregroundColor(dewAgentActive || rewording ? ink?.accent(.dewAgent) ?? .dewAgent : ink?.icon ?? .secondary)
-      }
-      .buttonStyle(TopBarButtonStyle())
-      .dewToolTip([DewToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant)), DewToolTip("Reword page/selection")])
-      .accessibilityIdentifier("topbar.dewAgent")
-      .uiAnchor("topbar.dewAgent")
-      .hintAnchor(.dewAgentButton)
+      TopBarDewAgentButton()
     case .builtIn(.downloads):
       DownloadsGlyph()
         .e2eFrame("topbar.downloads")
@@ -842,7 +858,9 @@ struct TitleBarPill: View {
   /// `fold`'s out (the rest in a "…" at the end). Reload only while the pill or its title is hovered (never while customizing: its chip is in the
   /// editor's Shown when needed), and the ones that only show when they apply (Picture in Picture, passwords, translate)
   /// just before Copy link, or last without it. The person's own buttons and the top bar's built-ins moved here are on
-  /// the main row's pill only: a command acts on the main window's page, not the side page's or a mini-window's.
+  /// the main row's pill only: a command acts on the main window's page, not the side page's or a mini-window's. So are
+  /// the workspace's pinned extensions, right before Copy link (after the ones that come and go, so those never move
+  /// them), or last without it.
   private func rightButtons(_ fold: ButtonFold?, hovered: Bool? = nil) -> [PillButton] {
     var situational = Self.situational(tab: tab, miniWindow: miniWindow, app: app).map(PillButton.builtIn)
     let shown = fold.map { Set($0.shown) }
@@ -853,6 +871,7 @@ struct TitleBarPill: View {
       case .builtIn(.copyLink):
         b += situational
         situational = []
+        if extensionPlaces > 0 { b.append(.extensions) }
         b.append(.builtIn(.copyLink))
       case .builtIn(.backForward): break
       case .builtIn(let other): if showsOwnButtons, BarButtons.applies(other, app: app) { b.append(.other(other)) }
@@ -861,7 +880,8 @@ struct TitleBarPill: View {
       case .unknown: break
       }
     }
-    return Self.spacedOut(b + situational) + (fold?.folded.isEmpty == false ? [.overflow] : [])
+    let extensions: [PillButton] = extensionPlaces > 0 && !b.contains(.extensions) ? [.extensions] : []
+    return Self.spacedOut(b + situational + extensions) + (fold?.folded.isEmpty == false ? [.overflow] : [])
   }
 
   /// Spaces only between two buttons (reload, hidden while the pointer is away, can leave one first).
@@ -873,6 +893,14 @@ struct TitleBarPill: View {
     }
     while out.last?.isSpace == true { out.removeLast() }
     return out
+  }
+
+  /// The icons the workspace's pinned extensions take in the main row's pill (`ExtensionPillLayout`); 0 elsewhere.
+  private var extensionPlaces: Int { showsOwnButtons ? Self.extensionPlaceCount(app) : 0 }
+
+  static func extensionPlaceCount(_ app: AppState) -> Int {
+    guard let extensions = app.extensions, let ws = app.currentWorkspace else { return 0 }
+    return extensions.pillLayout(in: ws.id).places
   }
 
   /// The main row's pill: the person's own buttons, and the editor's (`ButtonEditing`).
@@ -934,18 +962,20 @@ struct TitleBarPill: View {
       + (app.runtime.isPrivate(tab) ? IncognitoTag.width + IncognitoTag.leading : 0) + navigation
     let crumb = app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true && tab.workspace != nil
     let right = situational(tab: tab, miniWindow: false, app: app).reduce(0) { $0 + situationalWidth($1, tab: tab, app: app, iconWidth: iconWidth) }
-      + (foldable(app).isEmpty ? 0 : iconWidth)
+      + (foldable(app).isEmpty ? 0 : iconWidth) + (side ? 0 : CGFloat(extensionPlaceCount(app)) * iconWidth)
     return left + 10 + ButtonFit.titleMinimum + (crumb ? ButtonFit.breadcrumbMinimum : 0) + right
   }
 
   enum TitleButton: Hashable { case reload, pip, passwords, translator, copyLink, widthFit, project }
 
-  /// A built-in, one moved here from the top bar, one of the person's own, a space, or the "…" of the ones that folded.
+  /// A built-in, one moved here from the top bar, one of the person's own, a space, the workspace's pinned extensions,
+  /// or the "…" of the ones that folded.
   enum PillButton: Hashable {
     case builtIn(TitleButton)
     case other(ButtonLayout.BuiltIn)
     case command(CommandID)
     case space(Int)
+    case extensions
     case overflow
 
     var isSpace: Bool {
@@ -962,7 +992,7 @@ struct TitleBarPill: View {
       case .other(let b): return .builtIn(b)
       case .command(let id): return .command(id)
       case .space(let n): return .space(n)
-      case .overflow: return nil
+      case .extensions, .overflow: return nil
       }
     }
   }
@@ -1078,6 +1108,7 @@ struct TitleBarPill: View {
   private func rightButtonsWidth(_ buttons: [PillButton]) -> CGFloat {
     buttons.reduce(0) { total, button in
       if button.isSpace { return total + ButtonSpaceSlot.pillWidth }
+      if button == .extensions { return total + CGFloat(extensionPlaces) * iconWidth }
       if case .builtIn(let b) = button { return total + Self.situationalWidth(b, tab: tab, app: app, iconWidth: iconWidth) }
       return total + iconWidth
     }
@@ -1339,6 +1370,10 @@ struct TitleBarPill: View {
     case .space(let n):
       ButtonSpaceSlot(width: ButtonSpaceSlot.pillWidth, height: 30)
         .editableButton(.space(n), in: .titleBar, app: app, id: "titleBar.\(ButtonLayout.Item.space(n).id)")
+    case .extensions:
+      if let extensions = app.extensions, let ws = app.currentWorkspace {
+        extensions.pillCluster(workspaceID: ws.id).fixedSize()
+      }
     case .overflow:
       TitleBarIconButton(icon: "ellipsis", accent: palette.accent, highlighted: showingOverflow, action: { showingOverflow.toggle() })
         .frame(width: iconWidth, height: 30)

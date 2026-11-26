@@ -22,7 +22,8 @@ struct RowContent {
     case actions(Workspace, atTop: Bool)
     case sideLockLine
     /// "Drop here to lock"; `taken`: only its room past a page's row, drawn empty (the page's row took its place).
-    case lockDropArea(taken: Bool)
+    /// `workspace`: the list's (`LockDropAreaCell(workspace:)`).
+    case lockDropArea(taken: Bool, workspace: Workspace?)
     /// The Agents hub's New chat and a section's label (the private side's: `SidebarExtras.hubRow`).
     case newChat
     case hubHeader(AgentHubSection, count: Int)
@@ -46,6 +47,8 @@ struct RowContent {
   /// A swipe preview's page row (`TwinTabRow.drawOnly`): drawn only, observing only while its preview is on screen;
   /// false for the list's rows and with `DEW_PREVIEW_ROWS_FULL=1`.
   var drawOnly = false
+  /// A copy VoiceOver doesn't read (`.accessibilityHidden(true)`): its host shows no children.
+  var accessibilityHidden = false
 
   /// Applies itself to `current` when it's the right kind, else makes a view.
   @MainActor func view(reusing current: NSView?) -> NSView {
@@ -125,10 +128,13 @@ struct RowContent {
       return TwinActionsListRow(app: app, workspace: workspace, atTop: atTop)
     case .sideLockLine:
       return (current as? TwinSideLockLine) ?? TwinSideLockLine(app: app)
-    case .lockDropArea(let taken):
-      // Taken: the room left by the page's row, which took its place (`if !taken { LockDropAreaCell() }`).
+    case let .lockDropArea(taken, workspace):
+      // Taken: the room left by the page's row, which took its place (`if !taken { LockDropAreaCell(workspace:) }`).
       if taken { return current.flatMap { type(of: $0) == NSView.self ? $0 : nil } ?? NSView() }
-      return (current as? TwinLockDropArea) ?? TwinLockDropArea(app: app)
+      let area = (current as? TwinLockDropArea) ?? TwinLockDropArea(app: app)
+      area.workspace = workspace
+      area.appeared()
+      return area
     case .newChat, .hubHeader:
       // The Agents hub's rows are the private side's (`SidebarExtras.hubRow`); without it, an empty row.
       return AppExtras.sidebar?.hubRow(kind, reusing: current, app: app)
@@ -156,8 +162,14 @@ final class RowHost: NSView, TwinPixelRoot {
     if window != nil { SidebarCellCounters.rowHostsJoinedWindow += 1 }
   }
 
+  /// The copy it shows is hidden from VoiceOver (`RowContent.accessibilityHidden`).
+  private var hidesFromAccessibility = false
+
+  override func accessibilityChildren() -> [Any]? { hidesFromAccessibility ? [] : super.accessibilityChildren() }
+
   /// Shows `content` afresh (a copy never starts out hovered).
   func setFresh(_ row: RowContent) {
+    hidesFromAccessibility = row.accessibilityHidden
     content?.removeFromSuperview()
     let view = row.view(reusing: nil)
     view.frame = bounds
@@ -170,6 +182,7 @@ final class RowHost: NSView, TwinPixelRoot {
   func clear() {
     content?.removeFromSuperview()
     content = nil
+    hidesFromAccessibility = false
   }
 }
 
@@ -277,12 +290,20 @@ extension TabListController {
     RowContent(app: app, kind: .anchored(section, titleAtTop: titleAtTop, unit: unit, line: line, lineAtTop: lineAtTop, workspace: workspace))
   }
 
+  /// The copy of `section`'s label stuck on a part's top edge (Main's title over the revealed "Drop here to lock" too):
+  /// VoiceOver reads the rows themselves, not their copy (`.accessibilityHidden(true)`).
   func makeSectionLabelRow(_ section: TabListSection, atTop: Bool) -> RowContent {
-    RowContent(app: app, kind: .sectionLabel(section, atTop: atTop))
+    var content = RowContent(app: app, kind: .sectionLabel(section, atTop: atTop))
+    content.accessibilityHidden = true
+    return content
   }
 
+  /// "Drop here to lock" held in Main's stuck header while it's revealed (`pinnedDrop`); nothing without a workspace.
   func makeStuckDropCopy() -> RowContent {
-    RowContent(app: app, kind: .lockDropArea(taken: false))
+    guard let workspace else { return RowContent(app: app, kind: .lockDropArea(taken: true, workspace: nil)) }
+    var content = RowContent(app: app, kind: .lockDropArea(taken: false, workspace: workspace))
+    content.accessibilityHidden = true
+    return content
   }
 
   /// A cell's row. A row with the same identity in every workspace (a section's title, the line with Tidy and Clear, New
@@ -311,7 +332,7 @@ extension TabListController {
       guard let workspace else { return RowContent(app: app, kind: .notBuilt("the Tidy and Clear line without a workspace")) }
       return RowContent(app: app, kind: .actions(workspace, atTop: atTop))
     case .sideLockLine: return RowContent(app: app, kind: .sideLockLine)
-    case .lockDropArea(let taken): return RowContent(app: app, kind: .lockDropArea(taken: taken))
+    case .lockDropArea(let taken): return RowContent(app: app, kind: .lockDropArea(taken: taken, workspace: workspace))
     case .createPage(let section): return RowContent(app: app, kind: .createPage(section))
     case .emptyDropArea(let section): return RowContent(app: app, kind: .emptyDropArea(section))
     case .folder(let folder): return RowContent(app: app, kind: .folder(folder, card: row.card))
