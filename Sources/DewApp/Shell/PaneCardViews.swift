@@ -539,6 +539,7 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
     guard let browserView else {
       liveTop = nil
       attachedMidMotion = false
+      dropKeptSize()
       return
     }
     let wasHere = browserView.superview === self
@@ -553,6 +554,7 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
       // Its frame is from where it was before (another pane, a mini-window): not a size to keep.
       heldSize = nil
       attachedFresh = true
+      dropKeptSize()
     }
     browserView.autoresizingMask = []
     let container = containerSize ?? CGSize(width: frame.maxX, height: frame.maxY)
@@ -649,6 +651,15 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
       // Placed again: a pane that already fits it lets it go now; one moving back, once it's there.
       placePage()
     }
+  }
+
+  /// The page here changed (another page, none, or it came back from elsewhere): what was kept for it here is over (it
+  /// may have been answered elsewhere, or gone); a page still blocked fits its pane.
+  private func dropKeptSize() {
+    keptPage = nil
+    keptSize = nil
+    keepsKeptSize = false
+    layer?.backgroundColor = nil
   }
 
   /// Frames the page from the container's current bounds (flipped: y from the top).
@@ -778,6 +789,7 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
 
   func hideAll() {
     for sub in subviews { sub.removeFromSuperview() }
+    dropKeptSize()
     // No page to move: a page attached later starts from the probe, not from this one's motion.
     liveTop = nil
     attachedMidMotion = false
