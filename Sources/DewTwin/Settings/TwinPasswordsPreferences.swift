@@ -1124,7 +1124,8 @@ final class TwinPasswordGenerator: NSView {
     addSubview(output)
     for (b, t) in [(cancel, "Cancel"), (save, "Save")] {
       let l = TwinLabel(labelWithString: t)
-      l.font = .systemFont(ofSize: 13)
+      // `.simple`'s label: `StandardButtonStyle`'s `.headline.weight(.medium)` (13 pt medium).
+      l.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .headline).pointSize, weight: .medium)
       b.content.addSubview(l)
       b.setAccessibilityLabel(t)
       addSubview(b)
@@ -1170,8 +1171,13 @@ final class TwinPasswordGenerator: NSView {
     let ts = title.intrinsicContentSize
     place(title, CGRect(x: 15 - 2, y: y, width: ts.width, height: ts.height))
     y += ts.height + 10 + 5
+    // Today's "Password length" line sits under the title's line height rounded up to the pixel (title 2 semibold: 20.02
+    // pt, 21 at 1x), where the label's own height is 20: it drew 1 px higher than today's. The slider and the rows under it
+    // were already on today's lines, so only this line moves.
+    let scale = window?.backingScaleFactor ?? 2
+    let titleLine = title.font.map { ceil(($0.ascender - $0.descender + $0.leading) * scale) / scale } ?? ts.height
     let ls = lengthLabel.intrinsicContentSize
-    place(lengthLabel, CGRect(x: 15 - 2, y: y, width: ls.width, height: ls.height))
+    place(lengthLabel, CGRect(x: 15 - 2, y: y + max(0, titleLine - ts.height), width: ls.width, height: ls.height))
     y += ls.height + 5
     let mins = minLabel.intrinsicContentSize, maxs = maxLabel.intrinsicContentSize
     let sh = slider.intrinsicContentSize.height
