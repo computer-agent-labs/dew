@@ -1197,7 +1197,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           }
           ctx.expectEqual(model.scope(of: probe.id, in: workspace), .workspace(workspace), "model scope = this workspace")
           // Observable outcomes are awaited (bounded), never sampled once: renders can lag while the app isn't frontmost.
-          try await ctx.waitUntil("not pinned yet: model + no icon in the workspace title row", timeout: 5) {
+          try await ctx.waitUntil("not pinned yet: model + no icon in the title pill", timeout: 5) {
             !model.isPinned(probe.id, in: workspace) && !pinnedIconShown()
           }
           await ctx.sleep(0.4)
@@ -1214,30 +1214,10 @@ final class CommandTrackSuites: E2ESuiteProvider {
             fallback()
           }
         }
-        /// The pinned icon, clicked as a person does. The title row's ⋯ comes in while the row is hovered, and the pinned
-        /// icons move over for it (2026-11-10), so the pointer reaches the row first and the click goes where the
-        /// icon is then: clicked where it was before the hover, it lands on the ⋯ (failing on main, 2026-11-13).
-        @MainActor func clickPinnedIcon() async throws {
-          guard ctx.canUseRealInput(w) else { extensions.togglePopup(probe.id); return }
-          let before = try ctx.unwrap(E2EViewFrames.frame(pinnedIconID, in: w), "the pinned icon on screen")
-          await E2EInput.hover(to: NSPoint(x: before.midX, y: before.midY), in: w)
-          // Up to a second for the ⋯ to come in with the icon beside it; the click then goes wherever the icon is.
-          for _ in 0..<50 {
-            if let more = E2EViewFrames.frame("workspaceTitle.more", in: w), let icon = E2EViewFrames.frame(pinnedIconID, in: w),
-               icon.maxX <= more.minX + 1 { break }
-            await ctx.sleep(0.02)
-          }
-          try await click(pinnedIconID) { extensions.togglePopup(probe.id) }
-        }
-        /// A control in the popover, clicked where it is once the pointer has left the title row: the ⋯ goes, the pinned icon
-        /// moves back over and the popover hanging from it moves with it, so a click where the control was before missed it
-        /// now and then (Send to side, a test Mac and here, 2026-11-14).
-        @MainActor func clickInPopover(_ id: String, _ fallback: () -> Void) async throws {
+        /// A control clicked where it is once it stays put: the title pill widens as the right panel slides away, and a
+        /// popover moves with the icon it hangs from.
+        @MainActor func clickSettled(_ id: String, _ fallback: () -> Void) async throws {
           guard ctx.canUseRealInput(w) else { fallback(); return }
-          let before = try ctx.unwrap(E2EViewFrames.frame(id, in: w), "\(id) on screen")
-          await E2EInput.hover(to: NSPoint(x: before.midX, y: before.midY), in: w)
-          // Up to a second for the ⋯ to go, then until the control stays put.
-          for _ in 0..<50 where E2EViewFrames.frame("workspaceTitle.more", in: w) != nil { await ctx.sleep(0.02) }
           var last = E2EViewFrames.frame(id, in: w)
           for _ in 0..<25 {
             await ctx.sleep(0.04)
@@ -1245,20 +1225,26 @@ final class CommandTrackSuites: E2ESuiteProvider {
             if now == last { break }
             last = now
           }
+          let settled = try ctx.unwrap(last, "\(id) on screen")
+          await E2EInput.hover(to: NSPoint(x: settled.midX, y: settled.midY), in: w)
+          await ctx.sleep(0.1)
           try await click(id, fallback)
         }
+        /// The pinned icon in the title pill, clicked as a person does.
+        @MainActor func clickPinnedIcon() async throws { try await clickSettled(pinnedIconID) { extensions.togglePopup(probe.id) } }
+        @MainActor func clickInPopover(_ id: String, _ fallback: () -> Void) async throws { try await clickSettled(id, fallback) }
 
-        try await ctx.step("pin / unpin / pin with the tile's pin button → title-row icon follows") {
+        try await ctx.step("pin / unpin / pin with the tile's pin button → the title pill's icon follows") {
           for pinned in [true, false, true] {
             try await click(pinID) { model.setPinned(probe.id, in: workspace, pinned: pinned) }
-            try await ctx.waitUntil("\(pinned ? "pinned" : "unpinned") (model + title row)", timeout: 5) {
+            try await ctx.waitUntil("\(pinned ? "pinned" : "unpinned") (model + title pill)", timeout: 5) {
               model.isPinned(probe.id, in: workspace) == pinned && pinnedIconShown() == pinned
             }
             if pinned, let icon = E2EViewFrames.frame(pinnedIconID, in: w) {
-              // The workspace title row above the first page (2026-10-01), at its right end.
-              let row = E2EViewFrames.frame("sidebar.workspaceTitle", in: w)
-              ctx.expect(row.map { $0.contains(NSPoint(x: icon.midX, y: icon.midY)) && icon.midX > $0.midX } ?? false,
-                         "pinned icon sits at the right of the workspace title row", "icon \(icon) row \(String(describing: row))")
+              // In the main page's title pill, before Copy link.
+              let pill = E2EViewFrames.frame("topbar.titleBar", in: w), link = E2EViewFrames.frame("topbar.button.link", in: w)
+              ctx.expect((pill.map { $0.contains(NSPoint(x: icon.midX, y: icon.midY)) } ?? false) && (link.map { icon.maxX <= $0.minX + 0.5 } ?? true),
+                         "pinned icon sits in the title pill before Copy link", "icon \(icon) pill \(String(describing: pill)) link \(String(describing: link))")
             }
           }
           await ctx.sleep(0.4)
@@ -1451,9 +1437,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
           }
         }
 
-        try await ctx.step("not pinned: opened (as P or the launcher do), its icon shows in the title row only while open") {
+        try await ctx.step("not pinned: opened (as P or the launcher do), its icon shows in the title pill only while open") {
           model.setPinned(probe.id, in: workspace, pinned: false)
-          try await ctx.waitUntil("unpinned: no icon in the title row", timeout: 5) { !pinnedIconShown() }
+          try await ctx.waitUntil("unpinned: no icon in the title pill", timeout: 5) { !pinnedIconShown() }
           extensions.togglePopup(probe.id)
           try await ctx.waitUntil("the open popover's icon shows, the popover hangs from it", timeout: 10) {
             extensions.popup?.handle != nil && pinnedIconShown() && popoverHangsFromIcon()

@@ -480,6 +480,8 @@ final class TwinSidebar: NSView {
           if pointerOn { DewToolTipCenter.shared.dismissAll() }
           self.app.sidebar.renamingTabID = nil
           self.app.sidebar.hoveringCleanUp = false
+          self.app.sidebar.hoveringLockDropArea = false
+          self.app.sidebar.hoveringLockDropTooltip = false
           // No exit comes when the sidebar slides away from under a still pointer: it would come back grown.
           self.nowPlaying?.setHovering(false)
         }
