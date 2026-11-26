@@ -212,7 +212,8 @@ final class QuickSearchPanel {
     let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
     shownOn = screen
     let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-    let hosting = makePanelView(system: system, app: app, maxHeight: visible.height - 2 * Self.cornerInset,
+    // Room below the tallest bar for its shadow (`shadowRoom`), as on its left: the panel ends there.
+    let hosting = makePanelView(system: system, app: app, maxHeight: visible.height - Self.cornerInset - Self.shadowRoom,
                                 resized: { [weak self] size in
                                   // Also before the panel shows: the bar's first size can come in its first layout.
                                   guard let self, self.session == current else { return }

@@ -94,7 +94,9 @@ struct ExtensionPopoverLayout: Equatable {
       a.maxX > 0 && a.minX < window.width && a.maxY > 0 && a.minY < window.height ? a : nil
     }
     let top = anchor.map { $0.maxY + arrowSize.height + 2 } ?? topBarBottom + margin
-    let maxPage = CGSize(width: max(0, window.width - 2 * margin), height: max(0, window.height - margin - top - headerHeight))
+    // Below the tallest card, room for its shadow to fall (`GlassPanelShadow.reach`) before the window's edge.
+    let bottomRoom = max(margin, GlassPanelShadow<Rectangle>.reach)
+    let maxPage = CGSize(width: max(0, window.width - 2 * margin), height: max(0, window.height - bottomRoom - top - headerHeight))
     let width = min(max(ExtensionsSystem.popupMinWidth, content.width), maxPage.width)
     let height = min(content.height, maxPage.height)
     var x = margin
@@ -126,6 +128,9 @@ struct ExtensionAnchoredPopupLayer: View {
         }
         .frame(width: windowSize.width, height: windowSize.height)
         ExtensionPopoverCard(system: system, session: session, handle: handle, layout: layout)
+          // Near the window's sides its shadow fades out within the room left there.
+          .environment(\.panelShadowRoom, ShadowFade(leading: layout.card.minX, bottom: windowSize.height - layout.card.maxY,
+                                                      trailing: windowSize.width - layout.card.maxX))
           .offset(x: layout.card.minX, y: layout.card.minY)
       }
       .frame(width: windowSize.width, height: windowSize.height, alignment: .topLeading)

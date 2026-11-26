@@ -167,9 +167,7 @@ final class CardLevitationShadowRenderTests: XCTestCase {
       let shape = RoundedRectangle(cornerRadius: item.radius, style: .continuous)
       let live = try render(
         view: shape.fill(Color.black)
-          .shadow(color: .black.opacity(item.spec.primaryOpacity), radius: item.spec.primaryRadius, x: item.spec.primaryX,
-                  y: item.spec.primaryY)
-          .shadow(color: .black.opacity(item.spec.secondaryOpacity), radius: item.spec.secondaryRadius, y: item.spec.secondaryY)
+          .outerShadow(item.spec)
           .maskedOutside(reach: reach) { shape.fill(Color.black) }
           .frame(width: item.size.width, height: item.size.height)
           .padding(reach),
@@ -182,33 +180,76 @@ final class CardLevitationShadowRenderTests: XCTestCase {
     }
   }
 
-  /// A floating panel's shadow falls under it and a little right (design rule G9): none above it,
-  /// never all round, no contact line. The intro's is the old all-round one: the downward one is far fainter above.
+  /// A floating panel's shadow falls under it and a little right (design rule G9): nothing above it,
+  /// never all round, no contact line. Beside the panel it fades in from nothing at the top edge, softly (no step that
+  /// would show as a line beside the top corners).
   func testTheFloatingPanelShadowFallsBelowOnly() throws {
     let size = CGSize(width: 320, height: 220), radius: CGFloat = 13, reach: CGFloat = 40
     let panel = CGRect(origin: CGPoint(x: reach, y: reach), size: size)
     for dark in [false, true] {
-      let image = try renderSlice(.floatingPanel(dark: dark, reach: reach), radius: radius, size: size)
-      let old = try renderSlice(.introPanel(dark: dark, reach: reach), radius: radius, size: size)
-      func alpha(_ image: RenderedImage, _ x: CGFloat, _ y: CGFloat) -> Double { image.pixel(at: CGPoint(x: x, y: y)).alpha }
-      let above = alpha(image, panel.midX, panel.minY - 0.5), oldAbove = alpha(old, panel.midX, panel.minY - 0.5)
-      let below = alpha(image, panel.midX, panel.maxY + 0.5)
-      let left = alpha(image, panel.minX - 0.5, panel.midY), right = alpha(image, panel.maxX + 0.5, panel.midY)
       let label = dark ? "dark" : "light"
-      let twoAbove = alpha(image, panel.midX, panel.minY - 2.5)
-      let oldTwoAbove = alpha(old, panel.midX, panel.minY - 2.5)
-      let values = String(format: "above %.4f (old %.4f), 2.5 above %.4f (old %.4f), below %.4f, left %.4f, right %.4f",
-                          above, oldAbove, twoAbove, oldTwoAbove, below, left, right)
-      // Only the soft tail of a shadow 10 pt down reaches past the top: far fainter than the old all-round one there.
-      XCTAssertLessThanOrEqual(above, dark ? 0.11 : 0.04, "\(label): shadow above the panel; \(values)")
-      XCTAssertLessThan(above, oldAbove * 0.6, "\(label): above against the old all-round one; \(values)")
-      XCTAssertGreaterThan(below, above * 3, "\(label): falls under the panel; \(values)")
-      XCTAssertGreaterThan(right, left, "\(label): a little right; \(values)")
-      XCTAssertGreaterThan(below, right, "\(label): under more than beside; \(values)")
-      // No contact line: going up from the top edge the shadow fades as one soft tail. The old one's contact shadow
-      // made its first half point above the edge half as dark again as 2 pt further out.
-      XCTAssertLessThanOrEqual(above, twoAbove * 1.4, "\(label): a line along the top edge; \(values)")
-      XCTAssertGreaterThan(oldAbove, oldTwoAbove * 1.4, "\(label): the old one had its line (the check still sees one); \(values)")
+      for (path, image) in [("slice", try renderSlice(.floatingPanel(dark: dark, reach: reach), radius: radius, size: size)),
+                            ("live", try renderLive(.floatingPanel(dark: dark, reach: reach), radius: radius, size: size))] {
+        func alpha(_ x: CGFloat, _ y: CGFloat) -> Double { image.pixel(at: CGPoint(x: x, y: y)).alpha }
+        // Nothing above the top edge, anywhere across the image.
+        var above = 0.0
+        for y in 0..<Int(panel.minY * image.scale) {
+          for x in 0..<image.width { above = max(above, image.alpha(x: x, y: y)) }
+        }
+        XCTAssertEqual(above, 0, "\(label) \(path): shadow above the panel")
+        let below = alpha(panel.midX, panel.maxY + 0.5)
+        let left = alpha(panel.minX - 0.5, panel.midY), right = alpha(panel.maxX + 0.5, panel.midY)
+        XCTAssertGreaterThan(below, 0.05, "\(label) \(path): falls under the panel")
+        XCTAssertGreaterThan(right, left, "\(label) \(path): a little right")
+        XCTAssertGreaterThan(below, right, "\(label) \(path): under more than beside")
+        // Beside the top corners: it grows from nothing down the side in small steps, never a jump (a line).
+        for x in [panel.minX - 2, panel.maxX + 2] {
+          var previous = alpha(x, panel.minY - 0.25)
+          XCTAssertEqual(previous, 0, "\(label) \(path): beside the top edge at x \(x)")
+          var y = panel.minY + 0.25
+          while y < panel.minY + 30 {
+            let value = alpha(x, y)
+            XCTAssertGreaterThanOrEqual(value, previous - 1.5 / 255, "\(label) \(path): grows down the side at \(x), \(y)")
+            XCTAssertLessThanOrEqual(value - previous, 4.0 / 255, "\(label) \(path): a step down the side at \(x), \(y)")
+            previous = value
+            y += 0.5
+          }
+        }
+      }
+    }
+  }
+
+  /// Where a window's edge would cut a panel's shadow (the floating sidebar 4 pt in, the theme picker 14 pt), it fades
+  /// to nothing within the room left (`ShadowFade`), on both paths, rather than ending in a hard line there.
+  func testTheShadowFadesOutWithinTheRoomLeft() throws {
+    let size = CGSize(width: 240, height: 320), radius: CGFloat = 11, reach: CGFloat = 48
+    let panel = CGRect(origin: CGPoint(x: reach, y: reach), size: size)
+    for room: CGFloat in [4, 14] {
+      let fade = ShadowFade(leading: room, bottom: room, trailing: room)
+      for dark in [false, true] {
+        let spec = OuterShadowSlice.Spec.floatingPanel(dark: dark, reach: reach)
+        let open = try renderSlice(spec, radius: radius, size: size)
+        let label = "\(dark ? "dark" : "light") room \(room)"
+        for (path, image) in [("slice", try renderSlice(spec, radius: radius, size: size, fade: fade)),
+                              ("live", try renderLive(spec, radius: radius, size: size, fade: fade))] {
+          func alpha(_ image: RenderedImage, _ x: CGFloat, _ y: CGFloat) -> Double { image.pixel(at: CGPoint(x: x, y: y)).alpha }
+          // At the room's end (the window's edge) and past it: nothing.
+          XCTAssertEqual(alpha(image, panel.midX, panel.maxY + room + 0.25), 0, "\(label) \(path): below")
+          XCTAssertEqual(alpha(image, panel.maxX + room + 0.25, panel.midY), 0, "\(label) \(path): right")
+          XCTAssertEqual(alpha(image, panel.minX - room - 0.25, panel.midY), 0, "\(label) \(path): left")
+          // Without the room, the shadow reaches there.
+          XCTAssertGreaterThan(alpha(open, panel.midX, panel.maxY + room + 0.25), 0.02, "\(label): the open shadow reaches the edge")
+          // From the panel's edge out, it only fades.
+          var previous = alpha(image, panel.midX, panel.maxY + 0.25)
+          var y = panel.maxY + 0.75
+          while y < panel.maxY + room {
+            let value = alpha(image, panel.midX, y)
+            XCTAssertLessThanOrEqual(value, previous + 1.5 / 255, "\(label) \(path): grows again below at \(y)")
+            previous = value
+            y += 0.5
+          }
+        }
+      }
     }
   }
 
@@ -293,8 +334,8 @@ final class CardLevitationShadowRenderTests: XCTestCase {
     return try XCTUnwrap(RenderedImage(image, scale: 2))
   }
 
-  /// `spec`'s slice stretched to a `size` shape with `spec.reach` round it, as `GlassPanelShadow` draws it.
-  private func renderSlice(_ spec: OuterShadowSlice.Spec, radius: CGFloat, size: CGSize) throws -> RenderedImage {
+  /// `spec`'s slice stretched to a `size` shape with `spec.reach` round it, as `GlassPanelShadow` draws it, with `fade`.
+  private func renderSlice(_ spec: OuterShadowSlice.Spec, radius: CGFloat, size: CGSize, fade: ShadowFade = .none) throws -> RenderedImage {
     let reach = spec.reach
     let cap = reach + OuterShadowSlice.cornerExtent(spec: spec, cornerRadius: radius)
     let slice = try XCTUnwrap(OuterShadowSlice.slice(spec: spec, cornerRadius: radius, style: .continuous, scale: 2))
@@ -302,8 +343,25 @@ final class CardLevitationShadowRenderTests: XCTestCase {
     return try render(
       view: Image(decorative: slice, scale: 2)
         .resizable(capInsets: EdgeInsets(top: cap, leading: cap, bottom: cap, trailing: cap), resizingMode: .stretch)
-        .frame(width: totalSize.width, height: totalSize.height),
+        .frame(width: totalSize.width, height: totalSize.height)
+        .frame(width: size.width, height: size.height)
+        .shadowFade(fade.within(reach: reach), reach: reach)
+        .padding(reach),
       size: totalSize)
+  }
+
+  /// `spec`'s live shadow round a `size` shape (the small shapes' path), with `fade`.
+  private func renderLive(_ spec: OuterShadowSlice.Spec, radius: CGFloat, size: CGSize, fade: ShadowFade = .none) throws -> RenderedImage {
+    let reach = spec.reach
+    let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+    return try render(
+      view: shape.fill(Color.black)
+        .outerShadow(spec)
+        .maskedOutside(reach: reach) { shape.fill(Color.black) }
+        .frame(width: size.width, height: size.height)
+        .shadowFade(fade.within(reach: reach), reach: reach)
+        .padding(reach),
+      size: CGSize(width: size.width + 2 * reach, height: size.height + 2 * reach))
   }
 
   private func maxAlpha(_ image: RenderedImage) -> Double {

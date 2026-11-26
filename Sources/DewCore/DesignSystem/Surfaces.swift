@@ -563,9 +563,13 @@ public enum OuterShadowSlice {
     public var secondaryRadius: CGFloat
     public var secondaryY: CGFloat
     public var reach: CGFloat
+    /// Nothing above the shape's top edge, and beside it the shadow fades in from nothing over this many points down
+    /// (soft, so no line shows beside the top corners). 0: as it falls, all round.
+    public var topFade: CGFloat
 
     public init(primaryOpacity: Double, primaryRadius: CGFloat, primaryX: CGFloat = 0, primaryY: CGFloat,
-                secondaryOpacity: Double = 0, secondaryRadius: CGFloat = 0, secondaryY: CGFloat = 0, reach: CGFloat) {
+                secondaryOpacity: Double = 0, secondaryRadius: CGFloat = 0, secondaryY: CGFloat = 0, reach: CGFloat,
+                topFade: CGFloat = 0) {
       self.primaryOpacity = primaryOpacity
       self.primaryRadius = primaryRadius
       self.primaryX = primaryX
@@ -574,14 +578,20 @@ public enum OuterShadowSlice {
       self.secondaryRadius = secondaryRadius
       self.secondaryY = secondaryY
       self.reach = reach
+      self.topFade = topFade
     }
 
     /// A floating panel's shadow (design rule G9): one soft shadow falling under the panel and a
-    /// little right, outside it only. None above it, never all round, no contact line. Black 14 % light / 38 % dark,
-    /// blur 12, 2 right and 10 down. `reach`: the room the caller leaves past the panel (its own layout's).
+    /// little right, outside it only. None above it (its blur's tail is faded out from the top edge down, `topFade`),
+    /// never all round, no contact line. Black 14 % light / 38 % dark, blur 12, 2 right and 10 down. `reach`: the room
+    /// the caller leaves past the panel (its own layout's).
     nonisolated public static func floatingPanel(dark: Bool, reach: CGFloat) -> Spec {
-      Spec(primaryOpacity: dark ? 0.38 : 0.14, primaryRadius: 12, primaryX: 2, primaryY: 10, reach: reach)
+      Spec(primaryOpacity: dark ? 0.38 : 0.14, primaryRadius: 12, primaryX: 2, primaryY: 10, reach: reach,
+           topFade: floatingPanelTopFade)
     }
+
+    /// How far down beside a floating panel its shadow fades in from nothing at the top edge.
+    nonisolated public static let floatingPanelTopFade: CGFloat = 16
 
     /// The glass panel's shadow before 2026-11-25 (all round, with a contact line), kept only for the first-launch
     /// intro's card, which renders exactly as it did (design rules X8, P4). Never use it for anything else.
@@ -632,14 +642,94 @@ public enum OuterShadowSlice {
 
 extension View {
   /// `spec`'s shadows on this view (a filled shape), before `maskedOutside` cuts the shape out: what `OuterShadowSlice`
-  /// bakes, and the live fallback where a shape is too small for its slice. No second shadow when it has none.
+  /// bakes, and the live fallback where a shape is too small for its slice. No second shadow when it has none; nothing
+  /// above the top edge when it fades in there (`topFade`).
   @ViewBuilder nonisolated public func outerShadow(_ spec: OuterShadowSlice.Spec) -> some View {
     let primary = shadow(color: .black.opacity(spec.primaryOpacity), radius: spec.primaryRadius, x: spec.primaryX, y: spec.primaryY)
-    if spec.secondaryOpacity > 0 {
-      primary.shadow(color: .black.opacity(spec.secondaryOpacity), radius: spec.secondaryRadius, y: spec.secondaryY)
-    } else {
-      primary
+    let shadows = Group {
+      if spec.secondaryOpacity > 0 {
+        primary.shadow(color: .black.opacity(spec.secondaryOpacity), radius: spec.secondaryRadius, y: spec.secondaryY)
+      } else {
+        primary
+      }
     }
+    if spec.topFade > 0 {
+      shadows.shadowFade(ShadowFade(top: spec.topFade), reach: spec.reach)
+    } else {
+      shadows
+    }
+  }
+
+  /// This view, a shadow laid out at its shape's frame and drawing up to `reach` past it, with `fade`'s edges.
+  nonisolated public func shadowFade(_ fade: ShadowFade, reach: CGFloat) -> some View {
+    mask {
+      GeometryReader { proxy in
+        let size = proxy.size
+        let vertical = ShadowFade.stops(length: size.height, reach: reach, nearFadeIn: fade.top, farFadeOut: fade.bottom)
+        let trailing = ShadowFade.stops(length: size.width, reach: reach, nearFadeIn: nil, farFadeOut: fade.trailing)
+        let leading = ShadowFade.stops(length: size.width, reach: reach, nearFadeIn: nil, farFadeOut: fade.leading)
+        ZStack {
+          LinearGradient(stops: vertical.isEmpty ? ShadowFade.opaque : vertical, startPoint: .top, endPoint: .bottom)
+        }
+        .mask { LinearGradient(stops: trailing.isEmpty ? ShadowFade.opaque : trailing, startPoint: .leading, endPoint: .trailing) }
+        .mask { LinearGradient(stops: leading.isEmpty ? ShadowFade.opaque : leading, startPoint: .trailing, endPoint: .leading) }
+      }
+      .padding(-reach)
+    }
+  }
+}
+
+/// Where a shape's shadow stops short of its reach. `top`: nothing above the top edge, and beside the shape it fades in
+/// from nothing over that many points down. `leading`, `bottom`, `trailing`: the room past that edge before something
+/// cuts the shadow off (a window's edge): it fades to nothing within it, so it never ends in a hard line. nil, or room
+/// as far as the shadow reaches: as it falls.
+public struct ShadowFade: Hashable, Sendable {
+  public var top: CGFloat?
+  public var leading: CGFloat?
+  public var bottom: CGFloat?
+  public var trailing: CGFloat?
+
+  public init(top: CGFloat? = nil, leading: CGFloat? = nil, bottom: CGFloat? = nil, trailing: CGFloat? = nil) {
+    self.top = top
+    self.leading = leading
+    self.bottom = bottom
+    self.trailing = trailing
+  }
+
+  /// No fades: the shadow as it falls.
+  public static let none = ShadowFade()
+
+  /// Only the room under `reach` (the rest needs no fade), never below a point.
+  public func within(reach: CGFloat) -> ShadowFade {
+    func room(_ value: CGFloat?) -> CGFloat? { value.flatMap { $0 < reach ? max(1, $0) : nil } }
+    return ShadowFade(top: top, leading: room(leading), bottom: room(bottom), trailing: room(trailing))
+  }
+
+  /// A gradient that keeps everything.
+  static var opaque: [Gradient.Stop] { [.init(color: .black, location: 0), .init(color: .black, location: 1)] }
+
+  /// The fade's stops along one axis of `length` (the shape's side plus `reach` each way), in unit space: from opaque
+  /// to clear past the far edge within `far`, from clear to opaque past the near edge over `near` (eased: smoothstep).
+  static func stops(length: CGFloat, reach: CGFloat, nearFadeIn: CGFloat?, farFadeOut: CGFloat?) -> [Gradient.Stop] {
+    guard length > 0, nearFadeIn != nil || farFadeOut != nil else { return [] }
+    let ease: [CGFloat] = [0, 0.156, 0.5, 0.844, 1]
+    var stops: [Gradient.Stop] = []
+    if let near = nearFadeIn {
+      let start = reach / length, span = near / length
+      for (i, v) in ease.enumerated() { stops.append(.init(color: .black.opacity(v), location: start + span * CGFloat(i) / 4)) }
+    } else {
+      stops.append(.init(color: .black, location: 0))
+    }
+    if let far = farFadeOut {
+      let start = (length - reach) / length, span = far / length
+      let floor = stops.last?.location ?? 0
+      for (i, v) in ease.reversed().enumerated() {
+        stops.append(.init(color: .black.opacity(v), location: max(floor, start + span * CGFloat(i) / 4)))
+      }
+    } else {
+      stops.append(.init(color: .black, location: 1))
+    }
+    return stops
   }
 }
 

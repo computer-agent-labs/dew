@@ -46,6 +46,9 @@ private struct QuickSearchPanelView: View {
           }
           .compositingGroup()
           .glassPanelShadow()
+          // At the screen's corner: on the right its shadow fades out within the inset, where the panel ends (above it
+          // there is none; on the left and below, `shadowRoom`).
+          .environment(\.panelShadowRoom, ShadowFade(trailing: QuickSearchPanel.cornerInset))
           .padding(.top, QuickSearchPanel.cornerInset)
           .padding(.trailing, QuickSearchPanel.cornerInset)
           .padding(.leading, QuickSearchPanel.shadowRoom)

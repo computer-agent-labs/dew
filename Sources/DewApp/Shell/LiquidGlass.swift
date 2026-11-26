@@ -68,10 +68,14 @@ struct FloatingSidebarBackground: View {
 
 /// The floating sidebar panel's shadow on the page, drawn outside the panel only: glass shows what's under it, so a
 /// shadow-casting fill beneath would show through. A floating panel's (`OuterShadowSlice.Spec.floatingPanel`, design rule
-/// G9): falling under it and a little right, none above it, no contact line. Uses a pre-rendered 9-slice `CGImage` (`OuterShadowSlice`) so sliding
-/// or resizing the floating sidebar runs zero live Gaussian blur or `.destinationOut` mask passes per frame.
+/// G9): falling under it and a little right, none above it, no contact line. The panel sits `ShellGeometry`'s inset in
+/// from the window's left and bottom edges, which would cut its shadow off there: it fades to nothing within that gap.
+/// Uses a pre-rendered 9-slice `CGImage` (`OuterShadowSlice`) so sliding or resizing the floating sidebar runs zero live
+/// Gaussian blur or `.destinationOut` mask passes per frame.
 struct FloatingSidebarShadow: View {
   let cornerRadius: CGFloat
+  /// The room past the panel's edges before the window's edges (`ShellGeometry.floatingSidebarInset` left and below).
+  var room = ShadowFade(leading: ShellGeometry.floatingSidebarInset, bottom: ShellGeometry.floatingSidebarInset)
   /// How far the shadow can reach past the panel: what the mask lets through, past the blur's tail (radius 12, 10 down).
   /// A hidden panel is moved this far past the window's edge.
   static let reach: CGFloat = 48
@@ -99,8 +103,15 @@ struct FloatingSidebarShadow: View {
           .maskedOutside(reach: Self.reach) { shape.fill(Color.black) }
       }
     }
+    .shadowFade(room.within(reach: Self.reach), reach: Self.reach)
     .allowsHitTesting(false)
   }
+}
+
+extension EnvironmentValues {
+  /// The room a floating panel has past its edges before its window's edge cuts its shadow off (Quick Search's panel at
+  /// the screen's corner, the theme picker in the window's corner): the panels' shadows fade to nothing within it.
+  @Entry var panelShadowRoom = ShadowFade.none
 }
 
 /// A mini-window's background, under its header and around its page card: Liquid Glass from macOS 26, filled as much
@@ -176,7 +187,8 @@ enum GlassPanelShadowRecipe {
   /// never all round, no contact line (`OuterShadowSlice.Spec.floatingPanel`).
   case downward
   /// The first-launch intro's card, frozen as it rendered before 2026-11-25 (all round, with a contact line; design rule
-  /// X8): the intro's own shadow and the sign-in card's app preview, which plays in it. Nothing else uses it.
+  /// X8): the intro's own shadow and the sign-in card's app preview (`SignInAppPreview`), which plays in it. Nothing
+  /// else uses it: setup's pages show the same preview with the floating panels' shadow.
   case intro
 }
 
@@ -190,9 +202,11 @@ struct GlassPanelShadow<S: Shape>: View {
   var recipe: GlassPanelShadowRecipe = .downward
   /// How far the shadow can reach past the shape (past the blur's tail: radius 12, 10 down; the intro's radius 16, 3
   /// down).
-  static var reach: CGFloat { 40 }
+  nonisolated static var reach: CGFloat { 40 }
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.displayScale) private var displayScale
+
+  @Environment(\.panelShadowRoom) private var room
 
   static func spec(dark: Bool, recipe: GlassPanelShadowRecipe = .downward) -> OuterShadowSlice.Spec {
     switch recipe {
@@ -219,9 +233,11 @@ struct GlassPanelShadow<S: Shape>: View {
           liveShadow(spec: spec)
         }
       }
+      .shadowFade(room.within(reach: Self.reach), reach: Self.reach)
       .allowsHitTesting(false)
     } else {
       liveShadow(spec: spec)
+        .shadowFade(room.within(reach: Self.reach), reach: Self.reach)
         .allowsHitTesting(false)
     }
   }
@@ -242,6 +258,7 @@ struct PressedGlassPanelShadow: View {
   let cornerRadius: CGFloat
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.displayScale) private var displayScale
+  @Environment(\.panelShadowRoom) private var room
 
   var body: some View {
     let spec = GlassPanelShadow<Rectangle>.spec(dark: colorScheme == .dark)
@@ -250,6 +267,7 @@ struct PressedGlassPanelShadow: View {
     let sliceImage = OuterShadowSlice.slice(spec: spec, cornerRadius: cornerRadius, style: .continuous, scale: displayScale)
     Color.clear.modifier(PressedGlassPanelShadowModifier(scale: scale, cornerRadius: cornerRadius, spec: spec, reach: reach,
                                                          extent: extent, displayScale: displayScale, sliceImage: sliceImage))
+      .shadowFade(room.within(reach: reach), reach: reach)
   }
 }
 
@@ -313,6 +331,7 @@ extension View {
           if let panel = rects.max(by: { $0.rect.width * $0.rect.height < $1.rect.width * $1.rect.height }) {
             GlassPanelShadow(shape: RoundedRectangle(cornerRadius: max(0, panel.frame.cornerRadius - panel.frame.inset), style: .continuous))
               .frame(width: panel.rect.width, height: panel.rect.height)
+              .e2eFrame("glassPanel.shadow")
               .offset(x: panel.rect.minX, y: panel.rect.minY)
           }
         }

@@ -288,11 +288,12 @@ struct SignInWelcomeButton: View {
 
 /// The card's glass, and the preview's on it: the frame's fill (the static background, 65 % light / 85 % dark) in
 /// regular Liquid Glass with a `GlassRim`, as `PanelGlass` does; the solid background before macOS 26. `shadow`: the
-/// floating panel's faint shadow around it, for glass sitting on the card: the intro's frozen one (`.intro`), as the
-/// sign-in card's app preview plays in the first-launch intro (design rule X8).
+/// floating panel's shadow under it, for glass sitting on the card (`shadowRecipe`: the sign-in card's app preview,
+/// which plays in the first-launch intro, keeps the intro's frozen one, `.intro`, design rule X8).
 struct SignInGlass: View {
   let cornerRadius: CGFloat
   var shadow = false
+  var shadowRecipe: GlassPanelShadowRecipe = .downward
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -305,7 +306,7 @@ struct SignInGlass: View {
           .overlay { shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 1) }
       }
     }
-    .background { if shadow { GlassPanelShadow(shape: shape, recipe: .intro) } }
+    .background { if shadow { GlassPanelShadow(shape: shape, recipe: shadowRecipe) } }
   }
 }
 

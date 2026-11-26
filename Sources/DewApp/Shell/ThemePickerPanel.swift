@@ -34,7 +34,9 @@ struct ThemePickerPanel: View {
         .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pickerHeight = $0 }
         .scaleEffect(fitScale, anchor: .bottomLeading)
+        // In the window's corner: its shadow fades out within the inset on the left and below, where the window ends.
         .glassPanelShadow()
+        .environment(\.panelShadowRoom, ShadowFade(leading: Self.inset, bottom: Self.inset))
         .padding(Self.inset)
         .transition(.scale(scale: 0.94, anchor: .bottomLeading).combined(with: .opacity))
         .e2eFrame("themePicker")
