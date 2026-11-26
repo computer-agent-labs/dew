@@ -253,6 +253,30 @@ final class CardLevitationShadowRenderTests: XCTestCase {
     }
   }
 
+  /// Where the room ends in a rounded corner (the floating sidebar 4 pt in from the window's rounded lower-left
+  /// corner), the fade follows the curve: nothing is left where the window's corner cuts in, though that point lies
+  /// inside the room's square edges.
+  func testTheShadowFadesRoundTheWindowsCorner() throws {
+    let size = CGSize(width: 240, height: 320), radius: CGFloat = 11, reach: CGFloat = 48, room: CGFloat = 4
+    let windowRadius = radius + room + 1
+    let panel = CGRect(origin: CGPoint(x: reach, y: reach), size: size)
+    // The window's corner arc, at 45° on its lower-left corner and 2 pt outside it (past a continuous corner's bulge).
+    let center = CGPoint(x: panel.minX - room + windowRadius, y: panel.maxY + room - windowRadius)
+    let out = CGPoint(x: center.x - (windowRadius + 2) / 2.squareRoot(), y: center.y + (windowRadius + 2) / 2.squareRoot())
+    for dark in [false, true] {
+      let spec = OuterShadowSlice.Spec.floatingPanel(dark: dark, reach: reach)
+      let square = try renderSlice(spec, radius: radius, size: size, fade: ShadowFade(leading: room, bottom: room))
+      let rounded = try renderSlice(spec, radius: radius, size: size,
+                                    fade: ShadowFade(leading: room, bottom: room, cornerRadius: windowRadius))
+      let label = dark ? "dark" : "light"
+      XCTAssertGreaterThan(square.pixel(at: out).alpha, 0.5 / 255, "\(label): square room leaves shadow where the corner cuts in")
+      XCTAssertEqual(rounded.pixel(at: out).alpha, 0, "\(label): the rounded room leaves none there")
+      // Along the bottom, well away from the corner, both fade the same.
+      let mid = CGPoint(x: panel.midX, y: panel.maxY + room / 2)
+      XCTAssertEqual(rounded.pixel(at: mid).alpha, square.pixel(at: mid).alpha, accuracy: 1.5 / 255, "\(label): the straight edge")
+    }
+  }
+
   /// The intro's card keeps the shadow it had before the floating panels' went downward only (design rule X8): a guard on
   /// the frozen numbers, which nothing else may use.
   func testTheIntroPanelShadowIsFrozen() {

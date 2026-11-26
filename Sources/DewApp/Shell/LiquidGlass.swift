@@ -69,13 +69,19 @@ struct FloatingSidebarBackground: View {
 /// The floating sidebar panel's shadow on the page, drawn outside the panel only: glass shows what's under it, so a
 /// shadow-casting fill beneath would show through. A floating panel's (`OuterShadowSlice.Spec.floatingPanel`, design rule
 /// G9): falling under it and a little right, none above it, no contact line. The panel sits `ShellGeometry`'s inset in
-/// from the window's left and bottom edges, which would cut its shadow off there: it fades to nothing within that gap.
+/// from the window's left and bottom edges, which would cut its shadow off there: it fades to nothing within that gap,
+/// round the window's rounded corner too.
 /// Uses a pre-rendered 9-slice `CGImage` (`OuterShadowSlice`) so sliding or resizing the floating sidebar runs zero live
 /// Gaussian blur or `.destinationOut` mask passes per frame.
 struct FloatingSidebarShadow: View {
   let cornerRadius: CGFloat
+  /// The window's corner radius, where its left and bottom edges meet below the panel.
+  var windowCornerRadius: CGFloat = 0
   /// The room past the panel's edges before the window's edges (`ShellGeometry.floatingSidebarInset` left and below).
-  var room = ShadowFade(leading: ShellGeometry.floatingSidebarInset, bottom: ShellGeometry.floatingSidebarInset)
+  private var room: ShadowFade {
+    ShadowFade(leading: ShellGeometry.floatingSidebarInset, bottom: ShellGeometry.floatingSidebarInset,
+               cornerRadius: windowCornerRadius)
+  }
   /// How far the shadow can reach past the panel: what the mask lets through, past the blur's tail (radius 12, 10 down).
   /// A hidden panel is moved this far past the window's edge.
   static let reach: CGFloat = 48

@@ -660,76 +660,80 @@ extension View {
     }
   }
 
-  /// This view, a shadow laid out at its shape's frame and drawing up to `reach` past it, with `fade`'s edges.
-  nonisolated public func shadowFade(_ fade: ShadowFade, reach: CGFloat) -> some View {
-    mask {
-      GeometryReader { proxy in
-        let size = proxy.size
-        let vertical = ShadowFade.stops(length: size.height, reach: reach, nearFadeIn: fade.top, farFadeOut: fade.bottom)
-        let trailing = ShadowFade.stops(length: size.width, reach: reach, nearFadeIn: nil, farFadeOut: fade.trailing)
-        let leading = ShadowFade.stops(length: size.width, reach: reach, nearFadeIn: nil, farFadeOut: fade.leading)
-        ZStack {
-          LinearGradient(stops: vertical.isEmpty ? ShadowFade.opaque : vertical, startPoint: .top, endPoint: .bottom)
-        }
-        .mask { LinearGradient(stops: trailing.isEmpty ? ShadowFade.opaque : trailing, startPoint: .leading, endPoint: .trailing) }
-        .mask { LinearGradient(stops: leading.isEmpty ? ShadowFade.opaque : leading, startPoint: .trailing, endPoint: .leading) }
+  /// This view, a shadow laid out at its shape's frame and drawing up to `reach` past it, with `fade`'s edges: one mask
+  /// drawing only the fades asked for; this view as it is when none is (`ShadowFade.none`).
+  @ViewBuilder nonisolated public func shadowFade(_ fade: ShadowFade, reach: CGFloat) -> some View {
+    if fade.isNone {
+      self
+    } else {
+      mask {
+        Canvas { context, size in fade.drawMask(in: &context, size: size, reach: reach) }
+          .padding(-reach)
       }
-      .padding(-reach)
     }
   }
 }
 
 /// Where a shape's shadow stops short of its reach. `top`: nothing above the top edge, and beside the shape it fades in
 /// from nothing over that many points down. `leading`, `bottom`, `trailing`: the room past that edge before something
-/// cuts the shadow off (a window's edge): it fades to nothing within it, so it never ends in a hard line. nil, or room
-/// as far as the shadow reaches: as it falls.
+/// cuts the shadow off (a window's edge): it fades to nothing within it, following the edges' rounded corners
+/// (`cornerRadius`: a window's own where two of them meet), so it never ends in a hard line. nil, or room as far as the
+/// shadow reaches: as it falls.
 public struct ShadowFade: Hashable, Sendable {
   public var top: CGFloat?
   public var leading: CGFloat?
   public var bottom: CGFloat?
   public var trailing: CGFloat?
+  /// The corner radius where two limited edges meet (a window's corner); 0: square.
+  public var cornerRadius: CGFloat
 
-  public init(top: CGFloat? = nil, leading: CGFloat? = nil, bottom: CGFloat? = nil, trailing: CGFloat? = nil) {
+  public init(top: CGFloat? = nil, leading: CGFloat? = nil, bottom: CGFloat? = nil, trailing: CGFloat? = nil,
+              cornerRadius: CGFloat = 0) {
     self.top = top
     self.leading = leading
     self.bottom = bottom
     self.trailing = trailing
+    self.cornerRadius = cornerRadius
   }
 
   /// No fades: the shadow as it falls.
   public static let none = ShadowFade()
 
-  /// Only the room under `reach` (the rest needs no fade), never below a point.
+  public var isNone: Bool { top == nil && leading == nil && bottom == nil && trailing == nil }
+
+  /// Only the room under `reach` (the rest needs no fade); a gap of nothing fades within a quarter point.
   public func within(reach: CGFloat) -> ShadowFade {
-    func room(_ value: CGFloat?) -> CGFloat? { value.flatMap { $0 < reach ? max(1, $0) : nil } }
-    return ShadowFade(top: top, leading: room(leading), bottom: room(bottom), trailing: room(trailing))
+    func room(_ value: CGFloat?) -> CGFloat? { value.flatMap { $0 < reach ? max(0.25, $0) : nil } }
+    return ShadowFade(top: top, leading: room(leading), bottom: room(bottom), trailing: room(trailing), cornerRadius: cornerRadius)
   }
 
-  /// A gradient that keeps everything.
-  static var opaque: [Gradient.Stop] { [.init(color: .black, location: 0), .init(color: .black, location: 1)] }
-
-  /// The fade's stops along one axis of `length` (the shape's side plus `reach` each way), in unit space: from opaque
-  /// to clear past the far edge within `far`, from clear to opaque past the near edge over `near` (eased: smoothstep).
-  static func stops(length: CGFloat, reach: CGFloat, nearFadeIn: CGFloat?, farFadeOut: CGFloat?) -> [Gradient.Stop] {
-    guard length > 0, nearFadeIn != nil || farFadeOut != nil else { return [] }
-    let ease: [CGFloat] = [0, 0.156, 0.5, 0.844, 1]
-    var stops: [Gradient.Stop] = []
-    if let near = nearFadeIn {
-      let start = reach / length, span = near / length
-      for (i, v) in ease.enumerated() { stops.append(.init(color: .black.opacity(v), location: start + span * CGFloat(i) / 4)) }
+  /// The mask over the shape's frame grown by `reach` (`size`), the shape at (`reach`, `reach`): the top fade-in as a
+  /// gradient, then the room as the rounded rectangle of where the shadow may go, feathered inward so it is nothing at
+  /// the room's edge and whole at the shape's (Gaussian: 0.6 of the narrowest gap in, a fifth of it across).
+  func drawMask(in context: inout GraphicsContext, size: CGSize, reach: CGFloat) {
+    let whole = CGRect(origin: .zero, size: size)
+    if let top {
+      let start = reach / max(size.height, 1), span = top / max(size.height, 1)
+      let ease: [CGFloat] = [0, 0.156, 0.5, 0.844, 1]
+      let stops = ease.enumerated().map { Gradient.Stop(color: .black.opacity($1), location: start + span * CGFloat($0) / 4) }
+      context.fill(Path(whole), with: .linearGradient(Gradient(stops: stops), startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
     } else {
-      stops.append(.init(color: .black, location: 0))
+      context.fill(Path(whole), with: .color(.black))
     }
-    if let far = farFadeOut {
-      let start = (length - reach) / length, span = far / length
-      let floor = stops.last?.location ?? 0
-      for (i, v) in ease.reversed().enumerated() {
-        stops.append(.init(color: .black.opacity(v), location: max(floor, start + span * CGFloat(i) / 4)))
-      }
-    } else {
-      stops.append(.init(color: .black, location: 1))
+    let gaps = [leading, bottom, trailing].compactMap { $0 }
+    guard let narrowest = gaps.min() else { return }
+    // Past an edge with no limit the room runs off the mask, so nothing there fades.
+    let outside = reach + 2 * narrowest + 2
+    let room = CGRect(x: reach - (leading ?? outside), y: -outside,
+                      width: size.width - 2 * reach + (leading ?? outside) + (trailing ?? outside),
+                      height: size.height - reach + outside + (bottom ?? outside))
+    let inset = 0.6 * narrowest, blur = 0.2 * narrowest
+    let feathered = room.insetBy(dx: inset, dy: inset)
+    context.blendMode = .destinationIn
+    context.drawLayer { layer in
+      layer.addFilter(.blur(radius: blur))
+      layer.fill(Path(roundedRect: feathered, cornerRadius: max(0, cornerRadius - inset), style: .continuous), with: .color(.black))
     }
-    return stops
   }
 }
 
