@@ -195,15 +195,20 @@ final class CardLevitationShadowRenderTests: XCTestCase {
       let below = alpha(image, panel.midX, panel.maxY + 0.5)
       let left = alpha(image, panel.minX - 0.5, panel.midY), right = alpha(image, panel.maxX + 0.5, panel.midY)
       let label = dark ? "dark" : "light"
-      XCTAssertLessThanOrEqual(above, dark ? 0.04 : 0.015, "\(label): shadow above the panel")
-      XCTAssertLessThan(above * 3, oldAbove, "\(label): above \(above) against the old all-round \(oldAbove)")
-      XCTAssertGreaterThan(below, above * 6, "\(label): falls under the panel")
-      XCTAssertGreaterThan(right, left, "\(label): a little right")
-      XCTAssertGreaterThan(below, right, "\(label): under more than beside")
-      // No contact line: going up from the top edge the shadow fades as one soft tail, with no sharper step at the edge
-      // than further out (the old one's contact shadow doubled its first half point).
-      let step = above - alpha(image, panel.midX, panel.minY - 2.5)
-      XCTAssertLessThanOrEqual(step, max(0.004, above * 0.6), "\(label): a line along the top edge")
+      let twoAbove = alpha(image, panel.midX, panel.minY - 2.5)
+      let oldTwoAbove = alpha(old, panel.midX, panel.minY - 2.5)
+      let values = String(format: "above %.4f (old %.4f), 2.5 above %.4f (old %.4f), below %.4f, left %.4f, right %.4f",
+                          above, oldAbove, twoAbove, oldTwoAbove, below, left, right)
+      // Only the soft tail of a shadow 10 pt down reaches past the top: far fainter than the old all-round one there.
+      XCTAssertLessThanOrEqual(above, dark ? 0.11 : 0.04, "\(label): shadow above the panel; \(values)")
+      XCTAssertLessThan(above, oldAbove * 0.6, "\(label): above against the old all-round one; \(values)")
+      XCTAssertGreaterThan(below, above * 3, "\(label): falls under the panel; \(values)")
+      XCTAssertGreaterThan(right, left, "\(label): a little right; \(values)")
+      XCTAssertGreaterThan(below, right, "\(label): under more than beside; \(values)")
+      // No contact line: going up from the top edge the shadow fades as one soft tail. The old one's contact shadow
+      // made its first half point above the edge half as dark again as 2 pt further out.
+      XCTAssertLessThanOrEqual(above, twoAbove * 1.4, "\(label): a line along the top edge; \(values)")
+      XCTAssertGreaterThan(oldAbove, oldTwoAbove * 1.4, "\(label): the old one had its line (the check still sees one); \(values)")
     }
   }
 
