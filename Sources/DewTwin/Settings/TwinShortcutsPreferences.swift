@@ -679,7 +679,6 @@ final class TwinBasicButton: NSView {
 final class TwinShortcutRemapRow: NSView {
   private weak var page: TwinShortcutsPage?
   let command: PaletteCommand
-  private let conflicting: Set<Shortcut>
   /// Its keys another command shares (`store.commands(sharing:with:)`, main 0cc1a41cf), read when the row is made.
   private let sharedKeys: Set<Shortcut>
   private let warning = TwinStillLayer()
@@ -710,10 +709,9 @@ final class TwinShortcutRemapRow: NSView {
   init(page: TwinShortcutsPage, command: PaletteCommand, conflicting: Set<Shortcut>, titles: [CommandID: String]) {
     self.page = page
     self.command = command
-    self.conflicting = conflicting
     clashLine = Self.clashLine(command.id, store: page.envForRows.shortcuts, conflicting: conflicting, titles: titles)
-    let store = page.envForRows.shortcuts
-    sharedKeys = Set(store.shortcuts(for: command.id).filter { !store.commands(sharing: $0, with: command.id).isEmpty })
+    let keys = page.envForRows.shortcuts
+    sharedKeys = Set(keys.shortcuts(for: command.id).filter { !keys.commands(sharing: $0, with: command.id).isEmpty })
     isDefault = page.envForRows.shortcuts.isDefault(command.id)
     recording = page.envForRows.keyboard.recording.map { (id: $0.id, shortcut: $0.shortcut) }
     super.init(frame: .zero)
