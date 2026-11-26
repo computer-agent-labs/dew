@@ -122,6 +122,13 @@ final class UIAnchorCatalogueTests: XCTestCase {
     for key in UIAnchors.settingsWithoutAnchor.keys {
       XCTAssertTrue(keys.contains(key), "settingsWithoutAnchor names \(key), which isn't a setting")
     }
+    // Where it is, as Dew Agent tells the person (`whereToChange`): their words, never an anchor id, a key or a tool.
+    for setting in DewSettings.all {
+      let place = UIAnchors.whereToChange(setting)
+      for leak in ["`", "settings.", "dew settings"] {
+        XCTAssertFalse(place.contains(leak), "\(setting.key)'s place \"\(place)\" has \"\(leak)\" in it")
+      }
+    }
     // No anchor names a setting that doesn't exist.
     for tag in Self.tags where tag.fixed.hasPrefix("settings.") && !tag.varies {
       XCTAssertTrue(keys.contains(String(tag.fixed.dropFirst("settings.".count))), "\(tag.shown) names no setting")
@@ -132,11 +139,12 @@ final class UIAnchorCatalogueTests: XCTestCase {
   /// Help doesn't know is one Dew Agent guesses at: the mini-window preview had no entry, so Dew Agent named Set waypoints…
   /// and said it couldn't change it (2026-11-25). A row that's a setting is one by its label (`UIAnchors.settingPlaces`).
   static let rowsWithoutSetting: [String: String] = [
-    // Rows named in code, not by a literal, that are settings.
-    "feature.title": "the AI features' switches: ai-<feature> settings, by UIAnchors.place(for:)",
-    "searchFromAnyAppTitle": "Search from any app (search-from-any-app), its title naming the keys",
-    "LinkPreviewMode.settingTitle": "Preview in the mini-window first (link-preview), on Pages & Links and in Waypoints' footer",
-    "title": "SettingsDefaultPicker's own picker: its callers' rows are checked",
+    // Rows named in code, not by a literal, by their file: the same name in another file is checked like any row.
+    "DewAgentPreferencesView.swift: feature.title": "the AI features' switches: ai-<feature> settings, by UIAnchors.place(for:)",
+    "ShortcutsRemappingView.swift: searchFromAnyAppTitle": "Search from any app (search-from-any-app), its title naming the keys",
+    "LinkRulesSection.swift: LinkPreviewMode.settingTitle": "Preview in the mini-window first (link-preview), on Pages & Links and in Waypoints' footer",
+    "SettingsDefaultPicker.swift: title": "SettingsDefaultPicker's own picker: its callers' rows are checked",
+    "AdvancedPreferencesView.swift: row.title": "Advanced's agent connections (an app per row): agents' access, the person's",
     // Not settings, on purpose.
     "Nightly updates": "published builds with a nightly feed only: which updates the person gets is theirs",
     "Ad blocker": "an extension picked or installed (SettingsDefaultPicker), the person's",
@@ -144,7 +152,6 @@ final class UIAnchorCatalogueTests: XCTestCase {
     "Auto mode": "what Dew Agent does without asking: the person's",
     "Let Dew Agent coordinate my agents": "agents' access: the person's",
     "MCP server for all agents": "agents' access: the person's",
-    "row.title": "Advanced's agent connections (an app per row): agents' access, the person's",
     "Hindsight": "what Hindsight keeps of the pages read: the person's; off deletes what it kept",
     "Keep pages for": "Hindsight: a shorter time deletes kept text at once",
     "Also keep …": "Hindsight's kinds of pages: the person's",
@@ -165,6 +172,8 @@ final class UIAnchorCatalogueTests: XCTestCase {
           if title.hasPrefix("\"") {
             title = String(title.dropFirst().dropLast())
             if let cut = title.range(of: "\\(") { title = title[..<cut.lowerBound].trimmingCharacters(in: .whitespaces) + " …" }
+          } else {
+            title = "\(file.url.lastPathComponent): \(title)"
           }
           seen.insert(title)
           XCTAssertTrue(labels.contains(title) || Self.rowsWithoutSetting[title] != nil,

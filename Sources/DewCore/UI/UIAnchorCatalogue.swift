@@ -162,11 +162,12 @@ extension UIAnchors {
     }
   }
 
-  /// Settings with no control of their own to point at, and where they're changed instead.
+  /// Settings with no control of their own to point at, and where they're changed instead, in the person's words:
+  /// Dew Agent says it as it is (`whereToChange`), so no ids, keys or tools.
   public static let settingsWithoutAnchor: [String: String] = [
-    "reduce-hints": "no switch in Settings (Tips and shortcut hints is tips); `dew settings` and Dew Agent change it",
-    "glass-background": "no switch in Settings; `dew settings` and Dew Agent change it",
-    "theme-colors": "the Personal theme's colours, in the theme picker that Personal opens (settings.theme)",
+    "reduce-hints": "nowhere in the Settings window (Settings › General › Tips and shortcut hints is another switch)",
+    "glass-background": "nowhere in the Settings window",
+    "theme-colors": "Settings › General › Theme › Personal, in the picker Personal opens",
   ]
 
   public static var catalogue: [Entry] { shellAnchors + settingAnchors }
