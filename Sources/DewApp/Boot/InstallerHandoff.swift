@@ -6,7 +6,7 @@ import DiskArbitration
 /// runs from App Translocation. Sparkle can't update that copy, and it
 /// opens the same data as the Dew in Applications. `InstallerLaunch.decide` says what happens:
 /// - the same build in Applications: it opens, with this launch's links and files, and this copy quits. No prompt.
-/// - a newer build there: "A newer Dew is in Applications", Open Newer Dew or Use This One.
+/// - a newer build there: "A newer Dew is in Applications", Open newer Dew or Use this one.
 /// - an older build, or none: "Move Dew to Applications?" once per build. Move copies this copy there (replacing the
 ///   older one), clears its quarantine and opens it; the disk image is ejected by the copy in Applications.
 ///
@@ -16,21 +16,18 @@ import DiskArbitration
 /// swallow it. A copy that stays gets those back as launch URLs.
 ///
 /// Only someone's own Dew, as `NewerEngineGuard` (`EngineDataMarker.guardApplies`): unattended runs and dev copies skip
-/// it. `--installer-check=DIR` turns it on in a dev copy with DIR standing in for Applications (never the real one), and
-/// `--installer-check-as-image` makes the copy count as the disk image's, to try it by hand.
+/// it. `--installer-check=DIR` turns it on in a dev copy run from a disk image, with DIR standing in for Applications
+/// (never the real one).
 @MainActor
 enum InstallerHandoff {
   /// `--installer-check=DIR`: on in a dev copy or test run, with DIR as the only Applications folder.
   static let forceSwitch = "installer-check"
-  /// With `--installer-check`: this copy counts as running from the disk image wherever it is.
-  static let asImageSwitch = "installer-check-as-image"
   /// The build whose move offer was turned down (`InstallerLaunch.decide`'s `declinedMoveBuild`).
   static let declinedMoveKey = "DewInstallerMoveDeclinedBuild"
 
   private struct Setup {
     /// Where Dew installs, in the order the decision prefers them.
     var applicationsFolders: [URL]
-    var forcedAsImage: Bool
     var forced: Bool
   }
 
@@ -41,16 +38,14 @@ enum InstallerHandoff {
         return nil
       }
       let url = URL(fileURLWithPath: (folder as NSString).expandingTildeInPath, isDirectory: true)
-      return Setup(applicationsFolders: [url], forcedAsImage: options.passthroughSwitches[asImageSwitch] != nil,
-                   forced: true)
+      return Setup(applicationsFolders: [url], forced: true)
     }
     let automated = options.e2eSuite != nil || options.engineHarness || options.e2eOutput != nil
       || AppDelegate.isAutomatedRun
     guard EngineDataMarker.guardApplies(productionIdentity: LaunchOptions.isProductionIdentity, automated: automated,
                                         forced: false) else { return nil }
     let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true)
-    return Setup(applicationsFolders: [URL(fileURLWithPath: "/Applications", isDirectory: true), home],
-                 forcedAsImage: false, forced: false)
+    return Setup(applicationsFolders: [URL(fileURLWithPath: "/Applications", isDirectory: true), home], forced: false)
   }
 
   // MARK: The launch from the installer
@@ -59,9 +54,9 @@ enum InstallerHandoff {
   /// with added to `options.launchURLs`); exits when it handed off or moved.
   static func checkBeforeStart(_ options: inout LaunchOptions) {
     guard let setup = setup(options), let bundleID = Bundle.main.bundleIdentifier else { return }
+    forced = setup.forced
     let app = Bundle.main.bundleURL
-    let readOnly = setup.forcedAsImage
-      || ((try? app.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly) ?? false)
+    let readOnly = (try? app.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly) ?? false
     guard InstallerLaunch.isInstallerCopy(appPath: app.path, onReadOnlyVolume: readOnly) else { return }
 
     let installed = installedCopies(in: setup.applicationsFolders, bundleID: bundleID, name: app.lastPathComponent)
@@ -76,7 +71,12 @@ enum InstallerHandoff {
     _ = DewApplication.shared  // Dew's own NSApplication, before anything (an alert, the event pump) makes AppKit's
     let events = LaunchEvents()
     // A copy that stays opens what its launch was opened with.
-    defer { events.pump(); options.launchURLs += events.finish() }
+    defer {
+      events.pump()
+      let urls = events.finish()
+      NSLog("Dew: starting from the installer, with %ld links and files from the launch", urls.count)
+      options.launchURLs += urls
+    }
     switch outcome {
     case .runHere:
       return
@@ -88,7 +88,7 @@ enum InstallerHandoff {
       events.pump()
       open(URL(fileURLWithPath: path), running: false, urls: options.launchURLs + events.urls)
     case let .offerMove(path, replacing):
-      guard offerMove(replacing: replacing, translocated: !readOnly) else {
+      guard offerMove(replacing: replacing) else {
         if let build { UserDefaults.standard.set(build, forKey: declinedMoveKey) }
         return
       }
@@ -105,6 +105,9 @@ enum InstallerHandoff {
     }
   }
 
+  /// A forced check (`--installer-check`): the copy it opens gets this launch's switches, so it runs the check too.
+  private static var forced = false
+
   /// Opens the copy at `target` (brings it forward when it's `running`) with `urls` and quits. Returns only when macOS
   /// couldn't open it: this copy then starts here.
   private static func open(_ target: URL, running: Bool, urls: [URL]) {
@@ -118,49 +121,84 @@ enum InstallerHandoff {
     // Not open: a new instance at that path, so macOS can't take this copy (the same bundle id) for it. Open: the links
     // go to that copy, which LaunchServices knows by its path.
     configuration.createsNewApplicationInstance = !running
+    if forced {
+      configuration.arguments = CommandLine.arguments.dropFirst().filter { $0.hasPrefix("--") }
+    }
     let done = Completion()
     if urls.isEmpty {
-      NSWorkspace.shared.openApplication(at: target, configuration: configuration) { _, error in done.finish(error) }
+      NSWorkspace.shared.openApplication(at: target, configuration: configuration) { app, error in
+        done.finish(error, pid: app?.processIdentifier)
+      }
     } else {
-      NSWorkspace.shared.open(urls, withApplicationAt: target, configuration: configuration) { _, error in
-        done.finish(error)
+      NSWorkspace.shared.open(urls, withApplicationAt: target, configuration: configuration) { app, error in
+        done.finish(error, pid: app?.processIdentifier)
       }
     }
-    guard let error = done.wait(seconds: 20) else { exit(0) }
+    // No answer yet is LaunchServices still opening it (macOS checking a large app, its "downloaded from the Internet"
+    // question): this copy quits all the same. Starting here would take the data folder first, and the copy in
+    // Applications would then only show this one. Only an open that failed starts this copy.
+    let error = done.wait(seconds: 20)
+    guard done.isFinished, let error else {
+      NSLog("Dew: opened %@ (pid %d, %@) with %ld links and files; quitting", target.path, done.pid ?? -1,
+            done.isFinished ? "answered" : "still opening", urls.count)
+      exit(0)
+    }
     NSLog("Dew: couldn't open %@: %@; starting here", target.path, String(describing: error))
   }
 
   // MARK: Prompts
 
-  private static func prepareForAlert() -> NSAlert {
+  private static func prepareForAlert() {
     NSApp.setActivationPolicy(.regular)
     if !TestLaunch.isBackground { NSApp.activate(ignoringOtherApps: true) }
-    return NSAlert()
   }
 
   /// True: open the newer copy.
   private static func askOpenNewer() -> Bool {
-    let alert = prepareForAlert()
-    alert.messageText = "A newer Dew is in Applications"
-    alert.informativeText = "Open it, or keep using this one."
-    alert.addButton(withTitle: "Open Newer Dew")
-    alert.addButton(withTitle: "Use This One")
-    return alert.runModal() == .alertFirstButtonReturn
+    prepareForAlert()
+    return answer(newerAlert())
   }
 
   /// True: move.
-  private static func offerMove(replacing: Bool, translocated: Bool) -> Bool {
-    let alert = prepareForAlert()
-    alert.messageText = "Move Dew to Applications?"
-    alert.informativeText = (translocated ? "Dew can't update itself from here." : "Dew can't update itself from the disk image.")
-      + (replacing ? " It replaces the older Dew there." : "")
-    alert.addButton(withTitle: "Move to Applications")
-    alert.addButton(withTitle: "Not Now")
+  private static func offerMove(replacing: Bool) -> Bool {
+    prepareForAlert()
+    return answer(moveAlert(replacing: replacing))
+  }
+
+  /// True: the first button. A forced check in a build with the test harness takes `--installer-check-answer=first`
+  /// or `=second` instead of a click (the live check on a test Mac, where nothing can click).
+  private static func answer(_ alert: NSAlert) -> Bool {
+#if DEW_E2E
+    if forced, let given = TestLaunch.value("installer-check-answer") {
+      NSLog("Dew: installer prompt \"%@\" answered %@", alert.messageText, given)
+      return given == "first"
+    }
+#endif
     return alert.runModal() == .alertFirstButtonReturn
   }
 
+  /// The prompts as shown (`installer-prompts`, the E2E suite that captures them, builds them here too).
+  static func newerAlert() -> NSAlert {
+    let alert = NSAlert()
+    alert.messageText = "A newer Dew is in Applications"
+    alert.addButton(withTitle: "Open newer Dew")
+    alert.addButton(withTitle: "Use this one")
+    return alert
+  }
+
+  static func moveAlert(replacing: Bool) -> NSAlert {
+    let alert = NSAlert()
+    alert.messageText = "Move Dew to Applications?"
+    alert.informativeText = "Dew can't receive updates from here."
+      + (replacing ? " The move replaces the older Dew there." : "")
+    alert.addButton(withTitle: "Move to Applications")
+    alert.addButton(withTitle: "Not now")
+    return alert
+  }
+
   private static func moveFailed(_ error: Error) {
-    let alert = prepareForAlert()
+    prepareForAlert()
+    let alert = NSAlert()
     alert.alertStyle = .warning
     alert.messageText = "Dew couldn't move to Applications"
     alert.informativeText = "\(error.localizedDescription) Dew opens from here this time."
@@ -176,19 +214,21 @@ enum InstallerHandoff {
         NSLocalizedDescriptionKey: "The Dew in Applications is open. Quit it, then open this one again.",
       ])
     }
-    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 78), styleMask: [.titled],
+    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 56), styleMask: [.titled],
                         backing: .buffered, defer: false)
     panel.title = "Dew"
     let label = NSTextField(labelWithString: "Moving Dew to Applications…")
-    let bar = NSProgressIndicator()
-    bar.isIndeterminate = true
-    bar.style = .bar
-    bar.startAnimation(nil)
-    let stack = NSStackView(views: [label, bar])
-    stack.orientation = .vertical
-    stack.alignment = .leading
+    // An unknown wait: the system's small spinner (design rule K26).
+    let spinner = NSProgressIndicator()
+    spinner.style = .spinning
+    spinner.controlSize = .small
+    spinner.isIndeterminate = true
+    spinner.startAnimation(nil)
+    let stack = NSStackView(views: [spinner, label])
+    stack.orientation = .horizontal
+    stack.alignment = .centerY
+    stack.spacing = 8
     stack.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 16, right: 20)
-    bar.widthAnchor.constraint(equalToConstant: 260).isActive = true
     panel.contentView = stack
     panel.center()
     panel.makeKeyAndOrderFront(nil)
@@ -287,32 +327,40 @@ enum InstallerHandoff {
 
   /// A Dew running from Applications ejects Dew's installer images nothing runs from (`InstallerLaunch.ejectable`): after
   /// a handoff or a move (the copy on the image quits right after it opens this one), or a drag to Applications with
-  /// the image still mounted. Off the launch's path: a few seconds in, and once more later while a Dew from the image
-  /// is still quitting.
+  /// the image still mounted. Off the launch's path: a few seconds in, then again whenever a copy of this app from a
+  /// volume quits (one still quitting at the first check, or one that handed off to this Dew while it was open).
   static func ejectInstallerImagesLater(_ options: LaunchOptions) {
     guard let setup = setup(options), let bundleID = Bundle.main.bundleIdentifier else { return }
     let folder = Bundle.main.bundleURL.deletingLastPathComponent().standardizedFileURL.path
     guard setup.applicationsFolders.contains(where: { $0.standardizedFileURL.path == folder }) else { return }
-    scheduleEject(bundleID: bundleID, after: 3, retries: 1)
+    scheduleEject(bundleID: bundleID, after: 3)
+    _ = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didTerminateApplicationNotification,
+                                                          object: nil, queue: .main) { note in
+      let quit = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+      guard quit?.bundleIdentifier == bundleID, quit?.bundleURL?.path.hasPrefix("/Volumes/") == true else { return }
+      MainActor.assumeIsolated { scheduleEject(bundleID: bundleID, after: 1) }
+    }
   }
 
-  private static func scheduleEject(bundleID: String, after delay: TimeInterval, retries: Int) {
+  /// `busyTries`: an eject the volume refuses as busy (a copy that quit a second ago still lets go of its files) runs
+  /// the check again 3 seconds later, this many more times.
+  private static func scheduleEject(bundleID: String, after delay: TimeInterval, busyTries: Int = 2) {
     DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-      let running = NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.standardizedFileURL.path }
+      // A copy that just quit can still be listed for a moment: it doesn't hold its volume.
+      let running = NSWorkspace.shared.runningApplications.filter { !$0.isTerminated }
+        .compactMap { $0.bundleURL?.standardizedFileURL.path }
       DispatchQueue.global(qos: .utility).async {
-        let volumes = mountedVolumes()
-        let installers = InstallerLaunch.ejectable(volumes: volumes, bundleID: bundleID, runningAppPaths: [])
-        let free = InstallerLaunch.ejectable(volumes: volumes, bundleID: bundleID, runningAppPaths: running)
-        for path in free {
+        for path in InstallerLaunch.ejectable(volumes: mountedVolumes(), bundleID: bundleID, runningAppPaths: running) {
           do {
             try NSWorkspace.shared.unmountAndEjectDevice(at: URL(fileURLWithPath: path, isDirectory: true))
             NSLog("Dew: ejected the installer at %@", path)
           } catch {
             NSLog("Dew: couldn't eject the installer at %@: %@", path, String(describing: error))
+            if busyTries > 0, (error as NSError).code == fBsyErr {
+              DispatchQueue.main.async { scheduleEject(bundleID: bundleID, after: 3, busyTries: busyTries - 1) }
+              return
+            }
           }
-        }
-        if installers.count > free.count, retries > 0 {
-          DispatchQueue.main.async { scheduleEject(bundleID: bundleID, after: 12, retries: retries - 1) }
         }
       }
     }
@@ -403,9 +451,14 @@ private final class Completion: @unchecked Sendable {
   private let lock = NSLock()
   private var done = false
   private var error: Error?
+  private var finishedPid: pid_t?
+  /// Whether the answer came (`wait` gave up otherwise).
+  var isFinished: Bool { lock.withLock { done } }
+  /// The app LaunchServices opened or gave the links to.
+  var pid: pid_t? { lock.withLock { finishedPid } }
 
-  func finish(_ error: Error?) {
-    lock.withLock { self.error = error; done = true }
+  func finish(_ error: Error?, pid: pid_t? = nil) {
+    lock.withLock { self.error = error; finishedPid = pid; done = true }
   }
 
   /// Nil when it finished without an error; the error, or a timeout.

@@ -9,7 +9,8 @@ enum EngineWiring {
   static let harnessOnlySwitches: Set<String> = ["e2e-background", "e2e-space", "engine-selftest", "fixtures-dir", "engine-perf", "harness-url", "no-sandbox-helpers", "real-media",
                                                   "engine-quit-test", "engine-webstore-test", "system-notifications",
                                                   PowerSourceOverride.launchSwitch, NewerEngineGuard.forceSwitch,
-                                                  InstallerHandoff.forceSwitch, InstallerHandoff.asImageSwitch]
+                                                  InstallerHandoff.forceSwitch,
+                                                  "installer-check-answer"]
 
   private(set) static var liveEngine: (any BrowserEngine)?
   /// Pages' tools for agents (WebMCP) were turned on at this launch (`dew tools`).

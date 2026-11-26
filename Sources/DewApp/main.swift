@@ -316,7 +316,8 @@ MainActor.assumeIsolated {
 #if DEW_E2E
     E2EHooks.install(options: launchOptions, appDelegate: delegate)
 #endif
-  }  // Running from Applications with Dew's disk image still mounted: it's ejected, a few seconds in.
+  }
+  // Running from Applications with Dew's disk image still mounted: it's ejected, a few seconds in.
   if !launchOptions.engineHarness { InstallerHandoff.ejectInstallerImagesLater(launchOptions) }
 }
 app.run()
