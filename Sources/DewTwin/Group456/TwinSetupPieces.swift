@@ -379,7 +379,9 @@ class TwinSetupButton: TwinSetupBox {
   override func accessibilityChildren() -> [Any]? { [] }
 
   override func accessibilityPerformPress() -> Bool {
-    if isEnabledButton { action() }
+    // Not on its way out (fading: `TwinSetupTransition.remove`): a VoiceOver press on Stop import as the import ends would
+    // act on the finished sheet. A button that only opts out of pointer hits still takes it.
+    if isEnabledButton, !TwinSetupKeyboardLoop.isLeaving(self) { action() }
     return true
   }
 
