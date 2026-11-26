@@ -204,6 +204,7 @@ enum TwinSetupTransition {
   /// `TwinLayerMotion`'s: false for the transition's own animation (`.transition(x.animation(a))`), which SwiftUI runs
   /// whatever the transaction says, so also with animations off (the policy only takes the transaction's animation away).
   static func insert(_ view: NSView, animation: Animation?, dx: CGFloat = 0, scale: CGFloat = 1, gated: Bool = true) {
+    TwinSetupKeyboardLoop.restore(view)
     guard let animation, !gated || AnimationPolicy.app.enabled, let layer = view.layer else { return }
     let fade = animation.caAnimation(keyPath: "opacity")
     if let basic = fade as? CABasicAnimation {
@@ -225,8 +226,9 @@ enum TwinSetupTransition {
   }
 
   /// Fades `view` out (to `scale` from its middle), then takes it away; at once with no animation or animations off
-  /// (`gated`: as `insert`'s).
+  /// (`gated`: as `insert`'s). Its keyboard stops go at once (`TwinSetupKeyboardLoop.retire`), not after the fade.
   static func remove(_ view: NSView, animation: Animation?, scale: CGFloat = 1, gated: Bool = true) {
+    TwinSetupKeyboardLoop.retire(view)
     guard let animation, !gated || AnimationPolicy.app.enabled, let layer = view.layer else {
       view.removeFromSuperview()
       return
@@ -344,9 +346,9 @@ class TwinSetupButton: TwinSetupBox {
 
   let press: Press
   var action: () -> Void
-  var isEnabledButton = true { didSet { applyPress(); if isEnabledButton != oldValue { TwinPointer.refresh(self) } } }
+  var isEnabledButton = true { didSet { applyPress(); if isEnabledButton != oldValue { TwinPointer.refresh(self); keyboardStateChanged() } } }
   /// `allowsHitTesting`: false lets clicks through (a row while the import runs, the main action with its progress).
-  var allowsHits = true { didSet { if allowsHits != oldValue { TwinPointer.refresh(self) } } }
+  var allowsHits = true { didSet { if allowsHits != oldValue { TwinPointer.refresh(self); keyboardStateChanged() } } }
   /// False for a SwiftUI `.plain` button, which has no pointing hand (`.dewPlain` adds it).
   var pointsHand = true { didSet { if pointsHand != oldValue { TwinPointer.refresh(self) } } }
   private(set) var isPressed = false
@@ -369,7 +371,8 @@ class TwinSetupButton: TwinSetupBox {
   required init?(coder: NSCoder) { fatalError() }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
-    guard allowsHits, !isHidden, frame.contains(point) else { return nil }
+    // On its way out (a step or column fading, a control retired as it fades), it takes no clicks.
+    guard allowsHits, !isHidden, frame.contains(point), !TwinSetupKeyboardLoop.isLeaving(self) else { return nil }
     return self
   }
 
@@ -440,17 +443,33 @@ class TwinSetupButton: TwinSetupBox {
 
   // MARK: Keyboard (today's SwiftUI Button with keyboard navigation on)
 
-  /// A keyboard stop while keyboard navigation is on (`FullKeyboardAccess`, AppKit's `isFullKeyboardAccessEnabled`), as
-  /// today's SwiftUI `Button` is: Tab reaches it (`TwinSetupKeyboardLoop` walks the stops of the column or sheet that
-  /// holds them), it wears AppKit's focus ring round its bounds (a `ButtonStyle` button's ring has square corners),
-  /// it's brought into view in a scrolling list, and Space presses it; Return stays the main action's. Not while it takes
-  /// no clicks, is hidden or fades out with its column, and never for a click (an AppKit button's click leaves the focus
-  /// where it was).
-  var keyboardStop = false
+  /// The id a rebuilt list's focus follows: a stop made again under the same id takes the focus the old one had
+  /// (`E2EViewFramesTwin.tag` sets it, so it's the view's E2E id; SwiftUI keeps a row's focus by its identity).
+  var focusKey: String?
+
+  /// Inside a `TwinSetupKeyboardScope` (the import sheet, Pick your profiles): every setup button in it is a keyboard
+  /// stop while keyboard navigation is on (`FullKeyboardAccess`, AppKit's `isFullKeyboardAccessEnabled`), as today's
+  /// SwiftUI `Button` is: Tab reaches it (`TwinSetupKeyboardLoop` walks the scope's stops in a fixed order), it wears
+  /// AppKit's focus ring round its bounds (a `ButtonStyle` button's ring has square corners), it's brought into view
+  /// in a scrolling list, and Space presses it; Return stays the main action's. Never for a click (an AppKit button's
+  /// click leaves the focus where it was).
+  private var isKeyboardStop: Bool {
+    var current = superview
+    while let view = current {
+      if view is TwinSetupKeyboardScope { return true }
+      current = view.superview
+    }
+    return false
+  }
+
+  /// A stop that can be pressed now: on, taking clicks, shown in a window, and not on its way out (a column or step fading
+  /// out, a control retired while it fades: `TwinSetupKeyboardLoop.isLeaving`).
+  var takesKeyboardPress: Bool {
+    isKeyboardStop && isEnabledButton && allowsHits && window != nil && !isHiddenOrHasHiddenAncestor && !TwinSetupKeyboardLoop.isLeaving(self)
+  }
 
   override var acceptsFirstResponder: Bool {
-    guard keyboardStop, FullKeyboardAccess.shared.isOn, isEnabledButton, allowsHits, window != nil, !isHiddenOrHasHiddenAncestor,
-          !TwinSetupKeyboardLoop.isLeaving(self) else { return false }
+    guard FullKeyboardAccess.shared.isOn, takesKeyboardPress else { return false }
     switch NSApp.currentEvent?.type {
     case .leftMouseDown?, .rightMouseDown?, .otherMouseDown?: return false
     default: return true
@@ -462,78 +481,156 @@ class TwinSetupButton: TwinSetupBox {
 
   override func becomeFirstResponder() -> Bool {
     guard super.becomeFirstResponder() else { return false }
-    // A row Tab reached under a list's edge scrolls into view (SwiftUI's ScrollView follows the focus).
-    scrollToVisible(bounds)
+    // A row Tab reached under a list's edge scrolls into view (SwiftUI's ScrollView follows the focus); a settling list
+    // goes straight to the settle that shows it.
+    if let list = enclosingScrollView as? TwinSetupSnappingScrollView { list.reveal(self) } else { scrollToVisible(bounds) }
     return true
   }
 
+  /// A focused stop that can't be pressed any more (turned off, taking no clicks) gives up the focus.
+  func keyboardStateChanged() {
+    guard let window, window.firstResponder === self, !takesKeyboardPress else { return }
+    window.makeFirstResponder(nil)
+  }
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    // Taken away with the focus (a list made again): the new stop with its id takes it once the change is done.
+    if newWindow == nil, let window, window.firstResponder === self { TwinSetupKeyboardLoop.focusLeaves(self, follow: true) }
+    super.viewWillMove(toWindow: newWindow)
+  }
+
   override func keyDown(with event: NSEvent) {
-    guard keyboardStop, !event.isARepeat, event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+    guard isKeyboardStop, event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
           event.charactersIgnoringModifiers == " " else { return super.keyDown(with: event) }
-    if isEnabledButton { action() }
+    // A held Space presses once (its repeats are swallowed, not beeped); a stop that can't be pressed now does nothing.
+    // VoiceOver's press (`accessibilityPerformPress`) is its own, whatever keyboard navigation says.
+    guard !event.isARepeat, takesKeyboardPress else { return }
+    action()
   }
 }
 
-/// Tab and Shift-Tab through a column's or the import sheet's keyboard stops (`TwinSetupButton.keyboardStop`), in reading
-/// order (top to bottom, then left to right), round from the last to the first, as SwiftUI's focus moves through today's
-/// buttons. The views are built after the window first showed, so AppKit's own key view loop (worked out once, at the
-/// first display, unless the window recalculates it) never holds them; the window's own loop is left as it is.
-/// `start()` as the container joins a window, `stop()` as it leaves; nothing happens while it has no stop (keyboard
-/// navigation off, a column without stops) or fades out.
+/// A view whose setup buttons are all keyboard stops (`TwinSetupButton.takesKeyboardPress`), as every button in today's
+/// import sheet and Pick your profiles is a SwiftUI Button.
+@MainActor
+protocol TwinSetupKeyboardScope: NSView {}
+
+/// Tab and Shift-Tab through a scope's keyboard stops, round from the last to the first, as SwiftUI's focus moves through
+/// today's buttons. The order is fixed, not where the stops sit on screen: the scope's regions in turn (the header's Back,
+/// the list's rows in their order, scrolled out of view or not, then the footer's main action and quiet one), each region
+/// in its views' order (a stack's in its rows' order). The views are built after the window first showed, so AppKit's own
+/// key view loop (worked out once, at the first display, unless the window recalculates it) never holds them; the
+/// window's own loop is left as it is. `start()` as the scope joins a window, `stop()` as it leaves; nothing happens while
+/// keyboard navigation is off or the scope fades out. `holdsTab` (the import sheet): while keyboard navigation is on and
+/// the sheet shows, Tab stays in it even with no stop to go to ("Stopping…"), as today's sheet keeps its keys.
 @MainActor
 final class TwinSetupKeyboardLoop {
   private weak var container: NSView?
+  private let regions: () -> [NSView?]
+  private let holdsTab: Bool
   private var monitor: Any?
+  /// The loops whose scope is in a window, to find the one a stop belongs to.
+  private static let live = NSHashTable<TwinSetupKeyboardLoop>.weakObjects()
+  /// Views on their way out (fading before they're taken away): out of Tab's order and Space's reach at once.
+  private static let retired = NSHashTable<NSView>.weakObjects()
 
-  init(_ container: NSView) {
+  init(_ container: NSView, holdsTab: Bool = false, regions: @escaping () -> [NSView?]) {
     self.container = container
+    self.holdsTab = holdsTab
+    self.regions = regions
   }
 
-  /// Inside a column that's fading out (`TwinSetupLeavable`).
+  /// Inside a column or step that's fading out (`TwinSetupLeavable`), or a view retired as it fades (`retire`).
   static func isLeaving(_ view: NSView) -> Bool {
     var current: NSView? = view
     while let v = current {
       if let leavable = v as? TwinSetupLeavable, leavable.isLeaving { return true }
+      if retired.contains(v) { return true }
       current = v.superview
     }
     return false
   }
 
+  /// `view` starts its way out (`TwinSetupTransition.remove`'s fade): its stops leave Tab's order and stop taking Space
+  /// now, and a focus inside it goes to the stop made again under its id, else the one now in its place.
+  static func retire(_ view: NSView) {
+    focusLeaves(view, follow: true)
+    retired.add(view)
+  }
+
+  /// Shown again (`TwinSetupTransition.insert`).
+  static func restore(_ view: NSView) {
+    retired.remove(view)
+  }
+
+  /// A step or column starting to fade out (`TwinSetupLeavable.isLeaving`): a focus inside it is given up.
+  static func leaving(_ view: NSView) {
+    focusLeaves(view, follow: false)
+  }
+
+  /// The focus is in `view`, which is going: it's given up now, and with `follow`, once the change is done, taken by the
+  /// stop with the same id (`focusKey`), else by the one at its place in the order.
+  static func focusLeaves(_ view: NSView, follow: Bool) {
+    guard let window = view.window, let focused = window.firstResponder as? NSView, focused === view || focused.isDescendant(of: view) else { return }
+    let loop = live.allObjects.first { $0.container.map { focused.isDescendant(of: $0) } ?? false }
+    let key = (focused as? TwinSetupButton)?.focusKey
+    let index = loop?.stops(keeping: focused).firstIndex { $0 === focused }
+    window.makeFirstResponder(nil)
+    guard follow, let loop, key != nil || index != nil else { return }
+    DispatchQueue.main.async { [weak loop, weak window] in
+      MainActor.assumeIsolated { loop?.refocus(key: key, index: index, in: window) }
+    }
+  }
+
   func start() {
     stop()
+    Self.live.add(self)
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
       guard let self, event.keyCode == 48, event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
-            self.move(back: event.modifierFlags.contains(.shift), in: event.window) else { return event }
+            self.handleTab(back: event.modifierFlags.contains(.shift), in: event.window) else { return event }
       return nil
     }
   }
 
   func stop() {
+    Self.live.remove(self)
     if let monitor { NSEvent.removeMonitor(monitor) }
     monitor = nil
   }
 
-  /// The stops, in reading order.
-  func stops() -> [TwinSetupButton] {
-    guard let container, container.window != nil, !container.isHiddenOrHasHiddenAncestor, !Self.isLeaving(container) else { return [] }
-    var found: [TwinSetupButton] = []
-    func collect(_ view: NSView) {
-      if let button = view as? TwinSetupButton, button.canBecomeKeyView { found.append(button) }
-      for child in view.subviews where !child.isHidden { collect(child) }
-    }
-    collect(container)
-    let places = found.map { ($0, $0.convert($0.bounds, to: nil)) }
-    // Window coordinates run up: the top first, then the left.
-    return places.sorted { a, b in
-      abs(a.1.maxY - b.1.maxY) > 0.5 ? a.1.maxY > b.1.maxY : a.1.minX < b.1.minX
-    }.map(\.0)
+  /// Shown in a window, not fading out.
+  private var showing: Bool {
+    guard let container else { return false }
+    return container.window != nil && !container.isHiddenOrHasHiddenAncestor && !Self.isLeaving(container)
   }
 
-  /// Tab's move: the stop after (before) the one with the focus, or the first (last) when none of them has it.
-  private func move(back: Bool, in window: NSWindow?) -> Bool {
+  /// The stops, in Tab's order (`keeping`: that view counted though it can't take the focus now, to find its place).
+  func stops(keeping kept: NSView? = nil) -> [TwinSetupButton] {
+    guard showing else { return [] }
+    var found: [TwinSetupButton] = []
+    func collect(_ view: NSView) {
+      if let button = view as? TwinSetupButton, button === kept || button.canBecomeKeyView, !found.contains(where: { $0 === button }) {
+        found.append(button)
+      }
+      for child in Self.children(view) where !child.isHidden { collect(child) }
+    }
+    for case let region? in regions() { collect(region) }
+    return found
+  }
+
+  /// A view's subviews in their reading order: a stack's rows in its order (a row put back later is added at the end of
+  /// its subviews), the rest as they are.
+  private static func children(_ view: NSView) -> [NSView] {
+    guard let stack = view as? TwinVStack else { return view.subviews }
+    let listed: [NSView] = stack.items.map(\.view)
+    return listed.filter { $0.superview === stack } + stack.subviews.filter { child in !listed.contains { $0 === child } }
+  }
+
+  /// Tab's move: the stop after (before) the one with the focus, or the first (last) when none of them has it. True when
+  /// the key is taken.
+  private func handleTab(back: Bool, in window: NSWindow?) -> Bool {
     guard let container, let window, container.window === window else { return false }
     let all = stops()
-    guard !all.isEmpty else { return false }
+    guard !all.isEmpty else { return holdsTab && showing && FullKeyboardAccess.shared.isOn }
     let focused = window.firstResponder as? NSView
     let next: TwinSetupButton
     if let focused, let k = all.firstIndex(where: { $0 === focused }) {
@@ -543,6 +640,19 @@ final class TwinSetupKeyboardLoop {
     }
     window.makeFirstResponder(next)
     return true
+  }
+
+  /// After a change took a focused stop away: the stop with its id, else the one at its place, unless something else has
+  /// taken the focus since.
+  private func refocus(key: String?, index: Int?, in window: NSWindow?) {
+    guard let window, let container, container.window === window, window.firstResponder === window, FullKeyboardAccess.shared.isOn else { return }
+    let all = stops()
+    guard !all.isEmpty else { return }
+    if let key, let same = all.first(where: { $0.focusKey == key }) {
+      window.makeFirstResponder(same)
+    } else if let index {
+      window.makeFirstResponder(all[min(index, all.count - 1)])
+    }
   }
 }
 
@@ -627,6 +737,8 @@ final class TwinSetupStepHeader: TwinSetupBox {
     if backChanged {
       self.showsBack = showsBack
       let ticket = backFades.take(backButton)
+      // Hiding, it's out of Tab's order and takes no press at once, not after its fade.
+      backButton.allowsHits = showsBack
       if showsBack {
         backButton.isHidden = false
         TwinSetupTransition.insert(backButton, animation: animation)
@@ -1009,8 +1121,8 @@ class TwinSetupColumn: TwinSetupBox, TwinSetupLeavable {
   let primary: TwinSetupPrimaryButton
   private(set) var secondary: TwinSetupSecondaryButton?
   private(set) var content: NSView
-  /// Fading out: it takes no clicks and its main action no Return.
-  var isLeaving = false
+  /// Fading out: it takes no clicks and its main action no Return, and a focus inside it is given up.
+  var isLeaving = false { didSet { if isLeaving { TwinSetupKeyboardLoop.leaving(self) } } }
 
   init(header: TwinSetupStepHeader, title: String, subtitle: String, primary: TwinSetupPrimaryButton, secondary: TwinSetupSecondaryButton? = nil,
        content: NSView) {
@@ -1962,6 +2074,33 @@ final class TwinSetupSnappingScrollView: TwinSetupScrollView {
     }
     clip.setBoundsOrigin(here)
     reflectScrolledClipView(clip)
+  }
+
+  /// The focus came to `view` (`TwinSetupButton.becomeFirstResponder`): a settle waiting or on its way stops, and the
+  /// list goes straight to the settle target nearest where it is that shows the whole row (SwiftUI's ScrollView follows
+  /// the focus onto its own targets), so no settle pulls the row back under an edge in a short window.
+  func reveal(_ view: NSView) {
+    guard let document = documentView, view.isDescendant(of: document) else { return }
+    pendingSettle?.cancel()
+    pendingSettle = nil
+    stopSettle()
+    let clip = contentView
+    let row = view.convert(view.bounds, to: document)
+    let y = Self.revealTarget(y: clip.bounds.minY, visible: clip.bounds.height, row: row.minY...row.maxY, maxY: maxY, rowHeight: rowHeight)
+    guard abs(y - clip.bounds.minY) > 0.5 else { return }
+    clip.scroll(to: CGPoint(x: clip.bounds.minX, y: y))
+    reflectScrolledClipView(clip)
+  }
+
+  /// The settle target (a row top, or the end) nearest `y` that shows all of `row`; the row's top (within the ends) when
+  /// none does (a window shorter than the row).
+  static func revealTarget(y: CGFloat, visible: CGFloat, row: ClosedRange<CGFloat>, maxY: CGFloat, rowHeight: CGFloat) -> CGFloat {
+    guard rowHeight > 0 else { return y }
+    var targets = stride(from: CGFloat(0), through: maxY, by: rowHeight).map { $0 }
+    targets.append(maxY)
+    let showing = targets.filter { $0 <= row.lowerBound + 0.5 && $0 + visible >= row.upperBound - 0.5 }
+    guard let best = showing.min(by: { abs($0 - y) < abs($1 - y) }) else { return min(maxY, max(0, row.lowerBound)) }
+    return best
   }
 
   /// The row top or the end nearest to where it is.

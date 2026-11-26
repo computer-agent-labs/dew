@@ -559,9 +559,10 @@ enum TwinSetupIconCache {
 /// Pick your profiles (SetupPages.swift's `ImportProfilesColumn`): a browser with two or more profiles gets its own stage
 /// between picking the browser and What comes over, in the same column (the main action where every step has it). Each
 /// profile a 44 pt row in the list's well, ticked unless left out; up to five show, more scroll (row-snapped, with a thin
-/// bar always shown). Continue moves on to what comes over; with every profile unticked, Continue without it.
+/// bar always shown). Continue moves on to what comes over; with every profile unticked, Continue without it. Today's
+/// Back, rows and Continue are SwiftUI Buttons: with keyboard navigation on, Tab moves through them (a keyboard scope).
 @MainActor
-private final class TwinImportProfilesColumn: TwinSetupPageColumn {
+private final class TwinImportProfilesColumn: TwinSetupPageColumn, TwinSetupKeyboardScope {
   fileprivate struct Row: Equatable {
     var id: String
     var name: String
@@ -569,12 +570,14 @@ private final class TwinImportProfilesColumn: TwinSetupPageColumn {
 
   private var shownRows: [Row]?
   private weak var list: TwinSetupImportProfiles?
-  /// Today's rows and Continue are SwiftUI Buttons: with keyboard navigation on, Tab moves through them.
-  private lazy var keyboard = TwinSetupKeyboardLoop(self)
+  /// Tab's order: the header's Back, the rows in their order, then Continue.
+  private lazy var keyboard = TwinSetupKeyboardLoop(self) { [weak self] in
+    guard let self else { return [] }
+    return [self.header, self.content, self.primary, self.secondary]
+  }
 
   init(app: AppState, system: OnboardingSystem) {
     super.init(app: app, system: system, title: "Pick your profiles", subtitle: "", primary: TwinSetupPrimaryButton(title: "Continue") {})
-    primary.keyboardStop = true
     start()
   }
 
@@ -616,7 +619,6 @@ private final class TwinImportProfilesColumn: TwinSetupPageColumn {
         guard let system, let profile = system.importProfiles.first(where: { $0.id == row.id }) else { return }
         system.toggleProfile(profile)
       }
-      item.keyboardStop = true
       E2EViewFramesTwin.tag(item, "setup.importProfile.\(row.name)")
       return item
     }
